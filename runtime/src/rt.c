@@ -56,13 +56,26 @@ usize fc_type_size(const FcType *t) {
     case FC_T_BOOL:  return sizeof(bool);
     case FC_T_STR:   return sizeof(FcStr *);
     case FC_T_ARR:   return sizeof(FcArr *);
-    case FC_T_REC:   return t->size;
+    case FC_T_REC:
+    case FC_T_SUM:   return t->size;
     }
     return 0;
 }
 
+const FcField *fc_fields_of(const FcType *t, const void *slot, usize *n, const char **name) {
+    if (t->kind == FC_T_SUM) {
+        const FcVariant *v = &t->variants[*(const uint32_t *)slot];
+        *n = v->nfields;
+        *name = v->name;
+        return v->fields;
+    }
+    *n = t->nfields;
+    *name = t->name;
+    return t->fields;
+}
+
 bool fc_type_drops(const FcType *t) {
-    return t->kind == FC_T_STR || t->kind == FC_T_ARR || (t->kind == FC_T_REC && t->drop);
+    return t->kind == FC_T_STR || t->kind == FC_T_ARR || ((t->kind == FC_T_REC || t->kind == FC_T_SUM) && t->drop);
 }
 
 void fc_val_retain(const FcType *t, const void *slot) {
@@ -70,10 +83,14 @@ void fc_val_retain(const FcType *t, const void *slot) {
     case FC_T_STR: fc_str_retain(*(FcStr *const *)slot); break;
     case FC_T_ARR: fc_arr_retain(*(FcArr *const *)slot); break;
     case FC_T_REC:
+    case FC_T_SUM: {
         if (!t->drop) break;
-        for (usize i = 0; i < t->nfields; i++)
-            fc_val_retain(t->fields[i].type, (const char *)slot + t->fields[i].offset);
+        usize n;
+        const char *name;
+        const FcField *f = fc_fields_of(t, slot, &n, &name);
+        for (usize i = 0; i < n; i++) fc_val_retain(f[i].type, (const char *)slot + f[i].offset);
         break;
+    }
     default: break;
     }
 }
@@ -83,10 +100,14 @@ void fc_val_release(const FcType *t, const void *slot) {
     case FC_T_STR: fc_str_release(*(FcStr *const *)slot); break;
     case FC_T_ARR: fc_arr_release(*(FcArr *const *)slot); break;
     case FC_T_REC:
+    case FC_T_SUM: {
         if (!t->drop) break;
-        for (usize i = 0; i < t->nfields; i++)
-            fc_val_release(t->fields[i].type, (const char *)slot + t->fields[i].offset);
+        usize n;
+        const char *name;
+        const FcField *f = fc_fields_of(t, slot, &n, &name);
+        for (usize i = 0; i < n; i++) fc_val_release(f[i].type, (const char *)slot + f[i].offset);
         break;
+    }
     default: break;
     }
 }
@@ -193,12 +214,17 @@ bool fc_val_eq(const FcType *t, const void *a, const void *b) {
     case FC_T_BOOL:  return *(const bool *)a == *(const bool *)b;
     case FC_T_STR:   return fc_str_eq(*(FcStr *const *)a, *(FcStr *const *)b);
     case FC_T_ARR:   return fc_arr_eq(*(FcArr *const *)a, *(FcArr *const *)b);
-    case FC_T_REC:
-        for (usize i = 0; i < t->nfields; i++) {
-            usize off = t->fields[i].offset;
-            if (!fc_val_eq(t->fields[i].type, (const char *)a + off, (const char *)b + off)) return false;
-        }
+    case FC_T_SUM:
+        if (*(const uint32_t *)a != *(const uint32_t *)b) return false;
+        __attribute__((fallthrough)); /* same variant: compare its fields */
+    case FC_T_REC: {
+        usize n;
+        const char *name;
+        const FcField *f = fc_fields_of(t, a, &n, &name);
+        for (usize i = 0; i < n; i++)
+            if (!fc_val_eq(f[i].type, (const char *)a + f[i].offset, (const char *)b + f[i].offset)) return false;
         return true;
+    }
     }
     return false;
 }

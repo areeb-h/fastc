@@ -26,6 +26,7 @@ impl Checker<'_> {
                         let help = match l.kind {
                             LocalKind::Param => format!("parameters can't be changed; copy it first: `mut {name}2 = {name}`"),
                             LocalKind::LoopVar => "loop variables can't be changed; use a new name".to_string(),
+                            LocalKind::Pattern => format!("names from a pattern can't be changed; copy it first: `mut {name}2 = {name}`"),
                             LocalKind::Var => format!("to change it, declare it with `mut {name} = …`; for a new value, use a new name"),
                         };
                         self.err(*name_span, format!("`{name}` is immutable"), help);
@@ -239,6 +240,10 @@ fn root_span(e: &Expr) -> Span {
 pub(crate) fn block_returns(stmts: &[Stmt]) -> bool {
     match stmts.last().map(|s| &s.kind) {
         Some(StmtKind::Return(_)) => true,
+        // Every arm returns; the checker makes sure the arms cover every value.
+        Some(StmtKind::Expr(Expr { kind: ExprKind::Match { arms, .. }, .. })) => {
+            arms.iter().all(|a| matches!(&a.body, ast::ArmBody::Block(b) if block_returns(&b.stmts)))
+        }
         Some(StmtKind::If { then, els: Some(els), .. }) => {
             block_returns(&then.stmts)
                 && match els.as_ref() {

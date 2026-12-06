@@ -8,13 +8,27 @@ pub struct Program {
     pub types: Vec<TypeDecl>,
 }
 
-/// `type Point(x: float, y: float)`
+/// `type Point(x: float, y: float)` or `type Shape = Circle(r: float) | Empty`.
 #[derive(Clone, Debug)]
 pub struct TypeDecl {
     pub name: String,
     pub name_span: Span,
-    pub fields: Vec<Param>,
+    pub body: TypeBody,
     pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum TypeBody {
+    Record(Vec<Param>),
+    Sum(Vec<Variant>),
+}
+
+/// One alternative of a sum type: `Circle(r: float)`, or `Empty` with no fields.
+#[derive(Clone, Debug)]
+pub struct Variant {
+    pub name: String,
+    pub span: Span,
+    pub fields: Vec<Param>,
 }
 
 #[derive(Clone, Debug)]
@@ -111,7 +125,55 @@ pub enum ExprKind {
     Index(Box<Expr>, Box<Expr>),
     Field { base: Box<Expr>, name: String, name_span: Span },
     IfElse(Box<Expr>, Box<Expr>, Box<Expr>),
+    Match { scrut: Box<Expr>, arms: Vec<Arm> },
     Error,
+}
+
+/// `pattern if guard => body`
+#[derive(Clone, Debug)]
+pub struct Arm {
+    pub pat: Pat,
+    pub guard: Option<Expr>,
+    pub body: ArmBody,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum ArmBody {
+    Expr(Expr),
+    /// `=> { … }`: the `match` is then a statement.
+    Block(Block),
+}
+
+#[derive(Clone, Debug)]
+pub struct Pat {
+    pub kind: PatKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum PatKind {
+    /// `_`
+    Wild,
+    /// A lowercase name: matches anything and names it.
+    Bind(String),
+    Int(i64),
+    Bool(bool),
+    Str(String),
+    /// `lo..hi` (half-open) or `lo..=hi`.
+    Range { lo: i64, hi: i64, inclusive: bool },
+    /// `Circle`, `Circle(r)`, `Rect(w: width, h: _)`: only the listed fields are checked.
+    Variant { name: String, fields: Vec<FieldPat> },
+    /// `a | b | c`
+    Or(Vec<Pat>),
+}
+
+/// `name` (binds the field to the same name) or `name: pattern`.
+#[derive(Clone, Debug)]
+pub struct FieldPat {
+    pub name: String,
+    pub span: Span,
+    pub pat: Option<Pat>,
 }
 
 /// A call argument: `value`, `label: value`, or `...value` (spread).

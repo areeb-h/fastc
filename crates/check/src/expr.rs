@@ -46,6 +46,9 @@ impl Checker<'_> {
                     (HExprKind::Local(id), cx.locals[id].ty.clone())
                 }
                 None => {
+                    if let Some(found) = self.bare_ctor(name, e.span) {
+                        return HExpr { kind: found.0, ty: found.1 };
+                    }
                     let help = self.unknown_name_help(cx, name);
                     self.err(e.span, format!("`{name}` is not defined"), help);
                     (HExprKind::Int(0), Ty::Error)
@@ -135,6 +138,7 @@ impl Checker<'_> {
                 }
                 (HExprKind::IfElse(Box::new(cv), Box::new(av), Box::new(bv)), ty)
             }
+            ExprKind::Match { scrut, arms } => self.match_expr(cx, scrut, arms, expected, e.span),
         };
         HExpr { kind, ty }
     }
@@ -247,7 +251,7 @@ impl Checker<'_> {
                         self.err(span, "can't compare nothing", "");
                         return err;
                     }
-                    Ty::Bool | Ty::Array(_) | Ty::Record(_) if ordering => {
+                    Ty::Bool | Ty::Array(_) | Ty::Record(_) | Ty::Sum(_) if ordering => {
                         self.err(span, format!("{} values have no order", a.ty.name()), "only ints, floats and strs can be compared with `<`");
                         return err;
                     }

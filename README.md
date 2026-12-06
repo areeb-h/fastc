@@ -60,6 +60,19 @@ cached in `~/.cache/fastc`.
 - Changing part of a variable: `p.x = 3.0`, `grid[i][j] += 1`,
   `st.names.push(n)`. An array inside a record grows in place, so building
   one in a loop stays linear.
+- Sum types: `type Shape = Circle(r: float) | Rect(w: float, h: float) | Dot`.
+  Variants are built like records (`Circle(r: 1.0)`, or just `Dot`).
+- `match`, with variant patterns (`Rect(w, h)`), literals, ranges
+  (`200..300`), `a | b`, and guards (`n if n > 0`). It must cover every
+  value, and an arm that can never match is an error.
+
+```
+fn area(s: Shape) -> float = match s {
+    Circle(r) => 3.14159 * r * r
+    Rect(w, h) => w * h
+    Dot => 0.0
+}
+```
 
 ## What a mistake looks like
 

@@ -1,0 +1,35 @@
+error: `List` contains itself, so it would be infinitely large
+help: hold it in an array instead, like `items: [List]`
+error: `Red` is declared twice
+help: types and variants share one set of names; rename one of them
+error: variant names start with an uppercase letter
+help: write `Fast`
+error: this `match` doesn't handle `Rect(w, h)`
+help: add `Rect(w, h) => …`, or `_ => …` for the rest
+error: this `match` doesn't handle every `Pair(a, b)`
+help: add an arm for the remaining cases, or `_ => …`
+error: this arm can never match
+help: the arms above already match everything it would; remove it or move it up
+error: this `match` doesn't handle every int
+help: add `_ => …` as the last arm for the rest
+error: Shape has no field `r`: it's one of `Circle`, `Rect`, `Dot`
+help: use `match` to get at the fields of each variant
+error: `Circle` needs its fields
+help: write `Circle(r: …)`
+error: `Dot` has no fields
+help: write `Dot` without parentheses
+error: `...` copies the fields of a record
+help: `Circle` is a variant of Shape: list its fields
+error: `x` is already declared
+help: a name in a pattern makes a new variable; to compare with `x`, use a guard: `v if v == x => …`
+error: a `|` pattern can't name values
+help: split it into one arm per alternative
+error: `Circle` is a variant of Shape, but this is Color
+error: `Rd` is not a variant or a record
+help: did you mean `Red`?
+error: expected int, found str (every arm of a `match` gives one type)
+error: `5..1` matches nothing
+help: a range goes from low to high; `a..b` stops before `b`
+error: a string can't match int
+error: `r` is never used
+help: leave it out of the pattern, or write `_` in its place

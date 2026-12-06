@@ -15,6 +15,7 @@
 mod c;
 mod expr;
 mod facts;
+mod matching;
 mod own;
 mod place;
 mod record;
@@ -48,7 +49,7 @@ pub fn emit(prog: &HProgram, src_path: &str) -> String {
         loops: Vec::new(),
         ret: Ty::Unit,
     };
-    let types = g.records();
+    let types = g.types();
     let mut protos = String::new();
     for f in &prog.fns {
         let _ = writeln!(protos, "static __attribute__((unused)) {};", g.signature(f));
@@ -141,7 +142,7 @@ impl Gen<'_> {
             Ty::Float => "&fc_t_float".into(),
             Ty::Bool => "&fc_t_bool".into(),
             Ty::Str => "&fc_t_str".into(),
-            Ty::Record(r) => format!("&{}_ty", r.name),
+            Ty::Record(r) | Ty::Sum(r) => format!("&{}_ty", r.name),
             Ty::Array(e) => {
                 if let Some(d) = self.ty_descs.get(t) {
                     return d.clone();

@@ -1,0 +1,10 @@
+error: variants are separated by `|`
+help: write `type Color = A | B`
+error: `match` arms are separated by new lines, not commas
+help: put each arm on its own line
+error: floats can't be matched exactly
+help: use a guard instead: `x if x < 0.5 => …`
+error: expected `=>` after the pattern, found `->`
+help: write `pattern => value`
+error: a string pattern can't contain `{…}`
+help: match a plain string, or use a guard: `s if s == "{x}" => …`

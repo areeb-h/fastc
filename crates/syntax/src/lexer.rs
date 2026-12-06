@@ -29,7 +29,7 @@ pub enum StrPiece {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kw {
-    Fn, Type, Mut, If, Then, Else, While, For, In, Return, Break, Continue, True, False, And, Or, Not,
+    Fn, Type, Mut, If, Then, Else, Match, While, For, In, Return, Break, Continue, True, False, And, Or, Not,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,7 +38,7 @@ pub enum Sym {
     Comma, Dot, DotDot, DotDotEq, Ellipsis, Colon, Arrow, FatArrow,
     Eq, EqEq, NotEq, Lt, Le, Gt, Ge,
     Plus, Minus, Star, Slash, SlashSlash, Percent,
-    PlusEq, MinusEq, StarEq, SlashEq,
+    PlusEq, MinusEq, StarEq, SlashEq, Bar,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -55,6 +55,7 @@ pub fn keyword(s: &str) -> Option<Kw> {
         "if" => Kw::If,
         "then" => Kw::Then,
         "else" => Kw::Else,
+        "match" => Kw::Match,
         "while" => Kw::While,
         "for" => Kw::For,
         "in" => Kw::In,
@@ -110,12 +111,15 @@ impl<'a> Lexer<'a> {
         if matches!(self.delims.last(), Some(b'(') | Some(b'[')) {
             return;
         }
-        // A following line starting with `.` (but not `..`) continues this one.
+        // A following line starting with `.` (but not `..`) or `|` (a sum
+        // type's next variant, an or-pattern's next alternative) continues this one.
         let mut p = self.pos;
         while p < self.bytes.len() && matches!(self.bytes[p], b' ' | b'\t' | b'\r' | b'\n') {
             p += 1;
         }
-        if p < self.bytes.len() && self.bytes[p] == b'.' && self.bytes.get(p + 1) != Some(&b'.') {
+        let next = self.bytes.get(p).copied();
+        let after = self.bytes.get(p + 1).copied();
+        if (next == Some(b'.') && after != Some(b'.')) || (next == Some(b'|') && after != Some(b'|')) {
             return;
         }
         if matches!(self.toks.last(), Some(Token { tok: Tok::Newline, .. }) | None) {
@@ -337,6 +341,7 @@ impl<'a> Lexer<'a> {
             ("..", Some(DotDot)),
             ("&&", None),
             ("||", None),
+            ("|", Some(Bar)),
             ("++", None),
             ("--", None),
             ("(", Some(LParen)),
@@ -406,7 +411,7 @@ impl<'a> Lexer<'a> {
         self.pos += ch.len_utf8();
         let help = match ch {
             '\'' => "strings use double quotes: \"text\"",
-            '&' | '|' | '^' | '~' => "bitwise operators aren't in fastc yet",
+            '&' | '^' | '~' => "bitwise operators aren't in fastc yet",
             '`' => "use \"…{expr}…\" for interpolation",
             '?' => "`?` comes with errors and optionals (milestone 2)",
             _ => "",

@@ -9,7 +9,7 @@ pub(crate) fn ctype(t: &Ty) -> String {
         Ty::Bool => "bool".into(),
         Ty::Str => "FcStr *".into(),
         Ty::Array(_) => "FcArr *".into(),
-        Ty::Record(r) => format!("{}_t", r.name),
+        Ty::Record(r) | Ty::Sum(r) => format!("{}_t", r.name),
         Ty::Unit => "void".into(),
         Ty::Error => unreachable!("error type reached codegen"),
     }
@@ -20,7 +20,7 @@ pub(crate) fn zero(t: &Ty) -> String {
         Ty::Int => "0".into(),
         Ty::Float => "0.0".into(),
         Ty::Bool => "false".into(),
-        Ty::Record(r) => format!("{}_zero", r.name),
+        Ty::Record(r) | Ty::Sum(r) => format!("{}_zero", r.name),
         _ => "NULL".into(),
     }
 }
@@ -34,7 +34,7 @@ pub(crate) fn release(t: &Ty, c: &str) -> String {
     match t {
         Ty::Str => format!("fc_str_release({c});"),
         Ty::Array(_) => format!("fc_arr_release({c});"),
-        Ty::Record(r) => format!("{}_rel({c});", r.name),
+        Ty::Record(r) | Ty::Sum(r) => format!("{}_rel({c});", r.name),
         _ => unreachable!(),
     }
 }
@@ -43,7 +43,7 @@ pub(crate) fn retain(t: &Ty, c: &str) -> String {
     match t {
         Ty::Str => format!("fc_str_retain({c})"),
         Ty::Array(_) => format!("fc_arr_retain({c})"),
-        Ty::Record(r) => format!("{}_ret({c})", r.name),
+        Ty::Record(r) | Ty::Sum(r) => format!("{}_ret({c})", r.name),
         _ => unreachable!(),
     }
 }
@@ -87,10 +87,12 @@ pub(crate) fn c_float(v: f64) -> String {
 /// C names never collide because each kind has its own shape:
 /// - locals: `{name}_{id}`, always ending in `_{digits}`;
 /// - temporaries, string literals, array descriptors: `t3`, `s0`, `ty1`, with no `_`;
-/// - functions and records: `{name}_{kind}`, where the kind is a fixed word
-///   (`fib_fn`, `Point_t`, `Point_ty`, `Point_zero`, `Point_fields`,
-///   `Point_rel`, `Point_ret`, `Point_eq`). Two of these can only be equal
-///   if the name and the kind both match.
+/// - functions, types and variants: `{name}_{kind}`, where the kind is a
+///   fixed word (`fib_fn`, `Point_t`, `Point_ty`, `Point_zero`,
+///   `Point_fields`, `Point_rel`, `Point_ret`, `Point_eq`, `Shape_variants`,
+///   `Circle_new`, and `Circle_v` inside a sum's union). Two of these can
+///   only be equal if the name and the kind both match, and type and
+///   variant names never repeat.
 pub(crate) fn local_name(f: &HFn, id: LocalId) -> String {
     format!("{}_{id}", f.locals[id].name)
 }
@@ -137,7 +139,7 @@ pub(crate) fn compare(op: Cmp, t: &Ty, a: &str, b: &str) -> String {
             Cmp::Eq => format!("fc_arr_eq({a}, {b})"),
             _ => format!("(!fc_arr_eq({a}, {b}))"),
         },
-        Ty::Record(r) => match op {
+        Ty::Record(r) | Ty::Sum(r) => match op {
             Cmp::Eq => format!("{}_eq({a}, {b})", r.name),
             _ => format!("(!{}_eq({a}, {b}))", r.name),
         },

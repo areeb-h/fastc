@@ -1,0 +1,21 @@
+type Color = Red, Green
+
+fn a(n: int) -> int = match n { 0 => 1, _ => 2 }
+
+fn b(x: float) -> int = match x {
+    0.5 => 1
+    _ => 2
+}
+
+fn c(n: int) -> int = match n {
+    0 -> 1
+    _ => 2
+}
+
+fn d(s: str) -> int = match s {
+    "{s}" => 1
+    _ => 2
+}
+
+fn main() {
+}

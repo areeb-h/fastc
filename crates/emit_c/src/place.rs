@@ -31,7 +31,7 @@ impl Gen<'_> {
         for step in &place.path {
             match (step, &ty) {
                 (Step::Field(i), Ty::Record(r)) => {
-                    let (name, fty) = self.prog.records[r.id].fields[*i].clone();
+                    let (name, fty) = self.prog.types[r.id].fields()[*i].clone();
                     lv = format!("({lv}).{}", field_c(&name));
                     ty = fty;
                 }

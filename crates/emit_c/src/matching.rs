@@ -1,0 +1,142 @@
+//! `match`.
+//!
+//! The scrutinee is copied once into a temporary that lives until the
+//! match ends, so names bound by patterns are borrowed views into it: an
+//! arm that reassigns the matched variable can't leave them dangling. Arms
+//! are tested in order; each one that runs jumps to the end label. `goto`
+//! rather than `break`, which would capture a `break` meant for a loop.
+
+use super::*;
+
+impl Gen<'_> {
+    pub(crate) fn match_value(&mut self, ty: &Ty, scrut: &HExpr, arms: &[HArm]) -> V {
+        let st = scrut.ty.clone();
+        let s = self.expr(scrut);
+        let o = self.take(s, &st);
+        let sn = self.tmp();
+        self.line(format!("{} {sn} = {o};", ctype(&st)));
+        self.scopes.push(if st.needs_drop() { vec![(sn.clone(), st.clone())] } else { Vec::new() });
+
+        let result = (*ty != Ty::Unit).then(|| self.tmp());
+        if let Some(r) = &result {
+            self.line(format!("{} {r} = {};", ctype(ty), zero(ty)));
+        }
+        let end = format!("{}_end", self.tmp());
+        for arm in arms {
+            let mut binds = Vec::new();
+            let test = self.pat_test(&arm.pat, &sn, &st, &mut binds);
+            self.line(match &test {
+                Some(t) => format!("if ({}) {{", bare(t)),
+                None => "{".to_string(),
+            });
+            self.indent += 1;
+            for (local, path) in binds {
+                let n = self.names[local].clone();
+                self.line(format!("{} {n} = {path};", ctype(&self.local_tys[local])));
+                self.line(format!("(void){n};"));
+            }
+            let guarded = match &arm.guard {
+                Some(g) => {
+                    let c = self.cond_value(g);
+                    self.line(format!("if ({}) {{", bare(&c)));
+                    self.indent += 1;
+                    true
+                }
+                None => false,
+            };
+            match &arm.body {
+                HArmBody::Expr(e) => {
+                    self.begin_frame();
+                    let v = self.expr(e);
+                    match &result {
+                        Some(r) => {
+                            let o = self.take(v, ty);
+                            self.line(format!("{r} = {o};"));
+                        }
+                        None if e.ty != Ty::Unit && !e.ty.needs_drop() => self.line(format!("(void)({});", v.c)),
+                        None => {}
+                    }
+                    self.end_frame();
+                }
+                HArmBody::Block(b) => {
+                    self.indent -= 1;
+                    self.block(b, false);
+                    self.indent += 1;
+                }
+            }
+            self.line(format!("goto {end};"));
+            if guarded {
+                self.indent -= 1;
+                self.line("}");
+            }
+            self.indent -= 1;
+            self.line("}");
+        }
+        self.line(format!("{end}:;"));
+        let depth = self.scopes.len() - 1;
+        self.release_scopes_from(depth);
+        self.scopes.pop();
+
+        match result {
+            Some(r) => {
+                if ty.needs_drop() {
+                    self.pend(&r, ty);
+                }
+                V { c: r, owned: ty.needs_drop() }
+            }
+            None => V::plain("/* nothing */"),
+        }
+    }
+
+    /// The C condition under which `p` matches the value at `path` (`None`:
+    /// always), collecting the names it binds as (local, C path).
+    fn pat_test(&mut self, p: &HPat, path: &str, ty: &Ty, binds: &mut Vec<(LocalId, String)>) -> Option<String> {
+        match p {
+            HPat::Wild => None,
+            HPat::Bind(local) => {
+                binds.push((*local, path.to_string()));
+                None
+            }
+            HPat::Int(v) => Some(format!("({path} == INT64_C({v}))")),
+            HPat::Range { lo, hi, inclusive } => {
+                let op = if *inclusive { "<=" } else { "<" };
+                Some(format!("({path} >= INT64_C({lo}) && {path} {op} INT64_C({hi}))"))
+            }
+            HPat::Bool(true) => Some(path.to_string()),
+            HPat::Bool(false) => Some(format!("(!{path})")),
+            HPat::Str(s) => {
+                let lit = self.str_lit(s);
+                Some(format!("fc_str_eq({path}, {lit})"))
+            }
+            HPat::Or(alts) => {
+                let mut parts = Vec::new();
+                for a in alts {
+                    parts.push(self.pat_test(a, path, ty, binds)?);
+                }
+                Some(format!("({})", parts.join(" || ")))
+            }
+            HPat::Variant { tag, fields } => {
+                let (Ty::Record(r) | Ty::Sum(r)) = ty else { unreachable!("checker matches variants to their type") };
+                let prog = self.prog;
+                let t = &prog.types[r.id];
+                let v = &t.variants[*tag];
+                let mut conds = Vec::new();
+                if t.sum {
+                    conds.push(format!("{path}.tag == {tag}u"));
+                }
+                for (fi, sub) in fields {
+                    let (fname, fty) = &v.fields[*fi];
+                    let sub_path = format!("{path}.{}", record::field_path(t, v, fname));
+                    if let Some(c) = self.pat_test(sub, &sub_path, fty, binds) {
+                        conds.push(c);
+                    }
+                }
+                match conds.len() {
+                    0 => None,
+                    1 => Some(conds.pop().unwrap()),
+                    _ => Some(format!("({})", conds.join(" && "))),
+                }
+            }
+        }
+    }
+}

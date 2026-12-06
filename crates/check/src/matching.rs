@@ -1,0 +1,388 @@
+//! `match`: patterns, arm types, and the exhaustiveness and reachability
+//! checks.
+//!
+//! Both checks ask one question (Maranget, "Warnings for pattern
+//! matching"): is a pattern *useful* after some rows, i.e. does it match a
+//! value none of them match? An arm is unreachable if its pattern isn't
+//! useful after the arms above it; a `match` is exhaustive if `_` isn't
+//! useful after all of them. Guarded arms are skipped as rows, since their
+//! guard may fail.
+
+use super::*;
+use fastc_syntax::ast::{ArmBody, Pat, PatKind};
+
+impl Checker<'_> {
+    pub(crate) fn match_expr(&mut self, cx: &mut FnCx, scrut: &Expr, arms: &[ast::Arm], expected: Option<&Ty>, span: Span) -> (HExprKind, Ty) {
+        let s = self.expr(cx, scrut, None);
+        let sty = s.ty.clone();
+        if sty == Ty::Unit {
+            self.err(scrut.span, "this returns nothing, so there is nothing to match", "");
+        }
+        // With a `{ block }` arm the match is a statement; otherwise every
+        // arm gives a value of one type.
+        let statement = arms.iter().any(|a| matches!(a.body, ArmBody::Block(_)));
+        let mut ty: Option<Ty> = statement.then_some(Ty::Unit);
+        let mut rows: Vec<HPat> = Vec::new();
+        let mut harms = Vec::new();
+        // A pattern with an error says nothing reliable about coverage.
+        let mut sound = !sty.has_error();
+        for arm in arms {
+            cx.scopes.push(Vec::new());
+            let before = self.diags.len();
+            let pat = self.pattern(cx, &arm.pat, &sty);
+            sound &= self.diags.len() == before;
+            if sound && !self.useful(&rows, &pat, &sty) {
+                self.err(arm.pat.span, "this arm can never match", "the arms above already match everything it would; remove it or move it up");
+            }
+            let guard = arm.guard.as_ref().map(|g| self.cond(cx, g));
+            let body = match &arm.body {
+                ArmBody::Block(b) => HArmBody::Block(self.block(cx, b)),
+                ArmBody::Expr(e) if statement => HArmBody::Expr(self.expr(cx, e, None)),
+                ArmBody::Expr(e) => {
+                    let want = ty.clone().or_else(|| expected.cloned());
+                    let v = self.expr(cx, e, want.as_ref());
+                    match &ty {
+                        Some(t) => self.expect_ty(&v.ty, t, e.span, || "every arm of a `match` gives one type".into()),
+                        None if !v.ty.has_error() => ty = Some(v.ty.clone()),
+                        None => {}
+                    }
+                    HArmBody::Expr(v)
+                }
+            };
+            self.pop_scope(cx);
+            if guard.is_none() {
+                rows.push(pat.clone());
+            }
+            harms.push(HArm { pat, guard, body });
+        }
+        if sound && self.useful(&rows, &HPat::Wild, &sty) {
+            let (msg, help) = self.missing(&rows, &sty);
+            self.err(span, msg, help);
+        }
+        (HExprKind::Match { scrut: Box::new(s), arms: harms }, ty.unwrap_or(Ty::Error))
+    }
+
+    // ------------------------------------------------------------ patterns
+
+    fn pattern(&mut self, cx: &mut FnCx, p: &Pat, ty: &Ty) -> HPat {
+        match &p.kind {
+            PatKind::Wild => HPat::Wild,
+            PatKind::Bind(name) => self.bind(cx, name, p.span, ty),
+            PatKind::Int(v) => {
+                self.pattern_ty(p, ty, &Ty::Int, "a number");
+                HPat::Int(*v)
+            }
+            PatKind::Range { lo, hi, inclusive } => {
+                self.pattern_ty(p, ty, &Ty::Int, "a range");
+                if lo > hi || (lo == hi && !inclusive) {
+                    let op = if *inclusive { "..=" } else { ".." };
+                    self.err(p.span, format!("`{lo}{op}{hi}` matches nothing"), "a range goes from low to high; `a..b` stops before `b`");
+                }
+                HPat::Range { lo: *lo, hi: *hi, inclusive: *inclusive }
+            }
+            PatKind::Bool(b) => {
+                self.pattern_ty(p, ty, &Ty::Bool, "a bool");
+                HPat::Bool(*b)
+            }
+            PatKind::Str(s) => {
+                self.pattern_ty(p, ty, &Ty::Str, "a string");
+                HPat::Str(s.clone())
+            }
+            PatKind::Or(alts) => {
+                if let Some(at) = alts.iter().find_map(binds_name) {
+                    self.err(at, "a `|` pattern can't name values", "split it into one arm per alternative");
+                    self.declare_as_error(cx, p);
+                    return HPat::Wild;
+                }
+                HPat::Or(alts.iter().map(|a| self.pattern(cx, a, ty)).collect())
+            }
+            PatKind::Variant { name, fields } => self.variant_pattern(cx, p, name, fields, ty),
+        }
+    }
+
+    /// A name in a pattern: matches anything and names it.
+    fn bind(&mut self, cx: &mut FnCx, name: &str, span: Span, ty: &Ty) -> HPat {
+        if self.lookup(cx, name).is_some() {
+            self.err(
+                span,
+                format!("`{name}` is already declared"),
+                format!("a name in a pattern makes a new variable; to compare with `{name}`, use a guard: `v if v == {name} => …`"),
+            );
+            return HPat::Wild;
+        }
+        HPat::Bind(self.declare(cx, name, span, ty.clone(), LocalKind::Pattern, false))
+    }
+
+    fn pattern_ty(&mut self, p: &Pat, found: &Ty, want: &Ty, what: &str) {
+        if found != want && !found.has_error() {
+            self.err(p.span, format!("{what} can't match {}", found.name()), "");
+        }
+    }
+
+    fn variant_pattern(&mut self, cx: &mut FnCx, p: &Pat, name: &str, fields: &[ast::FieldPat], ty: &Ty) -> HPat {
+        let own = match ty {
+            Ty::Record(r) | Ty::Sum(r) => Some(r.id),
+            _ => None,
+        };
+        let Some(&(id, tag)) = self.ctors.get(name) else {
+            let help = own
+                .and_then(|id| near_match(name, self.types[id].variants.iter().map(|v| v.name.as_str())))
+                .map(|m| format!("did you mean `{m}`?"))
+                .or_else(|| own.filter(|&id| self.types[id].sum).map(|id| format!("{} is one of {}", ty.name(), self.variant_list(id))))
+                .unwrap_or_default();
+            self.err(p.span, format!("`{name}` is not a variant or a record"), help);
+            self.declare_as_error(cx, p);
+            return HPat::Wild;
+        };
+        if own != Some(id) {
+            if !ty.has_error() {
+                let what = if self.types[id].sum { format!("a variant of {}", self.types[id].name) } else { "a record".to_string() };
+                self.err(p.span, format!("`{name}` is {what}, but this is {}", ty.name()), "");
+            }
+            self.declare_as_error(cx, p);
+            return HPat::Wild;
+        }
+        let var = self.types[id].variants[tag].clone();
+        let mut out: Vec<(usize, HPat)> = Vec::new();
+        for f in fields {
+            let Some(fi) = var.fields.iter().position(|(n, _)| *n == f.name) else {
+                let help = near_match(&f.name, var.fields.iter().map(|(n, _)| n.as_str()))
+                    .map(|m| format!("did you mean `{m}`?"))
+                    .unwrap_or_else(|| if var.fields.is_empty() { format!("write `{name}`") } else { format!("{name} has {}", self.field_list(id, tag)) });
+                self.err(f.span, format!("{name} has no field `{}`", f.name), help);
+                continue;
+            };
+            if out.iter().any(|(i, _)| *i == fi) {
+                self.err(f.span, format!("field `{}` is listed twice", f.name), "remove one of them");
+                continue;
+            }
+            let fty = var.fields[fi].1.clone();
+            let sub = match &f.pat {
+                Some(sp) => self.pattern(cx, sp, &fty),
+                None => self.bind(cx, &f.name, f.span, &fty),
+            };
+            out.push((fi, sub));
+        }
+        HPat::Variant { tag, fields: out }
+    }
+
+    /// After an error in a pattern, still declare the names it binds, so
+    /// their uses don't report "not defined" too.
+    fn declare_as_error(&mut self, cx: &mut FnCx, p: &Pat) {
+        let mut names = Vec::new();
+        bound_names(p, &mut names);
+        for (name, span) in names {
+            if !cx.scopes.last().unwrap().iter().any(|&id| cx.locals[id].name == name) {
+                let id = self.declare(cx, &name, span, Ty::Error, LocalKind::Pattern, false);
+                cx.locals[id].used = true;
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ usefulness
+
+    /// Does `p` match some value of type `ty` that no row matches?
+    fn useful(&self, rows: &[HPat], p: &HPat, ty: &Ty) -> bool {
+        let rows: Vec<Vec<HPat>> = rows.iter().map(|r| vec![r.clone()]).collect();
+        self.useful_vec(&rows, std::slice::from_ref(p), std::slice::from_ref(ty))
+    }
+
+    fn useful_vec(&self, rows: &[Vec<HPat>], q: &[HPat], tys: &[Ty]) -> bool {
+        let Some(head) = q.first() else { return rows.is_empty() };
+        match head {
+            HPat::Or(alts) => alts.iter().any(|a| {
+                let mut q2 = vec![a.clone()];
+                q2.extend_from_slice(&q[1..]);
+                self.useful_vec(rows, &q2, tys)
+            }),
+            HPat::Wild | HPat::Bind(_) => {
+                let seen = head_ctors(rows);
+                match self.all_ctors(&tys[0]) {
+                    Some(all) if all.iter().all(|c| seen.contains(c)) => {
+                        all.iter().any(|c| self.useful_vec(&self.specialize(rows, c, &tys[0]), &self.spec_row(q, c, &tys[0]).unwrap(), &self.spec_tys(tys, c)))
+                    }
+                    _ => {
+                        let rest: Vec<Vec<HPat>> = rows.iter().flat_map(|r| expand_or(r)).filter(|r| is_wild(&r[0])).map(|r| r[1..].to_vec()).collect();
+                        self.useful_vec(&rest, &q[1..], &tys[1..])
+                    }
+                }
+            }
+            _ => {
+                let c = ctor_of(head).expect("a constructor pattern");
+                self.useful_vec(&self.specialize(rows, &c, &tys[0]), &self.spec_row(q, &c, &tys[0]).unwrap(), &self.spec_tys(tys, &c))
+            }
+        }
+    }
+
+    /// The rows that can match constructor `c`, with `c`'s fields as new columns.
+    fn specialize(&self, rows: &[Vec<HPat>], c: &Ctor, ty: &Ty) -> Vec<Vec<HPat>> {
+        rows.iter().flat_map(|r| expand_or(r)).filter_map(|r| self.spec_row(&r, c, ty)).collect()
+    }
+
+    fn spec_row(&self, r: &[HPat], c: &Ctor, ty: &Ty) -> Option<Vec<HPat>> {
+        let arity = self.arity(c, ty);
+        let mut out = match &r[0] {
+            HPat::Wild | HPat::Bind(_) => vec![HPat::Wild; arity],
+            HPat::Variant { tag, fields } if *c == Ctor::Tag(*tag) => {
+                let mut cols = vec![HPat::Wild; arity];
+                for (i, p) in fields {
+                    cols[*i] = p.clone();
+                }
+                cols
+            }
+            other if ctor_of(other).as_ref() == Some(c) => Vec::new(),
+            _ => return None,
+        };
+        out.extend_from_slice(&r[1..]);
+        Some(out)
+    }
+
+    fn spec_tys(&self, tys: &[Ty], c: &Ctor) -> Vec<Ty> {
+        let mut out = match (c, &tys[0]) {
+            (Ctor::Tag(t), Ty::Record(r) | Ty::Sum(r)) => self.types[r.id].variants[*t].fields.iter().map(|(_, t)| t.clone()).collect(),
+            _ => Vec::new(),
+        };
+        out.extend_from_slice(&tys[1..]);
+        out
+    }
+
+    fn arity(&self, c: &Ctor, ty: &Ty) -> usize {
+        match (c, ty) {
+            (Ctor::Tag(t), Ty::Record(r) | Ty::Sum(r)) => self.types[r.id].variants[*t].fields.len(),
+            _ => 0,
+        }
+    }
+
+    /// Every constructor of a type with finitely many; `None` for ints and strings.
+    fn all_ctors(&self, ty: &Ty) -> Option<Vec<Ctor>> {
+        match ty {
+            Ty::Bool => Some(vec![Ctor::Bool(false), Ctor::Bool(true)]),
+            Ty::Record(r) | Ty::Sum(r) => Some((0..self.types[r.id].variants.len()).map(Ctor::Tag).collect()),
+            _ => None,
+        }
+    }
+
+    /// The error for a `match` that misses values, naming what to add.
+    fn missing(&self, rows: &[HPat], ty: &Ty) -> (String, String) {
+        let probe = |c: Ctor| -> HPat {
+            match c {
+                Ctor::Tag(tag) => HPat::Variant { tag, fields: Vec::new() },
+                Ctor::Bool(b) => HPat::Bool(b),
+                _ => HPat::Wild,
+            }
+        };
+        let Some(all) = self.all_ctors(ty) else {
+            return (format!("this `match` doesn't handle every {}", ty.name()), "add `_ => …` as the last arm for the rest".into());
+        };
+        let seen = head_ctors(&rows.iter().map(|r| vec![r.clone()]).collect::<Vec<_>>());
+        let mut absent = Vec::new();
+        let mut partial = Vec::new();
+        for c in all {
+            if self.useful(rows, &probe(c.clone()), ty) {
+                let text = self.ctor_text(&c, ty);
+                if seen.contains(&c) {
+                    partial.push(text);
+                } else {
+                    absent.push(text);
+                }
+            }
+        }
+        let list = |xs: &[String]| xs.iter().map(|x| format!("`{x}`")).collect::<Vec<_>>().join(", ");
+        if !absent.is_empty() {
+            let arms = absent.iter().map(|a| format!("`{a} => …`")).collect::<Vec<_>>().join(", ");
+            (format!("this `match` doesn't handle {}", list(&absent)), format!("add {arms}, or `_ => …` for the rest"))
+        } else {
+            (format!("this `match` doesn't handle every {}", list(&partial)), "add an arm for the remaining cases, or `_ => …`".into())
+        }
+    }
+
+    /// How a constructor is written, with its fields as a hint: `Rect(w, h)`.
+    fn ctor_text(&self, c: &Ctor, ty: &Ty) -> String {
+        match (c, ty) {
+            (Ctor::Tag(t), Ty::Record(r) | Ty::Sum(r)) => {
+                let v = &self.types[r.id].variants[*t];
+                if v.fields.is_empty() {
+                    v.name.clone()
+                } else {
+                    format!("{}({})", v.name, v.fields.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", "))
+                }
+            }
+            (Ctor::Bool(b), _) => b.to_string(),
+            _ => "_".into(),
+        }
+    }
+}
+
+/// The head of a pattern, for comparing patterns column by column.
+#[derive(Clone, Debug, PartialEq)]
+enum Ctor {
+    Tag(usize),
+    Bool(bool),
+    Int(i64),
+    Str(String),
+    Range(i64, i64, bool),
+}
+
+fn ctor_of(p: &HPat) -> Option<Ctor> {
+    Some(match p {
+        HPat::Variant { tag, .. } => Ctor::Tag(*tag),
+        HPat::Bool(b) => Ctor::Bool(*b),
+        HPat::Int(v) => Ctor::Int(*v),
+        HPat::Str(s) => Ctor::Str(s.clone()),
+        HPat::Range { lo, hi, inclusive } => Ctor::Range(*lo, *hi, *inclusive),
+        HPat::Wild | HPat::Bind(_) | HPat::Or(_) => return None,
+    })
+}
+
+fn is_wild(p: &HPat) -> bool {
+    matches!(p, HPat::Wild | HPat::Bind(_))
+}
+
+/// A row whose head is `a | b` becomes one row per alternative.
+fn expand_or(r: &[HPat]) -> Vec<Vec<HPat>> {
+    match &r[0] {
+        HPat::Or(alts) => alts
+            .iter()
+            .flat_map(|a| {
+                let mut row = vec![a.clone()];
+                row.extend_from_slice(&r[1..]);
+                expand_or(&row)
+            })
+            .collect(),
+        _ => vec![r.to_vec()],
+    }
+}
+
+fn head_ctors(rows: &[Vec<HPat>]) -> Vec<Ctor> {
+    rows.iter().flat_map(|r| expand_or(r)).filter_map(|r| ctor_of(&r[0])).collect()
+}
+
+/// Every name a pattern binds, with where.
+fn bound_names(p: &Pat, out: &mut Vec<(String, Span)>) {
+    match &p.kind {
+        PatKind::Bind(n) => out.push((n.clone(), p.span)),
+        PatKind::Or(alts) => alts.iter().for_each(|a| bound_names(a, out)),
+        PatKind::Variant { fields, .. } => {
+            for f in fields {
+                match &f.pat {
+                    None => out.push((f.name.clone(), f.span)),
+                    Some(sub) => bound_names(sub, out),
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Where a pattern names a value, if it does.
+fn binds_name(p: &Pat) -> Option<Span> {
+    match &p.kind {
+        PatKind::Bind(_) => Some(p.span),
+        PatKind::Or(alts) => alts.iter().find_map(binds_name),
+        PatKind::Variant { fields, .. } => fields.iter().find_map(|f| match &f.pat {
+            None => Some(f.span),
+            Some(sub) => binds_name(sub),
+        }),
+        _ => None,
+    }
+}

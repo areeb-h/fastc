@@ -137,16 +137,22 @@ static void fmt_plain(FcBuf *b, const FcType *t, const void *val, int prec, bool
         break;
     }
     case FC_T_REC:
-        add_cstr(b, t->name);
+    case FC_T_SUM: {
+        usize n;
+        const char *name;
+        const FcField *f = fc_fields_of(t, val, &n, &name);
+        add_cstr(b, name);
+        if (n == 0) break; /* a variant without fields: just `Red` */
         add_char(b, '(');
-        for (usize i = 0; i < t->nfields; i++) {
+        for (usize i = 0; i < n; i++) {
             if (i) add_cstr(b, ", ");
-            add_cstr(b, t->fields[i].name);
+            add_cstr(b, f[i].name);
             add_cstr(b, ": ");
-            fmt_plain(b, t->fields[i].type, (const char *)val + t->fields[i].offset, prec, true);
+            fmt_plain(b, f[i].type, (const char *)val + f[i].offset, prec, true);
         }
         add_char(b, ')');
         break;
+    }
     }
 }
 

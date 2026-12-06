@@ -207,7 +207,7 @@ destructuring three times in a week (ADR 0046 and 0053).
 ```
 [first, ...rest] = xs            # wrong length panics; use match to branch instead
 (a, b) = pair
-{name, age: years} = person      # with rename
+Person(name, age: years) = person   # fields by name, with rename
 for (i, x) in xs.enumerate() { }
 
 fn status(code: int) -> str = match code {
@@ -218,7 +218,15 @@ fn status(code: int) -> str = match code {
 }
 ```
 
-- `match` must be **exhaustive**, which Helix lacked.
+- `match` must be **exhaustive**, which Helix lacked, and an arm that can never match is an
+  error. Both are one check (Maranget's usefulness), so nested patterns are judged exactly:
+  `Pair(a: true)` and `Pair(a: false)` cover every `Pair`.
+- Variant and record patterns name their fields: `Rect(w, h)` binds `w` and `h`,
+  `Rect(w: width)` renames, `Rect(w: 0.0)` is refused (floats can't be matched exactly; use a
+  guard), and fields left out aren't checked. `Dot` alone matches any `Dot`.
+- A lowercase name in a pattern always makes a new binding, so it can't reuse a name that's
+  already declared; comparing against a variable is a guard: `v if v == limit => …`.
+- Arms go one per line. A `{ block }` arm makes the `match` a statement.
 - Optionals unwrap with `if let u = find(id) { }`, `?.` or `??`.
 - `x == none` is a compile error with a fix: use `if let`, `??` or `match` (Helix ADR 0001's
   "never `== missing`").
@@ -539,7 +547,14 @@ path is made unique first, so `st.xs.push(e)` is O(1) amortized.
 (checked at 50k and 200k): the assignment releases the old `st`, so `xs` is
 unshared again before the push. Field moves (§ "Making it fast",
 point 2) would still save the retain/release pair.
-Next: sum types, `match`, `T?`, `T ! E`.
+
+Sum types and `match` are done. Records and sum types share one table: a
+record is a type with one variant. A sum compiles to a `uint32_t` tag and a
+union of one struct per variant, and its descriptor (`FC_T_SUM`) lists the
+variants, so the runtime's release, retain, equality and printing handle
+both kinds through one helper (`fc_fields_of`). A `match` copies its
+scrutinee once and binds names as views into that copy.
+Next: `T?` and `T ! E`, built on sum types.
 
 ## 16. Open questions
 

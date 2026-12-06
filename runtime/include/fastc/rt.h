@@ -3,13 +3,14 @@
  *
  * Values:
  *   int    -> int64_t          float -> double        bool -> bool
- *   str    -> FcStr *          [T]   -> FcArr *         records -> C structs
+ *   str    -> FcStr *          [T]   -> FcArr *
+ *   records -> C structs        sum types -> C structs: a uint32_t tag, then a union
  *
  * Strings and arrays are reference-counted. The language has value
  * semantics, so every mutation of an array first makes it unique
  * (copy-on-write). Literals are immortal (rc < 0) and never freed.
- * Records are plain structs held by value; copying one retains its
- * reference-counted fields.
+ * Records and sum types are plain structs held by value; copying one
+ * retains its reference-counted fields.
  *
  * Panics go through fc_panic (core.h). Generated code uses #line
  * directives, so __FILE__/__LINE__ are places in the .fc source.
@@ -28,26 +29,36 @@
 
 /* ---------------------------------------------------------------- types */
 
-typedef enum { FC_T_INT, FC_T_FLOAT, FC_T_BOOL, FC_T_STR, FC_T_ARR, FC_T_REC } FcKind;
+typedef enum { FC_T_INT, FC_T_FLOAT, FC_T_BOOL, FC_T_STR, FC_T_ARR, FC_T_REC, FC_T_SUM } FcKind;
 
 typedef struct FcField FcField;
+typedef struct FcVariant FcVariant;
 
 /* Describes a value's layout to the generic operations below. Generated
  * code builds these with designated initializers. */
 typedef struct FcType {
     FcKind kind;
     const struct FcType *elem; /* FC_T_ARR: element type */
-    const char *name;          /* FC_T_REC: */
+    const char *name;          /* FC_T_REC and FC_T_SUM: */
     usize size;
-    usize nfields;
+    usize nfields;             /* FC_T_REC */
     const FcField *fields;
+    usize nvariants;           /* FC_T_SUM: indexed by the tag */
+    const FcVariant *variants;
     bool drop;                 /* has reference-counted parts */
 } FcType;
 
+/* Offsets are from the start of the whole value, also for a variant's fields. */
 struct FcField {
     const char *name;
     usize offset;
     const FcType *type;
+};
+
+struct FcVariant {
+    const char *name;
+    usize nfields;
+    const FcField *fields;
 };
 
 extern const FcType fc_t_int, fc_t_float, fc_t_bool, fc_t_str;
@@ -188,6 +199,9 @@ void  fc_val_release(const FcType *t, const void *slot);
 bool  fc_val_eq(const FcType *t, const void *a, const void *b);
 bool  fc_type_drops(const FcType *t);
 usize fc_type_size(const FcType *t);
+/* The fields a record or sum value holds: a record's own, or those of the
+ * sum's current variant (named in *name). */
+const FcField *fc_fields_of(const FcType *t, const void *slot, usize *n, const char **name);
 
 /* ---------------------------------------------------------------- formatting */
 

@@ -1,0 +1,147 @@
+# Sum types and `match`.
+
+type Shape =
+    Circle(r: float)
+    | Rect(w: float, h: float)
+    | Dot
+
+type Color = Red | Green | Blue
+
+type Token = Num(value: int) | Word(text: str) | Pair(left: Color, right: Color)
+
+type Pen(color: Color, width: int)
+
+type Tree = Leaf(value: int) | Node(kids: [Tree])
+
+fn area(s: Shape) -> float = match s {
+    Circle(r) => 3.0 * r * r
+    Rect(w, h) => w * h
+    Dot => 0.0
+}
+
+fn name(c: Color) -> str = match c {
+    Red => "red"
+    Green => "green"
+    Blue => "blue"
+}
+
+fn status(code: int) -> str = match code {
+    200..300 => "ok"
+    301 | 302 => "redirect"
+    404 => "not found"
+    c if c >= 500 => "server error {c}"
+    _ => "other"
+}
+
+fn describe(t: Token) -> str = match t {
+    Num(value: 0) => "zero"
+    Num(value) if value < 0 => "negative {value}"
+    Num(value) => "number {value}"
+    Word(text: "") => "empty word"
+    Word(text) => "word {text}"
+    Pair(left: Red, right: Red) => "two reds"
+    Pair(left, right: Red) => "{name(left)} then red"
+    Pair(left, right) => "{name(left)} and {name(right)}"
+}
+
+fn first_word(ts: [Token]) -> str {
+    for t in ts {
+        match t {
+            Word(text) if text != "" => {
+                return text
+            }
+            _ => {}
+        }
+    }
+    return "none"
+}
+
+fn sum_tree(t: Tree) -> int {
+    mut total = 0
+    match t {
+        Leaf(value) => {
+            total = value
+        }
+        Node(kids) => {
+            for k in kids {
+                total += sum_tree(k)
+            }
+        }
+    }
+    return total
+}
+
+fn main() {
+    shapes = [Circle(r: 1.0), Rect(w: 2.0, h: 3.0), Dot]
+    for s in shapes {
+        print(s, area(s))
+    }
+    print(Dot == Dot, Circle(r: 1.0) == Circle(r: 1.0), Circle(r: 1.0) == Rect(w: 1.0, h: 1.0))
+
+    for code in [200, 302, 404, 503, 100] {
+        print(status(code))
+    }
+
+    tokens = [Num(value: 0), Num(value: -4), Num(value: 7), Word(text: ""), Word(text: "hi"), Pair(left: Red, right: Red), Pair(left: Blue, right: Red), Pair(left: Green, right: Blue)]
+    for t in tokens {
+        print(describe(t))
+    }
+    print(tokens[4])
+    print(first_word(tokens))
+
+    # A record holding a sum, matched by its fields.
+    pen = Pen(color: Green, width: 2)
+    print(pen)
+    match pen {
+        Pen(color: Red) => print("red pen")
+        Pen(width) => print("pen of width {width}")
+    }
+
+    # Bools: both cases listed, so no `_` is needed.
+    for b in [true, false] {
+        print(match b {
+            true => "yes"
+            false => "no"
+        })
+    }
+
+    # A sum that holds an array of itself.
+    tree = Node(kids: [Leaf(value: 1), Node(kids: [Leaf(value: 2), Leaf(value: 3)])])
+    print(tree)
+    print(sum_tree(tree))
+
+    # Changing the matched variable inside an arm: the bound name keeps the old value.
+    mut cur = Word(text: "before")
+    match cur {
+        Word(text) => {
+            cur = Num(value: 1)
+            print(text, cur)
+        }
+        _ => {}
+    }
+
+    # Sums in an array, changed in place.
+    mut ts: [Token] = []
+    ts.push(Word(text: "a"))
+    ts.push(Num(value: 2))
+    ts[0] = Word(text: "b")
+    print(ts)
+
+    # `break` and `continue` from inside an arm.
+    mut total = 0
+    for t in tokens {
+        match t {
+            Num(value) if value < 0 => {
+                continue
+            }
+            Num(value) => {
+                total += value
+            }
+            Word(text: "hi") => {
+                break
+            }
+            _ => {}
+        }
+    }
+    print(total)
+}

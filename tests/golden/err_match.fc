@@ -1,0 +1,70 @@
+type Shape = Circle(r: float) | Rect(w: float, h: float) | Dot
+type Color = Red | Green | Blue
+type List = Empty | Cons(head: int, tail: List)
+type Shade = Red | Dark
+type Mode = fast | Slow
+type Pair(a: bool, b: bool)
+
+fn missing_variant(s: Shape) -> float = match s {
+    Circle(r) => r
+    Dot => 0.0
+}
+
+fn partial(p: Pair) -> int = match p {
+    Pair(a: true) => 1
+    Pair(b: true) => 2
+}
+
+fn nested_ok(p: Pair) -> int = match p {
+    Pair(a: true) => 1
+    Pair(a: false) => 2
+}
+
+fn unreachable(c: Color) -> int = match c {
+    _ => 0
+    Red => 1
+}
+
+fn ints(n: int) -> str = match n {
+    0 => "zero"
+    1..10 => "small"
+}
+
+fn main() {
+    s = Circle(r: 1.0)
+    print(s.r)
+    c = Circle
+    d = Dot()
+    e = Circle(...s, r: 2.0)
+    x = 3
+    print(match x {
+        x => 1
+    })
+    print(match s {
+        Circle(r) | Rect(w: r) => r
+        _ => 0.0
+    })
+    col = Green
+    print(match col {
+        Circle(r) => r
+        _ => 0.0
+    })
+    print(match col {
+        Rd => 1
+        _ => 2
+    })
+    print(match col {
+        Green => 1
+        Blue => "two"
+        _ => 3
+    })
+    print(match 5 {
+        5..1 => 0
+        "five" => 1
+        _ => 2
+    })
+    match s {
+        Circle(r) => print("circle")
+        _ => print("other")
+    }
+}

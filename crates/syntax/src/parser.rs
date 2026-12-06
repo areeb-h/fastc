@@ -7,6 +7,8 @@ use crate::ast::*;
 use crate::diag::{Diagnostic, Span};
 use crate::lexer::{lex, Kw, StrPiece, Sym, Tok, Token};
 
+mod pat;
+
 pub fn parse(src: &str) -> (Program, Vec<Diagnostic>) {
     let (toks, mut diags) = lex(src, 0);
     let mut p = Parser { toks, pos: 0, diags: Vec::new() };
@@ -241,9 +243,8 @@ impl Parser {
     fn type_decl(&mut self) -> PResult<TypeDecl> {
         let start = self.bump().span; // type
         let (name, name_span) = self.ident("a type name")?;
-        if self.is_sym(Sym::Eq) {
-            let span = self.span();
-            return self.error(span, "sum types (`type T = A | B`) aren't supported yet", "they come next in milestone 2; for now declare a record: `type T(field: int)`");
+        if self.eat_sym(Sym::Eq) {
+            return self.sum_decl(start, name, name_span);
         }
         if self.is_sym(Sym::LBrace) {
             let span = self.span();
@@ -252,7 +253,36 @@ impl Parser {
         self.expect_sym(Sym::LParen, "after the type name")?;
         let fields = self.params("field")?;
         let end = self.expect_sym(Sym::RParen, "to close the field list")?;
-        Ok(TypeDecl { name, name_span, fields, span: start.to(end) })
+        Ok(TypeDecl { name, name_span, body: TypeBody::Record(fields), span: start.to(end) })
+    }
+
+    /// After `type Name =`: `A(x: int) | B | C(…)`, which may continue on
+    /// lines that start with `|`.
+    fn sum_decl(&mut self, start: Span, name: String, name_span: Span) -> PResult<TypeDecl> {
+        self.skip_newlines();
+        let mut variants = Vec::new();
+        loop {
+            let (vname, vspan) = self.ident("a variant name")?;
+            let fields = if self.eat_sym(Sym::LParen) {
+                let f = self.params("field")?;
+                self.expect_sym(Sym::RParen, "to close the field list")?;
+                if f.is_empty() {
+                    return self.error(vspan.to(self.prev_span()), format!("`{vname}()` has no fields"), format!("write `{vname}` without parentheses"));
+                }
+                f
+            } else {
+                Vec::new()
+            };
+            variants.push(Variant { name: vname, span: vspan, fields });
+            if self.is_sym(Sym::Comma) {
+                let span = self.span();
+                return self.error(span, "variants are separated by `|`", format!("write `type {name} = A | B`"));
+            }
+            if !self.eat_sym(Sym::Bar) {
+                break;
+            }
+        }
+        Ok(TypeDecl { name, name_span, body: TypeBody::Sum(variants), span: start.to(self.prev_span()) })
     }
 
     fn type_expr(&mut self) -> PResult<TypeExpr> {
@@ -629,6 +659,7 @@ impl Parser {
                 self.expect_sym(Sym::RBracket, "to close the array")?;
                 ExprKind::Array(items)
             }
+            Tok::Kw(Kw::Match) => return self.match_expr(),
             Tok::Kw(Kw::If) => {
                 self.bump();
                 let cond = self.expr()?;
@@ -758,6 +789,6 @@ pub fn sym_text(s: Sym) -> &'static str {
         Comma => ",", Dot => ".", DotDot => "..", DotDotEq => "..=", Ellipsis => "...", Colon => ":", Arrow => "->", FatArrow => "=>",
         Eq => "=", EqEq => "==", NotEq => "!=", Lt => "<", Le => "<=", Gt => ">", Ge => ">=",
         Plus => "+", Minus => "-", Star => "*", Slash => "/", SlashSlash => "//", Percent => "%",
-        PlusEq => "+=", MinusEq => "-=", StarEq => "*=", SlashEq => "/=",
+        PlusEq => "+=", MinusEq => "-=", StarEq => "*=", SlashEq => "/=", Bar => "|",
     }
 }

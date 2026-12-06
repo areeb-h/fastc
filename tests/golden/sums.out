@@ -1,0 +1,28 @@
+Circle(r: 1.0) 3.0
+Rect(w: 2.0, h: 3.0) 6.0
+Dot 0.0
+true true false
+ok
+redirect
+not found
+server error 503
+other
+zero
+negative -4
+number 7
+empty word
+word hi
+two reds
+blue then red
+green and blue
+Word(text: "hi")
+hi
+Pen(color: Green, width: 2)
+pen of width 2
+yes
+no
+Node(kids: [Leaf(value: 1), Node(kids: [Leaf(value: 2), Leaf(value: 3)])])
+6
+before Num(value: 1)
+[Word(text: "b"), Num(value: 2)]
+7

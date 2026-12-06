@@ -1,125 +1,44 @@
-//! Records: declarations, construction, field access, and places (the
-//! targets of assignment and of `push`/`pop`).
+//! Building values of user types, field access, and places (the targets
+//! of assignment and of `push`/`pop`).
 
 use super::*;
 use crate::call::methods_of;
 
 impl Checker<'_> {
-    /// Declares every record before functions are resolved, so types can be
-    /// used in any order.
-    pub(crate) fn collect_types(&mut self, prog: &ast::Program) {
-        let mut decls: Vec<&ast::TypeDecl> = Vec::new();
-        for t in &prog.types {
-            if !t.name.starts_with(|c: char| c.is_ascii_uppercase()) {
-                let mut fixed = t.name.clone();
-                fixed[..1].make_ascii_uppercase();
-                self.err(t.name_span, "type names start with an uppercase letter", format!("write `type {fixed}(…)`"));
-            }
-            if self.types.contains_key(&t.name) {
-                self.err(t.name_span, format!("`{}` is declared twice", t.name), "rename one of them");
-                continue;
-            }
-            self.types.insert(t.name.clone(), decls.len());
-            decls.push(t);
-        }
-
-        // Which records hold reference-counted parts, decided before any
-        // field type is built (field types carry the answer).
-        let mut drop = vec![false; decls.len()];
-        loop {
-            let mut changed = false;
-            for (i, t) in decls.iter().enumerate() {
-                if !drop[i] && t.fields.iter().any(|f| self.drops_syntactically(&f.ty, &drop)) {
-                    drop[i] = true;
-                    changed = true;
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
-        self.rec_drop = drop;
-        self.rec_names = decls.iter().map(|t| t.name.clone()).collect();
-
-        for t in &decls {
-            if t.fields.is_empty() {
-                self.err(t.name_span, format!("`{}` has no fields", t.name), "a record needs at least one field");
-            }
-            let mut fields: Vec<(String, Ty)> = Vec::new();
-            for f in &t.fields {
-                if fields.iter().any(|(n, _)| *n == f.name) {
-                    self.err(f.span, format!("field `{}` appears twice", f.name), "remove one of them");
-                }
-                let ty = self.resolve_type(&f.ty);
-                fields.push((f.name.clone(), ty));
-            }
-            let id = self.records.len();
-            self.records.push(HRecord { name: t.name.clone(), fields, drop: self.rec_drop[id] });
-        }
-
-        // A record can't contain itself by value: it would be infinitely
-        // large. Through an array is fine.
-        for (i, t) in decls.iter().enumerate() {
-            if self.contains_by_value(i, i, &mut vec![false; decls.len()]) {
-                self.err(
-                    t.name_span,
-                    format!("`{}` contains itself, so it would be infinitely large", t.name),
-                    format!("hold it in an array instead, like `items: [{}]`", t.name),
-                );
-            }
-        }
-    }
-
-    fn drops_syntactically(&self, t: &TypeExpr, drop: &[bool]) -> bool {
-        match t {
-            TypeExpr::Array(..) => true,
-            TypeExpr::Name(n, _) => n == "str" || self.types.get(n).is_some_and(|&id| drop[id]),
-        }
-    }
-
-    fn contains_by_value(&self, from: usize, target: usize, seen: &mut Vec<bool>) -> bool {
-        for (_, ty) in &self.records[from].fields {
-            if let Ty::Record(r) = ty {
-                if r.id == target {
-                    return true;
-                }
-                if !seen[r.id] {
-                    seen[r.id] = true;
-                    if self.contains_by_value(r.id, target, seen) {
-                        return true;
-                    }
-                }
-            }
-        }
-        false
-    }
-
-    pub(crate) fn rec_ty(&self, id: usize) -> Ty {
-        Ty::Record(RecTy { id, name: self.rec_names[id].clone(), drop: self.rec_drop[id] })
-    }
-
-    fn field_list(&self, id: usize) -> String {
-        self.records[id].fields.iter().map(|(n, _)| format!("`{n}`")).collect::<Vec<_>>().join(", ")
-    }
-
     // ------------------------------------------------------------ construction
 
-    /// `Point(x: 1.0, y: 2.0)` or `Point(...p, y: 5.0)`.
-    pub(crate) fn construct(&mut self, cx: &mut FnCx, id: usize, args: &[ast::Arg], span: Span) -> (HExprKind, Ty) {
+    /// `Point(x: 1.0, y: 2.0)`, `Point(...p, y: 5.0)`, or a variant like
+    /// `Circle(r: 1.0)`.
+    pub(crate) fn construct(&mut self, cx: &mut FnCx, id: usize, tag: usize, args: &[ast::Arg], span: Span) -> (HExprKind, Ty) {
         let err = (HExprKind::Int(0), Ty::Error);
-        let ty = self.rec_ty(id);
-        let rec = self.records[id].clone();
+        let ty = self.user_ty(id);
+        let sum = self.types[id].sum;
+        let var = self.types[id].variants[tag].clone();
+        let name = var.name.clone();
+        if sum && var.fields.is_empty() {
+            for a in args {
+                self.expr(cx, &a.value, None);
+            }
+            self.err(span, format!("`{name}` has no fields"), format!("write `{name}` without parentheses"));
+            return err;
+        }
         let mut spread = None;
-        let mut given = vec![false; rec.fields.len()];
+        let mut given = vec![false; var.fields.len()];
         let mut fields = Vec::new();
         let mut ok = true;
         let mut unnamed = false; // reported once per call
         for (k, a) in args.iter().enumerate() {
             if a.spread {
+                if sum {
+                    self.expr(cx, &a.value, None);
+                    self.err(a.value.span, "`...` copies the fields of a record", format!("`{name}` is a variant of {}: list its fields", ty.name()));
+                    ok = false;
+                    continue;
+                }
                 let v = self.expr(cx, &a.value, Some(&ty));
-                self.expect_ty(&v.ty, &ty, a.value.span, || format!("`...` copies the fields of another {}", rec.name));
+                self.expect_ty(&v.ty, &ty, a.value.span, || format!("`...` copies the fields of another {name}"));
                 if k != 0 {
-                    self.err(a.value.span, "`...` must come first", format!("write `{}(...value, field: …)`", rec.name));
+                    self.err(a.value.span, "`...` must come first", format!("write `{name}(...value, field: …)`"));
                     ok = false;
                 }
                 spread = Some(Box::new(v));
@@ -128,25 +47,25 @@ impl Checker<'_> {
             let Some((label, lspan)) = &a.label else {
                 self.expr(cx, &a.value, None);
                 if !unnamed {
-                    let example = rec.fields.iter().map(|(n, _)| format!("{n}: …")).collect::<Vec<_>>().join(", ");
-                    self.err(a.value.span, format!("{} fields are given by name", rec.name), format!("write `{}({example})`", rec.name));
+                    let example = var.fields.iter().map(|(n, _)| format!("{n}: …")).collect::<Vec<_>>().join(", ");
+                    self.err(a.value.span, format!("{name} fields are given by name"), format!("write `{name}({example})`"));
                 }
                 unnamed = true;
                 ok = false;
                 continue;
             };
-            let Some(fi) = rec.fields.iter().position(|(n, _)| n == label) else {
+            let Some(fi) = var.fields.iter().position(|(n, _)| n == label) else {
                 self.expr(cx, &a.value, None);
-                let help = near_match(label, rec.fields.iter().map(|(n, _)| n.as_str()))
+                let help = near_match(label, var.fields.iter().map(|(n, _)| n.as_str()))
                     .map(|m| format!("did you mean `{m}`?"))
-                    .unwrap_or_else(|| format!("{} has {}", rec.name, self.field_list(id)));
-                self.err(*lspan, format!("{} has no field `{label}`", rec.name), help);
+                    .unwrap_or_else(|| format!("{name} has {}", self.field_list(id, tag)));
+                self.err(*lspan, format!("{name} has no field `{label}`"), help);
                 ok = false;
                 continue;
             };
-            let fty = rec.fields[fi].1.clone();
+            let fty = var.fields[fi].1.clone();
             let v = self.expr(cx, &a.value, Some(&fty));
-            self.expect_ty(&v.ty, &fty, a.value.span, || format!("field `{label}` of {}", rec.name));
+            self.expect_ty(&v.ty, &fty, a.value.span, || format!("field `{label}` of {name}"));
             if given[fi] {
                 self.err(*lspan, format!("field `{label}` is given twice"), "remove one of them");
                 ok = false;
@@ -154,18 +73,35 @@ impl Checker<'_> {
             given[fi] = true;
             fields.push((fi, v));
         }
-        let missing: Vec<&str> = rec.fields.iter().zip(&given).filter(|(_, &g)| !g).map(|((n, _), _)| n.as_str()).collect();
+        let missing: Vec<&str> = var.fields.iter().zip(&given).filter(|(_, &g)| !g).map(|((n, _), _)| n.as_str()).collect();
         if spread.is_none() && !missing.is_empty() && ok {
             let s = if missing.len() == 1 { "" } else { "s" };
             let list = missing.iter().map(|m| format!("`{m}`")).collect::<Vec<_>>().join(", ");
             let add = missing.iter().map(|m| format!("{m}: …")).collect::<Vec<_>>().join(", ");
-            self.err(span, format!("{} is missing field{s} {list}", rec.name), format!("add `{add}`"));
+            self.err(span, format!("{name} is missing field{s} {list}"), format!("add `{add}`"));
             ok = false;
         }
         if !ok {
             return err;
         }
-        (HExprKind::Record { spread, fields }, ty)
+        if sum {
+            (HExprKind::Variant { tag, fields }, ty)
+        } else {
+            (HExprKind::Record { spread, fields }, ty)
+        }
+    }
+
+    /// A constructor named without parentheses: a variant with no fields,
+    /// like `Red`. `None` when `name` is no constructor.
+    pub(crate) fn bare_ctor(&mut self, name: &str, span: Span) -> Option<(HExprKind, Ty)> {
+        let &(id, tag) = self.ctors.get(name)?;
+        let var = &self.types[id].variants[tag];
+        if self.types[id].sum && var.fields.is_empty() {
+            return Some((HExprKind::Variant { tag, fields: Vec::new() }, self.user_ty(id)));
+        }
+        let example = var.fields.iter().map(|(n, _)| format!("{n}: …")).collect::<Vec<_>>().join(", ");
+        self.err(span, format!("`{name}` needs its fields"), format!("write `{name}({example})`"));
+        Some((HExprKind::Int(0), Ty::Error))
     }
 
     // ------------------------------------------------------------ fields
@@ -183,18 +119,23 @@ impl Checker<'_> {
         match ty {
             Ty::Error => None,
             Ty::Record(r) => {
-                let rec = &self.records[r.id];
-                if let Some(i) = rec.fields.iter().position(|(n, _)| n == name) {
-                    return Some((i, rec.fields[i].1.clone()));
+                let fields = self.types[r.id].fields();
+                if let Some(i) = fields.iter().position(|(n, _)| n == name) {
+                    return Some((i, fields[i].1.clone()));
                 }
                 let help = if self.fn_index.contains_key(name) {
                     format!("`{name}` is a function: write `.{name}()`")
                 } else {
-                    near_match(name, rec.fields.iter().map(|(n, _)| n.as_str()))
+                    near_match(name, fields.iter().map(|(n, _)| n.as_str()))
                         .map(|m| format!("did you mean `{m}`?"))
-                        .unwrap_or_else(|| format!("{} has {}", r.name, self.field_list(r.id)))
+                        .unwrap_or_else(|| format!("{} has {}", r.name, self.field_list(r.id, 0)))
                 };
                 self.err(span, format!("{} has no field `{name}`", r.name), help);
+                None
+            }
+            Ty::Sum(r) => {
+                let list = self.variant_list(r.id);
+                self.err(span, format!("{} has no field `{name}`: it's one of {list}", r.name), "use `match` to get at the fields of each variant");
                 None
             }
             other => {

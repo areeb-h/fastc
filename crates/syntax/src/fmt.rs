@@ -10,32 +10,50 @@ use crate::lexer::{lex, Sym, Tok};
 pub fn format(src: &str) -> String {
     let (toks, _) = lex(src, 0);
 
-    // For every line: bracket depth at its start, and whether it begins
-    // with a closer, a `.` continuation, or sits inside a raw string.
+    // For every line: its indent level, and whether it sits inside a raw
+    // string. The level counts the lines that opened brackets still open
+    // here, so `print(match x {` indents its body once, not twice. A line
+    // that starts with closers is level with the line that opened them. A
+    // line continuing the one above (starting with `.` or `|`, or after a
+    // line ending in `=`) goes one deeper.
     let line_starts: Vec<usize> = std::iter::once(0)
         .chain(src.match_indices('\n').map(|(i, _)| i + 1))
         .collect();
     let n = line_starts.len();
-    let mut depth_at = vec![0i32; n];
-    let mut first_tok: Vec<Option<Tok>> = vec![None; n];
+    let mut level = vec![0i32; n];
     let mut in_string = vec![false; n];
 
     let line_of = |pos: usize| match line_starts.binary_search(&pos) {
         Ok(i) => i,
         Err(i) => i - 1,
     };
+    // Number of distinct lines among the open brackets (pushed in line order).
+    let open_lines = |stack: &[usize]| stack.iter().enumerate().filter(|(i, l)| *i == 0 || stack[i - 1] != **l).count() as i32;
 
-    let mut depth = 0i32;
+    let mut stack: Vec<usize> = Vec::new(); // line of each open bracket
+    let mut prev_last: Option<Tok> = None; // last token of the previous code line
     let mut ti = 0;
     for line in 0..n {
         let start = line_starts[line];
         let end = line_starts.get(line + 1).copied().unwrap_or(src.len());
-        depth_at[line] = depth;
+        let mut first: Option<Tok> = None;
+        let mut last: Option<Tok> = None;
+        let mut leading_closers = 0;
+        let mut only_closers = true;
+        let at_start = stack.clone();
         while ti < toks.len() && (toks[ti].span.start as usize) < end {
             let t = &toks[ti];
             let ts = t.span.start as usize;
-            if ts >= start && first_tok[line].is_none() && t.tok != Tok::Newline && t.tok != Tok::Eof {
-                first_tok[line] = Some(t.tok.clone());
+            if ts >= start && t.tok != Tok::Newline && t.tok != Tok::Eof {
+                if first.is_none() {
+                    first = Some(t.tok.clone());
+                }
+                last = Some(t.tok.clone());
+                if only_closers && matches!(t.tok, Tok::Sym(Sym::RParen | Sym::RBracket | Sym::RBrace)) {
+                    leading_closers += 1;
+                } else {
+                    only_closers = false;
+                }
             }
             if let Tok::Str(_) = t.tok {
                 let last = line_of((t.span.end as usize).saturating_sub(1));
@@ -45,12 +63,22 @@ pub fn format(src: &str) -> String {
                 }
             }
             match t.tok {
-                Tok::Sym(Sym::LParen | Sym::LBracket | Sym::LBrace) => depth += 1,
-                Tok::Sym(Sym::RParen | Sym::RBracket | Sym::RBrace) => depth = (depth - 1).max(0),
+                Tok::Sym(Sym::LParen | Sym::LBracket | Sym::LBrace) => stack.push(line_of(ts)),
+                Tok::Sym(Sym::RParen | Sym::RBracket | Sym::RBrace) => {
+                    stack.pop();
+                }
                 _ => {}
             }
             ti += 1;
         }
+        let Some(first) = first else {
+            level[line] = open_lines(&at_start); // a comment-only line
+            continue;
+        };
+        let still_open = &at_start[..at_start.len().saturating_sub(leading_closers)];
+        let continues = matches!(first, Tok::Sym(Sym::Dot | Sym::Bar)) || prev_last == Some(Tok::Sym(Sym::Eq));
+        level[line] = open_lines(still_open) + continues as i32;
+        prev_last = last;
     }
 
     let mut out = String::with_capacity(src.len());
@@ -74,12 +102,7 @@ pub fn format(src: &str) -> String {
             continue;
         }
         blank_run = 0;
-        let mut level = depth_at[line];
-        match &first_tok[line] {
-            Some(Tok::Sym(Sym::RParen | Sym::RBracket | Sym::RBrace)) => level -= 1,
-            Some(Tok::Sym(Sym::Dot)) => level += 1,
-            _ => {}
-        }
+        let level = level[line];
         for _ in 0..level.max(0) {
             out.push_str("    ");
         }

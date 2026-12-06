@@ -112,6 +112,8 @@ impl Gen<'_> {
             HExprKind::Push(place, x) => self.place_push(place, x),
             HExprKind::Pop(place) => self.place_pop(place, &e.ty),
             HExprKind::Record { spread, fields } => self.record_value(&e.ty, spread.as_deref(), fields),
+            HExprKind::Variant { tag, fields } => self.variant_value(&e.ty, *tag, fields),
+            HExprKind::Match { scrut, arms } => self.match_value(&e.ty, scrut, arms),
             HExprKind::Field(base, i) => self.field_value(base, *i),
             HExprKind::Index { arr, index, from_end } => {
                 let a = self.expr(arr);

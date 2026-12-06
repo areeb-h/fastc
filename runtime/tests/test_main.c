@@ -190,6 +190,46 @@ static void test_records(void) {
     fc_val_release(&pet_t, &a);
 }
 
+/* A sum type as the compiler lays it out:
+ * type Note = Plain(text: str) | Count(n: int) | Empty */
+typedef struct { uint32_t tag; union { struct { FcStr *text; } plain; struct { i64 n; } count; } u; } Note;
+static const FcField plain_fields[] = { { "text", offsetof(Note, u.plain.text), &fc_t_str } };
+static const FcField count_fields[] = { { "n", offsetof(Note, u.count.n), &fc_t_int } };
+static const FcVariant note_variants[] = {
+    { "Plain", 1, plain_fields },
+    { "Count", 1, count_fields },
+    { "Empty", 0, NULL },
+};
+static const FcType note_t = { .kind = FC_T_SUM, .name = "Note", .size = sizeof(Note),
+                               .nvariants = 3, .variants = note_variants, .drop = true };
+
+static void test_sums(void) {
+    Note p = { 0 };
+    p.u.plain.text = fc_str_new("hi", 2);
+    Note c = { .tag = 1 };
+    c.u.count.n = 7;
+    Note e = { .tag = 2 };
+    CHECK(fmt_is(&note_t, &p, NULL, "Plain(text: \"hi\")"));
+    CHECK(fmt_is(&note_t, &c, NULL, "Count(n: 7)"));
+    CHECK(fmt_is(&note_t, &e, NULL, "Empty"));
+
+    Note q = p;                     /* retain touches only the live variant */
+    fc_val_retain(&note_t, &q);
+    CHECK(p.u.plain.text->h.rc == 2);
+    CHECK(fc_val_eq(&note_t, &p, &q));
+    CHECK(!fc_val_eq(&note_t, &p, &c));  /* different variants */
+    Note c2 = { .tag = 1 };
+    c2.u.count.n = 8;
+    CHECK(!fc_val_eq(&note_t, &c, &c2)); /* same variant, different field */
+    CHECK(fc_val_eq(&note_t, &e, &e));
+
+    fc_val_release(&note_t, &q);
+    fc_val_release(&note_t, &c);    /* no-ops: nothing counted */
+    fc_val_release(&note_t, &e);
+    CHECK(p.u.plain.text->h.rc == 1);
+    fc_val_release(&note_t, &p);
+}
+
 int main(void) {
     fc_rt_init(true);
     RUN(test_panic);
@@ -197,6 +237,7 @@ int main(void) {
     RUN(test_format);
     RUN(test_arrays);
     RUN(test_records);
+    RUN(test_sums);
     printf("%d checks, %d failures\n", checks, failures);
     return fc_rt_finish(failures ? 1 : 0);
 }

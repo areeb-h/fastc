@@ -5,8 +5,8 @@ use super::*;
 impl Checker<'_> {
     pub(crate) fn call(&mut self, cx: &mut FnCx, name: &str, name_span: Span, args: &[ast::Arg], span: Span) -> (HExprKind, Ty) {
         let err = (HExprKind::Int(0), Ty::Error);
-        if let Some(&id) = self.types.get(name) {
-            return self.construct(cx, id, args, span);
+        if let Some(&(id, tag)) = self.ctors.get(name) {
+            return self.construct(cx, id, tag, args, span);
         }
         let mut by_position = true;
         for a in args.iter().filter(|a| a.spread || a.label.is_some()) {

@@ -12,16 +12,17 @@ pub enum Ty {
     Str,
     Unit,
     Array(Box<Ty>),
-    Record(RecTy),
+    Record(TyRef),
+    Sum(TyRef),
     /// Produced after an error was already reported; suppresses cascades.
     /// Never reaches code generation and has no surface syntax.
     Error,
 }
 
-/// A record type: an index into `HProgram::records`, with the facts code
-/// generation needs carried along.
+/// A user type (record or sum): an index into `HProgram::types`, with the
+/// facts code generation needs carried along.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct RecTy {
+pub struct TyRef {
     pub id: usize,
     pub name: String,
     /// Has reference-counted parts (a `str`, an array, or such a record).
@@ -34,7 +35,7 @@ impl Ty {
     pub fn needs_drop(&self) -> bool {
         match self {
             Ty::Str | Ty::Array(_) => true,
-            Ty::Record(r) => r.drop,
+            Ty::Record(r) | Ty::Sum(r) => r.drop,
             _ => false,
         }
     }
@@ -46,7 +47,7 @@ impl Ty {
             Ty::Str => "str".into(),
             Ty::Unit => "nothing".into(),
             Ty::Array(t) => format!("[{}]", t.name()),
-            Ty::Record(r) => r.name.clone(),
+            Ty::Record(r) | Ty::Sum(r) => r.name.clone(),
             Ty::Error => "?".into(),
         }
     }
@@ -66,6 +67,8 @@ pub enum LocalKind {
     Param,
     Var,
     LoopVar,
+    /// Named by a `match` pattern.
+    Pattern,
 }
 
 #[derive(Clone, Debug)]
@@ -79,15 +82,31 @@ pub struct Local {
 #[derive(Clone, Debug)]
 pub struct HProgram {
     pub fns: Vec<HFn>,
-    pub records: Vec<HRecord>,
+    pub types: Vec<HType>,
     pub main: usize,
 }
 
+/// A record is a type with one variant, named like the type; a sum type
+/// has one or more. The variant index is the tag.
 #[derive(Clone, Debug)]
-pub struct HRecord {
+pub struct HType {
+    pub name: String,
+    pub sum: bool,
+    pub variants: Vec<HVariant>,
+    pub drop: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct HVariant {
     pub name: String,
     pub fields: Vec<(String, Ty)>,
-    pub drop: bool,
+}
+
+impl HType {
+    /// A record's fields.
+    pub fn fields(&self) -> &[(String, Ty)] {
+        &self.variants[0].fields
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -216,9 +235,40 @@ pub enum HExprKind {
     /// A record value. `fields` are (field index, value) in source order;
     /// fields not listed are copied from `spread`.
     Record { spread: Option<Box<HExpr>>, fields: Vec<(usize, HExpr)> },
+    /// A sum type value: variant `tag` with every field, in source order.
+    Variant { tag: usize, fields: Vec<(usize, HExpr)> },
+    Match { scrut: Box<HExpr>, arms: Vec<HArm> },
     Field(Box<HExpr>, usize),
     Index { arr: Box<HExpr>, index: Box<HExpr>, from_end: bool },
     IfElse(Box<HExpr>, Box<HExpr>, Box<HExpr>),
+}
+
+#[derive(Clone, Debug)]
+pub struct HArm {
+    pub pat: HPat,
+    pub guard: Option<HExpr>,
+    pub body: HArmBody,
+}
+
+#[derive(Clone, Debug)]
+pub enum HArmBody {
+    Expr(HExpr),
+    Block(HBlock),
+}
+
+/// A pattern, checked against the scrutinee's type.
+#[derive(Clone, Debug)]
+pub enum HPat {
+    Wild,
+    Bind(LocalId),
+    Int(i64),
+    /// `lo <= x < hi`, or `lo <= x <= hi` when inclusive.
+    Range { lo: i64, hi: i64, inclusive: bool },
+    Bool(bool),
+    Str(String),
+    /// Variant `tag` (0 for a record), with patterns for the listed fields.
+    Variant { tag: usize, fields: Vec<(usize, HPat)> },
+    Or(Vec<HPat>),
 }
 
 #[derive(Clone, Debug)]

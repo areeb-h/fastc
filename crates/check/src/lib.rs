@@ -14,8 +14,10 @@ pub mod hir;
 
 mod call;
 mod expr;
+mod matching;
 mod record;
 mod stmt;
+mod types;
 
 use std::collections::HashMap;
 
@@ -30,10 +32,12 @@ pub fn check(prog: &ast::Program, file: &SourceFile) -> Result<HProgram, Vec<Dia
         file,
         sigs: Vec::new(),
         fn_index: HashMap::new(),
-        types: HashMap::new(),
-        rec_names: Vec::new(),
-        rec_drop: Vec::new(),
-        records: Vec::new(),
+        type_ids: HashMap::new(),
+        ctors: HashMap::new(),
+        type_names: Vec::new(),
+        type_drop: Vec::new(),
+        type_sum: Vec::new(),
+        types: Vec::new(),
         diags: Vec::new(),
     };
     c.collect_types(prog);
@@ -63,7 +67,7 @@ pub fn check(prog: &ast::Program, file: &SourceFile) -> Result<HProgram, Vec<Dia
         }
     };
     if c.diags.is_empty() {
-        Ok(HProgram { fns, records: c.records, main })
+        Ok(HProgram { fns, types: c.types, main })
     } else {
         c.diags.sort_by_key(|d| d.span.start);
         Err(c.diags)
@@ -79,11 +83,15 @@ struct Checker<'a> {
     file: &'a SourceFile,
     sigs: Vec<Sig>,
     fn_index: HashMap<String, usize>,
-    /// Record name -> index into `records`.
-    types: HashMap<String, usize>,
-    rec_names: Vec<String>,
-    rec_drop: Vec<bool>,
-    records: Vec<HRecord>,
+    /// Type name -> index into `types`.
+    type_ids: HashMap<String, usize>,
+    /// Constructor name (a record's name, or a variant's) -> (type, tag).
+    ctors: HashMap<String, (usize, usize)>,
+    // Known before `types` is filled, since field types refer to them.
+    type_names: Vec<String>,
+    type_drop: Vec<bool>,
+    type_sum: Vec<bool>,
+    types: Vec<HType>,
     diags: Vec<Diagnostic>,
 }
 
@@ -144,7 +152,7 @@ impl<'a> Checker<'a> {
                 "float" => Ty::Float,
                 "bool" => Ty::Bool,
                 "str" => Ty::Str,
-                other if self.types.contains_key(other) => self.rec_ty(self.types[other]),
+                other if self.type_ids.contains_key(other) => self.user_ty(self.type_ids[other]),
                 other => {
                     let help = match other {
                         "string" | "String" => "the string type is `str`".to_string(),
@@ -154,7 +162,11 @@ impl<'a> Checker<'a> {
                         "boolean" | "Bool" => "use `bool`".to_string(),
                         "void" | "None" | "unit" | "Unit" | "()" => "leave out `-> …` for a function that returns nothing".to_string(),
                         "Array" | "Vec" | "list" | "List" => "arrays are written `[T]`, like `[int]`".to_string(),
-                        _ => near_match(other, BUILTIN_TYPES.iter().copied().chain(self.rec_names.iter().map(|s| s.as_str())))
+                        _ if self.ctors.contains_key(other) => {
+                            let (id, _) = self.ctors[other];
+                            format!("`{other}` is a variant of `{}`; use that type", self.type_names[id])
+                        }
+                        _ => near_match(other, BUILTIN_TYPES.iter().copied().chain(self.type_names.iter().map(|s| s.as_str())))
                             .map(|m| format!("did you mean `{m}`?"))
                             .unwrap_or_default(),
                     };
@@ -231,7 +243,12 @@ impl<'a> Checker<'a> {
             let l = &cx.locals[id];
             if !l.used && !l.name.starts_with('_') && l.kind != LocalKind::Param {
                 let (span, name) = (l.span, l.name.clone());
-                self.err(span, format!("`{name}` is never used"), format!("remove it, or rename it to `_{name}` to keep it"));
+                let help = if l.kind == LocalKind::Pattern {
+                    "leave it out of the pattern, or write `_` in its place".to_string()
+                } else {
+                    format!("remove it, or rename it to `_{name}` to keep it")
+                };
+                self.err(span, format!("`{name}` is never used"), help);
             }
         }
     }

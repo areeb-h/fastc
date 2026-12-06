@@ -12,10 +12,27 @@ pub use parser::parse;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lexer::{lex, Tok};
+    use crate::lexer::{lex, StrPiece, Tok};
 
+    /// Tokens without positions: interpolation holes record where they
+    /// start, which moves when indentation changes.
     fn toks(src: &str) -> Vec<Tok> {
-        lex(src, 0).0.into_iter().map(|t| t.tok).collect()
+        lex(src, 0)
+            .0
+            .into_iter()
+            .map(|t| match t.tok {
+                Tok::Str(pieces) => Tok::Str(
+                    pieces
+                        .into_iter()
+                        .map(|p| match p {
+                            StrPiece::Hole { src, .. } => StrPiece::Hole { src, offset: 0 },
+                            lit => lit,
+                        })
+                        .collect(),
+                ),
+                other => other,
+            })
+            .collect()
     }
 
     #[test]
@@ -52,6 +69,14 @@ mod tests {
         let src = "fn main() {\nx = 1\n   if x > 0 {\nprint(x)\n}\n\n\n\n}\n";
         let once = fmt::format(src);
         assert_eq!(once, "fn main() {\n    x = 1\n    if x > 0 {\n        print(x)\n    }\n\n}\n");
+        assert_eq!(fmt::format(&once), once);
+    }
+
+    #[test]
+    fn fmt_indents_once_per_line_and_continuations() {
+        let src = "type T =\nA(x: int)\n| B\n\nfn f(b: bool) -> str = print(match b {\ntrue => \"y\"\nfalse => \"n\"\n})\n";
+        let once = fmt::format(src);
+        assert_eq!(once, "type T =\n    A(x: int)\n    | B\n\nfn f(b: bool) -> str = print(match b {\n    true => \"y\"\n    false => \"n\"\n})\n");
         assert_eq!(fmt::format(&once), once);
     }
 
