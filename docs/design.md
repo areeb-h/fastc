@@ -1,0 +1,503 @@
+# fastc language — design (draft 1)
+
+Status: **proposal for review**. Nothing here is implemented. Working name **fastc**, file
+extension `.fc`. Compiler written in **Rust**; generated code is C; the runtime is the C
+library already in this repo.
+
+Draft 1 is draft 0 rebuilt after a full read of Helix: its 65 ADRs, reference, audit and
+sweep findings, memory and performance docs, `emit_rust`, tooling and agent studies. Every
+rule taken from Helix cites where Helix learned it, so the reasoning isn't lost. §14 lists
+what was deliberately left behind.
+
+---
+
+## 0. The pitch
+
+A language that **reads like Helix, checks like Rust, and runs like C.**
+
+- **No memory code.** No `free`, lifetimes, `&` or `Box`. Values behave like values, the
+  compiler inserts reference counting, and it frees each value at its last use.
+- **One semantics.** There is a single compiler to C, with no interpreter, VM or JIT that
+  have to agree. Helix's largest bug class (three engines disagreeing) can't happen.
+- **Fully static.** Every type is checked before the program runs, and there is no `Unknown`
+  escape hatch. Missing values, errors and `match` cases are all checked.
+- **No undefined behaviour, ever.** Every failure is a clean panic with file:line, never a
+  segfault, a SIGFPE or silent C UB.
+
+```
+## Most common words in a text.
+## >>> top_words("b a b", n: 1)
+## [("b", 2)]
+fn top_words(text: str, n: int) -> [(str, int)] {
+    mut counts: {str: int} = {}
+    for w in text.words() { counts[w.lower()] += 1 }
+    counts.pairs().sort_by(p => (-p.1, p.0)).take(n)
+}
+
+type Shape = Circle(r: float) | Rect(w: float, h: float)
+
+fn area(s: Shape) -> float = match s {
+    Circle(r)  => PI * r * r
+    Rect(w, h) => w * h
+}
+
+fn load(path: str) -> Config ! IoError | ParseError {
+    text = fs.read(path)?
+    port = text.field("port")?.to_int()?
+    Config(port: port, debug: port == 8080 and not is_prod())
+}
+
+## Count words in a file.
+fn main(path: str, top: int = 10) {          # parameters become the CLI; this comment is --help
+    text = fs.read(path) catch e => exit("cannot read {path}: {e}")
+    for (word, count) in top_words(text, n: top) {
+        print("{count:>6}  {word}")
+    }
+}
+```
+
+## 1. Goals, each with a check that can fail
+
+From Helix: *a claim without a measurement is a claim nobody checked*, and *a guard that has
+never been seen to fail is itself just a claim*. Every gate below is demonstrated to go red by
+breaking the thing it guards before we trust it.
+
+| Goal | Check |
+|---|---|
+| C speed everywhere | Helix's `bench/kernels` k1–k9 ported. Output must be byte-identical to C, allocator and huge-page settings matched, and `%CPU` reported. Target: ≤ 1.5× C on every kernel, including k7 wordcount. |
+| Linear accumulation | **n vs 4n complexity tests** on the four shapes that were quadratic in Helix: bare accumulator, collection in a record field, dict in a record field, string built in a field. The ratio must be about 4, not 16. |
+| No leaks | Every test and example runs under `Tracker`. One leaked byte fails the build. |
+| No UB | Generated C is compiled with `-Wall -Wextra -Werror` and run under ASan + UBSan. Any report is a compiler bug. |
+| Never crash on bad input | A "stranger" fuzzer (like Helix's `scripts/stranger.py`) feeds malformed programs. The compiler must never crash, must be deterministic, and must always produce a diagnostic. |
+| Small output | Hello world < 50 KB stripped. |
+
+**Not goals for v1:** classes and inheritance, exceptions, macros, `async`/`await`, implicit
+conversions, operator overloading, `null`, a garbage collector, a REPL, auto-parallelism,
+`-ffast-math`.
+
+## 2. Syntax
+
+**Kept from Helix**, already validated there with evidence (Stefik; Helix
+`docs/syntax-and-dx.md`):
+
+- words instead of symbols: `and` / `or` / `not`, and `if … then … else` as an expression
+- no truthiness: conditions must be `bool`
+- `#` comments, and `##` doc comments with `>>>` doctests
+- no semicolons, but explicit braces (Helix rejected significant indentation for copy-paste safety)
+- immutable by default, `mut` to opt in
+- methods always take `()`
+- one verb per concept, with no aliases: `count()`, never also `len()`/`length()` (Helix ADR 0005 §4)
+
+Typing a symbol from another language is a compile error that names the fix. For example,
+`&&` gets "use `and`" (Helix ADR 0062).
+
+```
+x = 42                    # immutable, inferred int
+mut total = 0             # mutable
+name: str = "Ada"         # optional annotation
+
+label = if x > 10 then "big" else "small"
+for i in 0..10 { }        # half-open: 0 to 9
+for i in 0..=10 { }       # inclusive
+while total < 100 { total += 7 }
+```
+
+**Binding rule:**
+
+- `name = value` declares `name` if it isn't in scope, and assigns if it's a `mut` binding in
+  scope.
+- Assigning to an immutable binding in scope is an error, so there's no accidental shadowing.
+- Unused bindings are errors (prefix `_` to keep one), so a typo like `totl = 1` can't slip
+  through.
+
+**Top-level names are resolved order-independently and per file.** Declarations can appear in
+any order. Helix ADR 0027 learned that "when does a shadow take effect" splits engines.
+
+**Strings:**
+
+- `"hi {name}"`, with format specs `"{x:.2}"` and `"{n:>6}"`, and `{{` for a literal brace.
+- Raw strings `"""…"""` (for regex and paths).
+- **No string `+`**: build strings with interpolation or `join`. That keeps string building
+  linear, as in Helix.
+
+## 3. Types
+
+| Type | Meaning |
+|---|---|
+| `int` | i64. `+ - *` **panic on overflow**; `+% -% *%` wrap explicitly. Helix wrapped silently and its own audit flagged it (audit #4, AGENTS footgun 2). |
+| `float` | f64, IEEE. |
+| `i8`…`u64`, `f32` | Exact widths for C interop. No implicit conversions: `x.to(i32)` checks the range, `x.wrap(i32)` truncates. |
+| `bool`, `byte`, `str` | `str` is immutable UTF-8 stored in one allocation (header plus bytes, small strings inline). Helix's k7 spent 80% of its time in `Rc<String>`'s double allocation. |
+| `[T]`, `{K: V}`, `(A, B)` | Array, map, tuple. Maps iterate in **insertion order**, deterministically (Helix ADR 0020). |
+| `T?` | Optional. `none` is the absent value. |
+| `T ! E` | Result (§6). |
+| `fn(A) -> B` | Function. Every lambda has its own type and is specialized at the call (§7). |
+| `Never` | Type of `panic`/`exit`. It disappears when combined with another type, so `x ?? panic("…")` has `x`'s type. |
+
+**Numbers:** these are Helix's final rules, after its reversals.
+
+- `/` **always** returns a float, and is IEEE: `1/0` is `inf` (Helix ADR 0048).
+- `//` is integer division and `%` is the remainder, both **euclidean**. An integer divide by
+  zero panics.
+- `MIN // -1`, out-of-range float-to-int conversions and shifts of 64 or more are checked.
+  They're undefined behaviour in C, so we never emit them unchecked.
+- Ordering has **one comparator** shared by `<`, `sort`, `min` and `max`:
+  - tuples compare lexicographically, which gives multi-key sorts: `sort_by(p => (p.team, -p.score))`;
+  - `sort` puts NaN last regardless of sign;
+  - `<` with a NaN operand panics, because that's the one place a NaN silently becomes a wrong
+    answer (Helix ADR 0025, 0036);
+  - `bool` and arrays are not orderable.
+
+**User types are nominal**, and every type has a writable name from the day it exists. Helix's
+`Unknown` grew each time a type was added without one.
+
+```
+type Point(x: float, y: float)                              # record
+type Shape = Circle(r: float) | Rect(w: float, h: float)    # sum type
+type Pair[A, B](left: A, right: B)                          # generic, [] not <>
+
+p = Point(x: 1.0, y: 2.0)
+q = Point(...p, y: 5.0)        # spread; a field given twice is a compile error
+```
+
+**Inference** is local and bidirectional, as in Helix's checker, so errors point at the actual
+mismatch rather than at a distant unification failure. Function parameters and exported
+return types are written out; everything inside a body is inferred.
+
+## 4. Functions and methods
+
+```
+fn add(a: int, b: int) -> int { a + b }
+fn square(x: int) -> int = x * x
+
+fn price(base: float) -> float = base * (1.0 + rate)
+    where rate = 0.2                         # `where` on expression bodies (Helix ADR 0035)
+
+fn greet(name: str, greeting: str = "hello") { print("{greeting}, {name}") }
+greet("Ada", greeting: "hi")                 # named arguments work everywhere: fns, methods, builtins, across modules
+
+evens = xs.filter(it % 2 == 0)               # `it`: exactly one implicit parameter
+totals = xs.reduce(0, (acc, x) => acc + x)   # two or more parameters are always named (Helix ADR 0005 §2)
+```
+
+**Method calls on any function (UFCS), resolved by the receiver's type, never by name.** Helix
+learned this the hard way in ADR 0045. `x.f(a)` resolves in this fixed order:
+
+1. a method of `x`'s type;
+2. a function-valued field of `x`;
+3. a free function `f(x, a)`.
+
+UFCS *is* the pipe, so there's no `|>`. A dot always means a real module or a real method (Helix ADR 0017).
+
+**Mutation is explicit at both ends**, since values never alias:
+
+```
+fn add_all(mut xs: [int], ys: [int]) { for y in ys { xs.push(y) } }
+add_all(mut nums, [3, 4])
+```
+
+**`fn main(...)` is the CLI.** Its parameters become flags and arguments, and its doc comment
+becomes `--help` (Helix ADR 0037).
+
+## 5. Patterns and `match`
+
+A pattern looks like the literal it matches. The full form ships on day one: Helix grew
+destructuring three times in a week (ADR 0046 and 0053).
+
+```
+[first, ...rest] = xs            # wrong length panics; use match to branch instead
+(a, b) = pair
+{name, age: years} = person      # with rename
+for (i, x) in xs.enumerate() { }
+
+fn status(code: int) -> str = match code {
+    200..300        => "ok"            # half-open range patterns, so bands tile
+    301 | 302       => "redirect"
+    c if c >= 500   => "server error"
+    _               => "other"
+}
+```
+
+- `match` must be **exhaustive**, which Helix lacked.
+- Optionals unwrap with `if let u = find(id) { }`, `?.` or `??`.
+- `x == none` is a compile error with a fix: use `if let`, `??` or `match` (Helix ADR 0001's
+  "never `== missing`").
+
+**Indexing:**
+
+- `xs[i]` is bounds-checked.
+- Negative indices are allowed **only as literals** (`xs[-1]`), so a variable index never pays
+  for a sign branch.
+- Slices are `xs[1..3]` and `xs[..-1]`, using the same half-open ranges as loops and patterns.
+
+## 6. Errors
+
+Helix's `try` caught *every* runtime error as a `{ok, value, error}` string record. Its own
+ADR 0004 wanted `Result` and `?` and never shipped them. We ship them.
+
+**Expected failures are typed values:**
+
+```
+type ParseError(line: int, msg: str)
+type IoError = NotFound(path: str) | Denied(path: str)
+
+fn read_port(path: str) -> int ! IoError | ParseError {
+    n = fs.read(path)?.trim().to_int()?
+    if n < 1 or n > 65535 { return ParseError(line: 1, msg: "port out of range") }
+    n
+}
+
+port = read_port("app.conf") catch 8080
+port = read_port("app.conf") catch e => match e {
+    NotFound(_) => 8080
+    other       => panic("bad config: {other}")
+}
+```
+
+- `-> T ! E1 | E2` names the error set. `-> T !` infers it, which is allowed only for
+  non-exported functions.
+- Ignoring a `T ! E` result is a compile error.
+
+**Bugs panic.** Out-of-bounds, overflow, `panic(msg)` and broken invariants stop the program
+(or the task) with file:line, plus a `help:` line when there's a known fix. A panic can't be
+caught.
+
+## 7. Memory model
+
+### The rule
+
+**Every value behaves as if copied on assignment, passing and return.** There are no
+references in the language.
+
+### Making it fast: Perceus, plus the fixes Helix's history demands
+
+Helix's root performance problem was that it had no last-use analysis. The final read of a
+binding cloned its `Rc`, so `acc.concat([x])` copied every time, and 256k appends took 6.6 s
+(Helix ADR 0029). Pattern-matching fixes covered some shapes and missed others. A dict in a
+record field still took **71 s** at 128k. We solve it at the root:
+
+1. **Precise reference counting with move on last use** (Perceus, from Koka). Values are freed
+   right after their last use, deterministically, with no GC.
+2. **Drop specialization and field moves.** When a uniquely-owned record is updated
+   (`st = State(...st, xs: st.xs.push(e))`), its fields are *moved* out instead of copied, so
+   the inner collection stays unique and is updated in place. Without this we'd reproduce
+   Helix's 71 s cliff, so it's a gate (§1), not an optimization.
+3. **Borrow inference.** Read-only parameters cost no count changes. Aliasing must still be
+   seen: in `xs.push(xs)` the argument holds a count, so the push copies. This case has a
+   dedicated sanitizer test.
+4. **Reuse.** A value with one owner is mutated in place, so `push` in a loop is amortized O(1).
+5. **Escape analysis.** Values that never leave a function live on the stack or in a per-call arena.
+6. **Specialize higher-order functions on the lambda.** Helix measured passing a function as a
+   value at **72×** slower than inlining it (ADR 0026), and a C function pointer won't inline.
+   Each lambda has its own type and `map(xs, f)` is monomorphized per lambda.
+7. **Fuse** pure `map`/`filter`/`reduce` chains into one loop in the IR, with no intermediate
+   arrays. Helix measured 25–270× and flat memory (`vectorized-kernels.md`), and gcc can't do
+   this across heap arrays.
+
+### No cycles, as a written invariant
+
+With value semantics, a value can only contain values that already existed when it was built,
+so the heap is always a DAG and reference counting frees everything.
+
+**Invariant: the runtime never shares a mutable buffer between two logical values.** Helix's
+only cycle leaks came from an optimization that broke exactly this (shared append buffers
+behind `RefCell`; `d.insert("self", d)` went 103 → 375 MB). Any future optimization that
+shares buffers needs an ADR and a reachability guard.
+
+### Robustness (Helix ADR 0024: "a total runtime, no host panics")
+
+- **Iterative free.** Drop code uses a worklist, never recursion, so freeing a million-deep
+  list can't overflow the stack. Helix hit this (`src/deep.rs`).
+- Stack overflow becomes a clean panic (guard page plus handler), not a segfault.
+- Collection growth is checked against a size cap and panics cleanly instead of aborting.
+- Printing, equality and hashing over shared sub-values are linear, not exponential, in DAG
+  sharing.
+- The allocator is chosen and configured deliberately, and benchmark claims state it. Helix
+  found a 10× mimalloc cliff at 512 KiB, and a 4.4× huge-page effect that had faked a "beats C"
+  result.
+- Floats are reproducible: `-ffp-contract=off`, never `-ffast-math`.
+
+Graph-shaped data (trees with parent links, entity graphs) uses `Pool[T]` with
+generation-checked handles. That comes after v1.
+
+## 8. Effects (what code is allowed to touch)
+
+Helix's capability sandbox labels every builtin with an effect (`fs.read`, `fs.write`, `net`,
+`process`, `env`), and `helix effects` reports what a program can reach. A compiler can check
+this statically instead:
+
+- The compiler **infers** each function's effects from its call graph. `fastc effects app.fc`
+  prints them, with the call path that causes each one.
+- A signature can **declare** them, `fn load(p: str) -> Config ! IoError uses fs.read`, and the
+  compiler holds the body to that.
+- `fn main() uses fs.read, net` sets the **ceiling** for the whole program. A dependency that
+  quietly opens a socket is then a compile error, not a surprise.
+- Calling C is the loud effect `ffi`, because the guarantee ends at the C boundary.
+- Effect polymorphism for higher-order functions (`map` has whatever effects `f` has) is
+  inferred and never written by users.
+- Output, clock and randomness are effects but not authority, so they're never gated (as in
+  Helix).
+
+Inference and `fastc effects` arrive in M4. Declarations and ceilings are designed now so that
+adding them later doesn't break signatures.
+
+## 9. Concurrency
+
+Nothing aliases, so tasks can't race. That's the guarantee Rust gets from `Send`/`Sync` and
+lifetimes, here falling out of value semantics.
+
+```
+pages = par for url in urls { http.get(url)? }    # structured: all tasks finish here
+t = spawn crunch(chunk); result = t.wait()
+(tx, rx) = channel[str]()
+```
+
+- **Sharing is marked at run time, at the boundary** (as in Lean 4). When a value crosses
+  `spawn`/`par`, its object graph is flagged shared once, and only flagged objects use atomic
+  counts. That's simpler and more reliable than proving it statically through generics and
+  closures. Cost: one branch on each decrement, measured on k7 before we accept it.
+- Parallelism is always explicit, never automatic. Helix's numeric kernels were memory-bound,
+  and its one "win" over C used 4× the CPU.
+- No `async` colouring. v1 runs tasks on a thread pool.
+
+## 10. Modules, packages, C interop
+
+From Helix ADRs 0013, 0019 and 0040, nearly unchanged:
+
+- `import a.b.c` maps to `a/b/c.fc`. Imports use identifier segments only, so they can't escape
+  the project. `import geometry.{Shape, area}` checks the names at the import and says when a
+  name exists but is private.
+- **Private by default; `export` to expose.**
+- **Modules contain definitions only.** Importing never runs code; only the entry file has side effects.
+- `fastc.toml` plus a generated lockfile. Resolution happens at `add`, never at install;
+  `sync` and `verify` only fetch and check sha256. Packages are **source only, with no build
+  scripts**. The hash, not TLS, is the trust boundary.
+- Workspaces (one level) come later.
+
+**C interop** is the day-one ecosystem: SQLite, libpq, zlib, BLAS and so on.
+
+```
+extern "sqlite3.h" { fn sqlite3_libversion() -> cstr }
+```
+
+- Raw pointers exist only in `unsafe { }` and `extern`.
+- `export fn … with c` emits a C header, so fastc code drops into C projects.
+
+## 11. Tooling: one binary, and every question answerable by it
+
+| Command | Notes (Helix origin) |
+|---|---|
+| `fastc run app.fc` | Compiles to a cache, then runs. The `.fc` may be omitted; it's appended, never substituted. |
+| `fastc build -o app` | Native binary. `--debug` links `Tracker` and adds ASan/UBSan. |
+| `fastc check [--json]` | The fast front-end loop. JSON from day one, for editors and agents. |
+| `fastc fmt` | **Token-based**: re-emits the source bytes and changes only whitespace. No options, no `fmt: off`. Formats files that don't parse. Property test: `lex(fmt(s)) == lex(s)` (Helix `src/fmt.rs`). |
+| `fastc test` | Runs `*_test.fc`, `fn test_*` and `##` `>>>` doctests. A test file that asserts nothing fails. |
+| `fastc doc`, `describe`, `search` | Every public name has a signature, one sentence, a CI-executed example, and `notes` for surprises. `search` matches what a function *does* ("repeated header" finds `get_all`). A guard test fails if any builtin lacks an entry. |
+| `fastc effects` | §8. |
+| `fastc new/add/sync/verify` | §10. |
+| `fastc run --watch` | Re-checks on save; a failed check keeps the old build running. |
+| `fastc explain-c fn` | Shows the C emitted for a function, replacing Helix's `jit-explain`. |
+| LSP | v1.x. It's a thin layer once `check --json` and `describe` exist. |
+| `record` / `replay` | Post-v1: tape every effect call for deterministic crash replay (Helix black box). |
+
+**Diagnostics** follow Helix's `src/error.rs` and `src/suggest.rs`:
+
+```
+error: `sum` is not a function
+  --> stats.fc:2:7
+2 | print(sum(xs))
+  |       ^
+help: `sum` is a method: `xs.sum()`
+```
+
+- Format: `error:`, then location, then the source line with a caret, then **at most one**
+  `help:` line, and no help line at all when there's no hint.
+- Suggestions apply three rules in order:
+  1. a table of other languages' spellings (`null`/`nil`/`None` → `none`, `&&` → `and`,
+     `println` → `print`);
+  2. function ↔ method crossings;
+  3. near matches within one edit, with **no fallback**. A wrong suggestion is worse than none:
+     Helix's `nil` once suggested `pi`.
+- All message text lives in **one table**, so fixing a message is one edit, not 41.
+
+**Made for agents** (Helix ADR 0062): fresh agents build real programs with only the binary and
+`AGENTS.md`, and every mistake they make is treated as a defect. Fix it at the most reliable
+level:
+
+1. make the guess work;
+2. refuse it with the fix;
+3. lint it.
+
+Documentation is the last resort. `AGENTS.md` examples are compiled in CI.
+
+## 12. The compiler (Rust)
+
+```
+crates/
+  syntax/    lexer, parser (lossless CST, error-tolerant), formatter
+  check/     name resolution, bidirectional type inference, exhaustiveness, effects
+  ir/        typed IR; desugaring of every derived form into one core
+  opt/       Perceus RC insertion, borrow/reuse/escape, lambda specialization, fusion
+  emit_c/    C emission with #line directives back to .fc sources
+  cli/       the `fastc` binary (§11)
+runtime/     the C library in this repo today (allocators, Tracker, arena, str, vec, map, panics)
+```
+
+- **One core, many spellings desugared.** `where`, `do`, spread, ranges, `it`, `sort_by` and
+  `for` all lower to a small core IR before any analysis. Helix's rule, with the reason it
+  exists: every "two spellings, one concept" eventually diverged.
+- The runtime gains RC/copy-on-write strings, arrays and insertion-ordered maps, plus
+  iterative drop and size caps. The existing `Vec`/`Map`/`Str`/`Tracker`/arena are the starting point.
+- Generated C is readable, keeps source names, and maps back to `.fc` lines through `#line`,
+  so gdb and sanitizer reports point at your code.
+
+## 13. Process gates, from day one
+
+Helix built these after being burned. We start with them:
+
+1. **One gate script** (`scripts/gate.sh`) with checked exit codes, run before every commit,
+   and the same script in CI. Helix's CI was red on 4 of 6 jobs for two months and nobody saw it.
+2. **Every fix ships with a regression test seen failing on the old build.**
+3. **Golden outputs are written by hand**, never blessed from the compiler's own output. An
+   oracle that shares code with the thing it checks is blind ("all three engines agree because
+   all three are equally wrong").
+4. **Differential testing** across `-O0`/`-O2` and gcc/clang. There's no second engine. If a
+   reference interpreter is ever added, it's a test oracle only.
+5. **Stranger fuzzing** with a never-crash oracle, plus "generated C is warning-free".
+6. **ADRs** (`docs/adr/`) for every semantic decision. **Semantics are settled before
+   shipping**: Helix changed `/`, `std` and bare-name resolution after release.
+7. **A deprecation path** exists before 1.0, so wrong behaviour can be fixed without silent breakage.
+8. **Release notes are a program**: each claim in them is executed before tagging.
+9. Benchmarks have a single source of truth for numbers. Docs quote it and nothing else.
+
+## 14. Left behind from Helix, and why
+
+| Helix feature | Decision |
+|---|---|
+| Tree-walker + VM + JIT, `test --engines` | **Gone.** One compiler means one semantics. This removes Helix's biggest bug class. |
+| `missing` with three-valued logic (`missing + 1 = missing`) | Replaced by checked `T?`. Kleene `==` needed an AGENTS warning and a second equality relation. |
+| `try` catching all runtime errors as strings | Replaced by typed `T ! E`, `?` and `catch`; bugs panic. |
+| `Unknown` / permissive gradual typing | **Gone.** It weakened with every new type. |
+| Silent integer wrapping | Checked arithmetic, with explicit wrapping ops. |
+| Implicit `acc` in `reduce`, `let … in`, `@col` sigil, predicates-as-values in core | Gone. Library territory or redundant. |
+| Load-time constant folding, call-site re-typing, automatic memoization | Gone. Static types plus gcc cover these, and memoization was audit bug #1. |
+| Auto-parallel kernels, explicit SIMD | Gone. Parallelism is explicit; vectorization is left to gcc. |
+| DataFrames, tensors/autodiff, bio formats, Postgres/SQLite drivers, HTTP server, Python bridge, UI apps/markup, charts, mobile OS, `emit rust` | **Not in the compiler.** Libraries later, via packages or C. Helix's own adoption review: "depth on ONE focus area"; the compiler binary is the language and its tools, nothing else. |
+
+## 15. Milestones
+
+| | Scope | Exit check |
+|---|---|---|
+| **M1: core** | Cargo workspace; lexer, parser, `fmt`; `int`/`float`/`bool`/`str`; functions, `if`/`while`/`for`/ranges, arrays, `print`, interpolation; emit C; `run`, `build`, `check --json`; gate script | Hand-written goldens pass; leak, ASan and warning gates green; fib and loop benchmarks ≤ 1.2× C |
+| **M2: data** | records, spread, sum types, exhaustive `match`, destructuring, `T?`, `T ! E`, maps, tuples, built-in generics, diagnostics with suggestions, `test` and doctests | wordfreq ported; the four n-vs-4n accumulation tests are linear |
+| **M3: speed** | borrow, reuse, escape, lambda specialization, fusion, string SSO | Helix kernels k1–k9 ≤ 1.5× C |
+| **M4: scale** | modules, packages, user generics, `extern`/`export`, effects inference, `doc`/`describe`/`search` | A real program using SQLite through `extern`; `fastc effects` correct on examples |
+| **M5: concurrency** | `spawn`, `par for`, channels, shared marking | TSan clean; parallel kernels beat single-threaded C on wall time *and* report CPU |
+
+## 16. Open questions
+
+1. **Name**: keep `fastc` or rename?
+2. **`/` on two ints returns a float** (Helix's rule; `//` for integer division). That's
+   clearer for newcomers but surprising to C programmers. Keep it?
+3. **Relation to Helix**: a separate language, or eventually Helix's compiled backend? The
+   overlapping syntax makes the second possible.
