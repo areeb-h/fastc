@@ -1,0 +1,10 @@
+# A loop whose range runs past the end panics at the first bad index, after
+# doing the work before it, as if every index were checked.
+fn main() {
+    xs = [1, 2, 3]
+    mut total = 0
+    for i in 0..5 {
+        total += xs[i]
+        print(total)
+    }
+}

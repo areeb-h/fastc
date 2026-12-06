@@ -1,0 +1,16 @@
+# Sum of |p[i] - p[j]| over all pairs of 15k points (Helix kernel k4).
+
+fn main() {
+    n = 15000
+    mut pts: [int] = []
+    for i in 0..n {
+        pts.push(i * 2654435761 % 1000)
+    }
+    mut total = 0
+    for i in 0..n {
+        for j in i + 1..n {
+            total += (pts[i] - pts[j]).abs()
+        }
+    }
+    print(total)
+}

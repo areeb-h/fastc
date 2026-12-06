@@ -6,7 +6,9 @@
  * block. Every check is O(1) per call.
  *
  * Allocation failure panics, so results are never NULL (except for size 0).
- * New memory is always zeroed.
+ * New memory from fc_alloc and fc_realloc is zeroed. fc_grow leaves it as
+ * it is, for buffers whose length says which bytes are written: zeroing a
+ * large block touches every page once more for nothing.
  */
 #ifndef FASTC_ALLOC_H
 #define FASTC_ALLOC_H
@@ -30,6 +32,8 @@ extern const FcAlloc fc_heap;
 void *fc_alloc(FcAlloc a, usize size);
 void *fc_realloc(FcAlloc a, void *old, usize old_size, usize new_size);
 void  fc_free(FcAlloc a, void *ptr, usize size);
+/* fc_realloc without zeroing; old may be NULL. */
+void *fc_grow(FcAlloc a, void *old, usize old_size, usize new_size);
 
 typedef struct FcTrackNode FcTrackNode;
 

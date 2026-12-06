@@ -129,12 +129,35 @@ panic at tests/golden/panic_bounds.fc:4: index 5 out of bounds (count 3)
 where a kernel has them. C and fastc's output are built by the same compiler
 at `-O2`, Rust with `rustc -O`, Go with `go build`. All outputs must match.
 
-| kernel | vs C | why |
-|---|---|---|
-| loop (300M iterations of arithmetic) | 1.00× | |
-| sieve (20M) | 2.3× | bounds check and copy-on-write check on every store, and the array is built by push where C uses `calloc` |
-| fib(38) | 2.9× | the overflow check on `+` stops gcc from turning one recursive call into a loop (with plain `+`, the generated code matches C) |
-| errors | 1.3× | checked `+` and `%`, and a bounds check per input; the error path itself is a tag test and a return |
+| kernel | fastc | C | Rust | Go | vs C |
+|---|---|---|---|---|---|
+| loop (300M iterations of arithmetic) | 349 | 349 | | | 1.00× |
+| sieve (20M) | 44 | 36 | | | 1.22× |
+| fib(38) | 113 | 41 | | | 2.76× |
+| errors | 56 | 55 | 45 | 488 | 1.02× |
+| k1 dot product | 402 | 357 | 356 | 359 | 1.13× |
+| k2 mandelbrot | 77 | 77 | 75 | 74 | 1.00× |
+| k3 Basel sum | 90 | 92 | 90 | 92 | 0.98× |
+| k4 all-pairs | 51 | 44 | 19 | 58 | 1.16× |
+| k9 naive matmul | 386 | 407 | 394 | 386 | 0.95× |
+
+Times are ms, best of 5. The k kernels are Helix's, with the same C, Rust
+and Go sources. Every overflow and bounds check stays in; what makes them
+cheap:
+
+- A `for` loop over a range whose indexes provably stay in bounds once a
+  test before the loop passes is emitted twice, with and without checks,
+  and the test picks the copy. The program behaves exactly as with checks.
+- An array a loop writes to but can't share gets one copy-on-write check
+  before the loop instead of one per store.
+- Growing a string or array doesn't zero memory that is about to be
+  written.
+- A float comparison only checks for NaN when it comes out false.
+
+What's left: fib's checked `+` stops gcc from turning one recursive call
+into a loop (with plain `+` the code matches C). k4's sums wrap in Rust,
+so it vectorizes; fastc's checked sums can't. k1 builds its arrays with
+`push`, where C fills a `malloc`ed block.
 
 The errors kernel parses 200k strings, of which 10% aren't numbers and 10%
 are over a limit, passes each error up two levels and handles it with a
@@ -144,10 +167,15 @@ with out-parameters, Rust uses `Result` and `?`, and Go uses `error` and
 
 | errors kernel | ms | vs C |
 |---|---|---|
-| C | 55 | 1.0× |
-| Rust | 44 | 0.8× |
-| fastc | 71 | 1.3× |
-| Go | 490 | 8.9× |
+| C | 56 | 1.0× |
+| Rust | 45 | 0.8× |
+| fastc | 58 | 1.0× |
+| Go | 485 | 8.7× |
+
+Rust's lead isn't in its error handling. Its integer parser is faster than
+both the C version's and fastc's, and fastc spends about 7 ms more building
+the inputs, because interpolation formats each number through the runtime's
+generic formatter.
 
 The design's M1 target is fib ≤ 1.2× C, so **fib misses it**. M3 is where
 loop hoisting and range analysis would close the sieve gap. Subtractions the

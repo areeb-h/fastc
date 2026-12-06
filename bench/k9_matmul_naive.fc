@@ -1,0 +1,26 @@
+# Naive 512x512 float matrix multiply (Helix kernel k9).
+
+fn main() {
+    n = 512
+    mut a: [float] = []
+    mut b: [float] = []
+    for i in 0..n {
+        for j in 0..n {
+            a.push((i * j % 100).to_float() * 0.5)
+            b.push(((i + j) % 100).to_float() * 0.25)
+        }
+    }
+    mut c: [float] = []
+    for i in 0..n {
+        for j in 0..n {
+            mut s = 0.0
+            for k in 0..n {
+                s += a[i * n + k] * b[k * n + j]
+            }
+            c.push(s)
+        }
+    }
+    h = n // 2
+    anchor = c[0] + c[(n - 1) * n + (n - 1)] + c[h * n + h]
+    print("{anchor:.6}")
+}

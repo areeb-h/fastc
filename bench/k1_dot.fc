@@ -1,0 +1,16 @@
+# Dot product of two 50M-element int arrays (Helix kernel k1).
+
+fn main() {
+    n = 50000000
+    mut a: [int] = []
+    mut b: [int] = []
+    for j in 0..n {
+        a.push(j % 97)
+        b.push(j % 89)
+    }
+    mut total = 0
+    for j in 0..n {
+        total += a[j] * b[j]
+    }
+    print(total)
+}

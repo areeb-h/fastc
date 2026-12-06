@@ -1,0 +1,55 @@
+# Checks the compiler moves out of loops must not change what a program does.
+
+fn main() {
+    # A shared array written in a loop is still copied before the first write.
+    mut a = [1, 2, 3]
+    b = a
+    for i in 0..3 {
+        a[i] = a[i] * 10
+    }
+    print(a, b)
+
+    # Sharing it inside the loop keeps the check at every write.
+    mut c = [1, 2, 3]
+    mut saved: [[int]] = []
+    for i in 0..3 {
+        saved.push(c)
+        c[i] = 0
+    }
+    print(c, saved)
+
+    # The range runs past the end, but the loop leaves before it gets there.
+    xs = [5, 6, 7]
+    mut total = 0
+    for i in 0..10 {
+        if i == 3 {
+            break
+        }
+        total += xs[i]
+    }
+    print(total)
+
+    # An index that doesn't change, checked once, in range and out.
+    k = 1
+    mut hits = 0
+    for i in 0..3 {
+        hits += xs[k] + xs[i]
+    }
+    print(hits)
+
+    # Growing the array in the loop keeps every check.
+    mut ys = [0]
+    for i in 0..4 {
+        ys.push(ys[i] + 1)
+    }
+    print(ys)
+
+    # A `while` loop writing through a hoisted check, reading by index.
+    mut flags = [false, false, false, false, false, false]
+    mut j = 0
+    while j < 6 {
+        flags[j] = not flags[j]
+        j += 2
+    }
+    print(flags)
+}

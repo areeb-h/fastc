@@ -13,6 +13,7 @@
 //! preceded by `#line`, and runtime checks carry their statement's .fc line.
 
 mod anon;
+mod bounds;
 mod c;
 mod expr;
 mod fail;
@@ -49,6 +50,8 @@ pub fn emit(prog: &HProgram, src_path: &str) -> String {
         local_tys: Vec::new(),
         local_mut: Vec::new(),
         nonneg: Vec::new(),
+        trusted: Vec::new(),
+        unique: Vec::new(),
         scopes: Vec::new(),
         frames: Vec::new(),
         loops: Vec::new(),
@@ -119,6 +122,10 @@ struct Gen<'a> {
     /// `x - c` with such an x and a literal c >= 0 can't overflow, so it
     /// needs no check.
     nonneg: Vec<LocalId>,
+    /// Indexes known to be in bounds here (see `bounds`).
+    trusted: Vec<bounds::Trusted>,
+    /// Arrays made unique before the enclosing loop (see `bounds`).
+    unique: Vec<LocalId>,
     /// Owned heap values to release when each scope ends.
     scopes: Vec<Vec<(String, Ty)>>,
     /// Owned temporaries pending release at the end of the current statement.

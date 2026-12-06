@@ -37,6 +37,17 @@ void *fc_realloc(FcAlloc a, void *old, usize old_size, usize new_size) {
     return p;
 }
 
+void *fc_grow(FcAlloc a, void *old, usize old_size, usize new_size) {
+    if (!old) old_size = 0;
+    if (new_size == 0) {
+        fc_free(a, old, old_size);
+        return NULL;
+    }
+    void *p = a.fn(a.ctx, old, old_size, new_size);
+    if (!p) fc_panic(FC_LOC, "out of memory resizing %zu -> %zu bytes", old_size, new_size);
+    return p;
+}
+
 void fc_free(FcAlloc a, void *ptr, usize size) {
     if (ptr) a.fn(a.ctx, ptr, size, 0);
 }

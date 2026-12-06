@@ -1,0 +1,23 @@
+# Escape-time Mandelbrot on a 1200x1200 grid (Helix kernel k2).
+
+fn main() {
+    g = 1200
+    mut total = 0
+    for y in 0..g {
+        ci = -1.2 + y.to_float() * 2.4 / g.to_float()
+        for x in 0..g {
+            cr = -2.1 + x.to_float() * 2.7 / g.to_float()
+            mut zr = 0.0
+            mut zi = 0.0
+            mut i = 0
+            while i < 100 and zr * zr + zi * zi <= 4.0 {
+                t = zr * zr - zi * zi + cr
+                zi = 2.0 * zr * zi + ci
+                zr = t
+                i += 1
+            }
+            total += i
+        }
+    }
+    print(total)
+}

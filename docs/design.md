@@ -598,11 +598,23 @@ can't change is used as it is).
 results are C structs named on first use (`opt0_t`, `errs1_t`, `res2_t`);
 every type's release and retain are generated for that type, so dropping a
 value never walks a descriptor. On the error benchmark (200k inputs, 20%
-failing, errors passed up two levels, 50 rounds) fastc is 1.3× hand-written
-C with status codes, Rust is 0.8× (it doesn't check overflow or bounds) and
-Go is 8.9× (each error is a heap allocation, and `errors.As` is a run-time
-search).
+failing, errors passed up two levels, 50 rounds) fastc is 1.0× hand-written
+C with status codes, Rust is 0.8× and Go is 8.7× (each error is a heap
+allocation, and `errors.As` is a run-time search). Rust's lead comes from
+its integer parser and from fastc's slower number formatting while building
+the inputs; the error path itself measured as fast as C's. `to_int`
+skips per-digit overflow checks for up to 18 digits, which can't
+overflow.
 Next: tuples, maps and wordfreq.
+
+**M3 status (2026-12-06):** Helix's k1, k2, k3, k4 and k9 are ported with
+their C, Rust and Go sources, and all run within 1.2× C with every check in
+place (k1 1.13×, k2 1.00×, k3 0.98×, k4 1.16×, k9 0.95×; sieve 1.22×).
+Bounds checks are hoisted by emitting the innermost qualifying range loop
+twice behind one guard; loops that call functions are left alone, since
+the copy cost gcc's inlining more than the checks (30% on errors).
+Copy-on-write checks are hoisted for arrays a loop can't share. k5 needs
+bitwise operators and k7 needs maps, so neither is ported yet.
 
 ## 16. Open questions
 
@@ -616,6 +628,6 @@ Next: tuples, maps and wordfreq.
    clearer for newcomers but surprising to C programmers. Keep it?
 3. **Relation to Helix**: a separate language, or eventually Helix's compiled backend? The
    overlapping syntax makes the second possible.
-4. **fib benchmark vs checked arithmetic**: M1's fib is 3.1× C because the overflow check on
+4. **fib benchmark vs checked arithmetic**: fib is 2.8× C because the overflow check on
    `+` blocks gcc's recursion rewrite. Either relax the M1 target for checked code, or look
    for a cheaper check (e.g. widen to 128-bit and test once per function).

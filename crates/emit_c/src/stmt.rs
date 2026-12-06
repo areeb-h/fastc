@@ -8,6 +8,8 @@ impl Gen<'_> {
         self.local_tys = f.locals.iter().map(|l| l.ty.clone()).collect();
         self.local_mut = f.locals.iter().map(|l| l.mutable).collect();
         self.nonneg.clear();
+        self.trusted.clear();
+        self.unique.clear();
         self.ret = f.ret.clone();
         self.errs = f.errs.clone();
         self.temp = 0;
@@ -61,6 +63,27 @@ impl Gen<'_> {
 
     pub(crate) fn stmt(&mut self, s: &HStmt) {
         self.src_line(s.line);
+        let head: Vec<&HExpr> = match &s.kind {
+            HStmtKind::While { cond, .. } => vec![cond],
+            HStmtKind::ForRange { start, end, .. } => vec![start, end],
+            HStmtKind::ForArray { arr, .. } => vec![arr],
+            _ => Vec::new(),
+        };
+        let hoisted = match &s.kind {
+            HStmtKind::While { body, .. } | HStmtKind::ForRange { body, .. } | HStmtKind::ForArray { body, .. } => self.kept_unique(&head, body),
+            _ => Vec::new(),
+        };
+        for &a in &hoisted {
+            let n = self.names[a].clone();
+            self.line(format!("fc_arr_unique(&({n})); /* nothing in the loop can share it */"));
+        }
+        let mark = self.unique.len();
+        self.unique.extend(hoisted);
+        self.stmt_kind(s);
+        self.unique.truncate(mark);
+    }
+
+    fn stmt_kind(&mut self, s: &HStmt) {
         match &s.kind {
             HStmtKind::Let { local, value } => {
                 self.begin_frame();
@@ -166,15 +189,40 @@ impl Gen<'_> {
                 if let (Some(id), true) = (var, self.is_nonneg(start)) {
                     self.nonneg.push(*id);
                 }
-                if *inclusive {
-                    let done = self.tmp();
-                    self.line(format!("for (int64_t {v} = {ts}, {done} = {ts} > {te}; !{done}; {done} = ({v} == {te}), {v} += !{done}) {{"));
+                let header = if *inclusive {
+                    // Counts in unsigned so `a..=INT64_MAX` can't overflow, and
+                    // stops on reaching the end: a shape C compilers optimize
+                    // like a plain `<=` loop.
+                    let u = self.tmp();
+                    format!("if ({ts} <= {te}) for (uint64_t {u} = (uint64_t){ts} - 1u; {u} != (uint64_t){te};) {{ {u}++; int64_t {v} = (int64_t){u}; (void){v};")
                 } else {
-                    self.line(format!("for (int64_t {v} = {ts}; {v} < {te}; {v}++) {{"));
+                    format!("for (int64_t {v} = {ts}; {v} < {te}; {v}++) {{")
+                };
+                let trusted = var.map(|id| self.trusted(id, body)).unwrap_or_default();
+                if trusted.is_empty() {
+                    self.line(header);
+                    self.block(body, true);
+                    self.line("}");
+                } else {
+                    let guard = self.guard(&trusted, var.unwrap(), &ts, &te, *inclusive);
+                    self.line(format!("if ({guard}) {{"));
+                    self.indent += 1;
+                    let before = self.trusted.len();
+                    self.trusted.extend(trusted);
+                    self.line(header.clone());
+                    self.block(body, true);
+                    self.line("}");
+                    self.trusted.truncate(before);
+                    self.indent -= 1;
+                    self.line("} else {");
+                    self.indent += 1;
+                    self.line(header);
+                    self.block(body, true);
+                    self.line("}");
+                    self.indent -= 1;
+                    self.line("}");
                 }
-                self.block(body, true);
                 self.nonneg.truncate(mark);
-                self.line("}");
             }
             HStmtKind::ForArray { var, arr, body } => {
                 self.begin_frame();

@@ -28,6 +28,7 @@ impl Gen<'_> {
         let mut lv = self.names[place.local].clone();
         let mut ty = self.local_tys[place.local].clone();
         let mut next = indices.iter();
+        let mut root = true;
         for step in &place.path {
             match (step, &ty) {
                 (Step::Field(i), Ty::Record(r)) => {
@@ -40,12 +41,15 @@ impl Gen<'_> {
                     let i = next.next().expect("one temporary per index");
                     let p = self.tmp();
                     self.line(format!("usize {p} = fc_idx({lv}, {i}, {from_end}, FC_LOC);"));
-                    self.line(format!("fc_arr_unique(&({lv}));"));
+                    if !(root && self.unique.contains(&place.local)) {
+                        self.line(format!("fc_arr_unique(&({lv}));"));
+                    }
                     lv = format!("(({} *)({lv})->data)[{p}]", self.ctype(&et));
                     ty = et;
                 }
                 _ => unreachable!("checker builds paths that match their types"),
             }
+            root = false;
         }
         lv
     }

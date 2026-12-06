@@ -1,0 +1,11 @@
+# Sum of 1/k² for k = 1..100M, in order (Helix kernel k3).
+
+fn main() {
+    n = 100000000
+    mut s = 0.0
+    for k in 1..=n {
+        x = k.to_float()
+        s += 1.0 / (x * x)
+    }
+    print("{s:.17}")
+}

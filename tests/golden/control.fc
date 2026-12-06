@@ -34,4 +34,22 @@ fn main() {
     big = if total > 20 then "big" else "small"
     print(big)
     print(true or 1 // 0 == 0)
+
+    # Inclusive ranges at the ends of int.
+    top = 9223372036854775807
+    mut n = 0
+    for i in top - 2..=top {
+        n += 1
+        if i == top {
+            continue
+        }
+    }
+    bottom = -9223372036854775807 - 1
+    for _ in bottom..=bottom + 1 {
+        n += 1
+    }
+    for _ in 3..=1 {
+        n += 100
+    }
+    print(n)
 }

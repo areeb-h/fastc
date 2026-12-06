@@ -133,10 +133,12 @@ static inline i64 fc_iabs(i64 a, const char *f, int l) {
 static inline void fc_nan_check(f64 a, f64 b, const char *f, int l) {
     if (isnan(a) || isnan(b)) fc_panic(f, l, "ordering comparison with NaN");
 }
-static inline bool fc_flt(f64 a, f64 b, const char *f, int l) { fc_nan_check(a, b, f, l); return a < b; }
-static inline bool fc_fle(f64 a, f64 b, const char *f, int l) { fc_nan_check(a, b, f, l); return a <= b; }
-static inline bool fc_fgt(f64 a, f64 b, const char *f, int l) { fc_nan_check(a, b, f, l); return a > b; }
-static inline bool fc_fge(f64 a, f64 b, const char *f, int l) { fc_nan_check(a, b, f, l); return a >= b; }
+/* An ordered comparison that holds can't involve NaN, so only a false
+ * result needs the check. */
+static inline bool fc_flt(f64 a, f64 b, const char *f, int l) { if (a < b) return true; fc_nan_check(a, b, f, l); return false; }
+static inline bool fc_fle(f64 a, f64 b, const char *f, int l) { if (a <= b) return true; fc_nan_check(a, b, f, l); return false; }
+static inline bool fc_fgt(f64 a, f64 b, const char *f, int l) { if (a > b) return true; fc_nan_check(a, b, f, l); return false; }
+static inline bool fc_fge(f64 a, f64 b, const char *f, int l) { if (a >= b) return true; fc_nan_check(a, b, f, l); return false; }
 
 static inline i64 fc_to_int(f64 x, const char *f, int l) {
     if (isnan(x) || x >= 9223372036854775808.0 || x < -9223372036854775808.0)
@@ -158,6 +160,16 @@ static inline bool fc_str_to_int(const FcStr *s, i64 *out) {
     if (i < s->len && (s->ptr[i] == '-' || s->ptr[i] == '+')) neg = s->ptr[i++] == '-';
     if (i == s->len) return false;
     i64 v = 0;
+    /* 18 digits can't overflow, so they need no check per digit. */
+    if (s->len - i <= 18) {
+        for (; i < s->len; i++) {
+            unsigned d = (unsigned char)s->ptr[i] - '0';
+            if (d > 9) return false;
+            v = v * 10 + (i64)d;
+        }
+        *out = neg ? -v : v;
+        return true;
+    }
     for (; i < s->len; i++) {
         char c = s->ptr[i];
         if (c < '0' || c > '9') return false;

@@ -259,6 +259,15 @@ static void test_optionals(void) {
     CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 1, "-" }, &v));
     CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 3, "1x2" }, &v));
     CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 3, " 12" }, &v));
+    /* 18 digits take the unchecked path; 19 the checked one. */
+    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 18, "999999999999999999" }, &v) && v == INT64_C(999999999999999999));
+    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 19, "-999999999999999999" }, &v) && v == -INT64_C(999999999999999999));
+    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 19, "1000000000000000000" }, &v) && v == INT64_C(1000000000000000000));
+    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 19, "0000000000000000007" }, &v) && v == 7);
+    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 2, "+0" }, &v) && v == 0);
+    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 2, "1/" }, &v));
+    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 2, "1:" }, &v));
+    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 21, "99999999999999999999x" }, &v));
 }
 
 int main(void) {

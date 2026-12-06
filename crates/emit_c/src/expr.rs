@@ -128,6 +128,11 @@ impl Gen<'_> {
                 let a = self.expr(arr);
                 let i = self.expr(index);
                 let ct = self.ctype(&e.ty);
+                if let (HExprKind::Local(x), HExprKind::Local(y), false) = (&arr.kind, &index.kind, from_end) {
+                    if self.trusted.contains(&(*x, *y)) {
+                        return self.materialize(&e.ty, format!("(({ct} *){a}->data)[{}]", i.c, a = a.c), false);
+                    }
+                }
                 // Borrowed from the array, which stays alive for the statement.
                 self.materialize(&e.ty, format!("(({ct} *){a}->data)[fc_idx({a}, {}, {from_end}, FC_LOC)]", i.c, a = a.c), false)
             }

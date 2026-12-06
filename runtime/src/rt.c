@@ -115,7 +115,7 @@ void fc_val_release(const FcType *t, const void *slot) {
 /* ---------------------------------------------------------------- strings */
 
 FcStr *fc_str_new(const char *bytes, usize len) {
-    FcStr *s = fc_alloc(fc_rt_al, sizeof(FcStr) + len + 1);
+    FcStr *s = fc_grow(fc_rt_al, NULL, 0, sizeof(FcStr) + len + 1);
     char *data = (char *)(s + 1);
     if (len) memcpy(data, bytes, len);
     data[len] = '\0';
@@ -154,7 +154,7 @@ FcArr *fc_arr_new(const FcType *et, usize cap) {
     a->h.rc = 1;
     a->et = et;
     if (cap) {
-        a->data = fc_alloc(fc_rt_al, fc_mul_size(cap, fc_type_size(et)));
+        a->data = fc_grow(fc_rt_al, NULL, 0, fc_mul_size(cap, fc_type_size(et)));
         a->cap = cap;
     }
     return a;
@@ -191,7 +191,7 @@ void fc_arr_push(FcArr **slot, const void *owned_elem) {
     usize es = fc_type_size(a->et);
     if (a->len == a->cap) {
         usize cap = a->cap ? fc_mul_size(a->cap, 2) : 4;
-        a->data = fc_realloc(fc_rt_al, a->data, a->cap * es, fc_mul_size(cap, es));
+        a->data = fc_grow(fc_rt_al, a->data, a->cap * es, fc_mul_size(cap, es));
         a->cap = cap;
     }
     memcpy((char *)a->data + a->len * es, owned_elem, es);

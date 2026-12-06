@@ -19,8 +19,8 @@ best() {
     done
     echo "$b"
 }
-printf '%-8s %9s %9s %9s %9s %10s\n' kernel "fastc ms" "C ms" "Rust ms" "Go ms" "fastc/C"
-for k in fib loop sieve errors; do
+printf '%-16s %9s %9s %9s %9s %10s\n' kernel "fastc ms" "C ms" "Rust ms" "Go ms" "fastc/C"
+for k in fib loop sieve errors k1_dot k2_mandelbrot k3_basel k4_allpairs k9_matmul_naive; do
     "$FASTC" build "$k.fc" -o "$out/$k-fc"
     "$CC" -O2 "$k.c" -o "$out/$k-c"
     want=$("$out/$k-c")
@@ -36,6 +36,6 @@ for k in fib loop sieve errors; do
         times+=("$(best "$bin")")
     done
     tc=$(best "$out/$k-c")
-    printf '%-8s %9s %9s %9s %9s %10s\n' "$k" "${times[0]}" "$tc" "${times[1]}" "${times[2]}" \
+    printf '%-16s %9s %9s %9s %9s %10s\n' "$k" "${times[0]}" "$tc" "${times[1]}" "${times[2]}" \
         "$(awk "BEGIN{printf \"%.2fx\", ${times[0]}/($tc>0?$tc:1)}")"
 done

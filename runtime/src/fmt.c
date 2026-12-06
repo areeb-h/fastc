@@ -10,7 +10,7 @@ void fc_buf_add(FcBuf *b, const char *s, usize n) {
     if (need > b->cap) {
         usize cap = b->cap ? b->cap : 32;
         while (cap < need) cap = fc_mul_size(cap, 2);
-        b->ptr = fc_realloc(fc_rt_al, b->ptr, b->cap, cap);
+        b->ptr = fc_grow(fc_rt_al, b->ptr, b->cap, cap);
         b->cap = cap;
     }
     if (n) memcpy(b->ptr + b->len, s, n);
