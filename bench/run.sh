@@ -5,6 +5,11 @@
 # byte-identical before a time counts. Best of 5 wall-clock runs.
 set -euo pipefail
 cd "$(dirname "$0")"
+# A stale compiler once published a wrong result in Helix, so the default
+# compiler is always rebuilt first. The runtime is cached by its hash.
+if [[ -z "${FASTC:-}" ]]; then
+    (cd .. && cargo build --release --quiet)
+fi
 FASTC=${FASTC:-../target/release/fastc}
 CC=${CC:-cc}
 out=$(mktemp -d)

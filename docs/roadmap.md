@@ -11,6 +11,10 @@ the Helix lesson it answers, and ends with checks that can fail.
 
 ## What Helix taught, applied to all phases
 
+The full register, with Helix's evidence for each of its 35 recorded
+mistakes, is [helix-lessons.md](helix-lessons.md). A phase isn't done until
+its **planned** rows there are enforced. The rules that shape every phase:
+
 | Helix | Rule for this roadmap |
 |---|---|
 | Changed `/`, `std` and name resolution after release. | Each phase starts with its ADRs in `docs/adr/`. Code follows the ADR, not the other way round. |
@@ -35,6 +39,10 @@ Met: `tuples`, `sized_ints`, `lambdas` and `wordfreq_pairs`, with error and
 panic goldens for each.
 
 ## Phase 1: strings and bytes
+
+**ADR first: `/` and `//`** (design §16, question 2), including division by
+zero for floats. Helix changed this weeks after release (Helix ADRs 0036 and
+0048).
 
 **ADR: text and bytes are different types.** `str` is always valid UTF-8.
 `bytes` holds anything (sockets, files, hashes). `bytes.to_str()` returns
@@ -234,3 +242,5 @@ settled first.
   `u8`, and no implicit mixing.
 - [ADR 0007](adr/0007-lambdas.md): lambdas that don't escape, specialized at
   each call.
+- [ADR 0008](adr/0008-function-values.md) (proposed, for phase 6): functions
+  stored as values, compiled as a tag and a `switch` instead of a pointer.

@@ -350,8 +350,16 @@ fn cc() -> String {
     env::var("CC").unwrap_or_else(|_| "cc".into())
 }
 
+/// A setting that is misspelled fails loudly instead of meaning "off".
 fn strict() -> bool {
-    env::var("FASTC_STRICT").is_ok_and(|v| v == "1")
+    match env::var("FASTC_STRICT").as_deref() {
+        Err(_) | Ok("" | "0") => false,
+        Ok("1") => true,
+        Ok(other) => {
+            eprintln!("error: FASTC_STRICT is `{other}`; it must be 1 (on) or 0 (off)");
+            std::process::exit(2);
+        }
+    }
 }
 
 fn cflags(mode: Mode) -> Vec<&'static str> {
