@@ -1,0 +1,22 @@
+fn bump(counts: [(str, int)], w: str) -> [(str, int)] {
+    mut out = counts
+    for (i, (k, n)) in counts.enumerate() {
+        if k == w {
+            out[i] = (k, n + 1)
+            return out
+        }
+    }
+    out.push((w, 1))
+    out
+}
+
+fn main() {
+    text = ["the", "cat", "and", "the", "hat", "and", "the", "end"]
+    mut counts: [(str, int)] = []
+    for w in text {
+        counts = bump(counts, w)
+    }
+    for (w, n) in counts.sort_by(p => (-p.1, p.0)) {
+        print("{w:<4}{n}")
+    }
+}

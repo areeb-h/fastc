@@ -1,0 +1,10 @@
+fn main() {
+    b: byte = 256
+    x: i32 = 1
+    y = 2
+    print(b, x + y)
+    u: u32 = 3
+    print(-u, x.to(float))
+    z: u8 = 1
+    print(z)
+}

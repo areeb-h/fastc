@@ -30,7 +30,10 @@ A language that **reads like Helix, checks like Rust, and runs like C.**
 ## [("b", 2)]
 fn top_words(text: str, n: int) -> [(str, int)] {
     mut counts: {str: int} = {}
-    for w in text.words() { counts[w.lower()] += 1 }
+    for w in text.words() {
+        k = w.lower()
+        counts[k] = (counts.get(k) catch 0) + 1
+    }
     counts.pairs().sort_by(p => (-p.1, p.0)).take(n)
 }
 
@@ -128,7 +131,7 @@ any order. Helix ADR 0027 learned that "when does a shadow take effect" splits e
 | `float` | f64, IEEE. |
 | `i8`…`u64`, `f32` | Exact widths for C interop. No implicit conversions: `x.to(i32)` checks the range, `x.wrap(i32)` truncates. |
 | `bool`, `byte`, `str` | `str` is immutable UTF-8 stored in one allocation (header plus bytes, small strings inline). Helix's k7 spent 80% of its time in `Rc<String>`'s double allocation. |
-| `[T]`, `{K: V}`, `(A, B)` | Array, map, tuple. Maps iterate in **insertion order**, deterministically (Helix ADR 0020). |
+| `[T]`, `{K: V}`, `(A, B)` | Array, map, tuple. Maps iterate in **insertion order**, deterministically. Helix's maps (Helix ADR 0020) are sorted and O(log n); see [ADR 0003](adr/0003-maps.md). |
 | `T?` | Optional. `none` is the absent value. |
 | `T ! E` | Result (§6). |
 | `fn(A) -> B` | Function. Every lambda has its own type and is specialized at the call (§7). |
@@ -609,12 +612,29 @@ Next: tuples, maps and wordfreq.
 
 **M3 status (2026-12-06):** Helix's k1, k2, k3, k4 and k9 are ported with
 their C, Rust and Go sources, and all run within 1.2× C with every check in
-place (k1 1.13×, k2 1.00×, k3 0.98×, k4 1.16×, k9 0.95×; sieve 1.22×).
+place (k1 0.44×, k2 1.01×, k3 1.00×, k4 1.19×, k9 0.96×; sieve 1.00×).
 Bounds checks are hoisted by emitting the innermost qualifying range loop
 twice behind one guard; loops that call functions are left alone, since
 the copy cost gcc's inlining more than the checks (30% on errors).
-Copy-on-write checks are hoisted for arrays a loop can't share. k5 needs
-bitwise operators and k7 needs maps, so neither is ported yet.
+Copy-on-write checks are hoisted for arrays a loop can't share. On Linux,
+blocks of 2 MiB and more are huge-page mappings that grow by `mremap` to a
+2 MiB-aligned address, so their huge pages move whole; k1's lead over C is
+that, and C with glibc's huge-page tunable runs k1 in about 120 ms.
+Reserving capacity before a pushing loop measured no further gain once
+growth was cheap, and a local write cursor would save about one cycle per
+push, so neither is done. k5 needs bitwise operators and k7 needs maps, so
+neither is ported yet.
+
+**Roadmap phase 0 status (2026-12-06):** tuples, sized integers, lambdas
+and `for (k, v)` are done, as [ADRs 0005–0007](adr/) settle them. A tuple is
+an unnamed C struct (`tup0_t`). A sized integer is its C type with its own
+checked operations (`fc_add_i32`). A lambda never exists at run time: the
+array builtins become loops with its body inside, and a function with a
+`fn(…)` parameter is compiled only as copies, one per distinct function
+passed to it, which receive what the lambda reads as extra parameters.
+Recursion that passes its parameter on reuses its copy; a call that would
+need copies without end is a compile error. wordfreq's shape, counting
+into an array of `(str, int)` and sorting by `(-count, word)`, is a golden.
 
 ## 16. Open questions
 

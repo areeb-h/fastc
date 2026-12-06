@@ -1,0 +1,14 @@
+error: `f` is a function, so it can only be called or passed on
+error: a function type can only be a parameter's type
+help: functions can be passed to a function, but not stored or returned (ADR 0007)
+error: a lambda can only be passed to a function that takes one
+error: `?` can't leave a lambda
+error: a lambda can't change `seen`
+help: a lambda only reads the variables around it; use a loop to change one
+error: `.filter()` takes a function, not bool
+help: like `x => x * 2`, or `it` for the value: `it * 2`
+error: `.reduce()` takes a function of 2 parameters, but this one has 1
+error: expected fn(int) -> int, found `half`: fn(int) -> float
+error: `.sort_by()` needs a key that can be compared with `<`, not bool
+error: `it` already names an outer lambda's value
+error: `return` can't leave a lambda

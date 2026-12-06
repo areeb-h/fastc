@@ -11,14 +11,18 @@
 //! of other languages' spellings, never a guess.
 
 pub mod hir;
+pub mod visit;
 
 mod call;
 mod expr;
 mod fail;
+mod lambda;
 mod matching;
 mod record;
+mod specialize;
 mod stmt;
 mod types;
+mod unpack;
 
 use std::collections::HashMap;
 
@@ -60,7 +64,7 @@ pub fn check(prog: &ast::Program, file: &SourceFile) -> Result<HProgram, Vec<Dia
                 fns.push(c.function(f, i));
             } else {
                 // duplicate: already reported; keep indices aligned
-                fns.push(HFn { name: f.name.clone(), params: vec![], ret: Ty::Unit, errs: None, locals: vec![], body: HBlock::default(), line: 0 });
+                fns.push(HFn { name: f.name.clone(), instance: 0, params: vec![], ret: Ty::Unit, errs: None, locals: vec![], body: HBlock::default(), line: 0 });
             }
         }
         if !c.grew {
@@ -89,6 +93,18 @@ pub fn check(prog: &ast::Program, file: &SourceFile) -> Result<HProgram, Vec<Dia
             c.err(Span::new(0, 0), "this program has no `fn main()`", "add `fn main() { … }`: it's where the program starts");
             0
         }
+    };
+    let fns = if c.diags.is_empty() {
+        match specialize::run(fns) {
+            Ok(fns) => fns,
+            Err(i) => {
+                let f = &prog.fns[i];
+                c.err(f.name_span, format!("specializing `{}` never ends: each call passes it a new function", f.name), "pass the function parameter on unchanged");
+                Vec::new()
+            }
+        }
+    } else {
+        fns
     };
     if c.diags.is_empty() {
         Ok(HProgram { fns, types: c.types, main })
@@ -143,9 +159,11 @@ struct FnCx {
     index: usize,
     ret: Ty,
     loops: usize,
+    /// For each lambda being checked, inside out: its first local.
+    lambdas: Vec<LocalId>,
 }
 
-const BUILTIN_TYPES: [&str; 4] = ["int", "float", "bool", "str"];
+const BUILTIN_TYPES: [&str; 11] = ["int", "float", "bool", "str", "i8", "i16", "i32", "byte", "u16", "u32", "u64"];
 
 impl<'a> Checker<'a> {
     fn err(&mut self, span: Span, msg: impl Into<String>, help: impl Into<String>) {
@@ -160,7 +178,7 @@ impl<'a> Checker<'a> {
 
     fn collect(&mut self, prog: &ast::Program) {
         for (i, f) in prog.fns.iter().enumerate() {
-            let params = f.params.iter().map(|p| (p.name.clone(), self.resolve_type(&p.ty))).collect();
+            let params = f.params.iter().map(|p| (p.name.clone(), self.param_type(&p.ty))).collect();
             let ret = f.ret.as_ref().map(|t| self.resolve_type(t)).unwrap_or(Ty::Unit);
             let (errs, infer) = match &f.fails {
                 None => (None, false),
@@ -209,9 +227,26 @@ impl<'a> Checker<'a> {
         set
     }
 
+    /// A parameter's type, which can be a function's: `fn(int) -> int`.
+    fn param_type(&mut self, t: &TypeExpr) -> Ty {
+        match t {
+            TypeExpr::Fn(params, ret, _) => {
+                let ps = params.iter().map(|p| self.resolve_type(p)).collect();
+                let r = ret.as_ref().map(|r| self.resolve_type(r)).unwrap_or(Ty::Unit);
+                Ty::Fn(ps, Box::new(r))
+            }
+            _ => self.resolve_type(t),
+        }
+    }
+
     fn resolve_type(&mut self, t: &TypeExpr) -> Ty {
         match t {
+            TypeExpr::Fn(_, _, span) => {
+                self.err(*span, "a function type can only be a parameter's type", "functions can be passed to a function, but not stored or returned (ADR 0007)");
+                Ty::Error
+            }
             TypeExpr::Array(inner, _) => Ty::Array(Box::new(self.resolve_type(inner))),
+            TypeExpr::Tuple(items, _) => Ty::Tuple(items.iter().map(|t| self.resolve_type(t)).collect()),
             TypeExpr::Opt(inner, span) => match self.resolve_type(inner) {
                 Ty::Opt(_) => {
                     self.err(*span, "an optional can't be optional", "`T?` already has `none`; use a sum type to tell two kinds of absence apart");
@@ -224,12 +259,15 @@ impl<'a> Checker<'a> {
                 "float" => Ty::Float,
                 "bool" => Ty::Bool,
                 "str" => Ty::Str,
+                other if Fixed::ALL.iter().any(|f| f.name() == other) => Ty::Fixed(*Fixed::ALL.iter().find(|f| f.name() == other).unwrap()),
                 other if self.type_ids.contains_key(other) => self.user_ty(self.type_ids[other]),
                 other => {
                     let help = match other {
                         "string" | "String" => "the string type is `str`".to_string(),
                         "number" => "fastc has `int` and `float`".to_string(),
-                        "integer" | "i64" | "i32" | "isize" | "usize" | "long" | "u64" | "u32" => "use `int` (exact-width integers come with C interop)".to_string(),
+                        "integer" | "i64" | "isize" | "long" => "`int` is the 64-bit integer".to_string(),
+                        "u8" | "uint8_t" | "char" => "the unsigned 8-bit integer is `byte`".to_string(),
+                        "usize" => "sizes and indexes are `int`".to_string(),
                         "double" | "f64" | "f32" => "use `float`".to_string(),
                         "boolean" | "Bool" => "use `bool`".to_string(),
                         "void" | "None" | "unit" | "Unit" | "()" => "leave out `-> …` for a function that returns nothing".to_string(),
@@ -254,7 +292,7 @@ impl<'a> Checker<'a> {
     fn function(&mut self, f: &ast::FnDecl, index: usize) -> HFn {
         let ret = self.sigs[index].ret.clone();
         let fails = self.sigs[index].errs.is_some();
-        let mut cx = FnCx { locals: Vec::new(), scopes: vec![Vec::new()], index, ret: ret.clone(), loops: 0 };
+        let mut cx = FnCx { locals: Vec::new(), scopes: vec![Vec::new()], index, ret: ret.clone(), loops: 0, lambdas: Vec::new() };
         let mut params = Vec::new();
         for (p, (_, ty)) in f.params.iter().zip(self.sigs[index].params.clone()) {
             let id = self.declare(&mut cx, &p.name, p.span, ty, LocalKind::Param, false);
@@ -272,7 +310,9 @@ impl<'a> Checker<'a> {
                 let mut stmts = Vec::new();
                 let mut ended = false;
                 for (i, s) in b.stmts.iter().enumerate() {
-                    if i + 1 == n && (ret != Ty::Unit || fails) {
+                    // A last line that returns on every path (a `match` whose
+                    // arms all `return`) is a statement, not the value.
+                    if i + 1 == n && (ret != Ty::Unit || fails) && !block_returns(std::slice::from_ref(s)) {
                         if let StmtKind::Expr(e) = &s.kind {
                             let line = self.line(s.span);
                             let kind = self.returned(&mut cx, e, true);
@@ -299,7 +339,7 @@ impl<'a> Checker<'a> {
         self.pop_scope(&mut cx);
         let locals = cx.locals.into_iter().map(|l| Local { name: l.name, ty: l.ty, kind: l.kind, mutable: l.mutable }).collect();
         let errs = self.sigs[index].errs.clone();
-        HFn { name: f.name.clone(), params, ret, errs, locals, body, line: self.line(f.span) }
+        HFn { name: f.name.clone(), instance: 0, params, ret, errs, locals, body, line: self.line(f.span) }
     }
 
     fn declare(&mut self, cx: &mut FnCx, name: &str, span: Span, ty: Ty, kind: LocalKind, mutable: bool) -> LocalId {

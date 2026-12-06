@@ -8,6 +8,13 @@ const FcType fc_t_int = { .kind = FC_T_INT };
 const FcType fc_t_float = { .kind = FC_T_FLOAT };
 const FcType fc_t_bool = { .kind = FC_T_BOOL };
 const FcType fc_t_str = { .kind = FC_T_STR, .drop = true };
+const FcType fc_t_i8 = { .kind = FC_T_FIXED, .size = 1, .is_signed = true };
+const FcType fc_t_i16 = { .kind = FC_T_FIXED, .size = 2, .is_signed = true };
+const FcType fc_t_i32 = { .kind = FC_T_FIXED, .size = 4, .is_signed = true };
+const FcType fc_t_byte = { .kind = FC_T_FIXED, .size = 1 };
+const FcType fc_t_u16 = { .kind = FC_T_FIXED, .size = 2 };
+const FcType fc_t_u32 = { .kind = FC_T_FIXED, .size = 4 };
+const FcType fc_t_u64 = { .kind = FC_T_FIXED, .size = 8 };
 
 FcAlloc fc_rt_al;
 static FcTracker tracker;
@@ -56,6 +63,7 @@ usize fc_type_size(const FcType *t) {
     case FC_T_BOOL:  return sizeof(bool);
     case FC_T_STR:   return sizeof(FcStr *);
     case FC_T_ARR:   return sizeof(FcArr *);
+    case FC_T_FIXED:
     case FC_T_REC:
     case FC_T_SUM:   return t->size;
     }
@@ -210,6 +218,7 @@ void fc_arr_pop(FcArr **slot, void *out, const char *f, int l) {
 bool fc_val_eq(const FcType *t, const void *a, const void *b) {
     switch (t->kind) {
     case FC_T_INT:   return *(const i64 *)a == *(const i64 *)b;
+    case FC_T_FIXED: return memcmp(a, b, t->size) == 0;
     case FC_T_FLOAT: return *(const f64 *)a == *(const f64 *)b;
     case FC_T_BOOL:  return *(const bool *)a == *(const bool *)b;
     case FC_T_STR:   return fc_str_eq(*(FcStr *const *)a, *(FcStr *const *)b);
@@ -235,6 +244,36 @@ bool fc_arr_eq(const FcArr *a, const FcArr *b) {
     for (usize i = 0; i < a->len; i++)
         if (!fc_val_eq(a->et, (char *)a->data + i * es, (char *)b->data + i * es)) return false;
     return true;
+}
+
+FcArr *fc_arr_sort_by(const FcArr *a, const FcArr *keys, FcKeyCmp cmp, const char *f, int l) {
+    usize n = a->len;
+    usize bytes = fc_mul_size(n ? n : 1, sizeof(usize));
+    usize *idx = fc_alloc(fc_rt_al, bytes), *tmp = fc_alloc(fc_rt_al, bytes);
+    for (usize i = 0; i < n; i++) idx[i] = i;
+    /* Bottom-up merge sort of positions: stable, and O(n log n) always. */
+    for (usize w = 1; w < n; w *= 2) {
+        for (usize lo = 0; lo < n; lo += 2 * w) {
+            usize mid = lo + w < n ? lo + w : n, hi = lo + 2 * w < n ? lo + 2 * w : n;
+            usize i = lo, j = mid, k = lo;
+            while (i < mid && j < hi) tmp[k++] = cmp(keys->data, idx[j], idx[i], f, l) < 0 ? idx[j++] : idx[i++];
+            while (i < mid) tmp[k++] = idx[i++];
+            while (j < hi) tmp[k++] = idx[j++];
+        }
+        usize *t = idx; idx = tmp; tmp = t;
+    }
+    FcArr *r = fc_arr_new(a->et, n);
+    usize es = fc_type_size(a->et);
+    bool drops = fc_type_drops(a->et);
+    for (usize i = 0; i < n; i++) {
+        char *slot = (char *)r->data + i * es;
+        memcpy(slot, (const char *)a->data + idx[i] * es, es);
+        if (drops) fc_val_retain(a->et, slot);
+    }
+    r->len = n;
+    fc_free(fc_rt_al, idx, bytes);
+    fc_free(fc_rt_al, tmp, bytes);
+    return r;
 }
 
 i64 fc_arr_sum_int(const FcArr *a, const char *f, int l) {

@@ -5,11 +5,13 @@
 //! struct opt0_t  { uint32_t tag; int64_t v; };                          /* int? (tag 1: present) */
 //! struct errs1_t { uint32_t tag; union { NotFound_t m0; Denied_t m1; } u; };
 //! struct res2_t  { uint32_t tag; union { int64_t ok; errs1_t err; } u; }; /* tag 0: ok */
+//! struct tup3_t  { int64_t f0; FcStr *f1; };                              /* (int, str) */
 //! ```
 //!
 //! A `T?` and an error union carry a runtime descriptor (they are printed,
-//! compared and released like sum types); a result never outlives the
-//! `?` or `catch` that unpacks it, so it has none.
+//! compared and released like sum types), and a tuple one like a record
+//! without a name; a result never outlives the `?` or `catch` that unpacks
+//! it, so it has none.
 
 use super::*;
 
@@ -35,6 +37,7 @@ impl Gen<'_> {
         let kind = match t {
             Ty::Opt(_) => "opt",
             Ty::Errs(_) => "errs",
+            Ty::Tuple(_) => "tup",
             _ => "res",
         };
         format!("{kind}{i}")
@@ -95,6 +98,9 @@ impl Gen<'_> {
         for n in names.collect::<Vec<_>>() {
             let _ = writeln!(out, "static inline void {n}_rel({n}_t v);\nstatic inline {n}_t {n}_ret({n}_t v);");
         }
+        for t in anon.iter().filter(|t| matches!(t, Ty::Tuple(_)) && t.ordered()) {
+            let _ = writeln!(out, "static inline int {0}_cmp({0}_t a, {0}_t b, const char *f, int l);", self.anon(t));
+        }
         out
     }
 
@@ -111,7 +117,7 @@ impl Gen<'_> {
             Node::User(i) => self.prog.types[i].variants.iter().flat_map(|v| v.fields.iter().map(|(_, t)| t.clone())).collect(),
             Node::Anon(i) => match &anon[i] {
                 Ty::Opt(t) => vec![(**t).clone()],
-                Ty::Errs(ms) => ms.clone(),
+                Ty::Errs(ms) | Ty::Tuple(ms) => ms.clone(),
                 Ty::Fail(ok, errs) => vec![(**ok).clone(), error_of(errs)],
                 _ => unreachable!(),
             },
@@ -119,7 +125,7 @@ impl Gen<'_> {
         for t in &held {
             let dep = match t {
                 Ty::Record(r) | Ty::Sum(r) => Node::User(r.id),
-                Ty::Opt(_) | Ty::Errs(_) | Ty::Fail(..) => Node::Anon(self.anon_index(t)),
+                Ty::Opt(_) | Ty::Errs(_) | Ty::Fail(..) | Ty::Tuple(_) => Node::Anon(self.anon_index(t)),
                 _ => continue,
             };
             self.define(dep, anon, done_user, done_anon, out);
@@ -135,6 +141,7 @@ impl Gen<'_> {
                         let members: Vec<String> = ms.iter().enumerate().map(|(k, m)| format!("{} m{k};", self.ctype(m))).collect();
                         format!("uint32_t tag; union {{ {} }} u;", members.join(" "))
                     }
+                    Ty::Tuple(ts) => ts.iter().enumerate().map(|(i, t)| format!("{} f{i};", self.ctype(t))).collect::<Vec<_>>().join(" "),
                     Ty::Fail(ok, errs) => {
                         let ok = if **ok == Ty::Unit { String::new() } else { format!("{} ok; ", self.ctype(ok)) };
                         format!("uint32_t tag; union {{ {ok}{} err; }} u;", self.ctype(&error_of(errs)))
@@ -175,6 +182,21 @@ impl Gen<'_> {
                 let fields: Vec<String> = ds.iter().enumerate().map(|(k, d)| format!("{{ \"m{k}\", offsetof({n}_t, u.m{k}), {d} }}")).collect();
                 let variants: Vec<String> = (0..ms.len()).map(|k| format!("{{ NULL, 1, &{n}_fields[{k}] }}")).collect();
                 (variants.join(", "), fields.join(", "))
+            }
+            Ty::Tuple(ts) => {
+                let fields: Vec<String> = ts.iter().enumerate().map(|(i, t)| format!("{{ \"f{i}\", offsetof({n}_t, f{i}), {} }}", self.desc(t))).collect();
+                let _ = writeln!(self.statics, "static const FcField {n}_fields[] = {{ {} }};", fields.join(", "));
+                let _ = writeln!(
+                    self.statics,
+                    "static const FcType {n}_ty = {{ .kind = FC_T_REC, .nfields = {}, .fields = {n}_fields, .name = NULL, .size = sizeof({n}_t), .drop = {} }};",
+                    ts.len(),
+                    t.needs_drop()
+                );
+                self.helpers(t);
+                if t.ordered() {
+                    self.tuple_cmp(&n, ts);
+                }
+                return;
             }
             Ty::Fail(ok, errs) => {
                 // No descriptor; naming its parts makes sure they're defined.
@@ -238,6 +260,7 @@ impl Gen<'_> {
             }
             Ty::Opt(inner) => vec![(Some("1u".into()), vec![((**inner).clone(), "v.v".into())])],
             Ty::Errs(ms) => ms.iter().enumerate().map(|(k, m)| (Some(format!("{k}u")), vec![(m.clone(), format!("v.u.m{k}"))])).collect(),
+            Ty::Tuple(ts) => vec![(None, ts.iter().enumerate().map(|(i, t)| (t.clone(), format!("v.f{i}"))).collect())],
             _ => unreachable!(),
         };
         let mut out = String::new();
@@ -256,5 +279,26 @@ impl Gen<'_> {
             let _ = write!(out, " switch (v.tag) {{{switch} default: break; }}");
         }
         out
+    }
+}
+
+impl Gen<'_> {
+    /// `tupN_cmp`: -1, 0 or 1, element by element, for `<` on tuples.
+    fn tuple_cmp(&mut self, n: &str, ts: &[Ty]) {
+        let mut body = String::new();
+        for (i, t) in ts.iter().enumerate() {
+            let (a, b) = (format!("a.f{i}"), format!("b.f{i}"));
+            let c = match t {
+                Ty::Float => format!("fc_fcmp({a}, {b}, f, l)"),
+                Ty::Str => format!("fc_str_cmp({a}, {b})"),
+                Ty::Tuple(_) => format!("{}_cmp({a}, {b}, f, l)", self.anon(t)),
+                _ => format!("({a} > {b}) - ({a} < {b})"),
+            };
+            let _ = write!(body, " c = {c}; if (c) return c;");
+        }
+        let _ = writeln!(
+            self.statics,
+            "static inline __attribute__((unused)) int {n}_cmp({n}_t a, {n}_t b, const char *f, int l) {{ int c; (void)f; (void)l;{body} return 0; }}"
+        );
     }
 }

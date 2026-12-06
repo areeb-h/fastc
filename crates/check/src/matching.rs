@@ -101,11 +101,11 @@ impl Checker<'_> {
             PatKind::Wild => HPat::Wild,
             PatKind::Bind(name) => self.bind(cx, name, p.span, ty),
             PatKind::Int(v) => {
-                self.pattern_ty(p, ty, &Ty::Int, "a number");
+                self.int_pattern_ty(p, ty, &[*v], "a number");
                 HPat::Int(*v)
             }
             PatKind::Range { lo, hi, inclusive } => {
-                self.pattern_ty(p, ty, &Ty::Int, "a range");
+                self.int_pattern_ty(p, ty, &[*lo, *hi - i64::from(!*inclusive)], "a range");
                 if lo > hi || (lo == hi && !inclusive) {
                     let op = if *inclusive { "..=" } else { ".." };
                     self.err(p.span, format!("`{lo}{op}{hi}` matches nothing"), "a range goes from low to high; `a..b` stops before `b`");
@@ -129,6 +129,19 @@ impl Checker<'_> {
                 HPat::Or(alts.iter().map(|a| self.pattern(cx, a, ty)).collect())
             }
             PatKind::Variant { name, fields } => self.variant_pattern(cx, p, name, fields, ty),
+            PatKind::Tuple(items) => match ty {
+                Ty::Tuple(ts) if ts.len() == items.len() => {
+                    let fields = items.iter().zip(ts.clone()).enumerate().map(|(i, (sub, t))| (i, self.pattern(cx, sub, &t))).collect();
+                    HPat::Variant { tag: 0, fields }
+                }
+                _ => {
+                    if !ty.has_error() {
+                        self.err(p.span, format!("a tuple of {} can't match {}", items.len(), ty.name()), "");
+                    }
+                    self.declare_as_error(cx, p);
+                    HPat::Wild
+                }
+            },
         }
     }
 
@@ -143,6 +156,18 @@ impl Checker<'_> {
             return HPat::Wild;
         }
         HPat::Bind(self.declare(cx, name, span, ty.clone(), LocalKind::Pattern, false))
+    }
+
+    /// An integer pattern: matches any integer type its values fit.
+    fn int_pattern_ty(&mut self, p: &Pat, found: &Ty, values: &[i64], what: &str) {
+        match found {
+            Ty::Fixed(f) => {
+                if let Some(v) = values.iter().find(|&&v| !f.holds(v as i128)) {
+                    self.err(p.span, format!("{v} doesn't fit in a {}", f.name()), "");
+                }
+            }
+            _ => self.pattern_ty(p, found, &Ty::Int, what),
+        }
     }
 
     fn pattern_ty(&mut self, p: &Pat, found: &Ty, want: &Ty, what: &str) {
@@ -200,7 +225,7 @@ impl Checker<'_> {
 
     /// After an error in a pattern, still declare the names it binds, so
     /// their uses don't report "not defined" too.
-    fn declare_as_error(&mut self, cx: &mut FnCx, p: &Pat) {
+    pub(crate) fn declare_as_error(&mut self, cx: &mut FnCx, p: &Pat) {
         let mut names = Vec::new();
         bound_names(p, &mut names);
         for (name, span) in names {
@@ -274,6 +299,7 @@ impl Checker<'_> {
     fn spec_tys(&self, tys: &[Ty], c: &Ctor) -> Vec<Ty> {
         let mut out = match (c, &tys[0]) {
             (Ctor::Tag(t), Ty::Record(r) | Ty::Sum(r)) => self.types[r.id].variants[*t].fields.iter().map(|(_, t)| t.clone()).collect(),
+            (Ctor::Tag(0), Ty::Tuple(ts)) => ts.clone(),
             (Ctor::Some, Ty::Opt(inner)) => vec![(**inner).clone()],
             (Ctor::Member(k), Ty::Errs(members)) => vec![members[*k].clone()],
             _ => Vec::new(),
@@ -285,6 +311,7 @@ impl Checker<'_> {
     fn arity(&self, c: &Ctor, ty: &Ty) -> usize {
         match (c, ty) {
             (Ctor::Tag(t), Ty::Record(r) | Ty::Sum(r)) => self.types[r.id].variants[*t].fields.len(),
+            (Ctor::Tag(0), Ty::Tuple(ts)) => ts.len(),
             (Ctor::Some, _) | (Ctor::Member(_), _) => 1,
             _ => 0,
         }
@@ -296,6 +323,7 @@ impl Checker<'_> {
             Ty::Bool => Some(vec![Ctor::Bool(false), Ctor::Bool(true)]),
             Ty::Record(r) | Ty::Sum(r) => Some((0..self.types[r.id].variants.len()).map(Ctor::Tag).collect()),
             Ty::Opt(_) => Some(vec![Ctor::None, Ctor::Some]),
+            Ty::Tuple(_) => Some(vec![Ctor::Tag(0)]),
             Ty::Errs(members) => Some((0..members.len()).map(Ctor::Member).collect()),
             _ => None,
         }
@@ -349,6 +377,7 @@ impl Checker<'_> {
                     format!("{}({})", v.name, v.fields.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", "))
                 }
             }
+            (Ctor::Tag(0), Ty::Tuple(ts)) => format!("({})", vec!["_"; ts.len()].join(", ")),
             (Ctor::Bool(b), _) => b.to_string(),
             (Ctor::None, _) => "none".into(),
             (Ctor::Some, _) => "value".into(),
@@ -420,7 +449,7 @@ fn head_ctors(rows: &[Vec<HPat>]) -> Vec<Ctor> {
 fn bound_names(p: &Pat, out: &mut Vec<(String, Span)>) {
     match &p.kind {
         PatKind::Bind(n) => out.push((n.clone(), p.span)),
-        PatKind::Or(alts) => alts.iter().for_each(|a| bound_names(a, out)),
+        PatKind::Or(alts) | PatKind::Tuple(alts) => alts.iter().for_each(|a| bound_names(a, out)),
         PatKind::Variant { fields, .. } => {
             for f in fields {
                 match &f.pat {
@@ -437,7 +466,7 @@ fn bound_names(p: &Pat, out: &mut Vec<(String, Span)>) {
 fn binds_name(p: &Pat) -> Option<Span> {
     match &p.kind {
         PatKind::Bind(_) => Some(p.span),
-        PatKind::Or(alts) => alts.iter().find_map(binds_name),
+        PatKind::Or(alts) | PatKind::Tuple(alts) => alts.iter().find_map(binds_name),
         PatKind::Variant { fields, .. } => fields.iter().find_map(|f| match &f.pat {
             None => Some(f.span),
             Some(sub) => binds_name(sub),

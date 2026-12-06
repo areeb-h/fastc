@@ -1,0 +1,12 @@
+type Method = Get | Post
+
+fn code(m: Method) -> int {
+    match m {
+        Get => { return 200 }
+        Post => { print("posted") }
+    }
+}
+
+fn main() {
+    print(code(Get))
+}

@@ -1,0 +1,19 @@
+("ada", 36) ada 36
+(1, ("two", 3.5)) two 3.5
+-2 9
+grace 99
+true true
+true false true
+a=1
+b=2
+c=3
+6
+0 zero
+1 one
+2 two
+0 a
+1 b
+2 c
+origin on the x axis at 3 on the y axis at -1 elsewhere
+(42, "changed")
+Entry(key: "k", at: (3, 4)) 4

@@ -1,0 +1,8 @@
+error: 256 doesn't fit in a byte
+help: a byte holds 0 to 255
+error: can't mix i32 and int in `+`
+help: convert one side: `x.to(i32)`
+error: a u32 can't be negative
+error: `.to()` converts to an integer type, not float
+error: unknown type `u8`
+help: the unsigned 8-bit integer is `byte`

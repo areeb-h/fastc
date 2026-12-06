@@ -7,6 +7,8 @@ use fastc_syntax::ast::FmtSpec;
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
     Int,
+    /// An integer of an exact width other than `int`'s 64 bits.
+    Fixed(Fixed),
     Float,
     Bool,
     Str,
@@ -16,15 +18,68 @@ pub enum Ty {
     Sum(TyRef),
     /// `T?`: a T, or `none`.
     Opt(Box<Ty>),
+    /// `(A, B)`: two or more values.
+    Tuple(Vec<Ty>),
     /// What `catch e` names when a call can fail in more than one way: a
     /// value of one of these types (records and sum types, sorted by id).
     Errs(Vec<Ty>),
     /// The result of a call that can fail: an ok value or one of the
     /// errors. Only `?` and `catch` accept it, so it is never stored.
     Fail(Box<Ty>, Vec<Ty>),
+    /// `fn(A) -> R`: only ever a parameter's type (ADR 0007). Calls that
+    /// pass one are specialized, so it never reaches code generation.
+    Fn(Vec<Ty>, Box<Ty>),
     /// Produced after an error was already reported; suppresses cascades.
     /// Never reaches code generation and has no surface syntax.
     Error,
+}
+
+/// The exact-width integer types (ADR 0006). `int` is the 64-bit one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Fixed {
+    I8,
+    I16,
+    I32,
+    Byte,
+    U16,
+    U32,
+    U64,
+}
+
+impl Fixed {
+    pub const ALL: [Fixed; 7] = [Fixed::I8, Fixed::I16, Fixed::I32, Fixed::Byte, Fixed::U16, Fixed::U32, Fixed::U64];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Fixed::I8 => "i8",
+            Fixed::I16 => "i16",
+            Fixed::I32 => "i32",
+            Fixed::Byte => "byte",
+            Fixed::U16 => "u16",
+            Fixed::U32 => "u32",
+            Fixed::U64 => "u64",
+        }
+    }
+    pub fn signed(self) -> bool {
+        matches!(self, Fixed::I8 | Fixed::I16 | Fixed::I32)
+    }
+    pub fn bits(self) -> u32 {
+        match self {
+            Fixed::I8 | Fixed::Byte => 8,
+            Fixed::I16 | Fixed::U16 => 16,
+            Fixed::I32 | Fixed::U32 => 32,
+            Fixed::U64 => 64,
+        }
+    }
+    /// Does `v` fit?
+    pub fn holds(self, v: i128) -> bool {
+        let bits = self.bits();
+        if self.signed() {
+            (-(1i128 << (bits - 1))..(1i128 << (bits - 1))).contains(&v)
+        } else {
+            (0..(1i128 << bits)).contains(&v)
+        }
+    }
 }
 
 /// A user type (record or sum): an index into `HProgram::types`, with the
@@ -45,13 +100,14 @@ impl Ty {
             Ty::Str | Ty::Array(_) => true,
             Ty::Record(r) | Ty::Sum(r) => r.drop,
             Ty::Opt(t) => t.needs_drop(),
-            Ty::Errs(ts) => ts.iter().any(|t| t.needs_drop()),
+            Ty::Errs(ts) | Ty::Tuple(ts) => ts.iter().any(|t| t.needs_drop()),
             _ => false,
         }
     }
     pub fn name(&self) -> String {
         match self {
             Ty::Int => "int".into(),
+            Ty::Fixed(f) => f.name().into(),
             Ty::Float => "float".into(),
             Ty::Bool => "bool".into(),
             Ty::Str => "str".into(),
@@ -59,15 +115,32 @@ impl Ty {
             Ty::Array(t) => format!("[{}]", t.name()),
             Ty::Record(r) | Ty::Sum(r) => r.name.clone(),
             Ty::Opt(t) => format!("{}?", t.name()),
+            Ty::Tuple(ts) => format!("({})", ts.iter().map(|t| t.name()).collect::<Vec<_>>().join(", ")),
             Ty::Errs(ts) => ts.iter().map(|t| t.name()).collect::<Vec<_>>().join(" | "),
             Ty::Fail(ok, errs) => format!("{} ! {}", ok.name(), Ty::Errs(errs.clone()).name()),
+            Ty::Fn(ps, r) if **r == Ty::Unit => format!("fn({})", ps.iter().map(|t| t.name()).collect::<Vec<_>>().join(", ")),
+            Ty::Fn(ps, r) => format!("fn({}) -> {}", ps.iter().map(|t| t.name()).collect::<Vec<_>>().join(", "), r.name()),
             Ty::Error => "?".into(),
         }
+    }
+    /// Has an order, for `<` and sorting: numbers, strings, and tuples of
+    /// ordered types (compared element by element).
+    pub fn ordered(&self) -> bool {
+        match self {
+            Ty::Int | Ty::Fixed(_) | Ty::Float | Ty::Str => true,
+            Ty::Tuple(ts) => ts.iter().all(|t| t.ordered()),
+            _ => false,
+        }
+    }
+    /// `int` or one of the exact-width integers.
+    pub fn is_integer(&self) -> bool {
+        matches!(self, Ty::Int | Ty::Fixed(_))
     }
     pub fn has_error(&self) -> bool {
         match self {
             Ty::Error => true,
             Ty::Array(t) | Ty::Opt(t) => t.has_error(),
+            Ty::Tuple(ts) => ts.iter().any(|t| t.has_error()),
             _ => false,
         }
     }
@@ -137,6 +210,9 @@ impl HType {
 #[derive(Clone, Debug)]
 pub struct HFn {
     pub name: String,
+    /// 0, or which copy this is of a function specialized for the
+    /// functions passed to it.
+    pub instance: usize,
     pub params: Vec<LocalId>,
     /// The ok value; with `errs`, the function can fail with one of them.
     pub ret: Ty,
@@ -144,6 +220,13 @@ pub struct HFn {
     pub locals: Vec<Local>,
     pub body: HBlock,
     pub line: usize,
+}
+
+impl HFn {
+    /// Takes a function, so only its specialized copies are compiled.
+    pub fn is_generic(&self) -> bool {
+        self.params.iter().any(|&p| matches!(self.locals[p].ty, Ty::Fn(..)))
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -176,6 +259,9 @@ pub enum HStmtKind {
     Raise(HExpr),
     /// `if let x = optional { … } else { … }`
     IfLet { local: LocalId, value: HExpr, then: HBlock, els: Option<HBlock> },
+    /// Statements in the enclosing scope, as if written one after another
+    /// (what `(a, b) = pair` becomes).
+    Seq(Vec<HStmt>),
     Break,
     Continue,
 }
@@ -234,8 +320,34 @@ pub enum Builtin {
     Sqrt,
     /// `s.to_int()`: an `int?`.
     StrToInt,
+    /// `x.to(T)` between integer types: panics if the value doesn't fit.
+    IntTo,
+    /// `x.wrap(T)` between integer types: keeps the low bits.
+    IntWrap,
     /// `panic(message)`: stops the program.
     Panic,
+    /// `xs.enumerate()`: `[(int, T)]`.
+    Enumerate,
+}
+
+/// A builtin that runs a lambda on each element of an array.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Each {
+    Map,
+    Filter,
+    /// `xs.reduce(init, (acc, x) => …)`
+    Reduce,
+    Any,
+    All,
+    Find,
+    SortBy,
+}
+
+/// `x => body`, or a named function passed as one.
+#[derive(Clone, Debug)]
+pub struct HLambda {
+    pub params: Vec<LocalId>,
+    pub body: HExpr,
 }
 
 #[derive(Clone, Debug)]
@@ -253,6 +365,7 @@ pub enum HExprKind {
     Interp(Vec<HPiece>),
     Local(LocalId),
     Array(Vec<HExpr>),
+    Tuple(Vec<HExpr>),
     IntNeg(Box<HExpr>),
     FloatNeg(Box<HExpr>),
     Not(Box<HExpr>),
@@ -262,6 +375,16 @@ pub enum HExprKind {
     And(Box<HExpr>, Box<HExpr>),
     Or(Box<HExpr>, Box<HExpr>),
     Call(usize, Vec<HExpr>),
+    /// A function argument: only in a call to a function that takes one.
+    Lambda(Box<HLambda>),
+    /// Calling a parameter of function type.
+    CallParam(LocalId, Vec<HExpr>),
+    /// A lambda's body in place of a call: each local is bound to its
+    /// argument, which it borrows, and then the body gives the value.
+    Inline { binds: Vec<(LocalId, HExpr)>, body: Box<HExpr> },
+    /// A loop over `arr` running `lambda` on each element; `init` is
+    /// `reduce`'s starting value.
+    Each { op: Each, arr: Box<HExpr>, init: Option<Box<HExpr>>, lambda: Box<HLambda> },
     Builtin(Builtin, Vec<HExpr>),
     Push(Place, Box<HExpr>),
     Pop(Place),

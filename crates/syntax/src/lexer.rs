@@ -179,13 +179,16 @@ impl<'a> Lexer<'a> {
             }
         };
         digits(self);
+        // After a `.` it's a tuple index: `p.0.1` is two indexes, not `0.1`.
+        let index = matches!(self.toks.last(), Some(Token { tok: Tok::Sym(Sym::Dot), .. }));
         let mut is_float = false;
-        if self.peek(0) == b'.' && self.peek(1).is_ascii_digit() {
+        if !index && self.peek(0) == b'.' && self.peek(1).is_ascii_digit() {
             is_float = true;
             self.pos += 1;
             digits(self);
         }
-        if matches!(self.peek(0), b'e' | b'E')
+        if !index
+            && matches!(self.peek(0), b'e' | b'E')
             && (self.peek(1).is_ascii_digit() || (matches!(self.peek(1), b'+' | b'-') && self.peek(2).is_ascii_digit()))
         {
             is_float = true;

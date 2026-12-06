@@ -1,0 +1,5 @@
+error: this pattern might not match
+error: (int, int) has no part `2`
+error: (bool, int) values have no order
+error: this loop gives one int at a time
+error: a tuple of 3 can't match (int, int)

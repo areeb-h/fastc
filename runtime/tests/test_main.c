@@ -64,6 +64,36 @@ static void test_panic(void) {
     CHECK(fc_idiv(7, -2, FC_LOC) == -3 && fc_mod(7, -2, FC_LOC) == 1);
 }
 
+static void test_fixed(void) {
+    EXPECT_PANIC((void)fc_add_byte(250, 6, FC_LOC));
+    EXPECT_PANIC((void)fc_sub_u64(0, 1, FC_LOC));
+    EXPECT_PANIC((void)fc_mul_i32(INT32_MAX, 2, FC_LOC));
+    EXPECT_PANIC((void)fc_neg_i8(INT8_MIN, FC_LOC));
+    EXPECT_PANIC((void)fc_idiv_i16(INT16_MIN, -1, FC_LOC));
+    EXPECT_PANIC((void)fc_mod_u32(1, 0, FC_LOC));
+    CHECK(fc_add_byte(250, 5, FC_LOC) == 255);
+    CHECK(fc_add_u64(UINT64_MAX - 1, 1, FC_LOC) == UINT64_MAX);
+    CHECK(fc_idiv_i8(-7, 2, FC_LOC) == -4 && fc_mod_i8(-7, 2, FC_LOC) == 1);
+    CHECK(fc_idiv_i8(-7, -2, FC_LOC) == 4 && fc_mod_i8(-7, -2, FC_LOC) == 1);
+    CHECK(fc_mod_i8(INT8_MIN, -1, FC_LOC) == 0);
+
+    EXPECT_PANIC((void)fc_to_byte_s(256, FC_LOC));
+    EXPECT_PANIC((void)fc_to_byte_s(-1, FC_LOC));
+    EXPECT_PANIC((void)fc_to_u64_s(-1, FC_LOC));
+    EXPECT_PANIC((void)fc_to_int_u((u64)INT64_MAX + 1, FC_LOC));
+    EXPECT_PANIC((void)fc_to_i32_u((u64)INT32_MAX + 1, FC_LOC));
+    CHECK(fc_to_i8_s(-128, FC_LOC) == -128 && fc_to_byte_u(255, FC_LOC) == 255);
+    CHECK(fc_to_int_u((u64)INT64_MAX, FC_LOC) == INT64_MAX);
+
+    uint8_t b = 7;
+    int8_t n = -5;
+    uint64_t big = UINT64_MAX;
+    CHECK(fmt_is(&fc_t_byte, &b, NULL, "7"));
+    CHECK(fmt_is(&fc_t_i8, &n, NULL, "-5"));
+    CHECK(fmt_is(&fc_t_u64, &big, NULL, "18446744073709551615"));
+    CHECK(fmt_is(&fc_t_byte, &b, &(FcSpec){ 0, 3, -1 }, "  7"));
+}
+
 static void test_tracker(void) {
     FcTracker t = { .parent = fc_heap };
     FcAlloc al = fc_tracker_alloc(&t);
@@ -89,6 +119,30 @@ static void test_tracker(void) {
     fprintf(stderr, "  (expected leak report follows)\n");
     CHECK(!fc_tracker_report(&t));
     fc_free(al, leak, 4);
+}
+
+/* Blocks of 2 MiB and more take their own mappings: growing, shrinking and
+ * crossing that size in either direction keeps the contents. */
+static void test_heap_big(void) {
+    usize small = 1000, big = (usize)3 << 20, bigger = (usize)40 << 20;
+    unsigned char *p = fc_grow(fc_heap, NULL, 0, small);
+    for (usize i = 0; i < small; i++) p[i] = (unsigned char)i;
+    p = fc_grow(fc_heap, p, small, big); /* malloc -> mapping */
+    for (usize i = small; i < big; i++) p[i] = (unsigned char)i;
+    p = fc_grow(fc_heap, p, big, bigger); /* mapping grows */
+    bool same = true;
+    for (usize i = 0; i < big; i++) same &= p[i] == (unsigned char)i;
+    CHECK(same);
+    p[bigger - 1] = 7;
+    p = fc_grow(fc_heap, p, bigger, big + 1); /* mapping shrinks */
+    p = fc_grow(fc_heap, p, big + 1, small);  /* mapping -> malloc */
+    same = true;
+    for (usize i = 0; i < small; i++) same &= p[i] == (unsigned char)i;
+    CHECK(same);
+    fc_free(fc_heap, p, small);
+    unsigned char *z = fc_alloc(fc_heap, big);
+    CHECK(z[0] == 0 && z[big - 1] == 0);
+    fc_free(fc_heap, z, big);
 }
 
 static void test_format(void) {
@@ -274,6 +328,8 @@ int main(void) {
     fc_rt_init(true);
     RUN(test_panic);
     RUN(test_tracker);
+    RUN(test_heap_big);
+    RUN(test_fixed);
     RUN(test_format);
     RUN(test_arrays);
     RUN(test_records);

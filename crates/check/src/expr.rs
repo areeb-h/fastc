@@ -25,7 +25,7 @@ impl Checker<'_> {
     /// A value, or the result of a call that can fail (for `?` and `catch`).
     pub(crate) fn expr_any(&mut self, cx: &mut FnCx, e: &Expr, expected: Option<&Ty>) -> HExpr {
         let (kind, ty) = match &e.kind {
-            ExprKind::Int(v) => (HExprKind::Int(*v), Ty::Int),
+            ExprKind::Int(v) => self.int_literal(*v as i128, expected, e.span),
             ExprKind::Float(v) => (HExprKind::Float(*v), Ty::Float),
             ExprKind::Bool(b) => (HExprKind::Bool(*b), Ty::Bool),
             ExprKind::Error => (HExprKind::Int(0), Ty::Error),
@@ -41,7 +41,15 @@ impl Checker<'_> {
                     (HExprKind::Int(0), Ty::Error)
                 }
             },
+            ExprKind::Try(_) if !cx.lambdas.is_empty() => {
+                self.err(e.span, "`?` can't leave a lambda", "handle it inside with `catch`, or write a named function");
+                (HExprKind::Int(0), Ty::Error)
+            }
             ExprKind::Try(inner) => self.try_expr(cx, inner, e.span),
+            ExprKind::Lambda { .. } => {
+                self.err(e.span, "a lambda can only be passed to a function that takes one", "like `xs.map(x => x * 2)`");
+                (HExprKind::Int(0), Ty::Error)
+            }
             ExprKind::Catch { value, bind, handler } => self.catch_expr(cx, value, bind, handler, expected),
             ExprKind::Str(parts) => {
                 if let [StrPart::Lit(s)] = parts.as_slice() {
@@ -67,6 +75,11 @@ impl Checker<'_> {
                 }
             }
             ExprKind::Name(name) => match self.lookup(cx, name) {
+                Some(id) if matches!(cx.locals[id].ty, Ty::Fn(..)) => {
+                    cx.locals[id].used = true;
+                    self.err(e.span, format!("`{name}` is a function, so it can only be called or passed on"), format!("call it: `{name}(…)`"));
+                    (HExprKind::Int(0), Ty::Error)
+                }
                 Some(id) => {
                     cx.locals[id].used = true;
                     (HExprKind::Local(id), cx.locals[id].ty.clone())
@@ -110,11 +123,42 @@ impl Checker<'_> {
                     (HExprKind::Array(out), Ty::Array(Box::new(elem)))
                 }
             }
+            ExprKind::Tuple(items) => {
+                let want: Vec<Option<Ty>> = match expected {
+                    Some(Ty::Tuple(ts)) if ts.len() == items.len() => ts.iter().cloned().map(Some).collect(),
+                    _ => vec![None; items.len()],
+                };
+                let mut out = Vec::new();
+                for (it, w) in items.iter().zip(&want) {
+                    let v = self.expr(cx, it, w.as_ref());
+                    let v = match w {
+                        Some(t) => self.fit(v, t, it.span, || "tuple element".into()),
+                        None => v,
+                    };
+                    if v.ty == Ty::Unit {
+                        self.err(it.span, "this returns nothing, so it can't be part of a tuple", "");
+                    }
+                    out.push(v);
+                }
+                let ty = Ty::Tuple(out.iter().map(|v| v.ty.clone()).collect());
+                (HExprKind::Tuple(out), ty)
+            }
+            ExprKind::Unary(UnOp::Neg, inner) if matches!(inner.kind, ExprKind::Int(_)) => {
+                let ExprKind::Int(v) = inner.kind else { unreachable!() };
+                self.int_literal(-(v as i128), expected, e.span)
+            }
             ExprKind::Unary(op, inner) => {
-                let v = self.expr(cx, inner, None);
+                let v = self.expr(cx, inner, expected.filter(|t| t.is_integer() || **t == Ty::Float));
                 match (op, &v.ty) {
                     (_, Ty::Error) => (HExprKind::Int(0), Ty::Error),
-                    (UnOp::Neg, Ty::Int) => (HExprKind::IntNeg(Box::new(v)), Ty::Int),
+                    (UnOp::Neg, Ty::Fixed(f)) if !f.signed() => {
+                        self.err(e.span, format!("a {} can't be negative", f.name()), "subtract it from a larger value instead");
+                        (HExprKind::Int(0), Ty::Error)
+                    }
+                    (UnOp::Neg, t) if t.is_integer() => {
+                        let t = t.clone();
+                        (HExprKind::IntNeg(Box::new(v)), t)
+                    }
                     (UnOp::Neg, Ty::Float) => (HExprKind::FloatNeg(Box::new(v)), Ty::Float),
                     (UnOp::Not, Ty::Bool) => (HExprKind::Not(Box::new(v)), Ty::Bool),
                     (UnOp::Neg, t) => {
@@ -127,7 +171,7 @@ impl Checker<'_> {
                     }
                 }
             }
-            ExprKind::Binary(op, l, r) => self.binary(cx, *op, l, r, e.span),
+            ExprKind::Binary(op, l, r) => self.binary(cx, *op, l, r, e.span, expected),
             ExprKind::Range { .. } => {
                 self.err(e.span, "a range can only be used in a `for` loop for now", "write `for i in a..b { … }`");
                 (HExprKind::Int(0), Ty::Error)
@@ -213,12 +257,16 @@ impl Checker<'_> {
         let span = lspan.to(rspan);
         let sym = op.text();
         let res = match (op, l, r) {
-            (BinOp::Add, Ty::Int, Ty::Int) => IntAdd,
-            (BinOp::Sub, Ty::Int, Ty::Int) => IntSub,
-            (BinOp::Mul, Ty::Int, Ty::Int) => IntMul,
-            (BinOp::Div, Ty::Int, Ty::Int) => IntDivFloat,
-            (BinOp::IntDiv, Ty::Int, Ty::Int) => IntDiv,
-            (BinOp::Mod, Ty::Int, Ty::Int) => IntMod,
+            (BinOp::Add, a, b) if a.is_integer() && a == b => IntAdd,
+            (BinOp::Sub, a, b) if a.is_integer() && a == b => IntSub,
+            (BinOp::Mul, a, b) if a.is_integer() && a == b => IntMul,
+            (BinOp::Div, a, b) if a.is_integer() && a == b => IntDivFloat,
+            (BinOp::IntDiv, a, b) if a.is_integer() && a == b => IntDiv,
+            (BinOp::Mod, a, b) if a.is_integer() && a == b => IntMod,
+            (_, a, b) if a.is_integer() && b.is_integer() => {
+                self.err(span, format!("can't mix {} and {} in `{sym}`", a.name(), b.name()), format!("convert one side: `x.to({})`", a.name()));
+                return None;
+            }
             (BinOp::Add, Ty::Float, Ty::Float) => FloatAdd,
             (BinOp::Sub, Ty::Float, Ty::Float) => FloatSub,
             (BinOp::Mul, Ty::Float, Ty::Float) => FloatMul,
@@ -249,7 +297,42 @@ impl Checker<'_> {
         Some(res)
     }
 
-    pub(crate) fn binary(&mut self, cx: &mut FnCx, op: BinOp, l: &Expr, r: &Expr, span: Span) -> (HExprKind, Ty) {
+    /// An integer literal: an `int`, or the integer type the context
+    /// expects if the value fits it.
+    fn int_literal(&mut self, v: i128, expected: Option<&Ty>, span: Span) -> (HExprKind, Ty) {
+        match expected {
+            Some(Ty::Fixed(f)) => {
+                if !f.holds(v) {
+                    let (lo, hi) = if f.signed() { (-(1i128 << (f.bits() - 1)), (1i128 << (f.bits() - 1)) - 1) } else { (0, (1i128 << f.bits()) - 1) };
+                    self.err(span, format!("{v} doesn't fit in a {}", f.name()), format!("a {} holds {lo} to {hi}", f.name()));
+                    return (HExprKind::Int(0), Ty::Error);
+                }
+                (HExprKind::Int(v as i64), Ty::Fixed(*f))
+            }
+            _ => (HExprKind::Int(v as i64), Ty::Int),
+        }
+    }
+
+    /// Both sides of a binary operator. A literal takes its type from the
+    /// other side, so `1 + b` and `b + 1` work alike for a `b: byte`.
+    fn operands(&mut self, cx: &mut FnCx, l: &Expr, r: &Expr, hint: Option<&Ty>) -> (HExpr, HExpr) {
+        let literal = |e: &Expr| match &e.kind {
+            ExprKind::Int(_) => true,
+            ExprKind::Unary(UnOp::Neg, x) => matches!(x.kind, ExprKind::Int(_)),
+            _ => false,
+        };
+        if literal(l) && !literal(r) {
+            let b = self.expr(cx, r, hint);
+            let a = self.expr(cx, l, Some(&b.ty));
+            (a, b)
+        } else {
+            let a = self.expr(cx, l, hint);
+            let b = self.expr(cx, r, Some(&a.ty));
+            (a, b)
+        }
+    }
+
+    pub(crate) fn binary(&mut self, cx: &mut FnCx, op: BinOp, l: &Expr, r: &Expr, span: Span, expected: Option<&Ty>) -> (HExprKind, Ty) {
         let err = (HExprKind::Int(0), Ty::Error);
         match op {
             BinOp::And | BinOp::Or => {
@@ -270,8 +353,7 @@ impl Checker<'_> {
                     self.err(span, "an optional isn't compared with `none`", "use `if let x = opt { … }`, `opt catch fallback`, or `match`");
                     return err;
                 }
-                let a = self.expr(cx, l, None);
-                let b = self.expr(cx, r, Some(&a.ty));
+                let (a, b) = self.operands(cx, l, r, None);
                 if a.ty.has_error() || b.ty.has_error() {
                     return err;
                 }
@@ -286,8 +368,8 @@ impl Checker<'_> {
                         self.err(span, "can't compare nothing", "");
                         return err;
                     }
-                    Ty::Bool | Ty::Array(_) | Ty::Record(_) | Ty::Sum(_) | Ty::Opt(_) | Ty::Errs(_) if ordering => {
-                        self.err(span, format!("{} values have no order", a.ty.name()), "only ints, floats and strs can be compared with `<`");
+                    t if ordering && !t.ordered() => {
+                        self.err(span, format!("{} values have no order", t.name()), "ints, floats, strs and tuples of them can be compared with `<`");
                         return err;
                     }
                     _ => {}
@@ -303,11 +385,11 @@ impl Checker<'_> {
                 (HExprKind::Cmp(cmp, Box::new(a), Box::new(b)), Ty::Bool)
             }
             _ => {
-                let a = self.expr(cx, l, None);
-                let b = self.expr(cx, r, Some(&a.ty));
+                let hint = expected.filter(|t| t.is_integer() || **t == Ty::Float);
+                let (a, b) = self.operands(cx, l, r, hint);
                 match self.arith_op(op, &a.ty, &b.ty, l.span, r.span) {
                     Some(arith) => {
-                        let ty = if matches!(arith, Arith::IntAdd | Arith::IntSub | Arith::IntMul | Arith::IntDiv | Arith::IntMod) { Ty::Int } else { Ty::Float };
+                        let ty = if matches!(arith, Arith::IntAdd | Arith::IntSub | Arith::IntMul | Arith::IntDiv | Arith::IntMod) { a.ty.clone() } else { Ty::Float };
                         (HExprKind::Arith(arith, Box::new(a), Box::new(b)), ty)
                     }
                     None => err,
@@ -321,6 +403,7 @@ pub(crate) fn conversion_help(found: &Ty, expected: &Ty) -> String {
     match (found, expected) {
         (Ty::Opt(t), _) if **t == *expected => "it may be `none`: use `?`, `catch`, `if let` or `match`".into(),
         (Ty::Int, Ty::Float) => "convert with `.to_float()`".into(),
+        (a, b) if a.is_integer() && b.is_integer() => format!("convert with `.to({})`", b.name()),
         (Ty::Float, Ty::Int) => "convert with `.to_int()` (it truncates)".into(),
         (_, Ty::Str) if *found != Ty::Unit => "use interpolation: \"{x}\"".into(),
         _ => String::new(),

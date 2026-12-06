@@ -105,20 +105,22 @@ impl Checker<'_> {
         match t {
             TypeExpr::Array(..) => true,
             TypeExpr::Opt(inner, _) => self.drops_syntactically(inner, drop),
+            TypeExpr::Tuple(items, _) => items.iter().any(|t| self.drops_syntactically(t, drop)),
             TypeExpr::Name(n, _) => n == "str" || self.type_ids.get(n).is_some_and(|&id| drop[id]),
+            TypeExpr::Fn(..) => false,
         }
     }
 
     fn contains_by_value(&self, from: usize, target: usize, seen: &mut Vec<bool>) -> bool {
         for v in &self.types[from].variants {
             for (_, ty) in &v.fields {
-                if let Ty::Record(r) | Ty::Sum(r) = by_value(ty) {
-                    if r.id == target {
+                for id in held_by_value(ty) {
+                    if id == target {
                         return true;
                     }
-                    if !seen[r.id] {
-                        seen[r.id] = true;
-                        if self.contains_by_value(r.id, target, seen) {
+                    if !seen[id] {
+                        seen[id] = true;
+                        if self.contains_by_value(id, target, seen) {
                             return true;
                         }
                     }
@@ -156,11 +158,13 @@ fn variants_of(t: &ast::TypeDecl) -> Vec<(String, Span, &[ast::Param])> {
     }
 }
 
-/// The type stored inline for a field of type `t`: an optional holds its
-/// value by value too.
-pub(crate) fn by_value(t: &Ty) -> &Ty {
+/// The user types a value of type `t` holds inline, not behind a pointer:
+/// optionals and tuples hold their parts by value, arrays don't.
+fn held_by_value(t: &Ty) -> Vec<usize> {
     match t {
-        Ty::Opt(inner) => by_value(inner),
-        _ => t,
+        Ty::Record(r) | Ty::Sum(r) => vec![r.id],
+        Ty::Opt(inner) => held_by_value(inner),
+        Ty::Tuple(ts) => ts.iter().flat_map(held_by_value).collect(),
+        _ => Vec::new(),
     }
 }

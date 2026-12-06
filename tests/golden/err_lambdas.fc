@@ -1,0 +1,25 @@
+fn twice(x: int, f: fn(int) -> int) -> int {
+    g = f
+    f(f(x))
+}
+
+fn half(x: int) -> float = x / 2
+
+fn first(xs: [int]) -> int? = xs.find(it > 0)
+
+fn bad() -> fn(int) -> int = 1
+
+fn total(xs: [int]) -> int = xs.map(x => first(xs) catch return 0).count()
+
+fn main() {
+    xs = [1, 2, 3]
+    mut seen: [int] = []
+    h = x => x
+    print(xs.map(x => first(xs)? + x))
+    print(xs.map(x => seen.pop() + x))
+    print(xs.filter(true))
+    print(xs.reduce(0, x => x))
+    print(xs.map(half), twice(1, half))
+    print(xs.sort_by(x => x > 1))
+    print(xs.map(xs.filter(it > it).count()), total(xs))
+}

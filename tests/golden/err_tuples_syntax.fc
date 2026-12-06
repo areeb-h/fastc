@@ -1,0 +1,5 @@
+fn first(p: (int)) -> int = p
+fn main() {
+    (a, 1) = (2, 3)
+    print(first(a))
+}

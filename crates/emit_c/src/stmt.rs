@@ -28,7 +28,12 @@ impl Gen<'_> {
             self.stmt(s);
         }
         let returned = matches!(f.body.stmts.last().map(|s| &s.kind), Some(HStmtKind::Return(_) | HStmtKind::Raise(_)));
-        if !returned {
+        if !returned && f.ret != Ty::Unit {
+            // The checker proved every path returns (a `match` whose arms
+            // all `return`); the C compiler can't see that the arms cover
+            // every tag.
+            self.line("__builtin_unreachable();");
+        } else if !returned {
             self.src_line(f.body.end_line);
             self.release_scopes_from(0);
             if f.errs.is_some() && f.ret == Ty::Unit {
@@ -116,7 +121,7 @@ impl Gen<'_> {
                 self.begin_frame();
                 let v = self.expr(value);
                 let name = self.names[*local].clone();
-                let e = arith(*op, &name, &v.c);
+                let e = arith(*op, &value.ty, &name, &v.c);
                 self.line(format!("{name} = {e};"));
                 self.end_frame();
             }
@@ -273,6 +278,11 @@ impl Gen<'_> {
             }
             HStmtKind::Raise(v) => self.raise(v),
             HStmtKind::IfLet { local, value, then, els } => self.if_let(*local, value, then, els.as_ref()),
+            HStmtKind::Seq(ss) => {
+                for s in ss {
+                    self.stmt(s);
+                }
+            }
             HStmtKind::Break | HStmtKind::Continue => {
                 // A `catch` handler can break out in the middle of a statement.
                 let (depth, frames) = *self.loops.last().expect("checker rejects break outside loops");

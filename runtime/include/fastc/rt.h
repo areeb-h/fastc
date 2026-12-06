@@ -29,7 +29,7 @@
 
 /* ---------------------------------------------------------------- types */
 
-typedef enum { FC_T_INT, FC_T_FLOAT, FC_T_BOOL, FC_T_STR, FC_T_ARR, FC_T_REC, FC_T_SUM } FcKind;
+typedef enum { FC_T_INT, FC_T_FIXED, FC_T_FLOAT, FC_T_BOOL, FC_T_STR, FC_T_ARR, FC_T_REC, FC_T_SUM } FcKind;
 
 typedef struct FcField FcField;
 typedef struct FcVariant FcVariant;
@@ -40,7 +40,8 @@ typedef struct FcType {
     FcKind kind;
     const struct FcType *elem; /* FC_T_ARR: element type */
     const char *name;          /* FC_T_REC and FC_T_SUM: */
-    usize size;
+    usize size;                /* also FC_T_FIXED, with is_signed */
+    bool is_signed;
     usize nfields;             /* FC_T_REC */
     const FcField *fields;
     usize nvariants;           /* FC_T_SUM: indexed by the tag */
@@ -64,6 +65,7 @@ struct FcVariant {
 };
 
 extern const FcType fc_t_int, fc_t_float, fc_t_bool, fc_t_str;
+extern const FcType fc_t_i8, fc_t_i16, fc_t_i32, fc_t_byte, fc_t_u16, fc_t_u32, fc_t_u64;
 
 typedef struct { i64 rc; } FcObj; /* rc < 0: immortal */
 
@@ -128,6 +130,81 @@ static inline i64 fc_iabs(i64 a, const char *f, int l) {
     return a < 0 ? -a : a;
 }
 
+/* Exact-width integers (ADR 0006): the same checks as for int, per type. */
+#define FC_ARITH(T, N, FMT, W)                                                                                  \
+    static inline T fc_add_##N(T a, T b, const char *f, int l) {                                                \
+        T r;                                                                                                    \
+        if (__builtin_add_overflow(a, b, &r)) fc_panic(f, l, "integer overflow: " FMT " + " FMT " (" #N ")", (W)a, (W)b); \
+        return r;                                                                                               \
+    }                                                                                                           \
+    static inline T fc_sub_##N(T a, T b, const char *f, int l) {                                                \
+        T r;                                                                                                    \
+        if (__builtin_sub_overflow(a, b, &r)) fc_panic(f, l, "integer overflow: " FMT " - " FMT " (" #N ")", (W)a, (W)b); \
+        return r;                                                                                               \
+    }                                                                                                           \
+    static inline T fc_mul_##N(T a, T b, const char *f, int l) {                                                \
+        T r;                                                                                                    \
+        if (__builtin_mul_overflow(a, b, &r)) fc_panic(f, l, "integer overflow: " FMT " * " FMT " (" #N ")", (W)a, (W)b); \
+        return r;                                                                                               \
+    }
+#define FC_SIGNED(T, N, MIN)                                                                                    \
+    FC_ARITH(T, N, "%lld", long long)                                                                           \
+    static inline T fc_neg_##N(T a, const char *f, int l) {                                                     \
+        if (a == MIN) fc_panic(f, l, "integer overflow: -(%lld) (" #N ")", (long long)a);                       \
+        return (T)-a;                                                                                           \
+    }                                                                                                           \
+    static inline T fc_idiv_##N(T a, T b, const char *f, int l) {                                               \
+        if (b == 0) fc_panic(f, l, "integer division by zero");                                                 \
+        if (a == MIN && b == -1) fc_panic(f, l, "integer overflow: %lld // -1 (" #N ")", (long long)a);         \
+        T q = (T)(a / b), r = (T)(a % b);                                                                       \
+        if (r < 0) q = (T)(b > 0 ? q - 1 : q + 1);                                                              \
+        return q;                                                                                               \
+    }                                                                                                           \
+    static inline T fc_mod_##N(T a, T b, const char *f, int l) {                                                \
+        if (b == 0) fc_panic(f, l, "integer remainder by zero");                                                \
+        if (b == -1) return 0;                                                                                  \
+        T r = (T)(a % b);                                                                                       \
+        if (r < 0) r = (T)(r + (b > 0 ? b : -b));                                                               \
+        return r;                                                                                               \
+    }
+#define FC_UNSIGNED(T, N)                                                                                       \
+    FC_ARITH(T, N, "%llu", unsigned long long)                                                                  \
+    static inline T fc_idiv_##N(T a, T b, const char *f, int l) {                                               \
+        if (b == 0) fc_panic(f, l, "integer division by zero");                                                 \
+        return (T)(a / b);                                                                                      \
+    }                                                                                                           \
+    static inline T fc_mod_##N(T a, T b, const char *f, int l) {                                                \
+        if (b == 0) fc_panic(f, l, "integer remainder by zero");                                                \
+        return (T)(a % b);                                                                                      \
+    }
+FC_SIGNED(int8_t, i8, INT8_MIN)
+FC_SIGNED(int16_t, i16, INT16_MIN)
+FC_SIGNED(int32_t, i32, INT32_MIN)
+FC_UNSIGNED(uint8_t, byte)
+FC_UNSIGNED(uint16_t, u16)
+FC_UNSIGNED(uint32_t, u32)
+FC_UNSIGNED(uint64_t, u64)
+
+/* x.to(T): panics unless the value fits. A signed source is passed as
+ * i64 (the _s form), an unsigned one as u64 (the _u form). */
+#define FC_TO(T, N, FITS_S, FITS_U)                                                                             \
+    static inline T fc_to_##N##_s(i64 v, const char *f, int l) {                                                \
+        if (!(FITS_S)) fc_panic(f, l, "%lld doesn't fit in a " #N, (long long)v);                               \
+        return (T)v;                                                                                            \
+    }                                                                                                           \
+    static inline T fc_to_##N##_u(u64 v, const char *f, int l) {                                                \
+        if (!(FITS_U)) fc_panic(f, l, "%llu doesn't fit in a " #N, (unsigned long long)v);                      \
+        return (T)v;                                                                                            \
+    }
+FC_TO(i64, int, true, v <= (u64)INT64_MAX)
+FC_TO(int8_t, i8, v >= INT8_MIN && v <= INT8_MAX, v <= (u64)INT8_MAX)
+FC_TO(int16_t, i16, v >= INT16_MIN && v <= INT16_MAX, v <= (u64)INT16_MAX)
+FC_TO(int32_t, i32, v >= INT32_MIN && v <= INT32_MAX, v <= (u64)INT32_MAX)
+FC_TO(uint8_t, byte, v >= 0 && v <= UINT8_MAX, v <= UINT8_MAX)
+FC_TO(uint16_t, u16, v >= 0 && v <= UINT16_MAX, v <= UINT16_MAX)
+FC_TO(uint32_t, u32, v >= 0 && v <= UINT32_MAX, v <= UINT32_MAX)
+FC_TO(uint64_t, u64, v >= 0, true)
+
 /* Float ordering panics on NaN: it is the one place a NaN silently
  * becomes a wrong answer. == stays IEEE. */
 static inline void fc_nan_check(f64 a, f64 b, const char *f, int l) {
@@ -135,6 +212,13 @@ static inline void fc_nan_check(f64 a, f64 b, const char *f, int l) {
 }
 /* An ordered comparison that holds can't involve NaN, so only a false
  * result needs the check. */
+/* -1, 0 or 1, for ordering tuples; NaN panics as it does for `<`. */
+static inline int fc_fcmp(f64 a, f64 b, const char *f, int l) {
+    if (a < b) return -1;
+    if (a > b) return 1;
+    fc_nan_check(a, b, f, l);
+    return 0;
+}
 static inline bool fc_flt(f64 a, f64 b, const char *f, int l) { if (a < b) return true; fc_nan_check(a, b, f, l); return false; }
 static inline bool fc_fle(f64 a, f64 b, const char *f, int l) { if (a <= b) return true; fc_nan_check(a, b, f, l); return false; }
 static inline bool fc_fgt(f64 a, f64 b, const char *f, int l) { if (a > b) return true; fc_nan_check(a, b, f, l); return false; }
@@ -215,6 +299,10 @@ void   fc_arr_pop(FcArr **slot, void *out, const char *f, int l);
 bool   fc_arr_eq(const FcArr *a, const FcArr *b);
 i64    fc_arr_sum_int(const FcArr *a, const char *f, int l);
 f64    fc_arr_sum_float(const FcArr *a);
+/* `xs.sort_by(key)`: a sorted copy of a, ordered by keys[i] for a's
+ * element i and stable among equal keys. */
+typedef int (*FcKeyCmp)(const void *keys, usize a, usize b, const char *f, int l);
+FcArr *fc_arr_sort_by(const FcArr *a, const FcArr *keys, FcKeyCmp cmp, const char *f, int l);
 
 static inline FcArr *fc_arr_retain(FcArr *a) {
     a->h.rc++;

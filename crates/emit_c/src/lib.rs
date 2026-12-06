@@ -15,6 +15,7 @@
 mod anon;
 mod bounds;
 mod c;
+mod each;
 mod expr;
 mod fail;
 mod facts;
@@ -41,6 +42,7 @@ pub fn emit(prog: &HProgram, src_path: &str) -> String {
         statics: String::new(),
         str_lits: HashMap::new(),
         ty_descs: HashMap::new(),
+        key_cmps: HashMap::new(),
         anon: RefCell::new(Anon::default()),
         out: String::new(),
         indent: 0,
@@ -59,20 +61,22 @@ pub fn emit(prog: &HProgram, src_path: &str) -> String {
         errs: None,
     };
     let mut protos = String::new();
-    for f in &prog.fns {
+    // A function that takes functions is compiled only as its copies.
+    let fns = || prog.fns.iter().filter(|f| !f.is_generic());
+    for f in fns() {
         let _ = writeln!(protos, "static __attribute__((unused)) {};", g.signature(f));
     }
-    for f in &prog.fns {
+    for f in fns() {
         g.function(f);
     }
     let main = &prog.fns[prog.main];
     // An error that reaches the end of `main` is printed with its trace.
     let run = match &main.errs {
-        None => format!("{}_fn();", main.name),
+        None => format!("{}();", fn_name(main)),
         Some(errs) => {
             let res = g.ctype(&Ty::Fail(Box::new(main.ret.clone()), errs.clone()));
             let d = g.desc(&error_of(errs));
-            format!("{res} r = {}_fn();\n    if (r.tag != 0u) fc_trace_fail({d}, &r.u.err);", main.name)
+            format!("{res} r = {}();\n    if (r.tag != 0u) fc_trace_fail({d}, &r.u.err);", fn_name(main))
         }
     };
     let types = g.types();
@@ -108,6 +112,8 @@ struct Gen<'a> {
     statics: String,
     str_lits: HashMap<String, String>,
     ty_descs: HashMap<Ty, String>,
+    /// `sort_by`'s comparison for each key type.
+    key_cmps: HashMap<Ty, String>,
     /// Unnamed types (`T?`, error unions, results) by first use.
     anon: RefCell<Anon>,
     out: String,
@@ -164,11 +170,12 @@ impl Gen<'_> {
     fn desc(&mut self, t: &Ty) -> String {
         match t {
             Ty::Int => "&fc_t_int".into(),
+            Ty::Fixed(f) => format!("&fc_t_{}", f.name()),
             Ty::Float => "&fc_t_float".into(),
             Ty::Bool => "&fc_t_bool".into(),
             Ty::Str => "&fc_t_str".into(),
             Ty::Record(r) | Ty::Sum(r) => format!("&{}_ty", r.name),
-            Ty::Opt(_) | Ty::Errs(_) => format!("&{}_ty", self.anon(t)),
+            Ty::Opt(_) | Ty::Errs(_) | Ty::Tuple(_) => format!("&{}_ty", self.anon(t)),
             Ty::Array(e) => {
                 if let Some(d) = self.ty_descs.get(t) {
                     return d.clone();
@@ -206,7 +213,7 @@ impl Gen<'_> {
             Some(errs) => Ty::Fail(Box::new(f.ret.clone()), errs.clone()),
             None => f.ret.clone(),
         };
-        format!("{} {}_fn({})", self.ctype(&ret), f.name, params)
+        format!("{} {}({})", self.ctype(&ret), fn_name(f), params)
     }
 
     // ------------------------------------------------------------ ownership

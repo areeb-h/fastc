@@ -5,7 +5,7 @@ use super::*;
 impl Gen<'_> {
     pub(crate) fn expr(&mut self, e: &HExpr) -> V {
         match &e.kind {
-            HExprKind::Int(v) => V::plain(format!("INT64_C({v})")),
+            HExprKind::Int(v) => V::plain(int_lit(*v, &e.ty)),
             HExprKind::Float(v) => V::plain(c_float(*v)),
             HExprKind::Bool(b) => V::plain(if *b { "true" } else { "false" }),
             HExprKind::Str(s) => {
@@ -44,7 +44,7 @@ impl Gen<'_> {
             }
             HExprKind::IntNeg(x) => {
                 let v = self.expr(x);
-                V::plain(format!("fc_neg({}, FC_LOC)", v.c))
+                V::plain(format!("fc_neg{}({}, FC_LOC)", int_suffix(&e.ty), v.c))
             }
             HExprKind::FloatNeg(x) => {
                 let v = self.expr(x);
@@ -57,10 +57,10 @@ impl Gen<'_> {
             HExprKind::Arith(op, a, b) => {
                 let x = self.expr(a);
                 let y = self.expr(b);
-                if *op == Arith::IntSub && self.is_nonneg(a) && matches!(b.kind, HExprKind::Int(c) if c >= 0) {
+                if *op == Arith::IntSub && a.ty == Ty::Int && self.is_nonneg(a) && matches!(b.kind, HExprKind::Int(c) if c >= 0) {
                     return V::plain(format!("(({}) - ({}))", x.c, y.c));
                 }
-                V::plain(arith(*op, &x.c, &y.c))
+                V::plain(arith(*op, &a.ty, &x.c, &y.c))
             }
             HExprKind::Cmp(op, a, b) => {
                 let x = self.expr(a);
@@ -97,10 +97,9 @@ impl Gen<'_> {
             }
             HExprKind::IfElse(c, a, b) => self.if_else(&e.ty, c, a, b),
             HExprKind::Call(idx, args) => {
-                let f = &self.prog.fns[*idx];
-                let name = f.name.clone();
+                let name = fn_name(&self.prog.fns[*idx]);
                 let vals: Vec<V> = args.iter().map(|a| self.expr(a)).collect();
-                let call = format!("{name}_fn({})", vals.iter().map(|v| v.c.as_str()).collect::<Vec<_>>().join(", "));
+                let call = format!("{name}({})", vals.iter().map(|v| v.c.as_str()).collect::<Vec<_>>().join(", "));
                 if e.ty == Ty::Unit {
                     self.line(format!("{call};"));
                     V::plain("/* nothing */")
@@ -108,10 +107,15 @@ impl Gen<'_> {
                     self.materialize(&e.ty, call, true)
                 }
             }
+            HExprKind::Builtin(Builtin::Enumerate, args) => self.enumerate(&args[0], &e.ty),
             HExprKind::Builtin(b, args) => self.builtin(*b, args, &e.ty),
+            HExprKind::Inline { binds, body } => self.inline(binds, body),
+            HExprKind::Each { op, arr, init, lambda } => self.each(*op, arr, init.as_deref(), lambda, &e.ty),
+            HExprKind::Lambda(_) | HExprKind::CallParam(..) => unreachable!("specialized before code generation"),
             HExprKind::Push(place, x) => self.place_push(place, x),
             HExprKind::Pop(place) => self.place_pop(place, &e.ty),
             HExprKind::Record { spread, fields } => self.record_value(&e.ty, spread.as_deref(), fields),
+            HExprKind::Tuple(items) => self.tuple_value(&e.ty, items),
             HExprKind::Variant { tag, fields } => self.variant_value(&e.ty, *tag, fields),
             HExprKind::Match { scrut, arms } => self.match_value(&e.ty, scrut, arms),
             HExprKind::None => V::plain(self.zero(&e.ty)),
@@ -240,11 +244,23 @@ impl Gen<'_> {
             Builtin::SumInt => format!("fc_arr_sum_int({x}, FC_LOC)"),
             Builtin::SumFloat => format!("fc_arr_sum_float({x})"),
             Builtin::IntToFloat => format!("((double)({x}))"),
+            Builtin::IntTo if args[0].ty == *ty => x,
+            Builtin::IntTo => {
+                let to = match ty {
+                    Ty::Fixed(f) => f.name(),
+                    _ => "int",
+                };
+                match &args[0].ty {
+                    Ty::Fixed(f) if !f.signed() => format!("fc_to_{to}_u((uint64_t)({x}), FC_LOC)"),
+                    _ => format!("fc_to_{to}_s((int64_t)({x}), FC_LOC)"),
+                }
+            }
+            Builtin::IntWrap => format!("(({})({x}))", self.ctype(ty)),
             Builtin::FloatToInt => format!("fc_to_int({x}, FC_LOC)"),
             Builtin::IntAbs => format!("fc_iabs({x}, FC_LOC)"),
             Builtin::FloatAbs => format!("fabs({x})"),
             Builtin::Sqrt => format!("sqrt({x})"),
-            Builtin::Print => unreachable!(),
+            Builtin::Print | Builtin::Enumerate => unreachable!(),
         };
         V::plain(c)
     }

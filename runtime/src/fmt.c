@@ -117,6 +117,18 @@ static void fmt_plain(FcBuf *b, const FcType *t, const void *val, int prec, bool
         add_cstr(b, tmp);
         break;
     }
+    case FC_T_FIXED: {
+        char tmp[24];
+        if (t->is_signed) {
+            i64 v = t->size == 1 ? *(const int8_t *)val : t->size == 2 ? *(const int16_t *)val : *(const int32_t *)val;
+            snprintf(tmp, sizeof tmp, "%lld", (long long)v);
+        } else {
+            u64 v = t->size == 1 ? *(const uint8_t *)val : t->size == 2 ? *(const uint16_t *)val : t->size == 4 ? *(const uint32_t *)val : *(const u64 *)val;
+            snprintf(tmp, sizeof tmp, "%llu", (unsigned long long)v);
+        }
+        add_cstr(b, tmp);
+        break;
+    }
     case FC_T_FLOAT: fmt_float(b, *(const f64 *)val, prec); break;
     case FC_T_BOOL:  add_cstr(b, *(const bool *)val ? "true" : "false"); break;
     case FC_T_STR: {
@@ -141,8 +153,17 @@ static void fmt_plain(FcBuf *b, const FcType *t, const void *val, int prec, bool
         usize n;
         const char *name;
         const FcField *f = fc_fields_of(t, val, &n, &name);
-        if (!name) { /* a present `T?`, or an error in a union: just the value */
+        if (!name && t->kind == FC_T_SUM) { /* a present `T?`, or an error in a union: just the value */
             fmt_plain(b, f[0].type, (const char *)val + f[0].offset, prec, repr);
+            break;
+        }
+        if (!name) { /* a tuple */
+            add_char(b, '(');
+            for (usize i = 0; i < n; i++) {
+                if (i) add_cstr(b, ", ");
+                fmt_plain(b, f[i].type, (const char *)val + f[i].offset, prec, true);
+            }
+            add_char(b, ')');
             break;
         }
         add_cstr(b, name);
@@ -172,7 +193,7 @@ void fc_fmt(FcBuf *b, const FcType *t, const void *val, const FcSpec *spec) {
     for (usize i = 0; i < tmp.len; i++)
         if (((unsigned char)tmp.ptr[i] & 0xC0) != 0x80) chars++;
     usize pad = (usize)spec->width > chars ? (usize)spec->width - chars : 0;
-    char align = spec->align ? spec->align : (t->kind == FC_T_INT || t->kind == FC_T_FLOAT ? '>' : '<');
+    char align = spec->align ? spec->align : (t->kind == FC_T_INT || t->kind == FC_T_FIXED || t->kind == FC_T_FLOAT ? '>' : '<');
     usize left = align == '>' ? pad : align == '^' ? pad / 2 : 0;
     for (usize i = 0; i < left; i++) add_char(b, ' ');
     fc_buf_add(b, tmp.ptr, tmp.len);

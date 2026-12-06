@@ -31,9 +31,9 @@ impl Gen<'_> {
         let mut root = true;
         for step in &place.path {
             match (step, &ty) {
-                (Step::Field(i), Ty::Record(r)) => {
-                    let (name, fty) = self.prog.types[r.id].fields()[*i].clone();
-                    lv = format!("({lv}).{}", field_c(&name));
+                (Step::Field(i), Ty::Record(_) | Ty::Tuple(_)) => {
+                    let (member, fty) = self.member(&ty, 0, *i);
+                    lv = format!("({lv}).{member}");
                     ty = fty;
                 }
                 (Step::Index { from_end, .. }, Ty::Array(et)) => {
@@ -77,7 +77,7 @@ impl Gen<'_> {
         let t = self.tmp();
         self.line(format!("{} {t} = {};", self.ctype(&value.ty), v.c));
         let lv = self.place_walk(place, &idx);
-        let e = arith(op, &lv, &t);
+        let e = arith(op, &value.ty, &lv, &t);
         self.line(format!("{lv} = {e};"));
         self.end_frame();
     }

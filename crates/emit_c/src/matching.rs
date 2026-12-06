@@ -114,10 +114,24 @@ impl Gen<'_> {
                 binds.push((*local, path.to_string()));
                 None
             }
-            HPat::Int(v) => Some(format!("({path} == INT64_C({v}))")),
+            HPat::Int(v) => Some(format!("({path} == {})", int_lit(*v, ty))),
             HPat::Range { lo, hi, inclusive } => {
-                let op = if *inclusive { "<=" } else { "<" };
-                Some(format!("({path} >= INT64_C({lo}) && {path} {op} INT64_C({hi}))"))
+                // Inclusive, so the upper limit fits the type: `0..256` on a byte is `0..=255`.
+                let top = if *inclusive { *hi } else { hi - 1 };
+                // A limit the type already guarantees is left out (`x >= 0` on a byte is always true).
+                let (min, max) = match ty {
+                    Ty::Fixed(f) if f.signed() => (-(1i128 << (f.bits() - 1)), (1i128 << (f.bits() - 1)) - 1),
+                    Ty::Fixed(f) => (0, (1i128 << f.bits()) - 1),
+                    _ => (i64::MIN as i128, i64::MAX as i128),
+                };
+                let mut conds = Vec::new();
+                if (*lo as i128) > min {
+                    conds.push(format!("{path} >= {}", int_lit(*lo, ty)));
+                }
+                if (top as i128) < max {
+                    conds.push(format!("{path} <= {}", int_lit(top, ty)));
+                }
+                (!conds.is_empty()).then(|| format!("({})", conds.join(" && ")))
             }
             HPat::Bool(true) => Some(path.to_string()),
             HPat::Bool(false) => Some(format!("(!{path})")),
@@ -150,18 +164,14 @@ impl Gen<'_> {
                 })
             }
             HPat::Variant { tag, fields } => {
-                let (Ty::Record(r) | Ty::Sum(r)) = ty else { unreachable!("checker matches variants to their type") };
-                let prog = self.prog;
-                let t = &prog.types[r.id];
-                let v = &t.variants[*tag];
                 let mut conds = Vec::new();
-                if t.sum {
+                if let Ty::Sum(_) = ty {
                     conds.push(format!("{path}.tag == {tag}u"));
                 }
                 for (fi, sub) in fields {
-                    let (fname, fty) = &v.fields[*fi];
-                    let sub_path = format!("{path}.{}", record::field_path(t, v, fname));
-                    if let Some(c) = self.pat_test(sub, &sub_path, fty, binds) {
+                    let (member, fty) = self.member(ty, *tag, *fi);
+                    let sub_path = format!("{path}.{member}");
+                    if let Some(c) = self.pat_test(sub, &sub_path, &fty, binds) {
                         conds.push(c);
                     }
                 }

@@ -101,12 +101,34 @@ impl Gen<'_> {
         vals
     }
 
-    /// `base.field`, borrowed from the base.
+    /// `(a, b)`: like a record, values in order into temporaries first.
+    pub(crate) fn tuple_value(&mut self, ty: &Ty, items: &[HExpr]) -> V {
+        let fields: Vec<(usize, HExpr)> = items.iter().cloned().enumerate().collect();
+        let vals = self.field_temps(items.len(), &fields);
+        let inits: Vec<String> = vals.into_iter().enumerate().map(|(i, v)| format!(".f{i} = {}", v.expect("every element"))).collect();
+        self.materialize(ty, format!("({}){{ {} }}", self.ctype(ty), inits.join(", ")), true)
+    }
+
+    /// `base.field` or `base.0`, borrowed from the base.
     pub(crate) fn field_value(&mut self, base: &HExpr, i: usize) -> V {
-        let Ty::Record(r) = &base.ty else { unreachable!() };
-        let name = field_c(&self.prog.types[r.id].fields()[i].0);
+        let (member, _) = self.member(&base.ty, 0, i);
         let b = self.expr(base);
-        V::plain(format!("({}).{name}", b.c))
+        V::plain(format!("({}).{member}", b.c))
+    }
+
+    /// The C member and type of field `i` of variant `tag` of a record, sum
+    /// or tuple type (a record or tuple has only variant 0).
+    pub(crate) fn member(&self, ty: &Ty, tag: usize, i: usize) -> (String, Ty) {
+        match ty {
+            Ty::Record(r) | Ty::Sum(r) => {
+                let t = &self.prog.types[r.id];
+                let v = &t.variants[tag];
+                let (name, fty) = &v.fields[i];
+                (field_path(t, v, name), fty.clone())
+            }
+            Ty::Tuple(ts) => (format!("f{i}"), ts[i].clone()),
+            _ => unreachable!("checker gives fields only to records, sums and tuples"),
+        }
     }
 }
 

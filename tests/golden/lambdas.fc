@@ -1,0 +1,49 @@
+type Player(name: str, score: int)
+
+fn twice(x: int, f: fn(int) -> int) -> int = f(f(x))
+
+fn apply_all(xs: [int], f: fn(int) -> int) -> [int] = xs.map(f)
+
+fn walk(n: int, f: fn(int) -> int) -> int {
+    if n == 0 {
+        return 0
+    }
+    f(n) + walk(n - 1, f)
+}
+
+fn each(xs: [int], f: fn(int)) {
+    for x in xs {
+        f(x)
+    }
+}
+
+fn shout(words: [str], tag: str) -> [str] = words.map(w => "{w}{tag}")
+
+fn double(x: int) -> int = x * 2
+
+fn half(x: int) -> float = x / 2
+
+fn main() {
+    xs = [3, -1, 4, -1, 5, 9]
+    limit = 4
+    print(xs.filter(it < limit), xs.reduce(0, (acc, x) => acc + x))
+    print(xs.map(x => x * 10), xs.map(double), [1, 2].map(half))
+    print(twice(3, it + limit), twice(3, double), apply_all(xs, it * it))
+    print(walk(4, x => x * limit))
+    print(xs.any(it > 8), xs.all(it > 0), xs.find(it > 3), xs.find(it > 100))
+    each([1, 2], x => print(x * limit))
+    words = ["pear", "fig", "apple"]
+    print(shout(words, "!"), words.sort_by(w => w.count()))
+    players = [Player(name: "ann", score: 3), Player(name: "bob", score: 5), Player(name: "cy", score: 3)]
+    for p in players.sort_by(p => (-p.score, p.name)) {
+        print(p.name)
+    }
+    print(words.enumerate())
+    print(words.reduce("", (best, w) => if w.count() > best.count() then w else best))
+    print(xs.map(x => xs.filter(y => y > x).count()))
+    print(xs.map(x => match x {
+        -1 => "minus one"
+        _ => "other"
+        }).filter(it != "other").count())
+    print(twice(1, x => walk(x, y => y + x)))
+}

@@ -1,0 +1,62 @@
+# Tuples: building, reading, comparing, unpacking and matching.
+
+type Entry(key: str, at: (int, int))
+
+fn min_max(xs: [int]) -> (int, int) {
+    mut lo = xs[0]
+    mut hi = xs[0]
+    for x in xs {
+        if x < lo {
+            lo = x
+        }
+        if x > hi {
+            hi = x
+        }
+    }
+    (lo, hi)
+}
+
+fn where_is(p: (int, int)) -> str = match p {
+    (0, 0) => "origin"
+    (x, 0) => "on the x axis at {x}"
+    (0, y) => "on the y axis at {y}"
+    _ => "elsewhere"
+}
+
+fn main() {
+    pair = ("ada", 36)
+    print(pair, pair.0, pair.1)
+    nested = (1, ("two", 3.5))
+    print(nested, nested.1.0, nested.1.1)
+
+    (lo, hi) = min_max([4, -2, 9, 7])
+    print(lo, hi)
+    (name, (_, score)) = ("grace", (1, 99))
+    print(name, score)
+
+    print((1, "b") == (1, "b"), (1, "b") != (1, "c"))
+    print((1, "b") < (1, "c"), (2, "a") < (1, "z"), ("x", 1) <= ("x", 1))
+
+    pairs = [("a", 1), ("b", 2), ("c", 3)]
+    mut total = 0
+    for (k, v) in pairs {
+        print("{k}={v}")
+        total += v
+    }
+    print(total)
+    for (i, w) in ["zero", "one", "two"].enumerate() {
+        print(i, w)
+    }
+    for (i, (k, _)) in pairs.enumerate() {
+        print(i, k)
+    }
+
+    print(where_is((0, 0)), where_is((3, 0)), where_is((0, -1)), where_is((2, 2)))
+
+    mut p = (1, "x")
+    p.0 += 41
+    p.1 = "changed"
+    print(p)
+    e = Entry(key: "k", at: (3, 4))
+    print(e, e.at.1)
+}

@@ -1,0 +1,236 @@
+# Roadmap: from kernels to a web service
+
+The target is a real program, not a feature list: **a JSON API over HTTP/1.1
+backed by SQLite, written in fastc, deployed as one static binary.** Every
+phase below exists because that program needs it, and the program is the
+final exit check.
+
+The five features it needs are strings, maps, C interop, modules and
+concurrency. Each phase settles its semantics in an ADR before code, names
+the Helix lesson it answers, and ends with checks that can fail.
+
+## What Helix taught, applied to all phases
+
+| Helix | Rule for this roadmap |
+|---|---|
+| Changed `/`, `std` and name resolution after release. | Each phase starts with its ADRs in `docs/adr/`. Code follows the ADR, not the other way round. |
+| Module bugs hid for months because every test was one file (`CHANGELOG.md:2431`). | From phase 3 on, the golden harness also runs each golden split across modules. |
+| Fixes worth 43×, 10× and 36× moved no benchmark (`RESULTS.md:82`). | Every performance claim has a benchmark that exercises it, and n vs 4n tests pin the complexity class. |
+| A stale binary published k7 as 7.0× when it was 3.0×. | `bench/run.sh` rebuilds the compiler and runtime first. |
+| "Single unsafe block" was false and nobody noticed. | Claims about the code are counted by `gate.sh`, not written in prose. |
+| One manifest meant two things (ADR 0040). | One concept, one mechanism. |
+| 4,400-line files. | Split before adding: `parser.rs` (877 lines) splits before phase 0 adds syntax. |
+
+## Phase 0: prerequisites (done)
+
+The five features lean on things fastc didn't have yet.
+
+- **Tuples** `(A, B)`: map entries, `split_once`, functions with two results.
+- **Lambdas** `x => …`, specialized at each call (design §7, point 6). They can't escape yet: no storing them in values. That covers `sort_by`, `map`, `filter` and route handlers passed by name.
+- **`byte` and sized integers** (`i32`, `u32`, …), with checked conversions `x.to(i32)`. C interop needs them.
+- **`for (k, v) in …`** destructuring.
+
+Exit: goldens for each, and wordfreq's shape compiles with an array of pairs.
+Met: `tuples`, `sized_ints`, `lambdas` and `wordfreq_pairs`, with error and
+panic goldens for each.
+
+## Phase 1: strings and bytes
+
+**ADR: text and bytes are different types.** `str` is always valid UTF-8.
+`bytes` holds anything (sockets, files, hashes). `bytes.to_str()` returns
+`str ! InvalidUtf8` and never substitutes U+FFFD. This is Helix's ADR 0042,
+taken from the start instead of being retrofitted.
+
+**ADR: positions are byte offsets.** `find` returns a byte offset, and
+`s[a..b]` slices by byte offsets and panics if a cut falls inside a
+character. Helix indexed by code point: `char_at` was O(i) and scans went
+quadratic until `char_at` and `index_of(from)` were added. Byte offsets make
+every position O(1) and cost nothing at the C boundary. `count()` stays the
+number of characters; `byte_count()` is the number of bytes.
+
+**ADR: slices copy.** A slice is a new string: one allocation with the
+header and bytes together, which already answers Helix's two-allocation
+`Rc<String>` cost (k7 spent 80% building strings). Views that share the
+parent are faster but can pin a large buffer with a small slice. Phase 2's
+wordcount decides: if copying keeps k7 over 1.5× C, views get their own ADR
+with a rule against pinning.
+
+Methods take literal text, never patterns (Helix named its regex versions
+`re_*`, so a name tells you which you get; regex is a library, later):
+`find`, `contains`, `starts_with`, `ends_with`, `split`, `split_once`,
+`lines`, `words`, `trim`, `replace`, `join`, `repeat`, `lower`/`upper`
+(ASCII in this phase; Unicode case mapping is an ADR of its own because of
+table size), `chars`, `bytes`.
+
+- Equality is byte equality. Normalization is explicit, never implicit:
+  Helix's precomposed-vs-combining bug came from code-point semantics, and
+  `normalize()` was its fix.
+- Every method whose output can outgrow its input computes the size first
+  and panics cleanly past the cap (Helix SIGABRTed at 1 GB).
+- `s += x` in a loop is amortized O(1), including when `s` is a record
+  field (Helix: still 10.1× per 4× there, `STATE.md:406`).
+
+Exit:
+- goldens for every method, including multi-byte text and cuts inside a character (panic goldens);
+- n vs 4n: string built in a local, in a record field, and in an array element;
+- fuzz: `split` then `join` round-trips on random UTF-8.
+
+## Phase 2: maps
+
+**ADR: insertion order.** Helix's ADR 0020 used a sorted `BTreeMap`:
+deterministic, but O(log n). Ours is a compact hash table, a dense array of
+entries in insertion order plus an open-addressing index, as in CPython 3.6+.
+It's deterministic, O(1), and a sorted listing is one `sort` away. This
+corrects design §3, which credits insertion order to ADR 0020.
+
+**ADR: hashing.** Keys are hashed with a per-process random seed. Iteration
+order doesn't depend on hashes, so the randomness never reaches output, and
+a server can't be flooded with colliding keys. Helix kept SipHash for
+attacker-controlled data and rejected a faster unkeyed hash. We measure
+SipHash-1-3 against a keyed wyhash-style hash on k7 and record both.
+
+**ADR: missing keys.** `m.get(k)` is `V?`. `m[k]` reads or panics, like an
+array index, and so does `m[k] += 1`. `m[k] = v` inserts. Wordcount writes
+`counts[w] = (counts.get(w) catch 0) + 1`.
+
+- Keys: `int`, `str`, `bool`, `byte`, and tuples and records of those, with
+  a hash generated per type like `_eq` is today. Floats are refused (NaN).
+- Value semantics through the machinery that already exists: unique maps
+  change in place, and shared ones copy on write. Paths reach into maps:
+  `st.index[k].count += 1`.
+- Removal leaves a hole that compaction fills once half the entries are
+  dead. Helix's append-only log took 687 MB on an overwrite-heavy load until
+  it compacted (16 MB after).
+- No shared mutable buffers (design §7). Helix's shared log is what let
+  `d.insert("self", d)` leak 103 → 375 MB.
+- Sets come later, as `{T}` over the same table.
+
+Exit:
+- n vs 4n on Helix's four quadratic shapes: map in a loop, map in a record
+  field (Helix: 71 s at 128k), map in an array, and map of maps;
+- **k7 wordcount ported** and within 1.5× C on time, with peak memory within
+  2× C (Helix: 3.4× on time, and 467 MB against C's 2.2 MB);
+- wordfreq from design §0 runs.
+
+## Phase 3: modules
+
+Design §10 stands: `import a.b` is `a/b.fc`, private by default, `export`
+exposes, modules hold definitions only, and import cycles are refused.
+
+**ADR: names resolve to definitions, never by rewriting text.** Helix renamed
+every top-level name (`m0$where`) and broke, one at a time: method-call
+syntax, `fn main`, named arguments on qualified calls, and interpolation. Here
+the checker resolves each name to a definition id, and the C name is made
+from that id in one function.
+
+- No import may shadow a builtin or another import. That is a compile error
+  (Helix: modules silently redefined `pi`).
+- A dependency can't reach a package's private imports (Helix: silent hijack,
+  exit 0).
+- `std` is modules shipped inside the compiler. `std.*` names are settled in
+  their ADR before the first release, because Helix changed `std` after its
+  release.
+- The whole program still compiles to one C file, cached by hash. Measure
+  compile time at 50k lines before considering separate compilation.
+- Packages (`fastc.toml`, lockfile, sha256) wait until after the web service;
+  the service doesn't need them.
+
+Exit: the golden harness runs every golden twice, once as is and once with its
+functions and types moved into an imported module; outputs must match.
+Error goldens for cycles, private names and shadowing.
+
+## Phase 4: C interop
+
+```
+extern "sqlite3.h" link "sqlite3" {
+    type Db drop sqlite3_close          # handle with a destructor
+    fn sqlite3_open(path: cstr, out: out Db) -> i32
+    fn sqlite3_errmsg(db: Db) -> cstr
+}
+```
+
+**ADR: a narrow boundary.** Helix's native calls passed only packed number
+buffers, never refcounted values, and had no ownership bugs at the boundary.
+We take the same shape:
+
+- Only scalars, `cstr` (borrowed for the call), `bytes` (borrowed buffers)
+  and opaque handles cross.
+- A handle declares its destructor. fastc reference-counts it like any value
+  and calls the destructor once, so a leaked `Db` is caught by the leak
+  tracker like any leak.
+- C never receives a fastc value, and never calls back into fastc in v1.
+- Errors stay C's codes at the boundary. A fastc wrapper module turns them
+  into `T ! E`, and that wrapper is the API users see.
+- Calling C is the `ffi` effect. `gate.sh` counts `extern` blocks, and docs
+  quote the count; nobody writes it by hand.
+- Sockets and `epoll` come through the same mechanism. The runtime stays
+  libc only.
+
+Exit: `std.sqlite` and `std.net` wrappers with goldens under ASan and the leak
+tracker, and a sabotage run that drops a `close` and must fail the gate.
+
+## Phase 5: concurrency
+
+Helix had no `spawn`, no channels and no atomic counts. It parallelized
+numeric buffers automatically: k1 ran at 417% CPU for 1.2× C, and six
+threads added 36% CPU for no speedup. Its server ran separate interpreter
+shards that each re-ran the program. We do the opposite (design §9):
+
+- **Explicit only:** `spawn`, `par for` (results in input order), and
+  `channel[T]()`. No `async`.
+- **Shared marking at the boundary** (Lean 4's design, new to us, not
+  Helix's). A value crossing `spawn` or a channel has its graph marked
+  shared once. Only marked objects use atomic counts. The cost is one
+  branch per decrement; measure it on k1, k7 and errors and accept it only
+  if it stays under 3%.
+- **Determinism:** results are identical at any thread count. Helix had a
+  test for this (`thread_count_changes_cpu_not_results`), and so will we.
+- `bench/run.sh` reports %CPU next to wall time for every parallel kernel.
+
+Exit:
+- TSan clean on every concurrency golden;
+- a parallel k9 beats single-threaded C on wall time, with its %CPU shown;
+- the determinism test passes at 1, 2 and N threads.
+
+## Phase 6: the web service
+
+`std.http`, written in fastc on top of `std.net`: an HTTP/1.1 parser, a
+router taking handler functions, and one `epoll` loop per core with
+`SO_REUSEPORT`, sharing nothing between cores. Plus `std.json`. Then
+`examples/todo-api`: CRUD over SQLite, with typed errors mapped to status
+codes.
+
+Exit checks, all measured by one script, with the single source of numbers
+in `bench/`:
+- **Size:** the binary without SQLite is under 300 KB, and the
+  `FROM scratch` image is under 2 MB.
+- **Memory:** idle RSS under 5 MB, and RSS under load reported.
+- **Throughput:** `wrk` on a plaintext and a JSON route against Go
+  `net/http` and a C server, with %CPU for each and the same core count.
+  No target is set before the first measurement: we report it.
+- **Robustness:** the HTTP parser is fuzzed with a never-crash oracle, and a
+  slowloris client can't stop other connections.
+
+## Order, and why it differs from the list
+
+Strings, maps, modules, C interop, concurrency. Modules move ahead of C
+interop because every `extern` block needs a home: `std.sqlite` and
+`std.net` are modules wrapping C, and writing them before modules exist
+would put them in the wrong place twice. Concurrency stays last because it
+touches the refcount in every value, and everything before it should be
+settled first.
+
+## Decisions settled
+
+- [ADR 0001](adr/0001-decision-records.md): ADRs live in `docs/adr/`,
+  numbered from 0001; Helix's are cited as "Helix ADR n".
+- [ADR 0002](adr/0002-text-and-bytes.md): `str` and `bytes` are separate;
+  positions are byte offsets; slices copy.
+- [ADR 0003](adr/0003-maps.md): insertion order, keyed hashing, and `m[k]`
+  (including `m[k] += 1`) panics on a missing key.
+- [ADR 0004](adr/0004-http-in-fastc.md): the HTTP parser is written in fastc.
+- [ADR 0005](adr/0005-tuples.md): tuples, and destructuring that can't fail.
+- [ADR 0006](adr/0006-sized-integers.md): sized integers, `byte` instead of
+  `u8`, and no implicit mixing.
+- [ADR 0007](adr/0007-lambdas.md): lambdas that don't escape, specialized at
+  each call.

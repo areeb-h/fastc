@@ -104,6 +104,26 @@ fn main() {
 }
 ```
 
+## What phase 0 of the roadmap added
+
+- Tuples: `(a, b)`, `t.0`, `(lo, hi) = bounds(xs)`, `for (k, v) in pairs`
+  and `for (i, x) in xs.enumerate()`. Tuples compare element by element.
+- Sized integers: `i8`, `i16`, `i32`, `byte`, `u16`, `u32`, `u64`, with the
+  same overflow checks as `int`. They never mix implicitly: `x.to(i32)`
+  checks that the value fits, and `x.wrap(byte)` keeps the low bits.
+- Lambdas: `x => x * 2`, `(acc, x) => acc + x`, or `it` for one value. They
+  are passed to `map`, `filter`, `reduce`, `any`, `all`, `find` and
+  `sort_by`, or to a function taking `f: fn(int) -> int`. They can't be
+  stored, and they can read the variables around them but not change them.
+  No function pointer exists at run time: builtins inline the lambda, and a
+  function taking one is compiled once per function passed to it.
+
+```
+by_score = players.sort_by(p => (-p.score, p.name))
+small = xs.filter(it < limit)
+total = xs.reduce(0, (acc, x) => acc + x)
+```
+
 ## What a mistake looks like
 
 Compile errors point at the code and give one fix:
@@ -131,15 +151,15 @@ at `-O2`, Rust with `rustc -O`, Go with `go build`. All outputs must match.
 
 | kernel | fastc | C | Rust | Go | vs C |
 |---|---|---|---|---|---|
-| loop (300M iterations of arithmetic) | 349 | 349 | | | 1.00× |
-| sieve (20M) | 44 | 36 | | | 1.22× |
-| fib(38) | 113 | 41 | | | 2.76× |
-| errors | 56 | 55 | 45 | 488 | 1.02× |
-| k1 dot product | 402 | 357 | 356 | 359 | 1.13× |
-| k2 mandelbrot | 77 | 77 | 75 | 74 | 1.00× |
-| k3 Basel sum | 90 | 92 | 90 | 92 | 0.98× |
-| k4 all-pairs | 51 | 44 | 19 | 58 | 1.16× |
-| k9 naive matmul | 386 | 407 | 394 | 386 | 0.95× |
+| loop (300M iterations of arithmetic) | 347 | 350 | | | 0.99× |
+| sieve (20M) | 35 | 35 | | | 1.00× |
+| fib(38) | 124 | 41 | | | 3.0× |
+| errors | 56 | 57 | 46 | 496 | 0.98× |
+| k1 dot product | 153 | 349 | 339 | 341 | 0.44× |
+| k2 mandelbrot | 78 | 77 | 76 | 74 | 1.01× |
+| k3 Basel sum | 92 | 92 | 91 | 92 | 1.00× |
+| k4 all-pairs | 51 | 43 | 18 | 59 | 1.19× |
+| k9 naive matmul | 369 | 384 | 380 | 367 | 0.96× |
 
 Times are ms, best of 5. The k kernels are Helix's, with the same C, Rust
 and Go sources. Every overflow and bounds check stays in; what makes them
@@ -152,12 +172,21 @@ cheap:
   before the loop instead of one per store.
 - Growing a string or array doesn't zero memory that is about to be
   written.
+- On Linux, blocks of 2 MiB and more get their own mapping with huge pages,
+  and grow without splitting them. Filling a large array then takes one
+  page fault per 2 MiB instead of one per 4 KiB. That is k1's and sieve's
+  lead: the C, Rust and Go versions use the system allocator's defaults.
+  With huge pages turned on in glibc (`GLIBC_TUNABLES=glibc.malloc.hugetlb=1`)
+  the C version of k1 takes about 120 ms. The cost is up to 2 MiB of memory
+  per large block.
 - A float comparison only checks for NaN when it comes out false.
 
 What's left: fib's checked `+` stops gcc from turning one recursive call
 into a loop (with plain `+` the code matches C). k4's sums wrap in Rust,
-so it vectorizes; fastc's checked sums can't. k1 builds its arrays with
-`push`, where C fills a `malloc`ed block.
+so it vectorizes; fastc's checked sums can't.
+
+Programs are small and lean: a fastc binary is about 31 KB (C's is 16 KB),
+and peak memory is C's plus at most about 1.5 MB on these kernels.
 
 The errors kernel parses 200k strings, of which 10% aren't numbers and 10%
 are over a limit, passes each error up two levels and handles it with a

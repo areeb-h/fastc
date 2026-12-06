@@ -20,6 +20,10 @@ impl Checker<'_> {
                     let v = self.expr(cx, value, None);
                     HStmtKind::Expr(v)
                 } else if let Some(id) = self.lookup(cx, name) {
+                    if self.captured(cx, id) {
+                        self.captured_err(*name_span, name);
+                        return None;
+                    }
                     let l = &cx.locals[id];
                     let ty = l.ty.clone();
                     if !l.mutable {
@@ -86,42 +90,11 @@ impl Checker<'_> {
                 cx.loops -= 1;
                 HStmtKind::While { cond: c, body: b }
             }
-            StmtKind::For { var, var_span, iter, body } => {
-                cx.scopes.push(Vec::new());
-                let result = match &iter.kind {
-                    ExprKind::Range { start, end, inclusive } => {
-                        let s = self.expr(cx, start, Some(&Ty::Int));
-                        let e = self.expr(cx, end, Some(&Ty::Int));
-                        self.expect_ty(&s.ty, &Ty::Int, start.span, || "ranges are made of ints".into());
-                        self.expect_ty(&e.ty, &Ty::Int, end.span, || "ranges are made of ints".into());
-                        let v = (var != "_").then(|| self.declare(cx, var, *var_span, Ty::Int, LocalKind::LoopVar, false));
-                        cx.loops += 1;
-                        let b = self.block(cx, body);
-                        cx.loops -= 1;
-                        Some(HStmtKind::ForRange { var: v, start: s, end: e, inclusive: *inclusive, body: b })
-                    }
-                    _ => {
-                        let a = self.expr(cx, iter, None);
-                        let elem = match &a.ty {
-                            Ty::Array(t) => Some((**t).clone()),
-                            Ty::Error => None,
-                            other => {
-                                let help = if *other == Ty::Int { "use a range: `for i in 0..n`" } else { "" };
-                                self.err(iter.span, format!("can't loop over {}", other.name()), help);
-                                None
-                            }
-                        };
-                        elem.map(|elem| {
-                            let v = (var != "_").then(|| self.declare(cx, var, *var_span, elem, LocalKind::LoopVar, false));
-                            cx.loops += 1;
-                            let b = self.block(cx, body);
-                            cx.loops -= 1;
-                            HStmtKind::ForArray { var: v, arr: a, body: b }
-                        })
-                    }
-                };
-                self.pop_scope(cx);
-                result?
+            StmtKind::For { pat, iter, body } => self.for_stmt(cx, pat, iter, body, line)?,
+            StmtKind::Destructure { pat, value } => self.destructure(cx, pat, value, line)?,
+            StmtKind::Return(_) if !cx.lambdas.is_empty() => {
+                self.err(s.span, "`return` can't leave a lambda", "a lambda gives its body's value; for more, write a named function");
+                return None;
             }
             StmtKind::Return(value) => {
                 let ret = cx.ret.clone();
@@ -179,6 +152,11 @@ impl Checker<'_> {
         };
         let id = place.local;
         let name = cx.locals[id].name.clone();
+        if self.captured(cx, id) {
+            let root = if place.path.is_empty() { target.span } else { root_span(target) };
+            self.captured_err(root, &name);
+            return None;
+        }
         if !cx.locals[id].mutable {
             let root = if place.path.is_empty() { target.span } else { root_span(target) };
             self.err(root, format!("`{name}` is immutable"), format!("declare it with `mut {name} = …` to change it"));

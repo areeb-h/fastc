@@ -1,0 +1,50 @@
+# A function can end with a `match` whose arms all `return`.
+
+type Shape = Circle(r: int) | Rect(w: int, h: int) | Dot
+type TooBig(area: int)
+
+fn area(s: Shape) -> int {
+    match s {
+        Circle(r) => { return 3 * r * r }
+        Rect(w, h) => { return w * h }
+        Dot => { return 0 }
+    }
+}
+
+fn label(s: Shape) -> str {
+    name = "shape {area(s)}"
+    match s {
+        Circle(r) => {
+            if r > 5 {
+                return "big {name}"
+            }
+            return "small {name}"
+        }
+        Rect(w, h) => { return "{w}x{h} {name}" }
+        Dot => { return "dot" }
+    }
+}
+
+# The error set is inferred.
+fn checked(s: Shape) -> int ! {
+    match s {
+        Circle(r) => {
+            if r > 10 {
+                return TooBig(area: area(s))
+            }
+            return area(s)
+        }
+        Dot => { return 0 }
+        _ => { return area(s) }
+    }
+}
+
+fn main() {
+    print(area(Circle(r: 2)), area(Rect(w: 3, h: 4)), area(Dot))
+    print(label(Circle(r: 9)))
+    print(label(Circle(r: 1)))
+    print(label(Rect(w: 2, h: 5)))
+    print(label(Dot))
+    print(checked(Rect(w: 6, h: 7)) catch -1)
+    print(checked(Circle(r: 11)) catch -1)
+}

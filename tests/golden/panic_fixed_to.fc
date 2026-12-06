@@ -1,0 +1,5 @@
+fn main() {
+    n = 300
+    print(n.to(i16))
+    print(n.to(byte))
+}

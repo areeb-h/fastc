@@ -1,0 +1,14 @@
+fn main() {
+    for (a, 1) in [(2, 3)] {
+        print(a)
+    }
+    t = (1, 2)
+    print(t.2)
+    print((true, 1) < (false, 2))
+    for (i, j) in 0..3 {
+        print(i, j)
+    }
+    print(match (1, 2) {
+        (x, y, z) => x + y + z
+    })
+}

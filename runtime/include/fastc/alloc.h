@@ -1,9 +1,10 @@
 /*
  * fastc/alloc.h — where runtime memory comes from.
  *
- * Release builds use fc_heap (malloc). Debug builds wrap it in a tracker that
- * catches leaks, double frees, wrong-size frees and writes past the end of a
- * block. Every check is O(1) per call.
+ * Release builds use fc_heap: malloc, and on Linux huge pages for large
+ * blocks. Debug builds wrap it in a tracker that catches leaks, double frees,
+ * wrong-size frees and writes past the end of a block. Every check is O(1)
+ * per call.
  *
  * Allocation failure panics, so results are never NULL (except for size 0).
  * New memory from fc_alloc and fc_realloc is zeroed. fc_grow leaves it as

@@ -68,12 +68,16 @@ pub enum TypeExpr {
     Array(Box<TypeExpr>, Span),
     /// `T?`
     Opt(Box<TypeExpr>, Span),
+    /// `(A, B)`
+    Tuple(Vec<TypeExpr>, Span),
+    /// `fn(A, B) -> R`, or `fn(A)` for one that returns nothing.
+    Fn(Vec<TypeExpr>, Option<Box<TypeExpr>>, Span),
 }
 
 impl TypeExpr {
     pub fn span(&self) -> Span {
         match self {
-            TypeExpr::Name(_, s) | TypeExpr::Array(_, s) | TypeExpr::Opt(_, s) => *s,
+            TypeExpr::Name(_, s) | TypeExpr::Array(_, s) | TypeExpr::Opt(_, s) | TypeExpr::Tuple(_, s) | TypeExpr::Fn(_, _, s) => *s,
         }
     }
 }
@@ -101,7 +105,10 @@ pub enum StmtKind {
     Expr(Expr),
     If { cond: Expr, then: Block, els: Option<Box<Else>> },
     While { cond: Expr, body: Block },
-    For { var: String, var_span: Span, iter: Expr, body: Block },
+    /// `for x in …` or `for (k, v) in …`: the pattern can't fail.
+    For { pat: Pat, iter: Expr, body: Block },
+    /// `(a, b) = value`: declares each name; the pattern can't fail.
+    Destructure { pat: Pat, value: Expr },
     Return(Option<Expr>),
     /// `if let name = optional { … } else { … }`
     IfLet { name: String, name_span: Span, value: Expr, then: Block, els: Option<Block> },
@@ -129,6 +136,10 @@ pub enum ExprKind {
     Str(Vec<StrPart>),
     Name(String),
     Array(Vec<Expr>),
+    /// `(a, b)`: two or more values.
+    Tuple(Vec<Expr>),
+    /// `x => body` or `(a, b) => body`.
+    Lambda { params: Vec<(String, Span)>, body: Box<Expr> },
     Unary(UnOp, Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
     Range { start: Box<Expr>, end: Box<Expr>, inclusive: bool },
@@ -193,6 +204,8 @@ pub enum PatKind {
     Variant { name: String, fields: Vec<FieldPat> },
     /// `a | b | c`
     Or(Vec<Pat>),
+    /// `(p, q)`
+    Tuple(Vec<Pat>),
 }
 
 /// `name` (binds the field to the same name) or `name: pattern`.

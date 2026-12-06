@@ -133,6 +133,13 @@ impl Checker<'_> {
                 self.err(span, format!("{} has no field `{name}`", r.name), help);
                 None
             }
+            Ty::Tuple(ts) => match name.parse::<usize>() {
+                Ok(i) if i < ts.len() => Some((i, ts[i].clone())),
+                _ => {
+                    self.err(span, format!("{} has no part `{name}`", ty.name()), format!("its parts are `.0` to `.{}`", ts.len() - 1));
+                    None
+                }
+            },
             Ty::Sum(r) => {
                 let list = self.variant_list(r.id);
                 self.err(span, format!("{} has no field `{name}`: it's one of {list}", r.name), "use `match` to get at the fields of each variant");

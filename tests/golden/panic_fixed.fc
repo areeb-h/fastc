@@ -1,0 +1,5 @@
+fn main() {
+    x: byte = 250
+    print(x + 5)
+    print(x + 6)
+}

@@ -21,6 +21,9 @@ impl Checker<'_> {
             }
             return err;
         }
+        if let Some(f) = self.lookup(cx, name).filter(|&id| matches!(cx.locals[id].ty, Ty::Fn(..))) {
+            return self.call_param(cx, f, &args, span);
+        }
         if let Some(&idx) = self.fn_index.get(name) {
             let params: Vec<Ty> = self.sigs[idx].params.iter().map(|(_, t)| t.clone()).collect();
             if args.len() != params.len() {
@@ -33,8 +36,7 @@ impl Checker<'_> {
             }
             let mut hargs = Vec::new();
             for (i, (a, p)) in args.iter().zip(&params).enumerate() {
-                let v = self.expr(cx, a, Some(p));
-                hargs.push(self.fit(v, p, a.span, || format!("argument {} of `{name}`", i + 1)));
+                hargs.push(self.arg_for(cx, a, p, || format!("argument {} of `{name}`", i + 1)));
             }
             return (HExprKind::Call(idx, hargs), self.call_ty(idx));
         }
@@ -94,17 +96,25 @@ impl Checker<'_> {
             return err;
         }
         let rty = r.ty.clone();
+        if rty.is_integer() && matches!(name, "to" | "wrap") {
+            return self.int_convert(r, name, args, span);
+        }
         if let (Ty::Array(_), "push" | "pop") = (&rty, name) {
             self.err(recv.span, format!("`.{name}()` changes its array, so it needs a variable"), format!("bind it first: `mut xs = …` then `xs.{name}(…)`"));
             return err;
         }
+        if let (Ty::Array(elem), true) = (&rty, lambda::EACH_METHODS.contains(&name)) {
+            let elem = (**elem).clone();
+            return self.each(cx, r, &elem, name, args, span);
+        }
         let builtin = |b: Builtin, ty: Ty| Some((b, ty));
         let simple = match (&rty, name) {
             (Ty::Array(_), "count") => builtin(Builtin::ArrCount, Ty::Int),
+            (Ty::Array(t), "enumerate") => builtin(Builtin::Enumerate, Ty::Array(Box::new(Ty::Tuple(vec![Ty::Int, (**t).clone()])))),
             (Ty::Str, "count") => builtin(Builtin::StrCount, Ty::Int),
             (Ty::Array(t), "sum") if **t == Ty::Int => builtin(Builtin::SumInt, Ty::Int),
             (Ty::Array(t), "sum") if **t == Ty::Float => builtin(Builtin::SumFloat, Ty::Float),
-            (Ty::Int, "to_float") => builtin(Builtin::IntToFloat, Ty::Float),
+            (t, "to_float") if t.is_integer() => builtin(Builtin::IntToFloat, Ty::Float),
             (Ty::Float, "to_int") => builtin(Builtin::FloatToInt, Ty::Int),
             (Ty::Str, "to_int") => builtin(Builtin::StrToInt, Ty::Opt(Box::new(Ty::Int))),
             (Ty::Int, "abs") => builtin(Builtin::IntAbs, Ty::Int),
@@ -129,8 +139,7 @@ impl Checker<'_> {
                 }
                 let mut hargs = vec![r];
                 for (i, (a, p)) in args.iter().zip(&params[1..]).enumerate() {
-                    let v = self.expr(cx, a, Some(p));
-                    hargs.push(self.fit(v, p, a.span, || format!("argument {} of `{name}`", i + 2)));
+                    hargs.push(self.arg_for(cx, a, p, || format!("argument {} of `{name}`", i + 2)));
                 }
                 return (HExprKind::Call(idx, hargs), self.call_ty(idx));
             }
@@ -174,6 +183,12 @@ impl Checker<'_> {
         let Ty::Array(elem) = ty else { return None };
         let elem = *elem;
         let local = place.local;
+        if self.captured(cx, local) {
+            cx.locals[local].used = true;
+            let n = cx.locals[local].name.clone();
+            self.captured_err(recv.span, &n);
+            return Some(err);
+        }
         if !cx.locals[local].mutable {
             let n = cx.locals[local].name.clone();
             self.err(recv.span, format!("`{n}` is immutable, so `.{name}()` can't change it"), format!("declare it with `mut {n} = …`"));
@@ -197,12 +212,36 @@ impl Checker<'_> {
     }
 }
 
+impl Checker<'_> {
+    /// `x.to(T)` and `x.wrap(T)`: the argument names an integer type.
+    fn int_convert(&mut self, r: HExpr, name: &str, args: &[Expr], span: Span) -> (HExprKind, Ty) {
+        let target = match args {
+            [Expr { kind: ExprKind::Name(t), span: tspan }] => match self.resolve_type(&TypeExpr::Name(t.clone(), *tspan)) {
+                t if t.is_integer() => Some(t),
+                Ty::Error => return (HExprKind::Int(0), Ty::Error),
+                other => {
+                    self.err(*tspan, format!("`.{name}()` converts to an integer type, not {}", other.name()), "for a float, use `.to_float()`");
+                    return (HExprKind::Int(0), Ty::Error);
+                }
+            },
+            _ => None,
+        };
+        let Some(target) = target else {
+            self.err(span, format!("`.{name}()` takes the integer type to convert to"), format!("like `x.{name}(i32)`"));
+            return (HExprKind::Int(0), Ty::Error);
+        };
+        let b = if name == "to" { Builtin::IntTo } else { Builtin::IntWrap };
+        (HExprKind::Builtin(b, vec![r]), target)
+    }
+}
+
 pub(crate) fn methods_of(t: &Ty) -> Vec<&'static str> {
     match t {
-        Ty::Array(e) if **e == Ty::Int || **e == Ty::Float => vec!["count", "push", "pop", "sum"],
-        Ty::Array(_) => vec!["count", "push", "pop"],
+        Ty::Array(e) if **e == Ty::Int || **e == Ty::Float => vec!["all", "any", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "sort_by", "sum"],
+        Ty::Array(_) => vec!["all", "any", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "sort_by"],
         Ty::Str => vec!["count", "to_int"],
-        Ty::Int => vec!["abs", "to_float"],
+        Ty::Int => vec!["abs", "to", "to_float", "wrap"],
+        Ty::Fixed(_) => vec!["to", "to_float", "wrap"],
         Ty::Float => vec!["abs", "sqrt", "to_int"],
         _ => vec![],
     }

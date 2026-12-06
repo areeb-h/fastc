@@ -6,24 +6,25 @@ impl Gen<'_> {
     pub(crate) fn ctype(&self, t: &Ty) -> String {
         match t {
             Ty::Int => "int64_t".into(),
+            Ty::Fixed(f) => fixed_c(*f).into(),
             Ty::Float => "double".into(),
             Ty::Bool => "bool".into(),
             Ty::Str => "FcStr *".into(),
             Ty::Array(_) => "FcArr *".into(),
             Ty::Record(r) | Ty::Sum(r) => format!("{}_t", r.name),
-            Ty::Opt(_) | Ty::Errs(_) | Ty::Fail(..) => format!("{}_t", self.anon(t)),
+            Ty::Opt(_) | Ty::Errs(_) | Ty::Fail(..) | Ty::Tuple(_) => format!("{}_t", self.anon(t)),
             Ty::Unit => "void".into(),
-            Ty::Error => unreachable!("error type reached codegen"),
+            Ty::Error | Ty::Fn(..) => unreachable!("{} reached codegen", t.name()),
         }
     }
 
     pub(crate) fn zero(&self, t: &Ty) -> String {
         match t {
-            Ty::Int => "0".into(),
+            Ty::Int | Ty::Fixed(_) => "0".into(),
             Ty::Float => "0.0".into(),
             Ty::Bool => "false".into(),
             Ty::Record(r) | Ty::Sum(r) => format!("{}_zero", r.name),
-            Ty::Opt(_) | Ty::Errs(_) => format!("{}_zero", self.anon(t)),
+            Ty::Opt(_) | Ty::Errs(_) | Ty::Tuple(_) => format!("{}_zero", self.anon(t)),
             _ => "NULL".into(),
         }
     }
@@ -33,7 +34,7 @@ impl Gen<'_> {
             Ty::Str => format!("fc_str_release({c});"),
             Ty::Array(_) => format!("fc_arr_release({c});"),
             Ty::Record(r) | Ty::Sum(r) => format!("{}_rel({c});", r.name),
-            Ty::Opt(_) | Ty::Errs(_) => format!("{}_rel({c});", self.anon(t)),
+            Ty::Opt(_) | Ty::Errs(_) | Ty::Tuple(_) => format!("{}_rel({c});", self.anon(t)),
             _ => unreachable!(),
         }
     }
@@ -43,7 +44,7 @@ impl Gen<'_> {
             Ty::Str => format!("fc_str_retain({c})"),
             Ty::Array(_) => format!("fc_arr_retain({c})"),
             Ty::Record(r) | Ty::Sum(r) => format!("{}_ret({c})", r.name),
-            Ty::Opt(_) | Ty::Errs(_) => format!("{}_ret({c})", self.anon(t)),
+            Ty::Opt(_) | Ty::Errs(_) | Ty::Tuple(_) => format!("{}_ret({c})", self.anon(t)),
             _ => unreachable!(),
         }
     }
@@ -58,7 +59,7 @@ impl Gen<'_> {
             Cmp::Ge => ">=",
         };
         match t {
-            Ty::Int | Ty::Bool => format!("(({a}) {sym} ({b}))"),
+            Ty::Int | Ty::Fixed(_) | Ty::Bool => format!("(({a}) {sym} ({b}))"),
             Ty::Float => match op {
                 Cmp::Eq | Cmp::Ne => format!("(({a}) {sym} ({b}))"),
                 Cmp::Lt => format!("fc_flt({a}, {b}, FC_LOC)"),
@@ -75,7 +76,8 @@ impl Gen<'_> {
                 Cmp::Eq => format!("fc_arr_eq({a}, {b})"),
                 _ => format!("(!fc_arr_eq({a}, {b}))"),
             },
-            Ty::Record(_) | Ty::Sum(_) | Ty::Opt(_) | Ty::Errs(_) => {
+            Ty::Tuple(_) if !matches!(op, Cmp::Eq | Cmp::Ne) => format!("({}_cmp({a}, {b}, FC_LOC) {sym} 0)", self.anon(t)),
+            Ty::Record(_) | Ty::Sum(_) | Ty::Opt(_) | Ty::Errs(_) | Ty::Tuple(_) => {
                 let n = match t {
                     Ty::Record(r) | Ty::Sum(r) => r.name.clone(),
                     _ => self.anon(t),
@@ -133,26 +135,67 @@ pub(crate) fn c_float(v: f64) -> String {
 
 /// C names never collide because each kind has its own shape:
 /// - locals: `{name}_{id}`, always ending in `_{digits}`;
-/// - temporaries, string literals, array descriptors: `t3`, `s0`, `ty1`, with no `_`;
+/// - temporaries, string literals, array descriptors, key comparisons:
+///   `t3`, `s0`, `ty1`, `kcmp0`, with no `_`;
 /// - unnamed types: `opt0`, `errs1`, `res2`, with the kinds below (`opt0_t`,
 ///   `opt0_rel`), lowercase where type names are uppercase;
 /// - functions, types and variants: `{name}_{kind}`, where the kind is a
 ///   fixed word (`fib_fn`, `Point_t`, `Point_ty`, `Point_zero`,
 ///   `Point_fields`, `Point_rel`, `Point_ret`, `Point_eq`, `Shape_variants`,
-///   `Circle_new`, and `Circle_v` inside a sum's union). Two of these can
-///   only be equal if the name and the kind both match, and type and
-///   variant names never repeat.
+///   `Circle_new`, and `Circle_v` inside a sum's union), numbered for a
+///   function's copies (`twice_fn2`). Two of these can only be equal if
+///   the name and the kind both match, and type and variant names never
+///   repeat.
+pub(crate) fn fn_name(f: &HFn) -> String {
+    match f.instance {
+        0 => format!("{}_fn", f.name),
+        n => format!("{}_fn{n}", f.name),
+    }
+}
+
 pub(crate) fn local_name(f: &HFn, id: LocalId) -> String {
     format!("{}_{id}", f.locals[id].name)
 }
 
-pub(crate) fn arith(op: Arith, a: &str, b: &str) -> String {
+/// The C type of an exact-width integer.
+pub(crate) fn fixed_c(f: Fixed) -> &'static str {
+    match f {
+        Fixed::I8 => "int8_t",
+        Fixed::I16 => "int16_t",
+        Fixed::I32 => "int32_t",
+        Fixed::Byte => "uint8_t",
+        Fixed::U16 => "uint16_t",
+        Fixed::U32 => "uint32_t",
+        Fixed::U64 => "uint64_t",
+    }
+}
+
+/// The runtime's name for an integer type's checked operations:
+/// `fc_add` for `int`, `fc_add_i32` for an `i32`.
+pub(crate) fn int_suffix(t: &Ty) -> String {
+    match t {
+        Ty::Fixed(f) => format!("_{}", f.name()),
+        _ => String::new(),
+    }
+}
+
+/// An integer literal of type `t`.
+pub(crate) fn int_lit(v: i64, t: &Ty) -> String {
+    match t {
+        Ty::Fixed(f) => format!("(({})INT64_C({v}))", fixed_c(*f)),
+        _ => format!("INT64_C({v})"),
+    }
+}
+
+/// `a op b` on operands of type `t`.
+pub(crate) fn arith(op: Arith, t: &Ty, a: &str, b: &str) -> String {
+    let n = int_suffix(t);
     match op {
-        Arith::IntAdd => format!("fc_add({a}, {b}, FC_LOC)"),
-        Arith::IntSub => format!("fc_sub({a}, {b}, FC_LOC)"),
-        Arith::IntMul => format!("fc_mul({a}, {b}, FC_LOC)"),
-        Arith::IntDiv => format!("fc_idiv({a}, {b}, FC_LOC)"),
-        Arith::IntMod => format!("fc_mod({a}, {b}, FC_LOC)"),
+        Arith::IntAdd => format!("fc_add{n}({a}, {b}, FC_LOC)"),
+        Arith::IntSub => format!("fc_sub{n}({a}, {b}, FC_LOC)"),
+        Arith::IntMul => format!("fc_mul{n}({a}, {b}, FC_LOC)"),
+        Arith::IntDiv => format!("fc_idiv{n}({a}, {b}, FC_LOC)"),
+        Arith::IntMod => format!("fc_mod{n}({a}, {b}, FC_LOC)"),
         Arith::IntDivFloat => format!("((double)({a}) / (double)({b}))"),
         Arith::FloatAdd => format!("(({a}) + ({b}))"),
         Arith::FloatSub => format!("(({a}) - ({b}))"),

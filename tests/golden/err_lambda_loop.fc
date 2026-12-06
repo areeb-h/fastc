@@ -1,0 +1,10 @@
+fn deepen(n: int, f: fn(int) -> int) -> int {
+    if n == 0 {
+        return f(0)
+    }
+    deepen(n - 1, x => f(x) + 1)
+}
+
+fn main() {
+    print(deepen(3, it))
+}

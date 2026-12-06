@@ -57,7 +57,7 @@ impl Parser {
     }
 
     /// One pattern, possibly `a | b | c`.
-    fn pattern(&mut self) -> PResult<Pat> {
+    pub(super) fn pattern(&mut self) -> PResult<Pat> {
         let first = self.pattern_one()?;
         if !self.is_sym(Sym::Bar) {
             return Ok(first);
@@ -73,6 +73,19 @@ impl Parser {
     fn pattern_one(&mut self) -> PResult<Pat> {
         let start = self.span();
         let kind = match self.peek().clone() {
+            Tok::Sym(Sym::LParen) => {
+                self.bump();
+                let mut items = vec![self.pattern()?];
+                while self.eat_sym(Sym::Comma) && !self.is_sym(Sym::RParen) {
+                    items.push(self.pattern()?);
+                }
+                let end = self.expect_sym(Sym::RParen, "to close the tuple pattern")?;
+                if items.len() == 1 {
+                    let p = items.pop().unwrap();
+                    return Ok(Pat { kind: p.kind, span: start.to(end) });
+                }
+                PatKind::Tuple(items)
+            }
             Tok::Ident(n) if n == "_" => {
                 self.bump();
                 PatKind::Wild

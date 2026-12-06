@@ -1,0 +1,48 @@
+# Exact-width integers: checked arithmetic per type, conversions, packed arrays.
+
+fn checksum(data: [byte]) -> u32 {
+    mut sum: u32 = 0
+    for b in data {
+        sum = (sum * 31 + b.to(u32)) % 65521
+    }
+    sum
+}
+
+fn main() {
+    a: i8 = -128
+    b: i8 = 127
+    print(a, b, a // 3, a % 3, b // -2, b % -2)
+
+    mut c: u16 = 65000
+    c += 535
+    print(c, c / 2)
+
+    big: u64 = 9000000000000000000
+    print(big, big + 9000000000000000000)
+    print((-1).wrap(u64), (300).wrap(byte), (-129).wrap(i8), (5).to(i16))
+
+    port: u16 = 443
+    n = port.to(int) + 1
+    print(n, port.to(i32) * 100)
+
+    xs: [byte] = [10, 20, 30]
+    mut ys = xs
+    ys[0] += 5
+    print(xs, ys, checksum([104, 105]))
+
+    pairs: [(u16, str)] = [(80, "http"), (443, "https"), (22, "ssh")]
+    for (p, name) in pairs {
+        if p < 100 {
+            print(name)
+        }
+    }
+    t1: (byte, int) = (1, 5)
+    t2: (byte, int) = (2, 0)
+    print(t1 < t2)
+    print(match port {
+        80 => "http"
+        443 => "https"
+        _ => "other"
+    })
+    print(b.to_float(), 7 / 2)
+}

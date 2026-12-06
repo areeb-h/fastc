@@ -1,0 +1,2 @@
+error: specializing `deepen` never ends: each call passes it a new function
+help: pass the function parameter on unchanged

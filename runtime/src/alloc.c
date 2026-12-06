@@ -1,11 +1,92 @@
+#define _GNU_SOURCE /* mremap */
 #include "fastc/alloc.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-/* ---------------------------------------------------------------- heap */
+/* ---------------------------------------------------------------- heap
+ *
+ * On Linux, a block of BIG bytes or more gets its own mapping, rounded up
+ * to whole 2 MiB pages, aligned to 2 MiB and marked for huge pages. Filling
+ * a large array then takes one page fault per 2 MiB instead of one per
+ * 4 KiB, which is most of the cost of building it. Such a block grows with
+ * mremap, in place when it can, otherwise moved to a 2 MiB-aligned address
+ * so its huge pages move whole instead of being split. The cost is up to
+ * 2 MiB of memory per large block. Smaller blocks use malloc.
+ */
 
+#if defined(__linux__)
+#include <sys/mman.h>
+
+#define BIG ((usize)2 << 20)
+
+static usize big_len(usize n) { return (n + BIG - 1) & ~(BIG - 1); }
+
+/* A 2 MiB-aligned range of len bytes, reserved but not yet usable. */
+static unsigned char *big_reserve(usize len) {
+    unsigned char *p = mmap(NULL, len + BIG, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (p == MAP_FAILED) return NULL;
+    unsigned char *a = (unsigned char *)(((uintptr_t)p + BIG - 1) & ~(uintptr_t)(BIG - 1));
+    if (a > p) munmap(p, (usize)(a - p));
+    munmap(a + len, (usize)(p + BIG - a));
+    return a;
+}
+
+static void *big_resize(void *old, usize old_size, usize new_size) {
+    usize len = big_len(new_size);
+    void *p;
+    if (old_size >= BIG) {
+        usize old_len = big_len(old_size);
+        if (old_len == len) return old;
+        p = mremap(old, old_len, len, 0);
+        if (p == MAP_FAILED) {
+            unsigned char *to = big_reserve(len);
+            if (!to) return NULL;
+            p = mremap(old, old_len, len, MREMAP_MAYMOVE | MREMAP_FIXED, to);
+            if (p == MAP_FAILED) {
+                munmap(to, len);
+                return NULL;
+            }
+        }
+    } else {
+        unsigned char *to = big_reserve(len);
+        if (!to) return NULL;
+        if (mprotect(to, len, PROT_READ | PROT_WRITE) != 0) {
+            munmap(to, len);
+            return NULL;
+        }
+        if (old) {
+            memcpy(to, old, old_size);
+            free(old);
+        }
+        p = to;
+    }
+    madvise(p, len, MADV_HUGEPAGE);
+    return p;
+}
+
+static void *heap_fn(void *ctx, void *old, usize old_size, usize new_size) {
+    (void)ctx;
+    if (!old) old_size = 0;
+    if (new_size >= BIG) return big_resize(old, old_size, new_size);
+    if (old_size >= BIG) {
+        void *p = NULL;
+        if (new_size) {
+            p = malloc(new_size);
+            if (!p) return NULL;
+            memcpy(p, old, new_size);
+        }
+        munmap(old, big_len(old_size));
+        return p;
+    }
+    if (new_size == 0) {
+        free(old);
+        return NULL;
+    }
+    return realloc(old, new_size);
+}
+#else
 static void *heap_fn(void *ctx, void *old, usize old_size, usize new_size) {
     (void)ctx, (void)old_size;
     if (new_size == 0) {
@@ -14,6 +95,7 @@ static void *heap_fn(void *ctx, void *old, usize old_size, usize new_size) {
     }
     return realloc(old, new_size);
 }
+#endif
 
 const FcAlloc fc_heap = { heap_fn, NULL };
 
