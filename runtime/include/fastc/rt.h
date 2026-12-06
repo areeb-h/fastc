@@ -3,11 +3,13 @@
  *
  * Values:
  *   int    -> int64_t          float -> double        bool -> bool
- *   str    -> FcStr *          [T]   -> FcArr *
+ *   str    -> FcStr *          [T]   -> FcArr *         records -> C structs
  *
- * Heap values are reference-counted. The language has value semantics, so
- * every mutation of an array first makes it unique (copy-on-write).
- * Literals are immortal (rc < 0) and never freed.
+ * Strings and arrays are reference-counted. The language has value
+ * semantics, so every mutation of an array first makes it unique
+ * (copy-on-write). Literals are immortal (rc < 0) and never freed.
+ * Records are plain structs held by value; copying one retains its
+ * reference-counted fields.
  *
  * Panics go through fc_panic (core.h). Generated code uses #line
  * directives, so __FILE__/__LINE__ are places in the .fc source.
@@ -26,12 +28,27 @@
 
 /* ---------------------------------------------------------------- types */
 
-typedef enum { FC_T_INT, FC_T_FLOAT, FC_T_BOOL, FC_T_STR, FC_T_ARR } FcKind;
+typedef enum { FC_T_INT, FC_T_FLOAT, FC_T_BOOL, FC_T_STR, FC_T_ARR, FC_T_REC } FcKind;
 
+typedef struct FcField FcField;
+
+/* Describes a value's layout to the generic operations below. Generated
+ * code builds these with designated initializers. */
 typedef struct FcType {
     FcKind kind;
-    const struct FcType *elem; /* for FC_T_ARR */
+    const struct FcType *elem; /* FC_T_ARR: element type */
+    const char *name;          /* FC_T_REC: */
+    usize size;
+    usize nfields;
+    const FcField *fields;
+    bool drop;                 /* has reference-counted parts */
 } FcType;
+
+struct FcField {
+    const char *name;
+    usize offset;
+    const FcType *type;
+};
 
 extern const FcType fc_t_int, fc_t_float, fc_t_bool, fc_t_str;
 
@@ -153,7 +170,6 @@ void   fc_arr_push(FcArr **slot, const void *owned_elem);
     else { T fc_t_ = (v); fc_arr_push((slot), &fc_t_); } \
 } while (0)
 void   fc_arr_pop(FcArr **slot, void *out, const char *f, int l);
-void   fc_arr_set(FcArr **slot, i64 index, bool from_end, const void *owned_elem, const char *f, int l);
 bool   fc_arr_eq(const FcArr *a, const FcArr *b);
 i64    fc_arr_sum_int(const FcArr *a, const char *f, int l);
 f64    fc_arr_sum_float(const FcArr *a);
@@ -166,9 +182,11 @@ static inline void fc_arr_release(FcArr *a) {
     if (a && --a->h.rc == 0) fc_arr_free(a);
 }
 
-/* Generic retain/release of a value stored at `slot` (used for elements). */
-void fc_val_retain(const FcType *t, const void *slot);
-void fc_val_release(const FcType *t, const void *slot);
+/* Generic operations on a value stored at `slot`. */
+void  fc_val_retain(const FcType *t, const void *slot);
+void  fc_val_release(const FcType *t, const void *slot);
+bool  fc_val_eq(const FcType *t, const void *a, const void *b);
+bool  fc_type_drops(const FcType *t);
 usize fc_type_size(const FcType *t);
 
 /* ---------------------------------------------------------------- formatting */

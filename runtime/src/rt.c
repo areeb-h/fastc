@@ -4,10 +4,10 @@
 #include <stdlib.h>
 #include <unistd.h>
 
-const FcType fc_t_int = { FC_T_INT, NULL };
-const FcType fc_t_float = { FC_T_FLOAT, NULL };
-const FcType fc_t_bool = { FC_T_BOOL, NULL };
-const FcType fc_t_str = { FC_T_STR, NULL };
+const FcType fc_t_int = { .kind = FC_T_INT };
+const FcType fc_t_float = { .kind = FC_T_FLOAT };
+const FcType fc_t_bool = { .kind = FC_T_BOOL };
+const FcType fc_t_str = { .kind = FC_T_STR, .drop = true };
 
 FcAlloc fc_rt_al;
 static FcTracker tracker;
@@ -56,22 +56,39 @@ usize fc_type_size(const FcType *t) {
     case FC_T_BOOL:  return sizeof(bool);
     case FC_T_STR:   return sizeof(FcStr *);
     case FC_T_ARR:   return sizeof(FcArr *);
+    case FC_T_REC:   return t->size;
     }
     return 0;
 }
 
-static bool is_heap(const FcType *t) {
-    return t->kind == FC_T_STR || t->kind == FC_T_ARR;
+bool fc_type_drops(const FcType *t) {
+    return t->kind == FC_T_STR || t->kind == FC_T_ARR || (t->kind == FC_T_REC && t->drop);
 }
 
 void fc_val_retain(const FcType *t, const void *slot) {
-    if (t->kind == FC_T_STR) fc_str_retain(*(FcStr *const *)slot);
-    else if (t->kind == FC_T_ARR) fc_arr_retain(*(FcArr *const *)slot);
+    switch (t->kind) {
+    case FC_T_STR: fc_str_retain(*(FcStr *const *)slot); break;
+    case FC_T_ARR: fc_arr_retain(*(FcArr *const *)slot); break;
+    case FC_T_REC:
+        if (!t->drop) break;
+        for (usize i = 0; i < t->nfields; i++)
+            fc_val_retain(t->fields[i].type, (const char *)slot + t->fields[i].offset);
+        break;
+    default: break;
+    }
 }
 
 void fc_val_release(const FcType *t, const void *slot) {
-    if (t->kind == FC_T_STR) fc_str_release(*(FcStr *const *)slot);
-    else if (t->kind == FC_T_ARR) fc_arr_release(*(FcArr *const *)slot);
+    switch (t->kind) {
+    case FC_T_STR: fc_str_release(*(FcStr *const *)slot); break;
+    case FC_T_ARR: fc_arr_release(*(FcArr *const *)slot); break;
+    case FC_T_REC:
+        if (!t->drop) break;
+        for (usize i = 0; i < t->nfields; i++)
+            fc_val_release(t->fields[i].type, (const char *)slot + t->fields[i].offset);
+        break;
+    default: break;
+    }
 }
 
 /* ---------------------------------------------------------------- strings */
@@ -124,7 +141,7 @@ FcArr *fc_arr_new(const FcType *et, usize cap) {
 
 void fc_arr_free(FcArr *a) {
     usize es = fc_type_size(a->et);
-    if (is_heap(a->et))
+    if (fc_type_drops(a->et))
         for (usize i = 0; i < a->len; i++) fc_val_release(a->et, (char *)a->data + i * es);
     fc_free(fc_rt_al, a->data, a->cap * es);
     fc_free(fc_rt_al, a, sizeof(FcArr));
@@ -137,7 +154,7 @@ void fc_arr_unique_slow(FcArr **slot) {
     FcArr *c = fc_arr_new(a->et, a->len);
     if (a->len) memcpy(c->data, a->data, a->len * es);
     c->len = a->len;
-    if (is_heap(a->et))
+    if (fc_type_drops(a->et))
         for (usize i = 0; i < c->len; i++) fc_val_retain(c->et, (char *)c->data + i * es);
     a->h.rc--;
     *slot = c;
@@ -169,23 +186,19 @@ void fc_arr_pop(FcArr **slot, void *out, const char *f, int l) {
     memcpy(out, (char *)a->data + a->len * es, es); /* ownership moves to out */
 }
 
-void fc_arr_set(FcArr **slot, i64 index, bool from_end, const void *owned_elem, const char *f, int l) {
-    usize i = fc_idx(*slot, index, from_end, f, l);
-    fc_arr_unique(slot);
-    FcArr *a = *slot;
-    usize es = fc_type_size(a->et);
-    char *p = (char *)a->data + i * es;
-    fc_val_release(a->et, p);
-    memcpy(p, owned_elem, es);
-}
-
-static bool val_eq(const FcType *t, const void *a, const void *b) {
+bool fc_val_eq(const FcType *t, const void *a, const void *b) {
     switch (t->kind) {
     case FC_T_INT:   return *(const i64 *)a == *(const i64 *)b;
     case FC_T_FLOAT: return *(const f64 *)a == *(const f64 *)b;
     case FC_T_BOOL:  return *(const bool *)a == *(const bool *)b;
     case FC_T_STR:   return fc_str_eq(*(FcStr *const *)a, *(FcStr *const *)b);
     case FC_T_ARR:   return fc_arr_eq(*(FcArr *const *)a, *(FcArr *const *)b);
+    case FC_T_REC:
+        for (usize i = 0; i < t->nfields; i++) {
+            usize off = t->fields[i].offset;
+            if (!fc_val_eq(t->fields[i].type, (const char *)a + off, (const char *)b + off)) return false;
+        }
+        return true;
     }
     return false;
 }
@@ -194,7 +207,7 @@ bool fc_arr_eq(const FcArr *a, const FcArr *b) {
     if (a->len != b->len) return false;
     usize es = fc_type_size(a->et);
     for (usize i = 0; i < a->len; i++)
-        if (!val_eq(a->et, (char *)a->data + i * es, (char *)b->data + i * es)) return false;
+        if (!fc_val_eq(a->et, (char *)a->data + i * es, (char *)b->data + i * es)) return false;
     return true;
 }
 

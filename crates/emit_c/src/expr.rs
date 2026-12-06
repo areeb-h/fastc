@@ -1,0 +1,226 @@
+//! Expressions, formatting and builtins.
+
+use super::*;
+
+impl Gen<'_> {
+    pub(crate) fn expr(&mut self, e: &HExpr) -> V {
+        match &e.kind {
+            HExprKind::Int(v) => V::plain(format!("INT64_C({v})")),
+            HExprKind::Float(v) => V::plain(c_float(*v)),
+            HExprKind::Bool(b) => V::plain(if *b { "true" } else { "false" }),
+            HExprKind::Str(s) => {
+                let l = self.str_lit(s);
+                V::plain(l)
+            }
+            HExprKind::Local(id) => V::plain(self.names[*id].clone()),
+            HExprKind::Interp(pieces) => {
+                let b = self.tmp();
+                self.line(format!("FcBuf {b} = {{0}};"));
+                for p in pieces {
+                    match p {
+                        HPiece::Lit(s) => {
+                            let lit = c_str(s);
+                            self.line(format!("fc_buf_add(&{b}, {lit}, {});", s.len()));
+                        }
+                        HPiece::Hole(h, spec) => self.fmt_into(&b, h, spec.as_ref()),
+                    }
+                }
+                self.materialize(&Ty::Str, format!("fc_buf_finish(&{b})"), true)
+            }
+            HExprKind::Array(items) => {
+                let elem = match &e.ty {
+                    Ty::Array(t) => (**t).clone(),
+                    _ => unreachable!(),
+                };
+                let d = self.desc(&elem);
+                let a = self.materialize(&e.ty, format!("fc_arr_new({d}, {})", items.len()), true);
+                for it in items {
+                    let v = self.expr(it);
+                    let o = self.take(v, &elem);
+                    let t = self.tmp();
+                    self.line(format!("{{ {} {t} = {o}; fc_arr_push(&{}, &{t}); }}", ctype(&elem), a.c));
+                }
+                a
+            }
+            HExprKind::IntNeg(x) => {
+                let v = self.expr(x);
+                V::plain(format!("fc_neg({}, FC_LOC)", v.c))
+            }
+            HExprKind::FloatNeg(x) => {
+                let v = self.expr(x);
+                V::plain(format!("(-({}))", v.c))
+            }
+            HExprKind::Not(x) => {
+                let v = self.expr(x);
+                V::plain(format!("(!({}))", v.c))
+            }
+            HExprKind::Arith(op, a, b) => {
+                let x = self.expr(a);
+                let y = self.expr(b);
+                if *op == Arith::IntSub && self.is_nonneg(a) && matches!(b.kind, HExprKind::Int(c) if c >= 0) {
+                    return V::plain(format!("(({}) - ({}))", x.c, y.c));
+                }
+                V::plain(arith(*op, &x.c, &y.c))
+            }
+            HExprKind::Cmp(op, a, b) => {
+                let x = self.expr(a);
+                let y = self.expr(b);
+                V::plain(compare(*op, &a.ty, &x.c, &y.c))
+            }
+            HExprKind::And(a, b) | HExprKind::Or(a, b) => {
+                let is_and = matches!(e.kind, HExprKind::And(..));
+                let x = self.expr(a);
+                let (code, (y, simple)) = self.capture(|g| {
+                    g.indent += 1;
+                    g.begin_frame();
+                    let y = g.expr(b);
+                    let simple = g.frames.last().unwrap().is_empty();
+                    g.indent -= 1;
+                    (y, simple)
+                });
+                let frame = self.frames.pop().unwrap();
+                if simple && code.is_empty() {
+                    let op = if is_and { "&&" } else { "||" };
+                    return V::plain(format!("({} {op} {})", x.c, y.c));
+                }
+                let t = self.tmp();
+                self.line(format!("bool {t} = {};", x.c));
+                self.line(format!("if ({}{t}) {{", if is_and { "" } else { "!" }));
+                self.out.push_str(&code);
+                self.indent += 1;
+                self.frames.push(frame);
+                self.line(format!("{t} = {};", y.c));
+                self.end_frame();
+                self.indent -= 1;
+                self.line("}");
+                V::plain(t)
+            }
+            HExprKind::IfElse(c, a, b) => self.if_else(&e.ty, c, a, b),
+            HExprKind::Call(idx, args) => {
+                let f = &self.prog.fns[*idx];
+                let name = f.name.clone();
+                let vals: Vec<V> = args.iter().map(|a| self.expr(a)).collect();
+                let call = format!("{name}_fn({})", vals.iter().map(|v| v.c.as_str()).collect::<Vec<_>>().join(", "));
+                if e.ty == Ty::Unit {
+                    self.line(format!("{call};"));
+                    V::plain("/* nothing */")
+                } else {
+                    self.materialize(&e.ty, call, true)
+                }
+            }
+            HExprKind::Builtin(b, args) => self.builtin(*b, args, &e.ty),
+            HExprKind::Push(place, x) => self.place_push(place, x),
+            HExprKind::Pop(place) => self.place_pop(place, &e.ty),
+            HExprKind::Record { spread, fields } => self.record_value(&e.ty, spread.as_deref(), fields),
+            HExprKind::Field(base, i) => self.field_value(base, *i),
+            HExprKind::Index { arr, index, from_end } => {
+                let a = self.expr(arr);
+                let i = self.expr(index);
+                let ct = ctype(&e.ty);
+                // Borrowed from the array, which stays alive for the statement.
+                self.materialize(&e.ty, format!("(({ct} *){a}->data)[fc_idx({a}, {}, {from_end}, FC_LOC)]", i.c, a = a.c), false)
+            }
+        }
+    }
+
+    pub(crate) fn if_else(&mut self, ty: &Ty, c: &HExpr, a: &HExpr, b: &HExpr) -> V {
+        let (then_facts, else_facts) = self.facts(c);
+        let cv = self.expr(c);
+        // Pure, non-heap branches become a C conditional expression.
+        let (code_a, (va, simple_a)) = self.capture(|g| {
+            g.indent += 1;
+            g.begin_frame();
+            let mark = g.assume(then_facts);
+            let v = g.expr(a);
+            g.nonneg.truncate(mark);
+            (v, g.frames.last().unwrap().is_empty())
+        });
+        let (code_b, (vb, simple_b)) = self.capture(|g| {
+            g.indent += 1;
+            g.begin_frame();
+            let mark = g.assume(else_facts);
+            let v = g.expr(b);
+            g.nonneg.truncate(mark);
+            (v, g.frames.last().unwrap().is_empty())
+        });
+        // capture() left both frames pushed and indent raised twice
+        self.indent -= 2;
+        let frame_b = self.frames.pop().unwrap();
+        let frame_a = self.frames.pop().unwrap();
+        if *ty != Ty::Unit && !ty.needs_drop() && simple_a && simple_b && code_a.is_empty() && code_b.is_empty() {
+            return V::plain(format!("({} ? {} : {})", cv.c, va.c, vb.c));
+        }
+        let result = if *ty == Ty::Unit { None } else { Some(self.tmp()) };
+        if let Some(r) = &result {
+            self.line(format!("{} {r} = {};", ctype(ty), zero(ty)));
+        }
+        for (i, (code, v, frame)) in [(code_a, va, frame_a), (code_b, vb, frame_b)].into_iter().enumerate() {
+            self.line(if i == 0 { format!("if ({}) {{", bare(&cv.c)) } else { "} else {".to_string() });
+            self.out.push_str(&code);
+            self.indent += 1;
+            self.frames.push(frame);
+            if let Some(r) = &result {
+                let o = self.take(v, ty);
+                self.line(format!("{r} = {o};"));
+            }
+            self.end_frame();
+            self.indent -= 1;
+        }
+        self.line("}");
+        match result {
+            Some(r) => {
+                if ty.needs_drop() {
+                    self.pend(&r, ty);
+                }
+                V { c: r, owned: ty.needs_drop() }
+            }
+            None => V::plain("/* nothing */"),
+        }
+    }
+
+    pub(crate) fn fmt_into(&mut self, buf: &str, h: &HExpr, spec: Option<&FmtSpec>) {
+        let v = self.expr(h);
+        let d = self.desc(&h.ty);
+        let t = self.tmp();
+        let spec = match spec {
+            None => "NULL".to_string(),
+            Some(s) => format!(
+                "&(FcSpec){{ {}, {}, {} }}",
+                s.align.map(|c| format!("'{c}'")).unwrap_or_else(|| "0".into()),
+                s.width.map(|w| w as i64).unwrap_or(-1),
+                s.prec.map(|p| p as i64).unwrap_or(-1)
+            ),
+        };
+        self.line(format!("{{ {} {t} = {}; fc_fmt(&{buf}, {d}, &{t}, {spec}); }}", ctype(&h.ty), v.c));
+    }
+
+    pub(crate) fn builtin(&mut self, b: Builtin, args: &[HExpr], ty: &Ty) -> V {
+        if b == Builtin::Print {
+            let buf = self.tmp();
+            self.line(format!("FcBuf {buf} = {{0}};"));
+            for (i, a) in args.iter().enumerate() {
+                if i > 0 {
+                    self.line(format!("fc_buf_add(&{buf}, \" \", 1);"));
+                }
+                self.fmt_into(&buf, a, None);
+            }
+            self.line(format!("fc_buf_print(&{buf});"));
+            return V::plain("/* nothing */");
+        }
+        let x = self.expr(&args[0]).c;
+        let c = match b {
+            Builtin::ArrCount => format!("((int64_t)({x})->len)"),
+            Builtin::StrCount => format!("fc_str_count({x})"),
+            Builtin::SumInt => format!("fc_arr_sum_int({x}, FC_LOC)"),
+            Builtin::SumFloat => format!("fc_arr_sum_float({x})"),
+            Builtin::IntToFloat => format!("((double)({x}))"),
+            Builtin::FloatToInt => format!("fc_to_int({x}, FC_LOC)"),
+            Builtin::IntAbs => format!("fc_iabs({x}, FC_LOC)"),
+            Builtin::FloatAbs => format!("fabs({x})"),
+            Builtin::Sqrt => format!("sqrt({x})"),
+            Builtin::Print => unreachable!(),
+        };
+        let _ = ty;
+        V::plain(c)
+    }
+}

@@ -1,0 +1,6 @@
+type Bag(items: [int])
+fn main() {
+    mut b = Bag(items: [1, 2])
+    print("before")
+    b.items[5] = 1
+}

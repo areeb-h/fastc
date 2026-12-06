@@ -1,0 +1,200 @@
+//! Function calls, methods and UFCS.
+
+use super::*;
+
+impl Checker<'_> {
+    pub(crate) fn call(&mut self, cx: &mut FnCx, name: &str, name_span: Span, args: &[ast::Arg], span: Span) -> (HExprKind, Ty) {
+        let err = (HExprKind::Int(0), Ty::Error);
+        if let Some(&id) = self.types.get(name) {
+            return self.construct(cx, id, args, span);
+        }
+        let mut by_position = true;
+        for a in args.iter().filter(|a| a.spread || a.label.is_some()) {
+            let at = a.label.as_ref().map(|(_, s)| *s).unwrap_or(a.value.span);
+            self.err(at, format!("`{name}` takes its arguments by position"), "names and `...` are for building records");
+            by_position = false;
+        }
+        let args: Vec<&Expr> = args.iter().map(|a| &a.value).collect();
+        if !by_position {
+            for a in &args {
+                self.expr(cx, a, None);
+            }
+            return err;
+        }
+        if let Some(&idx) = self.fn_index.get(name) {
+            let params: Vec<Ty> = self.sigs[idx].params.iter().map(|(_, t)| t.clone()).collect();
+            let ret = self.sigs[idx].ret.clone();
+            if args.len() != params.len() {
+                let s = if params.len() == 1 { "" } else { "s" };
+                self.err(span, format!("`{name}` takes {} argument{s}, but {} {} given", params.len(), args.len(), if args.len() == 1 { "was" } else { "were" }), "");
+                for a in args {
+                    self.expr(cx, a, None);
+                }
+                return err;
+            }
+            let mut hargs = Vec::new();
+            for (i, (a, p)) in args.iter().zip(&params).enumerate() {
+                let v = self.expr(cx, a, Some(p));
+                self.expect_ty(&v.ty, p, a.span, || format!("argument {} of `{name}`", i + 1));
+                hargs.push(v);
+            }
+            return (HExprKind::Call(idx, hargs), ret);
+        }
+        if name == "print" {
+            let mut hargs = Vec::new();
+            for a in args {
+                let v = self.expr(cx, a, None);
+                self.printable(&v, a.span);
+                hargs.push(v);
+            }
+            return (HExprKind::Builtin(Builtin::Print, hargs), Ty::Unit);
+        }
+        for a in args {
+            self.expr(cx, a, None);
+        }
+        let help = match name {
+            "println" | "printf" | "puts" | "echo" | "log" | "console" | "printLn" => "use `print(…)`".to_string(),
+            "len" | "length" | "size" | "count" => "it's a method: `xs.count()`".to_string(),
+            "sum" | "abs" | "sqrt" | "push" | "pop" => format!("`{name}` is a method: `x.{name}()`"),
+            "int" | "Int" | "parseInt" => "convert with `x.to_int()`".to_string(),
+            "float" | "Float" | "parseFloat" => "convert with `x.to_float()`".to_string(),
+            "str" | "string" | "String" | "toString" | "to_string" => "use interpolation: \"{x}\"".to_string(),
+            _ => {
+                let mut cands: Vec<&str> = self.fn_index.keys().map(|s| s.as_str()).collect();
+                cands.push("print");
+                near_match(name, cands).map(|m| format!("did you mean `{m}`?")).unwrap_or_default()
+            }
+        };
+        self.err(name_span, format!("`{name}` is not a known function"), help);
+        err
+    }
+
+    pub(crate) fn method(&mut self, cx: &mut FnCx, recv: &Expr, name: &str, name_span: Span, args: &[Expr], span: Span) -> (HExprKind, Ty) {
+        let err = (HExprKind::Int(0), Ty::Error);
+        if matches!(name, "push" | "pop") && Self::is_place(recv) {
+            if let Some(result) = self.push_pop(cx, recv, name, args, span) {
+                return result;
+            }
+        }
+        let r = self.expr(cx, recv, None);
+        if r.ty.has_error() {
+            for a in args {
+                self.expr(cx, a, None);
+            }
+            return err;
+        }
+        let rty = r.ty.clone();
+        if let (Ty::Array(_), "push" | "pop") = (&rty, name) {
+            self.err(recv.span, format!("`.{name}()` changes its array, so it needs a variable"), format!("bind it first: `mut xs = …` then `xs.{name}(…)`"));
+            return err;
+        }
+        let builtin = |b: Builtin, ty: Ty| Some((b, ty));
+        let simple = match (&rty, name) {
+            (Ty::Array(_), "count") => builtin(Builtin::ArrCount, Ty::Int),
+            (Ty::Str, "count") => builtin(Builtin::StrCount, Ty::Int),
+            (Ty::Array(t), "sum") if **t == Ty::Int => builtin(Builtin::SumInt, Ty::Int),
+            (Ty::Array(t), "sum") if **t == Ty::Float => builtin(Builtin::SumFloat, Ty::Float),
+            (Ty::Int, "to_float") => builtin(Builtin::IntToFloat, Ty::Float),
+            (Ty::Float, "to_int") => builtin(Builtin::FloatToInt, Ty::Int),
+            (Ty::Int, "abs") => builtin(Builtin::IntAbs, Ty::Int),
+            (Ty::Float, "abs") => builtin(Builtin::FloatAbs, Ty::Float),
+            (Ty::Float, "sqrt") => builtin(Builtin::Sqrt, Ty::Float),
+            _ => None,
+        };
+        if let Some((b, ty)) = simple {
+            if !args.is_empty() {
+                self.err(span, format!("`.{name}()` takes no arguments"), "");
+                return err;
+            }
+            return (HExprKind::Builtin(b, vec![r]), ty);
+        }
+        // UFCS: `x.f(a)` calls a free function `f(x, a)` whose first parameter is x's type.
+        if let Some(&idx) = self.fn_index.get(name) {
+            let params: Vec<Ty> = self.sigs[idx].params.iter().map(|(_, t)| t.clone()).collect();
+            if params.first() == Some(&rty) {
+                if args.len() + 1 != params.len() {
+                    self.err(span, format!("`{name}` takes {} argument(s) after the receiver, but {} were given", params.len() - 1, args.len()), "");
+                    return err;
+                }
+                let mut hargs = vec![r];
+                for (i, (a, p)) in args.iter().zip(&params[1..]).enumerate() {
+                    let v = self.expr(cx, a, Some(p));
+                    self.expect_ty(&v.ty, p, a.span, || format!("argument {} of `{name}`", i + 2));
+                    hargs.push(v);
+                }
+                let ret = self.sigs[idx].ret.clone();
+                return (HExprKind::Call(idx, hargs), ret);
+            }
+        }
+        for a in args {
+            self.expr(cx, a, None);
+        }
+        let methods = methods_of(&rty);
+        let help = match name {
+            "len" | "length" | "size" => "use `.count()`".to_string(),
+            "append" | "push_back" | "add" => "use `.push(x)`".to_string(),
+            "to_string" | "toString" | "to_str" | "str" => "use interpolation: \"{x}\"".to_string(),
+            "to_i" | "int" => "use `.to_int()`".to_string(),
+            "to_f" | "float" => "use `.to_float()`".to_string(),
+            "sqrt" if rty == Ty::Int => "convert first: `x.to_float().sqrt()`".to_string(),
+            "push" | "pop" => "these work on `mut` arrays".to_string(),
+            _ => near_match(name, methods.iter().copied()).map(|m| format!("did you mean `.{m}()`?")).unwrap_or_else(|| {
+                if methods.is_empty() {
+                    String::new()
+                } else {
+                    format!("{} has: {}", rty.name(), methods.iter().map(|m| format!(".{m}()")).collect::<Vec<_>>().join(", "))
+                }
+            }),
+        };
+        self.err(name_span, format!("{} has no method `{name}`", rty.name()), help);
+        err
+    }
+}
+
+impl Checker<'_> {
+    /// `place.push(v)` / `place.pop()` on an array place. None when the place
+    /// isn't an array, so the call falls through to methods and UFCS.
+    fn push_pop(&mut self, cx: &mut FnCx, recv: &Expr, name: &str, args: &[Expr], span: Span) -> Option<(HExprKind, Ty)> {
+        let err = (HExprKind::Int(0), Ty::Error);
+        let Some((place, ty)) = self.place(cx, recv) else {
+            for a in args {
+                self.expr(cx, a, None);
+            }
+            return Some(err);
+        };
+        let Ty::Array(elem) = ty else { return None };
+        let elem = *elem;
+        let local = place.local;
+        if !cx.locals[local].mutable {
+            let n = cx.locals[local].name.clone();
+            self.err(recv.span, format!("`{n}` is immutable, so `.{name}()` can't change it"), format!("declare it with `mut {n} = …`"));
+            return Some(err);
+        }
+        cx.locals[local].used = true;
+        if name == "push" {
+            if args.len() != 1 {
+                self.err(span, "`.push()` takes one value", "");
+                return Some(err);
+            }
+            let v = self.expr(cx, &args[0], Some(&elem));
+            self.expect_ty(&v.ty, &elem, args[0].span, || "the array's element type".into());
+            return Some((HExprKind::Push(place, Box::new(v)), Ty::Unit));
+        }
+        if !args.is_empty() {
+            self.err(span, "`.pop()` takes no arguments", "");
+            return Some(err);
+        }
+        Some((HExprKind::Pop(place), elem))
+    }
+}
+
+pub(crate) fn methods_of(t: &Ty) -> Vec<&'static str> {
+    match t {
+        Ty::Array(e) if **e == Ty::Int || **e == Ty::Float => vec!["count", "push", "pop", "sum"],
+        Ty::Array(_) => vec!["count", "push", "pop"],
+        Ty::Str => vec!["count"],
+        Ty::Int => vec!["abs", "to_float"],
+        Ty::Float => vec!["abs", "sqrt", "to_int"],
+        _ => vec![],
+    }
+}

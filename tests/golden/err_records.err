@@ -1,0 +1,31 @@
+error: `Node` contains itself, so it would be infinitely large
+help: hold it in an array instead, like `items: [Node]`
+error: type names start with an uppercase letter
+help: write `type Point2(…)`
+error: Point is missing field `y`
+help: add `y: …`
+error: Point has no field `z`
+help: Point has `x`, `y`
+error: Point fields are given by name
+help: write `Point(x: …, y: …)`
+error: field `x` is given twice
+help: remove one of them
+error: Point has no field `yy`
+help: did you mean `y`?
+error: Point values have no order
+help: only ints, floats and strs can be compared with `<`
+error: `p` is immutable
+help: declare it with `mut p = …` to change it
+error: `print` takes its arguments by position
+help: names and `...` are for building records
+error: `Empty` has no fields
+help: a record needs at least one field
+error: field `a` appears twice
+error: `...` must come first
+help: write `Point(...value, field: …)`
+error: int has no field `x`
+error: [int] has no field `count`
+help: `count` is a method: write `.count()`
+error: float has no field `y`
+error: can't change this
+help: only a variable, `xs[i]` or `p.field` can be changed

@@ -144,12 +144,17 @@ impl Parser {
 
     fn program(&mut self) -> Program {
         let mut fns = Vec::new();
+        let mut types = Vec::new();
         loop {
             self.skip_newlines();
             match self.peek() {
                 Tok::Eof => break,
                 Tok::Kw(Kw::Fn) => match self.fn_decl() {
                     Ok(f) => fns.push(f),
+                    Err(()) => self.synchronize_top(),
+                },
+                Tok::Kw(Kw::Type) => match self.type_decl() {
+                    Ok(t) => types.push(t),
                     Err(()) => self.synchronize_top(),
                 },
                 Tok::Ident(n) if matches!(n.as_str(), "function" | "def" | "func" | "fun") => {
@@ -162,21 +167,21 @@ impl Parser {
                     let span = self.span();
                     let _: PResult<()> = self.error(
                         span,
-                        "only `fn` declarations are allowed at the top level",
+                        "only `fn` and `type` declarations are allowed at the top level",
                         "put statements inside `fn main() { … }`",
                     );
                     self.synchronize_top();
                 }
             }
         }
-        Program { fns }
+        Program { fns, types }
     }
 
     fn synchronize_top(&mut self) {
         loop {
             match self.peek() {
                 Tok::Eof => return,
-                Tok::Kw(Kw::Fn) if self.toks[self.pos.saturating_sub(1)].tok == Tok::Newline || self.pos == 0 => return,
+                Tok::Kw(Kw::Fn | Kw::Type) if self.toks[self.pos.saturating_sub(1)].tok == Tok::Newline || self.pos == 0 => return,
                 _ => {
                     self.bump();
                 }
@@ -188,20 +193,7 @@ impl Parser {
         let start = self.bump().span; // fn
         let (name, name_span) = self.ident("a function name")?;
         self.expect_sym(Sym::LParen, "after the function name")?;
-        let mut params = Vec::new();
-        while !self.is_sym(Sym::RParen) {
-            let (pname, pspan) = self.ident("a parameter name")?;
-            if !self.is_sym(Sym::Colon) {
-                let span = self.span();
-                return self.error(span, format!("parameter `{pname}` needs a type"), format!("write `{pname}: int` (or str, float, bool, [T])"));
-            }
-            self.bump();
-            let ty = self.type_expr()?;
-            params.push(Param { name: pname, span: pspan, ty });
-            if !self.eat_sym(Sym::Comma) {
-                break;
-            }
-        }
+        let params = self.params("parameter")?;
         self.expect_sym(Sym::RParen, "to close the parameter list")?;
         let ret = if self.eat_sym(Sym::Arrow) {
             Some(self.type_expr()?)
@@ -222,6 +214,45 @@ impl Parser {
             return self.error(span, format!("expected `{{` or `=` to start the body of `{name}`, found {found}"), "");
         };
         Ok(FnDecl { name, name_span, params, ret, body, span: start.to(self.prev_span()) })
+    }
+
+    /// `name: T, …` up to (not including) the closing `)`.
+    fn params(&mut self, what: &str) -> PResult<Vec<Param>> {
+        let mut params = Vec::new();
+        self.skip_newlines();
+        while !self.is_sym(Sym::RParen) {
+            let (pname, pspan) = self.ident(&format!("a {what} name"))?;
+            if !self.is_sym(Sym::Colon) {
+                let span = self.span();
+                return self.error(span, format!("{what} `{pname}` needs a type"), format!("write `{pname}: int` (or str, float, bool, [T])"));
+            }
+            self.bump();
+            let ty = self.type_expr()?;
+            params.push(Param { name: pname, span: pspan, ty });
+            if !self.eat_sym(Sym::Comma) {
+                break;
+            }
+            self.skip_newlines();
+        }
+        self.skip_newlines();
+        Ok(params)
+    }
+
+    fn type_decl(&mut self) -> PResult<TypeDecl> {
+        let start = self.bump().span; // type
+        let (name, name_span) = self.ident("a type name")?;
+        if self.is_sym(Sym::Eq) {
+            let span = self.span();
+            return self.error(span, "sum types (`type T = A | B`) aren't supported yet", "they come next in milestone 2; for now declare a record: `type T(field: int)`");
+        }
+        if self.is_sym(Sym::LBrace) {
+            let span = self.span();
+            return self.error(span, "records are declared with parentheses", format!("write `type {name}(x: float, y: float)`"));
+        }
+        self.expect_sym(Sym::LParen, "after the type name")?;
+        let fields = self.params("field")?;
+        let end = self.expect_sym(Sym::RParen, "to close the field list")?;
+        Ok(TypeDecl { name, name_span, fields, span: start.to(end) })
     }
 
     fn type_expr(&mut self) -> PResult<TypeExpr> {
@@ -350,8 +381,8 @@ impl Parser {
                         let value = self.expr()?;
                         match (&e.kind, op) {
                             (ExprKind::Name(name), None) => StmtKind::Set { name: name.clone(), name_span: e.span, value },
-                            (ExprKind::Name(_), Some(_)) | (ExprKind::Index(..), _) => StmtKind::Assign { target: e, op, value },
-                            _ => return self.error(op_span, "can't assign to this", "the left side of `=` must be a variable or `xs[i]`"),
+                            (ExprKind::Name(_), Some(_)) | (ExprKind::Index(..) | ExprKind::Field { .. }, _) => StmtKind::Assign { target: e, op, value },
+                            _ => return self.error(op_span, "can't assign to this", "the left side of `=` must be a variable, `xs[i]` or `p.field`"),
                         }
                     }
                 }
@@ -482,13 +513,15 @@ impl Parser {
         loop {
             if self.is_sym(Sym::Dot) {
                 self.bump();
-                let (name, name_span) = self.ident("a method name")?;
-                if !self.is_sym(Sym::LParen) {
-                    return self.error(name_span, format!("methods always take `()`: write `.{name}()`"), "");
+                let (name, name_span) = self.ident("a field or method name")?;
+                if self.is_sym(Sym::LParen) {
+                    let args = self.args()?;
+                    let span = e.span.to(self.prev_span());
+                    e = Expr { kind: ExprKind::Method { recv: Box::new(e), name, name_span, args }, span };
+                } else {
+                    let span = e.span.to(name_span);
+                    e = Expr { kind: ExprKind::Field { base: Box::new(e), name, name_span }, span };
                 }
-                let args = self.args()?;
-                let span = e.span.to(self.prev_span());
-                e = Expr { kind: ExprKind::Method { recv: Box::new(e), name, name_span, args }, span };
             } else if self.is_sym(Sym::LBracket) {
                 self.bump();
                 let idx = self.expr()?;
@@ -506,6 +539,30 @@ impl Parser {
                 return Ok(e);
             }
         }
+    }
+
+    /// Call arguments, which may be labeled (`x: 1`) or spread (`...p`).
+    fn call_args(&mut self) -> PResult<Vec<Arg>> {
+        self.expect_sym(Sym::LParen, "")?;
+        let mut args = Vec::new();
+        while !self.is_sym(Sym::RParen) {
+            let spread = self.eat_sym(Sym::Ellipsis);
+            let label = match (self.peek().clone(), self.peek_at(1)) {
+                (Tok::Ident(n), Tok::Sym(Sym::Colon)) if !spread => {
+                    let s = self.bump().span;
+                    self.bump(); // :
+                    Some((n, s))
+                }
+                _ => None,
+            };
+            let value = self.expr()?;
+            args.push(Arg { label, spread, value });
+            if !self.eat_sym(Sym::Comma) {
+                break;
+            }
+        }
+        self.expect_sym(Sym::RParen, "to close the argument list")?;
+        Ok(args)
     }
 
     fn args(&mut self) -> PResult<Vec<Expr>> {
@@ -548,7 +605,7 @@ impl Parser {
             Tok::Ident(name) => {
                 self.bump();
                 if self.is_sym(Sym::LParen) {
-                    let args = self.args()?;
+                    let args = self.call_args()?;
                     ExprKind::Call { name, name_span: start, args }
                 } else {
                     ExprKind::Name(name)
@@ -698,7 +755,7 @@ pub fn sym_text(s: Sym) -> &'static str {
     use Sym::*;
     match s {
         LParen => "(", RParen => ")", LBracket => "[", RBracket => "]", LBrace => "{", RBrace => "}",
-        Comma => ",", Dot => ".", DotDot => "..", DotDotEq => "..=", Colon => ":", Arrow => "->", FatArrow => "=>",
+        Comma => ",", Dot => ".", DotDot => "..", DotDotEq => "..=", Ellipsis => "...", Colon => ":", Arrow => "->", FatArrow => "=>",
         Eq => "=", EqEq => "==", NotEq => "!=", Lt => "<", Le => "<=", Gt => ">", Ge => ">=",
         Plus => "+", Minus => "-", Star => "*", Slash => "/", SlashSlash => "//", Percent => "%",
         PlusEq => "+=", MinusEq => "-=", StarEq => "*=", SlashEq => "/=",

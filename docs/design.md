@@ -530,9 +530,25 @@ so meeting the target means either loosening the target for checked
 arithmetic or finding cheaper overflow checks. This is listed as an open
 question.
 
+**M2 status (2026-12-06):** records are done. They compile to C structs
+held by value; a record's runtime descriptor (`FcType`, kind `FC_T_REC`)
+drives its release, retain, equality and printing. Assignments through a
+path (`p.xs[i].y += 1`) change the variable in place: each array on the
+path is made unique first, so `st.xs.push(e)` is O(1) amortized.
+`st = State(...st, n: …)` followed by `st.xs.push(e)` is linear too
+(checked at 50k and 200k): the assignment releases the old `st`, so `xs` is
+unshared again before the push. Field moves (§ "Making it fast",
+point 2) would still save the retain/release pair.
+Next: sum types, `match`, `T?`, `T ! E`.
+
 ## 16. Open questions
 
-1. **Name**: keep `fastc` or rename?
+1. **Name**: rename, still undecided. It should be simple and unused, and source files use
+   the full name as their extension (`main.<name>`). Checked on 2026-12-06: every short
+   English word tried (quill, wren, flint, reed, …) is taken on crates.io. Free on crates.io,
+   with no programming language using them on GitHub: Lirra (24 repos match), Orvo (181),
+   Olka (285), Vinto (417), Kerkis (Greek, 6), Tuppu (Akkadian, 25), Edubba (Sumerian, 22),
+   Ostrakon (Greek, 23).
 2. **`/` on two ints returns a float** (Helix's rule; `//` for integer division). That's
    clearer for newcomers but surprising to C programmers. Keep it?
 3. **Relation to Helix**: a separate language, or eventually Helix's compiled backend? The

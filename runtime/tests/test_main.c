@@ -117,7 +117,7 @@ static void test_format(void) {
 }
 
 static void test_arrays(void) {
-    FcType str_arr = { FC_T_ARR, &fc_t_str };
+    FcType str_arr = { .kind = FC_T_ARR, .elem = &fc_t_str, .drop = true };
     FcArr *a = fc_arr_new(&fc_t_str, 0);
     for (int i = 0; i < 3; i++) {
         FcStr *s = fc_str_new("ab\"c", 4);
@@ -128,7 +128,10 @@ static void test_arrays(void) {
     /* Copy-on-write: a shared array is copied before it changes. */
     FcArr *b = fc_arr_retain(a);
     FcStr *z = fc_str_new("z", 1);
-    fc_arr_set(&b, -1, true, &z, FC_LOC);
+    usize last = fc_idx(b, -1, true, FC_LOC); /* b[-1] = z, as generated code does it */
+    fc_arr_unique(&b);
+    fc_str_release(((FcStr **)b->data)[last]);
+    ((FcStr **)b->data)[last] = z;
     CHECK(a != b && a->h.rc == 1 && b->h.rc == 1);
     CHECK(((FcStr **)a->data)[2]->len == 4 && ((FcStr **)b->data)[2]->len == 1);
     CHECK(!fc_arr_eq(a, b));
@@ -153,12 +156,47 @@ static void test_arrays(void) {
     fc_arr_release(e);
 }
 
+/* A record as the compiler lays it out: type Pet(name: str, age: int). */
+typedef struct { FcStr *name; i64 age; } Pet;
+static const FcField pet_fields[] = {
+    { "name", offsetof(Pet, name), &fc_t_str },
+    { "age", offsetof(Pet, age), &fc_t_int },
+};
+static const FcType pet_t = { .kind = FC_T_REC, .name = "Pet", .size = sizeof(Pet),
+                              .nfields = 2, .fields = pet_fields, .drop = true };
+
+static void test_records(void) {
+    Pet a = { fc_str_new("Rex", 3), 3 };
+    CHECK(fmt_is(&pet_t, &a, NULL, "Pet(name: \"Rex\", age: 3)"));
+
+    Pet b = a;                      /* a copy owns its own reference */
+    fc_val_retain(&pet_t, &b);
+    CHECK(a.name->h.rc == 2);
+    CHECK(fc_val_eq(&pet_t, &a, &b));
+    b.age = 4;
+    CHECK(!fc_val_eq(&pet_t, &a, &b));
+
+    /* An array of records releases every element's fields. */
+    FcType pets_t = { .kind = FC_T_ARR, .elem = &pet_t, .drop = true };
+    FcArr *pets = fc_arr_new(&pet_t, 0);
+    fc_arr_push(&pets, &b);         /* moves b's reference into the array */
+    FcArr *shared = fc_arr_retain(pets);
+    fc_arr_unique(&shared);         /* copy-on-write retains the copied fields */
+    CHECK(a.name->h.rc == 3);
+    CHECK(fmt_is(&pets_t, &pets, NULL, "[Pet(name: \"Rex\", age: 4)]"));
+    fc_arr_release(shared);
+    fc_arr_release(pets);
+    CHECK(a.name->h.rc == 1);
+    fc_val_release(&pet_t, &a);
+}
+
 int main(void) {
     fc_rt_init(true);
     RUN(test_panic);
     RUN(test_tracker);
     RUN(test_format);
     RUN(test_arrays);
+    RUN(test_records);
     printf("%d checks, %d failures\n", checks, failures);
     return fc_rt_finish(failures ? 1 : 0);
 }

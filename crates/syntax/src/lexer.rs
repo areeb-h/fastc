@@ -29,13 +29,13 @@ pub enum StrPiece {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kw {
-    Fn, Mut, If, Then, Else, While, For, In, Return, Break, Continue, True, False, And, Or, Not,
+    Fn, Type, Mut, If, Then, Else, While, For, In, Return, Break, Continue, True, False, And, Or, Not,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sym {
     LParen, RParen, LBracket, RBracket, LBrace, RBrace,
-    Comma, Dot, DotDot, DotDotEq, Colon, Arrow, FatArrow,
+    Comma, Dot, DotDot, DotDotEq, Ellipsis, Colon, Arrow, FatArrow,
     Eq, EqEq, NotEq, Lt, Le, Gt, Ge,
     Plus, Minus, Star, Slash, SlashSlash, Percent,
     PlusEq, MinusEq, StarEq, SlashEq,
@@ -50,6 +50,7 @@ pub struct Token {
 pub fn keyword(s: &str) -> Option<Kw> {
     Some(match s {
         "fn" => Kw::Fn,
+        "type" => Kw::Type,
         "mut" => Kw::Mut,
         "if" => Kw::If,
         "then" => Kw::Then,
@@ -318,6 +319,7 @@ impl<'a> Lexer<'a> {
         let start = self.pos;
         let rest = &self.src[self.pos..];
         let table: &[(&str, Option<Sym>)] = &[
+            ("...", Some(Ellipsis)),
             ("..=", Some(DotDotEq)),
             ("===", None),
             ("!==", None),

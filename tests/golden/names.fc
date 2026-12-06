@@ -1,0 +1,23 @@
+# Names that look like generated C names must still work.
+
+type P_1(x: int)
+type Point(s: str)
+
+fn foo_1() -> int {
+    return 1
+}
+
+fn t1(n: int) -> int {
+    return n + 1
+}
+
+fn main() {
+    s = "literal"
+    ty = [1, 2]
+    t1 = t1(41)
+    f_foo = foo_1() + 10
+    P = P_1(x: 3)
+    ty_P = Point(s: "a")
+    s0 = ["x", "y"]
+    print(s, ty, t1, f_foo, P, ty_P, s0, "literal")
+}

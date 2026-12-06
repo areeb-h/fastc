@@ -1,0 +1,24 @@
+# Changing part of a value: fields, nested indexes, push/pop through a path.
+
+type Stats(count: int, names: [str], total: float)
+
+fn main() {
+    mut s = Stats(count: 0, names: [], total: 0.0)
+    for i in 0..5 {
+        s.count += 1
+        s.names.push("n{i}")
+        s.total += i.to_float() / 2.0
+    }
+    print(s)
+
+    mut grid = [[0, 0], [0, 0]]
+    grid[1][0] = 7
+    grid[0][-1] += 3
+    print(grid)
+
+    mut ps: [Stats] = []
+    ps.push(s)
+    ps[0].names[0] = "first"
+    ps[0].names.pop()
+    print(ps[0].names, s.names.count())
+}

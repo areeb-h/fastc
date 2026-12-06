@@ -1,0 +1,1 @@
+panic at tests/golden/panic_place.fc:5: index 5 out of bounds (count 2)

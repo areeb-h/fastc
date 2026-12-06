@@ -1,0 +1,13 @@
+Point(x: 1.0, y: 2.0)
+3.0
+Point(x: 1.0, y: 5.0)
+false true
+Person(name: "Ana", age: 37, tags: ["dev", "lead"], home: Point(x: 1.0, y: -1.5))
+Person(name: "Ana", age: 36, tags: ["dev"], home: Point(x: 1.0, y: 2.0))
+Ana is 37, tags: 2
+[Point(x: 1.0, y: 2.0), Point(x: 9.0, y: 5.0), Point(x: 0.5, y: 0.25)]
+0.25
+5.0 5.0
+Point(x: 2.0, y: 2.0)
+47 37
+5.0

@@ -12,14 +12,31 @@ pub enum Ty {
     Str,
     Unit,
     Array(Box<Ty>),
+    Record(RecTy),
     /// Produced after an error was already reported; suppresses cascades.
     /// Never reaches code generation and has no surface syntax.
     Error,
 }
 
+/// A record type: an index into `HProgram::records`, with the facts code
+/// generation needs carried along.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct RecTy {
+    pub id: usize,
+    pub name: String,
+    /// Has reference-counted parts (a `str`, an array, or such a record).
+    pub drop: bool,
+}
+
 impl Ty {
-    pub fn is_heap(&self) -> bool {
-        matches!(self, Ty::Str | Ty::Array(_))
+    /// Holds references that must be retained on copy and released at the
+    /// end of its life.
+    pub fn needs_drop(&self) -> bool {
+        match self {
+            Ty::Str | Ty::Array(_) => true,
+            Ty::Record(r) => r.drop,
+            _ => false,
+        }
     }
     pub fn name(&self) -> String {
         match self {
@@ -29,6 +46,7 @@ impl Ty {
             Ty::Str => "str".into(),
             Ty::Unit => "nothing".into(),
             Ty::Array(t) => format!("[{}]", t.name()),
+            Ty::Record(r) => r.name.clone(),
             Ty::Error => "?".into(),
         }
     }
@@ -61,7 +79,15 @@ pub struct Local {
 #[derive(Clone, Debug)]
 pub struct HProgram {
     pub fns: Vec<HFn>,
+    pub records: Vec<HRecord>,
     pub main: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct HRecord {
+    pub name: String,
+    pub fields: Vec<(String, Ty)>,
+    pub drop: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -93,8 +119,9 @@ pub enum HStmtKind {
     Let { local: LocalId, value: HExpr },
     Assign { local: LocalId, value: HExpr },
     Compound { local: LocalId, op: Arith, value: HExpr },
-    IndexSet { local: LocalId, index: HExpr, from_end: bool, value: HExpr },
-    IndexCompound { local: LocalId, index: HExpr, from_end: bool, op: Arith, value: HExpr },
+    /// `p.x = v`, `xs[i] = v`, `p.xs[i].y = v`: a place with a non-empty path.
+    PlaceSet { place: Place, value: HExpr },
+    PlaceCompound { place: Place, op: Arith, value: HExpr },
     Expr(HExpr),
     If { cond: HExpr, then: HBlock, els: Option<HBlock> },
     While { cond: HExpr, body: HBlock },
@@ -103,6 +130,19 @@ pub enum HStmtKind {
     Return(Option<HExpr>),
     Break,
     Continue,
+}
+
+/// Something that can be changed: a local, then field and index steps.
+#[derive(Clone, Debug)]
+pub struct Place {
+    pub local: LocalId,
+    pub path: Vec<Step>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Step {
+    Field(usize),
+    Index { index: HExpr, from_end: bool },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,8 +211,12 @@ pub enum HExprKind {
     Or(Box<HExpr>, Box<HExpr>),
     Call(usize, Vec<HExpr>),
     Builtin(Builtin, Vec<HExpr>),
-    Push(LocalId, Box<HExpr>),
-    Pop(LocalId),
+    Push(Place, Box<HExpr>),
+    Pop(Place),
+    /// A record value. `fields` are (field index, value) in source order;
+    /// fields not listed are copied from `spread`.
+    Record { spread: Option<Box<HExpr>>, fields: Vec<(usize, HExpr)> },
+    Field(Box<HExpr>, usize),
     Index { arr: Box<HExpr>, index: Box<HExpr>, from_end: bool },
     IfElse(Box<HExpr>, Box<HExpr>, Box<HExpr>),
 }

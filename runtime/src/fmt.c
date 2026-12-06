@@ -136,6 +136,17 @@ static void fmt_plain(FcBuf *b, const FcType *t, const void *val, int prec, bool
         add_char(b, ']');
         break;
     }
+    case FC_T_REC:
+        add_cstr(b, t->name);
+        add_char(b, '(');
+        for (usize i = 0; i < t->nfields; i++) {
+            if (i) add_cstr(b, ", ");
+            add_cstr(b, t->fields[i].name);
+            add_cstr(b, ": ");
+            fmt_plain(b, t->fields[i].type, (const char *)val + t->fields[i].offset, prec, true);
+        }
+        add_char(b, ')');
+        break;
     }
 }
 

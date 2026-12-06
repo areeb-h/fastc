@@ -1,0 +1,29 @@
+type Point(x: float, y: float)
+type Node(value: int, next: Node)
+type point2(a: int)
+type Empty()
+type Dup(a: int, a: int)
+
+fn main() {
+    _a = Point(x: 1.0)
+    _b = Point(x: 1.0, y: 2.0, z: 3.0)
+    _c = Point(1.0, 2.0)
+    _d = Point(x: 1.0, x: 2.0, y: 0.0)
+    _e = Point(x: 1.0, yy: 2.0)
+    p = Point(x: 1.0, y: 2.0)
+    print(p.z, p < p)
+    p.x = 3.0
+    print(value: 1)
+    _f = Point(x: 1.0, ...p)
+    n = 3
+    print(n.x, [1].count)
+    p.x.y = 1.0
+}
+
+fn make() -> Point {
+    return Point(x: 0.0, y: 0.0)
+}
+
+fn change() {
+    make().x = 1.0
+}

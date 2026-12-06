@@ -1,0 +1,46 @@
+# Records: construction, fields, spread, equality, printing, value semantics.
+
+type Point(x: float, y: float)
+type Person(name: str, age: int, tags: [str], home: Point)
+
+fn main() {
+    p = Point(x: 1.0, y: 2.0)
+    print(p)
+    print(p.x + p.y)
+    q = Point(...p, y: 5.0)
+    print(q)
+    print(p == q, p == Point(y: 2.0, x: 1.0))
+
+    mut ana = Person(name: "Ana", age: 36, tags: ["dev"], home: p)
+    bob = ana # a copy: changing ana below leaves bob alone
+    ana.age += 1
+    ana.tags.push("lead")
+    ana.home.y = -1.5
+    print(ana)
+    print(bob)
+    print("{ana.name} is {ana.age}, tags: {ana.tags.count()}")
+
+    mut pts = [p, q]
+    pts[1].x = 9.0
+    pts.push(Point(x: 0.5, y: 0.25))
+    print(pts)
+    print(pts[-1].y)
+    print(norm2(pts[0]), pts[0].norm2())
+    print(moved(p, 1.0))
+    print(older(ana).age, ana.age)
+
+    l = Line(a: p, b: q) # declared below: order doesn't matter
+    print(l.b.y)
+}
+
+fn norm2(p: Point) -> float = p.x * p.x + p.y * p.y
+
+fn moved(p: Point, by: float) -> Point = Point(...p, x: p.x + by)
+
+fn older(p: Person) -> Person {
+    mut q = p
+    q.age += 10
+    q
+}
+
+type Line(a: Point, b: Point)

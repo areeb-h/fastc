@@ -1,0 +1,288 @@
+//! Expressions and operators.
+
+use super::*;
+
+impl Checker<'_> {
+    pub(crate) fn expect_ty(&mut self, found: &Ty, expected: &Ty, span: Span, ctx: impl FnOnce() -> String) {
+        if found == expected || found.has_error() || expected.has_error() {
+            return;
+        }
+        let help = conversion_help(found, expected);
+        self.err(span, format!("expected {}, found {} ({})", expected.name(), found.name(), ctx()), help);
+    }
+
+    pub(crate) fn expr(&mut self, cx: &mut FnCx, e: &Expr, expected: Option<&Ty>) -> HExpr {
+        let (kind, ty) = match &e.kind {
+            ExprKind::Int(v) => (HExprKind::Int(*v), Ty::Int),
+            ExprKind::Float(v) => (HExprKind::Float(*v), Ty::Float),
+            ExprKind::Bool(b) => (HExprKind::Bool(*b), Ty::Bool),
+            ExprKind::Error => (HExprKind::Int(0), Ty::Error),
+            ExprKind::Str(parts) => {
+                if let [StrPart::Lit(s)] = parts.as_slice() {
+                    (HExprKind::Str(s.clone()), Ty::Str)
+                } else {
+                    let mut pieces = Vec::new();
+                    for p in parts {
+                        match p {
+                            StrPart::Lit(s) => pieces.push(HPiece::Lit(s.clone())),
+                            StrPart::Hole(h, spec) => {
+                                let v = self.expr(cx, h, None);
+                                self.printable(&v, h.span);
+                                if let (Some(sp), false) = (spec, v.ty == Ty::Float || v.ty.has_error()) {
+                                    if sp.prec.is_some() {
+                                        self.err(h.span, format!("a precision like `:.2` applies to floats, not {}", v.ty.name()), "");
+                                    }
+                                }
+                                pieces.push(HPiece::Hole(v, *spec));
+                            }
+                        }
+                    }
+                    (HExprKind::Interp(pieces), Ty::Str)
+                }
+            }
+            ExprKind::Name(name) => match self.lookup(cx, name) {
+                Some(id) => {
+                    cx.locals[id].used = true;
+                    (HExprKind::Local(id), cx.locals[id].ty.clone())
+                }
+                None => {
+                    let help = self.unknown_name_help(cx, name);
+                    self.err(e.span, format!("`{name}` is not defined"), help);
+                    (HExprKind::Int(0), Ty::Error)
+                }
+            },
+            ExprKind::Array(items) => {
+                let want_elem = match expected {
+                    Some(Ty::Array(t)) => Some((**t).clone()),
+                    _ => None,
+                };
+                if items.is_empty() {
+                    match want_elem {
+                        Some(t) => (HExprKind::Array(vec![]), Ty::Array(Box::new(t))),
+                        None => {
+                            self.err(e.span, "can't tell the element type of `[]`", "annotate it, like `mut xs: [int] = []`");
+                            (HExprKind::Array(vec![]), Ty::Error)
+                        }
+                    }
+                } else {
+                    let first = self.expr(cx, &items[0], want_elem.as_ref());
+                    let elem = want_elem.unwrap_or_else(|| first.ty.clone());
+                    if elem == Ty::Unit {
+                        self.err(items[0].span, "this returns nothing, so it can't be an array element", "");
+                    }
+                    let mut out = vec![first];
+                    for it in &items[1..] {
+                        let v = self.expr(cx, it, Some(&elem));
+                        self.expect_ty(&v.ty, &elem, it.span, || "all elements of an array have one type".into());
+                        out.push(v);
+                    }
+                    self.expect_ty(&out[0].ty, &elem, items[0].span, || "array element".into());
+                    (HExprKind::Array(out), Ty::Array(Box::new(elem)))
+                }
+            }
+            ExprKind::Unary(op, inner) => {
+                let v = self.expr(cx, inner, None);
+                match (op, &v.ty) {
+                    (_, Ty::Error) => (HExprKind::Int(0), Ty::Error),
+                    (UnOp::Neg, Ty::Int) => (HExprKind::IntNeg(Box::new(v)), Ty::Int),
+                    (UnOp::Neg, Ty::Float) => (HExprKind::FloatNeg(Box::new(v)), Ty::Float),
+                    (UnOp::Not, Ty::Bool) => (HExprKind::Not(Box::new(v)), Ty::Bool),
+                    (UnOp::Neg, t) => {
+                        self.err(e.span, format!("can't negate {}", t.name()), "");
+                        (HExprKind::Int(0), Ty::Error)
+                    }
+                    (UnOp::Not, t) => {
+                        self.err(e.span, format!("`not` needs a bool, found {}", t.name()), "compare explicitly, like `x == 0`");
+                        (HExprKind::Int(0), Ty::Error)
+                    }
+                }
+            }
+            ExprKind::Binary(op, l, r) => self.binary(cx, *op, l, r, e.span),
+            ExprKind::Range { .. } => {
+                self.err(e.span, "a range can only be used in a `for` loop for now", "write `for i in a..b { … }`");
+                (HExprKind::Int(0), Ty::Error)
+            }
+            ExprKind::Call { name, name_span, args } => self.call(cx, name, *name_span, args, e.span),
+            ExprKind::Field { base, name, name_span } => self.field(cx, base, name, *name_span),
+            ExprKind::Method { recv, name, name_span, args } => self.method(cx, recv, name, *name_span, args, e.span),
+            ExprKind::Index(base, idx) => {
+                let a = self.expr(cx, base, None);
+                let (i, from_end) = self.index_expr(cx, idx);
+                match &a.ty {
+                    Ty::Array(t) => {
+                        let t = (**t).clone();
+                        (HExprKind::Index { arr: Box::new(a), index: Box::new(i), from_end }, t)
+                    }
+                    Ty::Error => (HExprKind::Int(0), Ty::Error),
+                    Ty::Str => {
+                        self.err(e.span, "strings can't be indexed by position", "character access comes in milestone 2");
+                        (HExprKind::Int(0), Ty::Error)
+                    }
+                    other => {
+                        self.err(e.span, format!("{} can't be indexed", other.name()), "");
+                        (HExprKind::Int(0), Ty::Error)
+                    }
+                }
+            }
+            ExprKind::IfElse(c, a, b) => {
+                let cv = self.cond(cx, c);
+                let av = self.expr(cx, a, expected);
+                let bv = self.expr(cx, b, Some(expected.unwrap_or(&av.ty)));
+                let ty = av.ty.clone();
+                self.expect_ty(&bv.ty, &ty, b.span, || "both branches of `if … then … else` have one type".into());
+                if ty == Ty::Unit {
+                    // allowed as a statement: `if c then print(a) else print(b)`
+                }
+                (HExprKind::IfElse(Box::new(cv), Box::new(av), Box::new(bv)), ty)
+            }
+        };
+        HExpr { kind, ty }
+    }
+
+    pub(crate) fn index_expr(&mut self, cx: &mut FnCx, idx: &Expr) -> (HExpr, bool) {
+        // Negative indices count from the end, but only as literals:
+        // a variable index never pays for a sign check.
+        if let ExprKind::Unary(UnOp::Neg, inner) = &idx.kind {
+            if let ExprKind::Int(n) = inner.kind {
+                return (HExpr { kind: HExprKind::Int(-n), ty: Ty::Int }, true);
+            }
+        }
+        let i = self.expr(cx, idx, Some(&Ty::Int));
+        self.expect_ty(&i.ty, &Ty::Int, idx.span, || "indexes are ints".into());
+        (i, false)
+    }
+
+    pub(crate) fn printable(&mut self, v: &HExpr, span: Span) {
+        if v.ty == Ty::Unit {
+            self.err(span, "this returns nothing, so there is nothing to show", "");
+        }
+    }
+
+    pub(crate) fn unknown_name_help(&self, cx: &FnCx, name: &str) -> String {
+        let table = match name {
+            "null" | "nil" | "None" | "undefined" | "NULL" => Some("fastc has no null; optional values (`T?`) come in milestone 2"),
+            "True" | "TRUE" => Some("booleans are `true` and `false`"),
+            "False" | "FALSE" => Some("booleans are `true` and `false`"),
+            "self" | "this" => Some("fastc has no `self`; pass the value as a parameter"),
+            _ => None,
+        };
+        if let Some(h) = table {
+            return h.to_string();
+        }
+        let names: Vec<&str> = cx.scopes.iter().flatten().map(|&id| cx.locals[id].name.as_str()).collect();
+        near_match(name, names).map(|m| format!("did you mean `{m}`?")).unwrap_or_default()
+    }
+
+    pub(crate) fn arith_op(&mut self, op: BinOp, l: &Ty, r: &Ty, lspan: Span, rspan: Span) -> Option<Arith> {
+        use Arith::*;
+        if l.has_error() || r.has_error() {
+            return None;
+        }
+        let span = lspan.to(rspan);
+        let sym = op.text();
+        let res = match (op, l, r) {
+            (BinOp::Add, Ty::Int, Ty::Int) => IntAdd,
+            (BinOp::Sub, Ty::Int, Ty::Int) => IntSub,
+            (BinOp::Mul, Ty::Int, Ty::Int) => IntMul,
+            (BinOp::Div, Ty::Int, Ty::Int) => IntDivFloat,
+            (BinOp::IntDiv, Ty::Int, Ty::Int) => IntDiv,
+            (BinOp::Mod, Ty::Int, Ty::Int) => IntMod,
+            (BinOp::Add, Ty::Float, Ty::Float) => FloatAdd,
+            (BinOp::Sub, Ty::Float, Ty::Float) => FloatSub,
+            (BinOp::Mul, Ty::Float, Ty::Float) => FloatMul,
+            (BinOp::Div, Ty::Float, Ty::Float) => FloatDiv,
+            (BinOp::IntDiv | BinOp::Mod, Ty::Float, Ty::Float) => {
+                self.err(span, format!("`{sym}` works on ints"), "for floats use `/`");
+                return None;
+            }
+            (_, Ty::Int, Ty::Float) | (_, Ty::Float, Ty::Int) => {
+                let help = if *l == Ty::Int { "convert the int: `x.to_float()`" } else { "convert the int on the right: `n.to_float()`" };
+                self.err(span, format!("can't mix int and float in `{sym}`"), help);
+                return None;
+            }
+            (BinOp::Add, Ty::Str, _) | (BinOp::Add, _, Ty::Str) => {
+                self.err(span, "strings don't support `+`", "use interpolation: \"{a}{b}\"");
+                return None;
+            }
+            (BinOp::Add, Ty::Array(_), _) => {
+                self.err(span, "arrays don't support `+`", "add elements with `xs.push(x)`");
+                return None;
+            }
+            _ => {
+                self.err(span, format!("`{sym}` doesn't work on {} and {}", l.name(), r.name()), "");
+                return None;
+            }
+        };
+        Some(res)
+    }
+
+    pub(crate) fn binary(&mut self, cx: &mut FnCx, op: BinOp, l: &Expr, r: &Expr, span: Span) -> (HExprKind, Ty) {
+        let err = (HExprKind::Int(0), Ty::Error);
+        match op {
+            BinOp::And | BinOp::Or => {
+                let a = self.expr(cx, l, Some(&Ty::Bool));
+                let b = self.expr(cx, r, Some(&Ty::Bool));
+                for (v, s) in [(&a, l.span), (&b, r.span)] {
+                    if v.ty != Ty::Bool && !v.ty.has_error() {
+                        self.err(s, format!("`{}` needs bools on both sides, found {}", op.text(), v.ty.name()), "compare explicitly, like `x != 0`");
+                    }
+                }
+                let k = if op == BinOp::And { HExprKind::And(Box::new(a), Box::new(b)) } else { HExprKind::Or(Box::new(a), Box::new(b)) };
+                (k, Ty::Bool)
+            }
+            BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                let a = self.expr(cx, l, None);
+                let b = self.expr(cx, r, Some(&a.ty));
+                if a.ty.has_error() || b.ty.has_error() {
+                    return err;
+                }
+                if a.ty != b.ty {
+                    let help = conversion_help(&b.ty, &a.ty);
+                    self.err(span, format!("can't compare {} with {}", a.ty.name(), b.ty.name()), help);
+                    return err;
+                }
+                let ordering = !matches!(op, BinOp::Eq | BinOp::Ne);
+                match &a.ty {
+                    Ty::Unit => {
+                        self.err(span, "can't compare nothing", "");
+                        return err;
+                    }
+                    Ty::Bool | Ty::Array(_) | Ty::Record(_) if ordering => {
+                        self.err(span, format!("{} values have no order", a.ty.name()), "only ints, floats and strs can be compared with `<`");
+                        return err;
+                    }
+                    _ => {}
+                }
+                let cmp = match op {
+                    BinOp::Eq => Cmp::Eq,
+                    BinOp::Ne => Cmp::Ne,
+                    BinOp::Lt => Cmp::Lt,
+                    BinOp::Le => Cmp::Le,
+                    BinOp::Gt => Cmp::Gt,
+                    _ => Cmp::Ge,
+                };
+                (HExprKind::Cmp(cmp, Box::new(a), Box::new(b)), Ty::Bool)
+            }
+            _ => {
+                let a = self.expr(cx, l, None);
+                let b = self.expr(cx, r, Some(&a.ty));
+                match self.arith_op(op, &a.ty, &b.ty, l.span, r.span) {
+                    Some(arith) => {
+                        let ty = if matches!(arith, Arith::IntAdd | Arith::IntSub | Arith::IntMul | Arith::IntDiv | Arith::IntMod) { Ty::Int } else { Ty::Float };
+                        (HExprKind::Arith(arith, Box::new(a), Box::new(b)), ty)
+                    }
+                    None => err,
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn conversion_help(found: &Ty, expected: &Ty) -> String {
+    match (found, expected) {
+        (Ty::Int, Ty::Float) => "convert with `.to_float()`".into(),
+        (Ty::Float, Ty::Int) => "convert with `.to_int()` (it truncates)".into(),
+        (_, Ty::Str) if *found != Ty::Unit => "use interpolation: \"{x}\"".into(),
+        _ => String::new(),
+    }
+}

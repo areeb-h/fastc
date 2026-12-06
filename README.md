@@ -51,6 +51,16 @@ cached in `~/.cache/fastc`.
 - Operators: `and`/`or`/`not`. `/` always gives a float, while `//` and `%`
   are euclidean. Integer overflow panics; it never wraps.
 
+## What M2 has so far
+
+- Records: `type Point(x: float, y: float)`, built by name
+  (`Point(x: 1.0, y: 2.0)`) or from another value (`Point(...p, y: 5.0)`).
+  They are values: copying one never shares changes. `==` compares fields,
+  and `print` shows `Point(x: 1.0, y: 2.0)`.
+- Changing part of a variable: `p.x = 3.0`, `grid[i][j] += 1`,
+  `st.names.push(n)`. An array inside a record grows in place, so building
+  one in a loop stays linear.
+
 ## What a mistake looks like
 
 Compile errors point at the code and give one fix:

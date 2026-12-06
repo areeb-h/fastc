@@ -5,6 +5,16 @@ use crate::diag::Span;
 #[derive(Clone, Debug)]
 pub struct Program {
     pub fns: Vec<FnDecl>,
+    pub types: Vec<TypeDecl>,
+}
+
+/// `type Point(x: float, y: float)`
+#[derive(Clone, Debug)]
+pub struct TypeDecl {
+    pub name: String,
+    pub name_span: Span,
+    pub fields: Vec<Param>,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug)]
@@ -96,11 +106,20 @@ pub enum ExprKind {
     Unary(UnOp, Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
     Range { start: Box<Expr>, end: Box<Expr>, inclusive: bool },
-    Call { name: String, name_span: Span, args: Vec<Expr> },
+    Call { name: String, name_span: Span, args: Vec<Arg> },
     Method { recv: Box<Expr>, name: String, name_span: Span, args: Vec<Expr> },
     Index(Box<Expr>, Box<Expr>),
+    Field { base: Box<Expr>, name: String, name_span: Span },
     IfElse(Box<Expr>, Box<Expr>, Box<Expr>),
     Error,
+}
+
+/// A call argument: `value`, `label: value`, or `...value` (spread).
+#[derive(Clone, Debug)]
+pub struct Arg {
+    pub label: Option<(String, Span)>,
+    pub spread: bool,
+    pub value: Expr,
 }
 
 #[derive(Clone, Debug)]
