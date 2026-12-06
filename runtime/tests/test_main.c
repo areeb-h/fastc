@@ -64,6 +64,14 @@ static void test_panic(void) {
     CHECK(fc_idiv(7, -2, FC_LOC) == -3 && fc_mod(7, -2, FC_LOC) == 1);
 }
 
+static void test_room(void) {
+    CHECK(fc_room(INT64_MAX - 7, 1, 1, 7, true) && !fc_room(INT64_MAX - 7, 1, 0, 8, true));
+    CHECK(fc_room(INT64_MAX - 6, 2, 0, 3, false) && !fc_room(INT64_MAX - 5, 2, 0, 3, false));
+    CHECK(fc_room(INT64_MAX, 5, 3, 3, false) && fc_room(INT64_MAX, 5, 4, 3, true));
+    CHECK(fc_room(INT64_MIN, 1, INT64_MIN, -1, false) && !fc_room(INT64_MIN, 1, INT64_MIN, INT64_MAX, true));
+    CHECK(!fc_room(0, INT64_MAX, 0, 3, false));
+}
+
 static void test_fixed(void) {
     EXPECT_PANIC((void)fc_add_byte(250, 6, FC_LOC));
     EXPECT_PANIC((void)fc_sub_u64(0, 1, FC_LOC));
@@ -327,6 +335,7 @@ static void test_optionals(void) {
 int main(void) {
     fc_rt_init(true);
     RUN(test_panic);
+    RUN(test_room);
     RUN(test_tracker);
     RUN(test_heap_big);
     RUN(test_fixed);
@@ -336,5 +345,6 @@ int main(void) {
     RUN(test_sums);
     RUN(test_optionals);
     printf("%d checks, %d failures\n", checks, failures);
-    return fc_rt_finish(failures ? 1 : 0);
+    if (checks == 0) printf("no checks ran\n");
+    return fc_rt_finish(failures || checks == 0 ? 1 : 0);
 }

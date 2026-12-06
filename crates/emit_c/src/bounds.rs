@@ -1,4 +1,4 @@
-//! Checks hoisted out of loops: bounds checks and copy-on-write.
+//! Checks hoisted out of loops: bounds checks, counters and copy-on-write.
 //!
 //! In `for i in a..b`, the index `xs[i]` is in bounds on every iteration if
 //! `a >= 0` and `b <= xs.count()`, provided nothing in the loop changes the
@@ -6,6 +6,11 @@
 //! the loop (an immutable int declared before it) once it is checked. Such
 //! a loop is emitted twice, once without those checks, and one test before
 //! it picks which copy runs: the program behaves exactly as with the checks.
+//!
+//! A counter, an int declared before a loop with no inner loop and changed
+//! in it only by `x += k` with literal `k > 0`, grows by at most the sum of
+//! those `k`s per iteration. The same test checks that it can't overflow,
+//! and the copy adds without checks (ADR 0012).
 //!
 //! Only the innermost loop that qualifies is copied, so the C grows at
 //! most twofold. A loop that calls functions isn't copied: next to a call a
@@ -18,10 +23,40 @@ use fastc_check::visit::by_ref::{walk_block, walk_expr, Node};
 /// An index the copy without checks can trust: `(array, index)` locals.
 pub(crate) type Trusted = (LocalId, LocalId);
 
+/// What the copy of a range loop without checks relies on.
+#[derive(Default)]
+pub(crate) struct Hoist {
+    pub(crate) trusted: Vec<Trusted>,
+    /// Counters, each with the most it grows per iteration.
+    pub(crate) counters: Vec<(LocalId, i64)>,
+}
+
+impl Hoist {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.trusted.is_empty() && self.counters.is_empty()
+    }
+}
+
 impl Gen<'_> {
-    /// The indexes a `for` loop over `var` can trust once a guard passes,
-    /// or nothing if the loop shouldn't be copied.
-    pub(crate) fn trusted(&self, var: LocalId, body: &HBlock) -> Vec<Trusted> {
+    /// What a range loop over `var` can rely on once a guard passes, or
+    /// nothing if the loop shouldn't be copied.
+    pub(crate) fn hoist(&self, var: Option<LocalId>, body: &HBlock) -> Hoist {
+        let mut calls = false;
+        let mut inner_loop = false;
+        walk_block(body, &mut |n| match n {
+            Node::Expr(HExpr { kind: HExprKind::Call(..), .. }) => calls = true,
+            Node::Stmt(HStmt { kind: HStmtKind::While { .. } | HStmtKind::ForRange { .. } | HStmtKind::ForArray { .. }, .. }) => inner_loop = true,
+            _ => {}
+        });
+        if calls {
+            return Hoist::default();
+        }
+        let trusted = var.map(|v| self.trusted(v, body)).unwrap_or_default();
+        let counters = if inner_loop { Vec::new() } else { counters(body, &self.local_tys, &self.local_mut) };
+        Hoist { trusted, counters }
+    }
+
+    fn trusted(&self, var: LocalId, body: &HBlock) -> Vec<Trusted> {
         let found = self.trusted_here(var, body);
         if found.is_empty() {
             return found;
@@ -43,7 +78,6 @@ impl Gen<'_> {
     fn trusted_here(&self, var: LocalId, body: &HBlock) -> Vec<Trusted> {
         let mut found: Vec<Trusted> = Vec::new();
         let mut changed: Vec<LocalId> = Vec::new();
-        let mut calls = false;
         walk_block(body, &mut |n| match n {
             Node::Expr(HExpr { kind: HExprKind::Index { arr, index, from_end: false }, .. }) => {
                 if let (HExprKind::Local(a), HExprKind::Local(x)) = (&arr.kind, &index.kind) {
@@ -57,32 +91,66 @@ impl Gen<'_> {
             }
             Node::Expr(HExpr { kind: HExprKind::Push(p, _) | HExprKind::Pop(p), .. }) if p.path.is_empty() => changed.push(p.local),
             Node::Stmt(HStmt { kind: HStmtKind::Assign { local, .. }, .. }) => changed.push(*local),
-            Node::Expr(HExpr { kind: HExprKind::Call(..), .. }) => calls = true,
             _ => {}
         });
-        if calls {
-            return Vec::new();
-        }
         found.retain(|(a, _)| !changed.contains(a));
         found
     }
 
-    /// The C test that makes every trusted index in bounds, for a loop
-    /// from `ts` to `te`.
-    pub(crate) fn guard(&self, trusted: &[Trusted], var: LocalId, ts: &str, te: &str, inclusive: bool) -> String {
-        let mut conds = vec![format!("{ts} >= 0")];
-        for &(a, x) in trusted {
+    /// The C test that makes every trusted index in bounds and keeps every
+    /// counter from overflowing, for a loop over `var` from `ts` to `te`.
+    pub(crate) fn guard(&self, h: &Hoist, var: Option<LocalId>, ts: &str, te: &str, inclusive: bool) -> String {
+        let mut conds = Vec::new();
+        if !h.trusted.is_empty() {
+            conds.push(format!("{ts} >= 0"));
+        }
+        for &(a, x) in &h.trusted {
             let len = format!("(int64_t){}->len", self.names[a]);
-            if x == var {
+            if Some(x) == var {
                 conds.push(format!("{te} {} {len}", if inclusive { "<" } else { "<=" }));
             } else {
                 let xn = &self.names[x];
                 conds.push(format!("{xn} >= 0 && {xn} < {len}"));
             }
         }
+        for &(c, k) in &h.counters {
+            conds.push(format!("fc_room({}, {k}, {ts}, {te}, {inclusive})", self.names[c]));
+        }
         conds.dedup();
         conds.join(" && ")
     }
+}
+
+/// The counters in a loop body without inner loops: mutable ints declared
+/// before it whose only changes are `x += k` with literal `k > 0`, each
+/// with the sum of its `k`s.
+fn counters(body: &HBlock, tys: &[Ty], muts: &[bool]) -> Vec<(LocalId, i64)> {
+    let mut adds: Vec<(LocalId, i64)> = Vec::new();
+    let mut other: Vec<LocalId> = Vec::new();
+    walk_block(body, &mut |n| match n {
+        Node::Stmt(HStmt { kind: HStmtKind::Compound { local, op: Arith::IntAdd, value }, .. }) => match value.kind {
+            HExprKind::Int(k) if k > 0 => adds.push((*local, k)),
+            _ => other.push(*local),
+        },
+        Node::Stmt(HStmt { kind: HStmtKind::Compound { local, .. } | HStmtKind::Assign { local, .. } | HStmtKind::Let { local, .. }, .. }) => other.push(*local),
+        Node::Stmt(HStmt { kind: HStmtKind::PlaceSet { place, .. } | HStmtKind::PlaceCompound { place, .. }, .. }) => other.push(place.local),
+        _ => {}
+    });
+    let mut out: Vec<(LocalId, i64)> = Vec::new();
+    for (x, k) in adds {
+        if tys[x] != Ty::Int || !muts[x] || other.contains(&x) {
+            continue;
+        }
+        match out.iter_mut().find(|(c, _)| *c == x) {
+            Some((_, sum)) => match sum.checked_add(k) {
+                Some(s) => *sum = s,
+                None => other.push(x),
+            },
+            None => out.push((x, k)),
+        }
+    }
+    out.retain(|(x, _)| !other.contains(x));
+    out
 }
 
 impl Gen<'_> {

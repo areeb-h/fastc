@@ -1,0 +1,5 @@
+fn main() {
+    small: i8 = -128
+    m: i8 = -1
+    print(small // m)
+}

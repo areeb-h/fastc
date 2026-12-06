@@ -365,5 +365,7 @@ pub fn sym_text(s: Sym) -> &'static str {
         Eq => "=", EqEq => "==", NotEq => "!=", Lt => "<", Le => "<=", Gt => ">", Ge => ">=",
         Plus => "+", Minus => "-", Star => "*", Slash => "/", SlashSlash => "//", Percent => "%",
         PlusEq => "+=", MinusEq => "-=", StarEq => "*=", SlashEq => "/=", Bar => "|", Question => "?", Bang => "!",
+        Amp => "&", Caret => "^", Tilde => "~", Shl => "<<", Shr => ">>",
+        AmpEq => "&=", BarEq => "|=", CaretEq => "^=", ShlEq => "<<=", ShrEq => ">>=",
     }
 }

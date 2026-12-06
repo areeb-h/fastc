@@ -1,0 +1,7 @@
+error: invalid hex literal
+help: use digits 0-9 and a-f, at most 16 of them
+error: invalid binary literal
+help: use digits 0 and 1, at most 64 of them
+error: invalid hex literal
+help: use digits 0-9 and a-f, at most 16 of them
+error: integer literal is too large for any integer type

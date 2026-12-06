@@ -171,8 +171,11 @@ impl Parser {
         let neg = self.eat_sym(Sym::Minus);
         match self.peek().clone() {
             Tok::Int(v) => {
-                self.bump();
-                Ok(if neg { -v } else { v })
+                let span = self.bump().span;
+                match i64::try_from(if neg { -v } else { v }) {
+                    Ok(v) => Ok(v),
+                    Err(_) => self.error(span, "a pattern's number must fit in an int", "match it with a guard instead: `x if x == …`"),
+                }
             }
             t => {
                 let span = self.span();

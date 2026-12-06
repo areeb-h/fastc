@@ -25,7 +25,7 @@ best() {
     echo "$b"
 }
 printf '%-16s %9s %9s %9s %9s %10s\n' kernel "fastc ms" "C ms" "Rust ms" "Go ms" "fastc/C"
-for k in fib loop sieve errors k1_dot k2_mandelbrot k3_basel k4_allpairs k9_matmul_naive; do
+for k in fib loop sieve errors k1_dot k2_mandelbrot k3_basel k4_allpairs k5_montecarlo k9_matmul_naive; do
     "$FASTC" build "$k.fc" -o "$out/$k-fc"
     "$CC" -O2 "$k.c" -o "$out/$k-c"
     want=$("$out/$k-c")

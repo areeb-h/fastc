@@ -1,0 +1,17 @@
+fn zero() -> int = 0
+
+fn main() {
+    print(7 / 2, 1 / zero(), -1 / zero(), zero() / zero())
+    print(1.0 / 0.0, -1.0 / 0.0)
+    print(7 // 2, -7 // 2, 7 // -2, -7 // -2)
+    print(7 % 2, -7 % 2, 7 % -2, -7 % -2)
+    xs = [10, 20, 30]
+    print(xs[-4 % xs.count()])
+    small: i8 = -128
+    print(small % -1, small // 2, small / 2)
+    b: byte = 250
+    print(b // 7, b % 7)
+    print(9007199254740993 / 1, (2.9).to_int(), (-2.9).to_int())
+    nan = zero() / zero()
+    print(nan == nan, nan != nan)
+}

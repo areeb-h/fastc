@@ -130,7 +130,8 @@ pub struct Expr {
 
 #[derive(Clone, Debug)]
 pub enum ExprKind {
-    Int(i64),
+    /// Wide enough for every integer type; the checker decides if it fits.
+    Int(i128),
     Float(f64),
     Bool(bool),
     Str(Vec<StrPart>),
@@ -241,6 +242,8 @@ pub struct FmtSpec {
 pub enum UnOp {
     Neg,
     Not,
+    /// `~x`
+    BitNot,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -248,6 +251,7 @@ pub enum BinOp {
     Add, Sub, Mul, Div, IntDiv, Mod,
     Eq, Ne, Lt, Le, Gt, Ge,
     And, Or,
+    BitAnd, BitOr, BitXor, Shl, Shr,
 }
 
 impl BinOp {
@@ -257,6 +261,7 @@ impl BinOp {
             Add => "+", Sub => "-", Mul => "*", Div => "/", IntDiv => "//", Mod => "%",
             Eq => "==", Ne => "!=", Lt => "<", Le => "<=", Gt => ">", Ge => ">=",
             And => "and", Or => "or",
+            BitAnd => "&", BitOr => "|", BitXor => "^", Shl => "<<", Shr => ">>",
         }
     }
 }

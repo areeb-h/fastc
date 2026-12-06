@@ -1,0 +1,30 @@
+fn main() {
+    print(12 & 10, 12 | 3, 12 ^ 5, ~12, ~0)
+    x = 6
+    print(x & 1 == 0, 1 << 63, -8 >> 1, -1 >> 63, 2 + 1 << 2, x & 3 << 1, 1 | 2 ^ 3 & 5)
+
+    b: byte = 165
+    print(b, ~b, b >> 4, b << 4, b & 15)
+    big: u64 = 0xFFFF_FFFF_FFFF_FFFF
+    print(big, big >> 60, 0b1010 == 10, 0xff, 1_000)
+    s: i8 = -128
+    print(s >> 3, s << 1, (1).to(i8) << 3)
+    w: i32 = 0x4000_0000
+    print(w << 1, w.to(int) << 1)
+
+    n: byte = 3
+    k: u64 = 2
+    print(1 << n, 5 << k, big >> k)
+
+    mut m = 0b1100
+    m &= 0b1010
+    m |= 1
+    m ^= 0xF
+    m <<= 4
+    m >>= 2
+    print(m)
+    mut flags: [byte] = [1, 2]
+    flags[0] <<= 7
+    flags[1] |= 0x80
+    print(flags)
+}

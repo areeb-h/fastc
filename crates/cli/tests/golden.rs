@@ -86,6 +86,15 @@ fn golden() {
     );
 
     let mut failures = Vec::new();
+    // An expectation whose program was renamed or removed would otherwise
+    // never run, and nothing would say so.
+    for e in std::fs::read_dir(&dir).unwrap() {
+        let p = e.unwrap().path();
+        let stem = p.file_stem().unwrap().to_string_lossy().into_owned();
+        if p.extension().is_some_and(|x| x != "fc") && !names.contains(&stem) {
+            failures.push(format!("{}: no {stem}.fc, so it tests nothing", p.file_name().unwrap().to_string_lossy()));
+        }
+    }
     for name in &names {
         let rel = format!("tests/golden/{name}.fc");
         let file = |ext: &str| dir.join(format!("{name}.{ext}"));
@@ -93,6 +102,9 @@ fn golden() {
         if let Some(expected) = read(&file("err")) {
             let out = fastc(&["check", &rel], false);
             let stderr = String::from_utf8_lossy(&out.stderr);
+            if expected.lines().all(|l| l.is_empty()) {
+                failures.push(format!("{name}.err is empty, so any compile error would pass"));
+            }
             if out.status.code() != Some(1) {
                 failures.push(format!(
                     "{name}: expected compile failure (exit 1), got {:?}",

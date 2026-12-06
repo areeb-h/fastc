@@ -137,13 +137,17 @@ any order. Helix ADR 0027 learned that "when does a shadow take effect" splits e
 | `fn(A) -> B` | Function. Every lambda has its own type and is specialized at the call (§7). |
 | `Never` | Type of `panic`/`exit`. It disappears when combined with another type, so `x catch panic("…")` has `x`'s type. |
 
-**Numbers:** these are Helix's final rules, after its reversals.
+**Numbers:** these are Helix's final rules, after its reversals. Division is
+settled in [ADR 0009](adr/0009-division.md).
 
 - `/` **always** returns a float, and is IEEE: `1/0` is `inf` (Helix ADR 0048).
 - `//` is integer division and `%` is the remainder, both **euclidean**. An integer divide by
-  zero panics.
-- `MIN // -1`, out-of-range float-to-int conversions and shifts of 64 or more are checked.
-  They're undefined behaviour in C, so we never emit them unchecked.
+  zero panics, and dividing by a literal `0` is a compile error.
+- `MIN // -1`, out-of-range float-to-int conversions and shift amounts outside the type's
+  width are checked. They're undefined behaviour in C, so we never emit them unchecked.
+- Bitwise operators `& | ^ ~ << >>` work on integers only, with Python's precedence
+  (`x & 1 == 0` is `(x & 1) == 0`); `<<` drops bits and `>>` keeps the sign. Literals can be
+  hex (`0xFF`) or binary (`0b1010`). See [ADR 0011](adr/0011-bitwise-operators.md).
 - Ordering has **one comparator** shared by `<`, `sort`, `min` and `max`:
   - tuples compare lexicographically, which gives multi-key sorts: `sort_by(p => (p.team, -p.score))`;
   - `sort` puts NaN last regardless of sign;
@@ -610,9 +614,11 @@ skips per-digit overflow checks for up to 18 digits, which can't
 overflow.
 Next: tuples, maps and wordfreq.
 
-**M3 status (2026-12-06):** Helix's k1, k2, k3, k4 and k9 are ported with
-their C, Rust and Go sources, and all run within 1.2× C with every check in
-place (k1 0.44×, k2 1.01×, k3 1.00×, k4 1.19×, k9 0.96×; sieve 1.00×).
+**M3 status (2026-12-06):** Helix's k1 to k5 and k9 are ported with
+their C, Rust and Go sources, and all run within 1.2× C with every check
+in place (k1 0.44×, k2 1.01×, k3 1.00×, k4 1.19×, k5 0.99×, k9 0.96×;
+sieve 1.00×). k5 needs [ADR 0012](adr/0012-proven-checks.md): comparisons
+of values that can't be NaN, and counters checked once before their loop.
 Bounds checks are hoisted by emitting the innermost qualifying range loop
 twice behind one guard; loops that call functions are left alone, since
 the copy cost gcc's inlining more than the checks (30% on errors).
@@ -622,8 +628,7 @@ blocks of 2 MiB and more are huge-page mappings that grow by `mremap` to a
 that, and C with glibc's huge-page tunable runs k1 in about 120 ms.
 Reserving capacity before a pushing loop measured no further gain once
 growth was cheap, and a local write cursor would save about one cycle per
-push, so neither is done. k5 needs bitwise operators and k7 needs maps, so
-neither is ported yet.
+push, so neither is done. k7 needs maps, so it isn't ported yet.
 
 **Roadmap phase 0 status (2026-12-06):** tuples, sized integers, lambdas
 and `for (k, v)` are done, as [ADRs 0005–0007](adr/) settle them. A tuple is
@@ -644,10 +649,8 @@ into an array of `(str, int)` and sorting by `(-count, word)`, is a golden.
    with no programming language using them on GitHub: Lirra (24 repos match), Orvo (181),
    Olka (285), Vinto (417), Kerkis (Greek, 6), Tuppu (Akkadian, 25), Edubba (Sumerian, 22),
    Ostrakon (Greek, 23).
-2. **`/` on two ints returns a float** (Helix's rule; `//` for integer division). That's
-   clearer for newcomers but surprising to C programmers. Keep it?
-3. **Relation to Helix**: a separate language, or eventually Helix's compiled backend? The
+2. **Relation to Helix**: a separate language, or eventually Helix's compiled backend? The
    overlapping syntax makes the second possible.
-4. **fib benchmark vs checked arithmetic**: fib is 2.8× C because the overflow check on
+3. **fib benchmark vs checked arithmetic**: fib is 2.8× C because the overflow check on
    `+` blocks gcc's recursion rewrite. Either relax the M1 target for checked code, or look
    for a cheaper check (e.g. widen to 128-bit and test once per function).

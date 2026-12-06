@@ -8,6 +8,8 @@ impl Gen<'_> {
         self.local_tys = f.locals.iter().map(|l| l.ty.clone()).collect();
         self.local_mut = f.locals.iter().map(|l| l.mutable).collect();
         self.nonneg.clear();
+        self.float_bounds.clear();
+        self.counted.clear();
         self.trusted.clear();
         self.unique.clear();
         self.ret = f.ret.clone();
@@ -97,6 +99,9 @@ impl Gen<'_> {
                 let name = self.names[*local].clone();
                 self.line(format!("{} {name} = {o};", self.ctype(&value.ty)));
                 self.end_frame();
+                if let (false, Some(b)) = (self.local_mut[*local], self.float_bound(value)) {
+                    self.float_bounds.insert(*local, b);
+                }
                 if value.ty.needs_drop() {
                     self.scopes.last_mut().unwrap().push((name, value.ty.clone()));
                 }
@@ -121,7 +126,12 @@ impl Gen<'_> {
                 self.begin_frame();
                 let v = self.expr(value);
                 let name = self.names[*local].clone();
-                let e = arith(*op, &value.ty, &name, &v.c);
+                let e = if self.counted.contains(local) {
+                    // The loop's guard showed it can't overflow.
+                    format!("{name} + {}", v.c)
+                } else {
+                    arith(*op, &self.local_tys[*local], &value.ty, &name, &v.c)
+                };
                 self.line(format!("{name} = {e};"));
                 self.end_frame();
             }
@@ -203,21 +213,23 @@ impl Gen<'_> {
                 } else {
                     format!("for (int64_t {v} = {ts}; {v} < {te}; {v}++) {{")
                 };
-                let trusted = var.map(|id| self.trusted(id, body)).unwrap_or_default();
-                if trusted.is_empty() {
+                let hoist = self.hoist(*var, body);
+                if hoist.is_empty() {
                     self.line(header);
                     self.block(body, true);
                     self.line("}");
                 } else {
-                    let guard = self.guard(&trusted, var.unwrap(), &ts, &te, *inclusive);
+                    let guard = self.guard(&hoist, *var, &ts, &te, *inclusive);
                     self.line(format!("if ({guard}) {{"));
                     self.indent += 1;
-                    let before = self.trusted.len();
-                    self.trusted.extend(trusted);
+                    let (trusted, counted) = (self.trusted.len(), self.counted.len());
+                    self.trusted.extend(hoist.trusted);
+                    self.counted.extend(hoist.counters.iter().map(|&(c, _)| c));
                     self.line(header.clone());
                     self.block(body, true);
                     self.line("}");
-                    self.trusted.truncate(before);
+                    self.trusted.truncate(trusted);
+                    self.counted.truncate(counted);
                     self.indent -= 1;
                     self.line("} else {");
                     self.indent += 1;

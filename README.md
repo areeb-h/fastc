@@ -124,6 +124,14 @@ small = xs.filter(it < limit)
 total = xs.reduce(0, (acc, x) => acc + x)
 ```
 
+## What phase 1 has so far
+
+- Bitwise operators on integers: `&`, `|`, `^`, `~`, `<<`, `>>` and their
+  assignments (`h ^= h << 13`). Precedence is Python's, so `x & 1 == 0`
+  means `(x & 1) == 0`. `<<` drops the bits shifted out, `>>` keeps a
+  signed value's sign, and a shift amount outside the type's width panics.
+- Hex and binary literals: `0xFF`, `0b1010`, with `_` separators.
+
 ## What a mistake looks like
 
 Compile errors point at the code and give one fix:
@@ -159,6 +167,7 @@ at `-O2`, Rust with `rustc -O`, Go with `go build`. All outputs must match.
 | k2 mandelbrot | 78 | 77 | 76 | 74 | 1.01× |
 | k3 Basel sum | 92 | 92 | 91 | 92 | 1.00× |
 | k4 all-pairs | 51 | 43 | 18 | 59 | 1.19× |
+| k5 Monte Carlo | 263 | 267 | 263 | 284 | 0.99× |
 | k9 naive matmul | 369 | 384 | 380 | 367 | 0.96× |
 
 Times are ms, best of 5. The k kernels are Helix's, with the same C, Rust
@@ -179,7 +188,13 @@ cheap:
   With huge pages turned on in glibc (`GLIBC_TUNABLES=glibc.malloc.hugetlb=1`)
   the C version of k1 takes about 120 ms. The cost is up to 2 MiB of memory
   per large block.
-- A float comparison only checks for NaN when it comes out false.
+- A float comparison only checks for NaN when it comes out false, and not
+  at all when neither side can be NaN: values built from literals and
+  integers by `+`, `-`, `*` and division by a nonzero literal.
+- A counter that a loop only adds literals to (`hits += 1`) is checked
+  once before the loop: the same test picks the copy whose additions are
+  plain. k5's `if x * x + y * y < 1.0 { hits += 1 }` then compiles to C's
+  branch-free code ([ADR 0012](docs/adr/0012-proven-checks.md)).
 
 What's left: fib's checked `+` stops gcc from turning one recursive call
 into a loop (with plain `+` the code matches C). k4's sums wrap in Rust,

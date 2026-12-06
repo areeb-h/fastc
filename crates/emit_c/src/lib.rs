@@ -52,6 +52,8 @@ pub fn emit(prog: &HProgram, src_path: &str) -> String {
         local_tys: Vec::new(),
         local_mut: Vec::new(),
         nonneg: Vec::new(),
+        float_bounds: HashMap::new(),
+        counted: Vec::new(),
         trusted: Vec::new(),
         unique: Vec::new(),
         scopes: Vec::new(),
@@ -128,6 +130,10 @@ struct Gen<'a> {
     /// `x - c` with such an x and a literal c >= 0 can't overflow, so it
     /// needs no check.
     nonneg: Vec<LocalId>,
+    /// Bounds on immutable float locals (see `facts`).
+    float_bounds: HashMap<LocalId, f64>,
+    /// Counters a loop copy adds to without checks (see `bounds`).
+    counted: Vec<LocalId>,
     /// Indexes known to be in bounds here (see `bounds`).
     trusted: Vec<bounds::Trusted>,
     /// Arrays made unique before the enclosing loop (see `bounds`).

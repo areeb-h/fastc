@@ -25,7 +25,7 @@ impl Checker<'_> {
     /// A value, or the result of a call that can fail (for `?` and `catch`).
     pub(crate) fn expr_any(&mut self, cx: &mut FnCx, e: &Expr, expected: Option<&Ty>) -> HExpr {
         let (kind, ty) = match &e.kind {
-            ExprKind::Int(v) => self.int_literal(*v as i128, expected, e.span),
+            ExprKind::Int(v) => self.int_literal(*v, expected, e.span),
             ExprKind::Float(v) => (HExprKind::Float(*v), Ty::Float),
             ExprKind::Bool(b) => (HExprKind::Bool(*b), Ty::Bool),
             ExprKind::Error => (HExprKind::Int(0), Ty::Error),
@@ -145,7 +145,7 @@ impl Checker<'_> {
             }
             ExprKind::Unary(UnOp::Neg, inner) if matches!(inner.kind, ExprKind::Int(_)) => {
                 let ExprKind::Int(v) = inner.kind else { unreachable!() };
-                self.int_literal(-(v as i128), expected, e.span)
+                self.int_literal(-v, expected, e.span)
             }
             ExprKind::Unary(op, inner) => {
                 let v = self.expr(cx, inner, expected.filter(|t| t.is_integer() || **t == Ty::Float));
@@ -161,6 +161,18 @@ impl Checker<'_> {
                     }
                     (UnOp::Neg, Ty::Float) => (HExprKind::FloatNeg(Box::new(v)), Ty::Float),
                     (UnOp::Not, Ty::Bool) => (HExprKind::Not(Box::new(v)), Ty::Bool),
+                    (UnOp::BitNot, t) if t.is_integer() => {
+                        let t = t.clone();
+                        (HExprKind::BitNot(Box::new(v)), t)
+                    }
+                    (UnOp::BitNot, Ty::Bool) => {
+                        self.err(e.span, "`~` flips the bits of an integer", "for a bool, use `not`");
+                        (HExprKind::Int(0), Ty::Error)
+                    }
+                    (UnOp::BitNot, t) => {
+                        self.err(e.span, format!("`~` works on integers, not {}", t.name()), "");
+                        (HExprKind::Int(0), Ty::Error)
+                    }
                     (UnOp::Neg, t) => {
                         self.err(e.span, format!("can't negate {}", t.name()), "");
                         (HExprKind::Int(0), Ty::Error)
@@ -220,7 +232,9 @@ impl Checker<'_> {
         // a variable index never pays for a sign check.
         if let ExprKind::Unary(UnOp::Neg, inner) = &idx.kind {
             if let ExprKind::Int(n) = inner.kind {
-                return (HExpr { kind: HExprKind::Int(-n), ty: Ty::Int }, true);
+                if let Ok(n) = i64::try_from(-n) {
+                    return (HExpr { kind: HExprKind::Int(n), ty: Ty::Int }, true);
+                }
             }
         }
         let i = self.expr(cx, idx, Some(&Ty::Int));
@@ -257,6 +271,25 @@ impl Checker<'_> {
         let span = lspan.to(rspan);
         let sym = op.text();
         let res = match (op, l, r) {
+            (BinOp::Shl, a, b) if a.is_integer() && b.is_integer() => Shl,
+            (BinOp::Shr, a, b) if a.is_integer() && b.is_integer() => Shr,
+            (BinOp::BitAnd, a, b) if a.is_integer() && a == b => BitAnd,
+            (BinOp::BitOr, a, b) if a.is_integer() && a == b => BitOr,
+            (BinOp::BitXor, a, b) if a.is_integer() && a == b => BitXor,
+            (BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor, Ty::Bool, Ty::Bool) => {
+                let help = match op {
+                    BinOp::BitAnd => "for bools, use `and`",
+                    BinOp::BitOr => "for bools, use `or`",
+                    _ => "for bools, `a != b` is true when exactly one is",
+                };
+                self.err(span, format!("`{sym}` works on integers"), help);
+                return None;
+            }
+            (BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr, a, b) if !(a.is_integer() && b.is_integer()) => {
+                let other = if a.is_integer() { b } else { a };
+                self.err(span, format!("`{sym}` works on integers, not {}", other.name()), "");
+                return None;
+            }
             (BinOp::Add, a, b) if a.is_integer() && a == b => IntAdd,
             (BinOp::Sub, a, b) if a.is_integer() && a == b => IntSub,
             (BinOp::Mul, a, b) if a.is_integer() && a == b => IntMul,
@@ -309,7 +342,13 @@ impl Checker<'_> {
                 }
                 (HExprKind::Int(v as i64), Ty::Fixed(*f))
             }
-            _ => (HExprKind::Int(v as i64), Ty::Int),
+            _ => match i64::try_from(v) {
+                Ok(v) => (HExprKind::Int(v), Ty::Int),
+                Err(_) => {
+                    self.err(span, format!("{v} doesn't fit in an int"), "an int holds -9223372036854775808 to 9223372036854775807; for more, declare a `u64`");
+                    (HExprKind::Int(0), Ty::Error)
+                }
+            },
         }
     }
 
@@ -386,10 +425,26 @@ impl Checker<'_> {
             }
             _ => {
                 let hint = expected.filter(|t| t.is_integer() || **t == Ty::Float);
-                let (a, b) = self.operands(cx, l, r, hint);
+                // A shift's amount has its own type: `1 << n` takes the
+                // context's type for the 1, never n's.
+                let (a, b) = if matches!(op, BinOp::Shl | BinOp::Shr) {
+                    let a = self.expr(cx, l, hint);
+                    (a, self.expr(cx, r, None))
+                } else {
+                    self.operands(cx, l, r, hint)
+                };
                 match self.arith_op(op, &a.ty, &b.ty, l.span, r.span) {
+                    Some(Arith::IntDiv | Arith::IntMod) if matches!(b.kind, HExprKind::Int(0)) => {
+                        self.err(r.span, format!("`{}` by zero always panics", op.text()), "");
+                        err
+                    }
+                    Some(Arith::Shl | Arith::Shr) if matches!(b.kind, HExprKind::Int(n) if n < 0 || n >= bits(&a.ty) as i64) => {
+                        let w = bits(&a.ty);
+                        self.err(r.span, format!("shifting {} by this always panics", a.ty.name()), format!("{} has {w} bits: shift by 0 to {}", a.ty.name(), w - 1));
+                        err
+                    }
                     Some(arith) => {
-                        let ty = if matches!(arith, Arith::IntAdd | Arith::IntSub | Arith::IntMul | Arith::IntDiv | Arith::IntMod) { a.ty.clone() } else { Ty::Float };
+                        let ty = if arith.keeps_type() { a.ty.clone() } else { Ty::Float };
                         (HExprKind::Arith(arith, Box::new(a), Box::new(b)), ty)
                     }
                     None => err,
@@ -407,5 +462,13 @@ pub(crate) fn conversion_help(found: &Ty, expected: &Ty) -> String {
         (Ty::Float, Ty::Int) => "convert with `.to_int()` (it truncates)".into(),
         (_, Ty::Str) if *found != Ty::Unit => "use interpolation: \"{x}\"".into(),
         _ => String::new(),
+    }
+}
+
+/// The width in bits of an integer type.
+fn bits(t: &Ty) -> u32 {
+    match t {
+        Ty::Fixed(f) => f.bits(),
+        _ => 64,
     }
 }

@@ -1,7 +1,9 @@
 //! Expressions (Pratt), calls and string interpolation.
 //!
-//! Binding power, loosest first:
-//!   or < and < not < comparisons (non-associative) < ranges < + - < * / // % < unary - < postfix
+//! Binding power, loosest first (Python's order for the bitwise operators,
+//! so `x & 1 == 0` is `(x & 1) == 0`; ADR 0011):
+//!   or < and < not < comparisons (non-associative) < | < ^ < & < << >>
+//!   < ranges < + - < * / // % < unary - ~ < postfix
 
 use super::*;
 
@@ -39,12 +41,17 @@ impl Parser {
             Tok::Sym(Sym::Le) => (BinOp::Le, 4),
             Tok::Sym(Sym::Gt) => (BinOp::Gt, 4),
             Tok::Sym(Sym::Ge) => (BinOp::Ge, 4),
-            Tok::Sym(Sym::Plus) => (BinOp::Add, 6),
-            Tok::Sym(Sym::Minus) => (BinOp::Sub, 6),
-            Tok::Sym(Sym::Star) => (BinOp::Mul, 7),
-            Tok::Sym(Sym::Slash) => (BinOp::Div, 7),
-            Tok::Sym(Sym::SlashSlash) => (BinOp::IntDiv, 7),
-            Tok::Sym(Sym::Percent) => (BinOp::Mod, 7),
+            Tok::Sym(Sym::Bar) => (BinOp::BitOr, 5),
+            Tok::Sym(Sym::Caret) => (BinOp::BitXor, 6),
+            Tok::Sym(Sym::Amp) => (BinOp::BitAnd, 7),
+            Tok::Sym(Sym::Shl) => (BinOp::Shl, 8),
+            Tok::Sym(Sym::Shr) => (BinOp::Shr, 8),
+            Tok::Sym(Sym::Plus) => (BinOp::Add, 10),
+            Tok::Sym(Sym::Minus) => (BinOp::Sub, 10),
+            Tok::Sym(Sym::Star) => (BinOp::Mul, 11),
+            Tok::Sym(Sym::Slash) => (BinOp::Div, 11),
+            Tok::Sym(Sym::SlashSlash) => (BinOp::IntDiv, 11),
+            Tok::Sym(Sym::Percent) => (BinOp::Mod, 11),
             _ => return None,
         };
         Some(op)
@@ -53,10 +60,10 @@ impl Parser {
     pub(super) fn expr_bp(&mut self, min_bp: u8) -> PResult<Expr> {
         let mut lhs = self.prefix()?;
         loop {
-            // ranges: non-associative, between comparisons and `+`
-            if (self.is_sym(Sym::DotDot) || self.is_sym(Sym::DotDotEq)) && min_bp <= 5 {
+            // ranges: non-associative, between shifts and `+`
+            if (self.is_sym(Sym::DotDot) || self.is_sym(Sym::DotDotEq)) && min_bp <= 9 {
                 let inclusive = self.bump().tok == Tok::Sym(Sym::DotDotEq);
-                let end = self.expr_bp(6)?;
+                let end = self.expr_bp(10)?;
                 let span = lhs.span.to(end.span);
                 lhs = Expr { kind: ExprKind::Range { start: Box::new(lhs), end: Box::new(end), inclusive }, span };
                 continue;
@@ -101,9 +108,15 @@ impl Parser {
             }
             Tok::Sym(Sym::Minus) => {
                 self.bump();
-                let e = self.expr_bp(8)?;
+                let e = self.expr_bp(12)?;
                 let span = start.to(e.span);
                 Ok(Expr { kind: ExprKind::Unary(UnOp::Neg, Box::new(e)), span })
+            }
+            Tok::Sym(Sym::Tilde) => {
+                self.bump();
+                let e = self.expr_bp(12)?;
+                let span = start.to(e.span);
+                Ok(Expr { kind: ExprKind::Unary(UnOp::BitNot, Box::new(e)), span })
             }
             _ => {
                 let e = self.primary()?;

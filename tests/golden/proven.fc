@@ -1,0 +1,29 @@
+# Checks the compiler proves can't fail are left out (ADR 0012); these
+# results are the same as with them.
+fn main() {
+    # Neither side can be NaN, so these comparisons have no NaN check.
+    n = 7
+    x = n.to_float() / 2.0
+    y = -x * 3.0 + 0.5
+    print(x < 4.0, y <= -10.0, x > y, 1.5 >= x)
+
+    # Counters, checked once before each loop.
+    mut hits = 0
+    mut odd = 0
+    for i in 0..10 {
+        if i % 3 == 0 {
+            hits += 2
+        } else {
+            hits += 5
+        }
+        if i % 2 == 1 {
+            odd += 1
+        }
+    }
+    print(hits, odd)
+    mut total = 9223372036854775800
+    for _ in 1..=7 {
+        total += 1
+    }
+    print(total)
+}

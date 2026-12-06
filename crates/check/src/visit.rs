@@ -86,7 +86,7 @@ macro_rules! walker {
                         walk_expr(x, f);
                     }
                 }
-                HExprKind::IntNeg(x) | HExprKind::FloatNeg(x) | HExprKind::Not(x) | HExprKind::Some(x) | HExprKind::Try(x) | HExprKind::Field(x, _) => walk_expr(x, f),
+                HExprKind::IntNeg(x) | HExprKind::FloatNeg(x) | HExprKind::BitNot(x) | HExprKind::Not(x) | HExprKind::Some(x) | HExprKind::Try(x) | HExprKind::Field(x, _) => walk_expr(x, f),
                 HExprKind::Arith(_, a, b) | HExprKind::Cmp(_, a, b) | HExprKind::And(a, b) | HExprKind::Or(a, b) => {
                     walk_expr(a, f);
                     walk_expr(b, f);

@@ -1,0 +1,23 @@
+# Monte Carlo pi from an xorshift64 stream; prints the hit count (Helix
+# kernel k5). Helix masked its signed `>>` to emulate the unsigned shift;
+# here `s` is a `u64` (ADR 0011).
+
+fn main() {
+    n = 100000000
+    mut s: u64 = 88172645463325252
+    mut hits = 0
+    for _ in 0..n {
+        s ^= s << 13
+        s ^= s >> 7
+        s ^= s << 17
+        x = (s >> 11).to_float() / 9007199254740992.0
+        s ^= s << 13
+        s ^= s >> 7
+        s ^= s << 17
+        y = (s >> 11).to_float() / 9007199254740992.0
+        if x * x + y * y < 1.0 {
+            hits += 1
+        }
+    }
+    print(hits)
+}

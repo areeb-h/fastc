@@ -1,0 +1,1 @@
+panic_shift.fc:3: shift by 64 is out of range for int (0 to 63)

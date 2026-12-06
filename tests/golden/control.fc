@@ -33,7 +33,8 @@ fn main() {
     }
     big = if total > 20 then "big" else "small"
     print(big)
-    print(true or 1 // 0 == 0)
+    nothing = 0
+    print(true or 1 // nothing == 0)
 
     # Inclusive ranges at the ends of int.
     top = 9223372036854775807

@@ -1,0 +1,9 @@
+# A counter whose loop could take it past the maximum panics where the
+# overflow happens, after the work before it.
+fn main() {
+    mut total = 9223372036854775800
+    for _ in 0..10 {
+        total += 1
+        print(total)
+    }
+}

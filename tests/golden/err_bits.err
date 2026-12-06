@@ -1,0 +1,21 @@
+error: `&` works on integers
+help: for bools, use `and`
+error: `|` works on integers
+help: for bools, use `or`
+error: `^` works on integers
+help: for bools, `a != b` is true when exactly one is
+error: `~` flips the bits of an integer
+help: for a bool, use `not`
+error: `&` works on integers, not float
+error: `<<` works on integers, not float
+error: `~` works on integers, not float
+error: shifting byte by this always panics
+help: byte has 8 bits: shift by 0 to 7
+error: shifting int by this always panics
+help: int has 64 bits: shift by 0 to 63
+error: shifting int by this always panics
+help: int has 64 bits: shift by 0 to 63
+error: 9223372036854775808 doesn't fit in an int
+help: an int holds -9223372036854775808 to 9223372036854775807; for more, declare a `u64`
+error: -9223372036854775809 doesn't fit in an int
+help: an int holds -9223372036854775808 to 9223372036854775807; for more, declare a `u64`

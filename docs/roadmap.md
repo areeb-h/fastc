@@ -1,4 +1,4 @@
-# Roadmap: from kernels to a web service
+# Roadmap: from kernels to a web service, then mobile
 
 The target is a real program, not a feature list: **a JSON API over HTTP/1.1
 backed by SQLite, written in fastc, deployed as one static binary.** Every
@@ -8,6 +8,24 @@ final exit check.
 The five features it needs are strings, maps, C interop, modules and
 concurrency. Each phase settles its semantics in an ADR before code, names
 the Helix lesson it answers, and ends with checks that can fail.
+
+## Where we are (2026-12-06)
+
+| Phase | State |
+|---|---|
+| 0: tuples, sized integers, lambdas, `for (k, v)` | **Done** (ADRs 0005–0007) |
+| 1: strings and bytes | **In progress.** ADRs 0002, 0009–0011 accepted; step 1 (bitwise operators) done |
+| 2: maps | ADR 0003 accepted |
+| 3: modules | — |
+| 4: C interop | — |
+| 5: concurrency | — |
+| 6: the web service | ADR 0004 accepted; ADR 0008 proposed |
+| 7: mobile (after the service) | not started |
+
+The gate fails when a test step runs nothing and builds every benchmark
+([helix-lessons.md](helix-lessons.md), sections 3 and 5).
+
+**Next:** phase 1, step 2 of the build order below.
 
 ## What Helix taught, applied to all phases
 
@@ -40,43 +58,24 @@ panic goldens for each.
 
 ## Phase 1: strings and bytes
 
-**ADR first: `/` and `//`** (design §16, question 2), including division by
-zero for floats. Helix changed this weeks after release (Helix ADRs 0036 and
-0048).
+Decided before code:
+- [ADR 0002](adr/0002-text-and-bytes.md): `str` is always valid UTF-8,
+  positions are byte offsets, slices copy. This answers Helix's O(i)
+  `char_at`, its retrofitted `Bytes` (Helix ADR 0042) and its
+  precomposed-vs-combining bug.
+- [ADR 0009](adr/0009-division.md): division, which Helix changed weeks
+  after release (Helix ADRs 0036 and 0048).
+- [ADR 0010](adr/0010-string-api.md): the method list, each with its cost
+  and how it fails; raw data is `[byte]`; strings grow with `push`.
 
-**ADR: text and bytes are different types.** `str` is always valid UTF-8.
-`bytes` holds anything (sockets, files, hashes). `bytes.to_str()` returns
-`str ! InvalidUtf8` and never substitutes U+FFFD. This is Helix's ADR 0042,
-taken from the start instead of being retrofitted.
-
-**ADR: positions are byte offsets.** `find` returns a byte offset, and
-`s[a..b]` slices by byte offsets and panics if a cut falls inside a
-character. Helix indexed by code point: `char_at` was O(i) and scans went
-quadratic until `char_at` and `index_of(from)` were added. Byte offsets make
-every position O(1) and cost nothing at the C boundary. `count()` stays the
-number of characters; `byte_count()` is the number of bytes.
-
-**ADR: slices copy.** A slice is a new string: one allocation with the
-header and bytes together, which already answers Helix's two-allocation
-`Rc<String>` cost (k7 spent 80% building strings). Views that share the
-parent are faster but can pin a large buffer with a small slice. Phase 2's
-wordcount decides: if copying keeps k7 over 1.5× C, views get their own ADR
-with a rule against pinning.
-
-Methods take literal text, never patterns (Helix named its regex versions
-`re_*`, so a name tells you which you get; regex is a library, later):
-`find`, `contains`, `starts_with`, `ends_with`, `split`, `split_once`,
-`lines`, `words`, `trim`, `replace`, `join`, `repeat`, `lower`/`upper`
-(ASCII in this phase; Unicode case mapping is an ADR of its own because of
-table size), `chars`, `bytes`.
-
-- Equality is byte equality. Normalization is explicit, never implicit:
-  Helix's precomposed-vs-combining bug came from code-point semantics, and
-  `normalize()` was its fix.
-- Every method whose output can outgrow its input computes the size first
-  and panics cleanly past the cap (Helix SIGABRTed at 1 GB).
-- `s += x` in a loop is amortized O(1), including when `s` is a record
-  field (Helix: still 10.1× per 4× there, `STATE.md:406`).
+Build order:
+1. Bitwise operators, as [ADR 0011](adr/0011-bitwise-operators.md)
+   settles them. UTF-8 validation, hashing (phase 2) and k5 need them.
+   Done; k5 is ported.
+2. Slicing (`s[a..b]`, `s[a..]`, `s[..b]`), `byte_at`, `byte_count`,
+   `push`, `bytes()` and `[byte].to_str()`.
+3. The rest of ADR 0010's list, then the loops that walk a string without
+   building an array.
 
 Exit:
 - goldens for every method, including multi-byte text and cuts inside a character (panic goldens);
@@ -161,7 +160,7 @@ extern "sqlite3.h" link "sqlite3" {
 buffers, never refcounted values, and had no ownership bugs at the boundary.
 We take the same shape:
 
-- Only scalars, `cstr` (borrowed for the call), `bytes` (borrowed buffers)
+- Only scalars, `cstr` (borrowed for the call), `[byte]` (borrowed buffers)
   and opaque handles cross.
 - A handle declares its destructor. fastc reference-counts it like any value
   and calls the destructor once, so a leaked `Db` is caught by the leak
@@ -219,6 +218,27 @@ in `bench/`:
 - **Robustness:** the HTTP parser is fuzzed with a never-crash oracle, and a
   slowloris client can't stop other connections.
 
+## Phase 7: mobile (after the web service)
+
+fastc's C runs on Android (NDK clang) and iOS (Xcode clang) unchanged, so a
+mobile app ships no runtime: its logic should be 50–300 KB per
+architecture, and the app roughly 1–3 MB with a native shell. Estimates,
+to be measured.
+
+It needs, beyond phases 4 and 6:
+- **ADR: calls from C into fastc.** Taps, lifecycle events and timers are
+  callbacks. Phase 4 forbids them in v1; this ADR lifts that, building on
+  ADR 0008's function values.
+- **ADR: the UI.** The platform's own widgets through C interop (smallest,
+  native look, two code paths) or a drawn UI (one code path, plus a
+  renderer and fonts: 1–3 MB). Read Helix's UI platform and mobile ADRs
+  (Helix ADRs 0060 and 0064) first.
+- `fastc build --target android-arm64|ios-arm64`, tested by building an
+  app in CI and measuring its download size.
+
+Exit: one app on both platforms, its download size reported next to the
+same app in Kotlin/Swift and Flutter, cold start time measured.
+
 ## Order, and why it differs from the list
 
 Strings, maps, modules, C interop, concurrency. Modules move ahead of C
@@ -232,7 +252,7 @@ settled first.
 
 - [ADR 0001](adr/0001-decision-records.md): ADRs live in `docs/adr/`,
   numbered from 0001; Helix's are cited as "Helix ADR n".
-- [ADR 0002](adr/0002-text-and-bytes.md): `str` and `bytes` are separate;
+- [ADR 0002](adr/0002-text-and-bytes.md): text and raw data are separate;
   positions are byte offsets; slices copy.
 - [ADR 0003](adr/0003-maps.md): insertion order, keyed hashing, and `m[k]`
   (including `m[k] += 1`) panics on a missing key.
@@ -244,3 +264,11 @@ settled first.
   each call.
 - [ADR 0008](adr/0008-function-values.md) (proposed, for phase 6): functions
   stored as values, compiled as a tag and a `switch` instead of a pointer.
+- [ADR 0009](adr/0009-division.md): `/` always gives a float; `//` and `%`
+  are euclidean; integer division by zero panics.
+- [ADR 0010](adr/0010-string-api.md): the string methods, their costs and
+  failures; raw data is `[byte]`; strings grow with `push`.
+- [ADR 0011](adr/0011-bitwise-operators.md): bitwise operators with
+  Python's precedence; a shift amount outside the width panics.
+- [ADR 0012](adr/0012-proven-checks.md): a float comparison of values that
+  can't be NaN has no check, and a loop's counter is checked once before it.

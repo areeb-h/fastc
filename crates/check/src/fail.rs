@@ -18,6 +18,11 @@ impl Checker<'_> {
                 return HExpr { kind: HExprKind::Some(Box::new(v)), ty: want.clone() };
             }
         }
+        if want.is_integer() && matches!(v.kind, HExprKind::Arith(Arith::IntDivFloat, ..)) {
+            let msg = format!("expected {}, found float ({}): `/` always gives a float", want.name(), ctx());
+            self.err(span, msg, "for integer division, use `//` (ADR 0009)");
+            return v;
+        }
         self.expect_ty(&v.ty, want, span, ctx);
         v
     }

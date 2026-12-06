@@ -1,0 +1,8 @@
+error: expected int, found float (`half` returns int): `/` always gives a float
+help: for integer division, use `//` (ADR 0009)
+error: expected int, found float (`x` is declared as int): `/` always gives a float
+error: `//` by zero always panics
+error: `%` by zero always panics
+error: `//` works on ints
+help: for floats use `/`
+error: `%` works on ints

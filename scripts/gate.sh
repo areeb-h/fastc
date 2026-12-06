@@ -14,9 +14,14 @@ make -C runtime -s check
 step "compiler: build with warnings as errors"
 RUSTFLAGS="-D warnings" cargo build --workspace --quiet
 
+# A missing tool is announced, never skipped silently: "gcc and clang"
+# must not be claimed when only gcc ran.
+skipped=()
 if cargo clippy --version >/dev/null 2>&1; then
     step "compiler: clippy"
     cargo clippy --workspace --quiet -- -D warnings
+else
+    skipped+=("clippy (not installed)")
 fi
 
 step "unit + golden tests (gcc; debug = ASan/UBSan/leak tracker, and -O2)"
@@ -25,6 +30,8 @@ RUSTFLAGS="-D warnings" cargo test --workspace --quiet
 if command -v clang >/dev/null 2>&1; then
     step "golden tests again with clang"
     CC=clang RUSTFLAGS="-D warnings" cargo test --workspace --quiet --test golden
+else
+    skipped+=("golden tests with clang (not installed)")
 fi
 
 step "hygiene: small files, no external crates, every setting documented"
@@ -42,7 +49,19 @@ for v in $(grep -rhoE 'env::var(_os)?\("[A-Z_]+"\)' crates | grep -oE '"[A-Z_]+"
     grep -q "$v" <<<"$help" || { echo "env var $v is read but not documented in \`fastc help\`"; exit 1; }
 done
 
-step "golden sources are formatted"
-cargo run --quiet -p fastc -- fmt --check tests/golden/*.fc
+step "benchmarks compile (strict), so they can't rot between runs"
+mkdir -p target/bench-check
+for f in bench/*.fc; do
+    FASTC_STRICT=1 cargo run --quiet -p fastc -- build "$f" -o "target/bench-check/$(basename "$f" .fc)"
+done
 
-printf '\nGATE PASSED\n'
+step "fastc sources are formatted"
+cargo run --quiet -p fastc -- fmt --check tests/golden/*.fc bench/*.fc
+
+if (( ${#skipped[@]} )); then
+    printf '\nGATE PASSED, but these steps did not run:\n'
+    printf '  - %s\n' "${skipped[@]}"
+    [[ -z "${CI:-}" ]] || { echo "CI must run every step"; exit 1; }
+else
+    printf '\nGATE PASSED\n'
+fi

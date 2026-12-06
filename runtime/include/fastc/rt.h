@@ -96,6 +96,14 @@ static inline i64 fc_add(i64 a, i64 b, const char *f, int l) {
     if (__builtin_add_overflow(a, b, &r)) fc_panic(f, l, "integer overflow: %lld + %lld", (long long)a, (long long)b);
     return r;
 }
+/* Whether x can grow by k on every iteration of a..b (a..=b if incl)
+ * and stay an int: the guard of a counter hoisted out of a loop. */
+static inline bool fc_room(i64 x, i64 k, i64 a, i64 b, bool incl) {
+    if (incl ? a > b : a >= b) return true;
+    u64 n = (u64)b - (u64)a, room = (u64)INT64_MAX - (u64)x, total;
+    if (incl && ++n == 0) return false;
+    return !__builtin_mul_overflow((u64)k, n, &total) && total <= room;
+}
 static inline i64 fc_sub(i64 a, i64 b, const char *f, int l) {
     i64 r;
     if (__builtin_sub_overflow(a, b, &r)) fc_panic(f, l, "integer overflow: %lld - %lld", (long long)a, (long long)b);
@@ -185,6 +193,42 @@ FC_UNSIGNED(uint16_t, u16)
 FC_UNSIGNED(uint32_t, u32)
 FC_UNSIGNED(uint64_t, u64)
 
+/* Shifts (ADR 0011). The amount must be in 0..width; `<<` goes through the
+ * unsigned type so bits shifted out are dropped, never undefined, and `>>`
+ * on a negative value copies the sign bit by its definition, not C's. */
+static inline unsigned fc_shamt(i64 n, unsigned w, const char *name, const char *f, int l) {
+    if (n < 0 || n >= (i64)w) fc_panic(f, l, "shift by %lld is out of range for %s (0 to %u)", (long long)n, name, w - 1);
+    return (unsigned)n;
+}
+/* A u64 amount, as the i64 fc_shamt takes. */
+static inline i64 fc_shamt_u(u64 n, const char *f, int l) {
+    if (n > 64u) fc_panic(f, l, "shift by %llu is out of range", (unsigned long long)n);
+    return (i64)n;
+}
+#define FC_SHIFTS_S(T, UT, N, W)                                                                                \
+    static inline T fc_shl_##N(T a, i64 n, const char *f, int l) {                                              \
+        return (T)((u64)(UT)a << fc_shamt(n, W, #N, f, l));                                                     \
+    }                                                                                                           \
+    static inline T fc_shr_##N(T a, i64 n, const char *f, int l) {                                              \
+        unsigned s = fc_shamt(n, W, #N, f, l);                                                                  \
+        return a < 0 ? (T) ~(T)((T)~a >> s) : (T)(a >> s);                                                      \
+    }
+#define FC_SHIFTS_U(T, N, W)                                                                                    \
+    static inline T fc_shl_##N(T a, i64 n, const char *f, int l) {                                              \
+        return (T)((u64)a << fc_shamt(n, W, #N, f, l));                                                         \
+    }                                                                                                           \
+    static inline T fc_shr_##N(T a, i64 n, const char *f, int l) {                                              \
+        return (T)(a >> fc_shamt(n, W, #N, f, l));                                                              \
+    }
+FC_SHIFTS_S(i64, u64, int, 64)
+FC_SHIFTS_S(int8_t, uint8_t, i8, 8)
+FC_SHIFTS_S(int16_t, uint16_t, i16, 16)
+FC_SHIFTS_S(int32_t, uint32_t, i32, 32)
+FC_SHIFTS_U(uint8_t, byte, 8)
+FC_SHIFTS_U(uint16_t, u16, 16)
+FC_SHIFTS_U(uint32_t, u32, 32)
+FC_SHIFTS_U(uint64_t, u64, 64)
+
 /* x.to(T): panics unless the value fits. A signed source is passed as
  * i64 (the _s form), an unsigned one as u64 (the _u form). */
 #define FC_TO(T, N, FITS_S, FITS_U)                                                                             \
@@ -210,8 +254,6 @@ FC_TO(uint64_t, u64, v >= 0, true)
 static inline void fc_nan_check(f64 a, f64 b, const char *f, int l) {
     if (isnan(a) || isnan(b)) fc_panic(f, l, "ordering comparison with NaN");
 }
-/* An ordered comparison that holds can't involve NaN, so only a false
- * result needs the check. */
 /* -1, 0 or 1, for ordering tuples; NaN panics as it does for `<`. */
 static inline int fc_fcmp(f64 a, f64 b, const char *f, int l) {
     if (a < b) return -1;
@@ -219,6 +261,8 @@ static inline int fc_fcmp(f64 a, f64 b, const char *f, int l) {
     fc_nan_check(a, b, f, l);
     return 0;
 }
+/* An ordered comparison that holds can't involve NaN, so only a false
+ * result needs the check. */
 static inline bool fc_flt(f64 a, f64 b, const char *f, int l) { if (a < b) return true; fc_nan_check(a, b, f, l); return false; }
 static inline bool fc_fle(f64 a, f64 b, const char *f, int l) { if (a <= b) return true; fc_nan_check(a, b, f, l); return false; }
 static inline bool fc_fgt(f64 a, f64 b, const char *f, int l) { if (a > b) return true; fc_nan_check(a, b, f, l); return false; }

@@ -1,5 +1,6 @@
-//! Range facts: immutable int locals known to be >= 0, so `x - c` needs
-//! no overflow check.
+//! Range facts that drop checks which can't fail: immutable int locals
+//! known to be >= 0, so `x - c` needs no overflow check, and bounds on
+//! float values, so comparing them needs no NaN check (ADR 0012).
 
 use super::*;
 
@@ -34,5 +35,29 @@ impl Gen<'_> {
             Cmp::Gt if k >= -1 => (vec![x], vec![]),
             _ => (vec![], vec![]),
         }
+    }
+
+    /// An upper bound on `|e|` that holds whenever `e` is evaluated, or
+    /// none. Rounding is monotonic, so the value never exceeds the bound
+    /// computed in floats; a finite bound means only finite arithmetic
+    /// ran, so `e` isn't NaN.
+    pub(crate) fn float_bound(&self, e: &HExpr) -> Option<f64> {
+        let b = match &e.kind {
+            HExprKind::Float(v) => v.abs(),
+            HExprKind::Builtin(Builtin::IntToFloat, _) => 18446744073709551616.0,
+            HExprKind::FloatNeg(x) => self.float_bound(x)?,
+            HExprKind::Local(id) => *self.float_bounds.get(id)?,
+            HExprKind::Arith(op, a, b) => match op {
+                Arith::FloatAdd | Arith::FloatSub => self.float_bound(a)? + self.float_bound(b)?,
+                Arith::FloatMul => self.float_bound(a)? * self.float_bound(b)?,
+                Arith::FloatDiv => match b.kind {
+                    HExprKind::Float(c) if c != 0.0 => self.float_bound(a)? / c.abs(),
+                    _ => return None,
+                },
+                _ => return None,
+            },
+            _ => return None,
+        };
+        b.is_finite().then_some(b)
     }
 }

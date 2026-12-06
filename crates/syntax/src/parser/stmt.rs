@@ -103,6 +103,11 @@ impl Parser {
                     Tok::Sym(Sym::MinusEq) => Some(Some(BinOp::Sub)),
                     Tok::Sym(Sym::StarEq) => Some(Some(BinOp::Mul)),
                     Tok::Sym(Sym::SlashEq) => Some(Some(BinOp::Div)),
+                    Tok::Sym(Sym::AmpEq) => Some(Some(BinOp::BitAnd)),
+                    Tok::Sym(Sym::BarEq) => Some(Some(BinOp::BitOr)),
+                    Tok::Sym(Sym::CaretEq) => Some(Some(BinOp::BitXor)),
+                    Tok::Sym(Sym::ShlEq) => Some(Some(BinOp::Shl)),
+                    Tok::Sym(Sym::ShrEq) => Some(Some(BinOp::Shr)),
                     _ => None,
                 };
                 match op {

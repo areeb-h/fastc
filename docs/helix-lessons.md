@@ -51,7 +51,7 @@ structural, so the answers are too.
 | Helix | fastc rule | Enforced by |
 |---|---|---|
 | "Single unsafe block" was 97 blocks in 8 files (`docs/memory-safety.md:17`). | A count quoted in docs is produced by `gate.sh`. | **Enforced** for file sizes and dependencies. **Planned:** `extern` blocks (phase 4). |
-| The performance gate printed PASS when all seven workloads failed to run (CL:2323). | A gate step that runs nothing fails. | **Open:** `gate.sh` should assert the golden count is above zero. |
+| The performance gate printed PASS when all seven workloads failed to run (CL:2323). | A test step that runs nothing fails, and a step that can't run is named. | **Enforced:** fewer than 10 goldens, an expectation file with no program, an empty `.err`, or zero runtime checks each fail; a missing clang or clippy is listed after "GATE PASSED", and fails under `CI`. |
 | A stale binary published k7 at 7.0× when it was 3.0× (RESULTS.md:9). | `bench/run.sh` rebuilds the compiler and runtime first. | **Enforced.** |
 | "Parity with C" was a huge-page artifact: 1,779 vs 195,388 page faults (RESULTS.md:222). | Benchmarks state allocator and huge-page settings for every language. | **Enforced in prose** (README notes C with the glibc tunable). **Open:** report page faults. |
 | "Permanent exclusion" of transcendentals from the JIT was false (CL:1820), and so was a stack-headroom claim (memory-safety.md:130). | A limit is stated with the test that shows it. | **Open:** a deep-recursion golden stating the frame limit. |
@@ -70,9 +70,9 @@ structural, so the answers are too.
 
 | Helix | fastc rule | Enforced by |
 |---|---|---|
-| Float division by zero was made an error, then IEEE `inf` weeks later (ADR 0036 vs 0048). `std` and name resolution changed after release. | Each semantic decision is an ADR, accepted before code (ADR 0001). `/` and `//` (design §16, question 2) are settled by ADR before phase 1. | **Enforced by process**; ADRs 0001-0008. |
+| Float division by zero was made an error, then IEEE `inf` weeks later (ADR 0036 vs 0048). `std` and name resolution changed after release. | Each semantic decision is an ADR, accepted before code (ADR 0001). Division is settled in ADR 0009, before phase 1. | **Enforced by process**; ADRs 0001-0009. Each of ADR 0009's rules has a golden (`division`, `panic_div_min`, `err_division`). |
 | A written policy was "true of the ADR and false of the binary"; 12 divergences, 5 in no ADR (ADR 0036:280). | Each ADR's decisions have goldens; a decision without one isn't accepted. | **Open:** a list in each ADR of the goldens that test it. |
-| Native namespaces were rewritten into flat string keys, then reversed; nine benchmarks rotted and broke v0.1.0 (ADR 0017, CL:4392). | Names resolve to definitions, never by rewriting text. Benchmarks build in the gate. | **Planned, phase 3.** **Open:** compile `bench/*.fc` in `gate.sh`. |
+| Native namespaces were rewritten into flat string keys, then reversed; nine benchmarks rotted and broke v0.1.0 (ADR 0017, CL:4392). | Names resolve to definitions, never by rewriting text. Benchmarks build in the gate. | **Planned, phase 3** (names). **Enforced:** `gate.sh` builds every `bench/*.fc` in strict mode and checks its formatting. |
 | Normal-equations regression scored 0 correct digits on NIST's Filip set (CL:608). | Numeric library code is tested against reference datasets, not only against itself. | **Planned** with any numeric `std` module. |
 
 ## Release and distribution

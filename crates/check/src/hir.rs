@@ -294,6 +294,21 @@ pub enum Arith {
     FloatSub,
     FloatMul,
     FloatDiv,
+    /// `&`, `|`, `^` on two integers of one type (ADR 0011).
+    BitAnd,
+    BitOr,
+    BitXor,
+    /// `<<` and `>>`: the amount is any integer type; the result has the
+    /// left operand's type.
+    Shl,
+    Shr,
+}
+
+impl Arith {
+    /// Gives a value of its left operand's type, not a float.
+    pub fn keeps_type(self) -> bool {
+        !matches!(self, Arith::IntDivFloat | Arith::FloatAdd | Arith::FloatSub | Arith::FloatMul | Arith::FloatDiv)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -368,6 +383,8 @@ pub enum HExprKind {
     Tuple(Vec<HExpr>),
     IntNeg(Box<HExpr>),
     FloatNeg(Box<HExpr>),
+    /// `~x` on an integer.
+    BitNot(Box<HExpr>),
     Not(Box<HExpr>),
     Arith(Arith, Box<HExpr>, Box<HExpr>),
     /// Comparison; the operand type is `lhs.ty`.

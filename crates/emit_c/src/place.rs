@@ -23,8 +23,8 @@ impl Gen<'_> {
         out
     }
 
-    /// Emits the walk to the place and returns its C lvalue.
-    pub(crate) fn place_walk(&mut self, place: &Place, indices: &[String]) -> String {
+    /// Emits the walk to the place and returns its C lvalue and type.
+    pub(crate) fn place_walk(&mut self, place: &Place, indices: &[String]) -> (String, Ty) {
         let mut lv = self.names[place.local].clone();
         let mut ty = self.local_tys[place.local].clone();
         let mut next = indices.iter();
@@ -51,7 +51,7 @@ impl Gen<'_> {
             }
             root = false;
         }
-        lv
+        (lv, ty)
     }
 
     pub(crate) fn place_set(&mut self, place: &Place, value: &HExpr) {
@@ -61,7 +61,7 @@ impl Gen<'_> {
         let o = self.take(v, &value.ty);
         let t = self.tmp();
         self.line(format!("{} {t} = {o};", self.ctype(&value.ty)));
-        let lv = self.place_walk(place, &idx);
+        let (lv, _) = self.place_walk(place, &idx);
         if value.ty.needs_drop() {
             let r = self.release(&value.ty, &lv);
             self.line(r);
@@ -76,8 +76,8 @@ impl Gen<'_> {
         let v = self.expr(value);
         let t = self.tmp();
         self.line(format!("{} {t} = {};", self.ctype(&value.ty), v.c));
-        let lv = self.place_walk(place, &idx);
-        let e = arith(op, &value.ty, &lv, &t);
+        let (lv, slot) = self.place_walk(place, &idx);
+        let e = arith(op, &slot, &value.ty, &lv, &t);
         self.line(format!("{lv} = {e};"));
         self.end_frame();
     }
@@ -86,14 +86,14 @@ impl Gen<'_> {
         let idx = self.place_indices(place);
         let v = self.expr(x);
         let o = self.take(v, &x.ty);
-        let lv = self.place_walk(place, &idx);
+        let (lv, _) = self.place_walk(place, &idx);
         self.line(format!("FC_ARR_PUSH(&({lv}), {}, {o});", self.ctype(&x.ty)));
         V::plain("/* nothing */")
     }
 
     pub(crate) fn place_pop(&mut self, place: &Place, ty: &Ty) -> V {
         let idx = self.place_indices(place);
-        let lv = self.place_walk(place, &idx);
+        let (lv, _) = self.place_walk(place, &idx);
         let t = self.tmp();
         self.line(format!("{} {t} = {};", self.ctype(ty), self.zero(ty)));
         self.line(format!("fc_arr_pop(&({lv}), &{t}, FC_LOC);"));

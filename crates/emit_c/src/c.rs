@@ -187,9 +187,25 @@ pub(crate) fn int_lit(v: i64, t: &Ty) -> String {
     }
 }
 
-/// `a op b` on operands of type `t`.
-pub(crate) fn arith(op: Arith, t: &Ty, a: &str, b: &str) -> String {
+/// `a op b` with `a` of type `t` and `b` of type `bt`, which differs from
+/// `t` only for a shift's amount.
+pub(crate) fn arith(op: Arith, t: &Ty, bt: &Ty, a: &str, b: &str) -> String {
     let n = int_suffix(t);
+    let shift = |dir: &str| {
+        let name = match t {
+            Ty::Fixed(f) => f.name(),
+            _ => "int",
+        };
+        let amount = match bt {
+            Ty::Fixed(Fixed::U64) => format!("fc_shamt_u({b}, FC_LOC)"),
+            _ => format!("(int64_t)({b})"),
+        };
+        format!("fc_{dir}_{name}({a}, {amount}, FC_LOC)")
+    };
+    let cast = |e: String| match t {
+        Ty::Fixed(f) => format!("(({})({e}))", fixed_c(*f)),
+        _ => format!("({e})"),
+    };
     match op {
         Arith::IntAdd => format!("fc_add{n}({a}, {b}, FC_LOC)"),
         Arith::IntSub => format!("fc_sub{n}({a}, {b}, FC_LOC)"),
@@ -201,6 +217,11 @@ pub(crate) fn arith(op: Arith, t: &Ty, a: &str, b: &str) -> String {
         Arith::FloatSub => format!("(({a}) - ({b}))"),
         Arith::FloatMul => format!("(({a}) * ({b}))"),
         Arith::FloatDiv => format!("(({a}) / ({b}))"),
+        Arith::BitAnd => cast(format!("({a}) & ({b})")),
+        Arith::BitOr => cast(format!("({a}) | ({b})")),
+        Arith::BitXor => cast(format!("({a}) ^ ({b})")),
+        Arith::Shl => shift("shl"),
+        Arith::Shr => shift("shr"),
     }
 }
 

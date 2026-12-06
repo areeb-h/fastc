@@ -10,7 +10,8 @@ use crate::diag::{Diagnostic, Span};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Tok {
-    Int(i64),
+    /// Wide enough for every integer type; the checker decides if it fits.
+    Int(i128),
     Float(f64),
     Str(Vec<StrPiece>),
     Ident(String),
@@ -39,6 +40,7 @@ pub enum Sym {
     Eq, EqEq, NotEq, Lt, Le, Gt, Ge,
     Plus, Minus, Star, Slash, SlashSlash, Percent,
     PlusEq, MinusEq, StarEq, SlashEq, Bar, Question, Bang,
+    Amp, Caret, Tilde, Shl, Shr, AmpEq, BarEq, CaretEq, ShlEq, ShrEq,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -173,6 +175,29 @@ impl<'a> Lexer<'a> {
 
     fn number(&mut self) {
         let start = self.pos;
+        // `0x` and `0b` literals, for masks and bit patterns (ADR 0011).
+        let radix = match (self.peek(0), self.peek(1)) {
+            (b'0', b'x') => 16,
+            (b'0', b'b') => 2,
+            _ => 10,
+        };
+        if radix != 10 {
+            self.pos += 2;
+            let digits_at = self.pos;
+            while self.pos < self.bytes.len() && (self.bytes[self.pos].is_ascii_alphanumeric() || self.bytes[self.pos] == b'_') {
+                self.pos += 1;
+            }
+            let text: String = self.src[digits_at..self.pos].chars().filter(|&c| c != '_').collect();
+            match u64::from_str_radix(&text, radix) {
+                Ok(v) => self.push(Tok::Int(v as i128), start),
+                Err(_) => {
+                    let (what, help) = if radix == 16 { ("hex", "use digits 0-9 and a-f, at most 16 of them") } else { ("binary", "use digits 0 and 1, at most 64 of them") };
+                    self.err(start, self.pos, &format!("invalid {what} literal"), help);
+                    self.push(Tok::Int(0), start);
+                }
+            }
+            return;
+        }
         let digits = |lx: &mut Lexer| {
             while lx.pos < lx.bytes.len() && (lx.bytes[lx.pos].is_ascii_digit() || lx.bytes[lx.pos] == b'_') {
                 lx.pos += 1;
@@ -200,10 +225,10 @@ impl<'a> Lexer<'a> {
             let v = text.parse::<f64>().unwrap_or(0.0);
             self.push(Tok::Float(v), start);
         } else {
-            match text.parse::<i64>() {
-                Ok(v) => self.push(Tok::Int(v), start),
+            match text.parse::<u64>() {
+                Ok(v) => self.push(Tok::Int(v as i128), start),
                 Err(_) => {
-                    self.err(start, self.pos, "integer literal is too large for int", "the largest int is 9223372036854775807");
+                    self.err(start, self.pos, "integer literal is too large for any integer type", "the largest is u64's 18446744073709551615");
                     self.push(Tok::Int(0), start);
                 }
             }
@@ -330,12 +355,16 @@ impl<'a> Lexer<'a> {
         let table: &[(&str, Option<Sym>)] = &[
             ("...", Some(Ellipsis)),
             ("..=", Some(DotDotEq)),
+            ("<<=", Some(ShlEq)),
+            (">>=", Some(ShrEq)),
             ("===", None),
             ("!==", None),
             ("->", Some(Arrow)),
             ("=>", Some(FatArrow)),
             ("==", Some(EqEq)),
             ("!=", Some(NotEq)),
+            ("<<", Some(Shl)),
+            (">>", Some(Shr)),
             ("<=", Some(Le)),
             (">=", Some(Ge)),
             ("//", Some(SlashSlash)),
@@ -346,9 +375,15 @@ impl<'a> Lexer<'a> {
             ("..", Some(DotDot)),
             ("&&", None),
             ("||", None),
+            ("&=", Some(AmpEq)),
+            ("|=", Some(BarEq)),
+            ("^=", Some(CaretEq)),
             ("??", None),
             ("?", Some(Question)),
             ("|", Some(Bar)),
+            ("&", Some(Amp)),
+            ("^", Some(Caret)),
+            ("~", Some(Tilde)),
             ("++", None),
             ("--", None),
             ("(", Some(LParen)),

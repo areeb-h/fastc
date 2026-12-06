@@ -1,0 +1,7 @@
+fn half(n: int) -> int = n / 2
+
+fn main() {
+    x: int = 7 / 3
+    print(x, half(4), 5 // 0, 5 % 0)
+    print(1.5 // 0.5, 7.0 % 2.0)
+}

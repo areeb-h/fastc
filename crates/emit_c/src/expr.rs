@@ -46,6 +46,13 @@ impl Gen<'_> {
                 let v = self.expr(x);
                 V::plain(format!("fc_neg{}({}, FC_LOC)", int_suffix(&e.ty), v.c))
             }
+            HExprKind::BitNot(x) => {
+                let v = self.expr(x);
+                V::plain(match &e.ty {
+                    Ty::Fixed(f) => format!("(({})~({}))", fixed_c(*f), v.c),
+                    _ => format!("(~({}))", v.c),
+                })
+            }
             HExprKind::FloatNeg(x) => {
                 let v = self.expr(x);
                 V::plain(format!("(-({}))", v.c))
@@ -60,11 +67,15 @@ impl Gen<'_> {
                 if *op == Arith::IntSub && a.ty == Ty::Int && self.is_nonneg(a) && matches!(b.kind, HExprKind::Int(c) if c >= 0) {
                     return V::plain(format!("(({}) - ({}))", x.c, y.c));
                 }
-                V::plain(arith(*op, &a.ty, &x.c, &y.c))
+                V::plain(arith(*op, &a.ty, &b.ty, &x.c, &y.c))
             }
             HExprKind::Cmp(op, a, b) => {
                 let x = self.expr(a);
                 let y = self.expr(b);
+                if a.ty == Ty::Float && self.float_bound(a).is_some() && self.float_bound(b).is_some() {
+                    // Neither side can be NaN: C's plain comparison, as for ints.
+                    return V::plain(self.compare(*op, &Ty::Int, &x.c, &y.c));
+                }
                 V::plain(self.compare(*op, &a.ty, &x.c, &y.c))
             }
             HExprKind::And(a, b) | HExprKind::Or(a, b) => {
