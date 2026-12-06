@@ -21,7 +21,12 @@ impl Checker<'_> {
         // With a `{ block }` arm the match is a statement; otherwise every
         // arm gives a value of one type.
         let statement = arms.iter().any(|a| matches!(a.body, ArmBody::Block(_)));
-        let mut ty: Option<Ty> = statement.then_some(Ty::Unit);
+        let mut ty: Option<Ty> = match expected {
+            _ if statement => Some(Ty::Unit),
+            // Arms giving a T or `none` make a `T?`.
+            Some(t @ Ty::Opt(_)) => Some(t.clone()),
+            _ => None,
+        };
         let mut rows: Vec<HPat> = Vec::new();
         let mut harms = Vec::new();
         // A pattern with an error says nothing reliable about coverage.
@@ -41,12 +46,15 @@ impl Checker<'_> {
                 ArmBody::Expr(e) => {
                     let want = ty.clone().or_else(|| expected.cloned());
                     let v = self.expr(cx, e, want.as_ref());
-                    match &ty {
-                        Some(t) => self.expect_ty(&v.ty, t, e.span, || "every arm of a `match` gives one type".into()),
-                        None if !v.ty.has_error() => ty = Some(v.ty.clone()),
-                        None => {}
+                    match ty.clone() {
+                        Some(t) => HArmBody::Expr(self.fit(v, &t, e.span, || "every arm of a `match` gives one type".into())),
+                        None => {
+                            if !v.ty.has_error() {
+                                ty = Some(v.ty.clone());
+                            }
+                            HArmBody::Expr(v)
+                        }
                     }
-                    HArmBody::Expr(v)
                 }
             };
             self.pop_scope(cx);
@@ -65,7 +73,31 @@ impl Checker<'_> {
     // ------------------------------------------------------------ patterns
 
     fn pattern(&mut self, cx: &mut FnCx, p: &Pat, ty: &Ty) -> HPat {
+        match (&p.kind, ty) {
+            (PatKind::Wild | PatKind::Or(_), _) => {}
+            (PatKind::None, Ty::Opt(_)) => return HPat::None,
+            // Any other pattern on a `T?` matches a present value.
+            (_, Ty::Opt(inner)) => return HPat::Some(Box::new(self.pattern(cx, p, inner))),
+            (PatKind::Variant { name, fields }, Ty::Errs(members)) => {
+                let k = self.ctors.get(name).and_then(|&(id, _)| members.iter().position(|m| matches!(m, Ty::Record(r) | Ty::Sum(r) if r.id == id)));
+                let Some(k) = k else {
+                    let help = format!("the errors here are {}", ty.name());
+                    self.err(p.span, format!("`{name}` isn't one of these errors"), help);
+                    self.declare_as_error(cx, p);
+                    return HPat::Wild;
+                };
+                let member = members[k].clone();
+                return HPat::Member(k, Box::new(self.variant_pattern(cx, p, name, fields, &member)));
+            }
+            _ => {}
+        }
         match &p.kind {
+            PatKind::None => {
+                if !ty.has_error() {
+                    self.err(p.span, format!("`none` can't match {}", ty.name()), "only a `T?` can be `none`");
+                }
+                HPat::Wild
+            }
             PatKind::Wild => HPat::Wild,
             PatKind::Bind(name) => self.bind(cx, name, p.span, ty),
             PatKind::Int(v) => {
@@ -230,6 +262,8 @@ impl Checker<'_> {
                 }
                 cols
             }
+            HPat::Some(p) if *c == Ctor::Some => vec![(**p).clone()],
+            HPat::Member(k, p) if *c == Ctor::Member(*k) => vec![(**p).clone()],
             other if ctor_of(other).as_ref() == Some(c) => Vec::new(),
             _ => return None,
         };
@@ -240,6 +274,8 @@ impl Checker<'_> {
     fn spec_tys(&self, tys: &[Ty], c: &Ctor) -> Vec<Ty> {
         let mut out = match (c, &tys[0]) {
             (Ctor::Tag(t), Ty::Record(r) | Ty::Sum(r)) => self.types[r.id].variants[*t].fields.iter().map(|(_, t)| t.clone()).collect(),
+            (Ctor::Some, Ty::Opt(inner)) => vec![(**inner).clone()],
+            (Ctor::Member(k), Ty::Errs(members)) => vec![members[*k].clone()],
             _ => Vec::new(),
         };
         out.extend_from_slice(&tys[1..]);
@@ -249,6 +285,7 @@ impl Checker<'_> {
     fn arity(&self, c: &Ctor, ty: &Ty) -> usize {
         match (c, ty) {
             (Ctor::Tag(t), Ty::Record(r) | Ty::Sum(r)) => self.types[r.id].variants[*t].fields.len(),
+            (Ctor::Some, _) | (Ctor::Member(_), _) => 1,
             _ => 0,
         }
     }
@@ -258,6 +295,8 @@ impl Checker<'_> {
         match ty {
             Ty::Bool => Some(vec![Ctor::Bool(false), Ctor::Bool(true)]),
             Ty::Record(r) | Ty::Sum(r) => Some((0..self.types[r.id].variants.len()).map(Ctor::Tag).collect()),
+            Ty::Opt(_) => Some(vec![Ctor::None, Ctor::Some]),
+            Ty::Errs(members) => Some((0..members.len()).map(Ctor::Member).collect()),
             _ => None,
         }
     }
@@ -268,6 +307,9 @@ impl Checker<'_> {
             match c {
                 Ctor::Tag(tag) => HPat::Variant { tag, fields: Vec::new() },
                 Ctor::Bool(b) => HPat::Bool(b),
+                Ctor::None => HPat::None,
+                Ctor::Some => HPat::Some(Box::new(HPat::Wild)),
+                Ctor::Member(k) => HPat::Member(k, Box::new(HPat::Wild)),
                 _ => HPat::Wild,
             }
         };
@@ -308,6 +350,14 @@ impl Checker<'_> {
                 }
             }
             (Ctor::Bool(b), _) => b.to_string(),
+            (Ctor::None, _) => "none".into(),
+            (Ctor::Some, _) => "value".into(),
+            (Ctor::Member(k), Ty::Errs(members)) => match &members[*k] {
+                m @ (Ty::Record(r) | Ty::Sum(r)) => {
+                    (0..self.types[r.id].variants.len()).map(|t| self.ctor_text(&Ctor::Tag(t), m)).collect::<Vec<_>>().join(" | ")
+                }
+                _ => "_".into(),
+            },
             _ => "_".into(),
         }
     }
@@ -321,6 +371,12 @@ enum Ctor {
     Int(i64),
     Str(String),
     Range(i64, i64, bool),
+    /// An absent `T?`.
+    None,
+    /// A present `T?`; its one column is the value.
+    Some,
+    /// Member `k` of an error union; its one column is the error.
+    Member(usize),
 }
 
 fn ctor_of(p: &HPat) -> Option<Ctor> {
@@ -330,6 +386,9 @@ fn ctor_of(p: &HPat) -> Option<Ctor> {
         HPat::Int(v) => Ctor::Int(*v),
         HPat::Str(s) => Ctor::Str(s.clone()),
         HPat::Range { lo, hi, inclusive } => Ctor::Range(*lo, *hi, *inclusive),
+        HPat::None => Ctor::None,
+        HPat::Some(_) => Ctor::Some,
+        HPat::Member(k, _) => Ctor::Member(*k),
         HPat::Wild | HPat::Bind(_) | HPat::Or(_) => return None,
     })
 }

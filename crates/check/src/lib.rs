@@ -14,6 +14,7 @@ pub mod hir;
 
 mod call;
 mod expr;
+mod fail;
 mod matching;
 mod record;
 mod stmt;
@@ -31,6 +32,8 @@ pub fn check(prog: &ast::Program, file: &SourceFile) -> Result<HProgram, Vec<Dia
     let mut c = Checker {
         file,
         sigs: Vec::new(),
+        fn_names: prog.fns.iter().map(|f| f.name.clone()).collect(),
+        grew: false,
         fn_index: HashMap::new(),
         type_ids: HashMap::new(),
         ctors: HashMap::new(),
@@ -42,13 +45,33 @@ pub fn check(prog: &ast::Program, file: &SourceFile) -> Result<HProgram, Vec<Dia
     };
     c.collect_types(prog);
     c.collect(prog);
-    let mut fns = Vec::new();
+    // A function declared `-> T !` fails with whatever its body passes up.
+    // Checking a body can grow its set, which callers then pass up too, so
+    // all bodies are checked again until no set grows; only the last
+    // round's diagnostics count. Sets only grow and are bounded by the
+    // types, so this ends.
+    let baseline = c.diags.len();
+    let fns = loop {
+        c.grew = false;
+        c.diags.truncate(baseline);
+        let mut fns = Vec::new();
+        for (i, f) in prog.fns.iter().enumerate() {
+            if c.fn_index.get(&f.name) == Some(&i) {
+                fns.push(c.function(f, i));
+            } else {
+                // duplicate: already reported; keep indices aligned
+                fns.push(HFn { name: f.name.clone(), params: vec![], ret: Ty::Unit, errs: None, locals: vec![], body: HBlock::default(), line: 0 });
+            }
+        }
+        if !c.grew {
+            break fns;
+        }
+    };
     for (i, f) in prog.fns.iter().enumerate() {
-        if c.fn_index.get(&f.name) == Some(&i) {
-            fns.push(c.function(f, i));
-        } else {
-            // duplicate: already reported; keep indices aligned
-            fns.push(HFn { name: f.name.clone(), params: vec![], ret: Ty::Unit, locals: vec![], body: HBlock::default(), line: 0 });
+        let sig = &c.sigs[i];
+        if sig.infer && sig.errs.as_ref().is_some_and(|e| e.is_empty()) && c.fn_index.get(&f.name) == Some(&i) {
+            let span = f.fails.as_ref().map(|x| x.span).unwrap_or(f.name_span);
+            c.err(span, format!("`{}` never fails", f.name), "remove the `!`");
         }
     }
     let main = match c.fn_index.get("main") {
@@ -57,7 +80,8 @@ pub fn check(prog: &ast::Program, file: &SourceFile) -> Result<HProgram, Vec<Dia
             if !sig.params.is_empty() {
                 c.err(prog.fns[i].name_span, "`main` can't take parameters yet", "command-line arguments as `main` parameters come in milestone 2");
             } else if sig.ret != Ty::Unit {
-                c.err(prog.fns[i].name_span, "`main` must not return a value", "remove `-> …` from `fn main()`");
+                let help = if sig.errs.is_some() { "`main` can fail but has no value: `fn main() -> ! E`" } else { "remove `-> …` from `fn main()`" };
+                c.err(prog.fns[i].name_span, "`main` must not return a value", help);
             }
             i
         }
@@ -76,12 +100,20 @@ pub fn check(prog: &ast::Program, file: &SourceFile) -> Result<HProgram, Vec<Dia
 
 struct Sig {
     params: Vec<(String, Ty)>,
+    /// The ok value.
     ret: Ty,
+    /// The errors it can fail with (sorted by type id), if it can fail.
+    errs: Option<Vec<Ty>>,
+    /// The error set is inferred from the body (`-> T !`).
+    infer: bool,
 }
 
 struct Checker<'a> {
     file: &'a SourceFile,
     sigs: Vec<Sig>,
+    fn_names: Vec<String>,
+    /// An inferred error set grew during this round of checking.
+    grew: bool,
     fn_index: HashMap<String, usize>,
     /// Type name -> index into `types`.
     type_ids: HashMap<String, usize>,
@@ -107,6 +139,8 @@ struct LocalInfo {
 struct FnCx {
     locals: Vec<LocalInfo>,
     scopes: Vec<Vec<LocalId>>,
+    /// The function being checked.
+    index: usize,
     ret: Ty,
     loops: usize,
 }
@@ -128,7 +162,11 @@ impl<'a> Checker<'a> {
         for (i, f) in prog.fns.iter().enumerate() {
             let params = f.params.iter().map(|p| (p.name.clone(), self.resolve_type(&p.ty))).collect();
             let ret = f.ret.as_ref().map(|t| self.resolve_type(t)).unwrap_or(Ty::Unit);
-            self.sigs.push(Sig { params, ret });
+            let (errs, infer) = match &f.fails {
+                None => (None, false),
+                Some(fails) => (Some(self.error_set(fails, &ret)), fails.errs.is_empty()),
+            };
+            self.sigs.push(Sig { params, ret, errs, infer });
             if self.fn_index.contains_key(&f.name) {
                 self.err(f.name_span, format!("`{}` is declared twice", f.name), "rename one of them");
             } else {
@@ -144,9 +182,43 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The types after `!`: records or sum types, none of them the ok type.
+    fn error_set(&mut self, fails: &ast::Fails, ok: &Ty) -> Vec<Ty> {
+        let mut set: Vec<Ty> = Vec::new();
+        for t in &fails.errs {
+            let ty = self.resolve_type(t);
+            match &ty {
+                Ty::Error => {}
+                Ty::Record(_) | Ty::Sum(_) if ty == *ok => {
+                    self.err(t.span(), format!("{} is the ok value, so it can't also be an error", ty.name()), "declare a separate type for the error");
+                }
+                Ty::Record(_) | Ty::Sum(_) if set.contains(&ty) => {
+                    self.err(t.span(), format!("{} is listed twice", ty.name()), "remove one");
+                }
+                Ty::Record(_) | Ty::Sum(_) => set.push(ty),
+                other => {
+                    let help = "errors carry what went wrong: a record like `type ParseError(line: int)`, or a sum type like `type IoError = NotFound | Denied`";
+                    self.err(t.span(), format!("an error must be a record or sum type, not {}", other.name()), help);
+                }
+            }
+        }
+        set.sort_by_key(|t| match t {
+            Ty::Record(r) | Ty::Sum(r) => r.id,
+            _ => 0,
+        });
+        set
+    }
+
     fn resolve_type(&mut self, t: &TypeExpr) -> Ty {
         match t {
             TypeExpr::Array(inner, _) => Ty::Array(Box::new(self.resolve_type(inner))),
+            TypeExpr::Opt(inner, span) => match self.resolve_type(inner) {
+                Ty::Opt(_) => {
+                    self.err(*span, "an optional can't be optional", "`T?` already has `none`; use a sum type to tell two kinds of absence apart");
+                    Ty::Error
+                }
+                t => Ty::Opt(Box::new(t)),
+            },
             TypeExpr::Name(name, span) => match name.as_str() {
                 "int" => Ty::Int,
                 "float" => Ty::Float,
@@ -181,28 +253,31 @@ impl<'a> Checker<'a> {
 
     fn function(&mut self, f: &ast::FnDecl, index: usize) -> HFn {
         let ret = self.sigs[index].ret.clone();
-        let mut cx = FnCx { locals: Vec::new(), scopes: vec![Vec::new()], ret: ret.clone(), loops: 0 };
+        let fails = self.sigs[index].errs.is_some();
+        let mut cx = FnCx { locals: Vec::new(), scopes: vec![Vec::new()], index, ret: ret.clone(), loops: 0 };
         let mut params = Vec::new();
         for (p, (_, ty)) in f.params.iter().zip(self.sigs[index].params.clone()) {
             let id = self.declare(&mut cx, &p.name, p.span, ty, LocalKind::Param, false);
             params.push(id);
         }
         let body = match &f.body {
+            // The last line's value is returned, as if by `return`.
             FnBody::Expr(e) => {
-                let v = self.expr(&mut cx, e, Some(&ret));
-                self.expect_ty(&v.ty, &ret, e.span, || format!("`{}` should return {}", f.name, ret.name()));
-                HBlock { stmts: vec![], tail: Some(v), end_line: self.line(e.span) }
+                let line = self.line(e.span);
+                let kind = self.returned(&mut cx, e, true);
+                HBlock { stmts: vec![HStmt { kind, line }], end_line: line }
             }
             FnBody::Block(b) => {
                 let n = b.stmts.len();
                 let mut stmts = Vec::new();
-                let mut tail = None;
+                let mut ended = false;
                 for (i, s) in b.stmts.iter().enumerate() {
-                    if i + 1 == n && ret != Ty::Unit {
+                    if i + 1 == n && (ret != Ty::Unit || fails) {
                         if let StmtKind::Expr(e) = &s.kind {
-                            let v = self.expr(&mut cx, e, Some(&ret));
-                            self.expect_ty(&v.ty, &ret, e.span, || format!("`{}` should return {}", f.name, ret.name()));
-                            tail = Some(v);
+                            let line = self.line(s.span);
+                            let kind = self.returned(&mut cx, e, true);
+                            ended = matches!(kind, HStmtKind::Return(_) | HStmtKind::Raise(_));
+                            stmts.push(HStmt { kind, line });
                             continue;
                         }
                     }
@@ -210,7 +285,7 @@ impl<'a> Checker<'a> {
                         stmts.push(st);
                     }
                 }
-                if ret != Ty::Unit && tail.is_none() && !ret.has_error() && !block_returns(&b.stmts) {
+                if ret != Ty::Unit && !ended && !ret.has_error() && !block_returns(&b.stmts) {
                     let end = Span::new(b.span.end as usize - 1, b.span.end as usize);
                     self.err(
                         end,
@@ -218,12 +293,13 @@ impl<'a> Checker<'a> {
                         format!("make the last line an expression of type {}, or `return` one", ret.name()),
                     );
                 }
-                HBlock { stmts, tail, end_line: self.line(Span::new(b.span.end as usize - 1, b.span.end as usize)) }
+                HBlock { stmts, end_line: self.line(Span::new(b.span.end as usize - 1, b.span.end as usize)) }
             }
         };
         self.pop_scope(&mut cx);
         let locals = cx.locals.into_iter().map(|l| Local { name: l.name, ty: l.ty, kind: l.kind, mutable: l.mutable }).collect();
-        HFn { name: f.name.clone(), params, ret, locals, body, line: self.line(f.span) }
+        let errs = self.sigs[index].errs.clone();
+        HFn { name: f.name.clone(), params, ret, errs, locals, body, line: self.line(f.span) }
     }
 
     fn declare(&mut self, cx: &mut FnCx, name: &str, span: Span, ty: Ty, kind: LocalKind, mutable: bool) -> LocalId {

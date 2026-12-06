@@ -65,7 +65,7 @@ impl Checker<'_> {
             };
             let fty = var.fields[fi].1.clone();
             let v = self.expr(cx, &a.value, Some(&fty));
-            self.expect_ty(&v.ty, &fty, a.value.span, || format!("field `{label}` of {name}"));
+            let v = self.fit(v, &fty, a.value.span, || format!("field `{label}` of {name}"));
             if given[fi] {
                 self.err(*lspan, format!("field `{label}` is given twice"), "remove one of them");
                 ok = false;

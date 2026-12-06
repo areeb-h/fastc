@@ -74,6 +74,36 @@ fn area(s: Shape) -> float = match s {
 }
 ```
 
+- Optionals: `T?` holds a value or `none`. `"42".to_int()` is an `int?`.
+- Errors: `-> T ! E` fails with an `E`, a record or sum type.
+  `-> T !` infers which errors.
+- Two operators for both: `?` passes absence or the error up, and `catch`
+  handles it here with a value, `return`/`break`/`continue`, or `panic(…)`.
+  A call that can fail must be handled where it's made, so an error can't
+  be ignored. Also `if let x = opt { … }` and `match` with `none`.
+- When an error reaches the end of `main`, it is printed with where it was
+  returned and each `?` it passed through, and the program exits 1.
+
+```
+type ParseError(line: int, text: str)
+
+fn parse(line: int, s: str) -> int ! ParseError {
+    s.to_int() catch return ParseError(line: line, text: s)
+}
+
+fn total(lines: [str]) -> int ! {
+    mut sum = 0
+    for i in 0..lines.count() {
+        sum += parse(i + 1, lines[i])?
+    }
+    sum
+}
+
+fn main() {
+    print(total(["1", "2"]) catch e => -e.line)
+}
+```
+
 ## What a mistake looks like
 
 Compile errors point at the code and give one fix:
@@ -86,8 +116,8 @@ error: `count` is immutable
 help: to change it, declare it with `mut count = …`; for a new value, use a new name
 ```
 
-Spellings from other languages (`&&`, `!`, `===`, `;`) are refused with the
-right one. Runtime errors stop the program with the source line and exit 101:
+Spellings from other languages (`&&`, `!`, `===`, `??`, `;`) are refused
+with the right one. Runtime errors stop the program with the source line and exit 101:
 
 ```
 panic at tests/golden/panic_bounds.fc:4: index 5 out of bounds (count 3)
@@ -95,14 +125,29 @@ panic at tests/golden/panic_bounds.fc:4: index 5 out of bounds (count 3)
 
 ## Speed
 
-`bench/run.sh` compares against hand-written C. Both sides are built with the
-same compiler at `-O2`, and their outputs must match.
+`bench/run.sh` compares against hand-written C, and against Rust and Go
+where a kernel has them. C and fastc's output are built by the same compiler
+at `-O2`, Rust with `rustc -O`, Go with `go build`. All outputs must match.
 
 | kernel | vs C | why |
 |---|---|---|
 | loop (300M iterations of arithmetic) | 1.00× | |
 | sieve (20M) | 2.3× | bounds check and copy-on-write check on every store, and the array is built by push where C uses `calloc` |
-| fib(38) | 3.1× | the overflow check on `+` stops gcc from turning one recursive call into a loop (with plain `+`, the generated code matches C) |
+| fib(38) | 2.9× | the overflow check on `+` stops gcc from turning one recursive call into a loop (with plain `+`, the generated code matches C) |
+| errors | 1.3× | checked `+` and `%`, and a bounds check per input; the error path itself is a tag test and a return |
+
+The errors kernel parses 200k strings, of which 10% aren't numbers and 10%
+are over a limit, passes each error up two levels and handles it with a
+`match`, 50 times. Each language uses its own style: C uses status codes
+with out-parameters, Rust uses `Result` and `?`, and Go uses `error` and
+`errors.As`.
+
+| errors kernel | ms | vs C |
+|---|---|---|
+| C | 55 | 1.0× |
+| Rust | 44 | 0.8× |
+| fastc | 71 | 1.3× |
+| Go | 490 | 8.9× |
 
 The design's M1 target is fib ≤ 1.2× C, so **fib misses it**. M3 is where
 loop hoisting and range analysis would close the sieve gap. Subtractions the

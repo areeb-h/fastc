@@ -55,6 +55,8 @@ struct FcField {
     const FcType *type;
 };
 
+/* A variant without a name (NULL) shows only its one field: how `T?` shows
+ * a present value, and how an error union shows its error. */
 struct FcVariant {
     const char *name;
     usize nfields;
@@ -149,6 +151,23 @@ void   fc_str_free(FcStr *s);
 bool   fc_str_eq(const FcStr *a, const FcStr *b);
 int    fc_str_cmp(const FcStr *a, const FcStr *b);
 i64    fc_str_count(const FcStr *s); /* characters (UTF-8 code points) */
+/* A whole decimal int, optionally signed; false if it isn't one or doesn't fit. */
+static inline bool fc_str_to_int(const FcStr *s, i64 *out) {
+    usize i = 0;
+    bool neg = false;
+    if (i < s->len && (s->ptr[i] == '-' || s->ptr[i] == '+')) neg = s->ptr[i++] == '-';
+    if (i == s->len) return false;
+    i64 v = 0;
+    for (; i < s->len; i++) {
+        char c = s->ptr[i];
+        if (c < '0' || c > '9') return false;
+        /* Accumulate negatively so INT64_MIN fits. */
+        if (__builtin_mul_overflow(v, 10, &v) || __builtin_sub_overflow(v, c - '0', &v)) return false;
+    }
+    if (!neg && __builtin_sub_overflow((i64)0, v, &v)) return false;
+    *out = v;
+    return true;
+}
 
 static inline FcStr *fc_str_retain(FcStr *s) {
     if (s->h.rc > 0) s->h.rc++;
@@ -223,5 +242,25 @@ void   fc_fmt(FcBuf *b, const FcType *t, const void *val, const FcSpec *spec);
 FcStr *fc_buf_finish(FcBuf *b);  /* consumes b */
 void   fc_buf_print(FcBuf *b);   /* writes b + newline to stdout, consumes b */
 void   fc_buf_drop(FcBuf *b);
+
+/* ---------------------------------------------------------------- errors */
+
+/* The error-return trace: where an error was returned, then each `?` that
+ * passed it up. Written only when something fails, so the success path
+ * costs nothing. */
+#define FC_TRACE_MAX 32
+typedef struct { const char *file; int line; } FcFrame;
+extern _Thread_local FcFrame fc_trace[FC_TRACE_MAX];
+extern _Thread_local usize fc_trace_len; /* may exceed FC_TRACE_MAX: frames past it are counted, not kept */
+static inline void fc_trace_push(const char *file, int line) {
+    if (fc_trace_len < FC_TRACE_MAX) fc_trace[fc_trace_len] = (FcFrame){ file, line };
+    fc_trace_len++;
+}
+static inline void fc_trace_start(const char *file, int line) {
+    fc_trace_len = 0;
+    fc_trace_push(file, line);
+}
+/* An error reached the end of `main`: print it and the trace, exit 1. */
+_Noreturn void fc_trace_fail(const FcType *t, const void *err);
 
 #endif

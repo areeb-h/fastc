@@ -1,0 +1,21 @@
+error: `strict` can't fail with Bad
+help: add it: `-> int ! Bad | Other`, or handle it here with `catch`
+error: `plain` doesn't fail, so it can't pass on Bad
+help: declare that it can fail: `-> int ! Bad`, or `-> int !` to infer the errors; or handle it here with `catch`
+error: this can fail, so its result must be handled
+help: add `?` to pass the error up, or `catch` to handle it here
+error: `?` passes `none` up, but `opt_up` returns int
+help: handle it here with `catch`, `if let` or `match`, or make `opt_up` return a `T?`
+error: an optional isn't compared with `none`
+help: use `if let x = opt { … }`, `opt catch fallback`, or `match`
+error: `+` doesn't work on int? and int
+help: it may be `none`: use `?`, `catch`, `if let` or `match`
+error: expected int, found int? (`n` is declared as int)
+error: an error must be a record or sum type, not int
+error: `never` never fails
+help: remove the `!`
+error: there is no error to name: `none` carries nothing, so `e` would be empty
+help: write `catch fallback`
+error: `catch` handles a `T?` or a call that can fail; this is int
+error: can't tell what `none` is missing
+help: say what it would hold: `x: int? = none`

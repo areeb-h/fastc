@@ -1,0 +1,6 @@
+error: `T??` would mean the same as `T?`
+help: write one `?`
+error: `??` is not an operator in fastc
+help: use `catch`: `x catch fallback`
+error: `!` is not an operator in fastc
+help: use `not`

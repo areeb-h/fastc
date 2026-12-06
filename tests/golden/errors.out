@@ -1,0 +1,11 @@
+total 6
+line 2: 'two' is not a number
+500 is over 100
+7 -1
+data of a.txt
+failed: NotFound(path: "(empty)")
+failed: Denied
+check secret/file: Denied
+[4, 10]
+-1
+-11

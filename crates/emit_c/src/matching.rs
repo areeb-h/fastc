@@ -2,7 +2,8 @@
 //!
 //! The scrutinee is copied once into a temporary that lives until the
 //! match ends, so names bound by patterns are borrowed views into it: an
-//! arm that reassigns the matched variable can't leave them dangling. Arms
+//! arm that reassigns the matched variable can't leave them dangling (an
+//! immutable variable is used as it is). Arms
 //! are tested in order; each one that runs jumps to the end label. `goto`
 //! rather than `break`, which would capture a `break` meant for a loop.
 
@@ -11,15 +12,11 @@ use super::*;
 impl Gen<'_> {
     pub(crate) fn match_value(&mut self, ty: &Ty, scrut: &HExpr, arms: &[HArm]) -> V {
         let st = scrut.ty.clone();
-        let s = self.expr(scrut);
-        let o = self.take(s, &st);
-        let sn = self.tmp();
-        self.line(format!("{} {sn} = {o};", ctype(&st)));
-        self.scopes.push(if st.needs_drop() { vec![(sn.clone(), st.clone())] } else { Vec::new() });
+        let sn = self.held(scrut);
 
         let result = (*ty != Ty::Unit).then(|| self.tmp());
         if let Some(r) = &result {
-            self.line(format!("{} {r} = {};", ctype(ty), zero(ty)));
+            self.line(format!("{} {r} = {};", self.ctype(ty), self.zero(ty)));
         }
         let end = format!("{}_end", self.tmp());
         for arm in arms {
@@ -32,7 +29,7 @@ impl Gen<'_> {
             self.indent += 1;
             for (local, path) in binds {
                 let n = self.names[local].clone();
-                self.line(format!("{} {n} = {path};", ctype(&self.local_tys[local])));
+                self.line(format!("{} {n} = {path};", self.ctype(&self.local_tys[local])));
                 self.line(format!("(void){n};"));
             }
             let guarded = match &arm.guard {
@@ -88,6 +85,26 @@ impl Gen<'_> {
         }
     }
 
+    /// `value` held for a `match` or `if let`: a temporary owning it, in a
+    /// new scope that the caller pops. An immutable local can't change
+    /// meanwhile, so it is used directly.
+    pub(crate) fn held(&mut self, value: &HExpr) -> String {
+        if let HExprKind::Local(id) = value.kind {
+            if !self.local_mut[id] {
+                self.scopes.push(Vec::new());
+                return self.names[id].clone();
+            }
+        }
+        self.begin_frame();
+        let v = self.expr(value);
+        let o = self.take(v, &value.ty);
+        let t = self.tmp();
+        self.line(format!("{} {t} = {o};", self.ctype(&value.ty)));
+        self.end_frame();
+        self.scopes.push(if value.ty.needs_drop() { vec![(t.clone(), value.ty.clone())] } else { Vec::new() });
+        t
+    }
+
     /// The C condition under which `p` matches the value at `path` (`None`:
     /// always), collecting the names it binds as (local, C path).
     fn pat_test(&mut self, p: &HPat, path: &str, ty: &Ty, binds: &mut Vec<(LocalId, String)>) -> Option<String> {
@@ -114,6 +131,23 @@ impl Gen<'_> {
                     parts.push(self.pat_test(a, path, ty, binds)?);
                 }
                 Some(format!("({})", parts.join(" || ")))
+            }
+            HPat::None => Some(format!("{path}.tag == 0u")),
+            HPat::Some(inner) => {
+                let Ty::Opt(t) = ty else { unreachable!() };
+                let sub = self.pat_test(inner, &format!("{path}.v"), t, binds);
+                Some(match sub {
+                    Some(c) => format!("({path}.tag == 1u && {c})"),
+                    None => format!("{path}.tag == 1u"),
+                })
+            }
+            HPat::Member(k, inner) => {
+                let Ty::Errs(ms) = ty else { unreachable!() };
+                let sub = self.pat_test(inner, &format!("{path}.u.m{k}"), &ms[*k], binds);
+                Some(match sub {
+                    Some(c) => format!("({path}.tag == {k}u && {c})"),
+                    None => format!("{path}.tag == {k}u"),
+                })
             }
             HPat::Variant { tag, fields } => {
                 let (Ty::Record(r) | Ty::Sum(r)) = ty else { unreachable!("checker matches variants to their type") };

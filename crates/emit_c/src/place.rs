@@ -41,7 +41,7 @@ impl Gen<'_> {
                     let p = self.tmp();
                     self.line(format!("usize {p} = fc_idx({lv}, {i}, {from_end}, FC_LOC);"));
                     self.line(format!("fc_arr_unique(&({lv}));"));
-                    lv = format!("(({} *)({lv})->data)[{p}]", ctype(&et));
+                    lv = format!("(({} *)({lv})->data)[{p}]", self.ctype(&et));
                     ty = et;
                 }
                 _ => unreachable!("checker builds paths that match their types"),
@@ -56,10 +56,10 @@ impl Gen<'_> {
         let v = self.expr(value);
         let o = self.take(v, &value.ty);
         let t = self.tmp();
-        self.line(format!("{} {t} = {o};", ctype(&value.ty)));
+        self.line(format!("{} {t} = {o};", self.ctype(&value.ty)));
         let lv = self.place_walk(place, &idx);
         if value.ty.needs_drop() {
-            let r = release(&value.ty, &lv);
+            let r = self.release(&value.ty, &lv);
             self.line(r);
         }
         self.line(format!("{lv} = {t};"));
@@ -71,7 +71,7 @@ impl Gen<'_> {
         let idx = self.place_indices(place);
         let v = self.expr(value);
         let t = self.tmp();
-        self.line(format!("{} {t} = {};", ctype(&value.ty), v.c));
+        self.line(format!("{} {t} = {};", self.ctype(&value.ty), v.c));
         let lv = self.place_walk(place, &idx);
         let e = arith(op, &lv, &t);
         self.line(format!("{lv} = {e};"));
@@ -83,7 +83,7 @@ impl Gen<'_> {
         let v = self.expr(x);
         let o = self.take(v, &x.ty);
         let lv = self.place_walk(place, &idx);
-        self.line(format!("FC_ARR_PUSH(&({lv}), {}, {o});", ctype(&x.ty)));
+        self.line(format!("FC_ARR_PUSH(&({lv}), {}, {o});", self.ctype(&x.ty)));
         V::plain("/* nothing */")
     }
 
@@ -91,7 +91,7 @@ impl Gen<'_> {
         let idx = self.place_indices(place);
         let lv = self.place_walk(place, &idx);
         let t = self.tmp();
-        self.line(format!("{} {t} = {};", ctype(ty), zero(ty)));
+        self.line(format!("{} {t} = {};", self.ctype(ty), self.zero(ty)));
         self.line(format!("fc_arr_pop(&({lv}), &{t}, FC_LOC);"));
         if ty.needs_drop() {
             self.pend(&t, ty);

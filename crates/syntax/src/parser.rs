@@ -197,13 +197,14 @@ impl Parser {
         self.expect_sym(Sym::LParen, "after the function name")?;
         let params = self.params("parameter")?;
         self.expect_sym(Sym::RParen, "to close the parameter list")?;
-        let ret = if self.eat_sym(Sym::Arrow) {
-            Some(self.type_expr()?)
+        let (ret, fails) = if self.eat_sym(Sym::Arrow) {
+            let ret = if self.is_sym(Sym::Bang) { None } else { Some(self.type_expr()?) };
+            (ret, if self.is_sym(Sym::Bang) { Some(self.fails()?) } else { None })
         } else if self.is_sym(Sym::Colon) {
             let span = self.span();
             return self.error(span, "return types are written with `->`", "write `fn name(...) -> int { … }`");
         } else {
-            None
+            (None, None)
         };
         let body = if self.eat_sym(Sym::Eq) {
             self.skip_newlines();
@@ -215,7 +216,22 @@ impl Parser {
             let found = Self::describe(self.peek());
             return self.error(span, format!("expected `{{` or `=` to start the body of `{name}`, found {found}"), "");
         };
-        Ok(FnDecl { name, name_span, params, ret, body, span: start.to(self.prev_span()) })
+        Ok(FnDecl { name, name_span, params, ret, fails, body, span: start.to(self.prev_span()) })
+    }
+
+    /// `! E | F`, or a bare `!` (the errors are inferred).
+    fn fails(&mut self) -> PResult<Fails> {
+        let start = self.bump().span; // !
+        let mut errs = Vec::new();
+        if matches!(self.peek(), Tok::Ident(_)) {
+            loop {
+                errs.push(self.type_expr()?);
+                if !self.eat_sym(Sym::Bar) {
+                    break;
+                }
+            }
+        }
+        Ok(Fails { errs, span: start.to(self.prev_span()) })
     }
 
     /// `name: T, …` up to (not including) the closing `)`.
@@ -290,14 +306,28 @@ impl Parser {
             let start = self.bump().span;
             let inner = self.type_expr()?;
             let end = self.expect_sym(Sym::RBracket, "to close the array type")?;
-            return Ok(TypeExpr::Array(Box::new(inner), start.to(end)));
+            return self.optional(TypeExpr::Array(Box::new(inner), start.to(end)));
         }
         let (name, span) = self.ident("a type")?;
         if self.is_sym(Sym::Lt) {
             let span = self.span();
             return self.error(span, "generic types use square brackets, and arrays are written `[T]`", "write `[int]` instead of `Array<int>`");
         }
-        Ok(TypeExpr::Name(name, span))
+        self.optional(TypeExpr::Name(name, span))
+    }
+
+    /// A type followed by `?`.
+    fn optional(&mut self, t: TypeExpr) -> PResult<TypeExpr> {
+        if !self.is_sym(Sym::Question) {
+            return Ok(t);
+        }
+        let q = self.bump().span;
+        if self.is_sym(Sym::Question) {
+            let span = self.span();
+            return self.error(span, "`T??` would mean the same as `T?`", "write one `?`");
+        }
+        let span = t.span().to(q);
+        Ok(TypeExpr::Opt(Box::new(t), span))
     }
 
     // ------------------------------------------------------------ statements
@@ -423,6 +453,25 @@ impl Parser {
 
     fn if_stmt(&mut self) -> PResult<Stmt> {
         let start = self.bump().span; // if
+        if matches!(self.peek(), Tok::Ident(w) if w == "let") && matches!(self.peek_at(1), Tok::Ident(_)) {
+            self.bump(); // let
+            let (name, name_span) = self.ident("a name")?;
+            self.expect_sym(Sym::Eq, "after the name in `if let`")?;
+            let value = self.expr()?;
+            let then = self.block()?;
+            let els = if self.eat_kw(Kw::Else) {
+                if self.is_kw(Kw::If) {
+                    let s = self.if_stmt()?;
+                    let span = s.span;
+                    Some(Block { stmts: vec![s], span })
+                } else {
+                    Some(self.block()?)
+                }
+            } else {
+                None
+            };
+            return Ok(Stmt { kind: StmtKind::IfLet { name, name_span, value, then, els }, span: start.to(self.prev_span()) });
+        }
         let cond = self.expr()?;
         if self.eat_kw(Kw::Then) {
             // `if c then a else b` used as a statement
@@ -459,8 +508,27 @@ impl Parser {
 
     // ------------------------------------------------------------ expressions
 
+    /// An expression, possibly followed by `catch`, which binds loosest:
+    /// `a + f() catch 0` is `(a + f()) catch 0`.
     pub fn expr(&mut self) -> PResult<Expr> {
-        self.expr_bp(0)
+        let e = self.expr_bp(0)?;
+        if !self.eat_kw(Kw::Catch) {
+            return Ok(e);
+        }
+        let bind = match (self.peek().clone(), self.peek_at(1)) {
+            (Tok::Ident(n), Tok::Sym(Sym::FatArrow)) => {
+                let s = self.bump().span;
+                self.bump(); // =>
+                Some((n, s))
+            }
+            _ => None,
+        };
+        let handler = match self.peek() {
+            Tok::Kw(Kw::Return | Kw::Break | Kw::Continue) => Handler::Jump(self.stmt()?),
+            _ => Handler::Value(self.expr_bp(0)?),
+        };
+        let span = e.span.to(self.prev_span());
+        Ok(Expr { kind: ExprKind::Catch { value: Box::new(e), bind, handler: Box::new(handler) }, span })
     }
 
     fn infix(&self) -> Option<(BinOp, u8)> {
@@ -526,6 +594,13 @@ impl Parser {
                 let span = start.to(e.span);
                 Ok(Expr { kind: ExprKind::Unary(UnOp::Not, Box::new(e)), span })
             }
+            Tok::Sym(Sym::Bang) => {
+                self.bump();
+                let _: PResult<()> = self.error(start, "`!` is not an operator in fastc", "use `not`");
+                let e = self.expr_bp(3)?;
+                let span = start.to(e.span);
+                Ok(Expr { kind: ExprKind::Unary(UnOp::Not, Box::new(e)), span })
+            }
             Tok::Sym(Sym::Minus) => {
                 self.bump();
                 let e = self.expr_bp(8)?;
@@ -541,7 +616,11 @@ impl Parser {
 
     fn postfix(&mut self, mut e: Expr) -> PResult<Expr> {
         loop {
-            if self.is_sym(Sym::Dot) {
+            if self.is_sym(Sym::Question) {
+                let q = self.bump().span;
+                let span = e.span.to(q);
+                e = Expr { kind: ExprKind::Try(Box::new(e)), span };
+            } else if self.is_sym(Sym::Dot) {
                 self.bump();
                 let (name, name_span) = self.ident("a field or method name")?;
                 if self.is_sym(Sym::LParen) {
@@ -623,6 +702,10 @@ impl Parser {
             Tok::Kw(Kw::True) => {
                 self.bump();
                 ExprKind::Bool(true)
+            }
+            Tok::Kw(Kw::None) => {
+                self.bump();
+                ExprKind::None
             }
             Tok::Kw(Kw::False) => {
                 self.bump();
@@ -789,6 +872,6 @@ pub fn sym_text(s: Sym) -> &'static str {
         Comma => ",", Dot => ".", DotDot => "..", DotDotEq => "..=", Ellipsis => "...", Colon => ":", Arrow => "->", FatArrow => "=>",
         Eq => "=", EqEq => "==", NotEq => "!=", Lt => "<", Le => "<=", Gt => ">", Ge => ">=",
         Plus => "+", Minus => "-", Star => "*", Slash => "/", SlashSlash => "//", Percent => "%",
-        PlusEq => "+=", MinusEq => "-=", StarEq => "*=", SlashEq => "/=", Bar => "|",
+        PlusEq => "+=", MinusEq => "-=", StarEq => "*=", SlashEq => "/=", Bar => "|", Question => "?", Bang => "!",
     }
 }

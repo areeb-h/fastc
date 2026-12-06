@@ -38,7 +38,7 @@ impl Gen<'_> {
                     let v = self.expr(it);
                     let o = self.take(v, &elem);
                     let t = self.tmp();
-                    self.line(format!("{{ {} {t} = {o}; fc_arr_push(&{}, &{t}); }}", ctype(&elem), a.c));
+                    self.line(format!("{{ {} {t} = {o}; fc_arr_push(&{}, &{t}); }}", self.ctype(&elem), a.c));
                 }
                 a
             }
@@ -65,7 +65,7 @@ impl Gen<'_> {
             HExprKind::Cmp(op, a, b) => {
                 let x = self.expr(a);
                 let y = self.expr(b);
-                V::plain(compare(*op, &a.ty, &x.c, &y.c))
+                V::plain(self.compare(*op, &a.ty, &x.c, &y.c))
             }
             HExprKind::And(a, b) | HExprKind::Or(a, b) => {
                 let is_and = matches!(e.kind, HExprKind::And(..));
@@ -114,11 +114,20 @@ impl Gen<'_> {
             HExprKind::Record { spread, fields } => self.record_value(&e.ty, spread.as_deref(), fields),
             HExprKind::Variant { tag, fields } => self.variant_value(&e.ty, *tag, fields),
             HExprKind::Match { scrut, arms } => self.match_value(&e.ty, scrut, arms),
+            HExprKind::None => V::plain(self.zero(&e.ty)),
+            HExprKind::Some(x) => {
+                let v = self.expr(x);
+                let o = self.take(v, &x.ty);
+                let ct = self.ctype(&e.ty);
+                self.materialize(&e.ty, format!("({ct}){{ .tag = 1u, .v = {o} }}"), true)
+            }
+            HExprKind::Try(x) => self.try_value(x, &e.ty),
+            HExprKind::Catch { value, bind, handler } => self.catch_value(value, *bind, handler, &e.ty),
             HExprKind::Field(base, i) => self.field_value(base, *i),
             HExprKind::Index { arr, index, from_end } => {
                 let a = self.expr(arr);
                 let i = self.expr(index);
-                let ct = ctype(&e.ty);
+                let ct = self.ctype(&e.ty);
                 // Borrowed from the array, which stays alive for the statement.
                 self.materialize(&e.ty, format!("(({ct} *){a}->data)[fc_idx({a}, {}, {from_end}, FC_LOC)]", i.c, a = a.c), false)
             }
@@ -154,7 +163,7 @@ impl Gen<'_> {
         }
         let result = if *ty == Ty::Unit { None } else { Some(self.tmp()) };
         if let Some(r) = &result {
-            self.line(format!("{} {r} = {};", ctype(ty), zero(ty)));
+            self.line(format!("{} {r} = {};", self.ctype(ty), self.zero(ty)));
         }
         for (i, (code, v, frame)) in [(code_a, va, frame_a), (code_b, vb, frame_b)].into_iter().enumerate() {
             self.line(if i == 0 { format!("if ({}) {{", bare(&cv.c)) } else { "} else {".to_string() });
@@ -193,7 +202,7 @@ impl Gen<'_> {
                 s.prec.map(|p| p as i64).unwrap_or(-1)
             ),
         };
-        self.line(format!("{{ {} {t} = {}; fc_fmt(&{buf}, {d}, &{t}, {spec}); }}", ctype(&h.ty), v.c));
+        self.line(format!("{{ {} {t} = {}; fc_fmt(&{buf}, {d}, &{t}, {spec}); }}", self.ctype(&h.ty), v.c));
     }
 
     pub(crate) fn builtin(&mut self, b: Builtin, args: &[HExpr], ty: &Ty) -> V {
@@ -211,6 +220,16 @@ impl Gen<'_> {
         }
         let x = self.expr(&args[0]).c;
         let c = match b {
+            Builtin::StrToInt => {
+                let t = self.tmp();
+                self.line(format!("{} {t} = {{ 0 }};", self.ctype(ty)));
+                self.line(format!("{t}.tag = fc_str_to_int({x}, &{t}.v) ? 1u : 0u;"));
+                t
+            }
+            Builtin::Panic => {
+                self.line(format!("fc_panic(FC_LOC, \"%.*s\", (int)({x})->len, ({x})->ptr);"));
+                "/* nothing */".into()
+            }
             Builtin::ArrCount => format!("((int64_t)({x})->len)"),
             Builtin::StrCount => format!("fc_str_count({x})"),
             Builtin::SumInt => format!("fc_arr_sum_int({x}, FC_LOC)"),
@@ -222,7 +241,6 @@ impl Gen<'_> {
             Builtin::Sqrt => format!("sqrt({x})"),
             Builtin::Print => unreachable!(),
         };
-        let _ = ty;
         V::plain(c)
     }
 }

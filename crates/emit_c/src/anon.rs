@@ -1,0 +1,260 @@
+//! Type definitions: user types, plus the unnamed types the program uses,
+//! each given a C name the first time it is needed.
+//!
+//! ```c
+//! struct opt0_t  { uint32_t tag; int64_t v; };                          /* int? (tag 1: present) */
+//! struct errs1_t { uint32_t tag; union { NotFound_t m0; Denied_t m1; } u; };
+//! struct res2_t  { uint32_t tag; union { int64_t ok; errs1_t err; } u; }; /* tag 0: ok */
+//! ```
+//!
+//! A `T?` and an error union carry a runtime descriptor (they are printed,
+//! compared and released like sum types); a result never outlives the
+//! `?` or `catch` that unpacks it, so it has none.
+
+use super::*;
+
+#[derive(Default)]
+pub(crate) struct Anon {
+    ids: HashMap<Ty, usize>,
+    list: Vec<Ty>,
+}
+
+/// The parts of a value, as (type, C path).
+type Parts = Vec<(Ty, String)>;
+
+#[derive(Clone, Copy)]
+enum Node {
+    User(usize),
+    Anon(usize),
+}
+
+impl Gen<'_> {
+    /// The C name of an unnamed type: `opt0`, `errs1`, `res2`.
+    pub(crate) fn anon(&self, t: &Ty) -> String {
+        let i = self.anon_index(t);
+        let kind = match t {
+            Ty::Opt(_) => "opt",
+            Ty::Errs(_) => "errs",
+            _ => "res",
+        };
+        format!("{kind}{i}")
+    }
+
+    fn anon_index(&self, t: &Ty) -> usize {
+        let mut a = self.anon.borrow_mut();
+        if let Some(&i) = a.ids.get(t) {
+            return i;
+        }
+        let i = a.list.len();
+        a.list.push(t.clone());
+        a.ids.insert(t.clone(), i);
+        i
+    }
+
+    /// Called once every function is emitted: describes every type and
+    /// returns the definitions, which go before everything else.
+    /// Descriptors and helpers go to `statics`.
+    pub(crate) fn types(&mut self) -> String {
+        let prog = self.prog;
+        for t in &prog.types {
+            self.describe(t);
+        }
+        // Describing one unnamed type can name more (an optional field's type).
+        let mut i = 0;
+        loop {
+            let next = self.anon.borrow().list.get(i).cloned();
+            let Some(t) = next else { break };
+            self.describe_anon(&t);
+            i += 1;
+        }
+        let anon = self.anon.borrow().list.clone();
+
+        let mut out = String::new();
+        for t in &prog.types {
+            let _ = writeln!(out, "typedef struct {0}_t {0}_t;", t.name);
+        }
+        for t in &anon {
+            let _ = writeln!(out, "typedef struct {0}_t {0}_t;", self.anon(t));
+        }
+        // A struct must be complete before another holds it by value. The
+        // checker rejects cycles, so this order exists.
+        let mut done_user = vec![false; prog.types.len()];
+        let mut done_anon = vec![false; anon.len()];
+        let nodes = (0..prog.types.len()).map(Node::User).chain((0..anon.len()).map(Node::Anon));
+        for n in nodes.collect::<Vec<_>>() {
+            self.define(n, &anon, &mut done_user, &mut done_anon, &mut out);
+        }
+        for t in &prog.types {
+            let _ = writeln!(out, "static const FcType {0}_ty;\nstatic const __attribute__((unused)) {0}_t {0}_zero = {{ 0 }};", t.name);
+        }
+        for t in anon.iter().filter(|t| !matches!(t, Ty::Fail(..))) {
+            let _ = writeln!(out, "static const FcType {0}_ty;\nstatic const __attribute__((unused)) {0}_t {0}_zero = {{ 0 }};", self.anon(t));
+        }
+        // Release and retain call each other's, in any order.
+        let names = prog.types.iter().map(|t| t.name.clone()).chain(anon.iter().filter(|t| !matches!(t, Ty::Fail(..))).map(|t| self.anon(t)));
+        for n in names.collect::<Vec<_>>() {
+            let _ = writeln!(out, "static inline void {n}_rel({n}_t v);\nstatic inline {n}_t {n}_ret({n}_t v);");
+        }
+        out
+    }
+
+    fn define(&self, n: Node, anon: &[Ty], done_user: &mut [bool], done_anon: &mut [bool], out: &mut String) {
+        let done = match n {
+            Node::User(i) => &mut done_user[i],
+            Node::Anon(i) => &mut done_anon[i],
+        };
+        if *done {
+            return;
+        }
+        *done = true;
+        let held: Vec<Ty> = match n {
+            Node::User(i) => self.prog.types[i].variants.iter().flat_map(|v| v.fields.iter().map(|(_, t)| t.clone())).collect(),
+            Node::Anon(i) => match &anon[i] {
+                Ty::Opt(t) => vec![(**t).clone()],
+                Ty::Errs(ms) => ms.clone(),
+                Ty::Fail(ok, errs) => vec![(**ok).clone(), error_of(errs)],
+                _ => unreachable!(),
+            },
+        };
+        for t in &held {
+            let dep = match t {
+                Ty::Record(r) | Ty::Sum(r) => Node::User(r.id),
+                Ty::Opt(_) | Ty::Errs(_) | Ty::Fail(..) => Node::Anon(self.anon_index(t)),
+                _ => continue,
+            };
+            self.define(dep, anon, done_user, done_anon, out);
+        }
+        match n {
+            Node::User(i) => self.define_user(&self.prog.types[i], out),
+            Node::Anon(i) => {
+                let t = &anon[i];
+                let name = self.anon(t);
+                let body = match t {
+                    Ty::Opt(inner) => format!("uint32_t tag; {} v;", self.ctype(inner)),
+                    Ty::Errs(ms) => {
+                        let members: Vec<String> = ms.iter().enumerate().map(|(k, m)| format!("{} m{k};", self.ctype(m))).collect();
+                        format!("uint32_t tag; union {{ {} }} u;", members.join(" "))
+                    }
+                    Ty::Fail(ok, errs) => {
+                        let ok = if **ok == Ty::Unit { String::new() } else { format!("{} ok; ", self.ctype(ok)) };
+                        format!("uint32_t tag; union {{ {ok}{} err; }} u;", self.ctype(&error_of(errs)))
+                    }
+                    _ => unreachable!(),
+                };
+                let _ = writeln!(out, "struct {name}_t {{ {body} }};");
+            }
+        }
+    }
+
+    fn define_user(&self, t: &HType, out: &mut String) {
+        let fields = |v: &HVariant| v.fields.iter().map(|(name, ty)| format!("{} {};", self.ctype(ty), field_c(name))).collect::<Vec<_>>().join(" ");
+        if !t.sum {
+            let _ = writeln!(out, "struct {}_t {{ {} }};", t.name, fields(&t.variants[0]));
+            return;
+        }
+        let members: Vec<String> = t.variants.iter().filter(|v| !v.fields.is_empty()).map(|v| format!("        struct {{ {} }} {}_v;", fields(v), v.name)).collect();
+        if members.is_empty() {
+            let _ = writeln!(out, "struct {}_t {{ uint32_t tag; }};", t.name);
+        } else {
+            let _ = writeln!(out, "struct {}_t {{\n    uint32_t tag;\n    union {{\n{}\n    }} u;\n}};", t.name, members.join("\n"));
+        }
+    }
+
+    /// The descriptor and helpers of a `T?` or an error union. Both are sum
+    /// types to the runtime whose present variants have no name, so a
+    /// value prints as what it holds.
+    fn describe_anon(&mut self, t: &Ty) {
+        let n = self.anon(t);
+        let (variants, fields) = match t {
+            Ty::Opt(inner) => {
+                let d = self.desc(inner);
+                (format!("{{ \"none\", 0, NULL }}, {{ NULL, 1, {n}_fields }}"), format!("{{ \"v\", offsetof({n}_t, v), {d} }}"))
+            }
+            Ty::Errs(ms) => {
+                let ds: Vec<String> = ms.iter().map(|m| self.desc(m)).collect();
+                let fields: Vec<String> = ds.iter().enumerate().map(|(k, d)| format!("{{ \"m{k}\", offsetof({n}_t, u.m{k}), {d} }}")).collect();
+                let variants: Vec<String> = (0..ms.len()).map(|k| format!("{{ NULL, 1, &{n}_fields[{k}] }}")).collect();
+                (variants.join(", "), fields.join(", "))
+            }
+            Ty::Fail(ok, errs) => {
+                // No descriptor; naming its parts makes sure they're defined.
+                self.ctype(ok);
+                self.ctype(&error_of(errs));
+                return;
+            }
+            _ => unreachable!(),
+        };
+        let nvariants = match t {
+            Ty::Errs(ms) => ms.len(),
+            _ => 2,
+        };
+        let _ = writeln!(self.statics, "static const FcField {n}_fields[] = {{ {fields} }};");
+        let _ = writeln!(self.statics, "static const FcVariant {n}_variants[] = {{ {variants} }};");
+        let _ = writeln!(
+            self.statics,
+            "static const FcType {n}_ty = {{ .kind = FC_T_SUM, .nvariants = {nvariants}, .variants = {n}_variants, .name = {}, .size = sizeof({n}_t), .drop = {} }};",
+            c_str(&t.name()),
+            t.needs_drop()
+        );
+        self.helpers(t);
+    }
+
+    /// Release and retain written out for the type (no descriptor walk:
+    /// these run on every copy and every scope exit), and equality through
+    /// the runtime.
+    pub(crate) fn helpers(&mut self, t: &Ty) {
+        let n = match t {
+            Ty::Record(r) | Ty::Sum(r) => r.name.clone(),
+            _ => self.anon(t),
+        };
+        let rel = self.each_ref(t, |g, ty, path| g.release(ty, path));
+        let ret = self.each_ref(t, |g, ty, path| format!("{path} = {};", g.retain(ty, path)));
+        let _ = writeln!(
+            self.statics,
+            "static inline __attribute__((unused)) void {n}_rel({n}_t v) {{ (void)v;{rel} }}\n\
+             static inline __attribute__((unused)) {n}_t {n}_ret({n}_t v) {{{ret} return v; }}\n\
+             static inline __attribute__((unused)) bool {n}_eq({n}_t a, {n}_t b) {{ return fc_val_eq(&{n}_ty, &a, &b); }}"
+        );
+    }
+
+    /// `stmt` for each reference-counted part of a `v` of type `t`, by tag
+    /// where the type has variants.
+    fn each_ref(&self, t: &Ty, stmt: impl Fn(&Self, &Ty, &str) -> String) -> String {
+        if !t.needs_drop() {
+            return String::new();
+        }
+        // (the tag, if the type has variants; its parts).
+        let cases: Vec<(Option<String>, Parts)> = match t {
+            Ty::Record(r) | Ty::Sum(r) => {
+                let ht = &self.prog.types[r.id];
+                ht.variants
+                    .iter()
+                    .enumerate()
+                    .map(|(tag, v)| {
+                        let parts = v.fields.iter().map(|(f, ty)| (ty.clone(), format!("v.{}", record::field_path(ht, v, f)))).collect();
+                        (ht.sum.then(|| format!("{tag}u")), parts)
+                    })
+                    .collect()
+            }
+            Ty::Opt(inner) => vec![(Some("1u".into()), vec![((**inner).clone(), "v.v".into())])],
+            Ty::Errs(ms) => ms.iter().enumerate().map(|(k, m)| (Some(format!("{k}u")), vec![(m.clone(), format!("v.u.m{k}"))])).collect(),
+            _ => unreachable!(),
+        };
+        let mut out = String::new();
+        let mut switch = String::new();
+        for (tag, parts) in cases {
+            let body: String = parts.iter().filter(|(ty, _)| ty.needs_drop()).map(|(ty, path)| format!(" {}", stmt(self, ty, path))).collect();
+            match tag {
+                _ if body.is_empty() => {}
+                None => out.push_str(&body),
+                Some(tag) => {
+                    let _ = write!(switch, " case {tag}:{body} break;");
+                }
+            }
+        }
+        if !switch.is_empty() {
+            let _ = write!(out, " switch (v.tag) {{{switch} default: break; }}");
+        }
+        out
+    }
+}

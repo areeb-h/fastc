@@ -117,6 +117,10 @@ impl Parser {
                 self.bump();
                 PatKind::Bool(true)
             }
+            Tok::Kw(Kw::None) => {
+                self.bump();
+                PatKind::None
+            }
             Tok::Kw(Kw::False) => {
                 self.bump();
                 PatKind::Bool(false)

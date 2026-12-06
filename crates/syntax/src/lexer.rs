@@ -29,7 +29,7 @@ pub enum StrPiece {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kw {
-    Fn, Type, Mut, If, Then, Else, Match, While, For, In, Return, Break, Continue, True, False, And, Or, Not,
+    Fn, Type, Mut, If, Then, Else, Match, Catch, None, While, For, In, Return, Break, Continue, True, False, And, Or, Not,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,7 +38,7 @@ pub enum Sym {
     Comma, Dot, DotDot, DotDotEq, Ellipsis, Colon, Arrow, FatArrow,
     Eq, EqEq, NotEq, Lt, Le, Gt, Ge,
     Plus, Minus, Star, Slash, SlashSlash, Percent,
-    PlusEq, MinusEq, StarEq, SlashEq, Bar,
+    PlusEq, MinusEq, StarEq, SlashEq, Bar, Question, Bang,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -56,6 +56,8 @@ pub fn keyword(s: &str) -> Option<Kw> {
         "then" => Kw::Then,
         "else" => Kw::Else,
         "match" => Kw::Match,
+        "catch" => Kw::Catch,
+        "none" => Kw::None,
         "while" => Kw::While,
         "for" => Kw::For,
         "in" => Kw::In,
@@ -341,6 +343,8 @@ impl<'a> Lexer<'a> {
             ("..", Some(DotDot)),
             ("&&", None),
             ("||", None),
+            ("??", None),
+            ("?", Some(Question)),
             ("|", Some(Bar)),
             ("++", None),
             ("--", None),
@@ -361,11 +365,14 @@ impl<'a> Lexer<'a> {
             ("*", Some(Star)),
             ("/", Some(Slash)),
             ("%", Some(Percent)),
-            ("!", None),
+            ("!", Some(Bang)),
             (";", None),
         ];
+        // `int??` is two `?`s (the parser explains it); only a spaced
+        // `a ?? b` is the operator from other languages.
+        let spaced = start == 0 || self.src.as_bytes()[start - 1].is_ascii_whitespace();
         for (text, sym) in table {
-            if !rest.starts_with(text) {
+            if !rest.starts_with(text) || (*text == "??" && !spaced) {
                 continue;
             }
             self.pos += text.len();
@@ -389,7 +396,7 @@ impl<'a> Lexer<'a> {
                         "!==" => ("`!==` is not an operator in fastc", "use `!=`", Some(Tok::Sym(NotEq))),
                         "&&" => ("`&&` is not an operator in fastc", "use `and`", Some(Tok::Kw(Kw::And))),
                         "||" => ("`||` is not an operator in fastc", "use `or`", Some(Tok::Kw(Kw::Or))),
-                        "!" => ("`!` is not an operator in fastc", "use `not`", Some(Tok::Kw(Kw::Not))),
+                        "??" => ("`??` is not an operator in fastc", "use `catch`: `x catch fallback`", Some(Tok::Kw(Kw::Catch))),
                         "++" => ("`++` is not an operator in fastc", "use `x += 1`", None),
                         "--" => ("`--` is not an operator in fastc", "use `x -= 1`", None),
                         ";" => ("fastc doesn't use semicolons", "end the statement with a new line", Some(Tok::Newline)),
@@ -413,7 +420,6 @@ impl<'a> Lexer<'a> {
             '\'' => "strings use double quotes: \"text\"",
             '&' | '^' | '~' => "bitwise operators aren't in fastc yet",
             '`' => "use \"…{expr}…\" for interpolation",
-            '?' => "`?` comes with errors and optionals (milestone 2)",
             _ => "",
         };
         self.err(start, self.pos, &format!("unexpected character `{ch}`"), help);

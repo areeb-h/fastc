@@ -11,12 +11,38 @@ impl Checker<'_> {
         self.err(span, format!("expected {}, found {} ({})", expected.name(), found.name(), ctx()), help);
     }
 
+    /// A value. A call that can fail must be handled right where it is
+    /// made, with `?` or `catch`; this is the one place that's enforced.
     pub(crate) fn expr(&mut self, cx: &mut FnCx, e: &Expr, expected: Option<&Ty>) -> HExpr {
+        let v = self.expr_any(cx, e, expected);
+        if let Ty::Fail(..) = v.ty {
+            self.err(e.span, "this can fail, so its result must be handled", "add `?` to pass the error up, or `catch` to handle it here");
+            return HExpr { kind: HExprKind::Int(0), ty: Ty::Error };
+        }
+        v
+    }
+
+    /// A value, or the result of a call that can fail (for `?` and `catch`).
+    pub(crate) fn expr_any(&mut self, cx: &mut FnCx, e: &Expr, expected: Option<&Ty>) -> HExpr {
         let (kind, ty) = match &e.kind {
             ExprKind::Int(v) => (HExprKind::Int(*v), Ty::Int),
             ExprKind::Float(v) => (HExprKind::Float(*v), Ty::Float),
             ExprKind::Bool(b) => (HExprKind::Bool(*b), Ty::Bool),
             ExprKind::Error => (HExprKind::Int(0), Ty::Error),
+            ExprKind::None => match expected {
+                Some(t @ Ty::Opt(_)) => (HExprKind::None, t.clone()),
+                Some(t) if t.has_error() => (HExprKind::Int(0), Ty::Error),
+                Some(t) => {
+                    self.err(e.span, format!("`none` isn't {}", t.name()), format!("only an optional can be `none`: declare it `{}?`", t.name()));
+                    (HExprKind::Int(0), Ty::Error)
+                }
+                None => {
+                    self.err(e.span, "can't tell what `none` is missing", "say what it would hold: `x: int? = none`");
+                    (HExprKind::Int(0), Ty::Error)
+                }
+            },
+            ExprKind::Try(inner) => self.try_expr(cx, inner, e.span),
+            ExprKind::Catch { value, bind, handler } => self.catch_expr(cx, value, bind, handler, expected),
             ExprKind::Str(parts) => {
                 if let [StrPart::Lit(s)] = parts.as_slice() {
                     (HExprKind::Str(s.clone()), Ty::Str)
@@ -76,10 +102,11 @@ impl Checker<'_> {
                     let mut out = vec![first];
                     for it in &items[1..] {
                         let v = self.expr(cx, it, Some(&elem));
-                        self.expect_ty(&v.ty, &elem, it.span, || "all elements of an array have one type".into());
+                        let v = self.fit(v, &elem, it.span, || "all elements of an array have one type".into());
                         out.push(v);
                     }
-                    self.expect_ty(&out[0].ty, &elem, items[0].span, || "array element".into());
+                    let first = out.remove(0);
+                    out.insert(0, self.fit(first, &elem, items[0].span, || "array element".into()));
                     (HExprKind::Array(out), Ty::Array(Box::new(elem)))
                 }
             }
@@ -130,12 +157,13 @@ impl Checker<'_> {
             ExprKind::IfElse(c, a, b) => {
                 let cv = self.cond(cx, c);
                 let av = self.expr(cx, a, expected);
-                let bv = self.expr(cx, b, Some(expected.unwrap_or(&av.ty)));
-                let ty = av.ty.clone();
-                self.expect_ty(&bv.ty, &ty, b.span, || "both branches of `if … then … else` have one type".into());
-                if ty == Ty::Unit {
-                    // allowed as a statement: `if c then print(a) else print(b)`
-                }
+                let ty = match expected {
+                    Some(t @ Ty::Opt(_)) => t.clone(),
+                    _ => av.ty.clone(),
+                };
+                let av = self.fit(av, &ty, a.span, || "both branches of `if … then … else` have one type".into());
+                let bv = self.expr(cx, b, Some(&ty));
+                let bv = self.fit(bv, &ty, b.span, || "both branches of `if … then … else` have one type".into());
                 (HExprKind::IfElse(Box::new(cv), Box::new(av), Box::new(bv)), ty)
             }
             ExprKind::Match { scrut, arms } => self.match_expr(cx, scrut, arms, expected, e.span),
@@ -164,7 +192,7 @@ impl Checker<'_> {
 
     pub(crate) fn unknown_name_help(&self, cx: &FnCx, name: &str) -> String {
         let table = match name {
-            "null" | "nil" | "None" | "undefined" | "NULL" => Some("fastc has no null; optional values (`T?`) come in milestone 2"),
+            "null" | "nil" | "None" | "undefined" | "NULL" => Some("an absent value is `none`, in a `T?`"),
             "True" | "TRUE" => Some("booleans are `true` and `false`"),
             "False" | "FALSE" => Some("booleans are `true` and `false`"),
             "self" | "this" => Some("fastc has no `self`; pass the value as a parameter"),
@@ -213,7 +241,8 @@ impl Checker<'_> {
                 return None;
             }
             _ => {
-                self.err(span, format!("`{sym}` doesn't work on {} and {}", l.name(), r.name()), "");
+                let help = if matches!(l, Ty::Opt(_)) || matches!(r, Ty::Opt(_)) { "it may be `none`: use `?`, `catch`, `if let` or `match`" } else { "" };
+                self.err(span, format!("`{sym}` doesn't work on {} and {}", l.name(), r.name()), help);
                 return None;
             }
         };
@@ -235,6 +264,12 @@ impl Checker<'_> {
                 (k, Ty::Bool)
             }
             BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                if matches!(l.kind, ExprKind::None) || matches!(r.kind, ExprKind::None) {
+                    let other = if matches!(l.kind, ExprKind::None) { r } else { l };
+                    self.expr(cx, other, None);
+                    self.err(span, "an optional isn't compared with `none`", "use `if let x = opt { … }`, `opt catch fallback`, or `match`");
+                    return err;
+                }
                 let a = self.expr(cx, l, None);
                 let b = self.expr(cx, r, Some(&a.ty));
                 if a.ty.has_error() || b.ty.has_error() {
@@ -251,7 +286,7 @@ impl Checker<'_> {
                         self.err(span, "can't compare nothing", "");
                         return err;
                     }
-                    Ty::Bool | Ty::Array(_) | Ty::Record(_) | Ty::Sum(_) if ordering => {
+                    Ty::Bool | Ty::Array(_) | Ty::Record(_) | Ty::Sum(_) | Ty::Opt(_) | Ty::Errs(_) if ordering => {
                         self.err(span, format!("{} values have no order", a.ty.name()), "only ints, floats and strs can be compared with `<`");
                         return err;
                     }
@@ -284,6 +319,7 @@ impl Checker<'_> {
 
 pub(crate) fn conversion_help(found: &Ty, expected: &Ty) -> String {
     match (found, expected) {
+        (Ty::Opt(t), _) if **t == *expected => "it may be `none`: use `?`, `catch`, `if let` or `match`".into(),
         (Ty::Int, Ty::Float) => "convert with `.to_float()`".into(),
         (Ty::Float, Ty::Int) => "convert with `.to_int()` (it truncates)".into(),
         (_, Ty::Str) if *found != Ty::Unit => "use interpolation: \"{x}\"".into(),

@@ -1,0 +1,24 @@
+# An error that reaches the end of `main` is printed with where it was
+# returned and each `?` it passed through; the program exits with 1.
+
+type Missing(key: str)
+
+fn get(keys: [str], key: str) -> int ! Missing {
+    for i in 0..keys.count() {
+        if keys[i] == key {
+            return i
+        }
+    }
+    Missing(key: key)
+}
+
+fn both(keys: [str], a: str, b: str) -> int ! Missing {
+    get(keys, a)? + get(keys, b)?
+}
+
+fn main() -> ! Missing {
+    keys = ["x", "y", "z"]
+    print(both(keys, "y", "z")?)
+    print(both(keys, "x", "w")?)
+    print("not reached")
+}

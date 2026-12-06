@@ -1,0 +1,62 @@
+type Bad(code: int)
+type Other(why: str)
+
+fn may(n: int) -> int ! Bad {
+    if n < 0 {
+        return Bad(code: n)
+    }
+    n
+}
+
+fn strict(n: int) -> int ! Other {
+    may(n)?
+}
+
+fn plain(n: int) -> int {
+    may(n)?
+}
+
+fn ignored() {
+    x = may(1)
+    may(2)
+    print(x)
+}
+
+fn opt_up(s: str) -> int {
+    s.to_int()?
+}
+
+fn compared(s: str) -> bool {
+    s.to_int() == none
+}
+
+fn unwrapped(s: str) -> int {
+    n = s.to_int()
+    n + 1
+}
+
+fn passed(s: str) -> int {
+    n: int = s.to_int()
+    n
+}
+
+fn weird() -> int ! int {
+    1
+}
+
+fn never() -> int ! {
+    1
+}
+
+fn named(s: str) -> int {
+    s.to_int() catch e => 0
+}
+
+fn not_optional(n: int) -> int {
+    n catch 0
+}
+
+fn main() {
+    q = none
+    print(q)
+}

@@ -141,6 +141,10 @@ static void fmt_plain(FcBuf *b, const FcType *t, const void *val, int prec, bool
         usize n;
         const char *name;
         const FcField *f = fc_fields_of(t, val, &n, &name);
+        if (!name) { /* a present `T?`, or an error in a union: just the value */
+            fmt_plain(b, f[0].type, (const char *)val + f[0].offset, prec, repr);
+            break;
+        }
         add_cstr(b, name);
         if (n == 0) break; /* a variant without fields: just `Red` */
         add_char(b, '(');

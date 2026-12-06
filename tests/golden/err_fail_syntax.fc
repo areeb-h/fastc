@@ -1,0 +1,14 @@
+fn a(x: int??) -> int {
+    x
+}
+
+fn b(s: str) -> int {
+    s.to_int() ?? 0
+}
+
+fn c(ok: bool) -> bool {
+    !ok
+}
+
+fn main() {
+}

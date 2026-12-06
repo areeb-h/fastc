@@ -1,0 +1,56 @@
+# Error handling: 200k inputs, 10% unparsable and ~10% over the limit,
+# each error passed up two levels with `?`, 50 rounds.
+
+type ParseError(line: int, text: str)
+type TooBig(value: int)
+
+fn parse(line: int, s: str) -> int ! ParseError {
+    n = s.to_int() catch return ParseError(line: line, text: s)
+    n
+}
+
+fn limited(n: int) -> int ! TooBig {
+    if n > 900000 {
+        return TooBig(value: n)
+    }
+    n
+}
+
+fn score(line: int, s: str) -> int ! {
+    limited(parse(line, s)?)? % 1000
+}
+
+fn step(line: int, s: str) -> int ! {
+    score(line, s)? + 1
+}
+
+fn main() {
+    n = 200000
+    mut xs: [str] = []
+    for i in 0..n {
+        if i % 10 == 7 {
+            xs.push("x{i}")
+        } else {
+            xs.push("{i * 7919 % 1000000}")
+        }
+    }
+    mut sum = 0
+    mut bad = 0
+    mut big = 0
+    for _ in 0..50 {
+        for i in 0..n {
+            r = step(i, xs[i]) catch e => match e {
+                ParseError => -1
+                TooBig => -2
+            }
+            if r == -1 {
+                bad += 1
+            } else if r == -2 {
+                big += 1
+            } else {
+                sum += r
+            }
+        }
+    }
+    print(sum, bad, big)
+}

@@ -1,0 +1,4 @@
+error: Missing(key: "w")
+fail_main.fc:12
+fail_main.fc:16
+fail_main.fc:22

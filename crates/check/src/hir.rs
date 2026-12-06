@@ -14,6 +14,14 @@ pub enum Ty {
     Array(Box<Ty>),
     Record(TyRef),
     Sum(TyRef),
+    /// `T?`: a T, or `none`.
+    Opt(Box<Ty>),
+    /// What `catch e` names when a call can fail in more than one way: a
+    /// value of one of these types (records and sum types, sorted by id).
+    Errs(Vec<Ty>),
+    /// The result of a call that can fail: an ok value or one of the
+    /// errors. Only `?` and `catch` accept it, so it is never stored.
+    Fail(Box<Ty>, Vec<Ty>),
     /// Produced after an error was already reported; suppresses cascades.
     /// Never reaches code generation and has no surface syntax.
     Error,
@@ -36,6 +44,8 @@ impl Ty {
         match self {
             Ty::Str | Ty::Array(_) => true,
             Ty::Record(r) | Ty::Sum(r) => r.drop,
+            Ty::Opt(t) => t.needs_drop(),
+            Ty::Errs(ts) => ts.iter().any(|t| t.needs_drop()),
             _ => false,
         }
     }
@@ -48,15 +58,28 @@ impl Ty {
             Ty::Unit => "nothing".into(),
             Ty::Array(t) => format!("[{}]", t.name()),
             Ty::Record(r) | Ty::Sum(r) => r.name.clone(),
+            Ty::Opt(t) => format!("{}?", t.name()),
+            Ty::Errs(ts) => ts.iter().map(|t| t.name()).collect::<Vec<_>>().join(" | "),
+            Ty::Fail(ok, errs) => format!("{} ! {}", ok.name(), Ty::Errs(errs.clone()).name()),
             Ty::Error => "?".into(),
         }
     }
     pub fn has_error(&self) -> bool {
         match self {
             Ty::Error => true,
-            Ty::Array(t) => t.has_error(),
+            Ty::Array(t) | Ty::Opt(t) => t.has_error(),
             _ => false,
         }
+    }
+}
+
+/// The value carried by a failure with one of `errs`: the type itself if
+/// there is one, otherwise a union of them.
+pub fn error_of(errs: &[Ty]) -> Ty {
+    if errs.len() == 1 {
+        errs[0].clone()
+    } else {
+        Ty::Errs(errs.to_vec())
     }
 }
 
@@ -67,8 +90,10 @@ pub enum LocalKind {
     Param,
     Var,
     LoopVar,
-    /// Named by a `match` pattern.
+    /// Named by a `match` pattern or `if let`.
     Pattern,
+    /// The error named by `catch e =>`.
+    Caught,
 }
 
 #[derive(Clone, Debug)]
@@ -113,7 +138,9 @@ impl HType {
 pub struct HFn {
     pub name: String,
     pub params: Vec<LocalId>,
+    /// The ok value; with `errs`, the function can fail with one of them.
     pub ret: Ty,
+    pub errs: Option<Vec<Ty>>,
     pub locals: Vec<Local>,
     pub body: HBlock,
     pub line: usize,
@@ -122,8 +149,6 @@ pub struct HFn {
 #[derive(Clone, Debug, Default)]
 pub struct HBlock {
     pub stmts: Vec<HStmt>,
-    /// The block's value (function bodies only).
-    pub tail: Option<HExpr>,
     pub end_line: usize,
 }
 
@@ -147,6 +172,10 @@ pub enum HStmtKind {
     ForRange { var: Option<LocalId>, start: HExpr, end: HExpr, inclusive: bool, body: HBlock },
     ForArray { var: Option<LocalId>, arr: HExpr, body: HBlock },
     Return(Option<HExpr>),
+    /// Return an error (a value of one of the function's error types).
+    Raise(HExpr),
+    /// `if let x = optional { … } else { … }`
+    IfLet { local: LocalId, value: HExpr, then: HBlock, els: Option<HBlock> },
     Break,
     Continue,
 }
@@ -203,6 +232,10 @@ pub enum Builtin {
     IntAbs,
     FloatAbs,
     Sqrt,
+    /// `s.to_int()`: an `int?`.
+    StrToInt,
+    /// `panic(message)`: stops the program.
+    Panic,
 }
 
 #[derive(Clone, Debug)]
@@ -238,9 +271,24 @@ pub enum HExprKind {
     /// A sum type value: variant `tag` with every field, in source order.
     Variant { tag: usize, fields: Vec<(usize, HExpr)> },
     Match { scrut: Box<HExpr>, arms: Vec<HArm> },
+    /// `none`, of type `T?`.
+    None,
+    /// A T used where a `T?` is expected.
+    Some(Box<HExpr>),
+    /// `x?`, on a `T?` or a call that can fail.
+    Try(Box<HExpr>),
+    /// `x catch fallback`, on a `T?` or a call that can fail.
+    Catch { value: Box<HExpr>, bind: Option<LocalId>, handler: Box<HHandler> },
     Field(Box<HExpr>, usize),
     Index { arr: Box<HExpr>, index: Box<HExpr>, from_end: bool },
     IfElse(Box<HExpr>, Box<HExpr>, Box<HExpr>),
+}
+
+#[derive(Clone, Debug)]
+pub enum HHandler {
+    Value(HExpr),
+    /// `return`, `break`, `continue` or `panic(…)`: doesn't give a value.
+    Jump(HStmt),
 }
 
 #[derive(Clone, Debug)]
@@ -269,6 +317,12 @@ pub enum HPat {
     /// Variant `tag` (0 for a record), with patterns for the listed fields.
     Variant { tag: usize, fields: Vec<(usize, HPat)> },
     Or(Vec<HPat>),
+    /// Matches an absent `T?`.
+    None,
+    /// Matches a present `T?` whose value matches the inner pattern.
+    Some(Box<HPat>),
+    /// Matches an error union holding member `k`, matched by the inner pattern.
+    Member(usize, Box<HPat>),
 }
 
 #[derive(Clone, Debug)]

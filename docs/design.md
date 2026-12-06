@@ -43,7 +43,7 @@ fn area(s: Shape) -> float = match s {
 
 fn load(path: str) -> Config ! IoError | ParseError {
     text = fs.read(path)?
-    port = text.field("port")?.to_int()?
+    port = text.field("port")?.to_int() catch return ParseError(line: 1, msg: "port must be a number")
     Config(port: port, debug: port == 8080 and not is_prod())
 }
 
@@ -132,7 +132,7 @@ any order. Helix ADR 0027 learned that "when does a shadow take effect" splits e
 | `T?` | Optional. `none` is the absent value. |
 | `T ! E` | Result (§6). |
 | `fn(A) -> B` | Function. Every lambda has its own type and is specialized at the call (§7). |
-| `Never` | Type of `panic`/`exit`. It disappears when combined with another type, so `x ?? panic("…")` has `x`'s type. |
+| `Never` | Type of `panic`/`exit`. It disappears when combined with another type, so `x catch panic("…")` has `x`'s type. |
 
 **Numbers:** these are Helix's final rules, after its reversals.
 
@@ -227,8 +227,10 @@ fn status(code: int) -> str = match code {
 - A lowercase name in a pattern always makes a new binding, so it can't reuse a name that's
   already declared; comparing against a variable is a guard: `v if v == limit => …`.
 - Arms go one per line. A `{ block }` arm makes the `match` a statement.
-- Optionals unwrap with `if let u = find(id) { }`, `?.` or `??`.
-- `x == none` is a compile error with a fix: use `if let`, `??` or `match` (Helix ADR 0001's
+- Optionals unwrap with `if let u = find(id) { }`, `?`, `catch` or `match`. In a `match` on
+  a `T?`, `none` is the absent case and any other pattern (a binding too) matches a present
+  value.
+- `x == none` is a compile error with a fix: use `if let`, `catch` or `match` (Helix ADR 0001's
   "never `== missing`").
 
 **Indexing:**
@@ -250,21 +252,57 @@ type ParseError(line: int, msg: str)
 type IoError = NotFound(path: str) | Denied(path: str)
 
 fn read_port(path: str) -> int ! IoError | ParseError {
-    n = fs.read(path)?.trim().to_int()?
-    if n < 1 or n > 65535 { return ParseError(line: 1, msg: "port out of range") }
+    n = fs.read(path)?.trim().to_int() catch return ParseError(line: 1, msg: "not a number")
+    if n < 1 or n > 65535 {
+        return ParseError(line: 1, msg: "port out of range")
+    }
     n
 }
 
 port = read_port("app.conf") catch 8080
 port = read_port("app.conf") catch e => match e {
-    NotFound(_) => 8080
-    other       => panic("bad config: {other}")
+    NotFound => 8080
+    Denied => 8081
+    ParseError(line) => 8000 + line
 }
 ```
 
-- `-> T ! E1 | E2` names the error set. `-> T !` infers it, which is allowed only for
-  non-exported functions.
-- Ignoring a `T ! E` result is a compile error.
+**Two operators, for absence and failure alike.** `?` passes a `none` or an error up to the
+caller; `catch` handles it here. There is no `??`, `?.`, `unwrap` or `try`: `x ?? y` is
+`x catch y`, `a?.b` is `a?.b` inside a function that returns an optional, and an unwrap is
+`x catch panic("why it can't be absent")`, which says why.
+
+- **A failure can't be stored, passed on or forgotten.** A call that can fail must be
+  directly under `?` or `catch`; anything else is a compile error ("this can fail, so its
+  result must be handled"). So there is no result value to check twice, wrap, or drop.
+- **`catch` handlers:** a value (`catch 0`); a jump (`catch return E(…)`, `catch break`,
+  `catch continue`); `catch panic(…)`; or a `match` whose every arm returns. `catch e =>`
+  names the error.
+- **Errors are records or sum types.** A function returns one with `return E(…)`, or by
+  ending with a value of an error type. The ok type can't also be in the error set.
+- `-> T ! E1 | E2` names the error set; `-> ! E` fails with nothing to return. `-> T !`
+  infers the set from the body: every function is checked again until no set grows. (Once
+  modules exist, exported functions must name theirs.) An inferred set that stays empty is
+  an error: the `!` is wrong.
+- `?` passes up only what the function declares, and the message says what to add:
+  "`f` can't fail with X; add it: `-> T ! A | X`". A function that fails can't pass `none` up
+  (absence isn't an error); turn it into one: `x catch return Missing(…)`.
+- `catch e` on several errors gives a union; `match e` over it checks every member is
+  handled, like any `match`.
+- **Error-return trace.** `main` can be declared `-> ! E`. An error that reaches its end
+  prints `error: <value>`, then where it was returned and every `?` that passed it on, and
+  exits 1. The trace is written only when something fails, so the success path pays nothing.
+
+**Representation.** A function that can fail returns `struct { uint32_t tag; union { T ok;
+E err; } u; }` by value: no allocation, no unwinding, no boxing. Several errors are a tagged
+union, and `?` converts between sets with a switch. A `T?` is a tag and the value.
+
+**Why not the others' way.** Rust needs `From` impls or a boxed `dyn Error` to combine error
+types and has no trace without a crate; here sets combine and are inferred, and the trace is
+built in. Go's `if err != nil` is repeated at every call, errors can be ignored, and
+`errors.As` finds a type at run time; here `?` is one character, ignoring is a compile error,
+and `match` on the set is checked when compiling. Helix caught every runtime error as a
+string; here bugs still panic and only declared errors can be caught.
 
 **Bugs panic.** Out-of-bounds, overflow, `panic(msg)` and broken invariants stop the program
 (or the task) with file:line, plus a `help:` line when there's a known fix. A panic can't be
@@ -553,8 +591,18 @@ record is a type with one variant. A sum compiles to a `uint32_t` tag and a
 union of one struct per variant, and its descriptor (`FC_T_SUM`) lists the
 variants, so the runtime's release, retain, equality and printing handle
 both kinds through one helper (`fc_fields_of`). A `match` copies its
-scrutinee once and binds names as views into that copy.
-Next: `T?` and `T ! E`, built on sum types.
+scrutinee once and binds names as views into that copy (a variable that
+can't change is used as it is).
+
+`T?` and `T ! E` are done, as §6 describes. Optionals, error unions and
+results are C structs named on first use (`opt0_t`, `errs1_t`, `res2_t`);
+every type's release and retain are generated for that type, so dropping a
+value never walks a descriptor. On the error benchmark (200k inputs, 20%
+failing, errors passed up two levels, 50 rounds) fastc is 1.3× hand-written
+C with status codes, Rust is 0.8× (it doesn't check overflow or bounds) and
+Go is 8.9× (each error is a heap allocation, and `errors.As` is a run-time
+search).
+Next: tuples, maps and wordfreq.
 
 ## 16. Open questions
 

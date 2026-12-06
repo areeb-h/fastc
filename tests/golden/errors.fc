@@ -1,0 +1,88 @@
+# Errors: `-> T ! E`, `?`, `catch`, and inferred error sets.
+
+type ParseError(line: int, text: str)
+type TooBig(value: int, limit: int)
+type Io = NotFound(path: str) | Denied
+
+fn parse(line: int, text: str) -> int ! ParseError {
+    n = text.to_int() catch return ParseError(line: line, text: text)
+    n
+}
+
+fn limited(n: int, limit: int) -> int ! TooBig {
+    if n > limit {
+        return TooBig(value: n, limit: limit)
+    }
+    n
+}
+
+# The errors are inferred: ParseError | TooBig.
+fn total(lines: [str]) -> int ! {
+    mut sum = 0
+    for i in 0..lines.count() {
+        sum += limited(parse(i + 1, lines[i])?, 100)?
+    }
+    sum
+}
+
+fn open(path: str) -> str ! Io {
+    if path == "" {
+        return NotFound(path: "(empty)")
+    }
+    if path.count() > 8 {
+        return Denied
+    }
+    "data of {path}"
+}
+
+# Declared explicitly, so callers see the set at a glance.
+fn load(path: str) -> int ! Io | ParseError | TooBig {
+    text = open(path)?
+    total([text])?
+}
+
+fn explain(lines: [str]) -> str {
+    n = total(lines) catch e => match e {
+        ParseError(line, text) => { return "line {line}: '{text}' is not a number" }
+        TooBig(value, limit) => { return "{value} is over {limit}" }
+    }
+    "total {n}"
+}
+
+fn check(path: str) -> ! Io {
+    _ = open(path)?
+}
+
+fn main() {
+    print(explain(["1", "2", "3"]))
+    print(explain(["1", "two", "3"]))
+    print(explain(["50", "500"]))
+    print(total(["7"]) catch -1, total(["x"]) catch -1)
+
+    for p in ["a.txt", "", "much/too/long"] {
+        r = open(p) catch e => "failed: {e}"
+        print(r)
+    }
+    for p in ["ok", "secret/file"] {
+        check(p) catch e => print("check {p}: {e}")
+    }
+
+    mut kept: [int] = []
+    for s in ["4", "oops", "400", "6"] {
+        if s == "6" {
+            break
+        }
+        kept.push(limited(parse(0, s) catch continue, 10) catch 10)
+    }
+    print(kept)
+
+    for p in ["", "x"] {
+        n = load(p) catch e => match e {
+            NotFound => -1
+            Denied => -2
+            ParseError(line) => -10 - line
+            TooBig => -3
+        }
+        print(n)
+    }
+}

@@ -255,3 +255,21 @@ f64 fc_arr_sum_float(const FcArr *a) {
     }
     return s + c;
 }
+
+/* ---------------------------------------------------------------- errors */
+
+_Thread_local FcFrame fc_trace[FC_TRACE_MAX];
+_Thread_local usize fc_trace_len;
+
+void fc_trace_fail(const FcType *t, const void *err) {
+    fflush(stdout);
+    FcBuf b = { 0 };
+    fc_fmt(&b, t, err, NULL);
+    fprintf(stderr, "error: %.*s\n", (int)b.len, b.ptr ? b.ptr : "");
+    fc_buf_drop(&b);
+    usize kept = fc_trace_len < FC_TRACE_MAX ? fc_trace_len : FC_TRACE_MAX;
+    for (usize i = 0; i < kept; i++) fprintf(stderr, "  at %s:%d\n", fc_trace[i].file, fc_trace[i].line);
+    if (fc_trace_len > kept) fprintf(stderr, "  ... and %zu more\n", fc_trace_len - kept);
+    fflush(stderr);
+    _exit(1);
+}

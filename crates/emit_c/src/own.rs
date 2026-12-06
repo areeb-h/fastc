@@ -11,7 +11,7 @@ impl Gen<'_> {
     pub(crate) fn end_frame(&mut self) {
         let frame = self.frames.pop().unwrap();
         for (c, t) in frame.iter().rev() {
-            let r = release(t, c);
+            let r = self.release(t, c);
             self.line(r);
         }
     }
@@ -34,14 +34,14 @@ impl Gen<'_> {
             }
             unreachable!("owned temporary {} not found in any frame", v.c);
         }
-        retain(t, &v.c)
+        self.retain(t, &v.c)
     }
 
     pub(crate) fn release_scopes_from(&mut self, depth: usize) {
         let mut lines = Vec::new();
         for scope in self.scopes[depth..].iter().rev() {
             for (c, t) in scope.iter().rev() {
-                lines.push(release(t, c));
+                lines.push(self.release(t, c));
             }
         }
         for l in lines {
@@ -50,10 +50,14 @@ impl Gen<'_> {
     }
 
     pub(crate) fn release_all_frames(&mut self) {
+        self.release_frames_from(0);
+    }
+
+    pub(crate) fn release_frames_from(&mut self, depth: usize) {
         let mut lines = Vec::new();
-        for frame in self.frames.iter().rev() {
+        for frame in self.frames[depth..].iter().rev() {
             for (c, t) in frame.iter().rev() {
-                lines.push(release(t, c));
+                lines.push(self.release(t, c));
             }
         }
         for l in lines {
@@ -73,7 +77,7 @@ impl Gen<'_> {
 
     pub(crate) fn materialize(&mut self, t: &Ty, c: String, owned: bool) -> V {
         let n = self.tmp();
-        self.line(format!("{} {n} = {c};", ctype(t)));
+        self.line(format!("{} {n} = {c};", self.ctype(t)));
         if owned && t.needs_drop() {
             self.pend(&n, t);
         }

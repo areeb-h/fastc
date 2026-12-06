@@ -23,7 +23,6 @@ impl Checker<'_> {
         }
         if let Some(&idx) = self.fn_index.get(name) {
             let params: Vec<Ty> = self.sigs[idx].params.iter().map(|(_, t)| t.clone()).collect();
-            let ret = self.sigs[idx].ret.clone();
             if args.len() != params.len() {
                 let s = if params.len() == 1 { "" } else { "s" };
                 self.err(span, format!("`{name}` takes {} argument{s}, but {} {} given", params.len(), args.len(), if args.len() == 1 { "was" } else { "were" }), "");
@@ -35,10 +34,21 @@ impl Checker<'_> {
             let mut hargs = Vec::new();
             for (i, (a, p)) in args.iter().zip(&params).enumerate() {
                 let v = self.expr(cx, a, Some(p));
-                self.expect_ty(&v.ty, p, a.span, || format!("argument {} of `{name}`", i + 1));
-                hargs.push(v);
+                hargs.push(self.fit(v, p, a.span, || format!("argument {} of `{name}`", i + 1)));
             }
-            return (HExprKind::Call(idx, hargs), ret);
+            return (HExprKind::Call(idx, hargs), self.call_ty(idx));
+        }
+        if name == "panic" {
+            if args.len() != 1 {
+                self.err(span, "`panic` takes one message", "`panic(\"why it can't go on\")`");
+                for a in args {
+                    self.expr(cx, a, None);
+                }
+                return err;
+            }
+            let v = self.expr(cx, args[0], Some(&Ty::Str));
+            let v = self.fit(v, &Ty::Str, args[0].span, || "`panic` takes a message".into());
+            return (HExprKind::Builtin(Builtin::Panic, vec![v]), Ty::Unit);
         }
         if name == "print" {
             let mut hargs = Vec::new();
@@ -61,7 +71,7 @@ impl Checker<'_> {
             "str" | "string" | "String" | "toString" | "to_string" => "use interpolation: \"{x}\"".to_string(),
             _ => {
                 let mut cands: Vec<&str> = self.fn_index.keys().map(|s| s.as_str()).collect();
-                cands.push("print");
+                cands.extend(["print", "panic"]);
                 near_match(name, cands).map(|m| format!("did you mean `{m}`?")).unwrap_or_default()
             }
         };
@@ -96,6 +106,7 @@ impl Checker<'_> {
             (Ty::Array(t), "sum") if **t == Ty::Float => builtin(Builtin::SumFloat, Ty::Float),
             (Ty::Int, "to_float") => builtin(Builtin::IntToFloat, Ty::Float),
             (Ty::Float, "to_int") => builtin(Builtin::FloatToInt, Ty::Int),
+            (Ty::Str, "to_int") => builtin(Builtin::StrToInt, Ty::Opt(Box::new(Ty::Int))),
             (Ty::Int, "abs") => builtin(Builtin::IntAbs, Ty::Int),
             (Ty::Float, "abs") => builtin(Builtin::FloatAbs, Ty::Float),
             (Ty::Float, "sqrt") => builtin(Builtin::Sqrt, Ty::Float),
@@ -119,11 +130,9 @@ impl Checker<'_> {
                 let mut hargs = vec![r];
                 for (i, (a, p)) in args.iter().zip(&params[1..]).enumerate() {
                     let v = self.expr(cx, a, Some(p));
-                    self.expect_ty(&v.ty, p, a.span, || format!("argument {} of `{name}`", i + 2));
-                    hargs.push(v);
+                    hargs.push(self.fit(v, p, a.span, || format!("argument {} of `{name}`", i + 2)));
                 }
-                let ret = self.sigs[idx].ret.clone();
-                return (HExprKind::Call(idx, hargs), ret);
+                return (HExprKind::Call(idx, hargs), self.call_ty(idx));
             }
         }
         for a in args {
@@ -177,7 +186,7 @@ impl Checker<'_> {
                 return Some(err);
             }
             let v = self.expr(cx, &args[0], Some(&elem));
-            self.expect_ty(&v.ty, &elem, args[0].span, || "the array's element type".into());
+            let v = self.fit(v, &elem, args[0].span, || "the array's element type".into());
             return Some((HExprKind::Push(place, Box::new(v)), Ty::Unit));
         }
         if !args.is_empty() {
@@ -192,7 +201,7 @@ pub(crate) fn methods_of(t: &Ty) -> Vec<&'static str> {
     match t {
         Ty::Array(e) if **e == Ty::Int || **e == Ty::Float => vec!["count", "push", "pop", "sum"],
         Ty::Array(_) => vec!["count", "push", "pop"],
-        Ty::Str => vec!["count"],
+        Ty::Str => vec!["count", "to_int"],
         Ty::Int => vec!["abs", "to_float"],
         Ty::Float => vec!["abs", "sqrt", "to_int"],
         _ => vec![],

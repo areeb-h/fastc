@@ -2,50 +2,97 @@
 
 use super::*;
 
-pub(crate) fn ctype(t: &Ty) -> String {
-    match t {
-        Ty::Int => "int64_t".into(),
-        Ty::Float => "double".into(),
-        Ty::Bool => "bool".into(),
-        Ty::Str => "FcStr *".into(),
-        Ty::Array(_) => "FcArr *".into(),
-        Ty::Record(r) | Ty::Sum(r) => format!("{}_t", r.name),
-        Ty::Unit => "void".into(),
-        Ty::Error => unreachable!("error type reached codegen"),
+impl Gen<'_> {
+    pub(crate) fn ctype(&self, t: &Ty) -> String {
+        match t {
+            Ty::Int => "int64_t".into(),
+            Ty::Float => "double".into(),
+            Ty::Bool => "bool".into(),
+            Ty::Str => "FcStr *".into(),
+            Ty::Array(_) => "FcArr *".into(),
+            Ty::Record(r) | Ty::Sum(r) => format!("{}_t", r.name),
+            Ty::Opt(_) | Ty::Errs(_) | Ty::Fail(..) => format!("{}_t", self.anon(t)),
+            Ty::Unit => "void".into(),
+            Ty::Error => unreachable!("error type reached codegen"),
+        }
     }
-}
 
-pub(crate) fn zero(t: &Ty) -> String {
-    match t {
-        Ty::Int => "0".into(),
-        Ty::Float => "0.0".into(),
-        Ty::Bool => "false".into(),
-        Ty::Record(r) | Ty::Sum(r) => format!("{}_zero", r.name),
-        _ => "NULL".into(),
+    pub(crate) fn zero(&self, t: &Ty) -> String {
+        match t {
+            Ty::Int => "0".into(),
+            Ty::Float => "0.0".into(),
+            Ty::Bool => "false".into(),
+            Ty::Record(r) | Ty::Sum(r) => format!("{}_zero", r.name),
+            Ty::Opt(_) | Ty::Errs(_) => format!("{}_zero", self.anon(t)),
+            _ => "NULL".into(),
+        }
+    }
+
+    pub(crate) fn release(&self, t: &Ty, c: &str) -> String {
+        match t {
+            Ty::Str => format!("fc_str_release({c});"),
+            Ty::Array(_) => format!("fc_arr_release({c});"),
+            Ty::Record(r) | Ty::Sum(r) => format!("{}_rel({c});", r.name),
+            Ty::Opt(_) | Ty::Errs(_) => format!("{}_rel({c});", self.anon(t)),
+            _ => unreachable!(),
+        }
+    }
+
+    pub(crate) fn retain(&self, t: &Ty, c: &str) -> String {
+        match t {
+            Ty::Str => format!("fc_str_retain({c})"),
+            Ty::Array(_) => format!("fc_arr_retain({c})"),
+            Ty::Record(r) | Ty::Sum(r) => format!("{}_ret({c})", r.name),
+            Ty::Opt(_) | Ty::Errs(_) => format!("{}_ret({c})", self.anon(t)),
+            _ => unreachable!(),
+        }
+    }
+
+    pub(crate) fn compare(&self, op: Cmp, t: &Ty, a: &str, b: &str) -> String {
+        let sym = match op {
+            Cmp::Eq => "==",
+            Cmp::Ne => "!=",
+            Cmp::Lt => "<",
+            Cmp::Le => "<=",
+            Cmp::Gt => ">",
+            Cmp::Ge => ">=",
+        };
+        match t {
+            Ty::Int | Ty::Bool => format!("(({a}) {sym} ({b}))"),
+            Ty::Float => match op {
+                Cmp::Eq | Cmp::Ne => format!("(({a}) {sym} ({b}))"),
+                Cmp::Lt => format!("fc_flt({a}, {b}, FC_LOC)"),
+                Cmp::Le => format!("fc_fle({a}, {b}, FC_LOC)"),
+                Cmp::Gt => format!("fc_fgt({a}, {b}, FC_LOC)"),
+                Cmp::Ge => format!("fc_fge({a}, {b}, FC_LOC)"),
+            },
+            Ty::Str => match op {
+                Cmp::Eq => format!("fc_str_eq({a}, {b})"),
+                Cmp::Ne => format!("(!fc_str_eq({a}, {b}))"),
+                _ => format!("(fc_str_cmp({a}, {b}) {sym} 0)"),
+            },
+            Ty::Array(_) => match op {
+                Cmp::Eq => format!("fc_arr_eq({a}, {b})"),
+                _ => format!("(!fc_arr_eq({a}, {b}))"),
+            },
+            Ty::Record(_) | Ty::Sum(_) | Ty::Opt(_) | Ty::Errs(_) => {
+                let n = match t {
+                    Ty::Record(r) | Ty::Sum(r) => r.name.clone(),
+                    _ => self.anon(t),
+                };
+                match op {
+                    Cmp::Eq => format!("{n}_eq({a}, {b})"),
+                    _ => format!("(!{n}_eq({a}, {b}))"),
+                }
+            }
+            _ => unreachable!(),
+        }
     }
 }
 
 /// A record field's C name. The suffix keeps clear of C keywords and macros.
 pub(crate) fn field_c(name: &str) -> String {
     format!("{name}_")
-}
-
-pub(crate) fn release(t: &Ty, c: &str) -> String {
-    match t {
-        Ty::Str => format!("fc_str_release({c});"),
-        Ty::Array(_) => format!("fc_arr_release({c});"),
-        Ty::Record(r) | Ty::Sum(r) => format!("{}_rel({c});", r.name),
-        _ => unreachable!(),
-    }
-}
-
-pub(crate) fn retain(t: &Ty, c: &str) -> String {
-    match t {
-        Ty::Str => format!("fc_str_retain({c})"),
-        Ty::Array(_) => format!("fc_arr_retain({c})"),
-        Ty::Record(r) | Ty::Sum(r) => format!("{}_ret({c})", r.name),
-        _ => unreachable!(),
-    }
 }
 
 /// A C string literal; anything outside a conservative safe set is an octal escape.
@@ -87,6 +134,8 @@ pub(crate) fn c_float(v: f64) -> String {
 /// C names never collide because each kind has its own shape:
 /// - locals: `{name}_{id}`, always ending in `_{digits}`;
 /// - temporaries, string literals, array descriptors: `t3`, `s0`, `ty1`, with no `_`;
+/// - unnamed types: `opt0`, `errs1`, `res2`, with the kinds below (`opt0_t`,
+///   `opt0_rel`), lowercase where type names are uppercase;
 /// - functions, types and variants: `{name}_{kind}`, where the kind is a
 ///   fixed word (`fib_fn`, `Point_t`, `Point_ty`, `Point_zero`,
 ///   `Point_fields`, `Point_rel`, `Point_ret`, `Point_eq`, `Shape_variants`,
@@ -109,41 +158,6 @@ pub(crate) fn arith(op: Arith, a: &str, b: &str) -> String {
         Arith::FloatSub => format!("(({a}) - ({b}))"),
         Arith::FloatMul => format!("(({a}) * ({b}))"),
         Arith::FloatDiv => format!("(({a}) / ({b}))"),
-    }
-}
-
-pub(crate) fn compare(op: Cmp, t: &Ty, a: &str, b: &str) -> String {
-    let sym = match op {
-        Cmp::Eq => "==",
-        Cmp::Ne => "!=",
-        Cmp::Lt => "<",
-        Cmp::Le => "<=",
-        Cmp::Gt => ">",
-        Cmp::Ge => ">=",
-    };
-    match t {
-        Ty::Int | Ty::Bool => format!("(({a}) {sym} ({b}))"),
-        Ty::Float => match op {
-            Cmp::Eq | Cmp::Ne => format!("(({a}) {sym} ({b}))"),
-            Cmp::Lt => format!("fc_flt({a}, {b}, FC_LOC)"),
-            Cmp::Le => format!("fc_fle({a}, {b}, FC_LOC)"),
-            Cmp::Gt => format!("fc_fgt({a}, {b}, FC_LOC)"),
-            Cmp::Ge => format!("fc_fge({a}, {b}, FC_LOC)"),
-        },
-        Ty::Str => match op {
-            Cmp::Eq => format!("fc_str_eq({a}, {b})"),
-            Cmp::Ne => format!("(!fc_str_eq({a}, {b}))"),
-            _ => format!("(fc_str_cmp({a}, {b}) {sym} 0)"),
-        },
-        Ty::Array(_) => match op {
-            Cmp::Eq => format!("fc_arr_eq({a}, {b})"),
-            _ => format!("(!fc_arr_eq({a}, {b}))"),
-        },
-        Ty::Record(r) | Ty::Sum(r) => match op {
-            Cmp::Eq => format!("{}_eq({a}, {b})", r.name),
-            _ => format!("(!{}_eq({a}, {b}))", r.name),
-        },
-        _ => unreachable!(),
     }
 }
 

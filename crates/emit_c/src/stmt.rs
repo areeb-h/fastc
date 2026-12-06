@@ -9,6 +9,7 @@ impl Gen<'_> {
         self.local_mut = f.locals.iter().map(|l| l.mutable).collect();
         self.nonneg.clear();
         self.ret = f.ret.clone();
+        self.errs = f.errs.clone();
         self.temp = 0;
         self.scopes = vec![Vec::new()];
         self.frames.clear();
@@ -24,21 +25,13 @@ impl Gen<'_> {
         for s in &f.body.stmts {
             self.stmt(s);
         }
-        match &f.body.tail {
-            Some(tail) => {
-                self.src_line(f.body.end_line.max(f.line));
-                self.begin_frame();
-                let v = self.expr(tail);
-                let o = self.take(v, &tail.ty);
-                let r = self.tmp();
-                self.line(format!("{} {r} = {o};", ctype(&tail.ty)));
-                self.end_frame();
-                self.release_scopes_from(0);
-                self.line(format!("return {r};"));
-            }
-            None => {
-                self.src_line(f.body.end_line);
-                self.release_scopes_from(0);
+        let returned = matches!(f.body.stmts.last().map(|s| &s.kind), Some(HStmtKind::Return(_) | HStmtKind::Raise(_)));
+        if !returned {
+            self.src_line(f.body.end_line);
+            self.release_scopes_from(0);
+            if f.errs.is_some() && f.ret == Ty::Unit {
+                let ret = self.ret_ok(None);
+                self.line(ret);
             }
         }
         self.indent -= 1;
@@ -49,7 +42,7 @@ impl Gen<'_> {
     pub(crate) fn block(&mut self, b: &HBlock, loop_body: bool) {
         self.scopes.push(Vec::new());
         if loop_body {
-            self.loops.push(self.scopes.len() - 1);
+            self.loops.push((self.scopes.len() - 1, self.frames.len()));
         }
         self.indent += 1;
         for s in &b.stmts {
@@ -74,7 +67,7 @@ impl Gen<'_> {
                 let v = self.expr(value);
                 let o = self.take(v, &value.ty);
                 let name = self.names[*local].clone();
-                self.line(format!("{} {name} = {o};", ctype(&value.ty)));
+                self.line(format!("{} {name} = {o};", self.ctype(&value.ty)));
                 self.end_frame();
                 if value.ty.needs_drop() {
                     self.scopes.last_mut().unwrap().push((name, value.ty.clone()));
@@ -87,8 +80,8 @@ impl Gen<'_> {
                 let name = self.names[*local].clone();
                 if value.ty.needs_drop() {
                     let t = self.tmp();
-                    self.line(format!("{} {t} = {o};", ctype(&value.ty)));
-                    let r = release(&value.ty, &name);
+                    self.line(format!("{} {t} = {o};", self.ctype(&value.ty)));
+                    let r = self.release(&value.ty, &name);
                     self.line(r);
                     self.line(format!("{name} = {t};"));
                 } else {
@@ -199,7 +192,7 @@ impl Gen<'_> {
                         _ => unreachable!(),
                     };
                     let n = self.names[*id].clone();
-                    let ct = ctype(&elem);
+                    let ct = self.ctype(&elem);
                     self.line(format!("    {ct} {n} = (({ct} *){ta}->data)[{ti}];"));
                 }
                 self.block(body, true);
@@ -215,21 +208,27 @@ impl Gen<'_> {
                         let val = self.expr(v);
                         let o = self.take(val, &v.ty);
                         let r = self.tmp();
-                        self.line(format!("{} {r} = {o};", ctype(&v.ty)));
+                        self.line(format!("{} {r} = {o};", self.ctype(&v.ty)));
                         self.release_all_frames();
                         self.release_scopes_from(0);
-                        self.line(format!("return {r};"));
+                        let ret = self.ret_ok(Some(&r));
+                        self.line(ret);
                     }
                     None => {
                         self.release_all_frames();
                         self.release_scopes_from(0);
-                        self.line("return;");
+                        let ret = self.ret_ok(None);
+                        self.line(ret);
                     }
                 }
                 self.frames.pop();
             }
+            HStmtKind::Raise(v) => self.raise(v),
+            HStmtKind::IfLet { local, value, then, els } => self.if_let(*local, value, then, els.as_ref()),
             HStmtKind::Break | HStmtKind::Continue => {
-                let depth = *self.loops.last().expect("checker rejects break outside loops");
+                // A `catch` handler can break out in the middle of a statement.
+                let (depth, frames) = *self.loops.last().expect("checker rejects break outside loops");
+                self.release_frames_from(frames);
                 self.release_scopes_from(depth);
                 self.line(if matches!(s.kind, HStmtKind::Break) { "break;" } else { "continue;" });
             }

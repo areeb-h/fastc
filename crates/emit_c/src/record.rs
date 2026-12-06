@@ -1,6 +1,6 @@
-//! User types: C structs in dependency order, their runtime descriptors,
-//! typed wrappers so generated code never takes a value's address, and
-//! building values.
+//! User types: their runtime descriptors, typed wrappers so generated
+//! code never takes a value's address, and building values. Struct
+//! definitions are in `anon`, with the unnamed types.
 //!
 //! A record is a plain struct. A sum type is a `uint32_t tag` followed by a
 //! union with one struct per variant that has fields:
@@ -12,57 +12,8 @@
 use super::*;
 
 impl Gen<'_> {
-    /// Emits every type's struct definition and returns that text, which
-    /// goes before everything else. Descriptors and helpers go to `statics`.
-    pub(crate) fn types(&mut self) -> String {
-        let prog = self.prog;
-        let types = &prog.types;
-        let mut out = String::new();
-        for t in types {
-            let _ = writeln!(out, "typedef struct {0}_t {0}_t;", t.name);
-        }
-        // A struct must be complete before another holds it by value. The
-        // checker rejects cycles, so this order exists.
-        let mut done = vec![false; types.len()];
-        for id in 0..types.len() {
-            Self::define_struct(types, id, &mut done, &mut out);
-        }
-        for t in types {
-            let _ = writeln!(out, "static const FcType {0}_ty;\nstatic const __attribute__((unused)) {0}_t {0}_zero = {{ 0 }};", t.name);
-        }
-        for t in types {
-            self.describe(t);
-        }
-        out
-    }
-
-    fn define_struct(types: &[HType], id: usize, done: &mut [bool], out: &mut String) {
-        if done[id] {
-            return;
-        }
-        done[id] = true;
-        for v in &types[id].variants {
-            for (_, t) in &v.fields {
-                if let Ty::Record(r) | Ty::Sum(r) = t {
-                    Self::define_struct(types, r.id, done, out);
-                }
-            }
-        }
-        let t = &types[id];
-        let fields = |v: &HVariant| v.fields.iter().map(|(name, ty)| format!("{} {};", ctype(ty), field_c(name))).collect::<Vec<_>>().join(" ");
-        if !t.sum {
-            let _ = writeln!(out, "struct {}_t {{ {} }};", t.name, fields(&t.variants[0]));
-            return;
-        }
-        let members: Vec<String> = t.variants.iter().filter(|v| !v.fields.is_empty()).map(|v| format!("        struct {{ {} }} {}_v;", fields(v), v.name)).collect();
-        if members.is_empty() {
-            let _ = writeln!(out, "struct {}_t {{ uint32_t tag; }};", t.name);
-        } else {
-            let _ = writeln!(out, "struct {}_t {{\n    uint32_t tag;\n    union {{\n{}\n    }} u;\n}};", t.name, members.join("\n"));
-        }
-    }
-
-    fn describe(&mut self, t: &HType) {
+    /// A user type's runtime descriptor, helpers and constructors.
+    pub(crate) fn describe(&mut self, t: &HType) {
         let n = &t.name;
         for v in &t.variants {
             if v.fields.is_empty() {
@@ -84,15 +35,12 @@ impl Gen<'_> {
             format!(".kind = FC_T_REC, .nfields = {}, .fields = {}", t.variants[0].fields.len(), fields_of(&t.variants[0]))
         };
         let _ = writeln!(self.statics, "static const FcType {n}_ty = {{ {shape}, .name = \"{n}\", .size = sizeof({n}_t), .drop = {} }};", t.drop);
-        let _ = writeln!(
-            self.statics,
-            "static inline __attribute__((unused)) void {n}_rel({n}_t v) {{ fc_val_release(&{n}_ty, &v); }}\n\
-             static inline __attribute__((unused)) {n}_t {n}_ret({n}_t v) {{ fc_val_retain(&{n}_ty, &v); return v; }}\n\
-             static inline __attribute__((unused)) bool {n}_eq({n}_t a, {n}_t b) {{ return fc_val_eq(&{n}_ty, &a, &b); }}"
-        );
+        let id = self.prog.types.iter().position(|x| x.name == t.name).expect("a program type");
+        let r = TyRef { id, name: t.name.clone(), drop: t.drop };
+        self.helpers(&if t.sum { Ty::Sum(r) } else { Ty::Record(r) });
         if t.sum {
             for (tag, v) in t.variants.iter().enumerate() {
-                let params: Vec<String> = v.fields.iter().map(|(f, ty)| format!("{} {}", ctype(ty), field_c(f))).collect();
+                let params: Vec<String> = v.fields.iter().map(|(f, ty)| format!("{} {}", self.ctype(ty), field_c(f))).collect();
                 let params = if params.is_empty() { "void".to_string() } else { params.join(", ") };
                 let sets: String = v.fields.iter().map(|(f, _)| format!(" x.u.{}_v.{f} = {f};", v.name, f = field_c(f))).collect();
                 let _ = writeln!(
@@ -119,7 +67,7 @@ impl Gen<'_> {
                 let value = v.unwrap_or_else(|| {
                     let from = format!("({}).{}", base.as_ref().expect("checker requires every field").c, field_c(name));
                     if fty.needs_drop() {
-                        retain(fty, &from)
+                        self.retain(fty, &from)
                     } else {
                         from
                     }
@@ -147,7 +95,7 @@ impl Gen<'_> {
             let v = self.expr(x);
             let o = self.take(v, &x.ty);
             let t = self.tmp();
-            self.line(format!("{} {t} = {o};", ctype(&x.ty)));
+            self.line(format!("{} {t} = {o};", self.ctype(&x.ty)));
             vals[*fi] = Some(t);
         }
         vals

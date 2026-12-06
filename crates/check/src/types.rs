@@ -104,6 +104,7 @@ impl Checker<'_> {
     fn drops_syntactically(&self, t: &TypeExpr, drop: &[bool]) -> bool {
         match t {
             TypeExpr::Array(..) => true,
+            TypeExpr::Opt(inner, _) => self.drops_syntactically(inner, drop),
             TypeExpr::Name(n, _) => n == "str" || self.type_ids.get(n).is_some_and(|&id| drop[id]),
         }
     }
@@ -111,7 +112,7 @@ impl Checker<'_> {
     fn contains_by_value(&self, from: usize, target: usize, seen: &mut Vec<bool>) -> bool {
         for v in &self.types[from].variants {
             for (_, ty) in &v.fields {
-                if let Ty::Record(r) | Ty::Sum(r) = ty {
+                if let Ty::Record(r) | Ty::Sum(r) = by_value(ty) {
                     if r.id == target {
                         return true;
                     }
@@ -152,5 +153,14 @@ fn variants_of(t: &ast::TypeDecl) -> Vec<(String, Span, &[ast::Param])> {
     match &t.body {
         ast::TypeBody::Record(fields) => vec![(t.name.clone(), t.name_span, fields.as_slice())],
         ast::TypeBody::Sum(vs) => vs.iter().map(|v| (v.name.clone(), v.span, v.fields.as_slice())).collect(),
+    }
+}
+
+/// The type stored inline for a field of type `t`: an optional holds its
+/// value by value too.
+pub(crate) fn by_value(t: &Ty) -> &Ty {
+    match t {
+        Ty::Opt(inner) => by_value(inner),
+        _ => t,
     }
 }

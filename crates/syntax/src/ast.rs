@@ -37,7 +37,15 @@ pub struct FnDecl {
     pub name_span: Span,
     pub params: Vec<Param>,
     pub ret: Option<TypeExpr>,
+    /// `-> T ! E | F`: the errors it can fail with. Empty: inferred (`-> T !`).
+    pub fails: Option<Fails>,
     pub body: FnBody,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct Fails {
+    pub errs: Vec<TypeExpr>,
     pub span: Span,
 }
 
@@ -58,12 +66,14 @@ pub struct Param {
 pub enum TypeExpr {
     Name(String, Span),
     Array(Box<TypeExpr>, Span),
+    /// `T?`
+    Opt(Box<TypeExpr>, Span),
 }
 
 impl TypeExpr {
     pub fn span(&self) -> Span {
         match self {
-            TypeExpr::Name(_, s) | TypeExpr::Array(_, s) => *s,
+            TypeExpr::Name(_, s) | TypeExpr::Array(_, s) | TypeExpr::Opt(_, s) => *s,
         }
     }
 }
@@ -93,6 +103,8 @@ pub enum StmtKind {
     While { cond: Expr, body: Block },
     For { var: String, var_span: Span, iter: Expr, body: Block },
     Return(Option<Expr>),
+    /// `if let name = optional { … } else { … }`
+    IfLet { name: String, name_span: Span, value: Expr, then: Block, els: Option<Block> },
     Break,
     Continue,
 }
@@ -126,7 +138,20 @@ pub enum ExprKind {
     Field { base: Box<Expr>, name: String, name_span: Span },
     IfElse(Box<Expr>, Box<Expr>, Box<Expr>),
     Match { scrut: Box<Expr>, arms: Vec<Arm> },
+    None,
+    /// `x?`: an absent value or an error is passed up to the caller.
+    Try(Box<Expr>),
+    /// `x catch fallback` or `x catch e => fallback`.
+    Catch { value: Box<Expr>, bind: Option<(String, Span)>, handler: Box<Handler> },
     Error,
+}
+
+/// What `catch` does instead: give a value, or leave with `return`,
+/// `break` or `continue`.
+#[derive(Clone, Debug)]
+pub enum Handler {
+    Value(Expr),
+    Jump(Stmt),
 }
 
 /// `pattern if guard => body`
@@ -155,6 +180,8 @@ pub struct Pat {
 pub enum PatKind {
     /// `_`
     Wild,
+    /// `none`, for a `T?`.
+    None,
     /// A lowercase name: matches anything and names it.
     Bind(String),
     Int(i64),

@@ -230,6 +230,37 @@ static void test_sums(void) {
     fc_val_release(&note_t, &p);
 }
 
+/* An optional as the compiler lays it out: str? is a sum of `none` and
+ * an unnamed variant holding the value. */
+typedef struct { uint32_t tag; FcStr *v; } OptStr;
+static const FcField some_str_fields[] = { { NULL, offsetof(OptStr, v), &fc_t_str } };
+static const FcVariant opt_str_variants[] = { { "none", 0, NULL }, { NULL, 1, some_str_fields } };
+static const FcType opt_str_t = { .kind = FC_T_SUM, .name = "str?", .size = sizeof(OptStr),
+                                  .nvariants = 2, .variants = opt_str_variants, .drop = true };
+
+static void test_optionals(void) {
+    OptStr none = { 0 };
+    OptStr some = { 1, fc_str_new("a\"b", 3) };
+    CHECK(fmt_is(&opt_str_t, &none, NULL, "none"));
+    CHECK(fmt_is(&opt_str_t, &some, NULL, "a\"b"));
+    FcType arr_t = { .kind = FC_T_ARR, .elem = &opt_str_t, .drop = true };
+    FcArr *a = fc_arr_new(&opt_str_t, 0);
+    fc_arr_push(&a, &some);          /* moves `some` into the array */
+    fc_arr_push(&a, &none);
+    CHECK(fmt_is(&arr_t, &a, NULL, "[\"a\\\"b\", none]"));
+    fc_arr_release(a);
+
+    i64 v = 0;
+    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 3, "-42" }, &v) && v == -42);
+    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 19, "9223372036854775807" }, &v) && v == INT64_MAX);
+    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 20, "-9223372036854775808" }, &v) && v == INT64_MIN);
+    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 19, "9223372036854775808" }, &v));
+    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 0, "" }, &v));
+    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 1, "-" }, &v));
+    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 3, "1x2" }, &v));
+    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 3, " 12" }, &v));
+}
+
 int main(void) {
     fc_rt_init(true);
     RUN(test_panic);
@@ -238,6 +269,7 @@ int main(void) {
     RUN(test_arrays);
     RUN(test_records);
     RUN(test_sums);
+    RUN(test_optionals);
     printf("%d checks, %d failures\n", checks, failures);
     return fc_rt_finish(failures ? 1 : 0);
 }

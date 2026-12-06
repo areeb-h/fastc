@@ -7,7 +7,7 @@ impl Checker<'_> {
         cx.scopes.push(Vec::new());
         let stmts = b.stmts.iter().filter_map(|s| self.stmt(cx, s)).collect();
         self.pop_scope(cx);
-        HBlock { stmts, tail: None, end_line: self.line(Span::new(b.span.end as usize - 1, b.span.end as usize)) }
+        HBlock { stmts, end_line: self.line(Span::new(b.span.end as usize - 1, b.span.end as usize)) }
     }
 
     // ------------------------------------------------------------ statements
@@ -26,18 +26,21 @@ impl Checker<'_> {
                         let help = match l.kind {
                             LocalKind::Param => format!("parameters can't be changed; copy it first: `mut {name}2 = {name}`"),
                             LocalKind::LoopVar => "loop variables can't be changed; use a new name".to_string(),
-                            LocalKind::Pattern => format!("names from a pattern can't be changed; copy it first: `mut {name}2 = {name}`"),
+                            LocalKind::Pattern | LocalKind::Caught => format!("names from a pattern can't be changed; copy it first: `mut {name}2 = {name}`"),
                             LocalKind::Var => format!("to change it, declare it with `mut {name} = …`; for a new value, use a new name"),
                         };
                         self.err(*name_span, format!("`{name}` is immutable"), help);
                         return None;
                     }
                     let v = self.expr(cx, value, Some(&ty));
-                    self.expect_ty(&v.ty, &ty, value.span, || format!("`{name}` holds {}", ty.name()));
+                    let v = self.fit(v, &ty, value.span, || format!("`{name}` holds {}", ty.name()));
                     HStmtKind::Assign { local: id, value: v }
                 } else {
                     let v = self.expr(cx, value, None);
-                    let ty = self.bindable(&v, value.span)?;
+                    let Some(ty) = self.bindable(&v, value.span) else {
+                        self.declare_broken(cx, name, *name_span);
+                        return None;
+                    };
                     let id = self.declare(cx, name, *name_span, ty, LocalKind::Var, false);
                     HStmtKind::Let { local: id, value: v }
                 }
@@ -49,12 +52,15 @@ impl Checker<'_> {
                     return None;
                 }
                 let v = self.expr(cx, value, declared.as_ref());
-                let ty = match declared {
-                    Some(t) => {
-                        self.expect_ty(&v.ty, &t, value.span, || format!("`{name}` is declared as {}", t.name()));
-                        t
+                let (v, ty) = match declared {
+                    Some(t) => (self.fit(v, &t, value.span, || format!("`{name}` is declared as {}", t.name())), t),
+                    None => {
+                        let Some(ty) = self.bindable(&v, value.span) else {
+                            self.declare_broken(cx, name, *name_span);
+                            return None;
+                        };
+                        (v, ty)
                     }
-                    None => self.bindable(&v, value.span)?,
                 };
                 let id = self.declare(cx, name, *name_span, ty, LocalKind::Var, *mutable);
                 HStmtKind::Let { local: id, value: v }
@@ -68,7 +74,7 @@ impl Checker<'_> {
                     ast::Else::Block(b) => self.block(cx, b),
                     ast::Else::If(s) => {
                         let st = self.stmt(cx, s);
-                        HBlock { stmts: st.into_iter().collect(), tail: None, end_line: line }
+                        HBlock { stmts: st.into_iter().collect(), end_line: line }
                     }
                 });
                 HStmtKind::If { cond: c, then: t, els: e }
@@ -120,15 +126,7 @@ impl Checker<'_> {
             StmtKind::Return(value) => {
                 let ret = cx.ret.clone();
                 match value {
-                    Some(e) => {
-                        let v = self.expr(cx, e, Some(&ret));
-                        if ret == Ty::Unit {
-                            self.err(e.span, "this function doesn't return a value", "remove the value, or add `-> type` to the function");
-                        } else {
-                            self.expect_ty(&v.ty, &ret, e.span, || format!("the function returns {}", ret.name()));
-                        }
-                        HStmtKind::Return(Some(v))
-                    }
+                    Some(e) => self.returned(cx, e, false),
                     None => {
                         if ret != Ty::Unit && !ret.has_error() {
                             self.err(s.span, format!("`return` needs a value of type {}", ret.name()), "");
@@ -137,6 +135,7 @@ impl Checker<'_> {
                     }
                 }
             }
+            StmtKind::IfLet { name, name_span, value, then, els } => self.if_let(cx, name, *name_span, value, then, els.as_ref())?,
             StmtKind::Break | StmtKind::Continue => {
                 if cx.loops == 0 {
                     let w = if matches!(s.kind, StmtKind::Break) { "break" } else { "continue" };
@@ -165,6 +164,13 @@ impl Checker<'_> {
         }
     }
 
+    /// A name whose value had an error: declared anyway, so its uses don't
+    /// report "not defined" too.
+    fn declare_broken(&mut self, cx: &mut FnCx, name: &str, span: Span) {
+        let id = self.declare(cx, name, span, Ty::Error, LocalKind::Var, false);
+        cx.locals[id].used = true;
+    }
+
     /// `x op= v`, `xs[i] = v`, `p.field = v`, and deeper paths like `p.xs[i].y += 1`.
     pub(crate) fn assign(&mut self, cx: &mut FnCx, target: &Expr, op: Option<BinOp>, value: &Expr, line: usize) -> Option<HStmt> {
         let Some((place, slot_ty)) = self.place(cx, target) else {
@@ -188,7 +194,7 @@ impl Checker<'_> {
         let v = self.expr(cx, value, Some(&slot_ty));
         let kind = match op {
             None => {
-                self.expect_ty(&v.ty, &slot_ty, value.span, || format!("the target holds {}", slot_ty.name()));
+                let v = self.fit(v, &slot_ty, value.span, || format!("the target holds {}", slot_ty.name()));
                 if place.path.is_empty() {
                     HStmtKind::Assign { local: id, value: v }
                 } else {
@@ -240,6 +246,7 @@ fn root_span(e: &Expr) -> Span {
 pub(crate) fn block_returns(stmts: &[Stmt]) -> bool {
     match stmts.last().map(|s| &s.kind) {
         Some(StmtKind::Return(_)) => true,
+        Some(StmtKind::IfLet { then, els: Some(els), .. }) => block_returns(&then.stmts) && block_returns(&els.stmts),
         // Every arm returns; the checker makes sure the arms cover every value.
         Some(StmtKind::Expr(Expr { kind: ExprKind::Match { arms, .. }, .. })) => {
             arms.iter().all(|a| matches!(&a.body, ast::ArmBody::Block(b) if block_returns(&b.stmts)))

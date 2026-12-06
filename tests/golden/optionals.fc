@@ -1,0 +1,65 @@
+# Optional values: `T?`, `none`, `?`, `catch`, `if let` and `match`.
+
+type User(name: str, nick: str?)
+
+fn find(users: [User], name: str) -> User? {
+    for u in users {
+        if u.name == name {
+            return u
+        }
+    }
+    none
+}
+
+# `?` passes `none` up to a function that returns an optional too.
+fn nick_of(users: [User], name: str) -> str? {
+    u = find(users, name)?
+    u.nick
+}
+
+fn parse_sum(a: str, b: str) -> int? {
+    a.to_int()? + b.to_int()?
+}
+
+fn describe(n: int?) -> str = match n {
+    none => "nothing"
+    0 => "zero"
+    v if v < 0 => "negative {v}"
+    v => "positive {v}"
+}
+
+fn main() {
+    users = [User(name: "ada", nick: "countess"), User(name: "alan", nick: none)]
+    print(nick_of(users, "ada"))
+    print(nick_of(users, "alan"))
+    print(nick_of(users, "grace"))
+    print(nick_of(users, "alan") catch "(no nick)")
+
+    print(parse_sum("40", "2"), parse_sum("40", "two"))
+    print("12".to_int(), "-7".to_int(), "+3".to_int(), "".to_int(), "9223372036854775808".to_int())
+
+    for s in ["5", "0", "-3", "x"] {
+        print(describe(s.to_int()))
+    }
+
+    if let u = find(users, "alan") {
+        print("found {u.name}")
+    } else {
+        print("no alan")
+    }
+    if let u = find(users, "bob") {
+        print("found {u.name}")
+    } else {
+        print("no bob")
+    }
+
+    mut best: int? = none
+    for s in ["3", "x", "8", "1"] {
+        n = s.to_int() catch continue
+        if n > (best catch 0) {
+            best = n
+        }
+    }
+    print(best)
+    print([1, 2].count() == 2, users[1])
+}

@@ -1,0 +1,218 @@
+//! Absence and failure: `T?`, `T ! E`, `?`, `catch`, `if let`, and
+//! returning errors.
+//!
+//! A call that can fail has type `Fail`, which only `?` and `catch` accept,
+//! so an error can't be stored, passed along or forgotten. A function
+//! declared `-> T !` has its error set inferred: checking runs again until
+//! no set grows (see `check`).
+
+use super::*;
+use fastc_syntax::ast::Handler;
+
+impl Checker<'_> {
+    /// `v` where a `want` is expected: a T becomes a `T?` if that's what is
+    /// wanted; otherwise the types must match.
+    pub(crate) fn fit(&mut self, v: HExpr, want: &Ty, span: Span, ctx: impl FnOnce() -> String) -> HExpr {
+        if let Ty::Opt(inner) = want {
+            if v.ty == **inner {
+                return HExpr { kind: HExprKind::Some(Box::new(v)), ty: want.clone() };
+            }
+        }
+        self.expect_ty(&v.ty, want, span, ctx);
+        v
+    }
+
+    /// The type of a call to function `idx`: its result, or `Fail` if it can fail.
+    pub(crate) fn call_ty(&self, idx: usize) -> Ty {
+        let sig = &self.sigs[idx];
+        match &sig.errs {
+            Some(errs) => Ty::Fail(Box::new(sig.ret.clone()), errs.clone()),
+            None => sig.ret.clone(),
+        }
+    }
+
+    /// Lets the current function fail with `err`: already declared, or
+    /// added to an inferred set. Reports why not otherwise.
+    fn allow_error(&mut self, cx: &FnCx, err: &Ty, span: Span) -> bool {
+        let sig = &mut self.sigs[cx.index];
+        let fname = &self.fn_names[cx.index];
+        match &mut sig.errs {
+            Some(set) if set.contains(err) => true,
+            Some(set) if sig.infer => {
+                set.push(err.clone());
+                set.sort_by_key(type_id);
+                self.grew = true;
+                true
+            }
+            Some(set) => {
+                let mut all = set.clone();
+                all.push(err.clone());
+                all.sort_by_key(type_id);
+                let ok = if sig.ret == Ty::Unit { String::new() } else { format!("{} ", sig.ret.name()) };
+                let help = format!("add it: `-> {ok}! {}`, or handle it here with `catch`", Ty::Errs(all).name());
+                let msg = format!("`{fname}` can't fail with {}", err.name());
+                self.err(span, msg, help);
+                false
+            }
+            None => {
+                let ok = if sig.ret == Ty::Unit { String::new() } else { format!("{} ", sig.ret.name()) };
+                let help = format!("declare that it can fail: `-> {ok}! {}`, or `-> {ok}!` to infer the errors; or handle it here with `catch`", err.name());
+                let msg = format!("`{fname}` doesn't fail, so it can't pass on {}", err.name());
+                self.err(span, msg, help);
+                false
+            }
+        }
+    }
+
+    /// `return v`, or a function's last line (`tail`): an ok value, or an
+    /// error if the function can fail and `v` is a record or sum type other
+    /// than its result. The last line of a function with no value is just
+    /// a statement.
+    pub(crate) fn returned(&mut self, cx: &mut FnCx, e: &Expr, tail: bool) -> HStmtKind {
+        let ret = cx.ret.clone();
+        let v = self.expr(cx, e, Some(&ret));
+        let fails = self.sigs[cx.index].errs.is_some();
+        if fails && matches!(v.ty, Ty::Record(_) | Ty::Sum(_)) && v.ty != ret && Some(&v.ty) != inner_opt(&ret) {
+            let ty = v.ty.clone();
+            self.allow_error(cx, &ty, e.span);
+            return HStmtKind::Raise(v);
+        }
+        if ret == Ty::Unit && tail {
+            return HStmtKind::Expr(v);
+        }
+        if ret == Ty::Unit {
+            self.err(e.span, "this function doesn't return a value", "remove the value, or add `-> type` to the function");
+            return HStmtKind::Return(Some(v));
+        }
+        let name = self.fn_names[cx.index].clone();
+        let v = self.fit(v, &ret, e.span, || format!("`{name}` returns {}", ret.name()));
+        HStmtKind::Return(Some(v))
+    }
+
+    /// `x?`
+    pub(crate) fn try_expr(&mut self, cx: &mut FnCx, inner: &Expr, span: Span) -> (HExprKind, Ty) {
+        let v = self.expr_any(cx, inner, None);
+        let fname = self.fn_names[cx.index].clone();
+        let ty = match &v.ty {
+            Ty::Error => return (HExprKind::Int(0), Ty::Error),
+            Ty::Opt(t) => {
+                if !matches!(cx.ret, Ty::Opt(_)) {
+                    let help = if self.sigs[cx.index].errs.is_some() {
+                        "turn it into an error: `x catch return SomeError(…)`".to_string()
+                    } else {
+                        format!("handle it here with `catch`, `if let` or `match`, or make `{fname}` return a `T?`")
+                    };
+                    self.err(span, format!("`?` passes `none` up, but `{fname}` returns {}", cx.ret.name()), help);
+                    return (HExprKind::Int(0), Ty::Error);
+                }
+                (**t).clone()
+            }
+            Ty::Fail(ok, errs) => {
+                let (ok, errs) = ((**ok).clone(), errs.clone());
+                for e in &errs {
+                    if !self.allow_error(cx, e, span) {
+                        break;
+                    }
+                }
+                ok
+            }
+            other => {
+                self.err(span, format!("`?` needs a `T?` or a call that can fail; this is {}", other.name()), "remove the `?`");
+                return (HExprKind::Int(0), Ty::Error);
+            }
+        };
+        (HExprKind::Try(Box::new(v)), ty)
+    }
+
+    /// `x catch fallback` / `x catch e => fallback`
+    pub(crate) fn catch_expr(&mut self, cx: &mut FnCx, value: &Expr, bind: &Option<(String, Span)>, handler: &Handler, expected: Option<&Ty>) -> (HExprKind, Ty) {
+        let want = expected.map(|t| Ty::Opt(Box::new(t.clone())));
+        let v = self.expr_any(cx, value, want.as_ref());
+        let (ok, err) = match &v.ty {
+            Ty::Error => (Ty::Error, None),
+            Ty::Opt(t) => ((**t).clone(), None),
+            Ty::Fail(ok, errs) => ((**ok).clone(), Some(error_of(errs))),
+            other => {
+                self.err(value.span, format!("`catch` handles a `T?` or a call that can fail; this is {}", other.name()), "remove the `catch`");
+                (Ty::Error, None)
+            }
+        };
+        cx.scopes.push(Vec::new());
+        let bound = match (bind, &err) {
+            (Some((n, s)), Some(e)) => Some(self.declare(cx, n, *s, e.clone(), LocalKind::Caught, false)),
+            (Some((n, s)), None) => {
+                if !ok.has_error() {
+                    self.err(*s, format!("there is no error to name: `none` carries nothing, so `{n}` would be empty"), "write `catch fallback`");
+                }
+                None
+            }
+            (None, _) => None,
+        };
+        let h = match handler {
+            Handler::Jump(s) => self.stmt(cx, s).map(HHandler::Jump),
+            Handler::Value(e) if leaves(e) => {
+                let p = self.expr(cx, e, None);
+                Some(HHandler::Jump(HStmt { kind: HStmtKind::Expr(p), line: self.line(e.span) }))
+            }
+            Handler::Value(e) => {
+                let h = self.expr(cx, e, Some(&ok));
+                let h = self.fit(h, &ok, e.span, || "`catch` gives the value the expression would have".into());
+                Some(HHandler::Value(h))
+            }
+        };
+        self.pop_scope(cx);
+        match h {
+            Some(h) if !ok.has_error() => (HExprKind::Catch { value: Box::new(v), bind: bound, handler: Box::new(h) }, ok),
+            _ => (HExprKind::Int(0), Ty::Error),
+        }
+    }
+
+    /// `if let x = optional { … } else { … }`
+    pub(crate) fn if_let(&mut self, cx: &mut FnCx, name: &str, name_span: Span, value: &Expr, then: &ast::Block, els: Option<&ast::Block>) -> Option<HStmtKind> {
+        let v = self.expr(cx, value, None);
+        let inner = match &v.ty {
+            Ty::Opt(t) => (**t).clone(),
+            Ty::Error => Ty::Error,
+            other => {
+                self.err(value.span, format!("`if let` takes a `T?`; this is {}", other.name()), "use a plain `if`, or `x = …` to name it");
+                Ty::Error
+            }
+        };
+        if self.lookup(cx, name).is_some() {
+            self.err(name_span, format!("`{name}` is already declared"), "use a new name; fastc doesn't shadow bindings");
+        }
+        cx.scopes.push(Vec::new());
+        let local = self.declare(cx, name, name_span, inner, LocalKind::Pattern, false);
+        let t = self.block(cx, then);
+        self.pop_scope(cx);
+        let e = els.map(|b| self.block(cx, b));
+        if v.ty.has_error() || !matches!(v.ty, Ty::Opt(_)) {
+            return None;
+        }
+        Some(HStmtKind::IfLet { local, value: v, then: t, els: e })
+    }
+}
+
+fn type_id(t: &Ty) -> usize {
+    match t {
+        Ty::Record(r) | Ty::Sum(r) => r.id,
+        _ => usize::MAX,
+    }
+}
+
+fn inner_opt(t: &Ty) -> Option<&Ty> {
+    match t {
+        Ty::Opt(i) => Some(i),
+        _ => None,
+    }
+}
+
+/// A `catch` handler that leaves instead of giving a value: `panic(…)`,
+/// or a `match` whose every arm returns.
+fn leaves(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Call { name, .. } => name == "panic",
+        ExprKind::Match { .. } => block_returns(&[Stmt { kind: StmtKind::Expr(e.clone()), span: e.span }]),
+        _ => false,
+    }
+}
