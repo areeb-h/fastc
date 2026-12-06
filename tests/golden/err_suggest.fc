@@ -1,0 +1,6 @@
+fn main() {
+    xs = [1, 2]
+    print(xs.len())
+    println("hi")
+    print(xs.cout())
+}

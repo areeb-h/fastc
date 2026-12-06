@@ -1,0 +1,31 @@
+/*
+ * fastc/core.h — base types and the single panic path.
+ *
+ * Every failure in a fastc program, in generated code or inside the runtime,
+ * goes through fc_panic: "panic at FILE:LINE: message" on stderr, exit 101.
+ */
+#ifndef FASTC_CORE_H
+#define FASTC_CORE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+typedef int64_t  i64;
+typedef uint64_t u64;
+typedef size_t   usize;
+typedef double   f64;
+
+#define FC_LOC __FILE__, __LINE__
+
+_Noreturn void fc_panic(const char *file, int line, const char *fmt, ...)
+    __attribute__((format(printf, 3, 4), cold));
+
+/* a * b for sizes; panics instead of wrapping. */
+static inline usize fc_mul_size(usize a, usize b) {
+    usize r;
+    if (__builtin_mul_overflow(a, b, &r)) fc_panic(FC_LOC, "size overflow: %zu * %zu", a, b);
+    return r;
+}
+
+#endif

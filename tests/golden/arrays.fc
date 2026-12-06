@@ -1,0 +1,39 @@
+fn total(xs: [int]) -> int {
+    mut s = 0
+    for x in xs {
+        s += x
+    }
+    s
+}
+
+fn main() {
+    mut xs = [3, 1, 4]
+    xs.push(1)
+    xs.push(5)
+    print(xs, xs.count(), xs.sum(), total(xs))
+    print(xs[0], xs[-1], xs[-2])
+    xs[1] = 10
+    xs[2] += 100
+    print(xs)
+    last = xs.pop()
+    print(last, xs)
+
+    # value semantics: a copy never sees later changes
+    mut a = [1, 2]
+    b = a
+    a.push(3)
+    print(a, b)
+
+    mut grid: [[int]] = []
+    grid.push([1, 2])
+    grid.push([3])
+    print(grid, grid[1][0])
+
+    mut names: [str] = []
+    names.push("ada")
+    names.push("grace")
+    mut copy = names
+    copy[0] = "alan"
+    print(names, copy)
+    print([1, 2] == [1, 2], [1.5].sum(), [[1], [2]] == [[1], [3]])
+}

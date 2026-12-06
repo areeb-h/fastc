@@ -1,0 +1,414 @@
+//! Tokens.
+//!
+//! Newlines end statements, except inside `(` / `[`, and except before a line
+//! that starts with `.` (top-to-bottom method chains).
+//! Spellings from other languages (`&&`, `!`, `;`, `===`, `++`) are refused
+//! where they're written, with the fix — and lexed as the right token so
+//! parsing continues.
+
+use crate::diag::{Diagnostic, Span};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Tok {
+    Int(i64),
+    Float(f64),
+    Str(Vec<StrPiece>),
+    Ident(String),
+    Kw(Kw),
+    Sym(Sym),
+    Newline,
+    Eof,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum StrPiece {
+    Lit(String),
+    /// Source text of an interpolation hole, and its byte offset in the file.
+    Hole { src: String, offset: usize },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kw {
+    Fn, Mut, If, Then, Else, While, For, In, Return, Break, Continue, True, False, And, Or, Not,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sym {
+    LParen, RParen, LBracket, RBracket, LBrace, RBrace,
+    Comma, Dot, DotDot, DotDotEq, Colon, Arrow, FatArrow,
+    Eq, EqEq, NotEq, Lt, Le, Gt, Ge,
+    Plus, Minus, Star, Slash, SlashSlash, Percent,
+    PlusEq, MinusEq, StarEq, SlashEq,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Token {
+    pub tok: Tok,
+    pub span: Span,
+}
+
+pub fn keyword(s: &str) -> Option<Kw> {
+    Some(match s {
+        "fn" => Kw::Fn,
+        "mut" => Kw::Mut,
+        "if" => Kw::If,
+        "then" => Kw::Then,
+        "else" => Kw::Else,
+        "while" => Kw::While,
+        "for" => Kw::For,
+        "in" => Kw::In,
+        "return" => Kw::Return,
+        "break" => Kw::Break,
+        "continue" => Kw::Continue,
+        "true" => Kw::True,
+        "false" => Kw::False,
+        "and" => Kw::And,
+        "or" => Kw::Or,
+        "not" => Kw::Not,
+        _ => return None,
+    })
+}
+
+struct Lexer<'a> {
+    src: &'a str,
+    bytes: &'a [u8],
+    pos: usize,
+    base: usize,
+    toks: Vec<Token>,
+    diags: Vec<Diagnostic>,
+    delims: Vec<u8>,
+}
+
+/// Lex `src`; `base` is the byte offset of `src` within its file (for holes).
+pub fn lex(src: &str, base: usize) -> (Vec<Token>, Vec<Diagnostic>) {
+    let mut lx = Lexer { src, bytes: src.as_bytes(), pos: 0, base, toks: Vec::new(), diags: Vec::new(), delims: Vec::new() };
+    lx.run();
+    (lx.toks, lx.diags)
+}
+
+impl<'a> Lexer<'a> {
+    fn span(&self, start: usize, end: usize) -> Span {
+        Span::new(self.base + start, self.base + end)
+    }
+
+    fn push(&mut self, tok: Tok, start: usize) {
+        let span = self.span(start, self.pos);
+        self.toks.push(Token { tok, span });
+    }
+
+    fn err(&mut self, start: usize, end: usize, msg: &str, help: &str) {
+        let d = Diagnostic::new(self.span(start, end), msg).help(help);
+        self.diags.push(d);
+    }
+
+    fn peek(&self, off: usize) -> u8 {
+        *self.bytes.get(self.pos + off).unwrap_or(&0)
+    }
+
+    fn newline(&mut self, start: usize) {
+        if matches!(self.delims.last(), Some(b'(') | Some(b'[')) {
+            return;
+        }
+        // A following line starting with `.` (but not `..`) continues this one.
+        let mut p = self.pos;
+        while p < self.bytes.len() && matches!(self.bytes[p], b' ' | b'\t' | b'\r' | b'\n') {
+            p += 1;
+        }
+        if p < self.bytes.len() && self.bytes[p] == b'.' && self.bytes.get(p + 1) != Some(&b'.') {
+            return;
+        }
+        if matches!(self.toks.last(), Some(Token { tok: Tok::Newline, .. }) | None) {
+            return;
+        }
+        let span = self.span(start, start + 1);
+        self.toks.push(Token { tok: Tok::Newline, span });
+    }
+
+    fn run(&mut self) {
+        while self.pos < self.bytes.len() {
+            let start = self.pos;
+            let c = self.bytes[self.pos];
+            match c {
+                b' ' | b'\t' | b'\r' => self.pos += 1,
+                b'\n' => {
+                    self.pos += 1;
+                    self.newline(start);
+                }
+                b'#' => {
+                    while self.pos < self.bytes.len() && self.bytes[self.pos] != b'\n' {
+                        self.pos += 1;
+                    }
+                }
+                b'0'..=b'9' => self.number(),
+                b'"' => self.string(),
+                c if c == b'_' || c.is_ascii_alphabetic() => {
+                    while self.pos < self.bytes.len() && (self.bytes[self.pos] == b'_' || self.bytes[self.pos].is_ascii_alphanumeric()) {
+                        self.pos += 1;
+                    }
+                    let word = &self.src[start..self.pos];
+                    let tok = match keyword(word) {
+                        Some(k) => Tok::Kw(k),
+                        None => Tok::Ident(word.to_string()),
+                    };
+                    self.push(tok, start);
+                }
+                _ => self.symbol(),
+            }
+        }
+        let end = self.bytes.len();
+        if !matches!(self.toks.last(), Some(Token { tok: Tok::Newline, .. }) | None) {
+            let span = self.span(end, end);
+            self.toks.push(Token { tok: Tok::Newline, span });
+        }
+        let span = self.span(end, end);
+        self.toks.push(Token { tok: Tok::Eof, span });
+    }
+
+    fn number(&mut self) {
+        let start = self.pos;
+        let digits = |lx: &mut Lexer| {
+            while lx.pos < lx.bytes.len() && (lx.bytes[lx.pos].is_ascii_digit() || lx.bytes[lx.pos] == b'_') {
+                lx.pos += 1;
+            }
+        };
+        digits(self);
+        let mut is_float = false;
+        if self.peek(0) == b'.' && self.peek(1).is_ascii_digit() {
+            is_float = true;
+            self.pos += 1;
+            digits(self);
+        }
+        if matches!(self.peek(0), b'e' | b'E')
+            && (self.peek(1).is_ascii_digit() || (matches!(self.peek(1), b'+' | b'-') && self.peek(2).is_ascii_digit()))
+        {
+            is_float = true;
+            self.pos += 2;
+            digits(self);
+        }
+        let text: String = self.src[start..self.pos].chars().filter(|&c| c != '_').collect();
+        if is_float {
+            let v = text.parse::<f64>().unwrap_or(0.0);
+            self.push(Tok::Float(v), start);
+        } else {
+            match text.parse::<i64>() {
+                Ok(v) => self.push(Tok::Int(v), start),
+                Err(_) => {
+                    self.err(start, self.pos, "integer literal is too large for int", "the largest int is 9223372036854775807");
+                    self.push(Tok::Int(0), start);
+                }
+            }
+        }
+    }
+
+    fn string(&mut self) {
+        let start = self.pos;
+        if self.src[self.pos..].starts_with("\"\"\"") {
+            // Raw string: no escapes, no interpolation, may span lines.
+            self.pos += 3;
+            match self.src[self.pos..].find("\"\"\"") {
+                Some(i) => {
+                    let text = self.src[self.pos..self.pos + i].to_string();
+                    self.pos += i + 3;
+                    self.push(Tok::Str(vec![StrPiece::Lit(text)]), start);
+                }
+                None => {
+                    self.pos = self.bytes.len();
+                    self.err(start, start + 3, "unterminated raw string", "close it with `\"\"\"`");
+                    self.push(Tok::Str(vec![]), start);
+                }
+            }
+            return;
+        }
+        self.pos += 1;
+        let mut pieces = Vec::new();
+        let mut lit = String::new();
+        loop {
+            if self.pos >= self.bytes.len() || self.bytes[self.pos] == b'\n' {
+                self.err(start, start + 1, "unterminated string", "close it with `\"` on the same line, or use a raw string `\"\"\"…\"\"\"`");
+                break;
+            }
+            let c = self.bytes[self.pos];
+            match c {
+                b'"' => {
+                    self.pos += 1;
+                    break;
+                }
+                b'\\' => {
+                    let esc = self.peek(1);
+                    let ch = match esc {
+                        b'n' => Some('\n'),
+                        b't' => Some('\t'),
+                        b'r' => Some('\r'),
+                        b'0' => Some('\0'),
+                        b'\\' => Some('\\'),
+                        b'"' => Some('"'),
+                        _ => None,
+                    };
+                    match ch {
+                        Some(ch) => lit.push(ch),
+                        None => self.err(self.pos, self.pos + 2, "unknown escape sequence", "valid escapes: \\n \\t \\r \\0 \\\\ \\\"; write `{{` or `}}` for a brace"),
+                    }
+                    self.pos += 2;
+                }
+                b'{' if self.peek(1) == b'{' => {
+                    lit.push('{');
+                    self.pos += 2;
+                }
+                b'}' if self.peek(1) == b'}' => {
+                    lit.push('}');
+                    self.pos += 2;
+                }
+                b'{' => {
+                    let hole_start = self.pos + 1;
+                    let mut depth = 1;
+                    let mut p = hole_start;
+                    while p < self.bytes.len() && self.bytes[p] != b'\n' {
+                        match self.bytes[p] {
+                            b'{' => depth += 1,
+                            b'}' => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    break;
+                                }
+                            }
+                            b'"' => {
+                                // skip a nested string literal
+                                p += 1;
+                                while p < self.bytes.len() && self.bytes[p] != b'"' && self.bytes[p] != b'\n' {
+                                    if self.bytes[p] == b'\\' {
+                                        p += 1;
+                                    }
+                                    p += 1;
+                                }
+                            }
+                            _ => {}
+                        }
+                        p += 1;
+                    }
+                    if depth != 0 {
+                        self.err(self.pos, self.pos + 1, "unclosed `{` in string", "close the interpolation with `}`, or write `{{` for a literal brace");
+                        self.pos = p;
+                        continue;
+                    }
+                    if !lit.is_empty() {
+                        pieces.push(StrPiece::Lit(std::mem::take(&mut lit)));
+                    }
+                    pieces.push(StrPiece::Hole { src: self.src[hole_start..p].to_string(), offset: self.base + hole_start });
+                    self.pos = p + 1;
+                }
+                b'}' => {
+                    self.err(self.pos, self.pos + 1, "unmatched `}` in string", "write `}}` for a literal brace");
+                    self.pos += 1;
+                }
+                _ => {
+                    let ch = self.src[self.pos..].chars().next().unwrap();
+                    lit.push(ch);
+                    self.pos += ch.len_utf8();
+                }
+            }
+        }
+        if !lit.is_empty() || pieces.is_empty() {
+            pieces.push(StrPiece::Lit(lit));
+        }
+        self.push(Tok::Str(pieces), start);
+    }
+
+    fn symbol(&mut self) {
+        use Sym::*;
+        let start = self.pos;
+        let rest = &self.src[self.pos..];
+        let table: &[(&str, Option<Sym>)] = &[
+            ("..=", Some(DotDotEq)),
+            ("===", None),
+            ("!==", None),
+            ("->", Some(Arrow)),
+            ("=>", Some(FatArrow)),
+            ("==", Some(EqEq)),
+            ("!=", Some(NotEq)),
+            ("<=", Some(Le)),
+            (">=", Some(Ge)),
+            ("//", Some(SlashSlash)),
+            ("+=", Some(PlusEq)),
+            ("-=", Some(MinusEq)),
+            ("*=", Some(StarEq)),
+            ("/=", Some(SlashEq)),
+            ("..", Some(DotDot)),
+            ("&&", None),
+            ("||", None),
+            ("++", None),
+            ("--", None),
+            ("(", Some(LParen)),
+            (")", Some(RParen)),
+            ("[", Some(LBracket)),
+            ("]", Some(RBracket)),
+            ("{", Some(LBrace)),
+            ("}", Some(RBrace)),
+            (",", Some(Comma)),
+            (".", Some(Dot)),
+            (":", Some(Colon)),
+            ("=", Some(Eq)),
+            ("<", Some(Lt)),
+            (">", Some(Gt)),
+            ("+", Some(Plus)),
+            ("-", Some(Minus)),
+            ("*", Some(Star)),
+            ("/", Some(Slash)),
+            ("%", Some(Percent)),
+            ("!", None),
+            (";", None),
+        ];
+        for (text, sym) in table {
+            if !rest.starts_with(text) {
+                continue;
+            }
+            self.pos += text.len();
+            let end = self.pos;
+            match sym {
+                Some(s) => {
+                    match s {
+                        LParen => self.delims.push(b'('),
+                        LBracket => self.delims.push(b'['),
+                        LBrace => self.delims.push(b'{'),
+                        RParen | RBracket | RBrace => {
+                            self.delims.pop();
+                        }
+                        _ => {}
+                    }
+                    self.push(Tok::Sym(*s), start);
+                }
+                None => {
+                    let (msg, help, tok) = match *text {
+                        "===" => ("`===` is not an operator in fastc", "use `==`: equality is always strict", Some(Tok::Sym(EqEq))),
+                        "!==" => ("`!==` is not an operator in fastc", "use `!=`", Some(Tok::Sym(NotEq))),
+                        "&&" => ("`&&` is not an operator in fastc", "use `and`", Some(Tok::Kw(Kw::And))),
+                        "||" => ("`||` is not an operator in fastc", "use `or`", Some(Tok::Kw(Kw::Or))),
+                        "!" => ("`!` is not an operator in fastc", "use `not`", Some(Tok::Kw(Kw::Not))),
+                        "++" => ("`++` is not an operator in fastc", "use `x += 1`", None),
+                        "--" => ("`--` is not an operator in fastc", "use `x -= 1`", None),
+                        ";" => ("fastc doesn't use semicolons", "end the statement with a new line", Some(Tok::Newline)),
+                        _ => unreachable!(),
+                    };
+                    self.err(start, end, msg, help);
+                    if let Some(t) = tok {
+                        if t == Tok::Newline {
+                            self.newline(start);
+                        } else {
+                            self.push(t, start);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        let ch = rest.chars().next().unwrap();
+        self.pos += ch.len_utf8();
+        let help = match ch {
+            '\'' => "strings use double quotes: \"text\"",
+            '&' | '|' | '^' | '~' => "bitwise operators aren't in fastc yet",
+            '`' => "use \"…{expr}…\" for interpolation",
+            '?' => "`?` comes with errors and optionals (milestone 2)",
+            _ => "",
+        };
+        self.err(start, self.pos, &format!("unexpected character `{ch}`"), help);
+    }
+}

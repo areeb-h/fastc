@@ -1,0 +1,7 @@
+fn main() {
+    mut total = 0
+    for i in 0..300000000 {
+        total += i % 7 * (i % 3)
+    }
+    print(total)
+}

@@ -1,0 +1,13 @@
+fn main() {
+    print(7 + 3, 7 - 3, 7 * 3)
+    print(7 / 2)
+    print(7 // 2, -7 // 2, 7 % 3, -7 % 3)
+    print(1.5 + 2.25)
+    print(0.1 + 0.2)
+    print(10.0 / 4.0)
+    print(2.0.sqrt())
+    print((-5).abs(), (-2.5).abs())
+    print(3.to_float(), 3.99.to_int(), (-3.99).to_int())
+    print(1.0 / 0.0, -1.0 / 0.0)
+    print(1e21, 1e-7, 100.0, 0.0001, 123456.5, -0.0)
+}

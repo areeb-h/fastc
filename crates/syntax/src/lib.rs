@@ -1,0 +1,75 @@
+//! fastc syntax: diagnostics, lexer, parser and formatter.
+
+pub mod ast;
+pub mod diag;
+pub mod fmt;
+pub mod lexer;
+pub mod parser;
+
+pub use diag::{Diagnostic, SourceFile, Span};
+pub use parser::parse;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lexer::{lex, Tok};
+
+    fn toks(src: &str) -> Vec<Tok> {
+        lex(src, 0).0.into_iter().map(|t| t.tok).collect()
+    }
+
+    #[test]
+    fn newlines_inside_parens_are_ignored() {
+        assert_eq!(toks("f(1,\n2)\n").iter().filter(|t| **t == Tok::Newline).count(), 1);
+    }
+
+    #[test]
+    fn dot_continuation_joins_lines() {
+        assert_eq!(toks("xs\n  .count()\n").iter().filter(|t| **t == Tok::Newline).count(), 1);
+    }
+
+    #[test]
+    fn other_language_operators_are_refused_with_fix() {
+        let (_, diags) = lex("a && b", 0);
+        assert_eq!(diags[0].help.as_deref(), Some("use `and`"));
+    }
+
+    #[test]
+    fn interpolation_holes_and_specs() {
+        let (prog, diags) = parse("fn main() {\n    print(\"{x:>6} {{ok}}\")\n}\n");
+        assert!(diags.is_empty(), "{diags:?}");
+        assert_eq!(prog.fns.len(), 1);
+    }
+
+    #[test]
+    fn chained_comparison_is_an_error() {
+        let (_, diags) = parse("fn main() {\n    x = 1 < 2 < 3\n}\n");
+        assert!(diags.iter().any(|d| d.message.contains("chained")), "{diags:?}");
+    }
+
+    #[test]
+    fn fmt_reindents_and_is_idempotent() {
+        let src = "fn main() {\nx = 1\n   if x > 0 {\nprint(x)\n}\n\n\n\n}\n";
+        let once = fmt::format(src);
+        assert_eq!(once, "fn main() {\n    x = 1\n    if x > 0 {\n        print(x)\n    }\n\n}\n");
+        assert_eq!(fmt::format(&once), once);
+    }
+
+    /// The property the formatter promises: tokens never change.
+    #[test]
+    fn fmt_preserves_tokens_on_every_golden_file() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/golden");
+        let mut checked = 0;
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "fc") {
+                let src = std::fs::read_to_string(&path).unwrap();
+                let out = fmt::format(&src);
+                assert_eq!(toks(&src), toks(&out), "fmt changed tokens of {}", path.display());
+                assert_eq!(fmt::format(&out), out, "fmt is not idempotent on {}", path.display());
+                checked += 1;
+            }
+        }
+        assert!(checked > 0, "no golden files found");
+    }
+}

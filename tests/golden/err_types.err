@@ -1,0 +1,5 @@
+can't mix int and float in `+`
+help: convert the int: `x.to_float()`
+strings don't support `+`
+a condition must be a bool, found int
+help: compare explicitly, like `x != 0`

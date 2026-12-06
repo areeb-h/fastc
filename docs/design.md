@@ -470,6 +470,33 @@ Helix built these after being burned. We start with them:
 8. **Release notes are a program**: each claim in them is executed before tagging.
 9. Benchmarks have a single source of truth for numbers. Docs quote it and nothing else.
 
+### Code hygiene: where Helix's code got messy, and the rule that stops it here
+
+Measured on Helix at v0.14.0-18 (120k lines of Rust in 153 files, one crate):
+
+| In Helix | Rule here | Enforced by |
+|---|---|---|
+| Three engines that must agree. The tests assert "engines disagree" or "tree-walker and VM disagree" ~80 times, and also check that their error messages match. | One engine (generated C), so there is nothing to keep in sync. | Architecture (§12) |
+| `main.rs` is 4,404 lines with 79 functions (CLI, doc rendering, JIT explain, packages, Python). Six more files are over 3,500 lines. | No source file over 1,000 lines. Split by concern before adding. | `gate.sh` |
+| 56 dependencies and 127 `cfg(feature)` sites. The build is a different program per feature set. | The compiler uses only `std`. The runtime uses only libc. No feature flags. | `gate.sh` (Cargo.lock) |
+| 29 `HELIX_*` environment variables (`NOJIT`, `NOVM`, `DF_ENGINE`, `BOX`, `FOLD_DUMP`, …) silently change behaviour. | Three settings (`CC`, `FASTC_CACHE`, `FASTC_STRICT`), all listed in `fastc help`. A new one needs a reason in this doc. | `gate.sh` |
+| Comments as changelogs: 749 "ADR n", "used to" or "was X s" references in `src/`. 25–33% of the big files are comments, and benchmark essays live in source headers. | Code comments say what the code does and why. History goes in git and ADRs, and numbers go in one benchmark file. | Review |
+| Errors are raised in each engine separately. 17 tests exist only to catch "error-message divergence" between them. | One panic function, `fc_panic`: one format, exit 101, used by generated code and by the runtime itself (out of memory, tracker). | `runtime/tests` checks the exit status of every panic path |
+
+The first version of this repo already had problems of the same kind. All are fixed:
+
+- **Two products in one directory.** `runtime/` carried the earlier general-purpose C
+  library (arenas, maps, vectors, `Result`, `let`/`var` macros), which the compiler never used.
+  It now holds only what generated code calls. The old library is preserved in git at
+  `7d29464`.
+- **Two panic paths.** Runtime-internal failures went through a second function that
+  `abort()`ed (exit 134), while language panics exited 101. Now there is one, `fc_panic`.
+- **Debug checks that slowed down with program size.** Every free walked the tracker's whole
+  live list. Now the header sits at a fixed offset, so each check is O(1).
+- **Unprefixed names.** `Allocator`, `heap`, `min`, `panic`, `let`… would have collided with
+  user C code once `extern` arrives (M4). Every runtime name now starts with `fc_`/`Fc`/`FC_`,
+  apart from the `i64`/`u64`/`usize`/`f64` typedefs.
+
 ## 14. Left behind from Helix, and why
 
 | Helix feature | Decision |
@@ -494,6 +521,15 @@ Helix built these after being burned. We start with them:
 | **M4: scale** | modules, packages, user generics, `extern`/`export`, effects inference, `doc`/`describe`/`search` | A real program using SQLite through `extern`; `fastc effects` correct on examples |
 | **M5: concurrency** | `spawn`, `par for`, channels, shared marking | TSan clean; parallel kernels beat single-threaded C on wall time *and* report CPU |
 
+**M1 status (2026-12-06):** scope done, and the gate is green: 19 goldens
+(debug + release, gcc + clang, `-Werror`), leak and ASan gates, and sabotage
+runs showing the gates fail when ownership is broken. Benchmarks: loop 1.00×,
+sieve 2.3×, fib 3.1×. **fib misses the 1.2× exit check.** The cause is the
+checked `+` blocking gcc's recursion-to-loop rewrite. Unchecked `+` matches C,
+so meeting the target means either loosening the target for checked
+arithmetic or finding cheaper overflow checks. This is listed as an open
+question.
+
 ## 16. Open questions
 
 1. **Name**: keep `fastc` or rename?
@@ -501,3 +537,6 @@ Helix built these after being burned. We start with them:
    clearer for newcomers but surprising to C programmers. Keep it?
 3. **Relation to Helix**: a separate language, or eventually Helix's compiled backend? The
    overlapping syntax makes the second possible.
+4. **fib benchmark vs checked arithmetic**: M1's fib is 3.1× C because the overflow check on
+   `+` blocks gcc's recursion rewrite. Either relax the M1 target for checked code, or look
+   for a cheaper check (e.g. widen to 128-bit and test once per function).

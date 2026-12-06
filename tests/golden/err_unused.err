@@ -1,0 +1,2 @@
+error: `x` is never used
+help: remove it, or rename it to `_x` to keep it

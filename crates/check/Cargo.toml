@@ -1,0 +1,7 @@
+[package]
+name = "fastc_check"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+fastc_syntax = { path = "../syntax" }

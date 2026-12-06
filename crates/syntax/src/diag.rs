@@ -1,0 +1,167 @@
+//! Source files, spans and diagnostics.
+//!
+//! Format: an `error:` line, a `-->` location,
+//! the source line with a caret, and at most one `help:` line. No help line
+//! at all when there is no hint — a bare `help:` is worse than silence.
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Span {
+    pub start: u32,
+    pub end: u32,
+}
+
+impl Span {
+    pub fn new(start: usize, end: usize) -> Span {
+        Span { start: start as u32, end: end as u32 }
+    }
+    pub fn to(self, other: Span) -> Span {
+        Span { start: self.start.min(other.start), end: self.end.max(other.end) }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Diagnostic {
+    pub message: String,
+    pub span: Span,
+    pub help: Option<String>,
+}
+
+impl Diagnostic {
+    pub fn new(span: Span, message: impl Into<String>) -> Diagnostic {
+        Diagnostic { message: message.into(), span, help: None }
+    }
+    pub fn help(mut self, help: impl Into<String>) -> Diagnostic {
+        let h = help.into();
+        self.help = if h.is_empty() { None } else { Some(h) };
+        self
+    }
+}
+
+pub struct SourceFile {
+    pub path: String,
+    pub text: String,
+    line_starts: Vec<usize>,
+}
+
+impl SourceFile {
+    pub fn new(path: impl Into<String>, text: impl Into<String>) -> SourceFile {
+        let text = text.into();
+        let mut line_starts = vec![0];
+        for (i, b) in text.bytes().enumerate() {
+            if b == b'\n' {
+                line_starts.push(i + 1);
+            }
+        }
+        SourceFile { path: path.into(), text, line_starts }
+    }
+
+    /// 1-based line and column (column counted in characters).
+    pub fn line_col(&self, pos: u32) -> (usize, usize) {
+        let pos = (pos as usize).min(self.text.len());
+        let line = match self.line_starts.binary_search(&pos) {
+            Ok(i) => i,
+            Err(i) => i - 1,
+        };
+        let start = self.line_starts[line];
+        let col = self.text[start..pos].chars().count() + 1;
+        (line + 1, col)
+    }
+
+    pub fn line_text(&self, line: usize) -> &str {
+        let start = self.line_starts[line - 1];
+        let end = self.line_starts.get(line).copied().unwrap_or(self.text.len());
+        self.text[start..end].trim_end_matches(['\n', '\r'])
+    }
+
+    pub fn line_of(&self, pos: u32) -> usize {
+        self.line_col(pos).0
+    }
+
+    pub fn render(&self, d: &Diagnostic) -> String {
+        let (line, col) = self.line_col(d.span.start);
+        let text = self.line_text(line);
+        let gutter = line.to_string();
+        let pad = " ".repeat(gutter.len());
+        let (end_line, end_col) = self.line_col(d.span.end.max(d.span.start + 1));
+        let width = if end_line == line && end_col > col { end_col - col } else { 1 };
+        let caret_pad: String = text.chars().take(col - 1).map(|c| if c == '\t' { '\t' } else { ' ' }).collect();
+        let mut out = format!(
+            "error: {}\n{pad}--> {}:{line}:{col}\n{gutter} | {text}\n{pad} | {caret_pad}{}\n",
+            d.message,
+            self.path,
+            "^".repeat(width)
+        );
+        if let Some(h) = &d.help {
+            out.push_str(&format!("help: {h}\n"));
+        }
+        out
+    }
+
+    pub fn to_json(&self, diags: &[Diagnostic]) -> String {
+        let mut out = String::from("[");
+        for (i, d) in diags.iter().enumerate() {
+            let (line, col) = self.line_col(d.span.start);
+            let (end_line, end_col) = self.line_col(d.span.end);
+            if i > 0 {
+                out.push(',');
+            }
+            out.push_str(&format!(
+                "{{\"file\":{},\"line\":{line},\"col\":{col},\"end_line\":{end_line},\"end_col\":{end_col},\"message\":{},\"help\":{}}}",
+                json_str(&self.path),
+                json_str(&d.message),
+                d.help.as_deref().map(json_str).unwrap_or_else(|| "null".into())
+            ));
+        }
+        out.push(']');
+        out
+    }
+}
+
+pub fn json_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Levenshtein distance, for "did you mean" suggestions.
+pub fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().flat_map(|c| c.to_lowercase()).collect();
+    let b: Vec<char> = b.chars().flat_map(|c| c.to_lowercase()).collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for i in 1..=a.len() {
+        let mut cur = vec![i; b.len() + 1];
+        for j in 1..=b.len() {
+            let cost = if a[i - 1] == b[j - 1] { 0 } else { 1 };
+            cur[j] = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + cost);
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+/// The unique candidate within one edit of `name`, or None.
+/// No fallback: a wrong suggestion is worse than none.
+pub fn near_match<'a>(name: &str, candidates: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    let mut found: Option<&str> = None;
+    for c in candidates {
+        if c != name && edit_distance(name, c) <= 1 && name.len() > 1 {
+            if found.is_some_and(|f| f != c) {
+                return None;
+            }
+            found = Some(c);
+        }
+    }
+    found
+}

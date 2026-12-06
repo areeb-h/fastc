@@ -1,0 +1,3 @@
+error: `count` is immutable
+err_immutable.fc:3:5
+help: to change it, declare it with `mut count = …`; for a new value, use a new name

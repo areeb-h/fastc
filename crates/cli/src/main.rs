@@ -1,0 +1,452 @@
+//! The `fastc` binary: compiler, runner, checker and formatter in one.
+
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::process::{exit, Command};
+use std::{env, fs};
+
+use fastc_syntax::{fmt, parse, SourceFile};
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The C runtime, embedded so the binary is the whole toolchain.
+const RUNTIME: &[(&str, &str)] = &[
+    ("include/fastc/core.h", include_str!("../../../runtime/include/fastc/core.h")),
+    ("include/fastc/alloc.h", include_str!("../../../runtime/include/fastc/alloc.h")),
+    ("include/fastc/rt.h", include_str!("../../../runtime/include/fastc/rt.h")),
+    ("src/alloc.c", include_str!("../../../runtime/src/alloc.c")),
+    ("src/rt.c", include_str!("../../../runtime/src/rt.c")),
+    ("src/fmt.c", include_str!("../../../runtime/src/fmt.c")),
+];
+
+const HELP: &str = "\
+fastc — a readable language that compiles to C
+
+usage:
+  fastc run <file> [--debug] [args…]   compile (cached) and run
+  fastc build <file> [-o out] [--debug] compile to a native binary
+  fastc check <file> [--json]           type-check without compiling
+  fastc fmt <file>… [--check]           format in place (or just check)
+  fastc explain-c <file>                print the generated C
+  fastc version
+
+--debug builds with AddressSanitizer, UBSan and the leak tracker.
+Environment: CC (C compiler, default `cc`), FASTC_CACHE (cache directory),
+FASTC_STRICT=1 (compile generated C with -Wall -Wextra -Werror).
+";
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Mode {
+    Release,
+    Debug,
+}
+
+fn main() {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let Some(cmd) = args.first() else {
+        eprint!("{HELP}");
+        exit(2);
+    };
+    let rest = &args[1..];
+    let code = match cmd.as_str() {
+        "run" => cmd_run(rest),
+        "build" => cmd_build(rest),
+        "check" => cmd_check(rest),
+        "fmt" => cmd_fmt(rest),
+        "explain-c" => cmd_explain(rest),
+        "version" | "--version" | "-V" => {
+            println!("fastc {VERSION}");
+            0
+        }
+        "help" | "--help" | "-h" => {
+            print!("{HELP}");
+            0
+        }
+        other => {
+            let hint = if Path::new(other).exists() || Path::new(&format!("{other}.fc")).exists() {
+                format!("\nhelp: to run it: fastc run {other}")
+            } else {
+                String::new()
+            };
+            eprintln!("error: unknown command `{other}`{hint}\n");
+            eprint!("{HELP}");
+            2
+        }
+    };
+    exit(code);
+}
+
+// ---------------------------------------------------------------- commands
+
+fn cmd_run(args: &[String]) -> i32 {
+    let mut debug = false;
+    let mut file = None;
+    let mut prog_args = Vec::new();
+    for a in args {
+        if file.is_none() && a == "--debug" {
+            debug = true;
+        } else if file.is_none() {
+            file = Some(a.clone());
+        } else {
+            prog_args.push(a.clone());
+        }
+    }
+    let Some(file) = file else {
+        eprintln!("error: `fastc run` needs a file\nhelp: fastc run app.fc");
+        return 2;
+    };
+    let mode = if debug { Mode::Debug } else { Mode::Release };
+    let (path, src) = match read_source(&file) {
+        Ok(x) => x,
+        Err(code) => return code,
+    };
+    // The cache key is the generated C itself (plus everything that turns it
+    // into a binary), so a changed compiler can never reuse a stale binary.
+    let sf = SourceFile::new(path.clone(), src);
+    let prog = match front_end(&sf) {
+        Ok(p) => p,
+        Err(d) => {
+            report(&sf, &d);
+            return 1;
+        }
+    };
+    let c = fastc_emit_c::emit(&prog, &path);
+    let key = hash_of(&(c.as_str(), mode, runtime_hash(), cc(), cflags(mode)));
+    let bin = cache_dir().join("bin").join(format!("{key:016x}"));
+    if !bin.exists() {
+        if let Err(code) = build_c(&c, mode, &bin) {
+            return code;
+        }
+    }
+    exec(&bin, &prog_args)
+}
+
+fn cmd_build(args: &[String]) -> i32 {
+    let mut debug = false;
+    let mut out = None;
+    let mut file = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--debug" => debug = true,
+            "-o" => out = it.next().cloned(),
+            _ if file.is_none() => file = Some(a.clone()),
+            _ => {
+                eprintln!("error: unexpected argument `{a}`");
+                return 2;
+            }
+        }
+    }
+    let Some(file) = file else {
+        eprintln!("error: `fastc build` needs a file\nhelp: fastc build app.fc -o app");
+        return 2;
+    };
+    let (path, src) = match read_source(&file) {
+        Ok(x) => x,
+        Err(code) => return code,
+    };
+    let out = out.unwrap_or_else(|| {
+        Path::new(&path)
+            .with_extension("")
+            .to_string_lossy()
+            .into_owned()
+    });
+    let mode = if debug { Mode::Debug } else { Mode::Release };
+    match compile(&path, &src, mode, Path::new(&out)) {
+        Ok(()) => 0,
+        Err(code) => code,
+    }
+}
+
+fn cmd_check(args: &[String]) -> i32 {
+    let json = args.iter().any(|a| a == "--json");
+    let Some(file) = args.iter().find(|a| !a.starts_with("--")) else {
+        eprintln!("error: `fastc check` needs a file");
+        return 2;
+    };
+    let (path, src) = match read_source(file) {
+        Ok(x) => x,
+        Err(code) => return code,
+    };
+    let sf = SourceFile::new(path, src);
+    let diags = match front_end(&sf) {
+        Ok(_) => Vec::new(),
+        Err(d) => d,
+    };
+    if json {
+        println!("{}", sf.to_json(&diags));
+    } else {
+        report(&sf, &diags);
+    }
+    if diags.is_empty() {
+        0
+    } else {
+        1
+    }
+}
+
+fn cmd_fmt(args: &[String]) -> i32 {
+    let check_only = args.iter().any(|a| a == "--check");
+    let files: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
+    if files.is_empty() {
+        eprintln!("error: `fastc fmt` needs at least one file");
+        return 2;
+    }
+    let mut code = 0;
+    for f in files {
+        let (path, src) = match read_source(f) {
+            Ok(x) => x,
+            Err(c) => return c,
+        };
+        let out = fmt::format(&src);
+        if out != src {
+            if check_only {
+                println!("{path}: would be reformatted");
+                code = 1;
+            } else if let Err(e) = fs::write(&path, out) {
+                eprintln!("error: can't write {path}: {e}");
+                return 1;
+            }
+        }
+    }
+    code
+}
+
+fn cmd_explain(args: &[String]) -> i32 {
+    let Some(file) = args.first() else {
+        eprintln!("error: `fastc explain-c` needs a file");
+        return 2;
+    };
+    let (path, src) = match read_source(file) {
+        Ok(x) => x,
+        Err(code) => return code,
+    };
+    let sf = SourceFile::new(path.clone(), src);
+    match front_end(&sf) {
+        Ok(prog) => {
+            print!("{}", fastc_emit_c::emit(&prog, &path));
+            0
+        }
+        Err(d) => {
+            report(&sf, &d);
+            1
+        }
+    }
+}
+
+// ---------------------------------------------------------------- pipeline
+
+/// `app` finds `app.fc`; the extension is appended, never substituted.
+fn read_source(file: &str) -> Result<(String, String), i32> {
+    let path = if Path::new(file).exists() || file.ends_with(".fc") {
+        file.to_string()
+    } else {
+        format!("{file}.fc")
+    };
+    match fs::read_to_string(&path) {
+        Ok(src) => Ok((path, src)),
+        Err(e) => {
+            eprintln!("error: can't read {path}: {e}");
+            Err(1)
+        }
+    }
+}
+
+fn front_end(sf: &SourceFile) -> Result<fastc_check::hir::HProgram, Vec<fastc_syntax::Diagnostic>> {
+    let (ast, diags) = parse(&sf.text);
+    if !diags.is_empty() {
+        return Err(diags);
+    }
+    fastc_check::check(&ast, sf)
+}
+
+fn report(sf: &SourceFile, diags: &[fastc_syntax::Diagnostic]) {
+    for d in diags.iter().take(30) {
+        eprintln!("{}", sf.render(d));
+    }
+    if diags.len() > 30 {
+        eprintln!("… and {} more errors", diags.len() - 30);
+    }
+}
+
+fn compile(path: &str, src: &str, mode: Mode, out: &Path) -> Result<(), i32> {
+    let sf = SourceFile::new(path, src);
+    let prog = match front_end(&sf) {
+        Ok(p) => p,
+        Err(d) => {
+            report(&sf, &d);
+            return Err(1);
+        }
+    };
+    let c = fastc_emit_c::emit(&prog, path);
+    build_c(&c, mode, out)
+}
+
+fn build_c(c: &str, mode: Mode, out: &Path) -> Result<(), i32> {
+    let objs = runtime_objects(mode).map_err(|e| {
+        eprintln!("error: building the runtime failed:\n{e}");
+        1
+    })?;
+    if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
+        let _ = fs::create_dir_all(dir);
+    }
+    let c_path = cache_dir().join("c").join(format!("{:016x}.c", hash_of(c)));
+    write_atomic(&c_path, c.as_bytes()).map_err(|e| {
+        eprintln!("error: {e}");
+        1
+    })?;
+    let tmp_out = out.with_extension(format!("tmp{}", std::process::id()));
+    let mut cmd = Command::new(cc());
+    cmd.args(cflags(mode))
+        .arg("-I")
+        .arg(runtime_dir().join("include"))
+        .arg(&c_path);
+    cmd.args(&objs).arg("-lm").arg("-o").arg(&tmp_out);
+    let output = cmd.output().map_err(|e| {
+        eprintln!(
+            "error: can't run the C compiler `{}`: {e}\nhelp: install gcc or clang, or set CC",
+            cc()
+        );
+        1
+    })?;
+    if !output.status.success() {
+        eprintln!("error: the C compiler rejected the generated code (this is a fastc bug)");
+        eprintln!("{}", String::from_utf8_lossy(&output.stderr));
+        eprintln!("generated C: {}", c_path.display());
+        let _ = fs::remove_file(&tmp_out);
+        return Err(1);
+    }
+    fs::rename(&tmp_out, out).map_err(|e| {
+        eprintln!("error: can't write {}: {e}", out.display());
+        1
+    })?;
+    Ok(())
+}
+
+fn exec(bin: &Path, args: &[String]) -> i32 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let err = Command::new(bin).args(args).exec();
+        eprintln!("error: can't run {}: {err}", bin.display());
+        1
+    }
+    #[cfg(not(unix))]
+    {
+        match Command::new(bin).args(args).status() {
+            Ok(s) => s.code().unwrap_or(1),
+            Err(e) => {
+                eprintln!("error: can't run {}: {e}", bin.display());
+                1
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- runtime & cache
+
+fn cc() -> String {
+    env::var("CC").unwrap_or_else(|_| "cc".into())
+}
+
+fn strict() -> bool {
+    env::var("FASTC_STRICT").is_ok_and(|v| v == "1")
+}
+
+fn cflags(mode: Mode) -> Vec<&'static str> {
+    let mut f = vec!["-std=gnu11"];
+    match mode {
+        Mode::Release => f.extend(["-O2"]),
+        Mode::Debug => f.extend([
+            "-O0",
+            "-g",
+            "-fsanitize=address,undefined",
+            "-fno-sanitize-recover=all",
+            "-fno-omit-frame-pointer",
+            "-DFC_DEBUG",
+        ]),
+    }
+    if strict() {
+        f.extend(["-Wall", "-Wextra", "-Werror"]);
+    }
+    f
+}
+
+fn hash_of<T: Hash + ?Sized>(v: &T) -> u64 {
+    let mut h = DefaultHasher::new();
+    v.hash(&mut h);
+    h.finish()
+}
+
+fn runtime_hash() -> u64 {
+    hash_of(RUNTIME)
+}
+
+fn cache_dir() -> PathBuf {
+    if let Ok(d) = env::var("FASTC_CACHE") {
+        return PathBuf::from(d);
+    }
+    if let Ok(d) = env::var("XDG_CACHE_HOME") {
+        return PathBuf::from(d).join("fastc");
+    }
+    match env::var("HOME") {
+        Ok(h) => PathBuf::from(h).join(".cache").join("fastc"),
+        Err(_) => env::temp_dir().join("fastc-cache"),
+    }
+}
+
+fn runtime_dir() -> PathBuf {
+    cache_dir().join(format!("rt-{:016x}", runtime_hash()))
+}
+
+fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    if let Some(d) = path.parent() {
+        fs::create_dir_all(d)?;
+    }
+    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    fs::write(&tmp, data)?;
+    fs::rename(&tmp, path)
+}
+
+/// Unpack the embedded runtime once and compile it once per mode.
+fn runtime_objects(mode: Mode) -> Result<Vec<PathBuf>, String> {
+    let dir = runtime_dir();
+    for (rel, text) in RUNTIME {
+        let p = dir.join(rel);
+        if !p.exists() {
+            write_atomic(&p, text.as_bytes()).map_err(|e| e.to_string())?;
+        }
+    }
+    let flags = cflags(mode);
+    let obj_dir = dir.join(format!("obj-{:016x}", hash_of(&(flags.clone(), cc()))));
+    let mut objs = Vec::new();
+    for (rel, _) in RUNTIME.iter().filter(|(r, _)| r.ends_with(".c")) {
+        let name = Path::new(rel)
+            .file_stem()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let obj = obj_dir.join(format!("{name}.o"));
+        if !obj.exists() {
+            fs::create_dir_all(&obj_dir).map_err(|e| e.to_string())?;
+            let tmp = obj.with_extension(format!("tmp{}", std::process::id()));
+            let out = Command::new(cc())
+                .args(&flags)
+                .arg("-I")
+                .arg(dir.join("include"))
+                .arg("-c")
+                .arg(dir.join(rel))
+                .arg("-o")
+                .arg(&tmp)
+                .output()
+                .map_err(|e| format!("can't run `{}`: {e}", cc()))?;
+            if !out.status.success() {
+                return Err(String::from_utf8_lossy(&out.stderr).into_owned());
+            }
+            fs::rename(&tmp, &obj).map_err(|e| e.to_string())?;
+        }
+        objs.push(obj);
+    }
+    Ok(objs)
+}

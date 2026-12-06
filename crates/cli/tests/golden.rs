@@ -1,0 +1,169 @@
+//! Golden tests: every `tests/golden/NAME.fc` is compiled and run.
+//!
+//! Expectations are written by hand, never copied from the compiler:
+//!   NAME.out     exact stdout
+//!   NAME.code    expected exit status (default 0)
+//!   NAME.stderr  lines that must appear on stderr (otherwise stderr must be empty)
+//!   NAME.err     compile-error test: `fastc check` must fail and print each line
+//!
+//! Each program runs twice: a debug build (AddressSanitizer + UBSan + leak
+//! tracker, generated C compiled with -Wall -Wextra -Werror) and a release
+//! build at -O2. Both must match the same expectations.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap()
+}
+
+fn fastc(args: &[&str], strict: bool) -> Output {
+    let root = root();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastc"));
+    cmd.current_dir(&root)
+        .env("FASTC_CACHE", root.join("target/fastc-test-cache"))
+        .args(args);
+    if strict {
+        cmd.env("FASTC_STRICT", "1");
+    }
+    // A hung program fails the test instead of hanging the suite.
+    let mut child = cmd
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("failed to run fastc");
+    let (mut so, mut se) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let out_t = std::thread::spawn(move || {
+        let mut b = Vec::new();
+        std::io::Read::read_to_end(&mut so, &mut b).ok();
+        b
+    });
+    let err_t = std::thread::spawn(move || {
+        let mut b = Vec::new();
+        std::io::Read::read_to_end(&mut se, &mut b).ok();
+        b
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let status = loop {
+        if let Some(st) = child.try_wait().unwrap() {
+            break st;
+        }
+        if std::time::Instant::now() > deadline {
+            child.kill().ok();
+            panic!("fastc {} timed out after 60s", args.join(" "));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    Output {
+        status,
+        stdout: out_t.join().unwrap(),
+        stderr: err_t.join().unwrap(),
+    }
+}
+
+fn read(p: &Path) -> Option<String> {
+    std::fs::read_to_string(p).ok()
+}
+
+#[test]
+fn golden() {
+    let dir = root().join("tests/golden");
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| {
+            let p = e.unwrap().path();
+            (p.extension()? == "fc").then(|| p.file_stem().unwrap().to_string_lossy().into_owned())
+        })
+        .collect();
+    names.sort();
+    assert!(
+        names.len() >= 10,
+        "expected golden tests in {}",
+        dir.display()
+    );
+
+    let mut failures = Vec::new();
+    for name in &names {
+        let rel = format!("tests/golden/{name}.fc");
+        let file = |ext: &str| dir.join(format!("{name}.{ext}"));
+
+        if let Some(expected) = read(&file("err")) {
+            let out = fastc(&["check", &rel], false);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            if out.status.code() != Some(1) {
+                failures.push(format!(
+                    "{name}: expected compile failure (exit 1), got {:?}",
+                    out.status.code()
+                ));
+            }
+            for line in expected.lines().filter(|l| !l.is_empty()) {
+                if !stderr.contains(line) {
+                    failures.push(format!(
+                        "{name}: stderr is missing `{line}`\n--- stderr ---\n{stderr}"
+                    ));
+                }
+            }
+            continue;
+        }
+
+        let want_out = read(&file("out")).unwrap_or_else(|| panic!("{name}: missing {name}.out"));
+        let want_code: i32 = read(&file("code"))
+            .map(|s| s.trim().parse().unwrap())
+            .unwrap_or(0);
+        let want_err = read(&file("stderr"));
+        for (mode, args) in [
+            ("debug", vec!["run", "--debug", &rel]),
+            ("release", vec!["run", &rel]),
+        ] {
+            let out = fastc(&args, true);
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            if stdout != want_out {
+                failures.push(format!("{name} [{mode}]: stdout differs\n--- expected ---\n{want_out}--- actual ---\n{stdout}--- stderr ---\n{stderr}"));
+            }
+            if out.status.code() != Some(want_code) {
+                failures.push(format!(
+                    "{name} [{mode}]: exit {:?}, expected {want_code}\n--- stderr ---\n{stderr}",
+                    out.status.code()
+                ));
+            }
+            match &want_err {
+                Some(lines) => {
+                    for line in lines.lines().filter(|l| !l.is_empty()) {
+                        if !stderr.contains(line) {
+                            failures.push(format!("{name} [{mode}]: stderr is missing `{line}`\n--- stderr ---\n{stderr}"));
+                        }
+                    }
+                }
+                None if !stderr.is_empty() => {
+                    failures.push(format!("{name} [{mode}]: unexpected stderr\n{stderr}"))
+                }
+                None => {}
+            }
+        }
+    }
+    if !failures.is_empty() {
+        panic!(
+            "{} golden failure(s) out of {} tests:\n\n{}",
+            failures.len(),
+            names.len(),
+            failures.join("\n\n")
+        );
+    }
+}
+
+#[test]
+fn check_json_reports_locations() {
+    let out = fastc(&["check", "--json", "tests/golden/err_unused.fc"], false);
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        s.starts_with('[') && s.contains("\"line\":2") && s.contains("never used"),
+        "{s}"
+    );
+    let ok = fastc(&["check", "--json", "tests/golden/hello.fc"], false);
+    assert_eq!(String::from_utf8_lossy(&ok.stdout).trim(), "[]");
+}

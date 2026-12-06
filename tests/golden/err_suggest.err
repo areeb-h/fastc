@@ -1,0 +1,5 @@
+error: [int] has no method `len`
+help: use `.count()`
+error: `println` is not a known function
+help: use `print(…)`
+help: did you mean `.count()`?

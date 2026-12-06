@@ -1,0 +1,218 @@
+#include "fastc/rt.h"
+
+#include <stdarg.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+const FcType fc_t_int = { FC_T_INT, NULL };
+const FcType fc_t_float = { FC_T_FLOAT, NULL };
+const FcType fc_t_bool = { FC_T_BOOL, NULL };
+const FcType fc_t_str = { FC_T_STR, NULL };
+
+FcAlloc fc_rt_al;
+static FcTracker tracker;
+static bool debug_mode;
+
+/* ---------------------------------------------------------------- lifecycle */
+
+void fc_rt_init(bool debug) {
+    debug_mode = debug;
+    if (debug) {
+        tracker = (FcTracker){ .parent = fc_heap };
+        fc_rt_al = fc_tracker_alloc(&tracker);
+    } else {
+        fc_rt_al = fc_heap;
+    }
+}
+
+int fc_rt_finish(int code) {
+    fflush(stdout);
+    if (debug_mode && tracker.live_count != 0) {
+        fprintf(stderr, "fastc runtime: memory leak detected (this is a compiler bug)\n");
+        fc_tracker_report(&tracker);
+        _exit(70);
+    }
+    return code;
+}
+
+void fc_panic(const char *file, int line, const char *fmt, ...) {
+    fflush(stdout);
+    fprintf(stderr, "panic at %s:%d: ", file, line);
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+    fputc('\n', stderr);
+    fflush(stderr);
+    _exit(101);
+}
+
+/* ---------------------------------------------------------------- values */
+
+usize fc_type_size(const FcType *t) {
+    switch (t->kind) {
+    case FC_T_INT:   return sizeof(i64);
+    case FC_T_FLOAT: return sizeof(f64);
+    case FC_T_BOOL:  return sizeof(bool);
+    case FC_T_STR:   return sizeof(FcStr *);
+    case FC_T_ARR:   return sizeof(FcArr *);
+    }
+    return 0;
+}
+
+static bool is_heap(const FcType *t) {
+    return t->kind == FC_T_STR || t->kind == FC_T_ARR;
+}
+
+void fc_val_retain(const FcType *t, const void *slot) {
+    if (t->kind == FC_T_STR) fc_str_retain(*(FcStr *const *)slot);
+    else if (t->kind == FC_T_ARR) fc_arr_retain(*(FcArr *const *)slot);
+}
+
+void fc_val_release(const FcType *t, const void *slot) {
+    if (t->kind == FC_T_STR) fc_str_release(*(FcStr *const *)slot);
+    else if (t->kind == FC_T_ARR) fc_arr_release(*(FcArr *const *)slot);
+}
+
+/* ---------------------------------------------------------------- strings */
+
+FcStr *fc_str_new(const char *bytes, usize len) {
+    FcStr *s = fc_alloc(fc_rt_al, sizeof(FcStr) + len + 1);
+    char *data = (char *)(s + 1);
+    if (len) memcpy(data, bytes, len);
+    data[len] = '\0';
+    s->h.rc = 1;
+    s->len = len;
+    s->ptr = data;
+    return s;
+}
+
+void fc_str_free(FcStr *s) {
+    fc_free(fc_rt_al, s, sizeof(FcStr) + s->len + 1);
+}
+
+bool fc_str_eq(const FcStr *a, const FcStr *b) {
+    return a->len == b->len && (a->len == 0 || memcmp(a->ptr, b->ptr, a->len) == 0);
+}
+
+int fc_str_cmp(const FcStr *a, const FcStr *b) {
+    usize n = a->len < b->len ? a->len : b->len;
+    int c = n ? memcmp(a->ptr, b->ptr, n) : 0;
+    if (c) return c < 0 ? -1 : 1;
+    return (a->len > b->len) - (a->len < b->len);
+}
+
+i64 fc_str_count(const FcStr *s) {
+    i64 n = 0;
+    for (usize i = 0; i < s->len; i++)
+        if (((unsigned char)s->ptr[i] & 0xC0) != 0x80) n++;
+    return n;
+}
+
+/* ---------------------------------------------------------------- arrays */
+
+FcArr *fc_arr_new(const FcType *et, usize cap) {
+    FcArr *a = fc_alloc(fc_rt_al, sizeof(FcArr));
+    a->h.rc = 1;
+    a->et = et;
+    if (cap) {
+        a->data = fc_alloc(fc_rt_al, fc_mul_size(cap, fc_type_size(et)));
+        a->cap = cap;
+    }
+    return a;
+}
+
+void fc_arr_free(FcArr *a) {
+    usize es = fc_type_size(a->et);
+    if (is_heap(a->et))
+        for (usize i = 0; i < a->len; i++) fc_val_release(a->et, (char *)a->data + i * es);
+    fc_free(fc_rt_al, a->data, a->cap * es);
+    fc_free(fc_rt_al, a, sizeof(FcArr));
+}
+
+void fc_arr_unique_slow(FcArr **slot) {
+    FcArr *a = *slot;
+    if (a->h.rc == 1) return;
+    usize es = fc_type_size(a->et);
+    FcArr *c = fc_arr_new(a->et, a->len);
+    if (a->len) memcpy(c->data, a->data, a->len * es);
+    c->len = a->len;
+    if (is_heap(a->et))
+        for (usize i = 0; i < c->len; i++) fc_val_retain(c->et, (char *)c->data + i * es);
+    a->h.rc--;
+    *slot = c;
+}
+
+void fc_bounds_panic(const FcArr *a, i64 index, const char *f, int l) {
+    fc_panic(f, l, "index %lld out of bounds (count %zu)", (long long)index, a->len);
+}
+
+void fc_arr_push(FcArr **slot, const void *owned_elem) {
+    fc_arr_unique(slot);
+    FcArr *a = *slot;
+    usize es = fc_type_size(a->et);
+    if (a->len == a->cap) {
+        usize cap = a->cap ? fc_mul_size(a->cap, 2) : 4;
+        a->data = fc_realloc(fc_rt_al, a->data, a->cap * es, fc_mul_size(cap, es));
+        a->cap = cap;
+    }
+    memcpy((char *)a->data + a->len * es, owned_elem, es);
+    a->len++;
+}
+
+void fc_arr_pop(FcArr **slot, void *out, const char *f, int l) {
+    if ((*slot)->len == 0) fc_panic(f, l, "pop() on an empty array");
+    fc_arr_unique(slot);
+    FcArr *a = *slot;
+    usize es = fc_type_size(a->et);
+    a->len--;
+    memcpy(out, (char *)a->data + a->len * es, es); /* ownership moves to out */
+}
+
+void fc_arr_set(FcArr **slot, i64 index, bool from_end, const void *owned_elem, const char *f, int l) {
+    usize i = fc_idx(*slot, index, from_end, f, l);
+    fc_arr_unique(slot);
+    FcArr *a = *slot;
+    usize es = fc_type_size(a->et);
+    char *p = (char *)a->data + i * es;
+    fc_val_release(a->et, p);
+    memcpy(p, owned_elem, es);
+}
+
+static bool val_eq(const FcType *t, const void *a, const void *b) {
+    switch (t->kind) {
+    case FC_T_INT:   return *(const i64 *)a == *(const i64 *)b;
+    case FC_T_FLOAT: return *(const f64 *)a == *(const f64 *)b;
+    case FC_T_BOOL:  return *(const bool *)a == *(const bool *)b;
+    case FC_T_STR:   return fc_str_eq(*(FcStr *const *)a, *(FcStr *const *)b);
+    case FC_T_ARR:   return fc_arr_eq(*(FcArr *const *)a, *(FcArr *const *)b);
+    }
+    return false;
+}
+
+bool fc_arr_eq(const FcArr *a, const FcArr *b) {
+    if (a->len != b->len) return false;
+    usize es = fc_type_size(a->et);
+    for (usize i = 0; i < a->len; i++)
+        if (!val_eq(a->et, (char *)a->data + i * es, (char *)b->data + i * es)) return false;
+    return true;
+}
+
+i64 fc_arr_sum_int(const FcArr *a, const char *f, int l) {
+    i64 s = 0;
+    for (usize i = 0; i < a->len; i++) s = fc_add(s, ((const i64 *)a->data)[i], f, l);
+    return s;
+}
+
+f64 fc_arr_sum_float(const FcArr *a) {
+    /* Neumaier compensated summation: order-independent to within rounding. */
+    f64 s = 0, c = 0;
+    for (usize i = 0; i < a->len; i++) {
+        f64 x = ((const f64 *)a->data)[i];
+        f64 t = s + x;
+        if (fabs(s) >= fabs(x)) c += (s - t) + x;
+        else c += (x - t) + s;
+        s = t;
+    }
+    return s + c;
+}

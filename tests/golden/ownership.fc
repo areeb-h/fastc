@@ -1,0 +1,43 @@
+# Exercises every ownership path: returns from loops, snapshots, nested
+# arrays, branch values. The leak tracker fails the test on any leak.
+
+fn make(n: int) -> [str] {
+    mut out: [str] = []
+    for i in 0..n {
+        out.push("item {i}")
+    }
+    out
+}
+
+fn longest(xs: [str]) -> str {
+    mut best = ""
+    for x in xs {
+        if x.count() > best.count() {
+            best = x
+        }
+    }
+    best
+}
+
+fn main() {
+    mut all = make(3)
+    snapshot = all
+    for s in all {
+        all.push("{s}!")
+    }
+    print(all.count(), snapshot.count())
+    print(longest(all))
+    mut i = 0
+    while i < all.count() {
+        if all[i] == "item 1" {
+            i += 1
+            continue
+        }
+        i += 1
+    }
+    words = [make(2), make(1)]
+    print(words)
+    s = if all.count() > 3 then "{all[0]}?" else "none"
+    print(s)
+    print(make(2)[1])
+}

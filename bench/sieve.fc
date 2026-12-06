@@ -1,0 +1,19 @@
+fn main() {
+    n = 20000000
+    mut composite: [bool] = []
+    for _ in 0..=n {
+        composite.push(false)
+    }
+    mut count = 0
+    for i in 2..=n {
+        if not composite[i] {
+            count += 1
+            mut j = i * i
+            while j <= n {
+                composite[j] = true
+                j += i
+            }
+        }
+    }
+    print(count)
+}

@@ -1,0 +1,5 @@
+fn main() {
+    nan = 0.0 / 0.0
+    print(nan == nan)
+    print(nan < 1.0)
+}

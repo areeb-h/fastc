@@ -1,0 +1,13 @@
+fn main() {
+    name = "Ada"
+    n = 36
+    print("{name} is {n}")
+    print("[{name:>6}] [{name:<6}] [{name:^7}]")
+    print("{3.14159:.2} {n:>5}")
+    print("{{literal}} braces")
+    print("héllo".count())
+    print("a" < "b", "abc" == "abc", "b" >= "c")
+    words = ["x", "y"]
+    print(words)
+    print("tab\there")
+}

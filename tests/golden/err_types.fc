@@ -1,0 +1,7 @@
+fn main() {
+    a = 1 + 2.5
+    b = "x" + "y"
+    if 1 {
+        print(a, b)
+    }
+}

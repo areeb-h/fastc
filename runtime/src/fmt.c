@@ -1,0 +1,160 @@
+#include "fastc/rt.h"
+
+#include <stdlib.h>
+
+/* ---------------------------------------------------------------- buffer */
+
+void fc_buf_add(FcBuf *b, const char *s, usize n) {
+    usize need;
+    if (__builtin_add_overflow(b->len, n, &need)) fc_panic(FC_LOC, "string too large");
+    if (need > b->cap) {
+        usize cap = b->cap ? b->cap : 32;
+        while (cap < need) cap = fc_mul_size(cap, 2);
+        b->ptr = fc_realloc(fc_rt_al, b->ptr, b->cap, cap);
+        b->cap = cap;
+    }
+    if (n) memcpy(b->ptr + b->len, s, n);
+    b->len = need;
+}
+
+static void add_char(FcBuf *b, char c) {
+    fc_buf_add(b, &c, 1);
+}
+
+static void add_cstr(FcBuf *b, const char *s) {
+    fc_buf_add(b, s, strlen(s));
+}
+
+void fc_buf_drop(FcBuf *b) {
+    fc_free(fc_rt_al, b->ptr, b->cap);
+    *b = (FcBuf){ 0 };
+}
+
+FcStr *fc_buf_finish(FcBuf *b) {
+    FcStr *s = fc_str_new(b->ptr ? b->ptr : "", b->len);
+    fc_buf_drop(b);
+    return s;
+}
+
+void fc_buf_print(FcBuf *b) {
+    if (b->len) fwrite(b->ptr, 1, b->len, stdout);
+    fputc('\n', stdout);
+    fc_buf_drop(b);
+}
+
+/* ---------------------------------------------------------------- values */
+
+static void fmt_float(FcBuf *b, f64 x, int prec) {
+    char tmp[64];
+    if (isnan(x)) { add_cstr(b, "nan"); return; }
+    if (isinf(x)) { add_cstr(b, x < 0 ? "-inf" : "inf"); return; }
+    if (prec >= 0) {
+        snprintf(tmp, sizeof tmp, "%.*f", prec, x);
+        add_cstr(b, tmp);
+        return;
+    }
+    /* Shortest digits that read back as the same double, laid out like
+     * Python's repr: fixed notation for 1e-4 <= |x| < 1e16, else scientific. */
+    int p;
+    for (p = 1; p <= 17; p++) {
+        snprintf(tmp, sizeof tmp, "%.*e", p - 1, x);
+        if (strtod(tmp, NULL) == x) break;
+    }
+    const char *q = tmp;
+    if (*q == '-') {
+        add_char(b, '-');
+        q++;
+    }
+    char digits[32];
+    int nd = 0;
+    for (; *q && *q != 'e'; q++)
+        if (*q != '.') digits[nd++] = *q;
+    int exp = atoi(q + 1);
+    while (nd > 1 && digits[nd - 1] == '0') nd--; /* "1.50e+00" -> 15 */
+    if (exp >= -4 && exp < 16) {
+        if (exp >= 0) {
+            for (int i = 0; i <= exp; i++) add_char(b, i < nd ? digits[i] : '0');
+            add_char(b, '.');
+            if (nd > exp + 1) fc_buf_add(b, digits + exp + 1, (usize)(nd - exp - 1));
+            else add_char(b, '0');
+        } else {
+            add_cstr(b, "0.");
+            for (int i = 0; i < -exp - 1; i++) add_char(b, '0');
+            fc_buf_add(b, digits, (usize)nd);
+        }
+    } else {
+        add_char(b, digits[0]);
+        if (nd > 1) {
+            add_char(b, '.');
+            fc_buf_add(b, digits + 1, (usize)(nd - 1));
+        }
+        snprintf(tmp, sizeof tmp, "e%c%02d", exp < 0 ? '-' : '+', exp < 0 ? -exp : exp);
+        add_cstr(b, tmp);
+    }
+}
+
+static void fmt_repr_str(FcBuf *b, const FcStr *s) {
+    add_char(b, '"');
+    for (usize i = 0; i < s->len; i++) {
+        char c = s->ptr[i];
+        switch (c) {
+        case '"':  add_cstr(b, "\\\""); break;
+        case '\\': add_cstr(b, "\\\\"); break;
+        case '\n': add_cstr(b, "\\n"); break;
+        case '\t': add_cstr(b, "\\t"); break;
+        default:   add_char(b, c);
+        }
+    }
+    add_char(b, '"');
+}
+
+/* repr = true quotes strings (used for elements inside arrays). */
+static void fmt_plain(FcBuf *b, const FcType *t, const void *val, int prec, bool repr) {
+    switch (t->kind) {
+    case FC_T_INT: {
+        char tmp[24];
+        snprintf(tmp, sizeof tmp, "%lld", (long long)*(const i64 *)val);
+        add_cstr(b, tmp);
+        break;
+    }
+    case FC_T_FLOAT: fmt_float(b, *(const f64 *)val, prec); break;
+    case FC_T_BOOL:  add_cstr(b, *(const bool *)val ? "true" : "false"); break;
+    case FC_T_STR: {
+        const FcStr *s = *(FcStr *const *)val;
+        if (repr) fmt_repr_str(b, s);
+        else fc_buf_add(b, s->ptr, s->len);
+        break;
+    }
+    case FC_T_ARR: {
+        const FcArr *a = *(FcArr *const *)val;
+        usize es = fc_type_size(a->et);
+        add_char(b, '[');
+        for (usize i = 0; i < a->len; i++) {
+            if (i) add_cstr(b, ", ");
+            fmt_plain(b, a->et, (char *)a->data + i * es, prec, true);
+        }
+        add_char(b, ']');
+        break;
+    }
+    }
+}
+
+void fc_fmt(FcBuf *b, const FcType *t, const void *val, const FcSpec *spec) {
+    if (!spec || spec->width < 0) {
+        fmt_plain(b, t, val, spec ? spec->prec : -1, false);
+        return;
+    }
+    FcBuf tmp = { 0 };
+    fmt_plain(&tmp, t, val, spec->prec, false);
+    /* Width counts characters, not bytes. */
+    usize chars = 0;
+    for (usize i = 0; i < tmp.len; i++)
+        if (((unsigned char)tmp.ptr[i] & 0xC0) != 0x80) chars++;
+    usize pad = (usize)spec->width > chars ? (usize)spec->width - chars : 0;
+    char align = spec->align ? spec->align : (t->kind == FC_T_INT || t->kind == FC_T_FLOAT ? '>' : '<');
+    usize left = align == '>' ? pad : align == '^' ? pad / 2 : 0;
+    for (usize i = 0; i < left; i++) add_char(b, ' ');
+    fc_buf_add(b, tmp.ptr, tmp.len);
+    for (usize i = left; i < pad; i++) add_char(b, ' ');
+    fc_buf_drop(&tmp);
+}

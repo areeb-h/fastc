@@ -1,0 +1,26 @@
+fn main() {
+    print(fib(20))
+    print(5.double().double())
+    print(greet("world"))
+    print(find_first_long(["hi", "hello", "hey"]))
+    print(find_first_long(["a"]))
+}
+
+fn fib(n: int) -> int = if n < 2 then n else fib(n - 1) + fib(n - 2)
+
+fn double(x: int) -> int = x * 2
+
+fn greet(name: str) -> str {
+    prefix = "hello"
+    "{prefix}, {name}!"
+}
+
+fn find_first_long(words: [str]) -> str {
+    for w in words {
+        label = "found {w}"
+        if w.count() > 3 {
+            return label
+        }
+    }
+    "none"
+}

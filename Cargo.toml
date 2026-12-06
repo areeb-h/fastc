@@ -1,0 +1,10 @@
+[workspace]
+resolver = "2"
+members = ["crates/syntax", "crates/check", "crates/emit_c", "crates/cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
+[profile.release]
+debug = 1

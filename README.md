@@ -1,118 +1,124 @@
 # fastc
 
-A small C library that makes everyday C **readable** and **much harder to get
-wrong with memory**: explicit allocators, arenas, leak/overflow detection,
-bounds-checked views, typed containers, errors as values and scope-based
-cleanup. ~1.3k lines of C, no dependencies beyond libc.
+A small language with TypeScript-style syntax that compiles to readable C.
+You write code without thinking about memory. The compiler handles
+ownership (reference counting with copy-on-write values), and the output is
+plain C that any C compiler can build.
 
-```c
-#include "fastc.h"
-#include <stdio.h>
-
-typedef Map(usize) Counts;
-typedef Result(usize) UsizeResult;
-
-UsizeResult parse_limit(Str s) {
-    i64 n = try(UsizeResult, str_parse_i64(s));          // early-returns on error
-    if (n <= 0) return Err(UsizeResult, ERR_INVALID, "limit must be positive");
-    return Ok(UsizeResult, (usize)n);
-}
-
-int main(void) {
-    Tracker tracker = tracker_new(heap);                 // catches leaks & overflows
-    Allocator al = tracker_allocator(&tracker);
-    {
-        owned(map) Counts counts = map_new(al);          // freed at end of scope
-        Str rest = S("the cat and the hat"), word;
-        while (str_next_word(&rest, &word))
-            (*map_entry(&counts, word))++;
-
-        for_map(i, counts)
-            printf(STR_FMT ": %zu\n", STR_ARG(counts.keys[i]), counts.vals[i]);
-
-        usize limit = unwrap_or(parse_limit(S("10")), 5);
-        printf("limit = %zu\n", limit);
+```
+fn main() {
+    words = ["hi", "hello", "hey"]
+    mut total = 0
+    for w in words {
+        total += w.count()
     }
-    return tracker_report(&tracker) ? 0 : 1;             // "0 leaked block(s)"
+    print("{words.count()} words, {total} letters, avg {total / words.count():.2}")
+    print(fib(30))
 }
+
+fn fib(n: int) -> int = if n < 2 then n else fib(n - 1) + fib(n - 2)
 ```
 
-## Build
+Status: **milestone 1** of [the design](docs/design.md). The compiler is
+written in Rust (`crates/`). The C runtime it links against is in `runtime/`.
+
+## Use it
 
 ```sh
-make              # build the library, run the tests, build the example
-make test         # unit tests (2k+ checks, including "this must panic" tests)
-make check        # the tests again under AddressSanitizer + UBSan
-make examples     # build/wordfreq
+cargo build --release
+./target/release/fastc run hello.fc           # compile and run
+./target/release/fastc run --debug hello.fc   # + AddressSanitizer, UBSan, leak tracker
+./target/release/fastc build hello.fc -o hello
+./target/release/fastc check --json hello.fc  # diagnostics for editors and agents
+./target/release/fastc fmt hello.fc           # formatter, no options
+./target/release/fastc explain-c hello.fc     # show the generated C
 ```
 
-Needs **GCC or Clang** (it uses `typeof`, statement expressions and
-`__attribute__((cleanup))`). Compile your code with `-Iinclude` and link
-`build/libfastc.a`, or just add `src/*.c` to your build.
+You need a C compiler (`cc`, gcc or clang). Compiled runtime objects are
+cached in `~/.cache/fastc`.
 
-## What's in it
+## What M1 has
 
-| Header | What you get |
-|---|---|
-| `core.h` | `i32`/`u64`/`usize`…, `let`/`var`, `panic()`, `ensure()`, `at()` (bounds-checked index), `slice()`, `for_each`, `for_range`, `owned(kind)` cleanup |
-| `result.h` | `Result(T)`, `Option(T)`, `Ok`/`Err`/`Some`/`None`, `try`, `check`, `unwrap`, `unwrap_or` |
-| `alloc.h` | `Allocator` interface, `heap`, zeroing `alloc_one`/`alloc_many`, and `Tracker`: a debug allocator that reports leaks and panics on double free, wrong-size free, foreign pointers and buffer overruns |
-| `arena.h` | `Arena` with `new(&a, T)`, `new_array`, `arena_mark`/`arena_rewind` scratch scopes, `arena_allocator()` to back any container |
-| `str.h` | `Str` views (`S("literal")`), find/trim/split/words/parse, `StrBuf` growable string with `strbuf_appendf` |
-| `vec.h` | `Vec(T)`: push/pop/insert/remove/swap_remove/sort, all bounds-checked |
-| `map.h` | `Map(V)` keyed by `Str`: put/get/entry/remove/has, `for_map` |
+- Types: `int` (64-bit), `float`, `bool`, `str`, arrays `[T]`.
+- Bindings: `x = v` declares. `mut x = v` can be reassigned. Unused bindings
+  are errors (a `_name` prefix opts out).
+- Functions, with block or `= expr` bodies. Calls work in any order.
+  `x.f(a)` falls back to `f(x, a)`.
+- Control flow: `if`/`else`, `if … then … else` expressions, `while`,
+  `for x in 0..n`, `0..=n`, `for x in array`, `break`, `continue`.
+- Strings: `"{x}"` interpolation with format specs (`{x:>6}`, `{x:.2}`),
+  and `"""raw"""` strings.
+- Operators: `and`/`or`/`not`. `/` always gives a float, while `//` and `%`
+  are euclidean. Integer overflow panics; it never wraps.
 
-### The rules of the road
+## What a mistake looks like
 
-1. **Name your generic types once.** `typedef Vec(int) IntVec;` — two separate
-   `Vec(int)` spellings are different types in C.
-2. **Containers are passed by pointer when they change**: `vec_push(&xs, 1)`,
-   `map_put(&m, k, v)`. Reading macros (`at`, `for_each`, `for_map`, `slice`)
-   take the value.
-3. **Every container gets an allocator** at creation: `vec_new(heap)`,
-   `map_new(arena_allocator(&a))`. Using one without it panics with a clear
-   message instead of crashing.
-4. **Growth moves memory.** Don't hold a pointer into a Vec/Map/StrBuf across
-   an insert. (This is the one rule Rust's borrow checker would enforce for you.)
-5. **Allocation failure panics**, so you never check for NULL; new memory is
-   always zeroed.
-
-### What a mistake looks like
+Compile errors point at the code and give one fix:
 
 ```
-$ ./app
-panic at src/app.c:42: index 5 out of bounds (len 3)
-panic at src/app.c:57: buffer overflow: block #12 (8 bytes) was written past its end
-panic at src/app.c:63: free of 0x5591..., which is not a live allocation (double free or foreign pointer)
-panic at src/app.c:70: unwrap() on ERR_PARSE: not a decimal integer (error created at src/config.c:18)
+error: `count` is immutable
+ --> tests/golden/err_immutable.fc:3:5
+3 |     count = 1
+  |     ^^^^^
+help: to change it, declare it with `mut count = …`; for a new value, use a new name
 ```
 
-## fastc vs Rust — honestly
+Spellings from other languages (`&&`, `!`, `===`, `;`) are refused with the
+right one. Runtime errors stop the program with the source line and exit 101:
 
-fastc makes C far nicer and catches most memory bugs **at runtime** with a
-precise message. It cannot make C "better than Rust" at what Rust is built
-for: Rust proves the absence of use-after-free and data races **at compile
-time**, and no C library can add a borrow checker. What fastc gives you instead:
+```
+panic at tests/golden/panic_bounds.fc:4: index 5 out of bounds (count 3)
+```
 
-| | Rust | fastc |
+## Speed
+
+`bench/run.sh` compares against hand-written C. Both sides are built with the
+same compiler at `-O2`, and their outputs must match.
+
+| kernel | vs C | why |
 |---|---|---|
-| Out-of-bounds access | panic | panic (`at`, `slice`, `vec_*`) |
-| Leaks | rare (RAII) | `owned()` cleanup + `Tracker` reports |
-| Double free / bad free | impossible | panic under `Tracker` |
-| Buffer overrun via raw pointer | needs `unsafe` | detected on free by `Tracker` canaries |
-| Use-after-free / dangling pointers | compile error | **not prevented** — use arenas to group lifetimes, and `make check` (ASan) |
-| Data races | compile error | **not prevented** |
-| Error handling | `Result`, `?` | `Result`, `try()` |
-| Build/learning cost | high | it's C: any compiler, zero runtime, fits into existing code |
+| loop (300M iterations of arithmetic) | 1.00× | |
+| sieve (20M) | 2.3× | bounds check and copy-on-write check on every store, and the array is built by push where C uses `calloc` |
+| fib(38) | 3.1× | the overflow check on `+` stops gcc from turning one recursive call into a loop (with plain `+`, the generated code matches C) |
 
-A good workflow: develop and test with `Tracker` and `make check`, ship with
-`heap` or arenas.
+The design's M1 target is fib ≤ 1.2× C, so **fib misses it**. M3 is where
+loop hoisting and range analysis would close the sieve gap. Subtractions the
+compiler can prove safe, like `n - 1` after `n < 2` is false, already skip
+their check.
 
-## Example
-
-`examples/wordfreq.c` counts words in a file using every part of the
-library, and ends with a tracker report proving nothing leaked:
+## Tests
 
 ```sh
-make examples && ./build/wordfreq README.md 5
+scripts/gate.sh
 ```
+
+This is the one gate, and it fails on anything below:
+
+- runtime unit tests, plain and under ASan/UBSan;
+- `cargo build`/`clippy` with warnings as errors;
+- unit tests, including a property test that the formatter keeps every
+  token;
+- golden tests (`tests/golden/`: hand-written expected output, run in debug
+  and release, with gcc and with clang, with the generated C compiled under
+  `-Wall -Wextra -Werror`);
+- hygiene: no source file over 1000 lines, no external crates, and every
+  environment variable documented in `fastc help`;
+- a check that the golden sources are formatted.
+
+In debug builds, any leaked allocation fails the program (exit 70).
+
+## Layout
+
+```
+crates/syntax   lexer, parser, AST, diagnostics, formatter
+crates/check    name resolution, types, rules -> typed HIR
+crates/emit_c   HIR -> C (ownership, #line directives)
+crates/cli      the `fastc` binary (embeds the runtime sources)
+runtime/        the C runtime generated code links against: values, panics, leak tracker
+tests/golden/   end-to-end tests
+bench/          fastc vs C
+docs/design.md  the language design and milestones
+```
+
+The runtime's sources are embedded in the `fastc` binary. `make -C runtime test`
+runs its unit tests.
