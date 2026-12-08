@@ -46,3 +46,7 @@ The gate at ed8caef stopped at the ordinary C runtime test: 527 checks, one fail
 ### Lifetime correction checkpoint
 
 User reported full gate passed at ac66cad: native runtime 530 checks, sanitizer runtime 528 checks, zero failures; eight GCC and eight Clang golden tests; warnings, clippy, strict compilation, hygiene and growth passed. Exact overflow correction is validated. Growth ratios arrays 1.4–2.3x, maps 3.2–4.6x, strings 3.0–3.1x. Commit 036e18a moves virtual-array pointer slots into the original function scope, initializes them to NULL, allocates only in the original computation branch, and registers ordinary scope cleanup for both paths. This restores original allocation lifetime when disabled or rejected; accepted optimization releases null pointers safely. Scalar constant initialization still moves earlier, and resource exhaustion equivalence for successful elimination remains unresolved. Commit 3f5ca07 extends generated-C assertions for original-scope cleanup. New changes await gate. No benchmark repetition necessary for this validation stage.
+
+### Lifetime validation
+
+Full gate passed at 75ab228: native 530 checks, ASan/UBSan 528 checks, zero failures; eight GCC and eight Clang golden tests, including all periodic generated-code lifetime assertions. Growth ratios arrays 1.8–2.5x, maps 3.2–4.6x, strings 3.0–3.1x. Original fallback allocation lifetime is now gate-validated. Successful elimination resource-exhaustion policy remains unresolved.
