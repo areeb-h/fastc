@@ -21,12 +21,20 @@ impl Interval {
                 let products = [a * c, a * d, b * c, b * d];
                 Self::wide(*products.iter().min()?, *products.iter().max()?)
             }
+            Arith::IntMod if rhs.lo == rhs.hi && rhs.lo > 0 => Self::wide(0, d - 1),
             _ => None,
         }
     }
 }
 
 impl Gen<'_> {
+    /// Bounds of a range's immutable induction variable, scoped to its body.
+    pub(crate) fn range_bound(&self, start: &HExpr, end: &HExpr, inclusive: bool) -> Option<Interval> {
+        let lo = self.int_bound(start)?.lo;
+        let hi = self.int_bound(end)?.hi.checked_sub(i64::from(!inclusive))?;
+        (lo <= hi).then_some(Interval { lo, hi })
+    }
+
     pub(crate) fn int_bound(&self, e: &HExpr) -> Option<Interval> {
         if e.ty != Ty::Int {
             return None;
@@ -59,5 +67,7 @@ mod tests {
         let min = Interval { lo: i64::MIN, hi: i64::MIN };
         assert_eq!(min.arithmetic(Arith::IntMul, min), None);
         assert_eq!(min.arithmetic(Arith::IntSub, max), None);
+        let modulus = Interval { lo: 1000, hi: 1000 };
+        assert_eq!(a.arithmetic(Arith::IntMod, modulus), Some(Interval { lo: 0, hi: 999 }));
     }
 }
