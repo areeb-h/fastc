@@ -57,6 +57,7 @@ pub fn emit(prog: &HProgram, src_path: &str) -> String {
         nonneg: Vec::new(),
         float_bounds: HashMap::new(),
         int_bounds: HashMap::new(),
+        array_bounds: HashMap::new(),
         counted: Vec::new(),
         trusted: Vec::new(),
         unique: Vec::new(),
@@ -137,6 +138,7 @@ struct Gen<'a> {
     /// Bounds on immutable float locals (see `facts`).
     float_bounds: HashMap<LocalId, f64>,
     int_bounds: HashMap<LocalId, interval::Interval>,
+    array_bounds: HashMap<LocalId, interval::Interval>,
     /// Counters a loop copy adds to without checks (see `bounds`).
     counted: Vec<LocalId>,
     /// Indexes known to be in bounds here (see `bounds`).
