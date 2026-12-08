@@ -1,0 +1,74 @@
+# Semantic optimization research ledger
+
+Status: experimental branch, not release evidence. Updated 2026-12-09.
+Companion to [ADR 0014](adr/0014-semantic-optimization.md), not a change to language semantics.
+
+## Implementation register
+
+| Optimization | Implementation commits (abbreviated) | Evidence / remaining obligations |
+|---|---|---|
+| Tiny map index | 433700c | Existing gate passed; no measured win; cloning may demote despite initial one-way proposal. Need threshold and transition tests. |
+| Fused map accumulation | 884b454, 8ac9d69, bc59b38 | Existing gate passed; wordcount ~328 to ~249 ms in historical runs. Need dedicated error/order/COW tests. |
+| Recursive checked worker | b9b1238, 15f033f | Existing gate passed; finite induction proof, checked fallback. Need boundary and negative input tests. |
+| Linker dead-section elimination | f361cdd | Existing gate passed; Linux host only. Historical stripped minimum 18,640 bytes. Cross-target behavior unverified. |
+| Euclidean remainder fix | 95c4947, 5599a71, 9d512f3 | Avoid negating INT64_MIN; division goldens passed. Audit sized integer equivalents. |
+| Shared intervals and collection facts | 89d4a52, 1d67064, 1c33917 | Widened endpoint calculations; exhaustive small interval and randomized boundary tests. |
+| Native abs and guarded counters | b27e2fb, c4550d28, 2b28b82 | Gate and independent reduction oracle passed. |
+| Release O3 | e6c828e, 0de5346 | C competitor corrected to O3 as well. Native tuning not default. |
+| Narrow array storage | 6ed832f, 7bdf4cd, e374786, 9f03c73, 28205a8, 2e933c7 | Gate passed; escape/unsupported-operation rejection; unsigned layout boundaries and independent oracle tested. Signed layout coverage incomplete. |
+| Cached benchmark modes | adb1cda | Full/regression modes exercised; cached results not contemporaneous. No machine/toolchain fingerprint or persistent run history yet. |
+| Bulk false append | d1a3c1d, e084a14, 0610976 | Gate passed; construction reference covers COW. Allocation failure timing/diagnostics may differ. |
+| Capacity reservation | d095b0a, 3f0472a, ff0abbd | Gate passed; provisional 128 MiB per-array ceiling; skips shared arrays; incremental fallback. |
+| Guarded direct construction | bacdcab, 6ef9fdf | Gate passed incl. GCC/Clang reference tests. Literal or index modulo positive literal, nonnegative range, unique storage and adequate capacity; checked fallback. |
+| Narrow intermediate arithmetic | c7183f7 | Gate passed; no measurable gain alone. Signed 32-bit operand/result proof, widened logical result. |
+| Bounded partial reductions | 203cd0a, 902fd52 | Benchmark output matches cached reference; latest full gate not supplied. New independent multi-block tests committed but not yet verified. |
+
+## Proof obligations
+
+- Physical storage is not the logical type. Narrow layouts are private to local arrays whose accesses and mutations the compiler understands. Unknown use must reject narrowing. Every load widens and every store must be representable.
+- Arithmetic narrowing requires both operands and the result to fit signed 32-bit; absolute value additionally excludes INT32_MIN. Preserve checked 64-bit behavior when no proof exists.
+- Direct construction requires pure expressions, distinct local targets, unique ownership, sufficient capacity and nonnegative iteration range. No reads of the destination, callbacks or early exits. Keep checked fallback.
+- For a nonnegative reduction with per-term upper bound M, block length B <= floor(INT32_MAX/M) guarantees each partial sum fits. Current cap is 65536 and minimum useful block is 256; both heuristic. Outer guard proves full 64-bit accumulation and indexes. Restrict to pure checked-safe expressions. No reassociation of floating point.
+- Bulk allocation may move resource exhaustion earlier; this is an open semantic/diagnostic issue, not an established equivalence proof. Review allocator failures, empty ranges, COW and large requests.
+- Do not claim vector instruction selection from timing alone; inspect assembly.
+
+## Observed benchmark history
+
+Milliseconds, user-reported local medians. Rows are successive observations, not a controlled ablation study. Cached competitors use different storage and allocation strategies. Hardware/toolchain metadata not supplied. No universal language-speed claim.
+
+| Stage | k1 dot | k4 allpairs |
+|---|---:|---:|
+| Pre-narrow, C O3 comparison (50 runs) | 146.095 | 22.219 |
+| Narrow storage, first full regression | 98.866 | 15.833 |
+| Follow-up before reservation | 100.369 | 16.700 |
+| Reservation | 97.439 | 15.818 |
+| Direct construction | 86.687 | 15.795 |
+| Narrow arithmetic | 87.278 | 15.913 |
+| Bounded accumulation | 84.106 | 9.385 |
+
+Latest bounded accumulation (30 runs): dot min/median/max 81.395/84.106/93.547 ms; allpairs 9.276/9.385/10.454 ms.
+Cached C/Rust/Go references: dot 369.226/356.640/358.230 ms; allpairs 22.421/18.947/57.706 ms.
+Sieve bulk initialization: 41.823 to 38.151 ms, latest spread 29.867–62.423 ms, C cached 36.010 ms. Mandelbrot apparent 86.676 ms regression reverted to 76.561 ms on 50-run retest. Wordcount latest recorded 249.060 ms; naive matmul 347.174 ms.
+Full gate reported passed after narrow arithmetic; latest partial-reduction run only supplied benchmark output.
+
+## Reproduction
+
+    git switch research/semantic-optimization
+    git pull --ff-only
+    bash scripts/gate.sh
+    BENCH_RUNS=30 BENCH_STATS=1 bash bench/run.sh full
+    KERNELS="k1_dot k4_allpairs" BENCH_RUNS=30 BENCH_STATS=1 bash bench/run.sh regression
+
+Full rebuilds comparator baselines; regression uses cached outputs/timings. Use full after source, hardware or toolchain changes, regression for focused experiments, gate only for test/docs-only changes. Verify exit status and output. Keep raw logs with exact commit, CPU, OS, compiler versions/flags, allocation settings and repetitions. Collect RSS and page faults; interleave comparisons and include matched physical layout/native flags before publishing claims.
+
+## Next work and release blockers
+
+1. Validate partial-reduction reference test and add exact computed-block boundaries, overflow fallback, negative initial totals, and emitted-code assertions. Current test includes multiple blocks but its M=99600 yields a block shorter than 65536, so it does not pin exact boundaries.
+2. Audit proof soundness and add differential tests (including deliberately disabled optimizations; independent evaluator still pending).
+3. Inspect generated assembly; measure matched-width C/Rust/Go and resource consumption. Retain same-algorithm quadratic benchmark.
+4. Symbolic all-pairs candidate: histogram h(v), prefix count C(v), prefix weighted sum P(v); sum h(v)*(v*C(v)-P(v)). For bounded integer domain k, O(n+k) vs O(n²). Prove arithmetic/error equivalence and allocation bounds; benchmark separately. Not implemented.
+5. Continue map A3–A5, shared MIR, region/escape analysis, cache-aware computation only after separate design and correctness review. Modules and web service remain the product roadmap.
+
+## Documentation rule for future changes
+
+Before implementing a semantic change, update or create its ADR. For every optimization, record eligibility, fallback, proof, failure behavior, source files, tests, commit and measured result in this ledger (or linked focused design document). Keep unsuccessful experiments and regressions. Distinguish proposed, committed, gate-passed, benchmarked and independently validated. Do not advance a release status without evidence. Automating run metadata, documentation checks and optimization-off differential testing remains open.
