@@ -8,7 +8,7 @@
 //!
 //! Each program runs twice: a debug build (AddressSanitizer + UBSan + leak
 //! tracker, generated C compiled with -Wall -Wextra -Werror) and a release
-//! build at -O2. Both must match the same expectations.
+//! build at -O3. Both must match the same expectations.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -178,4 +178,47 @@ fn check_json_reports_locations() {
     );
     let ok = fastc(&["check", "--json", "tests/golden/hello.fc"], false);
     assert_eq!(String::from_utf8_lossy(&ok.stdout).trim(), "[]");
+}
+
+#[test]
+fn reduction_reference() {
+    // Independent Rust oracle; exercise the lifetime interval, native abs,
+    // guarded reduction together in generated programs.
+    let mut state = 0x123456789abcdef0u64;
+    let mut source = String::from("fn main() {\n");
+    let mut expected = String::new();
+    for case in 0..32 {
+        let n = case + 2;
+        let mut values = Vec::new();
+        source.push_str(&format!("    mut a{case}: [int] = []\n"));
+        for _ in 0..n {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let value = (state % 1000) as i64;
+            values.push(value);
+            source.push_str(&format!("    a{case}.push({value})\n"));
+        }
+        source.push_str(&format!(
+            "    mut total{case} = 0\n    for i in 0..{n} {{\n        for j in i + 1..{n} {{\n            total{case} += (a{case}[i] - a{case}[j]).abs()\n        }}\n    }}\n    print(total{case})\n"
+        ));
+        let mut sum = 0i128;
+        for (i, &x) in values.iter().enumerate() {
+            for &y in &values[i + 1..] {
+                sum += (i128::from(x) - i128::from(y)).abs();
+            }
+        }
+        expected.push_str(&format!("{sum}\n"));
+    }
+    source.push_str("}\n");
+    let path = root().join("target").join(format!("reduction-reference-{}.fc", std::process::id()));
+    std::fs::write(&path, source).unwrap();
+    let rel = path.to_str().unwrap();
+    for args in [vec!["run", "--debug", rel], vec!["run", rel]] {
+        let out = fastc(&args, true);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+    }
+    std::fs::remove_file(path).unwrap();
 }
