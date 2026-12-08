@@ -100,3 +100,47 @@ pub fn collection_invariants(f: &HFn, local_mut: &[bool]) -> std::collections::H
     candidates
 }
 
+
+/// Physical storage only: loads must widen to the logical signed i64 type.
+/// This does not authorize narrowing arithmetic or changing an array ABI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IntStorage {
+    U8, I8, U16, I16, U32, I32, I64,
+}
+
+impl Interval {
+    /// Smallest byte-addressable representation containing the entire range.
+    /// Prefer unsigned storage for nonnegative values at equal width.
+    pub fn storage(self) -> IntStorage {
+        use IntStorage::*;
+        if self.lo > self.hi { return I64; }
+        if self.lo >= 0 && self.hi <= i64::from(u8::MAX) { U8 }
+        else if self.lo >= i64::from(i8::MIN) && self.hi <= i64::from(i8::MAX) { I8 }
+        else if self.lo >= 0 && self.hi <= i64::from(u16::MAX) { U16 }
+        else if self.lo >= i64::from(i16::MIN) && self.hi <= i64::from(i16::MAX) { I16 }
+        else if self.lo >= 0 && self.hi <= i64::from(u32::MAX) { U32 }
+        else if self.lo >= i64::from(i32::MIN) && self.hi <= i64::from(i32::MAX) { I32 }
+        else { I64 }
+    }
+}
+
+#[cfg(test)]
+mod storage_tests {
+    use super::*;
+
+    #[test]
+    fn storage_boundaries() {
+        use IntStorage::*;
+        for (lo, hi, want) in [
+            (0, 255, U8), (-128, 127, I8), (0, 256, U16),
+            (-129, 127, I16), (0, 65535, U16), (0, 65536, U32),
+            (-32768, 32767, I16), (-32769, 32767, I32),
+            (0, 4294967295, U32), (0, 4294967296, I64),
+            (-2147483648, 2147483647, I32),
+            (-2147483649, 2147483647, I64),
+            (i64::MIN, i64::MAX, I64), (1, 0, I64),
+        ] {
+            assert_eq!(Interval { lo, hi }.storage(), want);
+        }
+    }
+}
