@@ -35,8 +35,34 @@ impl Gen<'_> {
             let n = self.names[f.params[0]].clone();
             self.line(format!("if ({n} >= 0 && {n} <= {bound}) return {worker}({n});"));
         }
-        for s in &f.body.stmts {
-            self.stmt(s);
+        let mut at = 0;
+        while at < f.body.stmts.len() {
+            if let Some(plan) = fastc_check::symbolic::periodic_dot(f, at) {
+                // Only the scalar result escapes this private fallback scope.
+                // Original declarations and their drops stay together.
+                let total = self.names[plan.total].clone();
+                let end = self.names[plan.end].clone();
+                self.line(format!("int64_t {total} = INT64_C({});", plan.initial));
+                self.line("#ifdef FC_SYMBOLIC");
+                self.line(format!("if (!fc_periodic_dot({end}, {}, {}, &{total}))", plan.p, plan.q));
+                self.line("#endif");
+                self.line("{");
+                self.indent += 1;
+                self.scopes.push(Vec::new());
+                for s in &f.body.stmts[at..at+3] {
+                    self.stmt(s);
+                }
+                // Accumulator already initialized; do not redeclare it.
+                self.stmt(&f.body.stmts[at+4]);
+                self.release_scopes_from(self.scopes.len()-1);
+                self.scopes.pop();
+                self.indent -= 1;
+                self.line("}");
+                at += 5;
+            } else {
+                self.stmt(&f.body.stmts[at]);
+                at += 1;
+            }
         }
         let returned = matches!(f.body.stmts.last().map(|s| &s.kind), Some(HStmtKind::Return(_) | HStmtKind::Raise(_)));
         if !returned && f.ret != Ty::Unit {
