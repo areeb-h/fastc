@@ -89,6 +89,11 @@ impl Gen<'_> {
         }
     }
 
+    pub(crate) fn nonnegative_upper(&self, e: &HExpr) -> Option<i64> {
+        let b = self.int_bound(e)?;
+        (b.lo >= 0).then_some(b.hi)
+    }
+
     pub(crate) fn int_bound(&self, e: &HExpr) -> Option<Interval> {
         if e.ty != Ty::Int {
             return None;
