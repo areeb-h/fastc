@@ -21,7 +21,9 @@ Companion to [ADR 0014](adr/0014-semantic-optimization.md), not a change to lang
 | Capacity reservation | d095b0a, 3f0472a, ff0abbd | Gate passed; provisional 128 MiB per-array ceiling; skips shared arrays; incremental fallback. |
 | Guarded direct construction | bacdcab, 6ef9fdf | Gate passed incl. GCC/Clang reference tests. Literal or index modulo positive literal, nonnegative range, unique storage and adequate capacity; checked fallback. |
 | Narrow intermediate arithmetic | c7183f7 | Gate passed; no measurable gain alone. Signed 32-bit operand/result proof, widened logical result. |
-| Bounded partial reductions | 203cd0a, 902fd52 | Benchmark output matches cached reference; subsequent full gate reported passed, including six Clang golden tests and multi-block reference tests. Exact block-boundary and overflow fallback coverage remains open. |
+| Bounded partial reductions | 203cd0a, 902fd52, d28c0fe | Benchmark output matches cached reference; subsequent full gate reported passed, including six Clang golden tests and multi-block reference tests. Exact block-boundary and negative initial totals added in d28c0fe, awaiting gate; overflow fallback coverage remains open. |
+
+| Symbolic pair reductions | 8d0e3d6, ac72d64 | ADR 0015 proposed; independent Rust gap-count model and oracle tests committed, not executed. No compiler integration or measured speedup. |
 
 ## Proof obligations
 
@@ -63,10 +65,10 @@ Full rebuilds comparator baselines; regression uses cached outputs/timings. Use 
 
 ## Next work and release blockers
 
-1. Extend the gate-passing partial-reduction reference test with exact computed-block boundaries, overflow fallback, negative initial totals, and emitted-code assertions. Current test includes multiple blocks but its M=99600 yields a block shorter than 65536, so it does not pin exact boundaries.
+1. Run gate for d28c0fe (exact computed-block boundaries and negative initial totals); add overflow fallback and emitted-code assertions.
 2. Audit proof soundness and add differential tests (including deliberately disabled optimizations; independent evaluator still pending).
 3. Inspect generated assembly; measure matched-width C/Rust/Go and resource consumption. Retain same-algorithm quadratic benchmark.
-4. Symbolic all-pairs candidate: histogram h(v), prefix count C(v), prefix weighted sum P(v); sum h(v)*(v*C(v)-P(v)). For bounded integer domain k, O(n+k) vs O(n²). Prove arithmetic/error equivalence and allocation bounds; benchmark separately. Not implemented.
+4. Symbolic all-pairs candidate: histogram h(v), prefix count C(v), prefix weighted sum P(v); sum h(v)*(v*C(v)-P(v)). For bounded integer domain k, O(n+k) vs O(n²). See [ADR 0015](adr/0015-symbolic-reductions.md) for the equivalent gap-count identity, widened arithmetic and fallback obligations. Prototype in experiments/symbolic/pair_distance.rs; run with `rustc --edition=2021 --test experiments/symbolic/pair_distance.rs -o target/pair-distance-test && target/pair-distance-test`. The prototype uses fixed scratch storage and does not implement the proposed profitability guard; production integration is pending. Benchmark separately.
 5. Continue map A3–A5, shared MIR, region/escape analysis, cache-aware computation only after separate design and correctness review. Modules and web service remain the product roadmap.
 
 ## Documentation rule for future changes
