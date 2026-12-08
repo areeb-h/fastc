@@ -75,6 +75,7 @@ pub struct PipelineStage<'a> {
 pub struct PipelineReduce<'a> {
     pub source: &'a HExpr,
     pub stages: Vec<PipelineStage<'a>>,
+    pub output: Interval,
 }
 
 fn scalar(e: &HExpr, param: LocalId) -> bool {
@@ -187,5 +188,46 @@ pub fn pipeline_reduce<'a>(arr: &'a HExpr, init: &HExpr, reduce: &HLambda) -> Op
             _ => return None,
         };
     }
-    Some(PipelineReduce { source, stages })
+    Some(PipelineReduce { source, stages, output: bound })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Accumulation {
+    pub max_i32_count: Option<u64>,
+    pub max_i64_count: u64,
+}
+
+/// A count bound for all prefixes, not just the final sum. Nonnegative
+/// terms and seed allow reassociation only inside the proven width.
+pub fn accumulation(seed: i64, output: Interval) -> Option<Accumulation> {
+    if seed < 0 || output.lo < 0 || output.hi < output.lo { return None; }
+    let limit = |max: i64| -> Option<u64> {
+        if seed > max || output.hi > max { return None; }
+        if output.hi == 0 { return Some(u64::MAX); }
+        Some(((max - seed) / output.hi) as u64)
+    };
+    Some(Accumulation {
+        max_i32_count: limit(i64::from(i32::MAX)),
+        max_i64_count: limit(i64::MAX)?,
+    })
+}
+
+#[cfg(test)]
+mod accumulation_tests {
+    use super::*;
+
+    #[test]
+    fn prefix_count_boundaries() {
+        assert_eq!(accumulation(0, Interval { lo: 0, hi: 149 }), Some(Accumulation {
+            max_i32_count: Some(2147483647 / 149),
+            max_i64_count: 9223372036854775807 / 149,
+        }));
+        assert_eq!(accumulation(i64::from(i32::MAX), Interval { lo: 0, hi: 1 }).unwrap().max_i32_count, Some(0));
+        assert_eq!(accumulation(i64::MAX, Interval { lo: 0, hi: 0 }).unwrap().max_i64_count, u64::MAX);
+        assert_eq!(accumulation(0, Interval { lo: 0, hi: i64::MAX }).unwrap().max_i32_count, None);
+        assert_eq!(accumulation(0, Interval { lo: 0, hi: i64::MAX }).unwrap().max_i64_count, 1);
+        assert!(accumulation(-1, Interval { lo: 0, hi: 1 }).is_none());
+        assert!(accumulation(0, Interval { lo: -1, hi: 1 }).is_none());
+        assert!(accumulation(0, Interval { lo: 2, hi: 1 }).is_none());
+    }
 }
