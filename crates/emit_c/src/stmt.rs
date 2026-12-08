@@ -38,8 +38,9 @@ impl Gen<'_> {
         let mut at = 0;
         while at < f.body.stmts.len() {
             if let Some(plan) = fastc_check::symbolic::periodic_dot(f, at) {
-                // Only the scalar result escapes this private fallback scope.
-                // Original declarations and their drops stay together.
+                // Keep fallback arrays in the original function scope.
+                // Successful symbolic execution owns no arrays (NULL is
+                // accepted by the ordinary scope-release operation).
                 let total = self.names[plan.total].clone();
                 let end = self.names[plan.end].clone();
                 let initial = if plan.initial == i64::MIN {
@@ -50,19 +51,27 @@ impl Gen<'_> {
                     format!("INT64_C({})", plan.initial)
                 };
                 self.line(format!("int64_t {total} = {initial};"));
+                let mut arrays = Vec::new();
+                for s in &f.body.stmts[at..at+2] {
+                    let HStmtKind::Let { local, value } = &s.kind else { unreachable!() };
+                    let name = self.names[*local].clone();
+                    let desc = self.narrow_type(*local).map(|(_, d)| d).unwrap_or("&fc_t_int");
+                    self.src_line(s.line);
+                    self.line(format!("FcArr *{name} = NULL;"));
+                    self.scopes.last_mut().unwrap().push((name.clone(), value.ty.clone()));
+                    arrays.push((name, desc, s.line));
+                }
                 self.line("#ifdef FC_SYMBOLIC");
                 self.line(format!("if (!fc_periodic_dot({end}, {}, {}, &{total}))", plan.p, plan.q));
                 self.line("#endif");
                 self.line("{");
                 self.indent += 1;
-                self.scopes.push(Vec::new());
-                for s in &f.body.stmts[at..at+3] {
-                    self.stmt(s);
+                for (name, desc, line) in arrays {
+                    self.src_line(line);
+                    self.line(format!("{name} = fc_arr_new({desc}, 0);"));
                 }
-                // Accumulator already initialized; do not redeclare it.
+                self.stmt(&f.body.stmts[at+2]);
                 self.stmt(&f.body.stmts[at+4]);
-                self.release_scopes_from(self.scopes.len()-1);
-                self.scopes.pop();
                 self.indent -= 1;
                 self.line("}");
                 at += 5;
