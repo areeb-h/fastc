@@ -280,7 +280,7 @@ impl Gen<'_> {
         self.line(format!("for (size_t {i} = 0; {i} < {ta}->len; {i}++) {{"));
         self.indent += 1;
         let x = self.names[*l.params.last().unwrap()].clone();
-        self.line(format!("{et} {x} = ((const {physical} *){ta}->data)[{i}]; (void){x};"));
+        self.line(format!("{et} {x} = (({physical} const *){ta}->data)[{i}]; (void){x};"));
         self.begin_frame();
         let v = self.expr(&l.body);
         let got = l.body.ty.clone();
