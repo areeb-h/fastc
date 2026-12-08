@@ -52,8 +52,27 @@ impl Gen<'_> {
             return Hoist::default();
         }
         let trusted = var.map(|v| self.trusted(v, body)).unwrap_or_default();
-        let counters = if inner_loop { Vec::new() } else { counters(body, &self.local_tys, &self.local_mut) };
+        let counters = if inner_loop { Vec::new() } else { counters(body, &self.local_tys, &self.local_mut, |value| self.counter_step(var, value)) };
         Hoist { trusted, counters }
+    }
+
+    // Restrict nonliteral steps to facts available before the loop body.
+    // In particular, never use facts left by emission of a previous loop copy.
+    fn counter_step(&self, var: Option<LocalId>, value: &HExpr) -> Option<i64> {
+        if let HExprKind::Int(k) = value.kind {
+            return (k > 0).then_some(k);
+        }
+        let var = var?;
+        let mut stable = true;
+        walk_expr(value, &mut |n| {
+            if let Node::Expr(HExpr { kind: HExprKind::Local(id), .. }) = n {
+                stable &= *id <= var && !self.local_mut[*id];
+            }
+        });
+        if !stable {
+            return None;
+        }
+        self.nonnegative_upper(value)
     }
 
     fn trusted(&self, var: LocalId, body: &HBlock) -> Vec<Trusted> {
@@ -124,12 +143,12 @@ impl Gen<'_> {
 /// The counters in a loop body without inner loops: mutable ints declared
 /// before it whose only changes are `x += k` with literal `k > 0`, each
 /// with the sum of its `k`s.
-fn counters(body: &HBlock, tys: &[Ty], muts: &[bool]) -> Vec<(LocalId, i64)> {
+fn counters(body: &HBlock, tys: &[Ty], muts: &[bool], step: impl Fn(&HExpr) -> Option<i64>) -> Vec<(LocalId, i64)> {
     let mut adds: Vec<(LocalId, i64)> = Vec::new();
     let mut other: Vec<LocalId> = Vec::new();
     walk_block(body, &mut |n| match n {
-        Node::Stmt(HStmt { kind: HStmtKind::Compound { local, op: Arith::IntAdd, value }, .. }) => match value.kind {
-            HExprKind::Int(k) if k > 0 => adds.push((*local, k)),
+        Node::Stmt(HStmt { kind: HStmtKind::Compound { local, op: Arith::IntAdd, value }, .. }) => match step(value) {
+            Some(k) if k > 0 => adds.push((*local, k)),
             _ => other.push(*local),
         },
         Node::Stmt(HStmt { kind: HStmtKind::Compound { local, .. } | HStmtKind::Assign { local, .. } | HStmtKind::Let { local, .. }, .. }) => other.push(*local),
