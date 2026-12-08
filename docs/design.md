@@ -1,5 +1,7 @@
 # fastc language — design (draft 1)
 
+Development is governed by the [foundational principles](principles.md).
+
 Status: **proposal for review**. Nothing here is implemented. Working name **fastc**, file
 extension `.fc`. Compiler written in **Rust**; generated code is C; the runtime is the C
 library already in this repo.
