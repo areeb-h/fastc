@@ -104,8 +104,7 @@ impl Gen<'_> {
     fn virtual_range_region(&mut self, stmts: &[HStmt], proof: fastc_check::semantic::VirtualRange) {
         let [decl, producer, consumer] = stmts else { unreachable!() };
         let HStmtKind::Let { local, value } = &decl.kind else { unreachable!() };
-        let HStmtKind::ForRange { var: Some(i), end, body, .. } = &producer.kind else { unreachable!() };
-        let HStmtKind::Expr(HExpr { kind: HExprKind::Push(_, element), .. }) = &body.stmts[0].kind else { unreachable!() };
+        let HStmtKind::ForRange { end, .. } = &producer.kind else { unreachable!() };
         let arg = match &consumer.kind {
             HStmtKind::Expr(HExpr { kind: HExprKind::Builtin(Builtin::Print, args), .. }) => &args[0],
             HStmtKind::Return(Some(arg)) => arg,
@@ -132,20 +131,33 @@ impl Gen<'_> {
         let result = self.tmp();
         let seed = self.expr(init);
         self.line(format!("int64_t {result} = {};", seed.c));
-        let index = self.names[*i].clone();
-        self.line(format!("for (int64_t {index} = 0; {index} < {stop}; {index}++) {{"));
+        let HExprKind::Int(initial) = init.kind else { unreachable!() };
+        let bounds = fastc_check::semantic::accumulation(initial, plan.output);
+        let mut widths = Vec::new();
+        if let Some(b) = bounds {
+            if let Some(limit) = b.max_i32_count {
+                widths.push(("int32_t", limit));
+            }
+            widths.push(("int64_t", b.max_i64_count));
+        }
+        for (ct, limit) in widths {
+            let guard = if limit >= i64::MAX as u64 {
+                "true".to_owned()
+            } else {
+                format!("{stop} <= INT64_C({limit})")
+            };
+            self.line(format!("if ({guard}) {{ /* bounded virtual {ct} reduction */"));
+            self.indent += 1;
+            let sum = self.tmp();
+            self.line(format!("{ct} {sum} = ({ct}){result};"));
+            self.virtual_range_loop(producer, &plan, lambda, proof.induction, &stop, &result, Some((ct, &sum)), consumer.line);
+            self.line(format!("{result} = (int64_t){sum};"));
+            self.indent -= 1;
+            self.line("} else");
+        }
+        self.line("{ /* checked virtual reduction */");
         self.indent += 1;
-        self.line(format!("(void){index};"));
-        self.src_line(body.stmts[0].line);
-        self.begin_frame();
-        let previous = self.int_bounds.insert(*i, proof.induction);
-        let v = self.expr(element);
-        self.restore_int(Some((*i, previous)));
-        let x = self.tmp();
-        self.line(format!("int64_t {x} = {};", v.c));
-        self.end_frame();
-        self.src_line(consumer.line);
-        self.pipeline_element(&plan, lambda, &x, &result, None);
+        self.virtual_range_loop(producer, &plan, lambda, proof.induction, &stop, &result, None, consumer.line);
         self.indent -= 1;
         self.line("}");
         self.periodic_consume_temp(consumer, result);
@@ -168,6 +180,30 @@ impl Gen<'_> {
         if proof.max_count.is_none() {
             self.line("#endif");
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn virtual_range_loop(&mut self, producer: &HStmt, plan: &fastc_check::semantic::PipelineReduce<'_>,
+        lambda: &HLambda, bound: fastc_check::analysis::Interval, stop: &str, result: &str,
+        native: Option<(&str, &str)>, consumer_line: usize) {
+        let HStmtKind::ForRange { var: Some(i), body, .. } = &producer.kind else { unreachable!() };
+        let HStmtKind::Expr(HExpr { kind: HExprKind::Push(_, element), .. }) = &body.stmts[0].kind else { unreachable!() };
+        let index = self.names[*i].clone();
+        self.line(format!("for (int64_t {index} = 0; {index} < {stop}; {index}++) {{"));
+        self.indent += 1;
+        self.line(format!("(void){index};"));
+        self.src_line(body.stmts[0].line);
+        self.begin_frame();
+        let previous = self.int_bounds.insert(*i, bound);
+        let v = self.expr(element);
+        self.restore_int(Some((*i, previous)));
+        let x = self.tmp();
+        self.line(format!("int64_t {x} = {};", v.c));
+        self.end_frame();
+        self.src_line(consumer_line);
+        self.pipeline_element(plan, lambda, &x, result, native);
+        self.indent -= 1;
+        self.line("}");
     }
 
     fn periodic_pipeline_region(&mut self, stmts: &[HStmt], plan: &fastc_check::semantic::PeriodicPipeline) {
