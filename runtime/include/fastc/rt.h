@@ -132,7 +132,7 @@ static inline i64 fc_mod(i64 a, i64 b, const char *f, int l) {
     if (b == 0) fc_panic(f, l, "integer remainder by zero");
     if (b == -1) return 0;
     i64 r = a % b;
-    if (r < 0) r += b > 0 ? b : -b;
+    if (r < 0) r = b > 0 ? r + b : r - b;
     return r;
 }
 static inline i64 fc_iabs(i64 a, const char *f, int l) {
