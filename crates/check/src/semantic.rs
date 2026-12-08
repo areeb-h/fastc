@@ -374,3 +374,30 @@ mod accumulation_tests {
         assert!(accumulation(0, Interval { lo: 2, hi: 1 }).is_none());
     }
 }
+
+#[cfg(test)]
+mod narrow_vector_tests {
+    use super::*;
+
+    fn transition(chain: &str) -> Option<usize> {
+        let src = format!("fn calc(a: [int]) -> int {{\n    return a{chain}.reduce(0, (acc, x) => acc + x)\n}}\nfn main() {{\n    print(calc([1, 2]))\n}}\n");
+        let (ast, errors) = fastc_syntax::parse(&src);
+        assert!(errors.is_empty(), "{errors:?}");
+        let file = fastc_syntax::SourceFile::new("narrow.fc", src);
+        let prog = crate::check(&ast, &file).unwrap();
+        let f = prog.fns.iter().find(|f| f.name == "calc").unwrap();
+        let HStmtKind::Return(Some(arg)) = &f.body.stmts[0].kind else { panic!("return expected"); };
+        let HExprKind::Each { arr, init: Some(init), lambda, .. } = &arg.kind else { panic!("reduce expected"); };
+        let plan = pipeline_reduce(arr, init, lambda).expect("valid i64 pipeline");
+        narrow_vector_start(&plan)
+    }
+
+    #[test]
+    fn narrow_requires_every_integer_intermediate_to_fit() {
+        assert_eq!(transition(".filter(it >= 0 and it < 100).map(it * 2 + 5).filter(it < 150).map(it * 3)"), Some(1));
+        assert_eq!(transition(".filter(it >= 0 and it < 100).map(it + 2147483647 - 2147483647)"), None);
+        assert_eq!(transition(".filter(it >= 0 and it < 100).map(it * 2).filter(it < 4294967296)"), None);
+        assert_eq!(transition(".filter(it >= 0 and it < 100).map(it - 50).filter(it < 0).map(it + 50)"), Some(1));
+        assert_eq!(transition(".filter(it >= 0).filter(it < 100).map(it * 2)"), Some(2));
+    }
+}
