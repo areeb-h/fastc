@@ -1,5 +1,7 @@
 # Roadmap: from kernels to a web service, then mobile
 
+Development is governed by the [foundational principles](principles.md).
+
 The target is a real program, not a feature list: **a JSON API over HTTP/1.1
 backed by SQLite, written in fastc, deployed as one static binary.** Every
 phase below exists because that program needs it, and the program is the
