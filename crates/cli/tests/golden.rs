@@ -280,7 +280,8 @@ fn partial_reduction_reference() {
     // smaller than the implementation's 65536-element cap.
     let block = i64::from(i32::MAX) / 99600;
     for (case, n) in [block - 1, block, block + 1, 2 * block + 1, 65535, 65536, 65537, 131073].into_iter().enumerate() {
-        let initial = if case % 2 == 0 { 3000000000i64 } else { -3000000000i64 };\n        source.push_str(&format!("    mut a{case}: [int] = []\n    for i in 0..{n} {{\n        a{case}.push(i % 997)\n    }}\n    mut total{case} = {initial}\n    for i in 0..{n} {{\n        total{case} += a{case}[i] * 100\n    }}\n    print(total{case})\n"));
+        let initial = if case % 2 == 0 { 3000000000i64 } else { -3000000000i64 };
+        source.push_str(&format!("    mut a{case}: [int] = []\n    for i in 0..{n} {{\n        a{case}.push(i % 997)\n    }}\n    mut total{case} = {initial}\n    for i in 0..{n} {{\n        total{case} += a{case}[i] * 100\n    }}\n    print(total{case})\n"));
         let sum = initial + (0..n).map(|i| (i % 997) * 100).sum::<i64>();
         expected.push_str(&format!("{sum}\n"));
     }
