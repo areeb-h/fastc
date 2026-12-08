@@ -24,7 +24,7 @@ else
     skipped+=("clippy (not installed)")
 fi
 
-step "unit + golden tests (gcc; debug = ASan/UBSan/leak tracker, and -O2)"
+step "unit + golden tests (gcc; debug = ASan/UBSan/leak tracker, release = -O3)"
 RUSTFLAGS="-D warnings" cargo test --workspace --quiet
 
 if command -v clang >/dev/null 2>&1; then
