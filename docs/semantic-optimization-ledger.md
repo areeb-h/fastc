@@ -21,7 +21,7 @@ Companion to [ADR 0014](adr/0014-semantic-optimization.md), not a change to lang
 | Capacity reservation | d095b0a, 3f0472a, ff0abbd | Gate passed; provisional 128 MiB per-array ceiling; skips shared arrays; incremental fallback. |
 | Guarded direct construction | bacdcab, 6ef9fdf | Gate passed incl. GCC/Clang reference tests. Literal or index modulo positive literal, nonnegative range, unique storage and adequate capacity; checked fallback. |
 | Narrow intermediate arithmetic | c7183f7 | Gate passed; no measurable gain alone. Signed 32-bit operand/result proof, widened logical result. |
-| Bounded partial reductions | 203cd0a, 902fd52 | Benchmark output matches cached reference; latest full gate not supplied. New independent multi-block tests committed but not yet verified. |
+| Bounded partial reductions | 203cd0a, 902fd52 | Benchmark output matches cached reference; subsequent full gate reported passed, including six Clang golden tests and multi-block reference tests. Exact block-boundary and overflow fallback coverage remains open. |
 
 ## Proof obligations
 
@@ -49,7 +49,7 @@ Milliseconds, user-reported local medians. Rows are successive observations, not
 Latest bounded accumulation (30 runs): dot min/median/max 81.395/84.106/93.547 ms; allpairs 9.276/9.385/10.454 ms.
 Cached C/Rust/Go references: dot 369.226/356.640/358.230 ms; allpairs 22.421/18.947/57.706 ms.
 Sieve bulk initialization: 41.823 to 38.151 ms, latest spread 29.867–62.423 ms, C cached 36.010 ms. Mandelbrot apparent 86.676 ms regression reverted to 76.561 ms on 50-run retest. Wordcount latest recorded 249.060 ms; naive matmul 347.174 ms.
-Full gate reported passed after narrow arithmetic; latest partial-reduction run only supplied benchmark output.
+Full gate subsequently reported passed after the partial-reduction reference tests (six Clang golden tests). Growth ratios in that run: arrays 2.2–2.9x, maps 3.1–4.5x, strings 3.1–3.2x for 4x input.
 
 ## Reproduction
 
@@ -63,7 +63,7 @@ Full rebuilds comparator baselines; regression uses cached outputs/timings. Use 
 
 ## Next work and release blockers
 
-1. Validate partial-reduction reference test and add exact computed-block boundaries, overflow fallback, negative initial totals, and emitted-code assertions. Current test includes multiple blocks but its M=99600 yields a block shorter than 65536, so it does not pin exact boundaries.
+1. Extend the gate-passing partial-reduction reference test with exact computed-block boundaries, overflow fallback, negative initial totals, and emitted-code assertions. Current test includes multiple blocks but its M=99600 yields a block shorter than 65536, so it does not pin exact boundaries.
 2. Audit proof soundness and add differential tests (including deliberately disabled optimizations; independent evaluator still pending).
 3. Inspect generated assembly; measure matched-width C/Rust/Go and resource consumption. Retain same-algorithm quadratic benchmark.
 4. Symbolic all-pairs candidate: histogram h(v), prefix count C(v), prefix weighted sum P(v); sum h(v)*(v*C(v)-P(v)). For bounded integer domain k, O(n+k) vs O(n²). Prove arithmetic/error equivalence and allocation bounds; benchmark separately. Not implemented.
