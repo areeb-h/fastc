@@ -17,10 +17,10 @@ impl Gen<'_> {
 
     pub(crate) fn each(&mut self, op: Each, arr: &HExpr, init: Option<&HExpr>, l: &HLambda, ty: &Ty) -> V {
         if op == Each::Reduce && ty == &Ty::Int {
-            if let Some(plan) = init.and_then(|v| fastc_check::semantic::filter_reduce(arr, v, l)) {
+            if let Some(plan) = init.and_then(|v| fastc_check::semantic::pipeline_reduce(arr, v, l)) {
                 if let HExprKind::Local(id) = plan.source.kind {
                     if self.narrow_type(id).is_none() {
-                        return self.fused_filter_reduce(arr, init.unwrap(), l, plan);
+                        return self.fused_pipeline_reduce(arr, init.unwrap(), l, plan);
                     }
                 }
             }
@@ -28,17 +28,25 @@ impl Gen<'_> {
         self.each_materialized(op, arr, init, l, ty)
     }
 
-    fn fused_filter_reduce(
+    fn fused_pipeline_reduce(
         &mut self, arr: &HExpr, init: &HExpr, l: &HLambda,
-        plan: fastc_check::semantic::FilterReduce<'_>,
+        plan: fastc_check::semantic::PipelineReduce<'_>,
     ) -> V {
         let result = self.tmp();
         self.line(format!("int64_t {result};"));
-        let slot = self.tmp();
-        self.line(format!("FcArr *{slot} = NULL;"));
-        self.pend(&slot, &arr.ty);
+        let slots: Vec<_> = plan.stages.iter().map(|_| {
+            let slot = self.tmp();
+            self.line(format!("FcArr *{slot} = NULL;"));
+            self.pend(&slot, &arr.ty);
+            slot
+        }).collect();
         self.line("#ifdef FC_SYMBOLIC");
-        self.line("{ /* fused filter-reduce */");
+        let marker = if plan.stages.len() == 1 && plan.stages[0].op == Each::Filter {
+            "{ /* fused filter-reduce */"
+        } else {
+            "{ /* fused integer pipeline */"
+        };
+        self.line(marker);
         self.indent += 1;
         let a = self.expr(plan.source);
         let ta = self.tmp();
@@ -46,17 +54,29 @@ impl Gen<'_> {
         let initial = self.expr(init);
         self.line(format!("{result} = {};", initial.c));
         let i = self.tmp();
-        let x = self.names[plan.predicate.params[0]].clone();
+        let x = self.tmp();
         self.line(format!("for (size_t {i} = 0; {i} < {ta}->len; {i}++) {{"));
         self.indent += 1;
-        self.line(format!("int64_t {x} = ((const int64_t *){ta}->data)[{i}]; (void){x};"));
-        self.begin_frame();
-        let pred = self.expr(&plan.predicate.body);
-        let keep = self.tmp();
-        self.line(format!("bool {keep} = {};", pred.c));
-        self.end_frame();
-        self.line(format!("if ({keep}) {{"));
-        self.indent += 1;
+        self.line(format!("int64_t {x} = ((const int64_t *){ta}->data)[{i}];"));
+        for stage in &plan.stages {
+            self.line("{");
+            self.indent += 1;
+            let param = self.names[stage.lambda.params[0]].clone();
+            self.line(format!("int64_t {param} = {x}; (void){param};"));
+            self.begin_frame();
+            let v = self.expr(&stage.lambda.body);
+            let t = self.tmp();
+            let ct = self.ctype(&stage.lambda.body.ty);
+            self.line(format!("{ct} {t} = {};", v.c));
+            self.end_frame();
+            match stage.op {
+                Each::Filter => self.line(format!("if (!{t}) continue;")),
+                Each::Map => self.line(format!("{x} = {t};")),
+                _ => unreachable!("only total producer stages are planned"),
+            }
+            self.indent -= 1;
+            self.line("}");
+        }
         let acc = self.names[l.params[0]].clone();
         let item = self.names[l.params[1]].clone();
         self.line(format!("int64_t {acc} = {result};"));
@@ -69,17 +89,19 @@ impl Gen<'_> {
         self.line("}");
         self.indent -= 1;
         self.line("}");
-        self.indent -= 1;
-        self.line("}");
         self.line("#else");
-        // Transfer the materialized filter into the nullable slot in the
-        // original expression frame. Ordinary cleanup retains its lifetime.
+        // Materialize in source order, moving each owned stage into its
+        // original statement frame. The fused arm leaves these slots null.
         self.line("{");
         self.indent += 1;
-        let filtered = self.expr(arr);
-        let owned = self.take(filtered, &arr.ty);
-        self.line(format!("{slot} = {owned};"));
-        let v = self.each_from_value(Each::Reduce, &arr.ty, V::plain(slot), Some(init), l, &Ty::Int);
+        let mut value = self.expr(plan.source);
+        for (stage, slot) in plan.stages.iter().zip(&slots) {
+            let produced = self.each_from_value(stage.op, &arr.ty, value, None, stage.lambda, &arr.ty);
+            let owned = self.take(produced, &arr.ty);
+            self.line(format!("{slot} = {owned};"));
+            value = V::plain(slot.clone());
+        }
+        let v = self.each_from_value(Each::Reduce, &arr.ty, value, Some(init), l, &Ty::Int);
         self.line(format!("{result} = {};", v.c));
         self.indent -= 1;
         self.line("}");
