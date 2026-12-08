@@ -552,3 +552,32 @@ fn bounded_pipeline_guard_failure_preserves_overflow() {
     }
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn folded_periodic_pipeline_reference() {
+    let mut source = String::from("fn main() {\n");
+    let mut expected = String::new();
+    for (case, n, k) in [(0, 0i64, 7i64), (1, 1, 7), (2, 6, 7), (3, 7, 7), (4, 8, 7), (5, 20003, 17), (6, 10000, 200)] {
+        source.push_str(&format!("    n{case} = {n}\n    mut a{case}: [int] = []\n    for i in 0..n{case} {{\n        a{case}.push(i % {k})\n    }}\n    print(a{case}.filter(it >= 0 and it < 100).map(it * 2).map(it + 5).filter(it < 150).reduce(0, (acc, x) => acc + x))\n"));
+        let sum: i64 = (0..n).map(|i| i % k).filter(|x| *x < 100).map(|x| x * 2 + 5).filter(|x| *x < 150).sum();
+        expected.push_str(&format!("{sum}\n"));
+    }
+    source.push_str("    mut escaped: [int] = []\n    for i in 0..9 {\n        escaped.push(i % 3)\n    }\n    print(escaped.map(it % 2).reduce(0, (acc, x) => acc + x))\n    print(escaped[0])\n");
+    expected.push_str("3\n0\n");
+    source.push_str("}\n");
+    let path = root().join("target").join(format!("folded-periodic-{}.fc", std::process::id()));
+    std::fs::write(&path, source).unwrap();
+    let rel = path.to_str().unwrap();
+    let c = fastc(&["explain-c", rel], true);
+    assert!(c.status.success(), "{}", String::from_utf8_lossy(&c.stderr));
+    assert_eq!(String::from_utf8_lossy(&c.stdout).matches("/* folded periodic pipeline */").count(), 7);
+    for flag in ["0", "1"] {
+        for args in [vec!["run", "--debug", rel], vec!["run", rel]] {
+            let out = fastc_with_symbolic(&args, true, Some(flag));
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+        }
+    }
+    std::fs::remove_file(path).unwrap();
+}
