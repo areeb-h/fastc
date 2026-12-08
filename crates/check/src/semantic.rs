@@ -10,7 +10,7 @@ pub enum Action {
     Original,
     PeriodicDot(PeriodicDot),
     PeriodicPipeline(PeriodicPipeline),
-    VirtualRange(Interval),
+    VirtualRange(VirtualRange),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -168,7 +168,14 @@ fn map_bound(e: &HExpr, param: LocalId, bound: Interval) -> Option<Interval> {
 
 /// An exclusive, nonescaping range producer. Only total integer expressions
 /// may move before the consumer's checked accumulation.
-fn virtual_range(f: &HFn, at: usize) -> Option<Interval> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VirtualRange {
+    pub induction: Interval,
+    pub source: Interval,
+    pub max_count: Option<i64>,
+}
+
+fn virtual_range(f: &HFn, at: usize) -> Option<VirtualRange> {
     let [decl, producer, consumer] = f.body.stmts.get(at..at.checked_add(3)?)? else { return None; };
     let HStmtKind::Let { local, value } = &decl.kind else { return None; };
     if !matches!(&value.ty, Ty::Array(t) if **t == Ty::Int)
@@ -182,11 +189,9 @@ fn virtual_range(f: &HFn, at: usize) -> Option<Interval> {
         HExprKind::Local(id) if !f.locals.get(id)?.mutable => i64::MAX - 1,
         _ => return None,
     };
-    let bound = Interval { lo: 0, hi };
     let [push] = body.stmts.as_slice() else { return None; };
     let HStmtKind::Expr(HExpr { kind: HExprKind::Push(p, x), .. }) = &push.kind else { return None; };
     if p.local != *local || !p.path.is_empty() { return None; }
-    map_bound(x, *i, bound)?;
     let arg = match &consumer.kind {
         HStmtKind::Expr(HExpr { kind: HExprKind::Builtin(Builtin::Print, args), .. }) => {
             let [arg] = args.as_slice() else { return None; };
@@ -196,18 +201,53 @@ fn virtual_range(f: &HFn, at: usize) -> Option<Interval> {
         _ => return None,
     };
     let HExprKind::Each { op: Each::Reduce, arr, init: Some(init), lambda } = &arg.kind else { return None; };
-    let plan = pipeline_reduce(arr, init, lambda)?;
-    if !matches!(plan.source.kind, HExprKind::Local(id) if id == *local) || plan.stages.len() > 16 { return None; }
+    let prove = |hi| {
+        let induction = Interval { lo: 0, hi };
+        let source = map_bound(x, *i, induction)?;
+        let plan = pipeline_reduce_from(arr, init, lambda, source)?;
+        if !matches!(plan.source.kind, HExprKind::Local(id) if id == *local) || plan.stages.len() > 16 { return None; }
+        Some(VirtualRange { induction, source, max_count: None })
+    };
+    let mut proof = if let Some(p) = prove(hi) {
+        p
+    } else {
+        if !matches!(end.kind, HExprKind::Local(_)) { return None; }
+        // A successful proof is sound on its own; searching for a larger
+        // interval is only a profitability heuristic. Never assume that
+        // failed proofs establish actual overflow.
+        let mut best = prove(0)?;
+        let mut lo = 0;
+        let mut upper = hi;
+        while lo < upper {
+            let mid = lo + (upper - lo) / 2 + 1;
+            if let Some(p) = prove(mid) {
+                lo = mid;
+                best = p;
+            } else {
+                upper = mid - 1;
+            }
+        }
+        best.max_count = Some(lo + 1);
+        best
+    };
     if f.body.stmts.iter().enumerate().any(|(pos, stmt)|
         !(at..at+3).contains(&pos) && crate::effects::summarize(stmt).references(*local)) {
         return None;
     }
-    Some(bound)
+    // Literal lengths need no runtime guard. A dynamic full-domain
+    // proof covers every representable exclusive range.
+    if proof.induction.hi == i64::MAX - 1 { proof.max_count = None; }
+    Some(proof)
 }
 
 /// Extract a chain of total producers in source order. The reduction
 /// still uses checked addition; no reassociation or speculative arithmetic.
 pub fn pipeline_reduce<'a>(arr: &'a HExpr, init: &HExpr, reduce: &HLambda) -> Option<PipelineReduce<'a>> {
+    pipeline_reduce_from(arr, init, reduce, FULL)
+}
+
+/// Same pipeline proof with an independently established source interval.
+pub fn pipeline_reduce_from<'a>(arr: &'a HExpr, init: &HExpr, reduce: &HLambda, source_bound: Interval) -> Option<PipelineReduce<'a>> {
     if init.ty != Ty::Int || !matches!(init.kind, HExprKind::Int(_))
         || reduce.body.ty != Ty::Int { return None; }
     let [acc, x] = reduce.params.as_slice() else { return None };
@@ -225,7 +265,7 @@ pub fn pipeline_reduce<'a>(arr: &'a HExpr, init: &HExpr, reduce: &HLambda) -> Op
     }
     if stages.is_empty() || !matches!(source.kind, HExprKind::Local(_)) { return None; }
     stages.reverse();
-    let mut bound = FULL;
+    let mut bound = source_bound;
     for stage in &mut stages {
         stage.input = bound;
         let p = stage.lambda.params[0];
