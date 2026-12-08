@@ -69,6 +69,47 @@ fn batch(plan: &fastc_check::semantic::PipelineReduce<'_>, lanes: usize,
 }
 
 impl Gen<'_> {
+    /// Load narrow physical values directly; the entire physical domain,
+    /// including inactive lanes, must fit all i32 intermediate operations.
+    pub(crate) fn direct_storage_prefix(&mut self, plan: &fastc_check::semantic::PipelineReduce<'_>,
+        ta: &str, i: &str, sum: &str, storage: fastc_check::analysis::IntStorage) {
+        use fastc_check::analysis::IntStorage::*;
+        if !fastc_check::semantic::direct_narrow_vector(plan, storage) { return; }
+        let (physical, bytes) = match storage {
+            U8 => ("uint8_t", 16), I8 => ("int8_t", 16),
+            U16 => ("uint16_t", 32), I16 => ("int16_t", 32),
+            _ => return,
+        };
+        let name = format!("fc_direct_{}", self.statics.len());
+        let guard = "#if defined(FC_SYMBOLIC) && defined(FC_SIMD) && defined(FC_SIMD_WIDE) && defined(FC_SIMD_MAX) && defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))";
+        let mut h = format!("{guard}\nstatic __attribute__((target(\"avx512f,avx512dq,avx512bw\"), noinline, unused)) int64_t {name}(const {physical} *data, size_t n) {{\n");
+        let _ = writeln!(h, "    typedef {physical} fc_storage16 __attribute__((vector_size({bytes})));");
+        h.push_str("    typedef int32_t fc_vec16 __attribute__((vector_size(64)));\n    fc_vec16 accum = {0};\n    for (size_t j = 0; n - j >= 16; j += 16) {\n        fc_storage16 raw;\n        __builtin_memcpy(&raw, data + j, sizeof(raw));\n        fc_vec16 x = __builtin_convertvector(raw, fc_vec16);\n");
+        let _ = writeln!(h, "        fc_vec16 live = {};", splat(-1, 16));
+        for stage in &plan.stages {
+            let e = expression(&stage.lambda.body, stage.lambda.params[0], "x", 16).expect("validated direct narrow expression");
+            match stage.op {
+                Each::Filter => { let _ = writeln!(h, "        live &= {e};"); }
+                Each::Map => { let _ = writeln!(h, "        x = {e};"); }
+                _ => unreachable!(),
+            }
+        }
+        let horizontal = (0..16).map(|j| format!("(int64_t)accum[{j}]")).collect::<Vec<_>>().join(" + ");
+        let _ = writeln!(h, "        accum += x & live;\n    }}\n    return {horizontal};\n}}\n#endif");
+        self.statics.push_str(&h);
+        self.line(guard);
+        self.line(format!("if ({ta}->len - {i} >= 16 && __builtin_cpu_supports(\"avx512f\") && __builtin_cpu_supports(\"avx512dq\") && __builtin_cpu_supports(\"avx512bw\")) {{ /* direct narrow storage vector pipeline */"));
+        self.indent += 1;
+        let count = self.tmp();
+        self.line(format!("size_t {count} = {ta}->len - {i};"));
+        self.line(format!("{count} -= {count} % 16;"));
+        self.line(format!("{sum} += (int32_t){name}(((const {physical} *){ta}->data) + {i}, {count});"));
+        self.line(format!("{i} += {count};"));
+        self.indent -= 1;
+        self.line("}");
+        self.line("#endif");
+    }
+
     fn narrow_prefix(&mut self, plan: &fastc_check::semantic::PipelineReduce<'_>,
         ta: &str, i: &str, sum: &str) {
         let Some(start) = fastc_check::semantic::narrow_vector_start(plan) else { return; };
