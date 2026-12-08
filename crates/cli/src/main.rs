@@ -45,6 +45,7 @@ FASTC_SIMD_MASK=1 (experimental proof-driven vector mask elision; requires SIMD;
 FASTC_SIMD_UNROLL=1 (experimental independent wide vector accumulators; requires wide SIMD; default off).
 FASTC_SIMD_NARROW=1 (experimental mixed precision AVX-512; requires max SIMD; default off).
 FASTC_PIPELINE_LAYOUT=1 (experimental narrow local pipeline storage; default off).
+FASTC_SIMD_DIRECT_TUNE=1 (experimental explicit AVX-512 widening and packed horizontal reduction; default off).
 ";
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -468,6 +469,14 @@ fn cflags(mode: Mode) -> Vec<&'static str> {
         Ok("1") => f.push("-DFC_SIMD_NARROW"),
         Ok(other) => {
             eprintln!("error: FASTC_SIMD_NARROW is `{other}`; it must be 1 (on) or 0 (off)");
+            exit(2);
+        }
+    }
+    match env::var("FASTC_SIMD_DIRECT_TUNE").as_deref() {
+        Err(_) | Ok("" | "0") => {}
+        Ok("1") => f.push("-DFC_SIMD_DIRECT_TUNE"),
+        Ok(other) => {
+            eprintln!("error: FASTC_SIMD_DIRECT_TUNE is `{other}`; it must be 1 (on) or 0 (off)");
             exit(2);
         }
     }
