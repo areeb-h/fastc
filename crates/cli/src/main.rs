@@ -43,6 +43,7 @@ FASTC_SIMD_WIDE=1 (experimental CPU-dispatched AVX2; requires SIMD and symbolic 
 FASTC_SIMD_MAX=1 (experimental CPU-dispatched AVX-512; requires wide SIMD; default off).
 FASTC_SIMD_MASK=1 (experimental proof-driven vector mask elision; requires SIMD; default off).
 FASTC_SIMD_UNROLL=1 (experimental independent wide vector accumulators; requires wide SIMD; default off).
+FASTC_SIMD_NARROW=1 (experimental mixed precision AVX-512; requires max SIMD; default off).
 ";
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -447,6 +448,14 @@ fn cflags(mode: Mode) -> Vec<&'static str> {
         Ok("1") => f.push("-DFC_SIMD_UNROLL"),
         Ok(other) => {
             eprintln!("error: FASTC_SIMD_UNROLL is `{other}`; it must be 1 (on) or 0 (off)");
+            exit(2);
+        }
+    }
+    match env::var("FASTC_SIMD_NARROW").as_deref() {
+        Err(_) | Ok("" | "0") => {}
+        Ok("1") => f.push("-DFC_SIMD_NARROW"),
+        Ok(other) => {
+            eprintln!("error: FASTC_SIMD_NARROW is `{other}`; it must be 1 (on) or 0 (off)");
             exit(2);
         }
     }
