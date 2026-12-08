@@ -150,7 +150,8 @@ impl Gen<'_> {
         }
         let o = self.take(v, &x.ty);
         let (lv, _) = self.place_walk(place, &idx);
-        self.line(format!("FC_ARR_PUSH(&({lv}), {}, {o});", self.ctype(&x.ty)));
+        let ct = if place.path.is_empty() { self.narrow_type(place.local).map(|(ct, _)| ct.to_owned()) } else { None };
+        self.line(format!("FC_ARR_PUSH(&({lv}), {}, {o});", ct.unwrap_or_else(|| self.ctype(&x.ty))));
         V::plain("/* nothing */")
     }
 
