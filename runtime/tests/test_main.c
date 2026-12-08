@@ -630,6 +630,12 @@ static void test_periodic_dot(void) {
     total = INT64_MAX - 1;
     CHECK(fc_periodic_dot(1, 2, 2, &total) && total == INT64_MAX - 1);
     CHECK(fc_periodic_dot(2, 2, 2, &total) && total == INT64_MAX);
+    CHECK(!fc_periodic_dot(2, 2, 2, &total) && total == INT64_MAX);
+    /* A loose per-term bound would reject this large, safe reduction. */
+    total = 0;
+    CHECK(fc_periodic_dot(INT64_MAX, 2, 2, &total) && total == INT64_MAX / 2);
+    total = -123;
+    CHECK(!fc_periodic_dot(INT64_MAX, 65536, 65536, &total) && total == -123);
 }
 
 int main(void) {
