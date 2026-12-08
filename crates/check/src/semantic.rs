@@ -3,6 +3,7 @@
 use crate::analysis::Interval;
 use crate::hir::*;
 pub use crate::periodic_pipeline::{PeriodicPipeline, RuntimePeriod};
+pub use crate::polynomial::Polynomial;
 use crate::symbolic::{self, PairDistance, PeriodicDot};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -173,6 +174,7 @@ pub struct VirtualRange {
     pub induction: Interval,
     pub source: Interval,
     pub max_count: Option<i64>,
+    pub polynomial: Option<Polynomial>,
 }
 
 fn virtual_range(f: &HFn, at: usize) -> Option<VirtualRange> {
@@ -206,7 +208,7 @@ fn virtual_range(f: &HFn, at: usize) -> Option<VirtualRange> {
         let source = map_bound(x, *i, induction)?;
         let plan = pipeline_reduce_from(arr, init, lambda, source)?;
         if !matches!(plan.source.kind, HExprKind::Local(id) if id == *local) || plan.stages.len() > 16 { return None; }
-        Some(VirtualRange { induction, source, max_count: None })
+        Some(VirtualRange { induction, source, max_count: None, polynomial: None })
     };
     let mut proof = if let Some(p) = prove(hi) {
         p
@@ -237,6 +239,9 @@ fn virtual_range(f: &HFn, at: usize) -> Option<VirtualRange> {
     // Literal lengths need no runtime guard. A dynamic full-domain
     // proof covers every representable exclusive range.
     if proof.induction.hi == i64::MAX - 1 { proof.max_count = None; }
+    let plan = pipeline_reduce_from(arr, init, lambda, proof.source)?;
+    let HExprKind::Int(seed) = init.kind else { return None; };
+    proof.polynomial = crate::polynomial::summarize(x, *i, &plan, seed, proof.induction.hi + 1);
     Some(proof)
 }
 
