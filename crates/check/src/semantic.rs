@@ -96,15 +96,62 @@ fn total_predicate(e: &HExpr, param: LocalId) -> bool {
     }
 }
 
-fn total_map(e: &HExpr, param: LocalId) -> bool {
-    if e.ty != Ty::Int { return false; }
+const FULL: Interval = Interval { lo: i64::MIN, hi: i64::MAX };
+
+fn refine(e: &HExpr, param: LocalId, mut bound: Interval) -> Option<Interval> {
+    if let HExprKind::And(a, b) = &e.kind {
+        return refine(b, param, refine(a, param, bound)?);
+    }
+    if let HExprKind::Cmp(op, a, b) = &e.kind {
+        let (op, k) = match (&a.kind, &b.kind) {
+            (HExprKind::Local(id), HExprKind::Int(k)) if *id == param => (*op, *k),
+            (HExprKind::Int(k), HExprKind::Local(id)) if *id == param => {
+                let reversed = match op {
+                    Cmp::Lt => Cmp::Gt, Cmp::Le => Cmp::Ge,
+                    Cmp::Gt => Cmp::Lt, Cmp::Ge => Cmp::Le,
+                    Cmp::Eq => Cmp::Eq, Cmp::Ne => Cmp::Ne,
+                };
+                (reversed, *k)
+            }
+            _ => return Some(bound),
+        };
+        match op {
+            Cmp::Lt => bound.hi = bound.hi.min(k.checked_sub(1)?),
+            Cmp::Le => bound.hi = bound.hi.min(k),
+            Cmp::Gt => bound.lo = bound.lo.max(k.checked_add(1)?),
+            Cmp::Ge => bound.lo = bound.lo.max(k),
+            Cmp::Eq => {
+                bound.lo = bound.lo.max(k);
+                bound.hi = bound.hi.min(k);
+            }
+            Cmp::Ne => {}
+        }
+    }
+    (bound.lo <= bound.hi).then_some(bound)
+}
+
+fn map_bound(e: &HExpr, param: LocalId, bound: Interval) -> Option<Interval> {
+    if e.ty != Ty::Int { return None; }
     match &e.kind {
-        HExprKind::BitNot(x) => total_map(x, param),
-        HExprKind::Arith(Arith::BitAnd | Arith::BitOr | Arith::BitXor, a, b) =>
-            total_map(a, param) && total_map(b, param),
-        HExprKind::Arith(Arith::IntMod, a, b) =>
-            total_map(a, param) && b.ty == Ty::Int && matches!(b.kind, HExprKind::Int(k) if k > 0),
-        _ => scalar(e, param),
+        HExprKind::Int(k) => Some(Interval { lo: *k, hi: *k }),
+        HExprKind::Local(id) if *id == param => Some(bound),
+        HExprKind::BitNot(x) => {
+            let b = map_bound(x, param, bound)?;
+            Some(Interval { lo: !b.hi, hi: !b.lo })
+        }
+        HExprKind::Arith(Arith::BitAnd | Arith::BitOr | Arith::BitXor, a, b) => {
+            map_bound(a, param, bound)?;
+            map_bound(b, param, bound)?;
+            Some(FULL)
+        }
+        HExprKind::Arith(op @ (Arith::IntAdd | Arith::IntSub | Arith::IntMul), a, b) =>
+            map_bound(a, param, bound)?.arithmetic(*op, map_bound(b, param, bound)?),
+        HExprKind::Arith(Arith::IntMod, a, b) => {
+            let lhs = map_bound(a, param, bound)?;
+            if b.ty != Ty::Int || !matches!(b.kind, HExprKind::Int(k) if k > 0) { return None; }
+            lhs.arithmetic(Arith::IntMod, map_bound(b, param, bound)?)
+        }
+        _ => None,
     }
 }
 
@@ -122,17 +169,21 @@ pub fn pipeline_reduce<'a>(arr: &'a HExpr, init: &HExpr, reduce: &HLambda) -> Op
     while let HExprKind::Each { op, arr: inner, init: None, lambda } = &source.kind {
         if !matches!(&source.ty, Ty::Array(t) if **t == Ty::Int)
             || !matches!(&inner.ty, Ty::Array(t) if **t == Ty::Int) { return None; }
-        let [p] = lambda.params.as_slice() else { return None };
-        let total = match op {
-            Each::Filter => total_predicate(&lambda.body, *p),
-            Each::Map => total_map(&lambda.body, *p),
-            _ => false,
-        };
-        if !total { return None; }
+        if lambda.params.len() != 1 || !matches!(op, Each::Filter | Each::Map) { return None; }
         stages.push(PipelineStage { op: *op, lambda });
         source = inner;
     }
     if stages.is_empty() || !matches!(source.kind, HExprKind::Local(_)) { return None; }
     stages.reverse();
+    let mut bound = FULL;
+    for stage in &stages {
+        let p = stage.lambda.params[0];
+        let body = &stage.lambda.body;
+        bound = match stage.op {
+            Each::Filter if total_predicate(body, p) => refine(body, p, bound)?,
+            Each::Map => map_bound(body, p, bound)?,
+            _ => return None,
+        };
+    }
     Some(PipelineReduce { source, stages })
 }
