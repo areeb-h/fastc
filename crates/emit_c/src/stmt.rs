@@ -35,9 +35,9 @@ impl Gen<'_> {
             let n = self.names[f.params[0]].clone();
             self.line(format!("if ({n} >= 0 && {n} <= {bound}) return {worker}({n});"));
         }
-        let mut at = 0;
-        while at < f.body.stmts.len() {
-            if let Some(plan) = fastc_check::symbolic::periodic_dot(f, at) {
+        for region in fastc_check::semantic::regions(f) {
+            let at = region.start;
+            if let fastc_check::semantic::Action::PeriodicDot(plan) = region.action {
                 // Keep fallback arrays in the original function scope.
                 // Successful symbolic execution owns no arrays (NULL is
                 // accepted by the ordinary scope-release operation).
@@ -74,10 +74,8 @@ impl Gen<'_> {
                 self.stmt(&f.body.stmts[at+4]);
                 self.indent -= 1;
                 self.line("}");
-                at += 5;
             } else {
                 self.stmt(&f.body.stmts[at]);
-                at += 1;
             }
         }
         let returned = matches!(f.body.stmts.last().map(|s| &s.kind), Some(HStmtKind::Return(_) | HStmtKind::Raise(_)));
@@ -139,9 +137,9 @@ impl Gen<'_> {
         self.unique.extend(hoisted);
         // Keep the original loop available in every build. Symbolic
         // substitution is experimental and selected by the C build flag.
-        let symbolic = fastc_check::symbolic::pair_distance(s, &self.local_mut)
-            .and_then(|p| self.array_bounds.get(&p.array).copied().map(|b| (p, b)))
-            .filter(|(_, b)| b.hi >= b.lo && i128::from(b.hi) - i128::from(b.lo) < 4096);
+        let symbolic = fastc_check::semantic::histogram(s, &self.local_mut, |id| {
+            self.array_bounds.get(&id).copied()
+        });
         if let Some((p, b)) = symbolic {
             let a = &self.names[p.array];
             let n = &self.names[p.end];
