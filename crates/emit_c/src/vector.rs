@@ -40,32 +40,46 @@ fn expression(e: &HExpr, id: LocalId, input: &str, lanes: usize) -> Option<Strin
 }
 
 impl Gen<'_> {
-    /// A private AVX2 function has a scalar ABI and cannot leak wide
-    /// instructions into the baseline caller.
+    /// Private target-specific helpers use a scalar ABI and consume only
+    /// complete batches. The caller retains its original count proof.
     fn wide_prefix(&mut self, plan: &fastc_check::semantic::PipelineReduce<'_>,
-        ta: &str, i: &str, sum: &str, ct: &str) {
-        let name = format!("fc_wide_{}", self.statics.len());
-        let guard = "#if defined(FC_SYMBOLIC) && defined(FC_SIMD) && defined(FC_SIMD_WIDE) && defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))";
-        let mut helper = format!("{guard}\nstatic __attribute__((target(\"avx2\"), noinline, unused)) int64_t {name}(const int64_t *data, size_t n) {{\n");
-        helper.push_str("    typedef int64_t fc_vec4 __attribute__((vector_size(32)));\n    fc_vec4 accum = {0, 0, 0, 0};\n    for (size_t j = 0; j < n; j += 4) {\n        fc_vec4 x;\n        __builtin_memcpy(&x, data + j, sizeof(x));\n        fc_vec4 live = {-1, -1, -1, -1};\n");
+        ta: &str, i: &str, sum: &str, ct: &str, lanes: usize) {
+        let (prefix, target, feature, extra) = if lanes == 8 {
+            ("fc_max", "avx512f,avx512dq", "__builtin_cpu_supports(\"avx512f\") && __builtin_cpu_supports(\"avx512dq\")", " && defined(FC_SIMD_MAX)")
+        } else {
+            ("fc_wide", "avx2", "__builtin_cpu_supports(\"avx2\")", "")
+        };
+        let name = format!("{prefix}_{}", self.statics.len());
+        let guard = format!("#if defined(FC_SYMBOLIC) && defined(FC_SIMD) && defined(FC_SIMD_WIDE){extra} && defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))");
+        let vec = format!("fc_vec{lanes}");
+        let bytes = lanes * 8;
+        let mut helper = format!("{guard}\nstatic __attribute__((target(\"{target}\"), noinline, unused)) int64_t {name}(const int64_t *data, size_t n) {{\n");
+        let _ = writeln!(helper, "    typedef int64_t {vec} __attribute__((vector_size({bytes})));");
+        let _ = writeln!(helper, "    {vec} accum = {{0}};\n    for (size_t j = 0; j < n; j += {lanes}) {{");
+        let _ = writeln!(helper, "        {vec} x;\n        __builtin_memcpy(&x, data + j, sizeof(x));");
+        let _ = writeln!(helper, "        {vec} live = {};", splat(-1, lanes));
         for (j, stage) in plan.stages.iter().enumerate() {
             let p = format!("p{j}");
-            let lo = splat(stage.input.lo, 4);
-            let _ = writeln!(helper, "        fc_vec4 {p} = (x & live) | ({lo} & ~live); (void){p};");
-            let e = expression(&stage.lambda.body, stage.lambda.params[0], &p, 4).expect("validated vector expression");
+            let lo = splat(stage.input.lo, lanes);
+            let _ = writeln!(helper, "        {vec} {p} = (x & live) | ({lo} & ~live); (void){p};");
+            let e = expression(&stage.lambda.body, stage.lambda.params[0], &p, lanes).expect("validated vector expression");
             match stage.op {
                 Each::Filter => { let _ = writeln!(helper, "        live &= {e};"); }
                 Each::Map => { let _ = writeln!(helper, "        x = {e};"); }
                 _ => unreachable!(),
             }
         }
-        helper.push_str("        accum += x & live;\n    }\n    return accum[0] + accum[1] + accum[2] + accum[3];\n}\n#endif\n");
+        let horizontal = (0..lanes).map(|j| format!("accum[{j}]")).collect::<Vec<_>>().join(" + ");
+        let _ = writeln!(helper, "        accum += x & live;\n    }}\n    return {horizontal};\n}}\n#endif");
         self.statics.push_str(&helper);
-        self.line(guard);
-        self.line(format!("if ({ta}->len >= 4 && __builtin_cpu_supports(\"avx2\")) {{ /* dispatched AVX2 pipeline */"));
+        self.line(&guard);
+        self.line(format!("if ({ta}->len - {i} >= {lanes} && {feature}) {{ /* dispatched {target} pipeline */"));
         self.indent += 1;
-        self.line(format!("{i} = {ta}->len - {ta}->len % 4;"));
-        self.line(format!("{sum} += ({ct}){name}((const int64_t *){ta}->data, {i});"));
+        let count = self.tmp();
+        self.line(format!("size_t {count} = {ta}->len - {i};"));
+        self.line(format!("{count} -= {count} % {lanes};"));
+        self.line(format!("{sum} += ({ct}){name}(((const int64_t *){ta}->data) + {i}, {count});"));
+        self.line(format!("{i} += {count};"));
         self.indent -= 1;
         self.line("}");
         self.line("#endif");
@@ -78,7 +92,8 @@ impl Gen<'_> {
         if !plan.stages.iter().all(|s| expression(&s.lambda.body, s.lambda.params[0], "x", 2).is_some()) {
             return;
         }
-        self.wide_prefix(plan, ta, i, sum, ct);
+        self.wide_prefix(plan, ta, i, sum, ct, 8);
+        self.wide_prefix(plan, ta, i, sum, ct, 4);
         self.line("#if defined(FC_SIMD) && (defined(__x86_64__) && defined(__SSE2__) || defined(__aarch64__) && defined(__ARM_NEON))");
         self.line("{ /* explicit vector pipeline */");
         self.indent += 1;
