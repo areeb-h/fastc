@@ -326,3 +326,7 @@ User-supplied disassembly at db1076d, target/direct-tune-bench/run.3utP8uJP: tun
 ### Foundational charter — 2026-12-09
 
 Project owner has chosen Fastc as the sole active language development focus; Helix remains a reference for lessons, evidence and reusable capabilities. 4ee7108 establishes docs/principles.md: correctness, one semantic contract, proof-driven automatic optimization, representation independence, lean native architecture, independent verification, practical application milestones and disciplined feature acceptance. No production changes or default promotion. Existing accepted ADRs remain authoritative; concurrency and resource-failure policies are not silently revised.
+
+### Semantic resource planning research
+
+7b7cb29 adds [research proposal](research/semantic-resource-planning.md): jointly analyze value existence, range/shape, lifetime, aliasing/escape, effects, initialization, representation and cost; select legal storage/execution strategies with conservative fallback. References Perceus, Lean RC, Swift SIL, MLIR bufferization and WASI capabilities. No novelty/superiority claim, new allocator, IR rewrite, language semantics, flags or defaults. R0 independent differential oracle, R1 resource failure and graduation, R2 ownership instrumentation, R3 local lifetime verifier, R4 reuse/regions, R5 interprocedural summaries after modules and authority/packaging after interop. Existing service milestone remains binding. Research proposal only.
