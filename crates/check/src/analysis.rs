@@ -144,3 +144,34 @@ mod storage_tests {
         }
     }
 }
+
+/// Initial layout-specialization eligibility: only direct indexed reads and
+/// direct pushes are supported. Any other value use rejects the candidate.
+/// This is a whitelist, not a general escape analysis.
+pub fn narrow_local_arrays(f: &HFn, local_mut: &[bool]) -> std::collections::HashMap<LocalId, IntStorage> {
+    use crate::visit::by_ref::{walk_block, Node};
+    let mut candidates = collection_invariants(f, local_mut);
+    let mut uses = std::collections::HashMap::<LocalId, usize>::new();
+    let mut indexed = std::collections::HashMap::<LocalId, usize>::new();
+    walk_block(&f.body, &mut |node| match node {
+        Node::Expr(HExpr { kind: HExprKind::Local(id), .. }) => {
+            *uses.entry(*id).or_default() += 1;
+        }
+        Node::Expr(HExpr { kind: HExprKind::Index { arr, .. }, .. }) => {
+            if let HExprKind::Local(id) = arr.kind {
+                *indexed.entry(id).or_default() += 1;
+            }
+        }
+        Node::Expr(HExpr { kind: HExprKind::Pop(p), .. }) => {
+            candidates.remove(&p.local);
+        }
+        // Closures may capture locals; decline until captures are modeled.
+        Node::Expr(HExpr { kind: HExprKind::Lambda(_), .. }) => candidates.clear(),
+        _ => {}
+    });
+    candidates.into_iter().filter_map(|(id, bound)| {
+        let storage = bound.storage();
+        (uses.get(&id) == indexed.get(&id) && storage != IntStorage::I64)
+            .then_some((id, storage))
+    }).collect()
+}
