@@ -16,6 +16,7 @@ pub mod hir;
 pub mod symbolic;
 pub mod semantic;
 mod periodic_pipeline;
+mod polynomial;
 pub mod visit;
 
 mod call;
