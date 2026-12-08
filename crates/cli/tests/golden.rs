@@ -53,6 +53,11 @@ fn fastc_with_unroll(args: &[&str], strict: bool, symbolic: Option<&str>, predic
 }
 
 fn fastc_with_narrow(args: &[&str], strict: bool, symbolic: Option<&str>, predicate: &str, simd: &str, wide: &str, modes: (&str, &str, &str, &str)) -> Output {
+    fastc_with_layout(args, strict, symbolic, predicate, simd, wide, modes, "0")
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fastc_with_layout(args: &[&str], strict: bool, symbolic: Option<&str>, predicate: &str, simd: &str, wide: &str, modes: (&str, &str, &str, &str), layout: &str) -> Output {
     let (max, mask, unroll, narrow) = modes;
     let root = root();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastc"));
@@ -64,14 +69,11 @@ fn fastc_with_narrow(args: &[&str], strict: bool, symbolic: Option<&str>, predic
         .env("FASTC_SIMD_MASK", mask)
         .env("FASTC_SIMD_UNROLL", unroll)
         .env("FASTC_SIMD_NARROW", narrow)
+        .env("FASTC_PIPELINE_LAYOUT", layout)
         .env("FASTC_CACHE", root.join("target/fastc-test-cache"))
         .args(args);
-    if strict {
-        cmd.env("FASTC_STRICT", "1");
-    }
-    if let Some(flag) = symbolic {
-        cmd.env("FASTC_SYMBOLIC", flag);
-    }
+    cmd.env("FASTC_STRICT", if strict { "1" } else { "0" });
+    cmd.env("FASTC_SYMBOLIC", symbolic.unwrap_or("0"));
     // A hung program fails the test instead of hanging the suite.
     let mut child = cmd
         .stdout(std::process::Stdio::piped())
@@ -962,3 +964,5 @@ fn predicated_pipeline_reference() {
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("FASTC_SIMD_MAX"));
     std::fs::remove_file(path).unwrap();
 }
+
+mod layout;
