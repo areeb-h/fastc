@@ -199,6 +199,10 @@ mod eligibility_tests {
     use super::*;
 
     fn layouts(body: &str) -> Vec<IntStorage> {
+        layouts_with_pipelines(body, false)
+    }
+
+    fn layouts_with_pipelines(body: &str, enabled: bool) -> Vec<IntStorage> {
         let src = format!("fn main() {{\n    mut a: [int] = []\n{body}\n}}\n");
         let (ast, errors) = fastc_syntax::parse(&src);
         assert!(errors.is_empty(), "{errors:?}");
@@ -206,7 +210,21 @@ mod eligibility_tests {
         let prog = crate::check(&ast, &file).unwrap();
         let f = &prog.fns[prog.main];
         let mutable: Vec<_> = f.locals.iter().map(|l| l.mutable).collect();
-        narrow_local_arrays(f, &mutable).into_values().collect()
+        narrow_local_arrays_with_pipelines(f, &mutable, enabled).into_values().collect()
+    }
+
+    #[test]
+    fn pipeline_layout_eligibility() {
+        let chain = "print(a.filter(it >= 0 and it < 100).map(it * 2).reduce(0, (acc, x) => acc + x))";
+        let body = format!("    a.push(99)\n    {chain}\n    {chain}");
+        assert_eq!(layouts_with_pipelines(&body, true), vec![IntStorage::U8]);
+        assert!(layouts(&body).is_empty());
+        let body = format!("    for i in 0..10 {{\n        a.push(i % 200 - 50)\n    }}\n    {chain}");
+        assert_eq!(layouts_with_pipelines(&body, true), vec![IntStorage::I16]);
+        for extra in ["    b = a\n    print(b[0])", "    print(a.count())", "    a[0] = 1", "    print(a.map(it * 2))"] {
+            let body = format!("    a.push(99)\n    {chain}\n{extra}");
+            assert!(layouts_with_pipelines(&body, true).is_empty(), "{extra}");
+        }
     }
 
     #[test]
