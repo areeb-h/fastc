@@ -543,6 +543,16 @@ fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
 }
 
 /// Unpack the embedded runtime once and compile it once per mode.
+// Only generated-code feature defines are excluded. Keep every other flag,
+// including sanitizers, debug, strict warnings and future unknown flags.
+fn runtime_cflags(mode: Mode) -> Vec<&'static str> {
+    cflags(mode).into_iter().filter(|flag| !matches!(*flag,
+        "-DFC_SYMBOLIC" | "-DFC_PREDICATE" | "-DFC_SIMD" |
+        "-DFC_SIMD_WIDE" | "-DFC_SIMD_MAX" | "-DFC_SIMD_MASK" |
+        "-DFC_SIMD_UNROLL" | "-DFC_SIMD_NARROW" | "-DFC_SIMD_DIRECT_TUNE"
+    )).collect()
+}
+
 fn runtime_objects(mode: Mode) -> Result<Vec<PathBuf>, String> {
     let dir = runtime_dir();
     for (rel, text) in RUNTIME {
@@ -551,7 +561,7 @@ fn runtime_objects(mode: Mode) -> Result<Vec<PathBuf>, String> {
             write_atomic(&p, text.as_bytes()).map_err(|e| e.to_string())?;
         }
     }
-    let flags = cflags(mode);
+    let flags = runtime_cflags(mode);
     let obj_dir = dir.join(format!("obj-{:016x}", hash_of(&(flags.clone(), cc()))));
     let mut objs = Vec::new();
     for (rel, _) in RUNTIME.iter().filter(|(r, _)| r.ends_with(".c")) {
