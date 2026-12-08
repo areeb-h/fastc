@@ -12,6 +12,7 @@
 
 pub mod analysis;
 pub mod hir;
+pub mod symbolic;
 pub mod visit;
 
 mod call;
