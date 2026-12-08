@@ -11,6 +11,7 @@ impl Gen<'_> {
         self.float_bounds.clear();
         self.int_bounds.clear();
         self.array_bounds.clear();
+        self.collection_invariants(f);
         self.counted.clear();
         self.trusted.clear();
         self.unique.clear();
@@ -106,9 +107,11 @@ impl Gen<'_> {
                 let name = self.names[*local].clone();
                 self.line(format!("{} {name} = {o};", self.ctype(&value.ty)));
                 self.end_frame();
-                self.array_bounds.remove(local);
-                if let (false, Some(b)) = (self.local_mut[*local], self.array_bound(value)) {
-                    self.array_bounds.insert(*local, b);
+                if !self.local_mut[*local] {
+                    self.array_bounds.remove(local);
+                    if let Some(b) = self.array_bound(value) {
+                        self.array_bounds.insert(*local, b);
+                    }
                 }
                 if let (false, Some(b)) = (self.local_mut[*local], self.int_bound(value)) {
                     self.int_bounds.insert(*local, b);
