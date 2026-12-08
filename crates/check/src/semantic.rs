@@ -8,6 +8,7 @@ use crate::symbolic::{self, PairDistance, PeriodicDot};
 pub enum Action {
     Original,
     PeriodicDot(PeriodicDot),
+    PeriodicPipeline(i64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,7 +25,10 @@ pub fn regions(f: &HFn) -> Vec<Region> {
     while at < f.body.stmts.len() {
         let (len, action) = match symbolic::periodic_dot(f, at) {
             Some(p) => (5, Action::PeriodicDot(p)),
-            None => (1, Action::Original),
+            None => match crate::periodic_pipeline::fold(f, at) {
+                Some(value) => (3, Action::PeriodicPipeline(value)),
+                None => (1, Action::Original),
+            },
         };
         result.push(Region { start: at, len, action });
         at += len;
