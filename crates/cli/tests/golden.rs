@@ -718,6 +718,7 @@ fn virtual_range_overflow_order() {
         let c = fastc(&["explain-c", rel], true);
         assert!(c.status.success(), "{}", String::from_utf8_lossy(&c.stderr));
         assert_eq!(String::from_utf8_lossy(&c.stdout).contains("/* virtual range pipeline */"), marker);
+        assert_eq!(String::from_utf8_lossy(&c.stdout).contains("/* guarded virtual range pipeline */"), !marker);
         for args in [vec!["run", "--debug", rel], vec!["run", rel]] {
             let original = fastc_with_symbolic(&args, true, Some("0"));
             let fused = fastc_with_symbolic(&args, true, Some("1"));
@@ -729,4 +730,34 @@ fn virtual_range_overflow_order() {
         }
         std::fs::remove_file(path).unwrap();
     }
+}
+
+#[test]
+fn guarded_virtual_range_reference() {
+    let source = "fn squares(n: int) -> int {\n    mut a: [int] = []\n    for i in 0..n {\n        a.push(i * i)\n    }\n    return a.map(it % 100).map(it * 2).reduce(3, (acc, x) => acc + x)\n}\nfn main() {\n    for n in 0..100 {\n        print(squares(n))\n    }\n    print(squares(-1))\n    mut a: [int] = []\n    for i in 0..100 {\n        a.push(i * i)\n    }\n    print(a.map(it * 2).reduce(0, (acc, x) => acc + x))\n}\n";
+    let mut expected = String::new();
+    for n in 0..100i64 {
+        let sum = 3 + (0..n).map(|i| (i * i % 100) * 2).sum::<i64>();
+        expected.push_str(&format!("{sum}\n"));
+    }
+    expected.push_str(&format!("3\n{}\n", (0..100i64).map(|i| 2 * i * i).sum::<i64>()));
+    let path = root().join("target").join(format!("guarded-virtual-{}.fc", std::process::id()));
+    std::fs::write(&path, source).unwrap();
+    let rel = path.to_str().unwrap();
+    let c = fastc(&["explain-c", rel], true);
+    assert!(c.status.success(), "{}", String::from_utf8_lossy(&c.stderr));
+    let generated = String::from_utf8_lossy(&c.stdout);
+    assert_eq!(generated.matches("/* guarded virtual range pipeline */").count(), 1);
+    assert!(generated.contains("INT64_C(3037000500)"));
+    assert!(generated.contains("/* virtual range pipeline */"));
+    assert!(generated.contains("/* bounded virtual int32_t reduction */"));
+    for flag in ["0", "1"] {
+        for args in [vec!["run", "--debug", rel], vec!["run", rel]] {
+            let out = fastc_with_symbolic(&args, true, Some(flag));
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+        }
+    }
+    std::fs::remove_file(path).unwrap();
 }
