@@ -42,7 +42,14 @@ impl Gen<'_> {
                 // Original declarations and their drops stay together.
                 let total = self.names[plan.total].clone();
                 let end = self.names[plan.end].clone();
-                self.line(format!("int64_t {total} = INT64_C({});", plan.initial));
+                let initial = if plan.initial == i64::MIN {
+                    "INT64_MIN".to_owned()
+                } else if plan.initial < 0 {
+                    format!("-INT64_C({})", -plan.initial)
+                } else {
+                    format!("INT64_C({})", plan.initial)
+                };
+                self.line(format!("int64_t {total} = {initial};"));
                 self.line("#ifdef FC_SYMBOLIC");
                 self.line(format!("if (!fc_periodic_dot({end}, {}, {}, &{total}))", plan.p, plan.q));
                 self.line("#endif");
