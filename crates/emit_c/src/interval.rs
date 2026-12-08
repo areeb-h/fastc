@@ -35,6 +35,39 @@ impl Gen<'_> {
         (lo <= hi).then_some(Interval { lo, hi })
     }
 
+    /// Refine immutable locals on a comparison edge. Restore after the edge.
+    pub(crate) fn refine_int(&mut self, cond: &HExpr, truth: bool) -> Option<(LocalId, Option<Interval>)> {
+        let HExprKind::Cmp(op, a, b) = &cond.kind else { return None };
+        let (HExprKind::Local(id), HExprKind::Int(k)) = (&a.kind, &b.kind) else { return None };
+        if a.ty != Ty::Int || self.local_mut[*id] {
+            return None;
+        }
+        let old = self.int_bounds.get(id).copied();
+        let mut bound = old.unwrap_or(Interval { lo: i64::MIN, hi: i64::MAX });
+        match (op, truth) {
+            (Cmp::Lt, true) | (Cmp::Ge, false) => bound.hi = bound.hi.min(k.checked_sub(1)?),
+            (Cmp::Le, true) | (Cmp::Gt, false) => bound.hi = bound.hi.min(*k),
+            (Cmp::Ge, true) | (Cmp::Lt, false) => bound.lo = bound.lo.max(*k),
+            (Cmp::Gt, true) | (Cmp::Le, false) => bound.lo = bound.lo.max(k.checked_add(1)?),
+            _ => return None,
+        }
+        if bound.lo > bound.hi {
+            return None;
+        }
+        self.int_bounds.insert(*id, bound);
+        Some((*id, old))
+    }
+
+    pub(crate) fn restore_int(&mut self, previous: Option<(LocalId, Option<Interval>)>) {
+        if let Some((id, old)) = previous {
+            if let Some(bound) = old {
+                self.int_bounds.insert(id, bound);
+            } else {
+                self.int_bounds.remove(&id);
+            }
+        }
+    }
+
     pub(crate) fn int_bound(&self, e: &HExpr) -> Option<Interval> {
         if e.ty != Ty::Int {
             return None;
