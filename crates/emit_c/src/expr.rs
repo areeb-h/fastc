@@ -64,6 +64,15 @@ impl Gen<'_> {
             HExprKind::Arith(op, a, b) => {
                 let x = self.expr(a);
                 let y = self.expr(b);
+                if self.int_bound(e).is_some() {
+                    let symbol = match op {
+                        Arith::IntAdd => "+",
+                        Arith::IntSub => "-",
+                        Arith::IntMul => "*",
+                        _ => unreachable!("only proven arithmetic has an interval"),
+                    };
+                    return V::plain(format!("(({}) {symbol} ({}))", x.c, y.c));
+                }
                 if *op == Arith::IntSub && a.ty == Ty::Int && self.is_nonneg(a) && matches!(b.kind, HExprKind::Int(c) if c >= 0) {
                     return V::plain(format!("(({}) - ({}))", x.c, y.c));
                 }
