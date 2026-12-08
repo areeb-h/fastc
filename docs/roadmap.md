@@ -16,6 +16,7 @@ the Helix lesson it answers, and ends with checks that can fail.
 | 0: tuples, sized integers, lambdas, `for (k, v)` | **Done** (ADRs 0005–0007) |
 | 1: strings and bytes | **Done** (ADRs 0002, 0009–0012) |
 | 2: maps | **Done** (ADRs 0003, 0013) |
+| 2A: semantic optimization and adaptive collections | Proposed / experimental |
 | 3: modules | — |
 | 4: C interop | — |
 | 5: concurrency | — |
@@ -25,7 +26,7 @@ the Helix lesson it answers, and ends with checks that can fail.
 The gate fails when a test step runs nothing and builds every benchmark
 ([helix-lessons.md](helix-lessons.md), sections 3 and 5).
 
-**Next:** phase 2, maps: ADR 0003 is accepted; k7 and wordfreq come with it.
+**Next:** phase 2A experiments alongside preparation for phase 3; maps are complete.
 
 ## What Helix taught, applied to all phases
 
@@ -128,6 +129,10 @@ Met: `tests/growth/map_*.fc` are linear (3.3–4.1× per 4×) and go 11× when
 copy-on-write is broken; k7 runs at ~1.47× C with C's 2.2 MB peak
 (`bench/hashing.md`); `tests/golden/wordfreq.fc` is design §0's
 `top_words`, with the text in the program instead of a file.
+
+## Phase 2A: semantic optimization and adaptive collections
+
+[ADR 0014](adr/0014-semantic-optimization.md) and the [implementation plan](semantic-optimization-plan.md) define an experimental track: tiny indexes, fused updates, domain compression, persistent pages, frozen maps and semantic MIR. Existing semantics and the web-service goal remain unchanged. Each experiment must pass correctness and benchmark gates before promotion; this track must not indefinitely block modules.
 
 ## Phase 3: modules
 
