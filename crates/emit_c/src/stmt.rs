@@ -19,12 +19,17 @@ impl Gen<'_> {
         self.frames.clear();
         self.loops.clear();
         self.src_line(f.line);
+        let proven = self.recurrence_worker(f);
         let sig = self.signature(f);
         self.line(format!("{sig} {{"));
         self.indent += 1;
         for &p in &f.params {
             let n = self.names[p].clone();
             self.line(format!("(void){n};"));
+        }
+        if let Some((worker, bound)) = proven {
+            let n = self.names[f.params[0]].clone();
+            self.line(format!("if ({n} >= 0 && {n} <= {bound}) return {worker}({n});"));
         }
         for s in &f.body.stmts {
             self.stmt(s);
