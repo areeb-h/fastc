@@ -23,3 +23,7 @@ are bounded by the same existing whole-reduction proof. Seed once.
 No changes to ordered checked reduction, ownership, or mathematical
 summary paths. Vector syntax alone is not proof of packed instructions:
 inspect hot loop and measure off/on, retaining raw samples.
+
+### Explicit vector implementation checkpoint
+
+User disassembly of 37304a3 confirms identical scalar i32 hot loop 1678–1699 and i64 loop 16d0–16f5 in predication modes 0/1, with checked fallback 171c–1758. Packed instructions outside main do not demonstrate pipeline SIMD. 45a55c3 specifies explicit vectors; 9275596 adds backend vector.rs, 57c326d registers module, b097294 invokes vector prefix only in bounded physical array reductions, 71da5ce adds FASTC_SIMD opt-in and invalid setting rejection. e343697 extends independent predication oracle to five flag configurations, odd/even lengths, extreme rejected inputs and invalid SIMD setting. New bench/simd.sh holds symbolic on and predication off, compares off/on and retains disassembly. Vector prefix uses complete pairs, memcpy loads, per-stage inactive replacement, signed 64-bit vector arithmetic and proven nonnegative accumulation, followed by scalar tail. Baseline x86-64 SSE2/AArch64 NEON only, no wider ISA requirements. Actual packed instruction mix and performance await local gate and benchmark; multiplication/comparisons may require scalarization on baseline targets. No default promotion; allocation exhaustion equivalence unresolved. Next gate and BENCH_RUNS=30 bash bench/simd.sh.
