@@ -1,0 +1,63 @@
+//! Conservative integer interval transfer functions. Unknown means no proof.
+use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Interval {
+    lo: i64,
+    hi: i64,
+}
+
+impl Interval {
+    fn wide(lo: i128, hi: i128) -> Option<Self> {
+        Some(Self { lo: i64::try_from(lo).ok()?, hi: i64::try_from(hi).ok()? })
+    }
+
+    fn arithmetic(self, op: Arith, rhs: Self) -> Option<Self> {
+        let (a, b, c, d) = (i128::from(self.lo), i128::from(self.hi), i128::from(rhs.lo), i128::from(rhs.hi));
+        match op {
+            Arith::IntAdd => Self::wide(a + c, b + d),
+            Arith::IntSub => Self::wide(a - d, b - c),
+            Arith::IntMul => {
+                let products = [a * c, a * d, b * c, b * d];
+                Self::wide(*products.iter().min()?, *products.iter().max()?)
+            }
+            _ => None,
+        }
+    }
+}
+
+impl Gen<'_> {
+    pub(crate) fn int_bound(&self, e: &HExpr) -> Option<Interval> {
+        if e.ty != Ty::Int {
+            return None;
+        }
+        match &e.kind {
+            HExprKind::Int(v) => Some(Interval { lo: *v, hi: *v }),
+            HExprKind::Local(id) => self.int_bounds.get(id).copied(),
+            HExprKind::Arith(op, a, b) => self.int_bound(a)?.arithmetic(*op, self.int_bound(b)?),
+            HExprKind::IfElse(_, a, b) => {
+                let (a, b) = (self.int_bound(a)?, self.int_bound(b)?);
+                Some(Interval { lo: a.lo.min(b.lo), hi: a.hi.max(b.hi) })
+            }
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn widened_arithmetic() {
+        let a = Interval { lo: -3, hi: 2 };
+        let b = Interval { lo: -4, hi: 5 };
+        assert_eq!(a.arithmetic(Arith::IntMul, b), Some(Interval { lo: -15, hi: 12 }));
+        assert_eq!(a.arithmetic(Arith::IntSub, b), Some(Interval { lo: -8, hi: 6 }));
+        let max = Interval { lo: i64::MAX, hi: i64::MAX };
+        assert_eq!(max.arithmetic(Arith::IntAdd, max), None);
+        let min = Interval { lo: i64::MIN, hi: i64::MIN };
+        assert_eq!(min.arithmetic(Arith::IntMul, min), None);
+        assert_eq!(min.arithmetic(Arith::IntSub, max), None);
+    }
+}
