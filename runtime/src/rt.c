@@ -198,6 +198,23 @@ void fc_arr_push(FcArr **slot, const void *owned_elem) {
     a->len++;
 }
 
+/* Bulk append of false to a logical boolean array. */
+void fc_arr_append_false(FcArr **slot, i64 start, i64 end, bool inclusive) {
+    if (inclusive ? start > end : start >= end) return;
+    u64 n = (u64)end - (u64)start;
+    if (inclusive && ++n == 0) fc_panic(__FILE__, __LINE__, "array size overflow");
+    fc_arr_unique(slot);
+    FcArr *a = *slot;
+    if (n > SIZE_MAX - a->len) fc_panic(__FILE__, __LINE__, "array size overflow");
+    usize len = a->len + (usize)n;
+    if (len > a->cap) {
+        a->data = fc_grow(fc_rt_al, a->data, a->cap * sizeof(bool), fc_mul_size(len, sizeof(bool)));
+        a->cap = len;
+    }
+    memset((bool *)a->data + a->len, 0, (usize)n * sizeof(bool));
+    a->len = len;
+}
+
 void fc_arr_pop(FcArr **slot, void *out, const char *f, int l) {
     if ((*slot)->len == 0) fc_panic(f, l, "pop() on an empty array");
     fc_arr_unique(slot);
