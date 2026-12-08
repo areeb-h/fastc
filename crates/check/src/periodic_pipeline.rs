@@ -229,6 +229,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn signed_count_tables_match_ordered_execution() {
+        let periods = [
+            vec![3, -2, 1], vec![-3, 2, -1], vec![2, -2, 0],
+            vec![i64::MAX, -i64::MAX], vec![i64::MIN, i64::MAX],
+            vec![-2, 3], vec![1, -2],
+        ];
+        for terms in periods {
+            for seed in [0, 1, -1, i64::MIN, i64::MAX, i64::MAX - 1] {
+                let plan = signed_summary(0, seed, &terms).unwrap();
+                for n in 0..100 {
+                    let q = n / terms.len();
+                    let r = n % terms.len();
+                    let safe = if q == 0 { plan.zero_safe[r] } else { q as i64 <= plan.max_counts[r] };
+                    let expected = (0..n).try_fold(seed, |acc, i| acc.checked_add(terms[i % terms.len()]));
+                    let bits = (seed as u64).wrapping_add((q as u64).wrapping_mul(plan.sum as u64))
+                        .wrapping_add(plan.tails[r] as u64);
+                    assert_eq!(safe.then_some(bits as i64), expected, "terms={terms:?}, seed={seed}, n={n}");
+                }
+            }
+        }
+        assert!(signed_summary(0, 0, &[i64::MAX, 1]).is_none());
+    }
+
+    #[test]
     fn periodic_prefix_extrema() {
         for terms in [[3, -2, 1], [-3, 2, -1], [2, -2, 0], [i64::MAX, 1, -1]] {
             for seed in [0, -1, i64::MIN, i64::MAX] {
