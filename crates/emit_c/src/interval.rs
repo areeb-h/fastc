@@ -103,4 +103,76 @@ mod tests {
         let modulus = Interval { lo: 1000, hi: 1000 };
         assert_eq!(a.arithmetic(Arith::IntMod, modulus), Some(Interval { lo: 0, hi: 999 }));
     }
+
+    #[test]
+    fn exhaustive_small_intervals() {
+        for lo in -5i64..=5 {
+            for hi in lo..=5 {
+                for rl in -5i64..=5 {
+                    for rh in rl..=5 {
+                        let a = Interval { lo, hi };
+                        let b = Interval { lo: rl, hi: rh };
+                        for op in [Arith::IntAdd, Arith::IntSub, Arith::IntMul] {
+                            let bound = a.arithmetic(op, b).unwrap();
+                            for x in lo..=hi {
+                                for y in rl..=rh {
+                                    let v = match op {
+                                        Arith::IntAdd => x + y,
+                                        Arith::IntSub => x - y,
+                                        Arith::IntMul => x * y,
+                                        _ => unreachable!(),
+                                    };
+                                    assert!((bound.lo..=bound.hi).contains(&v));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn randomized_boundary_soundness() {
+        let mut state = 0x9e3779b97f4a7c15u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state as i64
+        };
+        for i in 0..100_000 {
+            let mut sample = || {
+                let v = next();
+                match i % 4 {
+                    0 => v,
+                    1 => v % 100_000,
+                    2 => i64::MAX - (v & 1023),
+                    _ => i64::MIN + (v & 1023),
+                }
+            };
+            let (x, y, z, w) = (sample(), sample(), sample(), sample());
+            let a = Interval { lo: x.min(y), hi: x.max(y) };
+            let b = Interval { lo: z.min(w), hi: z.max(w) };
+            for op in [Arith::IntAdd, Arith::IntSub, Arith::IntMul] {
+                if let Some(bound) = a.arithmetic(op, b) {
+                    for x in [a.lo, a.hi, ((i128::from(a.lo) + i128::from(a.hi)) / 2) as i64] {
+                        for y in [b.lo, b.hi, ((i128::from(b.lo) + i128::from(b.hi)) / 2) as i64] {
+                            let actual = match op {
+                                Arith::IntAdd => x.checked_add(y),
+                                Arith::IntSub => x.checked_sub(y),
+                                Arith::IntMul => x.checked_mul(y),
+                                _ => unreachable!(),
+                            };
+                            assert!((bound.lo..=bound.hi).contains(&actual.expect("unsound overflow proof")));
+                        }
+                    }
+                }
+            }
+            let m = (w & i64::MAX).max(1);
+            let bound = a.arithmetic(Arith::IntMod, Interval { lo: m, hi: m }).unwrap();
+            assert!((bound.lo..=bound.hi).contains(&x.rem_euclid(m)));
+            assert!((bound.lo..=bound.hi).contains(&y.rem_euclid(m)));
+        }
+    }
 }
