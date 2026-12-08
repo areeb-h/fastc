@@ -9,6 +9,7 @@ impl Gen<'_> {
         self.local_mut = f.locals.iter().map(|l| l.mutable).collect();
         self.nonneg.clear();
         self.float_bounds.clear();
+        self.int_bounds.clear();
         self.counted.clear();
         self.trusted.clear();
         self.unique.clear();
@@ -104,6 +105,9 @@ impl Gen<'_> {
                 let name = self.names[*local].clone();
                 self.line(format!("{} {name} = {o};", self.ctype(&value.ty)));
                 self.end_frame();
+                if let (false, Some(b)) = (self.local_mut[*local], self.int_bound(value)) {
+                    self.int_bounds.insert(*local, b);
+                }
                 if let (false, Some(b)) = (self.local_mut[*local], self.float_bound(value)) {
                     self.float_bounds.insert(*local, b);
                 }
