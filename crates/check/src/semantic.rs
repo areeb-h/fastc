@@ -10,6 +10,7 @@ pub enum Action {
     Original,
     PeriodicDot(PeriodicDot),
     PeriodicPipeline(PeriodicPipeline),
+    VirtualRange(Interval),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,7 +29,10 @@ pub fn regions(f: &HFn) -> Vec<Region> {
             Some(p) => (5, Action::PeriodicDot(p)),
             None => match crate::periodic_pipeline::fold(f, at) {
                 Some(value) => (3, Action::PeriodicPipeline(value)),
-                None => (1, Action::Original),
+                None => match virtual_range(f, at) {
+                    Some(bound) => (3, Action::VirtualRange(bound)),
+                    None => (1, Action::Original),
+                },
             },
         };
         result.push(Region { start: at, len, action });
@@ -160,6 +164,45 @@ fn map_bound(e: &HExpr, param: LocalId, bound: Interval) -> Option<Interval> {
         }
         _ => None,
     }
+}
+
+/// An exclusive, nonescaping range producer. Only total integer expressions
+/// may move before the consumer's checked accumulation.
+fn virtual_range(f: &HFn, at: usize) -> Option<Interval> {
+    let [decl, producer, consumer] = f.body.stmts.get(at..at.checked_add(3)?)? else { return None; };
+    let HStmtKind::Let { local, value } = &decl.kind else { return None; };
+    if !matches!(&value.ty, Ty::Array(t) if **t == Ty::Int)
+        || !matches!(&value.kind, HExprKind::Array(xs) if xs.is_empty())
+        || !f.locals.get(*local)?.mutable { return None; }
+    let HStmtKind::ForRange { var: Some(i), start, end, inclusive: false, body } = &producer.kind else { return None; };
+    if !matches!(start.kind, HExprKind::Int(0)) || end.ty != Ty::Int
+        || f.locals.get(*i)?.mutable { return None; }
+    let hi = match end.kind {
+        HExprKind::Int(n) => n.saturating_sub(1).max(0),
+        HExprKind::Local(id) if !f.locals.get(id)?.mutable => i64::MAX - 1,
+        _ => return None,
+    };
+    let bound = Interval { lo: 0, hi };
+    let [push] = body.stmts.as_slice() else { return None; };
+    let HStmtKind::Expr(HExpr { kind: HExprKind::Push(p, x), .. }) = &push.kind else { return None; };
+    if p.local != *local || !p.path.is_empty() { return None; }
+    map_bound(x, *i, bound)?;
+    let arg = match &consumer.kind {
+        HStmtKind::Expr(HExpr { kind: HExprKind::Builtin(Builtin::Print, args), .. }) => {
+            let [arg] = args.as_slice() else { return None; };
+            arg
+        }
+        HStmtKind::Return(Some(arg)) if f.ret == Ty::Int => arg,
+        _ => return None,
+    };
+    let HExprKind::Each { op: Each::Reduce, arr, init: Some(init), lambda } = &arg.kind else { return None; };
+    let plan = pipeline_reduce(arr, init, lambda)?;
+    if !matches!(plan.source.kind, HExprKind::Local(id) if id == *local) || plan.stages.len() > 16 { return None; }
+    if f.body.stmts.iter().enumerate().any(|(pos, stmt)|
+        !(at..at+3).contains(&pos) && crate::effects::summarize(stmt).references(*local)) {
+        return None;
+    }
+    Some(bound)
 }
 
 /// Extract a chain of total producers in source order. The reduction
