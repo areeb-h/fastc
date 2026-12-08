@@ -161,6 +161,11 @@ impl Gen<'_> {
         }
     }
 
+    /// Native absolute value is defined only when MIN is excluded.
+    pub(crate) fn abs_is_safe(&self, e: &HExpr) -> bool {
+        self.int_bound(e).is_some_and(|b| b.lo > i64::MIN)
+    }
+
     pub(crate) fn nonnegative_upper(&self, e: &HExpr) -> Option<i64> {
         let b = self.int_bound(e)?;
         (b.lo >= 0).then_some(b.hi)
