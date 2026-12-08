@@ -69,6 +69,57 @@ fn batch(plan: &fastc_check::semantic::PipelineReduce<'_>, lanes: usize,
 }
 
 impl Gen<'_> {
+    fn narrow_prefix(&mut self, plan: &fastc_check::semantic::PipelineReduce<'_>,
+        ta: &str, i: &str, sum: &str) {
+        let Some(start) = fastc_check::semantic::narrow_vector_start(plan) else { return; };
+        let name = format!("fc_narrow_{}", self.statics.len());
+        let guard = "#if defined(FC_SYMBOLIC) && defined(FC_SIMD) && defined(FC_SIMD_WIDE) && defined(FC_SIMD_MAX) && defined(FC_SIMD_NARROW) && defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))";
+        let mut h = format!("{guard}\nstatic __attribute__((target(\"avx512f,avx512dq\"), noinline, unused)) int64_t {name}(const int64_t *data, size_t n) {{\n");
+        h.push_str("    typedef int64_t fc_vec8 __attribute__((vector_size(64)));\n    typedef int32_t fc_half __attribute__((vector_size(32)));\n    typedef int32_t fc_vec16 __attribute__((vector_size(64)));\n    fc_vec16 accum = {0};\n    for (size_t j = 0; n - j >= 16; j += 16) {\n");
+        for k in 0..2 {
+            let x = format!("x{k}");
+            let live = format!("live{k}");
+            let _ = writeln!(h, "        fc_vec8 {x}, {live} = {};", splat(-1, 8));
+            let _ = writeln!(h, "        __builtin_memcpy(&{x}, data + j + {}, sizeof({x}));", k * 8);
+            for stage in &plan.stages[..start] {
+                let e = expression(&stage.lambda.body, stage.lambda.params[0], &x, 8).expect("validated filter");
+                let _ = writeln!(h, "        {live} &= {e};");
+            }
+            let lo = splat(plan.stages[start].input.lo, 8);
+            let _ = writeln!(h, "        fc_half a{k} = __builtin_convertvector(({x} & {live}) | ({lo} & ~{live}), fc_half);");
+            let _ = writeln!(h, "        fc_half m{k} = __builtin_convertvector({live}, fc_half);");
+        }
+        let indices = (0..16).map(|j| j.to_string()).collect::<Vec<_>>().join(", ");
+        // GCC/Clang shufflevector permits a result with a different lane count.
+        let _ = writeln!(h, "        fc_vec16 x = __builtin_shufflevector(a0, a1, {indices});");
+        let _ = writeln!(h, "        fc_vec16 live = __builtin_shufflevector(m0, m1, {indices});");
+        for (j, stage) in plan.stages[start..].iter().enumerate() {
+            let p = format!("p{j}");
+            let lo = splat(stage.input.lo, 16);
+            let _ = writeln!(h, "        fc_vec16 {p} = (x & live) | ({lo} & ~live); (void){p};");
+            let e = expression(&stage.lambda.body, stage.lambda.params[0], &p, 16).expect("validated narrow expression");
+            match stage.op {
+                Each::Map => { let _ = writeln!(h, "        x = {e};"); }
+                Each::Filter => { let _ = writeln!(h, "        live &= {e};"); }
+                _ => unreachable!(),
+            }
+        }
+        let horizontal = (0..16).map(|j| format!("(int64_t)accum[{j}]")).collect::<Vec<_>>().join(" + ");
+        let _ = writeln!(h, "        accum += x & live;\n    }}\n    return {horizontal};\n}}\n#endif");
+        self.statics.push_str(&h);
+        self.line(guard);
+        self.line(format!("if ({ta}->len - {i} >= 16 && __builtin_cpu_supports(\"avx512f\") && __builtin_cpu_supports(\"avx512dq\")) {{ /* proven narrow vector pipeline */"));
+        self.indent += 1;
+        let count = self.tmp();
+        self.line(format!("size_t {count} = {ta}->len - {i};"));
+        self.line(format!("{count} -= {count} % 16;"));
+        self.line(format!("{sum} += (int32_t){name}(((const int64_t *){ta}->data) + {i}, {count});"));
+        self.line(format!("{i} += {count};"));
+        self.indent -= 1;
+        self.line("}");
+        self.line("#endif");
+    }
+
     /// Private target-specific helpers use a scalar ABI and consume only
     /// complete batches. The caller retains its original count proof.
     fn wide_prefix(&mut self, plan: &fastc_check::semantic::PipelineReduce<'_>,
@@ -116,6 +167,9 @@ impl Gen<'_> {
         ta: &str, i: &str, sum: &str, ct: &str) {
         if !plan.stages.iter().all(|s| expression(&s.lambda.body, s.lambda.params[0], "x", 2).is_some()) {
             return;
+        }
+        if ct == "int32_t" {
+            self.narrow_prefix(plan, ta, i, sum);
         }
         self.wide_prefix(plan, ta, i, sum, ct, 8);
         self.wide_prefix(plan, ta, i, sum, ct, 4);
