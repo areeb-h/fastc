@@ -66,7 +66,9 @@ impl Gen<'_> {
         let mut stable = true;
         walk_expr(value, &mut |n| {
             if let Node::Expr(HExpr { kind: HExprKind::Local(id), .. }) = n {
-                stable &= *id <= var && !self.local_mut[*id];
+                // A lifetime-proven array may change values, but its
+                // element interval holds across every possible mutation.
+                stable &= *id <= var && (!self.local_mut[*id] || self.array_bounds.contains_key(id));
             }
         });
         if !stable {
