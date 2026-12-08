@@ -3,6 +3,24 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Full validation remains the default and is mandatory in CI.
+profile=full
+case ${1:-} in
+    '') ;;
+    --full) profile=full ;;
+    --quick) profile=quick ;;
+    *) printf 'Usage: bash scripts/gate.sh [--full|--quick]\n' >&2; exit 2 ;;
+esac
+if (( $# > 1 )); then exit 2; fi
+if [[ -n ${CI:-} && $profile == quick ]]; then
+    printf 'CI requires the full validation profile\n' >&2
+    exit 2
+fi
+test_args=()
+if [[ $profile == quick ]]; then
+    test_args=(-- --skip oracle::generated_integer_pipeline_oracle)
+fi
+
 # Plain, stable logs in CI, redirected output, and dumb terminals.
 interactive=0
 [[ -t 1 && -z ${CI:-} && ${TERM:-dumb} != dumb ]] && interactive=1
@@ -152,6 +170,10 @@ runtime_tests() {
 
 printf '\n%sFASTC / QUALITY GATE%s\n' "$bold" "$reset"
 printf '%s%s | %s | %s%s\n\n' "$dim" "$(git rev-parse --short HEAD)" "$(git branch --show-current)" "$(uname -sm)" "$reset"
+printf 'Profile: %s\n' "$profile"
+if [[ $profile == quick ]]; then
+    printf 'Exhaustive generated success oracle excluded; failure oracle retained.\n\n'
+fi
 stage runtime "Native runtime" runtime_tests
 stage sanitizers "Runtime / ASan + UBSan" make -C runtime -s check
 stage compiler "Compiler / warnings as errors" env RUSTFLAGS="-D warnings" cargo build --workspace --quiet
@@ -160,9 +182,9 @@ if cargo clippy --version >/dev/null 2>&1; then
 else
     skip "Clippy (not installed)"
 fi
-stage gcc "Workspace tests / default C compiler" env RUSTFLAGS="-D warnings" cargo test --workspace --quiet
+stage gcc "Workspace tests / default C compiler" env RUSTFLAGS="-D warnings" cargo test --workspace --quiet "${test_args[@]}"
 if command -v clang >/dev/null 2>&1; then
-    stage clang "Golden tests / Clang" env CC=clang RUSTFLAGS="-D warnings" cargo test --workspace --quiet --test golden
+    stage clang "Golden tests / Clang" env CC=clang RUSTFLAGS="-D warnings" cargo test --workspace --quiet --test golden "${test_args[@]}"
 else
     skip "Clang golden tests (not installed)"
 fi
@@ -182,3 +204,6 @@ else
     printf '%sGATE PASSED%s | %d/%d stages | %ss\n' "$green" "$reset" "$passed" "$total" "$((SECONDS-start))"
 fi
 printf 'Logs: %s\n' "$logs"
+if [[ $profile == quick ]]; then
+    printf 'Quick profile only; run bash scripts/gate.sh --full before graduation.\n'
+fi
