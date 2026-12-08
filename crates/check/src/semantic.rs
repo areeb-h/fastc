@@ -69,6 +69,7 @@ mod tests {
 pub struct PipelineStage<'a> {
     pub op: Each,
     pub lambda: &'a HLambda,
+    pub input: Interval,
 }
 
 pub struct PipelineReduce<'a> {
@@ -170,13 +171,14 @@ pub fn pipeline_reduce<'a>(arr: &'a HExpr, init: &HExpr, reduce: &HLambda) -> Op
         if !matches!(&source.ty, Ty::Array(t) if **t == Ty::Int)
             || !matches!(&inner.ty, Ty::Array(t) if **t == Ty::Int) { return None; }
         if lambda.params.len() != 1 || !matches!(op, Each::Filter | Each::Map) { return None; }
-        stages.push(PipelineStage { op: *op, lambda });
+        stages.push(PipelineStage { op: *op, lambda, input: FULL });
         source = inner;
     }
     if stages.is_empty() || !matches!(source.kind, HExprKind::Local(_)) { return None; }
     stages.reverse();
     let mut bound = FULL;
-    for stage in &stages {
+    for stage in &mut stages {
+        stage.input = bound;
         let p = stage.lambda.params[0];
         let body = &stage.lambda.body;
         bound = match stage.op {
