@@ -383,3 +383,23 @@ fn periodic_dot_reference() {
     }
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn fused_filter_reduce_reference() {
+    let source = "fn main() {\n    a = [1, 2, 3, 4, 5]\n    empty: [int] = []\n    print(a.filter(it > 2).reduce(0, (acc, x) => acc + x))\n    print(a.filter(it > 2 and it < 5).reduce(10, (acc, x) => acc + x))\n    print(a.filter(it > 100).reduce(7, (acc, x) => acc + x))\n    print(empty.filter(it > 0).reduce(9, (acc, x) => acc + x))\n    print(a.filter(it * 2 > 4).reduce(0, (acc, x) => acc + x))\n    print(a.filter(it > 2).reduce(0, (acc, x) => acc - x))\n}\n";
+    let path = root().join("target").join(format!("fusion-reference-{}.fc", std::process::id()));
+    std::fs::write(&path, source).unwrap();
+    let rel = path.to_str().unwrap();
+    let c = fastc(&["explain-c", rel], true);
+    assert!(c.status.success(), "{}", String::from_utf8_lossy(&c.stderr));
+    assert_eq!(String::from_utf8_lossy(&c.stdout).matches("/* fused filter-reduce */").count(), 4);
+    for flag in ["0", "1"] {
+        for args in [vec!["run", "--debug", rel], vec!["run", rel]] {
+            let out = fastc_with_symbolic(&args, true, Some(flag));
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "12\n17\n7\n9\n12\n-12\n");
+        }
+    }
+    std::fs::remove_file(path).unwrap();
+}
