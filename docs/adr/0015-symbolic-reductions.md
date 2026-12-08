@@ -1,6 +1,6 @@
 # ADR 0015: Guarded symbolic integer pair reductions
 
-Status: Proposed; independent prototype only.
+Status: Proposed; experimental opt-in implementation, pending validation.
 Date: 2026-12-09. Builds on ADR 0012 and 0014.
 
 ## Decision under evaluation
@@ -51,4 +51,10 @@ Test exhaustive small signed domains, repeated/extreme values, empty
 ranges, invalid domains, overflow room, and randomized arrays.
 Integration requires typed matcher rejection tests, emitted-code
 assertions, optimization-off equivalence, GCC/Clang sanitizer gate and
-separate benchmark. No production transformation is enabled by this ADR.
+separate benchmark. The default compiler retains quadratic execution. Experimental execution is enabled by FASTC_SYMBOLIC=1; see implementation checkpoint below.
+
+## Implementation checkpoint (2026-12-09)
+
+Matcher and independent model passed their gates. The experimental backend emits a conditional C path, compiled only with FC_SYMBOLIC (selected by FASTC_SYMBOLIC=1). The cache includes the C flags; unknown flag values fail. Runtime helper checks n, length, known descriptor, domain membership, profitability and accumulator room, then uses fixed 4096-bin scratch. It limits n to UINT32_MAX and the increment to INT64_MAX, a stricter sufficient bound than the proposed widened proof. Unsigned pair count, gap products and sum fit under those guards. No heap allocation or additional allocation-failure panic; fixed 32 KiB stack scratch is an experimental tradeoff, not yet evaluated on small-stack targets. Failed guards leave the accumulator unchanged. n<=1 is a successful no-op since original inner loops read nothing. Default-off preserves the quadratic baseline. 
+
+Integration tests compare on/off under debug and release, assert emitted guard presence, and use an independent Rust reference. Run `bash scripts/gate.sh` then `bash bench/symbolic.sh` for alternating same-source comparisons. This script does not overwrite cached quadratic baselines; timing includes process launch. Matched C/Rust/Go histogram competitors and direct runtime fallback tests remain pending. No measured symbolic speedup yet.
