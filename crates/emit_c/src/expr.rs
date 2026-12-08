@@ -64,7 +64,7 @@ impl Gen<'_> {
             HExprKind::Arith(op, a, b) => {
                 let x = self.expr(a);
                 let y = self.expr(b);
-                if self.int_bound(e).is_some() {
+                if matches!(op, Arith::IntAdd | Arith::IntSub | Arith::IntMul) && self.int_bound(e).is_some() {
                     let symbol = match op {
                         Arith::IntAdd => "+",
                         Arith::IntSub => "-",
