@@ -10,6 +10,7 @@
 //! Diagnostics name the fix; suggestions are within one edit or from a table
 //! of other languages' spellings, never a guess.
 
+pub mod analysis;
 pub mod hir;
 pub mod visit;
 
