@@ -221,9 +221,9 @@ bool fc_periodic_dot(i64 n, i64 p, i64 q, i64 *total) {
     while (b) { u64 r = a % b; a = b; b = r; }
     u64 period = (u64)p / a * (u64)q;
     if (period > 65536) return false;
-    u64 count = (u64)n, max_term = (u64)(p-1) * (u64)(q-1);
+    u64 count = (u64)n;
     u64 room = (u64)INT64_MAX - (u64)*total;
-    if (max_term && (count > (u64)INT64_MAX / max_term || count > room / max_term)) return false;
+    if (room > (u64)INT64_MAX) room = (u64)INT64_MAX;
     u64 full = count / period, tail = count % period;
     u64 limit = full ? period : tail, sum = 0, rest = 0;
     for (u64 i = 0; i < limit; i++) {
@@ -231,6 +231,10 @@ bool fc_periodic_dot(i64 n, i64 p, i64 q, i64 *total) {
         sum += term;
         if (i < tail) rest += term;
     }
+    /* Each term is below 2^32 and at most 2^16 terms are scanned,
+     * so sum and rest fit u64. Check the exact increment before
+     * multiplying; it must fit both i64 and the accumulator room. */
+    if (rest > room || (sum && full > (room - rest) / sum)) return false;
     *total += (i64)(full * sum + rest);
     return true;
 }
