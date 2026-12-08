@@ -99,30 +99,19 @@ fn generated_integer_pipeline_oracle() {
         source.push_str("}\n");
         let path = root().join("target").join(format!("oracle-{}-{batch}.fc", std::process::id()));
         std::fs::write(&path, source).unwrap();
-        // Bounded batches: distinct mode/profile pairs have independent outputs.
-        // Join in matrix order so diagnostics and verification counts stay stable.
-        let jobs: Vec<_> = MODES.iter().copied()
-            .flat_map(|mode| [false, true].map(|debug| (mode, debug))).collect();
-        let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(4);
-        for group in jobs.chunks(workers) {
-            progress.start(&format!("batch {} | {} concurrent builds", batch + 1, group.len()));
-            std::thread::scope(|scope| {
-                let handles: Vec<_> = group.iter().map(|&(mode, debug)| {
-                    let path = &path;
-                    (mode, debug, scope.spawn(move || run(mode, debug, path.to_str().unwrap())))
-                }).collect();
-                for (mode, debug, handle) in handles {
-                    let out = handle.join().expect("oracle build worker");
-                    assert!(out.status.success(), "{mode:?} debug={debug} {}: {}", path.display(), String::from_utf8_lossy(&out.stderr));
-                    assert!(out.stderr.is_empty(), "{mode:?} {}", String::from_utf8_lossy(&out.stderr));
-                    let actual = String::from_utf8_lossy(&out.stdout);
-                    if actual != expected {
-                        let mismatch = actual.lines().zip(expected.lines()).position(|(a,b)| a != b);
-                        panic!("{} debug={debug} batch={batch} local case={mismatch:?} source={}\nexpected={expected}\nactual={actual}", mode.name, path.display());
-                    }
-                    progress.verified(chunk.len());
+        for &mode in MODES {
+            for debug in [false, true] {
+                progress.start(&format!("batch {} | {} | {}", batch + 1, mode.name, if debug { "debug" } else { "release" }));
+                let out = run(mode, debug, path.to_str().unwrap());
+                assert!(out.status.success(), "{mode:?} debug={debug} {}: {}", path.display(), String::from_utf8_lossy(&out.stderr));
+                assert!(out.stderr.is_empty(), "{mode:?} {}", String::from_utf8_lossy(&out.stderr));
+                let actual = String::from_utf8_lossy(&out.stdout);
+                if actual != expected {
+                    let mismatch = actual.lines().zip(expected.lines()).position(|(a,b)| a != b);
+                    panic!("{} debug={debug} batch={batch} local case={mismatch:?} source={}\nexpected={expected}\nactual={actual}", mode.name, path.display());
                 }
-            });
+                progress.verified(chunk.len());
+            }
         }
         std::fs::remove_file(path).unwrap();
     }
