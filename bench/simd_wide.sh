@@ -8,7 +8,7 @@ cargo build --release --quiet
 mkdir -p target/wide-simd-bench
 out=$(mktemp -d target/wide-simd-bench/run.XXXXXXXX)
 for flag in 0 1; do
-    FASTC_STRICT=1 FASTC_SYMBOLIC=1 FASTC_PREDICATE=0 FASTC_SIMD=1 FASTC_SIMD_WIDE=$flag target/release/fastc build bench/pipeline_predicate.fc -o "$out/mode-$flag"
+    FASTC_SIMD_MAX=0 FASTC_STRICT=1 FASTC_SYMBOLIC=1 FASTC_PREDICATE=0 FASTC_SIMD=1 FASTC_SIMD_WIDE=$flag target/release/fastc build bench/pipeline_predicate.fc -o "$out/mode-$flag"
     "$out/mode-$flag" > "$out/mode-$flag.out"
     objdump -d "$out/mode-$flag" > "$out/mode-$flag.asm"
 done
