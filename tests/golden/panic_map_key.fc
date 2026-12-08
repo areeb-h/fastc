@@ -1,0 +1,5 @@
+fn main() {
+    m = {"apple": 1}
+    print(m["apple"])
+    print(m["pear"])
+}

@@ -1,0 +1,5 @@
+fn main() {
+    s = "abc"
+    print(s.find(), s.find_from("a"), s.split(1), s.len(), s.index_of("a"))
+    print(s.strip(), s.replace_first("a", "b"), s.join(","), s.toLowerCase())
+}

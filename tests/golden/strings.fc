@@ -1,13 +1,37 @@
+# Strings (ADR 0010): offsets count bytes, slices copy, push builds.
+type Doc(title: str, words: int)
+
 fn main() {
-    name = "Ada"
-    n = 36
-    print("{name} is {n}")
-    print("[{name:>6}] [{name:<6}] [{name:^7}]")
-    print("{3.14159:.2} {n:>5}")
-    print("{{literal}} braces")
-    print("héllo".count())
-    print("a" < "b", "abc" == "abc", "b" >= "c")
-    words = ["x", "y"]
-    print(words)
-    print("tab\there")
+    ascii = "hello, world"
+    print(ascii.count(), ascii.byte_count(), ascii[0..5], ascii[7..], ascii[..4], ascii.byte_at(0))
+
+    # é and ö take two bytes each; 😀 takes four.
+    text = "héllo wörld 😀"
+    print(text.count(), text.byte_count(), text[0..3], text[7..11], text[14..], text.byte_at(1))
+    print(text[3..3] == "", text[..0].byte_count())
+
+    # push grows a string in place; what it pushes is copied.
+    mut out = ""
+    for i in 0..3 {
+        out.push("ab")
+        out.push("{i}")
+    }
+    print(out)
+    copy = out
+    out.push("!")
+    out.push(out)
+    print(copy, out)
+    mut doc = Doc(title: "Notes", words: 0)
+    doc.title.push(" on é")
+    mut names = ["x", "y"]
+    names[1].push("ü")
+    print(doc.title, names)
+
+    # Raw data is [byte]; to_str checks that it is UTF-8.
+    raw = text.bytes()
+    print(raw.count(), raw[14], raw.to_str() catch "invalid")
+    bad: [byte] = [104, 105, 0xC3]
+    print(bad.to_str() catch e => "invalid at byte {e.at}")
+    empty: [byte] = []
+    print("".bytes().count(), (empty.to_str() catch "invalid").byte_count())
 }

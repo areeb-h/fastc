@@ -313,27 +313,253 @@ static void test_optionals(void) {
     fc_arr_release(a);
 
     i64 v = 0;
-    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 3, "-42" }, &v) && v == -42);
-    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 19, "9223372036854775807" }, &v) && v == INT64_MAX);
-    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 20, "-9223372036854775808" }, &v) && v == INT64_MIN);
-    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 19, "9223372036854775808" }, &v));
-    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 0, "" }, &v));
-    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 1, "-" }, &v));
-    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 3, "1x2" }, &v));
-    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 3, " 12" }, &v));
+    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 3, "-42", 0 }, &v) && v == -42);
+    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 19, "9223372036854775807", 0 }, &v) && v == INT64_MAX);
+    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 20, "-9223372036854775808", 0 }, &v) && v == INT64_MIN);
+    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 19, "9223372036854775808", 0 }, &v));
+    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 0, "", 0 }, &v));
+    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 1, "-", 0 }, &v));
+    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 3, "1x2", 0 }, &v));
+    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 3, " 12", 0 }, &v));
     /* 18 digits take the unchecked path; 19 the checked one. */
-    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 18, "999999999999999999" }, &v) && v == INT64_C(999999999999999999));
-    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 19, "-999999999999999999" }, &v) && v == -INT64_C(999999999999999999));
-    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 19, "1000000000000000000" }, &v) && v == INT64_C(1000000000000000000));
-    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 19, "0000000000000000007" }, &v) && v == 7);
-    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 2, "+0" }, &v) && v == 0);
-    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 2, "1/" }, &v));
-    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 2, "1:" }, &v));
-    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 21, "99999999999999999999x" }, &v));
+    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 18, "999999999999999999", 0 }, &v) && v == INT64_C(999999999999999999));
+    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 19, "-999999999999999999", 0 }, &v) && v == -INT64_C(999999999999999999));
+    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 19, "1000000000000000000", 0 }, &v) && v == INT64_C(1000000000000000000));
+    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 19, "0000000000000000007", 0 }, &v) && v == 7);
+    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 2, "+0", 0 }, &v) && v == 0);
+    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 2, "1/", 0 }, &v));
+    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 2, "1:", 0 }, &v));
+    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 21, "99999999999999999999x", 0 }, &v));
+}
+
+#define VALID(lit) (fc_utf8_invalid_at((const unsigned char *)(lit), sizeof(lit) - 1) == -1)
+#define BAD_AT(lit) fc_utf8_invalid_at((const unsigned char *)(lit), sizeof(lit) - 1)
+
+static bool str_is(const FcStr *s, const char *want) {
+    return s->len == strlen(want) && memcmp(s->ptr, want, s->len) == 0 && s->ptr[s->len] == '\0';
+}
+
+static void test_strings(void) {
+    static FcStr lit = { { -1 }, 2, "ab", 0 };
+    FcStr *s = &lit;
+    fc_str_push(&s, &lit); /* a literal is copied before it grows */
+    CHECK(s != &lit && str_is(s, "abab") && str_is(&lit, "ab"));
+    fc_str_push(&s, s);    /* onto itself */
+    CHECK(str_is(s, "abababab"));
+    FcStr *shared = fc_str_retain(s);
+    fc_str_push(&s, &lit); /* shared: the other holder keeps its value */
+    CHECK(str_is(s, "ababababab") && str_is(shared, "abababab"));
+    fc_str_release(shared);
+    const FcStr *before = s;
+    usize room = s->cap;
+    while (s->len + 2 <= room) fc_str_push(&s, &lit);
+    CHECK(s == before);    /* unshared with room: in place */
+    usize want = s->len + 2000;
+    for (int i = 0; i < 1000; i++) fc_str_push(&s, &lit);
+    CHECK(s->len == want && s->cap >= want);
+    fc_str_release(s);
+
+    FcStr word = { { -1 }, 6, "h\xc3\xa9llo", 0 }; /* "héllo": é is bytes 1 to 2 */
+    FcStr *t = fc_str_slice(&word, 0, 3, FC_LOC);
+    CHECK(str_is(t, "h\xc3\xa9"));
+    fc_str_release(t);
+    t = fc_str_slice_from(&word, 6, FC_LOC);
+    CHECK(str_is(t, ""));
+    fc_str_release(t);
+    EXPECT_PANIC((void)fc_str_slice(&word, 0, 2, FC_LOC));
+    EXPECT_PANIC((void)fc_str_slice(&word, 3, 1, FC_LOC));
+    EXPECT_PANIC((void)fc_str_slice(&word, -1, 1, FC_LOC));
+    EXPECT_PANIC((void)fc_str_slice_from(&word, 7, FC_LOC));
+    EXPECT_PANIC((void)fc_str_byte_at(&word, 6, FC_LOC));
+    CHECK(fc_str_byte_at(&word, 1, FC_LOC) == 0xc3);
+    FcArr *b = fc_str_bytes(&word);
+    CHECK(b->len == 6 && ((uint8_t *)b->data)[2] == 0xa9);
+    fc_arr_release(b);
+
+    CHECK(VALID("") && VALID("abc") && VALID("h\xc3\xa9") && VALID("\xe2\x82\xac") && VALID("\xf0\x9f\x98\x80"));
+    CHECK(VALID("\xed\x9f\xbf") && VALID("\xf4\x8f\xbf\xbf"));
+    CHECK(BAD_AT("ab\x80") == 2);             /* a lone continuation byte */
+    CHECK(BAD_AT("a\xc0\x80") == 1);         /* overlong NUL */
+    CHECK(BAD_AT("\xe0\x9f\xbf") == 0);     /* overlong 3-byte form */
+    CHECK(BAD_AT("x\xed\xa0\x80") == 1);    /* a surrogate */
+    CHECK(BAD_AT("\xf4\x90\x80\x80") == 0); /* past U+10FFFF */
+    CHECK(BAD_AT("ok\xe2\x82") == 2);        /* cut short */
+    CHECK(BAD_AT("\xff") == 0);
+}
+
+/* find_last against a naive search, on random text over "ab" where
+ * repeats (the hard case for KMP's table) are common. */
+static void test_find_last(void) {
+    u64 seed = 88172645463325252u;
+    char t[24], p[6];
+    int bad = 0;
+    for (int round = 0; round < 20000; round++) {
+        usize n = (usize)(seed % 24), m = 1 + (usize)((seed >> 8) % 5);
+        for (usize i = 0; i < n + m; i++) {
+            seed ^= seed << 13, seed ^= seed >> 7, seed ^= seed << 17;
+            (i < n ? t : p)[i < n ? i : i - n] = (char)('a' + (seed & 1));
+        }
+        i64 want = -1, got = -1;
+        for (usize i = 0; m <= n && i <= n - m; i++)
+            if (memcmp(t + i, p, m) == 0) want = (i64)i;
+        bool found = fc_str_find_last(&(FcStr){ { -1 }, n, t, 0 }, &(FcStr){ { -1 }, m, p, 0 }, &got);
+        bad += found != (want >= 0) || (found && got != want);
+    }
+    CHECK(bad == 0);
+}
+
+/* Fuzz: split then join gives back the string, and no piece holds the
+ * separator, on random UTF-8 built from pieces that overlap separators. */
+static void test_split_join(void) {
+    static const char *const alpha[] = { "a", "b", ",", "\xc3\xa9", "\xf0\x9f\x98\x80", ", ", "ab" };
+    static const char *const seps[] = { ",", ", ", "\xc3\xa9", "ab", "aa" };
+    u64 seed = 2463534242u;
+    int bad = 0;
+    for (int round = 0; round < 20000; round++) {
+        char buf[64];
+        usize n = 0;
+        seed ^= seed << 13, seed ^= seed >> 7, seed ^= seed << 17;
+        for (int k = (int)(seed % 12); k > 0; k--) {
+            seed ^= seed << 13, seed ^= seed >> 7, seed ^= seed << 17;
+            const char *piece = alpha[seed % 7];
+            memcpy(buf + n, piece, strlen(piece));
+            n += strlen(piece);
+        }
+        const char *sp = seps[(seed >> 20) % 5];
+        FcStr *str = fc_str_new(buf, n), *sep = fc_str_new(sp, strlen(sp));
+        FcArr *parts = fc_str_split(str, sep, FC_LOC);
+        FcStr *back = fc_str_join(parts, sep);
+        bad += !fc_str_eq(back, str);
+        for (usize i = 0; i < parts->len; i++) bad += fc_str_contains(((FcStr **)parts->data)[i], sep);
+        fc_str_release(back);
+        fc_arr_release(parts);
+        fc_str_release(sep);
+        fc_str_release(str);
+    }
+    CHECK(bad == 0);
+    FcStr word = { { -1 }, 3, "a,b", 0 }, empty = { { -1 }, 0, "", 0 };
+    FcStr *a = NULL, *b = NULL;
+    EXPECT_PANIC((void)fc_str_split_once(&word, &empty, &a, &b, FC_LOC));
+}
+
+/* Random inserts, replaces and removes against a plain reference: the
+ * same entries, in the same insertion order, through compactions. */
+static void test_map_model(void) {
+    enum { K = 300 };
+    i64 val[K];
+    bool has[K] = { 0 };
+    i64 order[20000];
+    usize norder = 0;
+    FcMap *m = fc_map_new(&fc_t_int, &fc_t_int);
+    u64 seed = 88172645463325252u;
+    int bad = 0;
+    for (int step = 0; step < 20000; step++) {
+        seed ^= seed << 13, seed ^= seed >> 7, seed ^= seed << 17;
+        i64 k = (i64)(seed % K), v = (i64)(seed >> 40);
+        if ((seed >> 20) % 3 == 0) {
+            i64 out = -1;
+            bool got = fc_map_remove(&m, &k, &out);
+            bad += got != has[k] || (got && out != val[k]);
+            if (has[k]) {
+                usize j = 0;
+                while (order[j] != k) j++;
+                memmove(order + j, order + j + 1, (norder - j - 1) * sizeof(i64));
+                norder--;
+            }
+            has[k] = false;
+        } else {
+            fc_map_set(&m, &k, &v, FC_LOC);
+            if (!has[k]) order[norder++] = k;
+            has[k] = true;
+            val[k] = v;
+        }
+        if (step % 97 == 0) {
+            bad += m->len != norder;
+            usize i = 0, j = 0;
+            for (const char *e; (e = fc_map_next(m, &i)); j++)
+                bad += j >= norder || *(const i64 *)(e + 8) != order[j] || *(const i64 *)(e + m->voff) != val[order[j]];
+            for (i64 q = 0; q < K; q++) {
+                const i64 *f = fc_map_find(m, &q);
+                bad += (f != NULL) != has[q] || (f && *f != val[q]);
+            }
+        }
+    }
+    CHECK(bad == 0);
+    CHECK(m->used < 2 * m->len + 16); /* removals compacted the entries */
+    fc_map_release(m);
+}
+
+static void test_maps(void) {
+    FcStr a = { { -1 }, 1, "a", 0 }, b = { { -1 }, 1, "b", 0 };
+    FcStr *ka = &a, *kb = &b;
+    FcMap *m = fc_map_new(&fc_t_str, &fc_t_int);
+    i64 one = 1, two = 2, three = 3;
+    fc_map_set(&m, &ka, &one, FC_LOC);
+    fc_map_set(&m, &kb, &two, FC_LOC);
+    fc_map_set(&m, &ka, &three, FC_LOC); /* replaces, keeping a first */
+    FcBuf buf = { 0 };
+    const FcType mt = { .kind = FC_T_MAP, .key = &fc_t_str, .elem = &fc_t_int, .drop = true };
+    fc_fmt(&buf, &mt, &m, NULL);
+    CHECK(buf.len == 16 && memcmp(buf.ptr, "{\"a\": 3, \"b\": 2}", 16) == 0);
+    fc_buf_drop(&buf);
+
+    /* A heap key is retained by the map, so the caller may drop its own. */
+    FcStr *heap = fc_str_new("long key", 8);
+    fc_map_set(&m, &heap, &one, FC_LOC);
+    fc_str_release(heap);
+    FcStr probe = { { -1 }, 8, "long key", 0 };
+    FcStr *pk = &probe;
+    CHECK(fc_map_contains(m, &pk));
+
+    /* Copy-on-write: a shared map is copied before it changes. */
+    FcMap *shared = fc_map_retain(m);
+    fc_map_set(&m, &kb, &one, FC_LOC);
+    CHECK(m != shared && *(const i64 *)fc_map_find(shared, &kb) == 2 && *(const i64 *)fc_map_find(m, &kb) == 1);
+    CHECK(!fc_map_eq(m, shared));
+    fc_map_set(&m, &kb, &two, FC_LOC);
+    CHECK(fc_map_eq(m, shared));
+
+    /* == ignores order. */
+    FcMap *r = fc_map_new(&fc_t_str, &fc_t_int);
+    fc_map_set(&r, &kb, &two, FC_LOC);
+    fc_map_set(&r, &pk, &one, FC_LOC);
+    fc_map_set(&r, &ka, &three, FC_LOC);
+    CHECK(fc_map_eq(m, r));
+
+    FcArr *keys = fc_map_keys(m);
+    CHECK(keys->len == 3 && fc_str_eq(((FcStr **)keys->data)[2], &probe));
+    fc_arr_release(keys);
+
+    FcStr c = { { -1 }, 1, "c", 0 };
+    FcStr *kc = &c;
+    EXPECT_PANIC((void)fc_map_get_or_panic(m, &kc, FC_LOC));
+    i64 out;
+    CHECK(!fc_map_remove(&m, &kc, &out));
+    CHECK(fc_map_remove(&m, &pk, &out) && out == 1 && m->len == 2);
+    fc_map_release(r);
+    fc_map_release(shared);
+    fc_map_release(m);
+
+    /* Tuple keys hash field by field: ("ab", "c") and ("a", "bc") differ. */
+    typedef struct { FcStr *f0, *f1; } Pair;
+    const FcField pf[] = { { "0", offsetof(Pair, f0), &fc_t_str }, { "1", offsetof(Pair, f1), &fc_t_str } };
+    const FcType pt = { .kind = FC_T_REC, .size = sizeof(Pair), .nfields = 2, .fields = pf, .drop = true };
+    FcStr ab = { { -1 }, 2, "ab", 0 }, bc = { { -1 }, 2, "bc", 0 };
+    Pair p1 = { &ab, &c }, p2 = { &a, &bc };
+    FcMap *t = fc_map_new(&pt, &fc_t_int);
+    fc_map_set(&t, &p1, &one, FC_LOC);
+    fc_map_set(&t, &p2, &two, FC_LOC);
+    CHECK(t->len == 2 && *(const i64 *)fc_map_find(t, &p2) == 2);
+    fc_map_release(t);
 }
 
 int main(void) {
     fc_rt_init(true);
+    RUN(test_map_model);
+    RUN(test_maps);
+    RUN(test_split_join);
+    RUN(test_find_last);
+    RUN(test_strings);
     RUN(test_panic);
     RUN(test_room);
     RUN(test_tracker);

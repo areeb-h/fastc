@@ -3,6 +3,7 @@
 # toolchain is installed. C is compiled by the same cc at -O2 as fastc's
 # output, Rust with `rustc -O`, Go with `go build`. Outputs must be
 # byte-identical before a time counts. Best of 5 wall-clock runs.
+# KERNELS="k5_montecarlo k7_wordcount" runs only those.
 set -euo pipefail
 cd "$(dirname "$0")"
 # A stale compiler once published a wrong result in Helix, so the default
@@ -25,7 +26,7 @@ best() {
     echo "$b"
 }
 printf '%-16s %9s %9s %9s %9s %10s\n' kernel "fastc ms" "C ms" "Rust ms" "Go ms" "fastc/C"
-for k in fib loop sieve errors k1_dot k2_mandelbrot k3_basel k4_allpairs k5_montecarlo k9_matmul_naive; do
+for k in ${KERNELS:-fib loop sieve errors k1_dot k2_mandelbrot k3_basel k4_allpairs k5_montecarlo k7_wordcount k9_matmul_naive}; do
     "$FASTC" build "$k.fc" -o "$out/$k-fc"
     "$CC" -O2 "$k.c" -o "$out/$k-c"
     want=$("$out/$k-c")

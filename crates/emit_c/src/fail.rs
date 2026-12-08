@@ -77,7 +77,9 @@ impl Gen<'_> {
             Ty::Fail(_, errs) => {
                 self.line(format!("if ({}.tag != 0u) {{", v.c));
                 self.indent += 1;
-                self.leave_with_error(&format!("{}.u.err", v.c), errs, false);
+                // A builtin's error starts here; a call's was started where it was raised.
+                let start = matches!(inner.kind, HExprKind::Builtin(..));
+                self.leave_with_error(&format!("{}.u.err", v.c), errs, start);
                 self.indent -= 1;
                 self.line("}");
                 if *ty == Ty::Unit {

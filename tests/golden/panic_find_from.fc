@@ -1,0 +1,5 @@
+fn main() {
+    s = "héllo"
+    print(s.find_from("l", 6))
+    print(s.find_from("l", 7))
+}

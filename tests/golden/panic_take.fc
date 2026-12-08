@@ -1,0 +1,5 @@
+fn main() {
+    n = 1 - 2
+    print([1, 2].take(n + 1))
+    print([1, 2].take(n))
+}

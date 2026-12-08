@@ -20,7 +20,7 @@ macro_rules! walker {
 
         fn walk_place(p: & $($m)? Place, f: &mut dyn FnMut($node<'_>)) {
             for step in & $($m)? p.path {
-                if let Step::Index { index, .. } = step {
+                if let Step::Index { index, .. } | Step::Key(index) = step {
                     walk_expr(index, f);
                 }
             }
@@ -91,9 +91,19 @@ macro_rules! walker {
                     walk_expr(a, f);
                     walk_expr(b, f);
                 }
-                HExprKind::Index { arr, index, .. } => {
-                    walk_expr(arr, f);
-                    walk_expr(index, f);
+                HExprKind::Index { arr: a, index: b, .. } | HExprKind::Key { map: a, key: b } => {
+                    walk_expr(a, f);
+                    walk_expr(b, f);
+                }
+                HExprKind::Map(entries) => {
+                    for (k, v) in entries {
+                        walk_expr(k, f);
+                        walk_expr(v, f);
+                    }
+                }
+                HExprKind::Remove(p, k) => {
+                    walk_place(p, f);
+                    walk_expr(k, f);
                 }
                 HExprKind::IfElse(c, a, b) => {
                     walk_expr(c, f);

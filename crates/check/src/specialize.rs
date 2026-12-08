@@ -214,7 +214,7 @@ fn remap(e: &mut HExpr, map: &dyn Fn(LocalId) -> LocalId) {
     walk_expr(e, &mut |n| match n {
         NodeMut::Expr(x) => match &mut x.kind {
             HExprKind::Local(id) | HExprKind::CallParam(id, _) => *id = map(*id),
-            HExprKind::Push(p, _) | HExprKind::Pop(p) => p.local = map(p.local),
+            HExprKind::Push(p, _) | HExprKind::Pop(p) | HExprKind::Remove(p, _) => p.local = map(p.local),
             HExprKind::Catch { bind: Some(b), .. } => *b = map(*b),
             HExprKind::Match { arms, .. } => arms.iter_mut().for_each(|a| remap_pat(&mut a.pat, map)),
             HExprKind::Inline { binds, .. } => binds.iter_mut().for_each(|(id, _)| *id = map(*id)),

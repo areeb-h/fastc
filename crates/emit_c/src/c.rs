@@ -11,6 +11,7 @@ impl Gen<'_> {
             Ty::Bool => "bool".into(),
             Ty::Str => "FcStr *".into(),
             Ty::Array(_) => "FcArr *".into(),
+            Ty::Map(..) => "FcMap *".into(),
             Ty::Record(r) | Ty::Sum(r) => format!("{}_t", r.name),
             Ty::Opt(_) | Ty::Errs(_) | Ty::Fail(..) | Ty::Tuple(_) => format!("{}_t", self.anon(t)),
             Ty::Unit => "void".into(),
@@ -33,6 +34,7 @@ impl Gen<'_> {
         match t {
             Ty::Str => format!("fc_str_release({c});"),
             Ty::Array(_) => format!("fc_arr_release({c});"),
+            Ty::Map(..) => format!("fc_map_release({c});"),
             Ty::Record(r) | Ty::Sum(r) => format!("{}_rel({c});", r.name),
             Ty::Opt(_) | Ty::Errs(_) | Ty::Tuple(_) => format!("{}_rel({c});", self.anon(t)),
             _ => unreachable!(),
@@ -43,6 +45,7 @@ impl Gen<'_> {
         match t {
             Ty::Str => format!("fc_str_retain({c})"),
             Ty::Array(_) => format!("fc_arr_retain({c})"),
+            Ty::Map(..) => format!("fc_map_retain({c})"),
             Ty::Record(r) | Ty::Sum(r) => format!("{}_ret({c})", r.name),
             Ty::Opt(_) | Ty::Errs(_) | Ty::Tuple(_) => format!("{}_ret({c})", self.anon(t)),
             _ => unreachable!(),
@@ -75,6 +78,10 @@ impl Gen<'_> {
             Ty::Array(_) => match op {
                 Cmp::Eq => format!("fc_arr_eq({a}, {b})"),
                 _ => format!("(!fc_arr_eq({a}, {b}))"),
+            },
+            Ty::Map(..) => match op {
+                Cmp::Eq => format!("fc_map_eq({a}, {b})"),
+                _ => format!("(!fc_map_eq({a}, {b}))"),
             },
             Ty::Tuple(_) if !matches!(op, Cmp::Eq | Cmp::Ne) => format!("({}_cmp({a}, {b}, FC_LOC) {sym} 0)", self.anon(t)),
             Ty::Record(_) | Ty::Sum(_) | Ty::Opt(_) | Ty::Errs(_) | Ty::Tuple(_) => {

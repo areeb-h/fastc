@@ -1,0 +1,7 @@
+error: a slice's end is exclusive: `s[a..b]`
+help: to include byte b, write `s[a..b + 1]`
+error: a slice's end is exclusive: `s[..b]`
+help: to include byte b, write `s[..b + 1]`
+error: `[..]` is the whole value
+help: use the value itself
+error: slices use ranges: `s[1..3]`

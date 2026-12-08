@@ -55,8 +55,11 @@ for f in bench/*.fc; do
     FASTC_STRICT=1 cargo run --quiet -p fastc -- build "$f" -o "target/bench-check/$(basename "$f" .fc)"
 done
 
+step "n vs 4n: strings, arrays and maps grow linearly in a local, a field, an element"
+bash scripts/growth.sh
+
 step "fastc sources are formatted"
-cargo run --quiet -p fastc -- fmt --check tests/golden/*.fc bench/*.fc
+cargo run --quiet -p fastc -- fmt --check tests/golden/*.fc tests/growth/*.fc bench/*.fc
 
 if (( ${#skipped[@]} )); then
     printf '\nGATE PASSED, but these steps did not run:\n'

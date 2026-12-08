@@ -1,0 +1,16 @@
+3 11 9 none 0 14
+true true true false
+llo, héllo none ("key", "välue") none
+("GET", "/ü") none
+["a", "", "b"] [""] ["a", ""] ["x", "y", "z"]
+["one", "two", "", "three"] [] [""] ["no newline"]
+["a", "b", "c"] [] ["naïve", "café"] ["h", "é", "y", "😀"] []
+[Grüße, World!] [Grüße, World! ] [  Grüße, World!]
+grüße, world! GRüßE, WORLD!
+ababab éé true a, b, c true üö
+a--b--c true groeße abc
+3.25 -1000.0 none none -12 none
+a 1
+ñ 2
+😀 4
+y 16 a,b,cab

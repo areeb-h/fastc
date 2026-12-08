@@ -61,7 +61,9 @@ impl Parser {
         let mut lhs = self.prefix()?;
         loop {
             // ranges: non-associative, between shifts and `+`
-            if (self.is_sym(Sym::DotDot) || self.is_sym(Sym::DotDotEq)) && min_bp <= 9 {
+            // `s[a..]` leaves the `..` to the slice.
+            let open_end = *self.peek_at(1) == Tok::Sym(Sym::RBracket);
+            if (self.is_sym(Sym::DotDot) || self.is_sym(Sym::DotDotEq)) && min_bp <= 9 && !open_end {
                 let inclusive = self.bump().tok == Tok::Sym(Sym::DotDotEq);
                 let end = self.expr_bp(10)?;
                 let span = lhs.span.to(end.span);
@@ -88,6 +90,44 @@ impl Parser {
             lhs = Expr { kind: ExprKind::Binary(op, Box::new(lhs), Box::new(rhs)), span };
         }
         Ok(lhs)
+    }
+
+    /// After `base[`: an index, or a slice (`s[a..b]`, `s[a..]`, `s[..b]`).
+    fn index_or_slice(&mut self, base: Expr) -> PResult<Expr> {
+        let (start, end) = if self.is_sym(Sym::DotDot) || self.is_sym(Sym::DotDotEq) {
+            let dots = self.bump();
+            if dots.tok == Tok::Sym(Sym::DotDotEq) {
+                return self.error(dots.span, "a slice's end is exclusive: `s[..b]`", "to include byte b, write `s[..b + 1]`");
+            }
+            if self.is_sym(Sym::RBracket) {
+                return self.error(dots.span, "`[..]` is the whole value", "use the value itself");
+            }
+            (None, Some(self.expr()?))
+        } else {
+            let idx = self.expr()?;
+            if self.is_sym(Sym::Colon) {
+                let span = self.span();
+                return self.error(span, "slices use ranges: `s[1..3]`", "");
+            }
+            match idx.kind {
+                ExprKind::Range { inclusive: true, .. } => {
+                    return self.error(idx.span, "a slice's end is exclusive: `s[a..b]`", "to include byte b, write `s[a..b + 1]`");
+                }
+                ExprKind::Range { start, end, .. } => (Some(*start), Some(*end)),
+                _ if self.is_sym(Sym::DotDot) => {
+                    self.bump();
+                    (Some(idx), None)
+                }
+                _ => {
+                    let close = self.expect_sym(Sym::RBracket, "to close the index")?;
+                    let span = base.span.to(close);
+                    return Ok(Expr { kind: ExprKind::Index(Box::new(base), Box::new(idx)), span });
+                }
+            }
+        };
+        let close = self.expect_sym(Sym::RBracket, "to close the slice")?;
+        let span = base.span.to(close);
+        Ok(Expr { kind: ExprKind::Slice { base: Box::new(base), start: start.map(Box::new), end: end.map(Box::new) }, span })
     }
 
     pub(super) fn prefix(&mut self) -> PResult<Expr> {
@@ -147,14 +187,7 @@ impl Parser {
                 }
             } else if self.is_sym(Sym::LBracket) {
                 self.bump();
-                let idx = self.expr()?;
-                if self.is_sym(Sym::Colon) {
-                    let span = self.span();
-                    return self.error(span, "slices use ranges: `xs[1..3]` (coming in milestone 2)", "");
-                }
-                let end = self.expect_sym(Sym::RBracket, "to close the index")?;
-                let span = e.span.to(end);
-                e = Expr { kind: ExprKind::Index(Box::new(e), Box::new(idx)), span };
+                e = self.index_or_slice(e)?;
             } else if self.is_sym(Sym::LParen) && !matches!(e.kind, ExprKind::Name(_)) {
                 let span = self.span();
                 return self.error(span, "only named functions can be called", "");
@@ -273,6 +306,31 @@ impl Parser {
                 self.expect_sym(Sym::RBracket, "to close the array")?;
                 ExprKind::Array(items)
             }
+            Tok::Sym(Sym::LBrace) => {
+                self.bump();
+                match self.map_entries() {
+                    Ok(entries) => ExprKind::Map(entries),
+                    Err(()) => {
+                        // Skip to this literal's `}`, so it isn't taken
+                        // for the end of the enclosing block.
+                        let mut depth = 0;
+                        loop {
+                            match self.peek() {
+                                Tok::Eof => break,
+                                Tok::Sym(Sym::LBrace) => depth += 1,
+                                Tok::Sym(Sym::RBrace) if depth == 0 => {
+                                    self.bump();
+                                    break;
+                                }
+                                Tok::Sym(Sym::RBrace) => depth -= 1,
+                                _ => {}
+                            }
+                            self.bump();
+                        }
+                        return Err(());
+                    }
+                }
+            }
             Tok::Kw(Kw::Match) => return self.match_expr(),
             Tok::Kw(Kw::If) => {
                 self.bump();
@@ -289,6 +347,28 @@ impl Parser {
             }
         };
         Ok(Expr { kind, span: start.to(self.prev_span()) })
+    }
+
+    /// A map literal's entries, after its `{`, through its `}`. Newlines
+    /// inside don't end anything.
+    fn map_entries(&mut self) -> PResult<Vec<(Expr, Expr)>> {
+        let mut entries = Vec::new();
+        loop {
+            self.skip_newlines();
+            if self.is_sym(Sym::RBrace) {
+                break;
+            }
+            let key = self.expr()?;
+            self.expect_sym(Sym::Colon, "between the key and its value, as in `{\"a\": 1}`")?;
+            self.skip_newlines();
+            entries.push((key, self.expr()?));
+            self.skip_newlines();
+            if !self.eat_sym(Sym::Comma) {
+                break;
+            }
+        }
+        self.expect_sym(Sym::RBrace, "to close the map")?;
+        Ok(entries)
     }
 
     /// The rest of a lambda, at its `=>`: one expression is its body.

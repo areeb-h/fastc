@@ -18,6 +18,8 @@ const RUNTIME: &[(&str, &str)] = &[
     ("src/alloc.c", include_str!("../../../runtime/src/alloc.c")),
     ("src/rt.c", include_str!("../../../runtime/src/rt.c")),
     ("src/fmt.c", include_str!("../../../runtime/src/fmt.c")),
+    ("src/str.c", include_str!("../../../runtime/src/str.c")),
+    ("src/map.c", include_str!("../../../runtime/src/map.c")),
 ];
 
 const HELP: &str = "\

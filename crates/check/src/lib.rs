@@ -17,10 +17,12 @@ mod call;
 mod expr;
 mod fail;
 mod lambda;
+mod map;
 mod matching;
 mod record;
 mod specialize;
 mod stmt;
+mod text;
 mod types;
 mod unpack;
 
@@ -31,6 +33,10 @@ use fastc_syntax::diag::near_match;
 use fastc_syntax::{Diagnostic, SourceFile, Span};
 use hir::*;
 use stmt::block_returns;
+
+/// Types every program has, declared in fastc: the errors that builtin
+/// methods fail with.
+const PRELUDE: &str = "type InvalidUtf8(at: int)\n";
 
 pub fn check(prog: &ast::Program, file: &SourceFile) -> Result<HProgram, Vec<Diagnostic>> {
     let mut c = Checker {
@@ -45,9 +51,12 @@ pub fn check(prog: &ast::Program, file: &SourceFile) -> Result<HProgram, Vec<Dia
         type_drop: Vec::new(),
         type_sum: Vec::new(),
         types: Vec::new(),
+        map_keys: Vec::new(),
         diags: Vec::new(),
     };
-    c.collect_types(prog);
+    let (prelude, _) = fastc_syntax::parse(PRELUDE);
+    let types = prelude.types.into_iter().chain(prog.types.iter().cloned()).collect();
+    c.collect_types(&ast::Program { fns: Vec::new(), types });
     c.collect(prog);
     // A function declared `-> T !` fails with whatever its body passes up.
     // Checking a body can grow its set, which callers then pass up too, so
@@ -140,6 +149,8 @@ struct Checker<'a> {
     type_drop: Vec<bool>,
     type_sum: Vec<bool>,
     types: Vec<HType>,
+    /// Map key types met before every type was declared (see `map_key`).
+    map_keys: Vec<(Ty, Span)>,
     diags: Vec<Diagnostic>,
 }
 
@@ -246,6 +257,12 @@ impl<'a> Checker<'a> {
                 Ty::Error
             }
             TypeExpr::Array(inner, _) => Ty::Array(Box::new(self.resolve_type(inner))),
+            TypeExpr::Map(k, v, _) => {
+                let key = self.resolve_type(k);
+                let value = self.resolve_type(v);
+                self.map_key(&key, k.span());
+                Ty::Map(Box::new(key), Box::new(value))
+            }
             TypeExpr::Tuple(items, _) => Ty::Tuple(items.iter().map(|t| self.resolve_type(t)).collect()),
             TypeExpr::Opt(inner, span) => match self.resolve_type(inner) {
                 Ty::Opt(_) => {

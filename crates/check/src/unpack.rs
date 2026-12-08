@@ -62,6 +62,11 @@ impl Checker<'_> {
                 self.declare_as_error(cx, pat);
                 return None;
             }
+            Ty::Map(..) => {
+                self.err(iter.span, "a `for` loop says what it walks in a map", "write `for k in m.keys()`, `for v in m.values()` or `for (k, v) in m.pairs()`");
+                self.declare_as_error(cx, pat);
+                return None;
+            }
             other => {
                 let help = if *other == Ty::Int { "use a range: `for i in 0..n`" } else { "" };
                 self.err(iter.span, format!("can't loop over {}", other.name()), help);

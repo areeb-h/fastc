@@ -31,7 +31,7 @@ string being read, m of the argument, r of the result.
 |---|---|---|---|
 | `s.count()` | `int`, characters | O(n) | — |
 | `s.byte_count()` | `int`, bytes | O(1) | — |
-| `s[a..b]`, `s[a..]`, `s[..b]` | `str`, a copy | O(b - a) | panics if a bound is outside `0..=byte_count()`, `a > b`, or a cut falls inside a character; the message names the offset and the character |
+| `s[a..b]`, `s[a..]`, `s[..b]` | `str`, a copy | O(b - a) | panics if a bound is outside `0..=byte_count()`, `a > b`, or a cut falls inside a character; the message names the offset and the character. `s[a..=b]` is refused: the end is exclusive |
 | `s.byte_at(i)` | `byte` | O(1) | panics outside `0..byte_count()` |
 | `s.find(x)`, `s.find_from(x, at)` | `int?`, the first offset at or after `at` | O(n + m) | `none` if absent; `at` outside `0..=byte_count()` panics |
 | `s.find_last(x)` | `int?` | O(n + m) | `none` if absent |
@@ -50,7 +50,7 @@ string being read, m of the argument, r of the result.
 | `s.bytes()` | `[byte]`, a copy | O(n) | — |
 | `s.to_int()`, `s.to_float()` | `int?`, `float?` | O(n) | `none` unless the whole string is the number |
 | `s.push(x)` on a `mut` string | appends `x` | amortized O(m) | — |
-| `xs.to_str()` on `[byte]` | `str ! InvalidUtf8` | O(n) | the error holds the offset of the first invalid byte |
+| `xs.to_str()` on `[byte]` | `str ! InvalidUtf8` | O(n) | the error, `InvalidUtf8(at: int)`, holds the offset of the first invalid byte; every program has the type |
 
 **Every size is computed before allocating**, with checked arithmetic. A
 result too large to allocate panics with exit 101, never an abort: this

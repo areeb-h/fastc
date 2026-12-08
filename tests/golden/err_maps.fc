@@ -1,0 +1,25 @@
+type Shape = Dot | Line(n: int)
+type P(at: float)
+
+fn main() {
+    a: {float: int} = {}
+    b: {Shape: int} = {}
+    c: {P: int} = {}
+    d: {[int]: int} = {}
+    e = {"a": 1, "a": 2}
+    m = {"a": 1}
+    for x in m {
+        print(x)
+    }
+    print(m.has("a"), m.len(), m.items())
+    m.insert("b", 2)
+    m.delete("a")
+    m.remove("a")
+    print(m.get(), m.count(1), m[1])
+    f = {}
+    print(a, b, c, d, e, f)
+    m["a"] = 2
+    if m {
+        print(m)
+    }
+}

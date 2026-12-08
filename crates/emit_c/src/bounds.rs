@@ -165,7 +165,7 @@ impl Gen<'_> {
         let mut lent: Vec<LocalId> = Vec::new();
         let mut visit = |n: Node| match n {
             Node::Stmt(HStmt { kind: HStmtKind::PlaceSet { place, .. } | HStmtKind::PlaceCompound { place, .. }, .. }) => written.push(place.local),
-            Node::Expr(HExpr { kind: HExprKind::Push(p, _) | HExprKind::Pop(p), .. }) => written.push(p.local),
+            Node::Expr(HExpr { kind: HExprKind::Push(p, _) | HExprKind::Pop(p) | HExprKind::Remove(p, _), .. }) => written.push(p.local),
             // Assigning a whole new array may share it with another.
             Node::Stmt(HStmt { kind: HStmtKind::Assign { local, .. }, .. }) => uses.push(*local),
             Node::Expr(HExpr { kind: HExprKind::Local(x), .. }) => uses.push(*x),

@@ -73,6 +73,8 @@ impl Checker<'_> {
             self.types.push(HType { name: t.name.clone(), sum: self.type_sum[id], variants, drop: self.type_drop[id] });
         }
 
+        self.check_map_keys();
+
         // A type can't contain itself by value: it would be infinitely
         // large. Through an array is fine.
         for (i, t) in decls.iter().enumerate() {
@@ -103,7 +105,7 @@ impl Checker<'_> {
 
     fn drops_syntactically(&self, t: &TypeExpr, drop: &[bool]) -> bool {
         match t {
-            TypeExpr::Array(..) => true,
+            TypeExpr::Array(..) | TypeExpr::Map(..) => true,
             TypeExpr::Opt(inner, _) => self.drops_syntactically(inner, drop),
             TypeExpr::Tuple(items, _) => items.iter().any(|t| self.drops_syntactically(t, drop)),
             TypeExpr::Name(n, _) => n == "str" || self.type_ids.get(n).is_some_and(|&id| drop[id]),

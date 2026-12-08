@@ -1,0 +1,19 @@
+# Design §0's word counter, without files: the text is given here.
+
+## Most common words in a text.
+fn top_words(text: str, n: int) -> [(str, int)] {
+    mut counts: {str: int} = {}
+    for w in text.words() {
+        k = w.lower()
+        counts[k] = (counts.get(k) catch 0) + 1
+    }
+    counts.pairs().sort_by(p => (-p.1, p.0)).take(n)
+}
+
+fn main() {
+    text = "The cat saw the dog.\nThe dog saw a Cat, and the cat ran.\n  A dog sat"
+    for (word, count) in top_words(text, 4) {
+        print("{count:>6}  {word}")
+    }
+    print(top_words("b a b", 1), top_words("", 3))
+}

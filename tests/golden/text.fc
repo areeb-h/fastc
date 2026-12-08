@@ -1,0 +1,52 @@
+# The string methods of ADR 0010, on ASCII and multi-byte text.
+fn request_line(line: str) -> (str, str)? {
+    (method, rest) = line.split_once(" ")?
+    path = rest.strip_suffix(" HTTP/1.1")?
+    (method, path)
+}
+
+fn main() {
+    # Searching. Offsets count bytes, so é counts 2.
+    s = "héllo, héllo"
+    print(s.find("llo"), s.find_from("llo", 4), s.find_last("é"), s.find("x"), s.find(""), s.find_last(""))
+    print(s.contains("o, h"), s.starts_with("hé"), s.ends_with("llo"), s.contains("É"))
+    print(s.strip_prefix("hé"), s.strip_suffix("x"), "key=välue".split_once("="), "novalue".split_once("="))
+    print(request_line("GET /ü HTTP/1.1"), request_line("GET /"))
+
+    # Splitting.
+    print("a,,b".split(","), "".split(","), "a,".split(","), "x→y→z".split("→"))
+    print("one\ntwo\r\n\nthree\n".lines(), "".lines(), "\n".lines(), "no newline".lines())
+    print("  a  b\tc\n".words(), "   ".words(), "naïve café".words(), "héy😀".chars(), "".chars())
+
+    # Trimming, case, building.
+    t = "  Grüße, World! "
+    print("[{t.trim()}]", "[{t.trim_start()}]", "[{t.trim_end()}]")
+    print(t.trim().lower(), t.trim().upper())
+    print("ab".repeat(3), "é".repeat(2), "x".repeat(0) == "", ["a", "b", "c"].join(", "), [""].join("-") == "", ["ü", "ö"].join(""))
+    print("aXbXc".replace("X", "--"), "aaa".replace("a", "") == "", "größe".replace("ö", "oe"), "abc".replace("z", "y"))
+
+    # Numbers.
+    print("3.25".to_float(), "-1e3".to_float(), "1.".to_float(), " 1".to_float(), "-12".to_int(), "١".to_int())
+
+    # Loops walk the string without building the array.
+    mut letters = 0
+    for w in "the quick  brown fox".words() {
+        letters += w.count()
+    }
+    for c in "añ😀".chars() {
+        print(c, c.byte_count())
+    }
+    mut text = "a,b,c"
+    for part in text.split(",") {
+        text.push(part)
+        if part == "b" {
+            break
+        }
+    }
+    for l in "x\r\ny\n".lines() {
+        if l == "x" {
+            continue
+        }
+        print(l, letters, text)
+    }
+}

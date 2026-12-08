@@ -28,4 +28,4 @@ error: [int] has no field `count`
 help: `count` is a method: write `.count()`
 error: float has no field `y`
 error: can't change this
-help: only a variable, `xs[i]` or `p.field` can be changed
+help: only a variable, `xs[i]`, `m[k]` or `p.field` can be changed

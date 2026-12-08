@@ -14,6 +14,8 @@ pub enum Ty {
     Str,
     Unit,
     Array(Box<Ty>),
+    /// `{K: V}` (ADRs 0003 and 0013).
+    Map(Box<Ty>, Box<Ty>),
     Record(TyRef),
     Sum(TyRef),
     /// `T?`: a T, or `none`.
@@ -97,7 +99,7 @@ impl Ty {
     /// end of its life.
     pub fn needs_drop(&self) -> bool {
         match self {
-            Ty::Str | Ty::Array(_) => true,
+            Ty::Str | Ty::Array(_) | Ty::Map(..) => true,
             Ty::Record(r) | Ty::Sum(r) => r.drop,
             Ty::Opt(t) => t.needs_drop(),
             Ty::Errs(ts) | Ty::Tuple(ts) => ts.iter().any(|t| t.needs_drop()),
@@ -113,6 +115,7 @@ impl Ty {
             Ty::Str => "str".into(),
             Ty::Unit => "nothing".into(),
             Ty::Array(t) => format!("[{}]", t.name()),
+            Ty::Map(k, v) => format!("{{{}: {}}}", k.name(), v.name()),
             Ty::Record(r) | Ty::Sum(r) => r.name.clone(),
             Ty::Opt(t) => format!("{}?", t.name()),
             Ty::Tuple(ts) => format!("({})", ts.iter().map(|t| t.name()).collect::<Vec<_>>().join(", ")),
@@ -136,10 +139,18 @@ impl Ty {
     pub fn is_integer(&self) -> bool {
         matches!(self, Ty::Int | Ty::Fixed(_))
     }
+    /// The key and value types of a map.
+    pub fn map_parts(&self) -> Option<(&Ty, &Ty)> {
+        match self {
+            Ty::Map(k, v) => Some((k, v)),
+            _ => None,
+        }
+    }
     pub fn has_error(&self) -> bool {
         match self {
             Ty::Error => true,
             Ty::Array(t) | Ty::Opt(t) => t.has_error(),
+            Ty::Map(k, v) => k.has_error() || v.has_error(),
             Ty::Tuple(ts) => ts.iter().any(|t| t.has_error()),
             _ => false,
         }
@@ -277,6 +288,9 @@ pub struct Place {
 pub enum Step {
     Field(usize),
     Index { index: HExpr, from_end: bool },
+    /// `m[k]`: panics if `k` is absent, except as the last step of
+    /// `m[k] = v`, which inserts.
+    Key(HExpr),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -325,7 +339,6 @@ pub enum Cmp {
 pub enum Builtin {
     Print,
     ArrCount,
-    StrCount,
     SumInt,
     SumFloat,
     IntToFloat,
@@ -333,8 +346,6 @@ pub enum Builtin {
     IntAbs,
     FloatAbs,
     Sqrt,
-    /// `s.to_int()`: an `int?`.
-    StrToInt,
     /// `x.to(T)` between integer types: panics if the value doesn't fit.
     IntTo,
     /// `x.wrap(T)` between integer types: keeps the low bits.
@@ -343,6 +354,24 @@ pub enum Builtin {
     Panic,
     /// `xs.enumerate()`: `[(int, T)]`.
     Enumerate,
+    /// `xs.take(n)`: the first n elements, or all of them if fewer.
+    Take,
+    /// A map method (ADR 0013): the map, then the method's arguments.
+    Map(MapOp),
+    /// A string method or a slice (ADR 0010): the receiver, then the
+    /// method's arguments.
+    Text(TextOp),
+}
+
+/// The map methods that don't change the map.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MapOp {
+    Get,
+    Contains,
+    Count,
+    Keys,
+    Values,
+    Pairs,
 }
 
 /// A builtin that runs a lambda on each element of an array.
@@ -380,6 +409,8 @@ pub enum HExprKind {
     Interp(Vec<HPiece>),
     Local(LocalId),
     Array(Vec<HExpr>),
+    /// `{k: v, …}`: entries in source order.
+    Map(Vec<(HExpr, HExpr)>),
     Tuple(Vec<HExpr>),
     IntNeg(Box<HExpr>),
     FloatNeg(Box<HExpr>),
@@ -405,6 +436,8 @@ pub enum HExprKind {
     Builtin(Builtin, Vec<HExpr>),
     Push(Place, Box<HExpr>),
     Pop(Place),
+    /// `m.remove(k)`: the removed value, a `V?`.
+    Remove(Place, Box<HExpr>),
     /// A record value. `fields` are (field index, value) in source order;
     /// fields not listed are copied from `spread`.
     Record { spread: Option<Box<HExpr>>, fields: Vec<(usize, HExpr)> },
@@ -421,6 +454,8 @@ pub enum HExprKind {
     Catch { value: Box<HExpr>, bind: Option<LocalId>, handler: Box<HHandler> },
     Field(Box<HExpr>, usize),
     Index { arr: Box<HExpr>, index: Box<HExpr>, from_end: bool },
+    /// `m[k]` as a value: panics if `k` is absent.
+    Key { map: Box<HExpr>, key: Box<HExpr> },
     IfElse(Box<HExpr>, Box<HExpr>, Box<HExpr>),
 }
 
@@ -469,4 +504,92 @@ pub enum HPat {
 pub enum HPiece {
     Lit(String),
     Hole(HExpr, Option<FmtSpec>),
+}
+
+/// The string methods of ADR 0010, slices, `[str].join` and `[byte].to_str`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextOp {
+    Count,
+    ByteCount,
+    ByteAt,
+    /// `s[a..b]`, and `s[a..]`.
+    Slice,
+    SliceFrom,
+    /// `s.find(x)` is `s.find_from(x, 0)`.
+    FindFrom,
+    FindLast,
+    Contains,
+    StartsWith,
+    EndsWith,
+    StripPrefix,
+    StripSuffix,
+    Split,
+    SplitOnce,
+    Lines,
+    Words,
+    Chars,
+    Trim,
+    TrimStart,
+    TrimEnd,
+    Lower,
+    Upper,
+    Replace,
+    Repeat,
+    Join,
+    Bytes,
+    ToInt,
+    ToFloat,
+    /// `[byte].to_str()`: `str ! InvalidUtf8`.
+    ToStr,
+}
+
+impl TextOp {
+    /// The runtime function, and whether it takes the source location
+    /// because it can panic.
+    pub fn c(self) -> (&'static str, bool) {
+        use TextOp::*;
+        match self {
+            Count => ("fc_str_count", false),
+            ByteCount => ("fc_str_byte_count", false),
+            ByteAt => ("fc_str_byte_at", true),
+            Slice => ("fc_str_slice", true),
+            SliceFrom => ("fc_str_slice_from", true),
+            FindFrom => ("fc_str_find_from", true),
+            FindLast => ("fc_str_find_last", false),
+            Contains => ("fc_str_contains", false),
+            StartsWith => ("fc_str_starts_with", false),
+            EndsWith => ("fc_str_ends_with", false),
+            StripPrefix => ("fc_str_strip_prefix", false),
+            StripSuffix => ("fc_str_strip_suffix", false),
+            Split => ("fc_str_split", true),
+            SplitOnce => ("fc_str_split_once", true),
+            Lines => ("fc_str_lines", false),
+            Words => ("fc_str_words", false),
+            Chars => ("fc_str_chars", false),
+            Trim => ("fc_str_trim", false),
+            TrimStart => ("fc_str_trim_start", false),
+            TrimEnd => ("fc_str_trim_end", false),
+            Lower => ("fc_str_lower", false),
+            Upper => ("fc_str_upper", false),
+            Replace => ("fc_str_replace", true),
+            Repeat => ("fc_str_repeat", true),
+            Join => ("fc_str_join", false),
+            Bytes => ("fc_str_bytes", false),
+            ToInt => ("fc_str_to_int", false),
+            ToFloat => ("fc_str_to_float", false),
+            ToStr => ("fc_utf8_invalid_at", false),
+        }
+    }
+
+    /// For the methods that give pieces of a string, the runtime function
+    /// that gives the next one: a `for` loop over them builds no array.
+    pub fn next_piece(self) -> Option<&'static str> {
+        match self {
+            TextOp::Split => Some("fc_str_next_split"),
+            TextOp::Lines => Some("fc_str_next_lines"),
+            TextOp::Words => Some("fc_str_next_words"),
+            TextOp::Chars => Some("fc_str_next_chars"),
+            _ => None,
+        }
+    }
 }

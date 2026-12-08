@@ -1,0 +1,9 @@
+# A string built in an array element (scripts/growth.sh runs it at n and 4n).
+fn main() {
+    n = 2000000
+    mut parts = ["", ""]
+    for _ in 0..n {
+        parts[1].push("ab")
+    }
+    print(parts[1].byte_count())
+}

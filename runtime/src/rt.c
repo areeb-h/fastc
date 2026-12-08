@@ -63,6 +63,7 @@ usize fc_type_size(const FcType *t) {
     case FC_T_BOOL:  return sizeof(bool);
     case FC_T_STR:   return sizeof(FcStr *);
     case FC_T_ARR:   return sizeof(FcArr *);
+    case FC_T_MAP:   return sizeof(FcMap *);
     case FC_T_FIXED:
     case FC_T_REC:
     case FC_T_SUM:   return t->size;
@@ -83,13 +84,14 @@ const FcField *fc_fields_of(const FcType *t, const void *slot, usize *n, const c
 }
 
 bool fc_type_drops(const FcType *t) {
-    return t->kind == FC_T_STR || t->kind == FC_T_ARR || ((t->kind == FC_T_REC || t->kind == FC_T_SUM) && t->drop);
+    return t->kind == FC_T_STR || t->kind == FC_T_ARR || t->kind == FC_T_MAP || ((t->kind == FC_T_REC || t->kind == FC_T_SUM) && t->drop);
 }
 
 void fc_val_retain(const FcType *t, const void *slot) {
     switch (t->kind) {
     case FC_T_STR: fc_str_retain(*(FcStr *const *)slot); break;
     case FC_T_ARR: fc_arr_retain(*(FcArr *const *)slot); break;
+    case FC_T_MAP: fc_map_retain(*(FcMap *const *)slot); break;
     case FC_T_REC:
     case FC_T_SUM: {
         if (!t->drop) break;
@@ -107,6 +109,7 @@ void fc_val_release(const FcType *t, const void *slot) {
     switch (t->kind) {
     case FC_T_STR: fc_str_release(*(FcStr *const *)slot); break;
     case FC_T_ARR: fc_arr_release(*(FcArr *const *)slot); break;
+    case FC_T_MAP: fc_map_release(*(FcMap *const *)slot); break;
     case FC_T_REC:
     case FC_T_SUM: {
         if (!t->drop) break;
@@ -122,19 +125,8 @@ void fc_val_release(const FcType *t, const void *slot) {
 
 /* ---------------------------------------------------------------- strings */
 
-FcStr *fc_str_new(const char *bytes, usize len) {
-    FcStr *s = fc_grow(fc_rt_al, NULL, 0, sizeof(FcStr) + len + 1);
-    char *data = (char *)(s + 1);
-    if (len) memcpy(data, bytes, len);
-    data[len] = '\0';
-    s->h.rc = 1;
-    s->len = len;
-    s->ptr = data;
-    return s;
-}
-
 void fc_str_free(FcStr *s) {
-    fc_free(fc_rt_al, s, sizeof(FcStr) + s->len + 1);
+    fc_free(fc_rt_al, s, sizeof(FcStr) + s->cap + 1);
 }
 
 bool fc_str_eq(const FcStr *a, const FcStr *b) {
@@ -223,6 +215,7 @@ bool fc_val_eq(const FcType *t, const void *a, const void *b) {
     case FC_T_BOOL:  return *(const bool *)a == *(const bool *)b;
     case FC_T_STR:   return fc_str_eq(*(FcStr *const *)a, *(FcStr *const *)b);
     case FC_T_ARR:   return fc_arr_eq(*(FcArr *const *)a, *(FcArr *const *)b);
+    case FC_T_MAP:   return fc_map_eq(*(FcMap *const *)a, *(FcMap *const *)b);
     case FC_T_SUM:
         if (*(const uint32_t *)a != *(const uint32_t *)b) return false;
         __attribute__((fallthrough)); /* same variant: compare its fields */
@@ -273,6 +266,17 @@ FcArr *fc_arr_sort_by(const FcArr *a, const FcArr *keys, FcKeyCmp cmp, const cha
     r->len = n;
     fc_free(fc_rt_al, idx, bytes);
     fc_free(fc_rt_al, tmp, bytes);
+    return r;
+}
+
+FcArr *fc_arr_take(const FcArr *a, i64 n, const char *f, int l) {
+    if (n < 0) fc_panic(f, l, "take(%lld): the count can't be negative", (long long)n);
+    usize k = (u64)n < a->len ? (usize)n : a->len, es = fc_type_size(a->et);
+    FcArr *r = fc_arr_new(a->et, k);
+    if (k) memcpy(r->data, a->data, k * es);
+    r->len = k;
+    if (fc_type_drops(a->et))
+        for (usize i = 0; i < k; i++) fc_val_retain(a->et, (char *)r->data + i * es);
     return r;
 }
 

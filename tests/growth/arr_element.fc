@@ -1,0 +1,9 @@
+# An array built in an array element (scripts/growth.sh runs it at n and 4n).
+fn main() {
+    n = 2000000
+    mut rows: [[int]] = [[], []]
+    for i in 0..n {
+        rows[1].push(i)
+    }
+    print(rows[1].count())
+}

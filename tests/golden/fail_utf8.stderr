@@ -1,0 +1,3 @@
+error: InvalidUtf8(at: 1)
+fail_utf8.fc:3
+fail_utf8.fc:9

@@ -1,0 +1,9 @@
+# A string built in a local (scripts/growth.sh runs it at n and 4n).
+fn main() {
+    n = 2000000
+    mut s = ""
+    for _ in 0..n {
+        s.push("ab")
+    }
+    print(s.byte_count())
+}

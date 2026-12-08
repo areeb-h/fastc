@@ -1,0 +1,11 @@
+# A map built in a record field (scripts/growth.sh runs it at n and 4n).
+type Index(words: {str: int}, label: str)
+
+fn main() {
+    n = 200000
+    mut ix = Index(words: {}, label: "ix")
+    for i in 0..n {
+        ix.words["w{i % 50000}"] = i
+    }
+    print(ix.words.count(), ix.label)
+}

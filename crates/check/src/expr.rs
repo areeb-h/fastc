@@ -123,6 +123,7 @@ impl Checker<'_> {
                     (HExprKind::Array(out), Ty::Array(Box::new(elem)))
                 }
             }
+            ExprKind::Map(entries) => self.map_literal(cx, entries, expected, e.span),
             ExprKind::Tuple(items) => {
                 let want: Vec<Option<Ty>> = match expected {
                     Some(Ty::Tuple(ts)) if ts.len() == items.len() => ts.iter().cloned().map(Some).collect(),
@@ -193,6 +194,11 @@ impl Checker<'_> {
             ExprKind::Method { recv, name, name_span, args } => self.method(cx, recv, name, *name_span, args, e.span),
             ExprKind::Index(base, idx) => {
                 let a = self.expr(cx, base, None);
+                if let Some((k, v)) = a.ty.map_parts().map(|(k, v)| (k.clone(), v.clone())) {
+                    let key = self.expr(cx, idx, Some(&k));
+                    let key = self.fit(key, &k, idx.span, || "map key".into());
+                    return HExpr { kind: HExprKind::Key { map: Box::new(a), key: Box::new(key) }, ty: v };
+                }
                 let (i, from_end) = self.index_expr(cx, idx);
                 match &a.ty {
                     Ty::Array(t) => {
@@ -201,7 +207,7 @@ impl Checker<'_> {
                     }
                     Ty::Error => (HExprKind::Int(0), Ty::Error),
                     Ty::Str => {
-                        self.err(e.span, "strings can't be indexed by position", "character access comes in milestone 2");
+                        self.err(e.span, "strings can't be indexed by position", "for a byte, use `s.byte_at(i)`; for characters, `s.chars()`; for text, a slice: `s[a..b]`");
                         (HExprKind::Int(0), Ty::Error)
                     }
                     other => {
@@ -210,6 +216,7 @@ impl Checker<'_> {
                     }
                 }
             }
+            ExprKind::Slice { base, start, end } => self.slice(cx, base, start.as_deref(), end.as_deref(), e.span),
             ExprKind::IfElse(c, a, b) => {
                 let cv = self.cond(cx, c);
                 let av = self.expr(cx, a, expected);
@@ -225,6 +232,37 @@ impl Checker<'_> {
             ExprKind::Match { scrut, arms } => self.match_expr(cx, scrut, arms, expected, e.span),
         };
         HExpr { kind, ty }
+    }
+
+    /// `s[a..b]`, `s[a..]`, `s[..b]` (ADR 0010): a copy of the bytes a to b.
+    fn slice(&mut self, cx: &mut FnCx, base: &Expr, start: Option<&Expr>, end: Option<&Expr>, span: Span) -> (HExprKind, Ty) {
+        let s = self.expr(cx, base, None);
+        let mut bound = |c: &mut Self, x: &Expr| {
+            if let ExprKind::Unary(UnOp::Neg, inner) = &x.kind {
+                if let ExprKind::Int(_) = inner.kind {
+                    c.err(x.span, "a slice bound is a byte offset, never negative", "offsets count from the start: `s[s.byte_count() - 3..]`");
+                }
+            }
+            let v = c.expr(cx, x, Some(&Ty::Int));
+            c.expect_ty(&v.ty, &Ty::Int, x.span, || "slice bounds are ints".into());
+            v
+        };
+        let a = match start {
+            Some(x) => bound(self, x),
+            None => HExpr { kind: HExprKind::Int(0), ty: Ty::Int },
+        };
+        let b = end.map(|x| bound(self, x));
+        match s.ty {
+            Ty::Str => match b {
+                Some(b) => (HExprKind::Builtin(Builtin::Text(TextOp::Slice), vec![s, a, b]), Ty::Str),
+                None => (HExprKind::Builtin(Builtin::Text(TextOp::SliceFrom), vec![s, a]), Ty::Str),
+            },
+            Ty::Error => (HExprKind::Int(0), Ty::Error),
+            other => {
+                self.err(span, format!("{} can't be sliced", other.name()), "only strings can be sliced");
+                (HExprKind::Int(0), Ty::Error)
+            }
+        }
     }
 
     pub(crate) fn index_expr(&mut self, cx: &mut FnCx, idx: &Expr) -> (HExpr, bool) {

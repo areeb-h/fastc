@@ -1,0 +1,14 @@
+# A map of maps, with the inner maps growing (scripts/growth.sh runs it at
+# n and 4n).
+fn main() {
+    n = 200000
+    mut by_group: {int: {int: int}} = {}
+    for g in 0..100 {
+        by_group[g] = {}
+    }
+    for i in 0..n {
+        by_group[i % 100][i] = i
+        by_group[i % 100][i] += 1
+    }
+    print(by_group.count(), by_group[7].count())
+}

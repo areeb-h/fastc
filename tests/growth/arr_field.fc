@@ -1,0 +1,11 @@
+# An array built in a record field (scripts/growth.sh runs it at n and 4n).
+type Bag(items: [int], label: str)
+
+fn main() {
+    n = 2000000
+    mut b = Bag(items: [], label: "b")
+    for i in 0..n {
+        b.items.push(i)
+    }
+    print(b.items.count(), b.label)
+}

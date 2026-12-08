@@ -14,8 +14,8 @@ the Helix lesson it answers, and ends with checks that can fail.
 | Phase | State |
 |---|---|
 | 0: tuples, sized integers, lambdas, `for (k, v)` | **Done** (ADRs 0005–0007) |
-| 1: strings and bytes | **In progress.** ADRs 0002, 0009–0011 accepted; step 1 (bitwise operators) done |
-| 2: maps | ADR 0003 accepted |
+| 1: strings and bytes | **Done** (ADRs 0002, 0009–0012) |
+| 2: maps | **Done** (ADRs 0003, 0013) |
 | 3: modules | — |
 | 4: C interop | — |
 | 5: concurrency | — |
@@ -25,7 +25,7 @@ the Helix lesson it answers, and ends with checks that can fail.
 The gate fails when a test step runs nothing and builds every benchmark
 ([helix-lessons.md](helix-lessons.md), sections 3 and 5).
 
-**Next:** phase 1, step 2 of the build order below.
+**Next:** phase 2, maps: ADR 0003 is accepted; k7 and wordfreq come with it.
 
 ## What Helix taught, applied to all phases
 
@@ -73,14 +73,19 @@ Build order:
    settles them. UTF-8 validation, hashing (phase 2) and k5 need them.
    Done; k5 is ported.
 2. Slicing (`s[a..b]`, `s[a..]`, `s[..b]`), `byte_at`, `byte_count`,
-   `push`, `bytes()` and `[byte].to_str()`.
+   `push`, `bytes()` and `[byte].to_str()`. Done; `scripts/growth.sh`
+   runs the n vs 4n tests in the gate.
 3. The rest of ADR 0010's list, then the loops that walk a string without
-   building an array.
+   building an array. Done.
 
 Exit:
 - goldens for every method, including multi-byte text and cuts inside a character (panic goldens);
 - n vs 4n: string built in a local, in a record field, and in an array element;
 - fuzz: `split` then `join` round-trips on random UTF-8.
+
+All three hold: the goldens are `strings`, `text` and their `panic_*` and
+`err_*` files; the n vs 4n tests run in the gate; the fuzz is a runtime
+unit test (`test_split_join`).
 
 ## Phase 2: maps
 
@@ -118,6 +123,11 @@ Exit:
 - **k7 wordcount ported** and within 1.5× C on time, with peak memory within
   2× C (Helix: 3.4× on time, and 467 MB against C's 2.2 MB);
 - wordfreq from design §0 runs.
+
+Met: `tests/growth/map_*.fc` are linear (3.3–4.1× per 4×) and go 11× when
+copy-on-write is broken; k7 runs at ~1.47× C with C's 2.2 MB peak
+(`bench/hashing.md`); `tests/golden/wordfreq.fc` is design §0's
+`top_words`, with the text in the program instead of a file.
 
 ## Phase 3: modules
 

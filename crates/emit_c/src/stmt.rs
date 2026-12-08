@@ -241,6 +241,14 @@ impl Gen<'_> {
                 }
                 self.nonneg.truncate(mark);
             }
+            HStmtKind::ForArray { var, arr, body } if matches!(&arr.kind, HExprKind::Builtin(Builtin::Text(op), _) if op.next_piece().is_some()) => {
+                let HExprKind::Builtin(Builtin::Text(op), args) = &arr.kind else { unreachable!() };
+                self.for_pieces(*var, *op, args, body);
+            }
+            HStmtKind::ForArray { var, arr, body } if matches!(&arr.kind, HExprKind::Builtin(Builtin::Map(MapOp::Keys | MapOp::Values | MapOp::Pairs), _)) => {
+                let (HExprKind::Builtin(Builtin::Map(op), args), Ty::Array(elem)) = (&arr.kind, &arr.ty) else { unreachable!() };
+                self.for_entries(*var, *op, &args[0], elem, body);
+            }
             HStmtKind::ForArray { var, arr, body } => {
                 self.begin_frame();
                 let a = self.expr(arr);

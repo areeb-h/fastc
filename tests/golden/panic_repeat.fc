@@ -1,0 +1,5 @@
+fn main() {
+    n = 2 - 3
+    print("ab".repeat(n + 1).byte_count())
+    print("ab".repeat(n))
+}

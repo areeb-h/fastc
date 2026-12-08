@@ -124,13 +124,69 @@ small = xs.filter(it < limit)
 total = xs.reduce(0, (acc, x) => acc + x)
 ```
 
-## What phase 1 has so far
+## What phase 1 added
 
 - Bitwise operators on integers: `&`, `|`, `^`, `~`, `<<`, `>>` and their
   assignments (`h ^= h << 13`). Precedence is Python's, so `x & 1 == 0`
   means `(x & 1) == 0`. `<<` drops the bits shifted out, `>>` keeps a
   signed value's sign, and a shift amount outside the type's width panics.
 - Hex and binary literals: `0xFF`, `0b1010`, with `_` separators.
+- Strings by byte offset: `s.byte_count()`, `s.byte_at(i)`, and slices
+  `s[a..b]`, `s[a..]`, `s[..b]` that copy. A cut inside a character
+  panics and names it.
+- `s.push(x)` builds a `mut` string in place, in a local, a record field
+  or an array element alike, so a loop of pushes is linear.
+- Raw data is `[byte]`: `s.bytes()` copies a string's bytes, and
+  `xs.to_str()` checks them, failing with `InvalidUtf8(at: …)`.
+- The rest of [ADR 0010](docs/adr/0010-string-api.md)'s methods, each with
+  its cost and how it fails: `find`, `find_from`, `find_last`, `contains`,
+  `starts_with`, `ends_with`, `strip_prefix`, `strip_suffix`, `split`,
+  `split_once`, `lines`, `words`, `chars`, `trim` (and `_start`, `_end`),
+  `lower`, `upper`, `replace`, `repeat`, `to_float`, and `join` on `[str]`.
+  Searches give an `int?`, so a miss is `none`, never -1.
+- `for w in s.words()`, and the same for `chars`, `lines` and `split`, walk
+  the string without building the array.
+
+```
+mut line = ""
+for w in ["GET", "/index.html"] {
+    line.push(w)
+    line.push(" ")
+}
+print(line[..3], line.byte_count())
+raw: [byte] = [104, 105]
+text = raw.to_str() catch e => "invalid at {e.at}"
+
+fn request_line(line: str) -> (str, str)? {
+    (method, rest) = line.split_once(" ")?
+    path = rest.strip_suffix(" HTTP/1.1")?
+    (method, path)
+}
+```
+
+## What phase 2 added
+
+Maps, as [ADR 0013](docs/adr/0013-map-operations.md) lists them:
+
+- `{K: V}`, written `{"a": 1}`, with `{}` taking its type from where it
+  goes. Keys are integers, `str`, `bool`, and tuples and records of those.
+- `m[k]` panics if `k` is absent and names the key; `m[k] = v` inserts or
+  replaces; `m[k] += 1` and `m[k].f = x` need the key there.
+- `get` gives a `V?`, `remove` gives the removed `V?`, and `contains`,
+  `count`, `keys`, `values` and `pairs` do what they say. Entries stay in
+  insertion order, and `==` ignores order.
+- `for k in m.keys()`, `for v in m.values()` and `for (k, v) in m.pairs()`
+  walk the map as it was when the loop began, without building an array.
+- Maps nest in records, arrays and maps, and change in place there.
+- `xs.take(n)`: the first n elements, or all of them.
+
+```
+mut counts: {str: int} = {}
+for w in text.words() {
+    counts[w] = (counts.get(w) catch 0) + 1
+}
+top = counts.pairs().sort_by(p => (-p.1, p.0)).take(3)
+```
 
 ## What a mistake looks like
 
@@ -168,6 +224,7 @@ at `-O2`, Rust with `rustc -O`, Go with `go build`. All outputs must match.
 | k3 Basel sum | 92 | 92 | 91 | 92 | 1.00× |
 | k4 all-pairs | 51 | 43 | 18 | 59 | 1.19× |
 | k5 Monte Carlo | 263 | 267 | 263 | 284 | 0.99× |
+| k7 word count | 330 | 222 | 257 | 244 | 1.49× |
 | k9 naive matmul | 369 | 384 | 380 | 367 | 0.96× |
 
 Times are ms, best of 5. The k kernels are Helix's, with the same C, Rust

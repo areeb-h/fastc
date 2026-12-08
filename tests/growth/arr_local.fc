@@ -1,0 +1,9 @@
+# An array built in a local (scripts/growth.sh runs it at n and 4n).
+fn main() {
+    n = 2000000
+    mut xs: [int] = []
+    for i in 0..n {
+        xs.push(i)
+    }
+    print(xs.count())
+}

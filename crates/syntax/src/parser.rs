@@ -334,6 +334,14 @@ impl Parser {
             let end = self.expect_sym(Sym::RBracket, "to close the array type")?;
             return self.optional(TypeExpr::Array(Box::new(inner), start.to(end)));
         }
+        if self.is_sym(Sym::LBrace) {
+            let start = self.bump().span;
+            let key = self.type_expr()?;
+            self.expect_sym(Sym::Colon, "between the key and value types, as in `{str: int}`")?;
+            let value = self.type_expr()?;
+            let end = self.expect_sym(Sym::RBrace, "to close the map type")?;
+            return self.optional(TypeExpr::Map(Box::new(key), Box::new(value), start.to(end)));
+        }
         let (name, span) = self.ident("a type")?;
         if self.is_sym(Sym::Lt) {
             let span = self.span();

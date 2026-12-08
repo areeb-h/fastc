@@ -176,6 +176,12 @@ impl Checker<'_> {
             ExprKind::Index(base, idx) => {
                 let (mut p, t) = self.place(cx, base)?;
                 let elem = match t {
+                    Ty::Map(k, v) => {
+                        let key = self.expr(cx, idx, Some(&k));
+                        let key = self.fit(key, &k, idx.span, || "map key".into());
+                        p.path.push(Step::Key(key));
+                        return Some((p, *v));
+                    }
                     Ty::Array(et) => *et,
                     Ty::Error => return None,
                     Ty::Str => {
@@ -192,7 +198,7 @@ impl Checker<'_> {
                 Some((p, elem))
             }
             _ => {
-                self.err(e.span, "can't change this", "only a variable, `xs[i]` or `p.field` can be changed");
+                self.err(e.span, "can't change this", "only a variable, `xs[i]`, `m[k]` or `p.field` can be changed");
                 None
             }
         }

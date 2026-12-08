@@ -1,0 +1,5 @@
+fn main() {
+    n = 9223372036854775807
+    print("ab".repeat(2).byte_count())
+    print("ab".repeat(n).byte_count())
+}

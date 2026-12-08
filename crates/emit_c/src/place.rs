@@ -1,23 +1,29 @@
 //! Places: changing part of a variable (`p.x = v`, `xs[i] += 1`,
 //! `p.tags.push(t)`).
 //!
-//! Order: index expressions in source order, then the value, then the walk.
-//! The walk bounds-checks each index and makes each array on the path
-//! unique (copy-on-write) before stepping into it. Records are held by
-//! value, so stepping into a field needs no copy.
+//! Order: index expressions and keys in source order, then the value, then
+//! the walk. The walk bounds-checks each index, finds each key (panicking
+//! if it's absent), and makes each array and map on the path unique
+//! (copy-on-write) before stepping into it. Records are held by value, so
+//! stepping into a field needs no copy. `m[k] = v` inserts: its last step
+//! is the map, not a found entry.
 
 use super::*;
 
 impl Gen<'_> {
-    /// Evaluates the place's index expressions, in order, into temporaries.
+    /// Evaluates the place's index expressions and keys, in order, into
+    /// temporaries.
     pub(crate) fn place_indices(&mut self, place: &Place) -> Vec<String> {
         let mut out = Vec::new();
         for step in &place.path {
-            if let Step::Index { index, .. } = step {
-                let v = self.expr(index);
-                let t = self.tmp();
-                self.line(format!("int64_t {t} = {};", v.c));
-                out.push(t);
+            match step {
+                Step::Index { index, .. } | Step::Key(index) => {
+                    let v = self.expr(index);
+                    let t = self.tmp();
+                    self.line(format!("{} {t} = {};", self.ctype(&index.ty), v.c));
+                    out.push(t);
+                }
+                Step::Field(_) => {}
             }
         }
         out
@@ -25,11 +31,16 @@ impl Gen<'_> {
 
     /// Emits the walk to the place and returns its C lvalue and type.
     pub(crate) fn place_walk(&mut self, place: &Place, indices: &[String]) -> (String, Ty) {
+        self.walk_steps(place, place.path.len(), indices)
+    }
+
+    /// The walk through the first `n` steps of a place.
+    fn walk_steps(&mut self, place: &Place, n: usize, indices: &[String]) -> (String, Ty) {
         let mut lv = self.names[place.local].clone();
         let mut ty = self.local_tys[place.local].clone();
         let mut next = indices.iter();
         let mut root = true;
-        for step in &place.path {
+        for step in &place.path[..n] {
             match (step, &ty) {
                 (Step::Field(i), Ty::Record(_) | Ty::Tuple(_)) => {
                     let (member, fty) = self.member(&ty, 0, *i);
@@ -47,6 +58,15 @@ impl Gen<'_> {
                     lv = format!("(({} *)({lv})->data)[{p}]", self.ctype(&et));
                     ty = et;
                 }
+                (Step::Key(_), Ty::Map(_, vt)) => {
+                    let vt = (**vt).clone();
+                    let k = next.next().expect("one temporary per key");
+                    let p = self.tmp();
+                    let ct = self.ctype(&vt);
+                    self.line(format!("{ct} *{p} = fc_map_at(&({lv}), &{k}, FC_LOC);"));
+                    lv = format!("(*{p})");
+                    ty = vt;
+                }
                 _ => unreachable!("checker builds paths that match their types"),
             }
             root = false;
@@ -61,6 +81,13 @@ impl Gen<'_> {
         let o = self.take(v, &value.ty);
         let t = self.tmp();
         self.line(format!("{} {t} = {o};", self.ctype(&value.ty)));
+        if let Some(Step::Key(_)) = place.path.last() {
+            let (m, _) = self.walk_steps(place, place.path.len() - 1, &idx);
+            let k = idx.last().expect("the key's temporary");
+            self.line(format!("fc_map_set(&({m}), &{k}, &{t}, FC_LOC);"));
+            self.end_frame();
+            return;
+        }
         let (lv, _) = self.place_walk(place, &idx);
         if value.ty.needs_drop() {
             let r = self.release(&value.ty, &lv);
@@ -85,10 +112,30 @@ impl Gen<'_> {
     pub(crate) fn place_push(&mut self, place: &Place, x: &HExpr) -> V {
         let idx = self.place_indices(place);
         let v = self.expr(x);
+        if self.place_ty(place) == Ty::Str {
+            // A string copies the text it's given, so `x` stays borrowed.
+            let (lv, _) = self.place_walk(place, &idx);
+            self.line(format!("fc_str_push(&({lv}), {});", v.c));
+            return V::plain("/* nothing */");
+        }
         let o = self.take(v, &x.ty);
         let (lv, _) = self.place_walk(place, &idx);
         self.line(format!("FC_ARR_PUSH(&({lv}), {}, {o});", self.ctype(&x.ty)));
         V::plain("/* nothing */")
+    }
+
+    /// The type of the value a place names, without emitting anything.
+    fn place_ty(&self, place: &Place) -> Ty {
+        let mut ty = self.local_tys[place.local].clone();
+        for step in &place.path {
+            ty = match (step, &ty) {
+                (Step::Field(i), Ty::Record(_) | Ty::Tuple(_)) => self.member(&ty, 0, *i).1,
+                (Step::Index { .. }, Ty::Array(et)) => (**et).clone(),
+                (Step::Key(_), Ty::Map(_, vt)) => (**vt).clone(),
+                _ => unreachable!("checker builds paths that match their types"),
+            };
+        }
+        ty
     }
 
     pub(crate) fn place_pop(&mut self, place: &Place, ty: &Ty) -> V {

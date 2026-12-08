@@ -1,0 +1,14 @@
+# A map built in a local, with overwrites and removals (scripts/growth.sh
+# runs it at n and 4n).
+fn main() {
+    n = 200000
+    mut m: {int: int} = {}
+    for i in 0..n {
+        m[i] = i
+        m[i] += 1
+        if i % 3 == 0 {
+            m.remove(i // 2)
+        }
+    }
+    print(m.count())
+}

@@ -202,6 +202,7 @@ impl Checker<'_> {
                 Ty::Int | Ty::Float => "compare explicitly, like `x != 0`",
                 Ty::Str => "compare explicitly, like `s.count() > 0`",
                 Ty::Array(_) => "compare explicitly, like `xs.count() > 0`",
+                Ty::Map(..) => "compare explicitly, like `m.count() > 0`",
                 _ => "",
             };
             self.err(e.span, format!("a condition must be a bool, found {}", v.ty.name()), help);

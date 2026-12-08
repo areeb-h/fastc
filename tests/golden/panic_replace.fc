@@ -1,0 +1,5 @@
+fn main() {
+    print("aXb".replace("X", "-"))
+    old = ""
+    print("ab".replace(old, "-"))
+}

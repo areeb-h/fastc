@@ -1,0 +1,366 @@
+/* Maps (ADRs 0003 and 0013): entries in insertion order, in one dense
+ * array, plus an open-addressing index into it. Iteration walks the
+ * entries, so order never depends on hashes. Removing an entry leaves a
+ * dead one; the table compacts once half its entries are dead.
+ *
+ * An entry is [hash | key | value], each part 8-byte aligned. A dead
+ * entry's hash is DEAD; a live hash never has its top bit set. The index
+ * holds entry position + 1, or 0 for an empty slot, and has at least
+ * twice as many slots as there are entries (live or dead). */
+#include "fastc/rt.h"
+
+#include <unistd.h>
+
+#define DEAD UINT64_MAX
+#define MAP_MAX (UINT32_MAX - 1u)
+
+/* ---------------------------------------------------------------- hashing */
+
+/* SipHash-1-3, keyed with 16 random bytes read when the first map is made. */
+static u64 seed0, seed1;
+static bool seeded;
+
+static void seed(void) {
+    u64 k[2];
+    if (getentropy(k, sizeof k) != 0) fc_panic(FC_LOC, "can't get random bytes to seed map hashing");
+    seed0 = k[0];
+    seed1 = k[1];
+    seeded = true;
+}
+
+typedef struct {
+    u64 v0, v1, v2, v3, tail;
+    usize ntail, total;
+} Sip;
+
+#define ROTL(x, b) (u64)(((x) << (b)) | ((x) >> (64 - (b))))
+
+static inline void sip_round(Sip *s) {
+    s->v0 += s->v1, s->v1 = ROTL(s->v1, 13), s->v1 ^= s->v0, s->v0 = ROTL(s->v0, 32);
+    s->v2 += s->v3, s->v3 = ROTL(s->v3, 16), s->v3 ^= s->v2;
+    s->v0 += s->v3, s->v3 = ROTL(s->v3, 21), s->v3 ^= s->v0;
+    s->v2 += s->v1, s->v1 = ROTL(s->v1, 17), s->v1 ^= s->v2, s->v2 = ROTL(s->v2, 32);
+}
+
+static inline void sip_block(Sip *s, u64 m) {
+    s->v3 ^= m;
+    sip_round(s);
+    s->v0 ^= m;
+}
+
+static inline void sip_init(Sip *s) {
+    *s = (Sip){ seed0 ^ 0x736f6d6570736575u, seed1 ^ 0x646f72616e646f6du, seed0 ^ 0x6c7967656e657261u,
+                seed1 ^ 0x7465646279746573u, 0, 0, 0 };
+}
+
+static void sip_write(Sip *s, const void *data, usize n) {
+    const unsigned char *p = data;
+    s->total += n;
+    while (n && s->ntail) { /* finish a partial block */
+        s->tail |= (u64)*p++ << (8 * s->ntail);
+        n--;
+        if (++s->ntail == 8) sip_block(s, s->tail), s->tail = 0, s->ntail = 0;
+    }
+    for (; n >= 8; p += 8, n -= 8) {
+        u64 m;
+        memcpy(&m, p, 8); /* little-endian hosts; the hash only has to be consistent */
+        sip_block(s, m);
+    }
+    for (; n; n--) s->tail |= (u64)*p++ << (8 * s->ntail++);
+}
+
+static u64 sip_finish(Sip *s) {
+    sip_block(s, s->tail | (u64)s->total << 56);
+    s->v2 ^= 0xff;
+    sip_round(s), sip_round(s), sip_round(s);
+    return s->v0 ^ s->v1 ^ s->v2 ^ s->v3;
+}
+
+/* Feeds a key through its descriptor. A string inside a tuple or record
+ * is preceded by its length, so ("ab", "c") and ("a", "bc") differ. */
+static void feed(Sip *s, const FcType *t, const void *v, bool whole) {
+    switch (t->kind) {
+    case FC_T_INT:   sip_write(s, v, 8); break;
+    case FC_T_FIXED: sip_write(s, v, t->size); break;
+    case FC_T_BOOL:  sip_write(s, v, 1); break;
+    case FC_T_STR: {
+        const FcStr *str = *(FcStr *const *)v;
+        if (!whole) sip_write(s, &str->len, sizeof str->len);
+        sip_write(s, str->ptr, str->len);
+        break;
+    }
+    case FC_T_REC: {
+        for (usize i = 0; i < t->nfields; i++) feed(s, t->fields[i].type, (const char *)v + t->fields[i].offset, false);
+        break;
+    }
+    default: break; /* the checker allows no other key types */
+    }
+}
+
+static u64 hash_key(const FcType *kt, const void *key) {
+    Sip s;
+    sip_init(&s);
+    feed(&s, kt, key, true);
+    return sip_finish(&s) >> 1; /* never DEAD */
+}
+
+static bool key_eq(const FcType *kt, const void *a, const void *b) {
+    if (kt->kind == FC_T_STR) return fc_str_eq(*(FcStr *const *)a, *(FcStr *const *)b);
+    if (kt->kind == FC_T_INT) return *(const i64 *)a == *(const i64 *)b;
+    return fc_val_eq(kt, a, b);
+}
+
+/* ---------------------------------------------------------------- layout */
+
+static usize round8(usize n) {
+    return (n + 7) & ~(usize)7;
+}
+
+static char *entry(const FcMap *m, usize i) {
+    return m->entries + i * m->esize;
+}
+
+static u64 entry_hash(const char *e) {
+    return *(const u64 *)e;
+}
+
+FcMap *fc_map_new(const FcType *kt, const FcType *vt) {
+    if (!seeded) seed();
+    FcMap *m = fc_alloc(fc_rt_al, sizeof(FcMap));
+    m->h.rc = 1;
+    m->kt = kt;
+    m->vt = vt;
+    m->ksize = fc_type_size(kt);
+    m->vsize = fc_type_size(vt);
+    m->kdrop = fc_type_drops(kt);
+    m->vdrop = fc_type_drops(vt);
+    m->voff = 8 + round8(m->ksize);
+    m->esize = m->voff + round8(m->vsize);
+    return m;
+}
+
+/* Rebuilds the index for the entries, with room for `cap` of them. */
+static void reindex(FcMap *m) {
+    usize n = 16;
+    while (n < 2 * m->cap) n *= 2;
+    fc_free(fc_rt_al, m->index, m->nidx * sizeof(uint32_t));
+    m->index = fc_alloc(fc_rt_al, n * sizeof(uint32_t));
+    m->nidx = n;
+    for (usize i = 0; i < m->used; i++) {
+        u64 h = entry_hash(entry(m, i));
+        if (h == DEAD) continue;
+        usize j = h & (n - 1);
+        while (m->index[j]) j = (j + 1) & (n - 1);
+        m->index[j] = (uint32_t)(i + 1);
+    }
+}
+
+/* Drops the dead entries, keeping the live ones in order. */
+static void compact(FcMap *m) {
+    usize k = 0;
+    for (usize i = 0; i < m->used; i++) {
+        char *e = entry(m, i);
+        if (entry_hash(e) == DEAD) continue;
+        if (k != i) memcpy(entry(m, k), e, m->esize);
+        k++;
+    }
+    m->used = k;
+    reindex(m);
+}
+
+/* Room for one more entry when the entries are full: compacts if half
+ * are dead, else doubles. */
+static void make_room(FcMap *m, const char *f, int l) {
+    if (m->cap && m->len <= m->used / 2) {
+        compact(m);
+        return;
+    }
+    if (m->used >= MAP_MAX) fc_panic(f, l, "a map can hold at most %u entries", MAP_MAX);
+    usize cap = m->cap ? fc_mul_size(m->cap, 2) : 8;
+    m->entries = fc_grow(fc_rt_al, m->entries, m->cap * m->esize, fc_mul_size(cap, m->esize));
+    m->cap = cap;
+    reindex(m);
+}
+
+/* Where `key` is: its entry position, or SIZE_MAX. *at gets the index
+ * slot that holds it, or where it would go. */
+static usize lookup(const FcMap *m, const void *key, u64 h, usize *at) {
+    if (!m->nidx) return SIZE_MAX;
+    usize mask = m->nidx - 1, j = h & mask, free = SIZE_MAX;
+    for (;; j = (j + 1) & mask) {
+        uint32_t e = m->index[j];
+        if (!e) {
+            *at = free != SIZE_MAX ? free : j;
+            return SIZE_MAX;
+        }
+        const char *ent = entry(m, e - 1);
+        u64 eh = entry_hash(ent);
+        if (eh == DEAD) {
+            if (free == SIZE_MAX) free = j;
+        } else if (eh == h && key_eq(m->kt, ent + 8, key)) {
+            *at = j;
+            return e - 1;
+        }
+    }
+}
+
+/* ---------------------------------------------------------------- operations */
+
+void fc_map_free(FcMap *m) {
+    bool kd = m->kdrop, vd = m->vdrop;
+    for (usize i = 0; (kd || vd) && i < m->used; i++) {
+        char *e = entry(m, i);
+        if (entry_hash(e) == DEAD) continue;
+        if (kd) fc_val_release(m->kt, e + 8);
+        if (vd) fc_val_release(m->vt, e + m->voff);
+    }
+    fc_free(fc_rt_al, m->entries, m->cap * m->esize);
+    fc_free(fc_rt_al, m->index, m->nidx * sizeof(uint32_t));
+    fc_free(fc_rt_al, m, sizeof(FcMap));
+}
+
+void fc_map_unique_slow(FcMap **slot) {
+    FcMap *m = *slot;
+    FcMap *c = fc_map_new(m->kt, m->vt);
+    c->cap = m->len < 8 ? 8 : m->len;
+    c->entries = fc_grow(fc_rt_al, NULL, 0, fc_mul_size(c->cap, c->esize));
+    for (usize i = 0; i < m->used; i++) {
+        char *e = entry(m, i);
+        if (entry_hash(e) == DEAD) continue;
+        char *d = entry(c, c->used++);
+        memcpy(d, e, m->esize);
+        if (m->kdrop) fc_val_retain(m->kt, d + 8);
+        if (m->vdrop) fc_val_retain(m->vt, d + m->voff);
+    }
+    c->len = c->used;
+    reindex(c);
+    m->h.rc--;
+    *slot = c;
+}
+
+const void *fc_map_find(const FcMap *m, const void *key) {
+    usize at = 0;
+    usize i = lookup(m, key, hash_key(m->kt, key), &at);
+    return i == SIZE_MAX ? NULL : entry(m, i) + m->voff;
+}
+
+_Noreturn static void missing(const FcMap *m, const void *key, const char *f, int l) {
+    FcBuf b = { 0 };
+    fc_fmt_repr(&b, m->kt, key);
+    fc_panic(f, l, "key %.*s is not in the map", (int)b.len, b.ptr);
+}
+
+const void *fc_map_get_or_panic(const FcMap *m, const void *key, const char *f, int l) {
+    const void *v = fc_map_find(m, key);
+    if (!v) missing(m, key, f, l);
+    return v;
+}
+
+void *fc_map_at(FcMap **slot, const void *key, const char *f, int l) {
+    const void *v = fc_map_get_or_panic(*slot, key, f, l);
+    if ((*slot)->h.rc == 1) return (void *)v;
+    fc_map_unique_slow(slot);
+    return (void *)fc_map_find(*slot, key);
+}
+
+void fc_map_set(FcMap **slot, const void *key, const void *owned_value, const char *f, int l) {
+    fc_map_unique(slot);
+    FcMap *m = *slot;
+    u64 h = hash_key(m->kt, key);
+    usize at = 0;
+    usize i = lookup(m, key, h, &at);
+    if (i != SIZE_MAX) {
+        char *v = entry(m, i) + m->voff;
+        if (m->vdrop) fc_val_release(m->vt, v);
+        memcpy(v, owned_value, m->vsize);
+        return;
+    }
+    if (m->used == m->cap) {
+        make_room(m, f, l);
+        lookup(m, key, h, &at); /* the index changed */
+    }
+    char *e = entry(m, m->used);
+    *(u64 *)e = h;
+    memcpy(e + 8, key, m->ksize);
+    if (m->kdrop) fc_val_retain(m->kt, e + 8);
+    memcpy(e + m->voff, owned_value, m->vsize);
+    m->index[at] = (uint32_t)(m->used + 1);
+    m->used++;
+    m->len++;
+}
+
+bool fc_map_get(const FcMap *m, const void *key, void *out) {
+    const void *v = fc_map_find(m, key);
+    if (!v) return false;
+    memcpy(out, v, m->vsize);
+    if (m->vdrop) fc_val_retain(m->vt, out);
+    return true;
+}
+
+bool fc_map_contains(const FcMap *m, const void *key) {
+    return fc_map_find(m, key) != NULL;
+}
+
+bool fc_map_remove(FcMap **slot, const void *key, void *out) {
+    if (!fc_map_find(*slot, key)) return false;
+    fc_map_unique(slot);
+    FcMap *m = *slot;
+    usize at = 0;
+    usize i = lookup(m, key, hash_key(m->kt, key), &at);
+    char *e = entry(m, i);
+    if (m->kdrop) fc_val_release(m->kt, e + 8);
+    memcpy(out, e + m->voff, m->vsize); /* ownership moves to out */
+    *(u64 *)e = DEAD;
+    m->len--;
+    if (m->used >= 16 && m->len <= m->used / 2) compact(m);
+    return true;
+}
+
+const char *fc_map_next(const FcMap *m, usize *i) {
+    while (*i < m->used) {
+        const char *e = entry(m, (*i)++);
+        if (entry_hash(e) != DEAD) return e;
+    }
+    return NULL;
+}
+
+/* keys(), values() and pairs(): copies in insertion order. For pairs,
+ * `pt` describes the (K, V) tuple. */
+static FcArr *collect(const FcMap *m, const FcType *et, int what) {
+    FcArr *a = fc_arr_new(et, m->len);
+    usize es = fc_type_size(et), ks = fc_type_size(m->kt), vs = fc_type_size(m->vt);
+    usize i = 0;
+    for (const char *e; (e = fc_map_next(m, &i));) {
+        char *d = (char *)a->data + a->len++ * es;
+        if (what == 2) {
+            memcpy(d + et->fields[0].offset, e + 8, ks);
+            memcpy(d + et->fields[1].offset, e + m->voff, vs);
+        } else {
+            memcpy(d, what == 0 ? e + 8 : e + m->voff, es);
+        }
+        fc_val_retain(et, d);
+    }
+    return a;
+}
+
+FcArr *fc_map_keys(const FcMap *m) {
+    return collect(m, m->kt, 0);
+}
+
+FcArr *fc_map_values(const FcMap *m) {
+    return collect(m, m->vt, 1);
+}
+
+FcArr *fc_map_pairs(const FcMap *m, const FcType *pt) {
+    return collect(m, pt, 2);
+}
+
+bool fc_map_eq(const FcMap *a, const FcMap *b) {
+    if (a->len != b->len) return false;
+    usize i = 0;
+    for (const char *e; (e = fc_map_next(a, &i));) {
+        const void *v = fc_map_find(b, e + 8);
+        if (!v || !fc_val_eq(a->vt, e + a->voff, v)) return false;
+    }
+    return true;
+}

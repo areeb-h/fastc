@@ -3,7 +3,7 @@
  *
  * Values:
  *   int    -> int64_t          float -> double        bool -> bool
- *   str    -> FcStr *          [T]   -> FcArr *
+ *   str    -> FcStr *          [T]   -> FcArr *       {K: V} -> FcMap *
  *   records -> C structs        sum types -> C structs: a uint32_t tag, then a union
  *
  * Strings and arrays are reference-counted. The language has value
@@ -29,7 +29,7 @@
 
 /* ---------------------------------------------------------------- types */
 
-typedef enum { FC_T_INT, FC_T_FIXED, FC_T_FLOAT, FC_T_BOOL, FC_T_STR, FC_T_ARR, FC_T_REC, FC_T_SUM } FcKind;
+typedef enum { FC_T_INT, FC_T_FIXED, FC_T_FLOAT, FC_T_BOOL, FC_T_STR, FC_T_ARR, FC_T_REC, FC_T_SUM, FC_T_MAP } FcKind;
 
 typedef struct FcField FcField;
 typedef struct FcVariant FcVariant;
@@ -38,7 +38,8 @@ typedef struct FcVariant FcVariant;
  * code builds these with designated initializers. */
 typedef struct FcType {
     FcKind kind;
-    const struct FcType *elem; /* FC_T_ARR: element type */
+    const struct FcType *elem; /* FC_T_ARR: element type; FC_T_MAP: value type */
+    const struct FcType *key;  /* FC_T_MAP: key type */
     const char *name;          /* FC_T_REC and FC_T_SUM: */
     usize size;                /* also FC_T_FIXED, with is_signed */
     bool is_signed;
@@ -73,6 +74,7 @@ typedef struct {
     FcObj h;
     usize len;
     const char *ptr; /* heap strings: bytes follow this header, NUL-terminated */
+    usize cap;       /* heap strings: room for this many bytes before the NUL */
 } FcStr;
 
 typedef struct {
@@ -281,6 +283,50 @@ void   fc_str_free(FcStr *s);
 bool   fc_str_eq(const FcStr *a, const FcStr *b);
 int    fc_str_cmp(const FcStr *a, const FcStr *b);
 i64    fc_str_count(const FcStr *s); /* characters (UTF-8 code points) */
+static inline i64 fc_str_byte_count(const FcStr *s) {
+    return (i64)s->len;
+}
+/* The string methods of ADR 0010 (str.c). A method that takes the source
+ * location can panic; one that returns bool fills *out when it is true. */
+FcStr *fc_str_slice(const FcStr *s, i64 a, i64 b, const char *f, int l);
+FcStr *fc_str_slice_from(const FcStr *s, i64 a, const char *f, int l);
+void   fc_str_push(FcStr **slot, const FcStr *x); /* in place when *slot is unshared and has room */
+FcStr *fc_str_repeat(const FcStr *s, i64 k, const char *f, int l);
+FcStr *fc_str_join(const FcArr *parts, const FcStr *sep);
+FcStr *fc_str_replace(const FcStr *s, const FcStr *old, const FcStr *new, const char *f, int l);
+FcStr *fc_str_lower(const FcStr *s);
+FcStr *fc_str_upper(const FcStr *s);
+FcStr *fc_str_trim(const FcStr *s);
+FcStr *fc_str_trim_start(const FcStr *s);
+FcStr *fc_str_trim_end(const FcStr *s);
+bool   fc_str_find_from(const FcStr *s, const FcStr *x, i64 at, i64 *out, const char *f, int l);
+bool   fc_str_find_last(const FcStr *s, const FcStr *x, i64 *out);
+bool   fc_str_contains(const FcStr *s, const FcStr *x);
+bool   fc_str_starts_with(const FcStr *s, const FcStr *p);
+bool   fc_str_ends_with(const FcStr *s, const FcStr *p);
+bool   fc_str_strip_prefix(const FcStr *s, const FcStr *p, FcStr **out);
+bool   fc_str_strip_suffix(const FcStr *s, const FcStr *p, FcStr **out);
+bool   fc_str_split_once(const FcStr *s, const FcStr *sep, FcStr **a, FcStr **b, const char *f, int l);
+/* The pieces of s one at a time: each call puts the next one in *piece,
+ * releasing the one before, and returns false at the end. *at starts at 0. */
+bool   fc_str_next_split(const FcStr *s, const FcStr *sep, usize *at, FcStr **piece, const char *f, int l);
+bool   fc_str_next_lines(const FcStr *s, usize *at, FcStr **piece);
+bool   fc_str_next_words(const FcStr *s, usize *at, FcStr **piece);
+bool   fc_str_next_chars(const FcStr *s, usize *at, FcStr **piece);
+FcArr *fc_str_split(const FcStr *s, const FcStr *sep, const char *f, int l);
+FcArr *fc_str_lines(const FcStr *s);
+FcArr *fc_str_words(const FcStr *s);
+FcArr *fc_str_chars(const FcStr *s);
+FcArr *fc_str_bytes(const FcStr *s);
+bool   fc_str_to_float(const FcStr *s, f64 *out);
+/* The offset of the first byte that doesn't start a valid UTF-8
+ * character, or -1 if all of p is valid. */
+i64    fc_utf8_invalid_at(const unsigned char *p, usize n);
+static inline uint8_t fc_str_byte_at(const FcStr *s, i64 i, const char *f, int l) {
+    if (__builtin_expect(i < 0 || (u64)i >= s->len, 0))
+        fc_panic(f, l, "byte index %lld is out of range for a string of %zu bytes", (long long)i, s->len);
+    return (uint8_t)s->ptr[i];
+}
 /* A whole decimal int, optionally signed; false if it isn't one or doesn't fit. */
 static inline bool fc_str_to_int(const FcStr *s, i64 *out) {
     usize i = 0;
@@ -341,6 +387,7 @@ void   fc_arr_push(FcArr **slot, const void *owned_elem);
 } while (0)
 void   fc_arr_pop(FcArr **slot, void *out, const char *f, int l);
 bool   fc_arr_eq(const FcArr *a, const FcArr *b);
+FcArr *fc_arr_take(const FcArr *a, i64 n, const char *f, int l); /* the first n, or all if fewer */
 i64    fc_arr_sum_int(const FcArr *a, const char *f, int l);
 f64    fc_arr_sum_float(const FcArr *a);
 /* `xs.sort_by(key)`: a sorted copy of a, ordered by keys[i] for a's
@@ -355,6 +402,50 @@ static inline FcArr *fc_arr_retain(FcArr *a) {
 static inline void fc_arr_release(FcArr *a) {
     if (a && --a->h.rc == 0) fc_arr_free(a);
 }
+
+/* ---------------------------------------------------------------- maps */
+
+/* Entries in insertion order plus an open-addressing index (map.c). */
+typedef struct {
+    FcObj h;
+    const FcType *kt, *vt;
+    usize len;          /* live entries */
+    usize used, cap;    /* entries written (live or dead), and room */
+    usize esize, voff;  /* an entry's size, and where its value starts */
+    usize ksize, vsize; /* the key's and value's own sizes */
+    bool kdrop, vdrop;  /* whether keys and values hold references */
+    char *entries;
+    uint32_t *index;    /* nidx slots: entry position + 1, or 0 */
+    usize nidx;
+} FcMap;
+
+FcMap *fc_map_new(const FcType *kt, const FcType *vt);
+void   fc_map_free(FcMap *m);
+void   fc_map_unique_slow(FcMap **slot);
+static inline void fc_map_unique(FcMap **slot) {
+    if ((*slot)->h.rc != 1) fc_map_unique_slow(slot);
+}
+static inline FcMap *fc_map_retain(FcMap *m) {
+    m->h.rc++;
+    return m;
+}
+static inline void fc_map_release(FcMap *m) {
+    if (m && --m->h.rc == 0) fc_map_free(m);
+}
+/* Keys are borrowed: the map retains its own copy when it inserts one. */
+const void *fc_map_find(const FcMap *m, const void *key); /* the value, or NULL */
+const void *fc_map_get_or_panic(const FcMap *m, const void *key, const char *f, int l);
+void  *fc_map_at(FcMap **slot, const void *key, const char *f, int l); /* m[k] as a place */
+void   fc_map_set(FcMap **slot, const void *key, const void *owned_value, const char *f, int l);
+bool   fc_map_get(const FcMap *m, const void *key, void *out);       /* out: an owned copy */
+bool   fc_map_contains(const FcMap *m, const void *key);
+bool   fc_map_remove(FcMap **slot, const void *key, void *out);      /* out: the owned value */
+/* Walks live entries from *i; returns one (key at +8, value at +voff) or NULL. */
+const char *fc_map_next(const FcMap *m, usize *i);
+FcArr *fc_map_keys(const FcMap *m);
+FcArr *fc_map_values(const FcMap *m);
+FcArr *fc_map_pairs(const FcMap *m, const FcType *pair);
+bool   fc_map_eq(const FcMap *a, const FcMap *b);
 
 /* Generic operations on a value stored at `slot`. */
 void  fc_val_retain(const FcType *t, const void *slot);
@@ -374,15 +465,19 @@ typedef struct {
     int prec;     /* -1 = none */
 } FcSpec;
 
-/* A growable byte buffer for building strings: `FcBuf b = {0};`. */
+/* A growable byte buffer for building strings: `FcBuf b = {0};`. Short
+ * text stays in `small`, so building one allocates only the result. An
+ * FcBuf is never copied: ptr may point into it. */
 typedef struct {
     char *ptr;
     usize len, cap;
+    char small[48];
 } FcBuf;
 
 void   fc_buf_add(FcBuf *b, const char *s, usize n);
 /* Appends val (of type t), laid out by spec (NULL for none). */
 void   fc_fmt(FcBuf *b, const FcType *t, const void *val, const FcSpec *spec);
+void   fc_fmt_repr(FcBuf *b, const FcType *t, const void *val); /* strings quoted */
 FcStr *fc_buf_finish(FcBuf *b);  /* consumes b */
 void   fc_buf_print(FcBuf *b);   /* writes b + newline to stdout, consumes b */
 void   fc_buf_drop(FcBuf *b);

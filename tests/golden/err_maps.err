@@ -1,0 +1,28 @@
+error: float can't be a map key: a float can be NaN, which equals nothing, itself included
+help: keys are integers, `str`, `bool`, and tuples and records of those
+error: Shape can't be a map key: sum types aren't hashed
+error: P can't be a map key: field `at` is float, and a float can be NaN, which equals nothing, itself included
+error: [int] can't be a map key: its contents can change
+error: this key is already in the map
+help: a map holds each key once; remove one of them
+error: a `for` loop says what it walks in a map
+help: write `for k in m.keys()`, `for v in m.values()` or `for (k, v) in m.pairs()`
+error: {str: int} has no method `has`
+help: use `.contains(k)`
+error: {str: int} has no method `len`
+help: use `.count()`
+error: {str: int} has no method `items`
+help: use `.pairs()`
+error: {str: int} has no method `insert`
+help: insert with `m[k] = v`
+error: {str: int} has no method `delete`
+help: use `.remove(k)`, which gives the value if it was there
+error: `m` is immutable, so `.remove()` can't change it
+error: `.get()` takes the key
+error: `.count()` takes no arguments
+error: expected str, found int (map key)
+error: can't tell the key and value types of `{}`
+help: annotate it, like `mut m: {str: int} = {}`
+error: `m` is immutable
+error: a condition must be a bool, found {str: int}
+help: compare explicitly, like `m.count() > 0`

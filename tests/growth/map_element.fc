@@ -1,0 +1,9 @@
+# Maps built inside an array (scripts/growth.sh runs it at n and 4n).
+fn main() {
+    n = 200000
+    mut shards: [{int: int}] = [{}, {}, {}, {}]
+    for i in 0..n {
+        shards[i % 4][i] = i
+    }
+    print(shards[0].count() + shards[3].count())
+}

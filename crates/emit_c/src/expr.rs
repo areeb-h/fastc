@@ -125,6 +125,16 @@ impl Gen<'_> {
             HExprKind::Lambda(_) | HExprKind::CallParam(..) => unreachable!("specialized before code generation"),
             HExprKind::Push(place, x) => self.place_push(place, x),
             HExprKind::Pop(place) => self.place_pop(place, &e.ty),
+            HExprKind::Remove(place, key) => self.place_remove(place, key, &e.ty),
+            HExprKind::Map(entries) => self.map_value(&e.ty, entries),
+            HExprKind::Key { map, key } => {
+                let m = self.expr(map);
+                let k = self.expr(key);
+                let k = self.addr(&key.ty, k);
+                let ct = self.ctype(&e.ty);
+                // Borrowed from the map, which stays alive for the statement.
+                self.materialize(&e.ty, format!("*({ct} const *)fc_map_get_or_panic({}, {k}, FC_LOC)", m.c), false)
+            }
             HExprKind::Record { spread, fields } => self.record_value(&e.ty, spread.as_deref(), fields),
             HExprKind::Tuple(items) => self.tuple_value(&e.ty, items),
             HExprKind::Variant { tag, fields } => self.variant_value(&e.ty, *tag, fields),
@@ -238,20 +248,24 @@ impl Gen<'_> {
             self.line(format!("fc_buf_print(&{buf});"));
             return V::plain("/* nothing */");
         }
+        if let Builtin::Text(op) = b {
+            return self.text(op, args, ty);
+        }
+        if let Builtin::Map(op) = b {
+            return self.map_op(op, args, ty);
+        }
+        if b == Builtin::Take {
+            let a = self.expr(&args[0]);
+            let n = self.expr(&args[1]);
+            return self.materialize(ty, format!("fc_arr_take({}, {}, FC_LOC)", a.c, n.c), true);
+        }
         let x = self.expr(&args[0]).c;
         let c = match b {
-            Builtin::StrToInt => {
-                let t = self.tmp();
-                self.line(format!("{} {t} = {{ 0 }};", self.ctype(ty)));
-                self.line(format!("{t}.tag = fc_str_to_int({x}, &{t}.v) ? 1u : 0u;"));
-                t
-            }
             Builtin::Panic => {
                 self.line(format!("fc_panic(FC_LOC, \"%.*s\", (int)({x})->len, ({x})->ptr);"));
                 "/* nothing */".into()
             }
             Builtin::ArrCount => format!("((int64_t)({x})->len)"),
-            Builtin::StrCount => format!("fc_str_count({x})"),
             Builtin::SumInt => format!("fc_arr_sum_int({x}, FC_LOC)"),
             Builtin::SumFloat => format!("fc_arr_sum_float({x})"),
             Builtin::IntToFloat => format!("((double)({x}))"),
@@ -271,7 +285,7 @@ impl Gen<'_> {
             Builtin::IntAbs => format!("fc_iabs({x}, FC_LOC)"),
             Builtin::FloatAbs => format!("fabs({x})"),
             Builtin::Sqrt => format!("sqrt({x})"),
-            Builtin::Print | Builtin::Enumerate => unreachable!(),
+            Builtin::Print | Builtin::Enumerate | Builtin::Text(_) | Builtin::Map(_) | Builtin::Take => unreachable!(),
         };
         V::plain(c)
     }

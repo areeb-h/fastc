@@ -1,0 +1,6 @@
+fn main() {
+    s = "abc"
+    n = s.byte_count()
+    print(s[1..n])
+    print(s[2..n + 1])
+}

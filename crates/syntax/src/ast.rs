@@ -70,6 +70,8 @@ pub enum TypeExpr {
     Opt(Box<TypeExpr>, Span),
     /// `(A, B)`
     Tuple(Vec<TypeExpr>, Span),
+    /// `{K: V}`
+    Map(Box<TypeExpr>, Box<TypeExpr>, Span),
     /// `fn(A, B) -> R`, or `fn(A)` for one that returns nothing.
     Fn(Vec<TypeExpr>, Option<Box<TypeExpr>>, Span),
 }
@@ -77,7 +79,7 @@ pub enum TypeExpr {
 impl TypeExpr {
     pub fn span(&self) -> Span {
         match self {
-            TypeExpr::Name(_, s) | TypeExpr::Array(_, s) | TypeExpr::Opt(_, s) | TypeExpr::Tuple(_, s) | TypeExpr::Fn(_, _, s) => *s,
+            TypeExpr::Name(_, s) | TypeExpr::Array(_, s) | TypeExpr::Opt(_, s) | TypeExpr::Tuple(_, s) | TypeExpr::Map(_, _, s) | TypeExpr::Fn(_, _, s) => *s,
         }
     }
 }
@@ -137,6 +139,8 @@ pub enum ExprKind {
     Str(Vec<StrPart>),
     Name(String),
     Array(Vec<Expr>),
+    /// `{k: v, …}`, or `{}`.
+    Map(Vec<(Expr, Expr)>),
     /// `(a, b)`: two or more values.
     Tuple(Vec<Expr>),
     /// `x => body` or `(a, b) => body`.
@@ -147,6 +151,8 @@ pub enum ExprKind {
     Call { name: String, name_span: Span, args: Vec<Arg> },
     Method { recv: Box<Expr>, name: String, name_span: Span, args: Vec<Expr> },
     Index(Box<Expr>, Box<Expr>),
+    /// `s[a..b]`, `s[a..]` or `s[..b]`.
+    Slice { base: Box<Expr>, start: Option<Box<Expr>>, end: Option<Box<Expr>> },
     Field { base: Box<Expr>, name: String, name_span: Span },
     IfElse(Box<Expr>, Box<Expr>, Box<Expr>),
     Match { scrut: Box<Expr>, arms: Vec<Arm> },

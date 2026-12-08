@@ -88,6 +88,11 @@ impl Checker<'_> {
                 return result;
             }
         }
+        if name == "remove" && Self::is_place(recv) {
+            if let Some(result) = self.map_remove(cx, recv, args, span) {
+                return result;
+            }
+        }
         let r = self.expr(cx, recv, None);
         if r.ty.has_error() {
             for a in args {
@@ -99,9 +104,28 @@ impl Checker<'_> {
         if rty.is_integer() && matches!(name, "to" | "wrap") {
             return self.int_convert(r, name, args, span);
         }
-        if let (Ty::Array(_), "push" | "pop") = (&rty, name) {
-            self.err(recv.span, format!("`.{name}()` changes its array, so it needs a variable"), format!("bind it first: `mut xs = …` then `xs.{name}(…)`"));
+        if let (Ty::Array(_), "push" | "pop") | (Ty::Str, "push") | (Ty::Map(..), "remove") = (&rty, name) {
+            let what = match rty {
+                Ty::Str => "string",
+                Ty::Map(..) => "map",
+                _ => "array",
+            };
+            self.err(recv.span, format!("`.{name}()` changes its {what}, so it needs a variable"), format!("bind it first: `mut x = …` then `x.{name}(…)`"));
             return err;
+        }
+        if let Some(result) = self.map_method(cx, r.clone(), name, args, span) {
+            return result;
+        }
+        if let (Ty::Array(_), "take") = (&rty, name) {
+            if args.len() != 1 {
+                self.err(span, "`.take()` takes how many elements to keep", "");
+                return err;
+            }
+            let n = self.arg_for(cx, &args[0], &Ty::Int, || "argument 1 of `.take()`".into());
+            return (HExprKind::Builtin(Builtin::Take, vec![r, n]), rty);
+        }
+        if self.text_method(&rty, name).is_some() {
+            return self.text_call(cx, r, name, args, span).expect("a text method");
         }
         if let (Ty::Array(elem), true) = (&rty, lambda::EACH_METHODS.contains(&name)) {
             let elem = (**elem).clone();
@@ -111,12 +135,10 @@ impl Checker<'_> {
         let simple = match (&rty, name) {
             (Ty::Array(_), "count") => builtin(Builtin::ArrCount, Ty::Int),
             (Ty::Array(t), "enumerate") => builtin(Builtin::Enumerate, Ty::Array(Box::new(Ty::Tuple(vec![Ty::Int, (**t).clone()])))),
-            (Ty::Str, "count") => builtin(Builtin::StrCount, Ty::Int),
             (Ty::Array(t), "sum") if **t == Ty::Int => builtin(Builtin::SumInt, Ty::Int),
             (Ty::Array(t), "sum") if **t == Ty::Float => builtin(Builtin::SumFloat, Ty::Float),
             (t, "to_float") if t.is_integer() => builtin(Builtin::IntToFloat, Ty::Float),
             (Ty::Float, "to_int") => builtin(Builtin::FloatToInt, Ty::Int),
-            (Ty::Str, "to_int") => builtin(Builtin::StrToInt, Ty::Opt(Box::new(Ty::Int))),
             (Ty::Int, "abs") => builtin(Builtin::IntAbs, Ty::Int),
             (Ty::Float, "abs") => builtin(Builtin::FloatAbs, Ty::Float),
             (Ty::Float, "sqrt") => builtin(Builtin::Sqrt, Ty::Float),
@@ -149,13 +171,27 @@ impl Checker<'_> {
         }
         let methods = methods_of(&rty);
         let help = match name {
+            _ if matches!(rty, Ty::Map(..)) && map::map_help(name).is_some() => map::map_help(name).unwrap().to_string(),
             "len" | "length" | "size" => "use `.count()`".to_string(),
-            "append" | "push_back" | "add" => "use `.push(x)`".to_string(),
+            "append" | "push_back" | "add" | "concat" => "use `.push(x)`".to_string(),
+            "substring" | "substr" | "slice" if rty == Ty::Str => "use a slice: `s[a..b]`".to_string(),
+            "strip" | "trimmed" if rty == Ty::Str => "use `.trim()`".to_string(),
+            "index_of" | "indexOf" | "index" | "position" if rty == Ty::Str => "use `.find(x)`, which gives an `int?`".to_string(),
+            "last_index_of" | "lastIndexOf" | "rfind" if rty == Ty::Str => "use `.find_last(x)`".to_string(),
+            "replace_first" | "replaceFirst" | "replace_all" | "replaceAll" if rty == Ty::Str => "`.replace(old, new)` replaces every occurrence".to_string(),
+            "to_lower" | "toLowerCase" | "lowercase" if rty == Ty::Str => "use `.lower()`".to_string(),
+            "to_upper" | "toUpperCase" | "uppercase" if rty == Ty::Str => "use `.upper()`".to_string(),
+            "startsWith" | "starts" if rty == Ty::Str => "use `.starts_with(x)`".to_string(),
+            "endsWith" | "ends" if rty == Ty::Str => "use `.ends_with(x)`".to_string(),
+            "split_whitespace" | "splitWhitespace" if rty == Ty::Str => "use `.words()`".to_string(),
+            "join" if rty == Ty::Str => "join is on the parts: `parts.join(sep)`".to_string(),
+            "char_at" | "charAt" | "byte" if rty == Ty::Str => "for a byte, use `.byte_at(i)`".to_string(),
+            "byte_len" | "byteLength" | "byte_size" if rty == Ty::Str => "use `.byte_count()`".to_string(),
             "to_string" | "toString" | "to_str" | "str" => "use interpolation: \"{x}\"".to_string(),
             "to_i" | "int" => "use `.to_int()`".to_string(),
             "to_f" | "float" => "use `.to_float()`".to_string(),
             "sqrt" if rty == Ty::Int => "convert first: `x.to_float().sqrt()`".to_string(),
-            "push" | "pop" => "these work on `mut` arrays".to_string(),
+            "push" | "pop" => "these work on `mut` arrays; `push` also on `mut` strings".to_string(),
             _ => near_match(name, methods.iter().copied()).map(|m| format!("did you mean `.{m}()`?")).unwrap_or_else(|| {
                 if methods.is_empty() {
                     String::new()
@@ -180,28 +216,23 @@ impl Checker<'_> {
             }
             return Some(err);
         };
-        let Ty::Array(elem) = ty else { return None };
-        let elem = *elem;
-        let local = place.local;
-        if self.captured(cx, local) {
-            cx.locals[local].used = true;
-            let n = cx.locals[local].name.clone();
-            self.captured_err(recv.span, &n);
+        let (elem, is_str) = match ty {
+            Ty::Array(elem) => (*elem, false),
+            // A string grows by text: `s.push("…")` (ADR 0010).
+            Ty::Str if name == "push" => (Ty::Str, true),
+            _ => return None,
+        };
+        if !self.changeable(cx, place.local, recv.span, name) {
             return Some(err);
         }
-        if !cx.locals[local].mutable {
-            let n = cx.locals[local].name.clone();
-            self.err(recv.span, format!("`{n}` is immutable, so `.{name}()` can't change it"), format!("declare it with `mut {n} = …`"));
-            return Some(err);
-        }
-        cx.locals[local].used = true;
         if name == "push" {
             if args.len() != 1 {
                 self.err(span, "`.push()` takes one value", "");
                 return Some(err);
             }
             let v = self.expr(cx, &args[0], Some(&elem));
-            let v = self.fit(v, &elem, args[0].span, || "the array's element type".into());
+            let what = if is_str { "a string's `.push()` takes a str" } else { "the array's element type" };
+            let v = self.fit(v, &elem, args[0].span, || what.into());
             return Some((HExprKind::Push(place, Box::new(v)), Ty::Unit));
         }
         if !args.is_empty() {
@@ -237,9 +268,11 @@ impl Checker<'_> {
 
 pub(crate) fn methods_of(t: &Ty) -> Vec<&'static str> {
     match t {
-        Ty::Array(e) if **e == Ty::Int || **e == Ty::Float => vec!["all", "any", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "sort_by", "sum"],
-        Ty::Array(_) => vec!["all", "any", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "sort_by"],
-        Ty::Str => vec!["count", "to_int"],
+        Ty::Array(e) if **e == Ty::Int || **e == Ty::Float => vec!["all", "any", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "sort_by", "sum", "take"],
+        Ty::Array(e) if **e == Ty::Fixed(Fixed::Byte) => vec!["all", "any", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "sort_by", "take", "to_str"],
+        Ty::Array(_) => vec!["all", "any", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "sort_by", "take"],
+        Ty::Map(..) => vec!["contains", "count", "get", "keys", "pairs", "remove", "values"],
+        Ty::Str => text::text_methods(t).to_vec(),
         Ty::Int => vec!["abs", "to", "to_float", "wrap"],
         Ty::Fixed(_) => vec!["to", "to_float", "wrap"],
         Ty::Float => vec!["abs", "sqrt", "to_int"],

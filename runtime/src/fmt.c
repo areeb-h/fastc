@@ -8,10 +8,20 @@ void fc_buf_add(FcBuf *b, const char *s, usize n) {
     usize need;
     if (__builtin_add_overflow(b->len, n, &need)) fc_panic(FC_LOC, "string too large");
     if (need > b->cap) {
-        usize cap = b->cap ? b->cap : 32;
-        while (cap < need) cap = fc_mul_size(cap, 2);
-        b->ptr = fc_grow(fc_rt_al, b->ptr, b->cap, cap);
-        b->cap = cap;
+        if (!b->cap && need <= sizeof b->small) {
+            b->ptr = b->small;
+            b->cap = sizeof b->small;
+        } else {
+            usize cap = b->cap ? b->cap : sizeof b->small;
+            while (cap < need) cap = fc_mul_size(cap, 2);
+            if (b->ptr == b->small) {
+                b->ptr = fc_alloc(fc_rt_al, cap);
+                memcpy(b->ptr, b->small, b->len);
+            } else {
+                b->ptr = fc_grow(fc_rt_al, b->ptr, b->cap, cap);
+            }
+            b->cap = cap;
+        }
     }
     if (n) memcpy(b->ptr + b->len, s, n);
     b->len = need;
@@ -26,7 +36,7 @@ static void add_cstr(FcBuf *b, const char *s) {
 }
 
 void fc_buf_drop(FcBuf *b) {
-    fc_free(fc_rt_al, b->ptr, b->cap);
+    if (b->ptr != b->small) fc_free(fc_rt_al, b->ptr, b->cap);
     *b = (FcBuf){ 0 };
 }
 
@@ -108,25 +118,28 @@ static void fmt_repr_str(FcBuf *b, const FcStr *s) {
     add_char(b, '"');
 }
 
+/* An integer in decimal; `bits` is its two's-complement value when negative. */
+static void fmt_int(FcBuf *b, bool negative, u64 bits) {
+    char tmp[24];
+    char *p = tmp + sizeof tmp;
+    u64 v = negative ? 0u - bits : bits; /* INT64_MIN's magnitude fits a u64 */
+    do *--p = (char)('0' + v % 10); while (v /= 10);
+    if (negative) *--p = '-';
+    fc_buf_add(b, p, (usize)(tmp + sizeof tmp - p));
+}
+
 /* repr = true quotes strings (used for elements inside arrays). */
 static void fmt_plain(FcBuf *b, const FcType *t, const void *val, int prec, bool repr) {
     switch (t->kind) {
-    case FC_T_INT: {
-        char tmp[24];
-        snprintf(tmp, sizeof tmp, "%lld", (long long)*(const i64 *)val);
-        add_cstr(b, tmp);
-        break;
-    }
+    case FC_T_INT: fmt_int(b, *(const i64 *)val < 0, *(const i64 *)val); break;
     case FC_T_FIXED: {
-        char tmp[24];
         if (t->is_signed) {
             i64 v = t->size == 1 ? *(const int8_t *)val : t->size == 2 ? *(const int16_t *)val : *(const int32_t *)val;
-            snprintf(tmp, sizeof tmp, "%lld", (long long)v);
+            fmt_int(b, v < 0, (u64)v);
         } else {
             u64 v = t->size == 1 ? *(const uint8_t *)val : t->size == 2 ? *(const uint16_t *)val : t->size == 4 ? *(const uint32_t *)val : *(const u64 *)val;
-            snprintf(tmp, sizeof tmp, "%llu", (unsigned long long)v);
+            fmt_int(b, false, v);
         }
-        add_cstr(b, tmp);
         break;
     }
     case FC_T_FLOAT: fmt_float(b, *(const f64 *)val, prec); break;
@@ -146,6 +159,19 @@ static void fmt_plain(FcBuf *b, const FcType *t, const void *val, int prec, bool
             fmt_plain(b, a->et, (char *)a->data + i * es, prec, true);
         }
         add_char(b, ']');
+        break;
+    }
+    case FC_T_MAP: {
+        const FcMap *m = *(FcMap *const *)val;
+        add_char(b, '{');
+        usize i = 0, k = 0;
+        for (const char *e; (e = fc_map_next(m, &i)); k++) {
+            if (k) add_cstr(b, ", ");
+            fmt_plain(b, m->kt, e + 8, prec, true);
+            add_cstr(b, ": ");
+            fmt_plain(b, m->vt, e + m->voff, prec, true);
+        }
+        add_char(b, '}');
         break;
     }
     case FC_T_REC:
@@ -179,6 +205,10 @@ static void fmt_plain(FcBuf *b, const FcType *t, const void *val, int prec, bool
         break;
     }
     }
+}
+
+void fc_fmt_repr(FcBuf *b, const FcType *t, const void *val) {
+    fmt_plain(b, t, val, -1, true);
 }
 
 void fc_fmt(FcBuf *b, const FcType *t, const void *val, const FcSpec *spec) {

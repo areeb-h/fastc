@@ -1,0 +1,17 @@
+error: strings can't be indexed by position
+help: for a byte, use `s.byte_at(i)`; for characters, `s.chars()`; for text, a slice: `s[a..b]`
+error: `s` is immutable, so `.push()` can't change it
+help: declare it with `mut s = …`
+error: expected str, found int (a string's `.push()` takes a str)
+help: use interpolation: "{x}"
+error: [int] can't be sliced
+help: only strings can be sliced
+error: [int] has no method `to_str`
+help: use interpolation: "{x}"
+error: a slice bound is a byte offset, never negative
+help: offsets count from the start: `s[s.byte_count() - 3..]`
+error: str has no method `substring`
+help: use a slice: `s[a..b]`
+error: expected int, found str (argument 1 of `.byte_at()`)
+error: `.push()` changes its string, so it needs a variable
+help: bind it first: `mut x = …` then `x.push(…)`

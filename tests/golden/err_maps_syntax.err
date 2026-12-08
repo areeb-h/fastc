@@ -1,0 +1,2 @@
+error: expected `:` between the key and its value, as in `{"a": 1}`, found a number
+error: expected `:` between the key and value types, as in `{str: int}`, found `int`

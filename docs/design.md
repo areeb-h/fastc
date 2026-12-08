@@ -120,8 +120,9 @@ any order. Helix ADR 0027 learned that "when does a shadow take effect" splits e
 
 - `"hi {name}"`, with format specs `"{x:.2}"` and `"{n:>6}"`, and `{{` for a literal brace.
 - Raw strings `"""…"""` (for regex and paths).
-- **No string `+`**: build strings with interpolation or `join`. That keeps string building
-  linear, as in Helix.
+- **No string `+`**: build strings with `push`, interpolation or `join`. That keeps string
+  building linear, as in Helix. Positions are byte offsets and slices copy: `s[a..b]`
+  ([ADR 0010](adr/0010-string-api.md)).
 
 ## 3. Types
 
@@ -619,6 +620,8 @@ their C, Rust and Go sources, and all run within 1.2× C with every check
 in place (k1 0.44×, k2 1.01×, k3 1.00×, k4 1.19×, k5 0.99×, k9 0.96×;
 sieve 1.00×). k5 needs [ADR 0012](adr/0012-proven-checks.md): comparisons
 of values that can't be NaN, and counters checked once before their loop.
+k7 (word count, phase 2) runs at 1.49×: building each word and two map
+lookups per word, with C's 2.2 MB peak (`bench/hashing.md`).
 Bounds checks are hoisted by emitting the innermost qualifying range loop
 twice behind one guard; loops that call functions are left alone, since
 the copy cost gcc's inlining more than the checks (30% on errors).

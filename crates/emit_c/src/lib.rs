@@ -19,11 +19,13 @@ mod each;
 mod expr;
 mod fail;
 mod facts;
+mod map;
 mod matching;
 mod own;
 mod place;
 mod record;
 mod stmt;
+mod text;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -182,13 +184,17 @@ impl Gen<'_> {
             Ty::Str => "&fc_t_str".into(),
             Ty::Record(r) | Ty::Sum(r) => format!("&{}_ty", r.name),
             Ty::Opt(_) | Ty::Errs(_) | Ty::Tuple(_) => format!("&{}_ty", self.anon(t)),
-            Ty::Array(e) => {
+            Ty::Array(_) | Ty::Map(..) => {
                 if let Some(d) = self.ty_descs.get(t) {
                     return d.clone();
                 }
-                let inner = self.desc(e);
+                let shape = match t {
+                    Ty::Map(k, v) => format!(".kind = FC_T_MAP, .key = {}, .elem = {}", self.desc(k), self.desc(v)),
+                    Ty::Array(e) => format!(".kind = FC_T_ARR, .elem = {}", self.desc(e)),
+                    _ => unreachable!(),
+                };
                 let name = format!("ty{}", self.ty_descs.len());
-                let _ = writeln!(self.statics, "static const FcType {name} = {{ .kind = FC_T_ARR, .elem = {inner}, .drop = true }}; /* {} */", t.name());
+                let _ = writeln!(self.statics, "static const FcType {name} = {{ {shape}, .drop = true }}; /* {} */", t.name());
                 let d = format!("&{name}");
                 self.ty_descs.insert(t.clone(), d.clone());
                 d
@@ -202,7 +208,7 @@ impl Gen<'_> {
             return n.clone();
         }
         let name = format!("s{}", self.str_lits.len());
-        let _ = writeln!(self.statics, "static FcStr {name} = {{ {{ -1 }}, {}, {} }};", s.len(), c_str(s));
+        let _ = writeln!(self.statics, "static FcStr {name} = {{ {{ -1 }}, {}, {}, 0 }};", s.len(), c_str(s));
         let r = format!("(&{name})");
         self.str_lits.insert(s.to_string(), r.clone());
         r

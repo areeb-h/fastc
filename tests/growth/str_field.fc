@@ -1,0 +1,11 @@
+# A string built in a record field (scripts/growth.sh runs it at n and 4n).
+type Doc(text: str, lines: int)
+
+fn main() {
+    n = 2000000
+    mut d = Doc(text: "", lines: 0)
+    for _ in 0..n {
+        d.text.push("ab")
+    }
+    print(d.text.byte_count())
+}

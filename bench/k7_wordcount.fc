@@ -1,0 +1,22 @@
+# Word frequency over a generated corpus: one word per draw of the k5
+# xorshift64 stream; prints the count of the most frequent word.
+
+fn main() {
+    n = 5000000
+    mut s: u64 = 88172645463325252
+    mut counts: {str: int} = {}
+    for _ in 0..n {
+        s ^= s << 13
+        s ^= s >> 7
+        s ^= s << 17
+        w = "w{(s >> 11) % 10000}"
+        counts[w] = (counts.get(w) catch 0) + 1
+    }
+    mut best = 0
+    for c in counts.values() {
+        if c > best {
+            best = c
+        }
+    }
+    print(best)
+}

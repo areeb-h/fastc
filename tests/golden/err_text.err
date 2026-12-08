@@ -1,0 +1,15 @@
+error: `.find()` takes one argument
+error: `.find_from()` takes 2 arguments
+error: expected str, found int (argument 1 of `.split()`)
+error: str has no method `len`
+help: use `.count()`
+error: str has no method `index_of`
+help: use `.find(x)`, which gives an `int?`
+error: str has no method `strip`
+help: use `.trim()`
+error: str has no method `replace_first`
+help: `.replace(old, new)` replaces every occurrence
+error: str has no method `join`
+help: join is on the parts: `parts.join(sep)`
+error: str has no method `toLowerCase`
+help: use `.lower()`
