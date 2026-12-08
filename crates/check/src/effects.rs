@@ -28,6 +28,21 @@ impl Effects {
         self.may_fail = true;
     }
 
+    fn pattern(&mut self, p: &HPat) {
+        match p {
+            HPat::Bind(id) => { self.defines.insert(*id); }
+            HPat::Variant { fields, .. } => {
+                for (_, p) in fields { self.pattern(p); }
+            }
+            HPat::Or(ps) => {
+                for p in ps { self.pattern(p); }
+            }
+            HPat::Some(p) | HPat::Member(_, p) => self.pattern(p),
+            HPat::Wild | HPat::Int(_) | HPat::Range { .. } |
+            HPat::Bool(_) | HPat::Str(_) | HPat::None => {}
+        }
+    }
+
     fn expr(&mut self, e: &HExpr) {
         use HExprKind::*;
         match &e.kind {
@@ -77,8 +92,16 @@ impl Effects {
                 }
             },
             Push(p, _) | Pop(p) | Remove(p, _) => self.place(p),
-            Match { .. } => self.control = true,
-            Try(_) | Catch { .. } => {
+            Match { arms, .. } => {
+                self.control = true;
+                for arm in arms { self.pattern(&arm.pat); }
+            }
+            Catch { bind, .. } => {
+                self.defines.extend(bind.iter().copied());
+                self.control = true;
+                self.may_fail = true;
+            }
+            Try(_) => {
                 self.control = true;
                 self.may_fail = true;
             }
