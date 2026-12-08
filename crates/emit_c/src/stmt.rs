@@ -231,6 +231,16 @@ impl Gen<'_> {
                 let (ts, te) = (self.tmp(), self.tmp());
                 self.line(format!("int64_t {ts} = {}, {te} = {};", s.c, e.c));
                 self.end_frame();
+                // A single constant boolean push has no per-iteration effects
+                // other than extending its destination.
+                if let [HStmt { kind: HStmtKind::Expr(HExpr { kind: HExprKind::Push(p, x), .. }), .. }] = body.stmts.as_slice() {
+                    if p.path.is_empty() && matches!(&self.local_tys[p.local], Ty::Array(t) if **t == Ty::Bool)
+                        && matches!(x.kind, HExprKind::Bool(false)) {
+                        let name = self.names[p.local].clone();
+                        self.line(format!("fc_arr_append_false(&{name}, {ts}, {te}, {inclusive});"));
+                        return;
+                    }
+                }
                 let v = match var {
                     Some(id) => self.names[*id].clone(),
                     None => self.tmp(),
