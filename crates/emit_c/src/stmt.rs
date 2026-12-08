@@ -74,39 +74,8 @@ impl Gen<'_> {
                 self.stmt(&f.body.stmts[at+4]);
                 self.indent -= 1;
                 self.line("}");
-            } else if let fastc_check::semantic::Action::PeriodicPipeline(result) = region.action {
-                let decl = &f.body.stmts[at];
-                let HStmtKind::Let { local, value } = &decl.kind else { unreachable!() };
-                let name = self.names[*local].clone();
-                let desc = self.narrow_type(*local).map(|(_, d)| d).unwrap_or("&fc_t_int");
-                self.src_line(decl.line);
-                self.line(format!("FcArr *{name} = NULL;"));
-                self.scopes.last_mut().unwrap().push((name.clone(), value.ty.clone()));
-                self.line("#ifdef FC_SYMBOLIC");
-                self.line("{ /* folded periodic pipeline */");
-                self.indent += 1;
-                // Folding may eliminate the only runtime use of the
-                // immutable range-end binding. Keep strict C diagnostics.
-                let HStmtKind::ForRange { end, .. } = &f.body.stmts[at+1].kind else { unreachable!() };
-                if let HExprKind::Local(id) = end.kind {
-                    self.line(format!("(void){};", self.names[id]));
-                }
-                let mut consumer = f.body.stmts[at+2].clone();
-                let HStmtKind::Expr(HExpr { kind: HExprKind::Builtin(Builtin::Print, args), .. }) = &mut consumer.kind else { unreachable!() };
-                args[0] = HExpr { ty: Ty::Int, kind: HExprKind::Int(result) };
-                self.stmt(&consumer);
-                self.indent -= 1;
-                self.line("}");
-                self.line("#else");
-                self.line("{");
-                self.indent += 1;
-                self.src_line(decl.line);
-                self.line(format!("{name} = fc_arr_new({desc}, 0);"));
-                self.stmt(&f.body.stmts[at+1]);
-                self.stmt(&f.body.stmts[at+2]);
-                self.indent -= 1;
-                self.line("}");
-                self.line("#endif");
+            } else if let fastc_check::semantic::Action::PeriodicPipeline(plan) = &region.action {
+                self.periodic_pipeline_region(&f.body.stmts[at..at+3], plan);
             } else {
                 self.stmt(&f.body.stmts[at]);
             }
@@ -128,6 +97,100 @@ impl Gen<'_> {
         self.indent -= 1;
         self.line("}");
         self.out.push('\n');
+    }
+
+    fn periodic_pipeline_region(&mut self, stmts: &[HStmt], plan: &fastc_check::semantic::PeriodicPipeline) {
+        use fastc_check::semantic::PeriodicPipeline;
+        let [decl, producer, consumer] = stmts else { unreachable!() };
+        let HStmtKind::Let { local, value } = &decl.kind else { unreachable!() };
+        let name = self.names[*local].clone();
+        let desc = self.narrow_type(*local).map(|(_, d)| d).unwrap_or("&fc_t_int");
+        self.src_line(decl.line);
+        self.line(format!("FcArr *{name} = NULL;"));
+        self.scopes.last_mut().unwrap().push((name.clone(), value.ty.clone()));
+        self.line("#ifdef FC_SYMBOLIC");
+        match plan {
+            PeriodicPipeline::Constant(result) => {
+                self.line("{ /* folded periodic pipeline */");
+                self.indent += 1;
+                let HStmtKind::ForRange { end, .. } = &producer.kind else { unreachable!() };
+                if let HExprKind::Local(id) = end.kind {
+                    self.line(format!("(void){};", self.names[id]));
+                }
+                self.periodic_consume(consumer, HExprKind::Int(*result));
+                self.indent -= 1;
+                self.line("}");
+                self.line("#else");
+            }
+            PeriodicPipeline::Runtime(p) => {
+                let n = self.names[p.end].clone();
+                let k = p.prefix.len() - 1;
+                let sum = p.prefix[k];
+                let table = self.tmp();
+                self.line(format!("static const uint64_t {table}[] = {{"));
+                self.indent += 1;
+                for chunk in p.prefix.chunks(8) {
+                    let entries = chunk.iter().map(|v| format!("UINT64_C({v})")).collect::<Vec<_>>().join(", ");
+                    self.line(format!("{entries},"));
+                }
+                self.indent -= 1;
+                self.line("};");
+                let count = self.tmp();
+                let q = self.tmp();
+                let tail = self.tmp();
+                let room = i64::MAX - p.seed;
+                self.line(format!("uint64_t {count} = {n} > 0 ? (uint64_t){n} : UINT64_C(0);"));
+                if sum != 0 {
+                    self.line(format!("uint64_t {q} = {count} / UINT64_C({k});"));
+                }
+                self.line(format!("uint64_t {tail} = {table}[{count} % UINT64_C({k})];"));
+                let guard = if sum == 0 {
+                    format!("{tail} <= UINT64_C({room})")
+                } else {
+                    format!("{tail} <= UINT64_C({room}) && {q} <= (UINT64_C({room}) - {tail}) / UINT64_C({sum})")
+                };
+                self.line(format!("if ({guard}) {{ /* runtime periodic pipeline */"));
+                self.indent += 1;
+                let result = self.tmp();
+                let delta = if sum == 0 { tail } else { format!("{q} * UINT64_C({sum}) + {tail}") };
+                self.line(format!("int64_t {result} = (int64_t)(UINT64_C({}) + {delta});", p.seed));
+                // A temporary scalar binding lets the normal print/return
+                // lowering preserve formatting, source locations and cleanup.
+                let id = self.names.len();
+                self.names.push(result);
+                self.local_tys.push(Ty::Int);
+                self.local_mut.push(false);
+                self.periodic_consume(consumer, HExprKind::Local(id));
+                self.names.pop();
+                self.local_tys.pop();
+                self.local_mut.pop();
+                self.indent -= 1;
+                self.line("} else");
+                self.line("#endif");
+            }
+        }
+        self.line("{");
+        self.indent += 1;
+        self.src_line(decl.line);
+        self.line(format!("{name} = fc_arr_new({desc}, 0);"));
+        self.stmt(producer);
+        self.stmt(consumer);
+        self.indent -= 1;
+        self.line("}");
+        if matches!(plan, PeriodicPipeline::Constant(_)) {
+            self.line("#endif");
+        }
+    }
+
+    fn periodic_consume(&mut self, consumer: &HStmt, kind: HExprKind) {
+        let mut stmt = consumer.clone();
+        let value = HExpr { ty: Ty::Int, kind };
+        match &mut stmt.kind {
+            HStmtKind::Expr(HExpr { kind: HExprKind::Builtin(Builtin::Print, args), .. }) => args[0] = value,
+            HStmtKind::Return(Some(arg)) => *arg = value,
+            _ => unreachable!(),
+        }
+        self.stmt(&stmt);
     }
 
     pub(crate) fn block(&mut self, b: &HBlock, loop_body: bool) {
