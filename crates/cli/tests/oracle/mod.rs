@@ -86,7 +86,7 @@ fn corpus() -> Vec<Case> {
 fn generated_integer_pipeline_oracle() {
     let cases = corpus();
     assert_eq!(cases.len(), 272);
-    let mut progress = Progress::new(cases.len().div_ceil(68) * MODES.len() * 2);
+    let mut progress = Progress::new("success", cases.len().div_ceil(68) * MODES.len() * 2);
     // Keep each generated translation unit bounded; one source is reused
     // across the execution matrix to make failures reproducible.
     for (batch, chunk) in cases.chunks(68).enumerate() {
@@ -131,7 +131,7 @@ fn integer_pipeline_failure_oracle() {
         Case { values: vec![1, 1, -1], stages: vec![map(Op::Add, 0)], seed: i64::MAX - 1 },
         Case { values: vec![1, 2, 3], stages: vec![Stage::Filter(0, 3), map(Op::Mul, 2)], seed: i64::MAX - 4 },
     ];
-    let mut progress = Progress::new(cases.len() * 3 * 2);
+    let mut progress = Progress::new("failure", cases.len() * 3 * 2);
     for (i, case) in cases.iter().enumerate() {
         let failure = case.eval().expect_err("failure corpus");
         if i == 0 { assert_eq!(failure.stage, 0); }
