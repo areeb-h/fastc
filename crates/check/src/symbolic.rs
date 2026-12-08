@@ -109,7 +109,6 @@ fn remainder_push(s: &HStmt, i: LocalId, array: LocalId) -> Option<i64> {
 /// Match a top-level five-statement region. Reject all other uses of its
 /// arrays, including mutation targets which are not Local expression nodes.
 pub fn periodic_dot(f: &HFn, at: usize) -> Option<PeriodicDot> {
-    use crate::visit::by_ref::{walk_stmt, Node};
     let [sa, sb, producer, init, consumer] = f.body.stmts.get(at..at.checked_add(5)?)? else { return None };
     let (a, b) = (empty_array(sa)?, empty_array(sb)?);
     let (i, end, prod) = zero_range(producer)?;
@@ -130,21 +129,11 @@ pub fn periodic_dot(f: &HFn, at: usize) -> Option<PeriodicDot> {
     if target != total { return None; }
     let HExprKind::Arith(Arith::IntMul, x, y) = &value.kind else { return None };
     if indexed(x, j)? != a || indexed(y, j)? != b { return None; }
-    let mut escaped = false;
-    let is_array = |id| id == a || id == b;
     for (pos, stmt) in f.body.stmts.iter().enumerate() {
         if (at..at+5).contains(&pos) { continue; }
-        walk_stmt(stmt, &mut |node| {
-            escaped |= match node {
-                Node::Expr(HExpr { kind: HExprKind::Local(id), .. }) => is_array(*id),
-                Node::Expr(HExpr { kind: HExprKind::Push(p, _) | HExprKind::Pop(p) | HExprKind::Remove(p, _), .. }) => is_array(p.local),
-                Node::Stmt(HStmt { kind: HStmtKind::Assign { local, .. } | HStmtKind::Compound { local, .. }, .. }) => is_array(*local),
-                Node::Stmt(HStmt { kind: HStmtKind::PlaceSet { place, .. } | HStmtKind::PlaceCompound { place, .. }, .. }) => is_array(place.local),
-                _ => false,
-            };
-        });
+        let effects = crate::effects::summarize(stmt);
+        if effects.references(a) || effects.references(b) { return None; }
     }
-    if escaped { return None; }
     Some(PeriodicDot { end, total: *total, initial, p, q })
 }
 
