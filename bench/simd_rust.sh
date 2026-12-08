@@ -7,8 +7,8 @@ cargo build --release --quiet
 mkdir -p target/simd-rust
 out=$(mktemp -d target/simd-rust/run.XXXXXXXX)
 modes=(fastc-scalar fastc-avx2 rust-iterator rust-iterator-checked rust-native rust-native-checked rust-loop-native-checked)
-FASTC_SIMD_MAX=0 FASTC_SIMD_MASK=0 FASTC_SIMD_UNROLL=0 FASTC_SIMD_NARROW=0 FASTC_STRICT=1 FASTC_SYMBOLIC=1 FASTC_PREDICATE=0 FASTC_SIMD=0 FASTC_SIMD_WIDE=0 target/release/fastc build bench/pipeline_predicate.fc -o "$out/fastc-scalar"
-FASTC_SIMD_MAX=0 FASTC_SIMD_MASK=0 FASTC_SIMD_UNROLL=0 FASTC_SIMD_NARROW=0 FASTC_STRICT=1 FASTC_SYMBOLIC=1 FASTC_PREDICATE=0 FASTC_SIMD=1 FASTC_SIMD_WIDE=1 target/release/fastc build bench/pipeline_predicate.fc -o "$out/fastc-avx2"
+FASTC_SIMD_MAX=0 FASTC_SIMD_MASK=0 FASTC_SIMD_UNROLL=0 FASTC_SIMD_NARROW=0 FASTC_SIMD_DIRECT_TUNE=0 FASTC_PIPELINE_LAYOUT=0 FASTC_STRICT=1 FASTC_SYMBOLIC=1 FASTC_PREDICATE=0 FASTC_SIMD=0 FASTC_SIMD_WIDE=0 target/release/fastc build bench/pipeline_predicate.fc -o "$out/fastc-scalar"
+FASTC_SIMD_MAX=0 FASTC_SIMD_MASK=0 FASTC_SIMD_UNROLL=0 FASTC_SIMD_NARROW=0 FASTC_SIMD_DIRECT_TUNE=0 FASTC_PIPELINE_LAYOUT=0 FASTC_STRICT=1 FASTC_SYMBOLIC=1 FASTC_PREDICATE=0 FASTC_SIMD=1 FASTC_SIMD_WIDE=1 target/release/fastc build bench/pipeline_predicate.fc -o "$out/fastc-avx2"
 rustc -O bench/pipeline_predicate.rs -o "$out/rust-iterator"
 rustc -O -C overflow-checks=yes bench/pipeline_predicate.rs -o "$out/rust-iterator-checked"
 rustc -O -C target-cpu=native bench/pipeline_predicate.rs -o "$out/rust-native"
