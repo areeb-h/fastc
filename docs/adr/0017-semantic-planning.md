@@ -36,3 +36,7 @@ walks their indexes. Unknown operations/calls must not be treated as pure.
 Use deterministic sets and exhaustive variant matches so future HIR additions
 require a classification. First stage is observational only; no optimizer
 eligibility changes. Reuse local-reference facts in a subsequent gated change.
+
+### Effect analysis checkpoint
+
+User supplied a partial gate log after 1145464: eight Clang golden tests passed, hygiene and strict benchmark compilation reached, growth arrays 2.2–2.8x, maps 3.1–4.3x, strings 3.1x, formatting reached. Final GATE PASSED marker absent; do not record a complete gate from this excerpt alone. ADR update 8f451e7 specifies observational may-effects; 4c5e095 adds effects.rs with deterministic local read/write/definition sets and conservative allocation, failure, output, unknown-call and control flags, and a nested place-mutation test. bf52499 exports the module. No transformation consumes the new summary yet. The summary is syntactic and not path-sensitive, does not establish termination or interprocedural effects, and is not sufficient to authorize reordering. Pattern binding and catch binding definitions are not exhaustively represented; further audit needed before using definitions for liveness. Gate pending. No benchmark repetition necessary.
