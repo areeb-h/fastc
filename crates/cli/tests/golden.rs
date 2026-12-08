@@ -25,9 +25,14 @@ fn fastc(args: &[&str], strict: bool) -> Output {
 }
 
 fn fastc_with_symbolic(args: &[&str], strict: bool, symbolic: Option<&str>) -> Output {
+    fastc_with_predicate(args, strict, symbolic, "0")
+}
+
+fn fastc_with_predicate(args: &[&str], strict: bool, symbolic: Option<&str>, predicate: &str) -> Output {
     let root = root();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastc"));
     cmd.current_dir(&root)
+        .env("FASTC_PREDICATE", predicate)
         .env("FASTC_CACHE", root.join("target/fastc-test-cache"))
         .args(args);
     if strict {
@@ -805,5 +810,51 @@ fn polynomial_range_overflow() {
         assert_eq!(original.stdout, fused.stdout);
         assert_eq!(original.stderr, fused.stderr);
     }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn predicated_pipeline_reference() {
+    // Extreme rejected inputs would overflow a speculative map.
+    // The live mask must remain false through every later filter.
+    let mut source = String::from("fn calc(a: [int]) -> int {\n    return a.filter(it >= 0 and it < 100).map(it * 2 + 5).filter(it < 150).map(it * 3).reduce(7, (acc, x) => acc + x)\n}\nfn main() {\n");
+    let mut expected = String::new();
+    let mut state = 0x123456789abcdef0u64;
+    for n in 0..34 {
+        let mut values = Vec::new();
+        for i in 0..n {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            values.push(match i % 7 {
+                0 => i64::MAX,
+                1 => -i64::MAX,
+                _ => (state % 400) as i64 - 200,
+            });
+        }
+        let items = values.iter().map(i64::to_string).collect::<Vec<_>>().join(", ");
+        source.push_str(&format!("    a{n}: [int] = [{items}]\n    print(calc(a{n}))\n"));
+        let sum = 7 + values.into_iter().filter(|x| (0..100).contains(x))
+            .map(|x| x*2+5).filter(|x| *x < 150).map(|x| x*3).sum::<i64>();
+        expected.push_str(&format!("{sum}\n"));
+    }
+    source.push_str("}\n");
+    let path = root().join("target").join(format!("predicated-{}.fc", std::process::id()));
+    std::fs::write(&path, source).unwrap();
+    let rel = path.to_str().unwrap();
+    let c = fastc(&["explain-c", rel], true);
+    assert!(c.status.success(), "{}", String::from_utf8_lossy(&c.stderr));
+    assert!(String::from_utf8_lossy(&c.stdout).contains("/* predicated bounded pipeline */"));
+    for (symbolic, pred) in [("0","0"), ("1","0"), ("1","1")] {
+        for args in [vec!["run", "--debug", rel], vec!["run", rel]] {
+            let out = fastc_with_predicate(&args, true, Some(symbolic), pred);
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+        }
+    }
+    let invalid = fastc_with_predicate(&["run", rel], true, Some("1"), "invalid");
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("FASTC_PREDICATE"));
     std::fs::remove_file(path).unwrap();
 }
