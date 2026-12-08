@@ -58,10 +58,17 @@ impl Gen<'_> {
         let _ = writeln!(helper, "    {vec} accum = {{0}};\n    for (size_t j = 0; j < n; j += {lanes}) {{");
         let _ = writeln!(helper, "        {vec} x;\n        __builtin_memcpy(&x, data + j, sizeof(x));");
         let _ = writeln!(helper, "        {vec} live = {};", splat(-1, lanes));
+        let replacements = fastc_check::semantic::vector_replacements(plan);
         for (j, stage) in plan.stages.iter().enumerate() {
             let p = format!("p{j}");
             let lo = splat(stage.input.lo, lanes);
+            if !replacements[j] {
+                let _ = writeln!(helper, "#ifdef FC_SIMD_MASK\n        {vec} {p} = x; (void){p}; /* proven total physical lane */\n#else");
+            }
             let _ = writeln!(helper, "        {vec} {p} = (x & live) | ({lo} & ~live); (void){p};");
+            if !replacements[j] {
+                helper.push_str("#endif\n");
+            }
             let e = expression(&stage.lambda.body, stage.lambda.params[0], &p, lanes).expect("validated vector expression");
             match stage.op {
                 Each::Filter => { let _ = writeln!(helper, "        live &= {e};"); }
@@ -107,10 +114,19 @@ impl Gen<'_> {
         self.line(format!("fc_vec2 {x};"));
         self.line(format!("__builtin_memcpy(&{x}, ((const int64_t *){ta}->data) + {i}, sizeof({x}));"));
         self.line(format!("fc_vec2 {live} = {{-1, -1}};"));
-        for stage in &plan.stages {
+        let replacements = fastc_check::semantic::vector_replacements(plan);
+        for (stage, replace) in plan.stages.iter().zip(replacements) {
             let p = self.tmp();
             let lo = splat(stage.input.lo, 2);
+            if !replace {
+                self.line("#ifdef FC_SIMD_MASK");
+                self.line(format!("fc_vec2 {p} = {x}; (void){p}; /* proven total physical lane */"));
+                self.line("#else");
+            }
             self.line(format!("fc_vec2 {p} = ({x} & {live}) | ({lo} & ~{live}); (void){p};"));
+            if !replace {
+                self.line("#endif");
+            }
             let e = expression(&stage.lambda.body, stage.lambda.params[0], &p, 2).expect("validated vector expression");
             match stage.op {
                 Each::Filter => self.line(format!("{live} &= {e};")),
