@@ -19,6 +19,7 @@ mod each;
 mod expr;
 mod fail;
 mod facts;
+mod interval;
 mod map;
 mod matching;
 mod own;
@@ -55,6 +56,7 @@ pub fn emit(prog: &HProgram, src_path: &str) -> String {
         local_mut: Vec::new(),
         nonneg: Vec::new(),
         float_bounds: HashMap::new(),
+        int_bounds: HashMap::new(),
         counted: Vec::new(),
         trusted: Vec::new(),
         unique: Vec::new(),
@@ -134,6 +136,7 @@ struct Gen<'a> {
     nonneg: Vec<LocalId>,
     /// Bounds on immutable float locals (see `facts`).
     float_bounds: HashMap<LocalId, f64>,
+    int_bounds: HashMap<LocalId, interval::Interval>,
     /// Counters a loop copy adds to without checks (see `bounds`).
     counted: Vec<LocalId>,
     /// Indexes known to be in bounds here (see `bounds`).
