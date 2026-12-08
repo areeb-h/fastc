@@ -379,6 +379,7 @@ static inline usize fc_idx(const FcArr *a, i64 index, bool from_end, const char 
     return (usize)i;
 }
 void   fc_arr_push(FcArr **slot, const void *owned_elem);
+bool   fc_periodic_dot(i64 n, i64 p, i64 q, i64 *total);
 bool   fc_pair_distance(const FcArr *a, i64 n, i64 lo, i64 hi, i64 *total);
 void   fc_arr_reserve_range(FcArr **slot, i64 start, i64 end, bool inclusive);
 void   fc_arr_append_false(FcArr **slot, i64 start, i64 end, bool inclusive);
