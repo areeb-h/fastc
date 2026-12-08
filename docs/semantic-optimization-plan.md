@@ -50,5 +50,9 @@ Keep entry identifiers stable within each version; compaction must rebuild or re
 ## Measurement protocol
 Use identical key distributions and semantics. Test tiny maps, dense/sparse integers, random and repeated strings, collision stress, unique updates, shared updates, iteration, deletion churn, k7 and nested growth workloads. Record hardware, compiler, flags, repetitions, median and spread. Measure allocation and copied-byte counts separately from wall time. Run GCC/Clang and sanitizer gates. Do not merge unverified code.
 
+## Research progress and evidence
+
+See the [research ledger](semantic-optimization-ledger.md) for actual implementation commits, mathematical obligations, measured results, unsuccessful experiments and open validation work. Update the ledger with each optimization and keep design decisions in ADRs. The original map milestones above remain the plan, not a claim of completion.
+
 ## Initial prototype
 A standalone bounded linear-index experiment is intentionally independent of the production ABI. Integrate only after correctness and crossover measurements. Later phases remain unchecked until implemented and verified.
