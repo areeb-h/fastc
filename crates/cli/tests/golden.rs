@@ -628,3 +628,52 @@ fn runtime_periodic_pipeline_overflow() {
     }
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn signed_runtime_periodic_reference() {
+    let source = "fn calc(n: int) -> int {\n    mut a: [int] = []\n    for i in 0..n {\n        a.push(i % 5)\n    }\n    return a.map(it % 5).map(it - 3).reduce(0, (acc, x) => acc + x)\n}\nfn balanced(n: int) -> int {\n    mut a: [int] = []\n    for i in 0..n {\n        a.push(i % 5)\n    }\n    return a.map(it % 5).map(it - 2).reduce(7, (acc, x) => acc + x)\n}\nfn positive(n: int) -> int {\n    mut a: [int] = []\n    for i in 0..n {\n        a.push(i % 5)\n    }\n    return a.map(it % 5).map(it - 1).reduce(0, (acc, x) => acc + x)\n}\nfn main() {\n    for n in 0..30 {\n        print(calc(n))\n        print(balanced(n))\n        print(positive(n))\n    }\n    print(calc(-3))\n}\n";
+    let mut expected = String::new();
+    for n in 0..30 {
+        for (offset, seed) in [(3, 0), (2, 7), (1, 0)] {
+            let sum = seed + (0..n).map(|i| i % 5 - offset).sum::<i64>();
+            expected.push_str(&format!("{sum}\n"));
+        }
+    }
+    expected.push_str("0\n");
+    let path = root().join("target").join(format!("signed-periodic-{}.fc", std::process::id()));
+    std::fs::write(&path, source).unwrap();
+    let rel = path.to_str().unwrap();
+    let c = fastc(&["explain-c", rel], true);
+    assert!(c.status.success(), "{}", String::from_utf8_lossy(&c.stderr));
+    assert_eq!(String::from_utf8_lossy(&c.stdout).matches("/* signed runtime periodic pipeline */").count(), 3);
+    for flag in ["0", "1"] {
+        for args in [vec!["run", "--debug", rel], vec!["run", rel]] {
+            let out = fastc_with_symbolic(&args, true, Some(flag));
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+        }
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn signed_runtime_periodic_cancellation_overflow() {
+    let source = "fn calc(n: int) -> int {\n    mut a: [int] = []\n    for i in 0..n {\n        a.push(i % 2)\n    }\n    return a.map(it % 2).map(1 - it * 2).reduce(9223372036854775807, (acc, x) => acc + x)\n}\nfn main() {\n    print(calc(0))\n    print(calc(2))\n}\n";
+    let path = root().join("target").join(format!("signed-cancellation-{}.fc", std::process::id()));
+    std::fs::write(&path, source).unwrap();
+    let rel = path.to_str().unwrap();
+    let c = fastc(&["explain-c", rel], true);
+    assert!(c.status.success(), "{}", String::from_utf8_lossy(&c.stderr));
+    assert!(String::from_utf8_lossy(&c.stdout).contains("/* signed runtime periodic pipeline */"));
+    for args in [vec!["run", "--debug", rel], vec!["run", rel]] {
+        let original = fastc_with_symbolic(&args, true, Some("0"));
+        let fused = fastc_with_symbolic(&args, true, Some("1"));
+        assert!(!original.status.success());
+        assert!(String::from_utf8_lossy(&original.stderr).contains("overflow"));
+        assert_eq!(original.status.code(), fused.status.code());
+        assert_eq!(original.stdout, fused.stdout);
+        assert_eq!(original.stderr, fused.stderr);
+    }
+    std::fs::remove_file(path).unwrap();
+}
