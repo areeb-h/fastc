@@ -1,4 +1,6 @@
 mod model;
+mod progress;
+use progress::Progress;
 use model::{binary, Case, Expr, Op, Stage};
 use super::{root, fastc_with_direct_tune};
 use std::fmt::Write;
@@ -84,6 +86,7 @@ fn corpus() -> Vec<Case> {
 fn generated_integer_pipeline_oracle() {
     let cases = corpus();
     assert_eq!(cases.len(), 272);
+    let mut progress = Progress::new(cases.len().div_ceil(68) * MODES.len() * 2);
     // Keep each generated translation unit bounded; one source is reused
     // across the execution matrix to make failures reproducible.
     for (batch, chunk) in cases.chunks(68).enumerate() {
@@ -98,6 +101,7 @@ fn generated_integer_pipeline_oracle() {
         std::fs::write(&path, source).unwrap();
         for &mode in MODES {
             for debug in [false, true] {
+                progress.start(&format!("batch {} | {} | {}", batch + 1, mode.name, if debug { "debug" } else { "release" }));
                 let out = run(mode, debug, path.to_str().unwrap());
                 assert!(out.status.success(), "{mode:?} debug={debug} {}: {}", path.display(), String::from_utf8_lossy(&out.stderr));
                 assert!(out.stderr.is_empty(), "{mode:?} {}", String::from_utf8_lossy(&out.stderr));
@@ -106,10 +110,12 @@ fn generated_integer_pipeline_oracle() {
                     let mismatch = actual.lines().zip(expected.lines()).position(|(a,b)| a != b);
                     panic!("{} debug={debug} batch={batch} local case={mismatch:?} source={}\nexpected={expected}\nactual={actual}", mode.name, path.display());
                 }
+                progress.verified(chunk.len());
             }
         }
         std::fs::remove_file(path).unwrap();
     }
+    progress.finish();
 }
 
 #[test]
@@ -125,6 +131,7 @@ fn integer_pipeline_failure_oracle() {
         Case { values: vec![1, 1, -1], stages: vec![map(Op::Add, 0)], seed: i64::MAX - 1 },
         Case { values: vec![1, 2, 3], stages: vec![Stage::Filter(0, 3), map(Op::Mul, 2)], seed: i64::MAX - 4 },
     ];
+    let mut progress = Progress::new(cases.len() * 3 * 2);
     for (i, case) in cases.iter().enumerate() {
         let failure = case.eval().expect_err("failure corpus");
         if i == 0 { assert_eq!(failure.stage, 0); }
@@ -135,13 +142,16 @@ fn integer_pipeline_failure_oracle() {
         let expected = format!("{}:{line}: integer overflow: {}", path.file_name().unwrap().to_string_lossy(), failure.op);
         for &mode in &[MODES[0], MODES[1], MODES[7]] {
             for debug in [false, true] {
+                progress.start(&format!("failure case {} | {} | {}", i + 1, mode.name, if debug { "debug" } else { "release" }));
                 let out = run(mode, debug, path.to_str().unwrap());
                 let stderr = String::from_utf8_lossy(&out.stderr);
                 assert_eq!(out.status.code(), Some(101), "{mode:?} {}: {stderr}", path.display());
                 assert_eq!(String::from_utf8_lossy(&out.stdout), "12345\n");
                 assert!(stderr.contains(&expected), "{mode:?} {} stage={} expected={expected} got={stderr}", path.display(), failure.stage);
+                progress.verified(1);
             }
         }
         std::fs::remove_file(path).unwrap();
     }
+    progress.finish();
 }
