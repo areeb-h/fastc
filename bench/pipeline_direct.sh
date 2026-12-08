@@ -33,9 +33,14 @@ printf 'C compiler: %s\n' "$("${CC:-cc}" --version | sed -n '1p')"
 printf 'CPU flags: %s\n' "$(grep -m1 '^flags' /proc/cpuinfo 2>/dev/null || true)"
 printf 'Runs per mode: %s (includes process startup and construction)\n' "$runs"
 printf 'Output: '; cat "$out/mode-0.out"
-for flag in 0 1; do
+for flag in 0 1 2; do
     sort -n "$out/times-$flag" | awk -v mode="$flag" '{a[NR]=$1} END {
         printf "mode=%s min/median/max us=%.0f/%.1f/%.0f\n",mode,a[1],(a[int((NR+1)/2)]+a[int(NR/2)+1])/2,a[NR]
     }'
 done
+if [[ -x /usr/bin/time ]]; then
+    for flag in 0 1 2; do
+        /usr/bin/time -f "mode=$flag peak RSS KiB=%M" "$out/mode-$flag" >/dev/null
+    done
+fi
 printf 'Samples and disassembly: %s\n' "$out"
