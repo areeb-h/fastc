@@ -677,3 +677,56 @@ fn signed_runtime_periodic_cancellation_overflow() {
     }
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn virtual_range_reference() {
+    let source = "fn calc(n: int) -> int {\n    mut a: [int] = []\n    for i in 0..n {\n        a.push(i)\n    }\n    return a.filter(it >= 0 and it < 100).map(it * 2).reduce(3, (acc, x) => acc + x)\n}\nfn main() {\n    for n in 0..120 {\n        print(calc(n))\n    }\n    print(calc(-1))\n    mut squares: [int] = []\n    for i in 0..100 {\n        squares.push(i * i)\n    }\n    print(squares.filter(it < 1000).reduce(0, (acc, x) => acc + x))\n    mut escaped: [int] = []\n    for i in 0..10 {\n        escaped.push(i)\n    }\n    print(escaped.filter(it < 5).reduce(0, (acc, x) => acc + x))\n    print(escaped[0])\n}\n";
+    let mut expected = String::new();
+    for n in 0..120i64 {
+        let sum = 3 + (0..n).filter(|x| *x < 100).map(|x| x * 2).sum::<i64>();
+        expected.push_str(&format!("{sum}\n"));
+    }
+    let squares = (0..100i64).map(|x| x * x).filter(|x| *x < 1000).sum::<i64>();
+    expected.push_str(&format!("3\n{squares}\n10\n0\n"));
+    let path = root().join("target").join(format!("virtual-range-{}.fc", std::process::id()));
+    std::fs::write(&path, source).unwrap();
+    let rel = path.to_str().unwrap();
+    let c = fastc(&["explain-c", rel], true);
+    assert!(c.status.success(), "{}", String::from_utf8_lossy(&c.stderr));
+    assert_eq!(String::from_utf8_lossy(&c.stdout).matches("/* virtual range pipeline */").count(), 2);
+    for flag in ["0", "1"] {
+        for args in [vec!["run", "--debug", rel], vec!["run", rel]] {
+            let out = fastc_with_symbolic(&args, true, Some(flag));
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+        }
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn virtual_range_overflow_order() {
+    for (case, producer, marker) in [
+        ("reduce", "i", true),
+        ("producer", "i + 9223372036854775807", false),
+    ] {
+        let source = format!("fn calc(n: int) -> int {{\n    mut a: [int] = []\n    for i in 0..n {{\n        a.push({producer})\n    }}\n    return a.filter(it >= 0).reduce(9223372036854775807, (acc, x) => acc + x)\n}}\nfn main() {{\n    print(calc(3))\n}}\n");
+        let path = root().join("target").join(format!("virtual-{case}-{}.fc", std::process::id()));
+        std::fs::write(&path, source).unwrap();
+        let rel = path.to_str().unwrap();
+        let c = fastc(&["explain-c", rel], true);
+        assert!(c.status.success(), "{}", String::from_utf8_lossy(&c.stderr));
+        assert_eq!(String::from_utf8_lossy(&c.stdout).contains("/* virtual range pipeline */"), marker);
+        for args in [vec!["run", "--debug", rel], vec!["run", rel]] {
+            let original = fastc_with_symbolic(&args, true, Some("0"));
+            let fused = fastc_with_symbolic(&args, true, Some("1"));
+            assert!(!original.status.success());
+            assert!(String::from_utf8_lossy(&original.stderr).contains("overflow"));
+            assert_eq!(original.status.code(), fused.status.code());
+            assert_eq!(original.stdout, fused.stdout);
+            assert_eq!(original.stderr, fused.stderr);
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+}
