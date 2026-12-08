@@ -64,7 +64,11 @@ impl Gen<'_> {
             let param = self.names[stage.lambda.params[0]].clone();
             self.line(format!("int64_t {param} = {x}; (void){param};"));
             self.begin_frame();
+            // This fact applies only after the preceding fused stages.
+            let id = stage.lambda.params[0];
+            let previous = self.int_bounds.insert(id, stage.input);
             let v = self.expr(&stage.lambda.body);
+            self.restore_int(Some((id, previous)));
             let t = self.tmp();
             let ct = self.ctype(&stage.lambda.body.ty);
             self.line(format!("{ct} {t} = {};", v.c));
