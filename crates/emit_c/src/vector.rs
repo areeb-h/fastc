@@ -73,36 +73,72 @@ impl Gen<'_> {
     /// including inactive lanes, must fit all i32 intermediate operations.
     pub(crate) fn direct_storage_prefix(&mut self, plan: &fastc_check::semantic::PipelineReduce<'_>,
         ta: &str, i: &str, sum: &str, storage: fastc_check::analysis::IntStorage) {
-        use fastc_check::analysis::IntStorage::*;
         if !fastc_check::semantic::direct_narrow_vector(plan, storage) { return; }
-        let (physical, bytes) = match storage {
-            U8 => ("uint8_t", 16), I8 => ("int8_t", 16),
-            U16 => ("uint16_t", 32), I16 => ("int16_t", 32),
+        self.direct_storage_width(plan, ta, i, sum, storage, 16);
+        self.direct_storage_width(plan, ta, i, sum, storage, 8);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn direct_storage_width(&mut self, plan: &fastc_check::semantic::PipelineReduce<'_>,
+        ta: &str, i: &str, sum: &str, storage: fastc_check::analysis::IntStorage, lanes: usize) {
+        use fastc_check::analysis::IntStorage::*;
+        let (physical, size, suffix) = match storage {
+            U8 => ("uint8_t", 1, "epu8"), I8 => ("int8_t", 1, "epi8"),
+            U16 => ("uint16_t", 2, "epu16"), I16 => ("int16_t", 2, "epi16"),
             _ => return,
         };
-        let name = format!("fc_direct_{}", self.statics.len());
-        let guard = "#if defined(FC_SYMBOLIC) && defined(FC_SIMD) && defined(FC_SIMD_WIDE) && defined(FC_SIMD_MAX) && defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))";
-        let mut h = format!("{guard}\nstatic __attribute__((target(\"avx512f,avx512dq,avx512bw\"), noinline, unused)) int64_t {name}(const {physical} *data, size_t n) {{\n");
-        let _ = writeln!(h, "    typedef {physical} fc_storage16 __attribute__((vector_size({bytes})));");
-        h.push_str("    typedef int32_t fc_vec16 __attribute__((vector_size(64)));\n    fc_vec16 accum = {0};\n    for (size_t j = 0; n - j >= 16; j += 16) {\n        fc_storage16 raw;\n        __builtin_memcpy(&raw, data + j, sizeof(raw));\n        fc_vec16 x = __builtin_convertvector(raw, fc_vec16);\n");
-        let _ = writeln!(h, "        fc_vec16 live = {};", splat(-1, 16));
+        let (target, feature, extra, prefix) = if lanes == 16 {
+            ("avx512f,avx512dq,avx512bw", "__builtin_cpu_supports(\"avx512f\") && __builtin_cpu_supports(\"avx512dq\") && __builtin_cpu_supports(\"avx512bw\")", " && defined(FC_SIMD_MAX)", "fc_direct")
+        } else {
+            ("avx2", "__builtin_cpu_supports(\"avx2\")", "", "fc_direct_avx2")
+        };
+        let name = format!("{prefix}_{}", self.statics.len());
+        let guard = format!("#if defined(FC_SYMBOLIC) && defined(FC_SIMD) && defined(FC_SIMD_WIDE){extra} && defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))");
+        let vec = format!("fc_vec{lanes}");
+        let bytes = lanes * size;
+        let mut h = format!("{guard}\n#include <immintrin.h>\nstatic __attribute__((target(\"{target}\"), noinline, unused)) int64_t {name}(const {physical} *data, size_t n) {{\n");
+        let _ = writeln!(h, "    typedef int32_t {vec} __attribute__((vector_size({})));", lanes * 4);
+        let _ = writeln!(h, "    {vec} accum = {{0}};\n    for (size_t j = 0; n - j >= {lanes}; j += {lanes}) {{");
+        if lanes == 16 {
+            h.push_str("#ifdef FC_SIMD_DIRECT_TUNE\n");
+        }
+        let raw = if bytes == 32 { "__m256i" } else { "__m128i" };
+        let intrinsic = if lanes == 16 { "_mm512" } else { "_mm256" };
+        let _ = writeln!(h, "        {raw} raw = {{0}};\n        __builtin_memcpy(&raw, data + j, {bytes});\n        {vec} x = ({vec}){intrinsic}_cvt{suffix}_epi32(raw);");
+        if lanes == 16 {
+            let _ = writeln!(h, "#else\n        typedef {physical} fc_storage16 __attribute__((vector_size({bytes})));\n        fc_storage16 raw;\n        __builtin_memcpy(&raw, data + j, sizeof(raw));\n        {vec} x = __builtin_convertvector(raw, {vec});\n#endif");
+        }
+        let _ = writeln!(h, "        {vec} live = {};", splat(-1, lanes));
         for stage in &plan.stages {
-            let e = expression(&stage.lambda.body, stage.lambda.params[0], "x", 16).expect("validated direct narrow expression");
+            let e = expression(&stage.lambda.body, stage.lambda.params[0], "x", lanes).expect("validated direct narrow expression");
             match stage.op {
                 Each::Filter => { let _ = writeln!(h, "        live &= {e};"); }
                 Each::Map => { let _ = writeln!(h, "        x = {e};"); }
                 _ => unreachable!(),
             }
         }
-        let horizontal = (0..16).map(|j| format!("(int64_t)accum[{j}]")).collect::<Vec<_>>().join(" + ");
-        let _ = writeln!(h, "        accum += x & live;\n    }}\n    return {horizontal};\n}}\n#endif");
+        h.push_str("        accum += x & live;\n    }\n");
+        if lanes == 16 {
+            h.push_str("#ifdef FC_SIMD_DIRECT_TUNE\n");
+        }
+        // Butterfly reduction: each sum combines disjoint lane subsets.
+        for step in (0..lanes.trailing_zeros()).rev().map(|b| 1usize << b) {
+            let indices = (0..lanes).map(|j| (j ^ step).to_string()).collect::<Vec<_>>().join(", ");
+            let _ = writeln!(h, "    accum += __builtin_shufflevector(accum, accum, {indices});");
+        }
+        h.push_str("    return (int64_t)accum[0];\n");
+        if lanes == 16 {
+            let horizontal = (0..16).map(|j| format!("(int64_t)accum[{j}]")).collect::<Vec<_>>().join(" + ");
+            let _ = writeln!(h, "#else\n    return {horizontal};\n#endif");
+        }
+        h.push_str("}\n#endif\n");
         self.statics.push_str(&h);
-        self.line(guard);
-        self.line(format!("if ({ta}->len - {i} >= 16 && __builtin_cpu_supports(\"avx512f\") && __builtin_cpu_supports(\"avx512dq\") && __builtin_cpu_supports(\"avx512bw\")) {{ /* direct narrow storage vector pipeline */"));
+        self.line(&guard);
+        self.line(format!("if ({ta}->len - {i} >= {lanes} && {feature}) {{ /* direct narrow storage vector pipeline */"));
         self.indent += 1;
         let count = self.tmp();
         self.line(format!("size_t {count} = {ta}->len - {i};"));
-        self.line(format!("{count} -= {count} % 16;"));
+        self.line(format!("{count} -= {count} % {lanes};"));
         self.line(format!("{sum} += (int32_t){name}(((const {physical} *){ta}->data) + {i}, {count});"));
         self.line(format!("{i} += {count};"));
         self.indent -= 1;
