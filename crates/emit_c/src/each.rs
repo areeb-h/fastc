@@ -130,6 +130,57 @@ impl Gen<'_> {
         &mut self, plan: &fastc_check::semantic::PipelineReduce<'_>,
         l: &HLambda, x: &str, result: &str, native: Option<(&str, &str)>,
     ) {
+        if let Some((ct, sum)) = native {
+            if plan.stages.iter().any(|stage| stage.op == Each::Filter) {
+                self.line("#ifdef FC_PREDICATE");
+                self.predicated_element(plan, x, ct, sum);
+                self.line("#else");
+                self.branching_element(plan, l, x, result, native);
+                self.line("#endif");
+                return;
+            }
+        }
+        self.branching_element(plan, l, x, result, native);
+    }
+
+    fn predicated_element(&mut self, plan: &fastc_check::semantic::PipelineReduce<'_>,
+        x: &str, ct: &str, sum: &str) {
+        let live = self.tmp();
+        self.line(format!("bool {live} = true; /* predicated bounded pipeline */"));
+        for stage in &plan.stages {
+            self.line("{");
+            self.indent += 1;
+            let id = stage.lambda.params[0];
+            let param = self.names[id].clone();
+            let lo = match stage.input.lo {
+                i64::MIN => "INT64_MIN".to_owned(),
+                v if v < 0 => format!("-INT64_C({})", -v),
+                v => format!("INT64_C({v})"),
+            };
+            // An inactive lane must still satisfy the input proof before
+            // native arithmetic is evaluated, including narrowing casts.
+            self.line(format!("int64_t {param} = {live} ? {x} : {lo}; (void){param};"));
+            self.begin_frame();
+            let previous = self.int_bounds.insert(id, stage.input);
+            let v = self.expr(&stage.lambda.body);
+            self.restore_int(Some((id, previous)));
+            let t = self.tmp();
+            let ty = self.ctype(&stage.lambda.body.ty);
+            self.line(format!("{ty} {t} = {};", v.c));
+            self.end_frame();
+            match stage.op {
+                Each::Filter => self.line(format!("{live} = {live} & {t};")),
+                Each::Map => self.line(format!("{x} = {t};")),
+                _ => unreachable!(),
+            }
+            self.indent -= 1;
+            self.line("}");
+        }
+        self.line(format!("{sum} += ({ct})({live} ? {x} : 0);"));
+    }
+
+    fn branching_element(&mut self, plan: &fastc_check::semantic::PipelineReduce<'_>,
+        l: &HLambda, x: &str, result: &str, native: Option<(&str, &str)>) {
         for stage in &plan.stages {
             self.line("{");
             self.indent += 1;
