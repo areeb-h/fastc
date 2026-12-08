@@ -11,8 +11,8 @@ distinct states.
 | Work | Status | Acceptance evidence |
 |---|---|---|
 | Baseline SSE2 packed arithmetic, two i64 lanes | Validated, opt-in | 98734e9 gate, 1.53053x benchmark, verified packed hot loop |
-| Packed signed i64 comparisons | AVX2 correctness/performance validated; assembly pending | Actual vpcmpgtq/equivalent packed instructions in eligible hot loop |
-| 256-bit four-lane execution | Correctness/performance validated (3.276x); assembly pending | GCC/Clang gate, independent oracle, matched baseline timing, assembly |
+| Packed signed i64 comparisons | Validated on x86-64 GCC | Actual vpcmpgtq/equivalent packed instructions in eligible hot loop |
+| 256-bit four-lane execution | Validated (3.276x), packed hot loop | GCC/Clang gate, independent oracle, matched baseline timing, assembly |
 | CPU feature detection | Implemented; gate passed on AVX2 host | AVX2 dispatch engagement and non-AVX2 fallback test |
 | Portable scalar/baseline fallback | Implemented; wider dispatch unverified | Disable wide mode, test CPU without AVX2 and non-x86 builds |
 | Multiple independent vector accumulators | Planned | Lane-subset overflow proof, odd lengths, throughput benchmark |
@@ -37,7 +37,7 @@ Goal: ordinary release builds select eligible optimizations automatically.
 Experimental flags remain test controls during research, not a permanent
 developer requirement. Existing defaults are unchanged by this document.
 
-- [ ] Validate AVX2 gate, actual dispatch/instructions and performance.
+- [x] Validate AVX2 gate, actual dispatch/instructions and performance on AVX2 host.
 - [ ] Establish independent reference semantics and generated differential tests.
 - [ ] Audit exact failure order, overflow, ownership, aliasing, and allocation
   exhaustion semantics; decide resource-failure policy in an ADR.
@@ -60,3 +60,7 @@ claim follows from the existing benchmarks.
 ### AVX2 validation and benchmark checkpoint
 
 User gate at 88521b7aa218b584c0e899b06c5f23227021208a passed all 10 stages in 33s: native 530, sanitized 528, GCC and Clang golden 25 each, unit suites 10/3/8, strict build, Clippy, hygiene, benchmark builds and formatting. Growth arrays 2.2–2.8x, maps 3.1–4.9x, strings 3.0–3.1x. WSL2 Linux 6.18.58.1 x86_64, GCC 13.3.0, 30 alternating runs per mode, symbolic and baseline SIMD on, predication off. Output 2700289920 in both modes matches independent oracle. Wide off min/median/max 69437/71334/76534 us; wide on 20577/21774.5/28687 us; median ratio 3.27603x, latency reduction 69.4753%. Historical scalar median 108357.5 us at 98734e9 gives approximately 4.976x across sessions, not a matched three-way comparison. Includes startup and construction. CPU flags show AVX2 and AVX512F/DQ/BW/VL among others. Samples and disassembly user-local target/wide-simd-bench/run.3vVrrwPr. Packed comparisons and actual dispatch still require hot-helper assembly verification; unsupported-CPU fallback and ARM native execution remain untested. No defaults changed. AVX-512 is feasible for a controlled experiment on this host, but not assumed faster. Next inspect wide helper and dispatch; then prioritize mask simplification, accumulators and measured wider-vector extensions under existing safety proofs.
+
+### AVX2 native instruction verification
+
+User-supplied disassembly of 88521b7 mode-1, target/wide-simd-bench/run.3vVrrwPr: fc_wide_0 at 2d50; hot loop 2d78–2dc5 loads 32 bytes with vmovdqu, advances index by four, uses vpcmpgtq at 2d81/2d86/2da2 for signed comparisons, vpand and vpblendvb for masks and safe operands, vpsllq/vpaddq for affine transforms, vpaddq at 2dbe for packed accumulation. Only loop-control conditional branch in hot loop. Horizontal reduction uses vpsrldq, vextracti128 and vpaddq at 2dc7–2ddf, then vmovq/vzeroupper/ret. Confirms generated AVX2 kernel with packed comparisons and no per-element scalar comparisons. Together with prior gate, matching output and 3.276x measured gain over SSE2, validates AVX2 on tested x86-64 GCC host. Dispatch call-site disassembly and non-AVX2 hardware fallback not independently inspected; do not claim cross-platform validation. Next AVX-512 controlled comparison, mask elimination and independent accumulators; all remain experimental pending graduation. Documentation only.
