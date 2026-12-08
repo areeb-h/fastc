@@ -1,6 +1,6 @@
 # ADR 0015: Guarded symbolic integer pair reductions
 
-Status: Proposed; experimental opt-in implementation, pending validation.
+Status: Proposed; experimental opt-in implementation, initial integration gate and benchmark passed.
 Date: 2026-12-09. Builds on ADR 0012 and 0014.
 
 ## Decision under evaluation
@@ -57,4 +57,8 @@ separate benchmark. The default compiler retains quadratic execution. Experiment
 
 Matcher and independent model passed their gates. The experimental backend emits a conditional C path, compiled only with FC_SYMBOLIC (selected by FASTC_SYMBOLIC=1). The cache includes the C flags; unknown flag values fail. Runtime helper checks n, length, known descriptor, domain membership, profitability and accumulator room, then uses fixed 4096-bin scratch. It limits n to UINT32_MAX and the increment to INT64_MAX, a stricter sufficient bound than the proposed widened proof. Unsigned pair count, gap products and sum fit under those guards. No heap allocation or additional allocation-failure panic; fixed 32 KiB stack scratch is an experimental tradeoff, not yet evaluated on small-stack targets. Failed guards leave the accumulator unchanged. n<=1 is a successful no-op since original inner loops read nothing. Default-off preserves the quadratic baseline. 
 
-Integration tests compare on/off under debug and release, assert emitted guard presence, and use an independent Rust reference. Run `bash scripts/gate.sh` then `bash bench/symbolic.sh` for alternating same-source comparisons. This script does not overwrite cached quadratic baselines; timing includes process launch. Matched C/Rust/Go histogram competitors and direct runtime fallback tests remain pending. No measured symbolic speedup yet.
+Integration tests compare on/off under debug and release, assert emitted guard presence, and use an independent Rust reference. Run `bash scripts/gate.sh` then `bash bench/symbolic.sh` for alternating same-source comparisons. This script does not overwrite cached quadratic baselines; timing includes process launch. Matched C/Rust/Go histogram competitors and direct runtime fallback tests remain pending. Measured symbolic speedup: see validation checkpoint below.
+
+## Measured validation checkpoint
+
+At ec55fa5838d81f7f8d90ec409f999f6594c022b6 the user reported a full passing gate (seven Clang golden tests) and 100 alternating runs per mode. Linux 6.18.58.1-microsoft-standard-WSL2 x86_64; cc Ubuntu GCC 13.3.0-6ubuntu2~24.04.1. Output in both modes: 37499962500. Off min/median/max 9224/9381.5/11112 us; on 603/649/996 us. Median ratio 14.46x, reduction 93.08%. Includes process startup. This demonstrates algorithm substitution, not a language-vs-language same-algorithm speedup. CPU model and resource measurements remain missing. Direct runtime fallback tests added in 0c27577; not yet gate-validated. Keep opt-in until stack budget and fallback validation are complete.
