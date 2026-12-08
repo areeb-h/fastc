@@ -243,3 +243,31 @@ fn narrow_storage_reference() {
     }
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn construction_reference() {
+    let mut source = String::from("fn main() {\n");
+    let mut expected = String::new();
+    for (case, (lo, hi, inclusive)) in [(0i64, 100i64, false), (3, 19, true), (-20, 20, false), (5, 5, false), (5, 5, true), (9, 2, true)].into_iter().enumerate() {
+        let range = if inclusive { "..=" } else { ".." };
+        source.push_str(&format!("    mut a{case}: [int] = [42]\n    for i in {lo}{range}{hi} {{\n        a{case}.push(i % 17)\n    }}\n"));
+        let end = hi + i64::from(inclusive);
+        let values = std::iter::once(42).chain((lo..end).map(|i| i.rem_euclid(17)));
+        for (i, value) in values.enumerate() {
+            source.push_str(&format!("    print(a{case}[{i}])\n"));
+            expected.push_str(&format!("{value}\n"));
+        }
+    }
+    source.push_str("    mut flags: [bool] = [true]\n    saved = flags\n    for _ in 0..=3 {\n        flags.push(false)\n    }\n    print(saved[0], flags[0], flags[4])\n}\n");
+    expected.push_str("true true false\n");
+    let path = root().join("target").join(format!("construction-reference-{}.fc", std::process::id()));
+    std::fs::write(&path, source).unwrap();
+    let rel = path.to_str().unwrap();
+    for args in [vec!["run", "--debug", rel], vec!["run", rel]] {
+        let out = fastc(&args, true);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+    }
+    std::fs::remove_file(path).unwrap();
+}
