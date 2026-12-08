@@ -213,6 +213,42 @@ void fc_arr_reserve_range(FcArr **slot, i64 start, i64 end, bool inclusive) {
     a->cap = cap;
 }
 
+/* Guarded gap-count reduction. A failed guard never modifies total. */
+bool fc_pair_distance(const FcArr *a, i64 n, i64 lo, i64 hi, i64 *total) {
+    if (n <= 1) return true;
+    if ((u64)n > a->len || (u64)n > UINT32_MAX || hi < lo) return false;
+    u64 span = (u64)hi - (u64)lo;
+    if (span >= 4096) return false;
+    u64 count = (u64)n, pairs = count * (count - 1) / 2;
+    u64 room = (u64)INT64_MAX - (u64)*total;
+    if (pairs <= count + span + 1) return false;
+    if (span && (pairs > room / span || pairs > (u64)INT64_MAX / span)) return false;
+    const FcType *et = a->et;
+    if (et != &fc_t_int && et != &fc_t_byte && et != &fc_t_i8 &&
+        et != &fc_t_u16 && et != &fc_t_i16 && et != &fc_t_u32 && et != &fc_t_i32)
+        return false;
+    u64 bins[4096] = {0};
+    for (usize i = 0; i < (usize)n; i++) {
+        i64 x;
+        if (et == &fc_t_int) x = ((const i64 *)a->data)[i];
+        else if (et == &fc_t_byte) x = ((const uint8_t *)a->data)[i];
+        else if (et == &fc_t_i8) x = ((const int8_t *)a->data)[i];
+        else if (et == &fc_t_u16) x = ((const uint16_t *)a->data)[i];
+        else if (et == &fc_t_i16) x = ((const int16_t *)a->data)[i];
+        else if (et == &fc_t_u32) x = ((const uint32_t *)a->data)[i];
+        else x = ((const int32_t *)a->data)[i];
+        if (x < lo || x > hi) return false;
+        bins[(u64)x - (u64)lo]++;
+    }
+    u64 prefix = 0, sum = 0;
+    for (usize i = 0; i < span; i++) {
+        prefix += bins[i];
+        sum += prefix * (count - prefix);
+    }
+    *total += (i64)sum;
+    return true;
+}
+
 /* Bulk append of false to a logical boolean array. */
 void fc_arr_append_false(FcArr **slot, i64 start, i64 end, bool inclusive) {
     if (inclusive ? start > end : start >= end) return;
