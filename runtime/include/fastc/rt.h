@@ -437,6 +437,8 @@ const void *fc_map_find(const FcMap *m, const void *key); /* the value, or NULL 
 const void *fc_map_get_or_panic(const FcMap *m, const void *key, const char *f, int l);
 void  *fc_map_at(FcMap **slot, const void *key, const char *f, int l); /* m[k] as a place */
 void   fc_map_set(FcMap **slot, const void *key, const void *owned_value, const char *f, int l);
+/* Only for maps whose value descriptor is int. */
+void   fc_map_accumulate_int(FcMap **slot, const void *key, i64 fallback, i64 delta, const char *f, int l);
 bool   fc_map_get(const FcMap *m, const void *key, void *out);       /* out: an owned copy */
 bool   fc_map_contains(const FcMap *m, const void *key);
 bool   fc_map_remove(FcMap **slot, const void *key, void *out);      /* out: the owned value */
