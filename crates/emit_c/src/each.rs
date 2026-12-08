@@ -16,6 +16,75 @@ impl Gen<'_> {
     }
 
     pub(crate) fn each(&mut self, op: Each, arr: &HExpr, init: Option<&HExpr>, l: &HLambda, ty: &Ty) -> V {
+        if op == Each::Reduce && ty == &Ty::Int {
+            if let Some(plan) = init.and_then(|v| fastc_check::semantic::filter_reduce(arr, v, l)) {
+                if let HExprKind::Local(id) = plan.source.kind {
+                    if self.narrow_type(id).is_none() {
+                        return self.fused_filter_reduce(arr, init.unwrap(), l, plan);
+                    }
+                }
+            }
+        }
+        self.each_materialized(op, arr, init, l, ty)
+    }
+
+    fn fused_filter_reduce(
+        &mut self, arr: &HExpr, init: &HExpr, l: &HLambda,
+        plan: fastc_check::semantic::FilterReduce<'_>,
+    ) -> V {
+        let result = self.tmp();
+        self.line(format!("int64_t {result};"));
+        self.line("#ifdef FC_SYMBOLIC");
+        self.line("{ /* fused filter-reduce */");
+        self.indent += 1;
+        let a = self.expr(plan.source);
+        let ta = self.tmp();
+        self.line(format!("FcArr *{ta} = {};", a.c));
+        let initial = self.expr(init);
+        self.line(format!("{result} = {};", initial.c));
+        let i = self.tmp();
+        let x = self.names[plan.predicate.params[0]].clone();
+        self.line(format!("for (size_t {i} = 0; {i} < {ta}->len; {i}++) {{"));
+        self.indent += 1;
+        self.line(format!("int64_t {x} = ((const int64_t *){ta}->data)[{i}]; (void){x};"));
+        self.begin_frame();
+        let pred = self.expr(&plan.predicate.body);
+        let keep = self.tmp();
+        self.line(format!("bool {keep} = {};", pred.c));
+        self.end_frame();
+        self.line(format!("if ({keep}) {{"));
+        self.indent += 1;
+        let acc = self.names[l.params[0]].clone();
+        let item = self.names[l.params[1]].clone();
+        self.line(format!("int64_t {acc} = {result};"));
+        self.line(format!("int64_t {item} = {x};"));
+        self.begin_frame();
+        let v = self.expr(&l.body);
+        self.line(format!("{result} = {};", v.c));
+        self.end_frame();
+        self.indent -= 1;
+        self.line("}");
+        self.indent -= 1;
+        self.line("}");
+        self.indent -= 1;
+        self.line("}");
+        self.line("#else");
+        // Materialized temporaries remain in the surrounding frame, but
+        // their declarations and releases must be compiled only in this arm.
+        // Since the result is scalar, finish that frame inside the arm.
+        self.line("{");
+        self.indent += 1;
+        self.begin_frame();
+        let v = self.each_materialized(Each::Reduce, arr, Some(init), l, &Ty::Int);
+        self.line(format!("{result} = {};", v.c));
+        self.end_frame();
+        self.indent -= 1;
+        self.line("}");
+        self.line("#endif");
+        V::plain(result)
+    }
+
+    fn each_materialized(&mut self, op: Each, arr: &HExpr, init: Option<&HExpr>, l: &HLambda, ty: &Ty) -> V {
         let Ty::Array(elem) = &arr.ty else { unreachable!() };
         let et = self.ctype(elem);
         let a = self.expr(arr);
