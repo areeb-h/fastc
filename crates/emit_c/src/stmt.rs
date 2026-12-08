@@ -122,6 +122,37 @@ impl Gen<'_> {
                 self.line("}");
                 self.line("#else");
             }
+            PeriodicPipeline::Signed(p) => {
+                let n = self.names[p.end].clone();
+                let k = p.tails.len();
+                let table = self.tmp();
+                self.line(format!("static const uint64_t {table}[][3] = {{"));
+                self.indent += 1;
+                for r in 0..k {
+                    let tail = p.tails[r] as u64;
+                    let max = p.max_counts[r];
+                    let zero = u8::from(p.zero_safe[r]);
+                    self.line(format!("{{UINT64_C({tail}), UINT64_C({max}), UINT64_C({zero})}},"));
+                }
+                self.indent -= 1;
+                self.line("};");
+                let count = self.tmp();
+                let q = self.tmp();
+                let r = self.tmp();
+                self.line(format!("uint64_t {count} = {n} > 0 ? (uint64_t){n} : UINT64_C(0);"));
+                self.line(format!("uint64_t {q} = {count} / UINT64_C({k});"));
+                self.line(format!("size_t {r} = (size_t)({count} % UINT64_C({k}));"));
+                self.line(format!("if ({q} == 0 ? {table}[{r}][2] != 0 : {q} <= {table}[{r}][1]) {{ /* signed runtime periodic pipeline */"));
+                self.indent += 1;
+                let bits = self.tmp();
+                let result = self.tmp();
+                self.line(format!("uint64_t {bits} = UINT64_C({}) + {q} * UINT64_C({}) + {table}[{r}][0];", p.seed as u64, p.sum as u64));
+                self.line(format!("int64_t {result} = {bits} <= (uint64_t)INT64_MAX ? (int64_t){bits} : INT64_MIN + (int64_t)({bits} - (UINT64_C(1) << 63));"));
+                self.periodic_consume_temp(consumer, result);
+                self.indent -= 1;
+                self.line("} else");
+                self.line("#endif");
+            }
             PeriodicPipeline::Runtime(p) => {
                 let n = self.names[p.end].clone();
                 let k = p.prefix.len() - 1;
@@ -154,16 +185,7 @@ impl Gen<'_> {
                 let result = self.tmp();
                 let delta = if sum == 0 { tail } else { format!("{q} * UINT64_C({sum}) + {tail}") };
                 self.line(format!("int64_t {result} = (int64_t)(UINT64_C({}) + {delta});", p.seed));
-                // A temporary scalar binding lets the normal print/return
-                // lowering preserve formatting, source locations and cleanup.
-                let id = self.names.len();
-                self.names.push(result);
-                self.local_tys.push(Ty::Int);
-                self.local_mut.push(false);
-                self.periodic_consume(consumer, HExprKind::Local(id));
-                self.names.pop();
-                self.local_tys.pop();
-                self.local_mut.pop();
+                self.periodic_consume_temp(consumer, result);
                 self.indent -= 1;
                 self.line("} else");
                 self.line("#endif");
@@ -180,6 +202,19 @@ impl Gen<'_> {
         if matches!(plan, PeriodicPipeline::Constant(_)) {
             self.line("#endif");
         }
+    }
+
+    // A temporary scalar binding lets normal print/return lowering
+    // preserve formatting, source locations and cleanup.
+    fn periodic_consume_temp(&mut self, consumer: &HStmt, result: String) {
+        let id = self.names.len();
+        self.names.push(result);
+        self.local_tys.push(Ty::Int);
+        self.local_mut.push(false);
+        self.periodic_consume(consumer, HExprKind::Local(id));
+        self.names.pop();
+        self.local_tys.pop();
+        self.local_mut.pop();
     }
 
     fn periodic_consume(&mut self, consumer: &HStmt, kind: HExprKind) {
