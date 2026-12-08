@@ -34,6 +34,9 @@ impl Gen<'_> {
     ) -> V {
         let result = self.tmp();
         self.line(format!("int64_t {result};"));
+        let slot = self.tmp();
+        self.line(format!("FcArr *{slot} = NULL;"));
+        self.pend(&slot, &arr.ty);
         self.line("#ifdef FC_SYMBOLIC");
         self.line("{ /* fused filter-reduce */");
         self.indent += 1;
@@ -69,15 +72,15 @@ impl Gen<'_> {
         self.indent -= 1;
         self.line("}");
         self.line("#else");
-        // Materialized temporaries remain in the surrounding frame, but
-        // their declarations and releases must be compiled only in this arm.
-        // Since the result is scalar, finish that frame inside the arm.
+        // Transfer the materialized filter into the nullable slot in the
+        // original expression frame. Ordinary cleanup retains its lifetime.
         self.line("{");
         self.indent += 1;
-        self.begin_frame();
-        let v = self.each_materialized(Each::Reduce, arr, Some(init), l, &Ty::Int);
+        let filtered = self.expr(arr);
+        let owned = self.take(filtered, &arr.ty);
+        self.line(format!("{slot} = {owned};"));
+        let v = self.each_from_value(Each::Reduce, &arr.ty, V::plain(slot), Some(init), l, &Ty::Int);
         self.line(format!("{result} = {};", v.c));
-        self.end_frame();
         self.indent -= 1;
         self.line("}");
         self.line("#endif");
@@ -85,9 +88,13 @@ impl Gen<'_> {
     }
 
     fn each_materialized(&mut self, op: Each, arr: &HExpr, init: Option<&HExpr>, l: &HLambda, ty: &Ty) -> V {
-        let Ty::Array(elem) = &arr.ty else { unreachable!() };
-        let et = self.ctype(elem);
         let a = self.expr(arr);
+        self.each_from_value(op, &arr.ty, a, init, l, ty)
+    }
+
+    fn each_from_value(&mut self, op: Each, arr_ty: &Ty, a: V, init: Option<&HExpr>, l: &HLambda, ty: &Ty) -> V {
+        let Ty::Array(elem) = arr_ty else { unreachable!() };
+        let et = self.ctype(elem);
         let ta = self.tmp();
         self.line(format!("FcArr *{ta} = {};", a.c));
         let key = match op {
