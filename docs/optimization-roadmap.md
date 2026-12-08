@@ -23,7 +23,7 @@ distinct states.
 | Virtual-range SIMD | Planned | Independent induction/producer bounds, exact tail and guard fallback |
 | General vector expression coverage | Planned | Explicit totality proof for new operations; no speculative divide/modulo |
 | Horizontal reduction and helper deduplication | Planned | Preserve seed once and whole-sum proof; measure instruction/code-size benefit |
-| Narrow physical array vector loads | Correctness/performance validated; native assembly pending | Validate signed/unsigned layout conversion and tail bounds |
+| Narrow physical array vector loads | Validated on tested x86-64 GCC host | Validate signed/unsigned layout conversion and tail bounds |
 | Isolated hot-loop measurements | Planned | Separate construction/startup, CPU time, RSS, page faults, repeatable inputs |
 
 Relevant specifications: [ADR 0022](adr/0022-predicated-pipelines.md),
@@ -126,3 +126,7 @@ User explain-c at a9c66b7 confirms fc_arr_new(&fc_t_i16,0), checked int16_t push
 ### Direct narrow storage SIMD validation
 
 User gate at 5b58aeca4acc9d49f7fe390ed7797fc9888c73df passed 10/10 stages in 47s: runtime 530/530, sanitizer 528/528, GCC/Clang integration 26/26 each, compiler suites 12/3/8. Growth arrays 2.0–2.3x, maps 3.2–4.8x, strings 3.1x. WSL2 Linux 6.18.58.1 x86_64 GCC 13.3.0, 30 rotated runs per mode, same local workload, independent oracle 2700289920. Full-width SIMD min/median/max us 17216/18700/25449, narrow scalar 103457/109566/112571, direct narrow SIMD 14074/15028.5/16001. Direct vs full-width median ratio 1.24430x, latency reduction 19.6337%; direct vs narrow scalar 7.29055x. Direct maximum below full-width minimum in observed samples. Separate single-run peak RSS KiB 34272/9672/9692 respectively, direct vs full-width reduction 71.7204%. User-local raw timing and assembly target/direct-simd-bench/run.CgnvOZHB. Includes construction/startup; RSS is whole-process, not array-only. Current local i16 workload differs in function structure from earlier cross-function Rust comparison, so no matched Rust claim. Direct helper packed widening and dword instructions still require inspection. Dedicated proof rejection, complete tails, unsupported CPU fallback and ARM execution outstanding. Next native verification and narrow AVX2 portability, then graduation. No production/default changes in this checkpoint.
+
+### Direct narrow SIMD native verification
+
+User disassembly of 5b58aec mode-2 at target/direct-simd-bench/run.CgnvOZHB confirms fc_direct_0 hot loop 2a58–2aaa, advancing 32 bytes per iteration for sixteen signed i16 elements. vmovdqu16, two vpmovsxwd, vextracti128 and vinserti64x4 form sixteen i32 lanes; vpcmpled/vpcmpnltd refine k1, vpslld/vpaddd implement affine arithmetic, vpmulld{k1}{z} masks rejected elements, vpaddd accumulates. Only loop-control branch. GCC uses split widening rather than a single ZMM widening load, and scalar lane extraction/sign extension/addition in horizontal reduction starting 2aac. Next evaluate explicit widening intrinsics and packed horizontal reduction under existing whole-sum proof, plus narrow AVX2 fallback. Horizontal i32 subset sums are safe only under current nonnegative bounded i32 arm. No new performance claim, defaults unchanged. Full gate and matched timing/RSS evidence already recorded. Unsupported CPU fallback and ARM execution remain untested.
