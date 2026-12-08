@@ -403,3 +403,26 @@ fn fused_filter_reduce_reference() {
     }
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn fused_filter_reduce_overflow_equivalence() {
+    // Both programs overflow on the second selected value, even though
+    // a later negative value would make the mathematical sum fit.
+    let source = "fn main() {\n    a = [9223372036854775807, 1, -1]\n    print(a.filter(it != 0).reduce(0, (acc, x) => acc + x))\n}\n";
+    let path = root().join("target").join(format!("fusion-overflow-{}.fc", std::process::id()));
+    std::fs::write(&path, source).unwrap();
+    let rel = path.to_str().unwrap();
+    let emitted = fastc(&["explain-c", rel], true);
+    assert!(emitted.status.success(), "{}", String::from_utf8_lossy(&emitted.stderr));
+    assert!(String::from_utf8_lossy(&emitted.stdout).contains("/* fused filter-reduce */"));
+    for args in [vec!["run", "--debug", rel], vec!["run", rel]] {
+        let original = fastc_with_symbolic(&args, true, Some("0"));
+        let fused = fastc_with_symbolic(&args, true, Some("1"));
+        assert!(!original.status.success(), "expected checked overflow");
+        assert!(String::from_utf8_lossy(&original.stderr).contains("overflow"));
+        assert_eq!(original.status.code(), fused.status.code());
+        assert_eq!(original.stdout, fused.stdout);
+        assert_eq!(original.stderr, fused.stderr);
+    }
+    std::fs::remove_file(path).unwrap();
+}
