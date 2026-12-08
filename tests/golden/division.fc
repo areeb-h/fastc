@@ -12,6 +12,9 @@ fn main() {
     b: byte = 250
     print(b // 7, b % 7)
     print(9007199254740993 / 1, (2.9).to_int(), (-2.9).to_int())
+    minimum = -9223372036854775807 - 1
+    print(-1 % minimum, minimum % minimum, 1 % minimum)
+    print(-1 // minimum, minimum // minimum, 1 // minimum)
     nan = zero() / zero()
     print(nan == nan, nan != nan)
 }
