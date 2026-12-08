@@ -17,9 +17,9 @@ All terms are nonnegative and both modulo operations are defined.
 Use unsigned arithmetic within proven bounds, then signed final addition.
 
 Emit a guarded region before the array declarations, with the original
-five statements in a private cleanup scope on failure. Declare the final
-accumulator outside the guard; original arrays have no subsequent use.
-Keep original computations in default builds (FASTC_SYMBOLIC=0); see lifetime limitation below.
+original computation in a guarded branch on failure. Declare the final
+accumulator and nullable array slots in the enclosing scope; original arrays have no subsequent use. Keep ordinary scope cleanup.
+Keep original computations in default builds (FASTC_SYMBOLIC=0); see historical lifetime limitation and correction below.
 Eliminated allocations can change resource exhaustion behavior; this is
 an explicitly unresolved experimental semantic policy, not strict
 equivalence in the presence of allocation failure. No default promotion.
@@ -42,3 +42,7 @@ Important limitation: the emitter currently places the original array declaratio
 ### Exact overflow-guard correction
 
 The gate at ed8caef stopped at the ordinary C runtime test: 527 checks, one failure (test_main.c:632). The original conservative bound n*(p-1)*(q-1) was 2 for n=p=q=2, but the exact increment was 1, so the guard rejected a valid final INT64_MAX result. The test required successful optimization rather than safe fallback. This is not an incorrect computed value or undefined behavior; it exposed avoidable rejection. Commit f0534a2 replaces the loose precheck with an exact post-scan division guard: period and tail sums are bounded below 2^48, then check tail <= room and full <= (room-tail)/sum before multiplying. room is capped at INT64_MAX to preserve representable signed increment. Nonnegative terms ensure intermediate accumulation cannot overflow when final addition fits. Commit a60552a adds true overflow rejection, huge safe n, and maximal-period overflow cases. The new full gate has not run. Earlier 0.7785 ms measurement belongs to the prior implementation; rerun focused symbolic dot only after validation if updated timing is required. No default promotion or change to allocation lifetime policy.
+
+### Lifetime correction checkpoint
+
+User reported full gate passed at ac66cad: native runtime 530 checks, sanitizer runtime 528 checks, zero failures; eight GCC and eight Clang golden tests; warnings, clippy, strict compilation, hygiene and growth passed. Exact overflow correction is validated. Growth ratios arrays 1.4–2.3x, maps 3.2–4.6x, strings 3.0–3.1x. Commit 036e18a moves virtual-array pointer slots into the original function scope, initializes them to NULL, allocates only in the original computation branch, and registers ordinary scope cleanup for both paths. This restores original allocation lifetime when disabled or rejected; accepted optimization releases null pointers safely. Scalar constant initialization still moves earlier, and resource exhaustion equivalence for successful elimination remains unresolved. Commit 3f5ca07 extends generated-C assertions for original-scope cleanup. New changes await gate. No benchmark repetition necessary for this validation stage.
