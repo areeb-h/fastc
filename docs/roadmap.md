@@ -132,7 +132,7 @@ copy-on-write is broken; k7 runs at ~1.47× C with C's 2.2 MB peak
 
 ## Phase 2A: semantic optimization and adaptive collections
 
-[ADR 0014](adr/0014-semantic-optimization.md) and the [implementation plan](semantic-optimization-plan.md) define an experimental track: tiny indexes, fused updates, domain compression, persistent pages, frozen maps and semantic MIR. Existing semantics and the web-service goal remain unchanged. Each experiment must pass correctness and benchmark gates before promotion; this track must not indefinitely block modules.
+[ADR 0014](adr/0014-semantic-optimization.md) and the [implementation plan](semantic-optimization-plan.md) define an experimental track: tiny indexes, fused updates, domain compression, persistent pages, frozen maps and semantic MIR. Existing semantics and the web-service goal remain unchanged. Each experiment must pass correctness and benchmark gates before promotion; this track must not indefinitely block modules. The [research ledger](semantic-optimization-ledger.md) records implemented optimizations, proof obligations, benchmark history and remaining validation work. It is the current experimental status register; passing the gate alone does not promote an experiment.
 
 ## Phase 3: modules
 
