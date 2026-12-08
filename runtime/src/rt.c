@@ -213,6 +213,28 @@ void fc_arr_reserve_range(FcArr **slot, i64 start, i64 end, bool inclusive) {
     a->cap = cap;
 }
 
+/* Allocation-free periodic reduction. Failure leaves the accumulator unchanged. */
+bool fc_periodic_dot(i64 n, i64 p, i64 q, i64 *total) {
+    if (p < 1 || p > 65536 || q < 1 || q > 65536) return false;
+    if (n <= 0) return true;
+    u64 a = (u64)p, b = (u64)q;
+    while (b) { u64 r = a % b; a = b; b = r; }
+    u64 period = (u64)p / a * (u64)q;
+    if (period > 65536) return false;
+    u64 count = (u64)n, max_term = (u64)(p-1) * (u64)(q-1);
+    u64 room = (u64)INT64_MAX - (u64)*total;
+    if (max_term && (count > (u64)INT64_MAX / max_term || count > room / max_term)) return false;
+    u64 full = count / period, tail = count % period;
+    u64 limit = full ? period : tail, sum = 0, rest = 0;
+    for (u64 i = 0; i < limit; i++) {
+        u64 term = (i % (u64)p) * (i % (u64)q);
+        sum += term;
+        if (i < tail) rest += term;
+    }
+    *total += (i64)(full * sum + rest);
+    return true;
+}
+
 /* Guarded gap-count reduction. A failed guard never modifies total. */
 bool fc_pair_distance(const FcArr *a, i64 n, i64 lo, i64 hi, i64 *total) {
     if (n <= 1) return true;
