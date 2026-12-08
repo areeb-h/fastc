@@ -14,8 +14,8 @@ fn timing(phase: &str, start: std::time::Instant) {
     if let Some(path) = env::var_os("FASTC_TIMING_FILE") {
         let mut file = fs::OpenOptions::new().create(true).append(true).open(path)
             .expect("open FASTC_TIMING_FILE");
-        writeln!(file, "{}\t{}\t{}", std::process::id(), phase, start.elapsed().as_micros())
-            .expect("write FASTC_TIMING_FILE");
+        let record = format!("{}\t{}\t{}\n", std::process::id(), phase, start.elapsed().as_micros());
+        file.write_all(record.as_bytes()).expect("write FASTC_TIMING_FILE");
     }
 }
 
@@ -147,10 +147,7 @@ fn cmd_run(args: &[String]) -> i32 {
             return code;
         }
     }
-    let started = std::time::Instant::now();
-    let status = exec(&bin, &prog_args);
-    timing("execute", started);
-    status
+    exec(&bin, &prog_args)
 }
 
 fn cmd_build(args: &[String]) -> i32 {
