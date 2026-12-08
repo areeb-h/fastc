@@ -1,4 +1,4 @@
-use super::{root, fastc_with_layout};
+use super::{root, fastc_with_layout, fastc_with_direct_tune};
 
 #[test]
 fn narrow_local_pipeline_reference() {
@@ -59,6 +59,18 @@ fn narrow_local_pipeline_reference() {
         assert!(scalar.stderr.is_empty());
         assert_eq!(String::from_utf8_lossy(&scalar.stdout), expected);
     }
+    assert!(generated.contains("fc_direct_avx2_"));
+    for (max, tune) in [("0","0"), ("1","1")] {
+        for args in [vec!["run","--debug",rel], vec!["run",rel]] {
+            let out = fastc_with_direct_tune(&args, true, Some("1"), "0", "1", "1", (max,"1","1","0"), ("1",tune));
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+        }
+    }
+    let invalid_tune = fastc_with_direct_tune(&["run",rel], true, Some("1"), "0", "1", "1", ("1","1","1","0"), ("1","invalid"));
+    assert_eq!(invalid_tune.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&invalid_tune.stderr).contains("FASTC_SIMD_DIRECT_TUNE"));
     let invalid = run(&["run",rel], "1", "invalid");
     assert_eq!(invalid.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("FASTC_PIPELINE_LAYOUT"));
