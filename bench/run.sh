@@ -2,7 +2,7 @@
 # fastc vs hand-written C, and Rust and Go where a kernel has them and the
 # toolchain is installed. C is compiled by the same cc at -O2 as fastc's
 # output, Rust with `rustc -O`, Go with `go build`. Outputs must be
-# byte-identical before a time counts. Best of 5 wall-clock runs.
+# byte-identical before a time counts. Median of 5 wall-clock runs (configurable).
 # KERNELS="k5_montecarlo k7_wordcount" runs only those.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -15,15 +15,25 @@ FASTC=${FASTC:-../target/release/fastc}
 CC=${CC:-cc}
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-best() {
-    local b=999999
-    for _ in 1 2 3 4 5; do
-        local s e
+# BENCH_RUNS enables repeated median measurements (default 5).
+# BENCH_STATS=1 prints the min/median/max to stderr.
+runs=${BENCH_RUNS:-5}
+[[ $runs =~ ^[1-9][0-9]{0,2}$ ]] || { echo "BENCH_RUNS must be 1..999" >&2; exit 1; }
+measure() {
+    local s e us i
+    local -a samples sorted
+    for ((i=0; i<runs; i++)); do
         s=${EPOCHREALTIME/./}; "$@" >/dev/null; e=${EPOCHREALTIME/./}
-        local ms=$(( (e - s) / 1000 ))
-        (( ms >= 0 && ms < b )) && b=$ms
+        us=$((e - s))
+        (( us >= 0 )) || { echo "clock moved backwards" >&2; return 1; }
+        samples+=("$us")
     done
-    echo "$b"
+    mapfile -t sorted < <(printf '%s\n' "${samples[@]}" | sort -n)
+    local median=$(( (sorted[(runs-1)/2] + sorted[runs/2]) / 2 ))
+    if [[ ${BENCH_STATS:-0} == 1 ]]; then
+        printf '%s: n=%s min/median/max us=%s/%s/%s\n' "$(basename "$1")" "$runs" "${sorted[0]}" "$median" "${sorted[runs-1]}" >&2
+    fi
+    awk -v us="$median" 'BEGIN {printf "%.3f", us/1000}'
 }
 printf '%-16s %9s %9s %9s %9s %10s\n' kernel "fastc ms" "C ms" "Rust ms" "Go ms" "fastc/C"
 for k in ${KERNELS:-fib loop sieve errors k1_dot k2_mandelbrot k3_basel k4_allpairs k5_montecarlo k7_wordcount k9_matmul_naive}; do
@@ -39,9 +49,9 @@ for k in ${KERNELS:-fib loop sieve errors k1_dot k2_mandelbrot k3_basel k4_allpa
         esac
         got=$("$bin")
         [[ "$got" == "$want" ]] || { echo "$k ($lang): output differs: $got vs $want"; exit 1; }
-        times+=("$(best "$bin")")
+        times+=("$(measure "$bin")")
     done
-    tc=$(best "$out/$k-c")
+    tc=$(measure "$out/$k-c")
     printf '%-16s %9s %9s %9s %9s %10s\n' "$k" "${times[0]}" "$tc" "${times[1]}" "${times[2]}" \
         "$(awk "BEGIN{printf \"%.2fx\", ${times[0]}/($tc>0?$tc:1)}")"
 done
