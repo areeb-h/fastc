@@ -169,28 +169,55 @@ fn map_bound(e: &HExpr, param: LocalId, bound: Interval) -> Option<Interval> {
 
 /// Find an exact i64-to-i32 transition before the first map. Every
 /// integer subexpression after the transition must fit, not just results.
+fn fits(b: Interval) -> bool {
+    b.lo >= i64::from(i32::MIN) && b.hi <= i64::from(i32::MAX)
+}
+fn narrow_expr(e: &HExpr, p: LocalId, b: Interval) -> bool {
+    if e.ty == Ty::Int && !map_bound(e, p, b).is_some_and(fits) {
+        return false;
+    }
+    match &e.kind {
+        HExprKind::Int(_) | HExprKind::Bool(_) => true,
+        HExprKind::Local(id) => *id == p,
+        HExprKind::Not(x) | HExprKind::BitNot(x) => narrow_expr(x, p, b),
+        HExprKind::Arith(Arith::IntAdd | Arith::IntSub | Arith::IntMul, a, c)
+        | HExprKind::Cmp(_, a, c) | HExprKind::And(a, c) | HExprKind::Or(a, c) =>
+            narrow_expr(a, p, b) && narrow_expr(c, p, b),
+        _ => false,
+    }
+}
+
 pub fn narrow_vector_start(plan: &PipelineReduce<'_>) -> Option<usize> {
-    fn fits(b: Interval) -> bool {
-        b.lo >= i64::from(i32::MIN) && b.hi <= i64::from(i32::MAX)
-    }
-    fn narrow_expr(e: &HExpr, p: LocalId, b: Interval) -> bool {
-        if e.ty == Ty::Int && !map_bound(e, p, b).is_some_and(fits) {
-            return false;
-        }
-        match &e.kind {
-            HExprKind::Int(_) | HExprKind::Bool(_) => true,
-            HExprKind::Local(id) => *id == p,
-            HExprKind::Not(x) | HExprKind::BitNot(x) => narrow_expr(x, p, b),
-            HExprKind::Arith(Arith::IntAdd | Arith::IntSub | Arith::IntMul, a, c)
-            | HExprKind::Cmp(_, a, c) | HExprKind::And(a, c) | HExprKind::Or(a, c) =>
-                narrow_expr(a, p, b) && narrow_expr(c, p, b),
-            _ => false,
-        }
-    }
     let start = plan.stages.iter().position(|s| s.op == Each::Map)?;
     if start == 0 || !fits(plan.output) { return None; }
     plan.stages[start..].iter().all(|s| fits(s.input)
         && narrow_expr(&s.lambda.body, s.lambda.params[0], s.input)).then_some(start)
+}
+
+/// Direct narrow loads: prove every physical lane, even rejected ones,
+/// can execute every stage at signed i32 width.
+pub fn direct_narrow_vector(plan: &PipelineReduce<'_>, storage: crate::analysis::IntStorage) -> bool {
+    use crate::analysis::IntStorage::*;
+    let (lo, hi) = match storage {
+        U8 => (0, 255), I8 => (-128, 127),
+        U16 => (0, 65535), I16 => (-32768, 32767),
+        _ => return false,
+    };
+    let mut physical = Interval { lo, hi };
+    for stage in &plan.stages {
+        let p = stage.lambda.params[0];
+        let body = &stage.lambda.body;
+        if !narrow_expr(body, p, physical) { return false; }
+        match stage.op {
+            Each::Filter => {}
+            Each::Map => {
+                let Some(out) = map_bound(body, p, physical) else { return false; };
+                physical = out;
+            }
+            _ => return false,
+        }
+    }
+    true
 }
 
 /// Whether each vector stage must replace inactive lanes. Physical array
