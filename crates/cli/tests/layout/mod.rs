@@ -15,6 +15,7 @@ fn narrow_local_pipeline_reference() {
         vec![-2147483648, 2147483647, 100],
         vec![],
     ].into_iter().enumerate() {
+        let values: Vec<i64> = if values.is_empty() { values } else { values.iter().copied().cycle().take(35).collect() };
         source.push_str(&format!("    mut a{k}: [int] = []\n"));
         for v in &values {
             source.push_str(&format!("    a{k}.push({v})\n"));
@@ -41,6 +42,7 @@ fn narrow_local_pipeline_reference() {
     for desc in ["&fc_t_byte", "&fc_t_i8", "&fc_t_u16", "&fc_t_i16", "&fc_t_u32", "&fc_t_i32"] {
         assert!(generated.contains(&format!("fc_arr_new({desc},")), "missing {desc}");
     }
+    assert!(generated.contains("/* direct narrow storage vector pipeline */"));
     for symbolic in ["0","1"] {
         for layout in ["0","1"] {
             for args in [vec!["run","--debug",rel], vec!["run",rel]] {
@@ -50,6 +52,12 @@ fn narrow_local_pipeline_reference() {
                 assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
             }
         }
+    }
+    for args in [vec!["run","--debug",rel], vec!["run",rel]] {
+        let scalar = fastc_with_layout(&args, true, Some("1"), "0", "0", "0", ("0","0","0","0"), "1");
+        assert!(scalar.status.success(), "{}", String::from_utf8_lossy(&scalar.stderr));
+        assert!(scalar.stderr.is_empty());
+        assert_eq!(String::from_utf8_lossy(&scalar.stdout), expected);
     }
     let invalid = run(&["run",rel], "1", "invalid");
     assert_eq!(invalid.status.code(), Some(2));
