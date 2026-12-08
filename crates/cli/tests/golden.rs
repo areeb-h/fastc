@@ -271,3 +271,25 @@ fn construction_reference() {
     }
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn partial_reduction_reference() {
+    let mut source = String::from("fn main() {\n");
+    let mut expected = String::new();
+    for (case, n) in [65535i64, 65536, 65537, 131073].into_iter().enumerate() {
+        source.push_str(&format!("    mut a{case}: [int] = []\n    for i in 0..{n} {{\n        a{case}.push(i % 997)\n    }}\n    mut total{case} = 3000000000\n    for i in 0..{n} {{\n        total{case} += a{case}[i] * 100\n    }}\n    print(total{case})\n"));
+        let sum = 3000000000i64 + (0..n).map(|i| (i % 997) * 100).sum::<i64>();
+        expected.push_str(&format!("{sum}\n"));
+    }
+    source.push_str("}\n");
+    let path = root().join("target").join(format!("partial-reduction-reference-{}.fc", std::process::id()));
+    std::fs::write(&path, source).unwrap();
+    let rel = path.to_str().unwrap();
+    for args in [vec!["run", "--debug", rel], vec!["run", rel]] {
+        let out = fastc(&args, true);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+    }
+    std::fs::remove_file(path).unwrap();
+}
