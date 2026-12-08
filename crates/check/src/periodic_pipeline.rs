@@ -101,7 +101,21 @@ fn literal_end(f: &HFn, at: usize, end: &HExpr) -> Option<i64> {
     }
 }
 
-pub fn fold(f: &HFn, at: usize) -> Option<i64> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuntimePeriod {
+    pub end: LocalId,
+    pub seed: i64,
+    /// Cumulative nonnegative sums, including the empty prefix.
+    pub prefix: Vec<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PeriodicPipeline {
+    Constant(i64),
+    Runtime(RuntimePeriod),
+}
+
+pub fn fold(f: &HFn, at: usize) -> Option<PeriodicPipeline> {
     let [decl, producer, consumer] = f.body.stmts.get(at..at.checked_add(3)?)? else { return None };
     let HStmtKind::Let { local, value } = &decl.kind else { return None };
     if !matches!(&value.ty, Ty::Array(t) if **t == Ty::Int)
@@ -109,7 +123,12 @@ pub fn fold(f: &HFn, at: usize) -> Option<i64> {
         || !f.locals.get(*local)?.mutable { return None; }
     let HStmtKind::ForRange { var: Some(i), start, end, inclusive: false, body } = &producer.kind else { return None };
     if !matches!(start.kind, HExprKind::Int(0)) || f.locals.get(*i)?.mutable { return None; }
-    let n = literal_end(f, at, end)?.max(0);
+    let n = literal_end(f, at, end);
+    let runtime_end = match end.kind {
+        HExprKind::Local(id) if end.ty == Ty::Int && !f.locals.get(id)?.mutable => Some(id),
+        _ => None,
+    };
+    if n.is_none() && runtime_end.is_none() { return None; }
     let [push] = body.stmts.as_slice() else { return None };
     let HStmtKind::Expr(HExpr { kind: HExprKind::Push(p, x), .. }) = &push.kind else { return None };
     if p.local != *local || !p.path.is_empty() { return None; }
@@ -117,8 +136,14 @@ pub fn fold(f: &HFn, at: usize) -> Option<i64> {
     if !matches!(a.kind, HExprKind::Local(id) if id == *i) { return None; }
     let HExprKind::Int(k) = b.kind else { return None };
     if !(1..=65536).contains(&k) { return None; }
-    let HStmtKind::Expr(HExpr { kind: HExprKind::Builtin(Builtin::Print, args), .. }) = &consumer.kind else { return None };
-    let [arg] = args.as_slice() else { return None };
+    let arg = match &consumer.kind {
+        HStmtKind::Expr(HExpr { kind: HExprKind::Builtin(Builtin::Print, args), .. }) => {
+            let [arg] = args.as_slice() else { return None; };
+            arg
+        }
+        HStmtKind::Return(Some(arg)) if f.ret == Ty::Int => arg,
+        _ => return None,
+    };
     let HExprKind::Each { op: Each::Reduce, arr, init: Some(init), lambda } = &arg.kind else { return None };
     let plan = pipeline_reduce(arr, init, lambda)?;
     if !matches!(plan.source.kind, HExprKind::Local(id) if id == *local)
@@ -129,6 +154,18 @@ pub fn fold(f: &HFn, at: usize) -> Option<i64> {
             return None;
         }
     }
+    let Some(n) = n else {
+        let end = runtime_end?;
+        if seed < 0 || k > 4096 { return None; }
+        let mut prefix = vec![0i64];
+        for x in 0..k {
+            let v = term(&plan, x)?;
+            if v < 0 { return None; }
+            prefix.push(prefix.last()?.checked_add(v)?);
+        }
+        return Some(PeriodicPipeline::Runtime(RuntimePeriod { end, seed, prefix }));
+    };
+    let n = n.max(0);
     let full = n / k;
     let remainder = n % k;
     let mut period = Prefix::default();
@@ -140,7 +177,7 @@ pub fn fold(f: &HFn, at: usize) -> Option<i64> {
     }
     let result = repeat(seed, full, &period, &tail)?;
     // Existing C literal spelling for the signed minimum needs a separate audit.
-    (result != i64::MIN).then_some(result)
+    (result != i64::MIN).then_some(PeriodicPipeline::Constant(result))
 }
 
 #[cfg(test)]
