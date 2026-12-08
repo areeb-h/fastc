@@ -147,3 +147,30 @@ pub fn periodic_dot(f: &HFn, at: usize) -> Option<PeriodicDot> {
     if escaped { return None; }
     Some(PeriodicDot { end, total: *total, initial, p, q })
 }
+
+#[cfg(test)]
+mod periodic_tests {
+    use super::*;
+
+    fn recognizes(src: &str) -> bool {
+        let (ast, errors) = fastc_syntax::parse(src);
+        assert!(errors.is_empty(), "{errors:?}");
+        let file = fastc_syntax::SourceFile::new("periodic.fc", src.to_owned());
+        let prog = crate::check(&ast, &file).unwrap();
+        let f = &prog.fns[prog.main];
+        (0..f.body.stmts.len()).any(|at| periodic_dot(f, at).is_some())
+    }
+
+    #[test]
+    fn periodic_region_eligibility() {
+        let base = "fn main() {\n    n = 20\n    mut a: [int] = []\n    mut b: [int] = []\n    for i in 0..n {\n        a.push(i % 3)\n        b.push(i % 5)\n    }\n    mut total = 0\n    for j in 0..n {\n        total += a[j] * b[j]\n    }\n    print(total)\n}\n";
+        assert!(recognizes(base));
+        assert!(!recognizes(&base.replace("print(total)", "print(total, a[0])")));
+        assert!(!recognizes(&base.replace("print(total)", "a.push(1)\n    print(total)")));
+        assert!(!recognizes(&base.replace("print(total)", "a[0] = 1\n    print(total)")));
+        assert!(!recognizes(&base.replace("n = 20", "mut n = 20")));
+        assert!(!recognizes(&base.replace("for j in 0..n", "for j in 1..n")));
+        assert!(!recognizes(&base.replace("a[j] * b[j]", "a[j] + b[j]")));
+        assert!(!recognizes(&base.replace("a.push(i % 3)", "a.push(i % 3)\n        a.push(i % 3)")));
+    }
+}
