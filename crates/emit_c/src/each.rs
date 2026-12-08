@@ -120,8 +120,16 @@ impl Gen<'_> {
             HExprKind::Local(id) => self.narrow_type(id).map(|(ct, _)| ct),
             _ => None,
         };
-        if let (Some(ct), Some(sum), None) = (width, &sum, storage) {
-            self.vector_prefix(plan, ta, &i, sum, ct);
+        if let (Some(ct), Some(sum)) = (width, &sum) {
+            if storage.is_none() {
+                self.vector_prefix(plan, ta, &i, sum, ct);
+            } else if ct == "int32_t" {
+                if let HExprKind::Local(id) = plan.source.kind {
+                    if let Some(layout) = self.narrow.get(&id).copied() {
+                        self.direct_storage_prefix(plan, ta, &i, sum, layout);
+                    }
+                }
+            }
         }
         let physical = storage.unwrap_or("int64_t");
         self.line(format!("for (; {i} < {ta}->len; {i}++) {{"));
