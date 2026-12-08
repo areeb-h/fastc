@@ -601,8 +601,40 @@ static void test_pair_distance(void) {
     fc_arr_release(unsupported);
 }
 
+/* Check periodic arithmetic independently of generated code, including
+ * guards that must leave the original accumulator untouched. */
+static void test_periodic_dot(void) {
+    const i64 ns[] = {-3, 0, 1, 14, 15, 16, 99, 100, 101, 1000};
+    const i64 ps[] = {1, 2, 3, 6, 9, 17};
+    for (usize a = 0; a < sizeof(ns)/sizeof(ns[0]); a++) {
+        for (usize b = 0; b < sizeof(ps)/sizeof(ps[0]); b++) {
+            for (usize c = 0; c < sizeof(ps)/sizeof(ps[0]); c++) {
+                i64 n = ns[a], p = ps[b], q = ps[c], want = -123;
+                for (i64 i = 0; i < n; i++) want += (i % p) * (i % q);
+                i64 total = -123;
+                CHECK(fc_periodic_dot(n, p, q, &total) && total == want);
+            }
+        }
+    }
+    i64 total = INT64_MAX;
+    CHECK(!fc_periodic_dot(100, 3, 5, &total) && total == INT64_MAX);
+    CHECK(fc_periodic_dot(INT64_MAX, 1, 2, &total) && total == INT64_MAX);
+    total = -123;
+    CHECK(!fc_periodic_dot(INT64_MAX, 3, 5, &total) && total == -123);
+    CHECK(!fc_periodic_dot(100, 257, 263, &total) && total == -123);
+    CHECK(!fc_periodic_dot(100, 0, 5, &total) && total == -123);
+    CHECK(!fc_periodic_dot(100, 3, -5, &total) && total == -123);
+    CHECK(!fc_periodic_dot(100, 65537, 1, &total) && total == -123);
+    total = INT64_MIN;
+    CHECK(fc_periodic_dot(2, 2, 2, &total) && total == INT64_MIN + 1);
+    total = INT64_MAX - 1;
+    CHECK(fc_periodic_dot(1, 2, 2, &total) && total == INT64_MAX - 1);
+    CHECK(fc_periodic_dot(2, 2, 2, &total) && total == INT64_MAX);
+}
+
 int main(void) {
     fc_rt_init(true);
+    RUN(test_periodic_dot);
     RUN(test_pair_distance);
     RUN(test_map_model);
     RUN(test_maps);
