@@ -241,6 +241,33 @@ impl Gen<'_> {
                         return;
                     }
                 }
+                // Reserve only for straight-line pushes of literals or a
+                // nonnegative loop index modulo a positive literal.
+                let mut reserve = Vec::new();
+                let safe = body.stmts.iter().all(|s| {
+                    let HStmtKind::Expr(HExpr { kind: HExprKind::Push(p, x), .. }) = &s.kind else { return false };
+                    if !p.path.is_empty() || reserve.contains(&p.local)
+                        || !matches!(&self.local_tys[p.local], Ty::Array(t) if **t == Ty::Int) {
+                        return false;
+                    }
+                    let pure = match &x.kind {
+                        HExprKind::Int(_) => true,
+                        HExprKind::Arith(_, _, _) => {
+                            // Restrict arithmetic reservation to proven narrow arrays;
+                            // the normal checked expression still executes in the loop.
+                            self.narrow_type(p.local).is_some()
+                        }
+                        _ => false,
+                    };
+                    if pure { reserve.push(p.local); }
+                    pure
+                });
+                if safe {
+                    for id in reserve {
+                        let name = self.names[id].clone();
+                        self.line(format!("fc_arr_reserve_range(&{name}, {ts}, {te}, {inclusive});"));
+                    }
+                }
                 let v = match var {
                     Some(id) => self.names[*id].clone(),
                     None => self.tmp(),
