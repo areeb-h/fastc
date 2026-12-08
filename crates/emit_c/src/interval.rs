@@ -75,6 +75,22 @@ impl Gen<'_> {
         match &e.kind {
             HExprKind::Int(v) => Some(Interval { lo: *v, hi: *v }),
             HExprKind::Local(id) => self.int_bounds.get(id).copied(),
+            HExprKind::Index { arr, .. } => {
+                // Only a literal array: no mutable aliases or loop-carried facts.
+                let HExprKind::Array(items) = &arr.kind else { return None };
+                let mut bounds = items.iter().map(|item| self.int_bound(item));
+                let mut out = bounds.next()??;
+                for bound in bounds {
+                    let bound = bound?;
+                    out.lo = out.lo.min(bound.lo);
+                    out.hi = out.hi.max(bound.hi);
+                }
+                Some(out)
+            }
+            HExprKind::IntNeg(x) => {
+                let x = self.int_bound(x)?;
+                Interval::wide(-i128::from(x.hi), -i128::from(x.lo))
+            }
             HExprKind::Arith(op, a, b) => self.int_bound(a)?.arithmetic(*op, self.int_bound(b)?),
             HExprKind::IfElse(_, a, b) => {
                 let (a, b) = (self.int_bound(a)?, self.int_bound(b)?);
