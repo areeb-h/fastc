@@ -19,3 +19,7 @@ proof obligations and cost models, followed by a richer semantic IR only
 where needed. Avoid duplicating evaluation engines or changing semantics
 during the extraction. Validate the existing on/off differential corpus and
 add scheduling tests. Resource exhaustion policy remains unresolved.
+
+## Implementation checkpoint
+
+7bc8177 establishes this ADR; 26f4569 adds semantic.rs with Region and Action, ordered partitioning and shared histogram eligibility; 3a45880 exports the module; d30619c consumes the plans in the C emitter. The new test asserts complete ordered coverage of a periodic producer-consumer region and adjacent original statements. Existing generated-C and on/off tests remain in place. No new algorithm, runtime guard, or default setting change. Gate pending. This is an initial plan layer, not yet general MIR, effect summaries, or proof objects.
