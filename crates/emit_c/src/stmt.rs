@@ -104,8 +104,9 @@ impl Gen<'_> {
             let a = &self.names[p.array];
             let n = &self.names[p.end];
             let total = &self.names[p.total];
+            let guard = format!("if (!fc_pair_distance({a}, {n}, (int64_t)({}), (int64_t)({}), &{total})) {{", b.lo, b.hi);
             self.line("#ifdef FC_SYMBOLIC");
-            self.line(format!("if (!fc_pair_distance({a}, {n}, (int64_t)({}), (int64_t)({}), &{total})) {{", b.lo, b.hi));
+            self.line(guard);
             self.line("#endif");
         }
         self.stmt_kind(s);
