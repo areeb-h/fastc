@@ -39,24 +39,12 @@ fn expression(e: &HExpr, id: LocalId, input: &str, lanes: usize) -> Option<Strin
     }
 }
 
-impl Gen<'_> {
-    /// Private target-specific helpers use a scalar ABI and consume only
-    /// complete batches. The caller retains its original count proof.
-    fn wide_prefix(&mut self, plan: &fastc_check::semantic::PipelineReduce<'_>,
-        ta: &str, i: &str, sum: &str, ct: &str, lanes: usize) {
-        let (prefix, target, feature, extra) = if lanes == 8 {
-            ("fc_max", "avx512f,avx512dq", "__builtin_cpu_supports(\"avx512f\") && __builtin_cpu_supports(\"avx512dq\")", " && defined(FC_SIMD_MAX)")
-        } else {
-            ("fc_wide", "avx2", "__builtin_cpu_supports(\"avx2\")", "")
-        };
-        let name = format!("{prefix}_{}", self.statics.len());
-        let guard = format!("#if defined(FC_SYMBOLIC) && defined(FC_SIMD) && defined(FC_SIMD_WIDE){extra} && defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))");
-        let vec = format!("fc_vec{lanes}");
-        let bytes = lanes * 8;
-        let mut helper = format!("{guard}\nstatic __attribute__((target(\"{target}\"), noinline, unused)) int64_t {name}(const int64_t *data, size_t n) {{\n");
-        let _ = writeln!(helper, "    typedef int64_t {vec} __attribute__((vector_size({bytes})));");
-        let _ = writeln!(helper, "    {vec} accum = {{0}};\n    for (size_t j = 0; j < n; j += {lanes}) {{");
-        let _ = writeln!(helper, "        {vec} x;\n        __builtin_memcpy(&x, data + j, sizeof(x));");
+/// Render one complete batch; each expansion has private temporaries.
+fn batch(plan: &fastc_check::semantic::PipelineReduce<'_>, lanes: usize,
+    index: &str, accum: &str, helper: &mut String) {
+    let vec = format!("fc_vec{lanes}");
+    helper.push_str("        {\n");
+        let _ = writeln!(helper, "        {vec} x;\n        __builtin_memcpy(&x, data + {index}, sizeof(x));");
         let _ = writeln!(helper, "        {vec} live = {};", splat(-1, lanes));
         let replacements = fastc_check::semantic::vector_replacements(plan);
         for (j, stage) in plan.stages.iter().enumerate() {
@@ -76,8 +64,38 @@ impl Gen<'_> {
                 _ => unreachable!(),
             }
         }
+    let _ = writeln!(helper, "        {accum} += x & live;");
+    helper.push_str("        }\n");
+}
+
+impl Gen<'_> {
+    /// Private target-specific helpers use a scalar ABI and consume only
+    /// complete batches. The caller retains its original count proof.
+    fn wide_prefix(&mut self, plan: &fastc_check::semantic::PipelineReduce<'_>,
+        ta: &str, i: &str, sum: &str, ct: &str, lanes: usize) {
+        let (prefix, target, feature, extra) = if lanes == 8 {
+            ("fc_max", "avx512f,avx512dq", "__builtin_cpu_supports(\"avx512f\") && __builtin_cpu_supports(\"avx512dq\")", " && defined(FC_SIMD_MAX)")
+        } else {
+            ("fc_wide", "avx2", "__builtin_cpu_supports(\"avx2\")", "")
+        };
+        let name = format!("{prefix}_{}", self.statics.len());
+        let guard = format!("#if defined(FC_SYMBOLIC) && defined(FC_SIMD) && defined(FC_SIMD_WIDE){extra} && defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))");
+        let vec = format!("fc_vec{lanes}");
+        let bytes = lanes * 8;
+        let mut helper = format!("{guard}\nstatic __attribute__((target(\"{target}\"), noinline, unused)) int64_t {name}(const int64_t *data, size_t n) {{\n");
+        let _ = writeln!(helper, "    typedef int64_t {vec} __attribute__((vector_size({bytes})));");
+        let _ = writeln!(helper, "    {vec} accum = {{0}};\n    size_t j = 0;");
+        helper.push_str("#ifdef FC_SIMD_UNROLL\n");
+        let _ = writeln!(helper, "    {vec} accum2 = {{0}};");
+        let step = lanes * 2;
+        let _ = writeln!(helper, "    for (; n - j >= {step}; j += {step}) {{ /* independent vector accumulators */");
+        batch(plan, lanes, "j", "accum", &mut helper);
+        batch(plan, lanes, &format!("j + {lanes}"), "accum2", &mut helper);
+        helper.push_str("    }\n    accum += accum2;\n#endif\n");
+        let _ = writeln!(helper, "    for (; n - j >= {lanes}; j += {lanes}) {{");
+        batch(plan, lanes, "j", "accum", &mut helper);
         let horizontal = (0..lanes).map(|j| format!("accum[{j}]")).collect::<Vec<_>>().join(" + ");
-        let _ = writeln!(helper, "        accum += x & live;\n    }}\n    return {horizontal};\n}}\n#endif");
+        let _ = writeln!(helper, "    }}\n    return {horizontal};\n}}\n#endif");
         self.statics.push_str(&helper);
         self.line(&guard);
         self.line(format!("if ({ta}->len - {i} >= {lanes} && {feature}) {{ /* dispatched {target} pipeline */"));
