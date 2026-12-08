@@ -101,7 +101,7 @@ impl Gen<'_> {
         self.out.push('\n');
     }
 
-    fn virtual_range_region(&mut self, stmts: &[HStmt], bound: fastc_check::analysis::Interval) {
+    fn virtual_range_region(&mut self, stmts: &[HStmt], proof: fastc_check::semantic::VirtualRange) {
         let [decl, producer, consumer] = stmts else { unreachable!() };
         let HStmtKind::Let { local, value } = &decl.kind else { unreachable!() };
         let HStmtKind::ForRange { var: Some(i), end, body, .. } = &producer.kind else { unreachable!() };
@@ -112,19 +112,23 @@ impl Gen<'_> {
             _ => unreachable!(),
         };
         let HExprKind::Each { arr, init: Some(init), lambda, .. } = &arg.kind else { unreachable!() };
-        let plan = fastc_check::semantic::pipeline_reduce(arr, init, lambda).expect("validated virtual pipeline");
+        let plan = fastc_check::semantic::pipeline_reduce_from(arr, init, lambda, proof.source).expect("validated virtual pipeline");
         let name = self.names[*local].clone();
         let desc = self.narrow_type(*local).map(|(_, d)| d).unwrap_or("&fc_t_int");
         self.src_line(decl.line);
         self.line(format!("FcArr *{name} = NULL;"));
         self.scopes.last_mut().unwrap().push((name.clone(), value.ty.clone()));
         self.line("#ifdef FC_SYMBOLIC");
-        self.line("{ /* virtual range pipeline */");
-        self.indent += 1;
         self.src_line(producer.line);
         let stop = self.tmp();
         let v = self.expr(end);
         self.line(format!("int64_t {stop} = {};", v.c));
+        if let Some(max) = proof.max_count {
+            self.line(format!("if ({stop} <= INT64_C({max})) {{ /* guarded virtual range pipeline */"));
+        } else {
+            self.line("{ /* virtual range pipeline */");
+        }
+        self.indent += 1;
         let result = self.tmp();
         let seed = self.expr(init);
         self.line(format!("int64_t {result} = {};", seed.c));
@@ -134,7 +138,7 @@ impl Gen<'_> {
         self.line(format!("(void){index};"));
         self.src_line(body.stmts[0].line);
         self.begin_frame();
-        let previous = self.int_bounds.insert(*i, bound);
+        let previous = self.int_bounds.insert(*i, proof.induction);
         let v = self.expr(element);
         self.restore_int(Some((*i, previous)));
         let x = self.tmp();
@@ -147,7 +151,12 @@ impl Gen<'_> {
         self.periodic_consume_temp(consumer, result);
         self.indent -= 1;
         self.line("}");
-        self.line("#else");
+        if proof.max_count.is_some() {
+            self.line("else");
+            self.line("#endif");
+        } else {
+            self.line("#else");
+        }
         self.line("{");
         self.indent += 1;
         self.src_line(decl.line);
@@ -156,7 +165,9 @@ impl Gen<'_> {
         self.stmt(consumer);
         self.indent -= 1;
         self.line("}");
-        self.line("#endif");
+        if proof.max_count.is_none() {
+            self.line("#endif");
+        }
     }
 
     fn periodic_pipeline_region(&mut self, stmts: &[HStmt], plan: &fastc_check::semantic::PeriodicPipeline) {
