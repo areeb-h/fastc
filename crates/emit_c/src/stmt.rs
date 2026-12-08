@@ -74,6 +74,33 @@ impl Gen<'_> {
                 self.stmt(&f.body.stmts[at+4]);
                 self.indent -= 1;
                 self.line("}");
+            } else if let fastc_check::semantic::Action::PeriodicPipeline(result) = region.action {
+                let decl = &f.body.stmts[at];
+                let HStmtKind::Let { local, value } = &decl.kind else { unreachable!() };
+                let name = self.names[*local].clone();
+                let desc = self.narrow_type(*local).map(|(_, d)| d).unwrap_or("&fc_t_int");
+                self.src_line(decl.line);
+                self.line(format!("FcArr *{name} = NULL;"));
+                self.scopes.last_mut().unwrap().push((name.clone(), value.ty.clone()));
+                self.line("#ifdef FC_SYMBOLIC");
+                self.line("{ /* folded periodic pipeline */");
+                self.indent += 1;
+                let mut consumer = f.body.stmts[at+2].clone();
+                let HStmtKind::Expr(HExpr { kind: HExprKind::Builtin(Builtin::Print, args), .. }) = &mut consumer.kind else { unreachable!() };
+                args[0] = HExpr { ty: Ty::Int, kind: HExprKind::Int(result) };
+                self.stmt(&consumer);
+                self.indent -= 1;
+                self.line("}");
+                self.line("#else");
+                self.line("{");
+                self.indent += 1;
+                self.src_line(decl.line);
+                self.line(format!("{name} = fc_arr_new({desc}, 0);"));
+                self.stmt(&f.body.stmts[at+1]);
+                self.stmt(&f.body.stmts[at+2]);
+                self.indent -= 1;
+                self.line("}");
+                self.line("#endif");
             } else {
                 self.stmt(&f.body.stmts[at]);
             }
