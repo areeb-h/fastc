@@ -761,3 +761,49 @@ fn guarded_virtual_range_reference() {
     }
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn polynomial_range_reference() {
+    let source = "fn calc(n: int) -> int {\n    mut a: [int] = []\n    for i in 0..n {\n        a.push(i * i)\n    }\n    return a.map(it * 3).map(it + 7).reduce(5, (acc, x) => acc + x)\n}\nfn linear(n: int) -> int {\n    mut a: [int] = []\n    for i in 0..n {\n        a.push(i)\n    }\n    return a.map(it * 2).map(it + 1).reduce(0, (acc, x) => acc + x)\n}\nfn main() {\n    for n in 0..100 {\n        print(calc(n))\n        print(linear(n))\n    }\n    print(calc(-1))\n    print(linear(100000))\n}\n";
+    let mut expected = String::new();
+    for n in 0..100i64 {
+        expected.push_str(&format!("{}\n{}\n", 5 + (0..n).map(|i| 3*i*i+7).sum::<i64>(), n*n));
+    }
+    expected.push_str("5\n10000000000\n");
+    let path = root().join("target").join(format!("polynomial-range-{}.fc", std::process::id()));
+    std::fs::write(&path, source).unwrap();
+    let rel = path.to_str().unwrap();
+    let c = fastc(&["explain-c", rel], true);
+    assert!(c.status.success(), "{}", String::from_utf8_lossy(&c.stderr));
+    assert_eq!(String::from_utf8_lossy(&c.stdout).matches("/* closed-form polynomial reduction */").count(), 2);
+    for flag in ["0", "1"] {
+        for args in [vec!["run", "--debug", rel], vec!["run", rel]] {
+            let out = fastc_with_symbolic(&args, true, Some(flag));
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+        }
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn polynomial_range_overflow() {
+    let source = "fn calc(n: int) -> int {\n    mut a: [int] = []\n    for i in 0..n {\n        a.push(i)\n    }\n    return a.map(it * 2).reduce(9223372036854775805, (acc, x) => acc + x)\n}\nfn main() {\n    print(calc(2))\n    print(calc(3))\n}\n";
+    let path = root().join("target").join(format!("polynomial-overflow-{}.fc", std::process::id()));
+    std::fs::write(&path, source).unwrap();
+    let rel = path.to_str().unwrap();
+    let c = fastc(&["explain-c", rel], true);
+    assert!(c.status.success(), "{}", String::from_utf8_lossy(&c.stderr));
+    assert!(String::from_utf8_lossy(&c.stdout).contains("/* closed-form polynomial reduction */"));
+    for args in [vec!["run", "--debug", rel], vec!["run", rel]] {
+        let original = fastc_with_symbolic(&args, true, Some("0"));
+        let fused = fastc_with_symbolic(&args, true, Some("1"));
+        assert!(!original.status.success());
+        assert!(String::from_utf8_lossy(&original.stderr).contains("overflow"));
+        assert_eq!(original.status.code(), fused.status.code());
+        assert_eq!(original.stdout, fused.stdout);
+        assert_eq!(original.stderr, fused.stderr);
+    }
+    std::fs::remove_file(path).unwrap();
+}
