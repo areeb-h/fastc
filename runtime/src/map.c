@@ -273,18 +273,8 @@ void *fc_map_at(FcMap **slot, const void *key, const char *f, int l) {
     return (void *)fc_map_find(*slot, key);
 }
 
-void fc_map_set(FcMap **slot, const void *key, const void *owned_value, const char *f, int l) {
-    fc_map_unique(slot);
-    FcMap *m = *slot;
-    u64 h = m->nidx ? hash_key(m->kt, key) : 0;
-    usize at = 0;
-    usize i = lookup(m, key, h, &at);
-    if (i != SIZE_MAX) {
-        char *v = entry(m, i) + m->voff;
-        if (m->vdrop) fc_val_release(m->vt, v);
-        memcpy(v, owned_value, m->vsize);
-        return;
-    }
+/* Insert a key already known absent; re-probe only after layout changes. */
+static void insert_absent(FcMap *m, const void *key, const void *owned_value, u64 h, usize at, const char *f, int l) {
     if (!m->nidx && m->len == TINY_LIMIT) {
         /* Promote before inserting. Rebuild hashes for every live entry.
          * The explicit promotion flag forces index allocation. */
@@ -309,6 +299,43 @@ void fc_map_set(FcMap **slot, const void *key, const void *owned_value, const ch
     if (m->nidx) m->index[at] = (uint32_t)(m->used + 1);
     m->used++;
     m->len++;
+}
+
+void fc_map_set(FcMap **slot, const void *key, const void *owned_value, const char *f, int l) {
+    fc_map_unique(slot);
+    FcMap *m = *slot;
+    u64 h = m->nidx ? hash_key(m->kt, key) : 0;
+    usize at = 0;
+    usize i = lookup(m, key, h, &at);
+    if (i != SIZE_MAX) {
+        char *v = entry(m, i) + m->voff;
+        if (m->vdrop) fc_val_release(m->vt, v);
+        memcpy(v, owned_value, m->vsize);
+        return;
+    }
+    insert_absent(m, key, owned_value, h, at, f, l);
+}
+
+/* Checked accumulation for maps with int values. Shared maps use the
+ * original read-before-write path, preserving snapshot and panic order. */
+void fc_map_accumulate_int(FcMap **slot, const void *key, i64 fallback, i64 delta, const char *f, int l) {
+    FcMap *m = *slot;
+    if (m->h.rc != 1) {
+        const i64 *old = fc_map_find(m, key);
+        i64 value = fc_add(old ? *old : fallback, delta, f, l);
+        fc_map_set(slot, key, &value, f, l);
+        return;
+    }
+    u64 h = m->nidx ? hash_key(m->kt, key) : 0;
+    usize at = 0;
+    usize i = lookup(m, key, h, &at);
+    if (i != SIZE_MAX) {
+        i64 *v = (i64 *)(entry(m, i) + m->voff);
+        *v = fc_add(*v, delta, f, l);
+    } else {
+        i64 value = fc_add(fallback, delta, f, l);
+        insert_absent(m, key, &value, h, at, f, l);
+    }
 }
 
 bool fc_map_get(const FcMap *m, const void *key, void *out) {
