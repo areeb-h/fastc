@@ -76,6 +76,8 @@ impl Gen<'_> {
                 self.line("}");
             } else if let fastc_check::semantic::Action::PeriodicPipeline(plan) = &region.action {
                 self.periodic_pipeline_region(&f.body.stmts[at..at+3], plan);
+            } else if let fastc_check::semantic::Action::VirtualRange(bound) = &region.action {
+                self.virtual_range_region(&f.body.stmts[at..at+3], *bound);
             } else {
                 self.stmt(&f.body.stmts[at]);
             }
@@ -97,6 +99,64 @@ impl Gen<'_> {
         self.indent -= 1;
         self.line("}");
         self.out.push('\n');
+    }
+
+    fn virtual_range_region(&mut self, stmts: &[HStmt], bound: fastc_check::analysis::Interval) {
+        let [decl, producer, consumer] = stmts else { unreachable!() };
+        let HStmtKind::Let { local, value } = &decl.kind else { unreachable!() };
+        let HStmtKind::ForRange { var: Some(i), end, body, .. } = &producer.kind else { unreachable!() };
+        let HStmtKind::Expr(HExpr { kind: HExprKind::Push(_, element), .. }) = &body.stmts[0].kind else { unreachable!() };
+        let arg = match &consumer.kind {
+            HStmtKind::Expr(HExpr { kind: HExprKind::Builtin(Builtin::Print, args), .. }) => &args[0],
+            HStmtKind::Return(Some(arg)) => arg,
+            _ => unreachable!(),
+        };
+        let HExprKind::Each { arr, init: Some(init), lambda, .. } = &arg.kind else { unreachable!() };
+        let plan = fastc_check::semantic::pipeline_reduce(arr, init, lambda).expect("validated virtual pipeline");
+        let name = self.names[*local].clone();
+        let desc = self.narrow_type(*local).map(|(_, d)| d).unwrap_or("&fc_t_int");
+        self.src_line(decl.line);
+        self.line(format!("FcArr *{name} = NULL;"));
+        self.scopes.last_mut().unwrap().push((name.clone(), value.ty.clone()));
+        self.line("#ifdef FC_SYMBOLIC");
+        self.line("{ /* virtual range pipeline */");
+        self.indent += 1;
+        self.src_line(producer.line);
+        let stop = self.tmp();
+        let v = self.expr(end);
+        self.line(format!("int64_t {stop} = {};", v.c));
+        let result = self.tmp();
+        let seed = self.expr(init);
+        self.line(format!("int64_t {result} = {};", seed.c));
+        let index = self.names[*i].clone();
+        self.line(format!("for (int64_t {index} = 0; {index} < {stop}; {index}++) {{"));
+        self.indent += 1;
+        self.line(format!("(void){index};"));
+        self.src_line(body.stmts[0].line);
+        self.begin_frame();
+        let previous = self.int_bounds.insert(*i, bound);
+        let v = self.expr(element);
+        self.restore_int(Some((*i, previous)));
+        let x = self.tmp();
+        self.line(format!("int64_t {x} = {};", v.c));
+        self.end_frame();
+        self.src_line(consumer.line);
+        self.pipeline_element(&plan, lambda, &x, &result, None);
+        self.indent -= 1;
+        self.line("}");
+        self.periodic_consume_temp(consumer, result);
+        self.indent -= 1;
+        self.line("}");
+        self.line("#else");
+        self.line("{");
+        self.indent += 1;
+        self.src_line(decl.line);
+        self.line(format!("{name} = fc_arr_new({desc}, 0);"));
+        self.stmt(producer);
+        self.stmt(consumer);
+        self.indent -= 1;
+        self.line("}");
+        self.line("#endif");
     }
 
     fn periodic_pipeline_region(&mut self, stmts: &[HStmt], plan: &fastc_check::semantic::PeriodicPipeline) {
