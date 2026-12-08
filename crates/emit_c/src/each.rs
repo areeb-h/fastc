@@ -115,7 +115,11 @@ impl Gen<'_> {
         });
         let i = self.tmp();
         let x = self.tmp();
-        self.line(format!("for (size_t {i} = 0; {i} < {ta}->len; {i}++) {{"));
+        self.line(format!("size_t {i} = 0;"));
+        if let (Some(ct), Some(sum)) = (width, &sum) {
+            self.vector_prefix(plan, ta, &i, sum, ct);
+        }
+        self.line(format!("for (; {i} < {ta}->len; {i}++) {{"));
         self.indent += 1;
         self.line(format!("int64_t {x} = ((const int64_t *){ta}->data)[{i}];"));
         self.pipeline_element(plan, l, &x, result, width.zip(sum.as_deref()));
