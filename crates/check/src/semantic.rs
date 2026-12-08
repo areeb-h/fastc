@@ -2,16 +2,17 @@
 //! Plans retain the original statements; they do not execute or rewrite HIR.
 use crate::analysis::Interval;
 use crate::hir::*;
+pub use crate::periodic_pipeline::{PeriodicPipeline, RuntimePeriod};
 use crate::symbolic::{self, PairDistance, PeriodicDot};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     Original,
     PeriodicDot(PeriodicDot),
-    PeriodicPipeline(i64),
+    PeriodicPipeline(PeriodicPipeline),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Region {
     pub start: usize,
     pub len: usize,
