@@ -161,7 +161,10 @@ impl Gen<'_> {
             HExprKind::Index { arr, index, from_end } => {
                 let a = self.expr(arr);
                 let i = self.expr(index);
-                let ct = self.ctype(&e.ty);
+                let ct = match &arr.kind {
+                    HExprKind::Local(id) => self.narrow_type(*id).map(|(ct, _)| ct.to_owned()).unwrap_or_else(|| self.ctype(&e.ty)),
+                    _ => self.ctype(&e.ty),
+                };
                 if let (HExprKind::Local(x), HExprKind::Local(y), false) = (&arr.kind, &index.kind, from_end) {
                     if self.trusted.contains(&(*x, *y)) {
                         return self.materialize(&e.ty, format!("(({ct} *){a}->data)[{}]", i.c, a = a.c), false);
