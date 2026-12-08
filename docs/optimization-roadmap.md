@@ -1,5 +1,7 @@
 # Optimization roadmap
 
+Development is governed by the [foundational principles](principles.md).
+
 Status as of 2026-12-09; AVX2 validation at 88521b7.
 This is the actionable backlog; the [ledger](semantic-optimization-ledger.md)
 records historical evidence. ADRs define semantics. Update this checklist
