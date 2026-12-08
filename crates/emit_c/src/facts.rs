@@ -60,4 +60,57 @@ impl Gen<'_> {
         };
         b.is_finite().then_some(b)
     }
+
+    /// Prove a bounded additive recurrence by induction, then emit a
+    /// private unchecked worker. The original function remains the fallback.
+    pub(crate) fn recurrence_worker(&mut self, f: &HFn) -> Option<(String, i64)> {
+        let [p] = f.params.as_slice() else { return None };
+        if f.ret != Ty::Int || f.errs.is_some() || f.locals[*p].ty != Ty::Int || f.locals[*p].mutable {
+            return None;
+        }
+        let [stmt] = f.body.stmts.as_slice() else { return None };
+        let HStmtKind::Return(Some(e)) = &stmt.kind else { return None };
+        let HExprKind::IfElse(cond, base, recur) = &e.kind else { return None };
+        let HExprKind::Cmp(Cmp::Lt, n, limit) = &cond.kind else { return None };
+        let HExprKind::Int(k) = limit.kind else { return None };
+        if !matches!(n.kind, HExprKind::Local(id) if id == *p)
+            || !matches!(base.kind, HExprKind::Local(id) if id == *p)
+            || !(1..=64).contains(&k)
+        {
+            return None;
+        }
+        let HExprKind::Arith(Arith::IntAdd, a, b) = &recur.kind else { return None };
+        let offset = |e: &HExpr| -> Option<i64> {
+            let HExprKind::Call(id, args) = &e.kind else { return None };
+            if !std::ptr::eq(self.prog.fns.get(*id)?, f) {
+                return None;
+            }
+            let [arg] = args.as_slice() else { return None };
+            let HExprKind::Arith(Arith::IntSub, x, d) = &arg.kind else { return None };
+            let HExprKind::Int(d) = d.kind else { return None };
+            (matches!(x.kind, HExprKind::Local(id) if id == *p) && (1..=k).contains(&d)).then_some(d)
+        };
+        let (a, b) = (offset(a)?, offset(b)?);
+        // Exact finite induction: all recursive arguments decrease and
+        // stay nonnegative. Every intermediate sum must fit in int.
+        let mut values = Vec::<i64>::new();
+        for i in 0..=256i64 {
+            let v = if i < k {
+                i
+            } else {
+                let Some(v) = values[(i - a) as usize].checked_add(values[(i - b) as usize]) else { break };
+                v
+            };
+            values.push(v);
+        }
+        let bound = values.len() as i64 - 1;
+        if bound < k {
+            return None;
+        }
+        let worker = format!("{}_rec_proven", fn_name(f));
+        self.line(format!("static int64_t {worker}(int64_t n) {{"));
+        self.line(format!("    return n < {k} ? n : {worker}(n - {a}) + {worker}(n - {b});"));
+        self.line("}");
+        Some((worker, bound))
+    }
 }
