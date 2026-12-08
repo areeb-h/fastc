@@ -167,6 +167,30 @@ fn map_bound(e: &HExpr, param: LocalId, bound: Interval) -> Option<Interval> {
     }
 }
 
+/// Whether each vector stage must replace inactive lanes. Physical array
+/// inputs are arbitrary i64 values. Filters do not narrow physical lanes.
+pub fn vector_replacements(plan: &PipelineReduce<'_>) -> Vec<bool> {
+    let mut physical = FULL;
+    plan.stages.iter().map(|stage| {
+        let p = stage.lambda.params[0];
+        let body = &stage.lambda.body;
+        match stage.op {
+            Each::Filter => false, // total_predicate already proved
+            Each::Map => {
+                if let Some(out) = map_bound(body, p, physical) {
+                    physical = out;
+                    false
+                } else {
+                    physical = map_bound(body, p, stage.input)
+                        .expect("active stage already proved");
+                    true
+                }
+            }
+            _ => unreachable!("only map/filter stages are planned"),
+        }
+    }).collect()
+}
+
 /// An exclusive, nonescaping range producer. Only total integer expressions
 /// may move before the consumer's checked accumulation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
