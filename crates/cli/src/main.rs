@@ -35,7 +35,8 @@ usage:
 
 --debug builds with AddressSanitizer, UBSan and the leak tracker.
 Environment: CC (C compiler, default `cc`), FASTC_CACHE (cache directory),
-FASTC_STRICT=1 (compile generated C with -Wall -Wextra -Werror).
+FASTC_STRICT=1 (compile generated C with -Wall -Wextra -Werror),
+FASTC_SYMBOLIC=1 (experimental guarded symbolic reductions; default off).
 ";
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -386,6 +387,14 @@ fn cflags(mode: Mode) -> Vec<&'static str> {
             "-fno-omit-frame-pointer",
             "-DFC_DEBUG",
         ]),
+    }
+    match env::var("FASTC_SYMBOLIC").as_deref() {
+        Err(_) | Ok("" | "0") => {}
+        Ok("1") => f.push("-DFC_SYMBOLIC"),
+        Ok(other) => {
+            eprintln!("error: FASTC_SYMBOLIC is `{other}`; it must be 1 (on) or 0 (off)");
+            exit(2);
+        }
     }
     if strict() {
         f.extend(["-Wall", "-Wextra", "-Werror"]);
