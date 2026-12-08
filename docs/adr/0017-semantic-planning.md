@@ -1,0 +1,21 @@
+# ADR 0017: Backend-independent semantic plans
+
+Status: Proposed; incremental extraction of existing validated rules.
+
+Keep typed HIR as the source of truth. Introduce a function-local plan layer,
+not a second executable IR or a second language semantics. First extract
+periodic region scheduling and pair-distance eligibility into shared analysis.
+Plans explicitly carry region extent, operands, and guarded action. Preserve
+original HIR for fallback. Runtime guards remain mandatory.
+
+Periodic regions are scheduled in source order with no overlap. Pair-distance
+recognition remains statement-local because the emitter currently tracks
+flow-sensitive array domains; pass the domain as an input to shared analysis
+rather than replacing it with a weaker whole-function approximation.
+No new transformation or default flag change in this extraction.
+
+Next stages: explicit effect summaries, dataflow facts, stable node identities,
+proof obligations and cost models, followed by a richer semantic IR only
+where needed. Avoid duplicating evaluation engines or changing semantics
+during the extraction. Validate the existing on/off differential corpus and
+add scheduling tests. Resource exhaustion policy remains unresolved.
