@@ -37,6 +37,7 @@ usage:
 Environment: CC (C compiler, default `cc`), FASTC_CACHE (cache directory),
 FASTC_STRICT=1 (compile generated C with -Wall -Wextra -Werror),
 FASTC_SYMBOLIC=1 (experimental guarded symbolic reductions; default off).
+FASTC_PREDICATE=1 (experimental predicated bounded reductions; requires symbolic mode; default off).
 ";
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -393,6 +394,14 @@ fn cflags(mode: Mode) -> Vec<&'static str> {
         Ok("1") => f.push("-DFC_SYMBOLIC"),
         Ok(other) => {
             eprintln!("error: FASTC_SYMBOLIC is `{other}`; it must be 1 (on) or 0 (off)");
+            exit(2);
+        }
+    }
+    match env::var("FASTC_PREDICATE").as_deref() {
+        Err(_) | Ok("" | "0") => {}
+        Ok("1") => f.push("-DFC_PREDICATE"),
+        Ok(other) => {
+            eprintln!("error: FASTC_PREDICATE is `{other}`; it must be 1 (on) or 0 (off)");
             exit(2);
         }
     }
