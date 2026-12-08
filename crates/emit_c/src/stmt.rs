@@ -213,6 +213,13 @@ impl Gen<'_> {
                 if let (Some(id), true) = (var, self.is_nonneg(start)) {
                     self.nonneg.push(*id);
                 }
+                let previous_bound = var.and_then(|id| {
+                    if self.local_mut[id] {
+                        return None;
+                    }
+                    let bound = self.range_bound(start, end, *inclusive)?;
+                    Some((id, self.int_bounds.insert(id, bound)))
+                });
                 let header = if *inclusive {
                     // Counts in unsigned so `a..=INT64_MAX` can't overflow, and
                     // stops on reaching the end: a shape C compilers optimize
@@ -249,6 +256,13 @@ impl Gen<'_> {
                     self.line("}");
                 }
                 self.nonneg.truncate(mark);
+                if let Some((id, old)) = previous_bound {
+                    if let Some(bound) = old {
+                        self.int_bounds.insert(id, bound);
+                    } else {
+                        self.int_bounds.remove(&id);
+                    }
+                }
             }
             HStmtKind::ForArray { var, arr, body } if matches!(&arr.kind, HExprKind::Builtin(Builtin::Text(op), _) if op.next_piece().is_some()) => {
                 let HExprKind::Builtin(Builtin::Text(op), args) = &arr.kind else { unreachable!() };
