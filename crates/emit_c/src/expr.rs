@@ -71,6 +71,13 @@ impl Gen<'_> {
                         Arith::IntMul => "*",
                         _ => unreachable!("only proven arithmetic has an interval"),
                     };
+                    // Narrow the operation only when both inputs and its
+                    // result fit signed 32 bits; widen before any consumer.
+                    let fits = |e: &HExpr| self.int_bound(e).is_some_and(|b|
+                        b.lo >= i64::from(i32::MIN) && b.hi <= i64::from(i32::MAX));
+                    if fits(a) && fits(b) && fits(e) {
+                        return V::plain(format!("((int64_t)((int32_t)({}) {symbol} (int32_t)({})))", x.c, y.c));
+                    }
                     return V::plain(format!("(({}) {symbol} ({}))", x.c, y.c));
                 }
                 if *op == Arith::IntSub && a.ty == Ty::Int && self.is_nonneg(a) && matches!(b.kind, HExprKind::Int(c) if c >= 0) {
@@ -294,6 +301,7 @@ impl Gen<'_> {
             }
             Builtin::IntWrap => format!("(({})({x}))", self.ctype(ty)),
             Builtin::FloatToInt => format!("fc_to_int({x}, FC_LOC)"),
+            Builtin::IntAbs if self.int_bound(&args[0]).is_some_and(|b| b.lo > i64::from(i32::MIN) && b.hi <= i64::from(i32::MAX)) => format!("((int64_t)__builtin_abs((int)({x})))"),
             Builtin::IntAbs if self.abs_is_safe(&args[0]) => format!("((int64_t)__builtin_llabs((long long)({x})))"),
             Builtin::IntAbs => format!("fc_iabs({x}, FC_LOC)"),
             Builtin::FloatAbs => format!("fabs({x})"),
