@@ -32,9 +32,13 @@ impl Interval {
 /// literal and subsequently only appended to or popped. No flow-sensitive
 /// facts are used: every possible inserted value must satisfy the bound.
 pub fn collection_invariants(f: &HFn, local_mut: &[bool]) -> std::collections::HashMap<LocalId, Interval> {
+    collection_invariants_with_pipelines(f, local_mut, false)
+}
+
+fn collection_invariants_with_pipelines(f: &HFn, local_mut: &[bool], pipelines: bool) -> std::collections::HashMap<LocalId, Interval> {
     use crate::visit::by_ref::{walk_block, Node};
 
-    fn inserted(e: &HExpr) -> Option<Interval> {
+    fn inserted(e: &HExpr, extended: bool) -> Option<Interval> {
         if e.ty != Ty::Int {
             return None;
         }
@@ -44,6 +48,8 @@ pub fn collection_invariants(f: &HFn, local_mut: &[bool]) -> std::collections::H
                 HExprKind::Int(k) if k > 0 => Some(Interval { lo: 0, hi: k - 1 }),
                 _ => None,
             },
+            HExprKind::Arith(op @ (Arith::IntAdd | Arith::IntSub | Arith::IntMul), a, b) if extended =>
+                inserted(a, extended)?.arithmetic(*op, inserted(b, extended)?),
             _ => None,
         }
     }
@@ -56,7 +62,7 @@ pub fn collection_invariants(f: &HFn, local_mut: &[bool]) -> std::collections::H
                     // An empty array satisfies [0, 0] vacuously.
                     let mut b = Interval { lo: 0, hi: 0 };
                     if items.iter().all(|x| {
-                        if let Some(v) = inserted(x) {
+                        if let Some(v) = inserted(x, pipelines) {
                             b.lo = b.lo.min(v.lo);
                             b.hi = b.hi.max(v.hi);
                             true
@@ -78,7 +84,7 @@ pub fn collection_invariants(f: &HFn, local_mut: &[bool]) -> std::collections::H
             candidates.remove(&place.local);
         }
         Node::Expr(HExpr { kind: HExprKind::Push(p, x), .. }) => {
-            if let Some(v) = inserted(x).filter(|_| p.path.is_empty()) {
+            if let Some(v) = inserted(x, pipelines).filter(|_| p.path.is_empty()) {
                 if let Some(b) = candidates.get_mut(&p.local) {
                     b.lo = b.lo.min(v.lo);
                     b.hi = b.hi.max(v.hi);
@@ -92,9 +98,10 @@ pub fn collection_invariants(f: &HFn, local_mut: &[bool]) -> std::collections::H
         }
         // Until interprocedural and inline binding effects are modeled,
         // decline this proof for functions containing these constructs.
-        Node::Expr(HExpr { kind: HExprKind::Inline { .. } | HExprKind::Call(..) | HExprKind::CallParam(..) | HExprKind::Each { .. }, .. }) => {
+        Node::Expr(HExpr { kind: HExprKind::Inline { .. } | HExprKind::Call(..) | HExprKind::CallParam(..) , .. }) => {
             candidates.clear();
         }
+        Node::Expr(HExpr { kind: HExprKind::Each { .. }, .. }) if !pipelines => candidates.clear(),
         _ => {}
     });
     candidates
@@ -149,8 +156,12 @@ mod storage_tests {
 /// direct pushes are supported. Any other value use rejects the candidate.
 /// This is a whitelist, not a general escape analysis.
 pub fn narrow_local_arrays(f: &HFn, local_mut: &[bool]) -> std::collections::HashMap<LocalId, IntStorage> {
+    narrow_local_arrays_with_pipelines(f, local_mut, false)
+}
+
+pub fn narrow_local_arrays_with_pipelines(f: &HFn, local_mut: &[bool], pipelines: bool) -> std::collections::HashMap<LocalId, IntStorage> {
     use crate::visit::by_ref::{walk_block, Node};
-    let mut candidates = collection_invariants(f, local_mut);
+    let mut candidates = collection_invariants_with_pipelines(f, local_mut, pipelines);
     let mut uses = std::collections::HashMap::<LocalId, usize>::new();
     let mut indexed = std::collections::HashMap::<LocalId, usize>::new();
     walk_block(&f.body, &mut |node| match node {
@@ -160,6 +171,13 @@ pub fn narrow_local_arrays(f: &HFn, local_mut: &[bool]) -> std::collections::Has
         Node::Expr(HExpr { kind: HExprKind::Index { arr, .. }, .. }) => {
             if let HExprKind::Local(id) = arr.kind {
                 *indexed.entry(id).or_default() += 1;
+            }
+        }
+        Node::Expr(HExpr { kind: HExprKind::Each { op: Each::Reduce, arr, init: Some(init), lambda }, ty: Ty::Int, .. }) if pipelines => {
+            if let Some(plan) = crate::semantic::pipeline_reduce(arr, init, lambda) {
+                if let HExprKind::Local(id) = plan.source.kind {
+                    *indexed.entry(id).or_default() += 1;
+                }
             }
         }
         Node::Expr(HExpr { kind: HExprKind::Pop(p), .. }) => {
