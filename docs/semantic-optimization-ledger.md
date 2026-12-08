@@ -23,7 +23,7 @@ Companion to [ADR 0014](adr/0014-semantic-optimization.md), not a change to lang
 | Narrow intermediate arithmetic | c7183f7 | Gate passed; no measurable gain alone. Signed 32-bit operand/result proof, widened logical result. |
 | Bounded partial reductions | 203cd0a, 902fd52, d28c0fe | Benchmark output matches cached reference; subsequent full gate reported passed, including six Clang golden tests and multi-block reference tests. Exact block-boundary and negative initial totals added in d28c0fe; gate failed to compile the test because a literal newline escape was inserted outside a Rust string. Corrected in 11060af; subsequent full gate passed (six Clang golden tests). Overflow fallback coverage remains open. |
 
-| Symbolic pair reductions | 8d0e3d6, ac72d64 | ADR 0015 proposed; independent Rust gap-count model passed all three tests, exhaustive/randomized/boundaries (0.17 s). Typed candidate recognition added in a4dac01 and 4d98e5b; matcher tests pending. No production rewrite or measured speedup. |
+| Symbolic pair reductions | 8d0e3d6, ac72d64 | ADR 0015 proposed; independent Rust gap-count model passed all three tests, exhaustive/randomized/boundaries (0.17 s). Typed candidate recognition added in a4dac01 and 4d98e5b; matcher tests passed in subsequent full gate. Experimental opt-in rewrite added in b9ddb91, 36affa97, 2b60087, 687e1b0, ef59bf9; on/off oracle test 59972a3 and separate benchmark 557406d. Integration gate and timings pending. Default remains quadratic. |
 
 ## Proof obligations
 
@@ -82,3 +82,7 @@ At 11060af, the latest confirmed full gate is the six-golden-test run before d28
 ### Latest continuation checkpoint
 
 User-reported gate after 11060af passed (six Clang golden tests), with growth ratios arrays 2.2–2.6x, maps 3.2–4.5x, strings 3.1–3.2x at 4x input. Standalone symbolic prototype: all three tests passed in 0.17 s. Typed recognition in `crates/check/src/symbolic.rs` is a whitelist for zero-based exclusive nested ranges with immutable shared end and a single absolute-distance addition; structural recognition is not proof of valid bounds or safe arithmetic. Matcher tests cover positive and rejected shapes. Run gate before enabling any rewrite; preserve original quadratic benchmark. No benchmark needed for recognition-only changes.
+
+### Experimental execution checkpoint
+
+User reported full gate passed after typed matcher (six Clang golden tests; arrays 1.5–2.5x, maps 3.2–4.9x, strings 3.1x at 4x input). Runtime helper and emitter are now connected under FASTC_SYMBOLIC=1, with conservative integer room, domain, length, descriptor and profitability checks and original-loop fallback. See ADR 0015 for stack and arithmetic limits. The independent integration test checks generated guard and output for both flag values in debug/release. Run gate before benchmarking. The separate bench/symbolic.sh compares alternating off/on runs without updating quadratic cache. No new integration test or timing has yet been observed. Remaining work: overflow/bounds fallback tests, matched algorithm competitors, stack budget, broader effects/ownership proofs.
