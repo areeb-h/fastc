@@ -3,13 +3,15 @@
 # Do not modify the ordinary quadratic comparator cache.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+kernel=${1:-k4_allpairs}
+case "$kernel" in k4_allpairs|k1_dot) ;; *) echo "usage: $0 [k4_allpairs|k1_dot]" >&2; exit 2 ;; esac
 runs=${BENCH_RUNS:-100}
 [[ $runs =~ ^[1-9][0-9]{0,2}$ ]] || { echo "BENCH_RUNS must be 1..999" >&2; exit 1; }
 cargo build --release --quiet
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 for flag in 0 1; do
-    FASTC_STRICT=1 FASTC_SYMBOLIC=$flag target/release/fastc build bench/k4_allpairs.fc -o "$out/pair-$flag"
+    FASTC_STRICT=1 FASTC_SYMBOLIC=$flag target/release/fastc build "bench/$kernel.fc" -o "$out/pair-$flag"
     "$out/pair-$flag" > "$out/result-$flag"
 done
 cmp "$out/result-0" "$out/result-1"
@@ -24,6 +26,7 @@ for ((i=0; i<runs; i++)); do
     sample "$((i%2))"
     sample "$((1-i%2))"
 done
+printf 'Kernel: %s\n' "$kernel"
 printf 'Commit: %s\n' "$(git rev-parse HEAD)"
 printf 'OS: %s\n' "$(uname -smr)"
 printf 'C compiler: %s\n' "$("${CC:-cc}" --version | sed -n '1p')"
