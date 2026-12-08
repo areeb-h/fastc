@@ -68,16 +68,14 @@ impl Gen<'_> {
         }
     }
 
-    pub(crate) fn int_bound(&self, e: &HExpr) -> Option<Interval> {
-        if e.ty != Ty::Int {
+    /// Bounds of integer elements in a literal or immutable array value.
+    pub(crate) fn array_bound(&self, e: &HExpr) -> Option<Interval> {
+        if !matches!(&e.ty, Ty::Array(t) if **t == Ty::Int) {
             return None;
         }
         match &e.kind {
-            HExprKind::Int(v) => Some(Interval { lo: *v, hi: *v }),
-            HExprKind::Local(id) => self.int_bounds.get(id).copied(),
-            HExprKind::Index { arr, .. } => {
-                // Only a literal array: no mutable aliases or loop-carried facts.
-                let HExprKind::Array(items) = &arr.kind else { return None };
+            HExprKind::Local(id) if !self.local_mut[*id] => self.array_bounds.get(id).copied(),
+            HExprKind::Array(items) => {
                 let mut bounds = items.iter().map(|item| self.int_bound(item));
                 let mut out = bounds.next()??;
                 for bound in bounds {
@@ -87,6 +85,18 @@ impl Gen<'_> {
                 }
                 Some(out)
             }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn int_bound(&self, e: &HExpr) -> Option<Interval> {
+        if e.ty != Ty::Int {
+            return None;
+        }
+        match &e.kind {
+            HExprKind::Int(v) => Some(Interval { lo: *v, hi: *v }),
+            HExprKind::Local(id) => self.int_bounds.get(id).copied(),
+            HExprKind::Index { arr, .. } => self.array_bound(arr),
             HExprKind::IntNeg(x) => {
                 let x = self.int_bound(x)?;
                 Interval::wide(-i128::from(x.hi), -i128::from(x.lo))
