@@ -131,6 +131,14 @@ impl Gen<'_> {
         let result = self.tmp();
         let seed = self.expr(init);
         self.line(format!("int64_t {result} = {};", seed.c));
+        if let Some(poly) = proof.polynomial {
+            self.line(format!("if ({stop} <= INT64_C({})) {{ /* closed-form polynomial reduction */", poly.max_count));
+            self.indent += 1;
+            self.polynomial_sum(poly, &stop, &result);
+            self.indent -= 1;
+            self.line("} else {");
+            self.indent += 1;
+        }
         let HExprKind::Int(initial) = init.kind else { unreachable!() };
         let bounds = fastc_check::semantic::accumulation(initial, plan.output);
         let mut widths = Vec::new();
@@ -160,6 +168,10 @@ impl Gen<'_> {
         self.virtual_range_loop(producer, &plan, lambda, proof.induction, &stop, &result, None, consumer.line);
         self.indent -= 1;
         self.line("}");
+        if proof.polynomial.is_some() {
+            self.indent -= 1;
+            self.line("}");
+        }
         self.periodic_consume_temp(consumer, result);
         self.indent -= 1;
         self.line("}");
@@ -180,6 +192,37 @@ impl Gen<'_> {
         if proof.max_count.is_none() {
             self.line("#endif");
         }
+    }
+
+    fn polynomial_sum(&mut self, poly: fastc_check::semantic::Polynomial, stop: &str, result: &str) {
+        let [c, b, a] = poly.coefficients;
+        // All factors are nonnegative, and the planner proved the final
+        // sum fits i64. Cancel denominators before evaluating products.
+        self.line(format!("if ({stop} > 0) {{"));
+        self.indent += 1;
+        let n = self.tmp();
+        self.line(format!("uint64_t {n} = (uint64_t){stop}; (void){n};"));
+        if c != 0 {
+            self.line(format!("{result} += (int64_t)(UINT64_C({c}) * {n});"));
+        }
+        if b != 0 {
+            let x = self.tmp();
+            let y = self.tmp();
+            self.line(format!("uint64_t {x} = {n}, {y} = {n} - 1;"));
+            self.line(format!("if ({x} % 2 == 0) {x} /= 2; else {y} /= 2;"));
+            self.line(format!("{result} += (int64_t)({x} * {y} * UINT64_C({b}));"));
+        }
+        if a != 0 {
+            let x = self.tmp();
+            let y = self.tmp();
+            let z = self.tmp();
+            self.line(format!("uint64_t {x} = {n}, {y} = {n} - 1, {z} = 2 * {n} - 1;"));
+            self.line(format!("if ({x} % 2 == 0) {x} /= 2; else {y} /= 2;"));
+            self.line(format!("if ({x} % 3 == 0) {x} /= 3; else if ({y} % 3 == 0) {y} /= 3; else {z} /= 3;"));
+            self.line(format!("{result} += (int64_t)({x} * {y} * {z} * UINT64_C({a}));"));
+        }
+        self.indent -= 1;
+        self.line("}");
     }
 
     #[allow(clippy::too_many_arguments)]
