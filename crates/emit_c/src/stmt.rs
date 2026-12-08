@@ -12,6 +12,7 @@ impl Gen<'_> {
         self.int_bounds.clear();
         self.array_bounds.clear();
         self.collection_invariants(f);
+        self.narrow = fastc_check::analysis::narrow_local_arrays(f, &self.local_mut);
         self.counted.clear();
         self.trusted.clear();
         self.unique.clear();
@@ -101,6 +102,19 @@ impl Gen<'_> {
     fn stmt_kind(&mut self, s: &HStmt) {
         match &s.kind {
             HStmtKind::Let { local, value } => {
+                if let Some((ct, desc)) = self.narrow_type(*local) {
+                    let HExprKind::Array(items) = &value.kind else { unreachable!() };
+                    let name = self.names[*local].clone();
+                    self.line(format!("FcArr *{name} = fc_arr_new({desc}, {});", items.len()));
+                    self.scopes.last_mut().unwrap().push((name.clone(), value.ty.clone()));
+                    self.begin_frame();
+                    for item in items {
+                        let v = self.expr(item);
+                        self.line(format!("FC_ARR_PUSH(&{name}, {ct}, {});", v.c));
+                    }
+                    self.end_frame();
+                    return;
+                }
                 self.begin_frame();
                 let v = self.expr(value);
                 let o = self.take(v, &value.ty);
