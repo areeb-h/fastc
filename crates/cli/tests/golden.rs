@@ -33,11 +33,16 @@ fn fastc_with_predicate(args: &[&str], strict: bool, symbolic: Option<&str>, pre
 }
 
 fn fastc_with_vector(args: &[&str], strict: bool, symbolic: Option<&str>, predicate: &str, simd: &str) -> Output {
+    fastc_with_wide(args, strict, symbolic, predicate, simd, "0")
+}
+
+fn fastc_with_wide(args: &[&str], strict: bool, symbolic: Option<&str>, predicate: &str, simd: &str, wide: &str) -> Output {
     let root = root();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastc"));
     cmd.current_dir(&root)
         .env("FASTC_PREDICATE", predicate)
         .env("FASTC_SIMD", simd)
+        .env("FASTC_SIMD_WIDE", wide)
         .env("FASTC_CACHE", root.join("target/fastc-test-cache"))
         .args(args);
     if strict {
@@ -875,9 +880,9 @@ fn predicated_pipeline_reference() {
     assert!(c.status.success(), "{}", String::from_utf8_lossy(&c.stderr));
     assert!(String::from_utf8_lossy(&c.stdout).contains("/* predicated bounded pipeline */"));
     assert!(String::from_utf8_lossy(&c.stdout).contains("/* explicit vector pipeline */"));
-    for (symbolic, pred, simd) in [("0","0","0"), ("1","0","0"), ("1","1","0"), ("1","0","1"), ("1","1","1")] {
+    for (symbolic, pred, simd, wide) in [("0","0","0","0"), ("1","0","0","0"), ("1","1","0","0"), ("1","0","1","0"), ("1","1","1","0"), ("1","0","1","1"), ("1","1","1","1"), ("0","0","1","1")] {
         for args in [vec!["run", "--debug", rel], vec!["run", rel]] {
-            let out = fastc_with_vector(&args, true, Some(symbolic), pred, simd);
+            let out = fastc_with_wide(&args, true, Some(symbolic), pred, simd, wide);
             assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
             assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
             assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
@@ -889,5 +894,8 @@ fn predicated_pipeline_reference() {
     let invalid = fastc_with_vector(&["run", rel], true, Some("1"), "0", "invalid");
     assert_eq!(invalid.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("FASTC_SIMD"));
+    let invalid = fastc_with_wide(&["run", rel], true, Some("1"), "0", "1", "invalid");
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("FASTC_SIMD_WIDE"));
     std::fs::remove_file(path).unwrap();
 }
