@@ -167,6 +167,32 @@ fn map_bound(e: &HExpr, param: LocalId, bound: Interval) -> Option<Interval> {
     }
 }
 
+/// Find an exact i64-to-i32 transition before the first map. Every
+/// integer subexpression after the transition must fit, not just results.
+pub fn narrow_vector_start(plan: &PipelineReduce<'_>) -> Option<usize> {
+    fn fits(b: Interval) -> bool {
+        b.lo >= i64::from(i32::MIN) && b.hi <= i64::from(i32::MAX)
+    }
+    fn narrow_expr(e: &HExpr, p: LocalId, b: Interval) -> bool {
+        if e.ty == Ty::Int && !map_bound(e, p, b).is_some_and(fits) {
+            return false;
+        }
+        match &e.kind {
+            HExprKind::Int(_) | HExprKind::Bool(_) => true,
+            HExprKind::Local(id) => *id == p,
+            HExprKind::Not(x) | HExprKind::BitNot(x) => narrow_expr(x, p, b),
+            HExprKind::Arith(Arith::IntAdd | Arith::IntSub | Arith::IntMul, a, c)
+            | HExprKind::Cmp(_, a, c) | HExprKind::And(a, c) | HExprKind::Or(a, c) =>
+                narrow_expr(a, p, b) && narrow_expr(c, p, b),
+            _ => false,
+        }
+    }
+    let start = plan.stages.iter().position(|s| s.op == Each::Map)?;
+    if start == 0 || !fits(plan.output) { return None; }
+    plan.stages[start..].iter().all(|s| fits(s.input)
+        && narrow_expr(&s.lambda.body, s.lambda.params[0], s.input)).then_some(start)
+}
+
 /// Whether each vector stage must replace inactive lanes. Physical array
 /// inputs are arbitrary i64 values. Filters do not narrow physical lanes.
 pub fn vector_replacements(plan: &PipelineReduce<'_>) -> Vec<bool> {
