@@ -95,7 +95,25 @@ impl Gen<'_> {
         }
         let mark = self.unique.len();
         self.unique.extend(hoisted);
+        // Keep the original loop available in every build. Symbolic
+        // substitution is experimental and selected by the C build flag.
+        let symbolic = fastc_check::symbolic::pair_distance(s, &self.local_mut)
+            .and_then(|p| self.array_bounds.get(&p.array).copied().map(|b| (p, b)))
+            .filter(|(_, b)| b.hi >= b.lo && i128::from(b.hi) - i128::from(b.lo) < 4096);
+        if let Some((p, b)) = symbolic {
+            let a = &self.names[p.array];
+            let n = &self.names[p.end];
+            let total = &self.names[p.total];
+            self.line("#ifdef FC_SYMBOLIC");
+            self.line(format!("if (!fc_pair_distance({a}, {n}, (int64_t)({}), (int64_t)({}), &{total})) {{", b.lo, b.hi));
+            self.line("#endif");
+        }
         self.stmt_kind(s);
+        if symbolic.is_some() {
+            self.line("#ifdef FC_SYMBOLIC");
+            self.line("}");
+            self.line("#endif");
+        }
         self.unique.truncate(mark);
     }
 
