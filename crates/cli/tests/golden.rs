@@ -21,6 +21,10 @@ fn root() -> PathBuf {
 }
 
 fn fastc(args: &[&str], strict: bool) -> Output {
+    fastc_with_symbolic(args, strict, None)
+}
+
+fn fastc_with_symbolic(args: &[&str], strict: bool, symbolic: Option<&str>) -> Output {
     let root = root();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastc"));
     cmd.current_dir(&root)
@@ -28,6 +32,9 @@ fn fastc(args: &[&str], strict: bool) -> Output {
         .args(args);
     if strict {
         cmd.env("FASTC_STRICT", "1");
+    }
+    if let Some(flag) = symbolic {
+        cmd.env("FASTC_SYMBOLIC", flag);
     }
     // A hung program fails the test instead of hanging the suite.
     let mut child = cmd
@@ -294,6 +301,38 @@ fn partial_reduction_reference() {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
         assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn symbolic_pair_reference() {
+    let mut source = String::from("fn main() {\n");
+    let mut expected = String::new();
+    for (case, n) in [0i64, 1, 2, 100, 150].into_iter().enumerate() {
+        source.push_str(&format!("    n{case} = {n}\n    mut a{case}: [int] = []\n    for i in 0..n{case} {{\n        a{case}.push(i % 17)\n    }}\n    mut total{case} = -123\n    for i in 0..n{case} {{\n        for j in i + 1..n{case} {{\n            total{case} += (a{case}[i] - a{case}[j]).abs()\n        }}\n    }}\n    print(total{case})\n"));
+        let mut sum = -123i64;
+        for i in 0..n {
+            for j in i+1..n {
+                sum += (i % 17 - j % 17).abs();
+            }
+        }
+        expected.push_str(&format!("{sum}\n"));
+    }
+    source.push_str("}\n");
+    let path = root().join("target").join(format!("symbolic-reference-{}.fc", std::process::id()));
+    std::fs::write(&path, source).unwrap();
+    let rel = path.to_str().unwrap();
+    let c = fastc(&["explain-c", rel], true);
+    assert!(c.status.success(), "{}", String::from_utf8_lossy(&c.stderr));
+    assert!(String::from_utf8_lossy(&c.stdout).contains("if (!fc_pair_distance("));
+    for flag in ["0", "1"] {
+        for args in [vec!["run", "--debug", rel], vec!["run", rel]] {
+            let out = fastc_with_symbolic(&args, true, Some(flag));
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+        }
     }
     std::fs::remove_file(path).unwrap();
 }
