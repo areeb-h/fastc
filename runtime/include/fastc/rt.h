@@ -379,6 +379,7 @@ static inline usize fc_idx(const FcArr *a, i64 index, bool from_end, const char 
     return (usize)i;
 }
 void   fc_arr_push(FcArr **slot, const void *owned_elem);
+void   fc_arr_append_false(FcArr **slot, i64 start, i64 end, bool inclusive);
 /* Push with an inline fast path when the array is unshared and has room. */
 #define FC_ARR_PUSH(slot, T, v) do { \
     FcArr *fc_a_ = *(slot); \
