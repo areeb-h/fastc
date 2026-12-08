@@ -497,11 +497,35 @@ fn range_proven_pipeline_reference() {
     let c = String::from_utf8_lossy(&emitted.stdout);
     assert_eq!(c.matches("/* fused integer pipeline */").count(), 5);
     let first = c.split("/* fused integer pipeline */").nth(1).unwrap();
-    let (fused, fallback) = first.split_once("#else").unwrap();
+    // The symbolic arm can contain nested predication directives.
+    // Locate its own #else and #endif, not a nested branch delimiter.
+    let mut depth = 0usize;
+    let mut offset = 0usize;
+    let mut alternate = None;
+    let mut finish = None;
+    for line in first.split_inclusive('\n') {
+        let directive = line.trim();
+        if directive.starts_with("#if") {
+            depth += 1;
+        } else if directive == "#endif" {
+            if depth == 0 {
+                finish = Some(offset);
+                break;
+            }
+            depth -= 1;
+        } else if directive == "#else" && depth == 0 {
+            assert!(alternate.is_none());
+            alternate = Some(offset);
+        }
+        offset += line.len();
+    }
+    let alternate = alternate.expect("outer symbolic fallback");
+    let finish = finish.expect("outer symbolic endif");
+    let fused = &first[..alternate];
+    let fallback = &first[alternate..finish];
     assert!(fused.contains("((int64_t)((int32_t)"), "{fused}");
     assert!(!fused.contains("fc_mul("), "{fused}");
     assert!(fused.contains("fc_add("), "reduction must remain checked: {fused}");
-    let fallback = fallback.split("#endif").next().unwrap();
     assert!(fallback.contains("fc_mul("), "{fallback}");
     assert!(fallback.contains("fc_add("), "{fallback}");
     for flag in ["0", "1"] {
