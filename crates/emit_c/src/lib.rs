@@ -58,6 +58,7 @@ pub fn emit(prog: &HProgram, src_path: &str) -> String {
         float_bounds: HashMap::new(),
         int_bounds: HashMap::new(),
         array_bounds: HashMap::new(),
+        narrow: HashMap::new(),
         counted: Vec::new(),
         trusted: Vec::new(),
         unique: Vec::new(),
@@ -139,6 +140,7 @@ struct Gen<'a> {
     float_bounds: HashMap<LocalId, f64>,
     int_bounds: HashMap<LocalId, interval::Interval>,
     array_bounds: HashMap<LocalId, interval::Interval>,
+    narrow: HashMap<LocalId, fastc_check::analysis::IntStorage>,
     /// Counters a loop copy adds to without checks (see `bounds`).
     counted: Vec<LocalId>,
     /// Indexes known to be in bounds here (see `bounds`).
@@ -234,4 +236,19 @@ impl Gen<'_> {
     }
 
     // ------------------------------------------------------------ ownership
+}
+
+impl Gen<'_> {
+    fn narrow_type(&self, id: LocalId) -> Option<(&'static str, &'static str)> {
+        use fastc_check::analysis::IntStorage::*;
+        Some(match self.narrow.get(&id)? {
+            U8 => ("uint8_t", "&fc_t_byte"),
+            I8 => ("int8_t", "&fc_t_i8"),
+            U16 => ("uint16_t", "&fc_t_u16"),
+            I16 => ("int16_t", "&fc_t_i16"),
+            U32 => ("uint32_t", "&fc_t_u32"),
+            I32 => ("int32_t", "&fc_t_i32"),
+            I64 => return None,
+        })
+    }
 }
