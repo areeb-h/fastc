@@ -15,6 +15,7 @@ pub mod effects;
 pub mod hir;
 pub mod symbolic;
 pub mod semantic;
+mod periodic_pipeline;
 pub mod visit;
 
 mod call;
