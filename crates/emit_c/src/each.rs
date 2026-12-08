@@ -18,11 +18,7 @@ impl Gen<'_> {
     pub(crate) fn each(&mut self, op: Each, arr: &HExpr, init: Option<&HExpr>, l: &HLambda, ty: &Ty) -> V {
         if op == Each::Reduce && ty == &Ty::Int {
             if let Some(plan) = init.and_then(|v| fastc_check::semantic::pipeline_reduce(arr, v, l)) {
-                if let HExprKind::Local(id) = plan.source.kind {
-                    if self.narrow_type(id).is_none() {
-                        return self.fused_pipeline_reduce(arr, init.unwrap(), l, plan);
-                    }
-                }
+                return self.fused_pipeline_reduce(arr, init.unwrap(), l, plan);
             }
         }
         self.each_materialized(op, arr, init, l, ty)
@@ -32,6 +28,10 @@ impl Gen<'_> {
         &mut self, arr: &HExpr, init: &HExpr, l: &HLambda,
         plan: fastc_check::semantic::PipelineReduce<'_>,
     ) -> V {
+        let storage = match plan.source.kind {
+            HExprKind::Local(id) => self.narrow_type(id).map(|(ct, _)| ct),
+            _ => None,
+        };
         let result = self.tmp();
         self.line(format!("int64_t {result};"));
         let slots: Vec<_> = plan.stages.iter().map(|_| {
@@ -90,8 +90,8 @@ impl Gen<'_> {
         self.line("{");
         self.indent += 1;
         let mut value = self.expr(plan.source);
-        for (stage, slot) in plan.stages.iter().zip(&slots) {
-            let produced = self.each_from_value(stage.op, &arr.ty, value, None, stage.lambda, &arr.ty);
+        for (j, (stage, slot)) in plan.stages.iter().zip(&slots).enumerate() {
+            let produced = self.each_from_layout(stage.op, &arr.ty, value, None, stage.lambda, &arr.ty, if j == 0 { storage } else { None });
             let owned = self.take(produced, &arr.ty);
             self.line(format!("{slot} = {owned};"));
             value = V::plain(slot.clone());
@@ -116,12 +116,17 @@ impl Gen<'_> {
         let i = self.tmp();
         let x = self.tmp();
         self.line(format!("size_t {i} = 0;"));
-        if let (Some(ct), Some(sum)) = (width, &sum) {
+        let storage = match plan.source.kind {
+            HExprKind::Local(id) => self.narrow_type(id).map(|(ct, _)| ct),
+            _ => None,
+        };
+        if let (Some(ct), Some(sum), None) = (width, &sum, storage) {
             self.vector_prefix(plan, ta, &i, sum, ct);
         }
+        let physical = storage.unwrap_or("int64_t");
         self.line(format!("for (; {i} < {ta}->len; {i}++) {{"));
         self.indent += 1;
-        self.line(format!("int64_t {x} = ((const int64_t *){ta}->data)[{i}];"));
+        self.line(format!("int64_t {x} = ((const {physical} *){ta}->data)[{i}];"));
         self.pipeline_element(plan, l, &x, result, width.zip(sum.as_deref()));
         self.indent -= 1;
         self.line("}");
@@ -228,8 +233,14 @@ impl Gen<'_> {
     }
 
     fn each_from_value(&mut self, op: Each, arr_ty: &Ty, a: V, init: Option<&HExpr>, l: &HLambda, ty: &Ty) -> V {
+        self.each_from_layout(op, arr_ty, a, init, l, ty, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn each_from_layout(&mut self, op: Each, arr_ty: &Ty, a: V, init: Option<&HExpr>, l: &HLambda, ty: &Ty, storage: Option<&str>) -> V {
         let Ty::Array(elem) = arr_ty else { unreachable!() };
         let et = self.ctype(elem);
+        let physical = storage.unwrap_or(&et);
         let ta = self.tmp();
         self.line(format!("FcArr *{ta} = {};", a.c));
         let key = match op {
@@ -269,7 +280,7 @@ impl Gen<'_> {
         self.line(format!("for (size_t {i} = 0; {i} < {ta}->len; {i}++) {{"));
         self.indent += 1;
         let x = self.names[*l.params.last().unwrap()].clone();
-        self.line(format!("{et} {x} = (({et} *){ta}->data)[{i}]; (void){x};"));
+        self.line(format!("{et} {x} = ((const {physical} *){ta}->data)[{i}]; (void){x};"));
         self.begin_frame();
         let v = self.expr(&l.body);
         let got = l.body.ty.clone();
