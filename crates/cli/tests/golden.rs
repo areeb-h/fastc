@@ -10,6 +10,9 @@
 //! tracker, generated C compiled with -Wall -Wextra -Werror) and a release
 //! build at -O3. Both must match the same expectations.
 
+#[path = "support/session.rs"]
+mod session;
+use session::test_cache;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -77,7 +80,7 @@ fn fastc_with_direct_tune(args: &[&str], strict: bool, symbolic: Option<&str>, p
         .env("FASTC_SIMD_NARROW", narrow)
         .env("FASTC_PIPELINE_LAYOUT", layout)
         .env("FASTC_SIMD_DIRECT_TUNE", tune)
-        .env("FASTC_CACHE", root.join("target/fastc-test-cache"))
+        .env("FASTC_CACHE", test_cache())
         .args(args);
     cmd.env("FASTC_STRICT", if strict { "1" } else { "0" });
     cmd.env("FASTC_SYMBOLIC", symbolic.unwrap_or("0"));
@@ -90,12 +93,12 @@ fn fastc_with_direct_tune(args: &[&str], strict: bool, symbolic: Option<&str>, p
     let (mut so, mut se) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
     let out_t = std::thread::spawn(move || {
         let mut b = Vec::new();
-        std::io::Read::read_to_end(&mut so, &mut b).ok();
+        std::io::Read::read_to_end(&mut so, &mut b).expect("read fastc stdout");
         b
     });
     let err_t = std::thread::spawn(move || {
         let mut b = Vec::new();
-        std::io::Read::read_to_end(&mut se, &mut b).ok();
+        std::io::Read::read_to_end(&mut se, &mut b).expect("read fastc stderr");
         b
     });
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
@@ -104,8 +107,9 @@ fn fastc_with_direct_tune(args: &[&str], strict: bool, symbolic: Option<&str>, p
             break st;
         }
         if std::time::Instant::now() > deadline {
-            child.kill().ok();
-            panic!("fastc {} timed out after 60s", args.join(" "));
+            let killed = child.kill();
+            let reaped = child.wait();
+            panic!("fastc {} timed out after 60s; kill={killed:?}; wait={reaped:?}; cache={}", args.join(" "), test_cache().display());
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     };
