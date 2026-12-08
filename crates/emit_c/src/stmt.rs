@@ -85,6 +85,12 @@ impl Gen<'_> {
                 self.line("#ifdef FC_SYMBOLIC");
                 self.line("{ /* folded periodic pipeline */");
                 self.indent += 1;
+                // Folding may eliminate the only runtime use of the
+                // immutable range-end binding. Keep strict C diagnostics.
+                let HStmtKind::ForRange { end, .. } = &f.body.stmts[at+1].kind else { unreachable!() };
+                if let HExprKind::Local(id) = end.kind {
+                    self.line(format!("(void){};", self.names[id]));
+                }
                 let mut consumer = f.body.stmts[at+2].clone();
                 let HStmtKind::Expr(HExpr { kind: HExprKind::Builtin(Builtin::Print, args), .. }) = &mut consumer.kind else { unreachable!() };
                 args[0] = HExpr { ty: Ty::Int, kind: HExprKind::Int(result) };
