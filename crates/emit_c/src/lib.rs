@@ -40,7 +40,12 @@ use anon::Anon;
 use c::*;
 
 pub fn emit(prog: &HProgram, src_path: &str) -> String {
+    emit_with_layout(prog, src_path, false)
+}
+
+pub fn emit_with_layout(prog: &HProgram, src_path: &str, pipeline_layout: bool) -> String {
     let mut g = Gen {
+        pipeline_layout,
         prog,
         path: c_path(src_path),
         statics: String::new(),
@@ -117,6 +122,7 @@ impl V {
 
 struct Gen<'a> {
     prog: &'a HProgram,
+    pipeline_layout: bool,
     path: String,
     statics: String,
     str_lits: HashMap<String, String>,
