@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 kernel=${1:-k4_allpairs}
-case "$kernel" in k4_allpairs|k1_dot|pipeline_filter|pipeline_range|pipeline_runtime) ;; *) echo "usage: $0 [k4_allpairs|k1_dot|pipeline_filter|pipeline_range|pipeline_runtime]" >&2; exit 2 ;; esac
+case "$kernel" in k4_allpairs|k1_dot|pipeline_filter|pipeline_range|pipeline_runtime|pipeline_polynomial|pipeline_virtual) ;; *) echo "usage: $0 [k4_allpairs|k1_dot|pipeline_filter|pipeline_range|pipeline_runtime|pipeline_polynomial|pipeline_virtual]" >&2; exit 2 ;; esac
 runs=${BENCH_RUNS:-100}
 [[ $runs =~ ^[1-9][0-9]{0,2}$ ]] || { echo "BENCH_RUNS must be 1..999" >&2; exit 1; }
 cargo build --release --quiet
