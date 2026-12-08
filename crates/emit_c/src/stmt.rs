@@ -12,7 +12,7 @@ impl Gen<'_> {
         self.int_bounds.clear();
         self.array_bounds.clear();
         self.collection_invariants(f);
-        self.narrow = fastc_check::analysis::narrow_local_arrays(f, &self.local_mut);
+        self.narrow = fastc_check::analysis::narrow_local_arrays_with_pipelines(f, &self.local_mut, self.pipeline_layout);
         self.counted.clear();
         self.trusted.clear();
         self.unique.clear();
