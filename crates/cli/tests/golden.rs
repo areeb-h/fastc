@@ -45,7 +45,11 @@ fn fastc_with_max(args: &[&str], strict: bool, symbolic: Option<&str>, predicate
 }
 
 fn fastc_with_mask(args: &[&str], strict: bool, symbolic: Option<&str>, predicate: &str, simd: &str, wide: &str, modes: (&str, &str)) -> Output {
-    let (max, mask) = modes;
+    fastc_with_unroll(args, strict, symbolic, predicate, simd, wide, (modes.0, modes.1, "0"))
+}
+
+fn fastc_with_unroll(args: &[&str], strict: bool, symbolic: Option<&str>, predicate: &str, simd: &str, wide: &str, modes: (&str, &str, &str)) -> Output {
+    let (max, mask, unroll) = modes;
     let root = root();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastc"));
     cmd.current_dir(&root)
@@ -54,6 +58,7 @@ fn fastc_with_mask(args: &[&str], strict: bool, symbolic: Option<&str>, predicat
         .env("FASTC_SIMD_WIDE", wide)
         .env("FASTC_SIMD_MAX", max)
         .env("FASTC_SIMD_MASK", mask)
+        .env("FASTC_SIMD_UNROLL", unroll)
         .env("FASTC_CACHE", root.join("target/fastc-test-cache"))
         .args(args);
     if strict {
@@ -909,6 +914,18 @@ fn predicated_pipeline_reference() {
             assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
         }
     }
+    assert!(String::from_utf8_lossy(&c.stdout).contains("/* independent vector accumulators */"));
+    for (max, mask) in [("0", "0"), ("0", "1"), ("1", "0"), ("1", "1")] {
+        for args in [vec!["run", "--debug", rel], vec!["run", rel]] {
+            let out = fastc_with_unroll(&args, true, Some("1"), "0", "1", "1", (max, mask, "1"));
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+        }
+    }
+    let invalid = fastc_with_unroll(&["run", rel], true, Some("1"), "0", "1", "1", ("1", "1", "invalid"));
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("FASTC_SIMD_UNROLL"));
     let invalid = fastc_with_mask(&["run", rel], true, Some("1"), "0", "1", "1", ("1", "invalid"));
     assert_eq!(invalid.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("FASTC_SIMD_MASK"));
