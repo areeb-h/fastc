@@ -509,3 +509,46 @@ fn range_proven_pipeline_reference() {
     }
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn bounded_pipeline_widths() {
+    let source = "fn main() {\n    a = [1, 2, 3]\n    empty: [int] = []\n    print(a.filter(it >= 0 and it <= 3).reduce(2147483638, (acc, x) => acc + x))\n    print(a.filter(it >= 0 and it <= 3).reduce(2147483639, (acc, x) => acc + x))\n    print(a.filter(it >= 0 and it <= 3).reduce(9223372036854775801, (acc, x) => acc + x))\n    print(empty.map(it * 0).reduce(9223372036854775807, (acc, x) => acc + x))\n    print(a.map(it * 0).reduce(2147483647, (acc, x) => acc + x))\n    print(a.filter(it >= 0 and it <= 3).reduce(9223372036854775798, (acc, x) => acc + x))\n}\n";
+    let path = root().join("target").join(format!("bounded-widths-{}.fc", std::process::id()));
+    std::fs::write(&path, source).unwrap();
+    let rel = path.to_str().unwrap();
+    let emitted = fastc(&["explain-c", rel], true);
+    assert!(emitted.status.success(), "{}", String::from_utf8_lossy(&emitted.stderr));
+    let c = String::from_utf8_lossy(&emitted.stdout);
+    assert!(c.contains("/* bounded i32 reduction */"));
+    assert!(c.contains("/* bounded i64 reduction */"));
+    assert!(c.contains("/* ordered checked reduction */"));
+    assert!(c.contains("<= UINT64_C(3)"));
+    assert!(c.contains("<= UINT64_C(2)"));
+    for flag in ["0", "1"] {
+        for args in [vec!["run", "--debug", rel], vec!["run", rel]] {
+            let out = fastc_with_symbolic(&args, true, Some(flag));
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "2147483644\n2147483645\n9223372036854775807\n9223372036854775807\n2147483647\n9223372036854775804\n");
+        }
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn bounded_pipeline_guard_failure_preserves_overflow() {
+    let source = "fn main() {\n    a = [1, 2, 3]\n    print(a.filter(it >= 0 and it <= 3).reduce(9223372036854775802, (acc, x) => acc + x))\n}\n";
+    let path = root().join("target").join(format!("bounded-overflow-{}.fc", std::process::id()));
+    std::fs::write(&path, source).unwrap();
+    let rel = path.to_str().unwrap();
+    for args in [vec!["run", "--debug", rel], vec!["run", rel]] {
+        let original = fastc_with_symbolic(&args, true, Some("0"));
+        let fused = fastc_with_symbolic(&args, true, Some("1"));
+        assert!(!original.status.success(), "expected checked overflow");
+        assert!(String::from_utf8_lossy(&original.stderr).contains("overflow"));
+        assert_eq!(original.status.code(), fused.status.code());
+        assert_eq!(original.stdout, fused.stdout);
+        assert_eq!(original.stderr, fused.stderr);
+    }
+    std::fs::remove_file(path).unwrap();
+}
