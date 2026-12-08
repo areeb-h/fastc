@@ -1,5 +1,7 @@
 # fastc
 
+[Foundational principles](docs/principles.md) — the project's engineering charter.
+
 A small language with TypeScript-style syntax that compiles to readable C.
 You write code without thinking about memory. The compiler handles
 ownership (reference counting with copy-on-write values), and the output is
