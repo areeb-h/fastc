@@ -159,13 +159,17 @@ impl Gen<'_> {
                 let c = self.cond_value(cond);
                 self.line(format!("if ({}) {{", bare(&c)));
                 let mark = self.assume(then_facts);
+                let previous = self.refine_int(cond, true);
                 self.block(then, false);
+                self.restore_int(previous);
                 self.nonneg.truncate(mark);
                 match els {
                     Some(b) => {
                         self.line("} else {");
                         let mark = self.assume(else_facts);
+                        let previous = self.refine_int(cond, false);
                         self.block(b, false);
+                        self.restore_int(previous);
                         self.nonneg.truncate(mark);
                         self.line("}");
                     }
