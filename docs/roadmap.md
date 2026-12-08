@@ -26,7 +26,9 @@ the Helix lesson it answers, and ends with checks that can fail.
 The gate fails when a test step runs nothing and builds every benchmark
 ([helix-lessons.md](helix-lessons.md), sections 3 and 5).
 
-**Next:** phase 2A experiments alongside preparation for phase 3; maps are complete.
+**Next:** phase 2A experiments and optimization graduation alongside preparation for phase 3; maps are complete.
+
+The [optimization roadmap](optimization-roadmap.md) tracks SIMD, outstanding performance research, validation requirements and promotion to default execution. The [semantic optimization ledger](semantic-optimization-ledger.md) retains chronological evidence.
 
 ## What Helix taught, applied to all phases
 
