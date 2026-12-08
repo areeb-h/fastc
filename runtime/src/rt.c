@@ -198,6 +198,21 @@ void fc_arr_push(FcArr **slot, const void *owned_elem) {
     a->len++;
 }
 
+/* Reserve for a proven straight-line construction loop. Large or
+ * unrepresentable requests retain the ordinary incremental growth path. */
+void fc_arr_reserve_range(FcArr **slot, i64 start, i64 end, bool inclusive) {
+    if (inclusive ? start > end : start >= end) return;
+    u64 n = (u64)end - (u64)start;
+    if (inclusive && ++n == 0) return;
+    FcArr *a = *slot;
+    usize es = fc_type_size(a->et);
+    if (a->h.rc != 1 || n > SIZE_MAX - a->len) return;
+    usize cap = a->len + (usize)n;
+    if (cap <= a->cap || cap > SIZE_MAX / es || cap > (usize)134217728 / es) return;
+    a->data = fc_grow(fc_rt_al, a->data, a->cap * es, cap * es);
+    a->cap = cap;
+}
+
 /* Bulk append of false to a logical boolean array. */
 void fc_arr_append_false(FcArr **slot, i64 start, i64 end, bool inclusive) {
     if (inclusive ? start > end : start >= end) return;
