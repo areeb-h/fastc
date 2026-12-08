@@ -222,3 +222,24 @@ fn reduction_reference() {
     }
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn narrow_storage_reference() {
+    let mut source = String::from("fn main() {\n");
+    let mut expected = String::new();
+    for (case, max) in [255i64, 256, 65535, 65536, 4294967295, 4294967296].into_iter().enumerate() {
+        source.push_str(&format!("    mut a{case}: [int] = [0, {max}]\n    for i in 0..100 {{\n        a{case}.push(i % 17)\n    }}\n    print(a{case}[1] + 1, a{case}[101])\n"));
+        expected.push_str(&format!("{} 14\n", max + 1));
+    }
+    source.push_str("}\n");
+    let path = root().join("target").join(format!("narrow-reference-{}.fc", std::process::id()));
+    std::fs::write(&path, source).unwrap();
+    let rel = path.to_str().unwrap();
+    for args in [vec!["run", "--debug", rel], vec!["run", rel]] {
+        let out = fastc(&args, true);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+    }
+    std::fs::remove_file(path).unwrap();
+}
