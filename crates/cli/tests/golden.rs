@@ -336,3 +336,35 @@ fn symbolic_pair_reference() {
     }
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn periodic_dot_reference() {
+    let mut source = String::from("fn main() {\n");
+    let mut expected = String::new();
+    for (case, (n, p, q, initial)) in [
+        (-2i64, 3i64, 5i64, -123i64), (0, 3, 5, 0), (1, 3, 5, 0),
+        (14, 3, 5, -123), (15, 3, 5, 0), (16, 3, 5, 123),
+        (100, 6, 9, -123), (100, 1, 9, 5), (17267, 97, 89, 0),
+        (100, 257, 263, 0),
+    ].into_iter().enumerate() {
+        source.push_str(&format!("    n{case} = {n}\n    mut a{case}: [int] = []\n    mut b{case}: [int] = []\n    for i in 0..n{case} {{\n        a{case}.push(i % {p})\n        b{case}.push(i % {q})\n    }}\n    mut total{case} = {initial}\n    for j in 0..n{case} {{\n        total{case} += a{case}[j] * b{case}[j]\n    }}\n    print(total{case})\n"));
+        let sum = initial + (0..n).map(|i| (i % p) * (i % q)).sum::<i64>();
+        expected.push_str(&format!("{sum}\n"));
+    }
+    source.push_str("}\n");
+    let path = root().join("target").join(format!("periodic-reference-{}.fc", std::process::id()));
+    std::fs::write(&path, source).unwrap();
+    let rel = path.to_str().unwrap();
+    let c = fastc(&["explain-c", rel], true);
+    assert!(c.status.success(), "{}", String::from_utf8_lossy(&c.stderr));
+    assert_eq!(String::from_utf8_lossy(&c.stdout).matches("if (!fc_periodic_dot(").count(), 10);
+    for flag in ["0", "1"] {
+        for args in [vec!["run", "--debug", rel], vec!["run", rel]] {
+            let out = fastc_with_symbolic(&args, true, Some(flag));
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+        }
+    }
+    std::fs::remove_file(path).unwrap();
+}
