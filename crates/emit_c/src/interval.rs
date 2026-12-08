@@ -102,6 +102,13 @@ impl Gen<'_> {
             HExprKind::Int(v) => Some(Interval { lo: *v, hi: *v }),
             HExprKind::Local(id) => self.int_bounds.get(id).copied(),
             HExprKind::Index { arr, .. } => self.array_bound(arr),
+            HExprKind::Builtin(Builtin::IntAbs, args) => {
+                let x = self.int_bound(args.first()?)?;
+                let a = i128::from(x.lo).abs();
+                let b = i128::from(x.hi).abs();
+                let lo = if x.lo <= 0 && x.hi >= 0 { 0 } else { a.min(b) };
+                Interval::wide(lo, a.max(b))
+            }
             HExprKind::IntNeg(x) => {
                 let x = self.int_bound(x)?;
                 Interval::wide(-i128::from(x.hi), -i128::from(x.lo))
