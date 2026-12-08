@@ -53,6 +53,66 @@ impl Gen<'_> {
         self.line(format!("FcArr *{ta} = {};", a.c));
         let initial = self.expr(init);
         self.line(format!("{result} = {};", initial.c));
+        let HExprKind::Int(seed) = init.kind else { unreachable!() };
+        if let Some(bounds) = fastc_check::semantic::accumulation(seed, plan.output) {
+            if let Some(limit) = bounds.max_i32_count.filter(|&n| n != u64::MAX) {
+                self.line(format!("if ((uint64_t){ta}->len <= UINT64_C({limit})) {{ /* bounded i32 reduction */"));
+                self.indent += 1;
+                self.pipeline_loop(&plan, l, &ta, &result, Some("int32_t"));
+                self.indent -= 1;
+                self.line("} else");
+            }
+            if bounds.max_i64_count == u64::MAX {
+                self.line("{ /* bounded i64 reduction */");
+                self.indent += 1;
+                self.pipeline_loop(&plan, l, &ta, &result, Some("int64_t"));
+                self.indent -= 1;
+                self.line("}");
+            } else {
+                self.line(format!("if ((uint64_t){ta}->len <= UINT64_C({})) {{ /* bounded i64 reduction */", bounds.max_i64_count));
+                self.indent += 1;
+                self.pipeline_loop(&plan, l, &ta, &result, Some("int64_t"));
+                self.indent -= 1;
+                self.line("} else { /* ordered checked reduction */");
+                self.indent += 1;
+                self.pipeline_loop(&plan, l, &ta, &result, None);
+                self.indent -= 1;
+                self.line("}");
+            }
+        } else {
+            self.pipeline_loop(&plan, l, &ta, &result, None);
+        }
+        self.indent -= 1;
+        self.line("}");
+        self.line("#else");
+        // Materialize in source order, moving each owned stage into its
+        // original statement frame. The fused arm leaves these slots null.
+        self.line("{");
+        self.indent += 1;
+        let mut value = self.expr(plan.source);
+        for (stage, slot) in plan.stages.iter().zip(&slots) {
+            let produced = self.each_from_value(stage.op, &arr.ty, value, None, stage.lambda, &arr.ty);
+            let owned = self.take(produced, &arr.ty);
+            self.line(format!("{slot} = {owned};"));
+            value = V::plain(slot.clone());
+        }
+        let v = self.each_from_value(Each::Reduce, &arr.ty, value, Some(init), l, &Ty::Int);
+        self.line(format!("{result} = {};", v.c));
+        self.indent -= 1;
+        self.line("}");
+        self.line("#endif");
+        V::plain(result)
+    }
+
+    fn pipeline_loop(
+        &mut self, plan: &fastc_check::semantic::PipelineReduce<'_>, l: &HLambda,
+        ta: &str, result: &str, width: Option<&str>,
+    ) {
+        let sum = width.map(|ct| {
+            let sum = self.tmp();
+            self.line(format!("{ct} {sum} = ({ct}){result};"));
+            sum
+        });
         let i = self.tmp();
         let x = self.tmp();
         self.line(format!("for (size_t {i} = 0; {i} < {ta}->len; {i}++) {{"));
@@ -81,36 +141,23 @@ impl Gen<'_> {
             self.indent -= 1;
             self.line("}");
         }
-        let acc = self.names[l.params[0]].clone();
-        let item = self.names[l.params[1]].clone();
-        self.line(format!("int64_t {acc} = {result};"));
-        self.line(format!("int64_t {item} = {x};"));
-        self.begin_frame();
-        let v = self.expr(&l.body);
-        self.line(format!("{result} = {};", v.c));
-        self.end_frame();
-        self.indent -= 1;
-        self.line("}");
-        self.indent -= 1;
-        self.line("}");
-        self.line("#else");
-        // Materialize in source order, moving each owned stage into its
-        // original statement frame. The fused arm leaves these slots null.
-        self.line("{");
-        self.indent += 1;
-        let mut value = self.expr(plan.source);
-        for (stage, slot) in plan.stages.iter().zip(&slots) {
-            let produced = self.each_from_value(stage.op, &arr.ty, value, None, stage.lambda, &arr.ty);
-            let owned = self.take(produced, &arr.ty);
-            self.line(format!("{slot} = {owned};"));
-            value = V::plain(slot.clone());
+        if let (Some(ct), Some(sum)) = (width, &sum) {
+            self.line(format!("{sum} += ({ct}){x};"));
+        } else {
+            let acc = self.names[l.params[0]].clone();
+            let item = self.names[l.params[1]].clone();
+            self.line(format!("int64_t {acc} = {result};"));
+            self.line(format!("int64_t {item} = {x};"));
+            self.begin_frame();
+            let v = self.expr(&l.body);
+            self.line(format!("{result} = {};", v.c));
+            self.end_frame();
         }
-        let v = self.each_from_value(Each::Reduce, &arr.ty, value, Some(init), l, &Ty::Int);
-        self.line(format!("{result} = {};", v.c));
         self.indent -= 1;
         self.line("}");
-        self.line("#endif");
-        V::plain(result)
+        if let Some(sum) = sum {
+            self.line(format!("{result} = (int64_t){sum};"));
+        }
     }
 
     fn each_materialized(&mut self, op: Each, arr: &HExpr, init: Option<&HExpr>, l: &HLambda, ty: &Ty) -> V {
