@@ -65,3 +65,47 @@ mod tests {
         assert_eq!(plan.iter().map(|r| r.len).sum::<usize>(), f.body.stmts.len());
     }
 }
+
+pub struct FilterReduce<'a> {
+    pub source: &'a HExpr,
+    pub predicate: &'a HLambda,
+}
+
+fn scalar(e: &HExpr, param: LocalId) -> bool {
+    e.ty == Ty::Int && match e.kind {
+        HExprKind::Int(_) => true,
+        HExprKind::Local(id) => id == param,
+        _ => false,
+    }
+}
+
+fn total_predicate(e: &HExpr, param: LocalId) -> bool {
+    if e.ty != Ty::Bool { return false; }
+    match &e.kind {
+        HExprKind::Bool(_) => true,
+        HExprKind::Cmp(_, a, b) => scalar(a, param) && scalar(b, param),
+        HExprKind::And(a, b) | HExprKind::Or(a, b) =>
+            total_predicate(a, param) && total_predicate(b, param),
+        HExprKind::Not(x) => total_predicate(x, param),
+        _ => false,
+    }
+}
+
+/// Restrict the producer to total predicates and preserve checked reduction
+/// order. Allocation failure equivalence is an experimental policy.
+pub fn filter_reduce<'a>(arr: &'a HExpr, init: &HExpr, reduce: &HLambda) -> Option<FilterReduce<'a>> {
+    let HExprKind::Each { op: Each::Filter, arr: source, init: None, lambda } = &arr.kind else { return None };
+    if !matches!(&source.ty, Ty::Array(t) if **t == Ty::Int)
+        || init.ty != Ty::Int || !matches!(init.kind, HExprKind::Int(_))
+        || reduce.body.ty != Ty::Int { return None; }
+    let [p] = lambda.params.as_slice() else { return None };
+    let [acc, x] = reduce.params.as_slice() else { return None };
+    let HExprKind::Arith(Arith::IntAdd, a, b) = &reduce.body.kind else { return None };
+    if !matches!(a.kind, HExprKind::Local(id) if id == *acc)
+        || !matches!(b.kind, HExprKind::Local(id) if id == *x)
+        || !total_predicate(&lambda.body, *p) { return None; }
+    // Initially use only an existing array local. This avoids conditional
+    // temporary ownership and duplicate evaluation of arbitrary sources.
+    if !matches!(source.kind, HExprKind::Local(_)) { return None; }
+    Some(FilterReduce { source, predicate: lambda })
+}
