@@ -15,9 +15,9 @@ distinct states.
 | 256-bit four-lane execution | Validated (3.276x), packed hot loop | GCC/Clang gate, independent oracle, matched baseline timing, assembly |
 | CPU feature detection | Implemented; gate passed on AVX2 host | AVX2 dispatch engagement and non-AVX2 fallback test |
 | Portable scalar/baseline fallback | Implemented; wider dispatch unverified | Disable wide mode, test CPU without AVX2 and non-x86 builds |
-| Multiple independent vector accumulators | Correctness validated; modest measured gain, assembly pending | Lane-subset overflow proof, odd lengths, throughput benchmark |
+| Multiple independent vector accumulators | Correctness and assembly validated; modest measured gain | Lane-subset overflow proof, odd lengths, throughput benchmark |
 | Proof-driven 32-bit vector lanes | Planned | Prove all intermediate values fit, exact input conversion or reject, widened/bounded sums; 4/8/16-lane experiments |
-| Redundant mask elimination | Correctness validated; modest measured gain, assembly pending | Prove inactive lanes cannot raise or revive; compare code size and instruction mix |
+| Redundant mask elimination | Correctness and assembly validated; modest measured gain | Prove inactive lanes cannot raise or revive; compare code size and instruction mix |
 | AVX-512 execution | Validated on tested x86-64 GCC host | Separate CPU/OS feature guard, 512-bit helper, frequency-sensitive comparison against AVX2 |
 | ARM-specific optimization | Planned | AArch64 NEON native execution and correctness, benchmark; SVE research only if justified |
 | Virtual-range SIMD | Planned | Independent induction/producer bounds, exact tail and guard fallback |
@@ -98,3 +98,7 @@ User gate at 321c7eee9fb1576a5d42d2b5943e76a9939bea05 passed 10/10 stages in 43s
 ### Independent accumulator gate and benchmark checkpoint
 
 User gate at 06fed975628acebead37813c2b203af9bb48890a passed 10/10 stages in 48s; native 530/530, sanitizer 528/528, GCC and Clang golden 25/25 each, unit suites 10/3/8. Growth arrays 2.0–2.2x, maps 3.3–5.5x, strings 3.1–3.2x. WSL2 Linux 6.18.58.1 x86_64, GCC 13.3.0, 30 alternating runs with symbolic, all vector widths and mask elision enabled, predication disabled. Both modes produced independent oracle 2700289920. Unroll off min/median/max us 17844/19074/27931; on 17949/18655/20147. Median ratio 1.02246x, latency reduction 2.1967%, 419 us absolute. Timing ranges overlap; no statistically established effect. Includes startup/construction; user-local samples and disassembly target/unroll-simd-bench/run.0dlLUwFh. Independent accumulator registers and spill behavior still require assembly inspection. Mask elision assembly also outstanding. Next proof-driven narrow lanes and physical storage research, followed by graduation criteria. No default change. Documentation only.
+
+### Mask and independent accumulator native verification
+
+User-supplied disassembly at 06fed97, target/unroll-simd-bench/run.0dlLUwFh. Both modes enable mask elision. Mode 0 AVX-512 hot loop 2dc0–2e01 advances 64 bytes, computes one affine add at 2de5 (previous 3cb94f4 masked implementation had repeated adds at 2e1c/2e2f); second filter and masked multiplication 2deb/2df2. AVX2 helper 2e88–2ec8 likewise uses one affine add and no vpblendvb in its hot loop. This is cross-revision assembly evidence, not a matched mask-off/on disassembly comparison. Mode 1 AVX-512 loop 2dd8–2e54 loads two batches at 2dd8/2e10, advances 128 bytes, updates independent zmm1 and zmm6 at 2e25/2e4b, merges at 2e5d, and retains complete-vector remainder 2ec0–2f01. No stack spills visible in supplied AVX-512 hot loop. Confirms intended instruction structure; modest 2.20% unroll and 1.33% mask median gains remain statistically unestablished. AVX2 unrolled helper not supplied. Next proof-driven 32-bit lanes and physical storage, then graduation. No compiler/default changes in this checkpoint.
