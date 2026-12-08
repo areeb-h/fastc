@@ -474,3 +474,29 @@ fn fused_integer_pipeline_reference() {
     }
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn range_proven_pipeline_reference() {
+    let source = "fn main() {\n    a = [-5, 0, 1, 2, 49, 99, 100, 9223372036854775807]\n    print(a.filter(it >= 0 and it < 100).map(it * 2).map(it + 5).filter(it < 150).reduce(0, (acc, x) => acc + x))\n    print(a.filter(0 <= it and 100 > it).map(it * 2).reduce(0, (acc, x) => acc + x))\n    print(a.map(it % 10).map(it * 2).reduce(0, (acc, x) => acc + x))\n    print(a.filter(it == 9223372036854775807).map(it - 1).reduce(0, (acc, x) => acc + x))\n    print(a.filter(it < 0 or it > 100).map(it * 0).reduce(0, (acc, x) => acc + x))\n    small = [1, 2, 3]\n    print(small.map(it * 2).filter(it < 10).reduce(0, (acc, x) => acc + x))\n    print(small.filter(it >= 0 or it < 100).map(it * 2).reduce(0, (acc, x) => acc + x))\n    print(small.filter(it < 0 and it > 1).map(it * 2).reduce(0, (acc, x) => acc + x))\n    print(small.map((it + 1) - 1).reduce(0, (acc, x) => acc + x))\n    print(small.filter(it > 9223372036854775807).map(it * 2).reduce(0, (acc, x) => acc + x))\n}\n";
+    let xs = [-5i64, 0, 1, 2, 49, 99, 100, i64::MAX];
+    let a = xs.iter().copied().filter(|x| (0..100).contains(x))
+        .map(|x| x * 2 + 5).filter(|x| *x < 150).sum::<i64>();
+    let b = xs.iter().copied().filter(|x| (0..100).contains(x)).map(|x| x * 2).sum::<i64>();
+    let c = xs.iter().map(|x| x.rem_euclid(10) * 2).sum::<i64>();
+    let expected = format!("{a}\n{b}\n{c}\n{}\n0\n12\n12\n0\n6\n0\n", i64::MAX - 1);
+    let path = root().join("target").join(format!("range-pipeline-{}.fc", std::process::id()));
+    std::fs::write(&path, source).unwrap();
+    let rel = path.to_str().unwrap();
+    let emitted = fastc(&["explain-c", rel], true);
+    assert!(emitted.status.success(), "{}", String::from_utf8_lossy(&emitted.stderr));
+    assert_eq!(String::from_utf8_lossy(&emitted.stdout).matches("/* fused integer pipeline */").count(), 5);
+    for flag in ["0", "1"] {
+        for args in [vec!["run", "--debug", rel], vec!["run", rel]] {
+            let out = fastc_with_symbolic(&args, true, Some(flag));
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+        }
+    }
+    std::fs::remove_file(path).unwrap();
+}
