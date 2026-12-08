@@ -118,6 +118,18 @@ impl Gen<'_> {
         self.line(format!("for (size_t {i} = 0; {i} < {ta}->len; {i}++) {{"));
         self.indent += 1;
         self.line(format!("int64_t {x} = ((const int64_t *){ta}->data)[{i}];"));
+        self.pipeline_element(plan, l, &x, result, width.zip(sum.as_deref()));
+        self.indent -= 1;
+        self.line("}");
+        if let Some(sum) = sum {
+            self.line(format!("{result} = (int64_t){sum};"));
+        }
+    }
+
+    pub(crate) fn pipeline_element(
+        &mut self, plan: &fastc_check::semantic::PipelineReduce<'_>,
+        l: &HLambda, x: &str, result: &str, native: Option<(&str, &str)>,
+    ) {
         for stage in &plan.stages {
             self.line("{");
             self.indent += 1;
@@ -141,7 +153,7 @@ impl Gen<'_> {
             self.indent -= 1;
             self.line("}");
         }
-        if let (Some(ct), Some(sum)) = (width, &sum) {
+        if let Some((ct, sum)) = native {
             self.line(format!("{sum} += ({ct}){x};"));
         } else {
             let acc = self.names[l.params[0]].clone();
@@ -152,11 +164,6 @@ impl Gen<'_> {
             let v = self.expr(&l.body);
             self.line(format!("{result} = {};", v.c));
             self.end_frame();
-        }
-        self.indent -= 1;
-        self.line("}");
-        if let Some(sum) = sum {
-            self.line(format!("{result} = (int64_t){sum};"));
         }
     }
 
