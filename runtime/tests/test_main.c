@@ -553,8 +553,57 @@ static void test_maps(void) {
     fc_map_release(t);
 }
 
+/* Exercise successful execution and every conservative fallback without
+ * depending on the HIR matcher or the generated C. */
+static void test_pair_distance(void) {
+    FcArr *a = fc_arr_new(&fc_t_int, 100);
+    i64 expected = -123;
+    for (i64 i = 0; i < 100; i++) {
+        i64 x = i % 17 - 8;
+        FC_ARR_PUSH(&a, i64, x);
+        for (i64 j = 0; j < i; j++) {
+            i64 d = x - (j % 17 - 8);
+            expected += d < 0 ? -d : d;
+        }
+    }
+    i64 total = -123;
+    CHECK(fc_pair_distance(a, 100, -8, 8, &total) && total == expected);
+    total = -123;
+    CHECK(!fc_pair_distance(a, 101, -8, 8, &total) && total == -123);
+    CHECK(!fc_pair_distance(a, 100, -7, 8, &total) && total == -123);
+    CHECK(!fc_pair_distance(a, 100, 8, -8, &total) && total == -123);
+    CHECK(!fc_pair_distance(a, 100, INT64_MIN, INT64_MAX, &total) && total == -123);
+    CHECK(!fc_pair_distance(a, 2, -8, 8, &total) && total == -123);
+    CHECK(fc_pair_distance(a, 0, -8, 8, &total) && total == -123);
+    CHECK(fc_pair_distance(a, 1, -8, 8, &total) && total == -123);
+    total = INT64_MAX;
+    CHECK(!fc_pair_distance(a, 100, -8, 8, &total) && total == INT64_MAX);
+    fc_arr_release(a);
+
+    FcArr *b = fc_arr_new(&fc_t_u16, 100);
+    expected = 0;
+    for (i64 i = 0; i < 100; i++) {
+        uint16_t x = (uint16_t)(1000 + i % 17);
+        FC_ARR_PUSH(&b, uint16_t, x);
+        for (i64 j = 0; j < i; j++) {
+            i64 d = (i64)x - (1000 + j % 17);
+            expected += d < 0 ? -d : d;
+        }
+    }
+    total = 0;
+    CHECK(fc_pair_distance(b, 100, 1000, 1016, &total) && total == expected);
+    fc_arr_release(b);
+
+    FcArr *unsupported = fc_arr_new(&fc_t_bool, 100);
+    for (int i = 0; i < 100; i++) FC_ARR_PUSH(&unsupported, bool, false);
+    total = 0;
+    CHECK(!fc_pair_distance(unsupported, 100, 0, 1, &total) && total == 0);
+    fc_arr_release(unsupported);
+}
+
 int main(void) {
     fc_rt_init(true);
+    RUN(test_pair_distance);
     RUN(test_map_model);
     RUN(test_maps);
     RUN(test_split_join);
