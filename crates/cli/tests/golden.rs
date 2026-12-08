@@ -862,7 +862,7 @@ fn polynomial_range_overflow() {
 fn predicated_pipeline_reference() {
     // Extreme rejected inputs would overflow a speculative map.
     // The live mask must remain false through every later filter.
-    let mut source = String::from("fn calc(a: [int]) -> int {\n    return a.filter(it >= 0 and it < 100).map(it * 2 + 5).filter(it < 150).map(it * 3).reduce(7, (acc, x) => acc + x)\n}\nfn main() {\n");
+    let mut source = String::from("fn calc(a: [int]) -> int {\n    return a.filter(it >= 0 and it < 100).map(it * 2 + 5).filter(it < 150).map(it * 3).reduce(7, (acc, x) => acc + x)\n}\nfn signed(a: [int]) -> int {\n    return a.filter(it >= 0 and it < 100).map(it - 50).filter(it < 0).map(it + 50).reduce(7, (acc, x) => acc + x)\n}\nfn main() {\n");
     let mut expected = String::new();
     let mut state = 0x123456789abcdef0u64;
     for n in 0..34 {
@@ -878,10 +878,11 @@ fn predicated_pipeline_reference() {
             });
         }
         let items = values.iter().map(i64::to_string).collect::<Vec<_>>().join(", ");
-        source.push_str(&format!("    a{n}: [int] = [{items}]\n    print(calc(a{n}))\n"));
+        source.push_str(&format!("    a{n}: [int] = [{items}]\n    print(calc(a{n}))\n    print(signed(a{n}))\n"));
+        let signed = 7 + values.iter().copied().filter(|x| (0..50).contains(x)).sum::<i64>();
         let sum = 7 + values.into_iter().filter(|x| (0..100).contains(x))
             .map(|x| x*2+5).filter(|x| *x < 150).map(|x| x*3).sum::<i64>();
-        expected.push_str(&format!("{sum}\n"));
+        expected.push_str(&format!("{sum}\n{signed}\n"));
     }
     source.push_str("}\n");
     let path = root().join("target").join(format!("predicated-{}.fc", std::process::id()));
