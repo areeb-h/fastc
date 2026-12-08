@@ -175,3 +175,30 @@ pub fn narrow_local_arrays(f: &HFn, local_mut: &[bool]) -> std::collections::Has
             .then_some((id, storage))
     }).collect()
 }
+
+#[cfg(test)]
+mod eligibility_tests {
+    use super::*;
+
+    fn layouts(body: &str) -> Vec<IntStorage> {
+        let src = format!("fn main() {{\n    mut a: [int] = []\n{body}\n}}\n");
+        let (ast, errors) = fastc_syntax::parse(&src);
+        assert!(errors.is_empty(), "{errors:?}");
+        let file = fastc_syntax::SourceFile::new("layout.fc", src);
+        let prog = crate::check(&ast, &file).unwrap();
+        let f = &prog.fns[prog.main];
+        let mutable: Vec<_> = f.locals.iter().map(|l| l.mutable).collect();
+        narrow_local_arrays(f, &mutable).into_values().collect()
+    }
+
+    #[test]
+    fn narrow_array_eligibility() {
+        assert_eq!(layouts("    a.push(255)\n    print(a[0])"), vec![IntStorage::U8]);
+        assert_eq!(layouts("    a.push(256)\n    print(a[0])"), vec![IntStorage::U16]);
+        assert_eq!(layouts("    for i in 0..10 {\n        a.push(i % 1000)\n    }\n    print(a[0])"), vec![IntStorage::U16]);
+        assert!(layouts("    a.push(4294967296)\n    print(a[0])").is_empty());
+        assert!(layouts("    a.push(1)\n    b = a\n    print(b[0])").is_empty());
+        assert!(layouts("    a.push(1)\n    a[0] = 2\n    print(a[0])").is_empty());
+        assert!(layouts("    a.push(1)\n    print(a.count())").is_empty());
+    }
+}
