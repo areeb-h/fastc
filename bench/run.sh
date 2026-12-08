@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # fastc vs hand-written C, and Rust and Go where a kernel has them and the
-# toolchain is installed. C is compiled by the same cc at -O2 as fastc's
+# toolchain is installed. C is compiled by the same cc at -O3 as fastc's
 # output, Rust with `rustc -O`, Go with `go build`. Outputs must be
 # byte-identical before a time counts. Median of 5 wall-clock runs (configurable).
 # KERNELS="k5_montecarlo k7_wordcount" runs only those.
@@ -38,7 +38,7 @@ measure() {
 printf '%-16s %9s %9s %9s %9s %10s\n' kernel "fastc ms" "C ms" "Rust ms" "Go ms" "fastc/C"
 for k in ${KERNELS:-fib loop sieve errors k1_dot k2_mandelbrot k3_basel k4_allpairs k5_montecarlo k7_wordcount k9_matmul_naive}; do
     "$FASTC" build "$k.fc" -o "$out/$k-fc"
-    "$CC" -O2 "$k.c" -o "$out/$k-c"
+    "$CC" -O3 "$k.c" -o "$out/$k-c"
     want=$("$out/$k-c")
     times=()
     for lang in fc rs go; do
