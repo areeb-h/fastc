@@ -35,23 +35,66 @@ measure() {
     fi
     awk -v us="$median" 'BEGIN {printf "%.3f", us/1000}'
 }
-printf '%-16s %9s %9s %9s %9s %10s\n' kernel "fastc ms" "C ms" "Rust ms" "Go ms" "fastc/C"
-for k in ${KERNELS:-fib loop sieve errors k1_dot k2_mandelbrot k3_basel k4_allpairs k5_montecarlo k7_wordcount k9_matmul_naive}; do
-    "$FASTC" build "$k.fc" -o "$out/$k-fc"
-    "$CC" -O3 "$k.c" -o "$out/$k-c"
-    want=$("$out/$k-c")
-    times=()
-    for lang in fc rs go; do
-        bin="$out/$k-$lang"
-        case $lang in
-            rs) [[ -f $k.rs ]] && command -v rustc >/dev/null && rustc -O "$k.rs" -o "$bin" 2>/dev/null || { times+=(-); continue; } ;;
-            go) [[ -f $k.go ]] && command -v go >/dev/null && (cd "$out" && cp "$OLDPWD/$k.go" . && go build -o "$bin" "$k.go") || { times+=(-); continue; } ;;
-        esac
-        got=$("$bin")
-        [[ "$got" == "$want" ]] || { echo "$k ($lang): output differs: $got vs $want"; exit 1; }
-        times+=("$(measure "$bin")")
+# Local baseline is intentionally machine-specific and lives under target.
+mode=${1:-full}
+case "$mode" in
+    quick|regression|full) ;;
+    *) echo "usage: $0 [quick|regression|full]" >&2; exit 1 ;;
+esac
+if [[ -z ${BENCH_RUNS:-} && $mode == regression ]]; then runs=30; fi
+baseline=../target/bench-baseline
+mkdir -p "$baseline"
+# Invalidate saved timings and output if any benchmark source changes.
+fingerprint() {
+    for src in "$1.fc" "$1.c" "$1.rs" "$1.go"; do
+        if [[ -f $src ]]; then sha256sum "$src"; fi
     done
-    tc=$(measure "$out/$k-c")
-    printf '%-16s %9s %9s %9s %9s %10s\n' "$k" "${times[0]}" "$tc" "${times[1]}" "${times[2]}" \
-        "$(awk "BEGIN{printf \"%.2fx\", ${times[0]}/($tc>0?$tc:1)}")"
+}
+printf '%-16s %9s %9s %9s %9s %9s %10s\n' kernel "fastc ms" "prev ms" "C ms" "Rust ms" "Go ms" "change %"
+for k in ${KERNELS:-fib loop sieve errors k1_dot k2_mandelbrot k3_basel k4_allpairs k5_montecarlo k7_wordcount k9_matmul_naive}; do
+    [[ $k =~ ^[a-zA-Z0-9_]+$ ]] || exit 1
+    key=$(fingerprint "$k")
+    prev=-
+    if [[ -f $baseline/$k.sources && $(cat "$baseline/$k.sources") == "$key" && -f $baseline/$k.latest ]]; then
+        read -r prev < "$baseline/$k.latest"
+    fi
+    if [[ $mode != full ]]; then
+        [[ -f $baseline/$k.sources && $(cat "$baseline/$k.sources") == "$key" && -f $baseline/$k.times && -f $baseline/$k.stdout ]] || {
+            echo "$k: missing or stale baseline; run full first" >&2; exit 1;
+        }
+        read -r tc tr tg < "$baseline/$k.times"
+    else
+        "$CC" -O3 "$k.c" -o "$out/$k-c"
+        "$out/$k-c" > "$out/$k.want"
+        tc=$(measure "$out/$k-c")
+        tr=-; tg=-
+        if [[ -f $k.rs ]] && command -v rustc >/dev/null; then
+            rustc -O "$k.rs" -o "$out/$k-rs"
+            "$out/$k-rs" > "$out/$k.got"
+            cmp "$out/$k.want" "$out/$k.got"
+            tr=$(measure "$out/$k-rs")
+        fi
+        if [[ -f $k.go ]] && command -v go >/dev/null; then
+            go build -o "$out/$k-go" "$k.go"
+            "$out/$k-go" > "$out/$k.got"
+            cmp "$out/$k.want" "$out/$k.got"
+            tg=$(measure "$out/$k-go")
+        fi
+    fi
+    "$FASTC" build "$k.fc" -o "$out/$k-fc"
+    "$out/$k-fc" > "$out/$k.got"
+    if [[ $mode == full ]]; then
+        cmp "$out/$k.want" "$out/$k.got"
+    else
+        cmp "$baseline/$k.stdout" "$out/$k.got"
+    fi
+    tf=$(measure "$out/$k-fc")
+    if [[ $mode == full ]]; then
+        cp "$out/$k.want" "$baseline/$k.stdout"
+        printf '%s %s %s\n' "$tc" "$tr" "$tg" > "$baseline/$k.times"
+        printf '%s\n' "$key" > "$baseline/$k.sources"
+    fi
+    printf '%s\n' "$tf" > "$baseline/$k.latest"
+    change=$(awk -v now="$tf" -v old="$prev" 'BEGIN {if(old>0 && old!="-") printf "%+.1f%%",100*(now/old-1); else printf "-"}')
+    printf '%-16s %9s %9s %9s %9s %9s %10s\n' "$k" "$tf" "$prev" "$tc" "$tr" "$tg" "$change"
 done
