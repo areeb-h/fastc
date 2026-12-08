@@ -27,6 +27,7 @@ mod place;
 mod record;
 mod stmt;
 mod text;
+mod vector;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
