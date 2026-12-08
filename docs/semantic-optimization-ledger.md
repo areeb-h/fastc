@@ -21,7 +21,7 @@ Companion to [ADR 0014](adr/0014-semantic-optimization.md), not a change to lang
 | Capacity reservation | d095b0a, 3f0472a, ff0abbd | Gate passed; provisional 128 MiB per-array ceiling; skips shared arrays; incremental fallback. |
 | Guarded direct construction | bacdcab, 6ef9fdf | Gate passed incl. GCC/Clang reference tests. Literal or index modulo positive literal, nonnegative range, unique storage and adequate capacity; checked fallback. |
 | Narrow intermediate arithmetic | c7183f7 | Gate passed; no measurable gain alone. Signed 32-bit operand/result proof, widened logical result. |
-| Bounded partial reductions | 203cd0a, 902fd52, d28c0fe | Benchmark output matches cached reference; subsequent full gate reported passed, including six Clang golden tests and multi-block reference tests. Exact block-boundary and negative initial totals added in d28c0fe, awaiting gate; overflow fallback coverage remains open. |
+| Bounded partial reductions | 203cd0a, 902fd52, d28c0fe | Benchmark output matches cached reference; subsequent full gate reported passed, including six Clang golden tests and multi-block reference tests. Exact block-boundary and negative initial totals added in d28c0fe; gate failed to compile the test because a literal newline escape was inserted outside a Rust string. Corrected in 11060af; retest pending. Overflow fallback coverage remains open. |
 
 | Symbolic pair reductions | 8d0e3d6, ac72d64 | ADR 0015 proposed; independent Rust gap-count model and oracle tests committed, not executed. No compiler integration or measured speedup. |
 
@@ -65,7 +65,7 @@ Full rebuilds comparator baselines; regression uses cached outputs/timings. Use 
 
 ## Next work and release blockers
 
-1. Run gate for d28c0fe (exact computed-block boundaries and negative initial totals); add overflow fallback and emitted-code assertions.
+1. Run gate after 11060af (fixes the test-source syntax error in d28c0fe; exact computed-block boundaries and negative initial totals); add overflow fallback and emitted-code assertions.
 2. Audit proof soundness and add differential tests (including deliberately disabled optimizations; independent evaluator still pending).
 3. Inspect generated assembly; measure matched-width C/Rust/Go and resource consumption. Retain same-algorithm quadratic benchmark.
 4. Symbolic all-pairs candidate: histogram h(v), prefix count C(v), prefix weighted sum P(v); sum h(v)*(v*C(v)-P(v)). For bounded integer domain k, O(n+k) vs O(n²). See [ADR 0015](adr/0015-symbolic-reductions.md) for the equivalent gap-count identity, widened arithmetic and fallback obligations. Prototype in experiments/symbolic/pair_distance.rs; run with `rustc --edition=2021 --test experiments/symbolic/pair_distance.rs -o target/pair-distance-test && target/pair-distance-test`. The prototype uses fixed scratch storage and does not implement the proposed profitability guard; production integration is pending. Benchmark separately.
@@ -74,3 +74,7 @@ Full rebuilds comparator baselines; regression uses cached outputs/timings. Use 
 ## Documentation rule for future changes
 
 Before implementing a semantic change, update or create its ADR. For every optimization, record eligibility, fallback, proof, failure behavior, source files, tests, commit and measured result in this ledger (or linked focused design document). Keep unsuccessful experiments and regressions. Distinguish proposed, committed, gate-passed, benchmarked and independently validated. Do not advance a release status without evidence. Automating run metadata, documentation checks and optimization-off differential testing remains open.
+
+## Continuation checkpoint
+
+At 11060af, the latest confirmed full gate is the six-golden-test run before d28c0fe. The next gate failed at Rust test compilation, not at an optimization assertion; runtime sanitizer checks reported 144 checks, zero failures. Do not label the corrected tests passed until the gate is rerun. Independent symbolic tests are also pending. No production symbolic transformation is enabled. The next steps are gate, standalone symbolic oracle tests, then typed matcher and guarded integration with a separate same-algorithm baseline. Preserve the existing checked fallback, quadratic measurements, and ADR/ledger updates. No repeat full benchmark for a test-only fix.
