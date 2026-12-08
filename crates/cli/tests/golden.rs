@@ -439,3 +439,38 @@ fn fused_filter_reduce_overflow_equivalence() {
     }
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn fused_integer_pipeline_reference() {
+    let source = "fn main() {\n    a = [-9, -1, 0, 1, 2, 3, 4, 5, 19]\n    empty: [int] = []\n    print(a.map(it % 7).reduce(0, (acc, x) => acc + x))\n    print(a.filter(it > 0).map(it % 7).filter(it < 4).map(it & 3).reduce(0, (acc, x) => acc + x))\n    print(empty.map(it % 7).filter(it > 0).reduce(7, (acc, x) => acc + x))\n    print(a.map(it * 2).reduce(0, (acc, x) => acc + x))\n    print(a.map(it % 7).map(it & 3).reduce(0, (acc, x) => acc + x))\n}\n";
+    let xs = [-9i64, -1, 0, 1, 2, 3, 4, 5, 19];
+    let a = xs.iter().map(|x| x.rem_euclid(7)).sum::<i64>();
+    let b = xs.iter().copied().filter(|x| *x > 0).map(|x| x.rem_euclid(7))
+        .filter(|x| *x < 4).map(|x| x & 3).sum::<i64>();
+    let d = xs.iter().map(|x| x * 2).sum::<i64>();
+    let e = xs.iter().map(|x| x.rem_euclid(7) & 3).sum::<i64>();
+    let expected = format!("{a}\n{b}\n7\n{d}\n{e}\n");
+    let path = root().join("target").join(format!("multi-pipeline-{}.fc", std::process::id()));
+    std::fs::write(&path, source).unwrap();
+    let rel = path.to_str().unwrap();
+    let c = fastc(&["explain-c", rel], true);
+    assert!(c.status.success(), "{}", String::from_utf8_lossy(&c.stderr));
+    let emitted = String::from_utf8_lossy(&c.stdout);
+    assert_eq!(emitted.matches("/* fused integer pipeline */").count(), 4);
+    let slots: Vec<_> = emitted.lines().filter_map(|line| {
+        line.trim().strip_prefix("FcArr *")?.strip_suffix(" = NULL;")
+    }).collect();
+    assert_eq!(slots.len(), 9);
+    for slot in slots {
+        assert_eq!(emitted.matches(&format!("fc_arr_release({slot});")).count(), 1);
+    }
+    for flag in ["0", "1"] {
+        for args in [vec!["run", "--debug", rel], vec!["run", rel]] {
+            let out = fastc_with_symbolic(&args, true, Some(flag));
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+        }
+    }
+    std::fs::remove_file(path).unwrap();
+}
