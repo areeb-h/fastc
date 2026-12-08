@@ -1,6 +1,6 @@
 # Optimization roadmap
 
-Status as of 2026-12-09, research/semantic-optimization at 88521b7.
+Status as of 2026-12-09; AVX2 validation at 88521b7.
 This is the actionable backlog; the [ledger](semantic-optimization-ledger.md)
 records historical evidence. ADRs define semantics. Update this checklist
 when work is implemented, measured, validated, or promoted; these are
@@ -11,9 +11,9 @@ distinct states.
 | Work | Status | Acceptance evidence |
 |---|---|---|
 | Baseline SSE2 packed arithmetic, two i64 lanes | Validated, opt-in | 98734e9 gate, 1.53053x benchmark, verified packed hot loop |
-| Packed signed i64 comparisons | AVX2 implemented, validation pending | Actual vpcmpgtq/equivalent packed instructions in eligible hot loop |
-| 256-bit four-lane execution | Implemented, validation pending | GCC/Clang gate, independent oracle, matched baseline timing, assembly |
-| CPU feature detection | Implemented, validation pending | AVX2 dispatch engagement and non-AVX2 fallback test |
+| Packed signed i64 comparisons | AVX2 correctness/performance validated; assembly pending | Actual vpcmpgtq/equivalent packed instructions in eligible hot loop |
+| 256-bit four-lane execution | Correctness/performance validated (3.276x); assembly pending | GCC/Clang gate, independent oracle, matched baseline timing, assembly |
+| CPU feature detection | Implemented; gate passed on AVX2 host | AVX2 dispatch engagement and non-AVX2 fallback test |
 | Portable scalar/baseline fallback | Implemented; wider dispatch unverified | Disable wide mode, test CPU without AVX2 and non-x86 builds |
 | Multiple independent vector accumulators | Planned | Lane-subset overflow proof, odd lengths, throughput benchmark |
 | Proof-driven 32-bit vector lanes | Planned | Prove all intermediate values fit, exact input conversion or reject, widened/bounded sums; 4/8/16-lane experiments |
@@ -56,3 +56,7 @@ developer requirement. Existing defaults are unchanged by this document.
 No item is considered completed merely because code was committed.
 Performance claims are workload-specific, and no universal faster-than-C
 claim follows from the existing benchmarks.
+
+### AVX2 validation and benchmark checkpoint
+
+User gate at 88521b7aa218b584c0e899b06c5f23227021208a passed all 10 stages in 33s: native 530, sanitized 528, GCC and Clang golden 25 each, unit suites 10/3/8, strict build, Clippy, hygiene, benchmark builds and formatting. Growth arrays 2.2–2.8x, maps 3.1–4.9x, strings 3.0–3.1x. WSL2 Linux 6.18.58.1 x86_64, GCC 13.3.0, 30 alternating runs per mode, symbolic and baseline SIMD on, predication off. Output 2700289920 in both modes matches independent oracle. Wide off min/median/max 69437/71334/76534 us; wide on 20577/21774.5/28687 us; median ratio 3.27603x, latency reduction 69.4753%. Historical scalar median 108357.5 us at 98734e9 gives approximately 4.976x across sessions, not a matched three-way comparison. Includes startup and construction. CPU flags show AVX2 and AVX512F/DQ/BW/VL among others. Samples and disassembly user-local target/wide-simd-bench/run.3vVrrwPr. Packed comparisons and actual dispatch still require hot-helper assembly verification; unsupported-CPU fallback and ARM native execution remain untested. No defaults changed. AVX-512 is feasible for a controlled experiment on this host, but not assumed faster. Next inspect wide helper and dispatch; then prioritize mask simplification, accumulators and measured wider-vector extensions under existing safety proofs.
