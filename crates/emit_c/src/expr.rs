@@ -291,6 +291,7 @@ impl Gen<'_> {
             }
             Builtin::IntWrap => format!("(({})({x}))", self.ctype(ty)),
             Builtin::FloatToInt => format!("fc_to_int({x}, FC_LOC)"),
+            Builtin::IntAbs if self.abs_is_safe(&args[0]) => format!("((int64_t)__builtin_llabs((long long)({x})))"),
             Builtin::IntAbs => format!("fc_iabs({x}, FC_LOC)"),
             Builtin::FloatAbs => format!("fabs({x})"),
             Builtin::Sqrt => format!("sqrt({x})"),
