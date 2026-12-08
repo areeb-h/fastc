@@ -8,6 +8,17 @@ use std::{env, fs};
 
 use fastc_syntax::{fmt, parse, SourceFile};
 
+// Opt-in timing records go to a separate file, never program output.
+fn timing(phase: &str, start: std::time::Instant) {
+    use std::io::Write;
+    if let Some(path) = env::var_os("FASTC_TIMING_FILE") {
+        let mut file = fs::OpenOptions::new().create(true).append(true).open(path)
+            .expect("open FASTC_TIMING_FILE");
+        writeln!(file, "{}\t{}\t{}", std::process::id(), phase, start.elapsed().as_micros())
+            .expect("write FASTC_TIMING_FILE");
+    }
+}
+
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The C runtime, embedded so the binary is the whole toolchain.
@@ -35,6 +46,7 @@ usage:
 
 --debug builds with AddressSanitizer, UBSan and the leak tracker.
 Environment: CC (C compiler, default `cc`), FASTC_CACHE (cache directory),
+FASTC_TIMING_FILE (append PID, phase and microseconds as TSV),
 FASTC_STRICT=1 (compile generated C with -Wall -Wextra -Werror),
 FASTC_SYMBOLIC=1 (experimental guarded symbolic reductions; default off).
 FASTC_PREDICATE=1 (experimental predicated bounded reductions; requires symbolic mode; default off).
@@ -115,6 +127,7 @@ fn cmd_run(args: &[String]) -> i32 {
     };
     // The cache key is the generated C itself (plus everything that turns it
     // into a binary), so a changed compiler can never reuse a stale binary.
+    let started = std::time::Instant::now();
     let sf = SourceFile::new(path.clone(), src);
     let prog = match front_end(&sf) {
         Ok(p) => p,
@@ -123,7 +136,10 @@ fn cmd_run(args: &[String]) -> i32 {
             return 1;
         }
     };
+    timing("frontend", started);
+    let started = std::time::Instant::now();
     let c = fastc_emit_c::emit_with_layout(&prog, &path, pipeline_layout());
+    timing("emit", started);
     let key = hash_of(&(c.as_str(), mode, runtime_hash(), cc(), cflags(mode)));
     let bin = cache_dir().join("bin").join(format!("{key:016x}"));
     if !bin.exists() {
@@ -131,7 +147,10 @@ fn cmd_run(args: &[String]) -> i32 {
             return code;
         }
     }
-    exec(&bin, &prog_args)
+    let started = std::time::Instant::now();
+    let status = exec(&bin, &prog_args);
+    timing("execute", started);
+    status
 }
 
 fn cmd_build(args: &[String]) -> i32 {
@@ -296,10 +315,12 @@ fn compile(path: &str, src: &str, mode: Mode, out: &Path) -> Result<(), i32> {
 }
 
 fn build_c(c: &str, mode: Mode, out: &Path) -> Result<(), i32> {
+    let started = std::time::Instant::now();
     let objs = runtime_objects(mode).map_err(|e| {
         eprintln!("error: building the runtime failed:\n{e}");
         1
     })?;
+    timing("runtime_objects", started);
     if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
         let _ = fs::create_dir_all(dir);
     }
@@ -318,6 +339,7 @@ fn build_c(c: &str, mode: Mode, out: &Path) -> Result<(), i32> {
         cmd.arg("-Wl,--gc-sections");
     }
     cmd.args(&objs).arg("-lm").arg("-o").arg(&tmp_out);
+    let started = std::time::Instant::now();
     let output = cmd.output().map_err(|e| {
         eprintln!(
             "error: can't run the C compiler `{}`: {e}\nhelp: install gcc or clang, or set CC",
@@ -325,6 +347,7 @@ fn build_c(c: &str, mode: Mode, out: &Path) -> Result<(), i32> {
         );
         1
     })?;
+    timing("native_compile_link", started);
     if !output.status.success() {
         eprintln!("error: the C compiler rejected the generated code (this is a fastc bug)");
         eprintln!("{}", String::from_utf8_lossy(&output.stderr));
