@@ -1,0 +1,15 @@
+fn calculate(n: int) -> int {
+    mut values: [int] = []
+    for i in 0..n {
+        values.push(i)
+    }
+    return values.filter(it < 1000000).map(it % 997).map(it * 3).reduce(0, (acc, x) => acc + x)
+}
+
+fn main() {
+    mut total = 0
+    for j in 0..8 {
+        total += calculate(1250000 + j * 37)
+    }
+    print(total)
+}
