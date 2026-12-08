@@ -371,7 +371,7 @@ fn cflags(mode: Mode) -> Vec<&'static str> {
     let mut f = vec!["-std=gnu11"];
     match mode {
         Mode::Release => {
-            f.extend(["-O2"]);
+            f.extend(["-O3"]);
             // ELF linkers can discard unreachable runtime functions and data.
             // Keep debug instrumentation intact and other hosts unchanged.
             if cfg!(target_os = "linux") {
