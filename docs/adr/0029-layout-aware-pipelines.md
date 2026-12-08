@@ -29,3 +29,7 @@ require later specifications. Test aliases, calls, unsupported consumers,
 signed storage, overflow behavior, indexed reads, repeated reductions,
 and materialized/fused parity. Benchmark local pipelines independently;
 do not claim performance for the prior cross-function benchmark.
+
+### Layout validation failure and corrective checkpoint
+
+User gate at c3c99db stopped at stage 5 after 22s; native 530 and sanitized 528 checks passed, compiler warnings and Clippy passed, GCC integration 25/26 passed including the new layout reference test. Existing golden lambdas.fc failed in both debug/release with discarded-qualifiers in generated C, six assertions from the same root cause. Layout-aware each_from_layout emitted `const {physical} *`, which incorrectly qualifies the pointee when physical is a pointer-valued element. 97cbe47 changes this to `{physical} const *`, preserving element type while making the slot read-only. No suppression or changed expectations. Benchmark did not execute. Re-run full gate and layout benchmark; do not graduate or add direct narrow SIMD until validated. Fix not locally compiled here.
