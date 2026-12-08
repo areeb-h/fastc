@@ -11,7 +11,7 @@ for flag in 0 1 2; do
     layout=1; simd=1
     if [[ $flag == 0 ]]; then layout=0; fi
     if [[ $flag == 1 ]]; then simd=0; fi
-    FASTC_STRICT=1 FASTC_SYMBOLIC=1 FASTC_PREDICATE=0 FASTC_SIMD=$simd FASTC_SIMD_WIDE=$simd FASTC_SIMD_MAX=$simd FASTC_SIMD_MASK=1 FASTC_SIMD_UNROLL=1 FASTC_SIMD_NARROW=0 FASTC_PIPELINE_LAYOUT=$layout target/release/fastc build bench/pipeline_layout.fc -o "$out/mode-$flag"
+    FASTC_SIMD_DIRECT_TUNE=0 FASTC_STRICT=1 FASTC_SYMBOLIC=1 FASTC_PREDICATE=0 FASTC_SIMD=$simd FASTC_SIMD_WIDE=$simd FASTC_SIMD_MAX=$simd FASTC_SIMD_MASK=1 FASTC_SIMD_UNROLL=1 FASTC_SIMD_NARROW=0 FASTC_PIPELINE_LAYOUT=$layout target/release/fastc build bench/pipeline_layout.fc -o "$out/mode-$flag"
     "$out/mode-$flag" > "$out/mode-$flag.out"
     objdump -d "$out/mode-$flag" > "$out/mode-$flag.asm"
 done
