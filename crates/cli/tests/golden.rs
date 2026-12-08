@@ -58,7 +58,13 @@ fn fastc_with_narrow(args: &[&str], strict: bool, symbolic: Option<&str>, predic
 
 #[allow(clippy::too_many_arguments)]
 fn fastc_with_layout(args: &[&str], strict: bool, symbolic: Option<&str>, predicate: &str, simd: &str, wide: &str, modes: (&str, &str, &str, &str), layout: &str) -> Output {
+    fastc_with_direct_tune(args, strict, symbolic, predicate, simd, wide, modes, (layout, "0"))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fastc_with_direct_tune(args: &[&str], strict: bool, symbolic: Option<&str>, predicate: &str, simd: &str, wide: &str, modes: (&str, &str, &str, &str), layout_tune: (&str, &str)) -> Output {
     let (max, mask, unroll, narrow) = modes;
+    let (layout, tune) = layout_tune;
     let root = root();
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastc"));
     cmd.current_dir(&root)
@@ -70,6 +76,7 @@ fn fastc_with_layout(args: &[&str], strict: bool, symbolic: Option<&str>, predic
         .env("FASTC_SIMD_UNROLL", unroll)
         .env("FASTC_SIMD_NARROW", narrow)
         .env("FASTC_PIPELINE_LAYOUT", layout)
+        .env("FASTC_SIMD_DIRECT_TUNE", tune)
         .env("FASTC_CACHE", root.join("target/fastc-test-cache"))
         .args(args);
     cmd.env("FASTC_STRICT", if strict { "1" } else { "0" });
