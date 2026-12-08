@@ -18,3 +18,7 @@ faster due to bandwidth and frequency effects. Retain AVX2 fallback.
 Test lengths 0–33, including all tail residues and extreme rejected
 inputs, debug/release, GCC/Clang. No default promotion yet; see
 optimization-roadmap.md for graduation criteria.
+
+### AVX-512 implementation checkpoint
+
+0d61f16 specifies eight-lane AVX-512F/DQ dispatch; 7be2965 generalizes target helper generation to 4/8 lanes, processes complete nonoverlapping prefixes in descending width, then existing baseline and scalar tail. Runtime feature checks require both AVX512F and DQ; no vector ABI crosses target boundary. f706fc4 adds FASTC_SIMD_MAX default off with strict invalid setting handling. 8b17493 extends 34-length independent oracle to 12 flag configurations, including disabled parents and all tail residues, debug/release. bb1987b adds bench/simd_max.sh with matched AVX2/AVX-512 runs, independent output 2700289920, retained disassembly. Earlier isolated benchmark scripts now explicitly disable newer flags. New implementation not compiled or measured here; user local full gate and BENCH_RUNS=30 bash bench/simd_max.sh required. Rust comparison remains committed but unmeasured; run bench/simd_rust.sh for seven matched configurations. AVX-512 may not improve bandwidth-limited workloads; mask lowering, accumulator unrolling, narrower lanes and helper deduplication remain pending. No defaults changed.
