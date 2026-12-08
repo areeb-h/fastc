@@ -45,8 +45,8 @@ impl Gen<'_> {
     fn wide_prefix(&mut self, plan: &fastc_check::semantic::PipelineReduce<'_>,
         ta: &str, i: &str, sum: &str, ct: &str) {
         let name = format!("fc_wide_{}", self.statics.len());
-        let guard = "#if defined(FC_SIMD) && defined(FC_SIMD_WIDE) && defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))";
-        let mut helper = format!("{guard}\nstatic __attribute__((target(\"avx2\"), noinline)) int64_t {name}(const int64_t *data, size_t n) {{\n");
+        let guard = "#if defined(FC_SYMBOLIC) && defined(FC_SIMD) && defined(FC_SIMD_WIDE) && defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))";
+        let mut helper = format!("{guard}\nstatic __attribute__((target(\"avx2\"), noinline, unused)) int64_t {name}(const int64_t *data, size_t n) {{\n");
         helper.push_str("    typedef int64_t fc_vec4 __attribute__((vector_size(32)));\n    fc_vec4 accum = {0, 0, 0, 0};\n    for (size_t j = 0; j < n; j += 4) {\n        fc_vec4 x;\n        __builtin_memcpy(&x, data + j, sizeof(x));\n        fc_vec4 live = {-1, -1, -1, -1};\n");
         for (j, stage) in plan.stages.iter().enumerate() {
             let p = format!("p{j}");
