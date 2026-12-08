@@ -304,6 +304,9 @@ fn build_c(c: &str, mode: Mode, out: &Path) -> Result<(), i32> {
         .arg("-I")
         .arg(runtime_dir().join("include"))
         .arg(&c_path);
+    if matches!(mode, Mode::Release) && cfg!(target_os = "linux") {
+        cmd.arg("-Wl,--gc-sections");
+    }
     cmd.args(&objs).arg("-lm").arg("-o").arg(&tmp_out);
     let output = cmd.output().map_err(|e| {
         eprintln!(
@@ -367,7 +370,14 @@ fn strict() -> bool {
 fn cflags(mode: Mode) -> Vec<&'static str> {
     let mut f = vec!["-std=gnu11"];
     match mode {
-        Mode::Release => f.extend(["-O2"]),
+        Mode::Release => {
+            f.extend(["-O2"]);
+            // ELF linkers can discard unreachable runtime functions and data.
+            // Keep debug instrumentation intact and other hosts unchanged.
+            if cfg!(target_os = "linux") {
+                f.extend(["-ffunction-sections", "-fdata-sections"]);
+            }
+        }
         Mode::Debug => f.extend([
             "-O0",
             "-g",
