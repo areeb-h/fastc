@@ -113,6 +113,47 @@ pub struct RuntimePeriod {
 pub enum PeriodicPipeline {
     Constant(i64),
     Runtime(RuntimePeriod),
+    Signed(SignedPeriod),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignedPeriod {
+    pub end: LocalId,
+    pub seed: i64,
+    pub sum: i64,
+    pub tails: Vec<i64>,
+    pub max_counts: Vec<i64>,
+    pub zero_safe: Vec<bool>,
+}
+
+fn signed_summary(end: LocalId, seed: i64, terms: &[i64]) -> Option<SignedPeriod> {
+    let mut period = Prefix::default();
+    for &v in terms {
+        period.push(v);
+        i64::try_from(period.sum).ok()?;
+    }
+    let mut plan = SignedPeriod {
+        end, seed, sum: i64::try_from(period.sum).ok()?,
+        tails: Vec::new(), max_counts: Vec::new(), zero_safe: Vec::new(),
+    };
+    let mut tail = Prefix::default();
+    for (r, &v) in terms.iter().enumerate() {
+        // For fixed remainder, safe positive counts form an initial
+        // interval: tail extrema shift monotonically with period drift,
+        // and every complete period includes all earlier prefixes.
+        let mut lo = 0;
+        let mut hi = (i64::MAX - r as i64) / terms.len() as i64;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2 + 1;
+            if repeat(seed, mid, &period, &tail).is_some() { lo = mid; }
+            else { hi = mid - 1; }
+        }
+        plan.tails.push(i64::try_from(tail.sum).ok()?);
+        plan.max_counts.push(lo);
+        plan.zero_safe.push(repeat(seed, 0, &period, &tail).is_some());
+        tail.push(v);
+    }
+    Some(plan)
 }
 
 pub fn fold(f: &HFn, at: usize) -> Option<PeriodicPipeline> {
@@ -157,13 +198,16 @@ pub fn fold(f: &HFn, at: usize) -> Option<PeriodicPipeline> {
     let Some(n) = n else {
         let end = runtime_end?;
         if seed < 0 || k > 4096 { return None; }
-        let mut prefix = vec![0i64];
-        for x in 0..k {
-            let v = term(&plan, x)?;
-            if v < 0 { return None; }
-            prefix.push(prefix.last()?.checked_add(v)?);
+        let terms = (0..k).map(|x| term(&plan, x)).collect::<Option<Vec<_>>>()?;
+        if terms.iter().all(|v| *v >= 0) {
+            let mut prefix = vec![0i64];
+            for v in terms {
+                prefix.push(prefix.last()?.checked_add(v)?);
+            }
+            return Some(PeriodicPipeline::Runtime(RuntimePeriod { end, seed, prefix }));
         }
-        return Some(PeriodicPipeline::Runtime(RuntimePeriod { end, seed, prefix }));
+        if k > 256 { return None; }
+        return signed_summary(end, seed, &terms).map(PeriodicPipeline::Signed);
     };
     let n = n.max(0);
     let full = n / k;
