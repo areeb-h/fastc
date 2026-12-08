@@ -49,3 +49,22 @@ Run the complete GCC and Clang oracle and existing quality gate. Verify
 redirected output, narrow terminals, NO_COLOR, cancellation and preserved
 application streams before graduating interactive tooling. Benchmark
 cold and warm runs separately; no speed claims without measurements.
+
+## DX0.3 implementation checkpoint
+
+The gate creates an isolated event directory for each compiler stage and
+passes its absolute path through the internal test-only FASTC_GATE_PROGRESS
+setting. Each oracle owns a separate append-only TSV file. Records contain
+version, phase, verified invocation count, total invocations, verified
+comparison count, elapsed milliseconds and an internal ASCII label. This
+is an internal transport, not a public JSON or CLI compatibility promise.
+
+The gate samples the last complete record from each stream once per second
+in an interactive terminal and reports heartbeats every 15 seconds in CI
+or redirected output. Terminal width bounds the live line; no alternate
+screen is used. Complete logs and the authoritative child exit code remain
+unchanged. Missing progress events never constitute a successful test.
+
+Committed implementation is pending local Rust compilation, full gate and
+terminal/redirected-output tests. Process-tree cancellation, scheduling,
+precise per-phase timing and public machine output remain future work.
