@@ -12,9 +12,7 @@ No other statements may be moved. No new syntax.
 
 For positive p,q, L=lcm(p,q) is a period. For n>=0 the sum is
 floor(n/L)*S(L)+S(n mod L). Accumulate period and tail together in one
-pass. Bound p,q and L to 65536, and prove n*(p-1)*(q-1) fits signed i64
-and the initial accumulator has sufficient positive room. This is
-conservative; fall back when proof fails. Negative n is an empty range.
+pass. Bound p,q and L to 65536. Each term is below 2^32 and at most 2^16 terms are scanned, so period and tail sums are below 2^48. Let room be min(INT64_MAX, INT64_MAX-initial), computing the difference in unsigned arithmetic. Reject if tail_sum > room or if period_sum is nonzero and full_periods > (room-tail_sum)/period_sum. This proves the exact increment fits signed i64 and the final addition cannot overflow. Fall back when the guard fails. Negative n is an empty range.
 All terms are nonnegative and both modulo operations are defined.
 Use unsigned arithmetic within proven bounds, then signed final addition.
 
@@ -40,3 +38,7 @@ At 17bb493da7f7e64b5e64ecffb94c4f30d2e3b161, user reported full gate passed (eig
 Implementation: 668f9b5 (ADR), 44a46a1 (typed matcher), e702912/f12cfbd (runtime interface/helper), a024ffb/d57f4b8 (emission and signed literals), 339781a (oracle), 9c0a5bb (benchmark), 17bb493 (matcher rejection). Direct runtime test commit 87b7686 adds 360 scalar cases and integer-boundary/fallback checks; not yet run. No runtime algorithm change in that commit. Next gate only; no benchmark repetition required.
 
 Important limitation: the emitter currently places the original array declarations and cleanup in a private C region even when FC_SYMBOLIC is off. Thus the default path retains the original computation but shortens the lifetime of the two proven-dead arrays, and is not byte-for-byte original code generation. Resource exhaustion behavior can change in either mode. Keep symbolic off by default and address baseline lifetime preservation before promotion. The region matcher is deliberately narrow, not general escape analysis or general loop fusion. Error-equivalence, resource/stack policy, matched algorithm competitors and measured memory remain open.
+
+### Exact overflow-guard correction
+
+The gate at ed8caef stopped at the ordinary C runtime test: 527 checks, one failure (test_main.c:632). The original conservative bound n*(p-1)*(q-1) was 2 for n=p=q=2, but the exact increment was 1, so the guard rejected a valid final INT64_MAX result. The test required successful optimization rather than safe fallback. This is not an incorrect computed value or undefined behavior; it exposed avoidable rejection. Commit f0534a2 replaces the loose precheck with an exact post-scan division guard: period and tail sums are bounded below 2^48, then check tail <= room and full <= (room-tail)/sum before multiplying. room is capped at INT64_MAX to preserve representable signed increment. Nonnegative terms ensure intermediate accumulation cannot overflow when final addition fits. Commit a60552a adds true overflow rejection, huge safe n, and maximal-period overflow cases. The new full gate has not run. Earlier 0.7785 ms measurement belongs to the prior implementation; rerun focused symbolic dot only after validation if updated timing is required. No default promotion or change to allocation lifetime policy.
