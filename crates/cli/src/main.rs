@@ -39,6 +39,7 @@ FASTC_STRICT=1 (compile generated C with -Wall -Wextra -Werror),
 FASTC_SYMBOLIC=1 (experimental guarded symbolic reductions; default off).
 FASTC_PREDICATE=1 (experimental predicated bounded reductions; requires symbolic mode; default off).
 FASTC_SIMD=1 (experimental explicit vector reductions; requires symbolic mode; default off).
+FASTC_SIMD_WIDE=1 (experimental CPU-dispatched AVX2; requires SIMD and symbolic mode; default off).
 ";
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -411,6 +412,14 @@ fn cflags(mode: Mode) -> Vec<&'static str> {
         Ok("1") => f.push("-DFC_SIMD"),
         Ok(other) => {
             eprintln!("error: FASTC_SIMD is `{other}`; it must be 1 (on) or 0 (off)");
+            exit(2);
+        }
+    }
+    match env::var("FASTC_SIMD_WIDE").as_deref() {
+        Err(_) | Ok("" | "0") => {}
+        Ok("1") => f.push("-DFC_SIMD_WIDE"),
+        Ok(other) => {
+            eprintln!("error: FASTC_SIMD_WIDE is `{other}`; it must be 1 (on) or 0 (off)");
             exit(2);
         }
     }
