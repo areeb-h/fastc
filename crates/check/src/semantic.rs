@@ -66,9 +66,14 @@ mod tests {
     }
 }
 
-pub struct FilterReduce<'a> {
+pub struct PipelineStage<'a> {
+    pub op: Each,
+    pub lambda: &'a HLambda,
+}
+
+pub struct PipelineReduce<'a> {
     pub source: &'a HExpr,
-    pub predicate: &'a HLambda,
+    pub stages: Vec<PipelineStage<'a>>,
 }
 
 fn scalar(e: &HExpr, param: LocalId) -> bool {
@@ -91,21 +96,43 @@ fn total_predicate(e: &HExpr, param: LocalId) -> bool {
     }
 }
 
-/// Restrict the producer to total predicates and preserve checked reduction
-/// order. Allocation failure equivalence is an experimental policy.
-pub fn filter_reduce<'a>(arr: &'a HExpr, init: &HExpr, reduce: &HLambda) -> Option<FilterReduce<'a>> {
-    let HExprKind::Each { op: Each::Filter, arr: source, init: None, lambda } = &arr.kind else { return None };
-    if !matches!(&source.ty, Ty::Array(t) if **t == Ty::Int)
-        || init.ty != Ty::Int || !matches!(init.kind, HExprKind::Int(_))
+fn total_map(e: &HExpr, param: LocalId) -> bool {
+    if e.ty != Ty::Int { return false; }
+    match &e.kind {
+        HExprKind::BitNot(x) => total_map(x, param),
+        HExprKind::Arith(Arith::BitAnd | Arith::BitOr | Arith::BitXor, a, b) =>
+            total_map(a, param) && total_map(b, param),
+        HExprKind::Arith(Arith::IntMod, a, b) =>
+            total_map(a, param) && b.ty == Ty::Int && matches!(b.kind, HExprKind::Int(k) if k > 0),
+        _ => scalar(e, param),
+    }
+}
+
+/// Extract a chain of total producers in source order. The reduction
+/// still uses checked addition; no reassociation or speculative arithmetic.
+pub fn pipeline_reduce<'a>(arr: &'a HExpr, init: &HExpr, reduce: &HLambda) -> Option<PipelineReduce<'a>> {
+    if init.ty != Ty::Int || !matches!(init.kind, HExprKind::Int(_))
         || reduce.body.ty != Ty::Int { return None; }
-    let [p] = lambda.params.as_slice() else { return None };
     let [acc, x] = reduce.params.as_slice() else { return None };
     let HExprKind::Arith(Arith::IntAdd, a, b) = &reduce.body.kind else { return None };
     if !matches!(a.kind, HExprKind::Local(id) if id == *acc)
-        || !matches!(b.kind, HExprKind::Local(id) if id == *x)
-        || !total_predicate(&lambda.body, *p) { return None; }
-    // Initially use only an existing array local. This avoids conditional
-    // temporary ownership and duplicate evaluation of arbitrary sources.
-    if !matches!(source.kind, HExprKind::Local(_)) { return None; }
-    Some(FilterReduce { source, predicate: lambda })
+        || !matches!(b.kind, HExprKind::Local(id) if id == *x) { return None; }
+    let mut source = arr;
+    let mut stages = Vec::new();
+    while let HExprKind::Each { op, arr: inner, init: None, lambda } = &source.kind {
+        if !matches!(&source.ty, Ty::Array(t) if **t == Ty::Int)
+            || !matches!(&inner.ty, Ty::Array(t) if **t == Ty::Int) { return None; }
+        let [p] = lambda.params.as_slice() else { return None };
+        let total = match op {
+            Each::Filter => total_predicate(&lambda.body, *p),
+            Each::Map => total_map(&lambda.body, *p),
+            _ => false,
+        };
+        if !total { return None; }
+        stages.push(PipelineStage { op: *op, lambda });
+        source = inner;
+    }
+    if stages.is_empty() || !matches!(source.kind, HExprKind::Local(_)) { return None; }
+    stages.reverse();
+    Some(PipelineReduce { source, stages })
 }
