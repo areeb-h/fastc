@@ -75,6 +75,9 @@ impl Gen<'_> {
     }
 
     pub(crate) fn place_set(&mut self, place: &Place, value: &HExpr) {
+        if self.try_map_accumulate(place, value) {
+            return;
+        }
         self.begin_frame();
         let idx = self.place_indices(place);
         let v = self.expr(value);
@@ -95,6 +98,33 @@ impl Gen<'_> {
         }
         self.line(format!("{lv} = {t};"));
         self.end_frame();
+    }
+
+    /// Fuse only identical local map/key reads with literal int operands.
+    fn try_map_accumulate(&mut self, place: &Place, value: &HExpr) -> bool {
+        let [Step::Key(key)] = place.path.as_slice() else { return false };
+        let HExprKind::Local(k) = &key.kind else { return false };
+        if value.ty != Ty::Int {
+            return false;
+        }
+        let HExprKind::Arith(Arith::IntAdd, lhs, rhs) = &value.kind else { return false };
+        let HExprKind::Int(_) = &rhs.kind else { return false };
+        let HExprKind::Catch { value: get, bind: None, handler } = &lhs.kind else { return false };
+        let HHandler::Value(fallback) = handler.as_ref() else { return false };
+        let HExprKind::Int(_) = &fallback.kind else { return false };
+        let HExprKind::Builtin(Builtin::Map(MapOp::Get), args) = &get.kind else { return false };
+        let [map, read_key] = args.as_slice() else { return false };
+        if !matches!(&map.kind, HExprKind::Local(id) if *id == place.local)
+            || !matches!(&read_key.kind, HExprKind::Local(id) if id == k)
+        {
+            return false;
+        }
+        let m = self.names[place.local].clone();
+        let key = self.names[*k].clone();
+        let fallback = self.expr(fallback).c;
+        let delta = self.expr(rhs).c;
+        self.line(format!("fc_map_accumulate_int(&{m}, &{key}, {fallback}, {delta}, FC_LOC);"));
+        true
     }
 
     pub(crate) fn place_compound(&mut self, place: &Place, op: Arith, value: &HExpr) {
