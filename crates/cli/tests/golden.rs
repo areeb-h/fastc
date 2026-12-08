@@ -489,7 +489,16 @@ fn range_proven_pipeline_reference() {
     let rel = path.to_str().unwrap();
     let emitted = fastc(&["explain-c", rel], true);
     assert!(emitted.status.success(), "{}", String::from_utf8_lossy(&emitted.stderr));
-    assert_eq!(String::from_utf8_lossy(&emitted.stdout).matches("/* fused integer pipeline */").count(), 5);
+    let c = String::from_utf8_lossy(&emitted.stdout);
+    assert_eq!(c.matches("/* fused integer pipeline */").count(), 5);
+    let first = c.split("/* fused integer pipeline */").nth(1).unwrap();
+    let (fused, fallback) = first.split_once("#else").unwrap();
+    assert!(fused.contains("((int64_t)((int32_t)"), "{fused}");
+    assert!(!fused.contains("fc_mul("), "{fused}");
+    assert!(fused.contains("fc_add("), "reduction must remain checked: {fused}");
+    let fallback = fallback.split("#endif").next().unwrap();
+    assert!(fallback.contains("fc_mul("), "{fallback}");
+    assert!(fallback.contains("fc_add("), "{fallback}");
     for flag in ["0", "1"] {
         for args in [vec!["run", "--debug", rel], vec!["run", rel]] {
             let out = fastc_with_symbolic(&args, true, Some(flag));
