@@ -241,8 +241,7 @@ impl Gen<'_> {
                         return;
                     }
                 }
-                // Reserve only for straight-line pushes of literals or a
-                // nonnegative loop index modulo a positive literal.
+                // Only pure literal or index-remainder construction is eligible.
                 let mut reserve = Vec::new();
                 let safe = body.stmts.iter().all(|s| {
                     let HStmtKind::Expr(HExpr { kind: HExprKind::Push(p, x), .. }) = &s.kind else { return false };
@@ -252,18 +251,16 @@ impl Gen<'_> {
                     }
                     let pure = match &x.kind {
                         HExprKind::Int(_) => true,
-                        HExprKind::Arith(_, _, _) => {
-                            // Restrict arithmetic reservation to proven narrow arrays;
-                            // the normal checked expression still executes in the loop.
-                            self.narrow_type(p.local).is_some()
-                        }
+                        HExprKind::Arith(Arith::IntMod, a, b) =>
+                            matches!(&a.kind, HExprKind::Local(id) if Some(*id) == *var)
+                                && matches!(b.kind, HExprKind::Int(k) if k > 0),
                         _ => false,
                     };
                     if pure { reserve.push(p.local); }
                     pure
                 });
                 if safe {
-                    for id in reserve {
+                    for &id in &reserve {
                         let name = self.names[id].clone();
                         self.line(format!("fc_arr_reserve_range(&{name}, {ts}, {te}, {inclusive});"));
                     }
@@ -292,6 +289,37 @@ impl Gen<'_> {
                 } else {
                     format!("for (int64_t {v} = {ts}; {v} < {te}; {v}++) {{")
                 };
+                let direct = safe && !reserve.is_empty();
+                if direct {
+                    let n = format!("((uint64_t){te} - (uint64_t){ts} + {}u)", u8::from(*inclusive));
+                    let mut guards = vec![format!("{ts} >= 0"), format!("{te} >= {ts}")];
+                    for &id in &reserve {
+                        let a = &self.names[id];
+                        guards.push(format!("{a}->h.rc == 1 && {n} <= {a}->cap - {a}->len"));
+                    }
+                    self.line(format!("if ({}) {{", guards.join(" && ")));
+                    self.indent += 1;
+                    self.line(header.clone());
+                    self.indent += 1;
+                    for s in &body.stmts {
+                        let HStmtKind::Expr(HExpr { kind: HExprKind::Push(p, x), .. }) = &s.kind else { unreachable!() };
+                        let a = self.names[p.local].clone();
+                        let ct = self.narrow_type(p.local).map(|(ct, _)| ct).unwrap_or("int64_t");
+                        self.begin_frame();
+                        let value = match &x.kind {
+                            HExprKind::Int(_) => self.expr(x).c,
+                            HExprKind::Arith(_, _, b) => format!("{v} % {}", self.expr(b).c),
+                            _ => unreachable!(),
+                        };
+                        self.line(format!("(({ct} *){a}->data)[{a}->len++] = {value};"));
+                        self.end_frame();
+                    }
+                    self.indent -= 1;
+                    self.line("}");
+                    self.indent -= 1;
+                    self.line("} else {");
+                    self.indent += 1;
+                }
                 let hoist = self.hoist(*var, body);
                 if hoist.is_empty() {
                     self.line(header);
@@ -315,6 +343,10 @@ impl Gen<'_> {
                     self.line(header);
                     self.block(body, true);
                     self.line("}");
+                    self.indent -= 1;
+                    self.line("}");
+                }
+                if direct {
                     self.indent -= 1;
                     self.line("}");
                 }
