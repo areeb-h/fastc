@@ -1,5 +1,11 @@
 //! Progress events are independent of the oracle's semantic model.
+use std::fs::{File, OpenOptions};
+use std::io::Write;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
+
+// Internal gate transport, not a public compiler environment setting.
+const GATE_PROGRESS: &str = "FASTC_GATE_PROGRESS";
 
 #[derive(Debug, PartialEq, Eq)]
 enum Event<'a> {
@@ -16,22 +22,60 @@ fn render(event: Event<'_>) -> String {
     }
 }
 
+// Separate append-only streams for the two independent tests. Gate reads
+// these records, never Cargo's captured human-readable output.
+struct Sink(Option<File>);
+
+impl Sink {
+    fn open(task: &str) -> Self {
+        let Some(dir) = std::env::var_os(GATE_PROGRESS) else { return Self(None); };
+        let path = PathBuf::from(dir).join(format!("{task}.tsv"));
+        match OpenOptions::new().create_new(true).append(true).open(&path) {
+            Ok(file) => Self(Some(file)),
+            Err(e) => {
+                eprintln!("oracle progress unavailable: {}: {e}", path.display());
+                Self(None)
+            }
+        }
+    }
+
+    fn record(&mut self, line: &str) {
+        if let Some(file) = &mut self.0 {
+            if let Err(e) = file.write_all(line.as_bytes()) {
+                eprintln!("oracle progress unavailable: {e}");
+                self.0 = None;
+            }
+        }
+    }
+}
+
+fn record(phase: &str, completed: usize, total: usize, comparisons: usize,
+          elapsed: Duration, label: &str) -> String {
+    // Labels are internal ASCII strings, never generated source or diagnostics.
+    debug_assert!(!label.contains(['\t', '\n', '\r']));
+    format!("1\t{phase}\t{completed}\t{total}\t{comparisons}\t{}\t{label}\n", elapsed.as_millis())
+}
+
 pub(super) struct Progress {
     total: usize,
     completed: usize,
     comparisons: usize,
     started: Instant,
     active: bool,
+    sink: Sink,
 }
 
 impl Progress {
-    pub(super) fn new(total: usize) -> Self {
-        Self { total, completed: 0, comparisons: 0, started: Instant::now(), active: false }
+    pub(super) fn new(task: &str, total: usize) -> Self {
+        Self { total, completed: 0, comparisons: 0, started: Instant::now(),
+            active: false, sink: Sink::open(task) }
     }
 
     pub(super) fn start(&mut self, label: &str) {
         assert!(!self.active && self.completed < self.total);
         self.active = true;
+        self.sink.record(&record("running", self.completed, self.total,
+            self.comparisons, self.started.elapsed(), label));
         eprintln!("{}", render(Event::Started {
             ordinal: self.completed + 1, total: self.total, label,
         }));
@@ -42,9 +86,12 @@ impl Progress {
         self.active = false;
         self.completed += 1;
         self.comparisons += comparisons;
+        let elapsed = self.started.elapsed();
+        self.sink.record(&record("verified", self.completed, self.total,
+            self.comparisons, elapsed, "-"));
         eprintln!("{}", render(Event::Verified {
             completed: self.completed, total: self.total,
-            comparisons: self.comparisons, elapsed: self.started.elapsed(),
+            comparisons: self.comparisons, elapsed,
         }));
     }
 
@@ -64,7 +111,15 @@ fn progress_plain_rendering() {
 }
 
 #[test]
+fn progress_wire_record() {
+    assert_eq!(record("running", 0, 72, 0, Duration::from_millis(5), "baseline"),
+        "1\trunning\t0\t72\t0\t5\tbaseline\n");
+    assert_eq!(record("verified", 1, 72, 68, Duration::from_millis(1250), "-"),
+        "1\tverified\t1\t72\t68\t1250\t-\n");
+}
+
+#[test]
 #[should_panic]
 fn progress_rejects_unstarted_completion() {
-    Progress::new(1).verified(68);
+    Progress::new("invariant-test", 1).verified(68);
 }
