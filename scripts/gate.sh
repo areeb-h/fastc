@@ -189,14 +189,14 @@ printf 'Profile: %s\n' "$profile"
 if [[ $profile == quick ]]; then
     printf 'Exhaustive generated success oracle excluded; failure oracle retained.\n\n'
 fi
-stage runtime "Native runtime" runtime_tests
-stage sanitizers "Runtime / ASan + UBSan" make -C runtime -s check
-stage compiler "Compiler / warnings as errors" env RUSTFLAGS="-D warnings" cargo build --workspace --quiet
 if cargo clippy --version >/dev/null 2>&1; then
     stage clippy "Compiler / Clippy" cargo clippy --workspace --quiet -- -D warnings
 else
     skip "Clippy (not installed)"
 fi
+stage runtime "Native runtime" runtime_tests
+stage sanitizers "Runtime / ASan + UBSan" make -C runtime -s check
+stage compiler "Compiler / warnings as errors" env RUSTFLAGS="-D warnings" cargo build --workspace --quiet
 stage gcc "Workspace tests / GCC" env CC=gcc RUSTFLAGS="-D warnings" cargo test --workspace --quiet "${test_args[@]}"
 if command -v clang >/dev/null 2>&1; then
     stage clang "Workspace tests / Clang" env CC=clang RUSTFLAGS="-D warnings" cargo test --workspace --quiet "${test_args[@]}"
