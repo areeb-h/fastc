@@ -86,6 +86,13 @@ pub fn emit_partitions(prog: &HProgram, src_path: &str, options: EmitOptions,
         || owners.iter().any(|&owner| owner >= count) || prog.main >= owners.len() {
         return None;
     }
+    // Anonymous aggregate layouts and specialization ownership are not yet
+    // a cross-unit ABI. Reject them even for private functions.
+    let scalar = |t: &Ty| matches!(t, Ty::Int | Ty::Fixed(_) | Ty::Float | Ty::Bool | Ty::Unit);
+    if prog.fns.iter().any(|f| f.instance != 0 || f.is_generic() || f.errs.is_some()
+        || !scalar(&f.ret) || f.params.iter().any(|&p| !scalar(&f.locals[p].ty))) {
+        return None;
+    }
     Some((0..count).map(|unit| emit_partition(prog, src_path, options, paths,
         Some((owners, unit)))).collect())
 }
@@ -324,5 +331,37 @@ impl Gen<'_> {
             I32 => ("int32_t", "&fc_t_i32"),
             I64 => return None,
         })
+    }
+}
+
+
+#[cfg(test)]
+mod partition_tests {
+    use super::*;
+    fn checked(source: &str) -> HProgram {
+        let (ast, diagnostics) = fastc_syntax::parse(source);
+        assert!(diagnostics.is_empty());
+        fastc_check::check(&ast, &fastc_syntax::SourceFile::new("test.fc", source)).unwrap()
+    }
+
+    #[test]
+    fn partition_defines_each_function_once() {
+        let p = checked("fn value() -> int = 42\nfn main() { print(value()) }\n");
+        let units = emit_partitions(&p, "test.fc", EmitOptions::default(),
+            &HashMap::new(), &[0, 1], 2).unwrap();
+        assert!(units[0].contains("value_fn(void) {"));
+        assert!(!units[1].contains("value_fn(void) {"));
+        assert!(units[1].contains("extern int64_t value_fn(void);"));
+        assert!(!units[0].contains("int main(void) {"));
+        assert!(units[1].contains("int main(void) {"));
+    }
+
+    #[test]
+    fn partition_rejects_non_scalar_abi_and_invalid_owners() {
+        let p = checked("fn value() -> str = \"hello\"\nfn main() { print(value()) }\n");
+        assert!(emit_partitions(&p, "test.fc", EmitOptions::default(),
+            &HashMap::new(), &[0, 1], 2).is_none());
+        assert!(emit_partitions(&p, "test.fc", EmitOptions::default(),
+            &HashMap::new(), &[0, 2], 2).is_none());
     }
 }
