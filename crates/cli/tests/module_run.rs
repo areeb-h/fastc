@@ -397,3 +397,31 @@ fn main() {
         .filter(|e| e.as_ref().unwrap().path().is_dir()).count(), 4);
     fs::remove_dir_all(root).unwrap();
 }
+
+
+#[cfg(feature = "research-controls")]
+#[test]
+fn partitioned_unrelated_specialization_reuses_dependency() {
+    let root = std::env::temp_dir().join(format!("fastc-partition-spec-reuse-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("data.fc"),
+        "export fn twice(x: int, f: fn(int) -> int) -> int = f(f(x))\n").unwrap();
+    let binary = root.join("app");
+    let build = |source: &str, expected: &[u8]| {
+        fs::write(root.join("main.fc"), source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_fastc"))
+            .args(["build-modules", root.to_str().unwrap(), "main.fc", "-o"])
+            .arg(&binary).arg("--partitioned")
+            .env("FASTC_CACHE", root.join("cache")).env("FASTC_STRICT", "1")
+            .output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let run = Command::new(&binary).output().unwrap();
+        assert!(run.status.success(), "{run:?}");
+        assert_eq!(run.stdout, expected);
+        fs::read_dir(root.join("cache/partition-object-v1")).unwrap()
+            .filter(|e| e.as_ref().unwrap().path().is_dir()).count()
+    };
+    assert_eq!(build("import data\nfn main() { print(data.twice(3, it + 4)) }\n", b"11\n"), 2);
+    assert_eq!(build("import data\nfn apply(x: int, f: fn(int) -> int) -> int = f(x)\nfn main() {\n print(apply(2, it * 3))\n print(data.twice(3, it + 4))\n}\n", b"6\n11\n"), 3);
+    fs::remove_dir_all(root).unwrap();
+}
