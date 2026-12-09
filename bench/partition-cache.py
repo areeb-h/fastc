@@ -54,7 +54,8 @@ for n in (10, 50, 100, 200):
                 edits.append(build())
             after = objects()
             if partitioned:
-                assert before == n+1 and after == before+5, (before, after)
+                expected_units = n+1 if n+1 <= 16 else (n+8)//8
+                assert before == expected_units and after == before+5, (before, after)
             result = dict(modules=n+1, strategy="partitioned" if partitioned else "whole",
                           cold=cold, warm=warm, edits=edits, objects_before=before,
                           objects_after=after, binary_bytes=app.stat().st_size)
