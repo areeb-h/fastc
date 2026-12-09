@@ -12,7 +12,7 @@ Current CLI defaults inspected at 99d372e; empty overrides rejected at f90dca3. 
 | FASTC_SIMD_MASK | on | Research candidate; remeasure combined profitability |
 | FASTC_SIMD_UNROLL | off | Require matched profitability |
 | FASTC_SIMD_NARROW | off | Historical regression; do not promote |
-| FASTC_SIMD_DIRECT_TUNE | off | Candidate after matched measurements |
+| FASTC_SIMD_DIRECT_TUNE | on | Research candidate; timing distributions overlap; remeasure |
 | FASTC_PIPELINE_LAYOUT | on | Combined oracle and layout audit |
 | FASTC_OWNERSHIP_TRANSFER | on | Cleanup and aliasing audit |
 | FASTC_STRING_MATCH | on | Lifetime and classifier audit |
@@ -34,3 +34,6 @@ Canonical profile disables optional transformations and rejects explicit enables
 
 - b9a22b3: GCC automatic/canonical and explicit combined pipeline oracle passed in 17.47 seconds; Clang explicit matrix passed at 9254adb in 14.09 seconds.
 - 9aad7d2: mask elimination enabled as research candidate, based on prior proof-driven implementation and historical matched 1.33% speedup. Current combined profitability and full gate remain pending.
+
+- b656a41: Clang automatic/canonical and combined pipeline oracle passed in 14.52 seconds with mask elimination default.
+- Direct tuning is now a research candidate only; historical matched medians favor it but overlap. Require layout-specific oracle and fresh matched measurements before release.
