@@ -309,6 +309,22 @@ mod scalar_interface_tests {
     }
 
     #[test]
+    fn interface_key_tracks_layout_and_execution_not_dense_indices() {
+        let key = |src: &str| {
+            let g = graph(src);
+            let p = check_modules(&g).unwrap();
+            crate::function_interface_key(&g, &p, 0, &vec![Default::default(); p.fns.len()]).unwrap()
+        };
+        let a = key("type Person(name: str)\nexport fn echo(p: Person) -> Person = p\nfn main() {}\n");
+        let b = key("type Other(value: int)\ntype Person(name: str)\nfn main() {}\nexport fn echo(p: Person) -> Person = p\n");
+        let c = key("type Person(name: str, age: int)\nexport fn echo(p: Person) -> Person = p\nfn main() {}\n");
+        let d = key("type Person(name: str)\nexport fn echo(p: Person) -> Person {\n print(p)\n p\n}\nfn main() {}\n");
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+        assert_ne!(a, d);
+    }
+
+    #[test]
     fn nominal_identity_survives_unrelated_type_insertion() {
         let a = graph("type Person(name: str)\nexport fn make() -> Person = Person(name: \"Ada\")\nfn main() {}\n");
         let b = graph("type Other(value: int)\ntype Person(name: str)\nexport fn make() -> Person = Person(name: \"Ada\")\nfn main() {}\n");
