@@ -62,9 +62,8 @@ fn integer(e: &HExpr, initialized: &std::collections::BTreeSet<LocalId>) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn emits_resume_switch_and_preserves_integer() {
-        let f = HFn {
+    fn fixture() -> HFn {
+        HFn {
             name: "work".into(), instance: 0, params: vec![], ret: Ty::Unit,
             errs: None, locals: vec![Local { name: "value".into(), ty: Ty::Int,
                 kind: LocalKind::Var, mutable: false }],
@@ -73,11 +72,37 @@ mod tests {
                 HStmt { line: 2, kind: HStmtKind::Expr(HExpr { kind: HExprKind::Call(1, vec![HExpr { kind: HExprKind::Int(20), ty: Ty::Int }]), ty: Ty::Unit }) },
                 HStmt { line: 3, kind: HStmtKind::Expr(HExpr { kind: HExprKind::Builtin(Builtin::Print, vec![HExpr { kind: HExprKind::Local(0), ty: Ty::Int }]), ty: Ty::Unit }) },
             ] }, line: 1,
-        };
+        }
+    }
+    #[test]
+    fn emits_resume_switch_and_preserves_integer() {
+        let f = fixture();
         let c = emit_timer_task(&f, 1).unwrap();
         assert!(c.contains("case 1:"));
         assert!(c.contains("UINT64_C(20000000)"));
         assert!(c.contains("f->v0 = INT64_C(42)"));
         assert!(emit_timer_task(&f, 2).is_none());
+    }
+    #[test]
+    #[ignore = "requires GCC and Clang; run explicitly for native research validation"]
+    fn generated_c_executes_with_native_scheduler() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../research/continuations");
+        let dir = std::env::temp_dir().join(format!("fastc-continuation-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+        let _cleanup = Cleanup(dir.clone());
+        let source = dir.join("generated.c");
+        let binary = dir.join("generated");
+        let mut c = emit_timer_task(&fixture(), 1).unwrap();
+        c.push_str("int main(void) { generated_frame frame = {0}; fc_task task; fc_task_init(&task, &frame, generated_step, NULL); return fc_scheduler_run(&task, 1) ? 0 : 1; }\n");
+        std::fs::write(&source, c).unwrap();
+        for cc in ["gcc", "clang"] {
+            let status = std::process::Command::new(cc).args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-I"]).arg(&root).arg(root.join("scheduler.c")).arg(&source).arg("-o").arg(&binary).status().unwrap();
+            assert!(status.success());
+            let output = std::process::Command::new(&binary).output().unwrap();
+            assert!(output.status.success());
+            assert_eq!(output.stdout, b"42\n");
+        }
     }
 }
