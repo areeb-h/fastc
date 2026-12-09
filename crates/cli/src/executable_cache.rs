@@ -179,14 +179,17 @@ pub(super) fn native_identity(expected: &mut Manifest) -> Result<(), i32> {
     #[cfg(unix)]
     driver_metadata(expected, &resolve_driver(&cc()).map_err(report)?).map_err(report)?;
     // Query the actual driver before lookup; failure must not authorize reuse.
+    let started = std::time::Instant::now();
     let version = std::process::Command::new(cc()).arg("--version")
         .output().map_err(report)?;
     if !version.status.success() {
         return Err(report(io::Error::other("native compiler version query failed")));
     }
     driver_version(expected, &version.stdout, &version.stderr);
+    super::timing("native_driver_version", started);
     #[cfg(unix)]
     for tool in ["as", "ld"] {
+        let started = std::time::Instant::now();
         let output = std::process::Command::new(cc())
             .arg(format!("-print-prog-name={tool}")).output().map_err(report)?;
         if !output.status.success() {
@@ -196,6 +199,7 @@ pub(super) fn native_identity(expected: &mut Manifest) -> Result<(), i32> {
         let name = output.stdout.strip_suffix(b"\n").unwrap_or(&output.stdout);
         let name = std::ffi::OsStr::from_bytes(name);
         let name = name.to_str().ok_or_else(|| report(io::Error::other("non-UTF-8 native tool path")))?;
+        super::timing(if tool == "as" { "native_assembler_query" } else { "native_linker_query" }, started);
         expected.field(b"native-tool", tool.as_bytes());
         driver_metadata(expected, &resolve_driver(name).map_err(report)?).map_err(report)?;
     }
