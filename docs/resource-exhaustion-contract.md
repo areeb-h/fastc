@@ -26,3 +26,9 @@ The compiler may improve the set of resource environments in which a program suc
 ## Verified allocator evidence
 
 At `6ed762f`, the quick gate passed all ten stages in 86 seconds: 568 native and 566 sanitized runtime checks. Existing deterministic fault injection covers allocation and resize failures; the new tracked resize test verifies failure atomicity, unchanged accounting, successful retry, zero initialization and cleanup. Compiler materialization audit remains separate.
+
+## Capacity guard implementation and validation
+
+Virtual ranges, polynomial reductions, periodic reductions and periodic dot products now use a conservative positive integer count bound of `SIZE_MAX / 16` before eliminating materialization. Fused integer pipelines apply the same bound to source length and evaluate the source once across both paths. This allows for eight-byte elements and geometric growth; rejection retains canonical lowering. The bound is sufficient, not necessary, and does not prove physical allocation success.
+
+Developer-reported Linux x86_64 results: at `3c66688`, `periodic_dot_reference` passed GCC and Clang (2.37s and 2.21s). At `9c508d7`, `predicated_pipeline_reference` passed GCC and Clang (17.88s and 14.51s). These are focused tests, not full release certification. Extreme capacity boundary tests, combined gate and non-x86 validation remain outstanding.
