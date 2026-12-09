@@ -232,6 +232,7 @@ fn cached_emit(result: Result<LoadedGraph, LoadError>) -> Result<String, i32> {
 mod partition_native_tests {
     use super::*;
     #[test]
+    #[ignore = "requires native compiler; run explicitly with GCC and Clang"]
     fn independent_units_link_and_execute() {
         let stage = super::super::NativeStage::new(&std::env::temp_dir()).unwrap();
         let root = &stage.path;
