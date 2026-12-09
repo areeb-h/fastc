@@ -156,6 +156,70 @@ impl SemanticSnapshot {
         ).collect() })
     }
 
+    /// Versioned advisory format. The caller supplies the maximum byte budget.
+    pub fn encode(&self, max_bytes: usize) -> Option<Vec<u8>> {
+        fn blob(out: &mut Vec<u8>, b: &[u8], max: usize) -> Option<()> {
+            if out.len().checked_add(8)?.checked_add(b.len())? > max { return None; }
+            out.extend_from_slice(&(b.len() as u64).to_le_bytes());
+            out.extend_from_slice(b);
+            Some(())
+        }
+        let mut out = b"FCSNAP01".to_vec();
+        blob(&mut out, &(self.modules.len() as u64).to_le_bytes(), max_bytes)?;
+        for m in &self.modules {
+            blob(&mut out, &m.path, max_bytes)?;
+            blob(&mut out, m.source.as_bytes(), max_bytes)?;
+            blob(&mut out, &(m.dependencies.len() as u64).to_le_bytes(), max_bytes)?;
+            for d in &m.dependencies { blob(&mut out, d, max_bytes)?; }
+            match &m.interface {
+                Some(key) => { blob(&mut out, &[1], max_bytes)?; blob(&mut out, key, max_bytes)?; }
+                None => blob(&mut out, &[0], max_bytes)?,
+            }
+        }
+        Some(out)
+    }
+
+    /// Reject malformed, oversized, cyclic and trailing input.
+    /// Decoded facts remain advisory and cannot authorize compiler reuse.
+    pub fn decode(bytes: &[u8], max_bytes: usize,
+        limits: fastc_syntax::module_graph::GraphLimits) -> Option<Self> {
+        fn blob<'a>(input: &mut &'a [u8]) -> Option<&'a [u8]> {
+            let (head, rest) = input.split_at_checked(8)?;
+            let n = usize::try_from(u64::from_le_bytes(head.try_into().ok()?)).ok()?;
+            let (value, tail) = rest.split_at_checked(n)?;
+            *input = tail;
+            Some(value)
+        }
+        fn count(input: &mut &[u8]) -> Option<usize> {
+            usize::try_from(u64::from_le_bytes(blob(input)?.try_into().ok()?)).ok()
+        }
+        if bytes.len() > max_bytes { return None; }
+        let mut input = bytes.strip_prefix(b"FCSNAP01")?;
+        let n = count(&mut input)?;
+        if n > limits.nodes { return None; }
+        let mut modules = Vec::new();
+        let mut total_edges = 0usize;
+        for _ in 0..n {
+            let path = blob(&mut input)?.to_vec();
+            let source = String::from_utf8(blob(&mut input)?.to_vec()).ok()?;
+            let edges = count(&mut input)?;
+            total_edges = total_edges.checked_add(edges)?;
+            if total_edges > limits.edges { return None; }
+            let mut dependencies = Vec::new();
+            for _ in 0..edges { dependencies.push(blob(&mut input)?.to_vec()); }
+            let interface = match blob(&mut input)? {
+                [0] => None,
+                [1] => Some(blob(&mut input)?.to_vec()),
+                _ => return None,
+            };
+            modules.push(SnapshotModule { path, source, dependencies, interface });
+        }
+        if !input.is_empty() { return None; }
+        let snapshot = Self { modules };
+        snapshot.compare(&snapshot, limits)?;
+        Some(snapshot)
+    }
+
     /// Results follow the current snapshot's module order.
     pub fn compare(&self, current: &Self, limits: fastc_syntax::module_graph::GraphLimits)
         -> Option<Vec<SemanticChange>> {
@@ -213,6 +277,32 @@ mod change_tests {
         semantic_changes(a, &old, &vec![ExecutionEffects::default(); old.fns.len()],
             b, &new, &vec![ExecutionEffects::default(); new.fns.len()],
             GraphLimits { nodes: 8, edges: 16, depth: 8 }).unwrap()
+    }
+    #[test]
+    fn snapshot_codec_roundtrip_and_rejects_bad_input() {
+        let g = graph("export fn value() -> int = 42\n");
+        let p = crate::check_modules(&g).unwrap();
+        let limits = GraphLimits { nodes: 8, edges: 16, depth: 8 };
+        let snapshot = SemanticSnapshot::capture(&g, &p,
+            &vec![ExecutionEffects::default(); p.fns.len()], limits).unwrap();
+        let bytes = snapshot.encode(65536).unwrap();
+        assert_eq!(SemanticSnapshot::decode(&bytes, 65536, limits), Some(snapshot.clone()));
+        assert!(snapshot.encode(bytes.len() - 1).is_none());
+        assert!(SemanticSnapshot::decode(&bytes, bytes.len() - 1, limits).is_none());
+        for n in 0..bytes.len() {
+            assert!(SemanticSnapshot::decode(&bytes[..n], 65536, limits).is_none());
+        }
+        let mut trailing = bytes.clone();
+        trailing.push(0);
+        assert!(SemanticSnapshot::decode(&trailing, 65536, limits).is_none());
+        let mut bad = bytes;
+        bad[0] = 0;
+        assert!(SemanticSnapshot::decode(&bad, 65536, limits).is_none());
+        let mut cyclic = snapshot;
+        let entry = cyclic.modules[0].path.clone();
+        cyclic.modules[1].dependencies.push(entry);
+        let bytes = cyclic.encode(65536).unwrap();
+        assert!(SemanticSnapshot::decode(&bytes, 65536, limits).is_none());
     }
     #[test]
     fn snapshots_compare_without_live_graphs() {
