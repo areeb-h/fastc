@@ -142,6 +142,11 @@ fn report_load(mut error: &LoadError) {
                 eprintln!("import in {} at byte {}", path.display(), span.start);
                 error = cause.as_ref();
             }
+            LoadError::Syntax { path, source, diagnostics } => {
+                let sf = SourceFile::new(path.to_string_lossy(), source);
+                super::report(&sf, diagnostics);
+                break;
+            }
             other => {
                 eprintln!("module load failed: {other:?}");
                 break;
@@ -165,10 +170,18 @@ pub(super) fn automatic_json(path: &str, source: &str, versioned: bool) -> Optio
         },
         Err(error) => {
             report_load(&error);
+            let mut cause = &error;
+            while let LoadError::Import { cause: nested, .. } = cause {
+                cause = nested.as_ref();
+            }
+            if let LoadError::Syntax { path, source, diagnostics } = cause {
+                (1, SourceFile::new(path.to_string_lossy(), source).to_json(diagnostics))
+            } else {
             let sf = SourceFile::new(path, source);
             let diagnostic = fastc_syntax::Diagnostic::new(Default::default(),
                 format!("module load failed: {error:?}"));
             (1, sf.to_json(&[diagnostic]))
+            }
         }
     };
     if versioned {
