@@ -64,7 +64,8 @@ pub(super) fn verify(program: &Program) -> Result<(), Span> {
                 ExprKind::Binary(_,a,b) | ExprKind::Index(a,b) | ExprKind::Range { start:a,end:b,.. } => { push(Node::Expr(a)); push(Node::Expr(b)); },
                 ExprKind::Call { args,.. } => for a in args { push(Node::Expr(&a.value)); },
                 ExprKind::Method { recv,args,.. } => { push(Node::Expr(recv)); for a in args { push(Node::Expr(a)); } },
-                ExprKind::Slice { base,start,end } => { push(Node::Expr(base)); if let Some(e)=start { push(Node::Expr(e)); } if let Some(e)=end { push(Node::Expr(e)); } },
+                ExprKind::Slice { base,start,end } => { push(Node::Expr(base)); if let Some(e)=start { push(Node::Expr(e)); }
+                if let Some(e)=end { push(Node::Expr(e)); } },
                 ExprKind::IfElse(a,b,c) => { push(Node::Expr(a)); push(Node::Expr(b)); push(Node::Expr(c)); },
                 ExprKind::Match { scrut,arms } => { push(Node::Expr(scrut)); for a in arms { push(Node::Pat(&a.pat)); if let Some(e)=&a.guard { push(Node::Expr(e)); } match &a.body { ArmBody::Expr(e)=>push(Node::Expr(e)), ArmBody::Block(b)=>push(Node::Block(b)) } } },
                 ExprKind::Catch { value,handler,.. } => { push(Node::Expr(value)); match handler.as_ref() { Handler::Value(e)=>push(Node::Expr(e)), Handler::Jump(s)=>push(Node::Stmt(s)) } },
