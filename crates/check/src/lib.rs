@@ -135,7 +135,15 @@ pub fn check(prog: &ast::Program, file: &SourceFile) -> Result<HProgram, Vec<Dia
         fns
     };
     if c.diags.is_empty() {
-        Ok(HProgram { fns, types: c.types, main })
+        let program = HProgram { fns, types: c.types, main };
+        let mut sync = vec![false; program.fns.len()];
+        for (i, f) in prog.fns.iter().enumerate() { sync[i] = f.synchronous; }
+        let seeds = vec![effects::ExecutionEffects::default(); program.fns.len()];
+        let violations = effects::suspension_contract_violations(&program, &seeds, &sync).unwrap();
+        if violations.is_empty() { Ok(program) } else {
+            Err(violations.into_iter().map(|i| Diagnostic::new(prog.fns[i].name_span,
+                "sync function may suspend")).collect())
+        }
     } else {
         c.diags.sort_by_key(|d| d.span.start);
         Err(c.diags)
