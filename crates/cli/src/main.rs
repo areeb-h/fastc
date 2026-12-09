@@ -17,6 +17,7 @@ use fastc_syntax::{fmt, parse, SourceFile};
 mod module_cli;
 mod export_cli;
 mod cache_paths;
+mod build_lock;
 use cache_paths::{prepare_cache, validate_path};
 
 // Opt-in timing records go to a separate file, never program output.
@@ -174,8 +175,14 @@ fn cmd_run(args: &[String]) -> i32 {
         Err(e) => { eprintln!("error: unsafe cached executable: {e}"); return 1; }
     };
     if !cached {
-        if let Err(code) = build_c(&c, mode, &bin) {
-            return code;
+        let _lock = match build_lock::acquire(&bin) {
+            Ok(lock) => lock,
+            Err(e) => { eprintln!("error: build lock: {e}"); return 1; }
+        };
+        match validate_path(&bin, false) {
+            Ok(true) => {},
+            Ok(false) => if let Err(code) = build_c(&c, mode, &bin) { return code; },
+            Err(e) => { eprintln!("error: unsafe cached executable: {e}"); return 1; }
         }
     }
     if let Err(e) = validate_path(&bin, false) {
@@ -439,7 +446,7 @@ fn build_c(c: &str, mode: Mode, out: &Path) -> Result<(), i32> {
     }
     let c_path = cache_dir().join("c").join(format!("{:016x}.c", hash_of(c)));
     validate_path(&c_path, false).map_err(|e| { eprintln!("error: {e}"); 1 })?;
-    write_atomic(&c_path, c.as_bytes()).map_err(|e| {
+    build_lock::publish_source(&c_path, c.as_bytes()).map_err(|e| {
         eprintln!("error: {e}");
         1
     })?;
@@ -848,7 +855,11 @@ fn runtime_objects(mode: Mode) -> Result<Vec<PathBuf>, String> {
             .into_owned();
         let obj = obj_dir.join(format!("{name}.o"));
         if !validate_path(&obj, false).map_err(|e| e.to_string())? {
-            fs::create_dir_all(&obj_dir).map_err(|e| e.to_string())?;
+            let _lock = build_lock::acquire(&obj).map_err(|e| e.to_string())?;
+            if validate_path(&obj, false).map_err(|e| e.to_string())? {
+                objs.push(obj);
+                continue;
+            }
             let stage = NativeStage::new(&obj_dir).map_err(|e| e.to_string())?;
             let tmp = stage.path.join("object.o");
             let out = Command::new(cc())

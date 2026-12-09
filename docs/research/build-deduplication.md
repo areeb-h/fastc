@@ -1,0 +1,3 @@
+# Native build deduplication
+
+Cooperating processes serialize cache misses per executable or runtime object, then recheck presence under the lock. Warm hits do not acquire locks. Generated C is published once under its own lock and reused only if exact bytes match. Persistent lock files must not be deleted while builders are active. OS advisory locks release on file close/process exit. Requires Rust File::lock support and a local filesystem supporting advisory locks. Trusted cache owner and stable ancestors remain prerequisites. Lock waits are blocking, not bounded; toolchain identity and executable content authentication remain incomplete. Explicit build outputs still compile and link. No performance claim until concurrent cold-cache and quick gate validation.
