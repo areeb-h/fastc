@@ -364,3 +364,6 @@ The following batch is implemented but awaits validation:
 Remaining blockers: native header/library closure, robust compiler wrapper discovery, generated artifact integrity, runtime object exact manifest verification, and measured cache overhead. Current cache assumes trusted local filesystem and stable toolchain during a build. No release certification or performance claim.
 
 Selective module compilation requires a separate design boundary: stable cross-module ABI, exported semantic interfaces, per-module HIR and object emission, specialization ownership, and link-time equivalence. Whole-program generated-C reuse is not selective compilation. Do not enable per-module object reuse before those contracts are tested.
+
+### Persistent discovery validation (3d2dfd1)
+95 unit tests and 3 module integration tests per GCC/Clang passed. Production module benchmark, 30 warm samples per state: GCC cold 738.179 ms, warm 1.556 ms, edited 87.503 ms, edited warm 1.675 ms; Clang cold 641.182 ms, warm 1.634 ms, edited 87.138 ms, edited warm 1.579 ms. Prior warm medians 4.073 and 91.291 ms respectively. These are tiny-project end-to-end measurements, not isolated frontend speedups. Sub-2 ms median target met; release gate remains outstanding. Persistent discovery is not complete toolchain closure.
