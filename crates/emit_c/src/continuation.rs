@@ -2,11 +2,11 @@
 use fastc_check::{continuation_plan::plan, hir::*};
 use std::fmt::Write;
 
-/// Emit a single parameterless task with integer and string bindings and output,
+/// Emit a single parameterless task with integer, string and integer-array bindings,
 /// and calls to a trusted timer marker taking a literal millisecond duration.
 /// The caller supplies zero-initialized frame storage and the scheduler.
-/// For managed frames the caller must initialize the Fastc runtime before
-/// dispatch and register generated_drop as the task destructor.
+/// The generated_init helper registers the appropriate destructor.
+/// The caller must initialize the Fastc runtime before dispatch for managed frames.
 pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
     let boundaries = plan(f, |id| id == timer)?;
     if !f.params.is_empty() || boundaries.is_empty()
@@ -86,6 +86,7 @@ pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
         }
     }
     out.push_str("    if (!fc_task_finish(t)) abort();\n    return;\n    default: abort();\n    }\n}\n");
+    writeln!(out, "void generated_init(fc_task *task, generated_frame *frame) {{\n    *frame = (generated_frame){{0}};\n    fc_task_init(task, frame, generated_step, {});\n}}", if managed { "generated_drop" } else { "NULL" }).ok()?;
     Some(out)
 }
 
@@ -203,10 +204,10 @@ int main(void) {
     fc_rt_init(true);
     generated_frame frames[3] = {0};
     fc_task tasks[4];
-    fc_task_init(&tasks[0], &frames[0], generated_step, generated_drop);
-    fc_task_init(&tasks[1], &frames[1], generated_step, generated_drop);
+    generated_init(&tasks[0], &frames[0]);
+    generated_init(&tasks[1], &frames[1]);
     fc_task_init(&tasks[2], &tasks[1], cancel_other, NULL);
-    fc_task_init(&tasks[3], &frames[2], generated_step, generated_drop);
+    generated_init(&tasks[3], &frames[2]);
     assert(fc_task_cancel(&tasks[3]));
     assert(fc_scheduler_run(tasks, 4));
     assert(tasks[0].state == FC_DONE && tasks[1].state == FC_CANCELLED);
@@ -228,7 +229,7 @@ int main(void) {
         let source = dir.join("generated.c");
         let binary = dir.join("generated");
         let mut c = emit_timer_task(&checked_fixture(), 0).unwrap();
-        c.push_str("int main(void) { generated_frame frame = {0}; fc_task task; fc_task_init(&task, &frame, generated_step, NULL); return fc_scheduler_run(&task, 1) ? 0 : 1; }\n");
+        c.push_str("int main(void) { generated_frame frame = {0}; fc_task task; generated_init(&task, &frame); return fc_scheduler_run(&task, 1) ? 0 : 1; }\n");
         let runtime = root.join("../../runtime");
         for (c, expected) in [(c, &b"42\n"[..]), (managed_native_fixture(&managed_fixture()), &b"hello\n"[..]), (managed_native_fixture(&array_fixture()), &b"6\n"[..])] {
         std::fs::write(&source, c).unwrap();
