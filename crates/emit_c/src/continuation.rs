@@ -36,7 +36,17 @@ pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
     out.push_str("void generated_step(fc_task *t, uint64_t now) {\n    generated_frame *f = t->frame;\n    (void)f;\n    switch (t->pc) {\n    case 0:;\n");
     let mut pc = 0u32;
     let mut initialized = std::collections::BTreeSet::new();
-    for stmt in &f.body.stmts {
+    // Last explicit read in the supported straight-line subset.
+    let mut last_read = std::collections::BTreeMap::new();
+    for (statement, stmt) in f.body.stmts.iter().enumerate() {
+        fastc_check::visit::by_ref::walk_stmt(stmt, &mut |node| {
+            if let fastc_check::visit::by_ref::Node::Expr(HExpr { kind: HExprKind::Local(id), .. }) = node {
+                last_read.insert(*id, statement);
+            }
+        });
+    }
+    let mut released = std::collections::BTreeSet::new();
+    for (statement, stmt) in f.body.stmts.iter().enumerate() {
         match &stmt.kind {
             HStmtKind::Let { local, value } => {
                 if *local >= f.locals.len() || value.ty != f.locals[*local].ty || initialized.contains(local) {
@@ -67,6 +77,18 @@ pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
             HStmtKind::Expr(HExpr { kind: HExprKind::Call(id, args), ty: Ty::Unit }) if *id == timer => {
                 let [HExpr { kind: HExprKind::Int(ms), ty: Ty::Int }] = args.as_slice() else { return None; };
                 let ns = u64::try_from(*ms).ok()?.checked_mul(1_000_000)?;
+                // Only built-in strings and integer arrays are eligible.
+                // Unsupported HIR causes the entire emission to be discarded.
+                for id in initialized.iter().rev().copied() {
+                    if released.contains(&id) || last_read.get(&id).is_some_and(|last| *last > statement) { continue; }
+                    let release = match &f.locals[id].ty {
+                        Ty::Str => "fc_str_release",
+                        ty if int_array(ty) => "fc_arr_release",
+                        _ => continue,
+                    };
+                    writeln!(out, "    {release}(f->v{id}); f->v{id} = NULL;").ok()?;
+                    released.insert(id);
+                }
                 pc = pc.checked_add(1)?;
                 writeln!(out, "    if (now > UINT64_MAX - UINT64_C({ns})) abort();\n    if (!fc_task_suspend(t, {pc}, now + UINT64_C({ns}))) abort();\n    return;\n    case {pc}:;").ok()?;
             }
@@ -156,6 +178,16 @@ mod tests {
         let file = fastc_syntax::SourceFile::new("array.fc", src.to_owned());
         let program = fastc_check::check(&ast, &file).unwrap();
         program.fns[program.main].clone()
+    }
+    #[test]
+    fn releases_dead_alias_before_suspension() {
+        for (f, release) in [(managed_fixture(), "fc_str_release"), (array_fixture(), "fc_arr_release")] {
+            let c = emit_timer_task(&f, 0).unwrap();
+            let step = c.split("void generated_step").nth(1).unwrap();
+            let before = step.split("fc_task_suspend").next().unwrap();
+            assert!(before.contains(&format!("{release}(f->v0); f->v0 = NULL;")));
+            assert!(!before.contains(&format!("{release}(f->v1)")));
+        }
     }
     #[test]
     fn emits_array_frame_cleanup() {
