@@ -470,3 +470,9 @@ User validation at b96e9aa: 126 development tests, 32 module tests and one nativ
 ### M10.34–35 — Last-read analysis and early managed release
 
 User validation at 127ddd2: 127 development tests, one generated native integration test (12 internal executions), and 32 module integration tests passed. Straight-line research emitter releases dead string and integer-array references before timer suspension, clears slots and avoids repeated early release. Frame layout remains unchanged. Next: compact frame storage with explicit cross-boundary liveness; retain cancellation safety. No production or performance certification.
+
+### M10.36–39 — Ownership transfer and storage-aware emission
+
+User validation at 87eebf8: 130 development tests, 32 module integration tests and one opt-in native integration test (24 internal GCC/Clang optimized and sanitized executions), all passed. Two tests remain ignored in the default development gate. Automatic final-read transfer, retained live aliases, scalar and managed slot compaction, and direct semantic storage selection are validated for the straight-line research subset. No measured CPU or throughput gain is claimed. C6–C8 remain in progress; production suspension, typed failures, general control flow and scalable scheduling are not implemented.
+
+Next acceptance boundary: a checked suspension primitive with explicit effect classification and a fail-closed production lowering boundary; do not silently compile suspension as an ordinary no-op call. Extend managed descriptors and benchmark frame size and scheduler scaling independently of production integration. Full release certification remains outstanding.
