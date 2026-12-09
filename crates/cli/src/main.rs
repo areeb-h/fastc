@@ -640,9 +640,25 @@ fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     if let Some(d) = path.parent() {
         fs::create_dir_all(d)?;
     }
+    use std::io::Write;
+    // Exclusive creation prevents following a pre-existing temporary symlink.
+    // A stale or hostile staging name fails closed rather than being overwritten.
     let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-    fs::write(&tmp, data)?;
-    fs::rename(&tmp, path)
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&tmp)?;
+    let result = file.write_all(data);
+    drop(file);
+    let result = result.and_then(|_| fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
 }
 
 /// Unpack the embedded runtime once and compile it once per mode.
@@ -681,8 +697,20 @@ fn runtime_objects(mode: Mode) -> Result<Vec<PathBuf>, String> {
     let dir = runtime_dir();
     for (rel, text) in RUNTIME {
         let p = dir.join(rel);
-        if !p.exists() {
-            write_atomic(&p, text.as_bytes()).map_err(|e| e.to_string())?;
+        match fs::symlink_metadata(&p) {
+            Ok(meta) => {
+                if !meta.file_type().is_file() {
+                    return Err(format!("invalid cached runtime source: {}", p.display()));
+                }
+                let bytes = fs::read(&p).map_err(|e| e.to_string())?;
+                if bytes != text.as_bytes() {
+                    return Err(format!("cached runtime source differs from embedded source: {}", p.display()));
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                write_atomic(&p, text.as_bytes()).map_err(|e| e.to_string())?;
+            }
+            Err(e) => return Err(e.to_string()),
         }
     }
     let flags = runtime_cflags(mode);
