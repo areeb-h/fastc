@@ -11,9 +11,14 @@ fn run_module_graph_and_invalidate_dependency() {
         ("export fn value() -> int = 43\n", "43\n"),
     ] {
         fs::write(&dependency, source).unwrap();
-        for _ in 0..2 {
-            let output = Command::new(env!("CARGO_BIN_EXE_fastc"))
-                .args(["run-modules", root.to_str().unwrap(), "main.fc"])
+        for automatic in [false, true] {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_fastc"));
+            if automatic {
+                command.arg("run").arg(root.join("main.fc"));
+            } else {
+                command.args(["run-modules", root.to_str().unwrap(), "main.fc"]);
+            }
+            let output = command
                 .env("FASTC_CACHE", root.join("cache"))
                 .env("FASTC_STRICT", "1")
                 .output().unwrap();
@@ -21,6 +26,14 @@ fn run_module_graph_and_invalidate_dependency() {
             assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
         }
     }
+    let binary = root.join("app");
+    let output = Command::new(env!("CARGO_BIN_EXE_fastc"))
+        .arg("build").arg(root.join("main.fc")).arg("-o").arg(&binary)
+        .env("FASTC_CACHE", root.join("cache"))
+        .env("FASTC_STRICT", "1")
+        .output().unwrap();
+    assert!(output.status.success(), "{:?}", output);
+    assert_eq!(Command::new(&binary).output().unwrap().stdout, b"43\n");
     fs::write(&dependency, "fn value() -> int = 43\n").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_fastc"))
         .args(["run-modules", root.to_str().unwrap(), "main.fc"])
