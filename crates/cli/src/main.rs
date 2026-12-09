@@ -46,7 +46,7 @@ fastc — a readable language that compiles to C
 usage:
   fastc run <file> [--debug] [args…]   compile (cached) and run
   fastc build <file> [-o out] [--debug] compile to a native binary
-  fastc check <file> [--json]           type-check without compiling
+  fastc check <file> [--json|--json-v1]           type-check without compiling
   fastc fmt <file>… [--check]           format in place (or just check)
   fastc explain-c <file>                print the generated C
   fastc version
@@ -196,15 +196,23 @@ fn cmd_build(args: &[String]) -> i32 {
     }
 }
 
-fn check_args(args: &[String]) -> Result<(&str, bool), &'static str> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CheckOutput {
+    Human,
+    Json,
+    JsonV1,
+}
+
+fn check_args(args: &[String]) -> Result<(&str, CheckOutput), &'static str> {
     let mut file = None;
-    let mut json = false;
+    let mut json = CheckOutput::Human;
     let mut positional = false;
     for arg in args {
         match arg.as_str() {
             "--" if !positional => positional = true,
-            "--json" if !positional && !json => json = true,
-            "--json" if !positional => return Err("duplicate --json option"),
+            "--json" if !positional && json == CheckOutput::Human => json = CheckOutput::Json,
+            "--json-v1" if !positional && json == CheckOutput::Human => json = CheckOutput::JsonV1,
+            "--json" | "--json-v1" if !positional => return Err("conflicting output options"),
             option if !positional && option.starts_with('-') => {
                 return Err("unknown option for fastc check");
             }
@@ -220,13 +228,15 @@ fn check_args(args: &[String]) -> Result<(&str, bool), &'static str> {
 
 #[test]
 fn check_argument_contract() {
-    fn parse(args: &[&str]) -> Result<(String, bool), &'static str> {
+    fn parse(args: &[&str]) -> Result<(String, CheckOutput), &'static str> {
         let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         check_args(&args).map(|(path, json)| (path.to_owned(), json))
     }
-    assert_eq!(parse(&["a.fc", "--json"]), Ok(("a.fc".into(), true)));
-    assert_eq!(parse(&["--json", "a.fc"]), Ok(("a.fc".into(), true)));
-    assert_eq!(parse(&["--", "-a.fc"]), Ok(("-a.fc".into(), false)));
+    assert_eq!(parse(&["a.fc", "--json"]), Ok(("a.fc".into(), CheckOutput::Json)));
+    assert_eq!(parse(&["--json", "a.fc"]), Ok(("a.fc".into(), CheckOutput::Json)));
+    assert_eq!(parse(&["--", "-a.fc"]), Ok(("-a.fc".into(), CheckOutput::Human)));
+    assert_eq!(parse(&["a.fc", "--json-v1"]), Ok(("a.fc".into(), CheckOutput::JsonV1)));
+    assert!(parse(&["a.fc", "--json", "--json-v1"]).is_err());
     for args in [&[][..], &["--json"][..], &["a.fc", "b.fc"][..],
         &["a.fc", "--jsno"][..], &["--json", "--json", "a.fc"][..]] {
         assert!(parse(args).is_err(), "{args:?}");
@@ -250,10 +260,14 @@ fn cmd_check(args: &[String]) -> i32 {
         Ok(_) => Vec::new(),
         Err(d) => d,
     };
-    if json {
-        println!("{}", sf.to_json(&diags));
-    } else {
-        report(&sf, &diags);
+    match json {
+        CheckOutput::Human => report(&sf, &diags),
+        CheckOutput::Json => println!("{}", sf.to_json(&diags)),
+        CheckOutput::JsonV1 => println!(
+            "{{\"schema_version\":1,\"status\":\"{}\",\"diagnostics\":{}}}",
+            if diags.is_empty() { "ok" } else { "source_error" },
+            sf.to_json(&diags)
+        ),
     }
     if diags.is_empty() {
         0
