@@ -122,3 +122,18 @@ fn rejects_uninitialized_and_mistyped_reads() {
     f.params.push(0);
     assert!(plan(&f, |_| false).is_none());
 }
+
+#[cfg(test)]
+#[test]
+fn repeated_boundaries_preserve_initialized_prefixes() {
+    let src = "fn timer_marker(_ms: int) {}\nfn main() {\n first = 7\n timer_marker(1)\n print(first)\n second = 9\n timer_marker(second)\n print(second)\n}\n";
+    let (ast, errors) = fastc_syntax::parse(src);
+    assert!(errors.is_empty(), "{errors:?}");
+    let file = fastc_syntax::SourceFile::new("boundaries.fc", src.to_owned());
+    let program = crate::check(&ast, &file).unwrap();
+    let boundaries = plan(&program.fns[program.main], |id| id == 0).unwrap();
+    assert_eq!(boundaries, vec![
+        Boundary { statement: 1, resume_statement: 2, frame_locals: vec![0] },
+        Boundary { statement: 4, resume_statement: 5, frame_locals: vec![0, 1] },
+    ]);
+}
