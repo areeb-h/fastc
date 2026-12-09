@@ -87,11 +87,8 @@ pub fn emit_partitions(prog: &HProgram, src_path: &str, options: EmitOptions,
         || owners.iter().any(|&owner| owner >= count) || prog.main >= owners.len() {
         return None;
     }
-    // Anonymous aggregate layouts and specialization ownership are not yet
-    // a cross-unit ABI. Reject them even for private functions.
-    // Shared runtime pointers have a common ABI. Restrict collection
-    // elements to recursively supported runtime types; nominal and anonymous
-    // aggregate descriptors still require a stable cross-unit identity.
+    // Restrict signatures to supported native layouts. Generic specialization
+    // ownership is still outside the experimental cross-unit ABI.
     fn supported(t: &Ty) -> bool {
         match t {
             Ty::Int | Ty::Fixed(_) | Ty::Float | Ty::Bool | Ty::Unit | Ty::Str => true,
@@ -102,13 +99,12 @@ pub fn emit_partitions(prog: &HProgram, src_path: &str, options: EmitOptions,
             _ => false,
         }
     }
-    // Every unit emits the same nominal definitions. Until anonymous
-    // tags are canonical, reject nominal fields that contain them.
+    // Every unit emits the same nominal definitions; reject unsupported fields.
     if prog.types.iter().any(|t| t.variants.iter().any(|v|
         v.fields.iter().any(|(_, ty)| !supported(ty)))) {
         return None;
     }
-    if prog.fns.iter().any(|f| f.instance != 0 || f.is_generic() || f.errs.is_some()
+    if prog.fns.iter().any(|f| f.instance != 0 || f.is_generic() || f.errs.as_ref().is_some_and(|es| es.iter().any(|e| !supported(e)))
         || !supported(&f.ret) || f.params.iter().any(|&p| !supported(&f.locals[p].ty))) {
         return None;
     }
