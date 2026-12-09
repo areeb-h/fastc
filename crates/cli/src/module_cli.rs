@@ -133,9 +133,21 @@ fn partitions(prog: &ModuleProgram) -> Option<Vec<String>> {
 fn link_partitions(units: &[String], mode: super::Mode, out: &Path) -> Result<(), i32> {
     let report = |e: std::io::Error| { eprintln!("error: partition build: {e}"); 1 };
     let mut objects = super::runtime_objects(mode).map_err(|e| { eprintln!("{e}"); 1 })?;
-    for unit in units {
-        objects.push(super::executable_cache::partition_object(unit, mode)?.0);
+    let identity = super::executable_cache::runtime_identity(mode)?;
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(4);
+    let started = std::time::Instant::now();
+    for batch in units.chunks(workers) {
+        let results = std::thread::scope(|scope| {
+            let handles: Vec<_> = batch.iter().map(|unit| {
+                let identity = &identity;
+                scope.spawn(move || super::executable_cache::partition_object_with_identity(unit, mode, identity))
+            }).collect();
+            handles.into_iter().map(|h| h.join().map_err(|_| 1).and_then(|r| r))
+                .collect::<Result<Vec<_>, i32>>()
+        })?;
+        objects.extend(results.into_iter().map(|(path, _)| path));
     }
+    super::timing("partition_objects", started);
     let parent = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     std::fs::create_dir_all(parent).map_err(report)?;
     let stage = super::NativeStage::new(parent).map_err(report)?;
