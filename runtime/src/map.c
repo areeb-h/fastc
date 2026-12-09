@@ -246,6 +246,7 @@ void fc_map_unique_slow(FcMap **slot) {
     reindex(c, false);
     m->h.rc--;
     *slot = c;
+    FC_OWN_COUNT(map_clones);
 }
 
 const void *fc_map_find(const FcMap *m, const void *key) {
