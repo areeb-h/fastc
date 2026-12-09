@@ -287,6 +287,8 @@ fn cmd_check(args: &[String]) -> i32 {
         if let Some(result) = module_cli::automatic_frontend(&path, &src) {
             return result.map_or_else(|code| code, |_| 0);
         }
+    } else if let Some(code) = module_cli::automatic_json(&path, &src, json == CheckOutput::JsonV1) {
+        return code;
     }
     let sf = SourceFile::new(path, src);
     let diags = match front_end(&sf) {
