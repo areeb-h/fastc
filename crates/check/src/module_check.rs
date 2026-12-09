@@ -152,7 +152,14 @@ pub fn check_modules(graph: &LoadedGraph) -> Result<HProgram, Vec<ModuleDiagnost
     if c.diags.is_empty() {
         // Unique internal names for native emission; call indices remain unchanged.
         for (i, f) in fns.iter_mut().enumerate() {
-            if i != main { f.name = format!("fcmod_{i}_{}", f.name); }
+            if i != main {
+                let (module, _) = declarations[i];
+                // Injective encoding of the canonical module path. Unlike a
+                // dense graph index, this survives unrelated declaration edits.
+                let path = graph.modules[module].path.as_os_str().as_encoded_bytes();
+                let encoded: String = path.iter().map(|b| format!("{b:02x}")).collect();
+                f.name = format!("fcmod_{encoded}_{}", f.name);
+            }
         }
         // Constructor symbols are globally unique; HIR references use type/tag IDs.
         for (id, t) in c.types.iter_mut().enumerate().skip(1) {
