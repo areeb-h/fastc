@@ -111,3 +111,42 @@ mod tests {
             Err(GraphError::Budget));
     }
 }
+
+
+/// Propagate exact source-change seeds to all transitive importers.
+/// This is an in-memory invalidation primitive, not a persistent cache key.
+pub fn affected_modules(
+    edges: &[Vec<usize>], changed: &[bool], limits: GraphLimits,
+) -> Result<Vec<bool>, GraphError> {
+    let order = dependency_order(edges, limits)?;
+    if changed.len() != edges.len() {
+        return Err(GraphError::Budget);
+    }
+    let mut affected = changed.to_vec();
+    for node in order {
+        affected[node] = affected[node] || edges[node].iter().any(|&dep| affected[dep]);
+    }
+    Ok(affected)
+}
+
+#[cfg(test)]
+mod invalidation_tests {
+    use super::*;
+    const LIMITS: GraphLimits = GraphLimits { nodes: 8, edges: 16, depth: 8 };
+
+    #[test]
+    fn private_branch_change_preserves_unrelated_modules() {
+        let edges = vec![vec![1, 2], vec![3], vec![3], vec![]];
+        assert_eq!(affected_modules(&edges, &[false, true, false, false], LIMITS),
+            Ok(vec![true, true, false, false]));
+        assert_eq!(affected_modules(&edges, &[false, false, false, true], LIMITS),
+            Ok(vec![true, true, true, true]));
+        assert_eq!(affected_modules(&edges, &[false; 4], LIMITS), Ok(vec![false; 4]));
+    }
+
+    #[test]
+    fn invalidation_rejects_invalid_graph_or_seed_count() {
+        assert!(affected_modules(&[vec![0]], &[true], LIMITS).is_err());
+        assert!(affected_modules(&[vec![]], &[], LIMITS).is_err());
+    }
+}
