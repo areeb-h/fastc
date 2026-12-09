@@ -16,6 +16,12 @@ if [[ -n ${CI:-} && $profile == quick ]]; then
     printf 'CI requires the full validation profile\n' >&2
     exit 2
 fi
+if [[ $profile == full ]]; then
+    for tool in gcc clang cargo; do
+        command -v "$tool" >/dev/null 2>&1 || { printf 'Full gate requires %s\n' "$tool" >&2; exit 1; }
+    done
+    cargo clippy --version >/dev/null 2>&1 || { printf 'Full gate requires Clippy\n' >&2; exit 1; }
+fi
 test_args=()
 if [[ $profile == quick ]]; then
     test_args=(-- --skip oracle::generated_integer_pipeline_oracle)
@@ -31,6 +37,15 @@ if (( interactive )) && [[ -z ${NO_COLOR+x} ]]; then
 fi
 mkdir -p target/gate
 logs=$(mktemp -d target/gate/run.XXXXXXXX)
+{
+    git rev-parse HEAD
+    git status --porcelain
+    uname -a
+    rustc -Vv
+    cargo -V
+    gcc --version
+    if command -v clang >/dev/null 2>&1; then clang --version; fi
+} > "$logs/provenance.log"
 start=$SECONDS
 total=10
 done_count=0
