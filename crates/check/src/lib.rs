@@ -205,13 +205,7 @@ impl<'a> Checker<'a> {
 
     fn collect(&mut self, prog: &ast::Program) {
         for (i, f) in prog.fns.iter().enumerate() {
-            let params = f.params.iter().map(|p| (p.name.clone(), self.param_type(&p.ty))).collect();
-            let ret = f.ret.as_ref().map(|t| self.resolve_type(t)).unwrap_or(Ty::Unit);
-            let (errs, infer) = match &f.fails {
-                None => (None, false),
-                Some(fails) => (Some(self.error_set(fails, &ret)), fails.errs.is_empty()),
-            };
-            self.sigs.push(Sig { params, ret, errs, infer });
+            self.collect_signature(f);
             if self.fn_index.contains_key(&f.name) {
                 self.err(f.name_span, format!("`{}` is declared twice", f.name), "rename one of them");
             } else {
@@ -225,6 +219,18 @@ impl<'a> Checker<'a> {
                 seen.push(p.name.clone());
             }
         }
+    }
+
+    /// Append a signature using the active type scope. Name registration is
+    /// separate so module-local names need not be globally unique.
+    fn collect_signature(&mut self, f: &ast::FnDecl) {
+        let params = f.params.iter().map(|p| (p.name.clone(), self.param_type(&p.ty))).collect();
+        let ret = f.ret.as_ref().map(|t| self.resolve_type(t)).unwrap_or(Ty::Unit);
+        let (errs, infer) = match &f.fails {
+            None => (None, false),
+            Some(fails) => (Some(self.error_set(fails, &ret)), fails.errs.is_empty()),
+        };
+        self.sigs.push(Sig { params, ret, errs, infer });
     }
 
     /// The types after `!`: records or sum types, none of them the ok type.
