@@ -74,16 +74,18 @@ pub(super) fn run(args: &[String]) -> i32 {
 }
 
 /// Automatic local module mode uses the entry's containing directory as root.
-pub(super) fn automatic(path: &str, source: &str) -> Option<Result<String, i32>> {
-    automatic_frontend(path, source).map(|result| result.map(|prog| emit(&prog)))
+pub(super) fn automatic(path: &str, source: &str, parsed: ParsedEntry) -> Option<Result<String, i32>> {
+    automatic_frontend(path, source, parsed).map(|result| result.map(|prog| emit(&prog)))
 }
 
-pub(super) fn automatic_frontend(path: &str, source: &str) -> Option<Result<ModuleProgram, i32>> {
-    Some(check_graph(automatic_graph(path, source)?))
+pub(super) fn automatic_frontend(path: &str, source: &str, parsed: ParsedEntry) -> Option<Result<ModuleProgram, i32>> {
+    Some(check_graph(automatic_graph(path, source, parsed)?))
 }
 
-fn automatic_graph(path: &str, source: &str) -> Option<Result<LoadedGraph, LoadError>> {
-    let (program, declarations, diagnostics) = fastc_syntax::parser::parse_module(source);
+pub(super) type ParsedEntry = (fastc_syntax::ast::Program, fastc_syntax::module_decl::ModuleDeclarations, Vec<fastc_syntax::Diagnostic>);
+
+fn automatic_graph(path: &str, source: &str, parsed: ParsedEntry) -> Option<Result<LoadedGraph, LoadError>> {
+    let (program, declarations, diagnostics) = parsed;
     if declarations.imports.is_empty() && declarations.exports.is_empty() {
         return None;
     }
@@ -163,7 +165,7 @@ fn report_load(mut error: &LoadError) {
     }
 }
 
-pub(super) fn automatic_json(path: &str, source: &str, versioned: bool) -> Option<i32> {
+pub(super) fn automatic_json(path: &str, source: &str, versioned: bool, parsed: ParsedEntry) -> Option<i32> {
     let (status, diagnostics) = match automatic_graph(path, source)? {
         Ok(graph) => match fastc_check::check_modules(&graph) {
             Ok(_) => (0, String::from("[]")),
