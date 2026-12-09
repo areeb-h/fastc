@@ -4,6 +4,10 @@ use super::*;
 
 impl Parser {
     pub(super) fn block(&mut self) -> PResult<Block> {
+        self.nested(|p| p.block_inner())
+    }
+
+    fn block_inner(&mut self) -> PResult<Block> {
         let start = self.expect_sym(Sym::LBrace, "to start a block")?;
         let mut stmts = Vec::new();
         loop {
@@ -132,6 +136,10 @@ impl Parser {
     }
 
     pub(super) fn if_stmt(&mut self) -> PResult<Stmt> {
+        self.nested(|p| p.if_stmt_inner())
+    }
+
+    fn if_stmt_inner(&mut self) -> PResult<Stmt> {
         let start = self.bump().span; // if
         if matches!(self.peek(), Tok::Ident(w) if w == "let") && matches!(self.peek_at(1), Tok::Ident(_)) {
             self.bump(); // let

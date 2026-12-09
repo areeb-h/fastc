@@ -26,7 +26,7 @@ pub fn parse(src: &str) -> (Program, Vec<Diagnostic>) {
 /// Parse module metadata without resolving or loading dependencies.
 pub fn parse_module(src: &str) -> (Program, ModuleDeclarations, Vec<Diagnostic>) {
     let (toks, mut diags) = lex(src, 0);
-    let mut p = Parser { toks, pos: 0, diags: Vec::new() };
+    let mut p = Parser { toks, pos: 0, diags: Vec::new(), depth: 0 };
     let (prog, modules) = p.program();
     diags.append(&mut p.diags);
     diags.sort_by_key(|d| d.span.start);
@@ -36,12 +36,23 @@ pub fn parse_module(src: &str) -> (Program, ModuleDeclarations, Vec<Diagnostic>)
 struct Parser {
     toks: Vec<Token>,
     pos: usize,
+    depth: usize,
     diags: Vec<Diagnostic>,
 }
 
 type PResult<T> = Result<T, ()>;
 
 impl Parser {
+    fn nested<T>(&mut self, parse: impl FnOnce(&mut Self) -> PResult<T>) -> PResult<T> {
+        if self.depth >= 64 {
+            return self.error(self.span(), "parser nesting budget exceeded", "split deeply nested expressions or declarations");
+        }
+        self.depth += 1;
+        let result = parse(self);
+        self.depth -= 1;
+        result
+    }
+
     fn peek(&self) -> &Tok {
         &self.toks[self.pos].tok
     }
@@ -90,7 +101,9 @@ impl Parser {
     }
 
     fn error<T>(&mut self, span: Span, msg: impl Into<String>, help: impl Into<String>) -> PResult<T> {
-        self.diags.push(Diagnostic::new(span, msg).help(help));
+        if self.diags.len() < 128 {
+            self.diags.push(Diagnostic::new(span, msg).help(help));
+        }
         Err(())
     }
 
@@ -349,6 +362,10 @@ impl Parser {
     }
 
     fn type_expr(&mut self) -> PResult<TypeExpr> {
+        self.nested(|p| p.type_expr_inner())
+    }
+
+    fn type_expr_inner(&mut self) -> PResult<TypeExpr> {
         if self.is_kw(Kw::Fn) {
             let start = self.bump().span;
             self.expect_sym(Sym::LParen, "to start the parameter types")?;
@@ -422,5 +439,17 @@ pub fn sym_text(s: Sym) -> &'static str {
         PlusEq => "+=", MinusEq => "-=", StarEq => "*=", SlashEq => "/=", Bar => "|", Question => "?", Bang => "!",
         Amp => "&", Caret => "^", Tilde => "~", Shl => "<<", Shr => ">>",
         AmpEq => "&=", BarEq => "|=", CaretEq => "^=", ShlEq => "<<=", ShrEq => ">>=",
+    }
+}
+
+#[test]
+fn recursive_parser_budget_rejects_deep_inputs() {
+    for source in [
+        format!("fn main() = {}1", "not ".repeat(200)),
+        format!("fn main() = {}1{}", "(".repeat(200), ")".repeat(200)),
+        format!("fn f(x: {}int{}) {{}}", "[".repeat(200), "]".repeat(200)),
+    ] {
+        let (_, diagnostics) = parse(&source);
+        assert!(!diagnostics.is_empty());
     }
 }

@@ -11,6 +11,10 @@ impl Parser {
     /// An expression, possibly followed by `catch`, which binds loosest:
     /// `a + f() catch 0` is `(a + f()) catch 0`.
     pub fn expr(&mut self) -> PResult<Expr> {
+        self.nested(|p| p.expr_inner())
+    }
+
+    fn expr_inner(&mut self) -> PResult<Expr> {
         let e = self.expr_bp(0)?;
         if !self.eat_kw(Kw::Catch) {
             return Ok(e);
@@ -58,12 +62,19 @@ impl Parser {
     }
 
     pub(super) fn expr_bp(&mut self, min_bp: u8) -> PResult<Expr> {
+        self.nested(|p| p.expr_bp_inner(min_bp))
+    }
+
+    fn expr_bp_inner(&mut self, min_bp: u8) -> PResult<Expr> {
         let mut lhs = self.prefix()?;
+        let mut chain = 0;
         loop {
             // ranges: non-associative, between shifts and `+`
             // `s[a..]` leaves the `..` to the slice.
             let open_end = *self.peek_at(1) == Tok::Sym(Sym::RBracket);
             if (self.is_sym(Sym::DotDot) || self.is_sym(Sym::DotDotEq)) && min_bp <= 9 && !open_end {
+                chain += 1;
+                if chain > 64 { return self.error(self.span(), "expression chain budget exceeded", "split the expression into bindings"); }
                 let inclusive = self.bump().tok == Tok::Sym(Sym::DotDotEq);
                 let end = self.expr_bp(10)?;
                 let span = lhs.span.to(end.span);
@@ -78,6 +89,8 @@ impl Parser {
                 }
                 break;
             }
+            chain += 1;
+            if chain > 64 { return self.error(self.span(), "expression chain budget exceeded", "split the expression into bindings"); }
             let op_span = self.bump().span;
             self.skip_newlines(); // a trailing operator continues the expression
             let rhs = self.expr_bp(bp + 1)?;
@@ -166,7 +179,12 @@ impl Parser {
     }
 
     pub(super) fn postfix(&mut self, mut e: Expr) -> PResult<Expr> {
+        let mut chain = 0;
         loop {
+            if chain >= 64 && matches!(self.peek(), Tok::Sym(Sym::Question | Sym::Dot | Sym::LBracket)) {
+                return self.error(self.span(), "postfix chain budget exceeded", "split the chain into bindings");
+            }
+            chain += 1;
             if self.is_sym(Sym::Question) {
                 let q = self.bump().span;
                 let span = e.span.to(q);
@@ -410,7 +428,7 @@ impl Parser {
                     let (mut toks, mut diags) = lex(expr_src, offset);
                     self.diags.append(&mut diags);
                     toks.retain(|t| t.tok != Tok::Newline);
-                    let mut sub = Parser { toks, pos: 0, diags: Vec::new() };
+                    let mut sub = Parser { toks, pos: 0, diags: Vec::new(), depth: self.depth };
                     let e = sub.expr();
                     if e.is_ok() && *sub.peek() != Tok::Eof {
                         let span = sub.span();

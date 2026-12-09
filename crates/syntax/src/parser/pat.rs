@@ -58,6 +58,10 @@ impl Parser {
 
     /// One pattern, possibly `a | b | c`.
     pub(super) fn pattern(&mut self) -> PResult<Pat> {
+        self.nested(|p| p.pattern_inner())
+    }
+
+    fn pattern_inner(&mut self) -> PResult<Pat> {
         let first = self.pattern_one()?;
         if !self.is_sym(Sym::Bar) {
             return Ok(first);
