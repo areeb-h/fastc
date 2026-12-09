@@ -94,7 +94,9 @@ pub fn check_modules(graph: &LoadedGraph) -> Result<HProgram, Vec<ModuleDiagnost
         type_scopes.push(names);
         ctor_scopes.push(ctors);
     }
-    c.collect_module_types(&types, &type_scopes);
+    let module_keys: Vec<String> = graph.modules.iter().map(|m|
+        m.path.as_os_str().as_encoded_bytes().iter().map(|b| format!("{b:02x}")).collect()).collect();
+    c.collect_module_types(&types, &type_scopes, &module_keys);
     if !c.diags.is_empty() { return Err(module_diagnostics(c)); }
     for &(module, f) in &declarations {
         c.current_module = module;
@@ -162,9 +164,9 @@ pub fn check_modules(graph: &LoadedGraph) -> Result<HProgram, Vec<ModuleDiagnost
             }
         }
         // Constructor symbols are globally unique; HIR references use type/tag IDs.
-        for (id, t) in c.types.iter_mut().enumerate().skip(1) {
+        for t in c.types.iter_mut().skip(1) {
             for (tag, v) in t.variants.iter_mut().enumerate() {
-                v.name = format!("FCModuleVariant{id}_{tag}_{}", v.name);
+                v.name = format!("FCModuleVariant{}_{tag}_{}", t.name, v.name);
             }
         }
         match specialize::run(fns) {
