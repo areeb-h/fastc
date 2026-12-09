@@ -14,7 +14,7 @@ trap 'rm -rf "$out"' EXIT
 measure() {
     local s e
     s=${EPOCHREALTIME/./}
-    timeout 60 "$1" >/dev/null
+    timeout 60 "$1" >/dev/null || return $?
     e=${EPOCHREALTIME/./}
     echo "$((e-s))"
 }
@@ -32,11 +32,15 @@ for f in tests/growth/*.fc; do
     small=() large=()
     for ((i=0; i<5; i++)); do
         if ((i % 2 == 0)); then
-            small+=("$(measure "$out/$k-n")")
-            large+=("$(measure "$out/$k-4n")")
+            sample=$(measure "$out/$k-n")
+            small+=("$sample")
+            sample=$(measure "$out/$k-4n")
+            large+=("$sample")
         else
-            large+=("$(measure "$out/$k-4n")")
-            small+=("$(measure "$out/$k-n")")
+            sample=$(measure "$out/$k-4n")
+            large+=("$sample")
+            sample=$(measure "$out/$k-n")
+            small+=("$sample")
         fi
     done
     t1=$(median "${small[@]}")
@@ -44,7 +48,7 @@ for f in tests/growth/*.fc; do
     printf '%s samples (us): n=[%s] 4n=[%s]\n' "$k" "${small[*]}" "${large[*]}"
     printf '%-12s n: %7d us   4n: %8d us   %s\n' "$k" "$t1" "$t4" "$(awk "BEGIN{printf \"%.1fx\", $t4 / $t1}")"
     if (( t4 > 8 * t1 )); then
-        echo "  $k is not linear"
+        echo "  $k exceeds the wall-clock growth threshold (complexity not established)"
         fail=1
     fi
 done
