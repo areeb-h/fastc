@@ -29,7 +29,7 @@ impl Anon {
 }
 
 // Versioned prefix encoding: sequences carry arity and nominal references
-// carry graph-local IDs. No dependence on Rust Debug formatting.
+// carry length-delimited native names. No dependence on Rust Debug formatting.
 fn abi_key(t: &Ty) -> String {
     fn encode(t: &Ty, out: &mut String) {
         match t {
@@ -41,7 +41,7 @@ fn abi_key(t: &Ty) -> String {
             Ty::Fixed(w) => { let _ = write!(out, "w{};", w.name()); }
             Ty::Record(r) | Ty::Sum(r) => {
                 let tag = if matches!(t, Ty::Record(_)) { 'r' } else { 'v' };
-                let _ = write!(out, "{tag}{};", r.id);
+                let _ = write!(out, "{tag}{}:{};", r.name.len(), r.name);
             }
             Ty::Array(e) | Ty::Opt(e) => {
                 out.push(if matches!(t, Ty::Array(_)) { 'a' } else { 'o' });
@@ -62,7 +62,7 @@ fn abi_key(t: &Ty) -> String {
             Ty::Error => out.push('z'),
         }
     }
-    let mut out = String::from("v1;");
+    let mut out = String::from("v2;");
     encode(t, &mut out);
     out
 }
@@ -88,7 +88,7 @@ impl Gen<'_> {
         };
         if self.anon.borrow().canonical {
             // Exact, reversible encoding, not a truncated hash. The HIR
-            // nominal IDs are graph-local; cache manifests include emitted C.
+            // nominal names are declaration-derived in module builds.
             let key = abi_key(t);
             let encoded: String = key.bytes().map(|b| format!("{b:02x}")).collect();
             format!("{kind}_{encoded}")
