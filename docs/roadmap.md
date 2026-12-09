@@ -466,3 +466,7 @@ At c64704e the user passed the generated native continuation regression (GCC/Cla
 ### M10.33 — Array continuation ownership
 
 User validation at b96e9aa: 126 development tests, 32 module tests and one native integration test (12 GCC/Clang optimized and sanitized executions) passed. Integer array aliases use existing runtime retain/release; generated initialization zeroes frame storage and registers cleanup. Research-only. Nested collections, maps, precise liveness and production lowering remain pending. Early release must preserve observable effects and resource destruction semantics; restrict initial optimization to built-in managed values without user destructors.
+
+### M10.34–35 — Last-read analysis and early managed release
+
+User validation at 127ddd2: 127 development tests, one generated native integration test (12 internal executions), and 32 module integration tests passed. Straight-line research emitter releases dead string and integer-array references before timer suspension, clears slots and avoids repeated early release. Frame layout remains unchanged. Next: compact frame storage with explicit cross-boundary liveness; retain cancellation safety. No production or performance certification.
