@@ -82,3 +82,7 @@ bounded cooperative work or explicit safe points; never promise preemption of
 arbitrary native calls. Measure against equivalent synchronous and asynchronous
 baselines, including frame size, allocations, throughput, tail latency, idle CPU,
 and cancellation latency. No fixed performance superiority claim.
+
+## First compiler implementation boundary
+
+ExecutionLowering classifies checked functions as Direct or Resumable from the transitive suspension fixed point. suspension_contract_violations checks explicit HIR-indexed no-suspension contracts; blocking alone is not a violation. Both APIs reject mismatched tables. Regression tests cover recursion and transitive contract violations. These APIs are not yet connected to parser syntax or native emission. Seeds remain trusted prototype inputs; no actual suspension primitive exists yet. Next implement source contracts and a narrow continuation lowering prototype, with ownership verification before widening support.
