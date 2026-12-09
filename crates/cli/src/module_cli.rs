@@ -9,34 +9,57 @@ const LIMITS: LoadLimits = LoadLimits {
 };
 
 pub(super) fn check(args: &[String]) -> i32 {
-    command(args, false)
+    let [root, entry] = args else {
+        eprintln!("usage: fastc check-modules <root> <entry>");
+        return 2;
+    };
+    frontend(root, entry).map_or_else(|code| code, |_| 0)
 }
 
 pub(super) fn explain(args: &[String]) -> i32 {
-    command(args, true)
-}
-
-fn command(args: &[String], emit: bool) -> i32 {
     let [root, entry] = args else {
-        eprintln!("usage: fastc {} <root> <entry>", if emit { "explain-modules" } else { "check-modules" });
+        eprintln!("usage: fastc explain-modules <root> <entry>");
         return 2;
     };
+    match frontend(root, entry) {
+        Ok(prog) => { print!("{}", emit(&prog)); 0 }
+        Err(code) => code,
+    }
+}
+
+pub(super) fn build(args: &[String]) -> i32 {
+    let (root, entry, out, mode) = match args {
+        [root, entry, flag, out] if flag == "-o" =>
+            (root, entry, out, super::Mode::Release),
+        [root, entry, flag, out, debug] if flag == "-o" && debug == "--debug" =>
+            (root, entry, out, super::Mode::Debug),
+        _ => {
+            eprintln!("usage: fastc build-modules <root> <entry> -o <out> [--debug]");
+            return 2;
+        }
+    };
+    let prog = match frontend(root, entry) {
+        Ok(prog) => prog,
+        Err(code) => return code,
+    };
+    super::build_c(&emit(&prog), mode, Path::new(out)).map_or_else(|code| code, |_| 0)
+}
+
+fn emit(prog: &fastc_check::hir::HProgram) -> String {
+    // Synthetic label until HIR retains per-statement source identities.
+    fastc_emit_c::emit_with_options(prog, "<module graph>", super::emit_options())
+}
+
+fn frontend(root: &str, entry: &str) -> Result<fastc_check::hir::HProgram, i32> {
     let graph = match load(Path::new(root), Path::new(entry), LIMITS) {
         Ok(graph) => graph,
         Err(error) => {
             report_load(&error);
-            return 1;
+            return Err(1);
         }
     };
     match fastc_check::check_modules(&graph) {
-        Ok(prog) => {
-            if emit {
-                // Until HIR carries per-statement file identities, use an explicit
-                // synthetic source label rather than misattribute imported code.
-                print!("{}", fastc_emit_c::emit_with_options(&prog, "<module graph>", super::emit_options()));
-            }
-            0
-        },
+        Ok(prog) => Ok(prog),
         Err(diagnostics) => {
             for d in diagnostics.iter().take(30) {
                 if let Some(m) = graph.modules.get(d.module) {
@@ -49,7 +72,7 @@ fn command(args: &[String], emit: bool) -> i32 {
             if diagnostics.len() > 30 {
                 eprintln!("… and {} more errors", diagnostics.len() - 30);
             }
-            1
+            Err(1)
         }
     }
 }
