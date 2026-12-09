@@ -378,7 +378,7 @@ pub(super) fn partition_binary(graph: &[u8], mode: Mode,
 
 /// Advisory snapshots use the existing exact-manifest publication protocol.
 /// Failure is a cache miss, never permission to skip semantic checking.
-pub(super) fn persist_semantic_snapshot(identity: &[u8], bytes: &[u8]) -> io::Result<()> {
+fn semantic_snapshot_manifest(identity: &[u8]) -> io::Result<Manifest> {
     let mut expected = Manifest::new(b"semantic-snapshot-v1");
     expected.field(b"graph", identity);
     let exe = std::env::current_exe()?;
@@ -386,6 +386,11 @@ pub(super) fn persist_semantic_snapshot(identity: &[u8], bytes: &[u8]) -> io::Re
     driver_metadata(&mut expected, &exe)?;
     #[cfg(not(unix))]
     expected.field(b"compiler", &fs::read(exe)?);
+    Ok(expected)
+}
+
+pub(super) fn persist_semantic_snapshot(identity: &[u8], bytes: &[u8]) -> io::Result<()> {
+    let expected = semantic_snapshot_manifest(identity)?;
     let parent = cache_dir().join("semantic-snapshot-v1");
     let entry = parent.join(format!("{:016x}", hash_of(&expected.as_bytes())));
     if lookup(&entry, &expected)?.is_some() { return Ok(()); }
@@ -395,4 +400,31 @@ pub(super) fn persist_semantic_snapshot(identity: &[u8], bytes: &[u8]) -> io::Re
     super::write_atomic(&stage.path.join("artifact"), bytes)?;
     super::write_atomic(&stage.path.join("manifest"), expected.as_bytes())?;
     fs::rename(&stage.path, &entry)
+}
+
+
+#[cfg(test)]
+fn read_semantic_snapshot(parent: &Path, identity: &[u8], max: usize) -> io::Result<Option<Vec<u8>>> {
+    let expected = semantic_snapshot_manifest(identity)?;
+    let entry = parent.join(format!("{:016x}", hash_of(&expected.as_bytes())));
+    let Some(path) = lookup(&entry, &expected)? else { return Ok(None); };
+    let mut bytes = Vec::new();
+    fs::File::open(path)?.take((max as u64).saturating_add(1)).read_to_end(&mut bytes)?;
+    Ok((bytes.len() <= max).then_some(bytes))
+}
+
+#[test]
+fn semantic_snapshot_storage_checks_identity_and_budget() {
+    let stage = NativeStage::new(&std::env::temp_dir()).unwrap();
+    let expected = semantic_snapshot_manifest(b"graph-a").unwrap();
+    let entry = stage.path.join(format!("{:016x}", hash_of(&expected.as_bytes())));
+    assert!(read_semantic_snapshot(&stage.path, b"graph-a", 16).unwrap().is_none());
+    fs::create_dir(&entry).unwrap();
+    fs::write(entry.join("manifest"), expected.as_bytes()).unwrap();
+    fs::write(entry.join("artifact"), b"snapshot").unwrap();
+    assert_eq!(read_semantic_snapshot(&stage.path, b"graph-a", 8).unwrap(), Some(b"snapshot".to_vec()));
+    assert!(read_semantic_snapshot(&stage.path, b"graph-a", 7).unwrap().is_none());
+    assert!(read_semantic_snapshot(&stage.path, b"graph-b", 16).unwrap().is_none());
+    fs::write(entry.join("manifest"), b"wrong").unwrap();
+    assert!(read_semantic_snapshot(&stage.path, b"graph-a", 16).is_err());
 }
