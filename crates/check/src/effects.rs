@@ -355,3 +355,51 @@ fn parameter_usage_preserves_parameter_order_and_local_scope() {
         ParameterUsage { local: f.params[1], read: true, written: false },
     ]);
 }
+
+/// Deliberately narrow syntactic classification, not a lifetime proof.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParameterEscape {
+    Unused,
+    DirectReturn,
+    Unproven,
+}
+
+/// Recognize only an entire body consisting of a direct parameter return.
+/// Other uses, including aliases, captures and forwarding, remain unproven.
+pub fn parameter_escape(function: &HFn) -> Vec<ParameterEscape> {
+    let returned = match function.body.stmts.as_slice() {
+        [stmt] => match &stmt.kind {
+            HStmtKind::Return(Some(expr)) => match &expr.kind {
+                HExprKind::Local(id) => Some(*id),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    };
+    parameter_usage(function).into_iter().map(|usage| {
+        if usage.written {
+            ParameterEscape::Unproven
+        } else if returned == Some(usage.local) {
+            ParameterEscape::DirectReturn
+        } else if !usage.read {
+            ParameterEscape::Unused
+        } else {
+            ParameterEscape::Unproven
+        }
+    }).collect()
+}
+
+#[test]
+fn parameter_escape_recognizes_only_direct_returns() {
+    let src = "fn identity(a: [int]) -> [int] = a\nfn count(a: [int]) -> int = a.count()\nfn forward(a: [int]) -> [int] = identity(a)\nfn choose(a: int, b: int) -> int = b\nfn main() {}\n";
+    let (ast, errors) = fastc_syntax::parse(src);
+    assert!(errors.is_empty(), "{errors:?}");
+    let file = fastc_syntax::SourceFile::new("escape.fc", src.to_owned());
+    let program = crate::check(&ast, &file).unwrap();
+    let facts = |name: &str| parameter_escape(program.fns.iter().find(|f| f.name == name).unwrap());
+    assert_eq!(facts("identity"), vec![ParameterEscape::DirectReturn]);
+    assert_eq!(facts("count"), vec![ParameterEscape::Unproven]);
+    assert_eq!(facts("forward"), vec![ParameterEscape::Unproven]);
+    assert_eq!(facts("choose"), vec![ParameterEscape::Unused, ParameterEscape::DirectReturn]);
+}
