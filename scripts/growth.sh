@@ -2,7 +2,7 @@
 # n vs 4n: each way a value can grow must stay linear (helix-lessons.md).
 # Each program in tests/growth has one line `    n = <number>`; it runs at
 # n and at 4n, and 4n may take at most 8x as long: linear is 4x,
-# quadratic 16x. Best of 3 runs each.
+# quadratic 16x. Median of 5 interleaved runs each.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ -z "${FASTC:-}" ]]; then
@@ -11,14 +11,15 @@ fi
 FASTC=${FASTC:-target/release/fastc}
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-best() {
-    local b=999999999
-    for _ in 1 2 3; do
-        local s e
-        s=${EPOCHREALTIME/./}; timeout 60 "$1" >/dev/null; e=${EPOCHREALTIME/./}
-        (( e - s < b )) && b=$(( e - s ))
-    done
-    echo "$b"
+measure() {
+    local s e
+    s=${EPOCHREALTIME/./}
+    timeout 60 "$1" >/dev/null
+    e=${EPOCHREALTIME/./}
+    echo "$((e-s))"
+}
+median() {
+    printf '%s\n' "$@" | sort -n | sed -n '3p'
 }
 fail=0
 for f in tests/growth/*.fc; do
@@ -28,8 +29,19 @@ for f in tests/growth/*.fc; do
     sed "s/^    n = $n\$/    n = $(( n * 4 ))/" "$f" > "$out/$k.fc"
     "$FASTC" build "$f" -o "$out/$k-n"
     "$FASTC" build "$out/$k.fc" -o "$out/$k-4n"
-    t1=$(best "$out/$k-n")
-    t4=$(best "$out/$k-4n")
+    small=() large=()
+    for ((i=0; i<5; i++)); do
+        if ((i % 2 == 0)); then
+            small+=("$(measure "$out/$k-n")")
+            large+=("$(measure "$out/$k-4n")")
+        else
+            large+=("$(measure "$out/$k-4n")")
+            small+=("$(measure "$out/$k-n")")
+        fi
+    done
+    t1=$(median "${small[@]}")
+    t4=$(median "${large[@]}")
+    printf '%s samples (us): n=[%s] 4n=[%s]\n' "$k" "${small[*]}" "${large[*]}"
     printf '%-12s n: %7d us   4n: %8d us   %s\n' "$k" "$t1" "$t4" "$(awk "BEGIN{printf \"%.1fx\", $t4 / $t1}")"
     if (( t4 > 8 * t1 )); then
         echo "  $k is not linear"
