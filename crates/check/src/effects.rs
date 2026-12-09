@@ -268,3 +268,53 @@ fn effect_worklist_converges_on_cycles() {
     propagate(&mut facts, &[vec![1], vec![0, 2], vec![1]]);
     assert!(facts.iter().all(|f| f.may_output));
 }
+
+#[test]
+fn propagation_matches_independent_reachability_oracle() {
+    // All directed graphs on three vertices, including self edges.
+    // Independently compute transitive reachability, then union seed facts.
+    for graph in 0u16..512 {
+        let mut callers = vec![Vec::new(); 3];
+        for from in 0..3 {
+            for to in 0..3 {
+                if graph & (1 << (from * 3 + to)) != 0 {
+                    callers[to].push(from);
+                }
+            }
+        }
+        for seed in 0u8..8 {
+            let initial: Vec<_> = (0..3).map(|i| FunctionEffects {
+                may_output: seed & (1 << i) != 0,
+                may_allocate: i == 0,
+                may_fail: i == 1,
+                unknown_call: i == 2,
+                may_not_return: i == 2,
+            }).collect();
+            let mut actual = initial.clone();
+            propagate(&mut actual, &callers);
+            for (from, result) in actual.iter().enumerate() {
+                let mut reachable = [false; 3];
+                reachable[from] = true;
+                for _ in 0..3 {
+                    for a in 0..3 {
+                        for b in 0..3 {
+                            if reachable[a] && graph & (1 << (a * 3 + b)) != 0 {
+                                reachable[b] = true;
+                            }
+                        }
+                    }
+                }
+                let any = |predicate: fn(&FunctionEffects) -> bool| {
+                    initial.iter().enumerate().any(|(i, f)| reachable[i] && predicate(f))
+                };
+                assert_eq!(*result, FunctionEffects {
+                    may_output: any(|f| f.may_output),
+                    may_allocate: any(|f| f.may_allocate),
+                    may_fail: any(|f| f.may_fail),
+                    unknown_call: any(|f| f.unknown_call),
+                    may_not_return: any(|f| f.may_not_return),
+                }, "graph={graph} seed={seed} caller={from}");
+            }
+        }
+    }
+}
