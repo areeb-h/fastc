@@ -90,3 +90,51 @@ pub fn function_interface_key(graph: &LoadedGraph, program: &HProgram, module: u
     }
     Some(e.bytes)
 }
+
+
+/// Advisory invalidation after two successful whole-graph checks.
+/// Unknown interfaces propagate conservatively, even for unchanged source.
+/// This does not authorize skipping checking or native artifact verification.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SemanticChange {
+    pub source_changed: bool,
+    pub interface_changed: bool,
+    pub affected: bool,
+}
+
+pub fn semantic_changes(
+    previous: &LoadedGraph, old: &HProgram, old_seeds: &[ExecutionEffects],
+    current: &LoadedGraph, new: &HProgram, new_seeds: &[ExecutionEffects],
+    limits: fastc_syntax::module_graph::GraphLimits,
+) -> Option<Vec<SemanticChange>> {
+    use fastc_syntax::module_graph::{dependency_order, affected_modules};
+    use std::collections::BTreeMap;
+    let edges = |g: &LoadedGraph| g.modules.iter().map(|m| m.dependencies.clone()).collect::<Vec<_>>();
+    dependency_order(&edges(previous), limits).ok()?;
+    let current_edges = edges(current);
+    dependency_order(&current_edges, limits).ok()?;
+    let index: BTreeMap<_, _> = previous.modules.iter().enumerate()
+        .map(|(i, m)| (&m.path, i)).collect();
+    if index.len() != previous.modules.len() { return None; }
+    let mut seen = BTreeSet::new();
+    let mut changes = Vec::new();
+    for (i, m) in current.modules.iter().enumerate() {
+        if !seen.insert(&m.path) { return None; }
+        let (source_changed, interface_changed) = if let Some(&j) = index.get(&m.path) {
+            let prior = &previous.modules[j];
+            let same_edges = prior.dependencies.iter().map(|&d| &previous.modules[d].path)
+                .eq(m.dependencies.iter().map(|&d| &current.modules[d].path));
+            let a = function_interface_key(previous, old, j, old_seeds);
+            let b = function_interface_key(current, new, i, new_seeds);
+            (prior.source != m.source || !same_edges,
+                !same_edges || !matches!((a, b), (Some(a), Some(b)) if a == b))
+        } else { (true, true) };
+        changes.push(SemanticChange { source_changed, interface_changed, affected: false });
+    }
+    let seeds: Vec<_> = changes.iter().map(|c| c.interface_changed).collect();
+    let affected = affected_modules(&current_edges, &seeds, limits).ok()?;
+    for (c, dependent) in changes.iter_mut().zip(affected) {
+        c.affected = c.source_changed || dependent;
+    }
+    Some(changes)
+}
