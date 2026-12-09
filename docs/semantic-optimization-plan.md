@@ -56,3 +56,28 @@ See the [research ledger](semantic-optimization-ledger.md) for actual implementa
 
 ## Initial prototype
 A standalone bounded linear-index experiment is intentionally independent of the production ABI. Integrate only after correctness and crossover measurements. Later phases remain unchecked until implemented and verified.
+
+
+## Execution priorities (2026-12-09)
+
+The [semantic execution contract](research/semantic-execution-contract.md) unifies the research direction. Existing accepted ADRs remain authoritative; proposed syntax and execution strategies are not accepted semantics.
+
+| Order | Deliverable | Exit evidence |
+|---|---|---|
+| V0 | Restore validation; review accumulated cache changes | Quick and full gates, GCC/Clang, no skipped oracle |
+| V1 | Native build efficiency | Cold/warm timings, compiler invocations, peak RSS; exact cache identity and conservative invalidation |
+| R1 | Resource exhaustion contract | Accepted ADR, failure-order and sabotage tests |
+| R2 | Ownership instrumentation | Allocation, retain/release, copy and peak-live-byte baselines |
+| M1 | Modules and stable definition identities | Cross-module goldens, visibility and cycle errors |
+| R3 | Local resource verifier and representation planning | Independent differential tests, negative proofs, measured benefit |
+| M2 | Semantic dependency graph and separate compilation prototype | Edit-to-executable latency, correct invalidation and clean-build equivalence |
+| R4 | Reuse and bounded regions | Lifetime and failure-edge verification, allocation reduction |
+| F1 | C interop and effects | Existing phase 4 exit checks, explicit trust boundary |
+| C1 | Structured resource-aware concurrency | ADR, cancellation and bounds tests, TSan and determinism |
+| A1 | HTTP/JSON/SQLite service | Existing phase 6 exit checks; matched Go/Rust/C measurements |
+| P1 | Capability-aware packaging | Pinned dependencies, provenance, reproducibility and explicit OS enforcement limits |
+| B1 | Evaluate direct development backend | Only if incremental C builds miss measured latency targets |
+
+V0 is blocked by remote runner failure; previous local oracle evidence is not evidence for subsequent commits. V1 has experimental manifest, driver and publication primitives, not a production replacement. R0 oracle exists and previously passed; revalidate current head. R2 and module design may proceed in parallel with validation recovery, but do not graduate untested changes. Do not hold M1 for complete cache or resource-planner research. No implicit parallelism, new resource syntax or ABI change without an ADR.
+
+Compare equivalent workloads against Go and Rust: clean and incremental build time, peak compiler RSS, runtime latency/throughput, CPU, allocation count, peak live bytes and executable size. Record toolchains, safety settings and workload. Targets are hypotheses, not claims of novelty or superiority.
