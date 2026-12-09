@@ -435,3 +435,26 @@ fn semantic_snapshot_storage_checks_identity_and_budget() {
     fs::write(entry.join("manifest"), b"wrong").unwrap();
     assert!(read_semantic_snapshot(&stage.path, b"graph-a", 16).is_err());
 }
+
+
+/// One advisory history slot per entry point and compiler identity.
+/// Serialize readers and writers; never use these facts to authorize reuse.
+pub(super) fn exchange_semantic_snapshot(entry_path: &Path, bytes: &[u8], max: usize)
+    -> io::Result<Option<Vec<u8>>> {
+    if bytes.len() > max { return Ok(None); }
+    let expected = semantic_snapshot_manifest(entry_path.as_os_str().as_encoded_bytes())?;
+    let parent = cache_dir().join("semantic-history-v1");
+    let entry = parent.join(format!("{:016x}", hash_of(expected.as_bytes())));
+    let _lock = build_lock::acquire(&entry)?;
+    if let Some(path) = lookup(&entry, &expected)? {
+        let mut prior = Vec::new();
+        fs::File::open(&path)?.take((max as u64).saturating_add(1)).read_to_end(&mut prior)?;
+        super::write_atomic(&path, bytes)?;
+        return Ok((prior.len() <= max).then_some(prior));
+    }
+    let stage = NativeStage::new(&parent)?;
+    super::write_atomic(&stage.path.join("artifact"), bytes)?;
+    super::write_atomic(&stage.path.join("manifest"), expected.as_bytes())?;
+    fs::rename(&stage.path, &entry)?;
+    Ok(None)
+}
