@@ -155,7 +155,13 @@ fn build_cached_partitions(root: &str, entry: &str, mode: super::Mode, out: &Pat
     identity.field(b"partition-group", &(requested_group.unwrap_or(0) as u64).to_le_bytes());
     let binary = super::executable_cache::partition_binary(identity.as_bytes(), mode, |artifact| {
         let started = std::time::Instant::now();
-        let prog = check_graph(Ok(graph))?;
+        let prog = check_loaded_graph(&graph)?;
+        if let Some(snapshot) = fastc_check::SemanticSnapshot::capture(&graph, &prog.hir,
+            &vec![fastc_check::effects::ExecutionEffects::default(); prog.hir.fns.len()], LIMITS.graph) {
+            if let Some(bytes) = snapshot.encode(32 * 1024 * 1024) {
+                let _ = super::executable_cache::persist_semantic_snapshot(identity.as_bytes(), &bytes);
+            }
+        }
         super::timing("partition_check", started);
         let started = std::time::Instant::now();
         let units = partitions(&prog, requested_group);
@@ -252,7 +258,11 @@ fn check_graph(result: Result<LoadedGraph, LoadError>) -> Result<ModuleProgram, 
             return Err(1);
         }
     };
-    match fastc_check::check_modules(&graph) {
+    check_loaded_graph(&graph)
+}
+
+fn check_loaded_graph(graph: &LoadedGraph) -> Result<ModuleProgram, i32> {
+    match fastc_check::check_modules(graph) {
         Ok(prog) => {
             let paths = graph.modules.iter().flat_map(|m| {
                 m.program.fns.iter().map(move |_| m.path.to_string_lossy().into_owned())
