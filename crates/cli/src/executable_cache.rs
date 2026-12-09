@@ -374,3 +374,25 @@ pub(super) fn partition_binary(graph: &[u8], mode: Mode,
     lookup(&entry, &expected).map_err(report)?
         .ok_or_else(|| report(io::Error::other("published binary missing")))
 }
+
+
+/// Advisory snapshots use the existing exact-manifest publication protocol.
+/// Failure is a cache miss, never permission to skip semantic checking.
+pub(super) fn persist_semantic_snapshot(identity: &[u8], bytes: &[u8]) -> io::Result<()> {
+    let mut expected = Manifest::new(b"semantic-snapshot-v1");
+    expected.field(b"graph", identity);
+    let exe = std::env::current_exe()?;
+    #[cfg(unix)]
+    driver_metadata(&mut expected, &exe)?;
+    #[cfg(not(unix))]
+    expected.field(b"compiler", &fs::read(exe)?);
+    let parent = cache_dir().join("semantic-snapshot-v1");
+    let entry = parent.join(format!("{:016x}", hash_of(&expected.as_bytes())));
+    if lookup(&entry, &expected)?.is_some() { return Ok(()); }
+    let _lock = build_lock::acquire(&entry)?;
+    if lookup(&entry, &expected)?.is_some() { return Ok(()); }
+    let stage = NativeStage::new(&parent)?;
+    super::write_atomic(&stage.path.join("artifact"), bytes)?;
+    super::write_atomic(&stage.path.join("manifest"), expected.as_bytes())?;
+    fs::rename(&stage.path, &entry)
+}
