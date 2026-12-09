@@ -196,11 +196,50 @@ fn cmd_build(args: &[String]) -> i32 {
     }
 }
 
+fn check_args(args: &[String]) -> Result<(&str, bool), &'static str> {
+    let mut file = None;
+    let mut json = false;
+    let mut positional = false;
+    for arg in args {
+        match arg.as_str() {
+            "--" if !positional => positional = true,
+            "--json" if !positional && !json => json = true,
+            "--json" if !positional => return Err("duplicate --json option"),
+            option if !positional && option.starts_with('-') => {
+                return Err("unknown option for fastc check");
+            }
+            path => {
+                if file.replace(path).is_some() {
+                    return Err("fastc check accepts exactly one file");
+                }
+            }
+        }
+    }
+    file.map(|path| (path, json)).ok_or("fastc check needs a file")
+}
+
+#[test]
+fn check_argument_contract() {
+    fn parse(args: &[&str]) -> Result<(String, bool), &'static str> {
+        let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        check_args(&args).map(|(path, json)| (path.to_owned(), json))
+    }
+    assert_eq!(parse(&["a.fc", "--json"]), Ok(("a.fc".into(), true)));
+    assert_eq!(parse(&["--json", "a.fc"]), Ok(("a.fc".into(), true)));
+    assert_eq!(parse(&["--", "-a.fc"]), Ok(("-a.fc".into(), false)));
+    for args in [&[][..], &["--json"][..], &["a.fc", "b.fc"][..],
+        &["a.fc", "--jsno"][..], &["--json", "--json", "a.fc"][..]] {
+        assert!(parse(args).is_err(), "{args:?}");
+    }
+}
+
 fn cmd_check(args: &[String]) -> i32 {
-    let json = args.iter().any(|a| a == "--json");
-    let Some(file) = args.iter().find(|a| !a.starts_with("--")) else {
-        eprintln!("error: `fastc check` needs a file");
-        return 2;
+    let (file, json) = match check_args(args) {
+        Ok(parsed) => parsed,
+        Err(message) => {
+            eprintln!("error: {message}");
+            return 2;
+        }
     };
     let (path, src) = match read_source(file) {
         Ok(x) => x,
