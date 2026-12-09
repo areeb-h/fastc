@@ -75,11 +75,11 @@ pub fn emit_with_options(prog: &HProgram, src_path: &str, options: EmitOptions) 
 /// Function declaration paths, keyed by HIR name (including specialized copies).
 pub fn emit_with_function_paths(prog: &HProgram, src_path: &str, options: EmitOptions, paths: &HashMap<String, String>) -> String {
     let views = if options.string_match { string_match::read_only_decisions(prog) } else { Vec::new() };
-    emit_partition(prog, src_path, options, paths, None, &views, &mut None)
+    emit_partition(prog, src_path, options, paths, None, &views)
 }
 
-/// Experimental independent translation units. Each unit declares all
-/// concrete functions, but defines only its assigned functions. The entry
+/// Experimental independent translation units. Each unit declares its own functions and
+/// emitted call targets, and defines only its assigned functions. The entry
 /// wrapper belongs to exactly one unit. Not used by production builds.
 pub fn emit_partitions(prog: &HProgram, src_path: &str, options: EmitOptions,
     paths: &HashMap<String, String>, owners: &[usize], count: usize) -> Option<Vec<String>> {
@@ -95,19 +95,19 @@ pub fn emit_partitions(prog: &HProgram, src_path: &str, options: EmitOptions,
         return None;
     }
     let views = if options.string_match { string_match::read_only_decisions(prog) } else { Vec::new() };
-    let mut shared_protos = None;
     Some((0..count).map(|unit| emit_partition(prog, src_path, options, paths,
-        Some((owners, unit)), &views, &mut shared_protos)).collect())
+        Some((owners, unit)), &views)).collect())
 }
 
 fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
     paths: &HashMap<String, String>, partition: Option<(&[usize], usize)>,
-    views: &[string_match::ViewDecision], shared_protos: &mut Option<String>) -> String {
+    views: &[string_match::ViewDecision]) -> String {
     let mut g = Gen {
         pipeline_layout: options.pipeline_layout,
         ownership_transfer: options.ownership_transfer,
         string_match: options.string_match,
         read_only_views: views.to_vec(),
+        referenced_functions: Default::default(),
         return_transfer: None,
         prog,
         path: c_path(src_path),
@@ -137,32 +137,20 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
         ret: Ty::Unit,
         errs: None,
     };
-    // Only partitioned scalar signatures may share declarations: the
-    // whole-program formatter can register anonymous types in its Gen.
-    let protos = if let Some(protos) = shared_protos.as_ref() {
-        protos.clone()
-    } else {
-        let mut protos = String::new();
-        // A function that takes functions is compiled only as its copies.
-        let fns = || prog.fns.iter().filter(|f| !f.is_generic());
-        let mut declarations: Vec<_> = fns().collect();
-        if partition.is_some() {
-            declarations.sort_by_key(|f| fn_name(f));
+    let mut protos = String::new();
+    if partition.is_none() {
+        for f in prog.fns.iter().filter(|f| !f.is_generic()) {
+            let _ = writeln!(protos, "static __attribute__((unused)) {};", g.signature(f));
         }
-        for f in declarations {
-            let linkage = if partition.is_some() { "extern" } else { "static __attribute__((unused))" };
-            let _ = writeln!(protos, "{linkage} {};", g.signature(f));
-        }
-        if partition.is_some() {
-            *shared_protos = Some(protos.clone());
-        }
-        protos
-    };
+    }
     let mut definitions: Vec<_> = prog.fns.iter().enumerate()
         .filter(|(_, f)| !f.is_generic()).collect();
     if partition.is_some() {
         definitions.retain(|(index, _)| partition.is_some_and(|(owners, unit)| owners[*index] == unit));
         definitions.sort_by_cached_key(|(_, f)| fn_name(f));
+    }
+    if partition.is_some() {
+        for (index, _) in &definitions { g.referenced_functions.insert(*index); }
     }
     for (_, f) in definitions {
         g.path = c_path(paths.get(&f.name).map_or(src_path, String::as_str));
@@ -178,6 +166,11 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
             format!("{res} r = {}();\n    if (r.tag != 0u) fc_trace_fail({d}, &r.u.err);", fn_name(main))
         }
     };
+    if partition.is_some() {
+        let mut required: Vec<_> = g.referenced_functions.iter().map(|&i| &prog.fns[i]).collect();
+        required.sort_by_cached_key(|f| fn_name(f));
+        for f in required { let _ = writeln!(protos, "extern {};", g.signature(f)); }
+    }
     let types = g.types();
     if partition.is_some_and(|(owners, unit)| owners[prog.main] != unit) {
         return format!("#include \"fastc/rt.h\"\n\n{types}{}\n{protos}\n{}", g.statics, g.out);
@@ -215,6 +208,7 @@ struct Gen<'a> {
     string_match: bool,
     /// Per-emission summaries; never reused across different HIR programs.
     read_only_views: Vec<string_match::ViewDecision>,
+    referenced_functions: std::collections::BTreeSet<usize>,
     return_transfer: Option<LocalId>,
     path: String,
     statics: String,
