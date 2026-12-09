@@ -5,7 +5,12 @@ Status: design direction, not implemented or release-certified.
 ## Semantics
 
 Functions have one source-level calling convention: no mandatory async/await
-or exposed futures. A call completes before its dependent continuation.
+or exposed futures. Explore optional declaration contracts: plain `fn` infers
+suspension, `async fn` permits suspension explicitly, and `sync fn` forbids
+suspension transitively. These spellings are provisional. An async declaration
+alone neither spawns a task nor requires allocation or suspension. A sync
+contract does not imply purity, nonblocking execution or bounded latency.
+Explicit contracts are checked against inferred effects and exported interfaces. A call completes before its dependent continuation.
 Suspension is an inferred transitive effect, distinct from blocking, I/O,
 mutation, failure, allocation and nondeterminism. Unknown foreign calls are
 conservatively blocking/effectful. Recursive call groups require a fixed point.
