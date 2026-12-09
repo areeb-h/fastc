@@ -235,3 +235,9 @@ pub(super) fn generated_c(identity: &[u8], emit: impl FnOnce() -> Result<String,
         Ok(c)
     }
 }
+
+pub(super) fn runtime_identity(mode: Mode) -> Result<Vec<u8>, i32> {
+    let mut m = manifest("", mode);
+    native_identity(&mut m)?;
+    Ok(m.as_bytes().to_vec())
+}
