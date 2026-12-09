@@ -292,3 +292,35 @@ fn discover_tools() -> Result<Vec<u8>, i32> {
     }
     Ok(data)
 }
+
+
+/// Research-only object cache; same trusted native installation assumptions
+/// as the executable cache. Exact manifests prevent short-hash aliasing.
+#[cfg(test)]
+pub(super) fn partition_object(c: &str, mode: Mode) -> Result<(PathBuf, bool), i32> {
+    let mut expected = Manifest::new(b"partition-object-v1");
+    expected.field(b"native", &runtime_identity(mode)?);
+    expected.field(b"source", c.as_bytes());
+    let parent = cache_dir().join("partition-object-v1");
+    let entry = parent.join(format!("{:016x}", hash_of(&expected.as_bytes())));
+    if let Some(path) = lookup(&entry, &expected).map_err(report)? { return Ok((path, true)); }
+    let _lock = build_lock::acquire(&entry).map_err(report)?;
+    if let Some(path) = lookup(&entry, &expected).map_err(report)? { return Ok((path, true)); }
+    let stage = NativeStage::new(&parent).map_err(report)?;
+    let source = stage.path.join("unit.c");
+    super::write_atomic(&source, c.as_bytes()).map_err(report)?;
+    let output = std::process::Command::new(cc()).args(cflags(mode))
+        .arg("-I").arg(super::runtime_dir().join("include"))
+        .arg("-c").arg(&source).arg("-o").arg(stage.path.join("artifact"))
+        .output().map_err(report)?;
+    if !output.status.success() {
+        eprintln!("{}", String::from_utf8_lossy(&output.stderr));
+        return Err(1);
+    }
+    fs::remove_file(source).map_err(report)?;
+    super::write_atomic(&stage.path.join("manifest"), expected.as_bytes()).map_err(report)?;
+    fs::rename(&stage.path, &entry).map_err(report)?;
+    let path = lookup(&entry, &expected).map_err(report)?
+        .ok_or_else(|| report(io::Error::other("published object missing")))?;
+    Ok((path, false))
+}
