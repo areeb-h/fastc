@@ -55,9 +55,13 @@ impl SourceFile {
         SourceFile { path: path.into(), text, line_starts }
     }
 
-    /// 1-based line and column (column counted in characters).
+    /// 1-based line and Unicode scalar column. Interior UTF-8 byte offsets
+    /// round down to the preceding character boundary; past EOF clamps to EOF.
     pub fn line_col(&self, pos: u32) -> (usize, usize) {
-        let pos = (pos as usize).min(self.text.len());
+        let mut pos = (pos as usize).min(self.text.len());
+        while !self.text.is_char_boundary(pos) {
+            pos -= 1;
+        }
         let line = match self.line_starts.binary_search(&pos) {
             Ok(i) => i,
             Err(i) => i - 1,
@@ -82,7 +86,7 @@ impl SourceFile {
         let text = self.line_text(line);
         let gutter = line.to_string();
         let pad = " ".repeat(gutter.len());
-        let (end_line, end_col) = self.line_col(d.span.end.max(d.span.start + 1));
+        let (end_line, end_col) = self.line_col(d.span.end.max(d.span.start.saturating_add(1)));
         let width = if end_line == line && end_col > col { end_col - col } else { 1 };
         let caret_pad: String = text.chars().take(col - 1).map(|c| if c == '\t' { '\t' } else { ' ' }).collect();
         let mut out = format!(
@@ -164,4 +168,25 @@ pub fn near_match<'a>(name: &str, candidates: impl IntoIterator<Item = &'a str>)
         }
     }
     found
+}
+
+#[cfg(test)]
+mod position_tests {
+    use super::*;
+
+    #[test]
+    fn unicode_positions_and_rendering_are_total() {
+        let sf = SourceFile::new("unicode.fc", "é🙂\nx");
+        assert_eq!(sf.line_col(0), (1, 1));
+        assert_eq!(sf.line_col(1), (1, 1));
+        assert_eq!(sf.line_col(2), (1, 2));
+        assert_eq!(sf.line_col(5), (1, 2));
+        assert_eq!(sf.line_col(6), (1, 3));
+        assert_eq!(sf.line_col(7), (2, 1));
+        assert_eq!(sf.line_col(u32::MAX), (2, 2));
+        let d = Diagnostic::new(Span::new(0, 0), "example");
+        assert!(sf.render(&d).contains("^"));
+        let d = Diagnostic::new(Span { start: u32::MAX, end: u32::MAX }, "example");
+        assert!(sf.render(&d).contains("^"));
+    }
 }
