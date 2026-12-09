@@ -1,0 +1,14 @@
+fn main() {
+    n = 10000000
+    mut a: [int] = []
+    mut b: [int] = []
+    for i in 0..n {
+        a.push(i % 97)
+        b.push(i % 89)
+    }
+    mut total = 0
+    for i in 0..n {
+        total += a[i] * b[i]
+    }
+    print(total)
+}
