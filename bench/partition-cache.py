@@ -10,6 +10,8 @@ import subprocess
 import tempfile
 
 parser = argparse.ArgumentParser()
+parser.add_argument("--modules", type=int, choices=(11, 51, 101, 201), nargs="+", default=[11, 51, 101, 201])
+parser.add_argument("--output", type=Path, default=Path("target/partition-cache-results.json"))
 parser.add_argument("--functions", type=int, choices=(1, 16, 64), default=1)
 args = parser.parse_args()
 repo = Path(__file__).resolve().parents[1]
@@ -21,8 +23,10 @@ if os.environ.get("FASTC_TIMING_FILE"):
     timing = Path(os.environ["FASTC_TIMING_FILE"]).resolve()
     timing.parent.mkdir(parents=True, exist_ok=True)
     env["FASTC_TIMING_FILE"] = str(timing)
+out = args.output.resolve()
+out.parent.mkdir(parents=True, exist_ok=True)
 results = []
-for n in (10, 50, 100, 200):
+for n in (m-1 for m in args.modules):
     for partitioned in (False, True):
         with tempfile.TemporaryDirectory(prefix="fastc-partition-bench-") as tmp:
             root = Path(tmp)
@@ -98,11 +102,10 @@ for n in (10, 50, 100, 200):
                           cold=cold, cold_samples=cold_samples, warm=warm, edits=edits, objects_before=before,
                           objects_after=after, binary_bytes=app.stat().st_size)
             results.append(result)
-            (repo / "target/partition-cache-results.json").write_text(
+            out.write_text(
                 json.dumps(dict(cc=env.get("CC", "cc"), functions_per_module=args.functions, results=results), indent=2))
             print(n+1, result["strategy"], "cold", statistics.median(x["wall_s"] for x in cold_samples),
                   "warm", statistics.median(x["wall_s"] for x in warm),
                   "edit", statistics.median(x["wall_s"] for x in edits), flush=True)
-out = repo / "target/partition-cache-results.json"
 out.write_text(json.dumps(dict(cc=env.get("CC", "cc"), functions_per_module=args.functions, results=results), indent=2))
 print(out)
