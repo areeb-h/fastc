@@ -11,6 +11,7 @@ mod module;
 mod expr;
 mod pat;
 mod stmt;
+mod structure;
 
 pub fn parse(src: &str) -> (Program, Vec<Diagnostic>) {
     let (prog, modules, mut diags) = parse_module(src);
@@ -29,6 +30,11 @@ pub fn parse_module(src: &str) -> (Program, ModuleDeclarations, Vec<Diagnostic>)
     let mut p = Parser { toks, pos: 0, diags: Vec::new(), depth: 0, interpolation_bytes: 0 };
     let (prog, modules) = p.program();
     diags.extend(p.diags.into_iter().take(129usize.saturating_sub(diags.len())));
+    if diags.is_empty() {
+        if let Err(span) = structure::verify(&prog) {
+            diags.push(Diagnostic::new(span, "syntax tree structural budget exceeded"));
+        }
+    }
     diags.sort_by_key(|d| d.span.start);
     (prog, modules, diags)
 }
