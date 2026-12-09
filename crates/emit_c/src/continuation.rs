@@ -239,6 +239,22 @@ mod tests {
         let program = fastc_check::check(&ast, &file).unwrap();
         program.fns[program.main].clone()
     }
+    fn transient_fixture() -> HFn {
+        let src = "fn timer_marker(_ms: int) {}\nfn main() {\n text = \"before\"\n print(text)\n timer_marker(20)\n values = [1, 2, 3]\n print(values.sum())\n}\n";
+        let (ast, errors) = fastc_syntax::parse(src);
+        assert!(errors.is_empty(), "{errors:?}");
+        let file = fastc_syntax::SourceFile::new("transient.fc", src.to_owned());
+        let program = fastc_check::check(&ast, &file).unwrap();
+        program.fns[program.main].clone()
+    }
+    #[test]
+    fn transient_managed_values_use_native_storage() {
+        let c = emit_timer_task(&transient_fixture(), 0).unwrap();
+        assert!(!c.contains("FcStr * v0;"));
+        assert!(!c.contains("FcArr * v1;"));
+        assert!(c.contains("fc_str_release(stack_v0)"));
+        assert!(c.contains("fc_arr_release(stack_v1)"));
+    }
     fn retained_fixture() -> HFn {
         let src = "fn timer_marker(_ms: int) {}\nfn main() {\n text = \"hello\"\n alias = text\n values = [1, 2, 3]\n other = values\n timer_marker(20)\n print(text)\n print(alias)\n print(values.sum())\n print(other.sum())\n}\n";
         let (ast, errors) = fastc_syntax::parse(src);
@@ -358,7 +374,7 @@ int main(void) {
         let mut compact = emit_timer_task(&compact_fixture(), 0).unwrap();
         compact.push_str("int main(void) { generated_frame frame = {0}; fc_task task; generated_init(&task, &frame); if (sizeof(int64_t) == 8 && _Alignof(int64_t) == 8 && sizeof(unsigned) == 4 && sizeof(frame) != 16) return 2; return fc_scheduler_run(&task, 1) ? 0 : 1; }\n");
         let runtime = root.join("../../runtime");
-        for (c, expected) in [(c, &b"42\n"[..]), (compact, &b"7\n42\n9\n"[..]), (managed_native_fixture(&managed_fixture()), &b"hello\n"[..]), (managed_native_fixture(&array_fixture()), &b"6\n"[..]), (managed_native_fixture(&retained_fixture()), &b"hello\nhello\n6\n6\n"[..])] {
+        for (c, expected) in [(c, &b"42\n"[..]), (compact, &b"7\n42\n9\n"[..]), (managed_native_fixture(&managed_fixture()), &b"hello\n"[..]), (managed_native_fixture(&array_fixture()), &b"6\n"[..]), (managed_native_fixture(&retained_fixture()), &b"hello\nhello\n6\n6\n"[..]), (managed_native_fixture(&transient_fixture()), &b"before\nbefore\n6\n"[..])] {
         std::fs::write(&source, c).unwrap();
         for cc in ["gcc", "clang"] {
             for flags in [&["-O2"][..], &["-O0", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"][..]] {
