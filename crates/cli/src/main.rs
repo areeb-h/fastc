@@ -92,6 +92,11 @@ fn main() {
         exit(2);
     };
     let rest = &args[1..];
+    // Validate the complete policy before compilation or cache side effects.
+    if matches!(cmd.as_str(), "run" | "build" | "build-modules" | "explain-c" | "explain-modules") {
+        let _ = emit_options();
+        let _ = cflags(Mode::Release);
+    }
     if matches!(cmd.as_str(), "run" | "build" | "build-modules") {
         if let Err(e) = prepare_cache() {
             eprintln!("error: unsafe or unavailable build cache: {e}");

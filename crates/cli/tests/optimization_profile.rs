@@ -24,5 +24,10 @@ fn canonical_profile_matches_explicit_disabled_flags() {
         assert_eq!(a.stdout, b.stdout);
     }
     assert_eq!(invoke("explain-c", true, true).status.code(), Some(2));
+    let invalid = Command::new(env!("CARGO_BIN_EXE_fastc"))
+        .arg("explain-c").arg(&path)
+        .env("FASTC_OPT_PROFILE", "canonical")
+        .env("FASTC_SIMD", "1").output().unwrap();
+    assert_eq!(invalid.status.code(), Some(2));
     std::fs::remove_dir_all(dir).unwrap();
 }

@@ -42,11 +42,15 @@ def main():
     for key in list(env):
         if key.startswith('FASTC_'):
             env.pop(key)
+    env['FASTC_OPT_PROFILE'] = 'canonical'
     generated = capture_with_env([fastc, 'explain-c', SOURCE.relative_to(ROOT) / 'scanner.fc'], env)
     (OUT / 'scanner.generated.c').write_text(generated)
     if args.string_match:
         automatic = OUT/'automatic'
         automatic.mkdir(exist_ok=True)
+        env['FASTC_OPT_PROFILE'] = 'auto'
+        for flag in ('PIPELINE_LAYOUT', 'OWNERSHIP_TRANSFER', 'SYMBOLIC'):
+            env['FASTC_' + flag] = '0'
         env['FASTC_STRING_MATCH'] = '1'
         auto_c = capture_with_env([fastc, 'explain-c', SOURCE.relative_to(ROOT) / 'scanner.fc'], env)
         if 'fc_str_slice_view(' not in auto_c or 'fc_str_slice(' in auto_c:
