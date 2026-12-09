@@ -410,3 +410,7 @@ Entry error isolation and private layout reuse validated at f656168 (108 develop
 ### M10.24 — Batched interface extraction
 
 Advisory planner validated at 714f0b37: 111 development and 30 native integration executions. Batch extraction resolves symbols, builds indices and infers execution effects once per snapshot, shares nominal identities, and retains exact per-module interface bytes. Equivalence regression added. Validation pending; no measured latency claim. Persistent snapshots and safe analysis reuse remain separate milestones.
+
+### M10.25 — Persistent semantic history
+
+Validated c6764d2: 115 development and 30 native integration executions. Owned snapshots, bounded versioned codec, isolated cache validation and locked cross-build history are implemented. Consolidation removes duplicate immutable per-revision publication; lifecycle regression checks private edits, execution-effect changes, output and one history slot. New regression pending validation. History is advisory, updated on checked misses, and does not authorize skipping checking or native verification. Existing obsolete cache entries are not deleted. Next: measure snapshot overhead and design reusable checked module artifacts with stable reference remapping before enabling semantic reuse.
