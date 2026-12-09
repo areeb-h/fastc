@@ -1,6 +1,6 @@
 # Inherent suspension and structured concurrency — proposed contract
 
-Status: selected semantic design; syntax and native suspension ABI remain experimental. Not implemented or release-certified.
+Status: execution-effect analysis and source declaration syntax development-validated at d3023e8. Native suspension ABI, scheduler and structured concurrency remain unimplemented. Not release-certified.
 
 ## Semantics
 
@@ -85,4 +85,32 @@ and cancellation latency. No fixed performance superiority claim.
 
 ## First compiler implementation boundary
 
-ExecutionLowering classifies checked functions as Direct or Resumable from the transitive suspension fixed point. suspension_contract_violations checks explicit HIR-indexed no-suspension contracts; blocking alone is not a violation. Both APIs reject mismatched tables. Regression tests cover recursion and transitive contract violations. These APIs are not yet connected to parser syntax or native emission. Seeds remain trusted prototype inputs; no actual suspension primitive exists yet. Next implement source contracts and a narrow continuation lowering prototype, with ownership verification before widening support.
+ExecutionLowering classifies checked functions as Direct or Resumable from the transitive suspension fixed point. suspension_contract_violations checks explicit HIR-indexed no-suspension contracts; blocking alone is not a violation. Both APIs reject mismatched tables. Regression tests cover recursion and transitive contract violations. These APIs are connected to source sync contracts, but not native suspension emission. Seeds remain trusted prototype inputs; no actual suspension primitive exists yet. Next implement source contracts and a narrow continuation lowering prototype, with ownership verification before widening support.
+
+
+## Source syntax and implementation status
+
+Plain fn infers execution effects. Contextual sync fn and async fn declarations parse without reserving those words globally. Explicit async permits suspension but does not itself spawn or force allocation. Public async ABI stability and generic contract propagation require further verification.
+
+Proposed structured syntax (not implemented):
+
+```fastc
+fn dashboard(id: int) -> Dashboard ! {
+    (user, orders, balance) = timeout(3.sec) {
+        parallel {
+            users.find(id)?
+            orders.find_all(id)?
+            accounts.balance(id)?
+        }
+    }
+    Dashboard(user, orders, balance)
+}
+```
+
+Parallel iteration preserves input order. Optional parallel(limit: 32) bounds concurrency. Race returns the first successful result and joins cancelled siblings; all-failure selection remains to be specified. Duration suffixes ns, us, ms, sec, min, hour are proposed typed values. sleep and yield suspend cooperatively. Channels are bounded by default; atomic and shared APIs require explicit synchronization. Named parallel results remain optional future syntax. No mandatory await, detached tasks or exposed continuation types.
+
+## Next implementation batch
+
+Implement a narrow native continuation prototype with ready, running, waiting, completed and cancelled states; preserve live owned values, reject invalid transitions, and verify exactly-once cleanup. Use monotonic timers and bounded admission. Test actual overlapping timers before claiming asynchronous execution. No blocking sleep substitution. Extend to readiness I/O and structured scopes only after native ownership and suspension correctness are established.
+
+See roadmap M10.27 for milestone exit criteria and CI status.
