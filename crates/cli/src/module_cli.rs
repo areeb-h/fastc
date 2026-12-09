@@ -161,7 +161,6 @@ fn build_cached_partitions(root: &str, entry: &str, mode: super::Mode, out: &Pat
         if let Some(snapshot) = fastc_check::SemanticSnapshot::capture(&graph, &prog.hir,
             &vec![fastc_check::effects::ExecutionEffects::default(); prog.hir.fns.len()], LIMITS.graph) {
             if let Some(bytes) = snapshot.encode(32 * 1024 * 1024) {
-                let _ = super::executable_cache::persist_semantic_snapshot(identity.as_bytes(), &bytes);
                 if let Some(entry) = graph.modules.first() {
                     if let Ok(Some(prior)) = super::executable_cache::exchange_semantic_snapshot(
                         &entry.path, &bytes, 32 * 1024 * 1024) {
