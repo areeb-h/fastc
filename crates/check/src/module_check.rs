@@ -174,6 +174,7 @@ pub fn check_modules(graph: &LoadedGraph) -> Result<HProgram, Vec<ModuleDiagnost
                 let program = HProgram { fns: result, types: c.types, main };
                 let mut sync = vec![false; program.fns.len()];
                 for (i, (_, f)) in declarations.iter().enumerate() { sync[i] = f.synchronous; }
+                if !sync.iter().any(|&contract| contract) { return Ok(program); }
                 let seeds = vec![effects::ExecutionEffects::default(); program.fns.len()];
                 let violations = effects::suspension_contract_violations(&program, &seeds, &sync).unwrap();
                 if violations.is_empty() { return Ok(program); }
