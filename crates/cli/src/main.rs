@@ -151,7 +151,9 @@ fn cmd_run(args: &[String]) -> i32 {
         Ok(x) => x,
         Err(code) => return code,
     };
-    if let Some(result) = module_cli::automatic(&path, &src) {
+    let parsed = fastc_syntax::parser::parse_module(&src);
+    if has_modules(&parsed) {
+        let result = module_cli::automatic(&path, &src, parsed).expect("module entry");
         return match result.and_then(|c| executable_cache::get_or_build(&c, mode)) {
             Ok(bin) => exec(&bin, &prog_args),
             Err(code) => code,
@@ -161,7 +163,7 @@ fn cmd_run(args: &[String]) -> i32 {
     // into a binary), so a changed compiler can never reuse a stale binary.
     let started = std::time::Instant::now();
     let sf = SourceFile::new(path.clone(), src);
-    let prog = match front_end(&sf) {
+    let prog = match check_parsed(&sf, parsed) {
         Ok(p) => p,
         Err(d) => {
             report(&sf, &d);
@@ -283,15 +285,16 @@ fn cmd_check(args: &[String]) -> i32 {
             return code;
         }
     };
-    if json == CheckOutput::Human {
-        if let Some(result) = module_cli::automatic_frontend(&path, &src) {
-            return result.map_or_else(|code| code, |_| 0);
-        }
-    } else if let Some(code) = module_cli::automatic_json(&path, &src, json == CheckOutput::JsonV1) {
-        return code;
+    let parsed = fastc_syntax::parser::parse_module(&src);
+    if has_modules(&parsed) {
+        return if json == CheckOutput::Human {
+            module_cli::automatic_frontend(&path, &src, parsed).expect("module entry").map_or_else(|code| code, |_| 0)
+        } else {
+            module_cli::automatic_json(&path, &src, json == CheckOutput::JsonV1, parsed).expect("module entry")
+        };
     }
     let sf = SourceFile::new(path, src);
-    let diags = match front_end(&sf) {
+    let diags = match check_parsed(&sf, parsed) {
         Ok(_) => Vec::new(),
         Err(d) => d,
     };
@@ -347,14 +350,16 @@ fn cmd_explain(args: &[String]) -> i32 {
         Ok(x) => x,
         Err(code) => return code,
     };
-    if let Some(result) = module_cli::automatic(&path, &src) {
+    let parsed = fastc_syntax::parser::parse_module(&src);
+    if has_modules(&parsed) {
+        let result = module_cli::automatic(&path, &src, parsed).expect("module entry");
         return match result {
             Ok(c) => { print!("{c}"); 0 }
             Err(code) => code,
         };
     }
     let sf = SourceFile::new(path.clone(), src);
-    match front_end(&sf) {
+    match check_parsed(&sf, parsed) {
         Ok(prog) => {
             print!("{}", fastc_emit_c::emit_with_options(&prog, &path, emit_options()));
             0
@@ -404,8 +409,11 @@ fn read_source(file: &str) -> Result<(String, String), i32> {
     }
 }
 
-fn front_end(sf: &SourceFile) -> Result<fastc_check::hir::HProgram, Vec<fastc_syntax::Diagnostic>> {
-    let (ast, diags) = parse(&sf.text);
+fn has_modules(parsed: &module_cli::ParsedEntry) -> bool {
+    !parsed.1.imports.is_empty() || !parsed.1.exports.is_empty()
+}
+
+fn check_parsed(sf: &SourceFile, (ast, _, diags): module_cli::ParsedEntry) -> Result<fastc_check::hir::HProgram, Vec<fastc_syntax::Diagnostic>> {
     if !diags.is_empty() {
         return Err(diags);
     }
@@ -422,11 +430,13 @@ fn report(sf: &SourceFile, diags: &[fastc_syntax::Diagnostic]) {
 }
 
 fn compile(path: &str, src: &str, mode: Mode, out: &Path) -> Result<(), i32> {
-    if let Some(result) = module_cli::automatic(path, src) {
+    let parsed = fastc_syntax::parser::parse_module(src);
+    if has_modules(&parsed) {
+        let result = module_cli::automatic(path, src, parsed).expect("module entry");
         return build_c(&result?, mode, out);
     }
     let sf = SourceFile::new(path, src);
-    let prog = match front_end(&sf) {
+    let prog = match check_parsed(&sf, parsed) {
         Ok(p) => p,
         Err(d) => {
             report(&sf, &d);
