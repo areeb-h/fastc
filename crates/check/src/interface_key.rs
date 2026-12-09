@@ -123,38 +123,71 @@ pub fn semantic_changes(
     current: &LoadedGraph, new: &HProgram, new_seeds: &[ExecutionEffects],
     limits: fastc_syntax::module_graph::GraphLimits,
 ) -> Option<Vec<SemanticChange>> {
-    use fastc_syntax::module_graph::{dependency_order, affected_modules};
-    use std::collections::BTreeMap;
-    let edges = |g: &LoadedGraph| g.modules.iter().map(|m| m.dependencies.clone()).collect::<Vec<_>>();
-    dependency_order(&edges(previous), limits).ok()?;
-    let current_edges = edges(current);
-    dependency_order(&current_edges, limits).ok()?;
-    let index: BTreeMap<_, _> = previous.modules.iter().enumerate()
-        .map(|(i, m)| (&m.path, i)).collect();
-    if index.len() != previous.modules.len() { return None; }
-    let old_keys = function_interface_keys(previous, old, old_seeds)?;
-    let new_keys = function_interface_keys(current, new, new_seeds)?;
-    let mut seen = BTreeSet::new();
-    let mut changes = Vec::new();
-    for (i, m) in current.modules.iter().enumerate() {
-        if !seen.insert(&m.path) { return None; }
-        let (source_changed, interface_changed) = if let Some(&j) = index.get(&m.path) {
-            let prior = &previous.modules[j];
-            let same_edges = prior.dependencies.iter().map(|&d| &previous.modules[d].path)
-                .eq(m.dependencies.iter().map(|&d| &current.modules[d].path));
-            let a = &old_keys[j];
-            let b = &new_keys[i];
-            (prior.source != m.source || !same_edges,
-                !same_edges || !matches!((a, b), (Some(a), Some(b)) if a == b))
-        } else { (true, true) };
-        changes.push(SemanticChange { source_changed, interface_changed, affected: false });
+    let a = SemanticSnapshot::capture(previous, old, old_seeds, limits)?;
+    let b = SemanticSnapshot::capture(current, new, new_seeds, limits)?;
+    a.compare(&b, limits)
+}
+
+/// Owned, graph-independent advisory facts. Not a checked HIR cache.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SemanticSnapshot {
+    modules: Vec<SnapshotModule>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SnapshotModule {
+    path: Vec<u8>,
+    source: String,
+    dependencies: Vec<Vec<u8>>,
+    interface: Option<Vec<u8>>,
+}
+
+impl SemanticSnapshot {
+    pub fn capture(graph: &LoadedGraph, program: &HProgram, seeds: &[ExecutionEffects],
+        limits: fastc_syntax::module_graph::GraphLimits) -> Option<Self> {
+        let edges: Vec<_> = graph.modules.iter().map(|m| m.dependencies.clone()).collect();
+        fastc_syntax::module_graph::dependency_order(&edges, limits).ok()?;
+        let keys = function_interface_keys(graph, program, seeds)?;
+        let paths: Vec<_> = graph.modules.iter().map(|m| m.path.as_os_str().as_encoded_bytes().to_vec()).collect();
+        if paths.iter().collect::<BTreeSet<_>>().len() != paths.len() { return None; }
+        Some(Self { modules: graph.modules.iter().zip(keys).enumerate().map(|(i, (m, interface))|
+            SnapshotModule { path: paths[i].clone(), source: m.source.clone(),
+                dependencies: m.dependencies.iter().map(|&d| paths[d].clone()).collect(), interface }
+        ).collect() })
     }
-    let seeds: Vec<_> = changes.iter().map(|c| c.interface_changed).collect();
-    let affected = affected_modules(&current_edges, &seeds, limits).ok()?;
-    for (c, dependent) in changes.iter_mut().zip(affected) {
-        c.affected = c.source_changed || dependent;
+
+    /// Results follow the current snapshot's module order.
+    pub fn compare(&self, current: &Self, limits: fastc_syntax::module_graph::GraphLimits)
+        -> Option<Vec<SemanticChange>> {
+        use std::collections::BTreeMap;
+        use fastc_syntax::module_graph::{dependency_order, affected_modules};
+        let index = |s: &Self| -> Option<BTreeMap<Vec<u8>, usize>> {
+            let map: BTreeMap<_, _> = s.modules.iter().enumerate().map(|(i,m)| (m.path.clone(),i)).collect();
+            (map.len() == s.modules.len()).then_some(map)
+        };
+        let old_index = index(self)?;
+        let new_index = index(current)?;
+        let edges = |s: &Self, map: &BTreeMap<Vec<u8>, usize>| -> Option<Vec<Vec<usize>>> {
+            s.modules.iter().map(|m| m.dependencies.iter().map(|d| map.get(d).copied()).collect()).collect()
+        };
+        dependency_order(&edges(self, &old_index)?, limits).ok()?;
+        let current_edges = edges(current, &new_index)?;
+        let mut changes: Vec<_> = current.modules.iter().map(|m| {
+            let (source_changed, interface_changed) = if let Some(&j) = old_index.get(&m.path) {
+                let prior = &self.modules[j];
+                let same_edges = prior.dependencies == m.dependencies;
+                (prior.source != m.source || !same_edges,
+                    !same_edges || !matches!((&prior.interface, &m.interface), (Some(a), Some(b)) if a == b))
+            } else { (true, true) };
+            SemanticChange { source_changed, interface_changed, affected: false }
+        }).collect();
+        let seeds: Vec<_> = changes.iter().map(|c| c.interface_changed).collect();
+        let affected = affected_modules(&current_edges, &seeds, limits).ok()?;
+        for (c, dependent) in changes.iter_mut().zip(affected) {
+            c.affected = c.source_changed || dependent;
+        }
+        Some(changes)
     }
-    Some(changes)
 }
 
 
@@ -180,6 +213,21 @@ mod change_tests {
         semantic_changes(a, &old, &vec![ExecutionEffects::default(); old.fns.len()],
             b, &new, &vec![ExecutionEffects::default(); new.fns.len()],
             GraphLimits { nodes: 8, edges: 16, depth: 8 }).unwrap()
+    }
+    #[test]
+    fn snapshots_compare_without_live_graphs() {
+        let capture = |body| {
+            let g = graph(body);
+            let p = crate::check_modules(&g).unwrap();
+            SemanticSnapshot::capture(&g, &p, &vec![ExecutionEffects::default(); p.fns.len()],
+                GraphLimits { nodes: 8, edges: 16, depth: 8 }).unwrap()
+        };
+        let a = capture("export fn value() -> int = 42\n");
+        let mut b = capture("export fn value() -> int = 43\n");
+        b.modules.reverse();
+        let changes = a.compare(&b, GraphLimits { nodes: 8, edges: 16, depth: 8 }).unwrap();
+        assert!(changes[0].affected && !changes[0].interface_changed);
+        assert!(!changes[1].affected);
     }
     #[test]
     fn batched_keys_match_individual_keys() {
