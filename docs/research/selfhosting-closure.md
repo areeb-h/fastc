@@ -56,3 +56,11 @@ only validates a small expression graph; it is not a parser or evaluator.
 All candidates remain uncompiled and untested by owner instruction.
 No production Rust removed. No ABI, generics, borrowing or bootstrap
 implementation is claimed by this register.
+
+## Native filesystem checkpoint
+
+- df86f83 / ce123c5: bounded POSIX regular-file read ABI, validated by the owner with GCC and Clang optimized builds and ASan/UBSan.
+- 1c59349: bounded atomic sibling-file replacement and round-trip tests; validation pending.
+- Both use explicit lengths and status codes, with an 8 MiB ceiling. Parent directories are trusted; this is not a sandbox. Atomic replacement is not crash durability and does not preserve permissions.
+- Next acceptance milestone: executable Fastc source reads a file, processes its contents, and writes a result with typed failures. Native imports and language integration remain incomplete.
+- Optimization defaults: owner validated e80c713 targeted tests; full cross-compiler workspace gate remains outstanding. No new performance claim.
