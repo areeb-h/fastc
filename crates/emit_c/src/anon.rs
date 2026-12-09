@@ -22,6 +22,12 @@ pub(crate) struct Anon {
     list: Vec<Ty>,
 }
 
+impl Anon {
+    pub(crate) fn with_canonical(canonical: bool) -> Self {
+        Self { canonical, ..Self::default() }
+    }
+}
+
 /// The parts of a value, as (type, C path).
 type Parts = Vec<(Ty, String)>;
 
