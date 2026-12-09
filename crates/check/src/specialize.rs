@@ -42,6 +42,20 @@ pub(crate) fn run(fns: Vec<HFn>) -> Result<Vec<HFn>, usize> {
             s.compile(i, &Env::new())?;
         }
     }
+    // Assign native instance numbers by specialization key rather than discovery
+    // order. HIR calls use vector indices, which remain unchanged.
+    let mut copies: Vec<_> = s.copies.into_iter().collect();
+    copies.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    let mut previous = None;
+    let mut instance = 0;
+    for ((template, _), index) in copies {
+        if previous != Some(template) {
+            previous = Some(template);
+            instance = 0;
+        }
+        instance += 1;
+        s.fns[index].instance = instance;
+    }
     Ok(s.fns)
 }
 
