@@ -1,0 +1,8 @@
+fn main() {
+    original = [10, 20, 30]
+    mut changed = original
+    changed[0] = 99
+    changed.push(40)
+    print(original)
+    print(changed)
+}
