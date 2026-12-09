@@ -72,7 +72,7 @@ fn view_contract(f: &HFn) -> ViewContract {
 /// Resolve only chains rooted in a proven classifier. Cycles and unknown
 /// callees never enter the work queue. Preserve the original 32-node limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ViewDecision {
+pub(crate) enum ViewDecision {
     Proven { depth: u8 },
     Unsupported,
     InvalidTarget,
@@ -80,7 +80,7 @@ enum ViewDecision {
 }
 
 impl ViewDecision {
-    fn eligible(self) -> bool {
+    pub(crate) fn eligible(self) -> bool {
         matches!(self, Self::Proven { .. })
     }
 }
@@ -119,6 +119,7 @@ fn resolve_decisions(contracts: &[ViewContract]) -> Vec<ViewDecision> {
     }).collect()
 }
 
+#[cfg(test)]
 fn resolve_views(contracts: &[ViewContract]) -> Vec<bool> {
     resolve_decisions(contracts).into_iter().map(ViewDecision::eligible).collect()
 }
@@ -134,9 +135,13 @@ fn view_decisions_record_conservative_reasons() {
     );
 }
 
-pub(crate) fn read_only_summaries(program: &HProgram) -> Vec<bool> {
+pub(crate) fn read_only_decisions(program: &HProgram) -> Vec<ViewDecision> {
     let contracts: Vec<_> = program.fns.iter().map(view_contract).collect();
-    resolve_views(&contracts)
+    resolve_decisions(&contracts)
+}
+
+pub(crate) fn read_only_summaries(program: &HProgram) -> Vec<bool> {
+    read_only_decisions(program).into_iter().map(ViewDecision::eligible).collect()
 }
 
 #[cfg(test)]
