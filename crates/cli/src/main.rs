@@ -522,7 +522,7 @@ fn optimization_flag(name: &str, default: bool) -> bool {
         _ => { eprintln!("error: FASTC_OPT_PROFILE must be auto or canonical"); exit(2); }
     };
     let enabled = match env::var(name).as_deref() {
-        Err(env::VarError::NotPresent) | Ok("") => default && !canonical,
+        Err(env::VarError::NotPresent) => default && !canonical,
         Ok("0") => false,
         Ok("1") => true,
         _ => { eprintln!("error: {name} must be 1 (on) or 0 (off)"); exit(2); }
