@@ -3,6 +3,8 @@
 #[cfg(test)]
 mod artifact_identity;
 #[cfg(test)]
+mod artifact_store;
+#[cfg(test)]
 mod toolchain_identity;
 
 use std::collections::hash_map::DefaultHasher;
