@@ -14,7 +14,7 @@ fn environment_field(m: &mut Manifest, name: &str, value: Option<&std::ffi::OsSt
 }
 
 fn manifest(c: &str, mode: Mode) -> Manifest {
-    let mut m = Manifest::new(b"native-executable-v3");
+    let mut m = Manifest::new(b"native-executable-v4");
     m.field(b"generated-c", c.as_bytes());
     m.field(b"driver-command", cc().as_bytes());
     for name in ["PATH", "CPATH", "C_INCLUDE_PATH", "LIBRARY_PATH",
@@ -33,6 +33,11 @@ fn manifest(c: &str, mode: Mode) -> Manifest {
         m.field(b"runtime-source", source.as_bytes());
     }
     m
+}
+
+fn driver_version(m: &mut Manifest, stdout: &[u8], stderr: &[u8]) {
+    m.field(b"driver-version-stdout", stdout);
+    m.field(b"driver-version-stderr", stderr);
 }
 
 fn lookup(entry: &Path, expected: &Manifest) -> io::Result<Option<PathBuf>> {
@@ -56,8 +61,15 @@ fn report(e: io::Error) -> i32 {
 }
 
 pub(super) fn get_or_build(c: &str, mode: Mode) -> Result<PathBuf, i32> {
-    let expected = manifest(c, mode);
-    let parent = cache_dir().join("bin-v3");
+    let mut expected = manifest(c, mode);
+    // Query the actual driver before lookup; failure must not authorize reuse.
+    let version = std::process::Command::new(cc()).arg("--version")
+        .output().map_err(report)?;
+    if !version.status.success() {
+        return Err(report(io::Error::other("native compiler version query failed")));
+    }
+    driver_version(&mut expected, &version.stdout, &version.stderr);
+    let parent = cache_dir().join("bin-v4");
     let entry = parent.join(format!("{:016x}", hash_of(&expected.as_bytes())));
     if let Some(bin) = lookup(&entry, &expected).map_err(report)? { return Ok(bin); }
     let _lock = build_lock::acquire(&entry).map_err(report)?;
@@ -87,4 +99,14 @@ fn environment_identity_distinguishes_unset_empty_and_value() {
     assert_ne!(make(None), make(Some(std::ffi::OsStr::new(""))));
     assert_ne!(make(Some(std::ffi::OsStr::new(""))),
         make(Some(std::ffi::OsStr::new("/headers"))));
+}
+
+
+#[test]
+fn driver_version_changes_manifest() {
+    let mut a = Manifest::new(b"test");
+    let mut b = Manifest::new(b"test");
+    driver_version(&mut a, b"compiler 1", b"");
+    driver_version(&mut b, b"compiler 2", b"");
+    assert_ne!(a, b);
 }
