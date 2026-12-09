@@ -699,16 +699,17 @@ fn prepare_cache() -> std::io::Result<()> {
         let mut entries = 0usize;
         while let Some((dir, depth)) = pending.pop() {
             if depth > 32 { return Err(cache_limit()); }
-            let m = fs::symlink_metadata(&dir)?;
+            let Some(m) = cache_scan_entry(fs::symlink_metadata(&dir), depth != 0)? else { continue };
             if !m.is_dir() || m.uid() != owner || m.mode() & 0o022 != 0 {
                 return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied,
                     format!("unsafe cache directory: {}", dir.display())));
             }
-            for entry in fs::read_dir(&dir)? {
+            let Some(children) = cache_scan_entry(fs::read_dir(&dir), depth != 0)? else { continue };
+            for entry in children {
                 entries += 1;
                 if entries > 100_000 { return Err(cache_limit()); }
                 let entry = entry?;
-                let m = fs::symlink_metadata(entry.path())?;
+                let Some(m) = cache_scan_entry(fs::symlink_metadata(entry.path()), true)? else { continue };
                 if m.is_dir() {
                     pending.push((entry.path(), depth + 1));
                 } else if !m.is_file() || m.uid() != owner || m.mode() & 0o022 != 0 || m.nlink() != 1 {
@@ -727,6 +728,28 @@ fn prepare_cache() -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+// Concurrent trusted builders may remove staging entries after enumeration.
+ // Only disappearance of descendants is tolerated; root and all other errors
+ // remain fatal. This scan is not protection against a hostile same-UID writer.
+#[cfg(unix)]
+fn cache_scan_entry<T>(result: std::io::Result<T>, descendant: bool) -> std::io::Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(e) if descendant && e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn cache_scan_tolerates_only_disappearing_descendants() {
+    use std::io::{Error, ErrorKind};
+    assert_eq!(cache_scan_entry(Ok(7), true).unwrap(), Some(7));
+    assert_eq!(cache_scan_entry::<()>(Err(Error::from(ErrorKind::NotFound)), true).unwrap(), None);
+    assert!(cache_scan_entry::<()>(Err(Error::from(ErrorKind::NotFound)), false).is_err());
+    assert!(cache_scan_entry::<()>(Err(Error::from(ErrorKind::PermissionDenied)), true).is_err());
 }
 
 fn cache_limit() -> std::io::Error {
