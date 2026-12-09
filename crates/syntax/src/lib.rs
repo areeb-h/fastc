@@ -4,6 +4,7 @@ pub mod ast;
 pub mod diag;
 pub mod fmt;
 pub mod lexer;
+pub mod module_path;
 pub mod parser;
 
 pub use diag::{Diagnostic, SourceFile, Span};
