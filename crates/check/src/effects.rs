@@ -276,9 +276,9 @@ fn propagation_matches_independent_reachability_oracle() {
     for graph in 0u16..512 {
         let mut callers = vec![Vec::new(); 3];
         for from in 0..3 {
-            for to in 0..3 {
+            for (to, incoming) in callers.iter_mut().enumerate() {
                 if graph & (1 << (from * 3 + to)) != 0 {
-                    callers[to].push(from);
+                    incoming.push(from);
                 }
             }
         }
