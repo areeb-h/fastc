@@ -22,3 +22,7 @@ Physical resource exhaustion is an execution-environment failure, not a recovera
 ## Consequence
 
 The compiler may improve the set of resource environments in which a program succeeds. It must not use this freedom to change deterministic language behavior. No runtime or compiler behavior is changed by this proposal.
+
+## Verified allocator evidence
+
+At `6ed762f`, the quick gate passed all ten stages in 86 seconds: 568 native and 566 sanitized runtime checks. Existing deterministic fault injection covers allocation and resize failures; the new tracked resize test verifies failure atomicity, unchanged accounting, successful retry, zero initialization and cleanup. Compiler materialization audit remains separate.
