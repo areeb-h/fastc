@@ -182,9 +182,9 @@ if cargo clippy --version >/dev/null 2>&1; then
 else
     skip "Clippy (not installed)"
 fi
-stage gcc "Workspace tests / default C compiler" env RUSTFLAGS="-D warnings" cargo test --workspace --quiet "${test_args[@]}"
+stage gcc "Workspace tests / GCC" env CC=gcc RUSTFLAGS="-D warnings" cargo test --workspace --quiet "${test_args[@]}"
 if command -v clang >/dev/null 2>&1; then
-    stage clang "Golden tests / Clang" env CC=clang RUSTFLAGS="-D warnings" cargo test --workspace --quiet --test golden --test ownership_transfer --test string_match "${test_args[@]}"
+    stage clang "Workspace tests / Clang" env CC=clang RUSTFLAGS="-D warnings" cargo test --workspace --quiet "${test_args[@]}"
 else
     skip "Clang golden tests (not installed)"
 fi
