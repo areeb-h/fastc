@@ -337,6 +337,22 @@ mod tests {
         assert!(c.contains("f->v0 = INT64_C(42)"));
         assert!(emit_timer_task(&f, 2).is_none());
     }
+    fn multiple_timer_fixture() -> HFn {
+        let src = "fn timer_marker(_ms: int) {}\nfn main() {\n first = 7\n timer_marker(1)\n print(first)\n second = 9\n timer_marker(second)\n print(second)\n}\n";
+        let (ast, errors) = fastc_syntax::parse(src);
+        assert!(errors.is_empty(), "{errors:?}");
+        let file = fastc_syntax::SourceFile::new("multiple_timer.fc", src.to_owned());
+        let program = fastc_check::check(&ast, &file).unwrap();
+        program.fns[program.main].clone()
+    }
+    #[test]
+    fn multiple_boundaries_have_distinct_resume_states() {
+        let c = emit_timer_task(&multiple_timer_fixture(), 0).unwrap();
+        assert!(c.contains("case 1:"));
+        assert!(c.contains("case 2:"));
+        assert!(c.contains("fc_task_suspend(t, 1,"));
+        assert!(c.contains("fc_task_suspend(t, 2,"));
+    }
     fn managed_native_fixture(f: &HFn) -> String {
         let mut c = emit_timer_task(f, 0).unwrap();
         c.push_str(r#"
@@ -383,8 +399,10 @@ int main(void) {
         dynamic.push_str("int main(void) { generated_frame frame = {0}; fc_task task; generated_init(&task, &frame); return fc_scheduler_run(&task, 1) ? 0 : 1; }\n");
         let mut compact = emit_timer_task(&compact_fixture(), 0).unwrap();
         compact.push_str("int main(void) { generated_frame frame = {0}; fc_task task; generated_init(&task, &frame); if (sizeof(int64_t) == 8 && _Alignof(int64_t) == 8 && sizeof(unsigned) == 4 && sizeof(frame) != 16) return 2; return fc_scheduler_run(&task, 1) ? 0 : 1; }\n");
+        let mut multiple = emit_timer_task(&multiple_timer_fixture(), 0).unwrap();
+        multiple.push_str("int main(void) { generated_frame frame = {0}; fc_task task; generated_init(&task, &frame); return fc_scheduler_run(&task, 1) ? 0 : 1; }\n");
         let runtime = root.join("../../runtime");
-        for (c, expected) in [(c, &b"42\n"[..]), (compact, &b"7\n42\n9\n"[..]), (dynamic, &b"42\n"[..]), (managed_native_fixture(&managed_fixture()), &b"hello\n"[..]), (managed_native_fixture(&array_fixture()), &b"6\n"[..]), (managed_native_fixture(&retained_fixture()), &b"hello\nhello\n6\n6\n"[..]), (managed_native_fixture(&transient_fixture()), &b"before\nbefore\n6\n"[..])] {
+        for (c, expected) in [(c, &b"42\n"[..]), (compact, &b"7\n42\n9\n"[..]), (dynamic, &b"42\n"[..]), (multiple, &b"7\n9\n"[..]), (managed_native_fixture(&managed_fixture()), &b"hello\n"[..]), (managed_native_fixture(&array_fixture()), &b"6\n"[..]), (managed_native_fixture(&retained_fixture()), &b"hello\nhello\n6\n6\n"[..]), (managed_native_fixture(&transient_fixture()), &b"before\nbefore\n6\n"[..])] {
         std::fs::write(&source, c).unwrap();
         for cc in ["gcc", "clang"] {
             for flags in [&["-O2"][..], &["-O0", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"][..]] {
