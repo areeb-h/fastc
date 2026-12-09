@@ -255,6 +255,19 @@ mod snapshot_tests {
     }
 
     #[test]
+    fn compilation_identity_binds_entry_and_environment() {
+        let g = graph(&[("/root/a.fc", ""), ("/root/b.fc", "")]);
+        let root = Path::new("/root");
+        let a = Path::new("/root/a.fc");
+        let b = Path::new("/root/b.fc");
+        let baseline = encode_compilation_identity(&g, root, a, b"debug");
+        assert!(baseline.is_some());
+        assert_ne!(baseline, encode_compilation_identity(&g, root, b, b"debug"));
+        assert_ne!(baseline, encode_compilation_identity(&g, root, a, b"release"));
+        assert!(encode_compilation_identity(&g, root, Path::new("/root/c.fc"), b"debug").is_none());
+    }
+
+    #[test]
     fn encoded_snapshot_is_stable_and_sensitive_to_changes() {
         let old = graph(&[("/old/a.fc", ""), ("/old/b.fc", "")]);
         let mut new = graph(&[("/new/b.fc", ""), ("/new/a.fc", "")]);
@@ -346,6 +359,25 @@ pub fn encode_graph_snapshot(graph: &LoadedGraph, root: &Path) -> Option<Vec<u8>
         for dependency in module.dependencies {
             field(&mut out, dependency.to_str()?.as_bytes());
         }
+    }
+    Some(out)
+}
+
+
+/// Bind an explicit entry and caller-supplied compilation environment to
+/// the exact graph identity. The caller must supply a complete environment
+/// manifest before this can authorize artifact reuse.
+pub fn encode_compilation_identity(graph: &LoadedGraph, root: &Path,
+    entry: &Path, environment: &[u8]) -> Option<Vec<u8>> {
+    let relative = entry.strip_prefix(root).ok()?;
+    if !graph.modules.iter().any(|m| m.path == entry) {
+        return None;
+    }
+    let graph_bytes = encode_graph_snapshot(graph, root)?;
+    let mut out = b"FASTC-COMPILATION\x01".to_vec();
+    for bytes in [relative.to_str()?.as_bytes(), environment, graph_bytes.as_slice()] {
+        out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+        out.extend_from_slice(bytes);
     }
     Some(out)
 }
