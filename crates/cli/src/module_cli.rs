@@ -116,11 +116,11 @@ fn emit(prog: &ModuleProgram) -> String {
     fastc_emit_c::emit_with_function_paths(&prog.hir, "<module graph>", super::emit_options(), &prog.paths)
 }
 
-fn partitions(prog: &ModuleProgram) -> Option<Vec<String>> {
+fn partitions(prog: &ModuleProgram, requested_group: Option<usize>) -> Option<Vec<String>> {
     let paths: std::collections::BTreeSet<_> = prog.paths.values().collect();
     if paths.len() < 2 { return None; }
     // Keep small projects fine-grained; amortize native startup on larger graphs.
-    let group_size = if paths.len() <= 16 { 1 } else { 8 };
+    let group_size = requested_group.unwrap_or(if paths.len() <= 16 { 1 } else { 8 });
     let groups: std::collections::BTreeMap<_, _> = paths.into_iter().enumerate()
         .map(|(i, path)| (path, i / group_size)).collect();
     let owners: Vec<_> = prog.hir.fns.iter().map(|f| {
@@ -136,13 +136,21 @@ fn build_cached_partitions(root: &str, entry: &str, mode: super::Mode, out: &Pat
     let graph = load(Path::new(root), Path::new(entry), LIMITS)
         .map_err(|error| { report_load(&error); 1 })?;
     super::timing("partition_graph_load", started);
-    let identity = graph_identity(&graph);
+    let requested_group = if cfg!(feature = "research-controls") {
+        match std::env::var("FASTC_PARTITION_GROUP") {
+            Ok(value) => Some(value.parse::<usize>().ok().filter(|n| (1..=64).contains(n)).ok_or_else(|| { eprintln!("error: FASTC_PARTITION_GROUP must be 1..=64"); 2 })?),
+            Err(std::env::VarError::NotPresent) => None,
+            Err(_) => { eprintln!("error: invalid FASTC_PARTITION_GROUP"); return Err(2); }
+        }
+    } else { None };
+    let mut identity = graph_identity(&graph);
+    identity.field(b"partition-group", &(requested_group.unwrap_or(0) as u64).to_le_bytes());
     let binary = super::executable_cache::partition_binary(identity.as_bytes(), mode, |artifact| {
         let started = std::time::Instant::now();
         let prog = check_graph(Ok(graph))?;
         super::timing("partition_check", started);
         let started = std::time::Instant::now();
-        let units = partitions(&prog);
+        let units = partitions(&prog, requested_group);
         super::timing("partition_emit", started);
         if let Some(units) = units {
             link_partitions(&units, mode, artifact)
