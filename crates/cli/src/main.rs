@@ -823,37 +823,47 @@ fn runtime_objects(mode: Mode) -> Result<Vec<PathBuf>, String> {
         .map_err(|_| "cannot identify native toolchain".to_owned())?;
     let obj_dir = dir.join(format!("obj-v2-{:016x}", hash_of(&(flags.clone(), identity))));
     let mut objs = Vec::new();
+    let mut misses = Vec::new();
     for (rel, _) in RUNTIME.iter().filter(|(r, _)| r.ends_with(".c")) {
-        let name = Path::new(rel)
-            .file_stem()
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
+        let name = Path::new(rel).file_stem().unwrap().to_string_lossy();
         let obj = obj_dir.join(format!("{name}.o"));
         if !validate_path(&obj, false).map_err(|e| e.to_string())? {
-            let _lock = build_lock::acquire(&obj).map_err(|e| e.to_string())?;
-            if validate_path(&obj, false).map_err(|e| e.to_string())? {
-                objs.push(obj);
-                continue;
-            }
-            let stage = NativeStage::new(&obj_dir).map_err(|e| e.to_string())?;
-            let tmp = stage.path.join("object.o");
-            let out = Command::new(cc())
-                .args(&flags)
-                .arg("-I")
-                .arg(dir.join("include"))
-                .arg("-c")
-                .arg(dir.join(rel))
-                .arg("-o")
-                .arg(&tmp)
-                .output()
-                .map_err(|e| format!("can't run `{}`: {e}", cc()))?;
-            if !out.status.success() {
-                return Err(String::from_utf8_lossy(&out.stderr).into_owned());
-            }
-            fs::rename(&tmp, &obj).map_err(|e| e.to_string())?;
+            misses.push((*rel, obj.clone()));
         }
         objs.push(obj);
     }
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(4);
+    let queue = std::sync::Mutex::new(misses.into_iter());
+    let count = queue.lock().map_err(|_| "runtime queue poisoned")?.len().min(workers);
+    std::thread::scope(|scope| -> Result<(), String> {
+        let handles: Vec<_> = (0..count).map(|_| {
+            let (queue, dir, obj_dir, flags) = (&queue, &dir, &obj_dir, &flags);
+            scope.spawn(move || -> Result<(), String> {
+                loop {
+                    let next = queue.lock().map_err(|_| "runtime queue poisoned")?.next();
+                    let Some((rel, obj)) = next else { break };
+                    let _lock = build_lock::acquire(&obj).map_err(|e| e.to_string())?;
+                    if validate_path(&obj, false).map_err(|e| e.to_string())? { continue; }
+                    let stage = NativeStage::new(obj_dir).map_err(|e| e.to_string())?;
+                    let tmp = stage.path.join("object.o");
+                    let out = Command::new(cc()).args(flags)
+                        .arg("-I").arg(dir.join("include"))
+                        .arg("-c").arg(dir.join(rel)).arg("-o").arg(&tmp)
+                        .output().map_err(|e| format!("can't run `{}`: {e}", cc()))?;
+                    if !out.status.success() {
+                        return Err(String::from_utf8_lossy(&out.stderr).into_owned());
+                    }
+                    fs::rename(&tmp, &obj).map_err(|e| e.to_string())?;
+                }
+                Ok(())
+            })
+        }).collect();
+        let mut result = Ok(());
+        for handle in handles {
+            let status = handle.join().unwrap_or_else(|_| Err("runtime worker panicked".into()));
+            if result.is_ok() { result = status; }
+        }
+        result
+    })?;
     Ok(objs)
 }
