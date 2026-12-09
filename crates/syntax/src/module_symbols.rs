@@ -93,3 +93,81 @@ pub fn resolve(graph: &LoadedGraph) -> Result<Vec<ModuleSymbols>, ResolveError> 
     }
     Ok(tables)
 }
+
+/// Lookup only module-level names. The checker must resolve lexical locals first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LookupError {
+    InvalidModule,
+    UnknownName,
+    NotModule,
+    NotExported,
+    WrongKind,
+}
+
+pub fn lookup(
+    tables: &[ModuleSymbols],
+    module: usize,
+    qualifier: Option<&str>,
+    name: &str,
+    kind: DefinitionKind,
+) -> Result<DefinitionId, LookupError> {
+    let scope = tables.get(module).ok_or(LookupError::InvalidModule)?;
+    let id = if let Some(alias) = qualifier {
+        let target = match scope.imports.get(alias) {
+            Some(Binding::Module(target)) => *target,
+            Some(Binding::Definition(_)) => return Err(LookupError::NotModule),
+            None if scope.local.contains_key(alias) => return Err(LookupError::NotModule),
+            None => return Err(LookupError::UnknownName),
+        };
+        *tables.get(target).ok_or(LookupError::InvalidModule)?
+            .exports.get(name).ok_or(LookupError::NotExported)?
+    } else if let Some(id) = scope.local.get(name) {
+        *id
+    } else {
+        match scope.imports.get(name) {
+            Some(Binding::Definition(id)) => *id,
+            Some(Binding::Module(_)) => return Err(LookupError::WrongKind),
+            None => return Err(LookupError::UnknownName),
+        }
+    };
+    if id.kind != kind {
+        return Err(LookupError::WrongKind);
+    }
+    Ok(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lookup_preserves_identity_and_visibility() {
+        let mut a = ModuleSymbols::default();
+        let mut b = ModuleSymbols::default();
+        let mut c = ModuleSymbols::default();
+        let local = DefinitionId { module: 0, kind: DefinitionKind::Type, index: 0 };
+        let remote = DefinitionId { module: 1, kind: DefinitionKind::Type, index: 0 };
+        let private = DefinitionId { module: 1, kind: DefinitionKind::Function, index: 0 };
+        let transitive = DefinitionId { module: 2, kind: DefinitionKind::Type, index: 0 };
+        a.local.insert("Account".into(), local);
+        a.imports.insert("bank".into(), Binding::Module(1));
+        a.imports.insert("OtherAccount".into(), Binding::Definition(remote));
+        b.local.insert("Account".into(), remote);
+        b.exports.insert("Account".into(), remote);
+        b.local.insert("secret".into(), private);
+        b.imports.insert("Hidden".into(), Binding::Definition(transitive));
+        c.exports.insert("Hidden".into(), transitive);
+        let tables = vec![a, b, c];
+        let ty = DefinitionKind::Type;
+        assert_eq!(lookup(&tables, 0, None, "Account", ty), Ok(local));
+        assert_eq!(lookup(&tables, 0, Some("bank"), "Account", ty), Ok(remote));
+        assert_eq!(lookup(&tables, 0, None, "OtherAccount", ty), Ok(remote));
+        assert_eq!(lookup(&tables, 0, Some("bank"), "secret", DefinitionKind::Function),
+            Err(LookupError::NotExported));
+        assert_eq!(lookup(&tables, 0, Some("bank"), "Hidden", ty), Err(LookupError::NotExported));
+        assert_eq!(lookup(&tables, 0, None, "Hidden", ty), Err(LookupError::UnknownName));
+        assert_eq!(lookup(&tables, 0, Some("OtherAccount"), "Account", ty), Err(LookupError::NotModule));
+        assert_eq!(lookup(&tables, 0, Some("bank"), "Account", DefinitionKind::Function),
+            Err(LookupError::WrongKind));
+    }
+}
