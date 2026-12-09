@@ -1,0 +1,6 @@
+fn main() {
+    name = "Fastc"
+    print("Hello, {name}!")
+    numbers = [1, 2, 3, 4, 5]
+    print(numbers.reduce(0, (a, b) => a + b))
+}
