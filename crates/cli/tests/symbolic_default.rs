@@ -10,8 +10,9 @@ fn symbolic_default_matches_canonical_pipeline() {
     for debug in [false, true] {
         let run = |mode: Option<&str>| {
             let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastc"));
-            cmd.arg("run").arg(&path);
+            cmd.arg("run");
             if debug { cmd.arg("--debug"); }
+            cmd.arg(&path);
             for flag in ["FASTC_PIPELINE_LAYOUT", "FASTC_OWNERSHIP_TRANSFER", "FASTC_STRING_MATCH", "FASTC_PREDICATE", "FASTC_SIMD", "FASTC_SIMD_WIDE", "FASTC_SIMD_MAX", "FASTC_SIMD_MASK", "FASTC_SIMD_UNROLL", "FASTC_SIMD_NARROW", "FASTC_SIMD_DIRECT_TUNE"] {
                 cmd.env(flag, "0");
             }

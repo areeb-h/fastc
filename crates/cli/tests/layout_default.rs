@@ -8,8 +8,9 @@ fn pipeline_layout_default_matches_explicit_modes() {
     std::fs::write(&path, include_str!("../../../bench/pipeline_virtual.fc")).unwrap();
     let invoke = |command: &str, mode: Option<&str>, debug: bool| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastc"));
-        cmd.arg(command).arg(&path);
+        cmd.arg(command);
         if debug { cmd.arg("--debug"); }
+        cmd.arg(&path);
         for flag in ["FASTC_SYMBOLIC", "FASTC_OWNERSHIP_TRANSFER", "FASTC_STRING_MATCH", "FASTC_PREDICATE", "FASTC_SIMD", "FASTC_SIMD_WIDE", "FASTC_SIMD_MAX", "FASTC_SIMD_MASK", "FASTC_SIMD_UNROLL", "FASTC_SIMD_NARROW", "FASTC_SIMD_DIRECT_TUNE"] {
             cmd.env(flag, "0");
         }

@@ -2,8 +2,9 @@
 use std::{path::Path, process::{Command, Output}};
 fn run(path: &Path, mode: &str, debug: bool, operation: &str) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastc"));
-    cmd.arg(operation).arg(path);
+    cmd.arg(operation);
     if debug { cmd.arg("--debug"); }
+    cmd.arg(path);
     if mode == "default" { cmd.env_remove("FASTC_STRING_MATCH"); }
     else { cmd.env("FASTC_STRING_MATCH", mode); }
     cmd.env("FASTC_OWNERSHIP_TRANSFER", "0")
