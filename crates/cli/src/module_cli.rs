@@ -75,6 +75,10 @@ pub(super) fn run(args: &[String]) -> i32 {
 
 /// Automatic local module mode uses the entry's containing directory as root.
 pub(super) fn automatic(path: &str, source: &str) -> Option<Result<String, i32>> {
+    automatic_frontend(path, source).map(|result| result.map(|prog| emit(&prog)))
+}
+
+pub(super) fn automatic_frontend(path: &str, source: &str) -> Option<Result<fastc_check::hir::HProgram, i32>> {
     let (_, declarations, _) = fastc_syntax::parser::parse_module(source);
     if declarations.imports.is_empty() && declarations.exports.is_empty() {
         return None;
@@ -82,7 +86,7 @@ pub(super) fn automatic(path: &str, source: &str) -> Option<Result<String, i32>>
     let entry = Path::new(path);
     let root = entry.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let name = entry.file_name()?.to_str()?;
-    Some(frontend(&root.to_string_lossy(), name).map(|prog| emit(&prog)))
+    Some(frontend(&root.to_string_lossy(), name))
 }
 
 fn emit(prog: &fastc_check::hir::HProgram) -> String {
