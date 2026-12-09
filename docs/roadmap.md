@@ -380,3 +380,6 @@ GCC medium 201-module workload at aadcc19: cold 1902.752 ms, warm 13.743 ms, edi
 
 ### M10.16 — Sparse native declarations validated
 At cdc2369 GCC medium 201-module edit emission fell from 182.165 to 17.261 ms; total edit 262.900 ms. At 0cc30ae development checks (100 passed, one ignored), GCC/Clang module integration (4 each), and independent native linking (one each) passed. GCC medium cold/warm/edit: 1701.463/13.991/245.684 ms; whole-program edit 468.538 ms. Sparse declaration phase breakdown pending. These are synthetic workload medians, not release certification. Next profile cache-hit object handling and native compilation separately before choosing the next optimization.
+
+### M10.17 — Native scheduling and linker investigation
+At 0cc30ae medium GCC edit phase medians: graph 9.956, check 11.567, emit 9.182, objects 133.807, link 73.324 ms. CPU 200 ms, peak RSS 34.441 MiB (not aggregate). At dc383ab development 100 passed/1 ignored, both module suites and independent native tests passed. Cold/warm/edit 1744.282/14.098/243.656 ms; scheduler improvement not established beyond noise. Next compare supported native linkers with identical optimization and hardening flags, isolated caches, and output checks; retain default linker until correctness and performance evidence supports a policy. New probe/compile phase medians pending.
