@@ -27,6 +27,13 @@ int main(void) {
     assert(symlink(path, linkpath) == 0);
     assert(fc_io_read_v1((uint8_t *)linkpath, strlen(linkpath), out, 3, &n) == FC_IO_SYSTEM && n == 0);
     assert(unlink(linkpath) == 0);
+    assert(fc_io_write_v1((uint8_t *)path, strlen(path), (const uint8_t *)"xy", 2) == FC_IO_OK);
+    assert(fc_io_read_v1((uint8_t *)path, strlen(path), out, 4, &n) == FC_IO_OK);
+    assert(n == 2 && !memcmp(out, "xy", 2));
+    assert(fc_io_write_v1((uint8_t *)path, strlen(path), NULL, 1) == FC_IO_INVALID);
+    assert(fc_io_read_v1((uint8_t *)path, strlen(path), out, 4, &n) == FC_IO_OK && n == 2);
+    assert(fc_io_write_v1((uint8_t *)path, strlen(path), NULL, 0) == FC_IO_OK);
+    assert(fc_io_read_v1((uint8_t *)path, strlen(path), NULL, 0, &n) == FC_IO_OK && n == 0);
     assert(unlink(path) == 0);
     assert(fc_io_read_v1((uint8_t *)path, strlen(path), out, 3, &n) == FC_IO_SYSTEM && n == 0);
     return 0;

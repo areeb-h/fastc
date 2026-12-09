@@ -5,6 +5,8 @@
 #include <sys/stat.h>
 #include <errno.h>
 #include <string.h>
+#include <stdlib.h>
+#include <stdio.h>
 
 int32_t fc_io_read_v1(const uint8_t *path, size_t path_len,
                       uint8_t *output, size_t capacity, size_t *written) {
@@ -41,5 +43,36 @@ int32_t fc_io_read_v1(const uint8_t *path, size_t path_len,
 done:
     if (close(fd) != 0) status = FC_IO_SYSTEM;
     if (status == FC_IO_OK) *written = n;
+    return status;
+}
+
+/* Atomic replacement, not a durability guarantee. Parent directory trusted. */
+int32_t fc_io_write_v1(const uint8_t *path, size_t path_len,
+                       const uint8_t *input, size_t length) {
+    if (!path || !path_len || path_len > 4096 || (!input && length))
+        return FC_IO_INVALID;
+    if (length > 8u * 1024u * 1024u) return FC_IO_LIMIT;
+    if (memchr(path, 0, path_len) || path[path_len-1] == '/') return FC_IO_INVALID;
+    char name[4097], stage[4112];
+    memcpy(name, path, path_len);
+    name[path_len] = 0;
+    const char *slash = strrchr(name, '/');
+    size_t prefix = slash ? (size_t)(slash - name + 1) : 0;
+    memcpy(stage, name, prefix);
+    memcpy(stage + prefix, ".fastc-XXXXXX", sizeof ".fastc-XXXXXX");
+    int fd = mkstemp(stage);
+    if (fd < 0) return FC_IO_SYSTEM;
+    int32_t status = FC_IO_SYSTEM;
+    size_t n = 0;
+    while (n < length) {
+        ssize_t got = write(fd, input + n, length - n);
+        if (got < 0 && errno == EINTR) continue;
+        if (got <= 0) break;
+        n += (size_t)got;
+    }
+    int closed = close(fd);
+    if (n == length && closed == 0 && rename(stage, name) == 0)
+        status = FC_IO_OK;
+    if (status != FC_IO_OK) (void)unlink(stage);
     return status;
 }
