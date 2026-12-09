@@ -63,11 +63,11 @@ pub(super) fn run(args: &[String]) -> i32 {
             return 2;
         }
     };
-    let prog = match frontend(root, entry) {
-        Ok(prog) => prog,
+    let c = match cached_emit(load(Path::new(root), Path::new(entry), LIMITS)) {
+        Ok(c) => c,
         Err(code) => return code,
     };
-    match super::executable_cache::get_or_build(&emit(&prog), mode) {
+    match super::executable_cache::get_or_build(&c, mode) {
         Ok(bin) => super::exec(&bin, prog_args),
         Err(code) => code,
     }
@@ -200,4 +200,28 @@ pub(super) fn automatic_json(path: &str, source: &str, versioned: bool, parsed: 
         println!("{diagnostics}");
     }
     Some(status)
+}
+
+
+pub(super) fn automatic_cached(path: &str, source: &str, parsed: ParsedEntry) -> Option<Result<String, i32>> {
+    Some(cached_emit(automatic_graph(path, source, parsed)?))
+}
+
+fn cached_emit(result: Result<LoadedGraph, LoadError>) -> Result<String, i32> {
+    let graph = result.map_err(|error| { report_load(&error); 1 })?;
+    // Absolute paths and discovery order are intentional: emitted diagnostics
+    // and dense symbol IDs currently depend on both.
+    let mut identity = super::artifact_identity::Manifest::new(b"ordered-module-c-v1");
+    for module in &graph.modules {
+        identity.field(b"path", module.path.as_os_str().as_encoded_bytes());
+        identity.field(b"source", module.source.as_bytes());
+        identity.field(b"dependency-count", &(module.dependencies.len() as u64).to_le_bytes());
+        for dep in &module.dependencies {
+            identity.field(b"dependency", &(*dep as u64).to_le_bytes());
+        }
+    }
+    for index in &graph.order {
+        identity.field(b"order", &(*index as u64).to_le_bytes());
+    }
+    super::executable_cache::generated_c(identity.as_bytes(), || check_graph(Ok(graph)).map(|prog| emit(&prog)))
 }
