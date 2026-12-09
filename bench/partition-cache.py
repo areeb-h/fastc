@@ -106,7 +106,8 @@ for n in (m-1 for m in args.modules):
                 edits.append(build())
             after = objects()
             if partitioned:
-                group = args.group or (1 if n+1 <= 16 else 8)
+                average = (n*args.functions + 1 + n)//(n+1)
+                group = args.group or (1 if n+1 <= 16 else 8 if average <= 2 else 4 if average <= 8 else 2)
                 expected_units = (n+group)//group
                 assert before == expected_units and after == before+5, (before, after)
             result = dict(modules=n+1, strategy="partitioned" if partitioned else "whole",
