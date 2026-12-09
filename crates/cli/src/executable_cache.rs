@@ -393,20 +393,6 @@ fn semantic_snapshot_manifest(identity: &[u8]) -> io::Result<Manifest> {
     Ok(expected)
 }
 
-pub(super) fn persist_semantic_snapshot(identity: &[u8], bytes: &[u8]) -> io::Result<()> {
-    let expected = semantic_snapshot_manifest(identity)?;
-    let parent = cache_dir().join("semantic-snapshot-v1");
-    let entry = parent.join(format!("{:016x}", hash_of(&expected.as_bytes())));
-    if lookup(&entry, &expected)?.is_some() { return Ok(()); }
-    let _lock = build_lock::acquire(&entry)?;
-    if lookup(&entry, &expected)?.is_some() { return Ok(()); }
-    let stage = NativeStage::new(&parent)?;
-    super::write_atomic(&stage.path.join("artifact"), bytes)?;
-    super::write_atomic(&stage.path.join("manifest"), expected.as_bytes())?;
-    fs::rename(&stage.path, &entry)
-}
-
-
 #[cfg(test)]
 fn read_semantic_snapshot(parent: &Path, identity: &[u8], max: usize) -> io::Result<Option<Vec<u8>>> {
     let expected = semantic_snapshot_manifest(identity)?;
