@@ -328,3 +328,30 @@ pub(super) fn partition_object_with_identity(c: &str, mode: Mode, identity: &[u8
         .ok_or_else(|| report(io::Error::other("published object missing")))?;
     Ok((path, false))
 }
+
+
+/// Cache the final experimental build against the exact loaded graph and native policy.
+pub(super) fn partition_binary(graph: &[u8], mode: Mode,
+    build: impl FnOnce(&Path) -> Result<(), i32>) -> Result<PathBuf, i32> {
+    let mut expected = Manifest::new(b"partition-binary-v1");
+    expected.field(b"graph", graph);
+    expected.field(b"native", &runtime_identity(mode)?);
+    #[cfg(unix)]
+    driver_metadata(&mut expected, &std::env::current_exe().map_err(report)?).map_err(report)?;
+    #[cfg(not(unix))]
+    expected.field(b"compiler", &fs::read(std::env::current_exe().map_err(report)?).map_err(report)?);
+    let options = super::emit_options();
+    expected.field(b"emit-options", &[options.pipeline_layout as u8,
+        options.ownership_transfer as u8, options.string_match as u8]);
+    let parent = cache_dir().join("partition-binary-v1");
+    let entry = parent.join(format!("{:016x}", hash_of(&expected.as_bytes())));
+    if let Some(path) = lookup(&entry, &expected).map_err(report)? { return Ok(path); }
+    let _lock = build_lock::acquire(&entry).map_err(report)?;
+    if let Some(path) = lookup(&entry, &expected).map_err(report)? { return Ok(path); }
+    let stage = NativeStage::new(&parent).map_err(report)?;
+    build(&stage.path.join("artifact"))?;
+    super::write_atomic(&stage.path.join("manifest"), expected.as_bytes()).map_err(report)?;
+    fs::rename(&stage.path, &entry).map_err(report)?;
+    lookup(&entry, &expected).map_err(report)?
+        .ok_or_else(|| report(io::Error::other("published binary missing")))
+}
