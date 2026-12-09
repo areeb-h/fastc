@@ -10,6 +10,8 @@ import subprocess
 import tempfile
 
 parser = argparse.ArgumentParser()
+parser.add_argument("--group", type=int, choices=range(1, 65), default=None)
+parser.add_argument("--partitioned-only", action="store_true")
 parser.add_argument("--modules", type=int, choices=(11, 51, 101, 201), nargs="+", default=[11, 51, 101, 201])
 parser.add_argument("--output", type=Path, default=Path("target/partition-cache-results.json"))
 parser.add_argument("--functions", type=int, choices=(1, 16, 64), default=1)
@@ -19,6 +21,8 @@ subprocess.run(["cargo", "build", "--release", "-p", "fastc"], cwd=repo, check=T
 fastc = repo / "target/release/fastc"
 env = {k: v for k, v in os.environ.items() if not k.startswith("FASTC_")}
 env["FASTC_STRICT"] = "1"
+if args.group is not None:
+    env["FASTC_PARTITION_GROUP"] = str(args.group)
 if os.environ.get("FASTC_TIMING_FILE"):
     timing = Path(os.environ["FASTC_TIMING_FILE"]).resolve()
     timing.parent.mkdir(parents=True, exist_ok=True)
@@ -27,7 +31,7 @@ out = args.output.resolve()
 out.parent.mkdir(parents=True, exist_ok=True)
 results = []
 for n in (m-1 for m in args.modules):
-    for partitioned in (False, True):
+    for partitioned in ((True,) if args.partitioned_only else (False, True)):
         with tempfile.TemporaryDirectory(prefix="fastc-partition-bench-") as tmp:
             root = Path(tmp)
             env["FASTC_CACHE"] = str(root / "cache")
@@ -96,16 +100,17 @@ for n in (m-1 for m in args.modules):
                 edits.append(build())
             after = objects()
             if partitioned:
-                expected_units = n+1 if n+1 <= 16 else (n+8)//8
+                group = args.group or (1 if n+1 <= 16 else 8)
+                expected_units = (n+group)//group
                 assert before == expected_units and after == before+5, (before, after)
             result = dict(modules=n+1, strategy="partitioned" if partitioned else "whole",
                           cold=cold, cold_samples=cold_samples, warm=warm, edits=edits, objects_before=before,
                           objects_after=after, binary_bytes=app.stat().st_size)
             results.append(result)
             out.write_text(
-                json.dumps(dict(cc=env.get("CC", "cc"), functions_per_module=args.functions, results=results), indent=2))
+                json.dumps(dict(cc=env.get("CC", "cc"), functions_per_module=args.functions, partition_group=args.group, results=results), indent=2))
             print(n+1, result["strategy"], "cold", statistics.median(x["wall_s"] for x in cold_samples),
                   "warm", statistics.median(x["wall_s"] for x in warm),
                   "edit", statistics.median(x["wall_s"] for x in edits), flush=True)
-out.write_text(json.dumps(dict(cc=env.get("CC", "cc"), functions_per_module=args.functions, results=results), indent=2))
+out.write_text(json.dumps(dict(cc=env.get("CC", "cc"), functions_per_module=args.functions, partition_group=args.group, results=results), indent=2))
 print(out)
