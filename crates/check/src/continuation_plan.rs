@@ -43,21 +43,12 @@ pub fn plan(f: &HFn, suspends: impl Fn(usize) -> bool) -> Option<Vec<Boundary>> 
             if calls != 1 || !matches!(&stmt.kind, HStmtKind::Expr(HExpr { kind: HExprKind::Call(id, _), ty: Ty::Unit }) if suspends(*id)) {
                 return None;
             }
-            let mut needed = BTreeSet::new();
-            for later in &f.body.stmts[i + 1..] {
-                walk_stmt(later, &mut |node| {
-                    if let Node::Expr(HExpr { kind: HExprKind::Local(id), .. }) = node {
-                        needed.insert(*id);
-                    }
-                });
-            }
-            // Place-based accesses are not represented as Local expressions.
-            // Conservatively preserve every initialized local for now.
-            needed.extend(initialized.iter().copied());
+            // Preserve all initialized locals, including place-based accesses
+            // and owned values whose destruction is still owed.
             boundaries.push(Boundary {
                 statement: i,
                 resume_statement: i + 1,
-                frame_locals: initialized.intersection(&needed).copied().collect(),
+                frame_locals: initialized.iter().copied().collect(),
             });
         }
         if let HStmtKind::Let { local, .. } = &stmt.kind {
