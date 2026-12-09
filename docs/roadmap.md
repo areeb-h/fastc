@@ -462,3 +462,7 @@ User validation at 28a2d33: 124 development tests, 32 module integration tests, 
 ### M10.32 — Managed string continuation validation
 
 At c64704e the user passed the generated native continuation regression (GCC/Clang optimized and ASan/UBSan, integer and managed fixtures) and 32 module integration tests. Earlier in this batch 125 development tests and four scheduler executions passed. Managed fixture initializes the runtime tracker and finishes with leak checking; covers aliasing, completion, cancellation before execution and during suspension. Integration fixes: enumerated locals for Clippy, GNU C11 runtime dialect, subprocess diagnostics, runtime allocator initialization. Research-only; collection ownership, precise liveness, automatic destructor registration, production suspension and full release validation remain outstanding.
+
+### M10.33 — Array continuation ownership
+
+User validation at b96e9aa: 126 development tests, 32 module tests and one native integration test (12 GCC/Clang optimized and sanitized executions) passed. Integer array aliases use existing runtime retain/release; generated initialization zeroes frame storage and registers cleanup. Research-only. Nested collections, maps, precise liveness and production lowering remain pending. Early release must preserve observable effects and resource destruction semantics; restrict initial optimization to built-in managed values without user destructors.
