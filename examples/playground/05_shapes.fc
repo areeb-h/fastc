@@ -1,0 +1,14 @@
+type Shape = Circle(r: float) | Rect(w: float, h: float) | Dot
+
+fn area(s: Shape) -> float = match s {
+    Circle(r) => 3.141592653589793 * r * r
+    Rect(w, h) => w * h
+    Dot => 0.0
+}
+
+fn main() {
+    shapes = [Circle(r: 2.0), Rect(w: 4.0, h: 3.0), Dot]
+    for s in shapes {
+        print("{area(s):.2}")
+    }
+}
