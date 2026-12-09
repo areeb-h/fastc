@@ -673,6 +673,32 @@ static void test_periodic_dot(void) {
     CHECK(!fc_periodic_dot(INT64_MAX, 65536, 65536, &total) && total == -123);
 }
 
+#ifdef FC_OWNERSHIP_METRICS
+static void test_ownership_metrics(void) {
+    FcArr *a = fc_arr_new(&fc_t_int, 1);
+    FC_ARR_PUSH(&a, i64, 42);
+    fc_ownership_metrics = (FcOwnershipMetrics){0};
+    FcArr *b = fc_arr_retain(a);
+    fc_arr_unique(&b);
+    CHECK(a != b && ((i64 *)b->data)[0] == 42);
+    CHECK(fc_ownership_metrics.retain_calls == 1);
+    CHECK(fc_ownership_metrics.array_clones == 1);
+    fc_arr_release(a);
+    fc_arr_release(b);
+    CHECK(fc_ownership_metrics.release_calls == 2);
+    FcMap *m = fc_map_new(&fc_t_int, &fc_t_int);
+    FcMap *n = fc_map_retain(m);
+    fc_map_unique(&n);
+    CHECK(m != n && fc_ownership_metrics.map_clones == 1);
+    fc_map_release(m);
+    fc_map_release(n);
+    fc_ownership_metrics.retain_calls = UINT64_MAX;
+    FcStr literal = { .h = { -1 }, .len = 1, .ptr = "x" };
+    fc_str_retain(&literal);
+    CHECK(fc_ownership_metrics.retain_calls == UINT64_MAX && literal.h.rc == -1);
+}
+#endif
+
 int main(void) {
     fc_rt_init(true);
     RUN(test_periodic_dot);
@@ -687,6 +713,9 @@ int main(void) {
     RUN(test_tracker);
     RUN(test_alloc_failure);
     RUN(test_resource_accounting);
+#ifdef FC_OWNERSHIP_METRICS
+    RUN(test_ownership_metrics);
+#endif
     RUN(test_heap_big);
     RUN(test_fixed);
     RUN(test_format);
