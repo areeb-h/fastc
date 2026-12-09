@@ -195,7 +195,7 @@ int main(void) {
         std::fs::write(&source, c).unwrap();
         for cc in ["gcc", "clang"] {
             for flags in [&["-O2"][..], &["-O0", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"][..]] {
-            let status = std::process::Command::new(cc).args(["-std=c11", "-Wall", "-Wextra", "-Werror"]).args(flags).arg("-I").arg(&root).arg("-I").arg(runtime.join("include")).arg(root.join("scheduler.c")).args(["alloc.c", "fmt.c", "map.c", "rt.c", "str.c"].map(|name| runtime.join("src").join(name))).arg(&source).arg("-lm").arg("-o").arg(&binary).status().unwrap();
+            let status = std::process::Command::new(cc).args(["-std=gnu11", "-Wall", "-Wextra", "-Werror"]).args(flags).arg("-I").arg(&root).arg("-I").arg(runtime.join("include")).arg(root.join("scheduler.c")).args(["alloc.c", "fmt.c", "map.c", "rt.c", "str.c"].map(|name| runtime.join("src").join(name))).arg(&source).arg("-lm").arg("-o").arg(&binary).status().unwrap();
             assert!(status.success());
             let output = std::process::Command::new(&binary).output().unwrap();
             assert!(output.status.success());
