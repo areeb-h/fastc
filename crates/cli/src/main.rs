@@ -819,13 +819,9 @@ fn runtime_objects(mode: Mode) -> Result<Vec<PathBuf>, String> {
         }
     }
     let flags = runtime_cflags(mode);
-    let compiler = cc();
-    let version = Command::new(&compiler).arg("--version").output()
-        .map_err(|e| format!("cannot identify C compiler `{compiler}`: {e}"))?;
-    if !version.status.success() {
-        return Err(format!("cannot identify C compiler `{compiler}`"));
-    }
-    let obj_dir = dir.join(format!("obj-{:016x}", hash_of(&(flags.clone(), &compiler, &version.stdout, &version.stderr, env::var_os("PATH")))));
+    let identity = executable_cache::runtime_identity(mode)
+        .map_err(|_| "cannot identify native toolchain".to_owned())?;
+    let obj_dir = dir.join(format!("obj-v2-{:016x}", hash_of(&(flags.clone(), identity))));
     let mut objs = Vec::new();
     for (rel, _) in RUNTIME.iter().filter(|(r, _)| r.ends_with(".c")) {
         let name = Path::new(rel)
