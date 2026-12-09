@@ -64,6 +64,7 @@ usage:
 Environment: CC (C compiler, default `cc`), FASTC_CACHE (cache directory),
 FASTC_TIMING_FILE (append PID, phase and microseconds as TSV),
 FASTC_STRICT=1 (compile generated C with -Wall -Wextra -Werror),
+FASTC_OPT_PROFILE=auto|canonical (default auto; canonical disables optional transformations and rejects explicit enables).
 FASTC_SYMBOLIC=0 (disable guarded symbolic reductions; default on).
 FASTC_PREDICATE=1 (experimental predicated bounded reductions; requires symbolic mode; default off).
 FASTC_SIMD=1 (experimental explicit vector reductions; requires symbolic mode; default off).
@@ -509,51 +510,30 @@ fn strict() -> bool {
     }
 }
 
-fn emit_options() -> fastc_emit_c::EmitOptions {
-    let string_match = match env::var("FASTC_STRING_MATCH").as_deref() {
-        Err(env::VarError::NotPresent) | Ok("" | "1") => true,
-        Ok("0") => false,
-        Err(env::VarError::NotUnicode(_)) => {
-            eprintln!("error: FASTC_STRING_MATCH must be 1 (on) or 0 (off)");
-            exit(2);
-        }
-        Ok(other) => {
-            eprintln!("error: FASTC_STRING_MATCH is `{other}`; it must be 1 (on) or 0 (off)");
-            exit(2);
-        }
+fn optimization_flag(name: &str, default: bool) -> bool {
+    let canonical = match env::var("FASTC_OPT_PROFILE").as_deref() {
+        Err(env::VarError::NotPresent) | Ok("auto") => false,
+        Ok("canonical") => true,
+        _ => { eprintln!("error: FASTC_OPT_PROFILE must be auto or canonical"); exit(2); }
     };
+    let enabled = match env::var(name).as_deref() {
+        Err(env::VarError::NotPresent) | Ok("") => default && !canonical,
+        Ok("0") => false,
+        Ok("1") => true,
+        _ => { eprintln!("error: {name} must be 1 (on) or 0 (off)"); exit(2); }
+    };
+    if canonical && enabled {
+        eprintln!("error: {name}=1 conflicts with canonical optimization profile");
+        exit(2);
+    }
+    enabled
+}
+
+fn emit_options() -> fastc_emit_c::EmitOptions {
     fastc_emit_c::EmitOptions {
-        pipeline_layout: pipeline_layout(), ownership_transfer: ownership_transfer(), string_match,
-    }
-}
-
-fn ownership_transfer() -> bool {
-    match env::var("FASTC_OWNERSHIP_TRANSFER").as_deref() {
-        Err(env::VarError::NotPresent) | Ok("" | "1") => true,
-        Ok("0") => false,
-        Err(env::VarError::NotUnicode(_)) => {
-            eprintln!("error: FASTC_OWNERSHIP_TRANSFER must be 1 (on) or 0 (off)");
-            exit(2);
-        }
-        Ok(other) => {
-            eprintln!("error: FASTC_OWNERSHIP_TRANSFER is `{other}`; it must be 1 (on) or 0 (off)");
-            exit(2);
-        }
-    }
-}
-
-fn pipeline_layout() -> bool {
-    match env::var("FASTC_PIPELINE_LAYOUT").as_deref() {
-        Err(env::VarError::NotPresent) | Ok("" | "1") => true,
-        Ok("0") => false,
-        Err(env::VarError::NotUnicode(_)) => {
-            eprintln!("error: FASTC_PIPELINE_LAYOUT must be 1 (on) or 0 (off)");
-            exit(2);
-        }
-        Ok(other) => {
-            eprintln!("error: FASTC_PIPELINE_LAYOUT is `{other}`; it must be 1 (on) or 0 (off)");
-            exit(2);
-        }
+        pipeline_layout: optimization_flag("FASTC_PIPELINE_LAYOUT", true),
+        ownership_transfer: optimization_flag("FASTC_OWNERSHIP_TRANSFER", true),
+        string_match: optimization_flag("FASTC_STRING_MATCH", true),
     }
 }
 
@@ -580,82 +560,15 @@ fn cflags(mode: Mode) -> Vec<&'static str> {
             "-DFC_DEBUG",
         ]),
     }
-    match env::var("FASTC_SYMBOLIC").as_deref() {
-        Ok("0") => {}
-        Err(env::VarError::NotPresent) | Ok("" | "1") => f.push("-DFC_SYMBOLIC"),
-        Err(env::VarError::NotUnicode(_)) => {
-            eprintln!("error: FASTC_SYMBOLIC must be 1 (on) or 0 (off)");
-            exit(2);
-        }
-        Ok(other) => {
-            eprintln!("error: FASTC_SYMBOLIC is `{other}`; it must be 1 (on) or 0 (off)");
-            exit(2);
-        }
-    }
-    match env::var("FASTC_PREDICATE").as_deref() {
-        Err(_) | Ok("" | "0") => {}
-        Ok("1") => f.push("-DFC_PREDICATE"),
-        Ok(other) => {
-            eprintln!("error: FASTC_PREDICATE is `{other}`; it must be 1 (on) or 0 (off)");
-            exit(2);
-        }
-    }
-    match env::var("FASTC_SIMD").as_deref() {
-        Err(_) | Ok("" | "0") => {}
-        Ok("1") => f.push("-DFC_SIMD"),
-        Ok(other) => {
-            eprintln!("error: FASTC_SIMD is `{other}`; it must be 1 (on) or 0 (off)");
-            exit(2);
-        }
-    }
-    match env::var("FASTC_SIMD_WIDE").as_deref() {
-        Err(_) | Ok("" | "0") => {}
-        Ok("1") => f.push("-DFC_SIMD_WIDE"),
-        Ok(other) => {
-            eprintln!("error: FASTC_SIMD_WIDE is `{other}`; it must be 1 (on) or 0 (off)");
-            exit(2);
-        }
-    }
-    match env::var("FASTC_SIMD_MAX").as_deref() {
-        Err(_) | Ok("" | "0") => {}
-        Ok("1") => f.push("-DFC_SIMD_MAX"),
-        Ok(other) => {
-            eprintln!("error: FASTC_SIMD_MAX is `{other}`; it must be 1 (on) or 0 (off)");
-            exit(2);
-        }
-    }
-    match env::var("FASTC_SIMD_MASK").as_deref() {
-        Err(_) | Ok("" | "0") => {}
-        Ok("1") => f.push("-DFC_SIMD_MASK"),
-        Ok(other) => {
-            eprintln!("error: FASTC_SIMD_MASK is `{other}`; it must be 1 (on) or 0 (off)");
-            exit(2);
-        }
-    }
-    match env::var("FASTC_SIMD_UNROLL").as_deref() {
-        Err(_) | Ok("" | "0") => {}
-        Ok("1") => f.push("-DFC_SIMD_UNROLL"),
-        Ok(other) => {
-            eprintln!("error: FASTC_SIMD_UNROLL is `{other}`; it must be 1 (on) or 0 (off)");
-            exit(2);
-        }
-    }
-    match env::var("FASTC_SIMD_NARROW").as_deref() {
-        Err(_) | Ok("" | "0") => {}
-        Ok("1") => f.push("-DFC_SIMD_NARROW"),
-        Ok(other) => {
-            eprintln!("error: FASTC_SIMD_NARROW is `{other}`; it must be 1 (on) or 0 (off)");
-            exit(2);
-        }
-    }
-    match env::var("FASTC_SIMD_DIRECT_TUNE").as_deref() {
-        Err(_) | Ok("" | "0") => {}
-        Ok("1") => f.push("-DFC_SIMD_DIRECT_TUNE"),
-        Ok(other) => {
-            eprintln!("error: FASTC_SIMD_DIRECT_TUNE is `{other}`; it must be 1 (on) or 0 (off)");
-            exit(2);
-        }
-    }
+    if optimization_flag("FASTC_SYMBOLIC", true) { f.push("-DFC_SYMBOLIC"); }
+    if optimization_flag("FASTC_PREDICATE", false) { f.push("-DFC_PREDICATE"); }
+    if optimization_flag("FASTC_SIMD", false) { f.push("-DFC_SIMD"); }
+    if optimization_flag("FASTC_SIMD_WIDE", false) { f.push("-DFC_SIMD_WIDE"); }
+    if optimization_flag("FASTC_SIMD_MAX", false) { f.push("-DFC_SIMD_MAX"); }
+    if optimization_flag("FASTC_SIMD_MASK", false) { f.push("-DFC_SIMD_MASK"); }
+    if optimization_flag("FASTC_SIMD_UNROLL", false) { f.push("-DFC_SIMD_UNROLL"); }
+    if optimization_flag("FASTC_SIMD_NARROW", false) { f.push("-DFC_SIMD_NARROW"); }
+    if optimization_flag("FASTC_SIMD_DIRECT_TUNE", false) { f.push("-DFC_SIMD_DIRECT_TUNE"); }
     if strict() {
         f.extend(["-Wall", "-Wextra", "-Werror"]);
     }

@@ -1,0 +1,3 @@
+# CLI optimization profiles
+
+FASTC_OPT_PROFILE=auto (default) retains existing defaults and explicit research overrides. canonical disables all twelve optional CLI switches and rejects explicit enables when the relevant options are evaluated. This is a reference profile for optional transformations, not a wholly unoptimized compiler: unconditional lowering and native compiler optimization remain. Debug instrumentation is unchanged. No experimental profile is required; existing explicit overrides remain supported in auto. Cache identity already includes generated C and native flags. Local validation pending.
