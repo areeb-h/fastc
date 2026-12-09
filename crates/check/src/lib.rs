@@ -49,6 +49,8 @@ const PRELUDE: &str = "type InvalidUtf8(at: int)\n";
 pub fn check(prog: &ast::Program, file: &SourceFile) -> Result<HProgram, Vec<Diagnostic>> {
     let mut c = Checker {
         file,
+        diagnostic_files: Vec::new(),
+        current_module: 0,
         sigs: Vec::new(),
         fn_names: prog.fns.iter().map(|f| f.name.clone()).collect(),
         grew: false,
@@ -75,6 +77,7 @@ pub fn check(prog: &ast::Program, file: &SourceFile) -> Result<HProgram, Vec<Dia
     let fns = loop {
         c.grew = false;
         c.diags.truncate(baseline);
+        c.diagnostic_files.truncate(baseline);
         let mut fns = Vec::new();
         for (i, f) in prog.fns.iter().enumerate() {
             if c.fn_index.get(&f.name) == Some(&i) {
@@ -143,6 +146,9 @@ struct Sig {
 
 struct Checker<'a> {
     file: &'a SourceFile,
+    // Parallel provenance for diagnostics, including repeated inference rounds.
+    diagnostic_files: Vec<usize>,
+    current_module: usize,
     sigs: Vec<Sig>,
     fn_names: Vec<String>,
     /// An inferred error set grew during this round of checking.
@@ -187,6 +193,7 @@ const BUILTIN_TYPES: [&str; 11] = ["int", "float", "bool", "str", "i8", "i16", "
 impl<'a> Checker<'a> {
     fn err(&mut self, span: Span, msg: impl Into<String>, help: impl Into<String>) {
         self.diags.push(Diagnostic::new(span, msg).help(help));
+        self.diagnostic_files.push(self.current_module);
     }
 
     fn line(&self, span: Span) -> usize {
