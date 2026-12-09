@@ -86,7 +86,9 @@ pub fn check_modules(graph: &LoadedGraph) -> Result<HProgram, Vec<ModuleDiagnost
         }
     }
     c.current_module = 0;
-    let main = match tables[0].local.get("main").and_then(|id| indices.index(*id)) {
+    let main = match tables[0].local.get("main")
+        .filter(|id| id.kind == DefinitionKind::Function)
+        .and_then(|id| indices.index(*id)) {
         Some(i) => {
             if !c.sigs[i].params.is_empty() || c.sigs[i].ret != Ty::Unit {
                 c.err(declarations[i].1.name_span, "main must take no parameters and return no value", "");
