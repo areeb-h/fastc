@@ -517,8 +517,8 @@ fn partitioned_entry_error_layout_reuses_dependency() {
     fs::write(root.join("data.fc"), "export fn value() -> int = 42\n").unwrap();
     let binary = root.join("app");
     for (source, objects) in [
-        ("import data\ntype EntryError(n: int)\nfn main() -> unit ! EntryError {\n print(data.value())\n if data.value() < 0 { return EntryError(n: 1) }\n}\n", 2),
-        ("import data\ntype EntryError(n: int, text: str)\nfn main() -> unit ! EntryError {\n print(data.value())\n if data.value() < 0 { return EntryError(n: 1, text: \"entry\") }\n}\n", 3),
+        ("import data\ntype EntryError(n: int)\nfn main() -> ! EntryError {\n print(data.value())\n if data.value() < 0 { return EntryError(n: 1) }\n}\n", 2),
+        ("import data\ntype EntryError(n: int, text: str)\nfn main() -> ! EntryError {\n print(data.value())\n if data.value() < 0 { return EntryError(n: 1, text: \"entry\") }\n}\n", 3),
     ] {
         fs::write(root.join("main.fc"), source).unwrap();
         let output = Command::new(env!("CARGO_BIN_EXE_fastc"))
