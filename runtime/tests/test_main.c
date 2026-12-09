@@ -143,6 +143,25 @@ static void test_alloc_failure(void) {
 #endif
 }
 
+/* Failed tracked resize must preserve ownership and accounting. */
+static void test_tracked_alloc_failure(void) {
+    FaultAlloc f = { .fail_at = 2 };
+    FcTracker t = { .parent = { fault_alloc, &f } };
+    FcAlloc a = fc_tracker_alloc(&t);
+    unsigned char *p = fc_alloc(a, 8);
+    p[0] = 42;
+    CHECK(t.live_count == 1 && t.live_bytes == 8);
+    EXPECT_PANIC((void)fc_realloc(a, p, 8, 16));
+    CHECK(a.fn(a.ctx, p, 8, 16) == NULL);
+    CHECK(p[0] == 42 && t.live_count == 1 && t.live_bytes == 8);
+    CHECK(t.total_allocs == 1 && t.peak_bytes == 8);
+    p = fc_realloc(a, p, 8, 16);
+    CHECK(p[0] == 42 && p[15] == 0);
+    CHECK(t.live_count == 1 && t.live_bytes == 16);
+    fc_free(a, p, 16);
+    CHECK(t.live_count == 0 && t.live_bytes == 0);
+}
+
 static void test_tracker(void) {
     FcTracker t = { .parent = fc_heap };
     FcAlloc al = fc_tracker_alloc(&t);
@@ -743,6 +762,7 @@ int main(void) {
     RUN(test_room);
     RUN(test_tracker);
     RUN(test_alloc_failure);
+    RUN(test_tracked_alloc_failure);
     RUN(test_resource_accounting);
 #ifdef FC_OWNERSHIP_METRICS
     RUN(test_ownership_metrics);
