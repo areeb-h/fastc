@@ -1,0 +1,111 @@
+# Research subset: ASCII identifiers/keywords, decimal digit runs, single-byte
+# punctuation, whitespace and # comments. Unsupported bytes emit kind -1.
+# Token kinds: identifier 0, keywords 1..20, digits 21, punctuation 100+byte.
+# This is a token/span classifier, not the full lexer or numeric parser.
+type ScanToken(kind: int, start: int, end: int)
+
+fn keyword(word: str) -> int = match word {
+    "fn" => 1
+    "type" => 2
+    "mut" => 3
+    "if" => 4
+    "then" => 5
+    "else" => 6
+    "match" => 7
+    "catch" => 8
+    "none" => 9
+    "while" => 10
+    "for" => 11
+    "in" => 12
+    "return" => 13
+    "break" => 14
+    "continue" => 15
+    "true" => 16
+    "false" => 17
+    "and" => 18
+    "or" => 19
+    "not" => 20
+    _ => 0
+}
+fn letter(c: int) -> bool = c == 95 or (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
+fn digit(c: int) -> bool = c >= 48 and c <= 57
+fn punctuation(c: int) -> bool = c == 40 or c == 41 or c == 123 or c == 125 or c == 91 or c == 93 or c == 61 or c == 44 or c == 43 or c == 45 or c == 42 or c == 47
+
+# Allocation-free comparison over a byte span; no borrowed-view ABI required.
+fn keyword_span(src: str, start: int, end: int) -> int {
+    n = end - start
+    if n == 2 {
+        if src.byte_at(start + 0).to(int) == 102 and src.byte_at(start + 1).to(int) == 110 { return 1 }
+        if src.byte_at(start + 0).to(int) == 105 and src.byte_at(start + 1).to(int) == 102 { return 4 }
+        if src.byte_at(start + 0).to(int) == 105 and src.byte_at(start + 1).to(int) == 110 { return 12 }
+        if src.byte_at(start + 0).to(int) == 111 and src.byte_at(start + 1).to(int) == 114 { return 19 }
+    }
+    if n == 3 {
+        if src.byte_at(start + 0).to(int) == 109 and src.byte_at(start + 1).to(int) == 117 and src.byte_at(start + 2).to(int) == 116 { return 3 }
+        if src.byte_at(start + 0).to(int) == 102 and src.byte_at(start + 1).to(int) == 111 and src.byte_at(start + 2).to(int) == 114 { return 11 }
+        if src.byte_at(start + 0).to(int) == 97 and src.byte_at(start + 1).to(int) == 110 and src.byte_at(start + 2).to(int) == 100 { return 18 }
+        if src.byte_at(start + 0).to(int) == 110 and src.byte_at(start + 1).to(int) == 111 and src.byte_at(start + 2).to(int) == 116 { return 20 }
+    }
+    if n == 4 {
+        if src.byte_at(start + 0).to(int) == 116 and src.byte_at(start + 1).to(int) == 121 and src.byte_at(start + 2).to(int) == 112 and src.byte_at(start + 3).to(int) == 101 { return 2 }
+        if src.byte_at(start + 0).to(int) == 116 and src.byte_at(start + 1).to(int) == 104 and src.byte_at(start + 2).to(int) == 101 and src.byte_at(start + 3).to(int) == 110 { return 5 }
+        if src.byte_at(start + 0).to(int) == 101 and src.byte_at(start + 1).to(int) == 108 and src.byte_at(start + 2).to(int) == 115 and src.byte_at(start + 3).to(int) == 101 { return 6 }
+        if src.byte_at(start + 0).to(int) == 110 and src.byte_at(start + 1).to(int) == 111 and src.byte_at(start + 2).to(int) == 110 and src.byte_at(start + 3).to(int) == 101 { return 9 }
+        if src.byte_at(start + 0).to(int) == 116 and src.byte_at(start + 1).to(int) == 114 and src.byte_at(start + 2).to(int) == 117 and src.byte_at(start + 3).to(int) == 101 { return 16 }
+    }
+    if n == 5 {
+        if src.byte_at(start + 0).to(int) == 109 and src.byte_at(start + 1).to(int) == 97 and src.byte_at(start + 2).to(int) == 116 and src.byte_at(start + 3).to(int) == 99 and src.byte_at(start + 4).to(int) == 104 { return 7 }
+        if src.byte_at(start + 0).to(int) == 99 and src.byte_at(start + 1).to(int) == 97 and src.byte_at(start + 2).to(int) == 116 and src.byte_at(start + 3).to(int) == 99 and src.byte_at(start + 4).to(int) == 104 { return 8 }
+        if src.byte_at(start + 0).to(int) == 119 and src.byte_at(start + 1).to(int) == 104 and src.byte_at(start + 2).to(int) == 105 and src.byte_at(start + 3).to(int) == 108 and src.byte_at(start + 4).to(int) == 101 { return 10 }
+        if src.byte_at(start + 0).to(int) == 98 and src.byte_at(start + 1).to(int) == 114 and src.byte_at(start + 2).to(int) == 101 and src.byte_at(start + 3).to(int) == 97 and src.byte_at(start + 4).to(int) == 107 { return 14 }
+        if src.byte_at(start + 0).to(int) == 102 and src.byte_at(start + 1).to(int) == 97 and src.byte_at(start + 2).to(int) == 108 and src.byte_at(start + 3).to(int) == 115 and src.byte_at(start + 4).to(int) == 101 { return 17 }
+    }
+    if n == 6 {
+        if src.byte_at(start + 0).to(int) == 114 and src.byte_at(start + 1).to(int) == 101 and src.byte_at(start + 2).to(int) == 116 and src.byte_at(start + 3).to(int) == 117 and src.byte_at(start + 4).to(int) == 114 and src.byte_at(start + 5).to(int) == 110 { return 13 }
+    }
+    if n == 8 {
+        if src.byte_at(start + 0).to(int) == 99 and src.byte_at(start + 1).to(int) == 111 and src.byte_at(start + 2).to(int) == 110 and src.byte_at(start + 3).to(int) == 116 and src.byte_at(start + 4).to(int) == 105 and src.byte_at(start + 5).to(int) == 110 and src.byte_at(start + 6).to(int) == 117 and src.byte_at(start + 7).to(int) == 101 { return 15 }
+    }
+    return 0
+}
+
+fn scan(src: str, copy_words: bool) -> [ScanToken] {
+    mut tokens: [ScanToken] = []
+    mut pos = 0
+    n = src.byte_count()
+    while pos < n {
+        start = pos
+        c = src.byte_at(pos).to(int)
+        pos += 1
+        if c == 32 or c == 9 or c == 10 or c == 13 {
+            continue
+        }
+        if c == 35 {
+            while pos < n {
+                if src.byte_at(pos).to(int) == 10 { break }
+                pos += 1
+            }
+            continue
+        }
+        mut kind = -1
+        if letter(c) {
+            while pos < n {
+                next = src.byte_at(pos).to(int)
+                if not (letter(next) or digit(next)) { break }
+                pos += 1
+            }
+            kind = if copy_words then keyword(src[start..pos]) else keyword_span(src, start, pos)
+        } else if digit(c) {
+            while pos < n {
+                if not digit(src.byte_at(pos).to(int)) { break }
+                pos += 1
+            }
+            kind = 21
+        } else if punctuation(c) {
+            kind = 100 + c
+        }
+        tokens.push(ScanToken(kind: kind, start: start, end: pos))
+    }
+    return tokens
+}
+fn main() {}

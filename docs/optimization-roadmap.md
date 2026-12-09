@@ -170,3 +170,25 @@ checks, zero failures, with LeakSanitizer disabled for process-tracing limitatio
 and Fastc's own tracker enabled. Clang and the full gate remain unvalidated here.
 No measured speedup or promotion is claimed. Next bounded inline scalar storage
 and borrowed-view proofs; general path-sensitive transfers remain later work.
+
+### First measured scanner self-hosting experiment
+
+Added `research/selfhost-scanner/`: real Fastc keyword recognition and restricted
+ASCII token/span scanning, linked to a Rust differential/timing harness through a
+test-only C adapter. No production lexer dispatch changes. Both Fastc variants
+pass 4,217 keyword cases, 2,135 scanner cases and 300 overlapping comparisons with
+the production Rust lexer, including generated-C/runtime ASan/UBSan checks.
+
+On the tested GCC 14.2 / Rust 1.100.1 / EPYC 7763 virtual host, copying string slices
+and sequential string-match calls make the ordinary Fastc port slower than Rust.
+An explicit allocation-free byte-span version reduces scanner allocations from
+thousands to 13–14 calls/resizes and measures roughly 1.08–1.39× faster than the
+current Rust restricted baseline across the tested workloads. A matched Rust
+byte-span control and raw samples are included. These are synthetic microbenchmarks,
+not a full lexer replacement, end-to-end compiler gain, or general language ranking.
+See [method and results](../research/selfhost-scanner/RESULTS.md).
+
+Prioritize internal borrowed substring matching and length-aware string-match
+lowering to make the demonstrated gain available through ordinary source syntax.
+Keep the Rust production path until the full lexical/diagnostic contract and
+integration overhead are covered.
