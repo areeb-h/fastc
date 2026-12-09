@@ -131,20 +131,24 @@ impl SourceFile {
         out
     }
 
+    /// Serialize one diagnostic using the existing v1 field contract.
+    pub fn diagnostic_json(&self, d: &Diagnostic) -> String {
+        let (line, col) = self.line_col(d.span.start);
+        let (end_line, end_col) = self.line_col(d.span.end);
+        format!(
+            "{{\"file\":{},\"line\":{line},\"col\":{col},\"end_line\":{end_line},\"end_col\":{end_col},\"message\":{},\"help\":{}}}",
+            json_str(&self.path), json_str(&d.message),
+            d.help.as_deref().map(json_str).unwrap_or_else(|| "null".into())
+        )
+    }
+
     pub fn to_json(&self, diags: &[Diagnostic]) -> String {
         let mut out = String::from("[");
         for (i, d) in diags.iter().enumerate() {
-            let (line, col) = self.line_col(d.span.start);
-            let (end_line, end_col) = self.line_col(d.span.end);
             if i > 0 {
                 out.push(',');
             }
-            out.push_str(&format!(
-                "{{\"file\":{},\"line\":{line},\"col\":{col},\"end_line\":{end_line},\"end_col\":{end_col},\"message\":{},\"help\":{}}}",
-                json_str(&self.path),
-                json_str(&d.message),
-                d.help.as_deref().map(json_str).unwrap_or_else(|| "null".into())
-            ));
+            out.push_str(&self.diagnostic_json(d));
         }
         out.push(']');
         out
