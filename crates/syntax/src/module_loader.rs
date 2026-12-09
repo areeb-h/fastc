@@ -255,6 +255,18 @@ mod snapshot_tests {
     }
 
     #[test]
+    fn snapshot_is_order_independent_and_rejects_invalid_edges() {
+        let mut old = graph(&[("/old/a.fc", ""), ("/old/b.fc", "")]);
+        let mut new = graph(&[("/new/b.fc", ""), ("/new/a.fc", "")]);
+        old.modules[0].dependencies = vec![1];
+        new.modules[1].dependencies = vec![0];
+        assert_eq!(graph_snapshot(&old, Path::new("/old")),
+            graph_snapshot(&new, Path::new("/new")));
+        new.modules[1].dependencies = vec![2];
+        assert!(graph_snapshot(&new, Path::new("/new")).is_none());
+    }
+
+    #[test]
     fn resolved_dependency_changes_invalidate_unchanged_source() {
         let mut old = graph(&[("/old/a.fc", ""), ("/old/b.fc", ""), ("/old/c.fc", "")]);
         let mut new = graph(&[("/new/a.fc", ""), ("/new/c.fc", ""), ("/new/b.fc", "")]);
@@ -274,4 +286,30 @@ mod snapshot_tests {
         assert_eq!(changed_sources(&old, Path::new("/old"), &new, Path::new("/new")),
             vec![false, true, true]);
     }
+}
+
+
+/// Exact, deterministic module snapshot, independent of discovery order.
+/// No hash collision assumptions; not yet a serialized artifact format.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ModuleSnapshot<'a> {
+    pub source: &'a str,
+    pub dependencies: Vec<&'a Path>,
+}
+
+pub fn graph_snapshot<'a>(graph: &'a LoadedGraph, root: &Path)
+    -> Option<BTreeMap<&'a Path, ModuleSnapshot<'a>>> {
+    let mut result = BTreeMap::new();
+    for module in &graph.modules {
+        let path = module.path.strip_prefix(root).ok()?;
+        let dependencies = module.dependencies.iter().map(|&id|
+            graph.modules.get(id)?.path.strip_prefix(root).ok()
+        ).collect::<Option<Vec<_>>>()?;
+        if result.insert(path, ModuleSnapshot {
+            source: &module.source, dependencies,
+        }).is_some() {
+            return None;
+        }
+    }
+    Some(result)
 }
