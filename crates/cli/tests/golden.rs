@@ -952,6 +952,22 @@ fn predicated_pipeline_reference() {
             assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
         }
     }
+    // Exercise child features with disabled parents, and the combined candidate.
+    for (symbolic, simd, wide, max) in [
+        ("0", "1", "1", "1"),
+        ("1", "0", "1", "1"),
+        ("1", "1", "0", "1"),
+        ("1", "1", "1", "0"),
+        ("1", "1", "1", "1"),
+    ] {
+        for args in [vec!["run", "--debug", rel], vec!["run", rel]] {
+            let out = fastc_with_direct_tune(&args, true, Some(symbolic), "1", simd, wide,
+                (max, "1", "1", "0"), ("1", "1"));
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+        }
+    }
     let invalid = fastc_with_narrow(&["run", rel], true, Some("1"), "0", "1", "1", ("1", "1", "1", "invalid"));
     assert_eq!(invalid.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("FASTC_SIMD_NARROW"));
