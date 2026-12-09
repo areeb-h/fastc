@@ -42,7 +42,11 @@ fn run_module_graph_and_invalidate_dependency() {
             .output().unwrap();
         assert!(output.status.success(), "{:?}", output);
         if command == "explain-c" {
-            assert!(String::from_utf8(output.stdout).unwrap().contains("fcmod_1_value_fn"));
+            let path = fs::canonicalize(&dependency).unwrap();
+            let encoded: String = path.as_os_str().as_encoded_bytes().iter()
+                .map(|b| format!("{b:02x}")).collect();
+            assert!(String::from_utf8(output.stdout).unwrap()
+                .contains(&format!("fcmod_{encoded}_value_fn")));
         }
     }
     let binary = root.join("app");
