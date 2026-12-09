@@ -8,7 +8,7 @@ Current CLI defaults inspected at 99d372e; empty overrides rejected at f90dca3. 
 | FASTC_PREDICATE | on | Reassess profitability; historical null result |
 | FASTC_SIMD | on | Validate baseline and fallback |
 | FASTC_SIMD_WIDE | on | Validate AVX2 dispatch and fallback |
-| FASTC_SIMD_MAX | off | Candidate after portability validation |
+| FASTC_SIMD_MAX | on | Research candidate; full gate and portability validation pending |
 | FASTC_SIMD_MASK | off | Require matched profitability |
 | FASTC_SIMD_UNROLL | off | Require matched profitability |
 | FASTC_SIMD_NARROW | off | Historical regression; do not promote |
@@ -29,3 +29,5 @@ Canonical profile disables optional transformations and rejects explicit enables
 ## Public interface policy
 
 `FASTC_OPT_PROFILE` and the switches above are internal research controls, not supported application tuning knobs. Ordinary builds select proven transformations automatically. Retain reference execution for differential testing. Do not graduate experimental passes without correctness and profitability evidence. Hiding controls from help is transitional; production isolation remains outstanding.
+
+- cade9e4: combined predicated pipeline reference test passed on user host in 17.77 seconds. This establishes output parity for tested configurations, not actual ISA engagement or portability. AVX-512 is now a research default candidate; retain canonical and explicit research overrides until release certification.
