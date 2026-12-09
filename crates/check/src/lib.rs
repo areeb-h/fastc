@@ -138,6 +138,7 @@ pub fn check(prog: &ast::Program, file: &SourceFile) -> Result<HProgram, Vec<Dia
         let program = HProgram { fns, types: c.types, main };
         let mut sync = vec![false; program.fns.len()];
         for (i, f) in prog.fns.iter().enumerate() { sync[i] = f.synchronous; }
+        if !sync.iter().any(|&contract| contract) { return Ok(program); }
         let seeds = vec![effects::ExecutionEffects::default(); program.fns.len()];
         let violations = effects::suspension_contract_violations(&program, &seeds, &sync).unwrap();
         if violations.is_empty() { Ok(program) } else {
@@ -423,4 +424,15 @@ impl<'a> Checker<'a> {
             }
         }
     }
+}
+
+#[test]
+fn source_sync_contract_accepts_direct_and_blocking_functions() {
+    let src = "sync fn square(x: int) -> int = x * x\nsync fn output() { print(square(8)) }\nfn main() { output() }\n";
+    let (ast, errors) = fastc_syntax::parse(src);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(ast.fns[0].synchronous && ast.fns[1].synchronous);
+    assert!(!ast.fns[2].synchronous);
+    let file = SourceFile::new("sync.fc", src.to_owned());
+    assert!(check(&ast, &file).is_ok());
 }
