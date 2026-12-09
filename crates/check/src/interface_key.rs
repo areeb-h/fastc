@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 struct Encoder<'a> {
     bytes: Vec<u8>,
     program: &'a HProgram,
-    identities: Vec<NominalIdentity>,
+    identities: &'a [NominalIdentity],
     seen: BTreeSet<usize>,
 }
 
@@ -74,6 +74,21 @@ pub fn function_interface_key(graph: &LoadedGraph, program: &HProgram, module: u
     seeds: &[ExecutionEffects]) -> Option<Vec<u8>> {
     let exports = function_exports(graph, program, module, seeds)?;
     let identities = nominal_identities(graph);
+    encode_interface(graph, program, module, &identities, exports)
+}
+
+/// Extract all interfaces with one symbol resolution and execution analysis.
+pub fn function_interface_keys(graph: &LoadedGraph, program: &HProgram,
+    seeds: &[ExecutionEffects]) -> Option<Vec<Option<Vec<u8>>>> {
+    let exports = crate::module_check::all_function_exports(graph, program, seeds)?;
+    let identities = nominal_identities(graph);
+    if identities.len() != program.types.len() { return None; }
+    Some(exports.into_iter().enumerate().map(|(module, exports)|
+        encode_interface(graph, program, module, &identities, exports?)).collect())
+}
+
+fn encode_interface(graph: &LoadedGraph, program: &HProgram, module: usize,
+    identities: &[NominalIdentity], exports: Vec<crate::FunctionExport>) -> Option<Vec<u8>> {
     if identities.len() != program.types.len() { return None; }
     let mut e = Encoder { bytes: b"fastc-function-interface-v1".to_vec(), program,
         identities, seen: BTreeSet::new() };
@@ -117,6 +132,8 @@ pub fn semantic_changes(
     let index: BTreeMap<_, _> = previous.modules.iter().enumerate()
         .map(|(i, m)| (&m.path, i)).collect();
     if index.len() != previous.modules.len() { return None; }
+    let old_keys = function_interface_keys(previous, old, old_seeds)?;
+    let new_keys = function_interface_keys(current, new, new_seeds)?;
     let mut seen = BTreeSet::new();
     let mut changes = Vec::new();
     for (i, m) in current.modules.iter().enumerate() {
@@ -125,8 +142,8 @@ pub fn semantic_changes(
             let prior = &previous.modules[j];
             let same_edges = prior.dependencies.iter().map(|&d| &previous.modules[d].path)
                 .eq(m.dependencies.iter().map(|&d| &current.modules[d].path));
-            let a = function_interface_key(previous, old, j, old_seeds);
-            let b = function_interface_key(current, new, i, new_seeds);
+            let a = &old_keys[j];
+            let b = &new_keys[i];
             (prior.source != m.source || !same_edges,
                 !same_edges || !matches!((a, b), (Some(a), Some(b)) if a == b))
         } else { (true, true) };
