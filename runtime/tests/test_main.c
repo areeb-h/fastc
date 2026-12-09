@@ -102,6 +102,39 @@ static void test_fixed(void) {
     CHECK(fmt_is(&fc_t_byte, &b, &(FcSpec){ 0, 3, -1 }, "  7"));
 }
 
+/* Deterministic failure without relying on host memory pressure. */
+typedef struct {
+    usize calls;
+    usize fail_at;
+} FaultAlloc;
+
+static void *fault_alloc(void *ctx, void *old, usize old_size, usize new_size) {
+    FaultAlloc *f = ctx;
+    if (new_size && ++f->calls == f->fail_at) return NULL;
+    return fc_heap.fn(fc_heap.ctx, old, old_size, new_size);
+}
+
+static void test_alloc_failure(void) {
+    FaultAlloc f = { .fail_at = 1 };
+    FcAlloc a = { fault_alloc, &f };
+    CHECK(fc_alloc(a, 0) == NULL && f.calls == 0);
+    EXPECT_PANIC((void)fc_alloc(a, 8));
+    EXPECT_PANIC((void)fc_grow(a, NULL, 0, 8));
+    f.fail_at = 2;
+    unsigned char *p = fc_alloc(a, 8);
+    p[0] = 42;
+    EXPECT_PANIC((void)fc_realloc(a, p, 8, 16));
+    EXPECT_PANIC((void)fc_grow(a, p, 8, 16));
+    /* Exercise the allocator contract directly, outside the fatal wrapper. */
+    CHECK(a.fn(a.ctx, p, 8, 16) == NULL);
+    CHECK(p[0] == 42);
+    CHECK(fc_realloc(a, p, 8, 0) == NULL && f.calls == 2);
+#if defined(__linux__)
+    EXPECT_PANIC((void)fc_grow(fc_heap, NULL, 0, SIZE_MAX));
+    EXPECT_PANIC((void)fc_grow(fc_heap, NULL, 0, SIZE_MAX - (((usize)2 << 20) - 1)));
+#endif
+}
+
 static void test_tracker(void) {
     FcTracker t = { .parent = fc_heap };
     FcAlloc al = fc_tracker_alloc(&t);
@@ -650,6 +683,7 @@ int main(void) {
     RUN(test_panic);
     RUN(test_room);
     RUN(test_tracker);
+    RUN(test_alloc_failure);
     RUN(test_heap_big);
     RUN(test_fixed);
     RUN(test_format);
