@@ -247,13 +247,22 @@ fn cmd_check(args: &[String]) -> i32 {
     let (file, json) = match check_args(args) {
         Ok(parsed) => parsed,
         Err(message) => {
+            if args.iter().take_while(|a| a.as_str() != "--").any(|a| a == "--json-v1") {
+                println!("{{\"schema_version\":1,\"status\":\"invocation_error\",\"diagnostics\":[],\"error_code\":\"FC_INVALID_CHECK_ARGUMENTS\"}}");
+            }
             eprintln!("error: {message}");
             return 2;
         }
     };
     let (path, src) = match read_source(file) {
         Ok(x) => x,
-        Err(code) => return code,
+        Err(code) => {
+            if json == CheckOutput::JsonV1 {
+                println!("{{\"schema_version\":1,\"status\":\"io_error\",\"diagnostics\":[],\"error_code\":\"FC_SOURCE_READ_FAILED\"}}");
+                return 3;
+            }
+            return code;
+        }
     };
     let sf = SourceFile::new(path, src);
     let diags = match front_end(&sf) {
