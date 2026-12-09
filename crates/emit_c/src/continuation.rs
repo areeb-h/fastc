@@ -74,6 +74,22 @@ mod tests {
             ] }, line: 1,
         }
     }
+    fn checked_fixture() -> HFn {
+        // The marker is an ordinary checked function, interpreted only by
+        // this research harness. Normal compilation does not suspend here.
+        let src = "fn timer_marker(_ms: int) {}\nfn main() {\n value = 42\n timer_marker(20)\n print(value)\n}\n";
+        let (ast, errors) = fastc_syntax::parse(src);
+        assert!(errors.is_empty(), "{errors:?}");
+        let file = fastc_syntax::SourceFile::new("continuation.fc", src.to_owned());
+        let program = fastc_check::check(&ast, &file).unwrap();
+        assert_eq!(program.fns[0].name, "timer_marker");
+        program.fns[program.main].clone()
+    }
+    #[test]
+    fn checked_source_matches_handwritten_hir() {
+        assert_eq!(emit_timer_task(&checked_fixture(), 0), emit_timer_task(&fixture(), 1));
+        assert!(emit_timer_task(&checked_fixture(), 0).is_some());
+    }
     #[test]
     fn emits_resume_switch_and_preserves_integer() {
         let f = fixture();
@@ -94,7 +110,7 @@ mod tests {
         let _cleanup = Cleanup(dir.clone());
         let source = dir.join("generated.c");
         let binary = dir.join("generated");
-        let mut c = emit_timer_task(&fixture(), 1).unwrap();
+        let mut c = emit_timer_task(&checked_fixture(), 0).unwrap();
         c.push_str("int main(void) { generated_frame frame = {0}; fc_task task; fc_task_init(&task, &frame, generated_step, NULL); return fc_scheduler_run(&task, 1) ? 0 : 1; }\n");
         std::fs::write(&source, c).unwrap();
         for cc in ["gcc", "clang"] {
