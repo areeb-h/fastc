@@ -198,8 +198,8 @@ int main(void) {
             let status = std::process::Command::new(cc).args(["-std=gnu11", "-Wall", "-Wextra", "-Werror"]).args(flags).arg("-I").arg(&root).arg("-I").arg(runtime.join("include")).arg(root.join("scheduler.c")).args(["alloc.c", "fmt.c", "map.c", "rt.c", "str.c"].map(|name| runtime.join("src").join(name))).arg(&source).arg("-lm").arg("-o").arg(&binary).status().unwrap();
             assert!(status.success());
             let output = std::process::Command::new(&binary).output().unwrap();
-            assert!(output.status.success());
-            assert_eq!(output.stdout, expected);
+            assert!(output.status.success(), "compiler={cc}, flags={flags:?}, expected={expected:?}, status={}, stdout={}, stderr={}", output.status, String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+            assert_eq!(output.stdout, expected, "compiler={cc}, flags={flags:?}");
             }
         }
         }
