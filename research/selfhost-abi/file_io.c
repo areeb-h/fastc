@@ -64,6 +64,11 @@ int32_t fc_io_write_v1(const uint8_t *path, size_t path_len,
     if (fd < 0) return FC_IO_SYSTEM;
     int32_t status = FC_IO_SYSTEM;
     size_t n = 0;
+    if (fcntl(fd, F_SETFD, FD_CLOEXEC) != 0) {
+        (void)close(fd);
+        (void)unlink(stage);
+        return FC_IO_SYSTEM;
+    }
     while (n < length) {
         ssize_t got = write(fd, input + n, length - n);
         if (got < 0 && errno == EINTR) continue;
