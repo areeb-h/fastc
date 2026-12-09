@@ -386,3 +386,7 @@ At 0cc30ae medium GCC edit phase medians: graph 9.956, check 11.567, emit 9.182,
 
 ### M10.18 — Native build granularity evidence
 8101325 validated: 110 test executions passed; GCC medium cold runtime 204.088 ms versus 639.552 ms, cold build 1287.364 ms versus 1744.282 ms. ec4745d validated: 108 test executions passed. Group sizes 2/4/8/16 cold medians 1671.47/1365.97/1231.16/1263.45 ms; edits 168.14/194.15/239.40/345.67 ms; edit CPU 120/150/200/320 ms; peak RSS 28.95/30.84/34.43/42.21 MiB (not aggregate). Retain default pending representative workload evidence. Mold experimental edit 231.453 ms versus BFD 241.501 ms at group 8; no automatic linker change. Next measure group 1 and group 2 with mold, and distribute edits across modules rather than only m0. Release gate remains outstanding.
+
+### M10.19 — Inherent suspension foundation
+
+The [concurrency contract](concurrency-contract.md) establishes a unified source calling convention, inferred suspension, structured task lifetime, ownership-safe scheduling and bounded resources. Effect summaries are a requirement for semantic module interfaces, not a later library addition. Complete current ABI validation, then prototype effect inference before freezing interfaces. Preserve sequential effect and failure order; automatic suspension is not permission to reorder I/O. Runtime implementation and performance validation remain pending.
