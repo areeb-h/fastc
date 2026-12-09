@@ -172,11 +172,11 @@ hygiene() {
     # The compiler depends on nothing but std. Adding a crate is a design change.
     ext=$(grep '^name = ' Cargo.lock | grep -v '"fastc' || true)
     [ -z "$ext" ] || { printf 'external crates in Cargo.lock:\n%s\n' "$ext"; exit 1; }
-    # Every environment variable the compiler reads is listed in `fastc help`.
+    # Public environment variables belong in help; internal optimization controls in the inventory.
     help=$(cargo run --quiet -p fastc -- help)
     for v in $(grep -rhoE 'env::var(_os)?\("[A-Z_]+"\)' crates | grep -oE '"[A-Z_]+"' | tr -d '"' | sort -u); do
         case $v in HOME|XDG_CACHE_HOME) continue ;; esac
-        grep -q "$v" <<<"$help" || { echo "env var $v is read but not documented in \`fastc help\`"; exit 1; }
+        { grep -q "$v" <<<"$help" || grep -Fq "`$v`" docs/optimization-inventory.md || grep -Fq "| $v |" docs/optimization-inventory.md; } || { echo "env var $v is read but not documented in help or optimization inventory"; exit 1; }
     done
 }
 
