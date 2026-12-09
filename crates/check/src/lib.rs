@@ -23,7 +23,7 @@ pub mod visit;
 
 mod module_indices;
 mod module_check;
-pub use module_check::{check_modules, ModuleDiagnostic};
+pub use module_check::{check_modules, scalar_exports, ModuleDiagnostic, ScalarExport};
 mod call;
 mod expr;
 mod fail;
