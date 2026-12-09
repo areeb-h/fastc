@@ -172,8 +172,8 @@ fn partitioned_cli_reuses_objects_and_falls_back() {
 fn partitioned_string_ownership() {
     let root = std::env::temp_dir().join(format!("fastc-partition-string-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
-    fs::write(root.join("main.fc"), "import words\nfn main() {\n a = words.make()\n b = words.echo(a)\n print(a)\n print(b)\n}\n").unwrap();
-    fs::write(root.join("words.fc"), "export fn make() -> str = \"hello\" + \" world\"\nexport fn echo(s: str) -> str = s\n").unwrap();
+    fs::write(root.join("main.fc"), "import words\nfn main() {\n a = words.make(\"hello\")\n b = words.echo(a)\n print(a)\n print(b)\n}\n").unwrap();
+    fs::write(root.join("words.fc"), "export fn make(s: str) -> str = \"{s} world\"\nexport fn echo(s: str) -> str = s\n").unwrap();
     let binary = root.join("app");
     for debug in [false, true] {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastc"));
