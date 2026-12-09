@@ -166,7 +166,7 @@ fn report_load(mut error: &LoadError) {
 }
 
 pub(super) fn automatic_json(path: &str, source: &str, versioned: bool, parsed: ParsedEntry) -> Option<i32> {
-    let (status, diagnostics) = match automatic_graph(path, source)? {
+    let (status, diagnostics) = match automatic_graph(path, source, parsed)? {
         Ok(graph) => match fastc_check::check_modules(&graph) {
             Ok(_) => (0, String::from("[]")),
             Err(errors) => {
