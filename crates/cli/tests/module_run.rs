@@ -508,3 +508,30 @@ fn partitioned_private_layout_change_reuses_caller() {
     }
     fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(feature = "research-controls")]
+#[test]
+fn partitioned_entry_error_layout_reuses_dependency() {
+    let root = std::env::temp_dir().join(format!("fastc-entry-layout-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("data.fc"), "export fn value() -> int = 42\n").unwrap();
+    let binary = root.join("app");
+    for (source, objects) in [
+        ("import data\ntype EntryError(n: int)\nfn main() -> unit ! EntryError {\n print(data.value())\n if data.value() < 0 { return EntryError(n: 1) }\n}\n", 2),
+        ("import data\ntype EntryError(n: int, text: str)\nfn main() -> unit ! EntryError {\n print(data.value())\n if data.value() < 0 { return EntryError(n: 1, text: \"entry\") }\n}\n", 3),
+    ] {
+        fs::write(root.join("main.fc"), source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_fastc"))
+            .args(["build-modules", root.to_str().unwrap(), "main.fc", "-o"])
+            .arg(&binary).arg("--partitioned")
+            .env("FASTC_CACHE", root.join("cache")).env("FASTC_STRICT", "1")
+            .output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let run = Command::new(&binary).output().unwrap();
+        assert!(run.status.success(), "{run:?}");
+        assert_eq!(run.stdout, b"42\n");
+        assert_eq!(fs::read_dir(root.join("cache/partition-object-v1")).unwrap()
+            .filter(|e| e.as_ref().unwrap().path().is_dir()).count(), objects);
+    }
+    fs::remove_dir_all(root).unwrap();
+}
