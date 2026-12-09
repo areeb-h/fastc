@@ -74,7 +74,7 @@ FASTC_SIMD_UNROLL=1 (experimental independent wide vector accumulators; requires
 FASTC_SIMD_NARROW=1 (experimental mixed precision AVX-512; requires max SIMD; default off).
 FASTC_PIPELINE_LAYOUT=1 (experimental narrow local pipeline storage; default off).
 FASTC_OWNERSHIP_TRANSFER=1 (experimental fresh local array return transfer; default off).
-FASTC_STRING_MATCH=1 (experimental literal string dispatch and classifier substring views; default off).
+FASTC_STRING_MATCH=0 (disable bounded literal string dispatch and classifier substring views; default on).
 FASTC_SIMD_DIRECT_TUNE=1 (experimental explicit AVX-512 widening and packed horizontal reduction; default off).
 ";
 
@@ -511,8 +511,12 @@ fn strict() -> bool {
 
 fn emit_options() -> fastc_emit_c::EmitOptions {
     let string_match = match env::var("FASTC_STRING_MATCH").as_deref() {
-        Err(_) | Ok("" | "0") => false,
-        Ok("1") => true,
+        Err(env::VarError::NotPresent) | Ok("" | "1") => true,
+        Ok("0") => false,
+        Err(env::VarError::NotUnicode(_)) => {
+            eprintln!("error: FASTC_STRING_MATCH must be 1 (on) or 0 (off)");
+            exit(2);
+        }
         Ok(other) => {
             eprintln!("error: FASTC_STRING_MATCH is `{other}`; it must be 1 (on) or 0 (off)");
             exit(2);

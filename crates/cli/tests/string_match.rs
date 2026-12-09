@@ -4,7 +4,9 @@ fn run(path: &Path, mode: &str, debug: bool, operation: &str) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastc"));
     cmd.arg(operation).arg(path);
     if debug { cmd.arg("--debug"); }
-    cmd.env("FASTC_STRING_MATCH", mode).env("FASTC_OWNERSHIP_TRANSFER", "0")
+    if mode == "default" { cmd.env_remove("FASTC_STRING_MATCH"); }
+    else { cmd.env("FASTC_STRING_MATCH", mode); }
+    cmd.env("FASTC_OWNERSHIP_TRANSFER", "0")
         .env("FASTC_PIPELINE_LAYOUT", "0").env("FASTC_SYMBOLIC", "0")
         .env("FASTC_STRICT", "1").env("FASTC_CACHE", path.parent().unwrap().join("cache"))
         .output().unwrap()
@@ -69,7 +71,7 @@ fn main() {{
     // Also checks source/bound evaluation order before the outer print.
     let expected = "7\n1\n2\n3\n4\n-9\nguard\n33 é 42\nsource\nbound\n2\n1\nabbc\n".as_bytes();
     for debug in [false, true] {
-        for mode in ["0", "1"] {
+        for mode in ["0", "1", "default"] {
             let out = run(&file, mode, debug, "run");
             assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
             assert_eq!(out.stdout, expected, "mode={mode} debug={debug}");
@@ -77,6 +79,9 @@ fn main() {{
         }
     }
     let emitted = run(&file, "1", false, "explain-c");
+    let default = run(&file, "default", false, "explain-c");
+    assert!(default.status.success());
+    assert_eq!(default.stdout, emitted.stdout);
     let c = String::from_utf8(emitted.stdout).unwrap();
     assert!(c.contains("fc_str_slice_view("));
     assert!(c.contains("fc_str_slice("), "escaping/effectful/mutable paths still copy");
