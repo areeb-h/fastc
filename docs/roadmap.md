@@ -326,3 +326,25 @@ settled first.
   Python's precedence; a shift amount outside the width panics.
 - [ADR 0012](adr/0012-proven-checks.md): a float comparison of values that
   can't be NaN has no check, and a loop's counter is checked once before it.
+
+
+## Incremental compilation and latency validation policy
+
+Development may proceed after correctness and deterministic allocation checks pass
+and an isolated latency rerun passes, but a failed gate remains failed.
+Release certification requires a clean full gate. Preserve raw samples and
+investigate recurring timing failures; do not relax thresholds or discard outliers.
+
+### Semantic dependency identities (M10.12)
+
+Begin with exact source identity and canonical root-relative module paths.
+Compute dependency identities in dependency-first graph order. Include every
+direct dependency identity, using unambiguous length-delimited encoding.
+Initially invalidate conservatively on any transitive source change.
+Do not use graph-local numeric IDs as persistent keys.
+
+Interface-only reuse is a later optimization requiring checked exported
+signatures, nominal types, inferred errors and optimization dependencies.
+Persistent artifact reuse must also bind compiler/runtime versions, target,
+configuration and artifact schema. A fingerprint match alone is not a proof
+of semantic equivalence. Validate clean-build equivalence before enabling reuse.
