@@ -89,8 +89,17 @@ pub fn emit_partitions(prog: &HProgram, src_path: &str, options: EmitOptions,
     }
     // Anonymous aggregate layouts and specialization ownership are not yet
     // a cross-unit ABI. Reject them even for private functions.
-    // Strings use the shared runtime FcStr pointer ABI and ownership helpers.
-    let supported = |t: &Ty| matches!(t, Ty::Int | Ty::Fixed(_) | Ty::Float | Ty::Bool | Ty::Unit | Ty::Str);
+    // Shared runtime pointers have a common ABI. Restrict collection
+    // elements to recursively supported runtime types; nominal and anonymous
+    // aggregate descriptors still require a stable cross-unit identity.
+    fn supported(t: &Ty) -> bool {
+        match t {
+            Ty::Int | Ty::Fixed(_) | Ty::Float | Ty::Bool | Ty::Unit | Ty::Str => true,
+            Ty::Array(e) => supported(e),
+            Ty::Map(k, v) => supported(k) && supported(v),
+            _ => false,
+        }
+    }
     if prog.fns.iter().any(|f| f.instance != 0 || f.is_generic() || f.errs.is_some()
         || !supported(&f.ret) || f.params.iter().any(|&p| !supported(&f.locals[p].ty))) {
         return None;
