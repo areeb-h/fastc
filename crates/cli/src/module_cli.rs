@@ -9,8 +9,16 @@ const LIMITS: LoadLimits = LoadLimits {
 };
 
 pub(super) fn check(args: &[String]) -> i32 {
+    command(args, false)
+}
+
+pub(super) fn explain(args: &[String]) -> i32 {
+    command(args, true)
+}
+
+fn command(args: &[String], emit: bool) -> i32 {
     let [root, entry] = args else {
-        eprintln!("usage: fastc check-modules <root> <entry>");
+        eprintln!("usage: fastc {} <root> <entry>", if emit { "explain-modules" } else { "check-modules" });
         return 2;
     };
     let graph = match load(Path::new(root), Path::new(entry), LIMITS) {
@@ -21,7 +29,14 @@ pub(super) fn check(args: &[String]) -> i32 {
         }
     };
     match fastc_check::check_modules(&graph) {
-        Ok(_) => 0,
+        Ok(prog) => {
+            if emit {
+                // Until HIR carries per-statement file identities, use an explicit
+                // synthetic source label rather than misattribute imported code.
+                print!("{}", fastc_emit_c::emit_with_options(&prog, "<module graph>", super::emit_options()));
+            }
+            0
+        },
         Err(diagnostics) => {
             for d in diagnostics.iter().take(30) {
                 if let Some(m) = graph.modules.get(d.module) {
