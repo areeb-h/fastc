@@ -1,11 +1,11 @@
 # Inherent suspension and structured concurrency — proposed contract
 
-Status: design direction, not implemented or release-certified.
+Status: selected semantic design; syntax and native suspension ABI remain experimental. Not implemented or release-certified.
 
 ## Semantics
 
 Functions have one source-level calling convention: no mandatory async/await
-or exposed futures. Explore optional declaration contracts: plain `fn` infers
+or exposed futures. Adopt optional declaration contracts: plain `fn` infers
 suspension, `async fn` permits suspension explicitly, and `sync fn` forbids
 suspension transitively. These spellings are provisional. An async declaration
 alone neither spawns a task nor requires allocation or suspension. A sync
@@ -57,3 +57,28 @@ with defined safe points and exactly-once cleanup. Scope exit joins children.
 
 No claim of superiority before measurements. Preserve current synchronous
 behavior and experimental module ABI until each gate is independently validated.
+
+## Selected execution policy
+
+Use stackless, compiler-generated continuations as the first prototype, with
+frame elision, direct calls for proven non-suspending paths and a synchronous
+completion fast path. Segmented stacks remain a benchmark alternative, not a
+second public execution model. A public async contract conservatively permits
+suspension even if the current implementation never suspends; callers compiled
+against that contract must remain correct after a body-only change. Direct-call
+specialization requires a recorded dependency on the stronger body proof.
+
+Separate may-suspend from may-block. A sync function may block; scheduler
+workers must reject or offload blocking operations. Do not silently offload
+thread-affine foreign calls. No implicit spawning on ordinary calls. Explicit
+structured scopes bound child count, join on exit, cancel siblings on failure,
+and preserve cleanup before returning. Failure selection policy must be specified
+before implementation; cancellation does not roll back external effects.
+
+Use a single-thread scheduler first; cross-worker scheduling is gated on
+ownership transfer verification. Prefer readiness I/O on supported targets,
+with platform-specific backends behind a common contract. Fairness requires
+bounded cooperative work or explicit safe points; never promise preemption of
+arbitrary native calls. Measure against equivalent synchronous and asynchronous
+baselines, including frame size, allocations, throughput, tail latency, idle CPU,
+and cancellation latency. No fixed performance superiority claim.
