@@ -57,6 +57,7 @@ pub fn check(prog: &ast::Program, file: &SourceFile) -> Result<HProgram, Vec<Dia
         fn_names: prog.fns.iter().map(|f| f.name.clone()).collect(),
         grew: false,
         fn_index: HashMap::new(),
+        qualified_functions: HashMap::new(),
         type_ids: HashMap::new(),
         ctors: HashMap::new(),
         type_names: Vec::new(),
@@ -156,6 +157,7 @@ struct Checker<'a> {
     /// An inferred error set grew during this round of checking.
     grew: bool,
     fn_index: HashMap<String, usize>,
+    qualified_functions: HashMap<String, HashMap<String, usize>>,
     /// Type name -> index into `types`.
     type_ids: HashMap<String, usize>,
     /// Constructor name (a record's name, or a variant's) -> (type, tag).

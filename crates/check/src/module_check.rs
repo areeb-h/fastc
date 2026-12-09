@@ -1,6 +1,6 @@
 //! Module-aware checking with selective imports and nominal type identities.
 use super::*;
-use fastc_syntax::{module_decl::{DefinitionKind, ImportSelection},
+use fastc_syntax::{module_decl::DefinitionKind,
     module_loader::LoadedGraph, module_symbols};
 use crate::module_indices::{ModuleIndices, visible_indices};
 
@@ -21,19 +21,30 @@ pub fn check_modules(graph: &LoadedGraph) -> Result<HProgram, Vec<ModuleDiagnost
     }
     let tables = module_symbols::resolve(graph)
         .map_err(|e| error(e.module, e.span, e.message))?;
-    for (i, m) in graph.modules.iter().enumerate() {
-        for import in &m.declarations.imports {
-            if matches!(&import.selection, ImportSelection::Module) {
-                return Err(error(i, import.span, "use selective imports for now"));
-            }
-        }
-    }
     let indices = ModuleIndices::new(graph, 1)
         .ok_or_else(|| error(0, Span::default(), "module index overflow"))?;
     let mut scopes = Vec::new();
     for (i, table) in tables.iter().enumerate() {
         scopes.push(visible_indices(&indices, table, DefinitionKind::Function)
             .ok_or_else(|| error(i, Span::default(), "invalid function scope"))?);
+    }
+    let mut qualified = Vec::new();
+    for (module, table) in tables.iter().enumerate() {
+        let mut aliases = HashMap::new();
+        for (alias, binding) in &table.imports {
+            if let module_symbols::Binding::Module(target) = binding {
+                let mut exports = HashMap::new();
+                for (name, id) in &tables[*target].exports {
+                    if id.kind == DefinitionKind::Function {
+                        let idx = indices.index(*id).ok_or_else(||
+                            error(module, Span::default(), "invalid exported function identity"))?;
+                        exports.insert(name.clone(), idx);
+                    }
+                }
+                aliases.insert(alias.clone(), exports);
+            }
+        }
+        qualified.push(aliases);
     }
     let sources: Vec<_> = graph.modules.iter().map(|m|
         SourceFile::new(m.path.to_string_lossy().into_owned(), m.source.clone())).collect();
@@ -43,7 +54,7 @@ pub fn check_modules(graph: &LoadedGraph) -> Result<HProgram, Vec<ModuleDiagnost
     let mut c = Checker {
         files: &files, diagnostic_files: Vec::new(), current_module: 0,
         sigs: Vec::new(), fn_names: declarations.iter().map(|(_, f)| f.name.clone()).collect(),
-        grew: false, fn_index: HashMap::new(), type_ids: HashMap::new(),
+        grew: false, fn_index: HashMap::new(), qualified_functions: HashMap::new(), type_ids: HashMap::new(),
         ctors: HashMap::new(), type_names: Vec::new(), type_drop: Vec::new(),
         type_sum: Vec::new(), types: Vec::new(), map_keys: Vec::new(), diags: Vec::new(),
     };
@@ -107,6 +118,7 @@ pub fn check_modules(graph: &LoadedGraph) -> Result<HProgram, Vec<ModuleDiagnost
             if c.current_module != module || i == 0 {
                 c.current_module = module;
                 c.fn_index.clone_from(&scopes[module]);
+                c.qualified_functions.clone_from(&qualified[module]);
                 c.type_ids.clone_from(&type_scopes[module]);
                 c.ctors.clone_from(&ctor_scopes[module]);
             }

@@ -25,20 +25,7 @@ impl Checker<'_> {
             return self.call_param(cx, f, &args, span);
         }
         if let Some(&idx) = self.fn_index.get(name) {
-            let params: Vec<Ty> = self.sigs[idx].params.iter().map(|(_, t)| t.clone()).collect();
-            if args.len() != params.len() {
-                let s = if params.len() == 1 { "" } else { "s" };
-                self.err(span, format!("`{name}` takes {} argument{s}, but {} {} given", params.len(), args.len(), if args.len() == 1 { "was" } else { "were" }), "");
-                for a in args {
-                    self.expr(cx, a, None);
-                }
-                return err;
-            }
-            let mut hargs = Vec::new();
-            for (i, (a, p)) in args.iter().zip(&params).enumerate() {
-                hargs.push(self.arg_for(cx, a, p, || format!("argument {} of `{name}`", i + 1)));
-            }
-            return (HExprKind::Call(idx, hargs), self.call_ty(idx));
+            return self.call_resolved(cx, idx, name, &args, span);
         }
         if name == "panic" {
             if args.len() != 1 {
@@ -81,8 +68,38 @@ impl Checker<'_> {
         err
     }
 
+    fn call_resolved(&mut self, cx: &mut FnCx, idx: usize, name: &str, args: &[&Expr], span: Span) -> (HExprKind, Ty) {
+        let err = (HExprKind::Int(0), Ty::Error);
+            let params: Vec<Ty> = self.sigs[idx].params.iter().map(|(_, t)| t.clone()).collect();
+            if args.len() != params.len() {
+                let s = if params.len() == 1 { "" } else { "s" };
+                self.err(span, format!("`{name}` takes {} argument{s}, but {} {} given", params.len(), args.len(), if args.len() == 1 { "was" } else { "were" }), "");
+                for a in args {
+                    self.expr(cx, a, None);
+                }
+                return err;
+            }
+            let mut hargs = Vec::new();
+            for (i, (a, p)) in args.iter().zip(&params).enumerate() {
+                hargs.push(self.arg_for(cx, a, p, || format!("argument {} of `{name}`", i + 1)));
+            }
+            (HExprKind::Call(idx, hargs), self.call_ty(idx))
+    }
+
     pub(crate) fn method(&mut self, cx: &mut FnCx, recv: &Expr, name: &str, name_span: Span, args: &[Expr], span: Span) -> (HExprKind, Ty) {
         let err = (HExprKind::Int(0), Ty::Error);
+        if let ExprKind::Name(alias) = &recv.kind {
+            if self.lookup(cx, alias).is_none() {
+                if let Some(exports) = self.qualified_functions.get(alias) {
+                    if let Some(&idx) = exports.get(name) {
+                        let args: Vec<_> = args.iter().collect();
+                        return self.call_resolved(cx, idx, &format!("{alias}.{name}"), &args, span);
+                    }
+                    self.err(name_span, format!("module `{alias}` has no exported function `{name}`"), "");
+                    return err;
+                }
+            }
+        }
         if matches!(name, "push" | "pop") && Self::is_place(recv) {
             if let Some(result) = self.push_pop(cx, recv, name, args, span) {
                 return result;
