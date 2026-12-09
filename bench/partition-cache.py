@@ -17,6 +17,10 @@ subprocess.run(["cargo", "build", "--release", "-p", "fastc"], cwd=repo, check=T
 fastc = repo / "target/release/fastc"
 env = {k: v for k, v in os.environ.items() if not k.startswith("FASTC_")}
 env["FASTC_STRICT"] = "1"
+if os.environ.get("FASTC_TIMING_FILE"):
+    timing = Path(os.environ["FASTC_TIMING_FILE"]).resolve()
+    timing.parent.mkdir(parents=True, exist_ok=True)
+    env["FASTC_TIMING_FILE"] = str(timing)
 results = []
 for n in (10, 50, 100, 200):
     for partitioned in (False, True):
@@ -48,6 +52,7 @@ for n in (10, 50, 100, 200):
                 cmd.append("--partitioned")
             expected = n * (n - 1) // 2 + n * args.functions * (args.functions - 1) // 2
             def build():
+                offset = timing.stat().st_size if env.get("FASTC_TIMING_FILE") and timing.exists() else 0
                 metrics = root / "metrics"
                 start = time.perf_counter_ns()
                 subprocess.run(["/usr/bin/time", "-f", "%e %U %S %M", "-o", str(metrics),
@@ -55,7 +60,18 @@ for n in (10, 50, 100, 200):
                 elapsed = (time.perf_counter_ns() - start) / 1e9
                 assert subprocess.check_output([app]) == f"{expected}\n".encode()
                 _, user, system, rss = map(float, metrics.read_text().split())
-                return dict(wall_s=elapsed, cpu_s=user+system, peak_rss_kib=rss)
+                sample = dict(wall_s=elapsed, cpu_s=user+system, peak_rss_kib=rss)
+                if env.get("FASTC_TIMING_FILE"):
+                    with timing.open() as trace:
+                        trace.seek(offset)
+                        phases = {}
+                        for line in trace:
+                            _, phase, us = line.strip().split("\t")
+                            phases[phase] = phases.get(phase, 0) + int(us)
+                    if partitioned and "partition_graph_load" not in phases:
+                        raise RuntimeError("missing partition graph timing")
+                    sample["phases_us"] = phases
+                return sample
             def objects():
                 return len(list((root / "cache/partition-object-v1").glob("*/artifact")))
             subprocess.run([str(fastc), "check-modules", str(root), "main.fc"],
@@ -88,5 +104,5 @@ for n in (10, 50, 100, 200):
                   "warm", statistics.median(x["wall_s"] for x in warm),
                   "edit", statistics.median(x["wall_s"] for x in edits), flush=True)
 out = repo / "target/partition-cache-results.json"
-out.write_text(json.dumps(dict(cc=env.get("CC", "cc"), results=results), indent=2))
+out.write_text(json.dumps(dict(cc=env.get("CC", "cc"), functions_per_module=args.functions, results=results), indent=2))
 print(out)
