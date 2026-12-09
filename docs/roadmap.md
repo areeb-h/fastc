@@ -394,3 +394,7 @@ The [concurrency contract](concurrency-contract.md) establishes a unified source
 ### M10.20 — Generalized ABI and execution interfaces
 
 Typed-error partition fixture validated at 6d822a0: GCC and Clang module suites 9/9 each and independent native linking one each; preceding development gate 101 passed. Execution-effect inference at 7a61089 (102 unit tests), scalar execution exports at e48cded (103), and generalized function exports at f40fb3f (104) passed development gates. Generalized exports remain graph-local and reject exported type declarations and unspecialized callable parameters. Stable nominal declaration mapping is implemented pending validation; it is not a layout fingerprint or native symbol change. Next encode reachable type layouts and ordered error ABI, then verify generic specialization ownership. Release gate remains outstanding.
+
+### M10.21 — Concrete specialization across partitions
+
+Canonical interface encoding validated at 763bb2b (106 unit tests). At be37796, concrete higher-order specializations with scalar and string captures passed the development gate (106), GCC and Clang module suites (10 each), and independent linking (one each): 128 successful executions. Template ownership is checked; specialization instance numbering remains graph-dependent. Exact generated-source cache keys remain authoritative. Do not substitute semantic interface keys for native cache keys until specialization dependencies, nominal layouts and execution contracts are fully represented. Full release certification remains pending.
