@@ -151,6 +151,12 @@ fn cmd_run(args: &[String]) -> i32 {
         Ok(x) => x,
         Err(code) => return code,
     };
+    if let Some(result) = module_cli::automatic(&path, &src) {
+        return match result.and_then(|c| executable_cache::get_or_build(&c, mode)) {
+            Ok(bin) => exec(&bin, &prog_args),
+            Err(code) => code,
+        };
+    }
     // The cache key is the generated C itself (plus everything that turns it
     // into a binary), so a changed compiler can never reuse a stale binary.
     let started = std::time::Instant::now();
@@ -403,6 +409,9 @@ fn report(sf: &SourceFile, diags: &[fastc_syntax::Diagnostic]) {
 }
 
 fn compile(path: &str, src: &str, mode: Mode, out: &Path) -> Result<(), i32> {
+    if let Some(result) = module_cli::automatic(path, src) {
+        return build_c(&result?, mode, out);
+    }
     let sf = SourceFile::new(path, src);
     let prog = match front_end(&sf) {
         Ok(p) => p,
