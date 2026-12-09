@@ -20,7 +20,7 @@ pub(super) fn acquire(artifact: &Path) -> io::Result<fs::File> {
     }
     let file = opts.open(&path)?;
     validate_path(&path, false)?;
-    file.lock()?;
+    wait_for_lock(&file, std::time::Duration::from_secs(120))?;
     Ok(file)
 }
 
@@ -34,4 +34,38 @@ pub(super) fn publish_source(path: &Path, bytes: &[u8]) -> io::Result<()> {
             "cached generated source differs from expected bytes"));
     }
     write_atomic(path, bytes)
+}
+
+fn wait_for_lock(file: &fs::File, budget: std::time::Duration) -> io::Result<()> {
+    use std::fs::TryLockError;
+    use std::time::{Duration, Instant};
+    let start = Instant::now();
+    let mut delay = Duration::from_millis(1);
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(()),
+            Err(TryLockError::WouldBlock) => {},
+            Err(TryLockError::Error(e)) => return Err(e),
+        }
+        let remaining = budget.saturating_sub(start.elapsed());
+        if remaining.is_zero() {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "native artifact lock deadline exceeded"));
+        }
+        std::thread::sleep(delay.min(remaining));
+        delay = (delay * 2).min(Duration::from_millis(32));
+    }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn lock_contention_has_deadline_and_recovers() {
+    use std::time::Duration;
+    let stage = super::NativeStage::new(&std::env::temp_dir()).unwrap();
+    let path = stage.path.join("lock");
+    let first = fs::File::create(&path).unwrap();
+    let second = fs::OpenOptions::new().read(true).write(true).open(&path).unwrap();
+    first.lock().unwrap();
+    assert_eq!(wait_for_lock(&second, Duration::ZERO).unwrap_err().kind(), io::ErrorKind::TimedOut);
+    drop(first);
+    wait_for_lock(&second, Duration::ZERO).unwrap();
 }
