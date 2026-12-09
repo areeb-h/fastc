@@ -50,6 +50,7 @@ usage:
   fastc check <file> [--json|--json-v1]           type-check without compiling
   fastc check-modules <root> <entry>    experimental local module check
   fastc explain-modules <root> <entry>  experimental module graph C output
+  fastc build-modules <root> <entry> -o <out> [--debug]  experimental native build
   fastc fmt <file>… [--check]           format in place (or just check)
   fastc explain-c <file>                print the generated C
   fastc version
@@ -91,6 +92,7 @@ fn main() {
         "check" => cmd_check(rest),
         "check-modules" => module_cli::check(rest),
         "explain-modules" => module_cli::explain(rest),
+        "build-modules" => module_cli::build(rest),
         "fmt" => cmd_fmt(rest),
         "explain-c" => cmd_explain(rest),
         "version" | "--version" | "-V" => {
