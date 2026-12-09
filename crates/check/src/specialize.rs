@@ -42,21 +42,30 @@ pub(crate) fn run(fns: Vec<HFn>) -> Result<Vec<HFn>, usize> {
             s.compile(i, &Env::new())?;
         }
     }
-    // Assign native instance numbers by specialization key rather than discovery
-    // order. HIR calls use vector indices, which remain unchanged.
+    // Stable numeric labels for unchanged keys, even when other copies are
+    // inserted. Resolve collisions deterministically within each template.
+    // Exact keys still determine specialization equality.
     let mut copies: Vec<_> = s.copies.into_iter().collect();
     copies.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-    let mut previous = None;
-    let mut instance = 0;
-    for ((template, _), index) in copies {
-        if previous != Some(template) {
-            previous = Some(template);
-            instance = 0;
+    let mut used = std::collections::HashSet::new();
+    for ((template, key), index) in copies {
+        let mut instance = instance_label(&key);
+        while !used.insert((template, instance)) {
+            instance = instance.wrapping_add(1).max(1);
         }
-        instance += 1;
         s.fns[index].instance = instance;
     }
     Ok(s.fns)
+}
+
+// Fixed FNV-1a, independent of randomized HashMap state. Use 32 bits so
+// labels agree on 32- and 64-bit hosts. Zero is reserved for templates.
+fn instance_label(key: &str) -> usize {
+    let mut h = 2166136261u32;
+    for b in key.bytes() {
+        h = (h ^ u32::from(b)).wrapping_mul(16777619);
+    }
+    h.max(1) as usize
 }
 
 struct Spec {
