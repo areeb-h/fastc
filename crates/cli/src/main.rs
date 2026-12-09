@@ -153,7 +153,7 @@ fn cmd_run(args: &[String]) -> i32 {
     };
     let parsed = fastc_syntax::parser::parse_module(&src);
     if has_modules(&parsed) {
-        let result = module_cli::automatic(&path, &src, parsed).expect("module entry");
+        let result = module_cli::automatic_cached(&path, &src, parsed).expect("module entry");
         return match result.and_then(|c| executable_cache::get_or_build(&c, mode)) {
             Ok(bin) => exec(&bin, &prog_args),
             Err(code) => code,
