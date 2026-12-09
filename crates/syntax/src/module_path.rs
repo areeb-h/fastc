@@ -29,6 +29,7 @@ impl ModulePath {
             if !bytes.next().is_some_and(|b| b == b'_' || b.is_ascii_alphabetic())
                 || !bytes.all(|b| b == b'_' || b.is_ascii_alphanumeric())
                 || crate::lexer::keyword(segment).is_some()
+                || matches!(segment, "import" | "export")
             {
                 return Err(PathError::InvalidSegment);
             }
@@ -67,7 +68,7 @@ mod tests {
     #[test]
     fn reject_invalid_and_unbounded_paths() {
         for name in ["", ".", "..", "a..b", ".a", "a.", "/a", "a/b", "a\\b",
-            "C:a", "a.2b", "a.fn", "a.é", "a\0b"] {
+            "C:a", "a.2b", "a.fn", "a.import", "a.export", "a.é", "a\0b"] {
             assert!(ModulePath::parse(name).is_err(), "{name:?}");
         }
         assert_eq!(ModulePath::parse(&"a.".repeat(64)), Err(PathError::TooLong));
