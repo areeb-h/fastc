@@ -40,12 +40,14 @@ fn main() {
 }
 "#).unwrap();
     let expected = b"[1, 2, 3, 4] [1, 2, 3] [1, 2, 3]\n[] [9223372036854775807] [4, 5] [4, 5]\n3000\n";
-    for mode in ["0", "1"] {
+    for mode in ["0", "1", "default"] {
         for debug in [false, true] {
             let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastc"));
             cmd.arg("run").arg(&source);
             if debug { cmd.arg("--debug"); }
-            let output = cmd.env("FASTC_OWNERSHIP_TRANSFER", mode)
+            if mode == "default" { cmd.env_remove("FASTC_OWNERSHIP_TRANSFER"); }
+            else { cmd.env("FASTC_OWNERSHIP_TRANSFER", mode); }
+            let output = cmd.env("FASTC_STRING_MATCH", "0")
                 .env("FASTC_PIPELINE_LAYOUT", "0")
                 .env("FASTC_SYMBOLIC", "0")
                 .env("FASTC_STRICT", "1")
@@ -56,6 +58,18 @@ fn main() {
             assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
         }
     }
+    let emit = |mode: Option<&str>| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastc"));
+        cmd.arg("explain-c").arg(&source)
+            .env("FASTC_STRING_MATCH", "0").env("FASTC_PIPELINE_LAYOUT", "0");
+        if let Some(mode) = mode { cmd.env("FASTC_OWNERSHIP_TRANSFER", mode); }
+        else { cmd.env_remove("FASTC_OWNERSHIP_TRANSFER"); }
+        let out = cmd.output().unwrap();
+        assert!(out.status.success());
+        out.stdout
+    };
+    assert_eq!(emit(None), emit(Some("1")));
+    assert_ne!(emit(None), emit(Some("0")));
     let bad = Command::new(env!("CARGO_BIN_EXE_fastc"))
         .arg("explain-c").arg(&source)
         .env("FASTC_OWNERSHIP_TRANSFER", "invalid").output().unwrap();
