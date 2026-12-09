@@ -28,6 +28,45 @@ impl Anon {
     }
 }
 
+// Versioned prefix encoding: sequences carry arity and nominal references
+// carry graph-local IDs. No dependence on Rust Debug formatting.
+fn abi_key(t: &Ty) -> String {
+    fn encode(t: &Ty, out: &mut String) {
+        match t {
+            Ty::Int => out.push('i'),
+            Ty::Float => out.push('f'),
+            Ty::Bool => out.push('b'),
+            Ty::Str => out.push('s'),
+            Ty::Unit => out.push('u'),
+            Ty::Fixed(w) => { let _ = write!(out, "w{};", w.name()); }
+            Ty::Record(r) | Ty::Sum(r) => {
+                let tag = if matches!(t, Ty::Record(_)) { 'r' } else { 'v' };
+                let _ = write!(out, "{tag}{};", r.id);
+            }
+            Ty::Array(e) | Ty::Opt(e) => {
+                out.push(if matches!(t, Ty::Array(_)) { 'a' } else { 'o' });
+                encode(e, out);
+            }
+            Ty::Map(k, v) => { out.push('m'); encode(k, out); encode(v, out); }
+            Ty::Tuple(ts) | Ty::Errs(ts) => {
+                let tag = if matches!(t, Ty::Tuple(_)) { 't' } else { 'e' };
+                let _ = write!(out, "{tag}{};", ts.len());
+                for ty in ts { encode(ty, out); }
+            }
+            Ty::Fail(ok, errs) | Ty::Fn(errs, ok) => {
+                let tag = if matches!(t, Ty::Fail(..)) { 'x' } else { 'p' };
+                let _ = write!(out, "{tag}{};", errs.len());
+                encode(ok, out);
+                for ty in errs { encode(ty, out); }
+            }
+            Ty::Error => out.push('z'),
+        }
+    }
+    let mut out = String::from("v1;");
+    encode(t, &mut out);
+    out
+}
+
 /// The parts of a value, as (type, C path).
 type Parts = Vec<(Ty, String)>;
 
@@ -50,7 +89,7 @@ impl Gen<'_> {
         if self.anon.borrow().canonical {
             // Exact, reversible encoding, not a truncated hash. The HIR
             // nominal IDs are graph-local; cache manifests include emitted C.
-            let key = format!("{t:?}");
+            let key = abi_key(t);
             let encoded: String = key.bytes().map(|b| format!("{b:02x}")).collect();
             format!("{kind}_{encoded}")
         } else {
