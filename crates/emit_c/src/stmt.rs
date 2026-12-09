@@ -106,6 +106,10 @@ impl Gen<'_> {
         self.out.push('\n');
     }
 
+    // Integer arrays grow geometrically from capacity four. Bounding the
+    // positive count by SIZE_MAX / 16 leaves room for rounding capacity
+    // upward and for eight-byte elements, including on 32-bit targets.
+    // Rejecting the proof retains the original allocation and failure path.
     fn virtual_range_region(&mut self, stmts: &[HStmt], proof: fastc_check::semantic::VirtualRange) {
         let [decl, producer, consumer] = stmts else { unreachable!() };
         let HStmtKind::Let { local, value } = &decl.kind else { unreachable!() };
