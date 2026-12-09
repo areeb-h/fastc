@@ -16,7 +16,7 @@ pub enum LoadError {
     OutsideRoot(PathBuf),
     NotFile(PathBuf),
     Budget,
-    Syntax { path: PathBuf, diagnostics: Vec<Diagnostic> },
+    Syntax { path: PathBuf, source: String, diagnostics: Vec<Diagnostic> },
     Import { path: PathBuf, span: Span, cause: Box<LoadError> },
     Graph(GraphError),
 }
@@ -55,7 +55,7 @@ fn read_module(path: PathBuf, remaining: &mut usize) -> Result<LoadedModule, Loa
     let source = String::from_utf8(bytes).map_err(|e| io_error(io::Error::new(io::ErrorKind::InvalidData, e)))?;
     let (program, declarations, diagnostics) = parse_module(&source);
     if !diagnostics.is_empty() {
-        return Err(LoadError::Syntax { path, diagnostics });
+        return Err(LoadError::Syntax { path, source, diagnostics });
     }
     Ok(LoadedModule { path, source, program, declarations, dependencies: Vec::new() })
 }
