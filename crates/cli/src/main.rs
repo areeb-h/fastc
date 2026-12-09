@@ -556,7 +556,8 @@ fn runtime_cflags(mode: Mode) -> Vec<&'static str> {
     cflags(mode).into_iter().filter(|flag| !matches!(*flag,
         "-DFC_SYMBOLIC" | "-DFC_PREDICATE" | "-DFC_SIMD" |
         "-DFC_SIMD_WIDE" | "-DFC_SIMD_MAX" | "-DFC_SIMD_MASK" |
-        "-DFC_SIMD_UNROLL" | "-DFC_SIMD_NARROW" | "-DFC_SIMD_DIRECT_TUNE"
+        "-DFC_SIMD_UNROLL" | "-DFC_SIMD_NARROW" | "-DFC_SIMD_DIRECT_TUNE" |
+        "-DFC_PIPELINE_LAYOUT"
     )).collect()
 }
 
@@ -570,7 +571,7 @@ mod runtime_flag_tests {
     fn runtime_does_not_depend_on_generated_code_flags() {
         for (path, source) in RUNTIME {
             for flag in [
-                "FC_SYMBOLIC", "FC_PREDICATE", "FC_SIMD",
+                "FC_SYMBOLIC", "FC_PREDICATE", "FC_SIMD", "FC_PIPELINE_LAYOUT",
             ] {
                 assert!(!source.contains(flag),
                     "{path} depends on {flag}; revisit runtime cache isolation");
