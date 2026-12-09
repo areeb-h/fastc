@@ -125,7 +125,7 @@ impl Gen<'_> {
             HExprKind::IfElse(c, a, b) => self.if_else(&e.ty, c, a, b),
             HExprKind::Call(idx, args) => {
                 if self.string_match && args.len() == 1
-                    && string_match::read_only_chain(self.prog, *idx)
+                    && self.read_only_views.get(*idx).copied().unwrap_or(false)
                 {
                     if let Some(view) = self.classifier_slice_view(&args[0]) {
                         let call = format!("{}({view})", fn_name(&self.prog.fns[*idx]));
