@@ -458,3 +458,7 @@ User validation at 1ac3a34: 122 development tests, 32 module integration tests, 
 ### M10.31 — Checked source continuation validation
 
 User validation at 28a2d33: 124 development tests, 32 module integration tests, four scheduler executions and one generated-C integration test passed (161 test executions). Generated C tested with GCC and Clang optimized and ASan/UBSan. Source timer marker remains research-only. Next acceptance boundary: managed frame values with initialization tracking and exactly-once cleanup, including cancellation before and after suspension. No production suspension or release certification yet.
+
+### M10.32 — Managed string continuation validation
+
+At c64704e the user passed the generated native continuation regression (GCC/Clang optimized and ASan/UBSan, integer and managed fixtures) and 32 module integration tests. Earlier in this batch 125 development tests and four scheduler executions passed. Managed fixture initializes the runtime tracker and finishes with leak checking; covers aliasing, completion, cancellation before execution and during suspension. Integration fixes: enumerated locals for Clippy, GNU C11 runtime dialect, subprocess diagnostics, runtime allocator initialization. Research-only; collection ownership, precise liveness, automatic destructor registration, production suspension and full release validation remain outstanding.
