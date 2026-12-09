@@ -87,8 +87,8 @@ pub fn emit_partitions(prog: &HProgram, src_path: &str, options: EmitOptions,
         || owners.iter().any(|&owner| owner >= count) || prog.main >= owners.len() {
         return None;
     }
-    // Restrict signatures to supported native layouts. Generic specialization
-    // ownership is still outside the experimental cross-unit ABI.
+    // Restrict emitted signatures to supported native layouts. Generic templates
+    // are never emitted; specialized copies must share their template owner.
     fn supported(t: &Ty) -> bool {
         match t {
             Ty::Int | Ty::Fixed(_) | Ty::Float | Ty::Bool | Ty::Unit | Ty::Str => true,
@@ -104,7 +104,14 @@ pub fn emit_partitions(prog: &HProgram, src_path: &str, options: EmitOptions,
         v.fields.iter().any(|(_, ty)| !supported(ty)))) {
         return None;
     }
-    if prog.fns.iter().any(|f| f.instance != 0 || f.is_generic() || f.errs.as_ref().is_some_and(|es| es.iter().any(|e| !supported(e)))
+    let templates: HashMap<_, _> = prog.fns.iter().enumerate()
+        .filter(|(_, f)| f.instance == 0 && f.is_generic())
+        .map(|(i, f)| (f.name.as_str(), owners[i])).collect();
+    if prog.fns.iter().enumerate().any(|(i, f)| f.instance != 0 &&
+        (f.is_generic() || templates.get(f.name.as_str()) != Some(&owners[i]))) {
+        return None;
+    }
+    if prog.fns.iter().filter(|f| !f.is_generic()).any(|f| f.errs.as_ref().is_some_and(|es| es.iter().any(|e| !supported(e)))
         || !supported(&f.ret) || f.params.iter().any(|&p| !supported(&f.locals[p].ty))) {
         return None;
     }
