@@ -14,6 +14,7 @@ use std::process::{exit, Command};
 use std::{env, fs};
 
 use fastc_syntax::{fmt, parse, SourceFile};
+mod module_cli;
 
 // Opt-in timing records go to a separate file, never program output.
 fn timing(phase: &str, start: std::time::Instant) {
@@ -47,6 +48,7 @@ usage:
   fastc run <file> [--debug] [args…]   compile (cached) and run
   fastc build <file> [-o out] [--debug] compile to a native binary
   fastc check <file> [--json|--json-v1]           type-check without compiling
+  fastc check-modules <root> <entry>    experimental local module check
   fastc fmt <file>… [--check]           format in place (or just check)
   fastc explain-c <file>                print the generated C
   fastc version
@@ -86,6 +88,7 @@ fn main() {
         "run" => cmd_run(rest),
         "build" => cmd_build(rest),
         "check" => cmd_check(rest),
+        "check-modules" => module_cli::check(rest),
         "fmt" => cmd_fmt(rest),
         "explain-c" => cmd_explain(rest),
         "version" | "--version" | "-V" => {
