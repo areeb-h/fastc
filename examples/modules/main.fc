@@ -1,0 +1,7 @@
+import math
+import reports
+
+fn main() {
+    total = math.square(12)
+    reports.show(total)
+}
