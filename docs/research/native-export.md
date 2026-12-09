@@ -1,0 +1,3 @@
+# Restricted compiler-generated native export
+
+The emitter library now exposes an experimental classifier export API. It recomputes the existing HIR read-only decision on the same program it emits, rejects unknown or ambiguous names, and generates a versioned ASCII buffer-to-int64 wrapper. No source hash substitutes for the structural proof. The existing proof covers only literal classifiers and bounded forwarding chains. No CLI or production integration yet. Foreign pointer validity, disjoint output, runtime lifecycle and single-threaded execution remain caller obligations. Generated C compilation, sanitizer checks, symbol inspection and differential benchmarks are deferred. No arbitrary byte-array borrowing or general FFI is claimed.

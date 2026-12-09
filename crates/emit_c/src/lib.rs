@@ -13,6 +13,8 @@
 //! preceded by `#line`, and runtime checks carry their statement's .fc line.
 
 mod anon;
+mod native_export;
+pub use native_export::{emit_classifier_export, ExportError};
 mod bounds;
 mod c;
 mod each;
