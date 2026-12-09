@@ -58,3 +58,43 @@ mod tests {
         assert_eq!(indices.index(id(2, DefinitionKind::Function, 0)), None);
     }
 }
+
+/// Materialize only names visible in a module, retaining global dense indices.
+/// Qualified names and sum constructors need separate resolution.
+pub(crate) fn visible_indices(
+    indices: &ModuleIndices,
+    scope: &fastc_syntax::module_symbols::ModuleSymbols,
+    kind: DefinitionKind,
+) -> Option<std::collections::HashMap<String, usize>> {
+    use fastc_syntax::module_symbols::Binding;
+    let mut result = std::collections::HashMap::new();
+    for (name, id) in scope.local.iter().map(|(n, id)| (n, *id))
+        .chain(scope.imports.iter().filter_map(|(n, binding)| match binding {
+            Binding::Definition(id) => Some((n, *id)),
+            Binding::Module(_) => None,
+        }))
+    {
+        if id.kind == kind && result.insert(name.clone(), indices.index(id)?).is_some() {
+            return None;
+        }
+    }
+    Some(result)
+}
+
+#[cfg(test)]
+#[test]
+fn visible_indices_do_not_include_module_names_or_other_kinds() {
+    use fastc_syntax::module_symbols::{Binding, ModuleSymbols};
+    let indices = ModuleIndices { functions: vec![(0, 1), (1, 1)], types: vec![(1, 1), (2, 0)] };
+    let mut scope = ModuleSymbols::default();
+    scope.local.insert("local".into(), DefinitionId { module: 0, kind: DefinitionKind::Function, index: 0 });
+    scope.local.insert("Record".into(), DefinitionId { module: 0, kind: DefinitionKind::Type, index: 0 });
+    scope.imports.insert("remote".into(), Binding::Definition(DefinitionId { module: 1, kind: DefinitionKind::Function, index: 0 }));
+    scope.imports.insert("other".into(), Binding::Module(1));
+    let names = visible_indices(&indices, &scope, DefinitionKind::Function).unwrap();
+    assert_eq!(names.len(), 2);
+    assert_eq!(names.get("local"), Some(&0));
+    assert_eq!(names.get("remote"), Some(&1));
+    assert!(!names.contains_key("other"));
+    assert!(!names.contains_key("Record"));
+}
