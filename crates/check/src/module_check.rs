@@ -205,8 +205,22 @@ pub fn scalar_exports(graph: &LoadedGraph, program: &HProgram, module: usize)
     }
     let tables = module_symbols::resolve(graph).ok()?;
     let indices = ModuleIndices::new(graph, 1)?;
+    exports_from_facts(program, &tables.get(module)?.exports, &indices, &facts)
+}
+
+pub(crate) fn all_function_exports(graph: &LoadedGraph, program: &HProgram,
+    seeds: &[crate::effects::ExecutionEffects]) -> Option<Vec<Option<Vec<FunctionExport>>>> {
+    let tables = module_symbols::resolve(graph).ok()?;
+    let indices = ModuleIndices::new(graph, 1)?;
+    let facts = crate::effects::execution_effects(program, seeds)?;
+    Some(tables.iter().map(|table| exports_from_facts(program, &table.exports, &indices, &facts)).collect())
+}
+
+fn exports_from_facts(program: &HProgram,
+    symbols: &std::collections::BTreeMap<String, module_symbols::DefinitionId>,
+    indices: &ModuleIndices, facts: &[crate::effects::ExecutionEffects]) -> Option<Vec<FunctionExport>> {
     let mut exports = Vec::new();
-    for (name, id) in &tables.get(module)?.exports {
+    for (name, id) in symbols {
         if id.kind != DefinitionKind::Function { return None; }
         let f = program.fns.get(indices.index(*id)?)?;
         if f.errs.is_some() || f.is_generic() || !scalar(&f.ret) { return None; }
