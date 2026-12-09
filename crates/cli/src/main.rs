@@ -67,8 +67,8 @@ FASTC_STRICT=1 (compile generated C with -Wall -Wextra -Werror),
 FASTC_OPT_PROFILE=auto|canonical (default auto; canonical disables optional transformations and rejects explicit enables).
 FASTC_SYMBOLIC=0 (disable guarded symbolic reductions; default on).
 FASTC_PREDICATE=0 (disable guarded predicated bounded reductions; requires symbolic mode; default on).
-FASTC_SIMD=1 (experimental explicit vector reductions; requires symbolic mode; default off).
-FASTC_SIMD_WIDE=1 (experimental CPU-dispatched AVX2; requires SIMD and symbolic mode; default off).
+FASTC_SIMD=0 (disable guarded vector reductions; requires symbolic mode; default on).
+FASTC_SIMD_WIDE=0 (disable CPU-dispatched AVX2; requires SIMD and symbolic mode; default on).
 FASTC_SIMD_MAX=1 (experimental CPU-dispatched AVX-512; requires wide SIMD; default off).
 FASTC_SIMD_MASK=1 (experimental proof-driven vector mask elision; requires SIMD; default off).
 FASTC_SIMD_UNROLL=1 (experimental independent wide vector accumulators; requires wide SIMD; default off).
@@ -567,8 +567,8 @@ fn cflags(mode: Mode) -> Vec<&'static str> {
     }
     if optimization_flag("FASTC_SYMBOLIC", true) { f.push("-DFC_SYMBOLIC"); }
     if optimization_flag("FASTC_PREDICATE", true) { f.push("-DFC_PREDICATE"); }
-    if optimization_flag("FASTC_SIMD", false) { f.push("-DFC_SIMD"); }
-    if optimization_flag("FASTC_SIMD_WIDE", false) { f.push("-DFC_SIMD_WIDE"); }
+    if optimization_flag("FASTC_SIMD", true) { f.push("-DFC_SIMD"); }
+    if optimization_flag("FASTC_SIMD_WIDE", true) { f.push("-DFC_SIMD_WIDE"); }
     if optimization_flag("FASTC_SIMD_MAX", false) { f.push("-DFC_SIMD_MAX"); }
     if optimization_flag("FASTC_SIMD_MASK", false) { f.push("-DFC_SIMD_MASK"); }
     if optimization_flag("FASTC_SIMD_UNROLL", false) { f.push("-DFC_SIMD_UNROLL"); }
