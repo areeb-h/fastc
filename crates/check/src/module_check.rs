@@ -170,7 +170,18 @@ pub fn check_modules(graph: &LoadedGraph) -> Result<HProgram, Vec<ModuleDiagnost
             }
         }
         match specialize::run(fns) {
-            Ok(result) => return Ok(HProgram { fns: result, types: c.types, main }),
+            Ok(result) => {
+                let program = HProgram { fns: result, types: c.types, main };
+                let mut sync = vec![false; program.fns.len()];
+                for (i, (_, f)) in declarations.iter().enumerate() { sync[i] = f.synchronous; }
+                let seeds = vec![effects::ExecutionEffects::default(); program.fns.len()];
+                let violations = effects::suspension_contract_violations(&program, &seeds, &sync).unwrap();
+                if violations.is_empty() { return Ok(program); }
+                return Err(violations.into_iter().map(|i| ModuleDiagnostic {
+                    module: declarations[i].0,
+                    diagnostic: Diagnostic::new(declarations[i].1.name_span, "sync function may suspend"),
+                }).collect());
+            }
             Err(i) => {
                 let (module, f) = declarations[i];
                 c.current_module = module;
