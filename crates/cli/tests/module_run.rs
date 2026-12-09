@@ -535,3 +535,36 @@ fn partitioned_entry_error_layout_reuses_dependency() {
     }
     fs::remove_dir_all(root).unwrap();
 }
+
+
+#[cfg(feature = "research-controls")]
+#[test]
+fn partitioned_semantic_history_lifecycle() {
+    let root = std::env::temp_dir().join(format!("fastc-semantic-history-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("main.fc"), "import data\nfn main() { print(data.value()) }\n").unwrap();
+    let binary = root.join("app");
+    for (source, expected, advisory) in [
+        ("export fn value() -> int = 42\n", b"42\n".as_slice(), None),
+        ("export fn value() -> int = 43\n", b"43\n".as_slice(), Some("semantic advisory: 1 affected / 2 modules")),
+        ("export fn value() -> int {\n print(1)\n return 43\n}\n", b"1\n43\n".as_slice(), Some("semantic advisory: 2 affected / 2 modules")),
+    ] {
+        fs::write(root.join("data.fc"), source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_fastc"))
+            .args(["build-modules", root.to_str().unwrap(), "main.fc", "-o"])
+            .arg(&binary).arg("--partitioned")
+            .env("FASTC_CACHE", root.join("cache")).env("FASTC_STRICT", "1")
+            .env("FASTC_TIMING_FILE", root.join("timing.tsv")).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if let Some(message) = advisory { assert!(stderr.contains(message), "{stderr}"); }
+        else { assert!(!stderr.contains("semantic advisory:"), "{stderr}"); }
+        let run = Command::new(&binary).output().unwrap();
+        assert!(run.status.success(), "{run:?}");
+        assert_eq!(run.stdout, expected);
+        assert_eq!(fs::read_dir(root.join("cache/semantic-history-v1")).unwrap()
+            .filter(|e| e.as_ref().unwrap().path().is_dir()).count(), 1);
+        assert!(!root.join("cache/semantic-snapshot-v1").exists());
+    }
+    fs::remove_dir_all(root).unwrap();
+}
