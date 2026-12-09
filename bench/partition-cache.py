@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import statistics
+import time
 import subprocess
 import tempfile
 
@@ -35,16 +36,24 @@ for n in (10, 50, 100, 200):
             expected = n * (n - 1) // 2
             def build():
                 metrics = root / "metrics"
+                start = time.perf_counter_ns()
                 subprocess.run(["/usr/bin/time", "-f", "%e %U %S %M", "-o", str(metrics),
                                 *cmd], env=env, cwd=repo, check=True)
+                elapsed = (time.perf_counter_ns() - start) / 1e9
                 assert subprocess.check_output([app]) == f"{expected}\n".encode()
-                wall, user, system, rss = map(float, metrics.read_text().split())
-                return dict(wall_s=wall, cpu_s=user+system, peak_rss_kib=rss)
+                _, user, system, rss = map(float, metrics.read_text().split())
+                return dict(wall_s=elapsed, cpu_s=user+system, peak_rss_kib=rss)
             def objects():
                 return len(list((root / "cache/partition-object-v1").glob("*/artifact")))
             subprocess.run([str(fastc), "check-modules", str(root), "main.fc"],
                            env=env, cwd=repo, check=True)
+            cold_samples = []
+            for trial in range(3):
+                env["FASTC_CACHE"] = str(root / f"cold-{trial}")
+                cold_samples.append(build())
+            env["FASTC_CACHE"] = str(root / "cache")
             cold = build()
+            cold_samples.append(cold)
             before = objects()
             warm = [build() for _ in range(5)]
             edits = []
@@ -57,12 +66,12 @@ for n in (10, 50, 100, 200):
                 expected_units = n+1 if n+1 <= 16 else (n+8)//8
                 assert before == expected_units and after == before+5, (before, after)
             result = dict(modules=n+1, strategy="partitioned" if partitioned else "whole",
-                          cold=cold, warm=warm, edits=edits, objects_before=before,
+                          cold=cold, cold_samples=cold_samples, warm=warm, edits=edits, objects_before=before,
                           objects_after=after, binary_bytes=app.stat().st_size)
             results.append(result)
             (repo / "target/partition-cache-results.json").write_text(
                 json.dumps(dict(cc=env.get("CC", "cc"), results=results), indent=2))
-            print(n+1, result["strategy"], "cold", cold["wall_s"],
+            print(n+1, result["strategy"], "cold", statistics.median(x["wall_s"] for x in cold_samples),
                   "warm", statistics.median(x["wall_s"] for x in warm),
                   "edit", statistics.median(x["wall_s"] for x in edits), flush=True)
 out = repo / "target/partition-cache-results.json"
