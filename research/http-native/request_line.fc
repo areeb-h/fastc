@@ -1,0 +1,57 @@
+# Restricted ASCII HTTP/1.1 request-line experiment.
+# Input is a complete line including CRLF, not a socket buffer or body.
+# Method IDs are local to this experiment, zero means unsupported.
+type RequestLine(method: int, target_start: int, target_end: int)
+type LineError = TooLong | BadLine | UnsupportedMethod | UnsupportedVersion | UnsupportedTarget
+
+fn method(word: str) -> int = match word {
+    "GET" => 1
+    "HEAD" => 2
+    "POST" => 3
+    "PUT" => 4
+    "PATCH" => 5
+    "DELETE" => 6
+    "OPTIONS" => 7
+    "QUERY" => 8
+    _ => 0
+}
+
+fn target_byte(c: int) -> bool {
+    return (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or (c >= 48 and c <= 57) or c == 47 or c == 45 or c == 95 or c == 46 or c == 126
+}
+
+fn parse_line(src: str) -> RequestLine ! LineError {
+    n = src.byte_count()
+    if n > 8192 { return TooLong }
+    if n < 16 { return BadLine }
+    if src.byte_at(n - 2).to(int) != 13 or src.byte_at(n - 1).to(int) != 10 { return BadLine }
+    mut first = 0
+    while first < n - 2 {
+        c = src.byte_at(first).to(int)
+        if c == 32 { break }
+        if c < 65 or c > 90 { return UnsupportedMethod }
+        first += 1
+    }
+    if first == 0 or first >= n - 2 { return BadLine }
+    m = method(src[0..first])
+    if m == 0 { return UnsupportedMethod }
+    start = first + 1
+    if src.byte_at(start).to(int) != 47 { return UnsupportedTarget }
+    mut end = start
+    while end < n - 2 {
+        c = src.byte_at(end).to(int)
+        if c == 32 { break }
+        if not target_byte(c) { return UnsupportedTarget }
+        end += 1
+    }
+    if end >= n - 2 { return BadLine }
+    if n - 2 - (end + 1) != 8 { return UnsupportedVersion }
+    # All version bytes must be ASCII before slicing a UTF-8 string.
+    for i in end + 1..n - 2 {
+        if src.byte_at(i).to(int) > 127 { return UnsupportedVersion }
+    }
+    if src[end + 1..n - 2] != "HTTP/1.1" { return UnsupportedVersion }
+    return RequestLine(method: m, target_start: start, target_end: end)
+}
+
+fn main() {}
