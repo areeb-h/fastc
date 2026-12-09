@@ -407,7 +407,7 @@ fn periodic_dot_reference() {
     let c = fastc(&["explain-c", rel], true);
     assert!(c.status.success(), "{}", String::from_utf8_lossy(&c.stderr));
     let emitted = String::from_utf8_lossy(&c.stdout);
-    assert_eq!(emitted.matches("if (!fc_periodic_dot(").count(), 10);
+    assert_eq!(emitted.matches("SIZE_MAX / 16) || !fc_periodic_dot(").count(), 10);
     // All 20 virtual-array slots are declared null in the function scope.
     let slots: Vec<_> = emitted.lines().filter_map(|line| {
         line.trim().strip_prefix("FcArr *")?.strip_suffix(" = NULL;")
@@ -416,7 +416,7 @@ fn periodic_dot_reference() {
     // Every slot is released only after the last candidate, not at the
     // end of its guard. Both disabled and rejected paths own the arrays
     // until the original scope ends; accepted paths release NULL safely.
-    let last_guard = emitted.rfind("if (!fc_periodic_dot(").unwrap();
+    let last_guard = emitted.rfind("SIZE_MAX / 16) || !fc_periodic_dot(").unwrap();
     for slot in slots {
         let release = format!("fc_arr_release({slot});");
         assert_eq!(emitted.matches(&release).count(), 1);
