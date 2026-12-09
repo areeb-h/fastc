@@ -73,6 +73,18 @@ pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
                     initialized.insert(*local);
                     continue;
                 }
+                // A final-use alias can transfer its owning reference.
+                if let HExprKind::Local(id) = &value.kind {
+                    if (value.ty == Ty::Str || int_array(&value.ty))
+                        && initialized.contains(id) && !released.contains(id)
+                        && f.locals.get(*id)?.ty == value.ty
+                        && last_read.get(id) == Some(&statement) {
+                        writeln!(out, "    f->v{local} = f->v{id}; f->v{id} = NULL;").ok()?;
+                        released.insert(*id);
+                        initialized.insert(*local);
+                        continue;
+                    }
+                }
                 let value = match &value.kind {
                     HExprKind::Local(id) if int_array(&value.ty) && initialized.contains(id) && f.locals.get(*id)?.ty == value.ty => format!("fc_arr_retain(f->v{id})"),
                     HExprKind::Str(s) if value.ty == Ty::Str => {
@@ -240,14 +252,15 @@ mod tests {
             let c = emit_timer_task(&f, 0).unwrap();
             let step = c.split("void generated_step").nth(1).unwrap();
             let before = step.split("fc_task_suspend").next().unwrap();
-            assert!(before.contains(&format!("{release}(f->v0); f->v0 = NULL;")));
+            assert!(before.contains("f->v1 = f->v0; f->v0 = NULL;")); 
+            assert!(!before.contains(&format!("{release}(f->v0)")));
             assert!(!before.contains(&format!("{release}(f->v1)")));
         }
     }
     #[test]
     fn emits_array_frame_cleanup() {
         let c = emit_timer_task(&array_fixture(), 0).unwrap();
-        for symbol in ["fc_arr_new", "fc_arr_push", "fc_arr_retain", "fc_arr_release", "fc_arr_sum_int"] {
+        for symbol in ["fc_arr_new", "fc_arr_push", "fc_arr_release", "fc_arr_sum_int"] {
             assert!(c.contains(symbol), "{symbol}");
         }
     }
@@ -255,7 +268,7 @@ mod tests {
     fn emits_managed_frame_cleanup() {
         let c = emit_timer_task(&managed_fixture(), 0).unwrap();
         assert!(c.contains("fc_str_new"));
-        assert!(c.contains("fc_str_retain"));
+        assert!(!c.contains("fc_str_retain"));
         assert!(c.contains("fc_str_release"));
     }
     #[test]
