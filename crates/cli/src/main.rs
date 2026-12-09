@@ -410,7 +410,9 @@ fn build_c(c: &str, mode: Mode, out: &Path) -> Result<(), i32> {
         eprintln!("error: {e}");
         1
     })?;
-    let tmp_out = out.with_extension(format!("tmp{}", std::process::id()));
+    let stage = NativeStage::new(out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")))
+        .map_err(|e| { eprintln!("error: native staging: {e}"); 1 })?;
+    let tmp_out = stage.path.join("artifact");
     let mut cmd = Command::new(cc());
     cmd.args(cflags(mode))
         .arg("-I")
@@ -418,6 +420,9 @@ fn build_c(c: &str, mode: Mode, out: &Path) -> Result<(), i32> {
         .arg(&c_path);
     if matches!(mode, Mode::Release) && cfg!(target_os = "linux") {
         cmd.arg("-Wl,--gc-sections");
+    }
+    if cfg!(target_os = "linux") {
+        cmd.args(["-pie", "-Wl,-z,relro,-z,now,-z,noexecstack"]);
     }
     cmd.args(&objs).arg("-lm").arg("-o").arg(&tmp_out);
     let started = std::time::Instant::now();
@@ -519,6 +524,9 @@ fn pipeline_layout() -> bool {
 
 fn cflags(mode: Mode) -> Vec<&'static str> {
     let mut f = vec!["-std=gnu11"];
+    if cfg!(target_os = "linux") {
+        f.extend(["-fstack-protector-strong", "-fPIE"]);
+    }
     match mode {
         Mode::Release => {
             f.extend(["-O3"]);
@@ -664,18 +672,22 @@ fn prepare_cache() -> std::io::Result<()> {
         drop(file);
         fs::remove_file(&probe)?;
         let owner = owner?;
-        let mut pending = vec![root];
-        while let Some(dir) = pending.pop() {
+        let mut pending = vec![(root, 0usize)];
+        let mut entries = 0usize;
+        while let Some((dir, depth)) = pending.pop() {
+            if depth > 32 { return Err(cache_limit()); }
             let m = fs::symlink_metadata(&dir)?;
             if !m.is_dir() || m.uid() != owner || m.mode() & 0o022 != 0 {
                 return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied,
                     format!("unsafe cache directory: {}", dir.display())));
             }
             for entry in fs::read_dir(&dir)? {
+                entries += 1;
+                if entries > 100_000 { return Err(cache_limit()); }
                 let entry = entry?;
                 let m = fs::symlink_metadata(entry.path())?;
                 if m.is_dir() {
-                    pending.push(entry.path());
+                    pending.push((entry.path(), depth + 1));
                 } else if !m.is_file() || m.uid() != owner || m.mode() & 0o022 != 0 || m.nlink() != 1 {
                     return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied,
                         format!("unsafe cache entry: {}", entry.path().display())));
@@ -692,6 +704,69 @@ fn prepare_cache() -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+fn cache_limit() -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, "cache validation budget exceeded")
+}
+
+/// Exclusive directory on the destination filesystem, so publication is a rename.
+/// Parent directories remain part of the trusted filesystem boundary.
+struct NativeStage { path: PathBuf }
+impl NativeStage {
+    fn new(parent: &Path) -> std::io::Result<Self> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        for _ in 0..64 {
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path = parent.join(format!(".fastc-stage-{}-{n}", std::process::id()));
+            let mut builder = fs::DirBuilder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            match builder.create(&path) {
+                Ok(()) => return Ok(Self { path }),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "native staging budget exceeded"))
+    }
+}
+impl Drop for NativeStage {
+    fn drop(&mut self) { let _ = fs::remove_dir_all(&self.path); }
+}
+
+#[cfg(test)]
+mod security_tests {
+    use super::*;
+    #[test]
+    fn exclusive_native_stages_are_distinct_and_cleaned() {
+        let parent = NativeStage::new(&env::temp_dir()).unwrap();
+        let a = NativeStage::new(&parent.path).unwrap();
+        let b = NativeStage::new(&parent.path).unwrap();
+        assert_ne!(a.path, b.path);
+        let path = a.path.clone();
+        drop(a);
+        assert!(!path.exists());
+        assert!(b.path.is_dir());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn atomic_write_does_not_follow_staging_symlink() {
+        use std::os::unix::fs::symlink;
+        let dir = NativeStage::new(&env::temp_dir()).unwrap();
+        let victim = dir.path.join("victim");
+        fs::write(&victim, b"original").unwrap();
+        let target = dir.path.join("target");
+        let tmp = target.with_extension(format!("tmp{}", std::process::id()));
+        symlink(&victim, &tmp).unwrap();
+        assert!(write_atomic(&target, b"replacement").is_err());
+        assert_eq!(fs::read(victim).unwrap(), b"original");
+        assert!(!target.exists());
+    }
 }
 
 fn runtime_dir() -> PathBuf {
@@ -764,7 +839,13 @@ fn runtime_objects(mode: Mode) -> Result<Vec<PathBuf>, String> {
                 if !meta.file_type().is_file() {
                     return Err(format!("invalid cached runtime source: {}", p.display()));
                 }
-                let bytes = fs::read(&p).map_err(|e| e.to_string())?;
+                if meta.len() != text.len() as u64 {
+                    return Err(format!("cached runtime source has unexpected length: {}", p.display()));
+                }
+                use std::io::Read;
+                let mut bytes = Vec::new();
+                fs::File::open(&p).and_then(|f| f.take(text.len() as u64 + 1).read_to_end(&mut bytes))
+                    .map_err(|e| e.to_string())?;
                 if bytes != text.as_bytes() {
                     return Err(format!("cached runtime source differs from embedded source: {}", p.display()));
                 }
@@ -787,7 +868,8 @@ fn runtime_objects(mode: Mode) -> Result<Vec<PathBuf>, String> {
         let obj = obj_dir.join(format!("{name}.o"));
         if !obj.exists() {
             fs::create_dir_all(&obj_dir).map_err(|e| e.to_string())?;
-            let tmp = obj.with_extension(format!("tmp{}", std::process::id()));
+            let stage = NativeStage::new(&obj_dir).map_err(|e| e.to_string())?;
+            let tmp = stage.path.join("object.o");
             let out = Command::new(cc())
                 .args(&flags)
                 .arg("-I")
