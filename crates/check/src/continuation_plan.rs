@@ -14,10 +14,10 @@ pub struct Boundary {
 /// Only standalone, unit-returning calls are accepted as boundaries.
 /// Retain all initialized owned locals until scope exit, even if unread.
 pub fn plan(f: &HFn, suspends: impl Fn(usize) -> bool) -> Option<Vec<Boundary>> {
+    if f.params.iter().any(|&id| id >= f.locals.len()) { return None; }
     if f.ret != Ty::Unit || f.errs.is_some() || f.is_generic() {
         return None;
     }
-    if f.params.iter().any(|&id| id >= f.locals.len()) { return None; }
     let mut initialized: BTreeSet<_> = f.params.iter().copied().collect();
     if initialized.len() != f.params.len() { return None; }
     let mut boundaries = Vec::new();
@@ -32,7 +32,7 @@ pub fn plan(f: &HFn, suspends: impl Fn(usize) -> bool) -> Option<Vec<Boundary>> 
         let mut unsupported = false;
         walk_stmt(stmt, &mut |node| match node {
             Node::Expr(e) => match &e.kind {
-                HExprKind::Local(id) if !initialized.contains(id) => unsupported = true,
+                HExprKind::Local(id) if !initialized.contains(id) || f.locals.get(*id).is_none_or(|local| local.ty != e.ty) => unsupported = true,
                 HExprKind::Call(id, _) if suspends(*id) => calls += 1,
                 HExprKind::CallParam(..) | HExprKind::Try(_) | HExprKind::Catch { .. }
                 | HExprKind::Match { .. } | HExprKind::Inline { .. } | HExprKind::Each { .. }
@@ -103,5 +103,21 @@ fn rejects_invalid_frame_local_ids() {
     f.body.stmts.push(HStmt { line: 1, kind: HStmtKind::Let {
         local: 0, value: HExpr { kind: HExprKind::Int(1), ty: Ty::Int },
     }});
+    assert!(plan(&f, |_| false).is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn rejects_uninitialized_and_mistyped_reads() {
+    let mut f = HFn {
+        name: "invalid".into(), instance: 0, params: vec![], ret: Ty::Unit,
+        errs: None, locals: vec![Local { name: "x".into(), ty: Ty::Int, kind: LocalKind::Var, mutable: false }],
+        body: HBlock { end_line: 2, stmts: vec![HStmt { line: 1, kind: HStmtKind::Expr(HExpr { kind: HExprKind::Local(0), ty: Ty::Int }) }] }, line: 1,
+    };
+    assert!(plan(&f, |_| false).is_none());
+    f.params.push(0);
+    f.body.stmts[0].kind = HStmtKind::Expr(HExpr { kind: HExprKind::Local(0), ty: Ty::Str });
+    assert!(plan(&f, |_| false).is_none());
+    f.params.push(0);
     assert!(plan(&f, |_| false).is_none());
 }
