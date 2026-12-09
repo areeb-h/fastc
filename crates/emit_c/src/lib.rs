@@ -129,6 +129,7 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
         string_match: options.string_match,
         read_only_views: views.to_vec(),
         referenced_functions: Default::default(),
+        defined_functions: Default::default(),
         return_transfer: None,
         prog,
         path: c_path(src_path),
@@ -171,7 +172,10 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
         definitions.sort_by_cached_key(|(_, f)| fn_name(f));
     }
     if partition.is_some() {
-        for (index, _) in &definitions { g.referenced_functions.insert(*index); }
+        for (index, _) in &definitions {
+            g.referenced_functions.insert(*index);
+            g.defined_functions.insert(*index);
+        }
     }
     for (_, f) in definitions {
         g.path = c_path(paths.get(&f.name).map_or(src_path, String::as_str));
@@ -230,6 +234,7 @@ struct Gen<'a> {
     /// Per-emission summaries; never reused across different HIR programs.
     read_only_views: Vec<string_match::ViewDecision>,
     referenced_functions: std::collections::BTreeSet<usize>,
+    defined_functions: std::collections::BTreeSet<usize>,
     return_transfer: Option<LocalId>,
     path: String,
     statics: String,
