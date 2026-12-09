@@ -55,7 +55,7 @@ logs=$(mktemp -d target/gate/run.XXXXXXXX)
     if command -v clang >/dev/null 2>&1; then clang --version; fi
 } > "$logs/provenance.log"
 start=$SECONDS
-total=10
+total=11
 done_count=0
 passed=0
 skipped=()
@@ -153,7 +153,7 @@ stage() {
     # Keep useful counts visible; full successful logs remain on disk.
     case "$key" in
         runtime|sanitizers) grep -E '^[0-9]+ checks,' "$log" | sed 's/^/    /' || true ;;
-        gcc|clang) grep -E '^test result: ok\. [1-9][0-9]* passed' "$log" | sed 's/^/    /' || true ;;
+        gcc|clang|production) grep -E '^test result: ok\. [1-9][0-9]* passed' "$log" | sed 's/^/    /' || true ;;
         growth) sed 's/^/    /' "$log" ;;
     esac
 }
@@ -211,6 +211,15 @@ if command -v clang >/dev/null 2>&1; then
 else
     skip "Clang golden tests (not installed)"
 fi
+production_checks() {
+    cargo clippy -p fastc --no-default-features --quiet -- -D warnings
+    CC=gcc RUSTFLAGS="-D warnings" cargo test -p fastc --no-default-features --test production_policy --quiet
+    if command -v clang >/dev/null 2>&1; then
+        CC=clang RUSTFLAGS="-D warnings" cargo test -p fastc --no-default-features --test production_policy --quiet
+    fi
+    cargo build --release -p fastc --no-default-features --quiet
+}
+stage production "Production compiler isolation" production_checks
 stage hygiene "Repository hygiene" hygiene
 stage benchmarks "Strict benchmark builds" benchmarks
 stage growth "Collection growth / n vs 4n" bash scripts/growth.sh
