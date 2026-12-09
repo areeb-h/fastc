@@ -584,7 +584,7 @@ fn cflags(mode: Mode) -> Vec<&'static str> {
     if optimization_flag("FASTC_SIMD_MASK", true) { f.push("-DFC_SIMD_MASK"); }
     if optimization_flag("FASTC_SIMD_UNROLL", false) { f.push("-DFC_SIMD_UNROLL"); }
     if optimization_flag("FASTC_SIMD_NARROW", false) { f.push("-DFC_SIMD_NARROW"); }
-    if optimization_flag("FASTC_SIMD_DIRECT_TUNE", false) { f.push("-DFC_SIMD_DIRECT_TUNE"); }
+    if optimization_flag("FASTC_SIMD_DIRECT_TUNE", true) { f.push("-DFC_SIMD_DIRECT_TUNE"); }
     if strict() {
         f.extend(["-Wall", "-Wextra", "-Werror"]);
     }
