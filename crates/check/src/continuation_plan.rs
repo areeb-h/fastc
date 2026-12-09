@@ -14,15 +14,28 @@ pub struct Boundary {
 /// Only standalone, unit-returning calls are accepted as boundaries.
 /// Retain all initialized owned locals until scope exit, even if unread.
 pub fn plan(f: &HFn, suspends: impl Fn(usize) -> bool) -> Option<Vec<Boundary>> {
+    plan_impl(f, suspends, false)
+}
+
+/// Owned-result research subset: an explicit typed failure may be the final
+/// statement. Nested propagation and effectful handlers remain unsupported.
+pub fn plan_with_failures(f: &HFn, suspends: impl Fn(usize) -> bool) -> Option<Vec<Boundary>> {
+    plan_impl(f, suspends, true)
+}
+
+fn plan_impl(f: &HFn, suspends: impl Fn(usize) -> bool, failures: bool) -> Option<Vec<Boundary>> {
     if f.params.iter().any(|&id| id >= f.locals.len()) { return None; }
-    if f.ret != Ty::Unit || f.errs.is_some() || f.is_generic() {
+    if f.ret != Ty::Unit || (!failures && f.errs.is_some()) || f.is_generic() {
         return None;
     }
     let mut initialized: BTreeSet<_> = f.params.iter().copied().collect();
     if initialized.len() != f.params.len() { return None; }
     let mut boundaries = Vec::new();
     for (i, stmt) in f.body.stmts.iter().enumerate() {
-        if !matches!(stmt.kind, HStmtKind::Let { .. } | HStmtKind::Expr(_) | HStmtKind::Return(None)) {
+        let failure = matches!(&stmt.kind, HStmtKind::Raise(value)
+            if failures && i + 1 == f.body.stmts.len()
+                && f.errs.as_ref().is_some_and(|errs| errs.contains(&value.ty)));
+        if !failure && !matches!(stmt.kind, HStmtKind::Let { .. } | HStmtKind::Expr(_) | HStmtKind::Return(None)) {
             return None;
         }
         if matches!(stmt.kind, HStmtKind::Return(None)) && i + 1 != f.body.stmts.len() {
@@ -136,4 +149,18 @@ fn repeated_boundaries_preserve_initialized_prefixes() {
         Boundary { statement: 1, resume_statement: 2, frame_locals: vec![0] },
         Boundary { statement: 4, resume_statement: 5, frame_locals: vec![0, 1] },
     ]);
+}
+
+#[cfg(test)]
+#[test]
+fn typed_failure_requires_an_explicit_terminal_error() {
+    let source = "type Broken(text: str)\nfn timer_marker(_ms: int) {}\nfn work() -> ! Broken {\ntext = \"owned\"\ntimer_marker(1)\nreturn Broken(text: text)\n}\nfn main() {}\n";
+    let (ast, errors) = fastc_syntax::parse(source);
+    assert!(errors.is_empty());
+    let p = crate::check(&ast, &fastc_syntax::SourceFile::new("failure.fc", source.to_owned())).unwrap();
+    assert!(plan(&p.fns[1], |id| id == 0).is_none());
+    assert_eq!(plan_with_failures(&p.fns[1], |id| id == 0).unwrap().len(), 1);
+    let mut f = p.fns[1].clone();
+    f.body.stmts.push(HStmt { line: 8, kind: HStmtKind::Return(None) });
+    assert!(plan_with_failures(&f, |id| id == 0).is_none());
 }

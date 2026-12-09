@@ -24,6 +24,11 @@ bool fc_task_finish(fc_task *t) {
     release_frame(t, FC_DONE);
     return true;
 }
+bool fc_task_fail(fc_task *t) {
+    if (t->state != FC_RUNNING) return false;
+    release_frame(t, FC_FAILED);
+    return true;
+}
 bool fc_task_cancel(fc_task *t) {
     if (t->state != FC_READY && t->state != FC_WAITING) return false;
     release_frame(t, FC_CANCELLED);
@@ -42,7 +47,7 @@ bool fc_scheduler_run(fc_task *tasks, size_t count) {
         uint64_t earliest = UINT64_MAX;
         for (size_t i = 0; i < count; ++i) {
             fc_task *t = &tasks[i];
-            if (t->state == FC_DONE || t->state == FC_CANCELLED) continue;
+            if (t->state == FC_DONE || t->state == FC_CANCELLED || t->state == FC_FAILED) continue;
             uint64_t now;
             if (!monotonic_now(&now)) return false;
             if (t->state == FC_WAITING && now >= t->deadline) t->state = FC_READY;
@@ -55,7 +60,7 @@ bool fc_scheduler_run(fc_task *tasks, size_t count) {
             if (t->state == FC_WAITING) {
                 waiting = true;
                 if (t->deadline < earliest) earliest = t->deadline;
-            } else if (t->state != FC_DONE && t->state != FC_CANCELLED) return false;
+            } else if (t->state != FC_DONE && t->state != FC_CANCELLED && t->state != FC_FAILED) return false;
         }
         if (dispatched) continue;
         if (!waiting) return true;

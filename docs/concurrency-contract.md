@@ -1,6 +1,6 @@
 # Inherent suspension and structured concurrency — proposed contract
 
-Status: execution-effect analysis and source declaration syntax development-validated at d3023e8. Native suspension ABI, scheduler and structured concurrency remain unimplemented. Not release-certified.
+Status: execution-effect analysis and source declaration syntax development-validated at d3023e8. Research-only generated frames/scheduler now cover repeated suspension, contextual managed ownership and terminal typed errors (M10.41). Production suspension ABI, source primitives and structured concurrency remain unimplemented. Not release-certified.
 
 ## Semantics
 
@@ -114,3 +114,15 @@ Parallel iteration preserves input order. Optional parallel(limit: 32) bounds co
 Implement a narrow native continuation prototype with ready, running, waiting, completed and cancelled states; preserve live owned values, reject invalid transitions, and verify exactly-once cleanup. Use monotonic timers and bounded admission. Test actual overlapping timers before claiming asynchronous execution. No blocking sleep substitution. Extend to readiness I/O and structured scopes only after native ownership and suspension correctness are established.
 
 See roadmap M10.27 for milestone exit criteria and CI status.
+
+
+## Contextual ownership research checkpoint
+
+See [ADR 0035](adr/0035-managed-continuation-ownership.md). The contextual emitter
+shares canonical managed layouts and records initialized owning slots. It retains
+borrowed inputs, transfers last-read aliases, minimizes persistent local storage,
+and preserves owning error results across failed-frame destruction. This is not
+an exposed source future/borrow type or general suspension ABI. The old HFn-only
+research entry point remains narrow. Branches, loops, nested suspending calls and
+inner typed-error propagation remain rejected; production lowering must not treat
+unsupported suspension as a synchronous no-op.

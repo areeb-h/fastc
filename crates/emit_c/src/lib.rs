@@ -124,42 +124,7 @@ pub fn emit_partitions(prog: &HProgram, src_path: &str, options: EmitOptions,
 fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
     paths: &HashMap<String, String>, partition: Option<(&[usize], usize)>,
     views: &[string_match::ViewDecision]) -> String {
-    let mut g = Gen {
-        pipeline_layout: options.pipeline_layout,
-        ownership_transfer: options.ownership_transfer,
-        string_match: options.string_match,
-        read_only_views: views.to_vec(),
-        referenced_functions: Default::default(),
-        defined_functions: Default::default(),
-        return_transfer: None,
-        prog,
-        path: c_path(src_path),
-        statics: String::new(),
-        str_lits: HashMap::new(),
-        ty_descs: HashMap::new(),
-        key_cmps: HashMap::new(),
-        anon: RefCell::new(Anon::with_canonical(partition.is_some())),
-        out: String::new(),
-        indent: 0,
-        temp: 0,
-        cur_line: 0,
-        names: Vec::new(),
-        local_tys: Vec::new(),
-        local_mut: Vec::new(),
-        nonneg: Vec::new(),
-        float_bounds: HashMap::new(),
-        int_bounds: HashMap::new(),
-        array_bounds: HashMap::new(),
-        narrow: HashMap::new(),
-        counted: Vec::new(),
-        trusted: Vec::new(),
-        unique: Vec::new(),
-        scopes: Vec::new(),
-        frames: Vec::new(),
-        loops: Vec::new(),
-        ret: Ty::Unit,
-        errs: None,
-    };
+    let mut g = Gen::new(prog, src_path, options, partition.is_some(), views);
     let mut protos = String::new();
     if partition.is_none() {
         for f in prog.fns.iter().filter(|f| !f.is_generic()) {
@@ -278,6 +243,48 @@ struct Gen<'a> {
     ret: Ty,
     /// The current function's errors, if it can fail.
     errs: Option<Vec<Ty>>,
+}
+
+impl<'a> Gen<'a> {
+    fn new(prog: &'a HProgram, src_path: &str, options: EmitOptions, canonical: bool,
+        views: &[string_match::ViewDecision]) -> Self {
+        Self {
+            pipeline_layout: options.pipeline_layout,
+            ownership_transfer: options.ownership_transfer,
+            string_match: options.string_match,
+            read_only_views: views.to_vec(),
+            referenced_functions: Default::default(),
+            defined_functions: Default::default(),
+            return_transfer: None,
+            prog,
+            path: c_path(src_path),
+            statics: String::new(),
+            str_lits: HashMap::new(),
+            ty_descs: HashMap::new(),
+            key_cmps: HashMap::new(),
+            anon: RefCell::new(Anon::with_canonical(canonical)),
+            out: String::new(),
+            indent: 0,
+            temp: 0,
+            cur_line: 0,
+            names: Vec::new(),
+            local_tys: Vec::new(),
+            local_mut: Vec::new(),
+            nonneg: Vec::new(),
+            float_bounds: HashMap::new(),
+            int_bounds: HashMap::new(),
+            array_bounds: HashMap::new(),
+            narrow: HashMap::new(),
+            counted: Vec::new(),
+            trusted: Vec::new(),
+            unique: Vec::new(),
+            scopes: Vec::new(),
+            frames: Vec::new(),
+            loops: Vec::new(),
+            ret: Ty::Unit,
+            errs: None,
+        }
+    }
 }
 
 impl Gen<'_> {

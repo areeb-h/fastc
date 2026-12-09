@@ -50,6 +50,25 @@ static void verify_waiting_cancellation(void) {
     assert(drops == 1);
 }
 
+static void fail_step(fc_task *t, uint64_t now) {
+    (void)now;
+    assert(fc_task_fail(t));
+    assert(!fc_task_fail(t));
+    assert(!fc_task_finish(t));
+    assert(!fc_task_cancel(t));
+}
+static void verify_failure_cleanup(void) {
+    unsigned drops = 0;
+    frame *f = malloc(sizeof *f);
+    assert(f);
+    *f = (frame){42, &drops};
+    fc_task task;
+    fc_task_init(&task, f, fail_step, destroy);
+    assert(fc_scheduler_run(&task, 1));
+    assert(task.state == FC_FAILED && task.frame == NULL && drops == 1);
+    assert(fc_scheduler_run(&task, 1) && drops == 1);
+}
+
 int main(void) {
     unsigned drops = 0;
     fc_task tasks[4];
@@ -67,5 +86,6 @@ int main(void) {
     assert(fc_scheduler_run(tasks, 4));
     assert(drops == 4);
     verify_waiting_cancellation();
+    verify_failure_cleanup();
     printf("continuation lifecycle passed; task storage=%zu bytes\n", sizeof(fc_task));
 }

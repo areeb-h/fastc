@@ -12,7 +12,7 @@ secure resource handling and compact agent-readable contracts.
 | M4 Modules and packages | Partial module infrastructure | Qualified types, provenance, locked offline dependencies |
 | M5 Structured data | Pending | Bounded JSON parser, typed decoding, independent malformed-input oracle |
 | M6 Applications | HTTP prototypes | Real HTTP and database application, explicit resource lifetimes |
-| M7 Concurrency | Proposed | Bounded tasks, cancellation, cleanup and race tests |
+| M7 Concurrency | Managed continuation research validated; production integration pending | Bounded tasks, cancellation, cleanup and race tests |
 | M8 Agent tooling | Structured diagnostics exist | Revision-bound symbol queries, compact edits, measured token/task cost |
 | M9 Self-hosting | Research | Independent parity, reproducible bootstrap; retain Rust where superior |
 
@@ -49,3 +49,16 @@ milestone acceptance evidence. Do not promote experiments on speculation.
 ## Execution discipline
 
 Owner direction: continuation means implementation, not a plan-only turn. Batch related changes, commit on the research branch, document actual validation and blockers, and avoid requesting repeated approval. Milestones require executable acceptance evidence; documentation alone does not close them.
+
+
+## Current owner priority — concurrency (2026-12-10)
+
+The concurrency sequence now takes priority over the earlier native-I/O batch.
+M10.41 validates contextual managed frames and terminal typed failures under the
+research scheduler: 138 development tests, 48 generated native executions,
+32 module integrations and four scheduler lifecycle executions passed locally.
+This is not production suspension or release certification. Next generalize
+verified frame/control-flow contracts and establish an actual typed suspension
+primitive with explicit rejection of unsupported production lowering. Preserve
+direct native calls for non-suspending functions. See ADR 0035 and the main roadmap
+for ownership invariants and remaining concurrency milestones.

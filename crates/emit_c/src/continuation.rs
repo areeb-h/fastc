@@ -1,5 +1,5 @@
 //! Research-only emitter. Rejects all HIR outside the supported subset.
-use fastc_check::{continuation_plan::plan, hir::*};
+use fastc_check::{continuation_plan::{plan, plan_with_failures}, hir::*};
 use std::fmt::Write;
 
 /// Emit a single parameterless task with integer, string and integer-array bindings,
@@ -8,9 +8,30 @@ use std::fmt::Write;
 /// The generated_init helper registers the appropriate destructor.
 /// The caller must initialize the Fastc runtime before dispatch for managed frames.
 pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
-    let boundaries = plan(f, |id| id == timer)?;
-    if !f.params.is_empty() || boundaries.is_empty()
-        || f.locals.iter().any(|l| !matches!(l.ty, Ty::Int | Ty::Str) && !int_array(&l.ty)) {
+    emit_task(f, timer, None)
+}
+
+mod values;
+
+/// Checked-program research entry point with canonical layouts and ownership
+/// helpers for composite managed values. No production scheduler integration.
+pub fn emit_timer_task_in_program(program: &HProgram, function: usize, timer: usize) -> Option<String> {
+    let f = program.fns.get(function)?;
+    let marker = program.fns.get(timer)?;
+    if marker.ret != Ty::Unit || marker.errs.is_some() || marker.params.len() != 1
+        || marker.locals.get(marker.params[0])?.ty != Ty::Int || function == timer {
+        return None;
+    }
+    // The contextual verifier bounds expressions and layouts before invoking
+    // the generic planner or canonical emitter on potentially malformed HIR.
+    let support = values::Support::new(program, f, timer)?;
+    emit_task(f, timer, Some(&support))
+}
+
+fn emit_task(f: &HFn, timer: usize, support: Option<&values::Support>) -> Option<String> {
+    let boundaries = if support.is_some() { plan_with_failures(f, |id| id == timer)? } else { plan(f, |id| id == timer)? };
+    if boundaries.is_empty() || (support.is_none() && (!f.params.is_empty()
+        || f.locals.iter().any(|l| !matches!(l.ty, Ty::Int | Ty::Str) && !int_array(&l.ty)))) {
         return None;
     }
     // Last explicit read in the supported straight-line subset.
@@ -32,31 +53,59 @@ pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
         }
     }
     let slot = |id: LocalId| if stack.contains(&id) { format!("stack_v{id}") } else { format!("f->v{id}") };
-    let managed = f.locals.iter().any(|l| l.ty == Ty::Str || int_array(&l.ty));
+    let managed = f.locals.iter().any(|l| l.ty.needs_drop());
+    let zero = |id: LocalId| support.map_or_else(|| if f.locals[id].ty.needs_drop() { "NULL".into() } else { "0".into() }, |s| s.layouts[id].zero.clone());
+    let ctype = |id: LocalId| support.map_or_else(|| if f.locals[id].ty == Ty::Str { "FcStr *".into() } else if int_array(&f.locals[id].ty) { "FcArr *".into() } else { "int64_t".into() }, |s| s.layouts[id].ctype.clone());
+    let release = |id: LocalId| -> Option<String> {
+        if !f.locals[id].ty.needs_drop() { return None; }
+        let value = slot(id);
+        let drop = support.map_or_else(|| format!("{}({value});", if f.locals[id].ty == Ty::Str { "fc_str_release" } else { "fc_arr_release" }), |s| s.layouts[id].release.replace("@value@", &value));
+        Some(format!("{drop} {value} = {};{}", zero(id), if support.is_some() && !stack.contains(&id) { format!(" f->live_{id} = false;") } else { String::new() }))
+    };
     let mut out = String::from("#include \"scheduler.h\"\n#include <inttypes.h>\n#include <stdio.h>\n#include <stdlib.h>\n");
     if managed { out.push_str("#include \"fastc/rt.h\"\n"); }
-    out.push_str("typedef struct {\n    unsigned reserved;\n");
+    if let Some(s) = support { out.push_str(&s.preamble); }
+    if let Some(error) = support.and_then(|s| s.error_layout.as_ref()) {
+        writeln!(out, "typedef {} generated_error;\ntypedef struct {{ bool has_error; generated_error error; size_t line; }} generated_result;", error.ctype).ok()?;
+        let drop_owned = error.release.replace("@value@", "(*error)");
+        writeln!(out, "void generated_error_drop(generated_error *error) {{ if (error) {{ {drop_owned} *error = {}; }} }}", error.zero).ok()?;
+        let drop = error.release.replace("@value@", "result->error");
+        writeln!(out, "void generated_result_drop(generated_result *result) {{\n    if (result && result->has_error) {{ {drop} result->error = {}; result->has_error = false; }}\n}}", error.zero).ok()?;
+        writeln!(out, "bool generated_take_error(generated_result *result, {} *out) {{\n    if (!result || !out || !result->has_error) return false;\n    *out = result->error; result->error = {}; result->has_error = false; return true;\n}}", error.ctype, error.zero).ok()?;
+    }
+    out.push_str("typedef struct {\n    uint32_t resume_pc;\n");
+    if f.errs.is_some() { out.push_str("    generated_result *result;\n"); }
     for (i, local) in f.locals.iter().enumerate() {
         if stack.contains(&i) { continue; }
-        let ty = if local.ty == Ty::Str { "FcStr *" } else if int_array(&local.ty) { "FcArr *" } else { "int64_t" };
+        let ty = ctype(i);
         writeln!(out, "    {ty} v{i};").ok()?;
+        if support.is_some() && local.ty.needs_drop() { writeln!(out, "    bool live_{i};").ok()?; }
     }
     out.push_str("} generated_frame;\n");
     if managed {
         out.push_str("void generated_drop(void *ptr) {\n    generated_frame *f = ptr;\n    (void)f;\n");
         for (i, local) in f.locals.iter().enumerate().rev() {
             if stack.contains(&i) { continue; }
-            if local.ty == Ty::Str {
-                writeln!(out, "    fc_str_release(f->v{i}); f->v{i} = NULL;").ok()?;
-            } else if int_array(&local.ty) {
-                writeln!(out, "    fc_arr_release(f->v{i}); f->v{i} = NULL;").ok()?;
+            if local.ty.needs_drop() {
+                let drop = release(i)?;
+                if support.is_some() { writeln!(out, "    if (f->live_{i}) {{ {drop} }}").ok()?; }
+                else { writeln!(out, "    {drop}").ok()?; }
             }
         }
         out.push_str("}\n");
     }
-    out.push_str("void generated_step(fc_task *t, uint64_t now) {\n    generated_frame *f = t->frame;\n    (void)f;\n    switch (t->pc) {\n    case 0:;\n");
+    let mut declarations = String::new();
+    for id in &stack {
+        let ty = ctype(*id);
+        writeln!(declarations, "    {ty} stack_v{id} = {};", zero(*id)).ok()?;
+        // A dead binding may be assigned but never read.
+        writeln!(declarations, "    (void)&stack_v{id};").ok()?;
+    }
+    out.push_str("void generated_step(fc_task *t, uint64_t now) {\n    if (!t || t->state != FC_RUNNING || !t->frame) abort();\n    generated_frame *f = t->frame;\n    if (t->pc != f->resume_pc) abort();\n    (void)f;\n");
+    out.push_str(&declarations);
+    out.push_str("    switch (t->pc) {\n    case 0:;\n");
     let mut pc = 0u32;
-    let mut initialized = std::collections::BTreeSet::new();
+    let mut initialized: std::collections::BTreeSet<_> = f.params.iter().copied().collect();
     let mut released = std::collections::BTreeSet::new();
     for (statement, stmt) in f.body.stmts.iter().enumerate() {
         match &stmt.kind {
@@ -65,6 +114,22 @@ pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
                     return None;
                 }
                 let dst = slot(*local);
+                if let Some(s) = support {
+                    if let HExprKind::Local(id) = &value.kind {
+                        if value.ty.needs_drop() && last_read.get(id) == Some(&statement) {
+                            let src = slot(*id);
+                            writeln!(out, "    {dst} = {src}; {src} = {};", zero(*id)).ok()?;
+                            if !stack.contains(id) { writeln!(out, "    f->live_{id} = false;").ok()?; }
+                            released.insert(*id);
+                        } else {
+                            let value = s.layouts[*id].retain.replace("@value@", &slot(*id));
+                            writeln!(out, "    {dst} = {value};").ok()?;
+                        }
+                    } else { writeln!(out, "    {dst} = {};", s.call(statement, &slot)?).ok()?; }
+                    if value.ty.needs_drop() && !stack.contains(local) { writeln!(out, "    f->live_{local} = true;").ok()?; }
+                    initialized.insert(*local);
+                    continue;
+                }
                 if let HExprKind::Array(items) = &value.kind {
                     if !int_array(&value.ty) { return None; }
                     writeln!(out, "    {dst} = fc_arr_new(&fc_t_int, {});", items.len()).ok()?;
@@ -106,7 +171,7 @@ pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
                     if duration.ty != Ty::Int { return None; }
                     format!("UINT64_C({})", u64::try_from(*ms).ok()?.checked_mul(1_000_000)?)
                 } else {
-                    let value = integer(duration, &initialized, &slot)?;
+                    let value = if let Some(s) = support { s.call(statement, &slot)? } else { integer(duration, &initialized, &slot)? };
                     writeln!(out, "    int64_t duration_{pc} = {value};").ok()?;
                     writeln!(out, "    if (duration_{pc} < 0 || (uint64_t)duration_{pc} > UINT64_MAX / UINT64_C(1000000)) abort();").ok()?;
                     writeln!(out, "    uint64_t delay_{pc} = (uint64_t)duration_{pc} * UINT64_C(1000000);").ok()?;
@@ -116,19 +181,27 @@ pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
                 // Unsupported HIR causes the entire emission to be discarded.
                 for id in initialized.iter().rev().copied() {
                     if released.contains(&id) || last_read.get(&id).is_some_and(|last| *last > statement) { continue; }
-                    let release = match &f.locals[id].ty {
-                        Ty::Str => "fc_str_release",
-                        ty if int_array(ty) => "fc_arr_release",
-                        _ => continue,
-                    };
-                    let src = slot(id);
-                    writeln!(out, "    {release}({src}); {src} = NULL;").ok()?;
+                    let Some(drop) = release(id) else { continue; };
+                    writeln!(out, "    {drop}").ok()?;
                     released.insert(id);
                 }
                 pc = pc.checked_add(1)?;
-                writeln!(out, "    if (now > UINT64_MAX - {ns}) abort();\n    if (!fc_task_suspend(t, {pc}, now + {ns})) abort();\n    return;\n    case {pc}:;").ok()?;
+                writeln!(out, "    if (now > UINT64_MAX - {ns}) abort();\n    f->resume_pc = {pc};\n    if (!fc_task_suspend(t, {pc}, now + {ns})) abort();\n    return;\n    case {pc}:;").ok()?;
+                if support.is_some() {
+                    for &id in &initialized {
+                        if !stack.contains(&id) && f.locals[id].ty.needs_drop()
+                            && !released.contains(&id)
+                            && last_read.get(&id).is_some_and(|last| *last > statement) {
+                            writeln!(out, "    if (!f->live_{id}) abort();").ok()?;
+                        }
+                    }
+                }
             }
             HStmtKind::Expr(HExpr { kind: HExprKind::Builtin(Builtin::Print, args), ty: Ty::Unit }) => {
+                if let Some(s) = support {
+                    writeln!(out, "    {};", s.call(statement, &slot)?).ok()?;
+                    continue;
+                }
                 let [arg] = args.as_slice() else { return None; };
                 if let HExprKind::Local(id) = &arg.kind {
                     if arg.ty == Ty::Str && initialized.contains(id) && f.locals.get(*id)?.ty == Ty::Str {
@@ -140,30 +213,48 @@ pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
                 let value = integer(arg, &initialized, &slot)?;
                 writeln!(out, "    printf(\"%\" PRId64 \"\\n\", {value});").ok()?;
             }
+            HStmtKind::Raise(error) => {
+                let s = support?;
+                let errors = f.errs.as_ref()?;
+                let layout = s.error_layout.as_ref()?;
+                let value = s.call(statement, &slot)?;
+                let error = if errors.len() == 1 { value } else {
+                    let member = errors.iter().position(|ty| *ty == error.ty)?;
+                    format!("({}){{ .tag = {member}u, .u.m{member} = {value} }}", layout.ctype)
+                };
+                writeln!(out, "    f->result->error = {error}; f->result->has_error = true; f->result->line = {};", stmt.line).ok()?;
+                for id in stack.iter().rev() {
+                    if initialized.contains(id) && !released.contains(id) {
+                        if let Some(drop) = release(*id) { writeln!(out, "    {drop}").ok()?; }
+                    }
+                }
+                out.push_str("    if (!fc_task_fail(t)) abort();\n    return;\n");
+                // The planner permits only terminal raises. Do not emit a second
+                // stack cleanup after this path; the frame destructor owns slots.
+                for id in &stack { released.insert(*id); }
+            }
             HStmtKind::Return(None) => {}
             _ => return None,
         }
     }
     for id in stack.iter().rev() {
         if !initialized.contains(id) || released.contains(id) { continue; }
-        let release = match &f.locals[*id].ty {
-            Ty::Str => "fc_str_release",
-            ty if int_array(ty) => "fc_arr_release",
-            _ => continue,
-        };
-        let src = slot(*id);
-        writeln!(out, "    {release}({src}); {src} = NULL;").ok()?;
+        let Some(drop) = release(*id) else { continue; };
+        writeln!(out, "    {drop}").ok()?;
     }
     out.push_str("    if (!fc_task_finish(t)) abort();\n    return;\n    default: abort();\n    }\n}\n");
-    writeln!(out, "void generated_init(fc_task *task, generated_frame *frame) {{\n    *frame = (generated_frame){{0}};\n    fc_task_init(task, frame, generated_step, {});\n}}", if managed { "generated_drop" } else { "NULL" }).ok()?;
-    let mut declarations = String::new();
-    for id in &stack {
-        let ty = match &f.locals[*id].ty { Ty::Str => "FcStr *", ty if int_array(ty) => "FcArr *", _ => "int64_t" };
-        writeln!(declarations, "    {ty} stack_v{id} = 0;").ok()?;
-        // A dead binding may be assigned but never read.
-        writeln!(declarations, "    (void)&stack_v{id};").ok()?;
+    let mut params = f.params.iter().map(|&id| format!(", {} arg_{id}", ctype(id))).collect::<String>();
+    if f.errs.is_some() { params.push_str(", generated_result *result"); }
+    writeln!(out, "void generated_init(fc_task *task, generated_frame *frame{params}) {{\n    if (!task || !frame) abort();\n    *frame = (generated_frame){{0}};").ok()?;
+    if f.errs.is_some() { out.push_str("    if (!result) abort();\n    *result = (generated_result){0}; frame->result = result;\n"); }
+    for &id in &f.params {
+        let arg = format!("arg_{id}");
+        let value = support.filter(|_| f.locals[id].ty.needs_drop()).map_or_else(|| arg.clone(), |s| s.layouts[id].retain.replace("@value@", &arg));
+        writeln!(out, "    frame->v{id} = {value};").ok()?;
+        if f.locals[id].ty.needs_drop() { writeln!(out, "    frame->live_{id} = true;").ok()?; }
     }
-    out = out.replace("    switch (t->pc)", &format!("{declarations}    switch (t->pc)"));
+    writeln!(out, "    fc_task_init(task, frame, generated_step, {});\n}}", if managed { "generated_drop" } else { "NULL" }).ok()?;
+
     Some(out)
 }
 
@@ -379,6 +470,177 @@ int main(void) {
 "#);
         c
     }
+    fn composite_native_fixture() -> String {
+        let source = r#"
+type Bundle(label: str, values: [str])
+type Choice = Empty | Packed(bundle: Bundle)
+fn timer_marker(_ms: int) {}
+fn work(input: [str]) {
+    text = "{input[0]}"
+    values = [text, "leaf"]
+    mapping = {"item": values}
+    bundle = Bundle(label: text, values: values)
+    choice = Packed(bundle: bundle)
+    maybe: Choice? = choice
+    nested = [maybe]
+    pair = (choice, mapping)
+    weight = 1.5
+    ready = true
+    narrow: u16 = 65535
+    timer_marker(1)
+    print(input.count(), bundle.label, nested.count(), mapping.count(), pair.1.count(), weight, ready, narrow)
+    later = [bundle]
+    timer_marker(1)
+    print(later.count(), nested.count(), weight, ready, narrow)
+}
+fn main() {}
+"#;
+        let p = values::tests::checked(source);
+        let mut c = emit_timer_task_in_program(&p, 1, 0).unwrap();
+        c.push_str(r#"
+#include <assert.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+static void reject_uninitialized_resume(FcArr *input, bool skip_pc_check) {
+    pid_t child = fork();
+    assert(child >= 0);
+    if (child == 0) {
+        generated_frame frame;
+        fc_task task;
+        generated_init(&task, &frame, input);
+        task.state = FC_RUNNING;
+        task.pc = 1;
+        if (skip_pc_check) frame.resume_pc = 1;
+        generated_step(&task, 0); /* must abort before reading absent owners */
+        _exit(0);
+    }
+    int status;
+    assert(waitpid(child, &status, 0) == child);
+    assert(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT);
+}
+static void cancel_first(fc_task *t, uint64_t now) {
+    (void)now;
+    fc_task *victim = t->frame;
+    assert(victim->state == FC_WAITING && victim->pc == 1);
+    assert(fc_task_cancel(victim));
+    assert(!fc_task_cancel(victim));
+    assert(fc_task_finish(t));
+}
+static void cancel_second(fc_task *t, uint64_t now) {
+    fc_task *victim = t->frame;
+    if (victim->state == FC_WAITING && victim->pc == 2) {
+        assert(fc_task_cancel(victim));
+        assert(fc_task_finish(t));
+    } else { assert(fc_task_suspend(t, 1, now + UINT64_C(1000000))); }
+}
+int main(void) {
+    fc_rt_init(true);
+    generated_frame frames[4];
+    fc_task tasks[6];
+    FcArr *input = fc_arr_new(&fc_t_str, 1);
+    FcStr *seed = fc_str_new("seed", 4);
+    fc_arr_push(&input, &seed);
+    reject_uninitialized_resume(input, false);
+    reject_uninitialized_resume(input, true);
+    generated_init(&tasks[0], &frames[0], input);
+    generated_init(&tasks[1], &frames[1], input);
+    fc_task_init(&tasks[2], &tasks[1], cancel_first, NULL);
+    generated_init(&tasks[3], &frames[2], input);
+    generated_init(&tasks[4], &frames[3], input);
+    fc_task_init(&tasks[5], &tasks[4], cancel_second, NULL);
+    assert(fc_task_cancel(&tasks[3])); /* only retained parameters initialized */
+    FcStr *extra = fc_str_new("changed", 7);
+    fc_arr_push(&input, &extra); /* caller COW must preserve captured parameters */
+    assert(input->len == 2);
+    fc_arr_release(input);
+    assert(fc_scheduler_run(tasks, 6));
+    assert(tasks[0].state == FC_DONE);
+    assert(tasks[1].state == FC_CANCELLED && tasks[3].state == FC_CANCELLED);
+    assert(tasks[4].state == FC_CANCELLED && tasks[4].pc == 2);
+    assert(fc_scheduler_run(tasks, 6));
+    for (size_t i = 0; i < 4; i++) generated_drop(&frames[i]); /* idempotent */
+    return fc_rt_finish(0);
+}
+"#);
+        c
+    }
+    fn typed_failure_native_fixture(fails: bool, union: bool) -> String {
+        let exit = if fails { "return Broken(message: text, items: copy)" } else { "print(copy.count())" };
+        let errors = if union { "Broken | Other" } else { "Broken" };
+        let source = format!(r#"
+type Broken(message: str, items: [str])
+type Other(code: int)
+fn timer_marker(_ms: int) {{}}
+fn work(input: [str]) -> ! {errors} {{
+    text = "{{input[0]}}"
+    data = [text]
+    timer_marker(1)
+    copy = data
+    timer_marker(1)
+    {exit}
+}}
+fn main() {{}}
+"#);
+        let p = values::tests::checked(&source);
+        let mut c = emit_timer_task_in_program(&p, 1, 0).unwrap();
+        c.push_str(r#"
+#include <assert.h>
+static void cancel_waiting(fc_task *t, uint64_t now) {
+    (void)now;
+    fc_task *victim = t->frame;
+    assert(victim->state == FC_WAITING);
+    assert(fc_task_cancel(victim));
+    assert(fc_task_finish(t));
+}
+int main(void) {
+    fc_rt_init(true);
+    generated_frame frames[3];
+    generated_result results[3];
+    fc_task tasks[4];
+    FcArr *input = fc_arr_new(&fc_t_str, 1);
+    FcStr *seed = fc_str_new("seed", 4);
+    fc_arr_push(&input, &seed);
+    generated_init(&tasks[0], &frames[0], input, &results[0]);
+    generated_init(&tasks[1], &frames[1], input, &results[1]);
+    fc_task_init(&tasks[2], &tasks[1], cancel_waiting, NULL);
+    generated_init(&tasks[3], &frames[2], input, &results[2]);
+    assert(fc_task_cancel(&tasks[3]));
+    fc_arr_release(input);
+    assert(fc_scheduler_run(tasks, 4));
+    assert(tasks[1].state == FC_CANCELLED && tasks[3].state == FC_CANCELLED);
+    assert(!results[1].has_error && !results[2].has_error);
+"#);
+        if fails {
+            let tag = p.fns[1].errs.as_ref().unwrap().iter().position(|ty| matches!(ty, Ty::Record(r) if r.name == "Broken")).unwrap();
+            let payload = if union { format!("error.u.m{tag}") } else { "error".to_owned() };
+            let tag_check = if union { format!("assert(error.tag == {tag});") } else { String::new() };
+            writeln!(c, r#"
+    assert(tasks[0].state == FC_FAILED && !fc_task_fail(&tasks[0]));
+    assert(!fc_task_finish(&tasks[0]) && !fc_task_cancel(&tasks[0]));
+    assert(results[0].has_error && results[0].line > 0);
+    generated_error error;
+    assert(generated_take_error(&results[0], &error));
+    assert(!generated_take_error(&results[0], &error));
+    generated_result_drop(&results[0]);
+    {tag_check}
+    assert({payload}.message_->len == 4);
+    assert(memcmp({payload}.message_->ptr, "seed", 4) == 0);
+    assert({payload}.items_->len == 1);
+    generated_error_drop(&error);
+    generated_error_drop(&error);
+"#).unwrap();
+        } else {
+            c.push_str("    assert(tasks[0].state == FC_DONE && !results[0].has_error);\n");
+        }
+        c.push_str(r#"
+    for (size_t i = 0; i < 3; i++) { generated_result_drop(&results[i]); generated_drop(&frames[i]); }
+    assert(fc_scheduler_run(tasks, 4));
+    return fc_rt_finish(0);
+}
+"#);
+        c
+    }
     #[test]
     #[ignore = "requires GCC and Clang; run explicitly for native research validation"]
     fn generated_c_executes_with_native_scheduler() {
@@ -402,7 +664,8 @@ int main(void) {
         let mut multiple = emit_timer_task(&multiple_timer_fixture(), 0).unwrap();
         multiple.push_str("int main(void) { generated_frame frame = {0}; fc_task task; generated_init(&task, &frame); return fc_scheduler_run(&task, 1) ? 0 : 1; }\n");
         let runtime = root.join("../../runtime");
-        for (c, expected) in [(c, &b"42\n"[..]), (compact, &b"7\n42\n9\n"[..]), (dynamic, &b"42\n"[..]), (multiple, &b"7\n9\n"[..]), (managed_native_fixture(&managed_fixture()), &b"hello\n"[..]), (managed_native_fixture(&array_fixture()), &b"6\n"[..]), (managed_native_fixture(&retained_fixture()), &b"hello\nhello\n6\n6\n"[..]), (managed_native_fixture(&transient_fixture()), &b"before\nbefore\n6\n"[..])] {
+        let mut native_executions = 0usize;
+        for (c, expected) in [(c, &b"42\n"[..]), (compact, &b"7\n42\n9\n"[..]), (dynamic, &b"42\n"[..]), (multiple, &b"7\n9\n"[..]), (managed_native_fixture(&managed_fixture()), &b"hello\n"[..]), (managed_native_fixture(&array_fixture()), &b"6\n"[..]), (managed_native_fixture(&retained_fixture()), &b"hello\nhello\n6\n6\n"[..]), (managed_native_fixture(&transient_fixture()), &b"before\nbefore\n6\n"[..]), (composite_native_fixture(), &b"1 seed 1 1 1 1.5 true 65535\n1 seed 1 1 1 1.5 true 65535\n1 1 1.5 true 65535\n"[..]), (typed_failure_native_fixture(true, true), &b""[..]), (typed_failure_native_fixture(false, true), &b"1\n"[..]), (typed_failure_native_fixture(true, false), &b""[..])] {
         std::fs::write(&source, c).unwrap();
         for cc in ["gcc", "clang"] {
             for flags in [&["-O2"][..], &["-O0", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"][..]] {
@@ -411,8 +674,11 @@ int main(void) {
             let output = std::process::Command::new(&binary).output().unwrap();
             assert!(output.status.success(), "compiler={cc}, flags={flags:?}, expected={expected:?}, status={}, stdout={}, stderr={}", output.status, String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
             assert_eq!(output.stdout, expected, "compiler={cc}, flags={flags:?}");
+            native_executions += 1;
             }
         }
         }
+        assert_eq!(native_executions, 48);
+        eprintln!("validated native continuation executions={native_executions}");
     }
 }

@@ -480,3 +480,32 @@ Next acceptance boundary: a checked suspension primitive with explicit effect cl
 ### M10.40 — Repeated suspension and dynamic deadlines
 
 User validation at 7e25bbc: 135 development tests and one opt-in native integration test passed (32 internal GCC/Clang optimized and sanitized executions). Frame validation, dynamic integer timer durations and repeated resume states are validated in the restricted research subset. C6–C8 remain incomplete; next acceptance boundary is a real typed suspension operation, not further marker-only coverage. Production linkage and full release certification remain outstanding.
+
+### M10.41 — Contextual managed ownership and typed failure
+
+Implemented a checked-program continuation API sharing the canonical C emitter's
+layouts, constructors, retain/release helpers and formatting. Frames now preserve
+maps, nested arrays, records, sums, tuples and optionals. Borrowed parameters are
+retained on capture; final-read aliases transfer ownership and still-live aliases
+retain. Explicit initialized-owner bits protect cancellation at partial prefixes.
+Native locals remain outside the persistent frame when no suspension crosses
+that value's lifetime. Ordinary local reference counts stay non-atomic.
+
+Typed terminal failure now publishes an owned single/union error to a caller-owned
+result before destroying frame owners. Taking the error transfers it once;
+repeated result/value cleanup is safe. The research scheduler distinguishes failed
+from completed tasks and destroys a failed frame exactly once. Unknown effects,
+inner failure propagation, general control flow and unsupported layouts fail closed.
+Type/value depth and work budgets are checked before generic HIR traversal.
+
+Local validation: 138 development tests passed (two existing opt-in tests ignored),
+48 generated native executions across GCC/Clang optimized and ASan/UBSan, and four
+standalone scheduler lifecycle executions. Managed fixtures enable the runtime
+tracker; LeakSanitizer is disabled for host process tracing. Module integration
+results are recorded in the accompanying validation report. No performance claim,
+production scheduler integration or full release certification.
+
+[ADR 0035](adr/0035-managed-continuation-ownership.md) records invariants, result
+ownership and limits. Next: explicit continuation control flow/calls and checked
+language-level suspension, preserving a direct path for non-suspending programs.
+C6–C8 remain in progress; research-only milestones do not imply source sleep works.
