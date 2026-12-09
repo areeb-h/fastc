@@ -9,7 +9,22 @@ permissions:
   contents: read
 
 jobs:
+  environment:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Runner diagnostics
+        run: |
+          uname -sm
+          nproc
+          free -h
+          command -v rustc cargo gcc clang make
+          rustc --version
+          cargo --version
+          gcc --version
+          clang --version
   full-gate:
+    needs: environment
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
