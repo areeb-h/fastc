@@ -217,14 +217,17 @@ mod tests {
         let program = fastc_check::check(&ast, &file).unwrap();
         program.fns[program.main].clone()
     }
-    #[test]
-    fn scalar_frame_contains_only_cross_boundary_values() {
+    fn compact_fixture() -> HFn {
         let src = "fn timer_marker(_ms: int) {}\nfn main() {\n before = 7\n print(before)\n live = 42\n timer_marker(20)\n print(live)\n after = 9\n print(after)\n}\n";
         let (ast, errors) = fastc_syntax::parse(src);
         assert!(errors.is_empty(), "{errors:?}");
         let file = fastc_syntax::SourceFile::new("compact.fc", src.to_owned());
         let program = fastc_check::check(&ast, &file).unwrap();
-        let c = emit_timer_task(&program.fns[program.main], 0).unwrap();
+        program.fns[program.main].clone()
+    }
+    #[test]
+    fn scalar_frame_contains_only_cross_boundary_values() {
+        let c = emit_timer_task(&compact_fixture(), 0).unwrap();
         assert!(!c.contains("int64_t v0;"));
         assert!(c.contains("int64_t v1;"));
         assert!(!c.contains("int64_t v2;"));
@@ -314,8 +317,10 @@ int main(void) {
         let binary = dir.join("generated");
         let mut c = emit_timer_task(&checked_fixture(), 0).unwrap();
         c.push_str("int main(void) { generated_frame frame = {0}; fc_task task; generated_init(&task, &frame); return fc_scheduler_run(&task, 1) ? 0 : 1; }\n");
+        let mut compact = emit_timer_task(&compact_fixture(), 0).unwrap();
+        compact.push_str("int main(void) { generated_frame frame = {0}; fc_task task; generated_init(&task, &frame); if (sizeof(int64_t) == 8 && _Alignof(int64_t) == 8 && sizeof(unsigned) == 4 && sizeof(frame) != 16) return 2; return fc_scheduler_run(&task, 1) ? 0 : 1; }\n");
         let runtime = root.join("../../runtime");
-        for (c, expected) in [(c, &b"42\n"[..]), (managed_native_fixture(&managed_fixture()), &b"hello\n"[..]), (managed_native_fixture(&array_fixture()), &b"6\n"[..])] {
+        for (c, expected) in [(c, &b"42\n"[..]), (compact, &b"7\n42\n9\n"[..]), (managed_native_fixture(&managed_fixture()), &b"hello\n"[..]), (managed_native_fixture(&array_fixture()), &b"6\n"[..])] {
         std::fs::write(&source, c).unwrap();
         for cc in ["gcc", "clang"] {
             for flags in [&["-O2"][..], &["-O0", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"][..]] {
