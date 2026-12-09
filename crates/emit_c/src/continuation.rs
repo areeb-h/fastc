@@ -117,6 +117,21 @@ mod tests {
         assert_eq!(emit_timer_task(&checked_fixture(), 0), emit_timer_task(&fixture(), 1));
         assert!(emit_timer_task(&checked_fixture(), 0).is_some());
     }
+    fn managed_fixture() -> HFn {
+        let src = "fn timer_marker(_ms: int) {}\nfn main() {\n text = \"hello\"\n alias = text\n timer_marker(20)\n print(alias)\n}\n";
+        let (ast, errors) = fastc_syntax::parse(src);
+        assert!(errors.is_empty(), "{errors:?}");
+        let file = fastc_syntax::SourceFile::new("managed.fc", src.to_owned());
+        let program = fastc_check::check(&ast, &file).unwrap();
+        program.fns[program.main].clone()
+    }
+    #[test]
+    fn emits_managed_frame_cleanup() {
+        let c = emit_timer_task(&managed_fixture(), 0).unwrap();
+        assert!(c.contains("fc_str_new"));
+        assert!(c.contains("fc_str_retain"));
+        assert!(c.contains("fc_str_release"));
+    }
     #[test]
     fn rejects_invalid_timer_and_unsupported_source() {
         for body in ["timer_marker(-1)", "timer_marker(9223372036854775807)", "timer_marker(1 + 2)", "if true { timer_marker(1) }"] {
@@ -137,6 +152,31 @@ mod tests {
         assert!(c.contains("f->v0 = INT64_C(42)"));
         assert!(emit_timer_task(&f, 2).is_none());
     }
+    fn managed_native_fixture() -> String {
+        let mut c = emit_timer_task(&managed_fixture(), 0).unwrap();
+        c.push_str(r#"
+#include <assert.h>
+static void cancel_other(fc_task *t, uint64_t now) {
+    (void)now;
+    assert(fc_task_cancel(t->frame));
+    assert(fc_task_finish(t));
+}
+int main(void) {
+    generated_frame frames[3] = {0};
+    fc_task tasks[4];
+    fc_task_init(&tasks[0], &frames[0], generated_step, generated_drop);
+    fc_task_init(&tasks[1], &frames[1], generated_step, generated_drop);
+    fc_task_init(&tasks[2], &tasks[1], cancel_other, NULL);
+    fc_task_init(&tasks[3], &frames[2], generated_step, generated_drop);
+    assert(fc_task_cancel(&tasks[3]));
+    assert(fc_scheduler_run(tasks, 4));
+    assert(tasks[0].state == FC_DONE && tasks[1].state == FC_CANCELLED);
+    assert(fc_scheduler_run(tasks, 4));
+    return 0;
+}
+"#);
+        c
+    }
     #[test]
     #[ignore = "requires GCC and Clang; run explicitly for native research validation"]
     fn generated_c_executes_with_native_scheduler() {
@@ -150,15 +190,18 @@ mod tests {
         let binary = dir.join("generated");
         let mut c = emit_timer_task(&checked_fixture(), 0).unwrap();
         c.push_str("int main(void) { generated_frame frame = {0}; fc_task task; fc_task_init(&task, &frame, generated_step, NULL); return fc_scheduler_run(&task, 1) ? 0 : 1; }\n");
+        let runtime = root.join("../../runtime");
+        for (c, expected) in [(c, &b"42\n"[..]), (managed_native_fixture(), &b"hello\n"[..])] {
         std::fs::write(&source, c).unwrap();
         for cc in ["gcc", "clang"] {
             for flags in [&["-O2"][..], &["-O0", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"][..]] {
-            let status = std::process::Command::new(cc).args(["-std=c11", "-Wall", "-Wextra", "-Werror"]).args(flags).arg("-I").arg(&root).arg(root.join("scheduler.c")).arg(&source).arg("-o").arg(&binary).status().unwrap();
+            let status = std::process::Command::new(cc).args(["-std=c11", "-Wall", "-Wextra", "-Werror"]).args(flags).arg("-I").arg(&root).arg("-I").arg(runtime.join("include")).arg(root.join("scheduler.c")).args(["alloc.c", "fmt.c", "map.c", "rt.c", "str.c"].map(|name| runtime.join("src").join(name))).arg(&source).arg("-lm").arg("-o").arg(&binary).status().unwrap();
             assert!(status.success());
             let output = std::process::Command::new(&binary).output().unwrap();
             assert!(output.status.success());
-            assert_eq!(output.stdout, b"42\n");
+            assert_eq!(output.stdout, expected);
             }
+        }
         }
     }
 }
