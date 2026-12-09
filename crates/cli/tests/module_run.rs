@@ -58,3 +58,23 @@ fn run_module_graph_and_invalidate_dependency() {
     }
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn runtime_failure_names_dependency_source() {
+    let root = std::env::temp_dir().join(format!("fastc-module-source-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("main.fc"), "import math\nfn main() { print(math.square(9223372036854775807)) }\n").unwrap();
+    fs::write(root.join("math.fc"), "\nexport fn square(n: int) -> int = n * n\n").unwrap();
+    for debug in [false, true] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_fastc"));
+        command.arg("run").arg(root.join("main.fc"));
+        if debug { command.arg("--debug"); }
+        let output = command.env("FASTC_CACHE", root.join("cache"))
+            .env("FASTC_STRICT", "1").output().unwrap();
+        assert!(!output.status.success());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("math.fc:2"), "{stderr}");
+        assert!(stderr.to_lowercase().contains("overflow"), "{stderr}");
+    }
+    fs::remove_dir_all(root).unwrap();
+}
