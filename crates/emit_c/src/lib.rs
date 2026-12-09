@@ -69,6 +69,11 @@ pub struct EmitOptions {
 }
 
 pub fn emit_with_options(prog: &HProgram, src_path: &str, options: EmitOptions) -> String {
+    emit_with_function_paths(prog, src_path, options, &HashMap::new())
+}
+
+/// Function declaration paths, keyed by HIR name (including specialized copies).
+pub fn emit_with_function_paths(prog: &HProgram, src_path: &str, options: EmitOptions, paths: &HashMap<String, String>) -> String {
     let mut g = Gen {
         pipeline_layout: options.pipeline_layout,
         ownership_transfer: options.ownership_transfer,
@@ -114,6 +119,7 @@ pub fn emit_with_options(prog: &HProgram, src_path: &str, options: EmitOptions) 
         let _ = writeln!(protos, "static __attribute__((unused)) {};", g.signature(f));
     }
     for f in fns() {
+        g.path = c_path(paths.get(&f.name).map_or(src_path, String::as_str));
         g.function(f);
     }
     let main = &prog.fns[prog.main];
