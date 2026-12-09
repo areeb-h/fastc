@@ -6,7 +6,7 @@ SAN   := -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-
 SRC   := $(wildcard src/*.c)
 DEPS  := tests/test_main.c $(wildcard tests/*.h) $(SRC) $(wildcard include/fastc/*.h)
 
-.PHONY: test check clean
+.PHONY: test check metrics clean
 
 test: build/test
 	./build/test
@@ -26,3 +26,9 @@ build:
 
 clean:
 	rm -rf build
+
+metrics: build/test-metrics
+	./build/test-metrics
+
+build/test-metrics: $(DEPS) | build
+	$(CC) -Iinclude $(WARN) -O2 -g -DFC_OWNERSHIP_METRICS tests/test_main.c $(SRC) -lm -o $@
