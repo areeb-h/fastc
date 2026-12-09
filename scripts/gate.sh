@@ -55,7 +55,7 @@ logs=$(mktemp -d target/gate/run.XXXXXXXX)
     if command -v clang >/dev/null 2>&1; then clang --version; fi
 } > "$logs/provenance.log"
 start=$SECONDS
-total=11
+total=12
 done_count=0
 passed=0
 skipped=()
@@ -154,7 +154,7 @@ stage() {
     case "$key" in
         runtime|sanitizers) grep -E '^[0-9]+ checks,' "$log" | sed 's/^/    /' || true ;;
         gcc|clang|production) grep -E '^test result: ok\. [1-9][0-9]* passed' "$log" | sed 's/^/    /' || true ;;
-        growth) sed 's/^/    /' "$log" ;;
+        growth|growth_work) sed 's/^/    /' "$log" ;;
     esac
 }
 
@@ -222,8 +222,9 @@ production_checks() {
 stage production "Production compiler isolation" production_checks
 stage hygiene "Repository hygiene" hygiene
 stage benchmarks "Strict benchmark builds" benchmarks
-stage growth "Collection growth / n vs 4n" bash scripts/growth.sh
+stage growth_work "Collection allocation work / n vs 4n" env CC=gcc bash scripts/growth-work.sh
 stage format "Fastc source formatting" cargo run --quiet -p fastc -- fmt --check tests/golden/*.fc tests/growth/*.fc bench/*.fc
+stage growth "Collection latency / n vs 4n" env CC=gcc FASTC=target/release/fastc bash scripts/growth.sh
 
 printf '\n'
 if (( ${#skipped[@]} )); then
