@@ -190,3 +190,52 @@ fn partitioned_string_ownership() {
         .filter(|e| e.as_ref().unwrap().path().is_dir()).count(), 4);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(feature = "research-controls")]
+#[test]
+fn partitioned_collection_ownership() {
+    let root = std::env::temp_dir().join(format!("fastc-partition-collections-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("data.fc"), r#"export fn make(n: int) -> [str] {
+    mut out: [str] = []
+    for i in 0..n { out.push("item {i}") }
+    out
+}
+export fn extend(xs: [str]) -> [str] {
+    mut copy = xs
+    copy.push("extra")
+    copy
+}
+export fn table(xs: [str]) -> {str: [str]} = {"items": xs}
+export fn change(m: {str: [str]}) -> {str: [str]} {
+    mut copy = m
+    copy["items"].push("changed")
+    copy
+}
+"#).unwrap();
+    fs::write(root.join("main.fc"), r#"import data
+fn main() {
+    a = data.make(2)
+    b = data.extend(a)
+    m = data.table(b)
+    changed = data.change(m)
+    print(a.count(), b.count(), m["items"].count(), changed["items"].count())
+    print(a[0], b[-1], changed["items"][-1])
+}
+"#).unwrap();
+    let binary = root.join("app");
+    for debug in [false, true] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastc"));
+        cmd.args(["build-modules", root.to_str().unwrap(), "main.fc", "-o"]).arg(&binary);
+        if debug { cmd.arg("--debug"); }
+        let output = cmd.arg("--partitioned").env("FASTC_CACHE", root.join("cache"))
+            .env("FASTC_STRICT", "1").output().unwrap();
+        assert!(output.status.success(), "{:?}", output);
+        let run = Command::new(&binary).output().unwrap();
+        assert!(run.status.success(), "{:?}", run);
+        assert_eq!(run.stdout, b"2 3 3 4\nitem 0 extra changed\n");
+    }
+    assert_eq!(fs::read_dir(root.join("cache/partition-object-v1")).unwrap()
+        .filter(|e| e.as_ref().unwrap().path().is_dir()).count(), 4);
+    fs::remove_dir_all(root).unwrap();
+}
