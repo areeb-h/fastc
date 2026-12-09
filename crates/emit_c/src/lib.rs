@@ -89,9 +89,10 @@ pub fn emit_partitions(prog: &HProgram, src_path: &str, options: EmitOptions,
     }
     // Anonymous aggregate layouts and specialization ownership are not yet
     // a cross-unit ABI. Reject them even for private functions.
-    let scalar = |t: &Ty| matches!(t, Ty::Int | Ty::Fixed(_) | Ty::Float | Ty::Bool | Ty::Unit);
+    // Strings use the shared runtime FcStr pointer ABI and ownership helpers.
+    let supported = |t: &Ty| matches!(t, Ty::Int | Ty::Fixed(_) | Ty::Float | Ty::Bool | Ty::Unit | Ty::Str);
     if prog.fns.iter().any(|f| f.instance != 0 || f.is_generic() || f.errs.is_some()
-        || !scalar(&f.ret) || f.params.iter().any(|&p| !scalar(&f.locals[p].ty))) {
+        || !supported(&f.ret) || f.params.iter().any(|&p| !supported(&f.locals[p].ty))) {
         return None;
     }
     let views = if options.string_match { string_match::read_only_decisions(prog) } else { Vec::new() };
@@ -370,10 +371,10 @@ mod partition_tests {
     }
 
     #[test]
-    fn partition_rejects_non_scalar_abi_and_invalid_owners() {
+    fn partition_accepts_string_abi_and_rejects_invalid_owners() {
         let p = checked("fn value() -> str = \"hello\"\nfn main() { print(value()) }\n");
         assert!(emit_partitions(&p, "test.fc", EmitOptions::default(),
-            &HashMap::new(), &[0, 1], 2).is_none());
+            &HashMap::new(), &[0, 1], 2).is_some());
         assert!(emit_partitions(&p, "test.fc", EmitOptions::default(),
             &HashMap::new(), &[0, 2], 2).is_none());
     }
