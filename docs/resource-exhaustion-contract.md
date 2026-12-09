@@ -1,0 +1,24 @@
+# Resource exhaustion and optimization contract
+
+Status: proposed for maintainer acceptance; not a claim of completed implementation audit.
+
+## Decision
+
+Physical resource exhaustion is an execution-environment failure, not a recoverable language-level typed error. Optimizations may eliminate, reduce or reuse physical allocations without reproducing failures of allocations that no longer exist. Successful execution must preserve values, observable effects, evaluation order and deterministic language failures. Checked arithmetic, bounds, invalid sizes and explicit resource limits are not interchangeable with physical OOM and must retain their specified semantics.
+
+## Boundaries
+
+- Do not introduce speculative allocations that cause avoidable failures on otherwise viable paths.
+- Preserve deterministic size arithmetic and bounds checks even when materialization is eliminated, unless independently proven redundant.
+- Explicit allocator callbacks, externally visible resource accounting, and user-defined limits require effect-aware treatment; do not assume they are unobservable.
+- Runtime allocation failure remains fatal through the existing panic path. OS termination under overcommit is outside the language guarantee.
+- Debug tracking is diagnostic, not a promise of identical physical allocation counts across optimization profiles.
+- Preserve ownership, aliasing, cleanup and failure ordering for all deterministic failures.
+
+## Evidence and remaining audit
+
+`runtime/src/alloc.c` uses fatal panic on failed allocation or resize; Linux mappings and heap allocation can differ in physical resource consumption. The existing generated oracle and golden tests support deterministic failure parity for tested cases. They do not prove all eliminated allocation-size checks or explicit resource effects are preserved. Audit each materialization-eliminating pass against this contract before release. Add deterministic fault-injection tests for runtime allocator failure and size-overflow tests for optimized paths; do not require equal allocation failure indices across profiles.
+
+## Consequence
+
+The compiler may improve the set of resource environments in which a program succeeds. It must not use this freedom to change deterministic language behavior. No runtime or compiler behavior is changed by this proposal.
