@@ -176,9 +176,10 @@ impl Checker<'_> {
     pub(crate) fn collect_module_types(
         &mut self, decls: &[(usize, &ast::TypeDecl)],
         scopes: &[HashMap<String, usize>],
+        module_keys: &[String],
     ) {
-        self.type_names = decls.iter().enumerate().map(|(id, (_, t))|
-            if id == 0 { t.name.clone() } else { format!("FCModuleType{id}_{}", t.name) }).collect();
+        self.type_names = decls.iter().enumerate().map(|(id, (module, t))|
+            if id == 0 { t.name.clone() } else { format!("FCModuleType{}_{}", module_keys[*module], t.name) }).collect();
         self.type_sum = decls.iter().map(|(_, t)| matches!(t.body, ast::TypeBody::Sum(_))).collect();
         let mut drop = vec![false; decls.len()];
         loop {
