@@ -296,7 +296,6 @@ fn discover_tools() -> Result<Vec<u8>, i32> {
 
 /// Research-only object cache; same trusted native installation assumptions
 /// as the executable cache. Exact manifests prevent short-hash aliasing.
-#[cfg(test)]
 pub(super) fn partition_object(c: &str, mode: Mode) -> Result<(PathBuf, bool), i32> {
     let mut expected = Manifest::new(b"partition-object-v1");
     expected.field(b"native", &runtime_identity(mode)?);
