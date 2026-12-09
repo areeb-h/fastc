@@ -115,3 +115,15 @@ Future streams: SSE, WebSocket, NDJSON, upload/download with bounded queues,
 deadlines, cancellation and cleanup. Generated clients and compact agent
 endpoint descriptions share the same versioned resolved graph. No new syntax
 or runtime support is claimed by this research addition.
+
+## Static route table slice
+
+The checker helper route_table validates explicit path binding names, same-method
+conflicts and aggregate budgets (1024 routes, 1 MiB text, 64 bindings per route).
+Methods are case-sensitive GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS, QUERY.
+Other methods are unsupported in this subset; no implicit HEAD or OPTIONS
+registration yet. Protocol safety/idempotence metadata is not evidence of
+handler behavior. Handler IDs remain opaque until integration with resolved HIR.
+No request parser, dispatch, effect enforcement or networking is provided here.
+Pairwise conflict detection is bounded but quadratic; measure before replacing
+with an indexed algorithm. Tests added, execution deferred.

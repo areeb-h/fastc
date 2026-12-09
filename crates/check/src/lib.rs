@@ -12,6 +12,7 @@
 
 pub mod analysis;
 pub mod route_pattern;
+pub mod route_table;
 pub mod effects;
 pub mod hir;
 pub mod symbolic;
