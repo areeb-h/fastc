@@ -132,6 +132,12 @@ static void test_alloc_failure(void) {
     CHECK(p[0] == 42);
     CHECK(fc_realloc(a, p, 8, 0) == NULL && f.calls == 2);
 #if defined(__linux__)
+    CHECK(fc_heap.fn(fc_heap.ctx, NULL, 0, SIZE_MAX) == NULL);
+    unsigned char *original = fc_alloc(fc_heap, 8);
+    original[0] = 17;
+    CHECK(fc_heap.fn(fc_heap.ctx, original, 8, SIZE_MAX) == NULL);
+    CHECK(original[0] == 17);
+    fc_free(fc_heap, original, 8);
     EXPECT_PANIC((void)fc_grow(fc_heap, NULL, 0, SIZE_MAX));
     EXPECT_PANIC((void)fc_grow(fc_heap, NULL, 0, SIZE_MAX - (((usize)2 << 20) - 1)));
 #endif
