@@ -25,3 +25,17 @@ fn invalid_optimization_policy_fails_before_source_lookup() {
         }
     }
 }
+
+#[test]
+fn invalid_policy_does_not_create_cache() {
+    let cache = std::env::temp_dir().join(format!("fastc-policy-cache-{}", std::process::id()));
+    assert!(!cache.exists(), "test cache path already exists");
+    let output = Command::new(env!("CARGO_BIN_EXE_fastc"))
+        .env("FASTC_OPT_PROFILE", "invalid")
+        .env("FASTC_CACHE", &cache)
+        .args(["build", "nonexistent-policy-test-source.fc"])
+        .output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("FASTC_OPT_PROFILE"));
+    assert!(!cache.exists(), "invalid policy created a cache directory");
+}
