@@ -196,7 +196,7 @@ impl Parser {
                 Tok::Ident(n) if n == "export" => {
                     let start = self.bump().span;
                     match self.peek() {
-                        Tok::Kw(Kw::Fn) => match self.fn_decl() {
+                        _ if self.at_function_decl() => match self.fn_decl() {
                             Ok(f) => {
                                 modules.exports.push(ExportDecl { kind: DefinitionKind::Function,
                                     name: f.name.clone(), span: start.to(f.span) });
@@ -218,7 +218,7 @@ impl Parser {
                         }
                     }
                 }
-                Tok::Kw(Kw::Fn) => match self.fn_decl() {
+                _ if self.at_function_decl() => match self.fn_decl() {
                     Ok(f) => fns.push(f),
                     Err(()) => self.synchronize_top(),
                 },
@@ -258,8 +258,16 @@ impl Parser {
         }
     }
 
+    fn at_function_decl(&self) -> bool {
+        self.is_kw(Kw::Fn) || (matches!(self.peek(), Tok::Ident(n) if n == "sync")
+            && *self.peek_at(1) == Tok::Kw(Kw::Fn))
+    }
+
     fn fn_decl(&mut self) -> PResult<FnDecl> {
-        let start = self.bump().span; // fn
+        let start = self.span();
+        let synchronous = matches!(self.peek(), Tok::Ident(n) if n == "sync");
+        if synchronous { self.bump(); }
+        self.bump(); // fn
         let (name, name_span) = self.ident("a function name")?;
         self.expect_sym(Sym::LParen, "after the function name")?;
         let params = self.params("parameter")?;
@@ -283,7 +291,7 @@ impl Parser {
             let found = Self::describe(self.peek());
             return self.error(span, format!("expected `{{` or `=` to start the body of `{name}`, found {found}"), "");
         };
-        Ok(FnDecl { name, name_span, params, ret, fails, body, span: start.to(self.prev_span()) })
+        Ok(FnDecl { synchronous, name, name_span, params, ret, fails, body, span: start.to(self.prev_span()) })
     }
 
     /// `! E | F`, or a bare `!` (the errors are inferred).
