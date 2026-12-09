@@ -10,15 +10,15 @@ use std::fmt::Write;
 pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
     let boundaries = plan(f, |id| id == timer)?;
     if !f.params.is_empty() || boundaries.is_empty()
-        || f.locals.iter().any(|l| !matches!(l.ty, Ty::Int | Ty::Str)) {
+        || f.locals.iter().any(|l| !matches!(l.ty, Ty::Int | Ty::Str) && !int_array(&l.ty)) {
         return None;
     }
-    let managed = f.locals.iter().any(|l| l.ty == Ty::Str);
+    let managed = f.locals.iter().any(|l| l.ty == Ty::Str || int_array(&l.ty));
     let mut out = String::from("#include \"scheduler.h\"\n#include <inttypes.h>\n#include <stdio.h>\n#include <stdlib.h>\n");
     if managed { out.push_str("#include \"fastc/rt.h\"\n"); }
     out.push_str("typedef struct {\n    unsigned reserved;\n");
     for (i, local) in f.locals.iter().enumerate() {
-        let ty = if local.ty == Ty::Str { "FcStr *" } else { "int64_t" };
+        let ty = if local.ty == Ty::Str { "FcStr *" } else if int_array(&local.ty) { "FcArr *" } else { "int64_t" };
         writeln!(out, "    {ty} v{i};").ok()?;
     }
     out.push_str("} generated_frame;\n");
@@ -27,6 +27,8 @@ pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
         for (i, local) in f.locals.iter().enumerate().rev() {
             if local.ty == Ty::Str {
                 writeln!(out, "    fc_str_release(f->v{i}); f->v{i} = NULL;").ok()?;
+            } else if int_array(&local.ty) {
+                writeln!(out, "    fc_arr_release(f->v{i}); f->v{i} = NULL;").ok()?;
             }
         }
         out.push_str("}\n");
@@ -40,7 +42,18 @@ pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
                 if *local >= f.locals.len() || value.ty != f.locals[*local].ty || initialized.contains(local) {
                     return None;
                 }
+                if let HExprKind::Array(items) = &value.kind {
+                    if !int_array(&value.ty) { return None; }
+                    writeln!(out, "    f->v{local} = fc_arr_new(&fc_t_int, {});", items.len()).ok()?;
+                    for item in items {
+                        let item = integer(item, &initialized)?;
+                        writeln!(out, "    {{ int64_t item = {item}; fc_arr_push(&f->v{local}, &item); }}").ok()?;
+                    }
+                    initialized.insert(*local);
+                    continue;
+                }
                 let value = match &value.kind {
+                    HExprKind::Local(id) if int_array(&value.ty) && initialized.contains(id) && f.locals.get(*id)?.ty == value.ty => format!("fc_arr_retain(f->v{id})"),
                     HExprKind::Str(s) if value.ty == Ty::Str => {
                         let bytes = s.as_bytes().iter().map(|b| format!("\\{:03o}", b)).collect::<String>();
                         format!("fc_str_new(\"{bytes}\", {})", s.len())
@@ -76,6 +89,10 @@ pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
     Some(out)
 }
 
+fn int_array(ty: &Ty) -> bool {
+    matches!(ty, Ty::Array(t) if **t == Ty::Int)
+}
+
 fn integer(e: &HExpr, initialized: &std::collections::BTreeSet<LocalId>) -> Option<String> {
     if e.ty != Ty::Int { return None; }
     match &e.kind {
@@ -83,6 +100,11 @@ fn integer(e: &HExpr, initialized: &std::collections::BTreeSet<LocalId>) -> Opti
         HExprKind::Int(n) if *n < 0 => Some(format!("(-INT64_C({}))", n.unsigned_abs())),
         HExprKind::Int(n) => Some(format!("INT64_C({n})")),
         HExprKind::Local(id) if initialized.contains(id) => Some(format!("f->v{id}")),
+        HExprKind::Builtin(Builtin::SumInt, args) => {
+            let [HExpr { kind: HExprKind::Local(id), ty }] = args.as_slice() else { return None; };
+            if !int_array(ty) || !initialized.contains(id) { return None; }
+            Some(format!("fc_arr_sum_int(f->v{id}, \"continuation\", 0)"))
+        }
         _ => None,
     }
 }
@@ -126,6 +148,21 @@ mod tests {
         let program = fastc_check::check(&ast, &file).unwrap();
         program.fns[program.main].clone()
     }
+    fn array_fixture() -> HFn {
+        let src = "fn timer_marker(_ms: int) {}\nfn main() {\n values = [1, 2, 3]\n alias = values\n timer_marker(20)\n print(alias.sum())\n}\n";
+        let (ast, errors) = fastc_syntax::parse(src);
+        assert!(errors.is_empty(), "{errors:?}");
+        let file = fastc_syntax::SourceFile::new("array.fc", src.to_owned());
+        let program = fastc_check::check(&ast, &file).unwrap();
+        program.fns[program.main].clone()
+    }
+    #[test]
+    fn emits_array_frame_cleanup() {
+        let c = emit_timer_task(&array_fixture(), 0).unwrap();
+        for symbol in ["fc_arr_new", "fc_arr_push", "fc_arr_retain", "fc_arr_release", "fc_arr_sum_int"] {
+            assert!(c.contains(symbol), "{symbol}");
+        }
+    }
     #[test]
     fn emits_managed_frame_cleanup() {
         let c = emit_timer_task(&managed_fixture(), 0).unwrap();
@@ -153,8 +190,8 @@ mod tests {
         assert!(c.contains("f->v0 = INT64_C(42)"));
         assert!(emit_timer_task(&f, 2).is_none());
     }
-    fn managed_native_fixture() -> String {
-        let mut c = emit_timer_task(&managed_fixture(), 0).unwrap();
+    fn managed_native_fixture(f: &HFn) -> String {
+        let mut c = emit_timer_task(f, 0).unwrap();
         c.push_str(r#"
 #include <assert.h>
 static void cancel_other(fc_task *t, uint64_t now) {
@@ -193,7 +230,7 @@ int main(void) {
         let mut c = emit_timer_task(&checked_fixture(), 0).unwrap();
         c.push_str("int main(void) { generated_frame frame = {0}; fc_task task; fc_task_init(&task, &frame, generated_step, NULL); return fc_scheduler_run(&task, 1) ? 0 : 1; }\n");
         let runtime = root.join("../../runtime");
-        for (c, expected) in [(c, &b"42\n"[..]), (managed_native_fixture(), &b"hello\n"[..])] {
+        for (c, expected) in [(c, &b"42\n"[..]), (managed_native_fixture(&managed_fixture()), &b"hello\n"[..]), (managed_native_fixture(&array_fixture()), &b"6\n"[..])] {
         std::fs::write(&source, c).unwrap();
         for cc in ["gcc", "clang"] {
             for flags in [&["-O2"][..], &["-O0", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"][..]] {
