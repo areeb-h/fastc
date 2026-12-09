@@ -218,7 +218,7 @@ mod scalar_interface_tests {
     use std::path::PathBuf;
 
     fn graph(source: &str) -> LoadedGraph {
-        let (program, declarations, diagnostics) = fastc_syntax::parse_module(source);
+        let (program, declarations, diagnostics) = fastc_syntax::parser::parse_module(source);
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         LoadedGraph {
             modules: vec![LoadedModule {
