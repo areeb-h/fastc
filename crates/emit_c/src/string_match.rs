@@ -42,30 +42,82 @@ pub(crate) fn read_only_classifier(f: &HFn) -> bool {
         && plan(ty, scrut, arms).is_some()
 }
 
-/// Prove a restricted read-only call chain. Forwarders must pass the exact
-/// borrowed parameter unchanged and return the scalar result directly.
-/// Unknown functions, cycles and excessive depth retain copying semantics.
-pub(crate) fn read_only_chain(program: &HProgram, mut index: usize) -> bool {
-    let mut seen = Vec::new();
-    for _ in 0..32 {
-        if seen.contains(&index) { return false; }
-        seen.push(index);
-        let Some(f) = program.fns.get(index) else { return false };
-        if read_only_classifier(f) { return true; }
-        let [param] = f.params.as_slice() else { return false };
-        let Some(local) = f.locals.get(*param) else { return false };
+/// Only these structural facts authorize a stack-backed string view.
+/// Unknown is not a claim that a function mutates or retains its argument.
+#[derive(Clone, Copy)]
+enum ViewContract {
+    Unknown,
+    Classifier,
+    Forward(usize),
+}
+
+fn view_contract(f: &HFn) -> ViewContract {
+    if f.is_generic() { return ViewContract::Unknown; }
+    if read_only_classifier(f) { return ViewContract::Classifier; }
+    fn forward(f: &HFn) -> Option<usize> {
+        let [param] = f.params.as_slice() else { return None };
+        let local = f.locals.get(*param)?;
         if f.errs.is_some() || f.ret != Ty::Int || local.ty != Ty::Str || local.mutable {
-            return false;
+            return None;
         }
-        let [stmt] = f.body.stmts.as_slice() else { return false };
-        let HStmtKind::Return(Some(HExpr { ty: Ty::Int, kind: HExprKind::Call(next, args) })) = &stmt.kind else { return false };
-        let [arg] = args.as_slice() else { return false };
-        if arg.ty != Ty::Str || !matches!(arg.kind, HExprKind::Local(id) if id == *param) {
-            return false;
-        }
-        index = *next;
+        let [stmt] = f.body.stmts.as_slice() else { return None };
+        let HStmtKind::Return(Some(HExpr { ty: Ty::Int, kind: HExprKind::Call(next, args) })) = &stmt.kind else { return None };
+        let [arg] = args.as_slice() else { return None };
+        (arg.ty == Ty::Str && matches!(arg.kind, HExprKind::Local(id) if id == *param))
+            .then_some(*next)
     }
-    false
+    forward(f).map_or(ViewContract::Unknown, ViewContract::Forward)
+}
+
+/// Resolve only chains rooted in a proven classifier. Cycles and unknown
+/// callees never enter the work queue. Preserve the original 32-node limit.
+fn resolve_views(contracts: &[ViewContract]) -> Vec<bool> {
+    use std::collections::VecDeque;
+    let mut callers = vec![Vec::new(); contracts.len()];
+    let mut depth = vec![0u8; contracts.len()];
+    let mut queue = VecDeque::new();
+    for (i, contract) in contracts.iter().enumerate() {
+        match *contract {
+            ViewContract::Classifier => {
+                depth[i] = 1;
+                queue.push_back(i);
+            }
+            ViewContract::Forward(target) if target < contracts.len() => callers[target].push(i),
+            _ => {}
+        }
+    }
+    while let Some(target) = queue.pop_front() {
+        if depth[target] == 32 { continue; }
+        for &caller in &callers[target] {
+            if depth[caller] == 0 {
+                depth[caller] = depth[target] + 1;
+                queue.push_back(caller);
+            }
+        }
+    }
+    depth.into_iter().map(|d| d != 0).collect()
+}
+
+pub(crate) fn read_only_summaries(program: &HProgram) -> Vec<bool> {
+    let contracts: Vec<_> = program.fns.iter().map(view_contract).collect();
+    resolve_views(&contracts)
+}
+
+pub(crate) fn read_only_chain(program: &HProgram, index: usize) -> bool {
+    read_only_summaries(program).get(index).copied().unwrap_or(false)
+}
+
+#[test]
+fn view_graph_rejects_unknown_cycles_and_excessive_depth() {
+    use ViewContract::*;
+    let mut graph = vec![Classifier, Forward(0), Forward(1), Forward(4),
+        Forward(3), Unknown, Forward(5), Forward(999)];
+    assert_eq!(resolve_views(&graph), vec![true, true, true, false, false, false, false, false]);
+    graph = vec![Classifier];
+    for i in 0..33 { graph.push(Forward(i)); }
+    let result = resolve_views(&graph);
+    assert!(result[..32].iter().all(|&v| v));
+    assert!(result[32..].iter().all(|&v| !v));
 }
 
 impl Gen<'_> {
