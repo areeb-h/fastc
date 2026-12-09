@@ -367,3 +367,7 @@ Selective module compilation requires a separate design boundary: stable cross-m
 
 ### Persistent discovery validation (3d2dfd1)
 95 unit tests and 3 module integration tests per GCC/Clang passed. Production module benchmark, 30 warm samples per state: GCC cold 738.179 ms, warm 1.556 ms, edited 87.503 ms, edited warm 1.675 ms; Clang cold 641.182 ms, warm 1.634 ms, edited 87.138 ms, edited warm 1.579 ms. Prior warm medians 4.073 and 91.291 ms respectively. These are tiny-project end-to-end measurements, not isolated frontend speedups. Sub-2 ms median target met; release gate remains outstanding. Persistent discovery is not complete toolchain closure.
+
+### M10.13 partition scaling update
+
+Validated 108 development/integration executions at `468bb39`. Synthetic 201-module cold builds: GCC 7.85s sequential / 1.98s parallel / 0.72s whole; Clang 6.81s / 2.54s / 0.64s. Edit medians parallel 170ms GCC and 160ms Clang, versus whole 90ms and 100ms. GCC 101-module cold regressed 2.78s to 3.95s; single cold samples cannot establish cause. Grouping experiment `0fe0ef5`: sorted paths, eight modules per unit above 16 modules, otherwise individual units. Experimental only; validate correctness and measure before automatic selection. Full release gate remains outstanding.
