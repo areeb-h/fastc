@@ -41,15 +41,14 @@ pub(super) fn build(args: &[String]) -> i32 {
             return 2;
         }
     };
+    if partitioned {
+        return build_cached_partitions(root, entry, mode, Path::new(out))
+            .map_or_else(|code| code, |_| 0);
+    }
     let prog = match frontend(root, entry) {
         Ok(prog) => prog,
         Err(code) => return code,
     };
-    if partitioned {
-        if let Some(units) = partitions(&prog) {
-            return link_partitions(&units, mode, Path::new(out)).map_or_else(|code| code, |_| 0);
-        }
-    }
     super::build_c(&emit(&prog), mode, Path::new(out)).map_or_else(|code| code, |_| 0)
 }
 
@@ -130,6 +129,27 @@ fn partitions(prog: &ModuleProgram) -> Option<Vec<String>> {
     let count = groups.len().div_ceil(group_size);
     fastc_emit_c::emit_partitions(&prog.hir, "<module graph>", super::emit_options(),
         &prog.paths, &owners, count)
+}
+
+fn build_cached_partitions(root: &str, entry: &str, mode: super::Mode, out: &Path) -> Result<(), i32> {
+    let graph = load(Path::new(root), Path::new(entry), LIMITS)
+        .map_err(|error| { report_load(&error); 1 })?;
+    let identity = graph_identity(&graph);
+    let binary = super::executable_cache::partition_binary(identity.as_bytes(), mode, |artifact| {
+        let prog = check_graph(Ok(graph))?;
+        if let Some(units) = partitions(&prog) {
+            link_partitions(&units, mode, artifact)
+        } else {
+            super::build_c(&emit(&prog), mode, artifact)
+        }
+    })?;
+    let report = |e: std::io::Error| { eprintln!("error: partition output: {e}"); 1 };
+    let parent = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    std::fs::create_dir_all(parent).map_err(report)?;
+    let stage = super::NativeStage::new(parent).map_err(report)?;
+    let artifact = stage.path.join("artifact");
+    std::fs::copy(binary, &artifact).map_err(report)?;
+    std::fs::rename(artifact, out).map_err(report)
 }
 
 fn link_partitions(units: &[String], mode: super::Mode, out: &Path) -> Result<(), i32> {
@@ -270,6 +290,11 @@ pub(super) fn automatic_cached(path: &str, source: &str, parsed: ParsedEntry) ->
 
 fn cached_emit(result: Result<LoadedGraph, LoadError>) -> Result<String, i32> {
     let graph = result.map_err(|error| { report_load(&error); 1 })?;
+    let identity = graph_identity(&graph);
+    super::executable_cache::generated_c(identity.as_bytes(), || check_graph(Ok(graph)).map(|prog| emit(&prog)))
+}
+
+fn graph_identity(graph: &LoadedGraph) -> super::artifact_identity::Manifest {
     // Absolute paths and discovery order are intentional: emitted diagnostics
     // and dense symbol IDs currently depend on both.
     let mut identity = super::artifact_identity::Manifest::new(b"ordered-module-c-v1");
@@ -284,7 +309,7 @@ fn cached_emit(result: Result<LoadedGraph, LoadError>) -> Result<String, i32> {
     for index in &graph.order {
         identity.field(b"order", &(*index as u64).to_le_bytes());
     }
-    super::executable_cache::generated_c(identity.as_bytes(), || check_graph(Ok(graph)).map(|prog| emit(&prog)))
+    identity
 }
 
 
