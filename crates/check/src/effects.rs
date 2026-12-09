@@ -318,3 +318,40 @@ fn propagation_matches_independent_reachability_oracle() {
         }
     }
 }
+
+// Local usage is not an escape or borrowing certificate. In particular,
+// reads include values passed onward, returned, or captured by lambdas.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParameterUsage {
+    pub local: LocalId,
+    pub read: bool,
+    pub written: bool,
+}
+
+pub fn parameter_usage(function: &HFn) -> Vec<ParameterUsage> {
+    let mut effects = Effects::default();
+    walk_block(&function.body, &mut |node| match node {
+        Node::Expr(e) => effects.expr(e),
+        Node::Stmt(s) => effects.stmt(s),
+    });
+    function.params.iter().map(|&local| ParameterUsage {
+        local,
+        read: effects.reads.contains(&local),
+        written: effects.writes.contains(&local),
+    }).collect()
+}
+
+#[test]
+fn parameter_usage_preserves_parameter_order_and_local_scope() {
+    let src = "fn choose(a: int, b: int) -> int = b\nfn main() { print(choose(1, 2)) }\n";
+    let (ast, errors) = fastc_syntax::parse(src);
+    assert!(errors.is_empty(), "{errors:?}");
+    let file = fastc_syntax::SourceFile::new("usage.fc", src.to_owned());
+    let program = crate::check(&ast, &file).unwrap();
+    let f = program.fns.iter().find(|f| f.name == "choose").unwrap();
+    let usage = parameter_usage(f);
+    assert_eq!(usage, vec![
+        ParameterUsage { local: f.params[0], read: false, written: false },
+        ParameterUsage { local: f.params[1], read: true, written: false },
+    ]);
+}
