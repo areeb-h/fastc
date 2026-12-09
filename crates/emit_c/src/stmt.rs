@@ -128,9 +128,9 @@ impl Gen<'_> {
         let v = self.expr(end);
         self.line(format!("int64_t {stop} = {};", v.c));
         if let Some(max) = proof.max_count {
-            self.line(format!("if ({stop} <= INT64_C({max})) {{ /* guarded virtual range pipeline */"));
+            self.line(format!("if ({stop} <= INT64_C({max}) && ({stop} <= 0 || (uint64_t){stop} <= SIZE_MAX / 16)) {{ /* guarded virtual range pipeline */"));
         } else {
-            self.line("{ /* virtual range pipeline */");
+            self.line(format!("if ({stop} <= 0 || (uint64_t){stop} <= SIZE_MAX / 16) {{ /* virtual range pipeline */"));
         }
         self.indent += 1;
         let result = self.tmp();
@@ -180,12 +180,8 @@ impl Gen<'_> {
         self.periodic_consume_temp(consumer, result);
         self.indent -= 1;
         self.line("}");
-        if proof.max_count.is_some() {
-            self.line("else");
-            self.line("#endif");
-        } else {
-            self.line("#else");
-        }
+        self.line("else");
+        self.line("#endif");
         self.line("{");
         self.indent += 1;
         self.src_line(decl.line);
@@ -194,9 +190,6 @@ impl Gen<'_> {
         self.stmt(consumer);
         self.indent -= 1;
         self.line("}");
-        if proof.max_count.is_none() {
-            self.line("#endif");
-        }
     }
 
     fn polynomial_sum(&mut self, poly: fastc_check::semantic::Polynomial, stop: &str, result: &str) {
