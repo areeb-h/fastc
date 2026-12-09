@@ -74,7 +74,8 @@ pub fn emit_with_options(prog: &HProgram, src_path: &str, options: EmitOptions) 
 
 /// Function declaration paths, keyed by HIR name (including specialized copies).
 pub fn emit_with_function_paths(prog: &HProgram, src_path: &str, options: EmitOptions, paths: &HashMap<String, String>) -> String {
-    emit_partition(prog, src_path, options, paths, None)
+    let views = if options.string_match { string_match::read_only_decisions(prog) } else { Vec::new() };
+    emit_partition(prog, src_path, options, paths, None, &views)
 }
 
 /// Experimental independent translation units. Each unit declares all
@@ -93,21 +94,19 @@ pub fn emit_partitions(prog: &HProgram, src_path: &str, options: EmitOptions,
         || !scalar(&f.ret) || f.params.iter().any(|&p| !scalar(&f.locals[p].ty))) {
         return None;
     }
+    let views = if options.string_match { string_match::read_only_decisions(prog) } else { Vec::new() };
     Some((0..count).map(|unit| emit_partition(prog, src_path, options, paths,
-        Some((owners, unit)))).collect())
+        Some((owners, unit)), &views)).collect())
 }
 
 fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
-    paths: &HashMap<String, String>, partition: Option<(&[usize], usize)>) -> String {
+    paths: &HashMap<String, String>, partition: Option<(&[usize], usize)>,
+    views: &[string_match::ViewDecision]) -> String {
     let mut g = Gen {
         pipeline_layout: options.pipeline_layout,
         ownership_transfer: options.ownership_transfer,
         string_match: options.string_match,
-        read_only_views: if options.string_match {
-            string_match::read_only_decisions(prog)
-        } else {
-            Vec::new()
-        },
+        read_only_views: views.to_vec(),
         return_transfer: None,
         prog,
         path: c_path(src_path),
