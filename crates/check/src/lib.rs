@@ -14,6 +14,7 @@ pub mod analysis;
 pub mod route_pattern;
 pub mod route_table;
 pub mod effects;
+pub mod continuation_plan;
 pub mod hir;
 pub mod symbolic;
 pub mod semantic;
