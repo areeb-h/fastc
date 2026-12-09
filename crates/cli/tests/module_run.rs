@@ -452,3 +452,32 @@ fn partitioned_reordered_specializations_reuse_dependency() {
     assert_eq!(build("import data\nfn main() {\n print(data.twice(3, it * 2))\n print(data.twice(3, it + 4))\n}\n", b"12\n11\n"), 3);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(feature = "research-controls")]
+#[test]
+fn partitioned_unused_nominal_type_preserves_objects() {
+    let root = std::env::temp_dir().join(format!("fastc-partition-type-reuse-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("main.fc"), "import data\nfn main() { print(data.value()) }\n").unwrap();
+    let binary = root.join("app");
+    for source in [
+        "export fn value() -> int = 42\n",
+        "type Unused(text: str)\nexport fn value() -> int = 42\n",
+    ] {
+        fs::write(root.join("data.fc"), source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_fastc"))
+            .args(["build-modules", root.to_str().unwrap(), "main.fc", "-o"])
+            .arg(&binary).arg("--partitioned")
+            .env("FASTC_CACHE", root.join("cache")).env("FASTC_STRICT", "1")
+            .output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let run = Command::new(&binary).output().unwrap();
+        assert!(run.status.success(), "{run:?}");
+        assert_eq!(run.stdout, b"42\n");
+    }
+    // The added declaration shifts source locations in data.fc, so its
+    // object may change; the entry object must remain reusable.
+    assert!(fs::read_dir(root.join("cache/partition-object-v1")).unwrap()
+        .filter(|e| e.as_ref().unwrap().path().is_dir()).count() <= 3);
+    fs::remove_dir_all(root).unwrap();
+}
