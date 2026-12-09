@@ -49,10 +49,7 @@ pub(crate) fn run(fns: Vec<HFn>) -> Result<Vec<HFn>, usize> {
     copies.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     let mut used = std::collections::HashSet::new();
     for ((template, key), index) in copies {
-        let mut instance = instance_label(&key);
-        while !used.insert((template, instance)) {
-            instance = instance.wrapping_add(1).max(1);
-        }
+        let instance = reserve_label(&mut used, template, instance_label(&key));
         s.fns[index].instance = instance;
     }
     Ok(s.fns)
@@ -66,6 +63,38 @@ fn instance_label(key: &str) -> usize {
         h = (h ^ u32::from(b)).wrapping_mul(16777619);
     }
     h.max(1) as usize
+}
+
+fn reserve_label(used: &mut std::collections::HashSet<(usize, usize)>, template: usize, mut label: usize) -> usize {
+    while !used.insert((template, label)) {
+        label = if label == u32::MAX as usize { 1 } else { label + 1 };
+    }
+    label
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::*;
+
+    #[test]
+    fn collision_resolution_wraps_and_is_template_local() {
+        let mut used = std::collections::HashSet::new();
+        let max = u32::MAX as usize;
+        assert_eq!(reserve_label(&mut used, 0, max), max);
+        assert_eq!(reserve_label(&mut used, 0, max), 1);
+        assert_eq!(reserve_label(&mut used, 0, max), 2);
+        assert_eq!(reserve_label(&mut used, 1, max), max);
+    }
+
+    #[test]
+    fn noncolliding_insertion_preserves_labels() {
+        let mut used = std::collections::HashSet::new();
+        let a = instance_label("a");
+        let b = instance_label("b");
+        assert_ne!(a, b);
+        assert_eq!(reserve_label(&mut used, 0, b), b);
+        assert_eq!(reserve_label(&mut used, 0, a), a);
+    }
 }
 
 struct Spec {
