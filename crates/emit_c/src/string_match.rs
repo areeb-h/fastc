@@ -42,6 +42,32 @@ pub(crate) fn read_only_classifier(f: &HFn) -> bool {
         && plan(ty, scrut, arms).is_some()
 }
 
+/// Prove a restricted read-only call chain. Forwarders must pass the exact
+/// borrowed parameter unchanged and return the scalar result directly.
+/// Unknown functions, cycles and excessive depth retain copying semantics.
+pub(crate) fn read_only_chain(program: &HProgram, mut index: usize) -> bool {
+    let mut seen = Vec::new();
+    for _ in 0..32 {
+        if seen.contains(&index) { return false; }
+        seen.push(index);
+        let Some(f) = program.fns.get(index) else { return false };
+        if read_only_classifier(f) { return true; }
+        let [param] = f.params.as_slice() else { return false };
+        let Some(local) = f.locals.get(*param) else { return false };
+        if f.errs.is_some() || f.ret != Ty::Int || local.ty != Ty::Str || local.mutable {
+            return false;
+        }
+        let [stmt] = f.body.stmts.as_slice() else { return false };
+        let HStmtKind::Return(Some(HExpr { ty: Ty::Int, kind: HExprKind::Call(next, args) })) = &stmt.kind else { return false };
+        let [arg] = args.as_slice() else { return false };
+        if arg.ty != Ty::Str || !matches!(arg.kind, HExprKind::Local(id) if id == *param) {
+            return false;
+        }
+        index = *next;
+    }
+    false
+}
+
 impl Gen<'_> {
     /// The source is an immutable leaf; bounds are effect-free integer leaves.
     /// This keeps bytes alive and excludes effects during classification.
@@ -152,6 +178,16 @@ mod tests {
         assert!(!emit(&p, true).contains("fc_str_slice_view("));
         let p = compile(&format!("{CLASSIFIER}\nfn wrapper(s: str, hi: int) -> int = classify(s[0..hi + 1])"));
         assert!(!emit(&p, true).contains("fc_str_slice_view("));
+    }
+
+    #[test]
+    fn read_only_forwarding_chain() {
+        let p = compile(&format!("{CLASSIFIER}\nfn forward(s: str) -> int = classify(s)\nfn forward_again(s: str) -> int = forward(s)\nfn wrapper(s: str, hi: int) -> int = forward_again(s[0..hi])"));
+        assert!(read_only_chain(&p, 1));
+        assert!(read_only_chain(&p, 2));
+        assert!(!read_only_chain(&p, 3));
+        let p = compile("fn cycle(s: str) -> int = cycle(s)");
+        assert!(!read_only_chain(&p, 0));
     }
 
     #[test]
