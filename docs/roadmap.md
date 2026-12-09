@@ -230,15 +230,14 @@ We take the same shape:
 Exit: `std.sqlite` and `std.net` wrappers with goldens under ASan and the leak
 tracker, and a sabotage run that drops a `close` and must fail the gate.
 
-## Phase 5: concurrency
+## Phase 5: concurrency (historical design, superseded by M10.27)
 
 Helix had no `spawn`, no channels and no atomic counts. It parallelized
 numeric buffers automatically: k1 ran at 417% CPU for 1.2× C, and six
 threads added 36% CPU for no speedup. Its server ran separate interpreter
 shards that each re-ran the program. We do the opposite (design §9):
 
-- **Explicit only:** `spawn`, `par for` (results in input order), and
-  `channel[T]()`. No `async`.
+- Historical syntax superseded: ordinary `fn` infers suspension; optional `sync fn` and `async fn` express contracts. Structured `parallel` scopes are proposed. See M10.27 and the concurrency contract.
 - **Shared marking at the boundary** (Lean 4's design, new to us, not
   Helix's). A value crossing `spawn` or a channel has its graph marked
   shared once. Only marked objects use atomic counts. The cost is one
@@ -418,3 +417,27 @@ Validated c6764d2: 115 development and 30 native integration executions. Owned s
 ### M10.26 — Semantic history performance boundary
 
 Validated 0816fdc: 115 development and 32 native integration executions; ten distributed edits each classified exactly one affected module. GCC, 16 functions per dependency: 51 modules cold/warm/edit 618.459/5.096/128.873 ms, snapshot cold/edit 0.952/0.382 ms; 201 modules 1653.180/14.290/173.769 ms, snapshot cold/edit 1.664/1.608 ms. At 201 modules edit link 75.914 ms, objects 53.724 ms, check 11.018 ms, emit 10.574 ms, load 9.671 ms, probe 5.480 ms. Link and object stages dominate (~75% of wall median); independent medians are not additive. Snapshot budget of 2 ms met on this workload, not a controlled A/B comparison. Keep advisory history off normal hot path. Defer persistent checked-HIR reuse until justified by larger workloads; prioritize native build bottlenecks and concurrency implementation. Full release gate remains outstanding.
+
+
+### M10.27 — Execution contracts and concurrency roadmap
+
+User-confirmed development baseline: d3023e8, 119 unit tests passed, one ignored, 16 module integration tests each under GCC and Clang (151 successful executions). This is not release certification. GitHub Actions runs 213 and 214 failed in the environment job; full-gate jobs were skipped. Logs were unavailable, so the cause remains unconfirmed.
+
+| Milestone | Status | Exit criterion |
+|---|---|---|
+| C1 Execution-effect inference | Dev validated | Transitive fixed point, recursion and unknown calls |
+| C2 Direct/resumable classification | Dev validated | Correct classification with trusted seeds |
+| C3 Synchronous contract verification | Dev validated | Reject transitive suspension, distinguish blocking |
+| C4 Source sync declarations | Dev validated | Parse and check source contracts |
+| C5 Explicit async declarations | Parsing validated | Contextual parsing, exports and formatting; public ABI still pending |
+| C6 Continuation generation | Pending | Native suspend/resume with direct-call fast path |
+| C7 Ownership across suspension | Pending | Live-value preservation and exactly-once cleanup on success, error and cancellation |
+| C8 Scheduler and timers | Pending | Monotonic deadlines, bounded admission, no busy polling |
+| C9 Nonblocking I/O | Pending | Readiness backend and bounded blocking bridge |
+| C10 Structured concurrency | Pending | Scoped joining, cancellation, defined failure selection and ordered results |
+| C11 Multicore execution | Pending | Verified transfer/shared ownership, race and determinism tests |
+| C12 Performance certification | Pending | Matched baselines, sanitizers, full gate and measured resource costs |
+
+Implement C6–C8 as a coherent prototype before expanding the source surface. Ordinary calls remain sequential by meaning; suspension does not imply spawning. Proposed syntax: parallel blocks and iteration, timeout scopes, race, typed durations, sleep, yield, channels, atomic and shared state. These are design candidates, not supported features.
+
+Research targets: zero mandatory coroutine overhead for direct functions, under 256 bytes of trivial task/frame storage, near-zero idle CPU and one million lightweight tasks subject to memory budget. Measure rather than promise these targets. Restore CI environment validation and establish main-branch checks before release; preserve full certification requirements and do not weaken gates to obtain green results.
