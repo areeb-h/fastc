@@ -209,3 +209,49 @@ pub fn scalar_exports(graph: &LoadedGraph, program: &HProgram, module: usize)
     exports.sort_by(|a, b| a.name.cmp(&b.name));
     Some(exports)
 }
+
+
+#[cfg(test)]
+mod scalar_interface_tests {
+    use super::*;
+    use fastc_syntax::module_loader::LoadedModule;
+    use std::path::PathBuf;
+
+    fn graph(source: &str) -> LoadedGraph {
+        let (program, declarations, diagnostics) = fastc_syntax::parse_module(source);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        LoadedGraph {
+            modules: vec![LoadedModule {
+                path: PathBuf::from("main.fc"), source: source.into(),
+                program, declarations, dependencies: vec![],
+            }],
+            order: vec![0],
+        }
+    }
+
+    #[test]
+    fn scalar_interface_ignores_body_and_declaration_order() {
+        let a = graph("export fn value() -> int = 42\nfn main() {}\n");
+        let b = graph("fn main() {}\nexport fn value() -> int = 43\n");
+        let pa = check_modules(&a).unwrap();
+        let pb = check_modules(&b).unwrap();
+        let interface = scalar_exports(&a, &pa, 0).unwrap();
+        assert_eq!(interface, scalar_exports(&b, &pb, 0).unwrap());
+        assert_eq!(interface[0].ret, Ty::Int);
+    }
+
+    #[test]
+    fn scalar_interface_rejects_reference_counted_exports() {
+        let g = graph("export fn value() -> str = \"hello\"\nfn main() {}\n");
+        let p = check_modules(&g).unwrap();
+        assert!(scalar_exports(&g, &p, 0).is_none());
+    }
+
+    #[test]
+    fn scalar_interface_detects_signature_changes() {
+        let a = graph("export fn value() -> int = 42\nfn main() {}\n");
+        let b = graph("export fn value() -> bool = true\nfn main() {}\n");
+        assert_ne!(scalar_exports(&a, &check_modules(&a).unwrap(), 0).unwrap(),
+            scalar_exports(&b, &check_modules(&b).unwrap(), 0).unwrap());
+    }
+}
