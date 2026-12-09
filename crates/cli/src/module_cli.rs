@@ -1,7 +1,7 @@
 //! Explicit experimental entry point; existing check JSON contracts are unchanged.
 use std::path::Path;
 use fastc_syntax::{SourceFile, module_graph::GraphLimits,
-    module_loader::{load, LoadLimits, LoadError}};
+    module_loader::{load, load_parsed, LoadedGraph, LoadLimits, LoadError}};
 
 const LIMITS: LoadLimits = LoadLimits {
     graph: GraphLimits { nodes: 256, edges: 4096, depth: 64 },
@@ -79,19 +79,23 @@ pub(super) fn automatic(path: &str, source: &str) -> Option<Result<String, i32>>
 }
 
 pub(super) fn automatic_frontend(path: &str, source: &str) -> Option<Result<ModuleProgram, i32>> {
-    let (root, name) = automatic_entry(path, source)?;
-    Some(frontend(&root, &name))
+    Some(check_graph(automatic_graph(path, source)?))
 }
 
-fn automatic_entry(path: &str, source: &str) -> Option<(String, String)> {
-    let (_, declarations, _) = fastc_syntax::parser::parse_module(source);
+fn automatic_graph(path: &str, source: &str) -> Option<Result<LoadedGraph, LoadError>> {
+    let (program, declarations, diagnostics) = fastc_syntax::parser::parse_module(source);
     if declarations.imports.is_empty() && declarations.exports.is_empty() {
         return None;
     }
     let entry = Path::new(path);
+    if !diagnostics.is_empty() {
+        return Some(Err(LoadError::Syntax {
+            path: entry.to_path_buf(), source: source.to_owned(), diagnostics,
+        }));
+    }
     let root = entry.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let name = entry.file_name()?.to_str()?;
-    Some((root.to_string_lossy().into_owned(), name.to_owned()))
+    let name = entry.file_name()?;
+    Some(load_parsed(root, Path::new(name), LIMITS, source.to_owned(), program, declarations))
 }
 
 pub(super) struct ModuleProgram {
@@ -104,7 +108,11 @@ fn emit(prog: &ModuleProgram) -> String {
 }
 
 fn frontend(root: &str, entry: &str) -> Result<ModuleProgram, i32> {
-    let graph = match load(Path::new(root), Path::new(entry), LIMITS) {
+    check_graph(load(Path::new(root), Path::new(entry), LIMITS))
+}
+
+fn check_graph(result: Result<LoadedGraph, LoadError>) -> Result<ModuleProgram, i32> {
+    let graph = match result {
         Ok(graph) => graph,
         Err(error) => {
             report_load(&error);
@@ -156,8 +164,7 @@ fn report_load(mut error: &LoadError) {
 }
 
 pub(super) fn automatic_json(path: &str, source: &str, versioned: bool) -> Option<i32> {
-    let (root, entry) = automatic_entry(path, source)?;
-    let (status, diagnostics) = match load(Path::new(&root), Path::new(&entry), LIMITS) {
+    let (status, diagnostics) = match automatic_graph(path, source)? {
         Ok(graph) => match fastc_check::check_modules(&graph) {
             Ok(_) => (0, String::from("[]")),
             Err(errors) => {
