@@ -25,3 +25,5 @@ Every experiment has a disposition and evidence; no unresolved correctness defec
 - User reports local `origin/main...HEAD` divergence 0/628 at `401cbe3`; refresh the explicit remote-tracking ref before relying on this. Empty diff-stat output is unexplained; inspect two-endpoint diff and merge base.
 - Untracked root `FETCH_HEAD` reported; inspect before removing. Require clean working tree for final gate.
 - Candidate baseline recorded in `docs/performance/2026-12-09-b38d050.md`. Resource semantics, research isolation and exact full gate remain open.
+
+- Subsequent user screenshot confirms diff-stat output: 211 files changed, 15,741 insertions, 214 deletions. Empty output concern resolved; refreshed ancestry and clean working tree still require confirmation.
