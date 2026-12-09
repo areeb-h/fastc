@@ -14,7 +14,7 @@ fn environment_field(m: &mut Manifest, name: &str, value: Option<&std::ffi::OsSt
 }
 
 fn manifest(c: &str, mode: Mode) -> Manifest {
-    let mut m = Manifest::new(b"native-executable-v4");
+    let mut m = Manifest::new(b"native-executable-v5");
     m.field(b"generated-c", c.as_bytes());
     m.field(b"driver-command", cc().as_bytes());
     for name in ["PATH", "CPATH", "C_INCLUDE_PATH", "LIBRARY_PATH",
@@ -40,6 +40,38 @@ fn driver_version(m: &mut Manifest, stdout: &[u8], stderr: &[u8]) {
     m.field(b"driver-version-stderr", stderr);
 }
 
+// Metadata is a change detector, not a cryptographic content fingerprint.
+#[cfg(unix)]
+fn driver_metadata(m: &mut Manifest, path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let resolved = fs::canonicalize(path)?;
+    let meta = fs::metadata(&resolved)?;
+    m.field(b"driver-path", resolved.as_os_str().as_encoded_bytes());
+    for value in [meta.dev(), meta.ino(), meta.size(), meta.mode() as u64,
+        meta.mtime() as u64, meta.mtime_nsec() as u64,
+        meta.ctime() as u64, meta.ctime_nsec() as u64] {
+        m.field(b"driver-stat", &value.to_le_bytes());
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn resolve_driver(command: &str) -> io::Result<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let path = Path::new(command);
+    if command.contains('/') {
+        return fs::canonicalize(path);
+    }
+    let search = std::env::var_os("PATH").unwrap_or_else(|| "/bin:/usr/bin".into());
+    for dir in std::env::split_paths(&search) {
+        let candidate = dir.join(path);
+        if fs::metadata(&candidate).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0) {
+            return fs::canonicalize(candidate);
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::NotFound, "native compiler not found"))
+}
+
 fn lookup(entry: &Path, expected: &Manifest) -> io::Result<Option<PathBuf>> {
     if !validate_path(entry, true)? { return Ok(None); }
     let path = entry.join("manifest");
@@ -62,6 +94,8 @@ fn report(e: io::Error) -> i32 {
 
 pub(super) fn get_or_build(c: &str, mode: Mode) -> Result<PathBuf, i32> {
     let mut expected = manifest(c, mode);
+    #[cfg(unix)]
+    driver_metadata(&mut expected, &resolve_driver(&cc()).map_err(report)?).map_err(report)?;
     // Query the actual driver before lookup; failure must not authorize reuse.
     let version = std::process::Command::new(cc()).arg("--version")
         .output().map_err(report)?;
@@ -69,7 +103,7 @@ pub(super) fn get_or_build(c: &str, mode: Mode) -> Result<PathBuf, i32> {
         return Err(report(io::Error::other("native compiler version query failed")));
     }
     driver_version(&mut expected, &version.stdout, &version.stderr);
-    let parent = cache_dir().join("bin-v4");
+    let parent = cache_dir().join("bin-v5");
     let entry = parent.join(format!("{:016x}", hash_of(&expected.as_bytes())));
     if let Some(bin) = lookup(&entry, &expected).map_err(report)? { return Ok(bin); }
     let _lock = build_lock::acquire(&entry).map_err(report)?;
@@ -108,5 +142,20 @@ fn driver_version_changes_manifest() {
     let mut b = Manifest::new(b"test");
     driver_version(&mut a, b"compiler 1", b"");
     driver_version(&mut b, b"compiler 2", b"");
+    assert_ne!(a, b);
+}
+
+
+#[cfg(unix)]
+#[test]
+fn driver_metadata_detects_size_change() {
+    let path = std::env::temp_dir().join(format!("fastc-driver-stat-{}", std::process::id()));
+    fs::write(&path, b"one").unwrap();
+    let mut a = Manifest::new(b"test");
+    driver_metadata(&mut a, &path).unwrap();
+    fs::write(&path, b"longer").unwrap();
+    let mut b = Manifest::new(b"test");
+    driver_metadata(&mut b, &path).unwrap();
+    fs::remove_file(path).unwrap();
     assert_ne!(a, b);
 }
