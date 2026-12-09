@@ -19,7 +19,7 @@ the Helix lesson it answers, and ends with checks that can fail.
 | 1: strings and bytes | **Done** (ADRs 0002, 0009–0012) |
 | 2: maps | **Done** (ADRs 0003, 0013) |
 | 2A: semantic optimization and adaptive collections | Proposed / experimental |
-| 3: modules | — |
+| 3: modules | In progress: local graph, stable IDs, native execution, diagnostics and single-pass entry parsing implemented |
 | 4: C interop | — |
 | 5: concurrency | — |
 | 6: the web service | ADR 0004 accepted; ADR 0008 proposed |
@@ -28,7 +28,7 @@ the Helix lesson it answers, and ends with checks that can fail.
 The gate fails when a test step runs nothing and builds every benchmark
 ([helix-lessons.md](helix-lessons.md), sections 3 and 5).
 
-**Next:** restore validation, settle resource exhaustion and begin module design alongside bounded phase 2A research. Maps are complete.
+**Next:** semantic dependency identities and conservative incremental compilation. Keep resource verification and native build measurements as parallel priorities.
 
 The [optimization roadmap](optimization-roadmap.md) tracks SIMD, outstanding performance research, validation requirements and promotion to default execution. The [semantic optimization ledger](semantic-optimization-ledger.md) retains chronological evidence.
 
@@ -53,7 +53,7 @@ The [semantic execution contract](research/semantic-execution-contract.md) unifi
 | P1 | Capability-aware packaging | Pinned dependencies, provenance, reproducibility and explicit OS enforcement limits |
 | B1 | Evaluate direct development backend | Only if incremental C builds miss measured latency targets |
 
-V0 is blocked by remote runner failure; previous local oracle evidence is not evidence for subsequent commits. V1 has experimental manifest, driver and publication primitives, not a production replacement. R0 oracle exists and previously passed; revalidate current head. R2 and module design may proceed in parallel with validation recovery, but do not graduate untested changes. Do not hold M1 for complete cache or resource-planner research. No implicit parallelism, new resource syntax or ABI change without an ADR.
+V0 full baseline passed locally at `0a65824`; subsequent module changes require their own validation. At `aa3b847`, the quick gate passed 11/12 stages; the collection latency stage failed on arr_local (8.1x), then all ten cases passed in an isolated production rerun (arr_local 2.0x). This is not a clean full-gate certification. V1 has experimental manifest, driver and publication primitives, not a production replacement. R0 oracle exists and previously passed; revalidate current head. R2 and module design may proceed in parallel with validation recovery, but do not graduate untested changes. Do not hold M1 for complete cache or resource-planner research. No implicit parallelism, new resource syntax or ABI change without an ADR.
 
 Compare equivalent workloads against Go and Rust: clean and incremental build time, peak compiler RSS, runtime latency/throughput, CPU, allocation count, peak live bytes and executable size. Record toolchains, safety settings and workload. Targets are hypotheses, not claims of novelty or superiority.
 
