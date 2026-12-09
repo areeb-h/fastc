@@ -3,7 +3,7 @@ use fastc_check::{continuation_plan::plan, hir::*};
 use std::fmt::Write;
 
 /// Emit a single parameterless task with integer, string and integer-array bindings,
-/// and calls to a trusted timer marker taking a literal millisecond duration.
+/// and calls to a trusted timer marker taking a checked millisecond duration.
 /// The caller supplies zero-initialized frame storage and the scheduler.
 /// The generated_init helper registers the appropriate destructor.
 /// The caller must initialize the Fastc runtime before dispatch for managed frames.
@@ -101,8 +101,17 @@ pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
                 initialized.insert(*local);
             }
             HStmtKind::Expr(HExpr { kind: HExprKind::Call(id, args), ty: Ty::Unit }) if *id == timer => {
-                let [HExpr { kind: HExprKind::Int(ms), ty: Ty::Int }] = args.as_slice() else { return None; };
-                let ns = u64::try_from(*ms).ok()?.checked_mul(1_000_000)?;
+                let [duration] = args.as_slice() else { return None; };
+                let ns = if let HExprKind::Int(ms) = &duration.kind {
+                    if duration.ty != Ty::Int { return None; }
+                    format!("UINT64_C({})", u64::try_from(*ms).ok()?.checked_mul(1_000_000)?)
+                } else {
+                    let value = integer(duration, &initialized, &slot)?;
+                    writeln!(out, "    int64_t duration_{pc} = {value};").ok()?;
+                    writeln!(out, "    if (duration_{pc} < 0 || (uint64_t)duration_{pc} > UINT64_MAX / UINT64_C(1000000)) abort();").ok()?;
+                    writeln!(out, "    uint64_t delay_{pc} = (uint64_t)duration_{pc} * UINT64_C(1000000);").ok()?;
+                    format!("delay_{pc}")
+                };
                 // Only built-in strings and integer arrays are eligible.
                 // Unsupported HIR causes the entire emission to be discarded.
                 for id in initialized.iter().rev().copied() {
@@ -117,7 +126,7 @@ pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
                     released.insert(id);
                 }
                 pc = pc.checked_add(1)?;
-                writeln!(out, "    if (now > UINT64_MAX - UINT64_C({ns})) abort();\n    if (!fc_task_suspend(t, {pc}, now + UINT64_C({ns}))) abort();\n    return;\n    case {pc}:;").ok()?;
+                writeln!(out, "    if (now > UINT64_MAX - {ns}) abort();\n    if (!fc_task_suspend(t, {pc}, now + {ns})) abort();\n    return;\n    case {pc}:;").ok()?;
             }
             HStmtKind::Expr(HExpr { kind: HExprKind::Builtin(Builtin::Print, args), ty: Ty::Unit }) => {
                 let [arg] = args.as_slice() else { return None; };
@@ -308,6 +317,16 @@ mod tests {
             let program = fastc_check::check(&ast, &file).unwrap();
             assert!(emit_timer_task(&program.fns[program.main], 0).is_none(), "{body}");
         }
+    }
+    #[test]
+    fn dynamic_timer_is_evaluated_before_suspension() {
+        let mut f = fixture();
+        let HStmtKind::Expr(HExpr { kind: HExprKind::Call(_, args), .. }) = &mut f.body.stmts[1].kind else { panic!("timer fixture"); };
+        args[0] = HExpr { kind: HExprKind::Local(0), ty: Ty::Int };
+        let c = emit_timer_task(&f, 1).unwrap();
+        assert!(c.contains("int64_t duration_0 = f->v0;"));
+        assert!(c.contains("UINT64_MAX / UINT64_C(1000000)"));
+        assert!(c.contains("now + delay_0"));
     }
     #[test]
     fn emits_resume_switch_and_preserves_integer() {
