@@ -15,6 +15,7 @@ use std::{env, fs};
 
 use fastc_syntax::{fmt, parse, SourceFile};
 mod module_cli;
+mod export_cli;
 
 // Opt-in timing records go to a separate file, never program output.
 fn timing(phase: &str, start: std::time::Instant) {
@@ -53,6 +54,7 @@ usage:
   fastc build-modules <root> <entry> -o <out> [--debug]  experimental native build
   fastc fmt <file>… [--check]           format in place (or just check)
   fastc explain-c <file>                print the generated C
+  fastc export-classifier <file> <name> experimental native C export
   fastc version
 
 --debug builds with AddressSanitizer, UBSan and the leak tracker.
@@ -101,6 +103,7 @@ fn main() {
         "build-modules" => module_cli::build(rest),
         "fmt" => cmd_fmt(rest),
         "explain-c" => cmd_explain(rest),
+        "export-classifier" => export_cli::run(rest),
         "version" | "--version" | "-V" => {
             println!("fastc {VERSION}");
             0

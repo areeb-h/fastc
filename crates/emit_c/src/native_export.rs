@@ -28,6 +28,8 @@ pub fn emit_classifier_export(
     c.push_str("\n#undef main\n");
     let _ = writeln!(c, r#"
 uint32_t fc_abi_version(void) {{ return 1u; }}
+void fc_abi_init(void) {{ fc_rt_init(true); }}
+int fc_abi_finish(void) {{ return fc_rt_finish(0); }}
 int32_t fc_abi_keyword(const uint8_t *input, size_t length, int64_t *result) {{
     if (!result || (!input && length)) return 1;
     if (length > 4096) return 2;

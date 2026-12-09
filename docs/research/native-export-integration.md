@@ -1,0 +1,3 @@
+# Generated export integration
+
+`fastc export-classifier <file> <name>` emits C only, with no native build or execution. Strict positional arguments; normal frontend diagnostics; rejected proof emits no C. Generated wrapper now includes explicit debug runtime initialization and finish. Host must initialize once and finish once, single-threaded, with valid disjoint buffers. The generated driver compares actual generated export with an independent Rust byte match, including validation and FFI overhead. It is not the production lexer and debug-runtime timings are diagnostic only. Run research/selfhost-abi/run_generated.py after deferred validation resumes. No tests or benchmarks executed; no production migration. General borrowing and system APIs remain open.
