@@ -245,6 +245,7 @@ mod partition_native_tests {
         let units = fastc_emit_c::emit_partitions(&prog.hir, "<module graph>",
             fastc_emit_c::EmitOptions::default(), &prog.paths, &owners, 2).unwrap();
         let mode = super::super::Mode::Release;
+        super::super::prepare_cache().unwrap();
         let mut objects = super::super::runtime_objects(mode).unwrap();
         for (i, unit) in units.iter().enumerate() {
             let source = root.join(format!("unit{i}.c"));
