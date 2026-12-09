@@ -1,0 +1,16 @@
+corpus,implementation,allocation_and_resize_calls,cumulative_requested_bytes
+keywords,rust,13,786336
+keywords,rust_span,13,786336
+keywords,fastc_copy,13234,1274855
+keywords,fastc_span,14,786376
+keywords,fastc_auto,14,786376
+identifiers,rust,12,393120
+identifiers,rust_span,12,393120
+identifiers,fastc_copy,4220,593293
+identifiers,fastc_span,13,393160
+identifiers,fastc_auto,13,393160
+mixed,rust,13,786336
+mixed,rust_span,13,786336
+mixed,fastc_copy,6910,1048424
+mixed,fastc_span,14,786376
+mixed,fastc_auto,14,786376

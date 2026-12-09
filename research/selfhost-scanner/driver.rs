@@ -16,6 +16,34 @@ extern "C" {
     #[cfg(allocation_metrics)] fn scanner_count_bytes() -> u64;
     #[cfg(allocation_metrics)] fn scanner_count_stop();
 }
+#[cfg(string_match_comparison)]
+extern "C" {
+    fn auto_scanner_keyword(text: *mut c_void, span: i32) -> i64;
+    fn auto_scanner_tokens(text: *mut c_void, out: *mut i64, capacity: usize, span: i32) -> usize;
+    fn auto_scanner_digest(text: *mut c_void, span: i32) -> u64;
+    fn auto_scanner_keywords(words: *const *mut c_void, len: usize, span: i32) -> u64;
+}
+fn fastc_modes() -> &'static [i32] {
+    if cfg!(string_match_comparison) { &[0, 1, 2] } else { &[0, 1] }
+}
+unsafe fn fc_keyword(text: *mut c_void, mode: i32) -> i64 {
+    #[cfg(string_match_comparison)]
+    if mode == 2 { return auto_scanner_keyword(text, 0); }
+    scanner_keyword(text, mode)
+}
+unsafe fn fc_digest(text: *mut c_void, mode: i32) -> u64 {
+    #[cfg(string_match_comparison)]
+    if mode == 2 { return auto_scanner_digest(text, 0); }
+    scanner_digest(text, mode)
+}
+unsafe fn fc_keywords(words: *const *mut c_void, len: usize, mode: i32) -> u64 {
+    #[cfg(string_match_comparison)]
+    if mode == 2 { return auto_scanner_keywords(words, len, 0); }
+    scanner_keywords(words, len, mode)
+}
+fn implementation_mode(name: &str) -> i32 {
+    match name { "fastc_auto" => 2, "fastc_span" => 1, _ => 0 }
+}
 struct Text(*mut c_void);
 impl Text {
     fn new(s: &str) -> Self { Self(unsafe { scanner_text(s.as_ptr(), s.len()) }) }
@@ -99,7 +127,13 @@ fn rust_scan(src: &str, span: bool) -> Vec<Token> {
 }
 fn fastc_tokens(text: &Text, len: usize, span: i32) -> Vec<Token> {
     let mut result = vec![Token { kind: 0, start: 0, end: 0 }; len];
-    let n = unsafe { scanner_tokens(text.0, result.as_mut_ptr().cast(), len, span) };
+    let n = unsafe {
+        #[cfg(string_match_comparison)]
+        if span == 2 { auto_scanner_tokens(text.0, result.as_mut_ptr().cast(), len, 0) }
+        else { scanner_tokens(text.0, result.as_mut_ptr().cast(), len, span) }
+        #[cfg(not(string_match_comparison))]
+        scanner_tokens(text.0, result.as_mut_ptr().cast(), len, span)
+    };
     result.truncate(n);
     result
 }
@@ -140,8 +174,8 @@ fn check() {
     let mut keyword_cases = 0;
     for w in words() {
         let text = Text::new(&w);
-        for span in [0, 1] {
-            assert_eq!(unsafe { scanner_keyword(text.0, span) }, kw_id(&w), "keyword {w:?} span={span}");
+        for &span in fastc_modes() {
+            assert_eq!(unsafe { fc_keyword(text.0, span) }, kw_id(&w), "keyword {w:?} span={span}");
         }
         assert_eq!(rust_keyword_span(&w, 0, w.len()), kw_id(&w));
         keyword_cases += 1;
@@ -158,9 +192,9 @@ fn check() {
         let t = Text::new(src);
         let expected = rust_scan(src, false);
         assert_eq!(rust_scan(src, true), expected);
-        for span in [0, 1] {
+        for &span in fastc_modes() {
             assert_eq!(fastc_tokens(&t, src.len(), span), expected, "source {src:?} span={span}");
-            assert_eq!(unsafe { scanner_digest(t.0, span) }, digest(&expected));
+            assert_eq!(unsafe { fc_digest(t.0, span) }, digest(&expected));
         }
     }
     // Compare directly with the production lexer on valid overlapping inputs.
@@ -189,7 +223,7 @@ fn check() {
             Some(Token { kind, start: t.span.start.into(), end: t.span.end.into() })
         }).collect();
         let text = Text::new(&src);
-        for span in [0, 1] { assert_eq!(fastc_tokens(&text, src.len(), span), actual); }
+        for &span in fastc_modes() { assert_eq!(fastc_tokens(&text, src.len(), span), actual); }
         actual_lexer_cases += 1;
     }
     println!("checked keywords={keyword_cases} scanner={} production_lexer={actual_lexer_cases}", cases.len());
@@ -214,20 +248,19 @@ fn bench() {
         let reps = if name == "keyword_lookup" { 1000 } else { 100 };
         for sample in 0..11 {
             // Warm-up is sample zero; alternate order to reduce ordering bias.
-            for implementation in match sample % 4 {
-                0 => ["rust", "fastc_copy", "fastc_span", "rust_span"],
-                1 => ["fastc_copy", "fastc_span", "rust_span", "rust"],
-                2 => ["fastc_span", "rust_span", "rust", "fastc_copy"],
-                _ => ["rust_span", "rust", "fastc_copy", "fastc_span"],
-            } {
+            let mut implementations = vec!["rust", "fastc_copy", "fastc_span", "rust_span"];
+            if cfg!(string_match_comparison) { implementations.push("fastc_auto"); }
+            let rotation = sample % implementations.len();
+            implementations.rotate_left(rotation);
+            for implementation in implementations {
                 let started = Instant::now();
                 let mut result = 0;
                 for _ in 0..reps {
                     let value = match (implementation, name) {
                         ("rust" | "rust_span", "keyword_lookup") => rust_keywords(black_box(&word_list), implementation == "rust_span"),
-                        (_, "keyword_lookup") => unsafe { scanner_keywords(black_box(handles.as_ptr()), handles.len(), i32::from(implementation == "fastc_span")) },
+                        (_, "keyword_lookup") => unsafe { fc_keywords(black_box(handles.as_ptr()), handles.len(), implementation_mode(implementation)) },
                         ("rust" | "rust_span", _) => rust_digest(black_box(&src), implementation == "rust_span"),
-                        _ => unsafe { scanner_digest(black_box(text.0), i32::from(implementation == "fastc_span")) },
+                        _ => unsafe { fc_digest(black_box(text.0), implementation_mode(implementation)) },
                     };
                     assert_eq!(value, expected);
                     result ^= black_box(value);
@@ -266,10 +299,10 @@ fn allocation_counts() {
             let calls = metrics::CALLS.load(Relaxed); let bytes = metrics::BYTES.load(Relaxed);
             println!("{name},{},{calls},{bytes}", if span { "rust_span" } else { "rust" });
         }
-        for span in [0, 1] { unsafe {
-            scanner_count_start(); black_box(scanner_digest(black_box(text.0), span));
+        for &span in fastc_modes() { unsafe {
+            scanner_count_start(); black_box(fc_digest(black_box(text.0), span));
             let calls = scanner_count_calls(); let bytes = scanner_count_bytes(); scanner_count_stop();
-            println!("{name},fastc_{},{calls},{bytes}", if span == 0 { "copy" } else { "span" });
+            println!("{name},fastc_{},{calls},{bytes}", match span { 0 => "copy", 1 => "span", _ => "auto" });
         }}
     }
 }

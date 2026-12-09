@@ -1,5 +1,6 @@
 /* String operations from ADR 0010. Offsets are byte offsets; every result
- * is a new string, sized before it is allocated. */
+ * is a new string, sized before it is allocated, except the compiler-internal
+ * read-only slice-view helper. */
 #define _GNU_SOURCE /* memmem: linear-time search in glibc and musl */
 #include "fastc/rt.h"
 
@@ -56,6 +57,12 @@ static usize cut(const FcStr *s, i64 i, const char *what, const char *f, int l) 
                  (int)(end - start), s->ptr + start, start, end - 1);
     }
     return at;
+}
+
+FcStr fc_str_slice_view(const FcStr *s, i64 a, i64 b, const char *f, int l) {
+    usize lo = cut(s, a, "start", f, l), hi = cut(s, b, "end", f, l);
+    if (lo > hi) fc_panic(f, l, "slice start %zu is after its end %zu", lo, hi);
+    return (FcStr){ { -1 }, hi - lo, s->ptr + lo, 0 };
 }
 
 FcStr *fc_str_slice(const FcStr *s, i64 a, i64 b, const char *f, int l) {

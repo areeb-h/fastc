@@ -106,3 +106,23 @@ Validation on Linux x86-64, Rust 1.100.1, GCC 14.2.0:
 Next: validate the same subset with Clang, then implement bounded inline scalar
 collections and internal borrowed views with independent escape/lifetime proofs.
 Keep general last-use and branch-sensitive ownership transfers out of this subset.
+
+## Experimental substring classifiers (2026-12-09)
+
+`FASTC_STRING_MATCH=1` adds bounded literal-string dispatch and internal,
+non-escaping substring views for proven read-only integer classifiers. Ordinary
+`keyword(source[start..end])` syntax can avoid allocating the slice when the
+source, bounds and complete callee meet the restricted structural proof.
+General string slices continue to copy; this is not a public borrowed-string ABI.
+
+The runtime view validates both endpoints and UTF-8 boundaries in canonical
+order. Effects, mutation, escaping results and unsupported control flow fall
+back. Allocation exhaustion differs when an allocation is omitted, so the pass
+remains opt-in pending the resource policy and graduation evidence.
+
+Same-process scanner measurements show roughly 3.35–4.35× faster scanning than
+canonical Fastc on the tested synthetic corpora, with 13–14 allocations/resizes
+rather than thousands. Automatic keyword lookup improves about 7× over canonical
+Fastc but is slightly slower than the current Rust baseline. The manual span
+implementation remains a control; ordinary scanner source is unchanged.
+[Full subset, evidence and limitations](../../research/selfhost-scanner/AUTOMATIC.md).

@@ -27,6 +27,7 @@ mod place;
 mod record;
 mod stmt;
 mod storage_verify;
+mod string_match;
 mod text;
 mod vector;
 
@@ -52,9 +53,24 @@ pub fn emit_with_layout(prog: &HProgram, src_path: &str, pipeline_layout: bool) 
 pub fn emit_with_storage(
     prog: &HProgram, src_path: &str, pipeline_layout: bool, ownership_transfer: bool,
 ) -> String {
+    emit_with_options(prog, src_path, EmitOptions {
+        pipeline_layout, ownership_transfer, ..EmitOptions::default()
+    })
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct EmitOptions {
+    pub pipeline_layout: bool,
+    pub ownership_transfer: bool,
+    /// Restricted literal string classifiers and non-escaping substring views.
+    pub string_match: bool,
+}
+
+pub fn emit_with_options(prog: &HProgram, src_path: &str, options: EmitOptions) -> String {
     let mut g = Gen {
-        pipeline_layout,
-        ownership_transfer,
+        pipeline_layout: options.pipeline_layout,
+        ownership_transfer: options.ownership_transfer,
+        string_match: options.string_match,
         return_transfer: None,
         prog,
         path: c_path(src_path),
@@ -134,6 +150,7 @@ struct Gen<'a> {
     prog: &'a HProgram,
     pipeline_layout: bool,
     ownership_transfer: bool,
+    string_match: bool,
     return_transfer: Option<LocalId>,
     path: String,
     statics: String,

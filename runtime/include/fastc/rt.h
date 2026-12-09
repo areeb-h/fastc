@@ -301,6 +301,9 @@ static inline i64 fc_str_byte_count(const FcStr *s) {
 /* The string methods of ADR 0010 (str.c). A method that takes the source
  * location can panic; one that returns bool fills *out when it is true. */
 FcStr *fc_str_slice(const FcStr *s, i64 a, i64 b, const char *f, int l);
+/* Compiler-internal read-only view. It must not escape its source lifetime or
+ * be mutated. Only verified literal classifiers may receive its address. */
+FcStr  fc_str_slice_view(const FcStr *s, i64 a, i64 b, const char *f, int l);
 FcStr *fc_str_slice_from(const FcStr *s, i64 a, const char *f, int l);
 void   fc_str_push(FcStr **slot, const FcStr *x); /* in place when *slot is unshared and has room */
 FcStr *fc_str_repeat(const FcStr *s, i64 k, const char *f, int l);

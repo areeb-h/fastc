@@ -192,3 +192,24 @@ Prioritize internal borrowed substring matching and length-aware string-match
 lowering to make the demonstrated gain available through ordinary source syntax.
 Keep the Rust production path until the full lexical/diagnostic contract and
 integration overhead are covered.
+
+### Automatic literal string matching and scoped substring views
+
+Added opt-in `FASTC_STRING_MATCH=1`: bounded length-dispatched string-literal
+matches with constant integer results, plus non-escaping slice views for complete,
+structurally verified read-only classifiers. Immutable source leaves and effect-free
+integer bounds only; guards, bindings, effects, escaping strings and unproven calls
+fall back. Existing emitter APIs and defaults remain canonical; `EmitOptions`
+provides an explicit experimental configuration entry point.
+
+The unchanged Fastc scanner now runs about 3.35–4.35× faster than its canonical
+lowering on three synthetic corpora in the same process, and keyword lookup improves
+about 7×. Allocations/resizes fall to 13–14 per scan, matching manual span storage
+counts. Relative to Rust, identifier-heavy scanning improves in this run, while
+keyword lookup is slightly slower; no general superiority or compiler-wide gain.
+
+Exact scanner differentials, strict debug/release output and panic parity tests,
+GCC ASan/UBSan plus Fastc leak tracking, 558 runtime checks, unit tests, warnings-as-
+errors build and all 76 golden programs off/on pass. LeakSanitizer is disabled for
+the process-traced host. Clang, full gate, allocation-failure semantics and default
+promotion remain open. [Implementation, raw evidence and limits](../research/selfhost-scanner/AUTOMATIC.md).

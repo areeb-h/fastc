@@ -95,3 +95,22 @@ bytes are cumulative requests (including resize requests), not peak RSS or live
 memory. The counting wrapper delegates to each implementation's normal allocator.
 
 See [measured results](RESULTS.md) for the tested source baseline and limitations.
+
+## Automatic lowering comparison
+
+The follow-up experiment compiles the unchanged scanner source with canonical
+and automatic string matching, then links both into one comparison process:
+
+```sh
+python3 research/selfhost-scanner/run.py --string-match --check-only
+python3 research/selfhost-scanner/run.py --string-match --sanitize
+python3 research/selfhost-scanner/run.py --string-match
+```
+
+`fastc_auto` runs the original `keyword(src[start..pos])` path compiled with
+`FASTC_STRING_MATCH=1`. `fastc_copy` remains compiled with the flag off, and both
+manual span and Rust controls remain present. Results go to
+`target/selfhost-scanner/string-match/`, preserving the default run directory.
+The harness requires generated-C evidence that the automatic pass engaged.
+Only this new option enables an optimization flag; other optional passes remain
+off. See [automatic lowering results and safety subset](AUTOMATIC.md).

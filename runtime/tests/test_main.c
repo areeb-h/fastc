@@ -705,6 +705,30 @@ static void test_ownership_metrics(void) {
 }
 #endif
 
+static void test_string_slice_views(void) {
+    FcAlloc saved = fc_rt_al;
+    FcTracker local = { .parent = fc_heap };
+    fc_rt_al = fc_tracker_alloc(&local);
+    FcStr *source = fc_str_new("x\xc3\xa9y", 4);
+    usize allocations = local.total_allocs;
+    FcStr view = fc_str_slice_view(source, 1, 3, FC_LOC);
+    CHECK(view.h.rc == -1 && view.cap == 0);
+    CHECK(view.ptr == source->ptr + 1 && view.len == 2);
+    CHECK(memcmp(view.ptr, "\xc3\xa9", 2) == 0);
+    CHECK(local.total_allocs == allocations && local.live_count == 1);
+    FcStr empty = fc_str_slice_view(source, 4, 4, FC_LOC);
+    CHECK(empty.len == 0 && empty.ptr == source->ptr + 4);
+    CHECK(fc_str_eq(&empty, &(FcStr){ { -1 }, 0, "", 0 }));
+    EXPECT_PANIC((void)fc_str_slice_view(source, -1, 3, FC_LOC));
+    EXPECT_PANIC((void)fc_str_slice_view(source, 0, 5, FC_LOC));
+    EXPECT_PANIC((void)fc_str_slice_view(source, 3, 1, FC_LOC));
+    EXPECT_PANIC((void)fc_str_slice_view(source, 2, 3, FC_LOC));
+    EXPECT_PANIC((void)fc_str_slice_view(source, 1, 2, FC_LOC));
+    fc_str_release(source);
+    CHECK(local.live_count == 0);
+    fc_rt_al = saved;
+}
+
 int main(void) {
     fc_rt_init(true);
     RUN(test_periodic_dot);
@@ -714,6 +738,7 @@ int main(void) {
     RUN(test_split_join);
     RUN(test_find_last);
     RUN(test_strings);
+    RUN(test_string_slice_views);
     RUN(test_panic);
     RUN(test_room);
     RUN(test_tracker);

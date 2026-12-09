@@ -65,6 +65,7 @@ FASTC_SIMD_UNROLL=1 (experimental independent wide vector accumulators; requires
 FASTC_SIMD_NARROW=1 (experimental mixed precision AVX-512; requires max SIMD; default off).
 FASTC_PIPELINE_LAYOUT=1 (experimental narrow local pipeline storage; default off).
 FASTC_OWNERSHIP_TRANSFER=1 (experimental fresh local array return transfer; default off).
+FASTC_STRING_MATCH=1 (experimental literal string dispatch and classifier substring views; default off).
 FASTC_SIMD_DIRECT_TUNE=1 (experimental explicit AVX-512 widening and packed horizontal reduction; default off).
 ";
 
@@ -146,7 +147,7 @@ fn cmd_run(args: &[String]) -> i32 {
     };
     timing("frontend", started);
     let started = std::time::Instant::now();
-    let c = fastc_emit_c::emit_with_storage(&prog, &path, pipeline_layout(), ownership_transfer());
+    let c = fastc_emit_c::emit_with_options(&prog, &path, emit_options());
     timing("emit", started);
     let key = hash_of(&(c.as_str(), mode, runtime_hash(), cc(), cflags(mode)));
     let bin = cache_dir().join("bin").join(format!("{key:016x}"));
@@ -261,7 +262,7 @@ fn cmd_explain(args: &[String]) -> i32 {
     let sf = SourceFile::new(path.clone(), src);
     match front_end(&sf) {
         Ok(prog) => {
-            print!("{}", fastc_emit_c::emit_with_storage(&prog, &path, pipeline_layout(), ownership_transfer()));
+            print!("{}", fastc_emit_c::emit_with_options(&prog, &path, emit_options()));
             0
         }
         Err(d) => {
@@ -315,7 +316,7 @@ fn compile(path: &str, src: &str, mode: Mode, out: &Path) -> Result<(), i32> {
             return Err(1);
         }
     };
-    let c = fastc_emit_c::emit_with_storage(&prog, path, pipeline_layout(), ownership_transfer());
+    let c = fastc_emit_c::emit_with_options(&prog, path, emit_options());
     build_c(&c, mode, out)
 }
 
@@ -402,6 +403,20 @@ fn strict() -> bool {
             eprintln!("error: FASTC_STRICT is `{other}`; it must be 1 (on) or 0 (off)");
             std::process::exit(2);
         }
+    }
+}
+
+fn emit_options() -> fastc_emit_c::EmitOptions {
+    let string_match = match env::var("FASTC_STRING_MATCH").as_deref() {
+        Err(_) | Ok("" | "0") => false,
+        Ok("1") => true,
+        Ok(other) => {
+            eprintln!("error: FASTC_STRING_MATCH is `{other}`; it must be 1 (on) or 0 (off)");
+            exit(2);
+        }
+    };
+    fastc_emit_c::EmitOptions {
+        pipeline_layout: pipeline_layout(), ownership_transfer: ownership_transfer(), string_match,
     }
 }
 
@@ -584,7 +599,7 @@ mod runtime_flag_tests {
         for (path, source) in RUNTIME {
             for flag in [
                 "FC_SYMBOLIC", "FC_PREDICATE", "FC_SIMD", "FC_PIPELINE_LAYOUT",
-                "FASTC_OWNERSHIP_TRANSFER",
+                "FASTC_OWNERSHIP_TRANSFER", "FASTC_STRING_MATCH",
             ] {
                 assert!(!source.contains(flag),
                     "{path} depends on {flag}; revisit runtime cache isolation");

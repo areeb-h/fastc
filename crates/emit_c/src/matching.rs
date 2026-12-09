@@ -11,6 +11,11 @@ use super::*;
 
 impl Gen<'_> {
     pub(crate) fn match_value(&mut self, ty: &Ty, scrut: &HExpr, arms: &[HArm]) -> V {
+        if self.string_match {
+            if let Some(value) = self.literal_string_match(ty, scrut, arms) {
+                return value;
+            }
+        }
         let st = scrut.ty.clone();
         let sn = self.held(scrut);
 
