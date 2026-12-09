@@ -98,3 +98,27 @@ fn visible_indices_do_not_include_module_names_or_other_kinds() {
     assert!(!names.contains_key("other"));
     assert!(!names.contains_key("Record"));
 }
+
+
+/// Stable nominal declaration identity within a canonical source tree.
+/// Paths are exact platform bytes; this is not a relocatable package identity.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum NominalIdentity {
+    PreludeInvalidUtf8,
+    Source { path: Vec<u8>, name: String },
+}
+
+/// Dense HIR type index to declaration identity. Layout is deliberately
+/// separate: identical identities do not imply compatible representations.
+pub fn nominal_identities(graph: &LoadedGraph) -> Vec<NominalIdentity> {
+    let mut result = vec![NominalIdentity::PreludeInvalidUtf8];
+    for module in &graph.modules {
+        for ty in &module.program.types {
+            result.push(NominalIdentity::Source {
+                path: module.path.as_os_str().as_encoded_bytes().to_vec(),
+                name: ty.name.clone(),
+            });
+        }
+    }
+    result
+}
