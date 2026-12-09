@@ -19,6 +19,36 @@ impl Span {
     }
 }
 
+/// Stable lexical rule identities, independent of diagnostic wording.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LexRule {
+    RadixLiteral,
+    IntegerRange,
+    UnterminatedRawString,
+    UnterminatedString,
+    Escape,
+    InterpolationOpen,
+    InterpolationClose,
+    UnsupportedSyntax,
+    Character,
+}
+
+impl LexRule {
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::RadixLiteral => "FC_LEX_RADIX_LITERAL",
+            Self::IntegerRange => "FC_LEX_INTEGER_RANGE",
+            Self::UnterminatedRawString => "FC_LEX_UNTERMINATED_RAW_STRING",
+            Self::UnterminatedString => "FC_LEX_UNTERMINATED_STRING",
+            Self::Escape => "FC_LEX_ESCAPE",
+            Self::InterpolationOpen => "FC_LEX_INTERPOLATION_OPEN",
+            Self::InterpolationClose => "FC_LEX_INTERPOLATION_CLOSE",
+            Self::UnsupportedSyntax => "FC_LEX_UNSUPPORTED_SYNTAX",
+            Self::Character => "FC_LEX_CHARACTER",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Diagnostic {
     pub message: String,
