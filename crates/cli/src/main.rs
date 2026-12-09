@@ -521,17 +521,37 @@ fn optimization_flag(name: &str, default: bool) -> bool {
         Ok("canonical") => true,
         _ => { eprintln!("error: FASTC_OPT_PROFILE must be auto or canonical"); exit(2); }
     };
-    let enabled = match env::var(name).as_deref() {
+    match resolve_optimization_flag(env::var(name).as_deref(), default, canonical) {
+        Ok(enabled) => enabled,
+        Err(reason) => { eprintln!("error: {name}: {reason}"); exit(2); }
+    }
+}
+
+fn resolve_optimization_flag(value: Result<&str, &env::VarError>, default: bool, canonical: bool) -> Result<bool, &'static str> {
+    let enabled = match value {
         Err(env::VarError::NotPresent) => default && !canonical,
         Ok("0") => false,
         Ok("1") => true,
-        _ => { eprintln!("error: {name} must be 1 (on) or 0 (off)"); exit(2); }
+        _ => return Err("must be 1 (on) or 0 (off)"),
     };
     if canonical && enabled {
-        eprintln!("error: {name}=1 conflicts with canonical optimization profile");
-        exit(2);
+        return Err("explicit enable conflicts with canonical optimization profile");
     }
-    enabled
+    Ok(enabled)
+}
+
+#[test]
+fn optimization_policy_matrix() {
+    for canonical in [false, true] {
+        for default in [false, true] {
+            assert_eq!(resolve_optimization_flag(Err(&env::VarError::NotPresent), default, canonical), Ok(default && !canonical));
+            assert_eq!(resolve_optimization_flag(Ok("0"), default, canonical), Ok(false));
+            assert_eq!(resolve_optimization_flag(Ok("1"), default, canonical).ok(), if canonical { None } else { Some(true) });
+            for invalid in ["", "true", "2", " 1"] {
+                assert!(resolve_optimization_flag(Ok(invalid), default, canonical).is_err());
+            }
+        }
+    }
 }
 
 fn emit_options() -> fastc_emit_c::EmitOptions {
