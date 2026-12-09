@@ -33,6 +33,7 @@ pub struct Variant {
 
 #[derive(Clone, Debug)]
 pub struct FnDecl {
+    pub synchronous: bool,
     pub name: String,
     pub name_span: Span,
     pub params: Vec<Param>,
