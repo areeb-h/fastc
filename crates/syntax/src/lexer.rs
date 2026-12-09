@@ -83,11 +83,12 @@ struct Lexer<'a> {
     toks: Vec<Token>,
     diags: Vec<Diagnostic>,
     delims: Vec<u8>,
+    whitespace_end: usize,
 }
 
 /// Lex `src`; `base` is the byte offset of `src` within its file (for holes).
 pub fn lex(src: &str, base: usize) -> (Vec<Token>, Vec<Diagnostic>) {
-    let mut lx = Lexer { src, bytes: src.as_bytes(), pos: 0, base, toks: Vec::new(), diags: Vec::new(), delims: Vec::new() };
+    let mut lx = Lexer { src, bytes: src.as_bytes(), pos: 0, base, toks: Vec::new(), diags: Vec::new(), delims: Vec::new(), whitespace_end: 0 };
     lx.run();
     (lx.toks, lx.diags)
 }
@@ -104,7 +105,9 @@ impl<'a> Lexer<'a> {
 
     fn err(&mut self, start: usize, end: usize, msg: &str, help: &str) {
         let d = Diagnostic::new(self.span(start, end), msg).help(help);
-        self.diags.push(d);
+        if self.diags.len() < 128 {
+            self.diags.push(d);
+        }
     }
 
     fn peek(&self, off: usize) -> u8 {
@@ -117,10 +120,11 @@ impl<'a> Lexer<'a> {
         }
         // A following line starting with `.` (but not `..`) or `|` (a sum
         // type's next variant, an or-pattern's next alternative) continues this one.
-        let mut p = self.pos;
+        let mut p = self.pos.max(self.whitespace_end);
         while p < self.bytes.len() && matches!(self.bytes[p], b' ' | b'\t' | b'\r' | b'\n') {
             p += 1;
         }
+        self.whitespace_end = p;
         let next = self.bytes.get(p).copied();
         let after = self.bytes.get(p + 1).copied();
         if (next == Some(b'.') && after != Some(b'.')) || (next == Some(b'|') && after != Some(b'|')) {
@@ -135,6 +139,10 @@ impl<'a> Lexer<'a> {
 
     fn run(&mut self) {
         while self.pos < self.bytes.len() {
+            if self.toks.len() >= 262_144 {
+                self.diags.push(Diagnostic::new(self.span(self.pos, self.pos), "source token budget exceeded"));
+                break;
+            }
             let start = self.pos;
             let c = self.bytes[self.pos];
             match c {
@@ -461,5 +469,29 @@ impl<'a> Lexer<'a> {
             _ => "",
         };
         self.err(start, self.pos, &format!("unexpected character `{ch}`"), help);
+    }
+}
+
+#[cfg(test)]
+mod resource_tests {
+    use super::*;
+
+    #[test]
+    fn whitespace_lookahead_preserves_continuations() {
+        let source = format!("x\n{} .count()\ny", "\n ".repeat(100_000));
+        let (tokens, diagnostics) = lex(&source, 0);
+        assert!(diagnostics.is_empty());
+        assert_eq!(tokens[1].tok, Tok::Sym(Sym::Dot));
+        assert_eq!(tokens.iter().filter(|t| t.tok == Tok::Newline).count(), 2);
+    }
+
+    #[test]
+    fn token_and_diagnostic_budgets() {
+        let (tokens, diagnostics) = lex(&"x ".repeat(270_000), 0);
+        assert!(tokens.len() <= 262_146);
+        assert!(!diagnostics.is_empty());
+        assert_eq!(tokens.last().unwrap().tok, Tok::Eof);
+        let (_, diagnostics) = lex(&"@ ".repeat(1000), 0);
+        assert_eq!(diagnostics.len(), 128);
     }
 }

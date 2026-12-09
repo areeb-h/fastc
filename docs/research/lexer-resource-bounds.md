@@ -1,0 +1,3 @@
+# Lexer resource bounds
+
+Whitespace lookahead remembers the end of the last whitespace run, avoiding repeated suffix scans on blank lines while preserving newline spans and continuation semantics. Lexing stops at 262144 ordinary tokens, plus up to two terminal tokens; lexical diagnostics are capped at 128 plus a terminal token-budget diagnostic. These are provisional per-lex-call limits, not a complete parser or compiler resource guarantee. Recursive parsing, interpolation aggregate budgets, AST depth, parser diagnostics and checker resource limits remain open. Tests exercise long blank-line continuation and token/diagnostic caps.
