@@ -1,0 +1,17 @@
+type Transaction(category: str, amount: int)
+
+fn main() {
+    transactions = [
+        Transaction(category: "Food", amount: 150),
+        Transaction(category: "Travel", amount: 300),
+        Transaction(category: "Food", amount: 200)
+    ]
+    mut totals: {str: int} = {}
+    for t in transactions {
+        totals[t.category] = (totals.get(t.category) catch 0) + t.amount
+    }
+    for (category, amount) in totals.pairs() {
+        print("{category}: MVR {amount}")
+    }
+    print(transactions.reduce(0, (a, t) => a + t.amount))
+}
