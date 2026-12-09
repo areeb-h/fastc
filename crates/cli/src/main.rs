@@ -86,6 +86,12 @@ fn main() {
         exit(2);
     };
     let rest = &args[1..];
+    if matches!(cmd.as_str(), "run" | "build" | "build-modules") {
+        if let Err(e) = prepare_cache() {
+            eprintln!("error: unsafe or unavailable build cache: {e}");
+            exit(1);
+        }
+    }
     let code = match cmd.as_str() {
         "run" => cmd_run(rest),
         "build" => cmd_build(rest),
@@ -626,10 +632,66 @@ fn cache_dir() -> PathBuf {
     if let Ok(d) = env::var("XDG_CACHE_HOME") {
         return PathBuf::from(d).join("fastc");
     }
-    match env::var("HOME") {
-        Ok(h) => PathBuf::from(h).join(".cache").join("fastc"),
-        Err(_) => env::temp_dir().join("fastc-cache"),
+    env::var_os("HOME").map(PathBuf::from)
+        .map(|h| h.join(".cache").join("fastc"))
+        .unwrap_or_default()
+}
+
+// This is a local-user trust boundary, not protection against a compromised
+// account or concurrent mutation by a trusted owner.
+fn prepare_cache() -> std::io::Result<()> {
+    let root = cache_dir();
+    if root.as_os_str().is_empty() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput,
+            "set FASTC_CACHE or HOME; shared temporary cache is disabled"));
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+        let mut builder = fs::DirBuilder::new();
+        builder.recursive(true).mode(0o700);
+        builder.create(&root)?;
+        let meta = fs::symlink_metadata(&root)?;
+        if !meta.is_dir() || meta.mode() & 0o022 != 0 {
+            return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied,
+                "cache must be a real directory without group/other write access"));
+        }
+        // Compare ownership with a newly created exclusive file, avoiding
+        // reliance on environment variables for the effective user identity.
+        let probe = root.join(format!(".owner-probe-{}", std::process::id()));
+        let file = fs::OpenOptions::new().write(true).create_new(true).open(&probe)?;
+        let owner = file.metadata().map(|m| m.uid());
+        drop(file);
+        fs::remove_file(&probe)?;
+        let owner = owner?;
+        let mut pending = vec![root];
+        while let Some(dir) = pending.pop() {
+            let m = fs::symlink_metadata(&dir)?;
+            if !m.is_dir() || m.uid() != owner || m.mode() & 0o022 != 0 {
+                return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied,
+                    format!("unsafe cache directory: {}", dir.display())));
+            }
+            for entry in fs::read_dir(&dir)? {
+                let entry = entry?;
+                let m = fs::symlink_metadata(entry.path())?;
+                if m.is_dir() {
+                    pending.push(entry.path());
+                } else if !m.is_file() || m.uid() != owner || m.mode() & 0o022 != 0 || m.nlink() != 1 {
+                    return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied,
+                        format!("unsafe cache entry: {}", entry.path().display())));
+                }
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir_all(&root)?;
+        if !fs::symlink_metadata(&root)?.is_dir() {
+            return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied,
+                "cache must be a real directory"));
+        }
+    }
+    Ok(())
 }
 
 fn runtime_dir() -> PathBuf {
