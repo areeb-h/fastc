@@ -19,6 +19,7 @@ pub fn plan(f: &HFn, suspends: impl Fn(usize) -> bool) -> Option<Vec<Boundary>> 
     }
     if f.params.iter().any(|&id| id >= f.locals.len()) { return None; }
     let mut initialized: BTreeSet<_> = f.params.iter().copied().collect();
+    if initialized.len() != f.params.len() { return None; }
     let mut boundaries = Vec::new();
     for (i, stmt) in f.body.stmts.iter().enumerate() {
         if !matches!(stmt.kind, HStmtKind::Let { .. } | HStmtKind::Expr(_) | HStmtKind::Return(None)) {
@@ -31,6 +32,7 @@ pub fn plan(f: &HFn, suspends: impl Fn(usize) -> bool) -> Option<Vec<Boundary>> 
         let mut unsupported = false;
         walk_stmt(stmt, &mut |node| match node {
             Node::Expr(e) => match &e.kind {
+                HExprKind::Local(id) if !initialized.contains(id) => unsupported = true,
                 HExprKind::Call(id, _) if suspends(*id) => calls += 1,
                 HExprKind::CallParam(..) | HExprKind::Try(_) | HExprKind::Catch { .. }
                 | HExprKind::Match { .. } | HExprKind::Inline { .. } | HExprKind::Each { .. }
@@ -94,7 +96,7 @@ mod tests {
 fn rejects_invalid_frame_local_ids() {
     let mut f = HFn {
         name: "invalid".into(), instance: 0, params: vec![1], ret: Ty::Unit,
-        errs: None, locals: vec![], body: HBlock::default(), line: 1,
+        errs: None, locals: vec![], body: HBlock { stmts: vec![], end_line: 1 }, line: 1,
     };
     assert!(plan(&f, |_| false).is_none());
     f.params.clear();
