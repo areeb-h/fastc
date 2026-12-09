@@ -157,3 +157,49 @@ fn typed_return_candidate() {
     f.body.stmts.insert(1, f.body.stmts[0].clone());
     assert_eq!(fresh_array_return(&f), None);
 }
+
+// Exercise the existing scope ledger before any production lowering changes.
+// A transfer must remove exactly one matching cleanup obligation.
+fn transfer_cleanup(
+    scopes: &mut [Vec<(String, fastc_check::hir::Ty)>],
+    name: &str,
+    ty: &fastc_check::hir::Ty,
+) -> bool {
+    let mut found = None;
+    for (depth, scope) in scopes.iter().enumerate() {
+        for (index, (candidate, candidate_ty)) in scope.iter().enumerate() {
+            if candidate == name {
+                if candidate_ty != ty || found.is_some() {
+                    return false;
+                }
+                found = Some((depth, index));
+            }
+        }
+    }
+    let Some((depth, index)) = found else {
+        return false;
+    };
+    scopes[depth].remove(index);
+    true
+}
+
+#[test]
+fn transfer_preserves_other_cleanup_obligations() {
+    use fastc_check::hir::Ty;
+    let ty = Ty::Array(Box::new(Ty::Int));
+    let mut scopes = vec![
+        vec![("other".into(), Ty::Str)],
+        vec![("xs".into(), ty.clone()), ("later".into(), Ty::Str)],
+    ];
+    let original = scopes.clone();
+    assert!(!transfer_cleanup(&mut scopes, "xs", &Ty::Str));
+    assert_eq!(scopes, original);
+    assert!(transfer_cleanup(&mut scopes, "xs", &ty));
+    assert_eq!(scopes[0], original[0]);
+    assert_eq!(scopes[1], vec![("later".into(), Ty::Str)]);
+    assert!(!transfer_cleanup(&mut scopes, "xs", &ty));
+    let mut duplicate = vec![vec![("xs".into(), ty.clone()), ("xs".into(), ty.clone())]];
+    let before = duplicate.clone();
+    assert!(!transfer_cleanup(&mut duplicate, "xs", &ty));
+    assert_eq!(duplicate, before);
+}
