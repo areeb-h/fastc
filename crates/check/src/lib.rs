@@ -22,7 +22,7 @@ mod polynomial;
 pub mod visit;
 
 mod interface_key;
-pub use interface_key::{function_interface_key, function_interface_keys, semantic_changes, SemanticChange};
+pub use interface_key::{function_interface_key, function_interface_keys, semantic_changes, SemanticChange, SemanticSnapshot};
 mod module_indices;
 pub use module_indices::{nominal_identities, NominalIdentity};
 mod module_check;
