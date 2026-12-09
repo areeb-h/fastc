@@ -1,0 +1,3 @@
+# Executable cache v2
+
+Production run cache now uses canonical exact manifests for generated C, embedded runtime, flags, driver command, host and versioned link policy. Short hash is only a locator. Complete entries publish via same-filesystem directory rename under a per-entry lock. Missing or mismatched contents in an existing entry fail closed. Legacy bin entries are ignored, not deleted. Runtime object cache is unchanged. Driver executable, subordinate tools, system headers, libraries and environment are not yet fully identified; manifest is not artifact authentication. Exact embedded runtime bytes increase warm-hit work and disk use; measure before further optimization. No migration or automatic cache deletion.

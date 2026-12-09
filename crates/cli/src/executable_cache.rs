@@ -1,0 +1,63 @@
+//! Exact declared-input manifests and atomic directory publication.
+//! Native toolchain closure is not yet tracked; the cache is local and trusted.
+use super::{artifact_identity::Manifest, build_c, build_lock, cache_dir, cc, cflags,
+    fs, hash_of, validate_path, Mode, NativeStage, Path, PathBuf, RUNTIME};
+use std::io::{self, Read};
+
+fn manifest(c: &str, mode: Mode) -> Manifest {
+    let mut m = Manifest::new(b"native-executable-v2");
+    m.field(b"generated-c", c.as_bytes());
+    m.field(b"driver-command", cc().as_bytes());
+    for flag in cflags(mode) {
+        m.field(b"flag", flag.as_bytes());
+    }
+    m.field(b"link-policy", b"v1:gc-sections-release-linux;pie-relro-now-noexecstack-linux;lm");
+    m.field(b"host-os", std::env::consts::OS.as_bytes());
+    m.field(b"host-arch", std::env::consts::ARCH.as_bytes());
+    for (name, source) in RUNTIME {
+        m.field(b"runtime-name", name.as_bytes());
+        m.field(b"runtime-source", source.as_bytes());
+    }
+    m
+}
+
+fn lookup(entry: &Path, expected: &Manifest) -> io::Result<Option<PathBuf>> {
+    if !validate_path(entry, true)? { return Ok(None); }
+    let path = entry.join("manifest");
+    let bin = entry.join("artifact");
+    if !validate_path(&path, false)? || !validate_path(&bin, false)? {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "incomplete executable cache entry"));
+    }
+    let mut stored = Vec::new();
+    fs::File::open(path)?.take(expected.as_bytes().len() as u64 + 1).read_to_end(&mut stored)?;
+    if !expected.matches(&stored) {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "executable cache manifest mismatch"));
+    }
+    Ok(Some(bin))
+}
+
+fn report(e: io::Error) -> i32 {
+    eprintln!("error: executable cache: {e}");
+    1
+}
+
+pub(super) fn get_or_build(c: &str, mode: Mode) -> Result<PathBuf, i32> {
+    let expected = manifest(c, mode);
+    let parent = cache_dir().join("bin-v2");
+    let entry = parent.join(format!("{:016x}", hash_of(&expected.as_bytes())));
+    if let Some(bin) = lookup(&entry, &expected).map_err(report)? { return Ok(bin); }
+    let _lock = build_lock::acquire(&entry).map_err(report)?;
+    if let Some(bin) = lookup(&entry, &expected).map_err(report)? { return Ok(bin); }
+    let stage = NativeStage::new(&parent).map_err(report)?;
+    build_c(c, mode, &stage.path.join("artifact"))?;
+    super::write_atomic(&stage.path.join("manifest"), expected.as_bytes()).map_err(report)?;
+    fs::rename(&stage.path, &entry).map_err(report)?;
+    lookup(&entry, &expected).map_err(report)?.ok_or_else(|| report(io::Error::other("published entry missing")))
+}
+
+#[test]
+fn manifest_tracks_source_and_mode() {
+    let a = manifest("first", Mode::Release);
+    assert_ne!(a, manifest("second", Mode::Release));
+    assert_ne!(a, manifest("first", Mode::Debug));
+}

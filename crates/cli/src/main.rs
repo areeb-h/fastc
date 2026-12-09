@@ -1,7 +1,7 @@
 //! The `fastc` binary: compiler, runner, checker and formatter in one.
 
-#[cfg(test)]
 mod artifact_identity;
+mod executable_cache;
 #[cfg(test)]
 mod artifact_store;
 #[cfg(test)]
@@ -168,27 +168,10 @@ fn cmd_run(args: &[String]) -> i32 {
     let started = std::time::Instant::now();
     let c = fastc_emit_c::emit_with_options(&prog, &path, emit_options());
     timing("emit", started);
-    let key = hash_of(&(c.as_str(), mode, runtime_hash(), cc(), cflags(mode)));
-    let bin = cache_dir().join("bin").join(format!("{key:016x}"));
-    let cached = match validate_path(&bin, false) {
-        Ok(present) => present,
-        Err(e) => { eprintln!("error: unsafe cached executable: {e}"); return 1; }
-    };
-    if !cached {
-        let _lock = match build_lock::acquire(&bin) {
-            Ok(lock) => lock,
-            Err(e) => { eprintln!("error: build lock: {e}"); return 1; }
-        };
-        match validate_path(&bin, false) {
-            Ok(true) => {},
-            Ok(false) => if let Err(code) = build_c(&c, mode, &bin) { return code; },
-            Err(e) => { eprintln!("error: unsafe cached executable: {e}"); return 1; }
-        }
+    match executable_cache::get_or_build(&c, mode) {
+        Ok(bin) => exec(&bin, &prog_args),
+        Err(code) => code,
     }
-    if let Err(e) = validate_path(&bin, false) {
-        eprintln!("error: unsafe cached executable: {e}"); return 1;
-    }
-    exec(&bin, &prog_args)
 }
 
 fn cmd_build(args: &[String]) -> i32 {
