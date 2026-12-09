@@ -4,10 +4,24 @@ use super::{artifact_identity::Manifest, build_c, build_lock, cache_dir, cc, cfl
     fs, hash_of, validate_path, Mode, NativeStage, Path, PathBuf, RUNTIME};
 use std::io::{self, Read};
 
+// Preserve unset versus empty, and avoid lossy conversion of OS strings.
+fn environment_field(m: &mut Manifest, name: &str, value: Option<&std::ffi::OsStr>) {
+    m.field(b"environment-name", name.as_bytes());
+    match value {
+        Some(value) => m.field(b"environment-present", value.as_encoded_bytes()),
+        None => m.field(b"environment-absent", b""),
+    }
+}
+
 fn manifest(c: &str, mode: Mode) -> Manifest {
-    let mut m = Manifest::new(b"native-executable-v2");
+    let mut m = Manifest::new(b"native-executable-v3");
     m.field(b"generated-c", c.as_bytes());
     m.field(b"driver-command", cc().as_bytes());
+    for name in ["PATH", "CPATH", "C_INCLUDE_PATH", "LIBRARY_PATH",
+        "COMPILER_PATH", "GCC_EXEC_PREFIX", "SDKROOT", "MACOSX_DEPLOYMENT_TARGET",
+        "LD_LIBRARY_PATH", "LD_PRELOAD", "SOURCE_DATE_EPOCH"] {
+        environment_field(&mut m, name, std::env::var_os(name).as_deref());
+    }
     for flag in cflags(mode) {
         m.field(b"flag", flag.as_bytes());
     }
@@ -43,7 +57,7 @@ fn report(e: io::Error) -> i32 {
 
 pub(super) fn get_or_build(c: &str, mode: Mode) -> Result<PathBuf, i32> {
     let expected = manifest(c, mode);
-    let parent = cache_dir().join("bin-v2");
+    let parent = cache_dir().join("bin-v3");
     let entry = parent.join(format!("{:016x}", hash_of(&expected.as_bytes())));
     if let Some(bin) = lookup(&entry, &expected).map_err(report)? { return Ok(bin); }
     let _lock = build_lock::acquire(&entry).map_err(report)?;
@@ -60,4 +74,17 @@ fn manifest_tracks_source_and_mode() {
     let a = manifest("first", Mode::Release);
     assert_ne!(a, manifest("second", Mode::Release));
     assert_ne!(a, manifest("first", Mode::Debug));
+}
+
+
+#[test]
+fn environment_identity_distinguishes_unset_empty_and_value() {
+    let make = |value: Option<&std::ffi::OsStr>| {
+        let mut m = Manifest::new(b"test");
+        environment_field(&mut m, "CPATH", value);
+        m
+    };
+    assert_ne!(make(None), make(Some(std::ffi::OsStr::new(""))));
+    assert_ne!(make(Some(std::ffi::OsStr::new(""))),
+        make(Some(std::ffi::OsStr::new("/headers"))));
 }
