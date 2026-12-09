@@ -1,6 +1,6 @@
 # Optimization stabilization milestone
 
-Status: open; no default promotion or merge authorized by test evidence yet.
+Status: candidate stabilization; eleven controls enabled on research branch, mixed precision disabled. Merge certification outstanding.
 
 ## Exit sequence
 
@@ -18,3 +18,10 @@ Measure default and canonical reference profiles on identical sources and host, 
 ## Release gate
 
 Every experiment has a disposition and evidence; no unresolved correctness defect in promoted paths; full candidate gate passes; default/reference outputs and failures agree under accepted semantics; performance regressions are explained or repaired; release results recorded. Merge only after these conditions hold. No new optimization research is required for this milestone.
+
+## Candidate checkpoint — 2026-12-09
+
+- Full correctness stages passed at `7f2cb3b`; hygiene failure repaired; quick gate 10/10 at `bdbf437`.
+- User reports local `origin/main...HEAD` divergence 0/628 at `401cbe3`; refresh the explicit remote-tracking ref before relying on this. Empty diff-stat output is unexplained; inspect two-endpoint diff and merge base.
+- Untracked root `FETCH_HEAD` reported; inspect before removing. Require clean working tree for final gate.
+- Candidate baseline recorded in `docs/performance/2026-12-09-b38d050.md`. Resource semantics, research isolation and exact full gate remain open.
