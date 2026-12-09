@@ -64,6 +64,7 @@ FASTC_SIMD_MASK=1 (experimental proof-driven vector mask elision; requires SIMD;
 FASTC_SIMD_UNROLL=1 (experimental independent wide vector accumulators; requires wide SIMD; default off).
 FASTC_SIMD_NARROW=1 (experimental mixed precision AVX-512; requires max SIMD; default off).
 FASTC_PIPELINE_LAYOUT=1 (experimental narrow local pipeline storage; default off).
+FASTC_OWNERSHIP_TRANSFER=1 (experimental fresh local array return transfer; default off).
 FASTC_SIMD_DIRECT_TUNE=1 (experimental explicit AVX-512 widening and packed horizontal reduction; default off).
 ";
 
@@ -145,7 +146,7 @@ fn cmd_run(args: &[String]) -> i32 {
     };
     timing("frontend", started);
     let started = std::time::Instant::now();
-    let c = fastc_emit_c::emit_with_layout(&prog, &path, pipeline_layout());
+    let c = fastc_emit_c::emit_with_storage(&prog, &path, pipeline_layout(), ownership_transfer());
     timing("emit", started);
     let key = hash_of(&(c.as_str(), mode, runtime_hash(), cc(), cflags(mode)));
     let bin = cache_dir().join("bin").join(format!("{key:016x}"));
@@ -260,7 +261,7 @@ fn cmd_explain(args: &[String]) -> i32 {
     let sf = SourceFile::new(path.clone(), src);
     match front_end(&sf) {
         Ok(prog) => {
-            print!("{}", fastc_emit_c::emit_with_layout(&prog, &path, pipeline_layout()));
+            print!("{}", fastc_emit_c::emit_with_storage(&prog, &path, pipeline_layout(), ownership_transfer()));
             0
         }
         Err(d) => {
@@ -314,7 +315,7 @@ fn compile(path: &str, src: &str, mode: Mode, out: &Path) -> Result<(), i32> {
             return Err(1);
         }
     };
-    let c = fastc_emit_c::emit_with_layout(&prog, path, pipeline_layout());
+    let c = fastc_emit_c::emit_with_storage(&prog, path, pipeline_layout(), ownership_transfer());
     build_c(&c, mode, out)
 }
 
@@ -400,6 +401,17 @@ fn strict() -> bool {
         Ok(other) => {
             eprintln!("error: FASTC_STRICT is `{other}`; it must be 1 (on) or 0 (off)");
             std::process::exit(2);
+        }
+    }
+}
+
+fn ownership_transfer() -> bool {
+    match env::var("FASTC_OWNERSHIP_TRANSFER").as_deref() {
+        Err(_) | Ok("" | "0") => false,
+        Ok("1") => true,
+        Ok(other) => {
+            eprintln!("error: FASTC_OWNERSHIP_TRANSFER is `{other}`; it must be 1 (on) or 0 (off)");
+            exit(2);
         }
     }
 }
@@ -572,6 +584,7 @@ mod runtime_flag_tests {
         for (path, source) in RUNTIME {
             for flag in [
                 "FC_SYMBOLIC", "FC_PREDICATE", "FC_SIMD", "FC_PIPELINE_LAYOUT",
+                "FASTC_OWNERSHIP_TRANSFER",
             ] {
                 assert!(!source.contains(flag),
                     "{path} depends on {flag}; revisit runtime cache isolation");

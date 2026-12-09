@@ -26,7 +26,6 @@ mod own;
 mod place;
 mod record;
 mod stmt;
-#[cfg(test)]
 mod storage_verify;
 mod text;
 mod vector;
@@ -46,8 +45,17 @@ pub fn emit(prog: &HProgram, src_path: &str) -> String {
 }
 
 pub fn emit_with_layout(prog: &HProgram, src_path: &str, pipeline_layout: bool) -> String {
+    emit_with_storage(prog, src_path, pipeline_layout, false)
+}
+
+/// Experimental storage lowering; existing entry points remain canonical.
+pub fn emit_with_storage(
+    prog: &HProgram, src_path: &str, pipeline_layout: bool, ownership_transfer: bool,
+) -> String {
     let mut g = Gen {
         pipeline_layout,
+        ownership_transfer,
+        return_transfer: None,
         prog,
         path: c_path(src_path),
         statics: String::new(),
@@ -125,6 +133,8 @@ impl V {
 struct Gen<'a> {
     prog: &'a HProgram,
     pipeline_layout: bool,
+    ownership_transfer: bool,
+    return_transfer: Option<LocalId>,
     path: String,
     statics: String,
     str_lits: HashMap<String, String>,

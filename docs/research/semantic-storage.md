@@ -63,3 +63,46 @@ elimination. No new budget semantics are accepted here.
 Full validation is blocked. Historical benchmark evidence is not validation of
 the current head. No optimization is promoted by this document. Modules and
 self-hosting experiments may proceed independently.
+
+
+## Experimental fresh-array return transfer (2026-12-09)
+
+`FASTC_OWNERSHIP_TRANSFER=1` enables a restricted lowering; unset, empty and `0`
+keep the canonical path. Other values are errors. The emitter's existing public
+entry points retain their prior behaviour; `emit_with_storage` selects the new
+mode explicitly. The generated-C cache identity already includes emitted source.
+
+Eligibility requires exactly two top-level statements in a non-failing function:
+initialize an immutable non-parameter `[int]` local from integer literals, then
+return that same local with the exact declared result type. Empty arrays qualify.
+Calls, aliases, mutation, branches, other element types and additional statements
+fall back. The existing runtime representation and allocation remain unchanged.
+
+At return, the existing cleanup ledger must contain exactly one obligation with
+the matching generated name and type. Only a successful ledger transfer bypasses
+`take`'s retain; all remaining frame/scope cleanup uses the existing machinery.
+This destructive ledger update is restricted to the proven straight-line body;
+it must not be generalized to branch returns without path-sensitive state.
+The abstract event verifier remains a test-only research prototype; production
+eligibility uses the typed structural proof, not a synthetic event sequence.
+
+Validation on Linux x86-64, Rust 1.100.1, GCC 14.2.0:
+
+- Generated-C tests verify exactly the retain/release pair disappears; allocation
+  and all other emitted operations stay identical. Rejections preserve canonical
+  C, with pipeline layout both enabled and disabled.
+- Caller integration compares hand-written output with transfer off/on in strict
+  debug and release builds: alias/COW, borrowed parameter returns, branch returns,
+  empty arrays, maximum integer literal, and 1000 repeated calls. Invalid flag
+  values are rejected.
+- Workspace library and CLI unit tests pass. Runtime: 546 checks, zero failures,
+  ASan/UBSan plus Fastc's allocation tracker. LeakSanitizer requires disabling
+  (`ASAN_OPTIONS=detect_leaks=0`) under this environment's process tracing.
+- The 76-program golden suite passes in debug/release with the flag off and on.
+- Clang is unavailable here; no full gate, performance benchmark, allocation
+  fault injection, or stable/default promotion is claimed. The gate includes the
+  new integration test in its optional Clang stage for future validation.
+
+Next: validate the same subset with Clang, then implement bounded inline scalar
+collections and internal borrowed views with independent escape/lifetime proofs.
+Keep general last-use and branch-sensitive ownership transfers out of this subset.

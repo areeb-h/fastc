@@ -152,3 +152,21 @@ User-supplied disassembly at db1076d, target/direct-tune-bench/run.3utP8uJP: tun
 ### R0 independent oracle checkpoint
 
 586515b specifies stage-major test semantics; 56f1007 implements separate i128 integer expression and collection model; 6ab9e4d generates 272 success cases (seven storage domains times 34 lengths plus 34 modulo cases), nine explicit execution configurations in debug/release, and six failure cases in three configurations in debug/release; c651f65 registers tests in existing GCC/Clang gate. Nominal 4896 success comparisons and 36 failing-process comparisons per C compiler. Independent stage materialization, deterministic PRNG, first failure operands/source line and preceding stdout sentinel. Generated artifacts retained on failure. No production compiler or defaults changed. Gate not executed here; verify runtime/compile time and diagnostic spelling locally. Coverage restricted to generated integer pipelines, no allocation-failure or general effects/ownership oracle yet. Next full gate, then proof rejection/engagement and sabotage evidence before graduation.
+
+
+### Restricted ownership-transfer lowering
+
+The cleanup ledger verifier now supports an opt-in generated-C lowering through
+`FASTC_OWNERSHIP_TRANSFER=1`. It accepts only an immutable literal `[int]` local
+immediately returned from an otherwise two-statement non-failing function.
+Exactly one matching cleanup obligation must be removed before bypassing retain;
+unsupported cases keep canonical lowering. Existing emitter APIs remain canonical.
+No runtime layout or allocation changes. See [subset and validation](research/semantic-storage.md#experimental-fresh-array-return-transfer-2026-12-09).
+
+Generated-C engagement/rejection tests, caller/COW/repeated-return integration in
+strict debug/release, workspace unit tests, and 76 golden programs in both flag
+modes pass on GCC 14.2.0 / Rust 1.100.1 / Linux x86-64. Runtime ASan/UBSan: 546
+checks, zero failures, with LeakSanitizer disabled for process-tracing limitations
+and Fastc's own tracker enabled. Clang and the full gate remain unvalidated here.
+No measured speedup or promotion is claimed. Next bounded inline scalar storage
+and borrowed-view proofs; general path-sensitive transfers remain later work.

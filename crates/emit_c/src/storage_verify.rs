@@ -1,6 +1,7 @@
-//! Restricted straight-line resource verifier. Not connected to lowering.
+//! Restricted straight-line resource verifier and opt-in return-transfer proof.
 //! Control flow, aliases beyond a single borrow, and calls are not modeled.
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Event {
     Init,
@@ -12,6 +13,7 @@ enum Event {
     Drop,
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {
     Empty,
@@ -20,6 +22,7 @@ enum State {
     Consumed,
 }
 
+#[cfg(test)]
 fn verify(events: &[Event]) -> bool {
     use Event::*;
     use State::*;
@@ -70,8 +73,8 @@ mod tests {
 
 // A deliberately narrow HIR adapter: a freshly constructed scalar array
 // immediately returned from a non-failing function. This is a candidate
-// ownership transfer, not a proof of general uniqueness or a lowering.
-fn fresh_array_return(f: &fastc_check::hir::HFn) -> Option<fastc_check::hir::LocalId> {
+// ownership transfer, not a proof of general uniqueness.
+pub(crate) fn fresh_array_return(f: &fastc_check::hir::HFn) -> Option<fastc_check::hir::LocalId> {
     use fastc_check::hir::{HExprKind, HStmtKind, LocalKind, Ty};
     if f.errs.is_some() {
         return None;
@@ -104,7 +107,7 @@ fn fresh_array_return(f: &fastc_check::hir::HFn) -> Option<fastc_check::hir::Loc
     {
         return None;
     }
-    verify(&[Event::Init, Event::Move]).then_some(*local)
+    Some(*local)
 }
 
 #[test]
@@ -151,6 +154,9 @@ fn typed_return_candidate() {
         line: 1,
     };
     assert_eq!(fresh_array_return(&f), Some(0));
+    f.errs = Some(vec![]);
+    assert_eq!(fresh_array_return(&f), None);
+    f.errs = None;
     f.locals[0].mutable = true;
     assert_eq!(fresh_array_return(&f), None);
     f.locals[0].mutable = false;
@@ -158,9 +164,9 @@ fn typed_return_candidate() {
     assert_eq!(fresh_array_return(&f), None);
 }
 
-// Exercise the existing scope ledger before any production lowering changes.
+// Use the existing scope ledger for the restricted return lowering.
 // A transfer must remove exactly one matching cleanup obligation.
-fn transfer_cleanup(
+pub(crate) fn transfer_cleanup(
     scopes: &mut [Vec<(String, fastc_check::hir::Ty)>],
     name: &str,
     ty: &fastc_check::hir::Ty,
@@ -192,6 +198,8 @@ fn transfer_preserves_other_cleanup_obligations() {
         vec![("xs".into(), ty.clone()), ("later".into(), Ty::Str)],
     ];
     let original = scopes.clone();
+    assert!(!transfer_cleanup(&mut scopes, "missing", &ty));
+    assert_eq!(scopes, original);
     assert!(!transfer_cleanup(&mut scopes, "xs", &Ty::Str));
     assert_eq!(scopes, original);
     assert!(transfer_cleanup(&mut scopes, "xs", &ty));
@@ -202,4 +210,61 @@ fn transfer_preserves_other_cleanup_obligations() {
     let before = duplicate.clone();
     assert!(!transfer_cleanup(&mut duplicate, "xs", &ty));
     assert_eq!(duplicate, before);
+}
+
+#[cfg(test)]
+mod lowering_tests {
+    use super::*;
+    use fastc_check::hir::HProgram;
+    use fastc_syntax::SourceFile;
+
+    fn program(function: &str) -> HProgram {
+        let source = format!("{function}\nfn main() {{}}\n");
+        let file = SourceFile::new("transfer.fc", source.clone());
+        let (ast, errors) = fastc_syntax::parse(&source);
+        assert!(errors.is_empty(), "{errors:?}");
+        fastc_check::check(&ast, &file).expect("valid test program")
+    }
+
+    #[test]
+    fn lowering_removes_only_the_proven_return_pair() {
+        for items in ["1, 2, 3", "", "9223372036854775807"] {
+            let p = program(&format!("fn candidate() -> [int] {{\nxs: [int] = [{items}]\nreturn xs\n}}"));
+            assert_eq!(fresh_array_return(&p.fns[0]), Some(0));
+            let canonical = crate::emit(&p, "transfer.fc");
+            assert_eq!(canonical, crate::emit_with_storage(&p, "transfer.fc", false, false));
+            assert!(canonical.contains("fc_arr_retain(xs_0)"));
+            assert!(canonical.contains("fc_arr_release(xs_0)"));
+            for layout in [false, true] {
+                let moved = crate::emit_with_storage(&p, "transfer.fc", layout, true);
+                assert!(!moved.contains("fc_arr_retain(xs_0)"));
+                assert!(!moved.contains("fc_arr_release(xs_0)"));
+                // All other emitted operations, including allocation, are identical.
+                let expected = canonical.replace("fc_arr_retain(xs_0)", "xs_0")
+                    .replace("    fc_arr_release(xs_0);\n", "");
+                assert_eq!(moved, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn unsupported_functions_keep_canonical_lowering() {
+        for function in [
+            "fn candidate() -> [int] {\nmut xs = [1]\nreturn xs\n}",
+            "fn candidate(xs: [int]) -> [int] {\nreturn xs\n}",
+            "fn candidate() -> [str] {\nxs = [\"a\"]\nreturn xs\n}",
+            "fn candidate(n: int) -> [int] {\nxs = [n]\nreturn xs\n}",
+            "fn candidate() -> [int] {\nxs = [1]\nys = xs\nreturn ys\n}",
+            "fn candidate() -> [int] {\nxs = [1]\nprint(xs)\nreturn xs\n}",
+            "fn candidate(flag: bool) -> [int] {\nxs = [1]\nif flag { return xs }\nreturn xs\n}",
+            "fn candidate() -> [[int]] {\nxs = [[1]]\nreturn xs\n}",
+        ] {
+            let p = program(function);
+            assert_eq!(fresh_array_return(&p.fns[0]), None, "{function}");
+            for layout in [false, true] {
+                assert_eq!(crate::emit_with_storage(&p, "transfer.fc", layout, true),
+                    crate::emit_with_layout(&p, "transfer.fc", layout), "{function}");
+            }
+        }
+    }
 }

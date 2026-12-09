@@ -4,6 +4,11 @@ use super::*;
 
 impl Gen<'_> {
     pub(crate) fn function(&mut self, f: &HFn) {
+        self.return_transfer = if self.ownership_transfer {
+            storage_verify::fresh_array_return(f)
+        } else {
+            None
+        };
         self.names = (0..f.locals.len()).map(|i| local_name(f, i)).collect();
         self.local_tys = f.locals.iter().map(|l| l.ty.clone()).collect();
         self.local_mut = f.locals.iter().map(|l| l.mutable).collect();
@@ -785,7 +790,12 @@ impl Gen<'_> {
                 match value {
                     Some(v) => {
                         let val = self.expr(v);
-                        let o = self.take(val, &v.ty);
+                        // Only the whole-function straight-line proof may consume a
+                        // local obligation. Never apply this to branch-local returns.
+                        let transferred = matches!(&v.kind, HExprKind::Local(id)
+                            if Some(*id) == self.return_transfer)
+                            && storage_verify::transfer_cleanup(&mut self.scopes, &val.c, &v.ty);
+                        let o = if transferred { val.c } else { self.take(val, &v.ty) };
                         let r = self.tmp();
                         self.line(format!("{} {r} = {o};", self.ctype(&v.ty)));
                         self.release_all_frames();

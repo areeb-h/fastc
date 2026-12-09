@@ -184,7 +184,7 @@ else
 fi
 stage gcc "Workspace tests / default C compiler" env RUSTFLAGS="-D warnings" cargo test --workspace --quiet "${test_args[@]}"
 if command -v clang >/dev/null 2>&1; then
-    stage clang "Golden tests / Clang" env CC=clang RUSTFLAGS="-D warnings" cargo test --workspace --quiet --test golden "${test_args[@]}"
+    stage clang "Golden tests / Clang" env CC=clang RUSTFLAGS="-D warnings" cargo test --workspace --quiet --test golden --test ownership_transfer "${test_args[@]}"
 else
     skip "Clang golden tests (not installed)"
 fi
