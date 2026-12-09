@@ -28,6 +28,9 @@ pub(super) fn explain(args: &[String]) -> i32 {
 }
 
 pub(super) fn build(args: &[String]) -> i32 {
+    let partitioned = cfg!(feature = "research-controls")
+        && args.last().is_some_and(|a| a == "--partitioned");
+    let args = if partitioned { &args[..args.len()-1] } else { args };
     let (root, entry, out, mode) = match args {
         [root, entry, flag, out] if flag == "-o" =>
             (root, entry, out, super::Mode::Release),
@@ -42,6 +45,11 @@ pub(super) fn build(args: &[String]) -> i32 {
         Ok(prog) => prog,
         Err(code) => return code,
     };
+    if partitioned {
+        if let Some(units) = partitions(&prog) {
+            return link_partitions(&units, mode, Path::new(out)).map_or_else(|code| code, |_| 0);
+        }
+    }
     super::build_c(&emit(&prog), mode, Path::new(out)).map_or_else(|code| code, |_| 0)
 }
 
@@ -107,6 +115,45 @@ pub(super) struct ModuleProgram {
 
 fn emit(prog: &ModuleProgram) -> String {
     fastc_emit_c::emit_with_function_paths(&prog.hir, "<module graph>", super::emit_options(), &prog.paths)
+}
+
+fn partitions(prog: &ModuleProgram) -> Option<Vec<String>> {
+    let mut paths = std::collections::BTreeMap::new();
+    let mut owners = Vec::new();
+    for f in &prog.hir.fns {
+        let path = prog.paths.get(&f.name)?;
+        let next = paths.len();
+        owners.push(*paths.entry(path).or_insert(next));
+    }
+    if paths.len() < 2 { return None; }
+    fastc_emit_c::emit_partitions(&prog.hir, "<module graph>", super::emit_options(),
+        &prog.paths, &owners, paths.len())
+}
+
+fn link_partitions(units: &[String], mode: super::Mode, out: &Path) -> Result<(), i32> {
+    let report = |e: std::io::Error| { eprintln!("error: partition build: {e}"); 1 };
+    let mut objects = super::runtime_objects(mode).map_err(|e| { eprintln!("{e}"); 1 })?;
+    for unit in units {
+        objects.push(super::executable_cache::partition_object(unit, mode)?.0);
+    }
+    let parent = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    std::fs::create_dir_all(parent).map_err(report)?;
+    let stage = super::NativeStage::new(parent).map_err(report)?;
+    let artifact = stage.path.join("artifact");
+    let mut cmd = std::process::Command::new(super::cc());
+    cmd.args(super::cflags(mode));
+    if matches!(mode, super::Mode::Release) && cfg!(target_os = "linux") {
+        cmd.arg("-Wl,--gc-sections");
+    }
+    if cfg!(target_os = "linux") {
+        cmd.args(["-pie", "-Wl,-z,relro,-z,now,-z,noexecstack"]);
+    }
+    let output = cmd.args(objects).arg("-lm").arg("-o").arg(&artifact).output().map_err(report)?;
+    if !output.status.success() {
+        eprintln!("{}", String::from_utf8_lossy(&output.stderr));
+        return Err(1);
+    }
+    std::fs::rename(artifact, out).map_err(report)
 }
 
 fn frontend(root: &str, entry: &str) -> Result<ModuleProgram, i32> {
