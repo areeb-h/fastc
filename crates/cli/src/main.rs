@@ -64,7 +64,7 @@ usage:
 Environment: CC (C compiler, default `cc`), FASTC_CACHE (cache directory),
 FASTC_TIMING_FILE (append PID, phase and microseconds as TSV),
 FASTC_STRICT=1 (compile generated C with -Wall -Wextra -Werror),
-FASTC_SYMBOLIC=1 (experimental guarded symbolic reductions; default off).
+FASTC_SYMBOLIC=0 (disable guarded symbolic reductions; default on).
 FASTC_PREDICATE=1 (experimental predicated bounded reductions; requires symbolic mode; default off).
 FASTC_SIMD=1 (experimental explicit vector reductions; requires symbolic mode; default off).
 FASTC_SIMD_WIDE=1 (experimental CPU-dispatched AVX2; requires SIMD and symbolic mode; default off).
@@ -577,8 +577,12 @@ fn cflags(mode: Mode) -> Vec<&'static str> {
         ]),
     }
     match env::var("FASTC_SYMBOLIC").as_deref() {
-        Err(_) | Ok("" | "0") => {}
-        Ok("1") => f.push("-DFC_SYMBOLIC"),
+        Ok("0") => {}
+        Err(env::VarError::NotPresent) | Ok("" | "1") => f.push("-DFC_SYMBOLIC"),
+        Err(env::VarError::NotUnicode(_)) => {
+            eprintln!("error: FASTC_SYMBOLIC must be 1 (on) or 0 (off)");
+            exit(2);
+        }
         Ok(other) => {
             eprintln!("error: FASTC_SYMBOLIC is `{other}`; it must be 1 (on) or 0 (off)");
             exit(2);
