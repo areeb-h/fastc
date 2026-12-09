@@ -5,6 +5,7 @@ pub mod diag;
 pub mod fmt;
 pub mod lexer;
 pub mod module_decl;
+pub mod module_graph;
 pub mod module_path;
 pub mod parser;
 
