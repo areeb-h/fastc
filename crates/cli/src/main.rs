@@ -64,19 +64,9 @@ usage:
 Environment: CC (C compiler, default `cc`), FASTC_CACHE (cache directory),
 FASTC_TIMING_FILE (append PID, phase and microseconds as TSV),
 FASTC_STRICT=1 (compile generated C with -Wall -Wextra -Werror),
-FASTC_OPT_PROFILE=auto|canonical (default auto; canonical disables optional transformations and rejects explicit enables).
-FASTC_SYMBOLIC=0 (disable guarded symbolic reductions; default on).
-FASTC_PREDICATE=0 (disable guarded predicated bounded reductions; requires symbolic mode; default on).
-FASTC_SIMD=0 (disable guarded vector reductions; requires symbolic mode; default on).
-FASTC_SIMD_WIDE=0 (disable CPU-dispatched AVX2; requires SIMD and symbolic mode; default on).
-FASTC_SIMD_MAX=1 (experimental CPU-dispatched AVX-512; requires wide SIMD; default off).
-FASTC_SIMD_MASK=1 (experimental proof-driven vector mask elision; requires SIMD; default off).
-FASTC_SIMD_UNROLL=1 (experimental independent wide vector accumulators; requires wide SIMD; default off).
-FASTC_SIMD_NARROW=1 (experimental mixed precision AVX-512; requires max SIMD; default off).
-FASTC_PIPELINE_LAYOUT=0 (disable narrow local pipeline storage; default on).
-FASTC_OWNERSHIP_TRANSFER=0 (disable verified fresh local array return transfer; default on).
-FASTC_STRING_MATCH=0 (disable bounded literal string dispatch and classifier substring views; default on).
-FASTC_SIMD_DIRECT_TUNE=1 (experimental explicit AVX-512 widening and packed horizontal reduction; default off).
+
+Optimizations are selected automatically. No tuning is required.
+
 ";
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -515,6 +505,7 @@ fn strict() -> bool {
     }
 }
 
+// Internal research controls: retained for differential testing, not public CLI policy.
 fn optimization_flag(name: &str, default: bool) -> bool {
     let canonical = match env::var("FASTC_OPT_PROFILE").as_deref() {
         Err(env::VarError::NotPresent) | Ok("auto") => false,
