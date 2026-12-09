@@ -276,3 +276,37 @@ fn main() {
         .filter(|e| e.as_ref().unwrap().path().is_dir()).count(), 4);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(feature = "research-controls")]
+#[test]
+fn partitioned_anonymous_ownership() {
+    let root = std::env::temp_dir().join(format!("fastc-partition-anon-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("data.fc"), r#"export fn parse(s: str) -> int? = s.to_int()
+export fn pair(s: str) -> (str, int) = ("{s}!", s.count())
+export fn echo(p: (str, int)) -> (str, int) = p
+"#).unwrap();
+    fs::write(root.join("main.fc"), r#"import data
+fn main() {
+    p = data.pair("Ada")
+    q = data.echo(p)
+    print(p.0, q.0, q.1)
+    print(data.parse("42") catch 0, data.parse("bad") catch 0)
+}
+"#).unwrap();
+    let binary = root.join("app");
+    for debug in [false, true] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastc"));
+        cmd.args(["build-modules", root.to_str().unwrap(), "main.fc", "-o"]).arg(&binary);
+        if debug { cmd.arg("--debug"); }
+        let output = cmd.arg("--partitioned").env("FASTC_CACHE", root.join("cache"))
+            .env("FASTC_STRICT", "1").output().unwrap();
+        assert!(output.status.success(), "{:?}", output);
+        let run = Command::new(&binary).output().unwrap();
+        assert!(run.status.success(), "{:?}", run);
+        assert_eq!(run.stdout, b"Ada! Ada! 3\n42 0\n");
+    }
+    assert_eq!(fs::read_dir(root.join("cache/partition-object-v1")).unwrap()
+        .filter(|e| e.as_ref().unwrap().path().is_dir()).count(), 4);
+    fs::remove_dir_all(root).unwrap();
+}
