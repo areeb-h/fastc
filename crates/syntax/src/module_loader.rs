@@ -109,3 +109,86 @@ pub fn load(root: &Path, entry: &Path, limits: LoadLimits) -> Result<LoadedGraph
     let order = dependency_order(&edges, limits.graph).map_err(LoadError::Graph)?;
     Ok(LoadedGraph { modules, order })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Fixture(PathBuf);
+    impl Fixture {
+        fn new() -> Self {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            loop {
+                let path = std::env::temp_dir().join(format!("fastc-modules-{}-{}",
+                    std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+                match fs::create_dir(&path) {
+                    Ok(()) => return Self(path),
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => panic!("fixture: {e}"),
+                }
+            }
+        }
+        fn write(&self, name: &str, source: &str) {
+            fs::write(self.0.join(name), source).unwrap();
+        }
+        fn load(&self, limits: LoadLimits) -> Result<LoadedGraph, LoadError> {
+            load(&self.0, Path::new("main.fc"), limits)
+        }
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+
+    const LIMITS: LoadLimits = LoadLimits {
+        graph: GraphLimits { nodes: 8, edges: 16, depth: 8 },
+        source_bytes: 4096,
+    };
+
+    #[test]
+    fn diamond_loads_shared_source_once() {
+        let f = Fixture::new();
+        f.write("main.fc", "import a\nimport b\nfn main() {}\n");
+        f.write("a.fc", "import common\n");
+        f.write("b.fc", "import common\n");
+        f.write("common.fc", "export fn value() -> int = 1\n");
+        let g = f.load(LIMITS).unwrap();
+        assert_eq!(g.modules.len(), 4);
+        assert_eq!(g.modules[1].dependencies, vec![3]);
+        assert_eq!(g.modules[2].dependencies, vec![3]);
+        assert_eq!(g.order, vec![3, 1, 2, 0]);
+    }
+
+    #[test]
+    fn cycle_and_missing_import_fail() {
+        let f = Fixture::new();
+        f.write("main.fc", "import a\n");
+        assert!(matches!(f.load(LIMITS), Err(LoadError::Import { .. })));
+        f.write("a.fc", "import main\n");
+        assert!(matches!(f.load(LIMITS), Err(LoadError::Graph(GraphError::Cycle(_)))));
+    }
+
+    #[test]
+    fn source_and_node_limits_fail_closed() {
+        let f = Fixture::new();
+        f.write("main.fc", "import a\n");
+        f.write("a.fc", "");
+        assert!(matches!(f.load(LoadLimits { source_bytes: 1, ..LIMITS }), Err(LoadError::Budget)));
+        assert!(matches!(f.load(LoadLimits { graph: GraphLimits { nodes: 1, ..LIMITS.graph }, ..LIMITS }),
+            Err(LoadError::Import { .. })));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlink_escape() {
+        let f = Fixture::new();
+        let outside = Fixture::new();
+        outside.write("secret.fc", "");
+        f.write("main.fc", "import secret\n");
+        std::os::unix::fs::symlink(outside.0.join("secret.fc"), f.0.join("secret.fc")).unwrap();
+        match f.load(LIMITS) {
+            Err(LoadError::Import { cause, .. }) => assert!(matches!(*cause, LoadError::OutsideRoot(_))),
+            _ => panic!("expected containment error"),
+        }
+    }
+}
