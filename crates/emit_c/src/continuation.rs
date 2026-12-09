@@ -1,0 +1,83 @@
+//! Research-only emitter. Rejects all HIR outside the supported subset.
+use fastc_check::{continuation_plan::plan, hir::*};
+use std::fmt::Write;
+
+/// Emit a single parameterless task with integer bindings, integer output,
+/// and calls to a trusted timer marker taking a literal millisecond duration.
+/// The caller supplies the scheduler and owns the frame storage.
+pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
+    let boundaries = plan(f, |id| id == timer)?;
+    if !f.params.is_empty() || boundaries.is_empty()
+        || f.locals.iter().any(|l| l.ty != Ty::Int) {
+        return None;
+    }
+    let mut out = String::from("#include \"scheduler.h\"\n#include <inttypes.h>\n#include <stdio.h>\n#include <stdlib.h>\n");
+    out.push_str("typedef struct {\n    unsigned reserved;\n");
+    for i in 0..f.locals.len() {
+        writeln!(out, "    int64_t v{i};").ok()?;
+    }
+    out.push_str("} generated_frame;\nvoid generated_step(fc_task *t, uint64_t now) {\n    generated_frame *f = t->frame;\n    (void)f;\n    switch (t->pc) {\n    case 0:;\n");
+    let mut pc = 0u32;
+    let mut initialized = std::collections::BTreeSet::new();
+    for stmt in &f.body.stmts {
+        match &stmt.kind {
+            HStmtKind::Let { local, value } => {
+                if *local >= f.locals.len() || value.ty != Ty::Int || initialized.contains(local) {
+                    return None;
+                }
+                let value = integer(value, &initialized)?;
+                writeln!(out, "    f->v{local} = {value};").ok()?;
+                initialized.insert(*local);
+            }
+            HStmtKind::Expr(HExpr { kind: HExprKind::Call(id, args), ty: Ty::Unit }) if *id == timer => {
+                let [HExpr { kind: HExprKind::Int(ms), ty: Ty::Int }] = args.as_slice() else { return None; };
+                let ns = u64::try_from(*ms).ok()?.checked_mul(1_000_000)?;
+                pc = pc.checked_add(1)?;
+                writeln!(out, "    if (now > UINT64_MAX - UINT64_C({ns})) abort();\n    if (!fc_task_suspend(t, {pc}, now + UINT64_C({ns}))) abort();\n    return;\n    case {pc}:;").ok()?;
+            }
+            HStmtKind::Expr(HExpr { kind: HExprKind::Builtin(Builtin::Print, args), ty: Ty::Unit }) => {
+                let [arg] = args.as_slice() else { return None; };
+                let value = integer(arg, &initialized)?;
+                writeln!(out, "    printf(\"%\" PRId64 \"\\n\", {value});").ok()?;
+            }
+            HStmtKind::Return(None) => {}
+            _ => return None,
+        }
+    }
+    out.push_str("    if (!fc_task_finish(t)) abort();\n    return;\n    default: abort();\n    }\n}\n");
+    Some(out)
+}
+
+fn integer(e: &HExpr, initialized: &std::collections::BTreeSet<LocalId>) -> Option<String> {
+    if e.ty != Ty::Int { return None; }
+    match &e.kind {
+        HExprKind::Int(i64::MIN) => Some("INT64_MIN".into()),
+        HExprKind::Int(n) if *n < 0 => Some(format!("(-INT64_C({}))", n.unsigned_abs())),
+        HExprKind::Int(n) => Some(format!("INT64_C({n})")),
+        HExprKind::Local(id) if initialized.contains(id) => Some(format!("f->v{id}")),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn emits_resume_switch_and_preserves_integer() {
+        let f = HFn {
+            name: "work".into(), instance: 0, params: vec![], ret: Ty::Unit,
+            errs: None, locals: vec![Local { name: "value".into(), ty: Ty::Int,
+                kind: LocalKind::Var, mutable: false }],
+            body: HBlock { end_line: 4, stmts: vec![
+                HStmt { line: 1, kind: HStmtKind::Let { local: 0, value: HExpr { kind: HExprKind::Int(42), ty: Ty::Int } } },
+                HStmt { line: 2, kind: HStmtKind::Expr(HExpr { kind: HExprKind::Call(1, vec![HExpr { kind: HExprKind::Int(20), ty: Ty::Int }]), ty: Ty::Unit }) },
+                HStmt { line: 3, kind: HStmtKind::Expr(HExpr { kind: HExprKind::Builtin(Builtin::Print, vec![HExpr { kind: HExprKind::Local(0), ty: Ty::Int }]), ty: Ty::Unit }) },
+            ] }, line: 1,
+        };
+        let c = emit_timer_task(&f, 1).unwrap();
+        assert!(c.contains("case 1:"));
+        assert!(c.contains("UINT64_C(20000000)"));
+        assert!(c.contains("f->v0 = INT64_C(42)"));
+        assert!(emit_timer_task(&f, 2).is_none());
+    }
+}
