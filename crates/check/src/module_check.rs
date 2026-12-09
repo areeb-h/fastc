@@ -218,6 +218,27 @@ pub fn scalar_exports(graph: &LoadedGraph, program: &HProgram, module: usize)
 }
 
 
+/// Experimental scalar interface with execution contracts. These are inferred
+/// body facts, not yet stable public ABI promises or cache keys.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExecutionExport {
+    pub signature: ScalarExport,
+    pub execution: crate::effects::ExecutionEffects,
+}
+
+pub fn execution_exports(graph: &LoadedGraph, program: &HProgram, module: usize,
+    seeds: &[crate::effects::ExecutionEffects]) -> Option<Vec<ExecutionExport>> {
+    let signatures = scalar_exports(graph, program, module)?;
+    let tables = module_symbols::resolve(graph).ok()?;
+    let indices = ModuleIndices::new(graph, 1)?;
+    let facts = crate::effects::execution_effects(program, seeds)?;
+    signatures.into_iter().map(|signature| {
+        let id = tables.get(module)?.exports.get(&signature.name)?;
+        let execution = *facts.get(indices.index(*id)?)?;
+        Some(ExecutionExport { signature, execution })
+    }).collect()
+}
+
 #[cfg(test)]
 mod scalar_interface_tests {
     use super::*;
@@ -252,6 +273,20 @@ mod scalar_interface_tests {
         let g = graph("export fn value() -> str = \"hello\"\nfn main() {}\n");
         let p = check_modules(&g).unwrap();
         assert!(scalar_exports(&g, &p, 0).is_none());
+    }
+
+    #[test]
+    fn execution_interface_detects_transitive_blocking_changes() {
+        let a = graph("export fn value() -> int = 42\nfn main() {}\n");
+        let b = graph("fn main() {}\nfn helper() { print(1) }\nexport fn value() -> int {\n helper()\n return 42\n}\n");
+        let pa = check_modules(&a).unwrap();
+        let pb = check_modules(&b).unwrap();
+        let ea = execution_exports(&a, &pa, 0, &vec![Default::default(); pa.fns.len()]).unwrap();
+        let eb = execution_exports(&b, &pb, 0, &vec![Default::default(); pb.fns.len()]).unwrap();
+        assert_eq!(ea[0].signature, eb[0].signature);
+        assert!(!ea[0].execution.may_block);
+        assert!(eb[0].execution.may_block);
+        assert!(!eb[0].execution.may_suspend);
     }
 
     #[test]
