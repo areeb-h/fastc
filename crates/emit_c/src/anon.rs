@@ -113,9 +113,57 @@ impl Gen<'_> {
     /// Descriptors and helpers go to `statics`.
     pub(crate) fn types(&mut self) -> String {
         let prog = self.prog;
-        for t in &prog.types {
-            self.describe(t);
+        let mut required = std::collections::BTreeSet::new();
+        fn collect(t: &Ty, prog: &HProgram, required: &mut std::collections::BTreeSet<usize>) {
+            match t {
+                Ty::Record(r) | Ty::Sum(r) => {
+                    if required.insert(r.id) {
+                        for v in &prog.types[r.id].variants {
+                            for (_, field) in &v.fields { collect(field, prog, required); }
+                        }
+                    }
+                }
+                Ty::Array(e) | Ty::Opt(e) => collect(e, prog, required),
+                Ty::Map(k, v) => { collect(k, prog, required); collect(v, prog, required); }
+                Ty::Tuple(ts) | Ty::Errs(ts) => {
+                    for t in ts { collect(t, prog, required); }
+                }
+                Ty::Fail(ok, es) | Ty::Fn(es, ok) => {
+                    collect(ok, prog, required);
+                    for t in es { collect(t, prog, required); }
+                }
+                _ => {}
+            }
         }
+        if self.anon.borrow().canonical {
+            use fastc_check::visit::by_ref::{walk_block, Node};
+            // Include the entry signature: the wrapper is currently prepared
+            // even in units that do not own main.
+            for i in self.referenced_functions.iter().copied().chain(std::iter::once(prog.main)) {
+                let f = &prog.fns[i];
+                collect(&f.ret, prog, &mut required);
+                for l in &f.locals { collect(&l.ty, prog, &mut required); }
+                if let Some(es) = &f.errs {
+                    for e in es { collect(e, prog, &mut required); }
+                }
+                walk_block(&f.body, &mut |n| {
+                    if let Node::Expr(e) = n { collect(&e.ty, prog, &mut required); }
+                });
+            }
+            for t in self.anon.borrow().list.iter().chain(self.ty_descs.keys()) {
+                collect(t, prog, &mut required);
+            }
+            // Builtins can introduce the prelude error implicitly.
+            if !prog.types.is_empty() { required.insert(0); }
+        } else {
+            required.extend(0..prog.types.len());
+        }
+        let mut ids: Vec<_> = required.into_iter().collect();
+        if self.anon.borrow().canonical {
+            ids.sort_by(|&a, &b| prog.types[a].name.cmp(&prog.types[b].name));
+        }
+        let users: Vec<_> = ids.iter().map(|&i| &prog.types[i]).collect();
+        for t in &users { self.describe(t); }
         // Describing one unnamed type can name more (an optional field's type).
         let mut i = 0;
         loop {
@@ -127,7 +175,7 @@ impl Gen<'_> {
         let anon = self.anon.borrow().list.clone();
 
         let mut out = String::new();
-        for t in &prog.types {
+        for t in &users {
             let _ = writeln!(out, "typedef struct {0}_t {0}_t;", t.name);
         }
         for t in &anon {
@@ -137,18 +185,18 @@ impl Gen<'_> {
         // checker rejects cycles, so this order exists.
         let mut done_user = vec![false; prog.types.len()];
         let mut done_anon = vec![false; anon.len()];
-        let nodes = (0..prog.types.len()).map(Node::User).chain((0..anon.len()).map(Node::Anon));
+        let nodes = ids.iter().copied().map(Node::User).chain((0..anon.len()).map(Node::Anon));
         for n in nodes.collect::<Vec<_>>() {
             self.define(n, &anon, &mut done_user, &mut done_anon, &mut out);
         }
-        for t in &prog.types {
+        for t in &users {
             let _ = writeln!(out, "static const FcType {0}_ty;\nstatic const __attribute__((unused)) {0}_t {0}_zero = {{ 0 }};", t.name);
         }
         for t in anon.iter().filter(|t| !matches!(t, Ty::Fail(..))) {
             let _ = writeln!(out, "static const FcType {0}_ty;\nstatic const __attribute__((unused)) {0}_t {0}_zero = {{ 0 }};", self.anon(t));
         }
         // Release and retain call each other's, in any order.
-        let names = prog.types.iter().map(|t| t.name.clone()).chain(anon.iter().filter(|t| !matches!(t, Ty::Fail(..))).map(|t| self.anon(t)));
+        let names = users.iter().map(|t| t.name.clone()).chain(anon.iter().filter(|t| !matches!(t, Ty::Fail(..))).map(|t| self.anon(t)));
         for n in names.collect::<Vec<_>>() {
             let _ = writeln!(out, "static inline void {n}_rel({n}_t v);\nstatic inline {n}_t {n}_ret({n}_t v);");
         }
