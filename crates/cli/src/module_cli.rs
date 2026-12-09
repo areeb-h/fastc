@@ -238,26 +238,32 @@ mod partition_native_tests {
         let root = &stage.path;
         std::fs::write(root.join("main.fc"), "import math\nfn main() { print(math.value()) }\n").unwrap();
         std::fs::write(root.join("math.fc"), "export fn value() -> int = 42\n").unwrap();
-        let graph = load(root, Path::new("main.fc"), LIMITS).unwrap();
-        let owners: Vec<_> = graph.modules.iter().enumerate()
-            .flat_map(|(i, m)| std::iter::repeat_n(i, m.program.fns.len())).collect();
-        let prog = check_graph(Ok(graph)).unwrap();
-        let units = fastc_emit_c::emit_partitions(&prog.hir, "<module graph>",
-            fastc_emit_c::EmitOptions::default(), &prog.paths, &owners, 2).unwrap();
+        let emit_units = || {
+            let graph = load(root, Path::new("main.fc"), LIMITS).unwrap();
+            let owners: Vec<_> = graph.modules.iter().enumerate()
+                .flat_map(|(i, m)| std::iter::repeat_n(i, m.program.fns.len())).collect();
+            let prog = check_graph(Ok(graph)).unwrap();
+            fastc_emit_c::emit_partitions(&prog.hir, "<module graph>",
+                fastc_emit_c::EmitOptions::default(), &prog.paths, &owners, 2).unwrap()
+        };
         let mode = super::super::Mode::Release;
         super::super::prepare_cache().unwrap();
         let mut objects = super::super::runtime_objects(mode).unwrap();
-        for (i, unit) in units.iter().enumerate() {
-            let source = root.join(format!("unit{i}.c"));
-            let object = root.join(format!("unit{i}.o"));
-            std::fs::write(&source, unit).unwrap();
-            let output = std::process::Command::new(super::super::cc())
-                .args(super::super::cflags(mode))
-                .arg("-I").arg(super::super::runtime_dir().join("include"))
-                .arg("-c").arg(&source).arg("-o").arg(&object).output().unwrap();
-            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-            objects.push(object);
+        let first = emit_units();
+        let cache = |unit: &str| super::super::executable_cache::partition_object(unit, mode).unwrap();
+        let initial: Vec<_> = first.iter().map(|u| cache(u).0).collect();
+        for (i, unit) in first.iter().enumerate() {
+            assert_eq!(cache(unit), (initial[i].clone(), true));
         }
+        std::fs::write(root.join("math.fc"), "export fn value() -> int = 43\n").unwrap();
+        let edited = emit_units();
+        assert_eq!(first[0], edited[0], "caller C must remain unchanged");
+        assert_ne!(first[1], edited[1]);
+        let caller = cache(&edited[0]);
+        assert_eq!(caller, (initial[0].clone(), true));
+        let dependency = cache(&edited[1]);
+        assert_ne!(dependency.0, initial[1]);
+        objects.extend([caller.0, dependency.0]);
         let binary = root.join("app");
         let output = std::process::Command::new(super::super::cc())
             .args(super::super::cflags(mode)).args(&objects)
@@ -265,6 +271,6 @@ mod partition_native_tests {
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         let output = std::process::Command::new(binary).output().unwrap();
         assert!(output.status.success());
-        assert_eq!(output.stdout, b"42\n");
+        assert_eq!(output.stdout, b"43\n");
     }
 }
