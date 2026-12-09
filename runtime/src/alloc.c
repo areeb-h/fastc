@@ -71,7 +71,11 @@ static void *big_resize(void *old, usize old_size, usize new_size) {
         }
         p = to;
     }
+#ifdef FC_RESEARCH_NO_HUGEPAGE
+    madvise(p, len, MADV_NOHUGEPAGE);
+#else
     madvise(p, len, MADV_HUGEPAGE);
+#endif
     return p;
 }
 
