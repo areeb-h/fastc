@@ -45,7 +45,7 @@ pub(super) fn validate_path(path: &Path, directory: bool) -> io::Result<bool> {
     validate_under(&root, path, directory, #[cfg(unix)] owner)
 }
 
-fn validate_under(root: &Path, path: &Path, directory: bool, #[cfg(unix)] owner: u32) -> io::Result<bool> {
+pub(super) fn validate_under(root: &Path, path: &Path, directory: bool, #[cfg(unix)] owner: u32) -> io::Result<bool> {
     let relative = path.strip_prefix(root).map_err(|_| unsafe_path(path))?;
     let mut current = root.to_path_buf();
     let mut parts = relative.components().peekable();
