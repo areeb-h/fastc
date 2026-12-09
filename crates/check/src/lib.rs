@@ -21,6 +21,8 @@ mod periodic_pipeline;
 mod polynomial;
 pub mod visit;
 
+mod interface_key;
+pub use interface_key::function_interface_key;
 mod module_indices;
 pub use module_indices::{nominal_identities, NominalIdentity};
 mod module_check;
