@@ -406,3 +406,7 @@ Validated at `eaa2353` (136 successful development/native test executions, user-
 ### M10.23 — Advisory semantic invalidation
 
 Entry error isolation and private layout reuse validated at f656168 (108 development, 30 native integration and 2 independent linking executions across the baseline). Added checked-snapshot comparison by canonical module path, exact source and dependency topology, semantic interface equality, and conservative transitive propagation. Unknown interfaces always invalidate. This planner runs after whole-graph checking and is advisory only: it does not skip analysis, specialization or exact native cache verification. Regression validation pending. Next: efficient batched interface extraction and persistent snapshot design.
+
+### M10.24 — Batched interface extraction
+
+Advisory planner validated at 714f0b37: 111 development and 30 native integration executions. Batch extraction resolves symbols, builds indices and infers execution effects once per snapshot, shares nominal identities, and retains exact per-module interface bytes. Equivalence regression added. Validation pending; no measured latency claim. Persistent snapshots and safe analysis reuse remain separate milestones.
