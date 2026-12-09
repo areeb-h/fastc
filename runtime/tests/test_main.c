@@ -764,6 +764,7 @@ int main(void) {
     RUN(test_alloc_failure);
     RUN(test_tracked_alloc_failure);
     RUN(test_resource_accounting);
+    RUN(test_array_growth_accounting);
 #ifdef FC_OWNERSHIP_METRICS
     RUN(test_ownership_metrics);
 #endif
