@@ -309,6 +309,22 @@ mod scalar_interface_tests {
     }
 
     #[test]
+    fn nominal_identity_survives_unrelated_type_insertion() {
+        let a = graph("type Person(name: str)\nexport fn make() -> Person = Person(name: \"Ada\")\nfn main() {}\n");
+        let b = graph("type Other(value: int)\ntype Person(name: str)\nexport fn make() -> Person = Person(name: \"Ada\")\nfn main() {}\n");
+        let identity = |g: &LoadedGraph| {
+            let p = check_modules(g).unwrap();
+            let exports = function_exports(g, &p, 0, &vec![Default::default(); p.fns.len()]).unwrap();
+            let Ty::Record(t) = &exports[0].ret else { panic!("expected record") };
+            (t.id, crate::nominal_identities(g)[t.id].clone())
+        };
+        let (a_id, a_key) = identity(&a);
+        let (b_id, b_key) = identity(&b);
+        assert_ne!(a_id, b_id);
+        assert_eq!(a_key, b_key);
+    }
+
+    #[test]
     fn function_interface_includes_owned_values_and_errors() {
         let g = graph("type Bad(text: str)\nexport fn parse(s: str) -> int ! Bad {\n n = s.to_int() catch return Bad(text: s)\n n\n}\nexport fn echo(xs: [str]) -> [str] = xs\nfn main() {}\n");
         let p = check_modules(&g).unwrap();
