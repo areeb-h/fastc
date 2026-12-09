@@ -24,9 +24,9 @@ if [[ $profile == full ]]; then
     cargo clippy --version >/dev/null 2>&1 || { printf 'Full gate requires Clippy\n' >&2; exit 1; }
 fi
 if [[ $profile == dev ]]; then
-    printf 'Development checks only: Clippy and workspace library tests.\n'
+    printf 'Development checks only: Clippy and workspace library/binary unit tests.\n'
     cargo clippy --workspace --quiet -- -D warnings
-    RUSTFLAGS="-D warnings" cargo test --workspace --lib --quiet
+    RUSTFLAGS="-D warnings" cargo test --workspace --lib --bins --quiet
     printf 'DEV CHECKS PASSED (not release validation)\n'
     exit 0
 fi
