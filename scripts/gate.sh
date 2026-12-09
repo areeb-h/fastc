@@ -9,10 +9,11 @@ case ${1:-} in
     '') ;;
     --full) profile=full ;;
     --quick) profile=quick ;;
-    *) printf 'Usage: bash scripts/gate.sh [--full|--quick]\n' >&2; exit 2 ;;
+    --dev) profile=dev ;;
+    *) printf 'Usage: bash scripts/gate.sh [--full|--quick|--dev]\n' >&2; exit 2 ;;
 esac
 if (( $# > 1 )); then exit 2; fi
-if [[ -n ${CI:-} && $profile == quick ]]; then
+if [[ -n ${CI:-} && $profile != full ]]; then
     printf 'CI requires the full validation profile\n' >&2
     exit 2
 fi
@@ -21,6 +22,13 @@ if [[ $profile == full ]]; then
         command -v "$tool" >/dev/null 2>&1 || { printf 'Full gate requires %s\n' "$tool" >&2; exit 1; }
     done
     cargo clippy --version >/dev/null 2>&1 || { printf 'Full gate requires Clippy\n' >&2; exit 1; }
+fi
+if [[ $profile == dev ]]; then
+    printf 'Development checks only: Clippy and workspace library tests.\n'
+    cargo clippy --workspace --quiet -- -D warnings
+    RUSTFLAGS="-D warnings" cargo test --workspace --lib --quiet
+    printf 'DEV CHECKS PASSED (not release validation)\n'
+    exit 0
 fi
 test_args=()
 if [[ $profile == quick ]]; then
