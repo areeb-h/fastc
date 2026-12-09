@@ -1,0 +1,3 @@
+# Targeted cache validation
+
+Replace recursive enumeration with root and consumed-path checks for executable, generated C, embedded runtime sources and runtime objects. Unrelated unsafe entries are no longer rejected until accessed. Preserve owner, mode, regular file, hard-link and symlink checks on consumed paths. Missing descendants permit creation; root disappearance is fatal. Stable trusted ancestors and same-user writers remain assumptions; no hostile concurrent mutation protection, artifact authentication or complete toolchain identity. Local baseline: 1739 files, 38 MB, median 60 ms for pipeline_virtual including execution. Validate with quick gate and repeat baseline; no measurements of new code yet.

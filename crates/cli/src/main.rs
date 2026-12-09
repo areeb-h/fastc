@@ -16,6 +16,8 @@ use std::{env, fs};
 use fastc_syntax::{fmt, parse, SourceFile};
 mod module_cli;
 mod export_cli;
+mod cache_paths;
+use cache_paths::{prepare_cache, validate_path};
 
 // Opt-in timing records go to a separate file, never program output.
 fn timing(phase: &str, start: std::time::Instant) {
@@ -167,10 +169,17 @@ fn cmd_run(args: &[String]) -> i32 {
     timing("emit", started);
     let key = hash_of(&(c.as_str(), mode, runtime_hash(), cc(), cflags(mode)));
     let bin = cache_dir().join("bin").join(format!("{key:016x}"));
-    if !bin.exists() {
+    let cached = match validate_path(&bin, false) {
+        Ok(present) => present,
+        Err(e) => { eprintln!("error: unsafe cached executable: {e}"); return 1; }
+    };
+    if !cached {
         if let Err(code) = build_c(&c, mode, &bin) {
             return code;
         }
+    }
+    if let Err(e) = validate_path(&bin, false) {
+        eprintln!("error: unsafe cached executable: {e}"); return 1;
     }
     exec(&bin, &prog_args)
 }
@@ -429,6 +438,7 @@ fn build_c(c: &str, mode: Mode, out: &Path) -> Result<(), i32> {
         let _ = fs::create_dir_all(dir);
     }
     let c_path = cache_dir().join("c").join(format!("{:016x}.c", hash_of(c)));
+    validate_path(&c_path, false).map_err(|e| { eprintln!("error: {e}"); 1 })?;
     write_atomic(&c_path, c.as_bytes()).map_err(|e| {
         eprintln!("error: {e}");
         1
@@ -668,94 +678,6 @@ fn cache_dir() -> PathBuf {
         .unwrap_or_default()
 }
 
-// This is a local-user trust boundary, not protection against a compromised
-// account or concurrent mutation by a trusted owner.
-fn prepare_cache() -> std::io::Result<()> {
-    let root = cache_dir();
-    if root.as_os_str().is_empty() {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput,
-            "set FASTC_CACHE or HOME; shared temporary cache is disabled"));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{DirBuilderExt, MetadataExt};
-        let mut builder = fs::DirBuilder::new();
-        builder.recursive(true).mode(0o700);
-        builder.create(&root)?;
-        let meta = fs::symlink_metadata(&root)?;
-        if !meta.is_dir() || meta.mode() & 0o022 != 0 {
-            return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied,
-                "cache must be a real directory without group/other write access"));
-        }
-        // Compare ownership with a newly created exclusive file, avoiding
-        // reliance on environment variables for the effective user identity.
-        let probe = root.join(format!(".owner-probe-{}", std::process::id()));
-        let file = fs::OpenOptions::new().write(true).create_new(true).open(&probe)?;
-        let owner = file.metadata().map(|m| m.uid());
-        drop(file);
-        fs::remove_file(&probe)?;
-        let owner = owner?;
-        let mut pending = vec![(root, 0usize)];
-        let mut entries = 0usize;
-        while let Some((dir, depth)) = pending.pop() {
-            if depth > 32 { return Err(cache_limit()); }
-            let Some(m) = cache_scan_entry(fs::symlink_metadata(&dir), depth != 0)? else { continue };
-            if !m.is_dir() || m.uid() != owner || m.mode() & 0o022 != 0 {
-                return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied,
-                    format!("unsafe cache directory: {}", dir.display())));
-            }
-            let Some(children) = cache_scan_entry(fs::read_dir(&dir), depth != 0)? else { continue };
-            for entry in children {
-                entries += 1;
-                if entries > 100_000 { return Err(cache_limit()); }
-                let entry = entry?;
-                let Some(m) = cache_scan_entry(fs::symlink_metadata(entry.path()), true)? else { continue };
-                if m.is_dir() {
-                    pending.push((entry.path(), depth + 1));
-                } else if !m.is_file() || m.uid() != owner || m.mode() & 0o022 != 0 || m.nlink() != 1 {
-                    return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied,
-                        format!("unsafe cache entry: {}", entry.path().display())));
-                }
-            }
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        fs::create_dir_all(&root)?;
-        if !fs::symlink_metadata(&root)?.is_dir() {
-            return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied,
-                "cache must be a real directory"));
-        }
-    }
-    Ok(())
-}
-
-// Concurrent trusted builders may remove staging entries after enumeration.
- // Only disappearance of descendants is tolerated; root and all other errors
- // remain fatal. This scan is not protection against a hostile same-UID writer.
-#[cfg(unix)]
-fn cache_scan_entry<T>(result: std::io::Result<T>, descendant: bool) -> std::io::Result<Option<T>> {
-    match result {
-        Ok(value) => Ok(Some(value)),
-        Err(e) if descendant && e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e),
-    }
-}
-
-#[cfg(all(test, unix))]
-#[test]
-fn cache_scan_tolerates_only_disappearing_descendants() {
-    use std::io::{Error, ErrorKind};
-    assert_eq!(cache_scan_entry(Ok(7), true).unwrap(), Some(7));
-    assert_eq!(cache_scan_entry::<()>(Err(Error::from(ErrorKind::NotFound)), true).unwrap(), None);
-    assert!(cache_scan_entry::<()>(Err(Error::from(ErrorKind::NotFound)), false).is_err());
-    assert!(cache_scan_entry::<()>(Err(Error::from(ErrorKind::PermissionDenied)), true).is_err());
-}
-
-fn cache_limit() -> std::io::Error {
-    std::io::Error::new(std::io::ErrorKind::InvalidData, "cache validation budget exceeded")
-}
-
 /// Exclusive directory on the destination filesystem, so publication is a rename.
 /// Parent directories remain part of the trusted filesystem boundary.
 struct NativeStage { path: PathBuf }
@@ -892,6 +814,7 @@ fn runtime_objects(mode: Mode) -> Result<Vec<PathBuf>, String> {
     let dir = runtime_dir();
     for (rel, text) in RUNTIME {
         let p = dir.join(rel);
+        validate_path(&p, false).map_err(|e| e.to_string())?;
         match fs::symlink_metadata(&p) {
             Ok(meta) => {
                 if !meta.file_type().is_file() {
@@ -924,7 +847,7 @@ fn runtime_objects(mode: Mode) -> Result<Vec<PathBuf>, String> {
             .to_string_lossy()
             .into_owned();
         let obj = obj_dir.join(format!("{name}.o"));
-        if !obj.exists() {
+        if !validate_path(&obj, false).map_err(|e| e.to_string())? {
             fs::create_dir_all(&obj_dir).map_err(|e| e.to_string())?;
             let stage = NativeStage::new(&obj_dir).map_err(|e| e.to_string())?;
             let tmp = stage.path.join("object.o");
