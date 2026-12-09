@@ -45,6 +45,34 @@ pub(super) fn build(args: &[String]) -> i32 {
     super::build_c(&emit(&prog), mode, Path::new(out)).map_or_else(|code| code, |_| 0)
 }
 
+pub(super) fn run(args: &[String]) -> i32 {
+    let [root, entry, rest @ ..] = args else {
+        eprintln!("usage: fastc run-modules <root> <entry> [--debug] [-- args…]");
+        return 2;
+    };
+    let (mode, rest) = if rest.first().is_some_and(|a| a == "--debug") {
+        (super::Mode::Debug, &rest[1..])
+    } else {
+        (super::Mode::Release, rest)
+    };
+    let prog_args = match rest {
+        [] => rest,
+        [separator, tail @ ..] if separator == "--" => tail,
+        _ => {
+            eprintln!("error: program arguments must follow --");
+            return 2;
+        }
+    };
+    let prog = match frontend(root, entry) {
+        Ok(prog) => prog,
+        Err(code) => return code,
+    };
+    match super::executable_cache::get_or_build(&emit(&prog), mode) {
+        Ok(bin) => super::exec(&bin, prog_args),
+        Err(code) => code,
+    }
+}
+
 fn emit(prog: &fastc_check::hir::HProgram) -> String {
     // Synthetic label until HIR retains per-statement source identities.
     fastc_emit_c::emit_with_options(prog, "<module graph>", super::emit_options())
