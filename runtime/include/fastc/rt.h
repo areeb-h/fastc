@@ -91,6 +91,18 @@ extern FcAlloc fc_rt_al;
 void fc_rt_init(bool debug); /* debug: all memory goes through a leak tracker */
 int  fc_rt_finish(int code); /* debug: any leak exits 70 */
 
+/* Optional single-threaded research counters. All translation units must
+ * agree on FC_OWNERSHIP_METRICS. Counts saturate rather than wrap. */
+#ifdef FC_OWNERSHIP_METRICS
+typedef struct {
+    u64 retain_calls, release_calls, array_clones, map_clones;
+} FcOwnershipMetrics;
+extern FcOwnershipMetrics fc_ownership_metrics;
+#define FC_OWN_COUNT(field) do { if (fc_ownership_metrics.field != UINT64_MAX) fc_ownership_metrics.field++; } while (0)
+#else
+#define FC_OWN_COUNT(field) ((void)0)
+#endif
+
 /* ---------------------------------------------------------------- checked math */
 
 static inline i64 fc_add(i64 a, i64 b, const char *f, int l) {
@@ -356,10 +368,12 @@ static inline bool fc_str_to_int(const FcStr *s, i64 *out) {
 }
 
 static inline FcStr *fc_str_retain(FcStr *s) {
+    FC_OWN_COUNT(retain_calls);
     if (s->h.rc > 0) s->h.rc++;
     return s;
 }
 static inline void fc_str_release(FcStr *s) {
+    FC_OWN_COUNT(release_calls);
     if (s && s->h.rc > 0 && --s->h.rc == 0) fc_str_free(s);
 }
 
@@ -400,10 +414,12 @@ typedef int (*FcKeyCmp)(const void *keys, usize a, usize b, const char *f, int l
 FcArr *fc_arr_sort_by(const FcArr *a, const FcArr *keys, FcKeyCmp cmp, const char *f, int l);
 
 static inline FcArr *fc_arr_retain(FcArr *a) {
+    FC_OWN_COUNT(retain_calls);
     a->h.rc++;
     return a;
 }
 static inline void fc_arr_release(FcArr *a) {
+    FC_OWN_COUNT(release_calls);
     if (a && --a->h.rc == 0) fc_arr_free(a);
 }
 
@@ -430,10 +446,12 @@ static inline void fc_map_unique(FcMap **slot) {
     if ((*slot)->h.rc != 1) fc_map_unique_slow(slot);
 }
 static inline FcMap *fc_map_retain(FcMap *m) {
+    FC_OWN_COUNT(retain_calls);
     m->h.rc++;
     return m;
 }
 static inline void fc_map_release(FcMap *m) {
+    FC_OWN_COUNT(release_calls);
     if (m && --m->h.rc == 0) fc_map_free(m);
 }
 /* Keys are borrowed: the map retains its own copy when it inserts one. */
