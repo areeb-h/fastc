@@ -27,3 +27,5 @@ Every experiment has a disposition and evidence; no unresolved correctness defec
 - Candidate baseline recorded in `docs/performance/2026-12-09-b38d050.md`. Resource semantics, research isolation and exact full gate remain open.
 
 - Subsequent user screenshot confirms diff-stat output: 211 files changed, 15,741 insertions, 214 deletions. Empty output concern resolved; refreshed ancestry and clean working tree still require confirmation.
+
+- Confirmed refreshed main `cb33cb0a08a5472a772c649fbb499572715d163e` and research `17165db2c11d5eb3331a579fc3e281db3970cd81`: divergence 0/630. Fast-forward integration possible at these revisions. Root FETCH_HEAD is zero bytes and untracked; remove before final gate. No merge performed.
