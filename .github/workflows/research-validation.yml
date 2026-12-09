@@ -1,0 +1,43 @@
+name: Research validation
+
+on:
+  push:
+    branches: [research/semantic-optimization]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  full-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup override set stable
+          rustc --version
+          cargo --version
+          gcc --version
+          clang --version
+          make --version
+          uname -sm
+          nproc
+          free -h
+      - name: Full quality gate
+        run: |
+          mkdir -p target
+          export FASTC_TIMING_FILE="$PWD/target/native-timing.tsv"
+          time bash scripts/gate.sh --full
+      - name: Retain validation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: research-validation-logs
+          path: |
+            target/gate/
+            target/native-timing.tsv
+          if-no-files-found: warn
+          retention-days: 14
