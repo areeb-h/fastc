@@ -118,3 +118,36 @@ fn json_diagnostics_identify_imported_source() {
     }
     fs::remove_dir_all(root).unwrap();
 }
+
+
+#[cfg(feature = "research-controls")]
+#[test]
+fn partitioned_cli_reuses_objects_and_falls_back() {
+    let root = std::env::temp_dir().join(format!("fastc-partition-cli-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("main.fc"), "import math\nfn main() { print(math.value()) }\n").unwrap();
+    let binary = root.join("app");
+    let build = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_fastc"))
+            .args(["build-modules", root.to_str().unwrap(), "main.fc", "-o"])
+            .arg(&binary).arg("--partitioned")
+            .env("FASTC_CACHE", root.join("cache")).env("FASTC_STRICT", "1")
+            .output().unwrap();
+        assert!(output.status.success(), "{:?}", output);
+        Command::new(&binary).output().unwrap().stdout
+    };
+    let count = || fs::read_dir(root.join("cache/partition-object-v1")).unwrap()
+        .filter(|e| e.as_ref().unwrap().path().is_dir()).count();
+    fs::write(root.join("math.fc"), "export fn value() -> int = 42\n").unwrap();
+    assert_eq!(build(), b"42\n");
+    assert_eq!(count(), 2);
+    assert_eq!(build(), b"42\n");
+    assert_eq!(count(), 2);
+    fs::write(root.join("math.fc"), "export fn value() -> int = 43\n").unwrap();
+    assert_eq!(build(), b"43\n");
+    assert_eq!(count(), 3);
+    fs::write(root.join("math.fc"), "export fn value() -> str = \"hello\"\n").unwrap();
+    assert_eq!(build(), b"hello\n");
+    assert_eq!(count(), 3);
+    fs::remove_dir_all(root).unwrap();
+}
