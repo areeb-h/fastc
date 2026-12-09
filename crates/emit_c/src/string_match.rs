@@ -121,6 +121,35 @@ fn view_graph_rejects_unknown_cycles_and_excessive_depth() {
     assert!(result[32..].iter().all(|&v| !v));
 }
 
+// Independent forward-walk oracle for the reverse-graph resolver.
+// Exhaust all four-node graphs, including invalid targets and cycles.
+#[test]
+fn view_graph_matches_forward_walk_oracle() {
+    use ViewContract::*;
+    fn oracle(graph: &[ViewContract], mut index: usize) -> bool {
+        for _ in 0..32 {
+            match graph.get(index) {
+                Some(Classifier) => return true,
+                Some(Forward(next)) => index = *next,
+                _ => return false,
+            }
+        }
+        false
+    }
+    let choices = [Unknown, Classifier, Forward(0), Forward(1),
+        Forward(2), Forward(3), Forward(4)];
+    for encoded in 0..choices.len().pow(4) {
+        let mut code = encoded;
+        let mut graph = [Unknown; 4];
+        for node in &mut graph {
+            *node = choices[code % choices.len()];
+            code /= choices.len();
+        }
+        let expected: Vec<_> = (0..graph.len()).map(|i| oracle(&graph, i)).collect();
+        assert_eq!(resolve_views(&graph), expected, "graph encoding {encoded}");
+    }
+}
+
 impl Gen<'_> {
     /// The source is an immutable leaf; bounds are effect-free integer leaves.
     /// This keeps bytes alive and excludes effects during classification.
