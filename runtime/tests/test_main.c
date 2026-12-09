@@ -114,6 +114,8 @@ static void *fault_alloc(void *ctx, void *old, usize old_size, usize new_size) {
     return fc_heap.fn(fc_heap.ctx, old, old_size, new_size);
 }
 
+#include "resource_accounting.h"
+
 static void test_alloc_failure(void) {
     FaultAlloc f = { .fail_at = 1 };
     FcAlloc a = { fault_alloc, &f };
@@ -684,6 +686,7 @@ int main(void) {
     RUN(test_room);
     RUN(test_tracker);
     RUN(test_alloc_failure);
+    RUN(test_resource_accounting);
     RUN(test_heap_big);
     RUN(test_fixed);
     RUN(test_format);
