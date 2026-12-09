@@ -14,7 +14,7 @@ fn environment_field(m: &mut Manifest, name: &str, value: Option<&std::ffi::OsSt
 }
 
 fn manifest(c: &str, mode: Mode) -> Manifest {
-    let mut m = Manifest::new(b"native-executable-v5");
+    let mut m = Manifest::new(b"native-executable-v6");
     m.field(b"generated-c", c.as_bytes());
     m.field(b"driver-command", cc().as_bytes());
     for name in ["PATH", "CPATH", "C_INCLUDE_PATH", "LIBRARY_PATH",
@@ -94,6 +94,8 @@ fn report(e: io::Error) -> i32 {
 
 pub(super) fn get_or_build(c: &str, mode: Mode) -> Result<PathBuf, i32> {
     let mut expected = manifest(c, mode);
+    let cwd = std::env::current_dir().map_err(report)?;
+    expected.field(b"working-directory", cwd.as_os_str().as_encoded_bytes());
     #[cfg(unix)]
     driver_metadata(&mut expected, &resolve_driver(&cc()).map_err(report)?).map_err(report)?;
     // Query the actual driver before lookup; failure must not authorize reuse.
@@ -103,7 +105,7 @@ pub(super) fn get_or_build(c: &str, mode: Mode) -> Result<PathBuf, i32> {
         return Err(report(io::Error::other("native compiler version query failed")));
     }
     driver_version(&mut expected, &version.stdout, &version.stderr);
-    let parent = cache_dir().join("bin-v5");
+    let parent = cache_dir().join("bin-v6");
     let entry = parent.join(format!("{:016x}", hash_of(&expected.as_bytes())));
     if let Some(bin) = lookup(&entry, &expected).map_err(report)? { return Ok(bin); }
     let _lock = build_lock::acquire(&entry).map_err(report)?;
@@ -157,5 +159,26 @@ fn driver_metadata_detects_size_change() {
     let mut b = Manifest::new(b"test");
     driver_metadata(&mut b, &path).unwrap();
     fs::remove_file(path).unwrap();
+    assert_ne!(a, b);
+}
+
+
+#[cfg(unix)]
+#[test]
+fn driver_metadata_detects_retargeted_symlink() {
+    use std::os::unix::fs::symlink;
+    let stage = NativeStage::new(&std::env::temp_dir()).unwrap();
+    let first = stage.path.join("first");
+    let second = stage.path.join("second");
+    let link = stage.path.join("driver");
+    fs::write(&first, b"same").unwrap();
+    fs::write(&second, b"same").unwrap();
+    symlink(&first, &link).unwrap();
+    let mut a = Manifest::new(b"test");
+    driver_metadata(&mut a, &link).unwrap();
+    fs::remove_file(&link).unwrap();
+    symlink(&second, &link).unwrap();
+    let mut b = Manifest::new(b"test");
+    driver_metadata(&mut b, &link).unwrap();
     assert_ne!(a, b);
 }
