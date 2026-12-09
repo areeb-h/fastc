@@ -21,8 +21,13 @@ for n in (10, 50, 100, 200):
             for i in range(n):
                 (root / f"m{i}.fc").write_text(f"export fn value() -> int = {i}\n")
             imports = "".join(f"import m{i}\n" for i in range(n))
-            body = " + ".join(f"m{i}.value()" for i in range(n))
-            (root / "main.fc").write_text(imports + f"fn main() {{ print({body}) }}\n")
+            # Bound expression depth independently of project size.
+            groups = [" + ".join(f"m{i}.value()" for i in range(start, min(start+10, n)))
+                      for start in range(0, n, 10)]
+            bindings = "".join(f"let part{i} = {group}\n" for i, group in enumerate(groups))
+            body = " + ".join(f"part{i}" for i in range(len(groups)))
+            (root / "main.fc").write_text(imports + "fn main() {\n" + bindings
+                                         + f"print({body})\n}}\n")
             app = root / "app"
             cmd = [str(fastc), "build-modules", str(root), "main.fc", "-o", str(app)]
             if partitioned:
@@ -52,6 +57,8 @@ for n in (10, 50, 100, 200):
                           cold=cold, warm=warm, edits=edits, objects_before=before,
                           objects_after=after, binary_bytes=app.stat().st_size)
             results.append(result)
+            (repo / "target/partition-cache-results.json").write_text(
+                json.dumps(dict(cc=env.get("CC", "cc"), results=results), indent=2))
             print(n+1, result["strategy"], "cold", cold["wall_s"],
                   "warm", statistics.median(x["wall_s"] for x in warm),
                   "edit", statistics.median(x["wall_s"] for x in edits), flush=True)
