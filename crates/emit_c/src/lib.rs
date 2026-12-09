@@ -75,7 +75,7 @@ pub fn emit_with_options(prog: &HProgram, src_path: &str, options: EmitOptions) 
 /// Function declaration paths, keyed by HIR name (including specialized copies).
 pub fn emit_with_function_paths(prog: &HProgram, src_path: &str, options: EmitOptions, paths: &HashMap<String, String>) -> String {
     let views = if options.string_match { string_match::read_only_decisions(prog) } else { Vec::new() };
-    emit_partition(prog, src_path, options, paths, None, &views)
+    emit_partition(prog, src_path, options, paths, None, &views, &mut None)
 }
 
 /// Experimental independent translation units. Each unit declares all
@@ -95,13 +95,14 @@ pub fn emit_partitions(prog: &HProgram, src_path: &str, options: EmitOptions,
         return None;
     }
     let views = if options.string_match { string_match::read_only_decisions(prog) } else { Vec::new() };
+    let mut shared_protos = None;
     Some((0..count).map(|unit| emit_partition(prog, src_path, options, paths,
-        Some((owners, unit)), &views)).collect())
+        Some((owners, unit)), &views, &mut shared_protos)).collect())
 }
 
 fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
     paths: &HashMap<String, String>, partition: Option<(&[usize], usize)>,
-    views: &[string_match::ViewDecision]) -> String {
+    views: &[string_match::ViewDecision], shared_protos: &mut Option<String>) -> String {
     let mut g = Gen {
         pipeline_layout: options.pipeline_layout,
         ownership_transfer: options.ownership_transfer,
@@ -136,24 +137,34 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
         ret: Ty::Unit,
         errs: None,
     };
-    let mut protos = String::new();
-    // A function that takes functions is compiled only as its copies.
-    let fns = || prog.fns.iter().filter(|f| !f.is_generic());
-    let mut declarations: Vec<_> = fns().collect();
-    if partition.is_some() {
-        declarations.sort_by_key(|f| fn_name(f));
-    }
-    for f in declarations {
-        let linkage = if partition.is_some() { "extern" } else { "static __attribute__((unused))" };
-        let _ = writeln!(protos, "{linkage} {};", g.signature(f));
-    }
+    // Only partitioned scalar signatures may share declarations: the
+    // whole-program formatter can register anonymous types in its Gen.
+    let protos = if let Some(protos) = shared_protos.as_ref() {
+        protos.clone()
+    } else {
+        let mut protos = String::new();
+        // A function that takes functions is compiled only as its copies.
+        let fns = || prog.fns.iter().filter(|f| !f.is_generic());
+        let mut declarations: Vec<_> = fns().collect();
+        if partition.is_some() {
+            declarations.sort_by_key(|f| fn_name(f));
+        }
+        for f in declarations {
+            let linkage = if partition.is_some() { "extern" } else { "static __attribute__((unused))" };
+            let _ = writeln!(protos, "{linkage} {};", g.signature(f));
+        }
+        if partition.is_some() {
+            *shared_protos = Some(protos.clone());
+        }
+        protos
+    };
     let mut definitions: Vec<_> = prog.fns.iter().enumerate()
         .filter(|(_, f)| !f.is_generic()).collect();
     if partition.is_some() {
-        definitions.sort_by_key(|(_, f)| fn_name(f));
+        definitions.retain(|(index, _)| partition.is_some_and(|(owners, unit)| owners[*index] == unit));
+        definitions.sort_by_cached_key(|(_, f)| fn_name(f));
     }
-    for (index, f) in definitions {
-        if partition.is_some_and(|(owners, unit)| owners[index] != unit) { continue; }
+    for (_, f) in definitions {
         g.path = c_path(paths.get(&f.name).map_or(src_path, String::as_str));
         g.function(f);
     }
