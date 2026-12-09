@@ -102,6 +102,7 @@ pub struct SemanticChange {
     pub affected: bool,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn semantic_changes(
     previous: &LoadedGraph, old: &HProgram, old_seeds: &[ExecutionEffects],
     current: &LoadedGraph, new: &HProgram, new_seeds: &[ExecutionEffects],
@@ -137,4 +138,53 @@ pub fn semantic_changes(
         c.affected = c.source_changed || dependent;
     }
     Some(changes)
+}
+
+
+#[cfg(test)]
+mod change_tests {
+    use super::*;
+    use fastc_syntax::module_loader::LoadedModule;
+    use fastc_syntax::module_graph::GraphLimits;
+    fn graph(body: &str) -> LoadedGraph {
+        let modules = [
+            ("main.fc", "import data\nfn main() { print(data.value()) }\n", vec![1]),
+            ("data.fc", body, vec![]),
+        ].into_iter().map(|(path, source, dependencies)| {
+            let (program, declarations, diagnostics) = fastc_syntax::parser::parse_module(source);
+            assert!(diagnostics.is_empty());
+            LoadedModule { path: path.into(), source: source.into(), program, declarations, dependencies }
+        }).collect();
+        LoadedGraph { modules, order: vec![1, 0] }
+    }
+    fn compare(a: &LoadedGraph, b: &LoadedGraph) -> Vec<SemanticChange> {
+        let old = crate::check_modules(a).unwrap();
+        let new = crate::check_modules(b).unwrap();
+        semantic_changes(a, &old, &vec![ExecutionEffects::default(); old.fns.len()],
+            b, &new, &vec![ExecutionEffects::default(); new.fns.len()],
+            GraphLimits { nodes: 8, edges: 16, depth: 8 }).unwrap()
+    }
+    #[test]
+    fn private_edit_does_not_propagate() {
+        let a = graph("export fn value() -> int = 42\n");
+        let b = graph("export fn value() -> int = 43\n");
+        let changes = compare(&a, &b);
+        assert!(!changes[0].affected);
+        assert!(changes[1].source_changed && changes[1].affected);
+        assert!(!changes[1].interface_changed);
+    }
+    #[test]
+    fn execution_contract_change_propagates() {
+        let a = graph("export fn value() -> int = 42\n");
+        let b = graph("export fn value() -> int {\n print(1)\n return 42\n}\n");
+        let changes = compare(&a, &b);
+        assert!(changes[0].affected && !changes[0].source_changed);
+        assert!(changes[1].interface_changed);
+    }
+    #[test]
+    fn unsupported_generic_interface_is_conservative() {
+        let a = graph("export fn value() -> int = 42\nexport fn apply(x: int, f: fn(int) -> int) -> int = f(x)\n");
+        let changes = compare(&a, &a);
+        assert!(changes.iter().all(|c| c.affected && !c.source_changed));
+    }
 }
