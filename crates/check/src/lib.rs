@@ -166,7 +166,7 @@ struct Checker<'a> {
     type_sum: Vec<bool>,
     types: Vec<HType>,
     /// Map key types met before every type was declared (see `map_key`).
-    map_keys: Vec<(Ty, Span)>,
+    map_keys: Vec<(Ty, Span, usize)>,
     diags: Vec<Diagnostic>,
 }
 

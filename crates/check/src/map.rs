@@ -8,7 +8,7 @@ impl Checker<'_> {
     /// waits in `map_keys`.
     pub(crate) fn map_key(&mut self, key: &Ty, span: Span) {
         if self.types.len() < self.type_names.len() {
-            self.map_keys.push((key.clone(), span));
+            self.map_keys.push((key.clone(), span, self.current_module));
             return;
         }
         if let Some(why) = self.key_problem(key) {
@@ -18,9 +18,12 @@ impl Checker<'_> {
 
     /// The checks `map_key` put off while types were being declared.
     pub(crate) fn check_map_keys(&mut self) {
-        for (key, span) in std::mem::take(&mut self.map_keys) {
+        let previous = self.current_module;
+        for (key, span, module) in std::mem::take(&mut self.map_keys) {
+            self.current_module = module;
             self.map_key(&key, span);
         }
+        self.current_module = previous;
     }
 
     fn key_problem(&self, t: &Ty) -> Option<String> {

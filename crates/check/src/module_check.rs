@@ -1,4 +1,4 @@
-//! First vertical slice: selective function imports, builtin and prelude types.
+//! Module-aware checking with selective imports and nominal type identities.
 use super::*;
 use fastc_syntax::{module_decl::{DefinitionKind, ImportSelection},
     module_loader::LoadedGraph, module_symbols};
@@ -22,9 +22,6 @@ pub fn check_modules(graph: &LoadedGraph) -> Result<HProgram, Vec<ModuleDiagnost
     let tables = module_symbols::resolve(graph)
         .map_err(|e| error(e.module, e.span, e.message))?;
     for (i, m) in graph.modules.iter().enumerate() {
-        if let Some(t) = m.program.types.first() {
-            return Err(error(i, t.span, "user types in module graphs are not supported yet"));
-        }
         for import in &m.declarations.imports {
             if matches!(&import.selection, ImportSelection::Module) {
                 return Err(error(i, import.span, "use selective imports for now"));
@@ -51,9 +48,47 @@ pub fn check_modules(graph: &LoadedGraph) -> Result<HProgram, Vec<ModuleDiagnost
         type_sum: Vec::new(), types: Vec::new(), map_keys: Vec::new(), diags: Vec::new(),
     };
     let (prelude, _) = fastc_syntax::parse(PRELUDE);
-    c.collect_types(&prelude);
+    let types: Vec<_> = prelude.types.iter().map(|t| (0, t))
+        .chain(graph.modules.iter().enumerate().flat_map(|(m, source)|
+            source.program.types.iter().map(move |t| (m, t)))).collect();
+    let mut type_scopes = Vec::new();
+    let mut ctor_scopes = Vec::new();
+    for (module, table) in tables.iter().enumerate() {
+        let mut names = visible_indices(&indices, table, DefinitionKind::Type)
+            .ok_or_else(|| error(module, Span::default(), "invalid type scope"))?;
+        if names.insert("InvalidUtf8".into(), 0).is_some() {
+            return Err(error(module, Span::default(), "type conflicts with prelude"));
+        }
+        let mut ctors = HashMap::new();
+        let mut ordered: Vec<_> = names.iter().collect();
+        ordered.sort_by_key(|(_, id)| **id);
+        for (name, &id) in ordered {
+            let (_, t) = types[id];
+            if !name.starts_with(|ch: char| ch.is_ascii_uppercase()) {
+                return Err(error(module, Span::default(), "type names must start uppercase"));
+            }
+            let variants: Vec<_> = match &t.body {
+                ast::TypeBody::Record(_) => vec![name.clone()],
+                ast::TypeBody::Sum(vs) => vs.iter().map(|v| v.name.clone()).collect(),
+            };
+            for (tag, variant) in variants.into_iter().enumerate() {
+                if !variant.starts_with(|ch: char| ch.is_ascii_uppercase())
+                    || (names.contains_key(&variant) && !(matches!(&t.body, ast::TypeBody::Record(_)) && variant == *name))
+                    || scopes[module].contains_key(&variant)
+                    || ctors.insert(variant.clone(), (id, tag)).is_some() {
+                    return Err(error(module, Span::default(), format!("invalid or conflicting constructor `{variant}`")));
+                }
+            }
+        }
+        type_scopes.push(names);
+        ctor_scopes.push(ctors);
+    }
+    c.collect_module_types(&types, &type_scopes);
+    if !c.diags.is_empty() { return Err(module_diagnostics(c)); }
     for &(module, f) in &declarations {
         c.current_module = module;
+        c.type_ids.clone_from(&type_scopes[module]);
+        c.ctors.clone_from(&ctor_scopes[module]);
         c.collect_signature(f);
         let mut seen = std::collections::BTreeSet::new();
         for p in &f.params {
@@ -72,6 +107,8 @@ pub fn check_modules(graph: &LoadedGraph) -> Result<HProgram, Vec<ModuleDiagnost
             if c.current_module != module || i == 0 {
                 c.current_module = module;
                 c.fn_index.clone_from(&scopes[module]);
+                c.type_ids.clone_from(&type_scopes[module]);
+                c.ctors.clone_from(&ctor_scopes[module]);
             }
             fns.push(c.function(f, i));
         }
@@ -105,6 +142,12 @@ pub fn check_modules(graph: &LoadedGraph) -> Result<HProgram, Vec<ModuleDiagnost
         for (i, f) in fns.iter_mut().enumerate() {
             if i != main { f.name = format!("fcmod_{i}_{}", f.name); }
         }
+        // Constructor symbols are globally unique; HIR references use type/tag IDs.
+        for (id, t) in c.types.iter_mut().enumerate().skip(1) {
+            for (tag, v) in t.variants.iter_mut().enumerate() {
+                v.name = format!("FCModuleVariant{id}_{tag}_{}", v.name);
+            }
+        }
         match specialize::run(fns) {
             Ok(result) => return Ok(HProgram { fns: result, types: c.types, main }),
             Err(i) => {
@@ -114,8 +157,12 @@ pub fn check_modules(graph: &LoadedGraph) -> Result<HProgram, Vec<ModuleDiagnost
             }
         }
     }
+    Err(module_diagnostics(c))
+}
+
+fn module_diagnostics(c: Checker<'_>) -> Vec<ModuleDiagnostic> {
     let mut diagnostics: Vec<_> = c.diagnostic_files.into_iter().zip(c.diags)
         .map(|(module, diagnostic)| ModuleDiagnostic { module, diagnostic }).collect();
     diagnostics.sort_by_key(|d| (d.module, d.diagnostic.span.start));
-    Err(diagnostics)
+    diagnostics
 }

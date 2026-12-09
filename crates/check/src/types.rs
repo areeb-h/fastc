@@ -170,3 +170,57 @@ fn held_by_value(t: &Ty) -> Vec<usize> {
         _ => Vec::new(),
     }
 }
+
+impl Checker<'_> {
+    /// Dense global identities, with lexical type lookup in the declaring module.
+    pub(crate) fn collect_module_types(
+        &mut self, decls: &[(usize, &ast::TypeDecl)],
+        scopes: &[HashMap<String, usize>],
+    ) {
+        self.type_names = decls.iter().enumerate().map(|(id, (_, t))|
+            if id == 0 { t.name.clone() } else { format!("FCModuleType{id}_{}", t.name) }).collect();
+        self.type_sum = decls.iter().map(|(_, t)| matches!(t.body, ast::TypeBody::Sum(_))).collect();
+        let mut drop = vec![false; decls.len()];
+        loop {
+            let mut changed = false;
+            for (i, &(module, t)) in decls.iter().enumerate() {
+                self.type_ids.clone_from(&scopes[module]);
+                if !drop[i] && variants_of(t).iter().flat_map(|(_, _, fields)| fields.iter())
+                    .any(|f| self.drops_syntactically(&f.ty, &drop)) {
+                    drop[i] = true;
+                    changed = true;
+                }
+            }
+            if !changed { break; }
+        }
+        self.type_drop = drop;
+        for (id, &(module, t)) in decls.iter().enumerate() {
+            self.current_module = module;
+            self.type_ids.clone_from(&scopes[module]);
+            if matches!(&t.body, ast::TypeBody::Record(fields) if fields.is_empty()) {
+                self.err(t.name_span, "a record needs at least one field", "");
+            }
+            let mut variants = Vec::new();
+            for (name, _, params) in variants_of(t) {
+                let mut fields: Vec<(String, Ty)> = Vec::new();
+                for f in params {
+                    if fields.iter().any(|(n, _)| n == &f.name) {
+                        self.err(f.span, format!("field `{}` appears twice", f.name), "");
+                    }
+                    fields.push((f.name.clone(), self.resolve_type(&f.ty)));
+                }
+                variants.push(HVariant { name, fields });
+            }
+            self.types.push(HType { name: self.type_names[id].clone(),
+                sum: self.type_sum[id], variants, drop: self.type_drop[id] });
+        }
+        for (i, &(module, t)) in decls.iter().enumerate() {
+            self.current_module = module;
+            if self.contains_by_value(i, i, &mut vec![false; decls.len()]) {
+                self.err(t.name_span, "type contains itself by value", "use an array for recursive storage");
+            }
+        }
+        // Invalid recursive records must not reach recursive map-key validation.
+        if self.diags.is_empty() { self.check_map_keys(); }
+    }
+}
