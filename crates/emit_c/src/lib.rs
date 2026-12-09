@@ -140,11 +140,20 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
     let mut protos = String::new();
     // A function that takes functions is compiled only as its copies.
     let fns = || prog.fns.iter().filter(|f| !f.is_generic());
-    for f in fns() {
+    let mut declarations: Vec<_> = fns().collect();
+    if partition.is_some() {
+        declarations.sort_by_key(|f| fn_name(f));
+    }
+    for f in declarations {
         let linkage = if partition.is_some() { "extern" } else { "static __attribute__((unused))" };
         let _ = writeln!(protos, "{linkage} {};", g.signature(f));
     }
-    for (index, f) in prog.fns.iter().enumerate().filter(|(_, f)| !f.is_generic()) {
+    let mut definitions: Vec<_> = prog.fns.iter().enumerate()
+        .filter(|(_, f)| !f.is_generic()).collect();
+    if partition.is_some() {
+        definitions.sort_by_key(|(_, f)| fn_name(f));
+    }
+    for (index, f) in definitions {
         if partition.is_some_and(|(owners, unit)| owners[index] != unit) { continue; }
         g.path = c_path(paths.get(&f.name).map_or(src_path, String::as_str));
         g.function(f);
