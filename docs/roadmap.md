@@ -454,3 +454,7 @@ User validation at 8d95b89: four native prototype executions passed (GCC/Clang o
 ### M10.30 — Generated native continuation execution
 
 User validation at 1ac3a34: 122 development tests, 32 module integration tests, four native scheduler executions and one opt-in generated-C regression (159 successful test executions; the opt-in regression invokes both GCC and Clang). Experimental emitter supports parameterless unit functions with integer bindings, integer print and trusted literal millisecond timer markers. Generated frame and resume switch execute against the standalone scheduler. Waiting cancellation regression also passed. No production integration or source-level suspension yet. Next: checked source fixture through parser/checker into experimental emission, then ownership-aware lowering. C6–C8 remain incomplete; full release certification and CI restoration outstanding.
+
+### M10.31 — Checked source continuation validation
+
+User validation at 28a2d33: 124 development tests, 32 module integration tests, four scheduler executions and one generated-C integration test passed (161 test executions). Generated C tested with GCC and Clang optimized and ASan/UBSan. Source timer marker remains research-only. Next acceptance boundary: managed frame values with initialization tracking and exactly-once cleanup, including cancellation before and after suspension. No production suspension or release certification yet.
