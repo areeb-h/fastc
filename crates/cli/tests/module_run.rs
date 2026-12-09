@@ -78,3 +78,28 @@ fn runtime_failure_names_dependency_source() {
     }
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn json_diagnostics_identify_imported_source() {
+    let root = std::env::temp_dir().join(format!("fastc-module-json-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("main.fc"), "import math\nfn main() { print(math.value()) }\n").unwrap();
+    fs::write(root.join("math.fc"), "\nexport fn value() -> int = \"wrong\"\n").unwrap();
+    for flag in ["--json", "--json-v1"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_fastc"))
+            .arg("check").arg(root.join("main.fc")).arg(flag)
+            .output().unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let json = String::from_utf8(output.stdout).unwrap();
+        assert!(json.contains("math.fc\""), "{json}");
+        assert!(json.contains("\"line\":2"), "{json}");
+        assert!(json.contains("\"message\":"), "{json}");
+        if flag == "--json-v1" {
+            assert!(json.contains("\"schema_version\":1"), "{json}");
+            assert!(json.contains("\"status\":\"source_error\""), "{json}");
+        } else {
+            assert!(json.starts_with('['), "{json}");
+        }
+    }
+    fs::remove_dir_all(root).unwrap();
+}
