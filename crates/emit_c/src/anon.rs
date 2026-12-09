@@ -17,6 +17,7 @@ use super::*;
 
 #[derive(Default)]
 pub(crate) struct Anon {
+    pub(crate) canonical: bool,
     ids: HashMap<Ty, usize>,
     list: Vec<Ty>,
 }
@@ -40,7 +41,15 @@ impl Gen<'_> {
             Ty::Tuple(_) => "tup",
             _ => "res",
         };
-        format!("{kind}{i}")
+        if self.anon.borrow().canonical {
+            // Exact, reversible encoding, not a truncated hash. The HIR
+            // nominal IDs are graph-local; cache manifests include emitted C.
+            let key = format!("{t:?}");
+            let encoded: String = key.bytes().map(|b| format!("{b:02x}")).collect();
+            format!("{kind}_{encoded}")
+        } else {
+            format!("{kind}{i}")
+        }
     }
 
     fn anon_index(&self, t: &Ty) -> usize {
