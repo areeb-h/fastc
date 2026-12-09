@@ -5,17 +5,32 @@ use crate::ast::*;
 use crate::diag::{Diagnostic, Span};
 use crate::lexer::{lex, Kw, StrPiece, Sym, Tok, Token};
 
+use crate::module_decl::*;
+
+mod module;
 mod expr;
 mod pat;
 mod stmt;
 
 pub fn parse(src: &str) -> (Program, Vec<Diagnostic>) {
-    let (toks, mut diags) = lex(src, 0);
-    let mut p = Parser { toks, pos: 0, diags: Vec::new() };
-    let prog = p.program();
-    diags.append(&mut p.diags);
+    let (prog, modules, mut diags) = parse_module(src);
+    for span in modules.imports.iter().map(|d| d.span)
+        .chain(modules.exports.iter().map(|d| d.span))
+    {
+        diags.push(Diagnostic::new(span, "module declarations require module-aware compilation"));
+    }
     diags.sort_by_key(|d| d.span.start);
     (prog, diags)
+}
+
+/// Parse module metadata without resolving or loading dependencies.
+pub fn parse_module(src: &str) -> (Program, ModuleDeclarations, Vec<Diagnostic>) {
+    let (toks, mut diags) = lex(src, 0);
+    let mut p = Parser { toks, pos: 0, diags: Vec::new() };
+    let (prog, modules) = p.program();
+    diags.append(&mut p.diags);
+    diags.sort_by_key(|d| d.span.start);
+    (prog, modules, diags)
 }
 
 struct Parser {
@@ -144,13 +159,45 @@ impl Parser {
 
     // ------------------------------------------------------------ top level
 
-    fn program(&mut self) -> Program {
+    fn program(&mut self) -> (Program, ModuleDeclarations) {
+        let mut modules = ModuleDeclarations::default();
         let mut fns = Vec::new();
         let mut types = Vec::new();
         loop {
             self.skip_newlines();
             match self.peek() {
                 Tok::Eof => break,
+                Tok::Ident(n) if n == "import" => {
+                    match self.import_decl() {
+                        Ok(d) => modules.imports.push(d),
+                        Err(()) => self.synchronize_top(),
+                    }
+                }
+                Tok::Ident(n) if n == "export" => {
+                    let start = self.bump().span;
+                    match self.peek() {
+                        Tok::Kw(Kw::Fn) => match self.fn_decl() {
+                            Ok(f) => {
+                                modules.exports.push(ExportDecl { kind: DefinitionKind::Function,
+                                    name: f.name.clone(), span: start.to(f.span) });
+                                fns.push(f);
+                            }
+                            Err(()) => self.synchronize_top(),
+                        },
+                        Tok::Kw(Kw::Type) => match self.type_decl() {
+                            Ok(t) => {
+                                modules.exports.push(ExportDecl { kind: DefinitionKind::Type,
+                                    name: t.name.clone(), span: start.to(t.span) });
+                                types.push(t);
+                            }
+                            Err(()) => self.synchronize_top(),
+                        },
+                        _ => {
+                            let _: PResult<()> = self.error(self.span(), "expected fn or type after export", "");
+                            self.synchronize_top();
+                        }
+                    }
+                }
                 Tok::Kw(Kw::Fn) => match self.fn_decl() {
                     Ok(f) => fns.push(f),
                     Err(()) => self.synchronize_top(),
@@ -176,7 +223,7 @@ impl Parser {
                 }
             }
         }
-        Program { fns, types }
+        (Program { fns, types }, modules)
     }
 
     fn synchronize_top(&mut self) {
