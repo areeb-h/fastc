@@ -952,40 +952,7 @@ fn predicated_pipeline_reference() {
             assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
         }
     }
-    // Exercise actual public defaults, not the explicit research matrix.
-    for profile in ["auto", "canonical"] {
-        for args in [vec!["run", "--debug", rel], vec!["run", rel]] {
-            let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastc"));
-            for flag in ["FASTC_SYMBOLIC", "FASTC_PREDICATE", "FASTC_SIMD",
-                "FASTC_SIMD_WIDE", "FASTC_SIMD_MAX", "FASTC_SIMD_MASK",
-                "FASTC_SIMD_UNROLL", "FASTC_SIMD_NARROW", "FASTC_SIMD_DIRECT_TUNE",
-                "FASTC_PIPELINE_LAYOUT", "FASTC_OWNERSHIP_TRANSFER", "FASTC_STRING_MATCH"] {
-                cmd.env_remove(flag);
-            }
-            let out = cmd.env("FASTC_OPT_PROFILE", profile)
-                .env("FASTC_STRICT", "1").env("FASTC_CACHE", test_cache())
-                .args(args).output().unwrap();
-            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-            assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
-            assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
-        }
-    }
-    // Exercise child features with disabled parents, and the combined candidate.
-    for (symbolic, simd, wide, max) in [
-        ("0", "1", "1", "1"),
-        ("1", "0", "1", "1"),
-        ("1", "1", "0", "1"),
-        ("1", "1", "1", "0"),
-        ("1", "1", "1", "1"),
-    ] {
-        for args in [vec!["run", "--debug", rel], vec!["run", rel]] {
-            let out = fastc_with_direct_tune(&args, true, Some(symbolic), "1", simd, wide,
-                (max, "1", "1", "0"), ("1", "1"));
-            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-            assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
-            assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
-        }
-    }
+    profile_matrix::verify(rel, &expected);
     let invalid = fastc_with_narrow(&["run", rel], true, Some("1"), "0", "1", "1", ("1", "1", "1", "invalid"));
     assert_eq!(invalid.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&invalid.stderr).contains("FASTC_SIMD_NARROW"));
@@ -1013,3 +980,6 @@ fn predicated_pipeline_reference() {
 mod layout;
 
 mod oracle;
+
+#[path = "support/profile_matrix.rs"]
+mod profile_matrix;
