@@ -319,7 +319,8 @@ fn partitioned_typed_errors() {
     fs::write(root.join("data.fc"), r#"type ParseError(text: str)
 type TooBig(value: int)
 fn parse(s: str) -> int ! ParseError {
-    s.to_int() catch return ParseError(text: s)
+    n = s.to_int() catch return ParseError(text: s)
+    n
 }
 export fn limited(s: str) -> int ! ParseError | TooBig {
     n = parse(s)?
@@ -333,11 +334,15 @@ export fn limited(s: str) -> int ! ParseError | TooBig {
 fn forward(s: str) -> int ! {
     data.limited(s)?
 }
+fn describe(s: str) -> str {
+    n = forward(s) catch e => return "failed: {e}"
+    "{n}"
+}
 fn main() {
     print(forward("42") catch -1)
     print(forward("bad") catch -2)
     print(forward("101") catch -3)
-    print(forward("bad") catch e => { print(e); -4 })
+    print(describe("bad"))
 }
 "#).unwrap();
     let binary = root.join("app");
@@ -352,7 +357,7 @@ fn main() {
         assert!(run.status.success(), "{:?}", run);
         let stdout = String::from_utf8(run.stdout).unwrap();
         assert!(stdout.starts_with("42\n-2\n-3\n"), "{stdout}");
-        assert!(stdout.contains("bad") && stdout.ends_with("-4\n"), "{stdout}");
+        assert!(stdout.contains("failed:") && stdout.contains("bad"), "{stdout}");
     }
     assert_eq!(fs::read_dir(root.join("cache/partition-object-v1")).unwrap()
         .filter(|e| e.as_ref().unwrap().path().is_dir()).count(), 4);
