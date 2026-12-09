@@ -1,0 +1,10 @@
+fn main() {
+    text = "fast code safe code fast language"
+    mut counts: {str: int} = {}
+    for word in text.words() {
+        counts[word] = (counts.get(word) catch 0) + 1
+    }
+    for (word, count) in counts.pairs().sort_by(p => (-p.1, p.0)) {
+        print("{word}: {count}")
+    }
+}
