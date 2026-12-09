@@ -403,3 +403,82 @@ fn parameter_escape_recognizes_only_direct_returns() {
     assert_eq!(facts("forward"), vec![ParameterEscape::Unproven]);
     assert_eq!(facts("choose"), vec![ParameterEscape::Unused, ParameterEscape::DirectReturn]);
 }
+
+
+/// Execution effects are independent of allocation, failure and purity.
+/// Output is currently synchronous and may block. Unknown calls are top.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ExecutionEffects {
+    pub may_suspend: bool,
+    pub may_block: bool,
+}
+
+impl ExecutionEffects {
+    fn merge(&mut self, other: Self) -> bool {
+        let before = *self;
+        self.may_suspend |= other.may_suspend;
+        self.may_block |= other.may_block;
+        *self != before
+    }
+}
+
+/// Prototype analysis only: seeds describe trusted intrinsic or interface
+/// contracts in HIR function order. No suspension lowering is performed.
+/// Reject mismatched seed tables rather than silently losing effects.
+pub fn execution_effects(program: &HProgram, seeds: &[ExecutionEffects]) -> Option<Vec<ExecutionEffects>> {
+    let n = program.fns.len();
+    if seeds.len() != n { return None; }
+    let mut facts = seeds.to_vec();
+    let mut callers = vec![Vec::new(); n];
+    let unknown = ExecutionEffects { may_suspend: true, may_block: true };
+    for (i, function) in program.fns.iter().enumerate() {
+        let mut edges = BTreeSet::new();
+        walk_block(&function.body, &mut |node| {
+            if let Node::Expr(e) = node {
+                match &e.kind {
+                    HExprKind::Call(target, _) => { edges.insert(*target); }
+                    HExprKind::CallParam(..) => { facts[i].merge(unknown); }
+                    HExprKind::Builtin(Builtin::Print | Builtin::Panic, _) => {
+                        facts[i].may_block = true;
+                    }
+                    _ => {}
+                }
+            }
+        });
+        for target in edges {
+            if target < n { callers[target].push(i); }
+            else { facts[i].merge(unknown); }
+        }
+    }
+    let mut queue: std::collections::VecDeque<_> = (0..n).collect();
+    let mut queued = vec![true; n];
+    while let Some(i) = queue.pop_front() {
+        queued[i] = false;
+        let fact = facts[i];
+        for &caller in &callers[i] {
+            if facts[caller].merge(fact) && !queued[caller] {
+                queued[caller] = true;
+                queue.push_back(caller);
+            }
+        }
+    }
+    Some(facts)
+}
+
+#[test]
+fn execution_effects_distinguish_suspension_and_blocking() {
+    let src = "fn leaf() {}\nfn middle() { leaf() }\nfn output() { print(1) }\nfn main() { middle() }\n";
+    let (ast, errors) = fastc_syntax::parse(src);
+    assert!(errors.is_empty(), "{errors:?}");
+    let file = fastc_syntax::SourceFile::new("execution.fc", src.to_owned());
+    let program = crate::check(&ast, &file).unwrap();
+    let index = |name: &str| program.fns.iter().position(|f| f.name == name).unwrap();
+    let mut seeds = vec![ExecutionEffects::default(); program.fns.len()];
+    seeds[index("leaf")].may_suspend = true;
+    let facts = execution_effects(&program, &seeds).unwrap();
+    assert!(facts[program.main].may_suspend);
+    assert!(!facts[program.main].may_block);
+    assert!(facts[index("output")].may_block);
+    assert!(!facts[index("output")].may_suspend);
+    assert!(execution_effects(&program, &[]).is_none());
+}
