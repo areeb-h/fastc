@@ -348,3 +348,19 @@ signatures, nominal types, inferred errors and optimization dependencies.
 Persistent artifact reuse must also bind compiler/runtime versions, target,
 configuration and artifact schema. A fingerprint match alone is not a proof
 of semantic equivalence. Validate clean-build equivalence before enabling reuse.
+
+
+### M10.13 — Incremental compilation batch
+
+Development validation at 0e1858f: 95 unit tests, GCC and Clang module integration 3/3 each.
+The following batch is implemented but awaits validation:
+
+- Exact generated-C cache for explicit and automatic module runs, after loading/parsing and before checking/emission.
+- Cache identity includes ordered absolute source paths, source bytes, dependency indices, graph order, compiler executable metadata and emitter options.
+- Runtime object cache shares native driver/environment identity with executable cache (runtime object directory still uses a short lookup hash).
+- Integration assertions compare cached C against clean emission and check shared entries across entry modes.
+- `python3 bench/module-cache.py` measures cold, warm and edited execution with verified outputs.
+
+Remaining blockers: native header/library closure, robust compiler wrapper discovery, generated artifact integrity, runtime object exact manifest verification, and measured cache overhead. Current cache assumes trusted local filesystem and stable toolchain during a build. No release certification or performance claim.
+
+Selective module compilation requires a separate design boundary: stable cross-module ABI, exported semantic interfaces, per-module HIR and object emission, specialization ownership, and link-time equivalence. Whole-program generated-C reuse is not selective compilation. Do not enable per-module object reuse before those contracts are tested.
