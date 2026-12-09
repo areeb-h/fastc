@@ -310,3 +310,51 @@ fn main() {
         .filter(|e| e.as_ref().unwrap().path().is_dir()).count(), 4);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(feature = "research-controls")]
+#[test]
+fn partitioned_typed_errors() {
+    let root = std::env::temp_dir().join(format!("fastc-partition-errors-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("data.fc"), r#"type ParseError(text: str)
+type TooBig(value: int)
+fn parse(s: str) -> int ! ParseError {
+    s.to_int() catch return ParseError(text: s)
+}
+export fn limited(s: str) -> int ! ParseError | TooBig {
+    n = parse(s)?
+    if n > 100 {
+        return TooBig(value: n)
+    }
+    n
+}
+"#).unwrap();
+    fs::write(root.join("main.fc"), r#"import data
+fn forward(s: str) -> int ! {
+    data.limited(s)?
+}
+fn main() {
+    print(forward("42") catch -1)
+    print(forward("bad") catch -2)
+    print(forward("101") catch -3)
+    print(forward("bad") catch e => { print(e); -4 })
+}
+"#).unwrap();
+    let binary = root.join("app");
+    for debug in [false, true] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastc"));
+        cmd.args(["build-modules", root.to_str().unwrap(), "main.fc", "-o"]).arg(&binary);
+        if debug { cmd.arg("--debug"); }
+        let output = cmd.arg("--partitioned").env("FASTC_CACHE", root.join("cache"))
+            .env("FASTC_STRICT", "1").output().unwrap();
+        assert!(output.status.success(), "{:?}", output);
+        let run = Command::new(&binary).output().unwrap();
+        assert!(run.status.success(), "{:?}", run);
+        let stdout = String::from_utf8(run.stdout).unwrap();
+        assert!(stdout.starts_with("42\n-2\n-3\n"), "{stdout}");
+        assert!(stdout.contains("bad") && stdout.ends_with("-4\n"), "{stdout}");
+    }
+    assert_eq!(fs::read_dir(root.join("cache/partition-object-v1")).unwrap()
+        .filter(|e| e.as_ref().unwrap().path().is_dir()).count(), 4);
+    fs::remove_dir_all(root).unwrap();
+}
