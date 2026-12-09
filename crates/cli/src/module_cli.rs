@@ -116,11 +116,19 @@ fn emit(prog: &ModuleProgram) -> String {
     fastc_emit_c::emit_with_function_paths(&prog.hir, "<module graph>", super::emit_options(), &prog.paths)
 }
 
+// Stable development policy: amortize native startup for tiny modules,
+ // but bound recompilation for medium and heavy modules. No edit-history
+ // dependency: body-only edits that preserve function counts keep the layout.
+fn planned_group(modules: usize, functions: usize) -> usize {
+    if modules <= 16 { return 1; }
+    let average = functions.div_ceil(modules);
+    if average <= 2 { 8 } else if average <= 8 { 4 } else { 2 }
+}
+
 fn partitions(prog: &ModuleProgram, requested_group: Option<usize>) -> Option<Vec<String>> {
     let paths: std::collections::BTreeSet<_> = prog.paths.values().collect();
     if paths.len() < 2 { return None; }
-    // Keep small projects fine-grained; amortize native startup on larger graphs.
-    let group_size = requested_group.unwrap_or(if paths.len() <= 16 { 1 } else { 8 });
+    let group_size = requested_group.unwrap_or_else(|| planned_group(paths.len(), prog.paths.len()));
     let groups: std::collections::BTreeMap<_, _> = paths.into_iter().enumerate()
         .map(|(i, path)| (path, i / group_size)).collect();
     let owners: Vec<_> = prog.hir.fns.iter().map(|f| {
@@ -359,6 +367,14 @@ fn graph_identity(graph: &LoadedGraph) -> super::artifact_identity::Manifest {
 #[cfg(test)]
 mod partition_native_tests {
     use super::*;
+    #[test]
+    fn planner_prefers_fine_grained_medium_modules() {
+        assert_eq!(planned_group(11, 176), 1);
+        assert_eq!(planned_group(201, 201), 8);
+        assert_eq!(planned_group(201, 804), 4);
+        assert_eq!(planned_group(51, 801), 2);
+        assert_eq!(planned_group(201, 3201), 2);
+    }
     #[test]
     #[ignore = "requires native compiler; run explicitly with GCC and Clang"]
     fn independent_units_link_and_execute() {
