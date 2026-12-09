@@ -52,6 +52,7 @@ usage:
   fastc run <file> [--debug] [args…]   compile (cached) and run
   fastc build <file> [-o out] [--debug] compile to a native binary
   fastc check <file> [--json|--json-v1]           type-check without compiling
+  fastc run-modules <root> <entry> [--debug] [-- args…] experimental cached run
   fastc check-modules <root> <entry>    experimental local module check
   fastc explain-modules <root> <entry>  experimental module graph C output
   fastc build-modules <root> <entry> -o <out> [--debug]  experimental native build
@@ -83,11 +84,11 @@ fn main() {
     };
     let rest = &args[1..];
     // Validate the complete policy before compilation or cache side effects.
-    if matches!(cmd.as_str(), "run" | "build" | "build-modules" | "explain-c" | "explain-modules") {
+    if matches!(cmd.as_str(), "run" | "build" | "run-modules" | "build-modules" | "explain-c" | "explain-modules") {
         let _ = emit_options();
         let _ = cflags(Mode::Release);
     }
-    if matches!(cmd.as_str(), "run" | "build" | "build-modules") {
+    if matches!(cmd.as_str(), "run" | "build" | "run-modules" | "build-modules") {
         if let Err(e) = prepare_cache() {
             eprintln!("error: unsafe or unavailable build cache: {e}");
             exit(1);
@@ -97,6 +98,7 @@ fn main() {
         "run" => cmd_run(rest),
         "build" => cmd_build(rest),
         "check" => cmd_check(rest),
+        "run-modules" => module_cli::run(rest),
         "check-modules" => module_cli::check(rest),
         "explain-modules" => module_cli::explain(rest),
         "build-modules" => module_cli::build(rest),
