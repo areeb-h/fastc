@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Compare explicit whole-program and experimental partitioned builds on Linux."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,9 @@ import time
 import subprocess
 import tempfile
 
+parser = argparse.ArgumentParser()
+parser.add_argument("--functions", type=int, choices=(1, 16, 64), default=1)
+args = parser.parse_args()
 repo = Path(__file__).resolve().parents[1]
 subprocess.run(["cargo", "build", "--release", "-p", "fastc"], cwd=repo, check=True)
 fastc = repo / "target/release/fastc"
@@ -19,8 +23,17 @@ for n in (10, 50, 100, 200):
         with tempfile.TemporaryDirectory(prefix="fastc-partition-bench-") as tmp:
             root = Path(tmp)
             env["FASTC_CACHE"] = str(root / "cache")
+            def module_source(value):
+                if args.functions == 1:
+                    return f"export fn value() -> int = {value}\n"
+                helpers = "".join(f"fn step{j}(x: int) -> int = x + {j+1}\n"
+                                  for j in range(args.functions-1))
+                bindings = "x0 = " + str(value) + "\n"
+                bindings += "".join(f"x{j+1} = step{j}(x{j})\n"
+                                    for j in range(args.functions-1))
+                return helpers + "export fn value() -> int {\n" + bindings + f"return x{args.functions-1}\n}}\n"
             for i in range(n):
-                (root / f"m{i}.fc").write_text(f"export fn value() -> int = {i}\n")
+                (root / f"m{i}.fc").write_text(module_source(i))
             imports = "".join(f"import m{i}\n" for i in range(n))
             # Bound expression depth independently of project size.
             groups = [" + ".join(f"m{i}.value()" for i in range(start, min(start+10, n)))
@@ -33,7 +46,7 @@ for n in (10, 50, 100, 200):
             cmd = [str(fastc), "build-modules", str(root), "main.fc", "-o", str(app)]
             if partitioned:
                 cmd.append("--partitioned")
-            expected = n * (n - 1) // 2
+            expected = n * (n - 1) // 2 + n * args.functions * (args.functions - 1) // 2
             def build():
                 metrics = root / "metrics"
                 start = time.perf_counter_ns()
@@ -58,7 +71,7 @@ for n in (10, 50, 100, 200):
             warm = [build() for _ in range(5)]
             edits = []
             for i in range(1, 6):
-                (root / "m0.fc").write_text(f"export fn value() -> int = {i}\n")
+                (root / "m0.fc").write_text(module_source(i))
                 expected += 1
                 edits.append(build())
             after = objects()
@@ -70,7 +83,7 @@ for n in (10, 50, 100, 200):
                           objects_after=after, binary_bytes=app.stat().st_size)
             results.append(result)
             (repo / "target/partition-cache-results.json").write_text(
-                json.dumps(dict(cc=env.get("CC", "cc"), results=results), indent=2))
+                json.dumps(dict(cc=env.get("CC", "cc"), functions_per_module=args.functions, results=results), indent=2))
             print(n+1, result["strategy"], "cold", statistics.median(x["wall_s"] for x in cold_samples),
                   "warm", statistics.median(x["wall_s"] for x in warm),
                   "edit", statistics.median(x["wall_s"] for x in edits), flush=True)
