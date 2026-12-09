@@ -47,8 +47,9 @@ use stmt::block_returns;
 const PRELUDE: &str = "type InvalidUtf8(at: int)\n";
 
 pub fn check(prog: &ast::Program, file: &SourceFile) -> Result<HProgram, Vec<Diagnostic>> {
+    let files = [file];
     let mut c = Checker {
-        file,
+        files: &files,
         diagnostic_files: Vec::new(),
         current_module: 0,
         sigs: Vec::new(),
@@ -145,7 +146,7 @@ struct Sig {
 }
 
 struct Checker<'a> {
-    file: &'a SourceFile,
+    files: &'a [&'a SourceFile],
     // Parallel provenance for diagnostics, including repeated inference rounds.
     diagnostic_files: Vec<usize>,
     current_module: usize,
@@ -197,7 +198,7 @@ impl<'a> Checker<'a> {
     }
 
     fn line(&self, span: Span) -> usize {
-        self.file.line_of(span.start)
+        self.files[self.current_module].line_of(span.start)
     }
 
     // ------------------------------------------------------------ declarations
