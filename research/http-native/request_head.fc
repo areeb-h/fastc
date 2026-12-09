@@ -1,0 +1,138 @@
+# Byte-native HTTP/1.1 head experiment. No socket I/O.
+# Complete head only, including final CRLF; body is not included.
+type Head(method: int, target_start: int, target_end: int, content_length: int)
+type HeadError = HeadLimit | MalformedHead | UnsupportedHead | MissingHost | BadLength
+
+fn equal_ascii(src: [byte], start: int, end: int, word: str, fold: bool) -> bool {
+    if start < 0 or end < start or end > src.count() { return false }
+    if end - start != word.byte_count() { return false }
+    for i in 0..word.byte_count() {
+        mut c = src[start + i].to(int)
+        if fold and c >= 65 and c <= 90 { c += 32 }
+        if c != word.byte_at(i).to(int) { return false }
+    }
+    return true
+}
+
+fn method_id(src: [byte], end: int) -> int {
+    if equal_ascii(src, 0, end, "GET", false) { return 1 }
+    if equal_ascii(src, 0, end, "HEAD", false) { return 2 }
+    if equal_ascii(src, 0, end, "POST", false) { return 3 }
+    if equal_ascii(src, 0, end, "PUT", false) { return 4 }
+    if equal_ascii(src, 0, end, "PATCH", false) { return 5 }
+    if equal_ascii(src, 0, end, "DELETE", false) { return 6 }
+    if equal_ascii(src, 0, end, "OPTIONS", false) { return 7 }
+    if equal_ascii(src, 0, end, "QUERY", false) { return 8 }
+    return 0
+}
+
+fn alpha_num(c: int) -> bool = (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or (c >= 48 and c <= 57)
+fn path_byte(c: int) -> bool = alpha_num(c) or c == 45 or c == 95 or c == 46 or c == 126
+
+fn valid_path(src: [byte], start: int, end: int) -> bool {
+    if start >= end or src[start].to(int) != 47 or end - start > 4096 { return false }
+    if end - start == 1 { return true }
+    mut segment = start + 1
+    mut count = 0
+    for i in start + 1..end + 1 {
+        if i == end or src[i].to(int) == 47 {
+            if i == segment or count == 64 { return false }
+            if equal_ascii(src, segment, i, ".", false) or equal_ascii(src, segment, i, "..", false) { return false }
+            count += 1
+            segment = i + 1
+        } else if not path_byte(src[i].to(int)) {
+            return false
+        }
+    }
+    return true
+}
+
+fn line_end(src: [byte], start: int) -> int ! HeadError {
+    mut pos = start
+    while pos < src.count() {
+        c = src[pos].to(int)
+        if c == 13 {
+            if pos + 1 >= src.count() or src[pos + 1].to(int) != 10 { return MalformedHead }
+            return pos
+        }
+        if c == 10 { return MalformedHead }
+        pos += 1
+        if pos - start > 8192 { return HeadLimit }
+    }
+    return MalformedHead
+}
+
+fn parse_head(src: [byte]) -> Head ! HeadError {
+    n = src.count()
+    if n > 32768 { return HeadLimit }
+    end = line_end(src, 0)?
+    mut first = 0
+    while first < end and src[first].to(int) != 32 { first += 1 }
+    m = method_id(src, first)
+    if m == 0 { return UnsupportedHead }
+    start = first + 1
+    mut stop = start
+    while stop < end and src[stop].to(int) != 32 { stop += 1 }
+    if not valid_path(src, start, stop) { return UnsupportedHead }
+    if not equal_ascii(src, stop + 1, end, "HTTP/1.1", false) { return UnsupportedHead }
+
+    mut pos = end + 2
+    mut fields = 0
+    mut host = false
+    mut length_seen = false
+    mut content_type = false
+    mut length = 0
+    while pos < n {
+        last = line_end(src, pos)?
+        if last == pos {
+            if last + 2 != n { return MalformedHead }
+            if not host { return MissingHost }
+            if m == 8 and (not content_type or not length_seen) { return UnsupportedHead }
+            if (m == 1 or m == 2) and length != 0 { return UnsupportedHead }
+            return Head(method: m, target_start: start, target_end: stop, content_length: length)
+        }
+        fields += 1
+        if fields > 64 { return HeadLimit }
+        mut colon = pos
+        while colon < last and src[colon].to(int) != 58 {
+            c = src[colon].to(int)
+            # Restricted header-name alphabet.
+            if not (alpha_num(c) or c == 45) { return MalformedHead }
+            colon += 1
+        }
+        if colon == pos or colon == last { return MalformedHead }
+        mut value = colon + 1
+        while value < last and src[value].to(int) == 32 { value += 1 }
+        mut tail = last
+        while tail > value and src[tail - 1].to(int) == 32 { tail -= 1 }
+        for i in value..tail {
+            c = src[i].to(int)
+            if c < 32 or c > 126 { return UnsupportedHead }
+        }
+        if equal_ascii(src, pos, colon, "host", true) {
+            # Loopback-only prototype authority policy, no general Host parser.
+            if host or not equal_ascii(src, value, tail, "localhost", true) { return UnsupportedHead }
+            host = true
+        } else if equal_ascii(src, pos, colon, "content-length", true) {
+            if length_seen or value == tail { return BadLength }
+            length_seen = true
+            for i in value..tail {
+                digit = src[i].to(int) - 48
+                if digit < 0 or digit > 9 { return BadLength }
+                if length > (1048576 - digit) // 10 { return HeadLimit }
+                length = length * 10 + digit
+            }
+        } else if equal_ascii(src, pos, colon, "content-type", true) {
+            if content_type or not equal_ascii(src, value, tail, "application/json", true) { return UnsupportedHead }
+            content_type = true
+        } else {
+            # Fail closed: no transfer coding, upgrades, Expect, or other
+            # headers until their semantics are specified.
+            return UnsupportedHead
+        }
+        pos = last + 2
+    }
+    return MalformedHead
+}
+
+fn main() {}
