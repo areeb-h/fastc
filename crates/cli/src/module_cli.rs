@@ -132,12 +132,19 @@ fn partitions(prog: &ModuleProgram) -> Option<Vec<String>> {
 }
 
 fn build_cached_partitions(root: &str, entry: &str, mode: super::Mode, out: &Path) -> Result<(), i32> {
+    let started = std::time::Instant::now();
     let graph = load(Path::new(root), Path::new(entry), LIMITS)
         .map_err(|error| { report_load(&error); 1 })?;
+    super::timing("partition_graph_load", started);
     let identity = graph_identity(&graph);
     let binary = super::executable_cache::partition_binary(identity.as_bytes(), mode, |artifact| {
+        let started = std::time::Instant::now();
         let prog = check_graph(Ok(graph))?;
-        if let Some(units) = partitions(&prog) {
+        super::timing("partition_check", started);
+        let started = std::time::Instant::now();
+        let units = partitions(&prog);
+        super::timing("partition_emit", started);
+        if let Some(units) = units {
             link_partitions(&units, mode, artifact)
         } else {
             super::build_c(&emit(&prog), mode, artifact)
@@ -182,11 +189,13 @@ fn link_partitions(units: &[String], mode: super::Mode, out: &Path) -> Result<()
     if cfg!(target_os = "linux") {
         cmd.args(["-pie", "-Wl,-z,relro,-z,now,-z,noexecstack"]);
     }
+    let started = std::time::Instant::now();
     let output = cmd.args(objects).arg("-lm").arg("-o").arg(&artifact).output().map_err(report)?;
     if !output.status.success() {
         eprintln!("{}", String::from_utf8_lossy(&output.stderr));
         return Err(1);
     }
+    super::timing("partition_link", started);
     std::fs::rename(artifact, out).map_err(report)
 }
 
