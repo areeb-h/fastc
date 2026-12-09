@@ -13,11 +13,31 @@ pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
         || f.locals.iter().any(|l| !matches!(l.ty, Ty::Int | Ty::Str) && !int_array(&l.ty)) {
         return None;
     }
+    // Last explicit read in the supported straight-line subset.
+    let mut last_read = std::collections::BTreeMap::new();
+    for (statement, stmt) in f.body.stmts.iter().enumerate() {
+        fastc_check::visit::by_ref::walk_stmt(stmt, &mut |node| {
+            if let fastc_check::visit::by_ref::Node::Expr(HExpr { kind: HExprKind::Local(id), .. }) = node {
+                last_read.insert(*id, statement);
+            }
+        });
+    }
+    let mut stack = std::collections::BTreeSet::new();
+    for (statement, stmt) in f.body.stmts.iter().enumerate() {
+        if let HStmtKind::Let { local, .. } = &stmt.kind {
+            if f.locals.get(*local)?.ty == Ty::Int
+                && !boundaries.iter().any(|b| statement < b.statement
+                    && last_read.get(local).is_some_and(|last| *last > b.statement)) {
+                stack.insert(*local);
+            }
+        }
+    }
     let managed = f.locals.iter().any(|l| l.ty == Ty::Str || int_array(&l.ty));
     let mut out = String::from("#include \"scheduler.h\"\n#include <inttypes.h>\n#include <stdio.h>\n#include <stdlib.h>\n");
     if managed { out.push_str("#include \"fastc/rt.h\"\n"); }
     out.push_str("typedef struct {\n    unsigned reserved;\n");
     for (i, local) in f.locals.iter().enumerate() {
+        if stack.contains(&i) { continue; }
         let ty = if local.ty == Ty::Str { "FcStr *" } else if int_array(&local.ty) { "FcArr *" } else { "int64_t" };
         writeln!(out, "    {ty} v{i};").ok()?;
     }
@@ -36,15 +56,6 @@ pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
     out.push_str("void generated_step(fc_task *t, uint64_t now) {\n    generated_frame *f = t->frame;\n    (void)f;\n    switch (t->pc) {\n    case 0:;\n");
     let mut pc = 0u32;
     let mut initialized = std::collections::BTreeSet::new();
-    // Last explicit read in the supported straight-line subset.
-    let mut last_read = std::collections::BTreeMap::new();
-    for (statement, stmt) in f.body.stmts.iter().enumerate() {
-        fastc_check::visit::by_ref::walk_stmt(stmt, &mut |node| {
-            if let fastc_check::visit::by_ref::Node::Expr(HExpr { kind: HExprKind::Local(id), .. }) = node {
-                last_read.insert(*id, statement);
-            }
-        });
-    }
     let mut released = std::collections::BTreeSet::new();
     for (statement, stmt) in f.body.stmts.iter().enumerate() {
         match &stmt.kind {
@@ -109,6 +120,33 @@ pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
     }
     out.push_str("    if (!fc_task_finish(t)) abort();\n    return;\n    default: abort();\n    }\n}\n");
     writeln!(out, "void generated_init(fc_task *task, generated_frame *frame) {{\n    *frame = (generated_frame){{0}};\n    fc_task_init(task, frame, generated_step, {});\n}}", if managed { "generated_drop" } else { "NULL" }).ok()?;
+    // Rewrite only exact generated scalar field tokens, never prefixes of
+    // another local ID. String literals are emitted as octal bytes.
+    for id in &stack {
+        let field = format!("f->v{id}");
+        let name = format!("stack_v{id}");
+        let mut rewritten = String::new();
+        let mut rest = out.as_str();
+        while let Some(at) = rest.find(&field) {
+            let end = at + field.len();
+            rewritten.push_str(&rest[..at]);
+            if rest.as_bytes().get(end).is_some_and(u8::is_ascii_digit) {
+                rewritten.push_str(&field);
+            } else {
+                rewritten.push_str(&name);
+            }
+            rest = &rest[end..];
+        }
+        rewritten.push_str(rest);
+        out = rewritten;
+    }
+    let mut declarations = String::new();
+    for id in &stack {
+        writeln!(declarations, "    int64_t stack_v{id} = 0;").ok()?;
+        // A dead binding may be assigned but never read.
+        writeln!(declarations, "    (void)&stack_v{id};").ok()?;
+    }
+    out = out.replace("    switch (t->pc)", &format!("{declarations}    switch (t->pc)"));
     Some(out)
 }
 
@@ -178,6 +216,20 @@ mod tests {
         let file = fastc_syntax::SourceFile::new("array.fc", src.to_owned());
         let program = fastc_check::check(&ast, &file).unwrap();
         program.fns[program.main].clone()
+    }
+    #[test]
+    fn scalar_frame_contains_only_cross_boundary_values() {
+        let src = "fn timer_marker(_ms: int) {}\nfn main() {\n before = 7\n print(before)\n live = 42\n timer_marker(20)\n print(live)\n after = 9\n print(after)\n}\n";
+        let (ast, errors) = fastc_syntax::parse(src);
+        assert!(errors.is_empty(), "{errors:?}");
+        let file = fastc_syntax::SourceFile::new("compact.fc", src.to_owned());
+        let program = fastc_check::check(&ast, &file).unwrap();
+        let c = emit_timer_task(&program.fns[program.main], 0).unwrap();
+        assert!(!c.contains("int64_t v0;"));
+        assert!(c.contains("int64_t v1;"));
+        assert!(!c.contains("int64_t v2;"));
+        assert!(c.contains("stack_v0 = INT64_C(7)"));
+        assert!(c.contains("stack_v2 = INT64_C(9)"));
     }
     #[test]
     fn releases_dead_alias_before_suspension() {
