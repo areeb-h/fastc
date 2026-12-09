@@ -425,17 +425,24 @@ impl Parser {
                     if expr_src.trim().is_empty() {
                         return self.error(Span::new(offset - 1, offset + src.len() + 1), "empty `{}` in string", "put an expression inside, or write `{{}}` for literal braces");
                     }
-                    let (mut toks, mut diags) = lex(expr_src, offset);
-                    self.diags.append(&mut diags);
+                    self.interpolation_bytes = self.interpolation_bytes.saturating_add(expr_src.len());
+                    if self.interpolation_bytes > 8 * 1024 * 1024 {
+                        return self.error(Span::new(offset, offset + expr_src.len()), "interpolation work budget exceeded", "split the interpolated expression");
+                    }
+                    let (mut toks, diags) = lex(expr_src, offset);
+                    let lexical_failure = !diags.is_empty();
+                    self.diags.extend(diags.into_iter().take(128usize.saturating_sub(self.diags.len())));
+                    if lexical_failure { return Err(()); }
                     toks.retain(|t| t.tok != Tok::Newline);
-                    let mut sub = Parser { toks, pos: 0, diags: Vec::new(), depth: self.depth };
+                    let mut sub = Parser { toks, pos: 0, diags: Vec::new(), depth: self.depth, interpolation_bytes: self.interpolation_bytes };
                     let e = sub.expr();
                     if e.is_ok() && *sub.peek() != Tok::Eof {
                         let span = sub.span();
                         let _: PResult<()> = sub.error(span, "unexpected text in `{…}`", "");
                     }
                     let failed = !sub.diags.is_empty();
-                    self.diags.append(&mut sub.diags);
+                    self.interpolation_bytes = sub.interpolation_bytes;
+                    self.diags.extend(sub.diags.into_iter().take(128usize.saturating_sub(self.diags.len())));
                     match e {
                         Ok(e) if !failed => parts.push(StrPart::Hole(Box::new(e), spec)),
                         _ => return Err(()),

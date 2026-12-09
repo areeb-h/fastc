@@ -26,9 +26,9 @@ pub fn parse(src: &str) -> (Program, Vec<Diagnostic>) {
 /// Parse module metadata without resolving or loading dependencies.
 pub fn parse_module(src: &str) -> (Program, ModuleDeclarations, Vec<Diagnostic>) {
     let (toks, mut diags) = lex(src, 0);
-    let mut p = Parser { toks, pos: 0, diags: Vec::new(), depth: 0 };
+    let mut p = Parser { toks, pos: 0, diags: Vec::new(), depth: 0, interpolation_bytes: 0 };
     let (prog, modules) = p.program();
-    diags.append(&mut p.diags);
+    diags.extend(p.diags.into_iter().take(129usize.saturating_sub(diags.len())));
     diags.sort_by_key(|d| d.span.start);
     (prog, modules, diags)
 }
@@ -37,6 +37,7 @@ struct Parser {
     toks: Vec<Token>,
     pos: usize,
     depth: usize,
+    interpolation_bytes: usize,
     diags: Vec<Diagnostic>,
 }
 
