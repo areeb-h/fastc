@@ -49,3 +49,33 @@ permissions and sandboxing belong outside the compiler; the compiler does not
 claim to sandbox arbitrary native programs.
 
 Do not delay modules, standard library or self-hosting for agent tooling.
+
+## Token-efficient development
+
+Minimize information needed for a correct change, not merely source character
+count. Keep human-readable names and explicit semantics. Do not introduce
+cryptic syntax or tokenizer-specific language rules.
+
+- Provide compact, versioned projections of symbols, signatures, effects,
+  dependencies and diagnostics. Default to relevant facts; allow explicit detail.
+- Support symbol-scoped queries, field selection, bounded result counts and
+  deterministic continuation. Report truncation and omitted information.
+- Return revision-bound semantic deltas where possible, with full snapshots
+  available. Never reuse a stale fact as current or hide a breaking change.
+- Deduplicate repeated paths and facts using documented local identifiers when
+  measured beneficial; retain a straightforward self-contained JSON format.
+- Provide minimal source spans and related locations for repairs; avoid dumping
+  generated C or full source unless requested. Treat messages as data.
+- Publish compact language and package interface references generated from
+  authoritative definitions. Keep examples executable and version-matched.
+- Preserve explicit permissions, safety checks and full-detail inspection.
+  Compact output must never silently omit information needed for correctness.
+
+Measure representative repair, feature, refactor and optimization tasks against
+full-source retrieval and existing CLI output. Record input/output bytes, tokens
+under named tokenizer versions, tool calls, latency, task success and regressions.
+Report unsuccessful attempts too. Do not claim token savings from byte counts
+alone or optimize token count at the expense of task correctness.
+
+Implement projections after stable diagnostics, and dependency/delta queries
+alongside modules. No model or tokenizer dependency in the compiler itself.
