@@ -40,7 +40,14 @@ impl Gen<'_> {
             self.pend(&slot, &arr.ty);
             slot
         }).collect();
+        // Evaluate the source once, before choosing either lowering.
+        let a = self.expr(plan.source);
+        let ta = self.tmp();
+        self.line(format!("FcArr *{ta} = {};", a.c));
         self.line("#ifdef FC_SYMBOLIC");
+        // Every intermediate is an integer array, and filters can grow
+        // geometrically. A narrow source alone does not prove capacity.
+        self.line(format!("if ({ta}->len <= SIZE_MAX / 16)"));
         let marker = if plan.stages.len() == 1 && plan.stages[0].op == Each::Filter {
             "{ /* fused filter-reduce */"
         } else {
@@ -48,9 +55,6 @@ impl Gen<'_> {
         };
         self.line(marker);
         self.indent += 1;
-        let a = self.expr(plan.source);
-        let ta = self.tmp();
-        self.line(format!("FcArr *{ta} = {};", a.c));
         let initial = self.expr(init);
         self.line(format!("{result} = {};", initial.c));
         let HExprKind::Int(seed) = init.kind else { unreachable!() };
@@ -84,12 +88,13 @@ impl Gen<'_> {
         }
         self.indent -= 1;
         self.line("}");
-        self.line("#else");
+        self.line("else");
+        self.line("#endif");
         // Materialize in source order, moving each owned stage into its
         // original statement frame. The fused arm leaves these slots null.
         self.line("{");
         self.indent += 1;
-        let mut value = self.expr(plan.source);
+        let mut value = V::plain(ta);
         for (j, (stage, slot)) in plan.stages.iter().zip(&slots).enumerate() {
             let produced = self.each_from_layout(stage.op, &arr.ty, value, None, stage.lambda, &arr.ty, if j == 0 { storage } else { None });
             let owned = self.take(produced, &arr.ty);
@@ -100,7 +105,6 @@ impl Gen<'_> {
         self.line(format!("{result} = {};", v.c));
         self.indent -= 1;
         self.line("}");
-        self.line("#endif");
         V::plain(result)
     }
 
