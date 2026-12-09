@@ -1,0 +1,29 @@
+# Incremental head delimiter scanner over a growing immutable byte prefix.
+# Caller retains the same prefix between calls; no mutation or truncation.
+type ScanState(next: int, matched: int)
+type ScanResult = NeedMore(state: ScanState) | Complete(head_end: int) | InvalidScan
+
+fn scan_head(src: [byte], state: ScanState) -> ScanResult {
+    n = src.count()
+    if state.next < 0 or state.next > n or state.next > 32768 or state.matched < 0 or state.matched > 3 or state.matched > state.next { return InvalidScan }
+    mut pos = state.next
+    mut matched = state.matched
+    while pos < n and pos < 32768 {
+        c = src[pos].to(int)
+        if matched == 0 {
+            matched = if c == 13 then 1 else 0
+        } else if matched == 1 {
+            matched = if c == 10 then 2 else if c == 13 then 1 else 0
+        } else if matched == 2 {
+            matched = if c == 13 then 3 else 0
+        } else {
+            if c == 10 { return Complete(head_end: pos + 1) }
+            matched = if c == 13 then 1 else 0
+        }
+        pos += 1
+    }
+    if pos == 32768 { return InvalidScan }
+    return NeedMore(state: ScanState(next: pos, matched: matched))
+}
+
+fn main() {}
