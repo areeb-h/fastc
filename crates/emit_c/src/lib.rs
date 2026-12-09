@@ -95,10 +95,17 @@ pub fn emit_partitions(prog: &HProgram, src_path: &str, options: EmitOptions,
     fn supported(t: &Ty) -> bool {
         match t {
             Ty::Int | Ty::Fixed(_) | Ty::Float | Ty::Bool | Ty::Unit | Ty::Str => true,
+            Ty::Record(_) | Ty::Sum(_) => true,
             Ty::Array(e) => supported(e),
             Ty::Map(k, v) => supported(k) && supported(v),
             _ => false,
         }
+    }
+    // Every unit emits the same nominal definitions. Until anonymous
+    // tags are canonical, reject nominal fields that contain them.
+    if prog.types.iter().any(|t| t.variants.iter().any(|v|
+        v.fields.iter().any(|(_, ty)| !supported(ty)))) {
+        return None;
     }
     if prog.fns.iter().any(|f| f.instance != 0 || f.is_generic() || f.errs.is_some()
         || !supported(&f.ret) || f.params.iter().any(|&p| !supported(&f.locals[p].ty))) {
