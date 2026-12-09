@@ -71,7 +71,21 @@ fn view_contract(f: &HFn) -> ViewContract {
 
 /// Resolve only chains rooted in a proven classifier. Cycles and unknown
 /// callees never enter the work queue. Preserve the original 32-node limit.
-fn resolve_views(contracts: &[ViewContract]) -> Vec<bool> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ViewDecision {
+    Proven { depth: u8 },
+    Unsupported,
+    InvalidTarget,
+    UnprovenChain,
+}
+
+impl ViewDecision {
+    fn eligible(self) -> bool {
+        matches!(self, Self::Proven { .. })
+    }
+}
+
+fn resolve_decisions(contracts: &[ViewContract]) -> Vec<ViewDecision> {
     use std::collections::VecDeque;
     let mut callers = vec![Vec::new(); contracts.len()];
     let mut depth = vec![0u8; contracts.len()];
@@ -95,7 +109,29 @@ fn resolve_views(contracts: &[ViewContract]) -> Vec<bool> {
             }
         }
     }
-    depth.into_iter().map(|d| d != 0).collect()
+    depth.into_iter().zip(contracts).map(|(d, contract)| {
+        if d != 0 { return ViewDecision::Proven { depth: d }; }
+        match *contract {
+            ViewContract::Unknown => ViewDecision::Unsupported,
+            ViewContract::Forward(target) if target >= contracts.len() => ViewDecision::InvalidTarget,
+            _ => ViewDecision::UnprovenChain,
+        }
+    }).collect()
+}
+
+fn resolve_views(contracts: &[ViewContract]) -> Vec<bool> {
+    resolve_decisions(contracts).into_iter().map(ViewDecision::eligible).collect()
+}
+
+#[test]
+fn view_decisions_record_conservative_reasons() {
+    use ViewContract::*;
+    use ViewDecision::*;
+    assert_eq!(
+        resolve_decisions(&[Classifier, Forward(0), Unknown, Forward(99), Forward(4), Forward(2)]),
+        vec![Proven { depth: 1 }, Proven { depth: 2 }, Unsupported,
+            InvalidTarget, UnprovenChain, UnprovenChain],
+    );
 }
 
 pub(crate) fn read_only_summaries(program: &HProgram) -> Vec<bool> {
