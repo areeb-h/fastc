@@ -16,8 +16,8 @@ pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
     let mut out = String::from("#include \"scheduler.h\"\n#include <inttypes.h>\n#include <stdio.h>\n#include <stdlib.h>\n");
     if managed { out.push_str("#include \"fastc/rt.h\"\n"); }
     out.push_str("typedef struct {\n    unsigned reserved;\n");
-    for i in 0..f.locals.len() {
-        let ty = if f.locals[i].ty == Ty::Str { "FcStr *" } else { "int64_t" };
+    for (i, local) in f.locals.iter().enumerate() {
+        let ty = if local.ty == Ty::Str { "FcStr *" } else { "int64_t" };
         writeln!(out, "    {ty} v{i};").ok()?;
     }
     out.push_str("} generated_frame;\n");
