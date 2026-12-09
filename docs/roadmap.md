@@ -390,3 +390,7 @@ At 0cc30ae medium GCC edit phase medians: graph 9.956, check 11.567, emit 9.182,
 ### M10.19 — Inherent suspension foundation
 
 The [concurrency contract](concurrency-contract.md) establishes a unified source calling convention, inferred suspension, structured task lifetime, ownership-safe scheduling and bounded resources. Effect summaries are a requirement for semantic module interfaces, not a later library addition. Complete current ABI validation, then prototype effect inference before freezing interfaces. Preserve sequential effect and failure order; automatic suspension is not permission to reorder I/O. Runtime implementation and performance validation remain pending.
+
+### M10.20 — Generalized ABI and execution interfaces
+
+Typed-error partition fixture validated at 6d822a0: GCC and Clang module suites 9/9 each and independent native linking one each; preceding development gate 101 passed. Execution-effect inference at 7a61089 (102 unit tests), scalar execution exports at e48cded (103), and generalized function exports at f40fb3f (104) passed development gates. Generalized exports remain graph-local and reject exported type declarations and unspecialized callable parameters. Stable nominal declaration mapping is implemented pending validation; it is not a layout fingerprint or native symbol change. Next encode reachable type layouts and ordered error ABI, then verify generic specialization ownership. Release gate remains outstanding.
