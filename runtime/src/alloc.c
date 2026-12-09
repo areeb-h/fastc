@@ -21,11 +21,18 @@
 
 #define BIG ((usize)2 << 20)
 
-static usize big_len(usize n) { return (n + BIG - 1) & ~(BIG - 1); }
+static usize big_len(usize n) {
+    usize rounded;
+    if (__builtin_add_overflow(n, BIG - 1, &rounded))
+        fc_panic(FC_LOC, "allocation size overflow rounding %zu bytes", n);
+    return rounded & ~(BIG - 1);
+}
 
 /* A 2 MiB-aligned range of len bytes, reserved but not yet usable. */
 static unsigned char *big_reserve(usize len) {
-    unsigned char *p = mmap(NULL, len + BIG, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    usize reserve;
+    if (__builtin_add_overflow(len, BIG, &reserve)) return NULL;
+    unsigned char *p = mmap(NULL, reserve, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     if (p == MAP_FAILED) return NULL;
     unsigned char *a = (unsigned char *)(((uintptr_t)p + BIG - 1) & ~(uintptr_t)(BIG - 1));
     if (a > p) munmap(p, (usize)(a - p));
