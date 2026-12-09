@@ -186,6 +186,12 @@ mod tests {
         assert!(read_only_chain(&p, 1));
         assert!(read_only_chain(&p, 2));
         assert!(!read_only_chain(&p, 3));
+        assert!(emit(&p, true).contains("fc_str_slice_view("));
+        assert!(!emit(&p, true).contains("fc_str_slice("));
+        assert!(emit(&p, false).contains("fc_str_slice("));
+        let p = compile(&format!("{CLASSIFIER}\nfn forward(s: str) -> int {{\nprint(s)\nreturn classify(s)\n}}\nfn wrapper(s: str, hi: int) -> int = forward(s[0..hi])"));
+        assert!(!read_only_chain(&p, 1));
+        assert!(!emit(&p, true).contains("fc_str_slice_view("));
         let p = compile("fn cycle(s: str) -> int = cycle(s)");
         assert!(!read_only_chain(&p, 0));
     }
