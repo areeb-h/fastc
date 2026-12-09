@@ -72,7 +72,7 @@ pub fn emit_with_options(prog: &HProgram, src_path: &str, options: EmitOptions) 
         ownership_transfer: options.ownership_transfer,
         string_match: options.string_match,
         read_only_views: if options.string_match {
-            string_match::read_only_summaries(prog)
+            string_match::read_only_decisions(prog)
         } else {
             Vec::new()
         },
@@ -157,7 +157,7 @@ struct Gen<'a> {
     ownership_transfer: bool,
     string_match: bool,
     /// Per-emission summaries; never reused across different HIR programs.
-    read_only_views: Vec<bool>,
+    read_only_views: Vec<string_match::ViewDecision>,
     return_transfer: Option<LocalId>,
     path: String,
     statics: String,

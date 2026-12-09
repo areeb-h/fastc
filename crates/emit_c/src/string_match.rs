@@ -140,7 +140,8 @@ pub(crate) fn read_only_decisions(program: &HProgram) -> Vec<ViewDecision> {
     resolve_decisions(&contracts)
 }
 
-pub(crate) fn read_only_summaries(program: &HProgram) -> Vec<bool> {
+#[cfg(test)]
+fn read_only_summaries(program: &HProgram) -> Vec<bool> {
     read_only_decisions(program).into_iter().map(ViewDecision::eligible).collect()
 }
 
