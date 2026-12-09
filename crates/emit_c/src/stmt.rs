@@ -67,7 +67,7 @@ impl Gen<'_> {
                     arrays.push((name, desc, s.line));
                 }
                 self.line("#ifdef FC_SYMBOLIC");
-                self.line(format!("if (!fc_periodic_dot({end}, {}, {}, &{total}))", plan.p, plan.q));
+                self.line(format!("if (({end} > 0 && (uint64_t){end} > SIZE_MAX / 16) || !fc_periodic_dot({end}, {}, {}, &{total}))", plan.p, plan.q));
                 self.line("#endif");
                 self.line("{");
                 self.indent += 1;
@@ -259,16 +259,17 @@ impl Gen<'_> {
         self.line("#ifdef FC_SYMBOLIC");
         match plan {
             PeriodicPipeline::Constant(result) => {
-                self.line("{ /* folded periodic pipeline */");
-                self.indent += 1;
                 let HStmtKind::ForRange { end, .. } = &producer.kind else { unreachable!() };
-                if let HExprKind::Local(id) = end.kind {
-                    self.line(format!("(void){};", self.names[id]));
-                }
+                let stop = self.tmp();
+                let v = self.expr(end);
+                self.line(format!("int64_t {stop} = {};", v.c));
+                self.line(format!("if ({stop} <= 0 || (uint64_t){stop} <= SIZE_MAX / 16) {{ /* folded periodic pipeline */"));
+                self.indent += 1;
                 self.periodic_consume(consumer, HExprKind::Int(*result));
                 self.indent -= 1;
                 self.line("}");
-                self.line("#else");
+                self.line("else");
+                self.line("#endif");
             }
             PeriodicPipeline::Signed(p) => {
                 let n = self.names[p.end].clone();
@@ -290,7 +291,7 @@ impl Gen<'_> {
                 self.line(format!("uint64_t {count} = {n} > 0 ? (uint64_t){n} : UINT64_C(0);"));
                 self.line(format!("uint64_t {q} = {count} / UINT64_C({k});"));
                 self.line(format!("size_t {r} = (size_t)({count} % UINT64_C({k}));"));
-                self.line(format!("if ({q} == 0 ? {table}[{r}][2] != 0 : {q} <= {table}[{r}][1]) {{ /* signed runtime periodic pipeline */"));
+                self.line(format!("if ({count} <= SIZE_MAX / 16 && ({q} == 0 ? {table}[{r}][2] != 0 : {q} <= {table}[{r}][1])) {{ /* signed runtime periodic pipeline */"));
                 self.indent += 1;
                 let bits = self.tmp();
                 let result = self.tmp();
@@ -328,7 +329,7 @@ impl Gen<'_> {
                 } else {
                     format!("{tail} <= UINT64_C({room}) && {q} <= (UINT64_C({room}) - {tail}) / UINT64_C({sum})")
                 };
-                self.line(format!("if ({guard}) {{ /* runtime periodic pipeline */"));
+                self.line(format!("if ({count} <= SIZE_MAX / 16 && ({guard})) {{ /* runtime periodic pipeline */"));
                 self.indent += 1;
                 let result = self.tmp();
                 let delta = if sum == 0 { tail } else { format!("{q} * UINT64_C({sum}) + {tail}") };
@@ -347,9 +348,6 @@ impl Gen<'_> {
         self.stmt(consumer);
         self.indent -= 1;
         self.line("}");
-        if matches!(plan, PeriodicPipeline::Constant(_)) {
-            self.line("#endif");
-        }
     }
 
     // A temporary scalar binding lets normal print/return lowering
