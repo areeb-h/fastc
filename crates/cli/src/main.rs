@@ -507,6 +507,9 @@ fn strict() -> bool {
 
 // Internal research controls: retained for differential testing, not public CLI policy.
 fn optimization_flag(name: &str, default: bool) -> bool {
+    if !cfg!(feature = "research-controls") {
+        return default;
+    }
     let canonical = match env::var("FASTC_OPT_PROFILE").as_deref() {
         Err(env::VarError::NotPresent) | Ok("auto") => false,
         Ok("canonical") => true,
