@@ -155,7 +155,7 @@ fn partitioned_cli_reuses_objects_and_falls_back() {
     assert_eq!(binaries(), 2);
     fs::write(root.join("math.fc"), "export fn value() -> str = \"hello\"\n").unwrap();
     assert_eq!(build(), b"hello\n");
-    assert_eq!(count(), 3);
+    assert_eq!(count(), 5);
     assert_eq!(binaries(), 3);
     fs::write(root.join("math.fc"), "export fn value() -> int = \"invalid\"\n").unwrap();
     let failed = Command::new(env!("CARGO_BIN_EXE_fastc"))
@@ -164,5 +164,29 @@ fn partitioned_cli_reuses_objects_and_falls_back() {
         .env("FASTC_STRICT", "1").output().unwrap();
     assert!(!failed.status.success());
     assert_eq!(binaries(), 3);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(feature = "research-controls")]
+#[test]
+fn partitioned_string_ownership() {
+    let root = std::env::temp_dir().join(format!("fastc-partition-string-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("main.fc"), "import words\nfn main() {\n a = words.make()\n b = words.echo(a)\n print(a)\n print(b)\n}\n").unwrap();
+    fs::write(root.join("words.fc"), "export fn make() -> str = \"hello\" + \" world\"\nexport fn echo(s: str) -> str = s\n").unwrap();
+    let binary = root.join("app");
+    for debug in [false, true] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastc"));
+        cmd.args(["build-modules", root.to_str().unwrap(), "main.fc", "-o"]).arg(&binary);
+        if debug { cmd.arg("--debug"); }
+        let output = cmd.arg("--partitioned").env("FASTC_CACHE", root.join("cache"))
+            .env("FASTC_STRICT", "1").output().unwrap();
+        assert!(output.status.success(), "{:?}", output);
+        let run = Command::new(&binary).output().unwrap();
+        assert!(run.status.success(), "{:?}", run);
+        assert_eq!(run.stdout, b"hello world\nhello world\n");
+    }
+    assert_eq!(fs::read_dir(root.join("cache/partition-object-v1")).unwrap()
+        .filter(|e| e.as_ref().unwrap().path().is_dir()).count(), 4);
     fs::remove_dir_all(root).unwrap();
 }
