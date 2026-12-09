@@ -183,14 +183,15 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
     }
     let main = &prog.fns[prog.main];
     // An error that reaches the end of `main` is printed with its trace.
-    let run = match &main.errs {
+    let owns_main = !partition.is_some_and(|(owners, unit)| owners[prog.main] != unit);
+    let run = if !owns_main { String::new() } else { match &main.errs {
         None => format!("{}();", fn_name(main)),
         Some(errs) => {
             let res = g.ctype(&Ty::Fail(Box::new(main.ret.clone()), errs.clone()));
             let d = g.desc(&error_of(errs));
             format!("{res} r = {}();\n    if (r.tag != 0u) fc_trace_fail({d}, &r.u.err);", fn_name(main))
         }
-    };
+    }};
     if partition.is_some() {
         let mut required: Vec<_> = g.referenced_functions.iter().map(|&i| &prog.fns[i]).collect();
         required.sort_by_cached_key(|f| fn_name(f));
