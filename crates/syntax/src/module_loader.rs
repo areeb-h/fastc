@@ -255,6 +255,19 @@ mod snapshot_tests {
     }
 
     #[test]
+    fn encoded_snapshot_is_stable_and_sensitive_to_changes() {
+        let old = graph(&[("/old/a.fc", ""), ("/old/b.fc", "")]);
+        let mut new = graph(&[("/new/b.fc", ""), ("/new/a.fc", "")]);
+        let identity = encode_graph_snapshot(&old, Path::new("/old")).unwrap();
+        assert_eq!(Some(identity.clone()), encode_graph_snapshot(&new, Path::new("/new")));
+        new.modules[0].dependencies = vec![1];
+        assert_ne!(Some(identity.clone()), encode_graph_snapshot(&new, Path::new("/new")));
+        new.modules[0].dependencies.clear();
+        new.modules[0].source.push('\n');
+        assert_ne!(Some(identity), encode_graph_snapshot(&new, Path::new("/new")));
+    }
+
+    #[test]
     fn snapshot_is_order_independent_and_rejects_invalid_edges() {
         let mut old = graph(&[("/old/a.fc", ""), ("/old/b.fc", "")]);
         let mut new = graph(&[("/new/b.fc", ""), ("/new/a.fc", "")]);
@@ -312,4 +325,27 @@ pub fn graph_snapshot<'a>(graph: &'a LoadedGraph, root: &Path)
         }
     }
     Some(result)
+}
+
+
+/// Versioned, length-delimited exact identity for a loaded graph.
+/// Non-UTF-8 paths conservatively disable this encoding. This is not yet
+/// an artifact cache key: compiler and environment identity must be added.
+pub fn encode_graph_snapshot(graph: &LoadedGraph, root: &Path) -> Option<Vec<u8>> {
+    fn field(out: &mut Vec<u8>, bytes: &[u8]) {
+        out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+        out.extend_from_slice(bytes);
+    }
+    let snapshot = graph_snapshot(graph, root)?;
+    let mut out = b"FASTC-GRAPH\x01".to_vec();
+    out.extend_from_slice(&(snapshot.len() as u64).to_le_bytes());
+    for (path, module) in snapshot {
+        field(&mut out, path.to_str()?.as_bytes());
+        field(&mut out, module.source.as_bytes());
+        out.extend_from_slice(&(module.dependencies.len() as u64).to_le_bytes());
+        for dependency in module.dependencies {
+            field(&mut out, dependency.to_str()?.as_bytes());
+        }
+    }
+    Some(out)
 }
