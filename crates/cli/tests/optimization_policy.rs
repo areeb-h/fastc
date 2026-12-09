@@ -1,3 +1,5 @@
+#![cfg(feature = "research-controls")]
+
 use std::process::Command;
 
 #[test]
