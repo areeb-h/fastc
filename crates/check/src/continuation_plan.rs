@@ -17,6 +17,7 @@ pub fn plan(f: &HFn, suspends: impl Fn(usize) -> bool) -> Option<Vec<Boundary>> 
     if f.ret != Ty::Unit || f.errs.is_some() || f.is_generic() {
         return None;
     }
+    if f.params.iter().any(|&id| id >= f.locals.len()) { return None; }
     let mut initialized: BTreeSet<_> = f.params.iter().copied().collect();
     let mut boundaries = Vec::new();
     for (i, stmt) in f.body.stmts.iter().enumerate() {
@@ -52,7 +53,7 @@ pub fn plan(f: &HFn, suspends: impl Fn(usize) -> bool) -> Option<Vec<Boundary>> 
             });
         }
         if let HStmtKind::Let { local, .. } = &stmt.kind {
-            initialized.insert(*local);
+            if *local >= f.locals.len() || !initialized.insert(*local) { return None; }
         }
     }
     Some(boundaries)
@@ -86,4 +87,19 @@ mod tests {
         });
         assert!(plan(&f, |id| id == 1).is_none());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn rejects_invalid_frame_local_ids() {
+    let mut f = HFn {
+        name: "invalid".into(), instance: 0, params: vec![1], ret: Ty::Unit,
+        errs: None, locals: vec![], body: HBlock::default(), line: 1,
+    };
+    assert!(plan(&f, |_| false).is_none());
+    f.params.clear();
+    f.body.stmts.push(HStmt { line: 1, kind: HStmtKind::Let {
+        local: 0, value: HExpr { kind: HExprKind::Int(1), ty: Ty::Int },
+    }});
+    assert!(plan(&f, |_| false).is_none());
 }
