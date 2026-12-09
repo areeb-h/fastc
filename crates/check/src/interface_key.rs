@@ -52,7 +52,7 @@ impl Encoder<'_> {
                     self.number(layout.variants.len());
                     for (tag, v) in layout.variants.iter().enumerate() {
                         // Strip only the exact checker-generated prefix.
-                        let prefix = format!("FCModuleVariant{}_{tag}_", r.id);
+                        let prefix = format!("FCModuleVariant{}_{tag}_", layout.name);
                         let name = if r.id == 0 { v.name.as_str() } else { v.name.strip_prefix(&prefix)? };
                         self.blob(name.as_bytes());
                         self.number(v.fields.len());
