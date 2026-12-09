@@ -63,6 +63,19 @@ fn read_module(path: PathBuf, remaining: &mut usize) -> Result<LoadedModule, Loa
 /// Entry is relative to root (or an absolute path inside it). Index zero is entry.
 /// No package lookup, external fetch, or user code execution.
 pub fn load(root: &Path, entry: &Path, limits: LoadLimits) -> Result<LoadedGraph, LoadError> {
+    load_inner(root, entry, limits, None)
+}
+
+/// Reuse the exact entry snapshot already read and parsed by the caller.
+pub fn load_parsed(root: &Path, entry: &Path, limits: LoadLimits,
+    source: String, program: Program, declarations: ModuleDeclarations,
+) -> Result<LoadedGraph, LoadError> {
+    load_inner(root, entry, limits, Some((source, program, declarations)))
+}
+
+fn load_inner(root: &Path, entry: &Path, limits: LoadLimits,
+    parsed: Option<(String, Program, ModuleDeclarations)>,
+) -> Result<LoadedGraph, LoadError> {
     let root = canonical(root)?;
     let entry = canonical(&root.join(entry))?;
     if !entry.starts_with(&root) {
@@ -75,7 +88,14 @@ pub fn load(root: &Path, entry: &Path, limits: LoadLimits) -> Result<LoadedGraph
     let mut edge_budget = limits.graph.edges;
     let mut ids = BTreeMap::new();
     ids.insert(entry.clone(), 0usize);
-    let mut modules = vec![read_module(entry, &mut remaining)?];
+    let first = if let Some((source, program, declarations)) = parsed {
+        remaining = remaining.checked_sub(source.len()).ok_or(LoadError::Budget)?;
+        if source.len() >= u32::MAX as usize { return Err(LoadError::Budget); }
+        LoadedModule { path: entry, source, program, declarations, dependencies: Vec::new() }
+    } else {
+        read_module(entry, &mut remaining)?
+    };
+    let mut modules = vec![first];
     let mut index = 0;
     while index < modules.len() {
         let count = modules[index].declarations.imports.len();
