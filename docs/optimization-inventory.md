@@ -25,3 +25,7 @@ Canonical profile disables optional transformations and rejects explicit enables
 - 6ee7b82: user dev gate 67 library tests and Clippy, 0.213 seconds warm.
 - 4482712 and 99d372e: user dev gate 82 unit tests and Clippy passed. Runtime cache version/PATH identity change has not yet received integration validation.
 - Full current-revision gate, combined default/canonical differential evidence, and release performance measurements remain outstanding.
+
+## Public interface policy
+
+`FASTC_OPT_PROFILE` and the switches above are internal research controls, not supported application tuning knobs. Ordinary builds select proven transformations automatically. Retain reference execution for differential testing. Do not graduate experimental passes without correctness and profitability evidence. Hiding controls from help is transitional; production isolation remains outstanding.
