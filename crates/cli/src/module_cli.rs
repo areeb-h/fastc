@@ -156,13 +156,28 @@ fn build_cached_partitions(root: &str, entry: &str, mode: super::Mode, out: &Pat
     let binary = super::executable_cache::partition_binary(identity.as_bytes(), mode, |artifact| {
         let started = std::time::Instant::now();
         let prog = check_loaded_graph(&graph)?;
+        super::timing("partition_check", started);
+        let snapshot_started = std::time::Instant::now();
         if let Some(snapshot) = fastc_check::SemanticSnapshot::capture(&graph, &prog.hir,
             &vec![fastc_check::effects::ExecutionEffects::default(); prog.hir.fns.len()], LIMITS.graph) {
             if let Some(bytes) = snapshot.encode(32 * 1024 * 1024) {
                 let _ = super::executable_cache::persist_semantic_snapshot(identity.as_bytes(), &bytes);
+                if let Some(entry) = graph.modules.first() {
+                    if let Ok(Some(prior)) = super::executable_cache::exchange_semantic_snapshot(
+                        &entry.path, &bytes, 32 * 1024 * 1024) {
+                        if let Some(previous) = fastc_check::SemanticSnapshot::decode(&prior, 32 * 1024 * 1024, LIMITS.graph) {
+                            if let Some(changes) = previous.compare(&snapshot, LIMITS.graph) {
+                                if std::env::var_os("FASTC_TIMING_FILE").is_some() {
+                                    eprintln!("semantic advisory: {} affected / {} modules",
+                                        changes.iter().filter(|c| c.affected).count(), changes.len());
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
-        super::timing("partition_check", started);
+        super::timing("partition_snapshot", snapshot_started);
         let started = std::time::Instant::now();
         let units = partitions(&prog, requested_group);
         super::timing("partition_emit", started);
