@@ -24,7 +24,7 @@ for n in (10, 50, 100, 200):
             # Bound expression depth independently of project size.
             groups = [" + ".join(f"m{i}.value()" for i in range(start, min(start+10, n)))
                       for start in range(0, n, 10)]
-            bindings = "".join(f"let part{i} = {group}\n" for i, group in enumerate(groups))
+            bindings = "".join(f"part{i} = {group}\n" for i, group in enumerate(groups))
             body = " + ".join(f"part{i}" for i in range(len(groups)))
             (root / "main.fc").write_text(imports + "fn main() {\n" + bindings
                                          + f"print({body})\n}}\n")
@@ -42,6 +42,8 @@ for n in (10, 50, 100, 200):
                 return dict(wall_s=wall, cpu_s=user+system, peak_rss_kib=rss)
             def objects():
                 return len(list((root / "cache/partition-object-v1").glob("*/artifact")))
+            subprocess.run([str(fastc), "check-modules", str(root), "main.fc"],
+                           env=env, cwd=repo, check=True)
             cold = build()
             before = objects()
             warm = [build() for _ in range(5)]
