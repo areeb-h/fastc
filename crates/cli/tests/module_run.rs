@@ -141,13 +141,28 @@ fn partitioned_cli_reuses_objects_and_falls_back() {
     fs::write(root.join("math.fc"), "export fn value() -> int = 42\n").unwrap();
     assert_eq!(build(), b"42\n");
     assert_eq!(count(), 2);
+    let binaries = || fs::read_dir(root.join("cache/partition-binary-v1")).unwrap()
+        .filter(|e| e.as_ref().unwrap().path().is_dir()).count();
+    assert_eq!(binaries(), 1);
+    fs::remove_file(&binary).unwrap();
+    fs::write(&binary, b"modified output").unwrap();
     assert_eq!(build(), b"42\n");
+    assert_eq!(binaries(), 1);
     assert_eq!(count(), 2);
     fs::write(root.join("math.fc"), "export fn value() -> int = 43\n").unwrap();
     assert_eq!(build(), b"43\n");
     assert_eq!(count(), 3);
+    assert_eq!(binaries(), 2);
     fs::write(root.join("math.fc"), "export fn value() -> str = \"hello\"\n").unwrap();
     assert_eq!(build(), b"hello\n");
     assert_eq!(count(), 3);
+    assert_eq!(binaries(), 3);
+    fs::write(root.join("math.fc"), "export fn value() -> int = \"invalid\"\n").unwrap();
+    let failed = Command::new(env!("CARGO_BIN_EXE_fastc"))
+        .args(["build-modules", root.to_str().unwrap(), "main.fc", "-o"])
+        .arg(&binary).arg("--partitioned").env("FASTC_CACHE", root.join("cache"))
+        .env("FASTC_STRICT", "1").output().unwrap();
+    assert!(!failed.status.success());
+    assert_eq!(binaries(), 3);
     fs::remove_dir_all(root).unwrap();
 }
