@@ -19,6 +19,8 @@ mod periodic_pipeline;
 mod polynomial;
 pub mod visit;
 
+#[cfg(test)]
+mod module_indices;
 mod call;
 mod expr;
 mod fail;
