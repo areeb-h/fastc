@@ -182,6 +182,21 @@ mod change_tests {
             GraphLimits { nodes: 8, edges: 16, depth: 8 }).unwrap()
     }
     #[test]
+    fn batched_keys_match_individual_keys() {
+        for body in [
+            "export fn value() -> int = 42\n",
+            "export fn value() -> int = 42\nexport fn apply(x: int, f: fn(int) -> int) -> int = f(x)\n",
+        ] {
+            let g = graph(body);
+            let p = crate::check_modules(&g).unwrap();
+            let seeds = vec![ExecutionEffects::default(); p.fns.len()];
+            let batch = function_interface_keys(&g, &p, &seeds).unwrap();
+            let individual: Vec<_> = (0..g.modules.len())
+                .map(|i| function_interface_key(&g, &p, i, &seeds)).collect();
+            assert_eq!(batch, individual);
+        }
+    }
+    #[test]
     fn private_edit_does_not_propagate() {
         let a = graph("export fn value() -> int = 42\n");
         let b = graph("export fn value() -> int = 43\n");
