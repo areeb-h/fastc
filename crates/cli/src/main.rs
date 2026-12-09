@@ -1,5 +1,8 @@
 //! The `fastc` binary: compiler, runner, checker and formatter in one.
 
+#[cfg(test)]
+mod artifact_identity;
+
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
