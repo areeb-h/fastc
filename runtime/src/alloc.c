@@ -41,6 +41,8 @@ static unsigned char *big_reserve(usize len) {
 }
 
 static void *big_resize(void *old, usize old_size, usize new_size) {
+    /* Reject unrepresentable requests through the allocator's NULL contract. */
+    if (new_size > SIZE_MAX - (BIG - 1)) return NULL;
     usize len = big_len(new_size);
     void *p;
     if (old_size >= BIG) {
