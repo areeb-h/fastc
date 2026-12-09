@@ -409,6 +409,15 @@ fn read_source(file: &str) -> Result<(String, String), i32> {
     }
 }
 
+// Native export intentionally retains standalone-only parsing semantics.
+fn front_end(sf: &SourceFile) -> Result<fastc_check::hir::HProgram, Vec<fastc_syntax::Diagnostic>> {
+    let (ast, diags) = fastc_syntax::parse(&sf.text);
+    if !diags.is_empty() {
+        return Err(diags);
+    }
+    fastc_check::check(&ast, sf)
+}
+
 fn has_modules(parsed: &module_cli::ParsedEntry) -> bool {
     !parsed.1.imports.is_empty() || !parsed.1.exports.is_empty()
 }
