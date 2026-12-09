@@ -212,3 +212,43 @@ mod tests {
         }
     }
 }
+
+
+/// Compare exact source snapshots by stable root-relative path, independent
+/// of graph discovery order. Roots must be canonical.
+pub fn changed_sources(previous: &LoadedGraph, previous_root: &Path,
+    current: &LoadedGraph, current_root: &Path) -> Vec<bool> {
+    let old: BTreeMap<_, _> = previous.modules.iter().filter_map(|m|
+        m.path.strip_prefix(previous_root).ok().map(|p| (p, m.source.as_str()))
+    ).collect();
+    current.modules.iter().map(|m| {
+        m.path.strip_prefix(current_root).ok()
+            .and_then(|p| old.get(p))
+            .is_none_or(|source| *source != m.source.as_str())
+    }).collect()
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+
+    fn graph(entries: &[(&str, &str)]) -> LoadedGraph {
+        LoadedGraph {
+            modules: entries.iter().map(|(path, source)| {
+                let (program, declarations, diagnostics) = parse_module(source);
+                assert!(diagnostics.is_empty());
+                LoadedModule { path: PathBuf::from(path), source: (*source).into(),
+                    program, declarations, dependencies: Vec::new() }
+            }).collect(),
+            order: (0..entries.len()).collect(),
+        }
+    }
+
+    #[test]
+    fn source_identity_survives_relocation_and_reordering() {
+        let old = graph(&[("/old/a.fc", ""), ("/old/b.fc", "")]);
+        let new = graph(&[("/new/b.fc", ""), ("/new/a.fc", "\n"), ("/new/c.fc", "")]);
+        assert_eq!(changed_sources(&old, Path::new("/old"), &new, Path::new("/new")),
+            vec![false, true, true]);
+    }
+}
