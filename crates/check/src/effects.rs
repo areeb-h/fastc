@@ -482,3 +482,40 @@ fn execution_effects_distinguish_suspension_and_blocking() {
     assert!(!facts[index("output")].may_suspend);
     assert!(execution_effects(&program, &[]).is_none());
 }
+
+
+/// Initial lowering decision, independent of blocking policy.
+/// A direct call is permitted only when suspension is ruled out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExecutionLowering {
+    Direct,
+    Resumable,
+}
+
+pub fn execution_lowering(program: &HProgram, seeds: &[ExecutionEffects])
+    -> Option<Vec<ExecutionLowering>> {
+    Some(execution_effects(program, seeds)?.into_iter().map(|effect| {
+        if effect.may_suspend { ExecutionLowering::Resumable }
+        else { ExecutionLowering::Direct }
+    }).collect())
+}
+
+#[test]
+fn execution_lowering_preserves_direct_calls_and_recursive_suspension() {
+    let src = "fn a() { b() }\nfn b() { a() }\nfn output() { print(1) }\nfn main() { a() }\n";
+    let (ast, errors) = fastc_syntax::parse(src);
+    assert!(errors.is_empty(), "{errors:?}");
+    let file = fastc_syntax::SourceFile::new("lowering.fc", src.to_owned());
+    let program = crate::check(&ast, &file).unwrap();
+    let index = |name: &str| program.fns.iter().position(|f| f.name == name).unwrap();
+    let mut seeds = vec![ExecutionEffects::default(); program.fns.len()];
+    assert!(execution_lowering(&program, &seeds).unwrap().iter()
+        .all(|mode| *mode == ExecutionLowering::Direct));
+    seeds[index("b")].may_suspend = true;
+    let modes = execution_lowering(&program, &seeds).unwrap();
+    for name in ["a", "b", "main"] {
+        assert_eq!(modes[index(name)], ExecutionLowering::Resumable);
+    }
+    assert_eq!(modes[index("output")], ExecutionLowering::Direct);
+    assert!(execution_lowering(&program, &[]).is_none());
+}
