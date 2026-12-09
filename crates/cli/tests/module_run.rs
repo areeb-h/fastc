@@ -363,3 +363,37 @@ fn main() {
         .filter(|e| e.as_ref().unwrap().path().is_dir()).count(), 4);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(feature = "research-controls")]
+#[test]
+fn partitioned_specialized_captures() {
+    let root = std::env::temp_dir().join(format!("fastc-partition-specialized-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("data.fc"), r#"export fn twice(x: int, f: fn(int) -> int) -> int = f(f(x))
+export fn apply(s: str, f: fn(str) -> str) -> str = f(s)
+"#).unwrap();
+    fs::write(root.join("main.fc"), r#"import data
+fn double(x: int) -> int = x * 2
+fn main() {
+    offset = 4
+    suffix = "!"
+    print(data.twice(3, it + offset), data.twice(3, double))
+    print(data.apply("Ada", s => "{s}{suffix}"))
+}
+"#).unwrap();
+    let binary = root.join("app");
+    for debug in [false, true] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastc"));
+        cmd.args(["build-modules", root.to_str().unwrap(), "main.fc", "-o"]).arg(&binary);
+        if debug { cmd.arg("--debug"); }
+        let output = cmd.arg("--partitioned").env("FASTC_CACHE", root.join("cache"))
+            .env("FASTC_STRICT", "1").output().unwrap();
+        assert!(output.status.success(), "{:?}", output);
+        let run = Command::new(&binary).output().unwrap();
+        assert!(run.status.success(), "{:?}", run);
+        assert_eq!(run.stdout, b"11 12\nAda!\n");
+    }
+    assert_eq!(fs::read_dir(root.join("cache/partition-object-v1")).unwrap()
+        .filter(|e| e.as_ref().unwrap().path().is_dir()).count(), 4);
+    fs::remove_dir_all(root).unwrap();
+}
