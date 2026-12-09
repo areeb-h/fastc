@@ -178,3 +178,34 @@ fn module_diagnostics(c: Checker<'_>) -> Vec<ModuleDiagnostic> {
     diagnostics.sort_by_key(|d| (d.module, d.diagnostic.span.start));
     diagnostics
 }
+
+
+/// Initial separate-compilation ABI subset. Only scalar, infallible exported
+/// functions qualify; all other interfaces must use whole-program lowering.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScalarExport {
+    pub name: String,
+    pub params: Vec<Ty>,
+    pub ret: Ty,
+}
+
+pub fn scalar_exports(graph: &LoadedGraph, program: &HProgram, module: usize)
+    -> Option<Vec<ScalarExport>> {
+    fn scalar(ty: &Ty) -> bool {
+        matches!(ty, Ty::Int | Ty::Fixed(_) | Ty::Float | Ty::Bool | Ty::Unit)
+    }
+    let tables = module_symbols::resolve(graph).ok()?;
+    let indices = ModuleIndices::new(graph, 1)?;
+    let mut exports = Vec::new();
+    for (name, id) in &tables.get(module)?.exports {
+        if id.kind != DefinitionKind::Function { return None; }
+        let f = program.fns.get(indices.index(*id)?)?;
+        if f.errs.is_some() || f.is_generic() || !scalar(&f.ret) { return None; }
+        let params = f.params.iter().map(|&p| f.locals.get(p).map(|l| l.ty.clone()))
+            .collect::<Option<Vec<_>>>()?;
+        if !params.iter().all(scalar) { return None; }
+        exports.push(ScalarExport { name: name.clone(), params, ret: f.ret.clone() });
+    }
+    exports.sort_by(|a, b| a.name.cmp(&b.name));
+    Some(exports)
+}
