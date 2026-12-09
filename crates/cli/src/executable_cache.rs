@@ -14,7 +14,7 @@ fn environment_field(m: &mut Manifest, name: &str, value: Option<&std::ffi::OsSt
 }
 
 fn manifest(c: &str, mode: Mode) -> Manifest {
-    let mut m = Manifest::new(b"native-executable-v8");
+    let mut m = Manifest::new(b"native-executable-v9");
     m.field(b"generated-c", c.as_bytes());
     m.field(b"driver-command", cc().as_bytes());
     for name in ["PATH", "CPATH", "C_INCLUDE_PATH", "LIBRARY_PATH",
@@ -95,7 +95,7 @@ fn report(e: io::Error) -> i32 {
 pub(super) fn get_or_build(c: &str, mode: Mode) -> Result<PathBuf, i32> {
     let mut expected = manifest(c, mode);
     native_identity(&mut expected)?;
-    let parent = cache_dir().join("bin-v8");
+    let parent = cache_dir().join("bin-v9");
     let entry = parent.join(format!("{:016x}", hash_of(&expected.as_bytes())));
     if let Some(bin) = lookup(&entry, &expected).map_err(report)? { return Ok(bin); }
     let _lock = build_lock::acquire(&entry).map_err(report)?;
@@ -178,30 +178,51 @@ pub(super) fn native_identity(expected: &mut Manifest) -> Result<(), i32> {
     expected.field(b"working-directory", cwd.as_os_str().as_encoded_bytes());
     #[cfg(unix)]
     driver_metadata(expected, &resolve_driver(&cc()).map_err(report)?).map_err(report)?;
-    // Query the actual driver before lookup; failure must not authorize reuse.
-    let started = std::time::Instant::now();
-    let version = std::process::Command::new(cc()).arg("--version")
-        .output().map_err(report)?;
-    if !version.status.success() {
-        return Err(report(io::Error::other("native compiler version query failed")));
-    }
-    driver_version(expected, &version.stdout, &version.stderr);
-    super::timing("native_driver_version", started);
     #[cfg(unix)]
-    for tool in ["as", "ld"] {
-        let started = std::time::Instant::now();
-        let output = std::process::Command::new(cc())
-            .arg(format!("-print-prog-name={tool}")).output().map_err(report)?;
-        if !output.status.success() {
-            return Err(report(io::Error::other("native compiler tool query failed")));
+    {
+        // Reuse discovery only under a stable, trusted local installation.
+        // Re-resolve reported tools on every invocation.
+        let mut key = Manifest::new(b"native-discovery-v1");
+        key.field(b"cwd", cwd.as_os_str().as_encoded_bytes());
+        key.field(b"command", cc().as_bytes());
+        for name in ["PATH", "CPATH", "C_INCLUDE_PATH", "LIBRARY_PATH",
+            "COMPILER_PATH", "GCC_EXEC_PREFIX", "SDKROOT", "MACOSX_DEPLOYMENT_TARGET",
+            "LD_LIBRARY_PATH", "LD_PRELOAD", "SOURCE_DATE_EPOCH"] {
+            environment_field(&mut key, name, std::env::var_os(name).as_deref());
         }
-        use std::os::unix::ffi::OsStrExt;
-        let name = output.stdout.strip_suffix(b"\n").unwrap_or(&output.stdout);
-        let name = std::ffi::OsStr::from_bytes(name);
-        let name = name.to_str().ok_or_else(|| report(io::Error::other("non-UTF-8 native tool path")))?;
-        super::timing(if tool == "as" { "native_assembler_query" } else { "native_linker_query" }, started);
-        expected.field(b"native-tool", tool.as_bytes());
-        driver_metadata(expected, &resolve_driver(name).map_err(report)?).map_err(report)?;
+        driver_metadata(&mut key, &resolve_driver(&cc()).map_err(report)?).map_err(report)?;
+        let parent = cache_dir().join("native-discovery-v1");
+        let entry = parent.join(format!("{:016x}", hash_of(&key.as_bytes())));
+        let data = if let Some(path) = lookup(&entry, &key).map_err(report)? {
+            fs::read(path).map_err(report)?
+        } else {
+            let _lock = build_lock::acquire(&entry).map_err(report)?;
+            if let Some(path) = lookup(&entry, &key).map_err(report)? {
+                fs::read(path).map_err(report)?
+            } else {
+                let data = discover_tools()?;
+                let stage = NativeStage::new(&parent).map_err(report)?;
+                super::write_atomic(&stage.path.join("artifact"), &data).map_err(report)?;
+                super::write_atomic(&stage.path.join("manifest"), key.as_bytes()).map_err(report)?;
+                fs::rename(&stage.path, &entry).map_err(report)?;
+                data
+            }
+        };
+        let mut fields = data.split(|&b| b == 0);
+        let version = fields.next().unwrap_or_default();
+        expected.field(b"discovered-version", version);
+        for tool in ["as", "ld"] {
+            let name = fields.next().and_then(|b| std::str::from_utf8(b).ok())
+                .filter(|s| !s.is_empty()).ok_or_else(|| report(io::Error::other("invalid discovery record")))?;
+            expected.field(b"native-tool", tool.as_bytes());
+            driver_metadata(expected, &resolve_driver(name).map_err(report)?).map_err(report)?;
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let version = std::process::Command::new(cc()).arg("--version").output().map_err(report)?;
+        if !version.status.success() { return Err(report(io::Error::other("native compiler version query failed"))); }
+        driver_version(expected, &version.stdout, &version.stderr);
     }
 
     Ok(())
@@ -244,4 +265,30 @@ pub(super) fn runtime_identity(mode: Mode) -> Result<Vec<u8>, i32> {
     let mut m = manifest("", mode);
     native_identity(&mut m)?;
     Ok(m.as_bytes().to_vec())
+}
+
+#[cfg(unix)]
+fn discover_tools() -> Result<Vec<u8>, i32> {
+    let started = std::time::Instant::now();
+    let version = std::process::Command::new(cc()).arg("--version").output().map_err(report)?;
+    if !version.status.success() { return Err(report(io::Error::other("native compiler version query failed"))); }
+    let mut m = Manifest::new(b"version");
+    driver_version(&mut m, &version.stdout, &version.stderr);
+    // Encode version bytes as hex so NUL can delimit the discovery record.
+    let mut data = Vec::new();
+    for byte in m.as_bytes() {
+        data.extend_from_slice(format!("{byte:02x}").as_bytes());
+    }
+    super::timing("native_driver_version", started);
+    for tool in ["as", "ld"] {
+        let started = std::time::Instant::now();
+        let output = std::process::Command::new(cc()).arg(format!("-print-prog-name={tool}")).output().map_err(report)?;
+        if !output.status.success() { return Err(report(io::Error::other("native compiler tool query failed"))); }
+        let name = output.stdout.strip_suffix(b"\n").unwrap_or(&output.stdout);
+        if name.is_empty() || name.contains(&0) { return Err(report(io::Error::other("invalid native tool name"))); }
+        data.push(0);
+        data.extend_from_slice(name);
+        super::timing(if tool == "as" { "native_assembler_query" } else { "native_linker_query" }, started);
+    }
+    Ok(data)
 }
