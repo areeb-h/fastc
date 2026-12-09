@@ -78,7 +78,7 @@ pub(super) fn automatic(path: &str, source: &str) -> Option<Result<String, i32>>
     automatic_frontend(path, source).map(|result| result.map(|prog| emit(&prog)))
 }
 
-pub(super) fn automatic_frontend(path: &str, source: &str) -> Option<Result<fastc_check::hir::HProgram, i32>> {
+pub(super) fn automatic_frontend(path: &str, source: &str) -> Option<Result<ModuleProgram, i32>> {
     let (_, declarations, _) = fastc_syntax::parser::parse_module(source);
     if declarations.imports.is_empty() && declarations.exports.is_empty() {
         return None;
@@ -89,12 +89,16 @@ pub(super) fn automatic_frontend(path: &str, source: &str) -> Option<Result<fast
     Some(frontend(&root.to_string_lossy(), name))
 }
 
-fn emit(prog: &fastc_check::hir::HProgram) -> String {
-    // Synthetic label until HIR retains per-statement source identities.
-    fastc_emit_c::emit_with_options(prog, "<module graph>", super::emit_options())
+pub(super) struct ModuleProgram {
+    hir: fastc_check::hir::HProgram,
+    paths: std::collections::HashMap<String, String>,
 }
 
-fn frontend(root: &str, entry: &str) -> Result<fastc_check::hir::HProgram, i32> {
+fn emit(prog: &ModuleProgram) -> String {
+    fastc_emit_c::emit_with_function_paths(&prog.hir, "<module graph>", super::emit_options(), &prog.paths)
+}
+
+fn frontend(root: &str, entry: &str) -> Result<ModuleProgram, i32> {
     let graph = match load(Path::new(root), Path::new(entry), LIMITS) {
         Ok(graph) => graph,
         Err(error) => {
@@ -103,7 +107,12 @@ fn frontend(root: &str, entry: &str) -> Result<fastc_check::hir::HProgram, i32> 
         }
     };
     match fastc_check::check_modules(&graph) {
-        Ok(prog) => Ok(prog),
+        Ok(prog) => {
+            let paths = graph.modules.iter().flat_map(|m| {
+                m.program.fns.iter().map(move |_| m.path.to_string_lossy().into_owned())
+            }).enumerate().map(|(i, path)| (prog.fns[i].name.clone(), path)).collect();
+            Ok(ModuleProgram { hir: prog, paths })
+        },
         Err(diagnostics) => {
             for d in diagnostics.iter().take(30) {
                 if let Some(m) = graph.modules.get(d.module) {
