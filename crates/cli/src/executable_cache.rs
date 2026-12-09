@@ -14,7 +14,7 @@ fn environment_field(m: &mut Manifest, name: &str, value: Option<&std::ffi::OsSt
 }
 
 fn manifest(c: &str, mode: Mode) -> Manifest {
-    let mut m = Manifest::new(b"native-executable-v7");
+    let mut m = Manifest::new(b"native-executable-v8");
     m.field(b"generated-c", c.as_bytes());
     m.field(b"driver-command", cc().as_bytes());
     for name in ["PATH", "CPATH", "C_INCLUDE_PATH", "LIBRARY_PATH",
@@ -94,32 +94,8 @@ fn report(e: io::Error) -> i32 {
 
 pub(super) fn get_or_build(c: &str, mode: Mode) -> Result<PathBuf, i32> {
     let mut expected = manifest(c, mode);
-    let cwd = std::env::current_dir().map_err(report)?;
-    expected.field(b"working-directory", cwd.as_os_str().as_encoded_bytes());
-    #[cfg(unix)]
-    driver_metadata(&mut expected, &resolve_driver(&cc()).map_err(report)?).map_err(report)?;
-    // Query the actual driver before lookup; failure must not authorize reuse.
-    let version = std::process::Command::new(cc()).arg("--version")
-        .output().map_err(report)?;
-    if !version.status.success() {
-        return Err(report(io::Error::other("native compiler version query failed")));
-    }
-    driver_version(&mut expected, &version.stdout, &version.stderr);
-    #[cfg(unix)]
-    for tool in ["as", "ld"] {
-        let output = std::process::Command::new(cc())
-            .arg(format!("-print-prog-name={tool}")).output().map_err(report)?;
-        if !output.status.success() {
-            return Err(report(io::Error::other("native compiler tool query failed")));
-        }
-        use std::os::unix::ffi::OsStrExt;
-        let name = output.stdout.strip_suffix(b"\n").unwrap_or(&output.stdout);
-        let name = std::ffi::OsStr::from_bytes(name);
-        let name = name.to_str().ok_or_else(|| report(io::Error::other("non-UTF-8 native tool path")))?;
-        expected.field(b"native-tool", tool.as_bytes());
-        driver_metadata(&mut expected, &resolve_driver(name).map_err(report)?).map_err(report)?;
-    }
-    let parent = cache_dir().join("bin-v7");
+    native_identity(&mut expected)?;
+    let parent = cache_dir().join("bin-v8");
     let entry = parent.join(format!("{:016x}", hash_of(&expected.as_bytes())));
     if let Some(bin) = lookup(&entry, &expected).map_err(report)? { return Ok(bin); }
     let _lock = build_lock::acquire(&entry).map_err(report)?;
@@ -195,4 +171,67 @@ fn driver_metadata_detects_retargeted_symlink() {
     let mut b = Manifest::new(b"test");
     driver_metadata(&mut b, &link).unwrap();
     assert_ne!(a, b);
+}
+
+pub(super) fn native_identity(expected: &mut Manifest) -> Result<(), i32> {
+    let cwd = std::env::current_dir().map_err(report)?;
+    expected.field(b"working-directory", cwd.as_os_str().as_encoded_bytes());
+    #[cfg(unix)]
+    driver_metadata(expected, &resolve_driver(&cc()).map_err(report)?).map_err(report)?;
+    // Query the actual driver before lookup; failure must not authorize reuse.
+    let version = std::process::Command::new(cc()).arg("--version")
+        .output().map_err(report)?;
+    if !version.status.success() {
+        return Err(report(io::Error::other("native compiler version query failed")));
+    }
+    driver_version(expected, &version.stdout, &version.stderr);
+    #[cfg(unix)]
+    for tool in ["as", "ld"] {
+        let output = std::process::Command::new(cc())
+            .arg(format!("-print-prog-name={tool}")).output().map_err(report)?;
+        if !output.status.success() {
+            return Err(report(io::Error::other("native compiler tool query failed")));
+        }
+        use std::os::unix::ffi::OsStrExt;
+        let name = output.stdout.strip_suffix(b"\n").unwrap_or(&output.stdout);
+        let name = std::ffi::OsStr::from_bytes(name);
+        let name = name.to_str().ok_or_else(|| report(io::Error::other("non-UTF-8 native tool path")))?;
+        expected.field(b"native-tool", tool.as_bytes());
+        driver_metadata(expected, &resolve_driver(name).map_err(report)?).map_err(report)?;
+    }
+
+    Ok(())
+}
+
+// Cache generated C separately from native executables. A hit skips checking
+// and emission, but still passes through the native executable cache.
+pub(super) fn generated_c(identity: &[u8], emit: impl FnOnce() -> Result<String, i32>)
+    -> Result<String, i32> {
+    #[cfg(not(unix))]
+    { let _ = identity; emit() }
+    #[cfg(unix)]
+    {
+        let mut expected = Manifest::new(b"module-generated-c-v1");
+        expected.field(b"graph", identity);
+        let exe = std::env::current_exe().map_err(report)?;
+        driver_metadata(&mut expected, &exe).map_err(report)?;
+        let options = super::emit_options();
+        expected.field(b"emit-options", &[options.pipeline_layout as u8,
+            options.ownership_transfer as u8, options.string_match as u8]);
+        let parent = cache_dir().join("module-c-v1");
+        let entry = parent.join(format!("{:016x}", hash_of(&expected.as_bytes())));
+        if let Some(path) = lookup(&entry, &expected).map_err(report)? {
+            return fs::read_to_string(path).map_err(report);
+        }
+        let _lock = build_lock::acquire(&entry).map_err(report)?;
+        if let Some(path) = lookup(&entry, &expected).map_err(report)? {
+            return fs::read_to_string(path).map_err(report);
+        }
+        let c = emit()?;
+        let stage = NativeStage::new(&parent).map_err(report)?;
+        super::write_atomic(&stage.path.join("artifact"), c.as_bytes()).map_err(report)?;
+        super::write_atomic(&stage.path.join("manifest"), expected.as_bytes()).map_err(report)?;
+        fs::rename(&stage.path, &entry).map_err(report)?;
+        Ok(c)
+    }
 }
