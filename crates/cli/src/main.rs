@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::{exit, Command};
 use std::{env, fs};
 
-use fastc_syntax::{fmt, parse, SourceFile};
+use fastc_syntax::{fmt, SourceFile};
 mod module_cli;
 mod export_cli;
 mod cache_paths;
