@@ -71,6 +71,11 @@ pub fn emit_with_options(prog: &HProgram, src_path: &str, options: EmitOptions) 
         pipeline_layout: options.pipeline_layout,
         ownership_transfer: options.ownership_transfer,
         string_match: options.string_match,
+        read_only_views: if options.string_match {
+            (0..prog.fns.len()).map(|i| string_match::read_only_chain(prog, i)).collect()
+        } else {
+            Vec::new()
+        },
         return_transfer: None,
         prog,
         path: c_path(src_path),
@@ -151,6 +156,8 @@ struct Gen<'a> {
     pipeline_layout: bool,
     ownership_transfer: bool,
     string_match: bool,
+    /// Per-emission summaries; never reused across different HIR programs.
+    read_only_views: Vec<bool>,
     return_transfer: Option<LocalId>,
     path: String,
     statics: String,
