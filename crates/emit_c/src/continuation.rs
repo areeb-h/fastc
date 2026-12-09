@@ -25,8 +25,7 @@ pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
     let mut stack = std::collections::BTreeSet::new();
     for (statement, stmt) in f.body.stmts.iter().enumerate() {
         if let HStmtKind::Let { local, .. } = &stmt.kind {
-            if f.locals.get(*local)?.ty == Ty::Int
-                && !boundaries.iter().any(|b| statement < b.statement
+            if !boundaries.iter().any(|b| statement < b.statement
                     && last_read.get(local).is_some_and(|last| *last > b.statement)) {
                 stack.insert(*local);
             }
@@ -43,8 +42,9 @@ pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
     }
     out.push_str("} generated_frame;\n");
     if managed {
-        out.push_str("void generated_drop(void *ptr) {\n    generated_frame *f = ptr;\n");
+        out.push_str("void generated_drop(void *ptr) {\n    generated_frame *f = ptr;\n    (void)f;\n");
         for (i, local) in f.locals.iter().enumerate().rev() {
+            if stack.contains(&i) { continue; }
             if local.ty == Ty::Str {
                 writeln!(out, "    fc_str_release(f->v{i}); f->v{i} = NULL;").ok()?;
             } else if int_array(&local.ty) {
@@ -130,6 +130,15 @@ pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
             _ => return None,
         }
     }
+    for id in stack.iter().rev() {
+        if !initialized.contains(id) || released.contains(id) { continue; }
+        let release = match &f.locals[*id].ty {
+            Ty::Str => "fc_str_release",
+            ty if int_array(ty) => "fc_arr_release",
+            _ => continue,
+        };
+        writeln!(out, "    {release}(f->v{id}); f->v{id} = NULL;").ok()?;
+    }
     out.push_str("    if (!fc_task_finish(t)) abort();\n    return;\n    default: abort();\n    }\n}\n");
     writeln!(out, "void generated_init(fc_task *task, generated_frame *frame) {{\n    *frame = (generated_frame){{0}};\n    fc_task_init(task, frame, generated_step, {});\n}}", if managed { "generated_drop" } else { "NULL" }).ok()?;
     // Rewrite only exact generated scalar field tokens, never prefixes of
@@ -154,7 +163,8 @@ pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
     }
     let mut declarations = String::new();
     for id in &stack {
-        writeln!(declarations, "    int64_t stack_v{id} = 0;").ok()?;
+        let ty = match &f.locals[*id].ty { Ty::Str => "FcStr *", ty if int_array(ty) => "FcArr *", _ => "int64_t" };
+        writeln!(declarations, "    {ty} stack_v{id} = 0;").ok()?;
         // A dead binding may be assigned but never read.
         writeln!(declarations, "    (void)&stack_v{id};").ok()?;
     }
@@ -266,8 +276,9 @@ mod tests {
             let c = emit_timer_task(&f, 0).unwrap();
             let step = c.split("void generated_step").nth(1).unwrap();
             let before = step.split("fc_task_suspend").next().unwrap();
-            assert!(before.contains("f->v1 = f->v0; f->v0 = NULL;")); 
-            assert!(!before.contains(&format!("{release}(f->v0)")));
+            assert!(before.contains("f->v1 = stack_v0; stack_v0 = NULL;"));
+            assert!(!c.contains(" * v0;")); 
+            assert!(!before.contains(&format!("{release}(stack_v0)")));
             assert!(!before.contains(&format!("{release}(f->v1)")));
         }
     }
