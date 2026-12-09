@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 
 parser = argparse.ArgumentParser()
+parser.add_argument("--distributed-edits", action="store_true")
 parser.add_argument("--group", type=int, choices=range(1, 65), default=None)
 parser.add_argument("--partitioned-only", action="store_true")
 parser.add_argument("--modules", type=int, choices=(11, 51, 101, 201), nargs="+", default=[11, 51, 101, 201])
@@ -94,8 +95,13 @@ for n in (m-1 for m in args.modules):
             before = objects()
             warm = [build() for _ in range(5)]
             edits = []
+            edit_modules = []
+            values = list(range(n))
             for i in range(1, 6):
-                (root / "m0.fc").write_text(module_source(i))
+                index = (i-1)*(n-1)//4 if args.distributed_edits else 0
+                edit_modules.append(index)
+                values[index] += 1
+                (root / f"m{index}.fc").write_text(module_source(values[index]))
                 expected += 1
                 edits.append(build())
             after = objects()
@@ -105,7 +111,7 @@ for n in (m-1 for m in args.modules):
                 assert before == expected_units and after == before+5, (before, after)
             result = dict(modules=n+1, strategy="partitioned" if partitioned else "whole",
                           cold=cold, cold_samples=cold_samples, warm=warm, edits=edits, objects_before=before,
-                          objects_after=after, binary_bytes=app.stat().st_size)
+                          objects_after=after, edit_modules=edit_modules, binary_bytes=app.stat().st_size)
             results.append(result)
             out.write_text(
                 json.dumps(dict(cc=env.get("CC", "cc"), functions_per_module=args.functions, partition_group=args.group, results=results), indent=2))
