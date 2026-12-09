@@ -17,11 +17,25 @@ direct dependencies. Transitive packages are not automatically in scope.
 - Each locked package records origin, exact version, content digest, direct
   dependency edges and target-relevant native inputs. Names alone are not
   identities. No fallback between private and public registries.
-- Prefer one version per package identity in an application graph initially.
-  Report conflicting constraints with both dependency paths; never silently
-  upgrade, downgrade or select a version based on traversal order.
-- Multiple versions, if ever supported, require explicit isolation semantics
-  for nominal types, native symbols, resources and effects.
+- Support multiple versions as a design requirement, not an optional future
+  relaxation. Prefer a shared compatible version when permitted by explicit
+  requirements and lock policy. Otherwise preserve distinct locked instances.
+  Never silently upgrade, downgrade or select by traversal order.
+- Distinguish package origin/name from instance identity (exact version,
+  content digest and resolved dependency context). Bind imports to explicit
+  direct edges. Distinct instances retain distinct nominal type identities.
+  No implicit cross-version conversion or shared mutable state.
+- Deduplicate exact instances. Cross-instance code sharing requires verified
+  equivalence of representation, behavior, dependencies, effects and ABI;
+  identical source bytes alone are insufficient. Preserve provenance.
+- Native symbol and process-global resource conflicts require supported
+  isolation or an actionable error. Do not promise arbitrary native library
+  coexistence. Version isolation is not a security sandbox.
+- Bound deterministic resolution work; on exhaustion report the limit and
+  relevant constraints, never silently weaken requirements. Measure version
+  multiplicity, code size, memory and build cost before choosing heuristics.
+- Local M1 remains independent. Package support is not complete until
+  incompatible-version isolation and diamond sharing are validated.
 - No install hooks, build scripts, implicit plugins or arbitrary package code
   execution during resolution. Source-only packages initially.
 - Hashes establish content identity, not publisher authenticity or safety.
@@ -53,7 +67,8 @@ No shared remote artifact cache in the initial design.
 
 ## Acceptance
 
-Test diamond graphs, conflicts, cycles, duplicate identities, private-name
+Test diamond graphs, compatible sharing, incompatible-version isolation,
+conflicting native symbols, cross-version type rejection, cycles, duplicate identities, private-name
 shadowing, digest mismatch, missing offline inputs, traversal and symlink
 escapes, graph budget exhaustion, deterministic lock ordering and malicious
 package hooks that must never execute. Test that importing a package cannot
