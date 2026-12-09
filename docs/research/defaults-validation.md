@@ -1,0 +1,3 @@
+# Default optimization validation milestone
+
+At e80c713 the user reported seven passing integration tests (layout, profile x2, ownership, string, symbolic, vector) and successful release build on WSL2. The ownership debug argument ordering is corrected in the following commit and requires retesting. Combined profile parity is tested on a small mixed workload, not exhaustive. AVX2 execution and isolated speedup remain unmeasured. Advanced SIMD remains opt-in. Full GCC/Clang regression gate remains outstanding. Prior symbolic benchmark: 9.39x median speedup and 96.27% lower peak RSS on pipeline_virtual.fc only.

@@ -43,8 +43,9 @@ fn main() {
     for mode in ["0", "1", "default"] {
         for debug in [false, true] {
             let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastc"));
-            cmd.arg("run").arg(&source);
+            cmd.arg("run");
             if debug { cmd.arg("--debug"); }
+            cmd.arg(&source);
             if mode == "default" { cmd.env_remove("FASTC_OWNERSHIP_TRANSFER"); }
             else { cmd.env("FASTC_OWNERSHIP_TRANSFER", mode); }
             let output = cmd.env("FASTC_STRING_MATCH", "0")
