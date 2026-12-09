@@ -72,7 +72,7 @@ FASTC_SIMD_MAX=1 (experimental CPU-dispatched AVX-512; requires wide SIMD; defau
 FASTC_SIMD_MASK=1 (experimental proof-driven vector mask elision; requires SIMD; default off).
 FASTC_SIMD_UNROLL=1 (experimental independent wide vector accumulators; requires wide SIMD; default off).
 FASTC_SIMD_NARROW=1 (experimental mixed precision AVX-512; requires max SIMD; default off).
-FASTC_PIPELINE_LAYOUT=1 (experimental narrow local pipeline storage; default off).
+FASTC_PIPELINE_LAYOUT=0 (disable narrow local pipeline storage; default on).
 FASTC_OWNERSHIP_TRANSFER=0 (disable verified fresh local array return transfer; default on).
 FASTC_STRING_MATCH=0 (disable bounded literal string dispatch and classifier substring views; default on).
 FASTC_SIMD_DIRECT_TUNE=1 (experimental explicit AVX-512 widening and packed horizontal reduction; default off).
@@ -544,8 +544,12 @@ fn ownership_transfer() -> bool {
 
 fn pipeline_layout() -> bool {
     match env::var("FASTC_PIPELINE_LAYOUT").as_deref() {
-        Err(_) | Ok("" | "0") => false,
-        Ok("1") => true,
+        Err(env::VarError::NotPresent) | Ok("" | "1") => true,
+        Ok("0") => false,
+        Err(env::VarError::NotUnicode(_)) => {
+            eprintln!("error: FASTC_PIPELINE_LAYOUT must be 1 (on) or 0 (off)");
+            exit(2);
+        }
         Ok(other) => {
             eprintln!("error: FASTC_PIPELINE_LAYOUT is `{other}`; it must be 1 (on) or 0 (off)");
             exit(2);
