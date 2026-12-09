@@ -26,6 +26,16 @@ fn run_module_graph_and_invalidate_dependency() {
             assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
         }
     }
+    #[cfg(unix)]
+    {
+        let entries: Vec<_> = fs::read_dir(root.join("cache/module-c-v1")).unwrap()
+            .map(|entry| entry.unwrap().path()).filter(|p| p.is_dir()).collect();
+        assert_eq!(entries.len(), 2, "automatic and explicit runs must share graph artifacts");
+        let clean = Command::new(env!("CARGO_BIN_EXE_fastc"))
+            .arg("explain-c").arg(root.join("main.fc")).output().unwrap();
+        assert!(clean.status.success());
+        assert!(entries.iter().any(|p| fs::read(p.join("artifact")).unwrap() == clean.stdout));
+    }
     for command in ["check", "explain-c"] {
         let output = Command::new(env!("CARGO_BIN_EXE_fastc"))
             .arg(command).arg(root.join("main.fc"))
@@ -67,8 +77,9 @@ fn runtime_failure_names_dependency_source() {
     fs::write(root.join("math.fc"), "\nexport fn square(n: int) -> int = n * n\n").unwrap();
     for debug in [false, true] {
         let mut command = Command::new(env!("CARGO_BIN_EXE_fastc"));
-        command.arg("run").arg(root.join("main.fc"));
+        command.arg("run");
         if debug { command.arg("--debug"); }
+        command.arg(root.join("main.fc"));
         let output = command.env("FASTC_CACHE", root.join("cache"))
             .env("FASTC_STRICT", "1").output().unwrap();
         assert!(!output.status.success());
