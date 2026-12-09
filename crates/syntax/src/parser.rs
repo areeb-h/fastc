@@ -250,7 +250,7 @@ impl Parser {
         loop {
             match self.peek() {
                 Tok::Eof => return,
-                Tok::Kw(Kw::Fn | Kw::Type) if self.toks[self.pos.saturating_sub(1)].tok == Tok::Newline || self.pos == 0 => return,
+                _ if (self.at_function_decl() || self.is_kw(Kw::Type)) && (self.toks[self.pos.saturating_sub(1)].tok == Tok::Newline || self.pos == 0) => return,
                 _ => {
                     self.bump();
                 }
@@ -259,14 +259,15 @@ impl Parser {
     }
 
     fn at_function_decl(&self) -> bool {
-        self.is_kw(Kw::Fn) || (matches!(self.peek(), Tok::Ident(n) if n == "sync")
+        self.is_kw(Kw::Fn) || (matches!(self.peek(), Tok::Ident(n) if matches!(n.as_str(), "sync" | "async"))
             && *self.peek_at(1) == Tok::Kw(Kw::Fn))
     }
 
     fn fn_decl(&mut self) -> PResult<FnDecl> {
         let start = self.span();
         let synchronous = matches!(self.peek(), Tok::Ident(n) if n == "sync");
-        if synchronous { self.bump(); }
+        let asynchronous = matches!(self.peek(), Tok::Ident(n) if n == "async");
+        if synchronous || asynchronous { self.bump(); }
         self.bump(); // fn
         let (name, name_span) = self.ident("a function name")?;
         self.expect_sym(Sym::LParen, "after the function name")?;
@@ -291,7 +292,7 @@ impl Parser {
             let found = Self::describe(self.peek());
             return self.error(span, format!("expected `{{` or `=` to start the body of `{name}`, found {found}"), "");
         };
-        Ok(FnDecl { synchronous, name, name_span, params, ret, fails, body, span: start.to(self.prev_span()) })
+        Ok(FnDecl { synchronous, asynchronous, name, name_span, params, ret, fails, body, span: start.to(self.prev_span()) })
     }
 
     /// `! E | F`, or a bare `!` (the errors are inferred).
@@ -467,4 +468,18 @@ fn recursive_parser_budget_rejects_deep_inputs() {
         let (_, diagnostics) = parse(&source);
         assert!(!diagnostics.is_empty());
     }
+}
+
+#[test]
+fn execution_declarations_survive_formatting() {
+    let src = "async fn work() {}\nsync fn main() { work() }\n";
+    let formatted = crate::fmt::format(src);
+    let (program, errors) = parse(&formatted);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(program.fns[0].asynchronous);
+    assert!(!program.fns[0].synchronous);
+    assert!(program.fns[1].synchronous);
+    assert!(!program.fns[1].asynchronous);
+    let (_, _, errors) = parse_module("export async fn work() {}\n");
+    assert!(errors.is_empty(), "{errors:?}");
 }
