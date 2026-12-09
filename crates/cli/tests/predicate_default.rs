@@ -13,6 +13,11 @@ fn main() {
     print(calc(a))
 }
 "#).unwrap();
+    let generated = Command::new(env!("CARGO_BIN_EXE_fastc"))
+        .arg("explain-c").arg(&path).env("FASTC_OPT_PROFILE", "auto")
+        .output().unwrap();
+    assert!(generated.status.success(), "{:?}", generated.stderr);
+    assert!(String::from_utf8_lossy(&generated.stdout).contains("/* predicated bounded pipeline */"));
     for debug in [false, true] {
         for mode in [None, Some("0"), Some("1")] {
             let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastc"));

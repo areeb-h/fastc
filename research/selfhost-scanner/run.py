@@ -49,7 +49,7 @@ def main():
         automatic = OUT/'automatic'
         automatic.mkdir(exist_ok=True)
         env['FASTC_OPT_PROFILE'] = 'auto'
-        for flag in ('PIPELINE_LAYOUT', 'OWNERSHIP_TRANSFER', 'SYMBOLIC'):
+        for flag in ('PIPELINE_LAYOUT', 'OWNERSHIP_TRANSFER', 'SYMBOLIC', 'PREDICATE'):
             env['FASTC_' + flag] = '0'
         env['FASTC_STRING_MATCH'] = '1'
         auto_c = capture_with_env([fastc, 'explain-c', SOURCE.relative_to(ROOT) / 'scanner.fc'], env)
