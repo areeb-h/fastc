@@ -6,18 +6,30 @@ cargo build --release --quiet -p fastc --no-default-features
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 command -v /usr/bin/time >/dev/null
+# Distinct compiler paths keep runtime object cache identities separate.
+real_cc=$(command -v "${CC:-gcc}")
+export real_cc
+printf '#!/bin/sh\nexec "$real_cc" "$@"\n' > "$out/huge-cc"
+printf '#!/bin/sh\nexec "$real_cc" -DFC_RESEARCH_NO_HUGEPAGE "$@"\n' > "$out/ordinary-cc"
+chmod +x "$out/"*-cc
 for n in 1000000 2000000 4000000 8000000; do
     sed "s/^    n = [0-9]*$/    n = $n/" tests/growth/arr_element.fc > "$out/$n.fc"
-    target/release/fastc build "$out/$n.fc" -o "$out/$n"
+    for mode in huge ordinary; do
+        CC="$out/$mode-cc" target/release/fastc build "$out/$n.fc" -o "$out/$mode-$n"
+    done
 done
 uname -a
 for i in {1..5}; do
     sizes=(1000000 2000000 4000000 8000000)
     if ((i % 2 == 0)); then sizes=(8000000 4000000 2000000 1000000); fi
     for n in "${sizes[@]}"; do
-        /usr/bin/time -f "n=$n run=$i elapsed=%e user=%U system=%S rss_kib=%M minor_faults=%R major_faults=%F voluntary_cs=%w involuntary_cs=%c" \
-            -o "$out/time" timeout 60 "$out/$n" > "$out/result"
+        modes=(huge ordinary)
+        if ((i % 2 == 0)); then modes=(ordinary huge); fi
+        for mode in "${modes[@]}"; do
+        /usr/bin/time -f "mode=$mode n=$n run=$i elapsed=%e user=%U system=%S rss_kib=%M minor_faults=%R major_faults=%F voluntary_cs=%w involuntary_cs=%c" \
+            -o "$out/time" timeout 60 "$out/$mode-$n" > "$out/result"
         [[ $(cat "$out/result") == "$n" ]] || { echo "incorrect result at n=$n"; exit 1; }
         cat "$out/time"
+        done
     done
 done
