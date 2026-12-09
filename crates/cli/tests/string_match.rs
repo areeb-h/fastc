@@ -18,7 +18,9 @@ fn classify(s: str) -> int = match s {
     "a\0b" => 4
     _ => -9
 }
-fn wrapper(s: str, lo: int, hi: int) -> int = classify(s[lo..hi])
+fn forward(s: str) -> int = classify(s)
+fn forward_again(s: str) -> int = forward(s)
+fn wrapper(s: str, lo: int, hi: int) -> int = forward_again(s[lo..hi])
 fn direct(s: str, lo: int, hi: int) -> int = match s[lo..hi] {
     "é" => 33
     _ => 99
