@@ -350,13 +350,33 @@ fn cmd_explain(args: &[String]) -> i32 {
 // ---------------------------------------------------------------- pipeline
 
 /// `app` finds `app.fc`; the extension is appended, never substituted.
+// Match the module loader's aggregate source budget for single-file input.
+const SOURCE_LIMIT: usize = 8 * 1024 * 1024;
+
+fn read_bounded_source(path: &Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let meta = fs::metadata(path)?;
+    if !meta.is_file() || meta.len() > SOURCE_LIMIT as u64 {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData,
+            "source must be a regular file of at most 8 MiB"));
+    }
+    let file = fs::File::open(path)?;
+    let mut bytes = Vec::new();
+    file.take(SOURCE_LIMIT as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > SOURCE_LIMIT {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData,
+            "source exceeds 8 MiB"));
+    }
+    String::from_utf8(bytes).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+}
+
 fn read_source(file: &str) -> Result<(String, String), i32> {
     let path = if Path::new(file).exists() || file.ends_with(".fc") {
         file.to_string()
     } else {
         format!("{file}.fc")
     };
-    match fs::read_to_string(&path) {
+    match read_bounded_source(Path::new(&path)) {
         Ok(src) => Ok((path, src)),
         Err(e) => {
             eprintln!("error: can't read {path}: {e}");
@@ -742,6 +762,18 @@ impl Drop for NativeStage {
 #[cfg(test)]
 mod security_tests {
     use super::*;
+    #[test]
+    fn bounded_source_rejects_large_and_invalid_inputs() {
+        let dir = NativeStage::new(&env::temp_dir()).unwrap();
+        let path = dir.path.join("source.fc");
+        fs::write(&path, b"fn main() {}").unwrap();
+        assert_eq!(read_bounded_source(&path).unwrap(), "fn main() {}");
+        fs::write(&path, [0xff]).unwrap();
+        assert!(read_bounded_source(&path).is_err());
+        fs::File::create(&path).unwrap().set_len(SOURCE_LIMIT as u64 + 1).unwrap();
+        assert!(read_bounded_source(&path).is_err());
+        assert!(read_bounded_source(&dir.path).is_err());
+    }
     #[test]
     fn exclusive_native_stages_are_distinct_and_cleaned() {
         let parent = NativeStage::new(&env::temp_dir()).unwrap();
