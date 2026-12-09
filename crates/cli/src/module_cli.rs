@@ -79,6 +79,11 @@ pub(super) fn automatic(path: &str, source: &str) -> Option<Result<String, i32>>
 }
 
 pub(super) fn automatic_frontend(path: &str, source: &str) -> Option<Result<ModuleProgram, i32>> {
+    let (root, name) = automatic_entry(path, source)?;
+    Some(frontend(&root, &name))
+}
+
+fn automatic_entry(path: &str, source: &str) -> Option<(String, String)> {
     let (_, declarations, _) = fastc_syntax::parser::parse_module(source);
     if declarations.imports.is_empty() && declarations.exports.is_empty() {
         return None;
@@ -86,7 +91,7 @@ pub(super) fn automatic_frontend(path: &str, source: &str) -> Option<Result<Modu
     let entry = Path::new(path);
     let root = entry.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let name = entry.file_name()?.to_str()?;
-    Some(frontend(&root.to_string_lossy(), name))
+    Some((root.to_string_lossy().into_owned(), name.to_owned()))
 }
 
 pub(super) struct ModuleProgram {
@@ -143,4 +148,34 @@ fn report_load(mut error: &LoadError) {
             }
         }
     }
+}
+
+pub(super) fn automatic_json(path: &str, source: &str, versioned: bool) -> Option<i32> {
+    let (root, entry) = automatic_entry(path, source)?;
+    let (status, diagnostics) = match load(Path::new(&root), Path::new(&entry), LIMITS) {
+        Ok(graph) => match fastc_check::check_modules(&graph) {
+            Ok(_) => (0, String::from("[]")),
+            Err(errors) => {
+                let files: Vec<_> = graph.modules.iter().map(|m|
+                    SourceFile::new(m.path.to_string_lossy(), &m.source)).collect();
+                let items: Vec<_> = errors.iter().map(|e|
+                    files[e.module].diagnostic_json(&e.diagnostic)).collect();
+                (1, format!("[{}]", items.join(",")))
+            }
+        },
+        Err(error) => {
+            report_load(&error);
+            let sf = SourceFile::new(path, source);
+            let diagnostic = fastc_syntax::Diagnostic::new(Default::default(),
+                format!("module load failed: {error:?}"));
+            (1, sf.to_json(&[diagnostic]))
+        }
+    };
+    if versioned {
+        println!("{{\"schema_version\":1,\"status\":\"{}\",\"diagnostics\":{diagnostics}}}",
+            if status == 0 { "ok" } else { "source_error" });
+    } else {
+        println!("{diagnostics}");
+    }
+    Some(status)
 }
