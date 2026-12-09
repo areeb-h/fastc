@@ -31,6 +31,7 @@ pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
             }
         }
     }
+    let slot = |id: LocalId| if stack.contains(&id) { format!("stack_v{id}") } else { format!("f->v{id}") };
     let managed = f.locals.iter().any(|l| l.ty == Ty::Str || int_array(&l.ty));
     let mut out = String::from("#include \"scheduler.h\"\n#include <inttypes.h>\n#include <stdio.h>\n#include <stdlib.h>\n");
     if managed { out.push_str("#include \"fastc/rt.h\"\n"); }
@@ -63,12 +64,13 @@ pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
                 if *local >= f.locals.len() || value.ty != f.locals[*local].ty || initialized.contains(local) {
                     return None;
                 }
+                let dst = slot(*local);
                 if let HExprKind::Array(items) = &value.kind {
                     if !int_array(&value.ty) { return None; }
-                    writeln!(out, "    f->v{local} = fc_arr_new(&fc_t_int, {});", items.len()).ok()?;
+                    writeln!(out, "    {dst} = fc_arr_new(&fc_t_int, {});", items.len()).ok()?;
                     for item in items {
-                        let item = integer(item, &initialized)?;
-                        writeln!(out, "    {{ int64_t item = {item}; fc_arr_push(&f->v{local}, &item); }}").ok()?;
+                        let item = integer(item, &initialized, &slot)?;
+                        writeln!(out, "    {{ int64_t item = {item}; fc_arr_push(&{dst}, &item); }}").ok()?;
                     }
                     initialized.insert(*local);
                     continue;
@@ -79,22 +81,23 @@ pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
                         && initialized.contains(id) && !released.contains(id)
                         && f.locals.get(*id)?.ty == value.ty
                         && last_read.get(id) == Some(&statement) {
-                        writeln!(out, "    f->v{local} = f->v{id}; f->v{id} = NULL;").ok()?;
+                        let src = slot(*id);
+                        writeln!(out, "    {dst} = {src}; {src} = NULL;").ok()?;
                         released.insert(*id);
                         initialized.insert(*local);
                         continue;
                     }
                 }
                 let value = match &value.kind {
-                    HExprKind::Local(id) if int_array(&value.ty) && initialized.contains(id) && f.locals.get(*id)?.ty == value.ty => format!("fc_arr_retain(f->v{id})"),
+                    HExprKind::Local(id) if int_array(&value.ty) && initialized.contains(id) && f.locals.get(*id)?.ty == value.ty => format!("fc_arr_retain({})", slot(*id)),
                     HExprKind::Str(s) if value.ty == Ty::Str => {
                         let bytes = s.as_bytes().iter().map(|b| format!("\\{:03o}", b)).collect::<String>();
                         format!("fc_str_new(\"{bytes}\", {})", s.len())
                     }
-                    HExprKind::Local(id) if value.ty == Ty::Str && initialized.contains(id) && f.locals.get(*id)?.ty == Ty::Str => format!("fc_str_retain(f->v{id})"),
-                    _ => integer(value, &initialized)?,
+                    HExprKind::Local(id) if value.ty == Ty::Str && initialized.contains(id) && f.locals.get(*id)?.ty == Ty::Str => format!("fc_str_retain({})", slot(*id)),
+                    _ => integer(value, &initialized, &slot)?,
                 };
-                writeln!(out, "    f->v{local} = {value};").ok()?;
+                writeln!(out, "    {dst} = {value};").ok()?;
                 initialized.insert(*local);
             }
             HStmtKind::Expr(HExpr { kind: HExprKind::Call(id, args), ty: Ty::Unit }) if *id == timer => {
@@ -109,7 +112,8 @@ pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
                         ty if int_array(ty) => "fc_arr_release",
                         _ => continue,
                     };
-                    writeln!(out, "    {release}(f->v{id}); f->v{id} = NULL;").ok()?;
+                    let src = slot(id);
+                    writeln!(out, "    {release}({src}); {src} = NULL;").ok()?;
                     released.insert(id);
                 }
                 pc = pc.checked_add(1)?;
@@ -119,11 +123,12 @@ pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
                 let [arg] = args.as_slice() else { return None; };
                 if let HExprKind::Local(id) = &arg.kind {
                     if arg.ty == Ty::Str && initialized.contains(id) && f.locals.get(*id)?.ty == Ty::Str {
-                        writeln!(out, "    fwrite(f->v{id}->ptr, 1, f->v{id}->len, stdout); fputc('\\n', stdout);").ok()?;
+                        let src = slot(*id);
+                        writeln!(out, "    fwrite({src}->ptr, 1, {src}->len, stdout); fputc('\\n', stdout);").ok()?;
                         continue;
                     }
                 }
-                let value = integer(arg, &initialized)?;
+                let value = integer(arg, &initialized, &slot)?;
                 writeln!(out, "    printf(\"%\" PRId64 \"\\n\", {value});").ok()?;
             }
             HStmtKind::Return(None) => {}
@@ -137,30 +142,11 @@ pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
             ty if int_array(ty) => "fc_arr_release",
             _ => continue,
         };
-        writeln!(out, "    {release}(f->v{id}); f->v{id} = NULL;").ok()?;
+        let src = slot(*id);
+        writeln!(out, "    {release}({src}); {src} = NULL;").ok()?;
     }
     out.push_str("    if (!fc_task_finish(t)) abort();\n    return;\n    default: abort();\n    }\n}\n");
     writeln!(out, "void generated_init(fc_task *task, generated_frame *frame) {{\n    *frame = (generated_frame){{0}};\n    fc_task_init(task, frame, generated_step, {});\n}}", if managed { "generated_drop" } else { "NULL" }).ok()?;
-    // Rewrite only exact generated scalar field tokens, never prefixes of
-    // another local ID. String literals are emitted as octal bytes.
-    for id in &stack {
-        let field = format!("f->v{id}");
-        let name = format!("stack_v{id}");
-        let mut rewritten = String::new();
-        let mut rest = out.as_str();
-        while let Some(at) = rest.find(&field) {
-            let end = at + field.len();
-            rewritten.push_str(&rest[..at]);
-            if rest.as_bytes().get(end).is_some_and(u8::is_ascii_digit) {
-                rewritten.push_str(&field);
-            } else {
-                rewritten.push_str(&name);
-            }
-            rest = &rest[end..];
-        }
-        rewritten.push_str(rest);
-        out = rewritten;
-    }
     let mut declarations = String::new();
     for id in &stack {
         let ty = match &f.locals[*id].ty { Ty::Str => "FcStr *", ty if int_array(ty) => "FcArr *", _ => "int64_t" };
@@ -176,17 +162,17 @@ fn int_array(ty: &Ty) -> bool {
     matches!(ty, Ty::Array(t) if **t == Ty::Int)
 }
 
-fn integer(e: &HExpr, initialized: &std::collections::BTreeSet<LocalId>) -> Option<String> {
+fn integer(e: &HExpr, initialized: &std::collections::BTreeSet<LocalId>, slot: &impl Fn(LocalId) -> String) -> Option<String> {
     if e.ty != Ty::Int { return None; }
     match &e.kind {
         HExprKind::Int(i64::MIN) => Some("INT64_MIN".into()),
         HExprKind::Int(n) if *n < 0 => Some(format!("(-INT64_C({}))", n.unsigned_abs())),
         HExprKind::Int(n) => Some(format!("INT64_C({n})")),
-        HExprKind::Local(id) if initialized.contains(id) => Some(format!("f->v{id}")),
+        HExprKind::Local(id) if initialized.contains(id) => Some(slot(*id)),
         HExprKind::Builtin(Builtin::SumInt, args) => {
             let [HExpr { kind: HExprKind::Local(id), ty }] = args.as_slice() else { return None; };
             if !int_array(ty) || !initialized.contains(id) { return None; }
-            Some(format!("fc_arr_sum_int(f->v{id}, \"continuation\", 0)"))
+            Some(format!("fc_arr_sum_int({}, \"continuation\", 0)", slot(*id)))
         }
         _ => None,
     }
