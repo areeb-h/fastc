@@ -26,6 +26,15 @@ fn run_module_graph_and_invalidate_dependency() {
             assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
         }
     }
+    for command in ["check", "explain-c"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_fastc"))
+            .arg(command).arg(root.join("main.fc"))
+            .output().unwrap();
+        assert!(output.status.success(), "{:?}", output);
+        if command == "explain-c" {
+            assert!(String::from_utf8(output.stdout).unwrap().contains("fcmod_1_value_fn"));
+        }
+    }
     let binary = root.join("app");
     let output = Command::new(env!("CARGO_BIN_EXE_fastc"))
         .arg("build").arg(root.join("main.fc")).arg("-o").arg(&binary)
@@ -40,5 +49,12 @@ fn run_module_graph_and_invalidate_dependency() {
         .env("FASTC_CACHE", root.join("cache"))
         .output().unwrap();
     assert!(!output.status.success());
+    for command in ["check", "explain-c", "run"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_fastc"))
+            .arg(command).arg(root.join("main.fc"))
+            .env("FASTC_CACHE", root.join("cache"))
+            .output().unwrap();
+        assert!(!output.status.success(), "{command} accepted a private function");
+    }
     fs::remove_dir_all(root).unwrap();
 }
