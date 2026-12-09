@@ -34,7 +34,8 @@ pub fn plan(f: &HFn, suspends: impl Fn(usize) -> bool) -> Option<Vec<Boundary>> 
             Node::Expr(e) => match &e.kind {
                 HExprKind::Local(id) if !initialized.contains(id) || f.locals.get(*id).is_none_or(|local| local.ty != e.ty) => unsupported = true,
                 HExprKind::Call(id, _) if suspends(*id) => calls += 1,
-                HExprKind::CallParam(..) | HExprKind::Try(_) | HExprKind::Catch { .. }
+                HExprKind::Push(..) | HExprKind::Pop(..) | HExprKind::Remove(..)
+                | HExprKind::CallParam(..) | HExprKind::Try(_) | HExprKind::Catch { .. }
                 | HExprKind::Match { .. } | HExprKind::Inline { .. } | HExprKind::Each { .. }
                 | HExprKind::Lambda(_) => unsupported = true,
                 _ => {}
@@ -54,8 +55,8 @@ pub fn plan(f: &HFn, suspends: impl Fn(usize) -> bool) -> Option<Vec<Boundary>> 
                 frame_locals: initialized.iter().copied().collect(),
             });
         }
-        if let HStmtKind::Let { local, .. } = &stmt.kind {
-            if *local >= f.locals.len() || !initialized.insert(*local) { return None; }
+        if let HStmtKind::Let { local, value } = &stmt.kind {
+            if f.locals.get(*local).is_none_or(|binding| binding.ty != value.ty) || !initialized.insert(*local) { return None; }
         }
     }
     Some(boundaries)
