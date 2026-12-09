@@ -441,3 +441,8 @@ User-confirmed development baseline: d3023e8, 119 unit tests passed, one ignored
 Implement C6–C8 as a coherent prototype before expanding the source surface. Ordinary calls remain sequential by meaning; suspension does not imply spawning. Proposed syntax: parallel blocks and iteration, timeout scopes, race, typed durations, sleep, yield, channels, atomic and shared state. These are design candidates, not supported features.
 
 Research targets: zero mandatory coroutine overhead for direct functions, under 256 bytes of trivial task/frame storage, near-zero idle CPU and one million lightweight tasks subject to memory budget. Measure rather than promise these targets. Restore CI environment validation and establish main-branch checks before release; preserve full certification requirements and do not weaken gates to obtain green results.
+
+
+### M10.28 — Native continuation scheduler prototype
+
+Research-only C implementation in research/continuations, through d97df3f. Caller-provided bounded task array, explicit program counter, monotonic timer deadlines, cooperative dispatch and terminal frame destruction. Regression fixture covers overlapping timer waits, live frame values, cancellation before dispatch and repeated terminal operations. Run bash research/continuations/test.sh for GCC/Clang optimized and ASan/UBSan executions. Validation pending. C6–C8 remain incomplete: frames are manually authored, no Fastc lowering or runtime linkage, no typed failure cleanup, no waiting-task cancellation fixture, linear scans and periodic capped sleeps are prototype choices rather than scalable scheduler policy. No performance claims.
