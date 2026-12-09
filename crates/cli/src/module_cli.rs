@@ -161,21 +161,46 @@ fn build_cached_partitions(root: &str, entry: &str, mode: super::Mode, out: &Pat
 
 fn link_partitions(units: &[String], mode: super::Mode, out: &Path) -> Result<(), i32> {
     let report = |e: std::io::Error| { eprintln!("error: partition build: {e}"); 1 };
+    use super::executable_cache::{ObjectProbe, probe_partition_object, compile_partition_object};
+    let runtime_started = std::time::Instant::now();
     let mut objects = super::runtime_objects(mode).map_err(|e| { eprintln!("{e}"); 1 })?;
+    super::timing("partition_runtime_objects", runtime_started);
     let identity = super::executable_cache::runtime_identity(mode)?;
     let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(4);
     let started = std::time::Instant::now();
-    for batch in units.chunks(workers) {
-        let results = std::thread::scope(|scope| {
-            let handles: Vec<_> = batch.iter().map(|unit| {
-                let identity = &identity;
-                scope.spawn(move || super::executable_cache::partition_object_with_identity(unit, mode, identity))
-            }).collect();
-            handles.into_iter().map(|h| h.join().map_err(|_| 1).and_then(|r| r))
-                .collect::<Result<Vec<_>, i32>>()
-        })?;
-        objects.extend(results.into_iter().map(|(path, _)| path));
+    let probe_started = std::time::Instant::now();
+    let mut slots = vec![None; units.len()];
+    let mut misses = Vec::new();
+    for (index, unit) in units.iter().enumerate() {
+        match probe_partition_object(unit, &identity)? {
+            ObjectProbe::Hit(path) => slots[index] = Some(path),
+            ObjectProbe::Miss(job) => misses.push((index, unit, job)),
+        }
     }
+    super::timing("partition_object_probe", probe_started);
+    // Workers consume only misses. Preserve original link order regardless
+    // of completion order, and retain the locked cache recheck.
+    let queue = std::sync::Mutex::new(misses.into_iter());
+    let count = queue.lock().map_err(|_| 1)?.len().min(workers);
+    let compiled = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..count).map(|_| {
+            let queue = &queue;
+            scope.spawn(move || {
+                let mut done = Vec::new();
+                loop {
+                    let next = queue.lock().map_err(|_| 1)?.next();
+                    let Some((index, unit, job)) = next else { break };
+                    let (path, _) = compile_partition_object(unit, mode, job)?;
+                    done.push((index, path));
+                }
+                Ok::<_, i32>(done)
+            })
+        }).collect();
+        handles.into_iter().map(|h| h.join().map_err(|_| 1).and_then(|r| r))
+            .collect::<Result<Vec<_>, i32>>()
+    })?;
+    for (index, path) in compiled.into_iter().flatten() { slots[index] = Some(path); }
+    for slot in slots { objects.push(slot.ok_or(1)?); }
     super::timing("partition_objects", started);
     let parent = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     std::fs::create_dir_all(parent).map_err(report)?;
