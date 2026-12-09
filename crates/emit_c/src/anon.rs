@@ -137,9 +137,8 @@ impl Gen<'_> {
         }
         if self.anon.borrow().canonical {
             use fastc_check::visit::by_ref::{walk_block, Node};
-            // Include the entry signature: the wrapper is currently prepared
-            // even in units that do not own main.
-            for i in self.referenced_functions.iter().copied().chain(std::iter::once(prog.main)) {
+            // Entry wrapper types are registered only in its owning unit.
+            for i in self.referenced_functions.iter().copied() {
                 let f = &prog.fns[i];
                 collect(&f.ret, prog, &mut required);
                 for &p in &f.params { collect(&f.locals[p].ty, prog, &mut required); }
