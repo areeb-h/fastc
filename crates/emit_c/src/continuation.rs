@@ -2,30 +2,51 @@
 use fastc_check::{continuation_plan::plan, hir::*};
 use std::fmt::Write;
 
-/// Emit a single parameterless task with integer bindings, integer output,
+/// Emit a single parameterless task with integer and string bindings and output,
 /// and calls to a trusted timer marker taking a literal millisecond duration.
-/// The caller supplies the scheduler and owns the frame storage.
+/// The caller supplies zero-initialized frame storage and the scheduler.
+/// For managed frames it must register generated_drop as the task destructor.
 pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
     let boundaries = plan(f, |id| id == timer)?;
     if !f.params.is_empty() || boundaries.is_empty()
-        || f.locals.iter().any(|l| l.ty != Ty::Int) {
+        || f.locals.iter().any(|l| !matches!(l.ty, Ty::Int | Ty::Str)) {
         return None;
     }
+    let managed = f.locals.iter().any(|l| l.ty == Ty::Str);
     let mut out = String::from("#include \"scheduler.h\"\n#include <inttypes.h>\n#include <stdio.h>\n#include <stdlib.h>\n");
+    if managed { out.push_str("#include \"fastc/rt.h\"\n"); }
     out.push_str("typedef struct {\n    unsigned reserved;\n");
     for i in 0..f.locals.len() {
-        writeln!(out, "    int64_t v{i};").ok()?;
+        let ty = if f.locals[i].ty == Ty::Str { "FcStr *" } else { "int64_t" };
+        writeln!(out, "    {ty} v{i};").ok()?;
     }
-    out.push_str("} generated_frame;\nvoid generated_step(fc_task *t, uint64_t now) {\n    generated_frame *f = t->frame;\n    (void)f;\n    switch (t->pc) {\n    case 0:;\n");
+    out.push_str("} generated_frame;\n");
+    if managed {
+        out.push_str("void generated_drop(void *ptr) {\n    generated_frame *f = ptr;\n");
+        for (i, local) in f.locals.iter().enumerate().rev() {
+            if local.ty == Ty::Str {
+                writeln!(out, "    fc_str_release(f->v{i}); f->v{i} = NULL;").ok()?;
+            }
+        }
+        out.push_str("}\n");
+    }
+    out.push_str("void generated_step(fc_task *t, uint64_t now) {\n    generated_frame *f = t->frame;\n    (void)f;\n    switch (t->pc) {\n    case 0:;\n");
     let mut pc = 0u32;
     let mut initialized = std::collections::BTreeSet::new();
     for stmt in &f.body.stmts {
         match &stmt.kind {
             HStmtKind::Let { local, value } => {
-                if *local >= f.locals.len() || value.ty != Ty::Int || initialized.contains(local) {
+                if *local >= f.locals.len() || value.ty != f.locals[*local].ty || initialized.contains(local) {
                     return None;
                 }
-                let value = integer(value, &initialized)?;
+                let value = match &value.kind {
+                    HExprKind::Str(s) if value.ty == Ty::Str => {
+                        let bytes = s.as_bytes().iter().map(|b| format!("\\{:03o}", b)).collect::<String>();
+                        format!("fc_str_new(\"{bytes}\", {})", s.len())
+                    }
+                    HExprKind::Local(id) if value.ty == Ty::Str && initialized.contains(id) && f.locals.get(*id)?.ty == Ty::Str => format!("fc_str_retain(f->v{id})"),
+                    _ => integer(value, &initialized)?,
+                };
                 writeln!(out, "    f->v{local} = {value};").ok()?;
                 initialized.insert(*local);
             }
@@ -37,6 +58,12 @@ pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
             }
             HStmtKind::Expr(HExpr { kind: HExprKind::Builtin(Builtin::Print, args), ty: Ty::Unit }) => {
                 let [arg] = args.as_slice() else { return None; };
+                if let HExprKind::Local(id) = &arg.kind {
+                    if arg.ty == Ty::Str && initialized.contains(id) && f.locals.get(*id)?.ty == Ty::Str {
+                        writeln!(out, "    fwrite(f->v{id}->ptr, 1, f->v{id}->len, stdout); fputc('\\n', stdout);").ok()?;
+                        continue;
+                    }
+                }
                 let value = integer(arg, &initialized)?;
                 writeln!(out, "    printf(\"%\" PRId64 \"\\n\", {value});").ok()?;
             }
