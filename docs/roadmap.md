@@ -398,3 +398,7 @@ Typed-error partition fixture validated at 6d822a0: GCC and Clang module suites 
 ### M10.21 — Concrete specialization across partitions
 
 Canonical interface encoding validated at 763bb2b (106 unit tests). At be37796, concrete higher-order specializations with scalar and string captures passed the development gate (106), GCC and Clang module suites (10 each), and independent linking (one each): 128 successful executions. Template ownership is checked; specialization instance numbering remains graph-dependent. Exact generated-source cache keys remain authoritative. Do not substitute semantic interface keys for native cache keys until specialization dependencies, nominal layouts and execution contracts are fully represented. Full release certification remains pending.
+
+### M10.22 — Native type isolation
+
+Validated at `eaa2353` (136 successful development/native test executions, user-confirmed): stable module-derived nominal names, canonical anonymous ABI v2, selective transitive nominal emission, and signature-only external type dependencies. Exact generated C remains the native object cache authority. Private layout mutation regression added; validation pending. Absolute paths, graph-dependent specialization keys, error ordering, and persistent semantic invalidation remain open. Full release gate remains required.
