@@ -142,13 +142,16 @@ impl Gen<'_> {
             for i in self.referenced_functions.iter().copied().chain(std::iter::once(prog.main)) {
                 let f = &prog.fns[i];
                 collect(&f.ret, prog, &mut required);
-                for l in &f.locals { collect(&l.ty, prog, &mut required); }
+                for &p in &f.params { collect(&f.locals[p].ty, prog, &mut required); }
                 if let Some(es) = &f.errs {
                     for e in es { collect(e, prog, &mut required); }
                 }
-                walk_block(&f.body, &mut |n| {
-                    if let Node::Expr(e) = n { collect(&e.ty, prog, &mut required); }
-                });
+                if self.defined_functions.contains(&i) {
+                    for l in &f.locals { collect(&l.ty, prog, &mut required); }
+                    walk_block(&f.body, &mut |n| {
+                        if let Node::Expr(e) = n { collect(&e.ty, prog, &mut required); }
+                    });
+                }
             }
             for t in self.anon.borrow().list.iter().chain(self.ty_descs.keys()) {
                 collect(t, prog, &mut required);
