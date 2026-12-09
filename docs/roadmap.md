@@ -402,3 +402,7 @@ Canonical interface encoding validated at 763bb2b (106 unit tests). At be37796, 
 ### M10.22 — Native type isolation
 
 Validated at `eaa2353` (136 successful development/native test executions, user-confirmed): stable module-derived nominal names, canonical anonymous ABI v2, selective transitive nominal emission, and signature-only external type dependencies. Exact generated C remains the native object cache authority. Private layout mutation regression added; validation pending. Absolute paths, graph-dependent specialization keys, error ordering, and persistent semantic invalidation remain open. Full release gate remains required.
+
+### M10.23 — Advisory semantic invalidation
+
+Entry error isolation and private layout reuse validated at f656168 (108 development, 30 native integration and 2 independent linking executions across the baseline). Added checked-snapshot comparison by canonical module path, exact source and dependency topology, semantic interface equality, and conservative transitive propagation. Unknown interfaces always invalidate. This planner runs after whole-graph checking and is advisory only: it does not skip analysis, specialization or exact native cache verification. Regression validation pending. Next: efficient batched interface extraction and persistent snapshot design.
