@@ -118,16 +118,18 @@ fn emit(prog: &ModuleProgram) -> String {
 }
 
 fn partitions(prog: &ModuleProgram) -> Option<Vec<String>> {
-    let mut paths = std::collections::BTreeMap::new();
-    let mut owners = Vec::new();
-    for f in &prog.hir.fns {
-        let path = prog.paths.get(&f.name)?;
-        let next = paths.len();
-        owners.push(*paths.entry(path).or_insert(next));
-    }
+    let paths: std::collections::BTreeSet<_> = prog.paths.values().collect();
     if paths.len() < 2 { return None; }
+    // Keep small projects fine-grained; amortize native startup on larger graphs.
+    let group_size = if paths.len() <= 16 { 1 } else { 8 };
+    let groups: std::collections::BTreeMap<_, _> = paths.into_iter().enumerate()
+        .map(|(i, path)| (path, i / group_size)).collect();
+    let owners: Vec<_> = prog.hir.fns.iter().map(|f| {
+        prog.paths.get(&f.name).and_then(|path| groups.get(path)).copied()
+    }).collect::<Option<_>>()?;
+    let count = groups.len().div_ceil(group_size);
     fastc_emit_c::emit_partitions(&prog.hir, "<module graph>", super::emit_options(),
-        &prog.paths, &owners, paths.len())
+        &prog.paths, &owners, count)
 }
 
 fn link_partitions(units: &[String], mode: super::Mode, out: &Path) -> Result<(), i32> {
