@@ -24,6 +24,19 @@ fn fib(n: int) -> int = if n < 2 then n else fib(n - 1) + fib(n - 2)
 Status: **milestone 1** of [the design](docs/design.md). The compiler is
 written in Rust (`crates/`). The C runtime it links against is in `runtime/`.
 
+## Install locally
+
+From a checkout, with Rust/Cargo and GCC or Clang installed:
+
+```sh
+cargo install --path crates/cli --no-default-features --locked --force
+fastc --help
+```
+
+Ensure `$HOME/.cargo/bin` is on PATH. The production build ignores research optimization controls. From any directory, create `main.fc` containing `fn main() { print("Hello, Fastc!") }`, then run `fastc run main.fc` or `fastc build main.fc -o hello`. Compiled executables require a compatible target and system libraries, not the Fastc compiler. This is a source installation, not a published package or binary release.
+
+The [certified main baseline](docs/performance/main-baseline-2026-12-09.md) records the current internal performance comparison; the older cross-language timings below are historical.
+
 ## Use it
 
 ```sh
