@@ -183,7 +183,7 @@ hygiene() {
 benchmarks() {
     mkdir -p target/bench-check
     for f in bench/*.fc; do
-        FASTC_STRICT=1 cargo run --quiet -p fastc -- build "$f" -o "target/bench-check/$(basename "$f" .fc)"
+        FASTC_STRICT=1 cargo run --quiet -p fastc --no-default-features -- build "$f" -o "target/bench-check/$(basename "$f" .fc)"
     done
 }
 runtime_tests() {
