@@ -301,18 +301,36 @@ pub(super) fn partition_object(c: &str, mode: Mode) -> Result<(PathBuf, bool), i
     partition_object_with_identity(c, mode, &runtime_identity(mode)?)
 }
 
+#[cfg(test)]
 pub(super) fn partition_object_with_identity(c: &str, mode: Mode, identity: &[u8]) -> Result<(PathBuf, bool), i32> {
+    match probe_partition_object(c, identity)? {
+        ObjectProbe::Hit(path) => Ok((path, true)),
+        ObjectProbe::Miss(job) => compile_partition_object(c, mode, job),
+    }
+}
+
+pub(super) struct ObjectJob { entry: PathBuf, expected: Manifest }
+pub(super) enum ObjectProbe { Hit(PathBuf), Miss(ObjectJob) }
+
+pub(super) fn probe_partition_object(c: &str, identity: &[u8]) -> Result<ObjectProbe, i32> {
     let mut expected = Manifest::new(b"partition-object-v1");
     expected.field(b"native", identity);
     expected.field(b"source", c.as_bytes());
     let parent = cache_dir().join("partition-object-v1");
     let entry = parent.join(format!("{:016x}", hash_of(&expected.as_bytes())));
-    if let Some(path) = lookup(&entry, &expected).map_err(report)? { return Ok((path, true)); }
+    if let Some(path) = lookup(&entry, &expected).map_err(report)? { return Ok(ObjectProbe::Hit(path)); }
+    Ok(ObjectProbe::Miss(ObjectJob { entry, expected }))
+}
+
+pub(super) fn compile_partition_object(c: &str, mode: Mode, job: ObjectJob) -> Result<(PathBuf, bool), i32> {
+    let ObjectJob { entry, expected } = job;
+    let parent = entry.parent().ok_or_else(|| report(io::Error::other("missing object parent")))?;
     let _lock = build_lock::acquire(&entry).map_err(report)?;
     if let Some(path) = lookup(&entry, &expected).map_err(report)? { return Ok((path, true)); }
-    let stage = NativeStage::new(&parent).map_err(report)?;
+    let stage = NativeStage::new(parent).map_err(report)?;
     let source = stage.path.join("unit.c");
     super::write_atomic(&source, c.as_bytes()).map_err(report)?;
+    let started = std::time::Instant::now();
     let output = std::process::Command::new(cc()).args(cflags(mode))
         .arg("-I").arg(super::runtime_dir().join("include"))
         .arg("-c").arg(&source).arg("-o").arg(stage.path.join("artifact"))
@@ -321,6 +339,7 @@ pub(super) fn partition_object_with_identity(c: &str, mode: Mode, identity: &[u8
         eprintln!("{}", String::from_utf8_lossy(&output.stderr));
         return Err(1);
     }
+    super::timing("partition_native_compile", started);
     fs::remove_file(source).map_err(report)?;
     super::write_atomic(&stage.path.join("manifest"), expected.as_bytes()).map_err(report)?;
     fs::rename(&stage.path, &entry).map_err(report)?;
