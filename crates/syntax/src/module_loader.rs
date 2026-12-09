@@ -219,12 +219,22 @@ mod tests {
 pub fn changed_sources(previous: &LoadedGraph, previous_root: &Path,
     current: &LoadedGraph, current_root: &Path) -> Vec<bool> {
     let old: BTreeMap<_, _> = previous.modules.iter().filter_map(|m|
-        m.path.strip_prefix(previous_root).ok().map(|p| (p, m.source.as_str()))
+        m.path.strip_prefix(previous_root).ok().map(|p| (p, m))
     ).collect();
     current.modules.iter().map(|m| {
         m.path.strip_prefix(current_root).ok()
             .and_then(|p| old.get(p))
-            .is_none_or(|source| *source != m.source.as_str())
+            .is_none_or(|prior| {
+                prior.source != m.source ||
+                    prior.dependencies.len() != m.dependencies.len() ||
+                    prior.dependencies.iter().zip(&m.dependencies).any(|(&a, &b)| {
+                        let old_path = previous.modules.get(a)
+                            .and_then(|d| d.path.strip_prefix(previous_root).ok());
+                        let new_path = current.modules.get(b)
+                            .and_then(|d| d.path.strip_prefix(current_root).ok());
+                        old_path.is_none() || old_path != new_path
+                    })
+            })
     }).collect()
 }
 
@@ -242,6 +252,19 @@ mod snapshot_tests {
             }).collect(),
             order: (0..entries.len()).collect(),
         }
+    }
+
+    #[test]
+    fn resolved_dependency_changes_invalidate_unchanged_source() {
+        let mut old = graph(&[("/old/a.fc", ""), ("/old/b.fc", ""), ("/old/c.fc", "")]);
+        let mut new = graph(&[("/new/a.fc", ""), ("/new/c.fc", ""), ("/new/b.fc", "")]);
+        old.modules[0].dependencies = vec![1];
+        new.modules[0].dependencies = vec![2];
+        assert_eq!(changed_sources(&old, Path::new("/old"), &new, Path::new("/new")),
+            vec![false; 3]);
+        new.modules[0].dependencies = vec![1];
+        assert_eq!(changed_sources(&old, Path::new("/old"), &new, Path::new("/new")),
+            vec![true, false, false]);
     }
 
     #[test]
