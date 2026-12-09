@@ -57,6 +57,16 @@ V0 is blocked by remote runner failure; previous local oracle evidence is not ev
 
 Compare equivalent workloads against Go and Rust: clean and incremental build time, peak compiler RSS, runtime latency/throughput, CPU, allocation count, peak live bytes and executable size. Record toolchains, safety settings and workload. Targets are hypotheses, not claims of novelty or superiority.
 
+## Semantic storage and execution milestone
+
+The [semantic storage plan](research/semantic-storage.md) defines independent
+materialization, placement, ownership and encoding dimensions, with canonical
+fallback and an independent verifier. Stabilize virtual collections and fusion
+first; then local inline collections, borrowed views, unique ownership, narrow
+layouts, representation transitions and bounded regions. Each promotion has
+its own correctness and performance exit evidence. No experimental default
+changes until validation is restored. Modules remain an independent priority.
+
 ## What Helix taught, applied to all phases
 
 The full register, with Helix's evidence for each of its 35 recorded
