@@ -519,3 +519,33 @@ fn execution_lowering_preserves_direct_calls_and_recursive_suspension() {
     assert_eq!(modes[index("output")], ExecutionLowering::Direct);
     assert!(execution_lowering(&program, &[]).is_none());
 }
+
+
+/// Check explicit no-suspension contracts against the inferred fixed point.
+/// Indices are HIR-local; callers must bind contracts after name resolution.
+pub fn suspension_contract_violations(program: &HProgram, seeds: &[ExecutionEffects],
+    synchronous: &[bool]) -> Option<Vec<usize>> {
+    if synchronous.len() != program.fns.len() { return None; }
+    Some(execution_effects(program, seeds)?.iter().zip(synchronous).enumerate()
+        .filter_map(|(i, (effect, sync))| (*sync && effect.may_suspend).then_some(i))
+        .collect())
+}
+
+#[test]
+fn synchronous_contract_rejects_transitive_suspension_not_blocking() {
+    let src = "fn leaf() {}\nfn middle() { leaf() }\nfn output() { print(1) }\nfn main() { middle() }\n";
+    let (ast, errors) = fastc_syntax::parse(src);
+    assert!(errors.is_empty(), "{errors:?}");
+    let file = fastc_syntax::SourceFile::new("contract.fc", src.to_owned());
+    let program = crate::check(&ast, &file).unwrap();
+    let index = |name: &str| program.fns.iter().position(|f| f.name == name).unwrap();
+    let mut seeds = vec![ExecutionEffects::default(); program.fns.len()];
+    let mut sync = vec![false; program.fns.len()];
+    sync[index("middle")] = true;
+    sync[index("output")] = true;
+    assert!(suspension_contract_violations(&program, &seeds, &sync).unwrap().is_empty());
+    seeds[index("leaf")].may_suspend = true;
+    assert_eq!(suspension_contract_violations(&program, &seeds, &sync),
+        Some(vec![index("middle")]));
+    assert!(suspension_contract_violations(&program, &seeds, &[]).is_none());
+}
