@@ -45,3 +45,7 @@ durability. No new syntax or performance claims are accepted by this roadmap.
 
 Work in coherent implementation batches, with targeted validation and
 milestone acceptance evidence. Do not promote experiments on speculation.
+
+## Execution discipline
+
+Owner direction: continuation means implementation, not a plan-only turn. Batch related changes, commit on the research branch, document actual validation and blockers, and avoid requesting repeated approval. Milestones require executable acceptance evidence; documentation alone does not close them.
