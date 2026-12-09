@@ -73,10 +73,14 @@ fn resolve_driver(command: &str) -> io::Result<PathBuf> {
 }
 
 fn lookup(entry: &Path, expected: &Manifest) -> io::Result<Option<PathBuf>> {
-    if !validate_path(entry, true)? { return Ok(None); }
+    lookup_with(entry, expected, validate_path)
+}
+
+fn lookup_with(entry: &Path, expected: &Manifest, validate: impl Fn(&Path, bool) -> io::Result<bool>) -> io::Result<Option<PathBuf>> {
+    if !validate(entry, true)? { return Ok(None); }
     let path = entry.join("manifest");
     let bin = entry.join("artifact");
-    if !validate_path(&path, false)? || !validate_path(&bin, false)? {
+    if !validate(&path, false)? || !validate(&bin, false)? {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "incomplete executable cache entry"));
     }
     let mut stored = Vec::new();
@@ -407,7 +411,10 @@ pub(super) fn persist_semantic_snapshot(identity: &[u8], bytes: &[u8]) -> io::Re
 fn read_semantic_snapshot(parent: &Path, identity: &[u8], max: usize) -> io::Result<Option<Vec<u8>>> {
     let expected = semantic_snapshot_manifest(identity)?;
     let entry = parent.join(format!("{:016x}", hash_of(&expected.as_bytes())));
-    let Some(path) = lookup(&entry, &expected)? else { return Ok(None); };
+    #[cfg(unix)]
+    let owner = { use std::os::unix::fs::MetadataExt; fs::metadata(parent)?.uid() };
+    let Some(path) = lookup_with(&entry, &expected, |path, directory|
+        super::cache_paths::validate_under(parent, path, directory, #[cfg(unix)] owner))? else { return Ok(None); };
     let mut bytes = Vec::new();
     fs::File::open(path)?.take((max as u64).saturating_add(1)).read_to_end(&mut bytes)?;
     Ok((bytes.len() <= max).then_some(bytes))
