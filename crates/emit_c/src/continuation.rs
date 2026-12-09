@@ -5,7 +5,8 @@ use std::fmt::Write;
 /// Emit a single parameterless task with integer and string bindings and output,
 /// and calls to a trusted timer marker taking a literal millisecond duration.
 /// The caller supplies zero-initialized frame storage and the scheduler.
-/// For managed frames it must register generated_drop as the task destructor.
+/// For managed frames the caller must initialize the Fastc runtime before
+/// dispatch and register generated_drop as the task destructor.
 pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
     let boundaries = plan(f, |id| id == timer)?;
     if !f.params.is_empty() || boundaries.is_empty()
@@ -162,6 +163,7 @@ static void cancel_other(fc_task *t, uint64_t now) {
     assert(fc_task_finish(t));
 }
 int main(void) {
+    fc_rt_init(true);
     generated_frame frames[3] = {0};
     fc_task tasks[4];
     fc_task_init(&tasks[0], &frames[0], generated_step, generated_drop);
@@ -172,7 +174,7 @@ int main(void) {
     assert(fc_scheduler_run(tasks, 4));
     assert(tasks[0].state == FC_DONE && tasks[1].state == FC_CANCELLED);
     assert(fc_scheduler_run(tasks, 4));
-    return 0;
+    return fc_rt_finish(0);
 }
 "#);
         c
