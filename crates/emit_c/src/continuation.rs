@@ -91,6 +91,17 @@ mod tests {
         assert!(emit_timer_task(&checked_fixture(), 0).is_some());
     }
     #[test]
+    fn rejects_invalid_timer_and_unsupported_source() {
+        for body in ["timer_marker(-1)", "timer_marker(9223372036854775807)", "timer_marker(1 + 2)", "if true { timer_marker(1) }"] {
+            let src = format!("fn timer_marker(_ms: int) {{}}\nfn main() {{\n{body}\n}}\n");
+            let (ast, errors) = fastc_syntax::parse(&src);
+            assert!(errors.is_empty(), "{errors:?}");
+            let file = fastc_syntax::SourceFile::new("invalid_timer.fc", src.to_owned());
+            let program = fastc_check::check(&ast, &file).unwrap();
+            assert!(emit_timer_task(&program.fns[program.main], 0).is_none(), "{body}");
+        }
+    }
+    #[test]
     fn emits_resume_switch_and_preserves_integer() {
         let f = fixture();
         let c = emit_timer_task(&f, 1).unwrap();
@@ -114,11 +125,13 @@ mod tests {
         c.push_str("int main(void) { generated_frame frame = {0}; fc_task task; fc_task_init(&task, &frame, generated_step, NULL); return fc_scheduler_run(&task, 1) ? 0 : 1; }\n");
         std::fs::write(&source, c).unwrap();
         for cc in ["gcc", "clang"] {
-            let status = std::process::Command::new(cc).args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-I"]).arg(&root).arg(root.join("scheduler.c")).arg(&source).arg("-o").arg(&binary).status().unwrap();
+            for flags in [&["-O2"][..], &["-O0", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"][..]] {
+            let status = std::process::Command::new(cc).args(["-std=c11", "-Wall", "-Wextra", "-Werror"]).args(flags).arg("-I").arg(&root).arg(root.join("scheduler.c")).arg(&source).arg("-o").arg(&binary).status().unwrap();
             assert!(status.success());
             let output = std::process::Command::new(&binary).output().unwrap();
             assert!(output.status.success());
             assert_eq!(output.stdout, b"42\n");
+            }
         }
     }
 }
