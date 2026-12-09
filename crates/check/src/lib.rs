@@ -11,6 +11,7 @@
 //! of other languages' spellings, never a guess.
 
 pub mod analysis;
+pub mod route_pattern;
 pub mod effects;
 pub mod hir;
 pub mod symbolic;
