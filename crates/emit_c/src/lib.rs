@@ -26,6 +26,8 @@ mod own;
 mod place;
 mod record;
 mod stmt;
+#[cfg(test)]
+mod storage_verify;
 mod text;
 mod vector;
 
