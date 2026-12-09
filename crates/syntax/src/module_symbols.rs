@@ -136,6 +136,33 @@ pub fn lookup(
     Ok(id)
 }
 
+/// Project-relative identity independent of graph traversal and declaration order.
+/// This is not a content fingerprint or a globally unique package identity.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StableDefinitionKey {
+    pub module: std::path::PathBuf,
+    pub kind: DefinitionKind,
+    pub name: String,
+}
+
+pub fn stable_definition_key(
+    canonical_root: &std::path::Path,
+    graph: &LoadedGraph,
+    id: DefinitionId,
+) -> Option<StableDefinitionKey> {
+    let module = graph.modules.get(id.module)?;
+    let relative = module.path.strip_prefix(canonical_root).ok()?;
+    let name = match id.kind {
+        DefinitionKind::Function => &module.program.fns.get(id.index)?.name,
+        DefinitionKind::Type => &module.program.types.get(id.index)?.name,
+    };
+    Some(StableDefinitionKey {
+        module: relative.to_path_buf(),
+        kind: id.kind,
+        name: name.clone(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
