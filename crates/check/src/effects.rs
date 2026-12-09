@@ -1,7 +1,7 @@
 //! Syntactic may-effects, not a proof of purity or termination.
 //! All branches and deferred bodies are included conservatively.
 use crate::hir::*;
-use crate::visit::by_ref::{walk_stmt, Node};
+use crate::visit::by_ref::{walk_block, walk_stmt, Node};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -159,4 +159,112 @@ mod tests {
         assert!(e.may_allocate && e.may_fail && e.may_output && e.control);
         assert!(!e.unknown_call);
     }
+}
+
+// Function-level facts deliberately exclude local IDs: they are scoped to
+// their owning function. These are may-effects, not purity certificates.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FunctionEffects {
+    pub may_allocate: bool,
+    pub may_fail: bool,
+    pub may_output: bool,
+    pub unknown_call: bool,
+    pub may_not_return: bool,
+}
+
+impl FunctionEffects {
+    fn merge(&mut self, other: Self) -> bool {
+        let before = *self;
+        self.may_allocate |= other.may_allocate;
+        self.may_fail |= other.may_fail;
+        self.may_output |= other.may_output;
+        self.unknown_call |= other.unknown_call;
+        self.may_not_return |= other.may_not_return;
+        *self != before
+    }
+
+    fn unknown() -> Self {
+        Self { may_allocate: true, may_fail: true, may_output: true, unknown_call: true, may_not_return: true }
+    }
+}
+
+/// Conservative transitive effects in HIR function-index order.
+/// Direct calls conservatively retain possible stack failure and divergence.
+/// No optimization is authorized by these facts alone.
+pub fn function_effects(program: &HProgram) -> Vec<FunctionEffects> {
+    let n = program.fns.len();
+    let mut facts = vec![FunctionEffects::default(); n];
+    let mut callers = vec![Vec::new(); n];
+    for (i, function) in program.fns.iter().enumerate() {
+        let mut local = Effects::default();
+        let mut edges = BTreeSet::new();
+        let mut may_not_return = false;
+        walk_block(&function.body, &mut |node| match node {
+            Node::Expr(e) => {
+                if let HExprKind::Call(target, _) = &e.kind {
+                    edges.insert(*target);
+                    local.may_fail = true;
+                    may_not_return = true;
+                } else {
+                    local.expr(e);
+                }
+            }
+            Node::Stmt(s) => {
+                if matches!(&s.kind, HStmtKind::While { .. }) { may_not_return = true; }
+                local.stmt(s);
+            }
+        });
+        facts[i] = FunctionEffects {
+            may_allocate: local.may_allocate,
+            may_fail: local.may_fail || function.errs.is_some(),
+            may_output: local.may_output,
+            unknown_call: local.unknown_call,
+            may_not_return: may_not_return || local.unknown_call,
+        };
+        for target in edges {
+            if target < n { callers[target].push(i); }
+            else { facts[i].merge(FunctionEffects::unknown()); }
+        }
+    }
+    propagate(&mut facts, &callers);
+    facts
+}
+
+fn propagate(facts: &mut [FunctionEffects], callers: &[Vec<usize>]) {
+    use std::collections::VecDeque;
+    let mut queue: VecDeque<usize> = (0..facts.len()).collect();
+    let mut queued = vec![true; facts.len()];
+    while let Some(i) = queue.pop_front() {
+        queued[i] = false;
+        let fact = facts[i];
+        for &caller in &callers[i] {
+            if facts[caller].merge(fact) && !queued[caller] {
+                queued[caller] = true;
+                queue.push_back(caller);
+            }
+        }
+    }
+}
+
+#[test]
+fn transitive_effects_follow_calls_without_merging_local_ids() {
+    let src = "fn leaf() { print(1) }\nfn middle() { leaf() }\nfn main() { middle() }\nfn identity(x: int) -> int = x\n";
+    let (ast, errors) = fastc_syntax::parse(src);
+    assert!(errors.is_empty(), "{errors:?}");
+    let file = fastc_syntax::SourceFile::new("effects.fc", src.to_owned());
+    let program = crate::check(&ast, &file).unwrap();
+    let facts = function_effects(&program);
+    assert!(facts[program.main].may_output);
+    assert!(facts[program.main].may_allocate);
+    assert!(!facts[program.main].unknown_call);
+    let id = program.fns.iter().position(|f| f.name == "identity").unwrap();
+    assert_eq!(facts[id], FunctionEffects::default());
+}
+
+#[test]
+fn effect_worklist_converges_on_cycles() {
+    let mut facts = vec![FunctionEffects::default(); 3];
+    facts[2].may_output = true;
+    propagate(&mut facts, &[vec![1], vec![0, 2], vec![1]]);
+    assert!(facts.iter().all(|f| f.may_output));
 }

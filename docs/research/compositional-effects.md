@@ -1,0 +1,3 @@
+# Compositional effects
+
+Function-indexed may-effect summaries propagate allocation, failure, output, unknown calls and possible nonreturn over reverse direct-call edges. Each boolean only grows, so propagation is deterministic and bounded by five changes per function. Direct calls retain possible stack failure and nonreturn conservatively; unknown targets get all flags. Local IDs never cross function boundaries. Existing syntactic effect API is unchanged. This is an experimental analysis, not a complete resource or purity proof: implicit runtime allocation, termination and HIR traversal bounds need further audit before any optimization consumes negative facts. No lowering changes. Local tests pending.
