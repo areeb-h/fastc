@@ -283,6 +283,11 @@ fn cmd_check(args: &[String]) -> i32 {
             return code;
         }
     };
+    if json == CheckOutput::Human {
+        if let Some(result) = module_cli::automatic_frontend(&path, &src) {
+            return result.map_or_else(|code| code, |_| 0);
+        }
+    }
     let sf = SourceFile::new(path, src);
     let diags = match front_end(&sf) {
         Ok(_) => Vec::new(),
@@ -340,6 +345,12 @@ fn cmd_explain(args: &[String]) -> i32 {
         Ok(x) => x,
         Err(code) => return code,
     };
+    if let Some(result) = module_cli::automatic(&path, &src) {
+        return match result {
+            Ok(c) => { print!("{c}"); 0 }
+            Err(code) => code,
+        };
+    }
     let sf = SourceFile::new(path.clone(), src);
     match front_end(&sf) {
         Ok(prog) => {
