@@ -168,6 +168,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stable_keys_survive_graph_and_declaration_reordering() {
+        use crate::{module_loader::LoadedModule, parser::parse_module};
+        use std::path::Path;
+        let make = |path: &str, source: &str| {
+            let (program, declarations, diagnostics) = parse_module(source);
+            assert!(diagnostics.is_empty());
+            LoadedModule {
+                path: path.into(), source: source.into(), program, declarations,
+                dependencies: Vec::new(),
+            }
+        };
+        let a = LoadedGraph {
+            modules: vec![make("/project/main.fc", "fn main() {}"),
+                make("/project/math.fc", "export fn square(n: int) -> int = n * n")],
+            order: vec![1, 0],
+        };
+        let b = LoadedGraph {
+            modules: vec![make("/project/math.fc", "fn other() -> int = 0\nexport fn square(n: int) -> int = n * n"),
+                make("/project/main.fc", "fn main() {}")],
+            order: vec![0, 1],
+        };
+        let key = |g: &LoadedGraph, module, index| stable_definition_key(
+            Path::new("/project"), g, DefinitionId { module, index, kind: DefinitionKind::Function });
+        assert_eq!(key(&a, 1, 0), key(&b, 0, 1));
+        assert_eq!(key(&a, 1, 0).unwrap().module, Path::new("math.fc"));
+        assert_eq!(key(&a, 1, 0).unwrap().name, "square");
+        assert!(key(&a, 1, 9).is_none());
+        assert!(key(&a, 9, 0).is_none());
+    }
+
+    #[test]
     fn lookup_preserves_identity_and_visibility() {
         let mut a = ModuleSymbols::default();
         let mut b = ModuleSymbols::default();
