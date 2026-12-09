@@ -1,0 +1,27 @@
+use std::process::Command;
+
+#[test]
+fn invalid_optimization_policy_fails_before_source_lookup() {
+    let flags = [
+        "FASTC_SYMBOLIC", "FASTC_PREDICATE", "FASTC_SIMD",
+        "FASTC_SIMD_WIDE", "FASTC_SIMD_MAX", "FASTC_SIMD_MASK",
+        "FASTC_SIMD_UNROLL", "FASTC_SIMD_NARROW", "FASTC_SIMD_DIRECT_TUNE",
+        "FASTC_PIPELINE_LAYOUT", "FASTC_OWNERSHIP_TRANSFER", "FASTC_STRING_MATCH",
+    ];
+    for flag in flags {
+        for (profile, value) in [("auto", ""), ("auto", "invalid"), ("canonical", "1")] {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastc"));
+            for name in flags {
+                cmd.env_remove(name);
+            }
+            let output = cmd.env("FASTC_OPT_PROFILE", profile)
+                .env(flag, value)
+                .env("FASTC_STRICT", "0")
+                .args(["build", "nonexistent-policy-test-source.fc"])
+                .output().unwrap();
+            assert_eq!(output.status.code(), Some(2), "{flag} {profile} {value}");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(stderr.contains(flag), "{stderr}");
+        }
+    }
+}
