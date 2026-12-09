@@ -218,6 +218,39 @@ pub fn scalar_exports(graph: &LoadedGraph, program: &HProgram, module: usize)
 }
 
 
+/// Checked function interface, graph-local until nominal identities are encoded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FunctionExport {
+    pub name: String,
+    pub params: Vec<Ty>,
+    pub ret: Ty,
+    pub errors: Option<Vec<Ty>>,
+    pub execution: crate::effects::ExecutionEffects,
+}
+
+/// Function exports only; reject type exports and unspecialized callable parameters.
+pub fn function_exports(graph: &LoadedGraph, program: &HProgram, module: usize,
+    seeds: &[crate::effects::ExecutionEffects]) -> Option<Vec<FunctionExport>> {
+    let tables = module_symbols::resolve(graph).ok()?;
+    let indices = ModuleIndices::new(graph, 1)?;
+    let facts = crate::effects::execution_effects(program, seeds)?;
+    let mut exports = Vec::new();
+    for (name, id) in &tables.get(module)?.exports {
+        if id.kind != DefinitionKind::Function { return None; }
+        let index = indices.index(*id)?;
+        let f = program.fns.get(index)?;
+        if f.is_generic() { return None; }
+        let params = f.params.iter().map(|&p| f.locals.get(p).map(|l| l.ty.clone()))
+            .collect::<Option<Vec<_>>>()?;
+        exports.push(FunctionExport {
+            name: name.clone(), params, ret: f.ret.clone(), errors: f.errs.clone(),
+            execution: *facts.get(index)?,
+        });
+    }
+    exports.sort_by(|a, b| a.name.cmp(&b.name));
+    Some(exports)
+}
+
 /// Experimental scalar interface with execution contracts. These are inferred
 /// body facts, not yet stable public ABI promises or cache keys.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -273,6 +306,19 @@ mod scalar_interface_tests {
         let g = graph("export fn value() -> str = \"hello\"\nfn main() {}\n");
         let p = check_modules(&g).unwrap();
         assert!(scalar_exports(&g, &p, 0).is_none());
+    }
+
+    #[test]
+    fn function_interface_includes_owned_values_and_errors() {
+        let g = graph("type Bad(text: str)\nexport fn parse(s: str) -> int ! Bad {\n n = s.to_int() catch return Bad(text: s)\n n\n}\nexport fn echo(xs: [str]) -> [str] = xs\nfn main() {}\n");
+        let p = check_modules(&g).unwrap();
+        let exports = function_exports(&g, &p, 0, &vec![Default::default(); p.fns.len()]).unwrap();
+        assert_eq!(exports.len(), 2);
+        assert_eq!(exports[0].name, "echo");
+        assert_eq!(exports[0].ret, Ty::Array(Box::new(Ty::Str)));
+        assert_eq!(exports[1].params, vec![Ty::Str]);
+        assert_eq!(exports[1].ret, Ty::Int);
+        assert!(matches!(exports[1].errors.as_deref(), Some([Ty::Record(_)])));
     }
 
     #[test]
