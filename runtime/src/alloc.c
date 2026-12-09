@@ -110,7 +110,24 @@ static void *heap_fn(void *ctx, void *old, usize old_size, usize new_size) {
 }
 #endif
 
+#ifdef FC_RESEARCH_ALLOC_WORK
+/* Single-threaded diagnostic only: requested work, not physical copies. */
+static usize work_calls, work_old, work_new;
+static void work_report(void) {
+    fprintf(stderr, "alloc_work calls=%zu old_bytes=%zu new_bytes=%zu\n",
+            work_calls, work_old, work_new);
+}
+static void *work_heap(void *ctx, void *old, usize old_size, usize new_size) {
+    if (!work_calls && atexit(work_report) != 0) abort();
+    if (__builtin_add_overflow(work_calls, (usize)1, &work_calls) ||
+        __builtin_add_overflow(work_old, old ? old_size : 0, &work_old) ||
+        __builtin_add_overflow(work_new, new_size, &work_new)) abort();
+    return heap_fn(ctx, old, old_size, new_size);
+}
+const FcAlloc fc_heap = { work_heap, NULL };
+#else
 const FcAlloc fc_heap = { heap_fn, NULL };
+#endif
 
 void *fc_alloc(FcAlloc a, usize size) {
     if (size == 0) return NULL;
