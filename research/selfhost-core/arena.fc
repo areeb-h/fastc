@@ -1,0 +1,24 @@
+# Research-only compact expression storage; no new language syntax.
+type ExprId(index: int)
+type Expr = Literal(value: int) | Add(left: ExprId, right: ExprId)
+type ArenaError = InvalidNode | NodeBudget
+type EvalError = BadGraph | Overflow
+
+# Validate backward-only edges before evaluation. IDs are arena-local;
+# nominal type alone does not prove provenance.
+fn valid_child(id: ExprId, bound: int) -> bool = id.index >= 0 and id.index < bound
+
+fn validate(nodes: [Expr], limit: int) -> int ! ArenaError {
+    if limit < 0 or nodes.count() > limit { return NodeBudget }
+    for i in 0..nodes.count() {
+        match nodes[i] {
+            Literal(value: _) => {}
+            Add(left, right) => {
+                if not valid_child(left, i) or not valid_child(right, i) { return InvalidNode }
+            }
+        }
+    }
+    return nodes.count()
+}
+
+fn main() {}
