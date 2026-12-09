@@ -17,6 +17,9 @@ const FcType fc_t_u32 = { .kind = FC_T_FIXED, .size = 4 };
 const FcType fc_t_u64 = { .kind = FC_T_FIXED, .size = 8 };
 
 FcAlloc fc_rt_al;
+#ifdef FC_OWNERSHIP_METRICS
+FcOwnershipMetrics fc_ownership_metrics;
+#endif
 static FcTracker tracker;
 static bool debug_mode;
 
@@ -179,6 +182,7 @@ void fc_arr_unique_slow(FcArr **slot) {
         for (usize i = 0; i < c->len; i++) fc_val_retain(c->et, (char *)c->data + i * es);
     a->h.rc--;
     *slot = c;
+    FC_OWN_COUNT(array_clones);
 }
 
 void fc_bounds_panic(const FcArr *a, i64 index, const char *f, int l) {
