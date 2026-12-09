@@ -14,7 +14,7 @@ fn environment_field(m: &mut Manifest, name: &str, value: Option<&std::ffi::OsSt
 }
 
 fn manifest(c: &str, mode: Mode) -> Manifest {
-    let mut m = Manifest::new(b"native-executable-v6");
+    let mut m = Manifest::new(b"native-executable-v7");
     m.field(b"generated-c", c.as_bytes());
     m.field(b"driver-command", cc().as_bytes());
     for name in ["PATH", "CPATH", "C_INCLUDE_PATH", "LIBRARY_PATH",
@@ -105,7 +105,21 @@ pub(super) fn get_or_build(c: &str, mode: Mode) -> Result<PathBuf, i32> {
         return Err(report(io::Error::other("native compiler version query failed")));
     }
     driver_version(&mut expected, &version.stdout, &version.stderr);
-    let parent = cache_dir().join("bin-v6");
+    #[cfg(unix)]
+    for tool in ["as", "ld"] {
+        let output = std::process::Command::new(cc())
+            .arg(format!("-print-prog-name={tool}")).output().map_err(report)?;
+        if !output.status.success() {
+            return Err(report(io::Error::other("native compiler tool query failed")));
+        }
+        use std::os::unix::ffi::OsStrExt;
+        let name = output.stdout.strip_suffix(b"\n").unwrap_or(&output.stdout);
+        let name = std::ffi::OsStr::from_bytes(name);
+        let name = name.to_str().ok_or_else(|| report(io::Error::other("non-UTF-8 native tool path")))?;
+        expected.field(b"native-tool", tool.as_bytes());
+        driver_metadata(&mut expected, &resolve_driver(name).map_err(report)?).map_err(report)?;
+    }
+    let parent = cache_dir().join("bin-v7");
     let entry = parent.join(format!("{:016x}", hash_of(&expected.as_bytes())));
     if let Some(bin) = lookup(&entry, &expected).map_err(report)? { return Ok(bin); }
     let _lock = build_lock::acquire(&entry).map_err(report)?;
