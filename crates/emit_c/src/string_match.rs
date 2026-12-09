@@ -103,6 +103,7 @@ pub(crate) fn read_only_summaries(program: &HProgram) -> Vec<bool> {
     resolve_views(&contracts)
 }
 
+#[cfg(test)]
 pub(crate) fn read_only_chain(program: &HProgram, index: usize) -> bool {
     read_only_summaries(program).get(index).copied().unwrap_or(false)
 }
