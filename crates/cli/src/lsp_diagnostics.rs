@@ -27,7 +27,7 @@ pub fn project(source: &str, diagnostics: &[Diagnostic]) -> Option<Vec<Json>> {
             let mut end = 2048;
             while !message.is_char_boundary(end) { end -= 1; }
             message.truncate(end);
-            message.push_str("…");
+            message.push('…');
         }
         Some(object([
             ("range", object([("start", position(start)), ("end", position(end))])),
@@ -138,4 +138,20 @@ fn workspace_analysis_uses_unsaved_source() {
     let syntax = analyze(&workspace, &docs, &entry).unwrap();
     assert_eq!(syntax.len(), 1);
     assert!(!syntax[0].1.is_empty());
+}
+
+#[test]
+fn publication_limits_preserve_unicode_and_report_omissions() {
+    use fastc_syntax::Span;
+    let message = format!("a{}", "😀".repeat(1024));
+    let diagnostics: Vec<_> = (0..300).map(|_| Diagnostic::new(Span::new(0, 0), message.clone())).collect();
+    let result = project("", &diagnostics).unwrap();
+    assert_eq!(result.len(), 257);
+    let Json::Object(first) = &result[0] else { panic!("expected diagnostic") };
+    let Json::String(message) = &first["message"] else { panic!("expected message") };
+    assert!(message.ends_with('…'));
+    assert!(message.len() <= 2051);
+    let Json::Object(last) = &result[256] else { panic!("expected omission warning") };
+    assert_eq!(last["severity"], Json::Number("2".into()));
+    assert!(super::protocol_json::encode(&notification("file:///a.fc", 1, result), 16 * 1024 * 1024, 262144).is_ok());
 }
