@@ -8,6 +8,8 @@ mod terminal;
 mod example_cli;
 mod symbols_cli;
 mod editor_cli;
+#[cfg(test)]
+mod protocol_frame;
 mod docs_cli;
 mod executable_cache;
 #[cfg(test)]
