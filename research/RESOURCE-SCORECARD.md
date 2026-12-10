@@ -91,3 +91,7 @@ Build the rounding examples with the release Fastc compiler and GCC -O3. Run eac
 ### RO1.1 measured follow-up
 
 Release build succeeded (8.50 s incremental); checksum -1920912. Stripped bytes 22736 -> 14544 (36.03% reduction), C 14472. size text 15132 -> 7300, data 776 -> 736, bss unchanged 144. Generic formatter absent from reported largest symbols. Post-change CPU/RSS pending. Full validation pending: err_records expects named-only construction; identical failure reproduced at pre-RO1 c2a54b4. Pre-RO1 generated oracle passed 4896 comparisons in 613.37 s; golden integration suite 31 passed, 1 failed. Do not attribute this baseline failure to RO1.1. Resolve constructor contract and add targeted tests. Use focused tests during development, full gate at integration/release and after high-risk cross-cutting changes.
+
+### Automated resource checkpoint — 2026-12-10
+
+At 8d44be9, user local WSL2 run (GCC 13.3.0, CPython 3.12.3), nine interleaved samples, all checksums matched. Median ms: Fastc 27.30958, C 27.07054, Python 1576.187445. Peak RSS KiB (single measurement): 1640, 1640, 10560. User seconds: 0.02, 0.02, 1.68. Native binary bytes Fastc/C 17464/15968; stripped 14544/14472. Fastc program build 0.154653295 s; incremental release compiler build 7.94 s. EA14 scalar automation validated. Hardware counters after optimization, repeated RSS, broader workloads and EA15 thresholds remain pending. These results are workload-specific, not universal language rankings.
