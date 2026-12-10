@@ -64,6 +64,26 @@ mod tests {
     }
 
     #[test]
+    fn concise_control_flow_parses() {
+        for src in [
+            "fn main() {\nif true then print(1)\nprint(2)\n}\n",
+            "fn main() {\nif true then print(1)\nelse print(2)\n}\n",
+            "fn main() {\nif true then print(1)\nelse {\nprint(2)\nprint(3)\n}\n}\n",
+            "fn main() {\nif true {\nprint(1)\nprint(2)\n}\nelse print(3)\n}\n",
+            "fn main() {\nfor x in [1, 2] do\nprint(x)\nwhile false do break\n}\n",
+            "fn main() {\nx: int? = 1\nif let y = x then print(y)\nelse print(0)\n}\n",
+            "fn main() {\nif true then if false then print(1) else print(2)\nprint(3)\n}\n",
+            "fn f(x: bool) -> int {\nif x then 1 else 2\n}\n",
+        ] {
+            let (_, diags) = parse(src);
+            assert!(diags.is_empty(), "{src}: {diags:?}");
+            let formatted = fmt::format(src);
+            assert_eq!(toks(src), toks(&formatted));
+            assert_eq!(fmt::format(&formatted), formatted);
+        }
+    }
+
+    #[test]
     fn chained_comparison_is_an_error() {
         let (_, diags) = parse("fn main() {\n    x = 1 < 2 < 3\n}\n");
         assert!(diags.iter().any(|d| d.message.contains("chained")), "{diags:?}");
