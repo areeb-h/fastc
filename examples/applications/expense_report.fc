@@ -6,7 +6,5 @@ fn main() {
     for expense in expenses {
         totals[expense.category] = (totals.get(expense.category) catch 0) + expense.amount
     }
-    for (category, amount) in totals.pairs().sort_by(p => p.0) {
-        print(category, amount)
-    }
+    for (category, amount) in totals.pairs().sort_by(p => p.0) do print(category, amount)
 }
