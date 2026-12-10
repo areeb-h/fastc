@@ -83,7 +83,9 @@ impl Effects {
                 crate::hir::Builtin::SumInt | crate::hir::Builtin::SumFloat |
                 crate::hir::Builtin::IntToFloat | crate::hir::Builtin::FloatToInt |
                 crate::hir::Builtin::IntAbs | crate::hir::Builtin::FloatAbs |
-                crate::hir::Builtin::Sqrt | crate::hir::Builtin::IntTo |
+                crate::hir::Builtin::Sqrt | crate::hir::Builtin::Trunc |
+                crate::hir::Builtin::Ceil | crate::hir::Builtin::Floor |
+                crate::hir::Builtin::Round | crate::hir::Builtin::IntTo |
                 crate::hir::Builtin::Panic => self.may_fail = true,
                 crate::hir::Builtin::Enumerate | crate::hir::Builtin::Take |
                 crate::hir::Builtin::Map(_) | crate::hir::Builtin::Text(_) => {
