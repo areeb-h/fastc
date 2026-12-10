@@ -6,7 +6,18 @@ fn scalar(t: &Ty) -> bool {
         Ty::Int | Ty::Fixed(_) | Ty::Float | Ty::Bool | Ty::Unit => true,
         Ty::Tuple(items) => items.iter().all(scalar),
         Ty::Opt(inner) => scalar(inner),
-        Ty::Record(r) => !r.drop,
+        Ty::Record(r) | Ty::Sum(r) => !r.drop,
+        _ => false,
+    }
+}
+
+fn pattern(p: &HPat) -> bool {
+    match p {
+        HPat::Wild | HPat::Bind(_) | HPat::Int(_) | HPat::Range { .. }
+        | HPat::Bool(_) | HPat::None => true,
+        HPat::Some(inner) => pattern(inner),
+        HPat::Variant { fields, .. } => fields.iter().all(|(_, p)| pattern(p)),
+        HPat::Or(items) => items.iter().all(pattern),
         _ => false,
     }
 }
@@ -25,6 +36,15 @@ fn expr(e: &HExpr, calls: &mut Vec<usize>) -> bool {
         Record { spread, fields } => spread.as_ref().is_none_or(|e| expr(e, calls))
             && fields.iter().all(|(_, e)| expr(e, calls)),
         Field(base, _) => expr(base, calls),
+        Variant { fields, .. } => fields.iter().all(|(_, e)| expr(e, calls)),
+        Match { scrut, arms } => expr(scrut, calls) && arms.iter().all(|arm| {
+            pattern(&arm.pat)
+                && arm.guard.as_ref().is_none_or(|e| expr(e, calls))
+                && match &arm.body {
+                    HArmBody::Expr(e) => expr(e, calls),
+                    HArmBody::Block(_) => false,
+                }
+        }),
         IfElse(a, b, c) => expr(a, calls) && expr(b, calls) && expr(c, calls),
         Call(index, args) => { calls.push(*index); args.iter().all(|e| expr(e, calls)) },
         Builtin(b, args) => {
