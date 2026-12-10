@@ -192,10 +192,10 @@ impl Gen<'_> {
             self.define(n, &anon, &mut done_user, &mut done_anon, &mut out);
         }
         for t in &users {
-            let _ = writeln!(out, "static const FcType {0}_ty;\nstatic const __attribute__((unused)) {0}_t {0}_zero = {{ 0 }};", t.name);
+            let _ = writeln!(out, "static const __attribute__((unused)) FcType {0}_ty;\nstatic const __attribute__((unused)) {0}_t {0}_zero = {{ 0 }};", t.name);
         }
         for t in anon.iter().filter(|t| !matches!(t, Ty::Fail(..))) {
-            let _ = writeln!(out, "static const FcType {0}_ty;\nstatic const __attribute__((unused)) {0}_t {0}_zero = {{ 0 }};", self.anon(t));
+            let _ = writeln!(out, "static const __attribute__((unused)) FcType {0}_ty;\nstatic const __attribute__((unused)) {0}_t {0}_zero = {{ 0 }};", self.anon(t));
         }
         // Release and retain call each other's, in any order.
         let names = users.iter().map(|t| t.name.clone()).chain(anon.iter().filter(|t| !matches!(t, Ty::Fail(..))).map(|t| self.anon(t)));
@@ -292,7 +292,7 @@ impl Gen<'_> {
                 let _ = writeln!(self.statics, "static const FcField {n}_fields[] = {{ {} }};", fields.join(", "));
                 let _ = writeln!(
                     self.statics,
-                    "static const FcType {n}_ty = {{ .kind = FC_T_REC, .nfields = {}, .fields = {n}_fields, .name = NULL, .size = sizeof({n}_t), .drop = {} }};",
+                    "static const __attribute__((unused)) FcType {n}_ty = {{ .kind = FC_T_REC, .nfields = {}, .fields = {n}_fields, .name = NULL, .size = sizeof({n}_t), .drop = {} }};",
                     ts.len(),
                     t.needs_drop()
                 );
@@ -318,7 +318,7 @@ impl Gen<'_> {
         let _ = writeln!(self.statics, "static const FcVariant {n}_variants[] = {{ {variants} }};");
         let _ = writeln!(
             self.statics,
-            "static const FcType {n}_ty = {{ .kind = FC_T_SUM, .nvariants = {nvariants}, .variants = {n}_variants, .name = {}, .size = sizeof({n}_t), .drop = {} }};",
+            "static const __attribute__((unused)) FcType {n}_ty = {{ .kind = FC_T_SUM, .nvariants = {nvariants}, .variants = {n}_variants, .name = {}, .size = sizeof({n}_t), .drop = {} }};",
             c_str(&t.name()),
             t.needs_drop()
         );
