@@ -68,6 +68,11 @@
           "type": "boolean",
           "default": true,
           "description": "Show compiler diagnostics for saved Fastc files."
+        },
+        "fastc.liveDiagnostics": {
+          "type": "boolean",
+          "default": false,
+          "description": "Check unsaved entry buffers using a compiler supporting check-buffer. Imported files are read from disk."
         }
       }
     },
