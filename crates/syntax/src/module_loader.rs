@@ -39,7 +39,12 @@ fn canonical(path: &Path) -> Result<PathBuf, LoadError> {
     fs::canonicalize(path).map_err(|error| LoadError::Io { path: path.into(), error })
 }
 
-fn read_module(path: PathBuf, remaining: &mut usize) -> Result<LoadedModule, LoadError> {
+fn read_module(path: PathBuf, remaining: &mut usize, overlays: &BTreeMap<PathBuf, String>) -> Result<LoadedModule, LoadError> {
+    if let Some(source) = overlays.get(&path) {
+        *remaining = remaining.checked_sub(source.len()).ok_or(LoadError::Budget)?;
+        if source.len() >= u32::MAX as usize { return Err(LoadError::Budget); }
+        return parse_source(path, source.clone());
+    }
     let io_error = |error| LoadError::Io { path: path.clone(), error };
     if !fs::metadata(&path).map_err(io_error)?.is_file() {
         return Err(LoadError::NotFile(path));
@@ -53,6 +58,10 @@ fn read_module(path: PathBuf, remaining: &mut usize) -> Result<LoadedModule, Loa
     }
     *remaining -= bytes.len();
     let source = String::from_utf8(bytes).map_err(|e| io_error(io::Error::new(io::ErrorKind::InvalidData, e)))?;
+    parse_source(path, source)
+}
+
+fn parse_source(path: PathBuf, source: String) -> Result<LoadedModule, LoadError> {
     let (program, declarations, diagnostics) = parse_module(&source);
     if !diagnostics.is_empty() {
         return Err(LoadError::Syntax { path, source, diagnostics });
@@ -63,24 +72,40 @@ fn read_module(path: PathBuf, remaining: &mut usize) -> Result<LoadedModule, Loa
 /// Entry is relative to root (or an absolute path inside it). Index zero is entry.
 /// No package lookup, external fetch, or user code execution.
 pub fn load(root: &Path, entry: &Path, limits: LoadLimits) -> Result<LoadedGraph, LoadError> {
-    load_inner(root, entry, limits, None)
+    load_inner(root, entry, limits, None, &BTreeMap::new())
 }
 
 /// Reuse the exact entry snapshot already read and parsed by the caller.
 pub fn load_parsed(root: &Path, entry: &Path, limits: LoadLimits,
     source: String, program: Program, declarations: ModuleDeclarations,
 ) -> Result<LoadedGraph, LoadError> {
-    load_inner(root, entry, limits, Some((source, program, declarations)))
+    load_inner(root, entry, limits, Some((source, program, declarations)), &BTreeMap::new())
 }
 
-fn load_inner(root: &Path, entry: &Path, limits: LoadLimits,
-    parsed: Option<(String, Program, ModuleDeclarations)>,
-) -> Result<LoadedGraph, LoadError> {
+/// Capture a graph using an immutable set of editor source overrides.
+ /// Paths are root-relative or absolute inside the canonical root.
+ /// The caller must keep the project filesystem stable during capture.
+pub fn load_overlays(root: &Path, entry: &Path, limits: LoadLimits,
+    sources: &BTreeMap<PathBuf, String>) -> Result<LoadedGraph, LoadError> {
     let root = canonical(root)?;
+    if sources.len() > limits.graph.nodes { return Err(LoadError::Budget); }
+    let mut remaining = limits.source_bytes;
+    let mut overlays = BTreeMap::new();
+    for (path, source) in sources {
+        remaining = remaining.checked_sub(source.len()).ok_or(LoadError::Budget)?;
+        let path = resolve_source(&root, path, true)?;
+        if overlays.insert(path, source.clone()).is_some() {
+            return Err(LoadError::Budget);
+        }
+    }
+    load_inner(&root, entry, limits, None, &overlays)
+}
+
+fn resolve_source(root: &Path, entry: &Path, allow_missing: bool) -> Result<PathBuf, LoadError> {
     let requested = root.join(entry);
     let entry = match canonical(&requested) {
         Ok(path) => path,
-        Err(LoadError::Io { error, .. }) if parsed.is_some() && error.kind() == io::ErrorKind::NotFound => {
+        Err(LoadError::Io { error, .. }) if allow_missing && error.kind() == io::ErrorKind::NotFound => {
             // Only a genuinely absent entry may use an in-memory snapshot.
             // A dangling symlink must not bypass canonical containment.
             match fs::symlink_metadata(&requested) {
@@ -93,9 +118,21 @@ fn load_inner(root: &Path, entry: &Path, limits: LoadLimits,
         }
         Err(error) => return Err(error),
     };
-    if !entry.starts_with(&root) {
+    if !entry.starts_with(root) {
         return Err(LoadError::OutsideRoot(entry));
     }
+    if entry.exists() && !entry.is_file() {
+        return Err(LoadError::NotFile(entry));
+    }
+    Ok(entry)
+}
+
+fn load_inner(root: &Path, entry: &Path, limits: LoadLimits,
+    parsed: Option<(String, Program, ModuleDeclarations)>,
+    overlays: &BTreeMap<PathBuf, String>,
+) -> Result<LoadedGraph, LoadError> {
+    let root = canonical(root)?;
+    let entry = resolve_source(&root, entry, parsed.is_some() || !overlays.is_empty())?;
     if limits.graph.nodes == 0 {
         return Err(LoadError::Budget);
     }
@@ -108,7 +145,7 @@ fn load_inner(root: &Path, entry: &Path, limits: LoadLimits,
         if source.len() >= u32::MAX as usize { return Err(LoadError::Budget); }
         LoadedModule { path: entry, source, program, declarations, dependencies: Vec::new() }
     } else {
-        read_module(entry, &mut remaining)?
+        read_module(entry, &mut remaining, overlays)?
     };
     let mut modules = vec![first];
     let mut index = 0;
@@ -121,7 +158,7 @@ fn load_inner(root: &Path, entry: &Path, limits: LoadLimits,
             let span = import.span;
             let importer = modules[index].path.clone();
             let target = (|| {
-                let path = canonical(&root.join(relative))?;
+                let path = resolve_source(&root, &relative, !overlays.is_empty())?;
                 if !path.starts_with(&root) {
                     return Err(LoadError::OutsideRoot(path));
                 }
@@ -132,7 +169,7 @@ fn load_inner(root: &Path, entry: &Path, limits: LoadLimits,
                     return Err(LoadError::Budget);
                 }
                 let id = modules.len();
-                modules.push(read_module(path.clone(), &mut remaining)?);
+                modules.push(read_module(path.clone(), &mut remaining, overlays)?);
                 ids.insert(path, id);
                 Ok(id)
             })().map_err(|cause| LoadError::Import { path: importer, span, cause: Box::new(cause) })?;
