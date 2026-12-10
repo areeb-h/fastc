@@ -88,6 +88,8 @@ typedef struct {
 
 extern FcAlloc fc_rt_al;
 
+void fc_rt_init_release(void);
+int fc_rt_finish_release(int code);
 void fc_rt_init(bool debug); /* debug: all memory goes through a leak tracker */
 int  fc_rt_finish(int code); /* debug: any leak exits 70 */
 
