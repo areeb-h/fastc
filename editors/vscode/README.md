@@ -8,7 +8,7 @@ Install locally from this directory:
 
 ```sh
 npx --yes @vscode/vsce package
-code --install-extension fastc-language-0.5.0.vsix
+code --install-extension fastc-language-0.6.1.vsix
 ```
 
 For WSL, install in the remote WSL extension host and set fastc.compilerPath

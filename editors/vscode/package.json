@@ -2,7 +2,7 @@
   "name": "fastc-language",
   "displayName": "Fastc",
   "description": "Language support for Fastc",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "publisher": "areeb-h",
   "engines": {
     "vscode": "^1.90.0"
