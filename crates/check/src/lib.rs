@@ -132,7 +132,9 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
             i
         }
         None => {
-            c.err(Span::new(0, 0), "this program has no `fn main()`", "add `fn main() { … }`: it's where the program starts");
+            if require_main {
+                c.err(Span::new(0, 0), "this program has no `fn main()`", "add `fn main() { … }`: it's where the program starts");
+            }
             0
         }
     };
