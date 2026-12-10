@@ -1,0 +1,6 @@
+import math
+
+fn main() {
+    offset = 4
+    print(math.twice(3, it + offset))
+}

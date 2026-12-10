@@ -1,0 +1,6 @@
+import data
+
+fn main() {
+    product = data.make()
+    print(product.name, data.total(product.price, 3))
+}

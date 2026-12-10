@@ -1,0 +1,5 @@
+type Product(name: str, price: int)
+
+export fn make() -> Product = Product(name: "Notebook", price: 25)
+
+export fn total(price: int, quantity: int) -> int = price * quantity

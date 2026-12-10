@@ -1,0 +1,10 @@
+fn request_line(line: str) -> (str, str)? {
+    (method, rest) = line.split_once(" ")?
+    path = rest.strip_suffix(" HTTP/1.1")?
+    (method, path)
+}
+
+fn main() {
+    (method, path) = request_line("GET /health HTTP/1.1") catch ("invalid", "")
+    print(method, path)
+}

@@ -1,0 +1,5 @@
+fn main() {
+    raw: [byte] = [104, 105]
+    print(raw.to_str() catch e => "invalid at {e.at}")
+    print(0xFF & 0b1111)
+}

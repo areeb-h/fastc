@@ -1,0 +1,1 @@
+export fn twice(x: int, f: fn(int) -> int) -> int = f(f(x))

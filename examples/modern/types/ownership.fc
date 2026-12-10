@@ -1,0 +1,8 @@
+type Profile(name: str, tags: [str])
+
+fn main() {
+    original = Profile(name: "Ada", tags: ["dev"])
+    mut updated = original
+    updated.tags.push("lead")
+    print(original.tags.count(), updated.tags.count())
+}

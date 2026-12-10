@@ -1,0 +1,10 @@
+type ParseError(text: str)
+
+fn parse(s: str) -> int ! ParseError {
+    s.to_int() catch return ParseError(text: s)
+}
+
+fn main() {
+    print(parse("42") catch -1)
+    print(parse("bad") catch -1)
+}
