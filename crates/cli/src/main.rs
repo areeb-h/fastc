@@ -1,6 +1,7 @@
 //! The `fastc` binary: compiler, runner, checker and formatter in one.
 
 mod artifact_identity;
+mod terminal;
 mod executable_cache;
 #[cfg(test)]
 mod artifact_store;
@@ -112,7 +113,8 @@ fn main() {
             0
         }
         "help" | "--help" | "-h" => {
-            print!("{HELP}");
+            print!("{}", terminal::heading("Fastc"));
+            print!("{}", HELP.strip_prefix("fastc").unwrap_or(HELP));
             0
         }
         other => {
@@ -139,7 +141,7 @@ fn cmd_doctor(args: &[String]) -> i32 {
     }
     let compiler = cc();
     let found = find_compiler(&compiler);
-    println!("Fastc {VERSION}");
+    println!("{}", terminal::heading(&format!("Fastc {VERSION}")));
     println!("Host: {} / {}", env::consts::OS, env::consts::ARCH);
     match env::current_exe() {
         Ok(path) => println!("Executable: {}", path.display()),
