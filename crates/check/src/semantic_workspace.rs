@@ -45,6 +45,11 @@ impl SemanticWorkspace {
         Ok(Self { root, limits, environment: environment.to_vec() })
     }
 
+    /// Resolve a document using the same containment policy as graph capture.
+    pub fn document_path(&self, path: &Path) -> Result<PathBuf, CaptureError> {
+        module_loader::resolve_source(&self.root, path, true).map_err(CaptureError::Load)
+    }
+
     pub fn capture_documents(&self, entry: &Path, documents: &Documents)
         -> Result<DocumentRevision, CaptureError> {
         Ok(DocumentRevision { generation: documents.generation(),
