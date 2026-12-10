@@ -12,6 +12,7 @@ function register(context, vscode) {
     const output = vscode.window.createOutputChannel('Fastc Diagnostics');
     context.subscriptions.push(collection, output);
     function cancel(doc) {
+        if (doc.languageId !== 'fastc' || doc.uri.scheme !== 'file') return;
         const key = doc.uri.toString();
         const job = pending.get(key);
         pending.delete(key);
@@ -35,9 +36,11 @@ function register(context, vscode) {
                 if (doc.isClosed || doc.isDirty || doc.version !== version) return;
                 try {
                     const result = JSON.parse(stdout);
+                    if (error && (error.killed || typeof error.code !== 'number')) throw error;
                     if (result.schema_version !== 1 || !['ok','source_error'].includes(result.status) || !Array.isArray(result.diagnostics)) throw new Error('Unsupported diagnostic response');
                     const items = [];
                     for (const item of result.diagnostics) {
+                        if (!item || typeof item !== 'object') continue;
                         if (typeof item.file !== 'string' || path.resolve(path.dirname(file), item.file) !== file) continue;
                         if (![item.line,item.col,item.end_line,item.end_col].every(n => Number.isSafeInteger(n) && n >= 1) || typeof item.message !== 'string') continue;
                         const startLine = Math.min(doc.lineCount-1,item.line-1);
@@ -45,7 +48,7 @@ function register(context, vscode) {
                         const start = new vscode.Position(startLine,column(doc.lineAt(startLine).text,item.col));
                         const end = new vscode.Position(endLine,column(doc.lineAt(endLine).text,item.end_col));
                         const range = new vscode.Range(start,end.isBefore(start)?start:end);
-                        const diag = new vscode.Diagnostic(range,item.message+(item.help?'\nHelp: '+item.help:''),vscode.DiagnosticSeverity.Error);
+                        const diag = new vscode.Diagnostic(range,item.message+(typeof item.help === 'string' && item.help ? '\nHelp: '+item.help : ''),vscode.DiagnosticSeverity.Error);
                         diag.source = 'Fastc';
                         items.push(diag);
                     }
