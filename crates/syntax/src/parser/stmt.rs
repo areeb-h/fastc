@@ -38,6 +38,22 @@ impl Parser {
         Ok(Block { stmts, span: start.to(end) })
     }
 
+    // Contextual loop delimiter: existing identifiers named do remain valid.
+    fn loop_body(&mut self) -> PResult<Block> {
+        if matches!(self.peek(), Tok::Ident(n) if n == "do") {
+            self.bump();
+            self.inline_body()
+        } else {
+            self.block()
+        }
+    }
+
+    fn inline_body(&mut self) -> PResult<Block> {
+        let s = self.nested(|p| p.stmt())?;
+        let span = s.span;
+        Ok(Block { stmts: vec![s], span })
+    }
+
     pub(super) fn stmt(&mut self) -> PResult<Stmt> {
         let start = self.span();
         let kind = match self.peek().clone() {
@@ -65,7 +81,7 @@ impl Parser {
             Tok::Kw(Kw::While) => {
                 self.bump();
                 let cond = self.expr()?;
-                let body = self.block()?;
+                let body = self.loop_body()?;
                 StmtKind::While { cond, body }
             }
             Tok::Kw(Kw::For) => {
@@ -76,12 +92,12 @@ impl Parser {
                     return self.error(span, "expected `in` after the loop variable", "write `for x in xs { … }` or `for i in 0..n { … }`");
                 }
                 let iter = self.expr()?;
-                let body = self.block()?;
+                let body = self.loop_body()?;
                 StmtKind::For { pat, iter, body }
             }
             Tok::Kw(Kw::Return) => {
                 self.bump();
-                if matches!(self.peek(), Tok::Newline | Tok::Sym(Sym::RBrace) | Tok::Eof) {
+                if matches!(self.peek(), Tok::Newline | Tok::Sym(Sym::RBrace) | Tok::Kw(Kw::Else) | Tok::Eof) {
                     StmtKind::Return(None)
                 } else {
                     StmtKind::Return(Some(self.expr()?))
@@ -162,10 +178,29 @@ impl Parser {
         }
         let cond = self.expr()?;
         if self.eat_kw(Kw::Then) {
-            // `if c then a else b` used as a statement
-            let e = self.if_expr_rest(start, cond)?;
-            let span = e.span;
-            return Ok(Stmt { kind: StmtKind::Expr(e), span });
+            self.skip_newlines();
+            let a = self.nested(|p| p.stmt())?;
+            // Preserve the existing expression form, including a following
+            // line's else, without consuming a statement separator otherwise.
+            let saved = self.pos;
+            self.skip_newlines();
+            if self.eat_kw(Kw::Else) {
+                self.skip_newlines();
+                let b = self.nested(|p| p.stmt())?;
+                if let (StmtKind::Expr(x), StmtKind::Expr(y)) = (&a.kind, &b.kind) {
+                    let span = start.to(b.span);
+                    let e = Expr { kind: ExprKind::IfElse(Box::new(cond), Box::new(x.clone()), Box::new(y.clone())), span };
+                    return Ok(Stmt { kind: StmtKind::Expr(e), span });
+                }
+                let span = start.to(b.span);
+                let then = Block { span: a.span, stmts: vec![a] };
+                let els = Block { span: b.span, stmts: vec![b] };
+                return Ok(Stmt { kind: StmtKind::If { cond, then, els: Some(Box::new(Else::Block(els))) }, span });
+            }
+            self.pos = saved;
+            let span = start.to(a.span);
+            let then = Block { span: a.span, stmts: vec![a] };
+            return Ok(Stmt { kind: StmtKind::If { cond, then, els: None }, span });
         }
         let then = self.block()?;
         let els = if self.eat_kw(Kw::Else) {
