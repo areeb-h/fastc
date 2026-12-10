@@ -20,6 +20,10 @@ def main():
         ("unreachable", "fn unused() -> int { print(1, 2)\nreturn 9 }\nfn main() { print(42) }\n", "42\n", False),
         ("transitive", "fn leaf() -> int { print(1, 2)\nreturn 9 }\nfn middle() -> int = leaf()\nfn main() { print(middle()) }\n", "1 2\n9\n", True),
         ("recursive", "fn sum(n: int) -> int { if n == 0 { return 0 }\nreturn n + sum(n - 1) }\nfn main() { print(sum(5)) }\n", "15\n", False),
+        ("tuple", "fn main() { p = (20, 22)\nprint(p.0 + p.1) }\n", "42\n", False),
+        ("record", "type Payment(amount: int, fee: int)\nfn net(p: Payment) -> int = p.amount - p.fee\nfn main() { print(net(Payment(amount: 150000, fee: 250))) }\n", "149750\n", False),
+        ("nested", "type Point(x: int, y: int)\ntype Pair(a: Point, b: Point)\nfn main() { p = Pair(Point(10, 20), Point(12, 30))\nprint(p.a.x + p.b.x) }\n", "22\n", False),
+        ("managed_record", "type Item(name: str, value: int)\nfn main() { p = Item(\"abc\".repeat(2), 42)\nprint(p.value) }\n", "42\n", True),
         ("format", "fn main() { print(1, 2) }\n", "1 2\n", True),
         ("array", "fn main() { print([1, 2].count()) }\n", "2\n", True),
     ]
