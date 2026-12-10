@@ -232,6 +232,42 @@ mod tests {
     }
 
     #[test]
+    fn overlays_capture_multiple_sources_without_writes() {
+        let f = Fixture::new();
+        f.write("main.fc", "import missing\n");
+        f.write("helper.fc", "export fn value() -> int = 1\n");
+        let sources = BTreeMap::from([
+            (PathBuf::from("main.fc"), "import helper\nimport fresh\n".into()),
+            (PathBuf::from("helper.fc"), "export fn value() -> int = 2\n".into()),
+            (PathBuf::from("fresh.fc"), "export fn other() -> int = 3\n".into()),
+        ]);
+        let graph = load_overlays(&f.0, Path::new("main.fc"), LIMITS, &sources).unwrap();
+        assert_eq!(graph.modules.len(), 3);
+        assert_eq!(graph.modules[1].source, sources[Path::new("helper.fc")]);
+        assert_eq!(graph.modules[2].source, sources[Path::new("fresh.fc")]);
+        assert_eq!(fs::read_to_string(f.0.join("main.fc")).unwrap(), "import missing\n");
+        assert!(!f.0.join("fresh.fc").exists());
+        let identity = encode_graph_snapshot(&graph, &canonical(&f.0).unwrap()).unwrap();
+        let mut changed = sources.clone();
+        changed.insert("helper.fc".into(), "export fn value() -> int = 4\n".into());
+        let next = load_overlays(&f.0, Path::new("main.fc"), LIMITS, &changed).unwrap();
+        assert_ne!(Some(identity), encode_graph_snapshot(&next, &canonical(&f.0).unwrap()));
+        assert_eq!(graph.modules[1].source, sources[Path::new("helper.fc")]);
+    }
+
+    #[test]
+    fn overlays_enforce_budget_and_containment() {
+        let f = Fixture::new();
+        let outside = Fixture::new();
+        let sources = BTreeMap::from([(outside.0.join("new.fc"), String::new())]);
+        assert!(matches!(load_overlays(&f.0, Path::new("main.fc"), LIMITS, &sources),
+            Err(LoadError::OutsideRoot(_))));
+        let sources = BTreeMap::from([(PathBuf::from("main.fc"), " ".repeat(4097))]);
+        assert!(matches!(load_overlays(&f.0, Path::new("main.fc"), LIMITS, &sources),
+            Err(LoadError::Budget)));
+    }
+
+    #[test]
     fn diamond_loads_shared_source_once() {
         let f = Fixture::new();
         f.write("main.fc", "import a\nimport b\nfn main() {}\n");
