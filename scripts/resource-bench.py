@@ -28,6 +28,10 @@ def main():
         build = time.perf_counter() - start
         subprocess.run(["gcc", "-O3", str(source / "rounding.c"), "-lm", "-o", c], check=True)
         commands = {"fastc": [fc], "c": [c], "python": ["python3", str(source / "rounding.py")]}
+        rust, go = (str(Path(tmp) / n) for n in ("rust", "go"))
+        subprocess.run(["rustc", "-C", "opt-level=3", str(source / "rounding.rs"), "-o", rust], check=True)
+        subprocess.run(["go", "build", "-o", go, str(source / "rounding.go")], check=True)
+        commands.update({"rust": [rust], "go": [go]})
         expected = "-1920912"
         samples = {name: [] for name in commands}
         for cmd in commands.values():
@@ -53,13 +57,14 @@ def main():
             peak, user, system = rss.read_text().split()
             report[name] = {"median_ms": statistics.median(samples[name]), "samples_ms": samples[name],
                             "peak_rss_kib": int(peak), "user_seconds": float(user), "system_seconds": float(system)}
-        for name, binary in (("fastc", fc), ("c", c)):
+        for name, binary in (("fastc", fc), ("c", c), ("rust", rust), ("go", go)):
             report[name]["binary_bytes"] = Path(binary).stat().st_size
             subprocess.run(["strip", binary], check=True)
             report[name]["stripped_bytes"] = Path(binary).stat().st_size
         print(json.dumps({"schema": 1, "kernel": run(["uname", "-sr"]),
                           "gcc": run(["gcc", "--version"]).splitlines()[0],
                           "python": run(["python3", "--version"]),
+                          "rust": run(["rustc", "--version"]), "go": run(["go", "version"]),
                           "fastc_build_seconds": build, "results": report}, indent=2))
 
 if __name__ == "__main__":
