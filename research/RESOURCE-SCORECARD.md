@@ -165,3 +165,7 @@ Fastc perf, 15 runs: task-clock 29.56 ms, cycles 152461747, instructions 5301523
 ## Structural equality checkpoint (c10b868)
 
 Flat scalar record and tuple equality specialization (93fb348) initially caused strict C compilation failures due to unused generated descriptors. Fixes 8e1cc52 and c10b868 mark generated descriptors potentially unused without disabling compiler warnings. User validation: 184 Rust tests passed, 2 ignored; API, CPU cache and 50 runtime capability configurations passed; golden exact passed in 14.13 s. Typed error capability tests also passed. Dedicated floating-point edge tests, comparative equality benchmark, generated assembly inspection and quick/full certification remain pending. No speedup claimed yet.
+
+## Quick gate checkpoint (a21c439)
+
+User-run Linux x86_64 quick gate: 13/13 stages passed in 131 seconds; logs target/gate/run.TgxnRTG4. Native runtime 580 checks, sanitizer runtime 578 checks, GCC and Clang workspace tests, production isolation, API compatibility, hygiene, strict benchmark builds, formatting and collection scaling passed. Exhaustive generated success oracle excluded; failure oracle retained. Median n-to-4n latency ratios: array element/field/local 2.5/2.0/2.1; map element/field/local 3.9/3.1/3.9; nested maps 4.5; string element/field/local 3.0/3.0/3.0. Map-local 4n sample 2971187 us and array-element 4n sample 64094 us warrant tail-latency investigation; cause unverified. Full certification and structural equality performance benchmark pending.
