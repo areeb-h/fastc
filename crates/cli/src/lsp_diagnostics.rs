@@ -67,7 +67,22 @@ pub fn analyze(workspace: &fastc_check::semantic_workspace::SemanticWorkspace,
     -> Result<Vec<(std::path::PathBuf, Vec<Json>)>, fastc_check::semantic_workspace::CaptureError>
 {
     use fastc_check::semantic_workspace::CaptureError;
-    let revision = workspace.capture_documents(entry, documents)?;
+    use fastc_syntax::module_loader::LoadError;
+    let revision = match workspace.capture_documents(entry, documents) {
+        Ok(revision) => revision,
+        Err(CaptureError::Load(error)) => {
+            let mut cause = &error;
+            while let LoadError::Import { cause: nested, .. } = cause {
+                cause = nested;
+            }
+            if let LoadError::Syntax { path, source, diagnostics } = cause {
+                let projected = project(source, diagnostics).ok_or(CaptureError::Identity)?;
+                return Ok(vec![(path.clone(), projected)]);
+            }
+            return Err(CaptureError::Load(error));
+        }
+        Err(error) => return Err(error),
+    };
     let graph = revision.revision().graph();
     let errors = revision.revision().validate().err().unwrap_or_default();
     let mut grouped = BTreeMap::<usize, Vec<Diagnostic>>::new();
@@ -103,4 +118,8 @@ fn workspace_analysis_uses_unsaved_source() {
     let clean = analyze(&workspace, &docs, &entry).unwrap();
     assert_eq!(clean.len(), 1);
     assert!(clean[0].1.is_empty());
+    docs.replace(&entry, 3, "fn (\n".into()).unwrap();
+    let syntax = analyze(&workspace, &docs, &entry).unwrap();
+    assert_eq!(syntax.len(), 1);
+    assert!(!syntax[0].1.is_empty());
 }
