@@ -1,0 +1,5 @@
+fn main() {
+    stock = {"pen": 10, "book": 5}
+    print("pen" in stock, "pencil" not in stock)
+    print("fast" in "fast code")
+}
