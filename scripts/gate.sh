@@ -18,15 +18,22 @@ if [[ -n ${CI:-} && $profile != full ]]; then
     exit 2
 fi
 if [[ $profile == full ]]; then
-    for tool in gcc clang cargo; do
+    for tool in gcc clang cargo python3; do
         command -v "$tool" >/dev/null 2>&1 || { printf 'Full gate requires %s\n' "$tool" >&2; exit 1; }
     done
     cargo clippy --version >/dev/null 2>&1 || { printf 'Full gate requires Clippy\n' >&2; exit 1; }
 fi
+api_compatibility() {
+    cargo build --quiet -p fastc
+    python3 scripts/test-api-compat.py
+    python3 scripts/api-compat.py
+}
+
 if [[ $profile == dev ]]; then
     printf 'Development checks only: Clippy and workspace library/binary unit tests.\n'
     cargo clippy --workspace --quiet -- -D warnings
     RUSTFLAGS="-D warnings" cargo test --workspace --lib --bins --quiet
+    api_compatibility
     printf 'DEV CHECKS PASSED (not release validation)\n'
     exit 0
 fi
@@ -55,7 +62,7 @@ logs=$(mktemp -d target/gate/run.XXXXXXXX)
     if command -v clang >/dev/null 2>&1; then clang --version; fi
 } > "$logs/provenance.log"
 start=$SECONDS
-total=12
+total=13
 done_count=0
 passed=0
 skipped=()
@@ -220,6 +227,7 @@ production_checks() {
     cargo build --release -p fastc --no-default-features --quiet
 }
 stage production "Production compiler isolation" production_checks
+stage api "Standard library API compatibility" api_compatibility
 stage hygiene "Repository hygiene" hygiene
 stage benchmarks "Strict benchmark builds" benchmarks
 stage growth_work "Collection allocation work / n vs 4n" env CC=gcc bash scripts/growth-work.sh
