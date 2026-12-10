@@ -2,7 +2,7 @@
   "name": "fastc-language",
   "displayName": "Fastc",
   "description": "Language support for Fastc",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "areeb-h",
   "engines": {
     "vscode": "^1.90.0"
@@ -63,6 +63,11 @@
           "group": "navigation"
         }
       ]
+    }
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
     }
   }
 }

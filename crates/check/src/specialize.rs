@@ -72,31 +72,6 @@ fn reserve_label(used: &mut std::collections::HashSet<(usize, usize)>, template:
     label
 }
 
-#[cfg(test)]
-mod label_tests {
-    use super::*;
-
-    #[test]
-    fn collision_resolution_wraps_and_is_template_local() {
-        let mut used = std::collections::HashSet::new();
-        let max = u32::MAX as usize;
-        assert_eq!(reserve_label(&mut used, 0, max), max);
-        assert_eq!(reserve_label(&mut used, 0, max), 1);
-        assert_eq!(reserve_label(&mut used, 0, max), 2);
-        assert_eq!(reserve_label(&mut used, 1, max), max);
-    }
-
-    #[test]
-    fn noncolliding_insertion_preserves_labels() {
-        let mut used = std::collections::HashSet::new();
-        let a = instance_label("a");
-        let b = instance_label("b");
-        assert_ne!(a, b);
-        assert_eq!(reserve_label(&mut used, 0, b), b);
-        assert_eq!(reserve_label(&mut used, 0, a), a);
-    }
-}
-
 struct Spec {
     fns: Vec<HFn>,
     /// (function, keys of its function arguments) -> the copy's index.
@@ -289,5 +264,30 @@ fn remap_pat(p: &mut HPat, map: &dyn Fn(LocalId) -> LocalId) {
         HPat::Or(ps) => ps.iter_mut().for_each(|q| remap_pat(q, map)),
         HPat::Some(q) | HPat::Member(_, q) => remap_pat(q, map),
         HPat::Wild | HPat::Int(_) | HPat::Range { .. } | HPat::Bool(_) | HPat::Str(_) | HPat::None => {}
+    }
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::*;
+
+    #[test]
+    fn collision_resolution_wraps_and_is_template_local() {
+        let mut used = std::collections::HashSet::new();
+        let max = u32::MAX as usize;
+        assert_eq!(reserve_label(&mut used, 0, max), max);
+        assert_eq!(reserve_label(&mut used, 0, max), 1);
+        assert_eq!(reserve_label(&mut used, 0, max), 2);
+        assert_eq!(reserve_label(&mut used, 1, max), max);
+    }
+
+    #[test]
+    fn noncolliding_insertion_preserves_labels() {
+        let mut used = std::collections::HashSet::new();
+        let a = instance_label("a");
+        let b = instance_label("b");
+        assert_ne!(a, b);
+        assert_eq!(reserve_label(&mut used, 0, b), b);
+        assert_eq!(reserve_label(&mut used, 0, a), a);
     }
 }
