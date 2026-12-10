@@ -9,11 +9,14 @@ function column(text, col) {
 function register(context, vscode) {
     const collection = vscode.languages.createDiagnosticCollection('fastc');
     const pending = new Map();
+    const timers = new Map();
     const output = vscode.window.createOutputChannel('Fastc Diagnostics');
     context.subscriptions.push(collection, output);
     function cancel(doc) {
         if (doc.languageId !== 'fastc' || doc.uri.scheme !== 'file') return;
         const key = doc.uri.toString();
+        clearTimeout(timers.get(key));
+        timers.delete(key);
         const job = pending.get(key);
         pending.delete(key);
         if (job) job.kill();
@@ -23,17 +26,20 @@ function register(context, vscode) {
         if (doc.languageId !== 'fastc' || doc.uri.scheme !== 'file') return;
         cancel(doc);
         const config = vscode.workspace.getConfiguration('fastc', doc.uri);
-        if (!vscode.workspace.isTrusted || doc.isDirty || !config.get('checkOnSave', true)) return;
+        if (!vscode.workspace.isTrusted || !(doc.isDirty ? config.get('liveDiagnostics', false) : config.get('checkOnSave', true))) return;
         const file = doc.uri.fsPath;
         const version = doc.version;
         const key = doc.uri.toString();
         const compiler = compilerFor(vscode, doc.uri);
-        const job = execFile(compiler, ['check', file, '--json-v1'],
+        const dirty = doc.isDirty;
+        const source = dirty ? doc.getText() : null;
+        if (source !== null && Buffer.byteLength(source, 'utf8') > 8 * 1024 * 1024) return;
+        const job = execFile(compiler, dirty ? ['check-buffer', file] : ['check', file, '--json-v1'],
             {cwd:path.dirname(file), timeout:10000, maxBuffer:2*1024*1024, windowsHide:true},
             (error, stdout) => {
                 if (pending.get(key) !== job) return;
                 pending.delete(key);
-                if (doc.isClosed || doc.isDirty || doc.version !== version) return;
+                if (doc.isClosed || doc.version !== version) return;
                 try {
                     const result = JSON.parse(stdout);
                     if (error && (error.killed || typeof error.code !== 'number')) throw error;
@@ -58,13 +64,23 @@ function register(context, vscode) {
                 }
             });
         pending.set(key,job);
+        if (dirty && job.stdin) {
+            job.stdin.on('error', () => {});
+            job.stdin.end(source, 'utf8');
+        }
     }
     context.subscriptions.push(vscode.workspace.onDidSaveTextDocument(check),
         vscode.workspace.onDidOpenTextDocument(check),
-        vscode.workspace.onDidChangeTextDocument(e => { if(e.contentChanges.length) cancel(e.document); }),
+        vscode.workspace.onDidChangeTextDocument(e => { if (!e.contentChanges.length || e.document.languageId !== 'fastc' || e.document.uri.scheme !== 'file') return;
+            const doc = e.document;
+            cancel(doc);
+            if (vscode.workspace.isTrusted && vscode.workspace.getConfiguration('fastc', doc.uri).get('liveDiagnostics', false)) {
+                const key = doc.uri.toString();
+                timers.set(key, setTimeout(() => { timers.delete(key); check(doc); }, 350));
+            } }),
         vscode.workspace.onDidCloseTextDocument(cancel),
         vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('fastc')) for (const doc of vscode.workspace.textDocuments) check(doc); }),
-        {dispose(){for(const job of pending.values()) job.kill();pending.clear();}});
+        {dispose(){for(const timer of timers.values()) clearTimeout(timer);timers.clear();for(const job of pending.values()) job.kill();pending.clear();}});
     for(const doc of vscode.workspace.textDocuments) check(doc);
 }
 module.exports = {register,column};
