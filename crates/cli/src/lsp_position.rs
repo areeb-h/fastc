@@ -37,7 +37,6 @@ impl<'a> Lines<'a> {
         Some((start, end))
     }
 
-    #[cfg(test)]
     pub fn offset(&self, position: &Position) -> Option<usize> {
         let (start, end) = self.bounds(position.line)?;
         let mut units = 0;
