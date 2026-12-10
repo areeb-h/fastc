@@ -1,0 +1,26 @@
+type Failure(reason: str)
+
+fn prepare(items: [str], fail: bool) -> [str] ! Failure {
+    mut copy = items
+    copy.push("temporary")
+    if fail {
+        return Failure(reason: "rejected")
+    }
+    copy
+}
+
+fn forward(items: [str], fail: bool) -> [str] ! Failure {
+    result = prepare(items, fail)?
+    result
+}
+
+fn main() {
+    original = ["initial"]
+    for i in 0..100 {
+        result = forward(original, i % 2 == 0) catch e => [e.reason]
+        if i < 2 {
+            print(result[0])
+        }
+    }
+    print(original[0], original.count())
+}
