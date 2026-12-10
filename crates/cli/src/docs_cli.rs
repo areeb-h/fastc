@@ -19,7 +19,7 @@ fn receiver(name: &str) -> Option<Ty> {
 
 pub fn run(args: &[String]) -> i32 {
     if matches!(args, [name, flag, detail] if name == "map" && flag == "--json" && detail == "--signatures") {
-        println!("{}", MAP_SIGNATURES);
+        println!("{}", map_signatures());
         return 0;
     }
     if let [name, flag] = args {
@@ -47,7 +47,19 @@ fn discovery_respects_receiver_specialization() {
     assert!(receiver("unknown").is_none());
 }
 
-const MAP_SIGNATURES: &str = r#"{"schema":"fastc.docs.signatures.v1","status":"ok","receiver":"{str: int}","methods":[{"name":"get","parameters":"key: str","returns":"int?","mutable":false,"example":"m.get(\"a\")"},{"name":"contains","parameters":"key: str","returns":"bool","mutable":false,"example":"m.contains(\"a\")"},{"name":"count","parameters":"","returns":"int","mutable":false,"example":"m.count()"},{"name":"keys","parameters":"","returns":"[str]","mutable":false,"example":"m.keys()"},{"name":"values","parameters":"","returns":"[int]","mutable":false,"example":"m.values()"},{"name":"pairs","parameters":"","returns":"[(str, int)]","mutable":false,"example":"m.pairs()"},{"name":"remove","parameters":"key: str","returns":"int?","mutable":true,"example":"m.remove(\"a\")"}]}"#;
+fn map_signatures() -> String {
+    let k = Ty::Str;
+    let v = Ty::Int;
+    let methods = fastc_check::methods_of(&receiver("map").unwrap()).iter().map(|name| {
+        let (parameter, result, mutable) = fastc_check::map_signature(name, &k, &v).expect("map registry must agree");
+        let (params, arg) = match parameter {
+            Some(t) => (format!("key: {}", t.name()), r#"\"a\""#),
+            None => (String::new(), ""),
+        };
+        format!(r#"{{"name":"{name}","parameters":"{params}","returns":"{}","mutable":{mutable},"example":"m.{name}({arg})"}}"#, result.name())
+    }).collect::<Vec<_>>().join(",");
+    format!(r#"{{"schema":"fastc.docs.signatures.v1","status":"ok","receiver":"{{str: int}}","methods":[{methods}]}}"#)
+}
 
 #[test]
 fn map_signature_examples_check() {
@@ -64,4 +76,13 @@ fn map_signature_examples_check() {
         let sf = fastc_syntax::SourceFile::new("test.fc", src.as_str());
         assert!(super::check_parsed(&sf, fastc_syntax::parser::parse_module(&src)).is_ok(), "{name}");
     }
+}
+
+#[test]
+fn map_signature_registry_is_complete() {
+    for name in fastc_check::methods_of(&receiver("map").unwrap()) {
+        assert!(fastc_check::map_signature(name, &Ty::Int, &Ty::Bool).is_some());
+    }
+    assert_eq!(fastc_check::map_signature("get", &Ty::Int, &Ty::Bool), Some((Some(Ty::Int), Ty::Opt(Box::new(Ty::Bool)), false)));
+    assert!(map_signatures().contains(r#""returns":"int?""#));
 }

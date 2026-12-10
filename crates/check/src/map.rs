@@ -80,15 +80,7 @@ impl Checker<'_> {
     /// A map method that doesn't change the map.
     pub(crate) fn map_method(&mut self, cx: &mut FnCx, r: HExpr, name: &str, args: &[Expr], span: Span) -> Option<(HExprKind, Ty)> {
         let (k, v) = r.ty.map_parts().map(|(k, v)| (k.clone(), v.clone()))?;
-        let (op, takes_key, ty) = match name {
-            "get" => (MapOp::Get, true, Ty::Opt(Box::new(v))),
-            "contains" => (MapOp::Contains, true, Ty::Bool),
-            "count" => (MapOp::Count, false, Ty::Int),
-            "keys" => (MapOp::Keys, false, Ty::Array(Box::new(k.clone()))),
-            "values" => (MapOp::Values, false, Ty::Array(Box::new(v))),
-            "pairs" => (MapOp::Pairs, false, Ty::Array(Box::new(Ty::Tuple(vec![k.clone(), v])))),
-            _ => return None,
-        };
+        let (op, takes_key, ty) = map_read_signature(name, &k, &v)?;
         if args.len() != usize::from(takes_key) {
             let want = if takes_key { "the key" } else { "no arguments" };
             self.err(span, format!("`.{name}()` takes {want}"), "");
@@ -114,6 +106,7 @@ impl Checker<'_> {
             return Some(err);
         };
         let (k, v) = ty.map_parts().map(|(k, v)| (k.clone(), v.clone()))?;
+        let (_, result, _) = map_signature("remove", &k, &v)?;
         if !self.changeable(cx, place.local, recv.span, "remove") {
             return Some(err);
         }
@@ -122,7 +115,7 @@ impl Checker<'_> {
             return Some(err);
         }
         let key = self.arg_for(cx, &args[0], &k, || "the key of `.remove()`".into());
-        Some((HExprKind::Remove(place, Box::new(key)), Ty::Opt(Box::new(v))))
+        Some((HExprKind::Remove(place, Box::new(key)), result))
     }
 
     /// Can a method change the variable at the root of a place? Reports why
@@ -166,4 +159,25 @@ pub(crate) fn map_help(name: &str) -> Option<&'static str> {
         "get_or" | "get_or_default" | "getOrDefault" => "use `m.get(k) catch fallback`",
         _ => return None,
     })
+}
+
+fn map_read_signature(name: &str, k: &Ty, v: &Ty) -> Option<(MapOp, bool, Ty)> {
+    Some(match name {
+            "get" => (MapOp::Get, true, Ty::Opt(Box::new(v.clone()))),
+            "contains" => (MapOp::Contains, true, Ty::Bool),
+            "count" => (MapOp::Count, false, Ty::Int),
+            "keys" => (MapOp::Keys, false, Ty::Array(Box::new(k.clone()))),
+            "values" => (MapOp::Values, false, Ty::Array(Box::new(v.clone()))),
+            "pairs" => (MapOp::Pairs, false, Ty::Array(Box::new(Ty::Tuple(vec![k.clone(), v.clone()])))),
+            _ => return None,
+    })
+}
+
+/// Parameter type (if any), result type, and receiver mutation requirement.
+pub fn map_signature(name: &str, k: &Ty, v: &Ty) -> Option<(Option<Ty>, Ty, bool)> {
+    if name == "remove" {
+        return Some((Some(k.clone()), Ty::Opt(Box::new(v.clone())), true));
+    }
+    let (_, takes_key, result) = map_read_signature(name, k, v)?;
+    Some((takes_key.then(|| k.clone()), result, false))
 }

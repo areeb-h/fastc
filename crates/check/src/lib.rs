@@ -34,6 +34,7 @@ mod expr;
 mod fail;
 mod lambda;
 mod map;
+pub use map::map_signature;
 mod matching;
 mod record;
 mod specialize;
