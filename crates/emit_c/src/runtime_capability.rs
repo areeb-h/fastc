@@ -30,7 +30,9 @@ fn expr(e: &HExpr, calls: &mut Vec<usize>) -> bool {
         Some(value) => expr(value, calls),
         IntNeg(x) | FloatNeg(x) | BitNot(x) | Not(x) => expr(x, calls),
         Arith(_, a, b) | And(a, b) | Or(a, b) => expr(a, calls) && expr(b, calls),
-        Cmp(_, a, b) => matches!(a.ty, Ty::Int | Ty::Fixed(_) | Ty::Float | Ty::Bool)
+        Cmp(op, a, b) => (matches!(a.ty, Ty::Int | Ty::Fixed(_) | Ty::Float | Ty::Bool)
+            || (matches!(op, fastc_check::hir::Cmp::Eq | fastc_check::hir::Cmp::Ne)
+                && matches!(a.ty, Ty::Tuple(_) | Ty::Record(_) | Ty::Sum(_) | Ty::Opt(_))))
             && expr(a, calls) && expr(b, calls),
         Tuple(items) => items.iter().all(|e| expr(e, calls)),
         Record { spread, fields } => spread.as_ref().is_none_or(|e| expr(e, calls))
@@ -45,6 +47,12 @@ fn expr(e: &HExpr, calls: &mut Vec<usize>) -> bool {
                     HArmBody::Block(body) => block(body, calls),
                 }
         }),
+        Try(value) => matches!(value.ty, Ty::Opt(_)) && expr(value, calls),
+        Catch { value, handler, .. } => matches!(value.ty, Ty::Opt(_)) && expr(value, calls)
+            && match handler.as_ref() {
+                HHandler::Value(e) => expr(e, calls),
+                HHandler::Jump(s) => stmt(s, calls),
+            },
         IfElse(a, b, c) => expr(a, calls) && expr(b, calls) && expr(c, calls),
         Call(index, args) => { calls.push(*index); args.iter().all(|e| expr(e, calls)) },
         Builtin(b, args) => {
