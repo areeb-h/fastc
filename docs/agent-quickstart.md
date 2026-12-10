@@ -63,3 +63,5 @@ Run `fastc examples` to list names. Run `fastc examples expense-report` to print
 
 ## Semantic inspection (experimental)
 Use `fastc symbols app.fc --json` for checked declarations, or append `--locals` for inferred local types, mutability and binding kinds. Standalone valid files only. Local IDs are function-local HIR indices, not stable across edits; the output is not a lexical scope map and may include compiler-generated bindings. On failure use `fastc check app.fc --json-v1` for structured diagnostics.
+
+Symbol responses now include a status and, for checked source, a revision of the exact UTF-8 bytes read. The revision uses FNV-1a 64 plus byte length, a non-cryptographic change detector only. Never use it as proof of identity or permission to apply edits. Source errors include structured diagnostics; invocation and I/O failures include error_code. Exit codes match check JSON v1.

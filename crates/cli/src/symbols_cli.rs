@@ -49,21 +49,56 @@ fn projection(p: &HProgram, include_locals: bool) -> String {
     format!("{{\"schema\":\"fastc.symbols.v1\",\"functions\":[{functions}],\"types\":[{types}]}}")
 }
 
+// A portable change detector, not a cryptographic identity or authorization token.
+fn revision(src: &str) -> String {
+    let hash = src.bytes().fold(0xcbf29ce484222325u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+    });
+    format!("fnv1a64:{hash:016x}:{}", src.len())
+}
+
+fn failure(status: &str, code: &str) {
+    println!("{{\"schema\":\"fastc.symbols.v1\",\"status\":{},\"error_code\":{}}}", quote(status), quote(code));
+}
+
 pub fn run(args: &[String]) -> i32 {
     let (file, flag, include_locals) = match args {
         [file, flag] => (file, flag, false),
         [file, flag, locals] if locals == "--locals" => (file, flag, true),
-        _ => { eprintln!("usage: fastc symbols <file> --json [--locals]"); return 2; }
+        _ => { failure("invocation_error", "FC_INVALID_SYMBOLS_ARGUMENTS"); return 2; }
     };
-    if flag != "--json" || file.starts_with('-') { eprintln!("usage: fastc symbols <file> --json"); return 2; }
-    let (path, src) = match super::read_source(file) { Ok(x) => x, Err(_) => return 3 };
+    if flag != "--json" || file.starts_with('-') {
+        failure("invocation_error", "FC_INVALID_SYMBOLS_ARGUMENTS"); return 2;
+    }
+    let (path, src) = match super::read_source(file) {
+        Ok(x) => x,
+        Err(_) => { failure("io_error", "FC_SOURCE_READ_FAILED"); return 3; }
+    };
+    let rev = revision(&src);
     let parsed = fastc_syntax::parser::parse_module(&src);
-    if super::has_modules(&parsed) { eprintln!("error: symbols currently supports standalone files only"); return 2; }
+    if super::has_modules(&parsed) {
+        failure("invocation_error", "FC_SYMBOLS_MODULES_UNSUPPORTED"); return 2;
+    }
     let sf = fastc_syntax::SourceFile::new(path, src);
     match super::check_parsed(&sf, parsed) {
-        Ok(p) => { println!("{}", projection(&p, include_locals)); 0 }
-        Err(d) => { super::report(&sf, &d); 1 }
+        Ok(p) => {
+            let body = projection(&p, include_locals);
+            println!("{{\"status\":\"ok\",\"revision\":{},{}", quote(&rev), &body[1..]);
+            0
+        }
+        Err(d) => {
+            println!("{{\"schema\":\"fastc.symbols.v1\",\"status\":\"source_error\",\"revision\":{},\"diagnostics\":{}}}", quote(&rev), sf.to_json(&d));
+            1
+        }
     }
+}
+
+#[test]
+fn revision_detects_source_changes() {
+    assert_eq!(revision(""), "fnv1a64:cbf29ce484222325:0");
+    assert_eq!(revision("a"), "fnv1a64:af63dc4c8601ec8c:1");
+    assert_ne!(revision("a"), revision("b"));
+    assert_ne!(revision("a"), revision("a\n"));
 }
 
 #[test]
