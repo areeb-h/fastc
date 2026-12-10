@@ -125,6 +125,21 @@
           "match": "\\b(?:print|panic)\\b(?=\\s*\\()"
         },
         {
+          "name": "variable.other.member.fastc",
+          "match": "(?<=\\.)[a-zA-Z_][a-zA-Z_0-9]*\\b(?!\\s*\\()"
+        },
+        {
+          "match": "\\b([a-zA-Z_][a-zA-Z_0-9]*)(\\s*:)(?!:)",
+          "captures": {
+            "1": {
+              "name": "variable.parameter.fastc"
+            },
+            "2": {
+              "name": "punctuation.separator.type.fastc"
+            }
+          }
+        },
+        {
           "name": "entity.name.function.fastc",
           "match": "\\b[a-z_][A-Za-z0-9_]*\\b(?=\\s*\\()"
         },

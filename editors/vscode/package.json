@@ -2,7 +2,7 @@
   "name": "fastc-language",
   "displayName": "Fastc",
   "description": "Language support for Fastc",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "areeb-h",
   "engines": {
     "vscode": "^1.90.0"
@@ -25,7 +25,11 @@
         "extensions": [
           ".fc"
         ],
-        "configuration": "./language-configuration.json"
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./icons/fastc-light.svg",
+          "dark": "./icons/fastc-dark.svg"
+        }
       }
     ],
     "grammars": [
@@ -38,11 +42,13 @@
     "commands": [
       {
         "command": "fastc.run",
-        "title": "Fastc: Run Current File"
+        "title": "Fastc: Run Current File",
+        "icon": "$(play)"
       },
       {
         "command": "fastc.check",
-        "title": "Fastc: Check Current File"
+        "title": "Fastc: Check Current File",
+        "icon": "$(check)"
       }
     ],
     "configuration": {
@@ -61,8 +67,22 @@
           "command": "fastc.run",
           "when": "resourceLangId == fastc",
           "group": "navigation"
+        },
+        {
+          "command": "fastc.check",
+          "when": "resourceLangId == fastc",
+          "group": "navigation@2"
         }
       ]
+    },
+    "configurationDefaults": {
+      "[fastc]": {
+        "editor.tabSize": 4,
+        "editor.insertSpaces": true,
+        "editor.defaultFormatter": "areeb-h.fastc-language",
+        "editor.bracketPairColorization.enabled": true,
+        "editor.guides.bracketPairs": true
+      }
     }
   },
   "capabilities": {
