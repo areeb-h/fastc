@@ -52,24 +52,60 @@ impl Graph {
     fn evaluation(&self, pc: usize) -> Option<usize> {
         match self.nodes[pc] { Op::Eval(i) | Op::Select { evaluation: i, .. } => Some(i), _ => None }
     }
-    /// Backward liveness for the verified forward-only graph. A select's
-    /// condition is consumed inside the node, not on either outgoing edge.
+    /// Backward worklist liveness, including loop backedges. Emission still
+    /// requires the separate acyclic initialization verifier.
     fn live_in(&self) -> Option<Vec<BTreeSet<usize>>> {
         self.verify()?;
-        let mut live = vec![BTreeSet::new(); self.nodes.len()];
-        for pc in (0..self.nodes.len()).rev() {
-            let mut needed = BTreeSet::new();
+        self.solve_liveness()
+    }
+    fn solve_liveness(&self) -> Option<Vec<BTreeSet<usize>>> {
+        let n = self.nodes.len();
+        if n == 0 || n > 8192 || self.flat.locals.len() > 4096 { return None; }
+        let mut predecessors = vec![Vec::new(); n];
+        let mut uses = Vec::with_capacity(n);
+        let mut defs = Vec::with_capacity(n);
+        for pc in 0..n {
             for next in self.successors(pc) {
-                needed.extend(live.get(next)?.iter().copied());
+                predecessors.get_mut(next)?.push(pc);
             }
+            let mut used = BTreeSet::new();
+            let mut defined = None;
             if let Some(i) = self.evaluation(pc) {
                 let stmt = self.flat.body.stmts.get(i)?;
+                used = reads(stmt);
                 if let HStmtKind::Let { local, .. } = &stmt.kind {
-                    needed.remove(local);
+                    self.flat.locals.get(*local)?;
+                    defined = Some(*local);
                 }
-                needed.extend(reads(stmt));
+                if used.iter().any(|id| *id >= self.flat.locals.len()) { return None; }
             }
-            live[pc] = needed;
+            uses.push(used);
+            defs.push(defined);
+        }
+        let mut live = vec![BTreeSet::new(); n];
+        let mut pending: Vec<usize> = (0..n).collect();
+        let mut queued = vec![true; n];
+        // Each changed set grows monotonically; cap work to fail closed on
+        // pathological graphs rather than allowing unbounded compile time.
+        let mut budget = 1_000_000usize;
+        while let Some(pc) = pending.pop() {
+            budget = budget.checked_sub(1)?;
+            queued[pc] = false;
+            let mut needed = BTreeSet::new();
+            for next in self.successors(pc) {
+                needed.extend(live[next].iter().copied());
+            }
+            if let Some(id) = defs[pc] { needed.remove(&id); }
+            needed.extend(uses[pc].iter().copied());
+            if needed != live[pc] {
+                live[pc] = needed;
+                for &pred in &predecessors[pc] {
+                    if !queued[pred] {
+                        pending.push(pred);
+                        queued[pred] = true;
+                    }
+                }
+            }
         }
         Some(live)
     }
@@ -245,6 +281,24 @@ mod tests {
         assert!(live[2].contains(&0));
         assert!(!live[3].contains(&0));
         assert!(!live[0].contains(&0));
+    }
+    #[test]
+    fn cyclic_liveness_propagates_around_backedge() {
+        let flat = values::tests::checked("fn main() { x = \"value\"\nprint(x) }").fns.remove(0);
+        let graph = Graph { flat, nodes: vec![
+            Op::Eval(0), Op::Eval(1), Op::Jump(1),
+        ] };
+        let live = graph.solve_liveness().expect("cyclic fixed point");
+        assert!(!live[0].contains(&0));
+        assert!(live[1].contains(&0));
+        assert!(live[2].contains(&0));
+        // Cyclic emission is still gated on initialization verification.
+        assert!(graph.live_in().is_none());
+    }
+    #[test]
+    fn cyclic_solver_rejects_invalid_targets() {
+        let flat = values::tests::checked("fn main() { _x = 1 }").fns.remove(0);
+        assert!(Graph { flat, nodes: vec![Op::Jump(99)] }.solve_liveness().is_none());
     }
     #[test]
     fn rejects_backedges_invalid_targets_and_double_initialization() {
