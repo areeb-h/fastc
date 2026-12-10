@@ -39,6 +39,9 @@ impl Parser {
         let op = match self.peek() {
             Tok::Kw(Kw::Or) => (BinOp::Or, 1),
             Tok::Kw(Kw::And) => (BinOp::And, 2),
+            // Membership shares comparison precedence; it lowers to contains.
+            Tok::Kw(Kw::In) => (BinOp::Eq, 4),
+            Tok::Kw(Kw::Not) if *self.peek_at(1) == Tok::Kw(Kw::In) => (BinOp::Eq, 4),
             Tok::Sym(Sym::EqEq) => (BinOp::Eq, 4),
             Tok::Sym(Sym::NotEq) => (BinOp::Ne, 4),
             Tok::Sym(Sym::Lt) => (BinOp::Lt, 4),
@@ -91,16 +94,24 @@ impl Parser {
             }
             chain += 1;
             if chain > 64 { return self.error(self.span(), "expression chain budget exceeded", "split the expression into bindings"); }
+            let membership = self.is_kw(Kw::In) || self.is_kw(Kw::Not);
+            let negated = membership && self.is_kw(Kw::Not);
             let op_span = self.bump().span;
+            if negated { self.bump(); }
             self.skip_newlines(); // a trailing operator continues the expression
             let rhs = self.expr_bp(bp + 1)?;
             if bp == 4 && self.infix().is_some_and(|(_, b)| b == 4) {
                 let span = self.span();
                 return self.error(span, "comparisons can't be chained", "write `a < b and b < c`");
             }
-            let _ = op_span;
             let span = lhs.span.to(rhs.span);
-            lhs = Expr { kind: ExprKind::Binary(op, Box::new(lhs), Box::new(rhs)), span };
+            lhs = if membership {
+                // Like receiver.contains(needle), evaluate the receiver first.
+                let contains = Expr { kind: ExprKind::Method { recv: Box::new(rhs), name: "contains".into(), name_span: op_span, args: vec![lhs] }, span };
+                if negated { Expr { kind: ExprKind::Unary(UnOp::Not, Box::new(contains)), span } } else { contains }
+            } else {
+                Expr { kind: ExprKind::Binary(op, Box::new(lhs), Box::new(rhs)), span }
+            };
         }
         Ok(lhs)
     }
