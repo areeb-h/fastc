@@ -634,12 +634,12 @@ impl Gen<'_> {
                 } else {
                     format!("for (int64_t {v} = {ts}; {v} < {te}; {v}++) {{")
                 };
-                let direct = safe && !reserve.is_empty();
+                let direct = safe && !reserve.is_empty() && reserve.iter().all(|p| p.path.is_empty());
                 if direct {
                     let n = format!("((uint64_t){te} - (uint64_t){ts} + {}u)", u8::from(*inclusive));
                     let mut guards = vec![format!("{ts} >= 0"), format!("{te} >= {ts}")];
-                    for &id in &reserve {
-                        let a = &self.names[id];
+                    for p in &reserve {
+                        let a = &self.names[p.local];
                         guards.push(format!("{a}->h.rc == 1 && {n} <= {a}->cap - {a}->len"));
                     }
                     self.line(format!("if ({}) {{", guards.join(" && ")));
@@ -653,6 +653,7 @@ impl Gen<'_> {
                         self.begin_frame();
                         let value = match &x.kind {
                             HExprKind::Int(_) => self.expr(x).c,
+                            HExprKind::Local(_) => v.clone(),
                             HExprKind::Arith(_, _, b) => format!("{v} % {}", self.expr(b).c),
                             _ => unreachable!(),
                         };
