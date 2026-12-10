@@ -81,14 +81,19 @@ fn tail_candidates(stmts: &[fastc_syntax::ast::Stmt], out: &mut Vec<usize>) {
 }
 fn main() -> ExitCode {
     let mut write = false;
+    let mut show_skipped = false;
     let mut paths = vec![];
-    for arg in env::args().skip(1) { if arg == "--write" { write = true; } else { paths.push(PathBuf::from(arg)); } }
-    if paths.is_empty() { eprintln!("usage: sc1_fail_migrate [--write] source.fc ..."); return ExitCode::FAILURE; }
+    for arg in env::args().skip(1) { if arg == "--write" { write = true; } else if arg == "--show-skipped" { show_skipped = true; } else { paths.push(PathBuf::from(arg)); } }
+    if paths.is_empty() { eprintln!("usage: sc1_fail_migrate [--write] [--show-skipped] source.fc ..."); return ExitCode::FAILURE; }
     let mut changed = 0;
     let mut skipped = 0;
     for path in paths {
         let source = match fs::read_to_string(&path) { Ok(s) => s, Err(e) => { eprintln!("{}: {e}", path.display()); return ExitCode::FAILURE; } };
-        let Some(result) = migrate(&source) else { skipped += 1; continue; };
+        let Some(result) = migrate(&source) else {
+            skipped += 1;
+            if show_skipped { eprintln!("skipped: {}", path.display()); }
+            continue;
+        };
         if result != source {
             if write { if let Err(e) = fs::write(&path, result) { eprintln!("{}: {e}", path.display()); return ExitCode::FAILURE; } }
             changed += 1;
