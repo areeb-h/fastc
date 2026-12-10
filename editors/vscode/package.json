@@ -117,5 +117,8 @@
     "untrustedWorkspaces": {
       "supported": false
     }
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.js"
   }
 }
