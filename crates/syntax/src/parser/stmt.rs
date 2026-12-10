@@ -49,6 +49,7 @@ impl Parser {
     }
 
     fn inline_body(&mut self) -> PResult<Block> {
+        self.skip_newlines();
         let s = self.nested(|p| p.stmt())?;
         let span = s.span;
         Ok(Block { stmts: vec![s], span })
@@ -162,16 +163,22 @@ impl Parser {
             let (name, name_span) = self.ident("a name")?;
             self.expect_sym(Sym::Eq, "after the name in `if let`")?;
             let value = self.expr()?;
-            let then = self.block()?;
-            let els = if self.eat_kw(Kw::Else) {
-                if self.is_kw(Kw::If) {
-                    let s = self.if_stmt()?;
-                    let span = s.span;
-                    Some(Block { stmts: vec![s], span })
-                } else {
-                    Some(self.block()?)
-                }
+            let then = if self.eat_kw(Kw::Then) {
+                self.inline_body()?
             } else {
+                self.block()?
+            };
+            let saved = self.pos;
+            self.skip_newlines();
+            let els = if self.eat_kw(Kw::Else) {
+                self.skip_newlines();
+                Some(if self.is_sym(Sym::LBrace) {
+                    self.block()?
+                } else {
+                    self.inline_body()?
+                })
+            } else {
+                self.pos = saved;
                 None
             };
             return Ok(Stmt { kind: StmtKind::IfLet { name, name_span, value, then, els }, span: start.to(self.prev_span()) });
@@ -186,6 +193,12 @@ impl Parser {
             self.skip_newlines();
             if self.eat_kw(Kw::Else) {
                 self.skip_newlines();
+                if self.is_sym(Sym::LBrace) {
+                    let els = self.block()?;
+                    let span = start.to(els.span);
+                    let then = Block { span: a.span, stmts: vec![a] };
+                    return Ok(Stmt { kind: StmtKind::If { cond, then, els: Some(Box::new(Else::Block(els))) }, span });
+                }
                 let b = self.nested(|p| p.stmt())?;
                 if let (StmtKind::Expr(x), StmtKind::Expr(y)) = (&a.kind, &b.kind) {
                     let span = start.to(b.span);
@@ -203,13 +216,19 @@ impl Parser {
             return Ok(Stmt { kind: StmtKind::If { cond, then, els: None }, span });
         }
         let then = self.block()?;
+        let saved = self.pos;
+        self.skip_newlines();
         let els = if self.eat_kw(Kw::Else) {
+            self.skip_newlines();
             if self.is_kw(Kw::If) {
                 Some(Box::new(Else::If(self.if_stmt()?)))
-            } else {
+            } else if self.is_sym(Sym::LBrace) {
                 Some(Box::new(Else::Block(self.block()?)))
+            } else {
+                Some(Box::new(Else::Block(self.inline_body()?)))
             }
         } else {
+            self.pos = saved;
             None
         };
         Ok(Stmt { kind: StmtKind::If { cond, then, els }, span: start.to(self.prev_span()) })
