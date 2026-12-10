@@ -63,7 +63,7 @@ impl State {
                         ("capabilities".into(), Json::Object(BTreeMap::from([
                             ("textDocumentSync".into(), Json::Object(BTreeMap::from([
                                 ("openClose".into(), Json::Bool(true)),
-                                ("change".into(), Json::Number("1".into())),
+                                ("change".into(), Json::Number("2".into())),
                             ]))),
                         ]))),
                     ])))
