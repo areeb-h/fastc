@@ -1,6 +1,6 @@
 //! Development migration tool for checked standalone Fastc sources.
 //! Every edit must preserve typed HIR; comments/string contents are never searched.
-use fastc_syntax::{ast::Program, lexer::{lex, Kw, Sym, Tok}, parse, SourceFile};
+use fastc_syntax::{ast::{Program, FnBody, StmtKind, ExprKind, ArmBody}, lexer::{lex, Kw, Sym, Tok}, parse, SourceFile};
 use std::{env, fs, path::PathBuf, process::ExitCode};
 fn checked(source: &str) -> Option<(Program, String)> {
     let (ast, errors) = parse(source);
@@ -42,7 +42,42 @@ fn migrate(source: &str) -> Option<String> {
         candidate.replace_range(token.span.start as usize..token.span.end as usize, "fail");
         if checked(&candidate).is_some_and(|(_, hir)| hir == baseline) { result = candidate; }
     }
+    // Only tail positions can implicitly raise. Try the explicit spelling
+    // at each candidate and retain it only if checked HIR is unchanged.
+    let (ast, _) = checked(&result)?;
+    let mut tails = Vec::new();
+    for f in &ast.fns {
+        if f.fails.is_some() {
+            if let FnBody::Block(b) = &f.body {
+                tail_candidates(&b.stmts, &mut tails);
+            }
+        }
+    }
+    tails.sort_unstable();
+    tails.dedup();
+    for start in tails.into_iter().rev() {
+        let mut candidate = result.clone();
+        candidate.insert_str(start, "fail ");
+        if checked(&candidate).is_some_and(|(_, hir)| hir == baseline) {
+            result = candidate;
+        }
+    }
     Some(result)
+}
+
+fn tail_candidates(stmts: &[fastc_syntax::ast::Stmt], out: &mut Vec<usize>) {
+    if let Some(stmt) = stmts.last() {
+        if let StmtKind::Expr(e) = &stmt.kind {
+            out.push(e.span.start as usize);
+            if let ExprKind::Match { arms, .. } = &e.kind {
+                for arm in arms {
+                    if let ArmBody::Block(b) = &arm.body {
+                        tail_candidates(&b.stmts, out);
+                    }
+                }
+            }
+        }
+    }
 }
 fn main() -> ExitCode {
     let mut write = false;
@@ -78,6 +113,15 @@ mod tests {
             assert!(!result.contains(" !"), "{result}");
             assert_eq!(checked(source).unwrap().1, checked(&result).unwrap().1);
         }
+    }
+    #[test]
+    fn migrates_implicit_tail_errors_without_changing_success_tails() {
+        let source = "type E(text: str)\nfn bad() -> int fails E { E(\"x\") }\nfn good() -> int fails E { if false then fail E(\"x\")\n42 }\nfn main() { print(bad() catch 0, good() catch 0) }";
+        let result = migrate(source).unwrap();
+        assert!(result.contains("{ fail E(\"x\") }"), "{result}");
+        assert!(result.contains("\n42 }"), "{result}");
+        assert_eq!(checked(source).unwrap().1, checked(&result).unwrap().1);
+        assert_eq!(migrate(&result).unwrap(), result);
     }
     #[test]
     fn migration_is_semantic_and_ignores_comments_and_strings() {
