@@ -221,7 +221,7 @@ impl Checker<'_> {
             }
             return Some(err);
         };
-        let Some((parameter, result)) = mutation_signature(&ty, name) else { return None; };
+        let (parameter, result) = mutation_signature(&ty, name)?;
         let is_str = ty == Ty::Str;
         if !self.changeable(cx, place.local, recv.span, name) {
             return Some(err);
