@@ -22,6 +22,15 @@ pub fn run(args: &[String]) -> i32 {
         println!("{}", map_signatures());
         return 0;
     }
+    if let [name, flag, detail] = args {
+        if flag == "--json" && detail == "--signatures" {
+            if let Some(ty) = receiver(name) {
+                let methods = simple_signatures(&ty);
+                println!(r#"{{"schema":"fastc.docs.signatures.v1","status":"ok","receiver":"{name}","coverage":"zero_argument_builtin_subset","methods":[{methods}]}}"#);
+                return 0;
+            }
+        }
+    }
     if let [name, flag] = args {
         if flag == "--json" {
             if let Some(ty) = receiver(name) {
@@ -85,4 +94,20 @@ fn map_signature_registry_is_complete() {
     }
     assert_eq!(fastc_check::map_signature("get", &Ty::Int, &Ty::Bool), Some((Some(Ty::Int), Ty::Opt(Box::new(Ty::Bool)), false)));
     assert!(map_signatures().contains(r#""returns":"int?""#));
+}
+
+fn simple_signatures(ty: &Ty) -> String {
+    fastc_check::methods_of(ty).iter().filter_map(|name| {
+        let result = fastc_check::simple_method_result(ty, name)?;
+        Some(format!(r#"{{"name":"{name}","parameters":"","returns":"{}","mutable":false,"example":"x.{name}()"}}"#, result.name()))
+    }).collect::<Vec<_>>().join(",")
+}
+
+#[test]
+fn simple_signatures_follow_checker() {
+    assert_eq!(fastc_check::simple_method_result(&Ty::Float, "sqrt"), Some(Ty::Float));
+    assert_eq!(fastc_check::simple_method_result(&Ty::Int, "sqrt"), None);
+    assert!(simple_signatures(&Ty::Float).contains(r#""name":"sqrt""#));
+    assert!(simple_signatures(&receiver("[int]").unwrap()).contains(r#""name":"sum""#));
+    assert!(!simple_signatures(&receiver("[str]").unwrap()).contains(r#""name":"sum""#));
 }

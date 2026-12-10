@@ -148,19 +148,7 @@ impl Checker<'_> {
             let elem = (**elem).clone();
             return self.each(cx, r, &elem, name, args, span);
         }
-        let builtin = |b: Builtin, ty: Ty| Some((b, ty));
-        let simple = match (&rty, name) {
-            (Ty::Array(_), "count") => builtin(Builtin::ArrCount, Ty::Int),
-            (Ty::Array(t), "enumerate") => builtin(Builtin::Enumerate, Ty::Array(Box::new(Ty::Tuple(vec![Ty::Int, (**t).clone()])))),
-            (Ty::Array(t), "sum") if **t == Ty::Int => builtin(Builtin::SumInt, Ty::Int),
-            (Ty::Array(t), "sum") if **t == Ty::Float => builtin(Builtin::SumFloat, Ty::Float),
-            (t, "to_float") if t.is_integer() => builtin(Builtin::IntToFloat, Ty::Float),
-            (Ty::Float, "to_int") => builtin(Builtin::FloatToInt, Ty::Int),
-            (Ty::Int, "abs") => builtin(Builtin::IntAbs, Ty::Int),
-            (Ty::Float, "abs") => builtin(Builtin::FloatAbs, Ty::Float),
-            (Ty::Float, "sqrt") => builtin(Builtin::Sqrt, Ty::Float),
-            _ => None,
-        };
+        let simple = simple_method(&rty, name);
         if let Some((b, ty)) = simple {
             if !args.is_empty() {
                 self.err(span, format!("`.{name}()` takes no arguments"), "");
@@ -296,4 +284,25 @@ pub fn methods_of(t: &Ty) -> Vec<&'static str> {
         Ty::Float => vec!["abs", "sqrt", "to_int"],
         _ => vec![],
     }
+}
+
+fn simple_method(rty: &Ty, name: &str) -> Option<(Builtin, Ty)> {
+        let builtin = |b: Builtin, ty: Ty| Some((b, ty));
+        match (rty, name) {
+            (Ty::Array(_), "count") => builtin(Builtin::ArrCount, Ty::Int),
+            (Ty::Array(t), "enumerate") => builtin(Builtin::Enumerate, Ty::Array(Box::new(Ty::Tuple(vec![Ty::Int, (**t).clone()])))),
+            (Ty::Array(t), "sum") if **t == Ty::Int => builtin(Builtin::SumInt, Ty::Int),
+            (Ty::Array(t), "sum") if **t == Ty::Float => builtin(Builtin::SumFloat, Ty::Float),
+            (t, "to_float") if t.is_integer() => builtin(Builtin::IntToFloat, Ty::Float),
+            (Ty::Float, "to_int") => builtin(Builtin::FloatToInt, Ty::Int),
+            (Ty::Int, "abs") => builtin(Builtin::IntAbs, Ty::Int),
+            (Ty::Float, "abs") => builtin(Builtin::FloatAbs, Ty::Float),
+            (Ty::Float, "sqrt") => builtin(Builtin::Sqrt, Ty::Float),
+            _ => None,
+        }
+}
+
+/// Return type of a built-in method accepting no explicit arguments.
+pub fn simple_method_result(rty: &Ty, name: &str) -> Option<Ty> {
+    simple_method(rty, name).map(|(_, ty)| ty)
 }

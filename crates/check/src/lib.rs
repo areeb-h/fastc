@@ -29,7 +29,7 @@ pub use module_indices::{nominal_identities, NominalIdentity};
 mod module_check;
 pub use module_check::{check_modules, scalar_exports, execution_exports, ExecutionExport, function_exports, FunctionExport, ModuleDiagnostic, ScalarExport};
 mod call;
-pub use call::methods_of;
+pub use call::{methods_of, simple_method_result};
 mod expr;
 mod fail;
 mod lambda;
