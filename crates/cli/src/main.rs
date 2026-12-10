@@ -17,6 +17,8 @@ mod lsp_cli;
 mod lsp_position;
 #[cfg(test)]
 mod lsp_uri;
+#[cfg(test)]
+mod lsp_documents;
 mod docs_cli;
 mod executable_cache;
 #[cfg(test)]
