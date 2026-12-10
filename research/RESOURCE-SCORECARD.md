@@ -147,3 +147,17 @@ User-measured Linux x86_64 WSL2: dev gate passed (184 Rust tests, 2 ignored; API
 ## Reachability and composite runtime capability checkpoint (3a40d32)
 
 User validation: all 28 debug/release executable configurations passed. Coverage includes empty and scalar programs, recursion, unreachable allocating functions, transitive allocation, tuples, records, nested records, managed-record fallback, optional present/absent values, scalar sums, guarded/range/alternative expression matching, generic formatting and arrays. Development gate at 29947eb passed 184 Rust tests (2 ignored), API and CPU cache checks. Dedicated symbol tests passed at 3a40d32. Full release certification remains pending; no new performance measurements claimed. Statement matching, typed errors, composite comparisons and allocator context isolation remain open.
+
+## Post-elision resource checkpoint (f064f76, 2026-12-10)
+
+User-reported Ryzen 7 7700X / WSL2 Linux 6.18.58.1, GCC 13.3, Rust 1.100.0, Go 1.26.8, CPython 3.12.3. Portable Fastc, 15 randomized runs, all checksums -1920912. Program build 0.120474463 s (cache state uncontrolled).
+
+| Language | Median ms | RSS KiB | Binary bytes | Stripped bytes |
+|---|---:|---:|---:|---:|
+| Fastc | 27.102764 | 1640 | 16312 | 14464 |
+| C | 26.986911 | 1640 | 15968 | 14472 |
+| Rust | 63.072246 | 2280 | 4504752 | 338520 |
+| Go | 17.545884 | 2052 | 2398379 | 1588344 |
+| CPython | 1566.249005 | 10408 | n/a | n/a |
+
+Fastc perf, 15 runs: task-clock 29.56 ms, cycles 152461747, instructions 530152350, IPC 3.48, branches 40033463, branch misses 2771, cache references 19615, cache misses 5811, page faults 58, elapsed 27.472 +/- 0.227 ms. No contemporary C perf counters collected. WSL accounting caveat applies. Fastc median/C ratio 1.0043; no meaningful observed rounding regression. No general performance claim. Development gate 184 Rust tests passed, 2 ignored; 40 executable capability configurations and golden exact passed. Full release certification pending.
