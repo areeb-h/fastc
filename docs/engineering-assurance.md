@@ -28,3 +28,9 @@ Use scripts/gate.sh --dev for small changes, focused golden tests for affected b
 7. Certify current branch with full gate; record evidence in performance and resource ledgers.
 
 No item is complete solely because this document exists. Keep research and production states separate.
+
+## Validation checkpoint — 2026-12-10
+
+- 0380490: workspace check, 180 unit tests (2 ignored), 77 golden fixtures and embedded examples passed in user-supplied local logs.
+- 7d157d9: strict development gate passed in 9 seconds, 181 unit tests passed, 2 ignored. Clippy fixes preserve mutation lookup and documentation coverage labels.
+- Full certification remains pending. Local working tree reported six untracked entries; evidence is not a clean-checkout certification.
