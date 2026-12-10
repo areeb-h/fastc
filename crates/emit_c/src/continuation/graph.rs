@@ -109,6 +109,61 @@ impl Graph {
         }
         Some(live)
     }
+    /// Verify cyclic initialization with separate must/may facts. Dead slots
+    /// are cleared on edges, including scalars, before a binding is reused.
+    /// This is an analysis-only contract until cyclic emission implements it.
+    #[cfg(test)]
+    fn verify_cyclic(&self) -> Option<()> {
+        let live = self.solve_liveness()?;
+        let n = self.nodes.len();
+        let entry: BTreeSet<usize> = self.flat.params.iter().copied().collect();
+        let mut incoming = vec![None; n];
+        incoming[0] = Some((entry.clone(), entry));
+        let mut pending = vec![0usize];
+        let mut queued = vec![false; n];
+        queued[0] = true;
+        let mut budget = 1_000_000usize;
+        while let Some(pc) = pending.pop() {
+            budget = budget.checked_sub(1)?;
+            queued[pc] = false;
+            let (mut must, mut may) = incoming[pc].clone()?;
+            if let Some(i) = self.evaluation(pc) {
+                let stmt = self.flat.body.stmts.get(i)?;
+                if !reads(stmt).is_subset(&must) { return None; }
+                if let HStmtKind::Let { local, value } = &stmt.kind {
+                    if self.flat.locals.get(*local)?.ty != value.ty || may.contains(local) {
+                        return None;
+                    }
+                    must.insert(*local);
+                    may.insert(*local);
+                }
+                if let Op::Select { local, .. } = self.nodes[pc] {
+                    if !matches!(&stmt.kind, HStmtKind::Let { local: bound, value }
+                        if *bound == local && value.ty == Ty::Bool) { return None; }
+                }
+            }
+            for next in self.successors(pc) {
+                let edge_must: BTreeSet<_> = must.intersection(&live[next]).copied().collect();
+                let edge_may: BTreeSet<_> = may.intersection(&live[next]).copied().collect();
+                let merged = match &incoming[next] {
+                    Some((old_must, old_may)) => (
+                        old_must.intersection(&edge_must).copied().collect(),
+                        old_may.union(&edge_may).copied().collect(),
+                    ),
+                    None => (edge_must, edge_may),
+                };
+                if incoming[next].as_ref() != Some(&merged) {
+                    incoming[next] = Some(merged);
+                    if !queued[next] {
+                        pending.push(next);
+                        queued[next] = true;
+                    }
+                }
+            }
+        }
+        if incoming.iter().any(Option::is_none) { return None; }
+        Some(())
+    }
     /// Every read must be initialized on every incoming edge. Nodes are forward
     /// only, so intersect predecessor facts in source/topological order.
     fn verify(&self) -> Option<()> {
@@ -294,6 +349,24 @@ mod tests {
         assert!(live[2].contains(&0));
         // Cyclic emission is still gated on initialization verification.
         assert!(graph.live_in().is_none());
+    }
+    #[test]
+    fn cyclic_initialization_accepts_carried_and_rebound_values() {
+        let flat = values::tests::checked("fn main() { x = \"value\"\nprint(x) }").fns.remove(0);
+        for target in [0, 1] {
+            let graph = Graph { flat: flat.clone(), nodes: vec![
+                Op::Eval(0), Op::Eval(1), Op::Jump(target),
+            ] };
+            assert!(graph.verify_cyclic().is_some());
+        }
+    }
+    #[test]
+    fn cyclic_initialization_rejects_missing_first_iteration_value() {
+        let flat = values::tests::checked("fn main() { x = \"value\"\nprint(x) }").fns.remove(0);
+        let graph = Graph { flat, nodes: vec![
+            Op::Eval(1), Op::Eval(0), Op::Jump(0),
+        ] };
+        assert!(graph.verify_cyclic().is_none());
     }
     #[test]
     fn cyclic_solver_rejects_invalid_targets() {
