@@ -27,7 +27,7 @@ pub use interface_key::{function_interface_key, function_interface_keys, semanti
 mod module_indices;
 pub use module_indices::{nominal_identities, NominalIdentity};
 mod module_check;
-pub use module_check::{check_modules, scalar_exports, execution_exports, ExecutionExport, function_exports, FunctionExport, ModuleDiagnostic, ScalarExport};
+pub use module_check::{validate_modules, check_modules, scalar_exports, execution_exports, ExecutionExport, function_exports, FunctionExport, ModuleDiagnostic, ScalarExport};
 mod call;
 pub use call::{methods_of, simple_method_result, mutation_signature};
 mod expr;
@@ -58,6 +58,15 @@ use stmt::block_returns;
 const PRELUDE: &str = "type InvalidUtf8(at: int)\n";
 
 pub fn check(prog: &ast::Program, file: &SourceFile) -> Result<HProgram, Vec<Diagnostic>> {
+    check_source(prog, file, true)
+}
+
+/// Validate source without requiring an executable entry point.
+pub fn validate_source(prog: &ast::Program, file: &SourceFile) -> Result<(), Vec<Diagnostic>> {
+    check_source(prog, file, false).map(|_| ())
+}
+
+fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> Result<HProgram, Vec<Diagnostic>> {
     let files = [file];
     let mut c = Checker {
         files: &files,
