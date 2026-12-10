@@ -22,4 +22,6 @@ imports. Package manifests are not invented here: package examples require
 verification against the actual package implementation. The existing examples
 remain intact. Run the check script to validate this new collection.
 
+Start with `basics/control_flow.fc` for concise loops and conditionals, then `collections/membership.fc` for map and string membership. `applications/ledger.fc` demonstrates integer minor-unit accounting aggregation (not a complete transactional ledger).
+
 Additional examples: `basics/tuples.fc`, `collections/inventory.fc`, `ownership/nested_values.fc`, and `applications/expense_report.fc`.
