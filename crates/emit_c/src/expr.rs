@@ -265,6 +265,13 @@ impl Gen<'_> {
 
     pub(crate) fn builtin(&mut self, b: Builtin, args: &[HExpr], ty: &Ty) -> V {
         if b == Builtin::Print {
+            // A single native int needs neither a type descriptor nor a heap
+            // formatting buffer. Evaluate it once before writing any output.
+            if args.len() == 1 && args[0].ty == Ty::Int {
+                let v = self.expr(&args[0]);
+                self.line(format!("printf(\"%lld\\n\", (long long)({}));", v.c));
+                return V::plain("/* nothing */");
+            }
             let buf = self.tmp();
             self.line(format!("FcBuf {buf} = {{0}};"));
             for (i, a) in args.iter().enumerate() {
