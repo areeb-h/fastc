@@ -7,6 +7,7 @@ use cpu_target::target_cpu_flag;
 mod terminal;
 mod example_cli;
 mod symbols_cli;
+mod editor_cli;
 mod docs_cli;
 mod executable_cache;
 #[cfg(test)]
@@ -68,7 +69,7 @@ usage:
   fastc export-classifier <file> <name> experimental native C export
   fastc capabilities --json            machine-readable feature discovery
   fastc docs <receiver> --json [--signatures] discover builtin APIs
-  fastc symbols <file> --json [--locals] inspect checked standalone declarations
+  fastc check-buffer <file>           check UTF-8 stdin as entry source (JSON v1)\n  fastc symbols <file> --json [--locals] inspect checked standalone declarations
   fastc examples [name]              list or print embedded source examples
   fastc agent                        offline coding reference for AI agents
   fastc doctor                       inspect toolchain configuration
@@ -112,6 +113,7 @@ fn main() {
         "run" => cmd_run(rest),
         "build" => cmd_build(rest),
         "check" => cmd_check(rest),
+        "check-buffer" => editor_cli::run(rest),
         "run-modules" => module_cli::run(rest),
         "check-modules" => module_cli::check(rest),
         "explain-modules" => module_cli::explain(rest),
