@@ -1,10 +1,10 @@
-# Modern Fastc examples
+# Fastc examples
 
 Run from the repository root with a freshly built compiler:
 
 ```sh
 cargo build -p fastc
-bash examples/modern/check.sh
+bash examples/check.sh
 ```
 
 | Category | Entry points |

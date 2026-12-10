@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd "$(dirname "$0")/../.."
+cd "$(dirname "$0")/.."
 compiler="${FASTC_BIN:-target/debug/fastc}"
 check() {
     local source="$1" expected="$2" actual
@@ -11,7 +11,7 @@ check() {
         return 1
     fi
 }
-base=examples/modern
+base=examples
 check "$base/collections/word_frequency.fc" $'code 2\nfast 2\nsafe 1'
 check "$base/collections/pipelines.fc" '24'
 check "$base/types/ownership.fc" '1 2'
@@ -21,4 +21,4 @@ check "$base/numeric/bytes.fc" $'hi\n15'
 check "$base/modules/catalog/main.fc" 'Notebook 75'
 check "$base/modules/specialization/main.fc" '11'
 "$compiler" check "$base/types/shapes.fc"
-echo 'Modern example checks passed'
+echo 'Example checks passed'
