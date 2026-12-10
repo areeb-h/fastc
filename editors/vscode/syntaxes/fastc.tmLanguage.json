@@ -1,0 +1,138 @@
+{
+  "name": "Fastc",
+  "scopeName": "source.fastc",
+  "patterns": [
+    {
+      "include": "#comment"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#code"
+    }
+  ],
+  "repository": {
+    "comment": {
+      "patterns": [
+        {
+          "name": "comment.line.number-sign.fastc",
+          "match": "#.*$"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.triple.fastc",
+          "begin": "\"\"\"",
+          "end": "\"\"\""
+        },
+        {
+          "name": "string.quoted.double.fastc",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.fastc",
+              "match": "\\\\."
+            },
+            {
+              "name": "meta.interpolation.fastc",
+              "begin": "(?<!\\\\)\\{",
+              "end": "\\}",
+              "beginCaptures": {
+                "0": {
+                  "name": "punctuation.section.embedded.begin.fastc"
+                }
+              },
+              "endCaptures": {
+                "0": {
+                  "name": "punctuation.section.embedded.end.fastc"
+                }
+              },
+              "patterns": [
+                {
+                  "include": "#strings"
+                },
+                {
+                  "include": "#code"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "code": {
+      "patterns": [
+        {
+          "match": "\\b(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.function.fastc"
+            },
+            "2": {
+              "name": "entity.name.function.fastc"
+            }
+          }
+        },
+        {
+          "match": "\\b(type)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.type.fastc"
+            },
+            "2": {
+              "name": "entity.name.type.fastc"
+            }
+          }
+        },
+        {
+          "name": "keyword.control.fastc",
+          "match": "\\b(if|else|then|while|for|in|break|continue|return|match|catch|let)\\b"
+        },
+        {
+          "name": "storage.modifier.fastc",
+          "match": "\\b(mut|export|import|sync|fn|type)\\b"
+        },
+        {
+          "name": "keyword.operator.word.fastc",
+          "match": "\\b(and|or|not)\\b"
+        },
+        {
+          "name": "constant.language.fastc",
+          "match": "\\b(true|false|none)\\b"
+        },
+        {
+          "name": "storage.type.fastc",
+          "match": "\\b(int|float|bool|str|byte|i8|i16|i32|u16|u32|u64)\\b"
+        },
+        {
+          "name": "variable.language.fastc",
+          "match": "\\bit\\b"
+        },
+        {
+          "name": "constant.numeric.fastc",
+          "match": "\\b(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|[0-9][0-9_]*(?:\\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9_]+)?)\\b"
+        },
+        {
+          "name": "entity.name.type.fastc",
+          "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+        },
+        {
+          "name": "support.function.fastc",
+          "match": "\\b(?:print|panic)\\b(?=\\s*\\()"
+        },
+        {
+          "name": "entity.name.function.fastc",
+          "match": "\\b[a-z_][A-Za-z0-9_]*\\b(?=\\s*\\()"
+        },
+        {
+          "name": "keyword.operator.fastc",
+          "match": "\\.\\.\\.?=?|=>|->|//=?|<<=?|>>=?|[+*/%&|^=<>!-]=?|[?~]"
+        }
+      ]
+    }
+  }
+}

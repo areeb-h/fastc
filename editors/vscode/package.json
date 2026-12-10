@@ -1,0 +1,68 @@
+{
+  "name": "fastc-language",
+  "displayName": "Fastc",
+  "description": "Language support for Fastc",
+  "version": "0.1.0",
+  "publisher": "areeb-h",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "activationEvents": [
+    "onLanguage:fastc"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "fastc",
+        "aliases": [
+          "Fastc",
+          "fastc"
+        ],
+        "extensions": [
+          ".fc"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "fastc",
+        "scopeName": "source.fastc",
+        "path": "./syntaxes/fastc.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "fastc.run",
+        "title": "Fastc: Run Current File"
+      },
+      {
+        "command": "fastc.check",
+        "title": "Fastc: Check Current File"
+      }
+    ],
+    "configuration": {
+      "title": "Fastc",
+      "properties": {
+        "fastc.compilerPath": {
+          "type": "string",
+          "default": "fastc",
+          "description": "Path to the Fastc compiler."
+        }
+      }
+    },
+    "menus": {
+      "editor/title": [
+        {
+          "command": "fastc.run",
+          "when": "resourceLangId == fastc",
+          "group": "navigation"
+        }
+      ]
+    }
+  }
+}
