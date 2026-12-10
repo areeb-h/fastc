@@ -1,0 +1,8 @@
+type Point(x: float, y: float)
+
+fn main() {
+    a = Point(1.0, 2.0)
+    b = Point(x: 1.0, y: 2.0)
+    print(a.x, a.y)
+    print(b.x, b.y)
+}
