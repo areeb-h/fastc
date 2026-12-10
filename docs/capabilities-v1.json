@@ -58,6 +58,14 @@
       ],
       "status": "experimental",
       "scope": "checked standalone files"
+    },
+    "docs": {
+      "args": [
+        "receiver",
+        "--json"
+      ],
+      "status": "experimental",
+      "scope": "builtin method names from checker diagnostic registry"
     }
   },
   "features": {
