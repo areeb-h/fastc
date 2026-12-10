@@ -143,3 +143,7 @@ At 376eb2b, dev gate (182 Rust tests, 2 ignored, API and CPU cache checks), gold
 ## RAA4 scalar lifecycle elimination (e0fa280)
 
 User-measured Linux x86_64 WSL2: dev gate passed (184 Rust tests, 2 ignored; API and CPU cache checks passed), golden passed, release build succeeded. Rounding checksum -1920912. GNU size text/data/bss 2864/632/48 bytes (3544 total); stripped ELF 14464 bytes versus C baseline 14472. nm grep for fc_rt_, fc_heap, heap_fn and tracker returned no matches. Combined sections reduced 77.92% from original 16052 bytes. This establishes symbol elimination for this workload, not universal allocation freedom or speed improvement. Full gate and dedicated dependency regression remain pending.
+
+## Reachability and composite runtime capability checkpoint (3a40d32)
+
+User validation: all 28 debug/release executable configurations passed. Coverage includes empty and scalar programs, recursion, unreachable allocating functions, transitive allocation, tuples, records, nested records, managed-record fallback, optional present/absent values, scalar sums, guarded/range/alternative expression matching, generic formatting and arrays. Development gate at 29947eb passed 184 Rust tests (2 ignored), API and CPU cache checks. Dedicated symbol tests passed at 3a40d32. Full release certification remains pending; no new performance measurements claimed. Statement matching, typed errors, composite comparisons and allocator context isolation remain open.
