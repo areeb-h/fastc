@@ -49,6 +49,14 @@
         "name (optional)"
       ],
       "status": "supported"
+    },
+    "symbols": {
+      "args": [
+        "file",
+        "--json"
+      ],
+      "status": "experimental",
+      "scope": "checked standalone files"
     }
   },
   "features": {

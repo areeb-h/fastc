@@ -3,6 +3,7 @@
 mod artifact_identity;
 mod terminal;
 mod example_cli;
+mod symbols_cli;
 mod executable_cache;
 #[cfg(test)]
 mod artifact_store;
@@ -62,6 +63,7 @@ usage:
   fastc explain-c <file>                print the generated C
   fastc export-classifier <file> <name> experimental native C export
   fastc capabilities --json            machine-readable feature discovery
+  fastc symbols <file> --json         inspect checked standalone declarations
   fastc examples [name]              list or print embedded source examples
   fastc agent                        offline coding reference for AI agents
   fastc doctor                       inspect toolchain configuration
@@ -112,6 +114,7 @@ fn main() {
         "doctor" => cmd_doctor(rest),
         "agent" => cmd_agent(rest),
         "examples" => example_cli::run(rest),
+        "symbols" => symbols_cli::run(rest),
         "capabilities" => cmd_capabilities(rest),
         "explain-c" => cmd_explain(rest),
         "export-classifier" => export_cli::run(rest),
