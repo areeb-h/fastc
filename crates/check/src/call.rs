@@ -283,7 +283,7 @@ impl Checker<'_> {
     }
 }
 
-pub(crate) pub fn methods_of(t: &Ty) -> Vec<&'static str> {
+pub fn methods_of(t: &Ty) -> Vec<&'static str> {
     match t {
         Ty::Array(e) if **e == Ty::Int || **e == Ty::Float => vec!["all", "any", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "sort_by", "sum", "take"],
         Ty::Array(e) if **e == Ty::Fixed(Fixed::Byte) => vec!["all", "any", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "sort_by", "take", "to_str"],
