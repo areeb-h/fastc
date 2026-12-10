@@ -1,0 +1,27 @@
+# Permanent capability inventory
+
+Initial inventory from README, principles, recent measurements and observed tests. D = documented, O = directly observed in supplied logs, R = research or audit required. These are evidence labels, not release certification. Never remove a row silently; record retirement and migration in an ADR.
+
+| Capability | Evidence | Required regression coverage |
+|---|---|---|
+| Bindings, functions, control flow | D | positive and negative syntax/type tests |
+| Checked integers, conversions, shifts | D | boundaries, overflow and failure order |
+| Float arithmetic and rounding | D/O | NaN, infinities, signed zero, ties, conversion bounds |
+| Records, named construction, spreading | D/O | equality, mutation isolation, field rejection |
+| Positional record construction | O | record_constructor_contract.fc; arity/type rejection pending |
+| Sum types and exhaustive matching | D | exhaustiveness, unreachable arms, guards |
+| Optionals and typed errors | D | propagation, catch, source trace |
+| Arrays and tuples | D | bounds, destructuring, alias isolation |
+| Maps | D | collisions, ordering, mutation, iteration snapshots |
+| UTF-8 and byte APIs | D | malformed bytes, slicing boundaries, search misses |
+| Lambdas and collection pipelines | D | specialization, captures, differential tests |
+| RC/COW and ownership transfer | D/R | aliasing, nested mutation, leaks, failure cleanup |
+| Scalar print specialization | O | integer extremes, evaluation once, output/failure ordering |
+| Semantic optimization and SIMD | R | independent oracle, portable fallback, failure equivalence |
+| Managed frames and concurrency | R | races, cancellation, join, cleanup, bounded resources |
+| Modules, interop, packaging | R | audit implementation and public contracts |
+| CLI, formatter, JSON diagnostics | D | token preservation, diagnostics, invocation |
+| Native runtime and sanitizer modes | D | GCC/Clang, ASan/UBSan, tracker |
+| Production/research isolation | D | production_policy integration tests |
+
+For each feature audit, add exact fixture paths, accepted ADR, API signatures, first supported revision and last verified revision. Unknown historical coverage stays unknown. Maintain an API inventory for builtin receiver types, arguments, return types, effects and failures; compare against compiler documentation output and add semantic tests. A complete historical audit remains open.
