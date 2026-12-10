@@ -55,15 +55,14 @@ impl State {
         }
         let reply = match (&mut *self, request.method.as_str()) {
             (Self::New, "initialize") if request.id.is_some() => {
-                if !matches!(request.params, Some(Json::Object(_))) {
-                    request.failure(RpcError::InvalidParams)
-                } else if super::lsp_documents::object(request.params.as_ref().unwrap())
-                    .and_then(|fields| fields.get("rootUri"))
-                    .is_some_and(|root| !matches!(root, Json::Null))
-                    && workspace(request.params.as_ref()).is_none() {
+                let root = workspace(request.params.as_ref());
+                let fields = request.params.as_ref().and_then(super::lsp_documents::object);
+                let explicit_root = fields.and_then(|fields| fields.get("rootUri"))
+                    .is_some_and(|root| !matches!(root, Json::Null));
+                if fields.is_none() || (explicit_root && root.is_none()) {
                     request.failure(RpcError::InvalidParams)
                 } else {
-                    *self = Self::Running(Documents::new(256, 32 * 1024 * 1024), workspace(request.params.as_ref()), BTreeMap::new());
+                    *self = Self::Running(Documents::new(256, 32 * 1024 * 1024), root, BTreeMap::new());
                     request.success(Json::Object(BTreeMap::from([
                         ("capabilities".into(), Json::Object(BTreeMap::from([
                             ("textDocumentSync".into(), Json::Object(BTreeMap::from([
