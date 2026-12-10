@@ -22,7 +22,7 @@ secure resource handling and compact agent-readable contracts.
 | M5 Structured data | Pending | Bounded JSON parser, typed decoding, independent malformed-input oracle |
 | M6 Applications | HTTP prototypes | Real HTTP and database application, explicit resource lifetimes |
 | M7 Concurrency | Managed continuation research validated; production integration pending | Bounded tasks, cancellation, cleanup and race tests |
-| M8 Agent tooling | Structured diagnostics exist | Revision-bound symbol queries, compact edits, measured token/task cost |
+| M8 Agent-native semantic engine | Buffer validation passed; SE0–SE8 pending | [Semantic engine acceptance plan](agent-native-semantic-engine.md): LSP, revision-bound queries, verified edits, measured resource/task cost |
 | M9 Self-hosting | Research | Independent parity, reproducible bootstrap; retain Rust where superior |
 
 ```mermaid
@@ -37,7 +37,15 @@ flowchart TD
  C --> H
 ```
 
-## Immediate execution batch
+## Current owner priority — production semantic tooling (2026-12-11)
+
+The [agent-native semantic engine](agent-native-semantic-engine.md) is the current
+production tooling priority on main. Execute SE0–SE8 in order; start with source
+providers and immutable snapshots. Preserve the compiler, syntax and runtime.
+Earlier native-I/O and concurrency sequences below remain open historical work,
+not the immediate execution order. No research feature is promoted by this change.
+
+## Earlier native-I/O execution batch
 
 1. Validate native atomic replacement and descriptor handling.
 2. Specify and implement a narrow native import boundary with explicit
@@ -57,12 +65,12 @@ milestone acceptance evidence. Do not promote experiments on speculation.
 
 ## Execution discipline
 
-Owner direction: continuation means implementation, not a plan-only turn. Batch related changes, commit on the research branch, document actual validation and blockers, and avoid requesting repeated approval. Milestones require executable acceptance evidence; documentation alone does not close them.
+Owner direction: continuation means implementation, not a plan-only turn. Batch related changes, commit production tooling on main; keep experimental work isolated, document actual validation and blockers, and avoid requesting repeated approval. Milestones require executable acceptance evidence; documentation alone does not close them.
 
 
-## Current owner priority — concurrency (2026-12-10)
+## Historical owner priority — concurrency (2026-12-10)
 
-The concurrency sequence now takes priority over the earlier native-I/O batch.
+At this checkpoint the concurrency sequence took priority over the earlier native-I/O batch.
 M10.41 validates contextual managed frames and terminal typed failures under the
 research scheduler: 138 development tests, 48 generated native executions,
 32 module integrations and four scheduler lifecycle executions passed locally.
