@@ -135,3 +135,5 @@ Owner validation at 8119ec7: 51 checker and 36 CLI tests passed, one ignored. Sh
 SL0.3a owner validation at e21611a: 37 CLI tests passed, one ignored. SL0.3b begins shared push/pop signature discovery; validation pending. No source syntax changes; editor grammar, formatter and existing runnable examples are unaffected. New checker fixtures cover mutable calls. Full documentation audit remains open.
 
 SL0.3b owner validation at 91bc680: 51 checker and 38 CLI tests passed, one ignored. SL0.3c adds symbolic higher-order signatures with shared operation dispatch and 28 checker example cases. Validation pending; no source grammar or runtime change. Full documentation audit remains open.
+
+SL0.3c owner validation at 015058c: 51 checker and 39 CLI tests passed, one ignored. SL0.3d adds take and typed UTF-8 signature projections and registry coverage assertions for all five supported array receiver queries. Validation pending; full documentation audit remains open. No source syntax or runtime changes, so editor and formatter are unaffected.
