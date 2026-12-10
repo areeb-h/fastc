@@ -226,6 +226,45 @@ mod tests {
         std::fs::remove_dir(&root).unwrap();
     }
     #[test]
+    fn dependency_edits_refresh_other_open_documents() {
+        use super::super::lsp_documents::object;
+        let root = std::env::temp_dir().join(format!("fastc-lsp-dependency-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let workspace = fastc_check::semantic_workspace::SemanticWorkspace::new(
+            &root, fastc_syntax::module_loader::LoadLimits {
+                graph: fastc_syntax::module_graph::GraphLimits { nodes: 8, edges: 8, depth: 8 },
+                source_bytes: 4096,
+            }, b"test").unwrap();
+        let raw = root.to_str().unwrap().replace('\\', "/").replace('%', "%25").replace(' ', "%20").replace('#', "%23").replace('?', "%3F");
+        let base = if cfg!(windows) { format!("file:///{raw}") } else { format!("file://{raw}") };
+        let entry = format!("{base}/entry.fc");
+        let helper = format!("{base}/helper.fc");
+        let mut state = State::Running(Documents::new(8, 4096), Some(workspace), BTreeMap::new());
+        let open = |uri: &str, source: &str| format!(r#","params":{{"textDocument":{{"uri":"{uri}","languageId":"fastc","version":1,"text":"{source}"}}}}"#);
+        send(&mut state, "textDocument/didOpen", false, &open(&helper, "export fn value() -> int = 1"));
+        let check = |action, helper_version: &str, empty: bool| {
+            let Action::Publish(messages) = action else { panic!("expected two publications") };
+            assert_eq!(messages.len(), 2);
+            for message in messages {
+                let fields = object(&message).unwrap();
+                let params = object(&fields["params"]).unwrap();
+                let is_entry = params["uri"] == Json::String(entry.clone());
+                assert!(is_entry || params["uri"] == Json::String(helper.clone()));
+                assert_eq!(params["version"], Json::Number(if is_entry { "1" } else { helper_version }.into()));
+                let Json::Array(diagnostics) = &params["diagnostics"] else { panic!("missing diagnostics") };
+                assert_eq!(diagnostics.is_empty(), empty);
+            }
+        };
+        check(send(&mut state, "textDocument/didOpen", false, &open(&entry, "import helper")), "1", true);
+        let change = |version: i32, source: &str| format!(r#","params":{{"textDocument":{{"uri":"{helper}","version":{version}}},"contentChanges":[{{"text":"{source}"}}]}}"#);
+        // Syntax failure blocks the dependent graph; both documents must refresh.
+        check(send(&mut state, "textDocument/didChange", false, &change(2, "fn (")), "2", false);
+        check(send(&mut state, "textDocument/didChange", false, &change(3, "export fn value() -> int = 2")), "3", true);
+        assert!(!root.join("entry.fc").exists());
+        assert!(!root.join("helper.fc").exists());
+        std::fs::remove_dir(&root).unwrap();
+    }
+    #[test]
     fn malformed_messages_do_not_advance_state() {
         let mut state = State::default();
         error(state.dispatch("{", 4096, 128), "-32700");
