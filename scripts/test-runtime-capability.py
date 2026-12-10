@@ -33,6 +33,9 @@ def main():
         ("field_mutation", "type Account(balance: int, transactions: int)\nfn main() {\nmut a = Account(100000, 0)\na.balance += 50000\na.transactions += 1\na.balance -= 25000\nprint(a.balance)\nprint(a.transactions)\n}\n", "125000\n1\n", False),
         ("nested_mutation", "type Point(x: int, y: int)\ntype Pair(a: Point, b: Point)\nfn main() {\nmut p = Pair(Point(10, 20), Point(12, 30))\nq = p\np.a.x = 42\nprint(p.a.x)\nprint(q.a.x)\n}\n", "42\n10\n", False),
         ("array_mutation", "fn main() {\nmut a = [1, 2]\na[0] = 42\nprint(a[0])\n}\n", "42\n", True),
+        ("record_eq", "type Account(id: int, balance: int)\nfn main() {\na = Account(1, 42)\nb = Account(1, 42)\nc = Account(1, 43)\nif a == b { print(1) }\nif a != c { print(2) }\n}\n", "1\n2\n", False),
+        ("tuple_eq", "fn main() {\nif (1, 2) == (1, 2) { print(42) }\n}\n", "42\n", False),
+        ("optional_recovery", "fn validate(x: int) -> int? {\nif x <= 0 { return none }\nx\n}\nfn calculate(x: int) -> int? {\nv = validate(x)?\nv - 10\n}\nfn main() {\nprint(calculate(100) catch 0)\nprint(calculate(-100) catch 0)\n}\n", "90\n0\n", False),
         ("format", "fn main() { print(1, 2) }\n", "1 2\n", True),
         ("array", "fn main() { print([1, 2].count()) }\n", "2\n", True),
     ]
