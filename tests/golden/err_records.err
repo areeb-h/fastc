@@ -6,8 +6,6 @@ error: Point is missing field `y`
 help: add `y: …`
 error: Point has no field `z`
 help: Point has `x`, `y`
-error: Point fields are given by name
-help: write `Point(x: …, y: …)`
 error: field `x` is given twice
 help: remove one of them
 error: Point has no field `yy`
