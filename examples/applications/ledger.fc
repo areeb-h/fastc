@@ -1,0 +1,9 @@
+# Amounts are integer minor units, never floating-point money.
+type Entry(account: str, amount: int)
+
+fn main() {
+    entries = [Entry(account: "cash", amount: 1200), Entry(account: "cash", amount: -300), Entry(account: "fees", amount: 300)]
+    mut balances: {str: int} = {}
+    for entry in entries do balances[entry.account] = (balances.get(entry.account) catch 0) + entry.amount
+    for (account, balance) in balances.pairs().sort_by(p => p.0) do print(account, balance)
+}
