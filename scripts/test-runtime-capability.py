@@ -40,6 +40,8 @@ def main():
         ("managed_error", "type Failure(reason: str)\nfn validate(x: int) -> int ! Failure {\nif x < 0 { return Failure(\"bad\".repeat(2)) }\nx\n}\nfn main() {\nprint(validate(-1) catch e => e.reason.count())\n}\n", "6\n", True),
         ("nested_eq", "type Money(amount: int, currency: int)\ntype Account(id: int, balance: Money)\nfn main() {\na = Account(1, Money(42, 1))\nb = Account(1, Money(42, 1))\nc = Account(1, Money(42, 2))\nif a == b { print(1) }\nif a != c { print(2) }\n}\n", "1\n2\n", False),
         ("nested_tuple_eq", "fn main() {\nif (1, (2, 3)) == (1, (2, 3)) { print(1) }\nif (1, (2, 3)) != (1, (2, 4)) { print(2) }\nif (0.0, 1) == (-0.0, 1) { print(3) }\n}\n", "1\n2\n3\n", False),
+        ("optional_eq", "fn eq(a: int?, b: int?) -> bool = a == b\nfn main() {\nif eq(none, none) { print(1) }\nif !eq(none, 42) { print(2) }\nif !eq(42, none) { print(3) }\nif eq(42, 42) { print(4) }\nif !eq(42, 43) { print(5) }\n}\n", "1\n2\n3\n4\n5\n", False),
+        ("optional_record_eq", "type Money(amount: int, currency: int)\nfn eq(a: Money?, b: Money?) -> bool = a == b\nfn main() {\nif eq(none, none) { print(1) }\nif eq(Money(42, 1), Money(42, 1)) { print(2) }\nif !eq(Money(42, 1), Money(42, 2)) { print(3) }\nif !eq(Money(42, 1), none) { print(4) }\n}\n", "1\n2\n3\n4\n", False),
         ("format", "fn main() { print(1, 2) }\n", "1 2\n", True),
         ("array", "fn main() { print([1, 2].count()) }\n", "2\n", True),
     ]
