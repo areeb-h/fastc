@@ -22,6 +22,27 @@ impl Checker<'_> {
             self.err(span, format!("`{name}` has no fields"), format!("write `{name}` without parentheses"));
             return err;
         }
+        // Positional construction uses declaration order and the same typed HIR
+        // as named construction. Mixing modes would obscure field identity.
+        if args.iter().any(|a| a.label.is_none() && !a.spread) {
+            if args.iter().any(|a| a.label.is_some() || a.spread) {
+                self.err(span, "cannot mix positional fields with named fields or spread", "use all positional fields or all named fields");
+                return err;
+            }
+            if args.len() != var.fields.len() {
+                self.err(span, format!("{name} expects {} fields, found {}", var.fields.len(), args.len()), "supply every field in declaration order");
+                return err;
+            }
+            let fields = args.iter().zip(&var.fields).enumerate().map(|(i, (a, (label, fty)))| {
+                let v = self.expr(cx, &a.value, Some(fty));
+                (i, self.fit(v, fty, a.value.span, || format!("field `{label}` of {name}")))
+            }).collect();
+            return if sum {
+                (HExprKind::Variant { tag, fields }, ty)
+            } else {
+                (HExprKind::Record { spread: None, fields }, ty)
+            };
+        }
         let mut spread = None;
         let mut given = vec![false; var.fields.len()];
         let mut fields = Vec::new();
