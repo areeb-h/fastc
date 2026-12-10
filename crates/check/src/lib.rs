@@ -18,6 +18,7 @@ pub mod continuation_plan;
 pub mod hir;
 pub mod symbolic;
 pub mod semantic;
+pub mod semantic_workspace;
 mod periodic_pipeline;
 mod polynomial;
 pub mod visit;
