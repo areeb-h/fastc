@@ -573,6 +573,11 @@ The first version of this repo already had problems of the same kind. All are fi
 
 ## 15. Milestones
 
+The original language milestones below retain their historical numbering.
+The engineering roadmap separately tracks M8, the [agent-native semantic
+engine](agent-native-semantic-engine.md), with SE0–SE8 acceptance milestones.
+It extends tooling without changing language semantics or executable contracts.
+
 | | Scope | Exit check |
 |---|---|---|
 | **M1: core** | Cargo workspace; lexer, parser, `fmt`; `int`/`float`/`bool`/`str`; functions, `if`/`while`/`for`/ranges, arrays, `print`, interpolation; emit C; `run`, `build`, `check --json`; gate script | Hand-written goldens pass; leak, ASan and warning gates green; fib and loop benchmarks ≤ 1.2× C |
