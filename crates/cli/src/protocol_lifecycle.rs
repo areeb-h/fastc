@@ -88,8 +88,15 @@ impl State {
                     let Some(path) = lsp_uri::file_path(uri) else {
                         return Action::Continue(None);
                     };
+                    let path = match workspace.as_ref() {
+                        Some(workspace) => match workspace.document_path(&path) {
+                            Ok(path) => path,
+                            Err(_) => return Action::Continue(None),
+                        },
+                        None => path,
+                    };
                     let previous = docs.version(&path);
-                    if lsp_documents::apply(docs, method, params).is_none() {
+                    if lsp_documents::apply(docs, method, params, workspace.as_ref()).is_none() {
                         eprintln!("fastc lsp: rejected document notification");
                     } else if let Some(workspace) = workspace {
                         if method == "textDocument/didClose" {
@@ -97,15 +104,9 @@ impl State {
                                 uri, previous.unwrap_or_default(), Vec::new())));
                         }
                         if let Ok(results) = lsp_diagnostics::analyze(workspace, docs, &path) {
-                            if let Ok(canonical) = std::fs::canonicalize(&path).or_else(|_| {
-                                let parent = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
-                                let name = path.file_name().ok_or(std::io::ErrorKind::InvalidInput)?;
-                                Ok::<_, std::io::Error>(std::fs::canonicalize(parent)?.join(name))
-                            }) {
-                                if let Some((_, diagnostics)) = results.into_iter().find(|(p, _)| *p == canonical) {
-                                    return Action::Continue(Some(lsp_diagnostics::notification(
-                                        uri, docs.version(&path).unwrap_or_default(), diagnostics)));
-                                }
+                            if let Some((_, diagnostics)) = results.into_iter().find(|(p, _)| *p == path) {
+                                return Action::Continue(Some(lsp_diagnostics::notification(
+                                    uri, docs.version(&path).unwrap_or_default(), diagnostics)));
                             }
                         }
                     }
