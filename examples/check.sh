@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 compiler="${FASTC_BIN:-target/debug/fastc}"
 check() {
     if [[ $# -ne 2 ]]; then
-        printf 'check requires a source and expected output\n' >&2
+        printf 'check requires a source and expected output (source: %s, argc: %s)\n' "${1:-missing}" "$#" >&2
         return 2
     fi
     local source="$1" expected="$2" actual
@@ -30,8 +30,6 @@ check "$base/ownership/nested_values.fc" '1 2'
 check "$base/applications/expense_report.fc" $'food 40\ntravel 40'
 check "$base/basics/tuples.fc" '2 8'
 check "$base/basics/control_flow.fc" 'ok'
-check "$base/applications/ledger.fc" 
-cash 900\nfees 300'
-check "$base/collections/membership.fc" 
-true true\ntrue'
+check "$base/applications/ledger.fc" $'cash 900\nfees 300'
+check "$base/collections/membership.fc" $'true true\ntrue'
 echo 'Example checks passed'
