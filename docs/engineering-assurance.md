@@ -34,3 +34,9 @@ No item is complete solely because this document exists. Keep research and produ
 - 0380490: workspace check, 180 unit tests (2 ignored), 77 golden fixtures and embedded examples passed in user-supplied local logs.
 - 7d157d9: strict development gate passed in 9 seconds, 181 unit tests passed, 2 ignored. Clippy fixes preserve mutation lookup and documentation coverage labels.
 - Full certification remains pending. Local working tree reported six untracked entries; evidence is not a clean-checkout certification.
+
+## API compatibility checkpoint
+
+- fcbbb42: versioned API baseline, 112 receiver-specific entries, 108 documented signatures across ten receiver categories.
+- 43626d1: API checker integrated into dev, quick and full gate profiles. User local dev gate passed: 181 Rust tests, two ignored, three Python compatibility tests and baseline comparison.
+- EA8/EA9 initial scope validated; four undocumented signatures, additional receiver types, effects and historical compatibility remain open. Full gate not yet run.
