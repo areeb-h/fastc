@@ -61,6 +61,7 @@ pub struct Documents {
     bytes: usize,
     max_bytes: usize,
     max_documents: usize,
+    generation: u64,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -69,12 +70,13 @@ pub enum DocumentError {
     NotOpen,
     StaleVersion,
     Budget,
+    GenerationExhausted,
 }
 
 impl Documents {
     pub fn new(max_documents: usize, max_bytes: usize) -> Self {
         Self { sources: BTreeMap::new(), versions: BTreeMap::new(),
-            bytes: 0, max_bytes, max_documents }
+            bytes: 0, max_bytes, max_documents, generation: 0 }
     }
 
     pub fn open(&mut self, path: PathBuf, version: i64, source: String)
@@ -83,14 +85,17 @@ impl Documents {
         if self.sources.len() >= self.max_documents { return Err(DocumentError::Budget); }
         let bytes = self.bytes.checked_add(source.len()).filter(|n| *n <= self.max_bytes)
             .ok_or(DocumentError::Budget)?;
+        let generation = self.next_generation()?;
         self.versions.insert(path.clone(), version);
         self.sources.insert(path, source);
         self.bytes = bytes;
+        self.generation = generation;
         Ok(())
     }
 
     pub fn replace(&mut self, path: &Path, version: i64, source: String)
         -> Result<(), DocumentError> {
+        let generation = self.next_generation()?;
         let previous = self.versions.get_mut(path).ok_or(DocumentError::NotOpen)?;
         if version <= *previous { return Err(DocumentError::StaleVersion); }
         let old = self.sources.get_mut(path).ok_or(DocumentError::NotOpen)?;
@@ -99,15 +104,25 @@ impl Documents {
         *old = source;
         *previous = version;
         self.bytes = bytes;
+        self.generation = generation;
         Ok(())
     }
 
     pub fn close(&mut self, path: &Path) -> Result<(), DocumentError> {
+        let generation = self.next_generation()?;
         let source = self.sources.remove(path).ok_or(DocumentError::NotOpen)?;
         self.versions.remove(path);
         self.bytes -= source.len();
+        self.generation = generation;
         Ok(())
     }
+
+    fn next_generation(&self) -> Result<u64, DocumentError> {
+        self.generation.checked_add(1).ok_or(DocumentError::GenerationExhausted)
+    }
+
+    /// Session-local epoch. Any successful mutation invalidates prior analysis.
+    pub fn generation(&self) -> u64 { self.generation }
 
     pub fn version(&self, path: &Path) -> Option<i64> {
         self.versions.get(path).copied()
@@ -121,6 +136,27 @@ impl Documents {
 mod tests {
     use super::*;
     use fastc_syntax::module_graph::GraphLimits;
+
+    #[test]
+    fn generation_rejects_reopened_and_dependency_stale_results() {
+        let mut docs = Documents::new(2, 32);
+        let a = PathBuf::from("a.fc");
+        let b = PathBuf::from("b.fc");
+        docs.open(a.clone(), 1, "a".into()).unwrap();
+        let initial = docs.generation();
+        docs.open(b.clone(), 1, "b".into()).unwrap();
+        assert_ne!(docs.generation(), initial);
+        let before = docs.generation();
+        assert_eq!(docs.replace(&b, 1, "c".into()), Err(DocumentError::StaleVersion));
+        assert_eq!(docs.generation(), before);
+        docs.close(&a).unwrap();
+        docs.open(a.clone(), 1, "a".into()).unwrap();
+        assert_ne!(docs.generation(), before);
+        assert_eq!(docs.version(&a), Some(1));
+        docs.generation = u64::MAX;
+        assert_eq!(docs.close(&a), Err(DocumentError::GenerationExhausted));
+        assert_eq!(docs.version(&a), Some(1));
+    }
 
     #[test]
     fn document_updates_are_bounded_and_atomic_on_rejection() {
