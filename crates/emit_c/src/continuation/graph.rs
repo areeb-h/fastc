@@ -1,4 +1,4 @@
-//! Acyclic branch lowering with edge-local owner cleanup. Frame storage minimization and loop backedges are deferred.
+//! Acyclic branch lowering with edge-local cleanup and resume-live frame storage.
 use super::*;
 use std::collections::BTreeSet;
 
@@ -120,12 +120,27 @@ pub(super) fn emit(program: &HProgram, function: usize, timer: usize) -> Option<
     if graph.nodes.len() > 8192 { return None; }
     let support = values::Support::new(program, &graph.flat, timer)?;
     let live = graph.live_in()?;
+    // Only values live on a resume edge need persistent storage.
+    let mut persistent = BTreeSet::new();
+    for pc in 0..graph.nodes.len() {
+        if let Some(i) = graph.evaluation(pc) {
+            if matches!(&graph.flat.body.stmts[i].kind,
+                HStmtKind::Expr(HExpr { kind: HExprKind::Call(id, _), .. }) if *id == timer) {
+                persistent.extend(live.get(pc + 1)?.iter().copied());
+            }
+        }
+    }
+    let slot = |id: usize| if persistent.contains(&id) { format!("f->v{id}") } else { format!("v{id}") };
+    let flag = |id: usize| if persistent.contains(&id) { format!("f->init_{id}") } else { format!("init_{id}") };
     let mut c = format!("#include \"scheduler.h\"\n#include <stdlib.h>\n{}\ntypedef struct {{\n    uint32_t resume_pc;\n", support.preamble);
     for (id, layout) in support.layouts.iter().enumerate() {
-        writeln!(c, "    {} v{id}; bool init_{id};", layout.ctype).ok()?;
+        if persistent.contains(&id) {
+            writeln!(c, "    {} v{id}; bool init_{id};", layout.ctype).ok()?;
+        }
     }
     c.push_str("} generated_frame;\nvoid generated_drop(void *ptr) {\n    if (!ptr) return;\n    generated_frame *f = ptr;\n    (void)f;\n");
     for (id, local) in graph.flat.locals.iter().enumerate().rev() {
+        if !persistent.contains(&id) { continue; }
         if local.ty.needs_drop() {
             let release = support.layouts[id].release.replace("@value@", &format!("f->v{id}"));
             writeln!(c, "    if (f->init_{id}) {{ {release} f->v{id} = {}; }}", support.layouts[id].zero).ok()?;
@@ -133,13 +148,26 @@ pub(super) fn emit(program: &HProgram, function: usize, timer: usize) -> Option<
         writeln!(c, "    f->init_{id} = false;").ok()?;
     }
     c.push_str("}\nvoid generated_step(fc_task *t, uint64_t now) {\n    if (!t || !t->frame || t->state != FC_RUNNING) abort();\n    generated_frame *f = t->frame;\n    if (t->pc != f->resume_pc) abort();\n    uint32_t pc = t->pc;\n    for (;;) { switch (pc) {\n");
+    // Native locals are recreated on each dispatch; no live value may
+    // cross suspension in one of these slots.
+    let insertion = c.rfind("    for (;;) { switch (pc) {")?;
+    let mut declarations = String::new();
+    for (id, layout) in support.layouts.iter().enumerate() {
+        if !persistent.contains(&id) {
+            writeln!(declarations, "    {} v{id} = {}; bool init_{id} = false;", layout.ctype, layout.zero).ok()?;
+            writeln!(declarations, "    (void)v{id}; (void)init_{id};").ok()?;
+        }
+    }
+    c.insert_str(insertion, &declarations);
     // Release only initialized managed slots absent from the selected edge's
     // live-in set. Clear the flag before any later terminal cleanup.
     let release_edge = |c: &mut String, next: usize| -> Option<()> {
         for (id, local) in graph.flat.locals.iter().enumerate().rev() {
             if local.ty.needs_drop() && !live.get(next)?.contains(&id) {
-                let release = support.layouts[id].release.replace("@value@", &format!("f->v{id}"));
-                writeln!(c, "        if (f->init_{id}) {{ {release} f->v{id} = {}; f->init_{id} = false; }}", support.layouts[id].zero).ok()?;
+                let value = slot(id);
+                let initialized = flag(id);
+                let release = support.layouts[id].release.replace("@value@", &value);
+                writeln!(c, "        if ({initialized}) {{ {release} {value} = {}; {initialized} = false; }}", support.layouts[id].zero).ok()?;
             }
         }
         Some(())
@@ -148,14 +176,14 @@ pub(super) fn emit(program: &HProgram, function: usize, timer: usize) -> Option<
         writeln!(c, "    case {pc}: {{").ok()?;
         if let Some(i) = graph.evaluation(pc) {
             let stmt = &graph.flat.body.stmts[i];
-            for id in reads(stmt) { writeln!(c, "        if (!f->init_{id}) abort();").ok()?; }
+            for id in reads(stmt) { writeln!(c, "        if (!{}) abort();", flag(id)).ok()?; }
             match &stmt.kind {
                 HStmtKind::Let { local, value } => {
-                    writeln!(c, "        if (f->init_{local}) abort();").ok()?;
+                    writeln!(c, "        if ({}) abort();", flag(*local)).ok()?;
                     let value = if let HExprKind::Local(source) = value.kind {
-                        support.layouts[source].retain.replace("@value@", &format!("f->v{source}"))
-                    } else { support.call(i, &|id| format!("f->v{id}"))? };
-                    writeln!(c, "        f->v{local} = {value}; f->init_{local} = true;").ok()?;
+                        support.layouts[source].retain.replace("@value@", &slot(source))
+                    } else { support.call(i, &slot)? };
+                    writeln!(c, "        {} = {value}; {} = true;", slot(*local), flag(*local)).ok()?;
                 }
                 HStmtKind::Expr(HExpr { kind: HExprKind::Call(id, args), ty: Ty::Unit }) if *id == timer => {
                     let [duration] = args.as_slice() else { return None; };
@@ -163,19 +191,19 @@ pub(super) fn emit(program: &HProgram, function: usize, timer: usize) -> Option<
                         u64::try_from(ms).ok()?.checked_mul(1_000_000)?;
                         format!("INT64_C({ms})")
                     }
-                        else { support.call(i, &|id| format!("f->v{id}"))? };
+                        else { support.call(i, &slot)? };
                     writeln!(c, "        int64_t ms = {value};").ok()?;
                     release_edge(&mut c, pc + 1)?;
                     writeln!(c, "        if (ms < 0 || (uint64_t)ms > UINT64_MAX / UINT64_C(1000000)) abort();\n        uint64_t delay = (uint64_t)ms * UINT64_C(1000000);\n        if (now > UINT64_MAX - delay) abort();\n        f->resume_pc = {};\n        if (!fc_task_suspend(t, {}, now + delay)) abort();\n        return;", pc + 1, pc + 1).ok()?;
                 }
-                HStmtKind::Expr(_) => { writeln!(c, "        {};", support.call(i, &|id| format!("f->v{id}"))?).ok()?; }
+                HStmtKind::Expr(_) => { writeln!(c, "        {};", support.call(i, &slot)?).ok()?; }
                 _ => return None,
             }
         }
         match node {
             Op::Eval(_) => { release_edge(&mut c, pc + 1)?; writeln!(c, "        pc = {}; continue;", pc + 1).ok()?; }
             Op::Select { local, yes, no, .. } => {
-                writeln!(c, "        if (f->v{local}) {{").ok()?;
+                writeln!(c, "        if ({}) {{", slot(*local)).ok()?;
                 release_edge(&mut c, *yes)?;
                 writeln!(c, "        pc = {yes}; }} else {{").ok()?;
                 release_edge(&mut c, *no)?;
