@@ -550,3 +550,23 @@ M10.43 validation completed: 145 development tests, 96 generated native
 executions, four scheduler lifecycle executions and 16 module tests per compiler
 passed. The native matrix uses debug, optimized and ASan/UBSan builds. No full
 release certification or performance claim.
+
+### M10.44 — Direct execution beside dormant suspending functions
+
+Removed the research pipeline's whole-program rejection of dormant suspension.
+When main is direct, emit its reachable checked call graph, remapping function
+indices after pruning. Specialized calls and live recursive synchronous groups
+retain the ordinary backend. The sleep signature and unreachable suspending
+functions cannot enter direct emission. Type and sync-contract checks still
+apply to every declaration before pruning; source locations are preserved.
+
+The new fixture combines dead suspension, a dead suspending cycle, live
+specialization and recursive factorial. It runs without scheduler linkage.
+ADR 0038 records the boundary. General continuation CFG/calls/error propagation
+remain open; this does not promote concurrency to the stable CLI or module ABI.
+
+M10.44 validation: 147 development tests, 102 native executions across GCC/Clang
+and debug/optimized/ASan+UBSan builds, four scheduler lifecycle executions, and
+16 module tests per compiler passed. Unused generic templates are covered by the
+unit regression too. LeakSanitizer is disabled on this traced host; ASan/UBSan
+remain active. No full release gate or performance certification is claimed.

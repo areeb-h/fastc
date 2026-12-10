@@ -78,3 +78,7 @@ stable source/module/ABI integration and production scheduler admission.
 Follow-up: ADR 0037 extends this bounded integration to owned returned values
 and terminal return forwarding. The unit-only restriction above records the
 M10.42 boundary, rather than the current experimental subset.
+
+Follow-up: ADR 0038 replaces the dormant-suspension rejection on the direct path
+with checked function reachability and call-index remapping. Source validation
+still precedes pruning; production/module integration remains open.

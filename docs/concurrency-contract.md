@@ -137,3 +137,8 @@ M10.43 adds supported owned results to bounded source call fusion: an entire
 local binding or terminal return may call a suspending value-returning function.
 Arbitrary nested expression calls and typed-error propagation remain rejected;
 see ADR 0037. This does not change the production ABI.
+
+M10.44 lets a direct main coexist with unreachable suspending functions: the
+experimental source runner prunes the checked call graph before direct emission.
+Type checking and sync contracts still apply to unused declarations. No scheduler
+is linked on this path; this is not exported module reachability or a new ABI.

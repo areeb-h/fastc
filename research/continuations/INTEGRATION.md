@@ -102,3 +102,23 @@ Exact output and lifecycle assertions remain enabled.
 ASan/UBSan and runtime allocation tracking remain enabled. LeakSanitizer remains
 disabled on this traced host. No full release gate or performance benchmark was
 run for this experimental checkpoint.
+
+## M10.44 — Direct programs with dormant suspension
+
+```sh
+bash research/continuations/run-source.sh research/continuations/direct-reachability.fc
+```
+
+Expected output is `10 120`. This program contains unused suspending functions
+and an unused recursive suspending group, alongside a live specialized call and
+ordinary recursive factorial. The compiler removes unreachable functions and
+remaps checked calls before ordinary emission. The runner links no scheduler.
+All declarations still undergo type and sync-contract checks, including unused
+ones. This replaces the earlier rejection of dormant suspension with direct main.
+See [ADR 0038](../../docs/adr/0038-reachable-direct-emission.md).
+
+M10.44 validation completed: 147 development tests (two existing ignored),
+102 native executions, four scheduler lifecycle checks and 16 module tests per
+compiler passed. Clippy also passed for all emitter targets. Native configurations
+remain debug, optimized and ASan/UBSan; LeakSanitizer remains disabled on this
+process-traced host. No benchmark or full release certification.

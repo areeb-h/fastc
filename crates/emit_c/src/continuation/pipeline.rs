@@ -29,10 +29,10 @@ pub fn emit_source(source: &str, path: &str) -> Result<String, String> {
         }
     }
     if !effects[program.main].may_suspend {
-        // Remove the synthetic intrinsic before ordinary emission. Any dormant
-        // suspending function is rejected until reachability pruning is wired in.
-        if effects.iter().enumerate().any(|(i, e)| i != timer && !program.fns[i].is_generic() && e.may_suspend) {
-            return Err("unreachable suspending functions are not supported by the experimental direct path".into());
+        // A dormant suspending function must never reach the ordinary emitter:
+        // its intrinsic body is a signature, not a synchronous implementation.
+        if effects.iter().enumerate().any(|(i, e)| i != timer && e.may_suspend) {
+            return Ok(crate::emit(&reachable_direct_program(&program, timer)?, path));
         }
         let mut direct = program;
         direct.fns.remove(timer);
@@ -58,6 +58,41 @@ pub fn emit_source(source: &str, path: &str) -> Result<String, String> {
         .ok_or("unsupported value, effect or control flow in experimental continuation")?;
     c.push_str("\nint main(void) {\n    fc_rt_init(true);\n    generated_frame frame = {0};\n    fc_task task;\n    generated_init(&task, &frame);\n    bool ok = fc_scheduler_run(&task, 1);\n    return fc_rt_finish(ok && task.state == FC_DONE ? 0 : 1);\n}\n");
     Ok(c)
+}
+
+/// Retain the statically reachable checked call graph, then rebuild every call
+/// index. Iterative discovery handles recursive groups without recursive DFS.
+fn reachable_direct_program(program: &HProgram, timer: usize) -> Result<HProgram, String> {
+    use fastc_check::visit::by_ref::{walk_block, Node};
+    let mut live = vec![false; program.fns.len()];
+    let mut pending = vec![program.main];
+    while let Some(id) = pending.pop() {
+        if id == timer { return Err("suspension reached the direct emission path".into()); }
+        let function = program.fns.get(id).ok_or("invalid reachable function")?;
+        if live[id] { continue; }
+        live[id] = true;
+        walk_block(&function.body, &mut |node| {
+            if let Node::Expr(HExpr { kind: HExprKind::Call(target, _), .. }) = node {
+                pending.push(*target);
+            }
+        });
+    }
+    let mut mapping = vec![None; program.fns.len()];
+    let mut fns = Vec::new();
+    for (old, function) in program.fns.iter().enumerate() {
+        if live[old] { mapping[old] = Some(fns.len()); fns.push(function.clone()); }
+    }
+    let mut invalid = false;
+    for function in &mut fns {
+        fastc_check::visit::by_mut::walk_block(&mut function.body, &mut |node| {
+            if let NodeMut::Expr(HExpr { kind: HExprKind::Call(target, _), .. }) = node {
+                if let Some(Some(new)) = mapping.get(*target) { *target = *new; }
+                else { invalid = true; }
+            }
+        });
+    }
+    if invalid { return Err("unmapped direct call target".into()); }
+    Ok(HProgram { fns, types: program.types.clone(), main: mapping[program.main].ok_or("missing direct entry point")? })
 }
 
 fn expand(program: &HProgram, id: usize, timer: usize, arguments: &[HExpr],
@@ -173,6 +208,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn dormant_suspension_keeps_the_direct_path() {
+        let c = emit_source(include_str!("../../../../research/continuations/direct-reachability.fc"), "reachability.fc").unwrap();
+        for forbidden in ["scheduler.h", "generated_frame", "fc_task_", "dormant", "sleep_fn"] {
+            assert!(!c.contains(forbidden), "{forbidden}");
+        }
+        let source = "fn dormant() { sleep(0) }\nfn value() -> int = 42\nfn main() { print(value()) }";
+        let c = emit_source(source, "direct.fc").unwrap();
+        let baseline = "\nfn value() -> int = 42\nfn main() { print(value()) }";
+        let (ast, _) = fastc_syntax::parse(baseline);
+        let checked = fastc_check::check(&ast, &fastc_syntax::SourceFile::new("direct.fc", baseline.to_owned())).unwrap();
+        assert_eq!(c, crate::emit(&checked, "direct.fc"));
+        let generic = "fn dormant(f: fn(int) -> int) { sleep(0)\nprint(f(1)) }\nfn main() { print(1) }";
+        let c = emit_source(generic, "generic-dead.fc").unwrap();
+        assert!(!c.contains("dormant"));
+        assert!(!c.contains("scheduler.h"));
+    }
+    #[test]
+    fn dead_declarations_still_require_valid_types_and_sync_contracts() {
+        for source in [
+            "sync fn dormant() { sleep(0) }\nfn main() { print(1) }",
+            "fn dormant() { sleep(\"bad\") }\nfn main() { print(1) }",
+        ] { assert!(emit_source(source, "invalid-dead.fc").is_err()); }
+    }
     #[test]
     fn fusion_is_bounded_even_for_exponential_call_graphs() {
         let mut source = String::from("fn leaf() { sleep(0) }\n");

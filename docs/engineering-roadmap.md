@@ -73,3 +73,7 @@ M10.43 extends that research pipeline to owned returned values and terminal retu
 forwarding, with cancellation coverage at every wait in the result fixture.
 General expression evaluation, CFG, recursive child calls and typed failure
 propagation remain the next continuation dependencies; see ADR 0037.
+
+M10.44 removes an integration restriction on the direct path: unused suspending
+functions no longer force rejection or scheduler linkage. Checked reachability
+preserves specialization, recursion and source locations. See ADR 0038.

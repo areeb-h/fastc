@@ -1,0 +1,23 @@
+fn dormant() {
+    sleep(100)
+}
+
+fn dormant_cycle_a() {
+    dormant_cycle_b()
+}
+
+fn dormant_cycle_b() {
+    sleep(100)
+    dormant_cycle_a()
+}
+
+fn apply(x: int, f: fn(int) -> int) -> int = f(x)
+
+fn factorial(n: int) -> int {
+    if n <= 1 { return 1 }
+    return n * factorial(n - 1)
+}
+
+fn main() {
+    print(apply(9, it + 1), factorial(5))
+}
