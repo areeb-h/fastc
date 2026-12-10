@@ -111,6 +111,27 @@ mod tests {
         assert!(matches!(send(&mut State::default(), "exit", false, ""), Action::Exit(1)));
     }
     #[test]
+    fn document_notifications_reach_session_store() {
+        let mut state = State::default();
+        send(&mut state, "initialize", true, ",\"params\":{}");
+        let uri = if cfg!(windows) { "file:///C:/a.fc" } else { "file:///a.fc" };
+        let path = super::super::lsp_uri::file_path(uri).unwrap();
+        let open = format!(r#","params":{{"textDocument":{{"uri":"{uri}","languageId":"fastc","version":1,"text":"abc"}}}}"#);
+        assert!(matches!(send(&mut state, "textDocument/didOpen", false, &open), Action::Continue(None)));
+        let State::Running(docs) = &state else { panic!("not running") };
+        assert_eq!(docs.sources()[&path], "abc");
+        let change = format!(r#","params":{{"textDocument":{{"uri":"{uri}","version":2}},"contentChanges":[{{"text":"xyz"}}]}}"#);
+        assert!(matches!(send(&mut state, "textDocument/didChange", false, &change), Action::Continue(None)));
+        let State::Running(docs) = &state else { panic!("not running") };
+        assert_eq!(docs.sources()[&path], "xyz");
+        assert_eq!(docs.version(&path), Some(2));
+        let close = format!(r#","params":{{"textDocument":{{"uri":"{uri}"}}}}"#);
+        assert!(matches!(send(&mut state, "textDocument/didClose", false, &close), Action::Continue(None)));
+        let State::Running(docs) = &state else { panic!("not running") };
+        assert_eq!(docs.bytes(), 0);
+        assert_eq!(docs.generation(), 3);
+    }
+    #[test]
     fn malformed_messages_do_not_advance_state() {
         let mut state = State::default();
         error(state.dispatch("{", 4096, 128), "-32700");
