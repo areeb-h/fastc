@@ -109,3 +109,16 @@ User local run at 5feab1a, WSL2, GCC 13.3, Rust 1.100.0, Go 1.26.8, CPython 3.12
 | CPython | 1600.900583 | 10588 | n/a | n/a |
 
 Fastc program build 0.228348347 s. Go leads this workload. Investigate actual rounding instruction selection, default target differences, native-target variants, and hardware counters before changing lowering. Default linking differs; RSS is single-run. No general language ranking or post-change certification implied.
+
+### Native-target checkpoint — 2026-12-10
+
+User local WSL2, Ryzen 7 7700X, nine perf repetitions per language, all checksums -1920912. Fastc built using CC wrapper executing gcc -march=native; C gcc -O3 -march=native; Rust opt-level=3 target-cpu=native; Go GOAMD64=v3. No compiler implementation change.
+
+| Language | Mean ms | Cycles | Instructions | Branches | Branch misses | Stripped bytes |
+|---|---:|---:|---:|---:|---:|---:|
+| Fastc | 17.253 | 90978595 | 130159497 | 10034662 | 2927 | 14544 |
+| C | 17.040 | 91180041 | 130147997 | 10032741 | 2737 | 14472 |
+| Rust | 18.230 | 91112204 | 105294230 | 1312558 | 4126 | 338096 |
+| Go | 17.776 | 91368793 | 190522783 | 10103261 | 9549 | 1580152 |
+
+Fastc and C disassembly shows identical encodings for three vrndscalesd instructions (immediates 09, 0a, 0b); Rust vroundsd and Go roundsd. This proves parity at these instruction sites, not identical whole programs. Timing differences small; linking differs; native binaries may require host CPU features. Preserve portable default. Next: explicit target configuration, cache identity and portability tests, native benchmark automation, broader workloads. Full certification pending.
