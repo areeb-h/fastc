@@ -1,0 +1,117 @@
+# Standard library and agent-native expansion roadmap
+
+Status: proposed; accepted ADRs govern semantics. Added 2026-12-10.
+This is a parallel workstream, not a replacement for concurrency, optimization,
+modules, packaging or the HTTP/JSON/SQLite application exit gate.
+
+## Baseline and design
+
+At 72169ac the owner reported 51 checker and 34 CLI tests passing, one ignored.
+Core strings, bytes, arrays, maps, numeric conversions, abs, sqrt and sum exist.
+Map signature discovery shares checker resolution; other signatures remain partial.
+Experimental native I/O and continuation research are not stable library APIs.
+
+Keep fundamental operations intrinsic only when justified; put everyday facilities
+in std modules and specialized integrations in official packages. Prefer typed
+failures, explicit mutation/effects, bounded resource use, deterministic semantics,
+portable implementations and no mandatory runtime overhead for unused modules.
+Names below are candidates, not accepted syntax or promises of implementation.
+
+## Milestones and acceptance
+
+| ID | Scope | Exit evidence |
+|---|---|---|
+| SL0 | API inventory, naming, effects, signature registry | Checker-backed discovery, coverage tests, ADRs for new semantics |
+| SL1 | Math and numeric operations | Boundary/domain/overflow tests, independent numeric oracle, native parity |
+| SL2 | Text and Unicode | UTF-8, normalization and grapheme conformance, malformed input and allocation tests |
+| SL3 | Collections and sets | Ordering, alias/COW, failure-order and differential tests; fusion benchmarks |
+| SL4 | JSON and serialization | Typed and dynamic round trips, malformed-input oracle, depth/size limits |
+| SL5 | Bytes and encodings | RFC vectors, invalid inputs, bounded streaming and round trips |
+| SL6 | Files, paths, I/O, environment and process | Typed OS errors, partial I/O, cleanup, path and descriptor security |
+| SL7 | Time, dates and randomness | Monotonic/wall clock distinction, timezone/DST tests, deterministic seeded RNG |
+| SL8 | Networking, HTTP, TLS and crypto | Protocol conformance, timeouts, cancellation, backpressure, audited dependencies |
+| SL9 | Testing, logging, CLI and observability | Test discovery, structured output, deterministic fixtures, secret redaction |
+| SL10 | Decimal, statistics, compression | Exact decimal rounding/overflow, numerical oracles, decompression limits |
+| SL11 | Official integrations and application | SQLite/PostgreSQL, package provenance, real HTTP JSON SQLite service |
+| SL12 | Agent and ecosystem acceptance | Verified examples, semantic queries, repair safety and matched agent benchmarks |
+
+## Detailed backlog
+
+### SL1 — Math
+round, floor, ceil, trunc, pow, cbrt, hypot, fma, min, max, clamp;
+sin, cos, tan, asin, acos, atan, atan2, sinh, cosh, tanh;
+log, log2, log10, log1p, exp, exp2, expm1; gcd, lcm, isqrt;
+is_nan, is_finite, is_infinite; popcount, leading/trailing zeros, rotations;
+pi, tau, e, inf, nan. Specify integer overflow, float domains, rounding,
+NaN and signed-zero behavior before optimization. Constant folding and SIMD
+must preserve the accepted numeric contract.
+
+### SL2 — Text
+is_empty, is_blank, is_numeric, is_alpha, pad_start, pad_end, center,
+capitalize, count_occurrences, find_all, replace_first, replace_last,
+reverse, split_n, split_last, normalize, casefold, graphemes,
+equals_ignore_case, compare, HTML/URL/JSON escaping, regex search/capture/replace.
+Distinguish byte offsets, Unicode scalar values and grapheme clusters; test
+Arabic and Dhivehi. Define Unicode version and locale behavior.
+
+### SL3 — Collections
+first, last, get, skip, slice, flat_map, flatten, zip, scan, sort, reverse,
+sorted_by, min, max, mean, product, count_if, group_by, count_by, partition,
+unique, unique_by, chunks, windows, insert, remove_at, clear, extend,
+contains, position, binary_search; map get_or_insert, merge, update, clear,
+map_values; sets with union, intersection, difference.
+Specify stable ordering, empty inputs, bounds, mutation and alias semantics.
+Avoid intermediate allocations only when proven equivalent.
+
+### SL4 — Structured data
+std.json: typed encode/decode, dynamic values, nested records/arrays/maps/
+optionals, compact and pretty output, streaming, precise error offsets and
+field paths, explicit unknown/missing/duplicate field policy, depth and
+allocation limits. Prefer compiler-generated serializers over runtime reflection.
+Extend shared infrastructure to CSV, TOML, YAML, MessagePack and CBOR only
+after JSON validation; define each format's independent security limits.
+
+### SL5–SL7 — Data and system foundations
+std.bytes, std.encoding (hex, Base64, UTF-8), std.unicode, std.regex;
+std.fs (read/write/copy/delete/list), std.path (join/normalize/extension/name),
+std.io (stdin/stdout/buffered streams), std.env (variables/arguments),
+std.process (subprocess lifecycle); std.time, std.date, std.duration,
+std.timezone (timestamps, monotonic clocks, calendar arithmetic);
+std.random (seeded and secure sources), std.uuid. Preserve existing native
+ABI trust boundaries; atomic replacement is not durability.
+
+### SL8–SL11 — Application and specialized infrastructure
+std.net, std.http (client/server), std.url, std.dns, std.tls,
+std.crypto, std.hash, std.secure (SHA-256, HMAC, authenticated encryption);
+use audited crypto/TLS, never bespoke primitives. Integrate std.task,
+std.channel, std.sync, std.atomic with existing concurrency milestones;
+no stable suspension claims before production validation.
+std.test, std.log, std.trace, std.cli, std.bench;
+std.decimal (exact financial arithmetic), statistics (mean, median,
+variance, stddev, percentile), std.compress (gzip, zstd, deflate).
+Official SQLite, PostgreSQL, image processing and AI integrations belong
+in packages where appropriate, not mandatory core runtime dependencies.
+
+## Agent-native contract (cross-cutting, SL0–SL12)
+
+Every API should expose its receiver, parameter/return types, typed failures,
+mutation, allocation, suspension and I/O effects; complexity only where
+supported by a documented guarantee. Derive metadata from shared compiler
+definitions wherever possible. Verify examples by checking and executing them.
+Extend offline agent reference, capabilities, docs, symbols and revision-aware
+context; add source scope mapping, safe verified repair, project scaffolding
+and language server integration. Never apply edits based solely on a
+non-cryptographic fingerprint. Benchmark first-attempt compilation, repair
+iterations, token use, latency and task success against matched languages.
+
+## Execution order and release gates
+
+Start SL0 and SL1, then SL2/SL3 and SL4 in coherent batches. Native I/O,
+module/package identity and concurrency continue on their existing dependency
+tracks; SL6/SL8 production integration depends on those contracts.
+Use ADRs before new semantics, checker/emitter/runtime parity, canonical/auto
+differential tests, GCC/Clang, sanitizer and resource-limit checks. Record
+allocation, RSS, latency, CPU and binary size where relevant. Preserve existing
+tests and distinguish pushed, locally validated, and release-certified states.
+A target of roughly 200–300 useful operations is a planning hypothesis, not
+a quota or a claim of current functionality.

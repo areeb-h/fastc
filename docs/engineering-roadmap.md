@@ -1,5 +1,14 @@
 # Fastc engineering roadmap
 
+## Standard library expansion (SL0–SL12)
+
+The [standard library and agent-native roadmap](standard-library-roadmap.md)
+tracks mathematics, text/Unicode, collections, JSON, encodings, system I/O,
+time, networking, security, developer tooling and official integrations with
+explicit acceptance gates. It runs alongside existing compiler and concurrency
+milestones; accepted ADRs remain authoritative.
+
+
 Status: proposed execution roadmap; accepted ADRs remain authoritative.
 Goal: explicit intent, implicit mechanics; predictable native performance,
 secure resource handling and compact agent-readable contracts.

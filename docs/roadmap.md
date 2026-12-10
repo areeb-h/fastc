@@ -1,5 +1,14 @@
 # Roadmap: from kernels to a web service, then mobile
 
+## Standard library expansion (SL0–SL12)
+
+The [standard library and agent-native roadmap](standard-library-roadmap.md)
+tracks mathematics, text/Unicode, collections, JSON, encodings, system I/O,
+time, networking, security, developer tooling and official integrations with
+explicit acceptance gates. It runs alongside existing compiler and concurrency
+milestones; accepted ADRs remain authoritative.
+
+
 Development is governed by the [foundational principles](principles.md).
 
 The target is a real program, not a feature list: **a JSON API over HTTP/1.1
