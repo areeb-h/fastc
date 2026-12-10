@@ -20,7 +20,16 @@ The five features it needs are strings, maps, C interop, modules and
 concurrency. Each phase settles its semantics in an ADR before code, names
 the Helix lesson it answers, and ends with checks that can fail.
 
-## Where we are (2026-12-09)
+## Production tooling priority (2026-12-11)
+
+The [agent-native semantic engine](agent-native-semantic-engine.md) is the current
+owner-directed implementation sequence (engineering M8, SE0–SE8). It shares
+compiler semantics across LSP, agent queries and verified change transactions.
+Start with immutable snapshots and source providers; retain existing CLI and
+editor fallback until parity. The application and concurrency roadmap remains
+open; historical priorities below are not the immediate execution order.
+
+## Where we were (2026-12-09)
 
 | Phase | State |
 |---|---|
@@ -37,7 +46,7 @@ the Helix lesson it answers, and ends with checks that can fail.
 The gate fails when a test step runs nothing and builds every benchmark
 ([helix-lessons.md](helix-lessons.md), sections 3 and 5).
 
-**Next:** semantic dependency identities and conservative incremental compilation. Keep resource verification and native build measurements as parallel priorities.
+**Next at that checkpoint:** semantic dependency identities and conservative incremental compilation. Keep resource verification and native build measurements as parallel priorities.
 
 The [optimization roadmap](optimization-roadmap.md) tracks SIMD, outstanding performance research, validation requirements and promotion to default execution. The [semantic optimization ledger](semantic-optimization-ledger.md) retains chronological evidence.
 
