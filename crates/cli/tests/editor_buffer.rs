@@ -32,3 +32,19 @@ fn editor_buffer_requires_entry_path() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8(out.stdout).unwrap().contains("invocation_error"));
 }
+
+#[test]
+fn reusable_modules_do_not_require_main() {
+    for source in [
+        "export fn show(total: int) { print(total) }",
+        "fn show(total: int) { print(total) }",
+        "type Item(value: int)",
+        "",
+    ] {
+        let (code, json) = check(source.as_bytes());
+        assert_eq!(code, 0, "{source}: {json}");
+    }
+    let (code, json) = check(b"export fn show(total: int) { print(unknown) }");
+    assert_eq!(code, 1, "{json}");
+    assert!(json.contains("unknown"));
+}
