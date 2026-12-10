@@ -10,6 +10,8 @@ mod symbols_cli;
 mod editor_cli;
 #[cfg(test)]
 mod protocol_frame;
+#[cfg(test)]
+mod protocol_json;
 mod docs_cli;
 mod executable_cache;
 #[cfg(test)]
