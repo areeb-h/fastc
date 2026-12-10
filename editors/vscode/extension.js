@@ -31,11 +31,15 @@ function activate(context) {
             const original = document.getText();
             const version = document.version;
             const compiler = compilerFor(vscode, document.uri);
-            const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'fastc-format-'));
+            let dir;
+            const controller = new AbortController();
+            const cancellation = token.onCancellationRequested(() => controller.abort());
             try {
+                if (token.isCancellationRequested) return [];
+                dir = await fs.mkdtemp(path.join(os.tmpdir(), 'fastc-format-'));
                 const file = path.join(dir, 'format.fc');
                 await fs.writeFile(file, original, 'utf8');
-                await exec(compiler, ['fmt', file], {timeout: 10000, maxBuffer: 1024 * 1024, windowsHide: true});
+                await exec(compiler, ['fmt', file], {timeout: 10000, maxBuffer: 1024 * 1024, windowsHide: true, signal: controller.signal});
                 let formatted = await fs.readFile(file, 'utf8');
                 if (document.eol === vscode.EndOfLine.CRLF) formatted = formatted.replace(/\r?\n/g, '\r\n');
                 if (token.isCancellationRequested || document.version !== version || formatted === original) return [];
@@ -44,7 +48,8 @@ function activate(context) {
                 if (!token.isCancellationRequested) vscode.window.showWarningMessage('Fastc formatting failed: ' + error.message);
                 return [];
             } finally {
-                await fs.rm(dir, {recursive:true, force:true});
+                cancellation.dispose();
+                if (dir) await fs.rm(dir, {recursive:true, force:true}).catch(() => {});
             }
         }
     }));
@@ -61,7 +66,11 @@ function activate(context) {
         const task = new vscode.Task({type:'fastc', action}, vscode.workspace.getWorkspaceFolder(editor.document.uri) || vscode.TaskScope.Workspace,
             action + ' ' + path.basename(file), 'Fastc',
             new vscode.ProcessExecution(compiler, [action, file], {cwd:path.dirname(file)}));
-        await vscode.tasks.executeTask(task);
+        try {
+            await vscode.tasks.executeTask(task);
+        } catch (error) {
+            vscode.window.showErrorMessage('Fastc task failed: ' + error.message);
+        }
     }
     for (const action of ['run','check']) {
         context.subscriptions.push(vscode.commands.registerCommand('fastc.' + action, () => execute(action)));
