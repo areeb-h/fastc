@@ -168,6 +168,44 @@ mod tests {
         assert_eq!(docs.generation(), 3);
     }
     #[test]
+    fn workspace_live_diagnostics_and_admission() {
+        use super::super::lsp_documents::object;
+        let root = std::env::temp_dir().join(format!("fastc-lsp-session-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let workspace = fastc_check::semantic_workspace::SemanticWorkspace::new(
+            &root, fastc_syntax::module_loader::LoadLimits {
+                graph: fastc_syntax::module_graph::GraphLimits { nodes: 8, edges: 8, depth: 8 },
+                source_bytes: 4096,
+            }, b"test").unwrap();
+        let path = root.join("entry.fc");
+        let raw = path.to_str().unwrap().replace('\\', "/").replace('%', "%25").replace(' ', "%20").replace('#', "%23").replace('?', "%3F");
+        let uri = if cfg!(windows) { format!("file:///{raw}") } else { format!("file://{raw}") };
+        let mut state = State::Running(Documents::new(8, 4096), Some(workspace));
+        let open = format!(r#","params":{{"textDocument":{{"uri":"{uri}","languageId":"fastc","version":1,"text":"export fn value() -> int = true"}}}}"#);
+        let check = |action, version: &str, empty: bool| {
+            let Action::Continue(Some(message)) = action else { panic!("missing publication") };
+            let fields = object(&message).unwrap();
+            assert_eq!(fields.get("method"), Some(&Json::String("textDocument/publishDiagnostics".into())));
+            let params = object(&fields["params"]).unwrap();
+            assert_eq!(params.get("version"), Some(&Json::Number(version.into())));
+            let Json::Array(diagnostics) = &params["diagnostics"] else { panic!("missing diagnostics") };
+            assert_eq!(diagnostics.is_empty(), empty);
+        };
+        check(send(&mut state, "textDocument/didOpen", false, &open), "1", false);
+        let change = format!(r#","params":{{"textDocument":{{"uri":"{uri}","version":2}},"contentChanges":[{{"text":"export fn value() -> int = 1"}}]}}"#);
+        check(send(&mut state, "textDocument/didChange", false, &change), "2", true);
+        assert!(matches!(send(&mut state, "textDocument/didChange", false, &change), Action::Continue(None)));
+        let outside = if cfg!(windows) { "file:///C:/outside.fc" } else { "file:///outside.fc" };
+        let rejected = open.replace(&uri, outside);
+        assert!(matches!(send(&mut state, "textDocument/didOpen", false, &rejected), Action::Continue(None)));
+        let State::Running(docs, _) = &state else { panic!("not running") };
+        assert_eq!(docs.sources().len(), 1);
+        let close = format!(r#","params":{{"textDocument":{{"uri":"{uri}"}}}}"#);
+        check(send(&mut state, "textDocument/didClose", false, &close), "2", true);
+        assert!(!path.exists());
+        std::fs::remove_dir(&root).unwrap();
+    }
+    #[test]
     fn malformed_messages_do_not_advance_state() {
         let mut state = State::default();
         error(state.dispatch("{", 4096, 128), "-32700");
