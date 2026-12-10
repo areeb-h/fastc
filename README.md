@@ -2,6 +2,11 @@
 
 [Foundational principles](docs/principles.md) — the project's engineering charter.
 
+[Agent-native semantic engine roadmap](docs/agent-native-semantic-engine.md) —
+planned native LSP, shared semantic queries and verified agent change sets.
+See the [engineering roadmap](docs/engineering-roadmap.md) for milestone status.
+These are planned capabilities, not currently shipped features.
+
 A small language with TypeScript-style syntax that compiles to readable C.
 You write code without thinking about memory. The compiler handles
 ownership (reference counting with copy-on-write values), and the output is
