@@ -46,7 +46,7 @@ impl Graph {
                 let no = self.nodes.len();
                 self.nodes[header] = Op::Select { evaluation, local, yes, no };
             } else {
-                if !matches!(statement.kind, HStmtKind::Let { .. } | HStmtKind::Expr(_)) { return None; }
+                if !matches!(statement.kind, HStmtKind::Let { .. } | HStmtKind::Assign { .. } | HStmtKind::Expr(_)) { return None; }
                 let evaluation = self.flat.body.stmts.len();
                 self.flat.body.stmts.push(statement.clone());
                 self.nodes.push(Op::Eval(evaluation));
@@ -208,6 +208,7 @@ fn reads(stmt: &HStmt) -> BTreeSet<usize> {
     fastc_check::visit::by_ref::walk_stmt(stmt, &mut |node| {
         if let fastc_check::visit::by_ref::Node::Expr(HExpr { kind: HExprKind::Local(id), .. }) = node { ids.insert(*id); }
     });
+    if let HStmtKind::Assign { local, .. } = &stmt.kind { ids.insert(*local); }
     ids
 }
 
@@ -221,7 +222,19 @@ pub(super) fn emit(program: &HProgram, function: usize, timer: usize) -> Option<
     graph.block(&f.body, 0)?;
     graph.nodes.push(Op::Done);
     if graph.nodes.len() > 8192 { return None; }
-    let support = values::Support::new(program, &graph.flat, timer)?;
+    // Evaluate assignments using the same canonical owned-value helpers as bindings.
+    // The original graph retains assignment semantics and initialization checks.
+    let mut evaluations = graph.flat.clone();
+    for stmt in &mut evaluations.body.stmts {
+        if let HStmtKind::Assign { local, value } = &stmt.kind {
+            let target = graph.flat.locals.get(*local)?;
+            if !target.mutable || target.ty != value.ty { return None; }
+            let fresh = evaluations.locals.len();
+            evaluations.locals.push(target.clone());
+            stmt.kind = HStmtKind::Let { local: fresh, value: value.clone() };
+        }
+    }
+    let support = values::Support::new(program, &evaluations, timer)?;
     let cyclic = graph.nodes.iter().enumerate().any(|(pc, _)| graph.successors(pc).iter().any(|next| *next <= pc));
     let live = if cyclic {
         graph.verify_cyclic()?;
@@ -240,7 +253,7 @@ pub(super) fn emit(program: &HProgram, function: usize, timer: usize) -> Option<
     let slot = |id: usize| if persistent.contains(&id) { format!("f->v{id}") } else { format!("v{id}") };
     let flag = |id: usize| if persistent.contains(&id) { format!("f->init_{id}") } else { format!("init_{id}") };
     let mut c = format!("#include \"scheduler.h\"\n#include <stdlib.h>\n{}\ntypedef struct {{\n    uint32_t resume_pc;\n", support.preamble);
-    for (id, layout) in support.layouts.iter().enumerate() {
+    for (id, layout) in support.layouts.iter().take(graph.flat.locals.len()).enumerate() {
         if persistent.contains(&id) {
             writeln!(c, "    {} v{id}; bool init_{id};", layout.ctype).ok()?;
         }
@@ -259,7 +272,7 @@ pub(super) fn emit(program: &HProgram, function: usize, timer: usize) -> Option<
     // cross suspension in one of these slots.
     let insertion = c.rfind("    for (;;) { switch (pc) {")?;
     let mut declarations = String::new();
-    for (id, layout) in support.layouts.iter().enumerate() {
+    for (id, layout) in support.layouts.iter().take(graph.flat.locals.len()).enumerate() {
         if !persistent.contains(&id) {
             writeln!(declarations, "    {} v{id} = {}; bool init_{id} = false;", layout.ctype, layout.zero).ok()?;
             writeln!(declarations, "    (void)v{id}; (void)init_{id};").ok()?;
@@ -302,6 +315,17 @@ pub(super) fn emit(program: &HProgram, function: usize, timer: usize) -> Option<
                         support.layouts[source].retain.replace("@value@", &slot(source))
                     } else { support.call(i, &slot)? };
                     writeln!(c, "        {} = {value}; {} = true;", slot(*local), flag(*local)).ok()?;
+                }
+                HStmtKind::Assign { local, value } => {
+                    let rhs = if let HExprKind::Local(source) = value.kind {
+                        support.layouts[source].retain.replace("@value@", &slot(source))
+                    } else { support.call(i, &slot)? };
+                    let layout = &support.layouts[*local];
+                    writeln!(c, "        {} replacement = {rhs};", layout.ctype).ok()?;
+                    if graph.flat.locals[*local].ty.needs_drop() {
+                        writeln!(c, "        {}", layout.release.replace("@value@", &slot(*local))).ok()?;
+                    }
+                    writeln!(c, "        {} = replacement;", slot(*local)).ok()?;
                 }
                 HStmtKind::Expr(HExpr { kind: HExprKind::Call(id, args), ty: Ty::Unit }) if *id == timer => {
                     let [duration] = args.as_slice() else { return None; };

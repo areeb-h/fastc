@@ -54,7 +54,7 @@ pub fn emit_source(source: &str, path: &str) -> Result<String, String> {
     let mut lowered = program;
     let main = lowered.main;
     lowered.fns[main] = fused;
-    let has_branches = lowered.fns[main].body.stmts.iter().any(|s| matches!(s.kind, HStmtKind::If { .. } | HStmtKind::While { .. }));
+    let has_branches = lowered.fns[main].body.stmts.iter().any(|s| matches!(s.kind, HStmtKind::If { .. } | HStmtKind::While { .. } | HStmtKind::Assign { .. }));
     let mut c = if has_branches { super::graph::emit(&lowered, main, timer) }
         else { emit_timer_task_in_program(&lowered, main, timer) }
         .ok_or("unsupported value, effect or control flow in experimental continuation")?;
@@ -123,6 +123,11 @@ fn expand(program: &HProgram, id: usize, timer: usize, arguments: &[HExpr],
                 remap(value, base);
                 *value = expand_value(program, timer, value, output, active, budget)?;
             }
+            HStmtKind::Assign { local, value } => {
+                *local += base;
+                remap(value, base);
+                *value = expand_value(program, timer, value, output, active, budget)?;
+            }
             HStmtKind::While { cond, body } => {
                 remap(cond, base);
                 *body = expand_arm(program, body, (base, timer), output, active, budget)?;
@@ -185,6 +190,11 @@ fn expand_arm(program: &HProgram, block: &HBlock, scope: (usize, usize),
                 *value = expand_value(program, timer, value, output, active, budget)?;
             }
             HStmtKind::Expr(value) => remap(value, base),
+            HStmtKind::Assign { local, value } => {
+                *local += base;
+                remap(value, base);
+                *value = expand_value(program, timer, value, output, active, budget)?;
+            }
             HStmtKind::While { cond, body } => {
                 remap(cond, base);
                 *body = expand_arm(program, body, (base, timer), output, active, budget)?;
@@ -311,6 +321,12 @@ mod tests {
         let source = "fn count() -> int { sleep(0)\nreturn 1 }\nfn work(divisor: int) { value = 1 // divisor + count()\nprint(value) }\nfn main() { work(0) }";
         let error = emit_source(source, "order.fc").unwrap_err();
         assert!(error.contains("unsupported value"), "{error}");
+    }
+    #[test]
+    fn loop_carried_mutation_uses_owned_replacement() {
+        let c = emit_source("fn main() { mut i = 0\nwhile i < 3 { sleep(0)\ni = i + 1 }\nprint(i) }", "mutation.fc").unwrap();
+        assert!(c.contains("replacement ="));
+        assert!(c.contains("fc_task_suspend"));
     }
     #[test]
     fn restricted_while_uses_cyclic_graph_lowering() {
