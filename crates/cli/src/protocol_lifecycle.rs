@@ -1,13 +1,14 @@
-//! Synchronous lifecycle dispatcher; no semantic capabilities advertised yet.
+//! Synchronous lifecycle dispatcher with session-owned document storage.
 use super::protocol_json::{Json, decode};
 use super::protocol_rpc::{Request, RpcError, error_response};
 use std::collections::BTreeMap;
+use fastc_check::semantic_workspace::Documents;
 
-#[derive(Default, PartialEq, Eq)]
+#[derive(Default)]
 pub enum State {
     #[default]
     New,
-    Running,
+    Running(Documents),
     Shutdown,
 }
 
@@ -39,23 +40,28 @@ impl State {
             Err(error) => return Action::Continue(Some(error_response(Json::Null, error))),
         };
         if request.method == "exit" && request.id.is_none() {
-            return Action::Exit(i32::from(*self != Self::Shutdown));
+            return Action::Exit(i32::from(!matches!(self, Self::Shutdown)));
         }
-        let reply = match (&*self, request.method.as_str()) {
+        let reply = match (&mut *self, request.method.as_str()) {
             (Self::New, "initialize") if request.id.is_some() => {
                 if !matches!(request.params, Some(Json::Object(_))) {
                     request.failure(RpcError::InvalidParams)
                 } else {
-                    *self = Self::Running;
+                    *self = Self::Running(Documents::new(256, 32 * 1024 * 1024));
                     request.success(Json::Object(BTreeMap::from([
-                        ("capabilities".into(), Json::Object(BTreeMap::new())),
+                        ("capabilities".into(), Json::Object(BTreeMap::from([
+                            ("textDocumentSync".into(), Json::Object(BTreeMap::from([
+                                ("openClose".into(), Json::Bool(true)),
+                                ("change".into(), Json::Number("1".into())),
+                            ]))),
+                        ]))),
                     ])))
                 }
             }
             (Self::New, _) => request.failure(RpcError::ServerNotInitialized),
             (Self::Shutdown, _) => request.failure(RpcError::InvalidRequest),
-            (Self::Running, "initialize") => request.failure(RpcError::InvalidRequest),
-            (Self::Running, "shutdown") if request.id.is_some() => {
+            (Self::Running(_), "initialize") => request.failure(RpcError::InvalidRequest),
+            (Self::Running(_), "shutdown") if request.id.is_some() => {
                 if request.params.is_some() {
                     request.failure(RpcError::InvalidParams)
                 } else {
@@ -63,7 +69,15 @@ impl State {
                     request.success(Json::Null)
                 }
             }
-            (Self::Running, _) => request.failure(RpcError::MethodNotFound),
+            (Self::Running(docs), method @ ("textDocument/didOpen" | "textDocument/didChange" | "textDocument/didClose")) if request.id.is_none() => {
+                if let Some(params) = &request.params {
+                    if super::lsp_documents::apply(docs, method, params).is_none() {
+                        eprintln!("fastc lsp: rejected document notification");
+                    }
+                }
+                None
+            }
+            (Self::Running(_), _) => request.failure(RpcError::MethodNotFound),
         };
         Action::Continue(reply)
     }
