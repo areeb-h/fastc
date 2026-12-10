@@ -691,7 +691,8 @@ static void reject_bad_branch_resume(bool skip_pc_check) {
         task.state = FC_RUNNING;
         task.pc = 1; /* skip the first work(flag) argument binding */
         if (skip_pc_check) frame.resume_pc = 1;
-        assert(!frame.init_0);
+        /* The skipped binding may reside on the native stack, not in
+           the persistent frame. Its initialization guard must still abort. */
         generated_step(&task, 0); /* must abort before reading missing flag */
         _exit(0);
     }
