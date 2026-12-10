@@ -3,6 +3,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 compiler="${FASTC_BIN:-target/debug/fastc}"
 check() {
+    if [[ $# -ne 2 ]]; then
+        printf 'check requires a source and expected output\n' >&2
+        return 2
+    fi
     local source="$1" expected="$2" actual
     "$compiler" check "$source"
     actual=$("$compiler" run "$source")
@@ -23,7 +27,6 @@ check "$base/modules/specialization/main.fc" '11'
 "$compiler" check "$base/types/shapes.fc"
 check "$base/collections/inventory.fc" '12 4'
 check "$base/ownership/nested_values.fc" '1 2'
-check "$base/applications/expense_report.fc" 
-food 40\ntravel 40'
+check "$base/applications/expense_report.fc" $'food 40\ntravel 40'
 check "$base/basics/tuples.fc" '2 8'
 echo 'Example checks passed'
