@@ -18,7 +18,7 @@ if [[ -n ${CI:-} && $profile != full ]]; then
     exit 2
 fi
 if [[ $profile == full ]]; then
-    for tool in gcc clang cargo python3; do
+    for tool in gcc clang cargo python3 node; do
         command -v "$tool" >/dev/null 2>&1 || { printf 'Full gate requires %s\n' "$tool" >&2; exit 1; }
     done
     cargo clippy --version >/dev/null 2>&1 || { printf 'Full gate requires Clippy\n' >&2; exit 1; }
@@ -64,7 +64,7 @@ logs=$(mktemp -d target/gate/run.XXXXXXXX)
     if command -v clang >/dev/null 2>&1; then clang --version; fi
 } > "$logs/provenance.log"
 start=$SECONDS
-total=13
+total=14
 done_count=0
 passed=0
 skipped=()
@@ -234,6 +234,14 @@ stage hygiene "Repository hygiene" hygiene
 stage benchmarks "Strict benchmark builds" benchmarks
 stage growth_work "Collection allocation work / n vs 4n" env CC=gcc bash scripts/growth-work.sh
 stage format "Fastc source formatting" cargo run --quiet -p fastc -- fmt --check tests/golden/*.fc tests/growth/*.fc bench/*.fc
+editor_checks() {
+    node --check editors/vscode/extension.js
+    node --check editors/vscode/diagnostics.js
+    node --check editors/vscode/compiler.js
+    node --test editors/vscode/tests/*.test.js
+    FASTC_BIN=target/release/fastc bash examples/check.sh
+}
+stage editor "Editor tooling and runnable examples" editor_checks
 stage growth "Collection latency / n vs 4n" env CC=gcc FASTC=target/release/fastc bash scripts/growth.sh
 
 printf '\n'
