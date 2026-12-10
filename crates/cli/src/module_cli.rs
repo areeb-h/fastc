@@ -323,8 +323,12 @@ fn report_load(mut error: &LoadError) {
 }
 
 pub(super) fn automatic_json(path: &str, source: &str, versioned: bool, parsed: ParsedEntry) -> Option<i32> {
+    diagnostic_json(path, source, versioned, parsed, true)
+}
+
+pub(super) fn diagnostic_json(path: &str, source: &str, versioned: bool, parsed: ParsedEntry, require_main: bool) -> Option<i32> {
     let (status, diagnostics) = match automatic_graph(path, source, parsed)? {
-        Ok(graph) => match fastc_check::check_modules(&graph) {
+        Ok(graph) => match if require_main { fastc_check::check_modules(&graph).map(|_| ()) } else { fastc_check::validate_modules(&graph) } {
             Ok(_) => (0, String::from("[]")),
             Err(errors) => {
                 let files: Vec<_> = graph.modules.iter().map(|m|
