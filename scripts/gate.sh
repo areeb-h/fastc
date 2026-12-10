@@ -28,6 +28,7 @@ api_compatibility() {
     python3 scripts/test-api-compat.py
     python3 scripts/api-compat.py
     python3 scripts/test-cpu-cache.py
+    python3 scripts/test-runtime-capability.py target/debug/fastc
 }
 
 if [[ $profile == dev ]]; then
