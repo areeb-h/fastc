@@ -8,7 +8,7 @@ Install locally from this directory:
 
 ```sh
 npx --yes @vscode/vsce package
-code --install-extension fastc-language-0.6.1.vsix
+code --install-extension fastc-language-0.7.0.vsix
 ```
 
 For WSL, install in the remote WSL extension host and set fastc.compilerPath
@@ -16,15 +16,15 @@ to the Linux compiler path if fastc is not on PATH.
 
 Use the editor Run button or the command palette (Fastc: Run Current File,
 Fastc: Check Current File). Diagnostics appear in the task terminal.
-Use Format Document (Shift+Alt+F on Windows/Linux), or enable editor.formatOnSave for Fastc. Formatting uses a temporary copy of the current buffer, including unsaved changes, and never rewrites the original file directly. Inline diagnostics, completion and navigation are future work.
+Use Format Document (Shift+Alt+F on Windows/Linux), or enable editor.formatOnSave for Fastc. Formatting uses a temporary copy of the current buffer, including unsaved changes, and never rewrites the original file directly. Completion and navigation are future work.
 
 Fastc provides light and dark language file icons. File icon themes may override these icons. Editor defaults are language-specific and can be overridden in user settings.
 
-Compiler diagnostics appear on open and save for the checked file, using the v1 JSON interface. Unsaved edits clear stale diagnostics. Imported-file diagnostics and live buffer checking are not yet supported. Set `fastc.checkOnSave` to false to disable automatic checks. Snippets: `fn`, `type`, `for`, `main`.
+Compiler diagnostics appear on open and save for the checked file, using the v1 JSON interface. Unsaved edits clear stale diagnostics. Imported-file diagnostics and live buffer checking are not yet supported. Set `fastc.checkOnSave` to false to disable automatic checks. Snippets: `fn`, `type`, `for`, `main`, `fail`, `fnfails`, `fordo`, `ifthen`, `fnexpr`, `iflet`, `forpair`.
 
 Compiler selection defaults to `auto`: workspace debug build, release build, then PATH. Explicit compiler paths override discovery. Click Fastc in the status bar to inspect the selected executable. Rebuild the workspace compiler after pulling compiler changes; discovery does not verify binary freshness.
 
-SC1: typed failure keywords `fail` / `fails` are highlighted and have snippets.
+Consolidated syntax: `then` and `do` are highlighted; typed failure keywords `fail` / `fails` are highlighted and have snippets.
 Named constructor shorthand `name:` uses the existing punctuation/name grammar;
 compiler-backed formatting and diagnostics handle it without an editor parser.
 This is not a claim of a complete SC1 migration or a language server.
