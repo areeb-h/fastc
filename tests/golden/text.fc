@@ -22,7 +22,14 @@ fn main() {
     t = "  Grüße, World! "
     print("[{t.trim()}]", "[{t.trim_start()}]", "[{t.trim_end()}]")
     print(t.trim().lower(), t.trim().upper())
-    print("ab".repeat(3), "é".repeat(2), "x".repeat(0) == "", ["a", "b", "c"].join(", "), [""].join("-") == "", ["ü", "ö"].join(""))
+    print("ab".repeat(3), "é".repeat(2), "x".repeat(0) == "", [
+        "a",
+        "b",
+        "c"
+        ].join(", "), [""].join("-") == "", [
+            "ü",
+            "ö"
+        ].join(""))
     print("aXbXc".replace("X", "--"), "aaa".replace("a", "") == "", "größe".replace("ö", "oe"), "abc".replace("z", "y"))
 
     # Numbers.

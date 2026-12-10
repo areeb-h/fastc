@@ -82,7 +82,16 @@ fn main() {
         print(status(code))
     }
 
-    tokens = [Num(value: 0), Num(value: -4), Num(value: 7), Word(text: ""), Word(text: "hi"), Pair(left: Red, right: Red), Pair(left: Blue, right: Red), Pair(left: Green, right: Blue)]
+    tokens = [
+        Num(value: 0),
+        Num(value: -4),
+        Num(value: 7),
+        Word(text: ""),
+        Word(text: "hi"),
+        Pair(left: Red, right: Red),
+        Pair(left: Blue, right: Red),
+        Pair(left: Green, right: Blue)
+    ]
     for t in tokens {
         print(describe(t))
     }

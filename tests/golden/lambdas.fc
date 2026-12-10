@@ -34,7 +34,11 @@ fn main() {
     each([1, 2], x => print(x * limit))
     words = ["pear", "fig", "apple"]
     print(shout(words, "!"), words.sort_by(w => w.count()))
-    players = [Player(name: "ann", score: 3), Player(name: "bob", score: 5), Player(name: "cy", score: 3)]
+    players = [
+        Player(name: "ann", score: 3),
+        Player(name: "bob", score: 5),
+        Player(name: "cy", score: 3)
+    ]
     for p in players.sort_by(p => (-p.score, p.name)) {
         print(p.name)
     }

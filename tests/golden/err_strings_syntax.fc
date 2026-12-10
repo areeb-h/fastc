@@ -4,7 +4,7 @@ fn b(s: str) -> str = s[..=1]
 
 fn c(s: str) -> str = s[..]
 
-fn d(s: str) -> str = s[0:2]
+fn d(s: str) -> str = s[0: 2]
 
 fn main() {
 }
