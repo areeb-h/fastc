@@ -8,13 +8,23 @@ use fastc_check::semantic_workspace::Documents;
 pub enum State {
     #[default]
     New,
-    Running(Documents),
+    Running(Documents, Option<fastc_check::semantic_workspace::SemanticWorkspace>),
     Shutdown,
 }
 
 pub enum Action {
     Continue(Option<Json>),
     Exit(i32),
+}
+
+fn workspace(params: Option<&Json>) -> Option<fastc_check::semantic_workspace::SemanticWorkspace> {
+    use super::{lsp_documents::{object, string}, lsp_uri::file_path};
+    use fastc_syntax::{module_graph::GraphLimits, module_loader::LoadLimits};
+    let root = file_path(string(object(params?)?.get("rootUri")?)?)?;
+    fastc_check::semantic_workspace::SemanticWorkspace::new(&root, LoadLimits {
+        graph: GraphLimits { nodes: 256, edges: 4096, depth: 64 },
+        source_bytes: 32 * 1024 * 1024,
+    }, b"lsp-v1").ok()
 }
 
 impl State {
@@ -47,7 +57,7 @@ impl State {
                 if !matches!(request.params, Some(Json::Object(_))) {
                     request.failure(RpcError::InvalidParams)
                 } else {
-                    *self = Self::Running(Documents::new(256, 32 * 1024 * 1024));
+                    *self = Self::Running(Documents::new(256, 32 * 1024 * 1024), workspace(request.params.as_ref()));
                     request.success(Json::Object(BTreeMap::from([
                         ("capabilities".into(), Json::Object(BTreeMap::from([
                             ("textDocumentSync".into(), Json::Object(BTreeMap::from([
@@ -60,8 +70,8 @@ impl State {
             }
             (Self::New, _) => request.failure(RpcError::ServerNotInitialized),
             (Self::Shutdown, _) => request.failure(RpcError::InvalidRequest),
-            (Self::Running(_), "initialize") => request.failure(RpcError::InvalidRequest),
-            (Self::Running(_), "shutdown") if request.id.is_some() => {
+            (Self::Running(..), "initialize") => request.failure(RpcError::InvalidRequest),
+            (Self::Running(..), "shutdown") if request.id.is_some() => {
                 if request.params.is_some() {
                     request.failure(RpcError::InvalidParams)
                 } else {
@@ -69,15 +79,40 @@ impl State {
                     request.success(Json::Null)
                 }
             }
-            (Self::Running(docs), method @ ("textDocument/didOpen" | "textDocument/didChange" | "textDocument/didClose")) if request.id.is_none() => {
+            (Self::Running(docs, workspace), method @ ("textDocument/didOpen" | "textDocument/didChange" | "textDocument/didClose")) if request.id.is_none() => {
                 if let Some(params) = &request.params {
-                    if super::lsp_documents::apply(docs, method, params).is_none() {
+                    use super::{lsp_documents, lsp_diagnostics, lsp_uri};
+                    let Some(uri) = lsp_documents::document_uri(params) else {
+                        return Action::Continue(None);
+                    };
+                    let Some(path) = lsp_uri::file_path(uri) else {
+                        return Action::Continue(None);
+                    };
+                    let previous = docs.version(&path);
+                    if lsp_documents::apply(docs, method, params).is_none() {
                         eprintln!("fastc lsp: rejected document notification");
+                    } else if let Some(workspace) = workspace {
+                        if method == "textDocument/didClose" {
+                            return Action::Continue(Some(lsp_diagnostics::notification(
+                                uri, previous.unwrap_or_default(), Vec::new())));
+                        }
+                        if let Ok(results) = lsp_diagnostics::analyze(workspace, docs, &path) {
+                            if let Ok(canonical) = std::fs::canonicalize(&path).or_else(|_| {
+                                let parent = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+                                let name = path.file_name().ok_or(std::io::ErrorKind::InvalidInput)?;
+                                Ok::<_, std::io::Error>(std::fs::canonicalize(parent)?.join(name))
+                            }) {
+                                if let Some((_, diagnostics)) = results.into_iter().find(|(p, _)| *p == canonical) {
+                                    return Action::Continue(Some(lsp_diagnostics::notification(
+                                        uri, docs.version(&path).unwrap_or_default(), diagnostics)));
+                                }
+                            }
+                        }
                     }
                 }
                 None
             }
-            (Self::Running(_), _) => request.failure(RpcError::MethodNotFound),
+            (Self::Running(..), _) => request.failure(RpcError::MethodNotFound),
         };
         Action::Continue(reply)
     }
@@ -118,16 +153,16 @@ mod tests {
         let path = super::super::lsp_uri::file_path(uri).unwrap();
         let open = format!(r#","params":{{"textDocument":{{"uri":"{uri}","languageId":"fastc","version":1,"text":"abc"}}}}"#);
         assert!(matches!(send(&mut state, "textDocument/didOpen", false, &open), Action::Continue(None)));
-        let State::Running(docs) = &state else { panic!("not running") };
+        let State::Running(docs, _) = &state else { panic!("not running") };
         assert_eq!(docs.sources()[&path], "abc");
         let change = format!(r#","params":{{"textDocument":{{"uri":"{uri}","version":2}},"contentChanges":[{{"text":"xyz"}}]}}"#);
         assert!(matches!(send(&mut state, "textDocument/didChange", false, &change), Action::Continue(None)));
-        let State::Running(docs) = &state else { panic!("not running") };
+        let State::Running(docs, _) = &state else { panic!("not running") };
         assert_eq!(docs.sources()[&path], "xyz");
         assert_eq!(docs.version(&path), Some(2));
         let close = format!(r#","params":{{"textDocument":{{"uri":"{uri}"}}}}"#);
         assert!(matches!(send(&mut state, "textDocument/didClose", false, &close), Action::Continue(None)));
-        let State::Running(docs) = &state else { panic!("not running") };
+        let State::Running(docs, _) = &state else { panic!("not running") };
         assert_eq!(docs.bytes(), 0);
         assert_eq!(docs.generation(), 3);
     }
