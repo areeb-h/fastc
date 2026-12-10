@@ -581,28 +581,33 @@ impl Gen<'_> {
                         return;
                     }
                 }
-                // Only pure literal or index-remainder construction is eligible.
-                let mut reserve = Vec::new();
+                // Pure integer construction through stable, by-value field paths.
+                // Reject indexed/keyed places and repeated roots conservatively.
+                let mut reserve: Vec<&Place> = Vec::new();
                 let safe = body.stmts.iter().all(|s| {
                     let HStmtKind::Expr(HExpr { kind: HExprKind::Push(p, x), .. }) = &s.kind else { return false };
-                    if !p.path.is_empty() || reserve.contains(&p.local)
-                        || !matches!(&self.local_tys[p.local], Ty::Array(t) if **t == Ty::Int) {
+                    if p.path.iter().any(|step| !matches!(step, Step::Field(_)))
+                        || reserve.iter().any(|other| other.local == p.local)
+                        || x.ty != Ty::Int {
                         return false;
                     }
                     let pure = match &x.kind {
                         HExprKind::Int(_) => true,
+                        HExprKind::Local(id) => Some(*id) == *var,
                         HExprKind::Arith(Arith::IntMod, a, b) =>
                             matches!(&a.kind, HExprKind::Local(id) if Some(*id) == *var)
                                 && matches!(b.kind, HExprKind::Int(k) if k > 0),
                         _ => false,
                     };
-                    if pure { reserve.push(p.local); }
+                    if pure { reserve.push(p); }
                     pure
                 });
                 if safe {
-                    for &id in &reserve {
-                        let name = self.names[id].clone();
-                        self.line(format!("fc_arr_reserve_range(&{name}, {ts}, {te}, {inclusive});"));
+                    for p in reserve {
+                        let (name, ty) = self.place_walk(p, &[]);
+                        if matches!(ty, Ty::Array(t) if *t == Ty::Int) {
+                            self.line(format!("fc_arr_reserve_range(&({name}), {ts}, {te}, {inclusive});"));
+                        }
                     }
                 }
                 let v = match var {
