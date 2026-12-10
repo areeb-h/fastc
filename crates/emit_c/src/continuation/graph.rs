@@ -32,6 +32,19 @@ impl Graph {
                 let join = self.nodes.len();
                 self.nodes[branch] = Op::Select { evaluation, local, yes, no };
                 self.nodes[jump] = Op::Jump(join);
+            } else if let HStmtKind::While { cond, body } = &statement.kind {
+                if cond.ty != Ty::Bool || self.flat.locals.len() >= 4096 { return None; }
+                let local = self.flat.locals.len();
+                self.flat.locals.push(Local { name: "loop_condition".into(), ty: Ty::Bool, kind: LocalKind::Var, mutable: false });
+                let evaluation = self.flat.body.stmts.len();
+                self.flat.body.stmts.push(HStmt { line: statement.line, kind: HStmtKind::Let { local, value: cond.clone() } });
+                let header = self.nodes.len();
+                self.nodes.push(Op::Done);
+                let yes = self.nodes.len();
+                self.block(body, depth + 1)?;
+                self.nodes.push(Op::Jump(header));
+                let no = self.nodes.len();
+                self.nodes[header] = Op::Select { evaluation, local, yes, no };
             } else {
                 if !matches!(statement.kind, HStmtKind::Let { .. } | HStmtKind::Expr(_)) { return None; }
                 let evaluation = self.flat.body.stmts.len();
@@ -112,7 +125,6 @@ impl Graph {
     /// Verify cyclic initialization with separate must/may facts. Dead slots
     /// are cleared on edges, including scalars, before a binding is reused.
     /// This is an analysis-only contract until cyclic emission implements it.
-    #[cfg(test)]
     fn verify_cyclic(&self) -> Option<()> {
         let live = self.solve_liveness()?;
         let n = self.nodes.len();
@@ -210,7 +222,11 @@ pub(super) fn emit(program: &HProgram, function: usize, timer: usize) -> Option<
     graph.nodes.push(Op::Done);
     if graph.nodes.len() > 8192 { return None; }
     let support = values::Support::new(program, &graph.flat, timer)?;
-    let live = graph.live_in()?;
+    let cyclic = graph.nodes.iter().enumerate().any(|(pc, _)| graph.successors(pc).iter().any(|next| *next <= pc));
+    let live = if cyclic {
+        graph.verify_cyclic()?;
+        graph.solve_liveness()?
+    } else { graph.live_in()? };
     // Only values live on a resume edge need persistent storage.
     let mut persistent = BTreeSet::new();
     for pc in 0..graph.nodes.len() {

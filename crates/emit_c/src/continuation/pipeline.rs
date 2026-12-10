@@ -54,7 +54,7 @@ pub fn emit_source(source: &str, path: &str) -> Result<String, String> {
     let mut lowered = program;
     let main = lowered.main;
     lowered.fns[main] = fused;
-    let has_branches = lowered.fns[main].body.stmts.iter().any(|s| matches!(s.kind, HStmtKind::If { .. }));
+    let has_branches = lowered.fns[main].body.stmts.iter().any(|s| matches!(s.kind, HStmtKind::If { .. } | HStmtKind::While { .. }));
     let mut c = if has_branches { super::graph::emit(&lowered, main, timer) }
         else { emit_timer_task_in_program(&lowered, main, timer) }
         .ok_or("unsupported value, effect or control flow in experimental continuation")?;
@@ -123,6 +123,10 @@ fn expand(program: &HProgram, id: usize, timer: usize, arguments: &[HExpr],
                 remap(value, base);
                 *value = expand_value(program, timer, value, output, active, budget)?;
             }
+            HStmtKind::While { cond, body } => {
+                remap(cond, base);
+                *body = expand_arm(program, body, (base, timer), output, active, budget)?;
+            }
             HStmtKind::If { cond, then, els } => {
                 remap(cond, base);
                 *then = expand_arm(program, then, (base, timer), output, active, budget)?;
@@ -181,6 +185,10 @@ fn expand_arm(program: &HProgram, block: &HBlock, scope: (usize, usize),
                 *value = expand_value(program, timer, value, output, active, budget)?;
             }
             HStmtKind::Expr(value) => remap(value, base),
+            HStmtKind::While { cond, body } => {
+                remap(cond, base);
+                *body = expand_arm(program, body, (base, timer), output, active, budget)?;
+            }
             HStmtKind::If { cond, then, els } => {
                 remap(cond, base);
                 *then = expand_arm(program, then, (base, timer), output, active, budget)?;
@@ -305,6 +313,12 @@ mod tests {
         assert!(error.contains("unsupported value"), "{error}");
     }
     #[test]
+    fn restricted_while_uses_cyclic_graph_lowering() {
+        let c = emit_source("fn main() { while false { sleep(0) }\nprint(7) }", "loop.fc").unwrap();
+        assert!(c.contains("fc_task_suspend"));
+        assert!(c.contains("pc = 0; continue;"));
+    }
+    #[test]
     fn branches_use_checked_graph_lowering() {
         let c = emit_source(include_str!("../../../../research/continuations/branches.fc"), "branches.fc").unwrap();
         assert!(c.contains("switch (pc)"));
@@ -341,7 +355,7 @@ mod tests {
             "fn sleep(ms: int) {}\nfn main() { sleep(0) }",
             "fn main() { sleep(\"bad\") }",
             "fn main() { if true { return }\nsleep(0) }",
-            "fn main() { while true { sleep(0) } }",
+            "fn main() { while true { return }\nsleep(0) }",
             "fn work() { sleep(0)\nwork() }\nfn main() { work() }",
             "fn count() -> int { sleep(0)\nreturn 1 }\nfn main() { print(count()) }",
         ] { assert!(emit_source(source, "unsupported.fc").is_err(), "{source}"); }
