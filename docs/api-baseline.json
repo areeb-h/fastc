@@ -1,0 +1,601 @@
+{
+  "[byte]": {
+    "all": {
+      "constraints": "",
+      "mutable": false,
+      "parameters": "predicate: fn(byte) -> bool",
+      "returns": "bool"
+    },
+    "any": {
+      "constraints": "",
+      "mutable": false,
+      "parameters": "predicate: fn(byte) -> bool",
+      "returns": "bool"
+    },
+    "count": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "int"
+    },
+    "enumerate": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "[(int, byte)]"
+    },
+    "filter": {
+      "constraints": "",
+      "mutable": false,
+      "parameters": "predicate: fn(byte) -> bool",
+      "returns": "[byte]"
+    },
+    "find": {
+      "constraints": "",
+      "mutable": false,
+      "parameters": "predicate: fn(byte) -> bool",
+      "returns": "byte?"
+    },
+    "map": {
+      "constraints": "U must be a value type",
+      "mutable": false,
+      "parameters": "transform: fn(byte) -> U",
+      "returns": "[U]"
+    },
+    "pop": {
+      "mutable": true,
+      "parameters": "",
+      "returns": "byte"
+    },
+    "push": {
+      "mutable": true,
+      "parameters": "value: byte",
+      "returns": "nothing"
+    },
+    "reduce": {
+      "constraints": "",
+      "mutable": false,
+      "parameters": "start: A, combine: fn(A, byte) -> A",
+      "returns": "A"
+    },
+    "sort_by": {
+      "constraints": "K must be orderable",
+      "mutable": false,
+      "parameters": "key: fn(byte) -> K",
+      "returns": "[byte]"
+    },
+    "take": {
+      "mutable": false,
+      "parameters": "count: int",
+      "returns": "[byte]"
+    },
+    "to_str": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "str ! InvalidUtf8"
+    }
+  },
+  "[float]": {
+    "all": {
+      "constraints": "",
+      "mutable": false,
+      "parameters": "predicate: fn(float) -> bool",
+      "returns": "bool"
+    },
+    "any": {
+      "constraints": "",
+      "mutable": false,
+      "parameters": "predicate: fn(float) -> bool",
+      "returns": "bool"
+    },
+    "count": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "int"
+    },
+    "enumerate": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "[(int, float)]"
+    },
+    "filter": {
+      "constraints": "",
+      "mutable": false,
+      "parameters": "predicate: fn(float) -> bool",
+      "returns": "[float]"
+    },
+    "find": {
+      "constraints": "",
+      "mutable": false,
+      "parameters": "predicate: fn(float) -> bool",
+      "returns": "float?"
+    },
+    "map": {
+      "constraints": "U must be a value type",
+      "mutable": false,
+      "parameters": "transform: fn(float) -> U",
+      "returns": "[U]"
+    },
+    "pop": {
+      "mutable": true,
+      "parameters": "",
+      "returns": "float"
+    },
+    "push": {
+      "mutable": true,
+      "parameters": "value: float",
+      "returns": "nothing"
+    },
+    "reduce": {
+      "constraints": "",
+      "mutable": false,
+      "parameters": "start: A, combine: fn(A, float) -> A",
+      "returns": "A"
+    },
+    "sort_by": {
+      "constraints": "K must be orderable",
+      "mutable": false,
+      "parameters": "key: fn(float) -> K",
+      "returns": "[float]"
+    },
+    "sum": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "float"
+    },
+    "take": {
+      "mutable": false,
+      "parameters": "count: int",
+      "returns": "[float]"
+    }
+  },
+  "[int]": {
+    "all": {
+      "constraints": "",
+      "mutable": false,
+      "parameters": "predicate: fn(int) -> bool",
+      "returns": "bool"
+    },
+    "any": {
+      "constraints": "",
+      "mutable": false,
+      "parameters": "predicate: fn(int) -> bool",
+      "returns": "bool"
+    },
+    "count": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "int"
+    },
+    "enumerate": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "[(int, int)]"
+    },
+    "filter": {
+      "constraints": "",
+      "mutable": false,
+      "parameters": "predicate: fn(int) -> bool",
+      "returns": "[int]"
+    },
+    "find": {
+      "constraints": "",
+      "mutable": false,
+      "parameters": "predicate: fn(int) -> bool",
+      "returns": "int?"
+    },
+    "map": {
+      "constraints": "U must be a value type",
+      "mutable": false,
+      "parameters": "transform: fn(int) -> U",
+      "returns": "[U]"
+    },
+    "pop": {
+      "mutable": true,
+      "parameters": "",
+      "returns": "int"
+    },
+    "push": {
+      "mutable": true,
+      "parameters": "value: int",
+      "returns": "nothing"
+    },
+    "reduce": {
+      "constraints": "",
+      "mutable": false,
+      "parameters": "start: A, combine: fn(A, int) -> A",
+      "returns": "A"
+    },
+    "sort_by": {
+      "constraints": "K must be orderable",
+      "mutable": false,
+      "parameters": "key: fn(int) -> K",
+      "returns": "[int]"
+    },
+    "sum": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "int"
+    },
+    "take": {
+      "mutable": false,
+      "parameters": "count: int",
+      "returns": "[int]"
+    }
+  },
+  "[str]": {
+    "all": {
+      "constraints": "",
+      "mutable": false,
+      "parameters": "predicate: fn(str) -> bool",
+      "returns": "bool"
+    },
+    "any": {
+      "constraints": "",
+      "mutable": false,
+      "parameters": "predicate: fn(str) -> bool",
+      "returns": "bool"
+    },
+    "count": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "int"
+    },
+    "enumerate": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "[(int, str)]"
+    },
+    "filter": {
+      "constraints": "",
+      "mutable": false,
+      "parameters": "predicate: fn(str) -> bool",
+      "returns": "[str]"
+    },
+    "find": {
+      "constraints": "",
+      "mutable": false,
+      "parameters": "predicate: fn(str) -> bool",
+      "returns": "str?"
+    },
+    "join": {
+      "mutable": false,
+      "parameters": "separator: str",
+      "returns": "str"
+    },
+    "map": {
+      "constraints": "U must be a value type",
+      "mutable": false,
+      "parameters": "transform: fn(str) -> U",
+      "returns": "[U]"
+    },
+    "pop": {
+      "mutable": true,
+      "parameters": "",
+      "returns": "str"
+    },
+    "push": {
+      "mutable": true,
+      "parameters": "value: str",
+      "returns": "nothing"
+    },
+    "reduce": {
+      "constraints": "",
+      "mutable": false,
+      "parameters": "start: A, combine: fn(A, str) -> A",
+      "returns": "A"
+    },
+    "sort_by": {
+      "constraints": "K must be orderable",
+      "mutable": false,
+      "parameters": "key: fn(str) -> K",
+      "returns": "[str]"
+    },
+    "take": {
+      "mutable": false,
+      "parameters": "count: int",
+      "returns": "[str]"
+    }
+  },
+  "array": {
+    "all": {
+      "constraints": "",
+      "mutable": false,
+      "parameters": "predicate: fn(bool) -> bool",
+      "returns": "bool"
+    },
+    "any": {
+      "constraints": "",
+      "mutable": false,
+      "parameters": "predicate: fn(bool) -> bool",
+      "returns": "bool"
+    },
+    "count": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "int"
+    },
+    "enumerate": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "[(int, bool)]"
+    },
+    "filter": {
+      "constraints": "",
+      "mutable": false,
+      "parameters": "predicate: fn(bool) -> bool",
+      "returns": "[bool]"
+    },
+    "find": {
+      "constraints": "",
+      "mutable": false,
+      "parameters": "predicate: fn(bool) -> bool",
+      "returns": "bool?"
+    },
+    "map": {
+      "constraints": "U must be a value type",
+      "mutable": false,
+      "parameters": "transform: fn(bool) -> U",
+      "returns": "[U]"
+    },
+    "pop": {
+      "mutable": true,
+      "parameters": "",
+      "returns": "bool"
+    },
+    "push": {
+      "mutable": true,
+      "parameters": "value: bool",
+      "returns": "nothing"
+    },
+    "reduce": {
+      "constraints": "",
+      "mutable": false,
+      "parameters": "start: A, combine: fn(A, bool) -> A",
+      "returns": "A"
+    },
+    "sort_by": {
+      "constraints": "K must be orderable",
+      "mutable": false,
+      "parameters": "key: fn(bool) -> K",
+      "returns": "[bool]"
+    },
+    "take": {
+      "mutable": false,
+      "parameters": "count: int",
+      "returns": "[bool]"
+    }
+  },
+  "byte": {
+    "to": null,
+    "to_float": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "float"
+    },
+    "wrap": null
+  },
+  "float": {
+    "abs": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "float"
+    },
+    "ceil": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "float"
+    },
+    "floor": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "float"
+    },
+    "round": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "float"
+    },
+    "sqrt": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "float"
+    },
+    "to_int": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "int"
+    },
+    "trunc": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "float"
+    }
+  },
+  "int": {
+    "abs": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "int"
+    },
+    "to": null,
+    "to_float": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "float"
+    },
+    "wrap": null
+  },
+  "map": {
+    "contains": {
+      "mutable": false,
+      "parameters": "key: str",
+      "returns": "bool"
+    },
+    "count": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "int"
+    },
+    "get": {
+      "mutable": false,
+      "parameters": "key: str",
+      "returns": "int?"
+    },
+    "keys": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "[str]"
+    },
+    "pairs": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "[(str, int)]"
+    },
+    "remove": {
+      "mutable": true,
+      "parameters": "key: str",
+      "returns": "int?"
+    },
+    "values": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "[int]"
+    }
+  },
+  "str": {
+    "byte_at": {
+      "mutable": false,
+      "parameters": "index: int",
+      "returns": "byte"
+    },
+    "byte_count": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "int"
+    },
+    "bytes": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "[byte]"
+    },
+    "chars": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "[str]"
+    },
+    "contains": {
+      "mutable": false,
+      "parameters": "needle: str",
+      "returns": "bool"
+    },
+    "count": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "int"
+    },
+    "ends_with": {
+      "mutable": false,
+      "parameters": "suffix: str",
+      "returns": "bool"
+    },
+    "find": {
+      "mutable": false,
+      "parameters": "needle: str",
+      "returns": "int?"
+    },
+    "find_from": {
+      "mutable": false,
+      "parameters": "needle: str, start: int",
+      "returns": "int?"
+    },
+    "find_last": {
+      "mutable": false,
+      "parameters": "needle: str",
+      "returns": "int?"
+    },
+    "lines": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "[str]"
+    },
+    "lower": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "str"
+    },
+    "push": {
+      "mutable": true,
+      "parameters": "value: str",
+      "returns": "nothing"
+    },
+    "repeat": {
+      "mutable": false,
+      "parameters": "count: int",
+      "returns": "str"
+    },
+    "replace": {
+      "mutable": false,
+      "parameters": "old: str, new: str",
+      "returns": "str"
+    },
+    "split": {
+      "mutable": false,
+      "parameters": "separator: str",
+      "returns": "[str]"
+    },
+    "split_once": {
+      "mutable": false,
+      "parameters": "separator: str",
+      "returns": "(str, str)?"
+    },
+    "starts_with": {
+      "mutable": false,
+      "parameters": "prefix: str",
+      "returns": "bool"
+    },
+    "strip_prefix": {
+      "mutable": false,
+      "parameters": "prefix: str",
+      "returns": "str?"
+    },
+    "strip_suffix": {
+      "mutable": false,
+      "parameters": "suffix: str",
+      "returns": "str?"
+    },
+    "to_float": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "float?"
+    },
+    "to_int": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "int?"
+    },
+    "trim": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "str"
+    },
+    "trim_end": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "str"
+    },
+    "trim_start": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "str"
+    },
+    "upper": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "str"
+    },
+    "words": {
+      "mutable": false,
+      "parameters": "",
+      "returns": "[str]"
+    }
+  }
+}
