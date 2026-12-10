@@ -38,6 +38,8 @@ def main():
         ("optional_recovery", "fn validate(x: int) -> int? {\nif x <= 0 { return none }\nx\n}\nfn calculate(x: int) -> int? {\nv = validate(x)?\nv - 10\n}\nfn main() {\nprint(calculate(100) catch 0)\nprint(calculate(-100) catch 0)\n}\n", "90\n0\n", False),
         ("typed_error", "type Failure(code: int)\nfn validate(x: int) -> int ! Failure {\nif x < 0 { return Failure(7) }\nx\n}\nfn forward(x: int) -> int ! Failure {\nv = validate(x)?\nv + 1\n}\nfn main() {\nprint(forward(41) catch e => e.code)\nprint(forward(-1) catch e => e.code)\n}\n", "42\n7\n", False),
         ("managed_error", "type Failure(reason: str)\nfn validate(x: int) -> int ! Failure {\nif x < 0 { return Failure(\"bad\".repeat(2)) }\nx\n}\nfn main() {\nprint(validate(-1) catch e => e.reason.count())\n}\n", "6\n", True),
+        ("nested_eq", "type Money(amount: int, currency: int)\ntype Account(id: int, balance: Money)\nfn main() {\na = Account(1, Money(42, 1))\nb = Account(1, Money(42, 1))\nc = Account(1, Money(42, 2))\nif a == b { print(1) }\nif a != c { print(2) }\n}\n", "1\n2\n", False),
+        ("nested_tuple_eq", "fn main() {\nif (1, (2, 3)) == (1, (2, 3)) { print(1) }\nif (1, (2, 3)) != (1, (2, 4)) { print(2) }\nif (0.0, 1) == (-0.0, 1) { print(3) }\n}\n", "1\n2\n3\n", False),
         ("format", "fn main() { print(1, 2) }\n", "1 2\n", True),
         ("array", "fn main() { print([1, 2].count()) }\n", "2\n", True),
     ]
