@@ -60,6 +60,7 @@ usage:
   fastc fmt <file>… [--check|--stdout]  format in place, check, or print
   fastc explain-c <file>                print the generated C
   fastc export-classifier <file> <name> experimental native C export
+  fastc agent                        offline coding reference for AI agents
   fastc doctor                       inspect toolchain configuration
   fastc version
 
@@ -106,6 +107,7 @@ fn main() {
         "build-modules" => module_cli::build(rest),
         "fmt" => cmd_fmt(rest),
         "doctor" => cmd_doctor(rest),
+        "agent" => cmd_agent(rest),
         "explain-c" => cmd_explain(rest),
         "export-classifier" => export_cli::run(rest),
         "version" | "--version" | "-V" => {
@@ -975,4 +977,27 @@ fn runtime_objects(mode: Mode) -> Result<Vec<PathBuf>, String> {
         result
     })?;
     Ok(objs)
+}
+
+const AGENT_GUIDE: &str = include_str!("../../../docs/agent-quickstart.md");
+
+fn cmd_agent(args: &[String]) -> i32 {
+    match args {
+        [] => { print!("{AGENT_GUIDE}"); 0 }
+        [flag] if flag == "--help" => { println!("usage: fastc agent"); 0 }
+        _ => { eprintln!("error: fastc agent accepts no arguments"); 2 }
+    }
+}
+
+#[test]
+fn agent_reference_embeds_current_examples() {
+    for example in [
+        include_str!("../../../examples/applications/expense_report.fc"),
+        include_str!("../../../examples/collections/pipelines.fc"),
+    ] {
+        assert!(AGENT_GUIDE.contains(example.trim()));
+        let (_, diagnostics) = fastc_syntax::parse(example);
+        assert!(diagnostics.is_empty());
+    }
+    assert_eq!(cmd_agent(&["--unknown".into()]), 2);
 }
