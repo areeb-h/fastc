@@ -48,5 +48,40 @@
       "}"
     ],
     "description": "Function with an explicit typed failure contract"
+  },
+  "Concise loop": {
+    "prefix": "fordo",
+    "body": [
+      "for ${1:item} in ${2:items} do ${0:print(item)}"
+    ],
+    "description": "Single-statement loop"
+  },
+  "Concise conditional": {
+    "prefix": "ifthen",
+    "body": [
+      "if ${1:condition} then ${0:print(\"ok\")}"
+    ],
+    "description": "Single-statement conditional"
+  },
+  "Expression function": {
+    "prefix": "fnexpr",
+    "body": [
+      "fn ${1:name}(${2:x: int}) -> ${3:int} = ${0:x}"
+    ],
+    "description": "Expression-bodied function"
+  },
+  "Optional binding": {
+    "prefix": "iflet",
+    "body": [
+      "if let ${1:value} = ${2:optional} then ${0:print(value)}"
+    ],
+    "description": "Unwrap an optional value"
+  },
+  "Map iteration": {
+    "prefix": "forpair",
+    "body": [
+      "for (${1:key}, ${2:value}) in ${3:entries} do ${0:print(key, value)}"
+    ],
+    "description": "Iterate map entries"
   }
 }
