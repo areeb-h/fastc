@@ -55,7 +55,15 @@ impl Checker<'_> {
                 }
             }
         }
-        let a = self.expr(cx, iter, None);
+        let mut a = self.expr(cx, iter, None);
+        // Direct entry iteration has the same insertion-ordered snapshot
+        // semantics as pairs(), including when the source map is mutated.
+        if let Ty::Map(k, v) = &a.ty {
+            if matches!(&pat.kind, PatKind::Tuple(parts) if parts.len() == 2) {
+                let ty = Ty::Array(Box::new(Ty::Tuple(vec![(**k).clone(), (**v).clone()])));
+                a = HExpr { kind: HExprKind::Builtin(Builtin::Map(MapOp::Pairs), vec![a]), ty };
+            }
+        }
         let elem = match &a.ty {
             Ty::Array(t) => (**t).clone(),
             Ty::Error => {
