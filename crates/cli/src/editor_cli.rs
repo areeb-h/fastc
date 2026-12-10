@@ -21,10 +21,13 @@ pub(super) fn run(args: &[String]) -> i32 {
     };
     let parsed = fastc_syntax::parser::parse_module(&source);
     if super::has_modules(&parsed) {
-        return super::module_cli::automatic_json(path, &source, true, parsed).unwrap_or(2);
+        return super::module_cli::diagnostic_json(path, &source, true, parsed, false).unwrap_or(2);
     }
     let sf = fastc_syntax::SourceFile::new(path.clone(), source);
-    let diagnostics = super::check_parsed(&sf, parsed).err().unwrap_or_default();
+    let (ast, _, mut diagnostics) = parsed;
+    if diagnostics.is_empty() {
+        diagnostics = fastc_check::validate_source(&ast, &sf).err().unwrap_or_default();
+    }
     println!(r#"{{"schema_version":1,"status":"{}","diagnostics":{}}}"#,
         if diagnostics.is_empty() { "ok" } else { "source_error" }, sf.to_json(&diagnostics));
     i32::from(!diagnostics.is_empty())
