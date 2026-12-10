@@ -252,13 +252,24 @@ pub(super) fn emit(program: &HProgram, function: usize, timer: usize) -> Option<
     c.insert_str(insertion, &declarations);
     // Release only initialized managed slots absent from the selected edge's
     // live-in set. Clear the flag before any later terminal cleanup.
-    let release_edge = |c: &mut String, next: usize| -> Option<()> {
-        for (id, local) in graph.flat.locals.iter().enumerate().rev() {
-            if local.ty.needs_drop() && !live.get(next)?.contains(&id) {
+    let release_edge = |c: &mut String, pc: usize, next: usize| -> Option<()> {
+        // A slot can be initialized here only if it was live on entry
+        // or defined by this node. Earlier edges already cleared dead slots.
+        let mut candidates = live.get(pc)?.clone();
+        if let Some(i) = graph.evaluation(pc) {
+            if let HStmtKind::Let { local, .. } = &graph.flat.body.stmts[i].kind {
+                candidates.insert(*local);
+            }
+        }
+        for id in candidates.iter().rev().filter(|id| !live[next].contains(id)) {
+            let id = *id;
+            let initialized = flag(id);
+            if graph.flat.locals.get(id)?.ty.needs_drop() {
                 let value = slot(id);
-                let initialized = flag(id);
                 let release = support.layouts[id].release.replace("@value@", &value);
                 writeln!(c, "        if ({initialized}) {{ {release} {value} = {}; {initialized} = false; }}", support.layouts[id].zero).ok()?;
+            } else {
+                writeln!(c, "        {initialized} = false;").ok()?;
             }
         }
         Some(())
@@ -284,23 +295,25 @@ pub(super) fn emit(program: &HProgram, function: usize, timer: usize) -> Option<
                     }
                         else { support.call(i, &slot)? };
                     writeln!(c, "        int64_t ms = {value};").ok()?;
-                    release_edge(&mut c, pc + 1)?;
+                    release_edge(&mut c, pc, pc + 1)?;
                     writeln!(c, "        if (ms < 0 || (uint64_t)ms > UINT64_MAX / UINT64_C(1000000)) abort();\n        uint64_t delay = (uint64_t)ms * UINT64_C(1000000);\n        if (now > UINT64_MAX - delay) abort();\n        f->resume_pc = {};\n        if (!fc_task_suspend(t, {}, now + delay)) abort();\n        return;", pc + 1, pc + 1).ok()?;
+                    c.push_str("    }\n");
+                    continue;
                 }
                 HStmtKind::Expr(_) => { writeln!(c, "        {};", support.call(i, &slot)?).ok()?; }
                 _ => return None,
             }
         }
         match node {
-            Op::Eval(_) => { release_edge(&mut c, pc + 1)?; writeln!(c, "        pc = {}; continue;", pc + 1).ok()?; }
+            Op::Eval(_) => { release_edge(&mut c, pc, pc + 1)?; writeln!(c, "        pc = {}; continue;", pc + 1).ok()?; }
             Op::Select { local, yes, no, .. } => {
                 writeln!(c, "        if ({}) {{", slot(*local)).ok()?;
-                release_edge(&mut c, *yes)?;
+                release_edge(&mut c, pc, *yes)?;
                 writeln!(c, "        pc = {yes}; }} else {{").ok()?;
-                release_edge(&mut c, *no)?;
+                release_edge(&mut c, pc, *no)?;
                 writeln!(c, "        pc = {no}; }} continue;").ok()?;
             }
-            Op::Jump(next) => { release_edge(&mut c, *next)?; writeln!(c, "        pc = {next}; continue;").ok()?; }
+            Op::Jump(next) => { release_edge(&mut c, pc, *next)?; writeln!(c, "        pc = {next}; continue;").ok()?; }
             Op::Done => c.push_str("        if (!fc_task_finish(t)) abort();\n        return;\n"),
         }
         c.push_str("    }\n");
