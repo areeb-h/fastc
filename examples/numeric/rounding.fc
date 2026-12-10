@@ -1,0 +1,8 @@
+fn main() {
+    x = 2.5
+    y = -2.5
+    print(x.round().to_int(), y.round().to_int())
+    print(x.floor().to_int(), y.floor().to_int())
+    print(x.ceil().to_int(), y.ceil().to_int())
+    print(x.trunc().to_int(), y.trunc().to_int())
+}

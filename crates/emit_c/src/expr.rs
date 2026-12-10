@@ -315,6 +315,10 @@ impl Gen<'_> {
             Builtin::IntAbs => format!("fc_iabs({x}, FC_LOC)"),
             Builtin::FloatAbs => format!("fabs({x})"),
             Builtin::Sqrt => format!("sqrt({x})"),
+            Builtin::Trunc => format!("trunc({x})"),
+            Builtin::Ceil => format!("ceil({x})"),
+            Builtin::Floor => format!("floor({x})"),
+            Builtin::Round => format!("round({x})"),
             Builtin::Print | Builtin::Enumerate | Builtin::Text(_) | Builtin::Map(_) | Builtin::Take => unreachable!(),
         };
         V::plain(c)

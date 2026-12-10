@@ -1,0 +1,10 @@
+fn main() {
+    mut i = 0
+    mut total = 0.0
+    while i < 10000000 {
+        x = (i % 1024).to_float() / 8.0 - 64.0
+        total = total + x.floor() + x.ceil() + x.trunc()
+        i = i + 1
+    }
+    print(total.to_int())
+}

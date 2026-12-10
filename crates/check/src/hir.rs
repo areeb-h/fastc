@@ -346,6 +346,10 @@ pub enum Builtin {
     IntAbs,
     FloatAbs,
     Sqrt,
+    Trunc,
+    Ceil,
+    Floor,
+    Round,
     /// `x.to(T)` between integer types: panics if the value doesn't fit.
     IntTo,
     /// `x.wrap(T)` between integer types: keeps the low bits.

@@ -278,7 +278,7 @@ pub fn methods_of(t: &Ty) -> Vec<&'static str> {
         Ty::Str => text::text_methods(t).to_vec(),
         Ty::Int => vec!["abs", "to", "to_float", "wrap"],
         Ty::Fixed(_) => vec!["to", "to_float", "wrap"],
-        Ty::Float => vec!["abs", "sqrt", "to_int"],
+        Ty::Float => vec!["abs", "ceil", "floor", "round", "sqrt", "to_int", "trunc"],
         _ => vec![],
     }
 }
@@ -295,6 +295,10 @@ fn simple_method(rty: &Ty, name: &str) -> Option<(Builtin, Ty)> {
             (Ty::Int, "abs") => builtin(Builtin::IntAbs, Ty::Int),
             (Ty::Float, "abs") => builtin(Builtin::FloatAbs, Ty::Float),
             (Ty::Float, "sqrt") => builtin(Builtin::Sqrt, Ty::Float),
+            (Ty::Float, "trunc") => builtin(Builtin::Trunc, Ty::Float),
+            (Ty::Float, "ceil") => builtin(Builtin::Ceil, Ty::Float),
+            (Ty::Float, "floor") => builtin(Builtin::Floor, Ty::Float),
+            (Ty::Float, "round") => builtin(Builtin::Round, Ty::Float),
             _ => None,
         }
 }

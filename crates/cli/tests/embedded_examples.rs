@@ -17,6 +17,7 @@ fn embedded_examples_execute() {
         ("ownership", "1 2\n"),
         ("validation", "42\n-1\n"),
         ("request-line", "GET /health\n"),
+        ("rounding", "3 -3\n2 -3\n3 -2\n2 -2\n"),
         ("bytes", "hi\n15\n"),
     ];
     let list = Command::new(compiler).arg("examples").output().unwrap();
