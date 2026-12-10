@@ -3,10 +3,10 @@ use super::{lsp_uri::file_path, protocol_json::Json};
 use fastc_check::semantic_workspace::Documents;
 use std::collections::BTreeMap;
 
-fn object(value: &Json) -> Option<&BTreeMap<String, Json>> {
+pub(super) fn object(value: &Json) -> Option<&BTreeMap<String, Json>> {
     match value { Json::Object(fields) => Some(fields), _ => None }
 }
-fn string(value: &Json) -> Option<&str> {
+pub(super) fn string(value: &Json) -> Option<&str> {
     match value { Json::String(s) => Some(s), _ => None }
 }
 fn version(value: &Json) -> Option<i64> {
@@ -60,4 +60,8 @@ fn full_text_sync_and_atomic_rejection() {
     assert_eq!(apply(&mut docs, "textDocument/didClose", &parse(&close)), Some(()));
     assert_eq!(docs.bytes(), 0);
     assert_eq!(docs.generation(), 3);
+}
+
+pub fn document_uri(params: &Json) -> Option<&str> {
+    string(object(object(params)?.get("textDocument")?)?.get("uri")?)
 }
