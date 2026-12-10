@@ -93,15 +93,22 @@ impl State {
                     let Some(path) = lsp_uri::file_path(uri) else {
                         return Action::Continue(None);
                     };
-                    let path = match workspace.as_ref() {
-                        Some(workspace) => match workspace.document_path(&path) {
-                            Ok(path) => path,
-                            Err(_) => return Action::Continue(None),
-                        },
-                        None => path,
+                    // Closing an admitted URI must work even after its file is removed
+                    // or its parent directory is renamed.
+                    let path = if method == "textDocument/didClose" {
+                        uris.iter().find(|(_, original)| original.as_str() == uri)
+                            .map(|(path, _)| path.clone()).unwrap_or(path)
+                    } else {
+                        match workspace.as_ref() {
+                            Some(workspace) => match workspace.document_path(&path) {
+                                Ok(path) => path,
+                                Err(_) => return Action::Continue(None),
+                            },
+                            None => path,
+                        }
                     };
                     let previous = docs.version(&path);
-                    if lsp_documents::apply(docs, method, params, workspace.as_ref()).is_none() {
+                    if (if method == "textDocument/didClose" { docs.close(&path).ok() } else { lsp_documents::apply(docs, method, params, workspace.as_ref()) }).is_none() {
                         eprintln!("fastc lsp: rejected document notification");
                     } else if let Some(workspace) = workspace {
                         let mut messages = Vec::new();
