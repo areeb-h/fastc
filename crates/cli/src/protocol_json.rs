@@ -173,3 +173,100 @@ fn malformed_and_budgeted_json() {
     assert!(decode("null", 3, 1).is_err());
     assert!(decode(&format!("{}0{}", "[".repeat(65), "]".repeat(65)), 1024, 128).is_err());
 }
+
+
+/// Encode without exceeding the output budget, including escape expansion.
+pub fn encode(value: &Json, max_bytes: usize, max_nodes: usize) -> Result<String, JsonError> {
+    let mut writer = Encoder { out: String::new(), max_bytes, remaining: max_nodes };
+    writer.value(value, 0)?;
+    Ok(writer.out)
+}
+
+struct Encoder {
+    out: String,
+    max_bytes: usize,
+    remaining: usize,
+}
+
+impl Encoder {
+    fn push(&mut self, s: &str) -> Result<(), JsonError> {
+        if s.len() > self.max_bytes - self.out.len() {
+            return Err(JsonError(self.out.len()));
+        }
+        self.out.push_str(s);
+        Ok(())
+    }
+
+    fn string(&mut self, s: &str) -> Result<(), JsonError> {
+        self.push("\"")?;
+        for ch in s.chars() {
+            match ch {
+                '"' => self.push("\\\"")?,
+                '\\' => self.push("\\\\")?,
+                '\n' => self.push("\\n")?,
+                '\r' => self.push("\\r")?,
+                '\t' => self.push("\\t")?,
+                '\u{0}'..='\u{1f}' => self.push(&format!("\\u{:04x}", ch as u32))?,
+                _ => self.push(ch.encode_utf8(&mut [0; 4]))?,
+            }
+        }
+        self.push("\"")
+    }
+
+    fn value(&mut self, value: &Json, depth: usize) -> Result<(), JsonError> {
+        if depth > 64 || self.remaining == 0 { return Err(JsonError(self.out.len())); }
+        self.remaining -= 1;
+        match value {
+            Json::Null => self.push("null"),
+            Json::Bool(b) => self.push(if *b { "true" } else { "false" }),
+            Json::Number(n) => {
+                if n.len() > self.max_bytes - self.out.len() { return Err(JsonError(self.out.len())); }
+                let mut parser = Parser { input: n, pos: 0, remaining: 1 };
+                if !matches!(parser.peek(), Some(b'-' | b'0'..=b'9')) {
+                    return Err(JsonError(self.out.len()));
+                }
+                parser.number()?;
+                if parser.pos != n.len() { return Err(JsonError(self.out.len())); }
+                self.push(n)
+            }
+            Json::String(s) => self.string(s),
+            Json::Array(items) => {
+                self.push("[")?;
+                for (i, item) in items.iter().enumerate() {
+                    if i != 0 { self.push(",")?; }
+                    self.value(item, depth + 1)?;
+                }
+                self.push("]")
+            }
+            Json::Object(items) => {
+                self.push("{")?;
+                for (i, (key, item)) in items.iter().enumerate() {
+                    if i != 0 { self.push(",")?; }
+                    self.string(key)?;
+                    self.push(":")?;
+                    self.value(item, depth + 1)?;
+                }
+                self.push("}")
+            }
+        }
+    }
+}
+
+#[test]
+fn encoding_roundtrip_and_limits() {
+    let value = decode(r#"{"z":[true,null,-1.2e9],"a":"\u0000\n😀\"\\","n":9007199254740993}"#, 1024, 32).unwrap();
+    let encoded = encode(&value, 1024, 32).unwrap();
+    assert!(encoded.starts_with(r#"{"a":"\u0000"#));
+    assert_eq!(decode(&encoded, 1024, 32).unwrap(), value);
+    assert_eq!(encode(&value, encoded.len(), 32).unwrap(), encoded);
+    assert!(encode(&value, encoded.len()-1, 32).is_err());
+    assert!(encode(&value, 1024, 1).is_err());
+    for n in ["", "01", "NaN", "1,2", "1 ", "+1", "1e"] {
+        assert!(encode(&Json::Number(n.into()), 1024, 1).is_err());
+    }
+    for ch in (0..=31).map(|n| char::from_u32(n).unwrap()) {
+        let value = Json::String(ch.to_string());
+        let encoded = encode(&value, 32, 1).unwrap();
+        assert_eq!(decode(&encoded, 32, 1).unwrap(), value);
+    }
+}
