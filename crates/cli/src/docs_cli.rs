@@ -105,8 +105,8 @@ fn simple_signatures(ty: &Ty) -> String {
             let (_, params, result) = fastc_check::text_signature(ty, name)?;
             (params, result)
         };
-        let parameters = params.iter().enumerate().map(|(i, t)| format!("arg{}: {}", i + 1, t.name())).collect::<Vec<_>>().join(", ");
-        let args = params.iter().map(|t| if *t == Ty::Str { r#"\"a\""# } else { "1" }).collect::<Vec<_>>().join(", ");
+        let parameters = params.iter().enumerate().map(|(i, t)| format!("{}: {}", parameter_name(name, i), t.name())).collect::<Vec<_>>().join(", ");
+        let args = params.iter().enumerate().map(|(i, t)| if *t == Ty::Str { if name == &"replace" && i == 1 { r#"\"b\""# } else { r#"\"a\""# } } else { "1" }).collect::<Vec<_>>().join(", ");
         Some(format!(r#"{{"name":"{name}","parameters":"{parameters}","returns":"{}","mutable":false,"example":"x.{name}({args})"}}"#, result.name()))
     }).collect::<Vec<_>>().join(",")
 }
@@ -130,4 +130,28 @@ fn text_signature_examples_check() {
         let sf = fastc_syntax::SourceFile::new("test.fc", src.as_str());
         assert!(super::check_parsed(&sf, fastc_syntax::parser::parse_module(&src)).is_ok(), "{name}");
     }
+}
+
+fn parameter_name(method: &str, index: usize) -> &'static str {
+    match (method, index) {
+        ("byte_at", 0) => "index",
+        ("find" | "find_from" | "find_last" | "contains", 0) => "needle",
+        ("find_from", 1) => "start",
+        ("starts_with" | "strip_prefix", 0) => "prefix",
+        ("ends_with" | "strip_suffix", 0) => "suffix",
+        ("split" | "split_once" | "join", 0) => "separator",
+        ("replace", 0) => "old",
+        ("replace", 1) => "new",
+        ("repeat", 0) => "count",
+        _ => "value",
+    }
+}
+
+#[test]
+fn text_discovery_uses_meaningful_parameter_names() {
+    let signatures = simple_signatures(&Ty::Str);
+    assert!(signatures.contains("needle: str, start: int"));
+    assert!(signatures.contains("old: str, new: str"));
+    assert!(signatures.contains(r#"x.replace(\"a\", \"b\")"#));
+    assert!(simple_signatures(&receiver("[str]").unwrap()).contains("separator: str"));
 }

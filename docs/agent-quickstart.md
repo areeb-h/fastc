@@ -70,3 +70,5 @@ Symbol responses now include a status and, for checked source, a revision of the
 Use `fastc docs map --json` for method names and `fastc docs map --json --signatures` for concrete signatures on a `{str: int}` map. The latter derives types from the checker's shared map signature resolver and has checker regression fixtures. Other receivers have partial signature coverage.
 
 Non-map receivers also accept `--signatures`. Numeric and simple array operations report `zero_argument_builtin_subset`; strings and string arrays report `simple_and_text_subset`, including parameterized text operations. Mutating string push and typed UTF-8 decoding signatures are not yet included. Missing entries do not imply unsupported methods; use the method-name query for broader discovery.
+
+Text signature parameter names describe their roles (for example `needle`, `start`, `old`, `new`, `separator`); these are documentation labels, not named-call syntax.
