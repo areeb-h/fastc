@@ -20,37 +20,36 @@ FcAlloc fc_rt_al;
 #ifdef FC_OWNERSHIP_METRICS
 FcOwnershipMetrics fc_ownership_metrics;
 #endif
-#ifdef FC_DEBUG
 static FcTracker tracker;
 static bool debug_mode;
-#endif
 
-/* ---------------------------------------------------------------- lifecycle */
+/* Separate release lifecycle so section GC can discard diagnostics. */
+void fc_rt_init_release(void) {
+    fc_rt_al = fc_heap;
+}
+
+int fc_rt_finish_release(int code) {
+    fflush(stdout);
+    return code;
+}
 
 void fc_rt_init(bool debug) {
-    #ifdef FC_DEBUG
     debug_mode = debug;
     if (debug) {
         tracker = (FcTracker){ .parent = fc_heap };
         fc_rt_al = fc_tracker_alloc(&tracker);
-        return;
+    } else {
+        fc_rt_init_release();
     }
-    #else
-    // Explicit diagnostic requests must not silently lose leak tracking.
-    if (debug) fc_panic(FC_LOC, "debug tracking requires a debug runtime");
-    #endif
-    fc_rt_al = fc_heap;
 }
 
 int fc_rt_finish(int code) {
     fflush(stdout);
-#ifdef FC_DEBUG
     if (debug_mode && tracker.live_count != 0) {
         fprintf(stderr, "fastc runtime: memory leak detected (this is a compiler bug)\n");
         fc_tracker_report(&tracker);
         _exit(70);
     }
-#endif
     return code;
 }
 
