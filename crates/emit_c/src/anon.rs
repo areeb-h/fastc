@@ -333,19 +333,27 @@ impl Gen<'_> {
             Ty::Record(r) | Ty::Sum(r) => r.name.clone(),
             _ => self.anon(t),
         };
-        // Specialize flat scalar records and tuples only. Keep the descriptor
-        // path for nested, managed and tagged values until separately proven.
-        let fields: Option<Vec<(Ty, String)>> = match t {
-            Ty::Record(r) => Some(self.prog.types[r.id].variants[0].fields.iter()
-                .map(|(name, ty)| (ty.clone(), field_c(name))).collect()),
-            Ty::Tuple(ts) => Some(ts.iter().enumerate()
-                .map(|(i, ty)| (ty.clone(), format!("f{i}"))).collect()),
-            _ => None,
-        };
-        let eq = fields.filter(|fs| !fs.is_empty() && fs.iter().all(|(ty, _)|
-            matches!(ty, Ty::Int | Ty::Fixed(_) | Ty::Float | Ty::Bool)))
-            .map(|fs| fs.iter().map(|(_, field)| format!("(a.{field} == b.{field})"))
-                .collect::<Vec<_>>().join(" && "))
+        // Expand only unmanaged record/tuple trees. Bound expansion so
+        // deeply nested or very wide types cannot inflate generated code.
+        fn direct(g: &Gen<'_>, ty: &Ty, a: &str, b: &str, budget: &mut usize) -> Option<String> {
+            *budget = budget.checked_sub(1)?;
+            match ty {
+                Ty::Int | Ty::Fixed(_) | Ty::Float | Ty::Bool => Some(format!("({a} == {b})")),
+                Ty::Record(r) if !r.drop => {
+                    let fields = &g.prog.types[r.id].variants[0].fields;
+                    if fields.is_empty() { return None; }
+                    fields.iter().map(|(name, ty)| {
+                        let f = field_c(name);
+                        direct(g, ty, &format!("{a}.{f}"), &format!("{b}.{f}"), budget)
+                    }).collect::<Option<Vec<_>>>().map(|xs| xs.join(" && "))
+                }
+                Ty::Tuple(ts) => ts.iter().enumerate().map(|(i, ty)| {
+                    direct(g, ty, &format!("{a}.f{i}"), &format!("{b}.f{i}"), budget)
+                }).collect::<Option<Vec<_>>>().map(|xs| xs.join(" && ")),
+                _ => None,
+            }
+        }
+        let eq = direct(self, t, "a", "b", &mut 64)
             .unwrap_or_else(|| format!("fc_val_eq(&{n}_ty, &a, &b)"));
         let rel = self.each_ref(t, |g, ty, path| g.release(ty, path));
         let ret = self.each_ref(t, |g, ty, path| format!("{path} = {};", g.retain(ty, path)));
