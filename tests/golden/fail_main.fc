@@ -9,7 +9,7 @@ fn get(keys: [str], key: str) -> int fails Missing {
             return i
         }
     }
-    Missing(key: key)
+    fail Missing(key:)
 }
 
 fn both(keys: [str], a: str, b: str) -> int fails Missing {
