@@ -24,6 +24,9 @@ def main():
         ("record", "type Payment(amount: int, fee: int)\nfn net(p: Payment) -> int = p.amount - p.fee\nfn main() { print(net(Payment(amount: 150000, fee: 250))) }\n", "149750\n", False),
         ("nested", "type Point(x: int, y: int)\ntype Pair(a: Point, b: Point)\nfn main() { p = Pair(Point(10, 20), Point(12, 30))\nprint(p.a.x + p.b.x) }\n", "22\n", False),
         ("managed_record", "type Item(name: str, value: int)\nfn main() { p = Item(\"abc\".repeat(2), 42)\nprint(p.value) }\n", "42\n", True),
+        ("optional", "fn value(x: int?) -> int = match x {\nnone => 0\nsome(v) => v\n}\nfn main() { print(value(42)) }\n", "42\n", False),
+        ("sum", "type Decision = Approved(amount: int) | Rejected\nfn debit(d: Decision) -> int = match d {\nApproved(amount) => amount\nRejected => 0\n}\nfn main() { print(debit(Approved(42))) }\n", "42\n", False),
+        ("guard", "fn classify(x: int) -> int = match x {\n0..10 => 1\n10 | 11 => 2\nv if v > 20 => 3\n_ => 4\n}\nfn main() { print(classify(42)) }\n", "3\n", False),
         ("format", "fn main() { print(1, 2) }\n", "1 2\n", True),
         ("array", "fn main() { print([1, 2].count()) }\n", "2\n", True),
     ]
