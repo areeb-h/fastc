@@ -17,6 +17,9 @@ def main():
     cases = [
         ("empty", "fn main() {}\n", "", False),
         ("scalar", "fn square(x: int) -> int = x * x\nfn main() { print(square(7)) }\n", "49\n", False),
+        ("unreachable", "fn unused() -> int { print(1, 2)\nreturn 9 }\nfn main() { print(42) }\n", "42\n", False),
+        ("transitive", "fn leaf() -> int { print(1, 2)\nreturn 9 }\nfn middle() -> int = leaf()\nfn main() { print(middle()) }\n", "1 2\n9\n", True),
+        ("recursive", "fn sum(n: int) -> int { if n == 0 { return 0 }\nreturn n + sum(n - 1) }\nfn main() { print(sum(5)) }\n", "15\n", False),
         ("format", "fn main() { print(1, 2) }\n", "1 2\n", True),
         ("array", "fn main() { print([1, 2].count()) }\n", "2\n", True),
     ]
