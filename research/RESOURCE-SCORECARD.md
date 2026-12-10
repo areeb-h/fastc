@@ -122,3 +122,16 @@ User local WSL2, Ryzen 7 7700X, nine perf repetitions per language, all checksum
 | Go | 17.776 | 91368793 | 190522783 | 10103261 | 9549 | 1580152 |
 
 Fastc and C disassembly shows identical encodings for three vrndscalesd instructions (immediates 09, 0a, 0b); Rust vroundsd and Go roundsd. This proves parity at these instruction sites, not identical whole programs. Timing differences small; linking differs; native binaries may require host CPU features. Preserve portable default. Next: explicit target configuration, cache identity and portability tests, native benchmark automation, broader workloads. Full certification pending.
+
+### Fixed CPU target validation — 2026-12-10
+
+At c2ba05c, dev gate passed (182 Rust tests, 2 ignored, 3 Python API tests), release build passed. Nine perf runs per target, all checksums matched.
+
+| Target | Mean ms | Cycles | Instructions | Branches | Branch misses |
+|---|---:|---:|---:|---:|---:|
+| portable | 28.373 | 153447659 | 530159502 | 40034697 | 3029 |
+| x86-64-v2 | 16.414 | 91108513 | 170159470 | 10034646 | 2861 |
+| x86-64-v3 | 16.497 | 90598481 | 130159487 | 10034650 | 2805 |
+| x86-64-v4 | 17.007 | 90619501 | 130159478 | 10034651 | 2871 |
+
+CPU1 validated locally for scalar workload. CPU2 cache isolation integration tests, source-size hygiene, target host compatibility and full certification remain pending. v2/v3 timing difference is small; no universal target preference inferred.
