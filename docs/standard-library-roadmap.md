@@ -133,3 +133,5 @@ repository-wide documentation integrity section of the language change contract.
 Owner validation at 8119ec7: 51 checker and 36 CLI tests passed, one ignored. Shared numeric, map and non-mutating text signature discovery is implemented. Semantic parameter labels are being added; mutation, higher-order methods and typed UTF-8 decoding coverage remain pending. Repository-wide documentation audit and automated drift checks remain open.
 
 SL0.3a owner validation at e21611a: 37 CLI tests passed, one ignored. SL0.3b begins shared push/pop signature discovery; validation pending. No source syntax changes; editor grammar, formatter and existing runnable examples are unaffected. New checker fixtures cover mutable calls. Full documentation audit remains open.
+
+SL0.3b owner validation at 91bc680: 51 checker and 38 CLI tests passed, one ignored. SL0.3c adds symbolic higher-order signatures with shared operation dispatch and 28 checker example cases. Validation pending; no source grammar or runtime change. Full documentation audit remains open.

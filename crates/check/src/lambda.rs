@@ -179,15 +179,7 @@ impl Checker<'_> {
     /// The array builtins that take a function: `xs.map(…)` and the rest.
     pub(crate) fn each(&mut self, cx: &mut FnCx, arr: HExpr, elem: &Ty, name: &str, args: &[Expr], span: Span) -> (HExprKind, Ty) {
         let err = (HExprKind::Int(0), Ty::Error);
-        let (op, takes) = match name {
-            "map" => (Each::Map, 1),
-            "filter" => (Each::Filter, 1),
-            "reduce" => (Each::Reduce, 2),
-            "any" => (Each::Any, 1),
-            "all" => (Each::All, 1),
-            "find" => (Each::Find, 1),
-            _ => (Each::SortBy, 1),
-        };
+        let (op, takes) = each_operation(name).expect("registered array method");
         if args.len() != takes {
             let help = match op {
                 Each::Reduce => "`xs.reduce(start, (acc, x) => …)`",
@@ -233,3 +225,31 @@ impl Checker<'_> {
 
 /// The array methods that take a function.
 pub(crate) const EACH_METHODS: [&str; 7] = ["all", "any", "filter", "find", "map", "reduce", "sort_by"];
+
+fn each_operation(name: &str) -> Option<(Each, usize)> {
+    Some(match name {
+        "map" => (Each::Map, 1),
+        "filter" => (Each::Filter, 1),
+        "reduce" => (Each::Reduce, 2),
+        "any" => (Each::Any, 1),
+        "all" => (Each::All, 1),
+        "find" => (Each::Find, 1),
+        "sort_by" => (Each::SortBy, 1),
+        _ => return None,
+    })
+}
+
+/// Symbolic signatures: U and A are inferred, K must be orderable.
+pub fn each_signature(name: &str, elem: &Ty) -> Option<(String, String, &'static str)> {
+    let (op, _) = each_operation(name)?;
+    let t = elem.name();
+    let array = format!("[{t}]");
+    Some(match op {
+        Each::Map => (format!("transform: fn({t}) -> U"), "[U]".into(), "it"),
+        Each::Reduce => (format!("start: A, combine: fn(A, {t}) -> A"), "A".into(), "0, (acc, item) => acc + 1"),
+        Each::SortBy => (format!("key: fn({t}) -> K"), array, "if it == it then 0 else 1"),
+        Each::Filter => (format!("predicate: fn({t}) -> bool"), array, "it == it"),
+        Each::Any | Each::All => (format!("predicate: fn({t}) -> bool"), "bool".into(), "it == it"),
+        Each::Find => (format!("predicate: fn({t}) -> bool"), format!("{t}?"), "it == it"),
+    })
+}

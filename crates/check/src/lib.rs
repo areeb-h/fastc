@@ -33,6 +33,7 @@ pub use call::{methods_of, simple_method_result, mutation_signature};
 mod expr;
 mod fail;
 mod lambda;
+pub use lambda::each_signature;
 mod map;
 pub use map::map_signature;
 mod matching;

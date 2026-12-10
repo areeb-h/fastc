@@ -26,7 +26,7 @@ pub fn run(args: &[String]) -> i32 {
         if flag == "--json" && detail == "--signatures" {
             if let Some(ty) = receiver(name) {
                 let methods = simple_signatures(&ty);
-                let coverage = if matches!(&ty, Ty::Str) || name == "[str]" { "simple_text_and_mutation_subset" } else if matches!(&ty, Ty::Array(_)) { "simple_and_mutation_subset" } else { "zero_argument_builtin_subset" };
+                let coverage = if name == "[str]" { "simple_text_mutation_and_higher_order_subset" } else if matches!(&ty, Ty::Str) { "simple_text_and_mutation_subset" } else if matches!(&ty, Ty::Array(_)) { "simple_mutation_and_higher_order_subset" } else { "zero_argument_builtin_subset" };
                 println!(r#"{{"schema":"fastc.docs.signatures.v1","status":"ok","receiver":"{name}","coverage":"{coverage}","methods":[{methods}]}}"#);
                 return 0;
             }
@@ -99,6 +99,12 @@ fn map_signature_registry_is_complete() {
 
 fn simple_signatures(ty: &Ty) -> String {
     fastc_check::methods_of(ty).iter().filter_map(|name| {
+        if let Ty::Array(elem) = ty {
+            if let Some((parameters, returns, args)) = fastc_check::each_signature(name, elem) {
+                let constraints = match *name { "map" => "U must be a value type", "sort_by" => "K must be orderable", _ => "" };
+                return Some(format!(r#"{{"name":"{name}","parameters":"{parameters}","returns":"{returns}","mutable":false,"constraints":"{constraints}","example":"x.{name}({args})"}}"#));
+            }
+        }
         if let Some((parameter, result)) = fastc_check::mutation_signature(ty, name) {
             let (params, arg) = match parameter {
                 Some(t) => {
@@ -181,5 +187,18 @@ fn mutation_discovery_matches_checker() {
         let sf = fastc_syntax::SourceFile::new("test.fc", src);
         assert!(super::check_parsed(&sf, fastc_syntax::parser::parse_module(src)).is_ok());
         assert!(simple_signatures(&receiver(ty).unwrap()).contains(r#""mutable":true"#));
+    }
+}
+
+#[test]
+fn higher_order_examples_check() {
+    for (receiver_name, literal) in [("[int]", "[1, 2]"), ("[float]", "[1.0, 2.0]"), ("[str]", "[\"a\", \"b\"]"), ("array", "[true, false]")] {
+        let Ty::Array(elem) = receiver(receiver_name).unwrap() else { unreachable!() };
+        for name in ["map", "reduce", "filter", "any", "all", "find", "sort_by"] {
+            let (_, _, args) = fastc_check::each_signature(name, &elem).unwrap();
+            let src = format!("fn main() {{\n x = {literal}\n result = x.{name}({args})\n print(result)\n}}\n");
+            let sf = fastc_syntax::SourceFile::new("test.fc", src.as_str());
+            assert!(super::check_parsed(&sf, fastc_syntax::parser::parse_module(&src)).is_ok(), "{receiver_name}: {name}");
+        }
     }
 }
