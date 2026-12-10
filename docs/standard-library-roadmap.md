@@ -115,3 +115,7 @@ allocation, RSS, latency, CPU and binary size where relevant. Preserve existing
 tests and distinguish pushed, locally validated, and release-certified states.
 A target of roughly 200–300 useful operations is a planning hypothesis, not
 a quota or a claim of current functionality.
+
+## Mandatory language change completion rule
+
+Every language or public API change must update affected tooling, examples and agent-facing interfaces in the same change batch. Follow the [language change completion contract](language-change-contract.md). Record validation and justify unaffected surfaces before marking a milestone complete.

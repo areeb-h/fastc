@@ -91,3 +91,7 @@ M10.45 introduces acyclic branch continuations with checked joins, initialized
 frame slots and cancellation cleanup. This is the first control-flow integration
 beyond straight-line call fusion. Next dependencies include loop/mutation
 semantics, early returns, graph liveness and recursive child-frame calls.
+
+## Mandatory language change completion rule
+
+Every language or public API change must update affected tooling, examples and agent-facing interfaces in the same change batch. Follow the [language change completion contract](language-change-contract.md). Record validation and justify unaffected surfaces before marking a milestone complete.

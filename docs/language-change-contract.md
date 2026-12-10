@@ -1,0 +1,27 @@
+# Language change completion contract
+
+Every addition, modification, deprecation or removal of a language feature,
+standard API, diagnostic contract or public CLI behavior must include its
+affected developer tooling, examples and agent-facing interfaces in the same
+change batch. This is a definition of done, not a later cleanup milestone.
+
+- Update the language reference, relevant ADR and roadmap status.
+- Update VS Code grammar, highlighting, snippets, formatting, diagnostics,
+  completion and navigation where affected; keep future language-server
+  integrations consistent. Do not advertise tooling that does not exist.
+- Update representative examples, expected output and regression fixtures.
+  Check and execute affected runnable examples; verify formatting idempotence.
+- Update offline agent reference (`fastc agent`), capability manifest,
+  embedded examples, API discovery (`fastc docs`), semantic inspection and
+  structured diagnostics wherever affected. Prefer shared compiler metadata.
+- Preserve machine-readable schemas and exit contracts; version incompatible
+  changes and test both success and failure responses.
+- Validate affected compiler, runtime, CLI and editor paths; record commands
+  and actual outcomes. For unavailable validation, mark the change pending.
+- Explicitly record any unaffected surface as not applicable with a reason.
+  Do not invent support or silently defer affected tooling. Experimental work
+  must remain labeled experimental across all surfaces.
+
+A feature is not complete until these obligations are satisfied. Internal
+refactors with no observable change may record why public surfaces are
+unaffected. Never weaken existing tests to satisfy the contract.

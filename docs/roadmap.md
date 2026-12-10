@@ -600,3 +600,7 @@ scheduler lifecycle executions and 16 module tests per compiler passed. Native
 negative resume checks terminate with guarded aborts. Emitter all-target Clippy
 passed. LeakSanitizer is disabled on the traced host; ASan/UBSan remain enabled.
 No full release certification or performance result is claimed.
+
+## Mandatory language change completion rule
+
+Every language or public API change must update affected tooling, examples and agent-facing interfaces in the same change batch. Follow the [language change completion contract](language-change-contract.md). Record validation and justify unaffected surfaces before marking a milestone complete.
