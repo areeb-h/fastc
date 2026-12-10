@@ -135,3 +135,7 @@ At c2ba05c, dev gate passed (182 Rust tests, 2 ignored, 3 Python API tests), rel
 | x86-64-v4 | 17.007 | 90619501 | 130159478 | 10034651 | 2871 |
 
 CPU1 validated locally for scalar workload. CPU2 cache isolation integration tests, source-size hygiene, target host compatibility and full certification remain pending. v2/v3 timing difference is small; no universal target preference inferred.
+
+### RO3 release tracker checkpoint — 2026-12-10
+
+At 376eb2b, dev gate (182 Rust tests, 2 ignored, API and CPU cache checks), golden harness and release build passed locally. Rounding executable text/data/bss changed from 7300/736/144 to 5283/728/64 bytes; stripped file remains 14544 bytes. Tracker symbols absent from reported largest symbols. Standalone runtime debug-request compatibility and full runtime gate remain unverified; do not mark full certification complete. Next: audit lifecycle callers and preserve explicit tracking contract before further runtime elimination.
