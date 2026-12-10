@@ -43,6 +43,12 @@
         "entry"
       ],
       "status": "experimental"
+    },
+    "examples": {
+      "args": [
+        "name (optional)"
+      ],
+      "status": "supported"
     }
   },
   "features": {

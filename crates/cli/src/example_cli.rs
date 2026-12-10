@@ -1,0 +1,45 @@
+//! Offline source examples; stdout contains only the requested source or names.
+const EXAMPLES: &[(&str, &str)] = &[
+    ("expense-report", include_str!("../../../examples/applications/expense_report.fc")),
+    ("pipelines", include_str!("../../../examples/collections/pipelines.fc")),
+    ("word-frequency", include_str!("../../../examples/collections/word_frequency.fc")),
+    ("ownership", include_str!("../../../examples/types/ownership.fc")),
+    ("validation", include_str!("../../../examples/errors/validation.fc")),
+    ("request-line", include_str!("../../../examples/text/request_line.fc")),
+    ("bytes", include_str!("../../../examples/numeric/bytes.fc")),
+];
+
+fn lookup(name: &str) -> Option<&'static str> {
+    EXAMPLES.iter().find(|(id, _)| *id == name).map(|(_, source)| *source)
+}
+
+pub fn run(args: &[String]) -> i32 {
+    match args {
+        [] => {
+            for (name, _) in EXAMPLES { println!("{name}"); }
+            0
+        }
+        [name] if name == "--help" => {
+            println!("usage: fastc examples [name]");
+            0
+        }
+        [name] => match lookup(name) {
+            Some(source) => { print!("{source}"); 0 }
+            None => { eprintln!("error: unknown example; run fastc examples to list names"); 2 }
+        },
+        _ => { eprintln!("error: expected at most one example name"); 2 }
+    }
+}
+
+#[test]
+fn embedded_examples_parse_and_have_unique_names() {
+    let mut names = std::collections::BTreeSet::new();
+    for (name, source) in EXAMPLES {
+        assert!(names.insert(name));
+        assert_eq!(lookup(name), Some(*source));
+        let (_, diagnostics) = fastc_syntax::parse(source);
+        assert!(diagnostics.is_empty(), "{name}");
+    }
+    assert!(lookup("../main").is_none());
+    assert_eq!(run(&["unknown".into()]), 2);
+}

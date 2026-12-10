@@ -57,3 +57,6 @@ Local module commands are experimental. Inspect repository examples before using
 Do not assume package registry, HTTP, async/await, or stable concurrency APIs exist.
 Use fastc --help for actual command signatures.
 Generated programs can have side effects; inspect source before running.
+
+## Offline examples
+Run `fastc examples` to list names. Run `fastc examples expense-report` to print source, or redirect it into a new file and check it. Examples are embedded from the repository at build time.
