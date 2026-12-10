@@ -1,0 +1,69 @@
+{
+  "schema": "fastc.capabilities.v1",
+  "commands": {
+    "check": {
+      "args": [
+        "file",
+        "--json-v1"
+      ],
+      "status": "supported"
+    },
+    "fmt": {
+      "args": [
+        "file",
+        "--stdout"
+      ],
+      "status": "supported"
+    },
+    "run": {
+      "args": [
+        "file"
+      ],
+      "status": "supported"
+    },
+    "build": {
+      "args": [
+        "file",
+        "-o",
+        "output"
+      ],
+      "status": "supported"
+    },
+    "agent": {
+      "args": [],
+      "status": "supported"
+    },
+    "doctor": {
+      "args": [],
+      "status": "supported"
+    },
+    "check-modules": {
+      "args": [
+        "root",
+        "entry"
+      ],
+      "status": "experimental"
+    }
+  },
+  "features": {
+    "positional_records": "supported",
+    "named_records": "supported",
+    "collection_pipelines": "supported",
+    "local_modules": "experimental",
+    "package_registry": "not_available",
+    "stable_concurrency_api": "not_available"
+  },
+  "diagnostics": {
+    "format": "json-v1",
+    "exit_codes": {
+      "ok": 0,
+      "source_error": 1,
+      "invocation_error": 2,
+      "io_error": 3
+    }
+  },
+  "reference_command": [
+    "fastc",
+    "agent"
+  ]
+}

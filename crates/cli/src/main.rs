@@ -60,6 +60,7 @@ usage:
   fastc fmt <file>… [--check|--stdout]  format in place, check, or print
   fastc explain-c <file>                print the generated C
   fastc export-classifier <file> <name> experimental native C export
+  fastc capabilities --json            machine-readable feature discovery
   fastc agent                        offline coding reference for AI agents
   fastc doctor                       inspect toolchain configuration
   fastc version
@@ -108,6 +109,7 @@ fn main() {
         "fmt" => cmd_fmt(rest),
         "doctor" => cmd_doctor(rest),
         "agent" => cmd_agent(rest),
+        "capabilities" => cmd_capabilities(rest),
         "explain-c" => cmd_explain(rest),
         "export-classifier" => export_cli::run(rest),
         "version" | "--version" | "-V" => {
@@ -1000,4 +1002,21 @@ fn agent_reference_embeds_current_examples() {
         assert!(diagnostics.is_empty());
     }
     assert_eq!(cmd_agent(&["--unknown".into()]), 2);
+}
+
+const CAPABILITIES: &str = include_str!("../../../docs/capabilities-v1.json");
+
+fn cmd_capabilities(args: &[String]) -> i32 {
+    match args {
+        [flag] if flag == "--json" => { print!("{CAPABILITIES}"); 0 }
+        [flag] if flag == "--help" => { println!("usage: fastc capabilities --json"); 0 }
+        _ => { eprintln!("error: expected fastc capabilities --json"); 2 }
+    }
+}
+
+#[test]
+fn capabilities_argument_contract() {
+    assert_eq!(cmd_capabilities(&[]), 2);
+    assert_eq!(cmd_capabilities(&["--unknown".into()]), 2);
+    assert_eq!(cmd_capabilities(&["--json".into()]), 0);
 }
