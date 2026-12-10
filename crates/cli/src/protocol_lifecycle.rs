@@ -1,0 +1,107 @@
+//! Synchronous lifecycle dispatcher; no semantic capabilities advertised yet.
+use super::protocol_json::{Json, decode};
+use super::protocol_rpc::{Request, RpcError, error_response};
+use std::collections::BTreeMap;
+
+#[derive(Default, PartialEq, Eq)]
+pub enum State {
+    #[default]
+    New,
+    Running,
+    Shutdown,
+}
+
+pub enum Action {
+    Continue(Option<Json>),
+    Exit(i32),
+}
+
+impl State {
+    pub fn dispatch(&mut self, body: &str, max_bytes: usize, max_nodes: usize) -> Action {
+        let value = match decode(body, max_bytes, max_nodes) {
+            Ok(value) => value,
+            Err(_) => return Action::Continue(Some(error_response(Json::Null, RpcError::ParseError))),
+        };
+        // Preserve the ID of malformed parameter requests and suppress notification replies.
+        let id = match &value {
+            Json::Object(fields) => fields.get("id").and_then(|id| match id {
+                Json::String(s) => Some(Json::String(s.clone())),
+                Json::Number(n) => Some(Json::Number(n.clone())),
+                Json::Null => Some(Json::Null),
+                _ => None,
+            }),
+            _ => None,
+        };
+        let request = match Request::parse(value) {
+            Ok(request) => request,
+            Err(RpcError::InvalidParams) => return Action::Continue(
+                id.map(|id| error_response(id, RpcError::InvalidParams))),
+            Err(error) => return Action::Continue(Some(error_response(Json::Null, error))),
+        };
+        if request.method == "exit" && request.id.is_none() {
+            return Action::Exit(i32::from(*self != Self::Shutdown));
+        }
+        let reply = match (&*self, request.method.as_str()) {
+            (Self::New, "initialize") if request.id.is_some() => {
+                if !matches!(request.params, Some(Json::Object(_))) {
+                    request.failure(RpcError::InvalidParams)
+                } else {
+                    *self = Self::Running;
+                    request.success(Json::Object(BTreeMap::from([
+                        ("capabilities".into(), Json::Object(BTreeMap::new())),
+                    ])))
+                }
+            }
+            (Self::New, _) => request.failure(RpcError::ServerNotInitialized),
+            (Self::Shutdown, _) => request.failure(RpcError::InvalidRequest),
+            (Self::Running, "initialize") => request.failure(RpcError::InvalidRequest),
+            (Self::Running, "shutdown") if request.id.is_some() => {
+                if request.params.is_some() {
+                    request.failure(RpcError::InvalidParams)
+                } else {
+                    *self = Self::Shutdown;
+                    request.success(Json::Null)
+                }
+            }
+            (Self::Running, _) => request.failure(RpcError::MethodNotFound),
+        };
+        Action::Continue(reply)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn send(state: &mut State, method: &str, id: bool, params: &str) -> Action {
+        let id = if id { ",\"id\":7" } else { "" };
+        state.dispatch(&format!(r#"{{"jsonrpc":"2.0","method":"{method}"{id}{params}}}"#), 4096, 128)
+    }
+    fn error(action: Action, code: &str) {
+        let Action::Continue(Some(Json::Object(fields))) = action else { panic!("expected response") };
+        let Some(Json::Object(error)) = fields.get("error") else { panic!("expected error") };
+        assert_eq!(error.get("code"), Some(&Json::Number(code.into())));
+    }
+    #[test]
+    fn lifecycle_and_notification_rules() {
+        let mut state = State::default();
+        error(send(&mut state, "shutdown", true, ""), "-32002");
+        assert!(matches!(send(&mut state, "initialized", false, ""), Action::Continue(None)));
+        error(send(&mut state, "initialize", true, ""), "-32602");
+        assert!(matches!(send(&mut state, "initialize", true, ",\"params\":{}"), Action::Continue(Some(_))));
+        error(send(&mut state, "initialize", true, ",\"params\":{}"), "-32600");
+        error(send(&mut state, "unknown", true, ""), "-32601");
+        assert!(matches!(send(&mut state, "shutdown", false, ""), Action::Continue(None)));
+        assert!(matches!(send(&mut state, "shutdown", true, ""), Action::Continue(Some(_))));
+        error(send(&mut state, "unknown", true, ""), "-32600");
+        assert!(matches!(send(&mut state, "exit", false, ""), Action::Exit(0)));
+        assert!(matches!(send(&mut State::default(), "exit", false, ""), Action::Exit(1)));
+    }
+    #[test]
+    fn malformed_messages_do_not_advance_state() {
+        let mut state = State::default();
+        error(state.dispatch("{", 4096, 128), "-32700");
+        error(state.dispatch("[]", 4096, 128), "-32600");
+        error(send(&mut state, "initialize", true, ",\"params\":1"), "-32602");
+        assert!(matches!(state, State::New));
+    }
+}
