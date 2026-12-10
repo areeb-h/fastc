@@ -29,6 +29,7 @@ api_compatibility() {
     python3 scripts/api-compat.py
     python3 scripts/test-cpu-cache.py
     python3 scripts/test-runtime-capability.py target/debug/fastc
+    python3 scripts/test-lsp.py target/debug/fastc
 }
 
 if [[ $profile == dev ]]; then
@@ -239,6 +240,7 @@ editor_checks() {
     node --check editors/vscode/diagnostics.js
     node --check editors/vscode/compiler.js
     node --test editors/vscode/tests/*.test.js
+    python3 scripts/test-lsp.py target/release/fastc
     FASTC_BIN=target/release/fastc bash examples/check.sh
 }
 stage editor "Editor tooling and runnable examples" editor_checks
