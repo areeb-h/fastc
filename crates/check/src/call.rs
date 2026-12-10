@@ -221,12 +221,8 @@ impl Checker<'_> {
             }
             return Some(err);
         };
-        let (elem, is_str) = match ty {
-            Ty::Array(elem) => (*elem, false),
-            // A string grows by text: `s.push("…")` (ADR 0010).
-            Ty::Str if name == "push" => (Ty::Str, true),
-            _ => return None,
-        };
+        let Some((parameter, result)) = mutation_signature(&ty, name) else { return None; };
+        let is_str = ty == Ty::Str;
         if !self.changeable(cx, place.local, recv.span, name) {
             return Some(err);
         }
@@ -235,6 +231,7 @@ impl Checker<'_> {
                 self.err(span, "`.push()` takes one value", "");
                 return Some(err);
             }
+            let elem = parameter.expect("push parameter");
             let v = self.expr(cx, &args[0], Some(&elem));
             let what = if is_str { "a string's `.push()` takes a str" } else { "the array's element type" };
             let v = self.fit(v, &elem, args[0].span, || what.into());
@@ -244,7 +241,7 @@ impl Checker<'_> {
             self.err(span, "`.pop()` takes no arguments", "");
             return Some(err);
         }
-        Some((HExprKind::Pop(place), elem))
+        Some((HExprKind::Pop(place), result))
     }
 }
 
@@ -305,4 +302,14 @@ fn simple_method(rty: &Ty, name: &str) -> Option<(Builtin, Ty)> {
 /// Return type of a built-in method accepting no explicit arguments.
 pub fn simple_method_result(rty: &Ty, name: &str) -> Option<Ty> {
     simple_method(rty, name).map(|(_, ty)| ty)
+}
+
+/// Signature of existing place-based push/pop operations.
+pub fn mutation_signature(ty: &Ty, name: &str) -> Option<(Option<Ty>, Ty)> {
+    match (ty, name) {
+        (Ty::Array(elem), "push") => Some((Some((**elem).clone()), Ty::Unit)),
+        (Ty::Array(elem), "pop") => Some((None, (**elem).clone())),
+        (Ty::Str, "push") => Some((Some(Ty::Str), Ty::Unit)),
+        _ => None,
+    }
 }

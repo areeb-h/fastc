@@ -26,7 +26,7 @@ pub fn run(args: &[String]) -> i32 {
         if flag == "--json" && detail == "--signatures" {
             if let Some(ty) = receiver(name) {
                 let methods = simple_signatures(&ty);
-                let coverage = if matches!(&ty, Ty::Str) || name == "[str]" { "simple_and_text_subset" } else { "zero_argument_builtin_subset" };
+                let coverage = if matches!(&ty, Ty::Str) || name == "[str]" { "simple_text_and_mutation_subset" } else if matches!(&ty, Ty::Array(_)) { "simple_and_mutation_subset" } else { "zero_argument_builtin_subset" };
                 println!(r#"{{"schema":"fastc.docs.signatures.v1","status":"ok","receiver":"{name}","coverage":"{coverage}","methods":[{methods}]}}"#);
                 return 0;
             }
@@ -99,6 +99,23 @@ fn map_signature_registry_is_complete() {
 
 fn simple_signatures(ty: &Ty) -> String {
     fastc_check::methods_of(ty).iter().filter_map(|name| {
+        if let Some((parameter, result)) = fastc_check::mutation_signature(ty, name) {
+            let (params, arg) = match parameter {
+                Some(t) => {
+                    let arg = match t {
+                        Ty::Str => r#"\"a\""#,
+                        Ty::Int => "1",
+                        Ty::Float => "1.0",
+                        Ty::Bool => "true",
+                        Ty::Fixed(Fixed::Byte) => "1.to(byte)",
+                        _ => return None,
+                    };
+                    (format!("value: {}", t.name()), arg)
+                }
+                None => (String::new(), ""),
+            };
+            return Some(format!(r#"{{"name":"{name}","parameters":"{params}","returns":"{}","mutable":true,"example":"x.{name}({arg})"}}"#, result.name()));
+        }
         let (params, result) = if let Some(result) = fastc_check::simple_method_result(ty, name) {
             (vec![], result)
         } else {
@@ -154,4 +171,15 @@ fn text_discovery_uses_meaningful_parameter_names() {
     assert!(signatures.contains("old: str, new: str"));
     assert!(signatures.contains(r#"x.replace(\"a\", \"b\")"#));
     assert!(simple_signatures(&receiver("[str]").unwrap()).contains("separator: str"));
+}
+
+#[test]
+fn mutation_discovery_matches_checker() {
+    assert_eq!(fastc_check::mutation_signature(&Ty::Str, "push"), Some((Some(Ty::Str), Ty::Unit)));
+    assert_eq!(fastc_check::mutation_signature(&Ty::Str, "pop"), None);
+    for (src, ty) in [("fn main() {\n mut x = [1]\n x.push(2)\n y: int = x.pop()\n print(y)\n}", "[int]"), ("fn main() {\n mut x = \"a\"\n x.push(\"b\")\n print(x)\n}", "str")] {
+        let sf = fastc_syntax::SourceFile::new("test.fc", src);
+        assert!(super::check_parsed(&sf, fastc_syntax::parser::parse_module(src)).is_ok());
+        assert!(simple_signatures(&receiver(ty).unwrap()).contains(r#""mutable":true"#));
+    }
 }
