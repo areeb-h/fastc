@@ -603,7 +603,7 @@ impl Gen<'_> {
                     pure
                 });
                 if safe {
-                    for p in reserve {
+                    for p in &reserve {
                         let (name, ty) = self.place_walk(p, &[]);
                         if matches!(ty, Ty::Array(t) if *t == Ty::Int) {
                             self.line(format!("fc_arr_reserve_range(&({name}), {ts}, {te}, {inclusive});"));
