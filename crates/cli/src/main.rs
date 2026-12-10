@@ -12,6 +12,8 @@ mod editor_cli;
 mod protocol_frame;
 #[cfg(test)]
 mod protocol_json;
+#[cfg(test)]
+mod protocol_rpc;
 mod docs_cli;
 mod executable_cache;
 #[cfg(test)]
