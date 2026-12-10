@@ -1,0 +1,5 @@
+fn main() {
+    mut total = 0
+    for i in 1..=5 do total += i
+    if total == 15 then print("ok") else print("unexpected")
+}
