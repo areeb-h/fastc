@@ -27,6 +27,9 @@ def main():
         ("optional", "fn value(x: int?) -> int = match x {\nnone => 0\nv => v\n}\nfn main() { print(value(42))\nprint(value(none)) }\n", "42\n0\n", False),
         ("sum", "type Decision = Approved(amount: int) | Rejected\nfn debit(d: Decision) -> int = match d {\nApproved(amount) => amount\nRejected => 0\n}\nfn main() { print(debit(Approved(42))) }\n", "42\n", False),
         ("guard", "fn classify(x: int) -> int = match x {\n0..10 => 1\n10 | 11 => 2\nv if v > 20 => 3\n_ => 4\n}\nfn main() { print(classify(42)) }\n", "3\n", False),
+        ("match_block", "type Decision = Approved(amount: int) | Rejected\nfn process(d: Decision) {\nmatch d {\nApproved(amount) => { print(amount) }\nRejected => { print(0) }\n}\n}\nfn main() { process(Approved(42))\nprocess(Rejected) }\n", "42\n0\n", False),
+        ("if_let", "fn process(x: int?) {\nif let v = x { print(v) } else { print(0) }\n}\nfn main() { process(42)\nprocess(none) }\n", "42\n0\n", False),
+        ("match_managed", "fn process(x: bool) {\nmatch x {\ntrue => { print(1, 2) }\nfalse => { print(0) }\n}\n}\nfn main() { process(true) }\n", "1 2\n", True),
         ("format", "fn main() { print(1, 2) }\n", "1 2\n", True),
         ("array", "fn main() { print([1, 2].count()) }\n", "2\n", True),
     ]
