@@ -161,3 +161,7 @@ User-reported Ryzen 7 7700X / WSL2 Linux 6.18.58.1, GCC 13.3, Rust 1.100.0, Go 1
 | CPython | 1566.249005 | 10408 | n/a | n/a |
 
 Fastc perf, 15 runs: task-clock 29.56 ms, cycles 152461747, instructions 530152350, IPC 3.48, branches 40033463, branch misses 2771, cache references 19615, cache misses 5811, page faults 58, elapsed 27.472 +/- 0.227 ms. No contemporary C perf counters collected. WSL accounting caveat applies. Fastc median/C ratio 1.0043; no meaningful observed rounding regression. No general performance claim. Development gate 184 Rust tests passed, 2 ignored; 40 executable capability configurations and golden exact passed. Full release certification pending.
+
+## Structural equality checkpoint (c10b868)
+
+Flat scalar record and tuple equality specialization (93fb348) initially caused strict C compilation failures due to unused generated descriptors. Fixes 8e1cc52 and c10b868 mark generated descriptors potentially unused without disabling compiler warnings. User validation: 184 Rust tests passed, 2 ignored; API, CPU cache and 50 runtime capability configurations passed; golden exact passed in 14.13 s. Typed error capability tests also passed. Dedicated floating-point edge tests, comparative equality benchmark, generated assembly inspection and quick/full certification remain pending. No speedup claimed yet.
