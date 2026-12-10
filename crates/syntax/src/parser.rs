@@ -273,14 +273,27 @@ impl Parser {
         self.expect_sym(Sym::LParen, "after the function name")?;
         let params = self.params("parameter")?;
         self.expect_sym(Sym::RParen, "to close the parameter list")?;
-        let (ret, fails) = if self.eat_sym(Sym::Arrow) {
-            let ret = if self.is_sym(Sym::Bang) { None } else { Some(self.type_expr()?) };
-            (ret, if self.is_sym(Sym::Bang) { Some(self.fails()?) } else { None })
+        let ret = if self.eat_sym(Sym::Arrow) {
+            if self.is_sym(Sym::Bang) { None } else { Some(self.type_expr()?) }
         } else if self.is_sym(Sym::Colon) {
             let span = self.span();
             return self.error(span, "return types are written with `->`", "write `fn name(...) -> int { … }`");
         } else {
-            (None, None)
+            None
+        };
+        // During SC1 migration accept the old marker until all source producers
+        // are migrated. The final grammar will reject it.
+        let saved = self.pos;
+        self.skip_newlines();
+        let fails = if self.is_sym(Sym::Bang)
+            || matches!(self.peek(), Tok::Ident(n) if n == "fails")
+        {
+            let f = self.fails()?;
+            self.skip_newlines();
+            Some(f)
+        } else {
+            self.pos = saved;
+            None
         };
         let body = if self.eat_sym(Sym::Eq) {
             self.skip_newlines();
@@ -295,9 +308,9 @@ impl Parser {
         Ok(FnDecl { synchronous, asynchronous, name, name_span, params, ret, fails, body, span: start.to(self.prev_span()) })
     }
 
-    /// `! E | F`, or a bare `!` (the errors are inferred).
+    /// `fails E | F`, or bare `fails` (the errors are inferred).
     fn fails(&mut self) -> PResult<Fails> {
-        let start = self.bump().span; // !
+        let start = self.bump().span; // failure marker
         let mut errs = Vec::new();
         if matches!(self.peek(), Tok::Ident(_)) {
             loop {
