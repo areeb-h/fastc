@@ -1,4 +1,4 @@
-//! Acyclic branch lowering. Frame minimization and loop backedges are deferred.
+//! Acyclic branch lowering with edge-local owner cleanup. Frame storage minimization and loop backedges are deferred.
 use super::*;
 use std::collections::BTreeSet;
 
@@ -52,6 +52,27 @@ impl Graph {
     fn evaluation(&self, pc: usize) -> Option<usize> {
         match self.nodes[pc] { Op::Eval(i) | Op::Select { evaluation: i, .. } => Some(i), _ => None }
     }
+    /// Backward liveness for the verified forward-only graph. A select's
+    /// condition is consumed inside the node, not on either outgoing edge.
+    fn live_in(&self) -> Option<Vec<BTreeSet<usize>>> {
+        self.verify()?;
+        let mut live = vec![BTreeSet::new(); self.nodes.len()];
+        for pc in (0..self.nodes.len()).rev() {
+            let mut needed = BTreeSet::new();
+            for next in self.successors(pc) {
+                needed.extend(live.get(next)?.iter().copied());
+            }
+            if let Some(i) = self.evaluation(pc) {
+                let stmt = self.flat.body.stmts.get(i)?;
+                if let HStmtKind::Let { local, .. } = &stmt.kind {
+                    needed.remove(local);
+                }
+                needed.extend(reads(stmt));
+            }
+            live[pc] = needed;
+        }
+        Some(live)
+    }
     /// Every read must be initialized on every incoming edge. Nodes are forward
     /// only, so intersect predecessor facts in source/topological order.
     fn verify(&self) -> Option<()> {
@@ -98,7 +119,7 @@ pub(super) fn emit(program: &HProgram, function: usize, timer: usize) -> Option<
     graph.nodes.push(Op::Done);
     if graph.nodes.len() > 8192 { return None; }
     let support = values::Support::new(program, &graph.flat, timer)?;
-    graph.verify()?;
+    let live = graph.live_in()?;
     let mut c = format!("#include \"scheduler.h\"\n#include <stdlib.h>\n{}\ntypedef struct {{\n    uint32_t resume_pc;\n", support.preamble);
     for (id, layout) in support.layouts.iter().enumerate() {
         writeln!(c, "    {} v{id}; bool init_{id};", layout.ctype).ok()?;
@@ -112,6 +133,17 @@ pub(super) fn emit(program: &HProgram, function: usize, timer: usize) -> Option<
         writeln!(c, "    f->init_{id} = false;").ok()?;
     }
     c.push_str("}\nvoid generated_step(fc_task *t, uint64_t now) {\n    if (!t || !t->frame || t->state != FC_RUNNING) abort();\n    generated_frame *f = t->frame;\n    if (t->pc != f->resume_pc) abort();\n    uint32_t pc = t->pc;\n    for (;;) { switch (pc) {\n");
+    // Release only initialized managed slots absent from the selected edge's
+    // live-in set. Clear the flag before any later terminal cleanup.
+    let release_edge = |c: &mut String, next: usize| -> Option<()> {
+        for (id, local) in graph.flat.locals.iter().enumerate().rev() {
+            if local.ty.needs_drop() && !live.get(next)?.contains(&id) {
+                let release = support.layouts[id].release.replace("@value@", &format!("f->v{id}"));
+                writeln!(c, "        if (f->init_{id}) {{ {release} f->v{id} = {}; f->init_{id} = false; }}", support.layouts[id].zero).ok()?;
+            }
+        }
+        Some(())
+    };
     for (pc, node) in graph.nodes.iter().enumerate() {
         writeln!(c, "    case {pc}: {{").ok()?;
         if let Some(i) = graph.evaluation(pc) {
@@ -132,16 +164,24 @@ pub(super) fn emit(program: &HProgram, function: usize, timer: usize) -> Option<
                         format!("INT64_C({ms})")
                     }
                         else { support.call(i, &|id| format!("f->v{id}"))? };
-                    writeln!(c, "        int64_t ms = {value};\n        if (ms < 0 || (uint64_t)ms > UINT64_MAX / UINT64_C(1000000)) abort();\n        uint64_t delay = (uint64_t)ms * UINT64_C(1000000);\n        if (now > UINT64_MAX - delay) abort();\n        f->resume_pc = {};\n        if (!fc_task_suspend(t, {}, now + delay)) abort();\n        return;", pc + 1, pc + 1).ok()?;
+                    writeln!(c, "        int64_t ms = {value};").ok()?;
+                    release_edge(&mut c, pc + 1)?;
+                    writeln!(c, "        if (ms < 0 || (uint64_t)ms > UINT64_MAX / UINT64_C(1000000)) abort();\n        uint64_t delay = (uint64_t)ms * UINT64_C(1000000);\n        if (now > UINT64_MAX - delay) abort();\n        f->resume_pc = {};\n        if (!fc_task_suspend(t, {}, now + delay)) abort();\n        return;", pc + 1, pc + 1).ok()?;
                 }
                 HStmtKind::Expr(_) => { writeln!(c, "        {};", support.call(i, &|id| format!("f->v{id}"))?).ok()?; }
                 _ => return None,
             }
         }
         match node {
-            Op::Eval(_) => { writeln!(c, "        pc = {}; continue;", pc + 1).ok()?; }
-            Op::Select { local, yes, no, .. } => { writeln!(c, "        pc = f->v{local} ? {yes} : {no}; continue;").ok()?; }
-            Op::Jump(next) => { writeln!(c, "        pc = {next}; continue;").ok()?; }
+            Op::Eval(_) => { release_edge(&mut c, pc + 1)?; writeln!(c, "        pc = {}; continue;", pc + 1).ok()?; }
+            Op::Select { local, yes, no, .. } => {
+                writeln!(c, "        if (f->v{local}) {{").ok()?;
+                release_edge(&mut c, *yes)?;
+                writeln!(c, "        pc = {yes}; }} else {{").ok()?;
+                release_edge(&mut c, *no)?;
+                writeln!(c, "        pc = {no}; }} continue;").ok()?;
+            }
+            Op::Jump(next) => { release_edge(&mut c, *next)?; writeln!(c, "        pc = {next}; continue;").ok()?; }
             Op::Done => c.push_str("        if (!fc_task_finish(t)) abort();\n        return;\n"),
         }
         c.push_str("    }\n");
@@ -163,6 +203,20 @@ mod tests {
             Op::Eval(1), Op::Eval(2), Op::Done,
         ] };
         assert!(graph.verify().is_none());
+    }
+    #[test]
+    fn liveness_distinguishes_selected_edges() {
+        let flat = values::tests::checked("fn main() { x = \"value\"\n_flag = true\nprint(x) }").fns.remove(0);
+        let graph = Graph { flat, nodes: vec![
+            Op::Eval(0),
+            Op::Select { evaluation: 1, local: 1, yes: 2, no: 3 },
+            Op::Eval(2), Op::Done,
+        ] };
+        let live = graph.live_in().expect("valid graph");
+        assert!(live[1].contains(&0));
+        assert!(live[2].contains(&0));
+        assert!(!live[3].contains(&0));
+        assert!(!live[0].contains(&0));
     }
     #[test]
     fn rejects_backedges_invalid_targets_and_double_initialization() {
