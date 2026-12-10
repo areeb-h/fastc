@@ -8,14 +8,11 @@ mod terminal;
 mod example_cli;
 mod symbols_cli;
 mod editor_cli;
-#[cfg(test)]
 mod protocol_frame;
-#[cfg(test)]
 mod protocol_json;
-#[cfg(test)]
 mod protocol_rpc;
-#[cfg(test)]
 mod protocol_lifecycle;
+mod lsp_cli;
 mod docs_cli;
 mod executable_cache;
 #[cfg(test)]
@@ -79,6 +76,7 @@ usage:
   fastc docs <receiver> --json [--signatures] discover builtin APIs
   fastc check-buffer <file>           check UTF-8 stdin as entry source (JSON v1)\n  fastc symbols <file> --json [--locals] inspect checked standalone declarations
   fastc examples [name]              list or print embedded source examples
+  fastc lsp                          native stdio protocol foundation
   fastc agent                        offline coding reference for AI agents
   fastc doctor                       inspect toolchain configuration
   fastc version
@@ -122,6 +120,7 @@ fn main() {
         "build" => cmd_build(rest),
         "check" => cmd_check(rest),
         "check-buffer" => editor_cli::run(rest),
+        "lsp" => lsp_cli::run(rest),
         "run-modules" => module_cli::run(rest),
         "check-modules" => module_cli::check(rest),
         "explain-modules" => module_cli::explain(rest),
