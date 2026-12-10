@@ -21,4 +21,9 @@ check "$base/numeric/bytes.fc" $'hi\n15'
 check "$base/modules/catalog/main.fc" 'Notebook 75'
 check "$base/modules/specialization/main.fc" '11'
 "$compiler" check "$base/types/shapes.fc"
+check "$base/collections/inventory.fc" '12 4'
+check "$base/ownership/nested_values.fc" '1 2'
+check "$base/applications/expense_report.fc" 
+food 40\ntravel 40'
+check "$base/basics/tuples.fc" '2 8'
 echo 'Example checks passed'

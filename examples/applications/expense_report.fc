@@ -1,0 +1,12 @@
+type Expense(category: str, amount: int)
+
+fn main() {
+    expenses = [Expense(category: "food", amount: 25), Expense(category: "travel", amount: 40), Expense(category: "food", amount: 15)]
+    mut totals: {str: int} = {}
+    for expense in expenses {
+        totals[expense.category] = (totals.get(expense.category) catch 0) + expense.amount
+    }
+    for (category, amount) in totals.pairs().sort_by(p => p.0) {
+        print(category, amount)
+    }
+}

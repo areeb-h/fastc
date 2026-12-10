@@ -1,0 +1,6 @@
+fn main() {
+    original = {"items": ["first"]}
+    mut updated = original
+    updated["items"].push("second")
+    print(original["items"].count(), updated["items"].count())
+}

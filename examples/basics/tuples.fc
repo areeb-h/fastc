@@ -1,0 +1,6 @@
+fn bounds() -> (int, int) = (2, 8)
+
+fn main() {
+    (low, high) = bounds()
+    print(low, high)
+}

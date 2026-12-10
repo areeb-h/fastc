@@ -1,0 +1,6 @@
+fn main() {
+    mut stock: {str: int} = {"pen": 10, "book": 5}
+    stock["pen"] += 2
+    stock["book"] -= 1
+    print(stock.get("pen") catch 0, stock.get("book") catch 0)
+}

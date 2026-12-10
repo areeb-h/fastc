@@ -21,3 +21,5 @@ The ordinary examples use documented language features and local module
 imports. Package manifests are not invented here: package examples require
 verification against the actual package implementation. The existing examples
 remain intact. Run the check script to validate this new collection.
+
+Additional examples: `basics/tuples.fc`, `collections/inventory.fc`, `ownership/nested_values.fc`, and `applications/expense_report.fc`.
