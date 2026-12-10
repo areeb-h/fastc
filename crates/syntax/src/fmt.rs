@@ -1,6 +1,6 @@
 //! The formatter.
 //!
-//! Indentation and conservative token-gap spacing. Never splits lines.
+//! Indentation, conservative token-gap spacing and bounded list wrapping.
 //! Spacing is accepted only when re-lexing preserves every token spelling.
 
 use crate::lexer::{lex, Sym, Tok};
@@ -119,6 +119,67 @@ fn indent(src: &str) -> String {
     out
 }
 
+
+ // Wrap only single-line square-bracket groups with multiple elements.
+ // Nested groups are kept intact; comments and raw strings are never rewritten.
+fn wrap_lists(src: &str) -> String {
+    let (tokens, errors) = lex(src, 0);
+    if !errors.is_empty() { return src.to_owned(); }
+    let mut stack: Vec<(Sym, usize, Vec<usize>)> = Vec::new();
+    let mut edits = Vec::new();
+    let mut covered = 0;
+    for (i, token) in tokens.iter().enumerate() {
+        match token.tok {
+            Tok::Sym(sym @ (Sym::LParen | Sym::LBracket | Sym::LBrace)) => {
+                stack.push((sym, i, Vec::new()));
+            }
+            Tok::Sym(Sym::Comma) => {
+                if let Some((Sym::LBracket, _, commas)) = stack.last_mut() {
+                    commas.push(i);
+                }
+            }
+            Tok::Sym(Sym::RParen | Sym::RBracket | Sym::RBrace) => {
+                let Some((kind, first, commas)) = stack.pop() else { continue };
+                if kind != Sym::LBracket || token.tok != Tok::Sym(Sym::RBracket) || commas.is_empty() { continue; }
+                let start = tokens[first].span.start as usize;
+                let end = token.span.end as usize;
+                if start < covered || src[start..end].contains(['\n', '#']) { continue; }
+                let line_start = src[..start].rfind('\n').map_or(0, |p| p + 1);
+                let line_end = src[end..].find('\n').map_or(src.len(), |p| end + p);
+                if src[line_start..line_end].chars().count() <= 100 { continue; }
+                let mut gaps = vec![first];
+                gaps.extend(commas);
+                for j in gaps {
+                    let a = tokens[j].span.end as usize;
+                    let b = tokens[j+1].span.start as usize;
+                    if src[a..b].bytes().all(|c| matches!(c, b' ' | b'\t')) {
+                        edits.push((a,b));
+                    }
+                }
+                let a = tokens[i-1].span.end as usize;
+                let b = token.span.start as usize;
+                if src[a..b].bytes().all(|c| matches!(c, b' ' | b'\t')) {
+                    edits.push((a,b));
+                }
+                covered = end;
+            }
+            _ => {}
+        }
+    }
+    edits.sort_unstable();
+    edits.dedup();
+    let mut out = String::with_capacity(src.len());
+    let mut cursor = 0;
+    for (a,b) in edits {
+        if a < cursor { continue; }
+        out.push_str(&src[cursor..a]);
+        out.push('\n');
+        cursor = b;
+    }
+    out.push_str(&src[cursor..]);
+    out
+}
+
 pub fn format(src: &str) -> String {
     let (tokens, errors) = lex(src, 0);
     if !errors.is_empty() {
@@ -157,7 +218,7 @@ pub fn format(src: &str) -> String {
         }
     }
     out.push_str(&src[cursor..]);
-    let candidate = indent(&out);
+    let candidate = indent(&wrap_lists(&indent(&out)));
     let (after, errors) = lex(&candidate, 0);
     let spellings = |source: &str, ts: &[crate::lexer::Token]| {
         ts.iter().map(|t| {
@@ -185,6 +246,15 @@ mod spacing_tests {
         let expected = "type Expense(category: str, amount: int)\nfn main() {\n    x = Expense(\"a,b\", 25) # keep\n    print(x.amount)\n}\n";
         assert_eq!(format(source), expected);
         assert_eq!(format(expected), expected);
+    }
+
+    #[test]
+    fn wraps_long_flat_lists() {
+        let source = format!("fn main() {{\n    xs = [\"{}\", \"{}\"]\n}}\n", "a".repeat(50), "b".repeat(50));
+        let formatted = format(&source);
+        assert!(formatted.contains("xs = [\n        \""));
+        assert!(formatted.contains("\n    ]"));
+        assert_eq!(format(&formatted), formatted);
     }
 
     #[test]
