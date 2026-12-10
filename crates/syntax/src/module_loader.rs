@@ -77,7 +77,22 @@ fn load_inner(root: &Path, entry: &Path, limits: LoadLimits,
     parsed: Option<(String, Program, ModuleDeclarations)>,
 ) -> Result<LoadedGraph, LoadError> {
     let root = canonical(root)?;
-    let entry = canonical(&root.join(entry))?;
+    let requested = root.join(entry);
+    let entry = match canonical(&requested) {
+        Ok(path) => path,
+        Err(LoadError::Io { error, .. }) if parsed.is_some() && error.kind() == io::ErrorKind::NotFound => {
+            // Only a genuinely absent entry may use an in-memory snapshot.
+            // A dangling symlink must not bypass canonical containment.
+            match fs::symlink_metadata(&requested) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                _ => return Err(LoadError::Io { path: requested, error }),
+            }
+            let parent = requested.parent().ok_or_else(|| LoadError::OutsideRoot(requested.clone()))?;
+            let name = requested.file_name().ok_or_else(|| LoadError::OutsideRoot(requested.clone()))?;
+            canonical(parent)?.join(name)
+        }
+        Err(error) => return Err(error),
+    };
     if !entry.starts_with(&root) {
         return Err(LoadError::OutsideRoot(entry));
     }
@@ -164,6 +179,20 @@ mod tests {
         graph: GraphLimits { nodes: 8, edges: 16, depth: 8 },
         source_bytes: 4096,
     };
+
+    #[test]
+    fn unsaved_entry_resolves_existing_imports() {
+        let f = Fixture::new();
+        f.write("helper.fc", "export fn value() -> int = 1\n");
+        let source = "import helper\n";
+        let (program, declarations, diagnostics) = parse_module(source);
+        assert!(diagnostics.is_empty());
+        let graph = load_parsed(&f.0, Path::new("new.fc"), LIMITS,
+            source.into(), program, declarations).unwrap();
+        assert_eq!(graph.modules.len(), 2);
+        assert_eq!(graph.modules[0].dependencies, vec![1]);
+        assert!(!f.0.join("new.fc").exists());
+    }
 
     #[test]
     fn diamond_loads_shared_source_once() {
