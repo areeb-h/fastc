@@ -2,7 +2,7 @@
   "name": "fastc-language",
   "displayName": "Fastc",
   "description": "Language support for Fastc",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "areeb-h",
   "engines": {
     "vscode": "^1.90.0"
@@ -58,6 +58,11 @@
           "type": "string",
           "default": "fastc",
           "description": "Path to the Fastc compiler."
+        },
+        "fastc.checkOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show compiler diagnostics for saved Fastc files."
         }
       }
     },
@@ -83,7 +88,13 @@
         "editor.bracketPairColorization.enabled": true,
         "editor.guides.bracketPairs": true
       }
-    }
+    },
+    "snippets": [
+      {
+        "language": "fastc",
+        "path": "./snippets/fastc.json"
+      }
+    ]
   },
   "capabilities": {
     "untrustedWorkspaces": {

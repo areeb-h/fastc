@@ -8,7 +8,7 @@ Install locally from this directory:
 
 ```sh
 npx --yes @vscode/vsce package
-code --install-extension fastc-language-0.3.0.vsix
+code --install-extension fastc-language-0.4.0.vsix
 ```
 
 For WSL, install in the remote WSL extension host and set fastc.compilerPath
@@ -19,3 +19,5 @@ Fastc: Check Current File). Diagnostics appear in the task terminal.
 Use Format Document (Shift+Alt+F on Windows/Linux), or enable editor.formatOnSave for Fastc. Formatting uses a temporary copy of the current buffer, including unsaved changes, and never rewrites the original file directly. Inline diagnostics, completion and navigation are future work.
 
 Fastc provides light and dark language file icons. File icon themes may override these icons. Editor defaults are language-specific and can be overridden in user settings.
+
+Compiler diagnostics appear on open and save for the checked file, using the v1 JSON interface. Unsaved edits clear stale diagnostics. Imported-file diagnostics and live buffer checking are not yet supported. Set `fastc.checkOnSave` to false to disable automatic checks. Snippets: `fn`, `type`, `for`, `main`.

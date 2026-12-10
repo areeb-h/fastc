@@ -1,0 +1,36 @@
+{
+  "Function": {
+    "prefix": "fn",
+    "body": [
+      "fn ${1:name}(${2}) {",
+      "    $0",
+      "}"
+    ],
+    "description": "Function declaration"
+  },
+  "Record": {
+    "prefix": "type",
+    "body": [
+      "type ${1:Name}(${2:field}: ${3:int})"
+    ],
+    "description": "Record declaration"
+  },
+  "Loop": {
+    "prefix": "for",
+    "body": [
+      "for ${1:item} in ${2:items} {",
+      "    $0",
+      "}"
+    ],
+    "description": "For loop"
+  },
+  "Main": {
+    "prefix": "main",
+    "body": [
+      "fn main() {",
+      "    $0",
+      "}"
+    ],
+    "description": "Program entry"
+  }
+}

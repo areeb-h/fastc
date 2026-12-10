@@ -6,6 +6,7 @@ const {execFile} = require('child_process');
 const {promisify} = require('util');
 const exec = promisify(execFile);
 function activate(context) {
+    require('./diagnostics').register(context, vscode);
     context.subscriptions.push(vscode.languages.registerDocumentFormattingEditProvider('fastc', {
         async provideDocumentFormattingEdits(document, options, token) {
             if (!vscode.workspace.isTrusted || token.isCancellationRequested) return [];
