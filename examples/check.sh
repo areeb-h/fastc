@@ -29,4 +29,9 @@ check "$base/collections/inventory.fc" '12 4'
 check "$base/ownership/nested_values.fc" '1 2'
 check "$base/applications/expense_report.fc" $'food 40\ntravel 40'
 check "$base/basics/tuples.fc" '2 8'
+check "$base/basics/control_flow.fc" 'ok'
+check "$base/applications/ledger.fc" 
+cash 900\nfees 300'
+check "$base/collections/membership.fc" 
+true true\ntrue'
 echo 'Example checks passed'
