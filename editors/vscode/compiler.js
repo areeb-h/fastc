@@ -3,7 +3,7 @@ const path = require('path');
 
 function resolveCompiler(configured, root, platform = process.platform, exists = fs.existsSync) {
     if (configured && configured !== 'auto') {
-        return root && configured.startsWith('./') ? path.resolve(root, configured) : configured;
+        return root && /^(?:\.\.?)[\\/]/.test(configured) ? path.resolve(root, configured) : configured;
     }
     if (root) {
         const name = platform === 'win32' ? 'fastc.exe' : 'fastc';
