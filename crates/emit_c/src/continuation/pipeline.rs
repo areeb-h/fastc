@@ -4,7 +4,7 @@ use fastc_check::{effects::{execution_effects, ExecutionEffects}, visit::by_mut:
 
 /// Compile ordinary source through the experimental timer pipeline. `sleep(int)`
 /// is bound as an intrinsic only here; it is never executed as an empty function.
-/// Acyclic, unit-returning, straight-line calls are fused with fresh local IDs.
+/// Acyclic, straight-line calls are fused with fresh local IDs and owned results.
 /// Unsupported input returns a diagnostic and no generated C.
 pub fn emit_source(source: &str, path: &str) -> Result<String, String> {
     let (mut ast, diagnostics) = fastc_syntax::parse(source);
@@ -48,7 +48,9 @@ pub fn emit_source(source: &str, path: &str) -> Result<String, String> {
     }
     let mut fused = HFn { name: "main".into(), instance: 0, params: vec![], ret: Ty::Unit,
         errs: None, locals: vec![], body: HBlock::default(), line: program.fns[program.main].line };
-    expand(&program, program.main, timer, &[], &mut fused, &mut Vec::new())?;
+    if expand(&program, program.main, timer, &[], &mut fused, &mut Vec::new())?.is_some() {
+        return Err("main cannot return a continuation value".into());
+    }
     let mut lowered = program;
     let main = lowered.main;
     lowered.fns[main] = fused;
@@ -59,10 +61,10 @@ pub fn emit_source(source: &str, path: &str) -> Result<String, String> {
 }
 
 fn expand(program: &HProgram, id: usize, timer: usize, arguments: &[HExpr],
-    output: &mut HFn, active: &mut Vec<usize>) -> Result<(), String> {
+    output: &mut HFn, active: &mut Vec<usize>) -> Result<Option<HExpr>, String> {
     if active.len() >= 64 || active.contains(&id) { return Err("recursive or excessively deep continuation calls are not supported".into()); }
     let f = program.fns.get(id).ok_or("invalid call target")?;
-    if f.ret != Ty::Unit || f.errs.is_some() || f.is_generic() || f.params.len() != arguments.len() {
+    if f.errs.is_some() || f.is_generic() || f.params.len() != arguments.len() {
         return Err(format!("`{}` requires an unsupported continuation calling convention", f.name));
     }
     if output.locals.len() + f.locals.len() > 4096 { return Err("continuation local budget exceeded".into()); }
@@ -72,27 +74,62 @@ fn expand(program: &HProgram, id: usize, timer: usize, arguments: &[HExpr],
         push(output, HStmt { line: f.line, kind: HStmtKind::Let { local: base + parameter, value: value.clone() } })?;
     }
     active.push(id);
+    let mut returned = None;
+    let mut terminal = false;
     for (index, statement) in f.body.stmts.iter().enumerate() {
         let mut statement = statement.clone();
         match &mut statement.kind {
             HStmtKind::Let { local, value } => {
                 *local += base;
                 remap(value, base);
+                *value = expand_value(program, timer, value, output, active)?;
             }
             HStmtKind::Expr(value) => remap(value, base),
-            HStmtKind::Return(None) if index + 1 == f.body.stmts.len() => break,
+            HStmtKind::Return(Some(value)) if index + 1 == f.body.stmts.len() => {
+                remap(value, base);
+                let value = expand_value(program, timer, value, output, active)?;
+                if value.ty != f.ret { return Err("continuation result type mismatch".into()); }
+                // Bind an owned result exactly once. The ordinary final-read
+                // alias transfer then moves it into the caller's binding.
+                if output.locals.len() >= 4096 { return Err("continuation local budget exceeded".into()); }
+                let local = output.locals.len();
+                output.locals.push(Local { name: "continuation_result".into(), ty: value.ty.clone(), kind: LocalKind::Var, mutable: false });
+                returned = Some(HExpr { kind: HExprKind::Local(local), ty: value.ty.clone() });
+                push(output, HStmt { line: statement.line, kind: HStmtKind::Let { local, value } })?;
+                terminal = true;
+                break;
+            }
+            HStmtKind::Return(None) if index + 1 == f.body.stmts.len() && f.ret == Ty::Unit => {
+                terminal = true;
+                break;
+            }
             _ => return Err(format!("unsupported continuation control flow in `{}` at line {}", f.name, statement.line)),
         }
         if let HStmtKind::Expr(HExpr { kind: HExprKind::Call(target, args), ty: Ty::Unit }) = &statement.kind {
             if *target != timer {
-                expand(program, *target, timer, args, output, active)?;
+                if expand(program, *target, timer, args, output, active)?.is_some() {
+                    return Err("unexpected value from unit continuation call".into());
+                }
                 continue;
             }
         }
         push(output, statement)?;
     }
     active.pop();
-    Ok(())
+    if f.ret != Ty::Unit && !terminal { return Err(format!("`{}` needs an explicit terminal continuation result", f.name)); }
+    Ok(returned)
+}
+
+// Only an entire binding/return expression can be expanded. Hoisting a call
+// from e.g. `checked_arithmetic + call()` could reorder a preceding failure.
+fn expand_value(program: &HProgram, timer: usize, value: &HExpr,
+    output: &mut HFn, active: &mut Vec<usize>) -> Result<HExpr, String> {
+    let HExprKind::Call(target, arguments) = &value.kind else { return Ok(value.clone()); };
+    if *target == timer { return Err("sleep has no continuation result".into()); }
+    let returned = expand(program, *target, timer, arguments, output, active)?
+        .ok_or("unit continuation call cannot produce a value")?;
+    if returned.ty != value.ty { return Err("continuation call result type mismatch".into()); }
+    Ok(returned)
 }
 fn remap(value: &mut HExpr, base: usize) {
     walk_expr(value, &mut |node| { if let NodeMut::Expr(HExpr { kind: HExprKind::Local(id), .. }) = node { *id += base; } });
@@ -147,6 +184,18 @@ mod tests {
         }
         source.push_str(&format!("fn main() {{ {previous}() }}"));
         assert!(emit_source(&source, "budget.fc").unwrap_err().contains("budget"));
+    }
+    #[test]
+    fn fuses_owned_results_and_return_forwarding() {
+        let c = emit_source(include_str!("../../../../research/continuations/results.fc"), "results.fc").unwrap();
+        assert!(c.contains("fc_task_suspend"));
+        assert!(c.contains("generated_frame"));
+    }
+    #[test]
+    fn preserves_nested_expression_evaluation_order_by_rejection() {
+        let source = "fn count() -> int { sleep(0)\nreturn 1 }\nfn work(divisor: int) { value = 1 // divisor + count()\nprint(value) }\nfn main() { work(0) }";
+        let error = emit_source(source, "order.fc").unwrap_err();
+        assert!(error.contains("unsupported value"), "{error}");
     }
     #[test]
     fn unsupported_programs_produce_no_c() {

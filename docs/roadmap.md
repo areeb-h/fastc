@@ -530,3 +530,23 @@ Validation: 143 development tests; 84 native executions passed
 (14 fixtures x GCC/Clang x debug/optimized/ASan+UBSan), four scheduler executions
 and 16 module tests per compiler. See ADR 0036 and the
 [source runner report](../research/continuations/INTEGRATION.md). No performance certification.
+
+### M10.43 — Owned results from suspending source calls
+
+Extended bounded call fusion to return supported scalar and managed values into
+caller bindings, including terminal forwarding calls. Fresh result locals reuse
+canonical construction, final-read ownership transfer, frame initialization and
+cleanup. Returned parameters remain valid when the caller retains a live alias.
+Calls nested within larger expressions remain rejected to preserve evaluation
+and failure order. Synthetic results count toward existing expansion budgets.
+
+The results fixture returns heap strings, records with arrays and an integer
+used as a timer duration. Its cancellation driver checks before execution and
+after every one of seven waits. See ADR 0037 and the source integration report.
+This advances continuation-call validation within milestone 2; general CFG,
+recursion, failure propagation and production source/module ABI remain open.
+
+M10.43 validation completed: 145 development tests, 96 generated native
+executions, four scheduler lifecycle executions and 16 module tests per compiler
+passed. The native matrix uses debug, optimized and ASan/UBSan builds. No full
+release certification or performance claim.

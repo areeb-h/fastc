@@ -1,0 +1,37 @@
+type Reply(text: str, items: [str])
+
+fn decorate(text: str) -> str {
+    sleep(0)
+    return "{text}!"
+}
+
+fn identity(text: str) -> str {
+    sleep(0)
+    return text
+}
+
+fn response(text: str) -> Reply {
+    label = decorate(text)
+    sleep(0)
+    return Reply(text: label, items: [text, label])
+}
+
+fn forward(text: str) -> Reply {
+    return response(text)
+}
+
+fn delay() -> int {
+    sleep(0)
+    return 0
+}
+
+fn main() {
+    prefix = "se"
+    original = "{prefix}ed"
+    retained = identity(original)
+    first = forward(retained)
+    second = forward(first.text)
+    milliseconds = delay()
+    sleep(milliseconds)
+    print(original, retained, first.text, first.items[0], second.text, second.items[1])
+}

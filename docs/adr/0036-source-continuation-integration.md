@@ -74,3 +74,7 @@ recursive calls, nested value calls and exponential expansion limits.
 No throughput, latency or memory improvement is claimed. The next implementation
 boundary is explicit CFG/continuation calls and error propagation, followed by
 stable source/module/ABI integration and production scheduler admission.
+
+Follow-up: ADR 0037 extends this bounded integration to owned returned values
+and terminal return forwarding. The unit-only restriction above records the
+M10.42 boundary, rather than the current experimental subset.

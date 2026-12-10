@@ -68,3 +68,8 @@ bounded acyclic unit-call fusion to the owned continuation emitter and scheduler
 Validation: 143 development tests, 84 native executions, 32 module integrations
 and four scheduler lifecycle checks. The stable CLI and production ABI remain
 unchanged. See ADR 0036; general CFG/calls/error propagation remain next.
+
+M10.43 extends that research pipeline to owned returned values and terminal return
+forwarding, with cancellation coverage at every wait in the result fixture.
+General expression evaluation, CFG, recursive child calls and typed failure
+propagation remain the next continuation dependencies; see ADR 0037.

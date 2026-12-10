@@ -32,8 +32,8 @@ cargo run --quiet -p fastc_emit_c --example continuation -- \
 
 The compiler example writes no C on rejection. For example, `sync fn main() {
 sleep(1) }` is rejected, as is a `sync fn` calling a suspending function indirectly.
-Branches, loops, recursive suspending calls, value-returning calls in a suspending
-body, and failure propagation are not yet integrated. Source task spawning,
+Branches, loops, recursive suspending calls, calls nested inside larger
+expressions, and failure propagation are not yet integrated. Source task spawning,
 module suspension interfaces, nonblocking I/O and multicore scheduling are absent.
 
 The emitted suspended program runs one root frame using the research scheduler.
@@ -41,7 +41,7 @@ The synchronous path uses ordinary emission and links no scheduler; unit tests
 compare its C byte for byte with normal emission, including specialization.
 The runner uses temporary build files and propagates compiler/program failure.
 
-## Completed validation
+## Completed validation at M10.42
 
 | Check | Result |
 |---|---|
@@ -65,3 +65,40 @@ Module suites initially hit the host LeakSanitizer restriction and then collided
 in PID-derived temporary directories when run in parallel command namespaces.
 Final runs used `ASAN_OPTIONS=detect_leaks=0` and distinct fresh `TMPDIR` roots
 per compiler; all 16 tests passed for each. No test assertions were weakened.
+
+## M10.43 — Owned returned values
+
+The same runner now accepts `research/continuations/results.fc`. Suspending
+functions can return scalars, strings and supported composite values into an
+explicit caller binding, or forward another function's result in a terminal
+return. Expected output:
+
+```text
+seed seed seed! seed seed!! seed!!
+```
+
+The fixture also returns a borrowed parameter while its original caller remains
+live, and returns an integer used as a timer duration. A native driver cancels
+the same generated frame before execution and after each of its seven waits,
+then repeats cleanup. General calls inside expressions and arguments still fail
+closed; typed-error propagation, branches, loops and recursion remain pending.
+See [ADR 0037](../../docs/adr/0037-owned-results-in-fused-continuations.md).
+
+The native composite fixture now establishes output order by explicit scheduler
+phases, rather than assuming equal timer deadlines impose an order on independent
+tasks. Cancellation after its second wait is triggered directly after the step
+returns waiting, avoiding a polling task racing completion under host delays.
+Exact output and lifecycle assertions remain enabled.
+
+## Completed validation at M10.43
+
+| Check | Result |
+|---|---|
+| Development gate | 145 passed, two existing ignored; Clippy passed |
+| Generated native matrix | 96 passed: 16 fixtures x two compilers x three configurations |
+| Standalone scheduler lifecycle matrix | Four passed |
+| GCC / Clang module integration | 16 passed per compiler |
+
+ASan/UBSan and runtime allocation tracking remain enabled. LeakSanitizer remains
+disabled on this traced host. No full release gate or performance benchmark was
+run for this experimental checkpoint.

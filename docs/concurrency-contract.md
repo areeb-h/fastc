@@ -132,3 +132,8 @@ suspension, verifies `sync fn`, and fuses supported acyclic unit calls before ow
 frame lowering. It executes one root task using the research timer scheduler.
 This is not a stable language intrinsic, module ABI or production CLI feature;
 see [ADR 0036](adr/0036-source-continuation-integration.md) for its exact boundary.
+
+M10.43 adds supported owned results to bounded source call fusion: an entire
+local binding or terminal return may call a suspending value-returning function.
+Arbitrary nested expression calls and typed-error propagation remain rejected;
+see ADR 0037. This does not change the production ABI.
