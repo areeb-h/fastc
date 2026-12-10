@@ -13,10 +13,14 @@ fn version(value: &Json) -> Option<i64> {
     match value { Json::Number(n) => n.parse::<i32>().ok().map(i64::from), _ => None }
 }
 
-pub fn apply(docs: &mut Documents, method: &str, params: &Json) -> Option<()> {
+pub fn apply(docs: &mut Documents, method: &str, params: &Json, workspace: Option<&fastc_check::semantic_workspace::SemanticWorkspace>) -> Option<()> {
     let fields = object(params)?;
     let document = object(fields.get("textDocument")?)?;
     let path = file_path(string(document.get("uri")?)?)?;
+    let path = match workspace {
+        Some(workspace) => workspace.document_path(&path).ok()?,
+        None => path,
+    };
     match method {
         "textDocument/didOpen" => {
             if string(document.get("languageId")?)? != "fastc" { return None; }
@@ -44,20 +48,20 @@ fn full_text_sync_and_atomic_rejection() {
     let path = file_path(uri).unwrap();
     let open = format!(r#"{{"textDocument":{{"uri":"{uri}","languageId":"fastc","version":1,"text":"abc"}}}}"#);
     let parse = |s: &str| decode(s, 4096, 128).unwrap();
-    assert_eq!(apply(&mut docs, "textDocument/didOpen", &parse(&open)), Some(()));
-    assert_eq!(apply(&mut docs, "textDocument/didOpen", &parse(&open)), None);
+    assert_eq!(apply(&mut docs, "textDocument/didOpen", &parse(&open), None), Some(()));
+    assert_eq!(apply(&mut docs, "textDocument/didOpen", &parse(&open), None), None);
     for (v, change) in [(1, r#"{"text":"x"}"#), (2, r#"{"text":"01234567890123456"}"#),
         (2, r#"{"range":{},"text":"x"}"#)] {
         let p = format!(r#"{{"textDocument":{{"uri":"{uri}","version":{v}}},"contentChanges":[{change}]}}"#);
-        assert_eq!(apply(&mut docs, "textDocument/didChange", &parse(&p)), None);
+        assert_eq!(apply(&mut docs, "textDocument/didChange", &parse(&p), None), None);
     }
     assert_eq!(docs.generation(), 1);
     assert_eq!(docs.sources()[&path], "abc");
     let change = format!(r#"{{"textDocument":{{"uri":"{uri}","version":2}},"contentChanges":[{{"text":"😀"}}]}}"#);
-    assert_eq!(apply(&mut docs, "textDocument/didChange", &parse(&change)), Some(()));
+    assert_eq!(apply(&mut docs, "textDocument/didChange", &parse(&change), None), Some(()));
     assert_eq!(docs.sources()[&path], "😀");
     let close = format!(r#"{{"textDocument":{{"uri":"{uri}"}}}}"#);
-    assert_eq!(apply(&mut docs, "textDocument/didClose", &parse(&close)), Some(()));
+    assert_eq!(apply(&mut docs, "textDocument/didClose", &parse(&close), None), Some(()));
     assert_eq!(docs.bytes(), 0);
     assert_eq!(docs.generation(), 3);
 }
