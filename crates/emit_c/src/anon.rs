@@ -245,11 +245,7 @@ impl Gen<'_> {
                         let members: Vec<String> = ms.iter().enumerate().map(|(k, m)| format!("{} m{k};", self.ctype(m))).collect();
                         format!("uint32_t tag; union {{ {} }} u;", members.join(" "))
                     }
-                    Ty::Opt(inner) => {
-                    let payload = direct(g, inner, &format!("{a}.v"), &format!("{b}.v"), budget)?;
-                    Some(format!("(({a}.tag == {b}.tag) && ({a}.tag == 0u || ({payload})))"))
-                }
-                Ty::Tuple(ts) => ts.iter().enumerate().map(|(i, t)| format!("{} f{i};", self.ctype(t))).collect::<Vec<_>>().join(" "),
+                    Ty::Tuple(ts) => ts.iter().enumerate().map(|(i, t)| format!("{} f{i};", self.ctype(t))).collect::<Vec<_>>().join(" "),
                     Ty::Fail(ok, errs) => {
                         let ok = if **ok == Ty::Unit { String::new() } else { format!("{} ok; ", self.ctype(ok)) };
                         format!("uint32_t tag; union {{ {ok}{} err; }} u;", self.ctype(&error_of(errs)))
@@ -350,6 +346,10 @@ impl Gen<'_> {
                         let f = field_c(name);
                         direct(g, ty, &format!("{a}.{f}"), &format!("{b}.{f}"), budget)
                     }).collect::<Option<Vec<_>>>().map(|xs| xs.join(" && "))
+                }
+                Ty::Opt(inner) => {
+                    let payload = direct(g, inner, &format!("{a}.v"), &format!("{b}.v"), budget)?;
+                    Some(format!("(({a}.tag == {b}.tag) && ({a}.tag == 0u || ({payload})))"))
                 }
                 Ty::Tuple(ts) => ts.iter().enumerate().map(|(i, ty)| {
                     direct(g, ty, &format!("{a}.f{i}"), &format!("{b}.f{i}"), budget)
