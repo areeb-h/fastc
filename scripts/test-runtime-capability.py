@@ -36,6 +36,8 @@ def main():
         ("record_eq", "type Account(id: int, balance: int)\nfn main() {\na = Account(1, 42)\nb = Account(1, 42)\nc = Account(1, 43)\nif a == b { print(1) }\nif a != c { print(2) }\n}\n", "1\n2\n", False),
         ("tuple_eq", "fn main() {\nif (1, 2) == (1, 2) { print(42) }\n}\n", "42\n", False),
         ("optional_recovery", "fn validate(x: int) -> int? {\nif x <= 0 { return none }\nx\n}\nfn calculate(x: int) -> int? {\nv = validate(x)?\nv - 10\n}\nfn main() {\nprint(calculate(100) catch 0)\nprint(calculate(-100) catch 0)\n}\n", "90\n0\n", False),
+        ("typed_error", "type Failure(code: int)\nfn validate(x: int) -> int ! Failure {\nif x < 0 { return Failure(7) }\nx\n}\nfn forward(x: int) -> int ! Failure {\nv = validate(x)?\nv + 1\n}\nfn main() {\nprint(forward(41) catch e => e.code)\nprint(forward(-1) catch e => e.code)\n}\n", "42\n7\n", False),
+        ("managed_error", "type Failure(reason: str)\nfn validate(x: int) -> int ! Failure {\nif x < 0 { return Failure(\"bad\".repeat(2)) }\nx\n}\nfn main() {\nprint(validate(-1) catch e => e.reason.count())\n}\n", "6\n", True),
         ("format", "fn main() { print(1, 2) }\n", "1 2\n", True),
         ("array", "fn main() { print([1, 2].count()) }\n", "2\n", True),
     ]
