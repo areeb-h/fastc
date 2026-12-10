@@ -62,10 +62,11 @@
     "docs": {
       "args": [
         "receiver",
-        "--json"
+        "--json",
+        "--signatures (optional)"
       ],
       "status": "experimental",
-      "scope": "builtin method names from checker diagnostic registry"
+      "scope": "builtin method names and partial checker-backed signatures"
     }
   },
   "features": {

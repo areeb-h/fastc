@@ -8,6 +8,15 @@ impl Checker<'_> {
     /// `name` as a text method on a `recv`: its op, argument types and
     /// result type.
     pub(crate) fn text_method(&self, recv: &Ty, name: &str) -> Option<(TextOp, Vec<Ty>, Ty)> {
+        if matches!(recv, Ty::Array(e) if **e == Ty::Fixed(Fixed::Byte)) && name == "to_str" {
+            let invalid = self.user_ty(self.type_ids["InvalidUtf8"]);
+            return Some((TextOp::ToStr, vec![], Ty::Fail(Box::new(Ty::Str), vec![invalid])));
+        }
+        text_signature(recv, name)
+    }
+}
+
+pub fn text_signature(recv: &Ty, name: &str) -> Option<(TextOp, Vec<Ty>, Ty)> {
         use TextOp::*;
         let (s, int, byte) = (|| Ty::Str, || Ty::Int, || Ty::Fixed(Fixed::Byte));
         let opt = |t: Ty| Ty::Opt(Box::new(t));
@@ -43,15 +52,12 @@ impl Checker<'_> {
                 _ => return None,
             },
             (Ty::Array(e), "join") if **e == s() => (Join, vec![s()], s()),
-            (Ty::Array(e), "to_str") if **e == byte() => {
-                let invalid = self.user_ty(self.type_ids["InvalidUtf8"]);
-                (ToStr, vec![], Ty::Fail(Box::new(s()), vec![invalid]))
-            }
             _ => return None,
         };
         Some(row)
     }
 
+impl Checker<'_> {
     /// A call of a text method: checks its arguments against the table.
     pub(crate) fn text_call(&mut self, cx: &mut FnCx, r: HExpr, name: &str, args: &[Expr], span: Span) -> Option<(HExprKind, Ty)> {
         let (op, params, ret) = self.text_method(&r.ty, name)?;

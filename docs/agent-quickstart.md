@@ -67,6 +67,6 @@ Use `fastc symbols app.fc --json` for checked declarations, or append `--locals`
 Symbol responses now include a status and, for checked source, a revision of the exact UTF-8 bytes read. The revision uses FNV-1a 64 plus byte length, a non-cryptographic change detector only. Never use it as proof of identity or permission to apply edits. Source errors include structured diagnostics; invocation and I/O failures include error_code. Exit codes match check JSON v1.
 
 ## Built-in API discovery (experimental)
-Use `fastc docs map --json` for method names and `fastc docs map --json --signatures` for concrete signatures on a `{str: int}` map. The latter derives types from the checker's shared map signature resolver and has checker regression fixtures. Other receiver types currently expose method names only.
+Use `fastc docs map --json` for method names and `fastc docs map --json --signatures` for concrete signatures on a `{str: int}` map. The latter derives types from the checker's shared map signature resolver and has checker regression fixtures. Other receivers have partial signature coverage.
 
-Non-map receivers also accept `--signatures`. Their coverage is explicitly `zero_argument_builtin_subset`: numeric and simple array operations only. Missing entries do not imply unsupported methods; use the method-name query for broader discovery.
+Non-map receivers also accept `--signatures`. Numeric and simple array operations report `zero_argument_builtin_subset`; strings and string arrays report `simple_and_text_subset`, including parameterized text operations. Mutating string push and typed UTF-8 decoding signatures are not yet included. Missing entries do not imply unsupported methods; use the method-name query for broader discovery.

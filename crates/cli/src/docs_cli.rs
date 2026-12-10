@@ -26,7 +26,8 @@ pub fn run(args: &[String]) -> i32 {
         if flag == "--json" && detail == "--signatures" {
             if let Some(ty) = receiver(name) {
                 let methods = simple_signatures(&ty);
-                println!(r#"{{"schema":"fastc.docs.signatures.v1","status":"ok","receiver":"{name}","coverage":"zero_argument_builtin_subset","methods":[{methods}]}}"#);
+                let coverage = if matches!(&ty, Ty::Str) || name == "[str]" { "simple_and_text_subset" } else { "zero_argument_builtin_subset" };
+                println!(r#"{{"schema":"fastc.docs.signatures.v1","status":"ok","receiver":"{name}","coverage":"{coverage}","methods":[{methods}]}}"#);
                 return 0;
             }
         }
@@ -98,8 +99,15 @@ fn map_signature_registry_is_complete() {
 
 fn simple_signatures(ty: &Ty) -> String {
     fastc_check::methods_of(ty).iter().filter_map(|name| {
-        let result = fastc_check::simple_method_result(ty, name)?;
-        Some(format!(r#"{{"name":"{name}","parameters":"","returns":"{}","mutable":false,"example":"x.{name}()"}}"#, result.name()))
+        let (params, result) = if let Some(result) = fastc_check::simple_method_result(ty, name) {
+            (vec![], result)
+        } else {
+            let (_, params, result) = fastc_check::text_signature(ty, name)?;
+            (params, result)
+        };
+        let parameters = params.iter().enumerate().map(|(i, t)| format!("arg{}: {}", i + 1, t.name())).collect::<Vec<_>>().join(", ");
+        let args = params.iter().map(|t| if *t == Ty::Str { r#"\"a\""# } else { "1" }).collect::<Vec<_>>().join(", ");
+        Some(format!(r#"{{"name":"{name}","parameters":"{parameters}","returns":"{}","mutable":false,"example":"x.{name}({args})"}}"#, result.name()))
     }).collect::<Vec<_>>().join(",")
 }
 
@@ -110,4 +118,16 @@ fn simple_signatures_follow_checker() {
     assert!(simple_signatures(&Ty::Float).contains(r#""name":"sqrt""#));
     assert!(simple_signatures(&receiver("[int]").unwrap()).contains(r#""name":"sum""#));
     assert!(!simple_signatures(&receiver("[str]").unwrap()).contains(r#""name":"sum""#));
+}
+
+#[test]
+fn text_signature_examples_check() {
+    for name in fastc_check::methods_of(&Ty::Str) {
+        if name == "push" { continue; }
+        let (_, params, result) = fastc_check::text_signature(&Ty::Str, name).expect(name);
+        let args = params.iter().map(|t| if *t == Ty::Str { "\"a\"" } else { "1" }).collect::<Vec<_>>().join(", ");
+        let src = format!("fn main() {{\n x = \"abc\"\n result: {} = x.{name}({args})\n print(result)\n}}\n", result.name());
+        let sf = fastc_syntax::SourceFile::new("test.fc", src.as_str());
+        assert!(super::check_parsed(&sf, fastc_syntax::parser::parse_module(&src)).is_ok(), "{name}");
+    }
 }

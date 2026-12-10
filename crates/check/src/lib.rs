@@ -40,6 +40,7 @@ mod record;
 mod specialize;
 mod stmt;
 mod text;
+pub use text::text_signature;
 mod types;
 mod unpack;
 
