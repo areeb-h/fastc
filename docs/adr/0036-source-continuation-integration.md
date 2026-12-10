@@ -82,3 +82,7 @@ M10.42 boundary, rather than the current experimental subset.
 Follow-up: ADR 0038 replaces the dormant-suspension rejection on the direct path
 with checked function reachability and call-index remapping. Source validation
 still precedes pruning; production/module integration remains open.
+
+Follow-up: ADR 0039 adds an acyclic graph path for joined source branches, with
+per-edge definite initialization and conservative frame ownership. The original
+straight-line emitter remains available; loop and production ABI work remains open.

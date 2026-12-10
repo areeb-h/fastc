@@ -77,3 +77,8 @@ propagation remain the next continuation dependencies; see ADR 0037.
 M10.44 removes an integration restriction on the direct path: unused suspending
 functions no longer force rejection or scheduler linkage. Checked reachability
 preserves specialization, recursion and source locations. See ADR 0038.
+
+M10.45 introduces acyclic branch continuations with checked joins, initialized
+frame slots and cancellation cleanup. This is the first control-flow integration
+beyond straight-line call fusion. Next dependencies include loop/mutation
+semantics, early returns, graph liveness and recursive child-frame calls.

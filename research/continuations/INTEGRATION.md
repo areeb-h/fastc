@@ -32,8 +32,8 @@ cargo run --quiet -p fastc_emit_c --example continuation -- \
 
 The compiler example writes no C on rejection. For example, `sync fn main() {
 sleep(1) }` is rejected, as is a `sync fn` calling a suspending function indirectly.
-Branches, loops, recursive suspending calls, calls nested inside larger
-expressions, and failure propagation are not yet integrated. Source task spawning,
+Loops, recursive suspending calls, calls nested inside larger expressions,
+and failure propagation are not yet integrated. Source task spawning,
 module suspension interfaces, nonblocking I/O and multicore scheduling are absent.
 
 The emitted suspended program runs one root frame using the research scheduler.
@@ -122,3 +122,41 @@ M10.44 validation completed: 147 development tests (two existing ignored),
 compiler passed. Clippy also passed for all emitter targets. Native configurations
 remain debug, optimized and ASan/UBSan; LeakSanitizer remains disabled on this
 process-traced host. No benchmark or full release certification.
+
+## M10.45 — Branches that suspend and rejoin
+
+```sh
+bash research/continuations/run-source.sh research/continuations/branches.fc
+```
+
+Expected output:
+
+```text
+left:yes left:shared
+nested
+left:shared
+2
+right:no right:shared
+right:shared
+joined
+short
+```
+
+The selected arm can suspend; the other arm does not execute. Conditions run once,
+including canonical short-circuit operations. The graph verifies definite
+initialization at joins and guards frame reads at runtime. Cancellation tests use
+`branches-cancel.fc`, covering before execution and each of five reached waits,
+followed by repeated cleanup and an ordinary completion run.
+
+This graph path keeps initialized owners in the frame until task cleanup. Frame
+minimization and per-edge releases remain open; the branch-free emitter keeps its
+existing optimizations. Loops, mutation and early returns inside arms remain
+unsupported. See [ADR 0039](../../docs/adr/0039-acyclic-suspending-branches.md).
+
+M10.45 validation completed: 152 development tests (two existing ignored),
+114 native executions (19 fixtures x two compilers x three configurations),
+four scheduler lifecycle checks and 16 module tests per compiler passed.
+Emitter all-target Clippy passed. Invalid checkpoint and missing-initialization
+resumes are checked in isolated child processes. LeakSanitizer remains disabled
+on the traced host; ASan/UBSan and managed allocation tracking remain active.
+No full release gate or benchmark was run.

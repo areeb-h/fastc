@@ -142,3 +142,9 @@ M10.44 lets a direct main coexist with unreachable suspending functions: the
 experimental source runner prunes the checked call graph before direct emission.
 Type checking and sync contracts still apply to unused declarations. No scheduler
 is linked on this path; this is not exported module reachability or a new ABI.
+
+M10.45 adds experimental acyclic `if`/`else` suspension and joins, including nested
+branches and canonical short-circuit conditions. Initialization is intersected
+across incoming graph edges. The graph frame conservatively retains initialized
+owners until terminal cleanup. Loops/backedges, early arm returns, mutation and
+typed propagation remain unsupported; see ADR 0039. Production ABI is unchanged.

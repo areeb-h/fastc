@@ -13,6 +13,7 @@ pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
 
 mod values;
 pub mod pipeline;
+mod graph;
 
 /// Checked-program research entry point with canonical layouts and ownership
 /// helpers for composite managed values. No production scheduler integration.
@@ -671,6 +672,64 @@ int main(void) {
 "#);
         c
     }
+    fn branch_cancellation_native_fixture() -> String {
+        let generated = pipeline::emit_source(include_str!("../../../research/continuations/branches-cancel.fc"), "branches-cancel.fc").unwrap();
+        let (body, _) = generated.rsplit_once("\nint main(void) {").unwrap();
+        let mut c = body.to_owned();
+        c.push_str(r#"
+#include <assert.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+static void reject_bad_branch_resume(bool skip_pc_check) {
+    pid_t child = fork();
+    assert(child >= 0);
+    if (child == 0) {
+        generated_frame frame = {0};
+        fc_task task;
+        generated_init(&task, &frame);
+        task.state = FC_RUNNING;
+        task.pc = 1; /* skip the first work(flag) argument binding */
+        if (skip_pc_check) frame.resume_pc = 1;
+        assert(!frame.init_0);
+        generated_step(&task, 0); /* must abort before reading missing flag */
+        _exit(0);
+    }
+    int status;
+    assert(waitpid(child, &status, 0) == child);
+    assert(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT);
+}
+int main(void) {
+    fc_rt_init(true);
+    reject_bad_branch_resume(false);
+    reject_bad_branch_resume(true);
+    for (uint32_t stop = 0; stop <= 5; stop++) {
+        generated_frame frame = {0};
+        fc_task task;
+        generated_init(&task, &frame);
+        uint32_t previous = 0;
+        for (uint32_t step = 0; step < stop; step++) {
+            task.state = FC_RUNNING;
+            generated_step(&task, 0);
+            assert(task.state == FC_WAITING && task.pc > previous);
+            assert(frame.resume_pc == task.pc);
+            previous = task.pc;
+        }
+        assert(fc_task_cancel(&task));
+        assert(!fc_task_cancel(&task));
+        assert(task.state == FC_CANCELLED && !task.frame);
+        generated_drop(&frame);
+    }
+    generated_frame frame = {0};
+    fc_task task;
+    generated_init(&task, &frame);
+    assert(fc_scheduler_run(&task, 1) && task.state == FC_DONE);
+    generated_drop(&frame);
+    return fc_rt_finish(0);
+}
+"#);
+        c
+    }
     #[test]
     #[ignore = "requires GCC and Clang; run explicitly for native research validation"]
     fn generated_c_executes_with_native_scheduler() {
@@ -695,7 +754,7 @@ int main(void) {
         multiple.push_str("int main(void) { generated_frame frame = {0}; fc_task task; generated_init(&task, &frame); return fc_scheduler_run(&task, 1) ? 0 : 1; }\n");
         let runtime = root.join("../../runtime");
         let mut native_executions = 0usize;
-        for (c, expected) in [(c, &b"42\n"[..]), (compact, &b"7\n42\n9\n"[..]), (dynamic, &b"42\n"[..]), (multiple, &b"7\n9\n"[..]), (managed_native_fixture(&managed_fixture()), &b"hello\n"[..]), (managed_native_fixture(&array_fixture()), &b"6\n"[..]), (managed_native_fixture(&retained_fixture()), &b"hello\nhello\n6\n6\n"[..]), (managed_native_fixture(&transient_fixture()), &b"before\nbefore\n6\n"[..]), (composite_native_fixture(), &b"1 seed 1 1 1 1.5 true 65535\n1 1 1.5 true 65535\n1 seed 1 1 1 1.5 true 65535\n"[..]), (typed_failure_native_fixture(true, true), &b""[..]), (typed_failure_native_fixture(false, true), &b"1\n"[..]), (typed_failure_native_fixture(true, false), &b""[..]), (pipeline::emit_source(include_str!("../../../research/continuations/integration.fc"), "integration.fc").unwrap(), &b"starting\ncaller\ncaller\nstarting\nsecond\nsecond\ncaller\n"[..]), (pipeline::emit_source(include_str!("../../../research/continuations/results.fc"), "results.fc").unwrap(), &b"seed seed seed! seed seed!! seed!!\n"[..]), (result_cancellation_native_fixture(), &b""[..]), (pipeline::emit_source(include_str!("../../../research/continuations/direct-reachability.fc"), "reachability.fc").unwrap(), &b"10 120\n"[..]), (pipeline::emit_source("sync fn square(x: int) -> int = x * x\nfn main() { print(square(9)) }", "direct.fc").unwrap(), &b"81\n"[..])] {
+        for (c, expected) in [(c, &b"42\n"[..]), (compact, &b"7\n42\n9\n"[..]), (dynamic, &b"42\n"[..]), (multiple, &b"7\n9\n"[..]), (managed_native_fixture(&managed_fixture()), &b"hello\n"[..]), (managed_native_fixture(&array_fixture()), &b"6\n"[..]), (managed_native_fixture(&retained_fixture()), &b"hello\nhello\n6\n6\n"[..]), (managed_native_fixture(&transient_fixture()), &b"before\nbefore\n6\n"[..]), (composite_native_fixture(), &b"1 seed 1 1 1 1.5 true 65535\n1 1 1.5 true 65535\n1 seed 1 1 1 1.5 true 65535\n"[..]), (typed_failure_native_fixture(true, true), &b""[..]), (typed_failure_native_fixture(false, true), &b"1\n"[..]), (typed_failure_native_fixture(true, false), &b""[..]), (pipeline::emit_source(include_str!("../../../research/continuations/integration.fc"), "integration.fc").unwrap(), &b"starting\ncaller\ncaller\nstarting\nsecond\nsecond\ncaller\n"[..]), (pipeline::emit_source(include_str!("../../../research/continuations/results.fc"), "results.fc").unwrap(), &b"seed seed seed! seed seed!! seed!!\n"[..]), (result_cancellation_native_fixture(), &b""[..]), (pipeline::emit_source(include_str!("../../../research/continuations/branches.fc"), "branches.fc").unwrap(), &b"left:yes left:shared\nnested\nleft:shared\n2\nright:no right:shared\nright:shared\njoined\nshort\n"[..]), (branch_cancellation_native_fixture(), &b""[..]), (pipeline::emit_source(include_str!("../../../research/continuations/direct-reachability.fc"), "reachability.fc").unwrap(), &b"10 120\n"[..]), (pipeline::emit_source("sync fn square(x: int) -> int = x * x\nfn main() { print(square(9)) }", "direct.fc").unwrap(), &b"81\n"[..])] {
         std::fs::write(&source, c).unwrap();
         for cc in ["gcc", "clang"] {
             for flags in [&["-O0", "-g", "-DFC_DEBUG"][..], &["-O2"][..], &["-O0", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"][..]] {
@@ -708,7 +767,7 @@ int main(void) {
             }
         }
         }
-        assert_eq!(native_executions, 102);
+        assert_eq!(native_executions, 114);
         eprintln!("validated native continuation executions={native_executions}");
     }
 }

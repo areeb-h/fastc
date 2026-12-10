@@ -4,7 +4,7 @@ use fastc_check::{effects::{execution_effects, ExecutionEffects}, visit::by_mut:
 
 /// Compile ordinary source through the experimental timer pipeline. `sleep(int)`
 /// is bound as an intrinsic only here; it is never executed as an empty function.
-/// Acyclic, straight-line calls are fused with fresh local IDs and owned results.
+/// Supported acyclic calls and joined branches use fresh local IDs and owned results.
 /// Unsupported input returns a diagnostic and no generated C.
 pub fn emit_source(source: &str, path: &str) -> Result<String, String> {
     let (mut ast, diagnostics) = fastc_syntax::parse(source);
@@ -48,13 +48,15 @@ pub fn emit_source(source: &str, path: &str) -> Result<String, String> {
     }
     let mut fused = HFn { name: "main".into(), instance: 0, params: vec![], ret: Ty::Unit,
         errs: None, locals: vec![], body: HBlock::default(), line: program.fns[program.main].line };
-    if expand(&program, program.main, timer, &[], &mut fused, &mut Vec::new())?.is_some() {
+    if expand(&program, program.main, timer, &[], &mut fused, &mut Vec::new(), &mut FusionBudget { statements: 4096, branches: 0 })?.is_some() {
         return Err("main cannot return a continuation value".into());
     }
     let mut lowered = program;
     let main = lowered.main;
     lowered.fns[main] = fused;
-    let mut c = emit_timer_task_in_program(&lowered, main, timer)
+    let has_branches = lowered.fns[main].body.stmts.iter().any(|s| matches!(s.kind, HStmtKind::If { .. }));
+    let mut c = if has_branches { super::graph::emit(&lowered, main, timer) }
+        else { emit_timer_task_in_program(&lowered, main, timer) }
         .ok_or("unsupported value, effect or control flow in experimental continuation")?;
     c.push_str("\nint main(void) {\n    fc_rt_init(true);\n    generated_frame frame = {0};\n    fc_task task;\n    generated_init(&task, &frame);\n    bool ok = fc_scheduler_run(&task, 1);\n    return fc_rt_finish(ok && task.state == FC_DONE ? 0 : 1);\n}\n");
     Ok(c)
@@ -95,8 +97,10 @@ fn reachable_direct_program(program: &HProgram, timer: usize) -> Result<HProgram
     Ok(HProgram { fns, types: program.types.clone(), main: mapping[program.main].ok_or("missing direct entry point")? })
 }
 
+struct FusionBudget { statements: usize, branches: usize }
+
 fn expand(program: &HProgram, id: usize, timer: usize, arguments: &[HExpr],
-    output: &mut HFn, active: &mut Vec<usize>) -> Result<Option<HExpr>, String> {
+    output: &mut HFn, active: &mut Vec<usize>, budget: &mut FusionBudget) -> Result<Option<HExpr>, String> {
     if active.len() >= 64 || active.contains(&id) { return Err("recursive or excessively deep continuation calls are not supported".into()); }
     let f = program.fns.get(id).ok_or("invalid call target")?;
     if f.errs.is_some() || f.is_generic() || f.params.len() != arguments.len() {
@@ -106,7 +110,7 @@ fn expand(program: &HProgram, id: usize, timer: usize, arguments: &[HExpr],
     let base = output.locals.len();
     output.locals.extend(f.locals.iter().cloned().map(|mut local| { local.kind = LocalKind::Var; local }));
     for (&parameter, value) in f.params.iter().zip(arguments) {
-        push(output, HStmt { line: f.line, kind: HStmtKind::Let { local: base + parameter, value: value.clone() } })?;
+        push(output, HStmt { line: f.line, kind: HStmtKind::Let { local: base + parameter, value: value.clone() } }, budget)?;
     }
     active.push(id);
     let mut returned = None;
@@ -117,12 +121,17 @@ fn expand(program: &HProgram, id: usize, timer: usize, arguments: &[HExpr],
             HStmtKind::Let { local, value } => {
                 *local += base;
                 remap(value, base);
-                *value = expand_value(program, timer, value, output, active)?;
+                *value = expand_value(program, timer, value, output, active, budget)?;
+            }
+            HStmtKind::If { cond, then, els } => {
+                remap(cond, base);
+                *then = expand_arm(program, then, (base, timer), output, active, budget)?;
+                if let Some(block) = els { *block = expand_arm(program, block, (base, timer), output, active, budget)?; }
             }
             HStmtKind::Expr(value) => remap(value, base),
             HStmtKind::Return(Some(value)) if index + 1 == f.body.stmts.len() => {
                 remap(value, base);
-                let value = expand_value(program, timer, value, output, active)?;
+                let value = expand_value(program, timer, value, output, active, budget)?;
                 if value.ty != f.ret { return Err("continuation result type mismatch".into()); }
                 // Bind an owned result exactly once. The ordinary final-read
                 // alias transfer then moves it into the caller's binding.
@@ -130,7 +139,7 @@ fn expand(program: &HProgram, id: usize, timer: usize, arguments: &[HExpr],
                 let local = output.locals.len();
                 output.locals.push(Local { name: "continuation_result".into(), ty: value.ty.clone(), kind: LocalKind::Var, mutable: false });
                 returned = Some(HExpr { kind: HExprKind::Local(local), ty: value.ty.clone() });
-                push(output, HStmt { line: statement.line, kind: HStmtKind::Let { local, value } })?;
+                push(output, HStmt { line: statement.line, kind: HStmtKind::Let { local, value } }, budget)?;
                 terminal = true;
                 break;
             }
@@ -142,26 +151,64 @@ fn expand(program: &HProgram, id: usize, timer: usize, arguments: &[HExpr],
         }
         if let HStmtKind::Expr(HExpr { kind: HExprKind::Call(target, args), ty: Ty::Unit }) = &statement.kind {
             if *target != timer {
-                if expand(program, *target, timer, args, output, active)?.is_some() {
+                if expand(program, *target, timer, args, output, active, budget)?.is_some() {
                     return Err("unexpected value from unit continuation call".into());
                 }
                 continue;
             }
         }
-        push(output, statement)?;
+        push(output, statement, budget)?;
     }
     active.pop();
     if f.ret != Ty::Unit && !terminal { return Err(format!("`{}` needs an explicit terminal continuation result", f.name)); }
     Ok(returned)
 }
 
+// Expand a lexical arm into the same local-ID space, retaining its control flow.
+// Returns inside arms require a separate continuation-return convention.
+fn expand_arm(program: &HProgram, block: &HBlock, scope: (usize, usize),
+    output: &mut HFn, active: &mut Vec<usize>, budget: &mut FusionBudget) -> Result<HBlock, String> {
+    let (base, timer) = scope;
+    if budget.branches >= 64 { return Err("continuation branch depth exceeded".into()); }
+    budget.branches += 1;
+    let start = output.body.stmts.len();
+    for original in &block.stmts {
+        let mut statement = original.clone();
+        match &mut statement.kind {
+            HStmtKind::Let { local, value } => {
+                *local += base;
+                remap(value, base);
+                *value = expand_value(program, timer, value, output, active, budget)?;
+            }
+            HStmtKind::Expr(value) => remap(value, base),
+            HStmtKind::If { cond, then, els } => {
+                remap(cond, base);
+                *then = expand_arm(program, then, (base, timer), output, active, budget)?;
+                if let Some(block) = els { *block = expand_arm(program, block, (base, timer), output, active, budget)?; }
+            }
+            _ => return Err(format!("unsupported branch control flow at line {}", statement.line)),
+        }
+        if let HStmtKind::Expr(HExpr { kind: HExprKind::Call(target, args), ty: Ty::Unit }) = &statement.kind {
+            if *target != timer {
+                if expand(program, *target, timer, args, output, active, budget)?.is_some() {
+                    return Err("unexpected branch call result".into());
+                }
+                continue;
+            }
+        }
+        push(output, statement, budget)?;
+    }
+    budget.branches -= 1;
+    Ok(HBlock { stmts: output.body.stmts.split_off(start), end_line: block.end_line })
+}
+
 // Only an entire binding/return expression can be expanded. Hoisting a call
 // from e.g. `checked_arithmetic + call()` could reorder a preceding failure.
 fn expand_value(program: &HProgram, timer: usize, value: &HExpr,
-    output: &mut HFn, active: &mut Vec<usize>) -> Result<HExpr, String> {
+    output: &mut HFn, active: &mut Vec<usize>, budget: &mut FusionBudget) -> Result<HExpr, String> {
     let HExprKind::Call(target, arguments) = &value.kind else { return Ok(value.clone()); };
     if *target == timer { return Err("sleep has no continuation result".into()); }
-    let returned = expand(program, *target, timer, arguments, output, active)?
+    let returned = expand(program, *target, timer, arguments, output, active, budget)?
         .ok_or("unit continuation call cannot produce a value")?;
     if returned.ty != value.ty { return Err("continuation call result type mismatch".into()); }
     Ok(returned)
@@ -169,8 +216,9 @@ fn expand_value(program: &HProgram, timer: usize, value: &HExpr,
 fn remap(value: &mut HExpr, base: usize) {
     walk_expr(value, &mut |node| { if let NodeMut::Expr(HExpr { kind: HExprKind::Local(id), .. }) = node { *id += base; } });
 }
-fn push(output: &mut HFn, statement: HStmt) -> Result<(), String> {
-    if output.body.stmts.len() >= 4096 { return Err("continuation statement budget exceeded".into()); }
+fn push(output: &mut HFn, statement: HStmt, budget: &mut FusionBudget) -> Result<(), String> {
+    if budget.statements == 0 { return Err("continuation statement budget exceeded".into()); }
+    budget.statements -= 1;
     output.body.stmts.push(statement);
     Ok(())
 }
@@ -257,11 +305,42 @@ mod tests {
         assert!(error.contains("unsupported value"), "{error}");
     }
     #[test]
+    fn branches_use_checked_graph_lowering() {
+        let c = emit_source(include_str!("../../../../research/continuations/branches.fc"), "branches.fc").unwrap();
+        assert!(c.contains("switch (pc)"));
+        assert!(c.contains("init_"));
+    }
+    #[test]
+    fn branch_fusion_keeps_a_global_statement_budget() {
+        let mut source = String::from("fn leaf() { sleep(0) }\n");
+        let mut previous = "leaf".to_owned();
+        for i in 0..14 {
+            let name = format!("branch{i}");
+            source.push_str(&format!("fn {name}() {{ if true {{ {previous}() }} else {{ {previous}() }} }}\n"));
+            previous = name;
+        }
+        source.push_str(&format!("fn main() {{ {previous}() }}"));
+        assert!(emit_source(&source, "branch-budget.fc").unwrap_err().contains("budget"));
+    }
+    #[test]
+    fn branch_depth_is_bounded_across_inlined_calls() {
+        let mut source = String::from("fn leaf() { sleep(0) }\n");
+        let mut previous = "leaf".to_owned();
+        for i in 0..12 {
+            let name = format!("deep{i}");
+            let body = format!("{} {previous}() {}", "if true { ".repeat(6), " }".repeat(6));
+            source.push_str(&format!("fn {name}() {{ {body} }}\n"));
+            previous = name;
+        }
+        source.push_str(&format!("fn main() {{ {previous}() }}"));
+        assert!(emit_source(&source, "depth.fc").unwrap_err().contains("branch depth"));
+    }
+    #[test]
     fn unsupported_programs_produce_no_c() {
         for source in [
             "fn sleep(ms: int) {}\nfn main() { sleep(0) }",
             "fn main() { sleep(\"bad\") }",
-            "fn main() { if true { sleep(0) } }",
+            "fn main() { if true { return }\nsleep(0) }",
             "fn main() { while true { sleep(0) } }",
             "fn work() { sleep(0)\nwork() }\nfn main() { work() }",
             "fn count() -> int { sleep(0)\nreturn 1 }\nfn main() { print(count()) }",

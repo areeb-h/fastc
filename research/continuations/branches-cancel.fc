@@ -1,0 +1,21 @@
+type Owned(label: str, values: [str])
+
+fn work(flag: bool) {
+    seed = "branch"
+    shared = "{seed}:shared"
+    if flag {
+        first = Owned(label: "{seed}:yes", values: [shared])
+        sleep(0)
+        later = [first, first]
+        sleep(later.count() - 2)
+    } else {
+        other = Owned(label: "{seed}:no", values: [shared, seed])
+        sleep(other.values.count() - 2)
+    }
+    sleep(0)
+}
+
+fn main() {
+    work(true)
+    work(false)
+}

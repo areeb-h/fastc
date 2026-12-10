@@ -1,0 +1,43 @@
+type Packet(label: str, values: [str])
+
+fn show(text: str, choose: bool) {
+    shared = "{text}:shared"
+    sleep(0)
+    if choose {
+        packet = Packet(label: "{text}:yes", values: [shared])
+        sleep(0)
+        print(packet.label, packet.values[0])
+        if not choose {
+            print("wrong nested branch")
+        } else {
+            sleep(0)
+            print("nested")
+        }
+    } else {
+        packet = Packet(label: "{text}:no", values: [shared, text])
+        print(packet.values.count())
+        sleep(0)
+        print(packet.label, packet.values[0])
+    }
+    sleep(0)
+    print(shared)
+}
+
+fn main() {
+    show("left", true)
+    show("right", false)
+    if false {
+        print("wrong branch")
+        sleep(0)
+    }
+    if 3 > 2 {
+        print("joined")
+    }
+    guard = false
+    zero = 0
+    if guard and (1 // zero > 0) {
+        print("wrong short circuit")
+    } else {
+        print("short")
+    }
+}

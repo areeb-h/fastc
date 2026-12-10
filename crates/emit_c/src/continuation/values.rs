@@ -181,6 +181,11 @@ fn value_supported(p: &HProgram, f: &HFn, e: &HExpr, budget: &mut usize, depth: 
         HExprKind::Builtin(Builtin::ArrCount, args) => matches!(args.as_slice(), [a] if e.ty == Ty::Int && matches!(a.ty, Ty::Array(_)) && check(a)),
         HExprKind::Builtin(Builtin::SumInt, args) => matches!(args.as_slice(), [a] if e.ty == Ty::Int && matches!(&a.ty, Ty::Array(t) if **t == Ty::Int) && check(a)),
         HExprKind::Builtin(Builtin::Map(MapOp::Count), args) => matches!(args.as_slice(), [a] if e.ty == Ty::Int && matches!(a.ty, Ty::Map(..)) && check(a)),
+        HExprKind::Cmp(_, a, b) => e.ty == Ty::Bool && a.ty == b.ty
+            && matches!(a.ty, Ty::Int | Ty::Bool) && check(a) && check(b),
+        HExprKind::Not(a) => e.ty == Ty::Bool && a.ty == Ty::Bool && check(a),
+        HExprKind::And(a, b) | HExprKind::Or(a, b) => e.ty == Ty::Bool
+            && a.ty == Ty::Bool && b.ty == Ty::Bool && check(a) && check(b),
         HExprKind::Arith(Arith::IntAdd | Arith::IntSub | Arith::IntMul | Arith::IntDiv | Arith::IntMod, a, b) =>
             e.ty == Ty::Int && a.ty == Ty::Int && b.ty == Ty::Int && check(a) && check(b),
         _ => false,

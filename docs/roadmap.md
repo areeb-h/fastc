@@ -570,3 +570,24 @@ and debug/optimized/ASan+UBSan builds, four scheduler lifecycle executions, and
 16 module tests per compiler passed. Unused generic templates are covered by the
 unit regression too. LeakSanitizer is disabled on this traced host; ASan/UBSan
 remain active. No full release gate or performance certification is claimed.
+
+### M10.45 — Acyclic branch continuations
+
+Added source `if`/`else` and nested joined branches across suspension in the
+experimental runner. Call fusion preserves arm selection; graph lowering checks
+initialization on every incoming edge and guards initialized frame slots on
+resume. Canonical bool operations preserve short-circuit condition evaluation.
+The existing straight-line emitter remains in use for branch-free functions.
+
+The graph path conservatively retains owned aliases/locals until task cleanup;
+per-edge release and frame minimization remain pending. A shared expansion budget
+covers all nested arms. Backedges, mutation, early arm returns, recursion and typed
+error propagation still fail closed. See ADR 0039 and the branch fixtures.
+This advances milestone 2; it does not complete general CFG or production ABI work.
+
+M10.45 validation completed: 152 development tests, 114 generated native
+executions across GCC/Clang debug/optimized/ASan+UBSan configurations, four
+scheduler lifecycle executions and 16 module tests per compiler passed. Native
+negative resume checks terminate with guarded aborts. Emitter all-target Clippy
+passed. LeakSanitizer is disabled on the traced host; ASan/UBSan remain enabled.
+No full release certification or performance result is claimed.
