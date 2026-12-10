@@ -509,3 +509,24 @@ production scheduler integration or full release certification.
 ownership and limits. Next: explicit continuation control flow/calls and checked
 language-level suspension, preserving a direct path for non-suspending programs.
 C6–C8 remain in progress; research-only milestones do not imply source sleep works.
+
+### M10.42 — Executable source-to-continuation integration
+
+Connected source parsing/checking, a research-only `sleep(int)` intrinsic binding,
+transitive suspension inference, explicit sync contracts, bounded acyclic call
+fusion, canonical owned frames and the timer scheduler. Ordinary source may now
+run `main -> work -> pause -> sleep` through the opt-in research runner without
+hand-authored HIR, a timer marker declaration or a C launcher. Each call gets
+fresh locals; managed arguments and caller values survive repeated suspension.
+
+The direct path uses the existing emitter and is tested for identical output,
+including specialization, with no task/frame/scheduler dependencies. General CFG,
+recursion, non-unit suspending calls, nested error propagation, dormant suspending
+functions with direct main and source module integration remain explicitly
+unsupported. The stable CLI remains unchanged. This is an integration prototype,
+not production concurrency or completion of milestones 2–4.
+
+Validation: 143 development tests; 84 native executions passed
+(14 fixtures x GCC/Clang x debug/optimized/ASan+UBSan), four scheduler executions
+and 16 module tests per compiler. See ADR 0036 and the
+[source runner report](../research/continuations/INTEGRATION.md). No performance certification.

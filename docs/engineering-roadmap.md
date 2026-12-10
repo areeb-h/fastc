@@ -62,3 +62,9 @@ verified frame/control-flow contracts and establish an actual typed suspension
 primitive with explicit rejection of unsupported production lowering. Preserve
 direct native calls for non-suspending functions. See ADR 0035 and the main roadmap
 for ownership invariants and remaining concurrency milestones.
+
+M10.42 now connects an opt-in source `sleep` binding, transitive sync checks and
+bounded acyclic unit-call fusion to the owned continuation emitter and scheduler.
+Validation: 143 development tests, 84 native executions, 32 module integrations
+and four scheduler lifecycle checks. The stable CLI and production ABI remain
+unchanged. See ADR 0036; general CFG/calls/error propagation remain next.

@@ -1,6 +1,6 @@
 # Inherent suspension and structured concurrency — proposed contract
 
-Status: execution-effect analysis and source declaration syntax development-validated at d3023e8. Research-only generated frames/scheduler now cover repeated suspension, contextual managed ownership and terminal typed errors (M10.41). Production suspension ABI, source primitives and structured concurrency remain unimplemented. Not release-certified.
+Status: execution-effect analysis and source declaration syntax development-validated at d3023e8. Research-only generated frames/scheduler cover repeated suspension, contextual managed ownership and terminal typed errors (M10.41). M10.42 connects an opt-in source sleep binding, sync contracts and bounded call fusion to that scheduler. Production suspension ABI, stable source primitives and structured concurrency remain unimplemented. Not release-certified.
 
 ## Semantics
 
@@ -126,3 +126,9 @@ an exposed source future/borrow type or general suspension ABI. The old HFn-only
 research entry point remains narrow. Branches, loops, nested suspending calls and
 inner typed-error propagation remain rejected; production lowering must not treat
 unsupported suspension as a synchronous no-op.
+
+The M10.42 opt-in research source runner now binds `sleep(int)`, infers transitive
+suspension, verifies `sync fn`, and fuses supported acyclic unit calls before owned
+frame lowering. It executes one root task using the research timer scheduler.
+This is not a stable language intrinsic, module ABI or production CLI feature;
+see [ADR 0036](adr/0036-source-continuation-integration.md) for its exact boundary.

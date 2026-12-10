@@ -12,6 +12,7 @@ pub fn emit_timer_task(f: &HFn, timer: usize) -> Option<String> {
 }
 
 mod values;
+pub mod pipeline;
 
 /// Checked-program research entry point with canonical layouts and ownership
 /// helpers for composite managed values. No production scheduler integration.
@@ -665,10 +666,10 @@ int main(void) {
         multiple.push_str("int main(void) { generated_frame frame = {0}; fc_task task; generated_init(&task, &frame); return fc_scheduler_run(&task, 1) ? 0 : 1; }\n");
         let runtime = root.join("../../runtime");
         let mut native_executions = 0usize;
-        for (c, expected) in [(c, &b"42\n"[..]), (compact, &b"7\n42\n9\n"[..]), (dynamic, &b"42\n"[..]), (multiple, &b"7\n9\n"[..]), (managed_native_fixture(&managed_fixture()), &b"hello\n"[..]), (managed_native_fixture(&array_fixture()), &b"6\n"[..]), (managed_native_fixture(&retained_fixture()), &b"hello\nhello\n6\n6\n"[..]), (managed_native_fixture(&transient_fixture()), &b"before\nbefore\n6\n"[..]), (composite_native_fixture(), &b"1 seed 1 1 1 1.5 true 65535\n1 seed 1 1 1 1.5 true 65535\n1 1 1.5 true 65535\n"[..]), (typed_failure_native_fixture(true, true), &b""[..]), (typed_failure_native_fixture(false, true), &b"1\n"[..]), (typed_failure_native_fixture(true, false), &b""[..])] {
+        for (c, expected) in [(c, &b"42\n"[..]), (compact, &b"7\n42\n9\n"[..]), (dynamic, &b"42\n"[..]), (multiple, &b"7\n9\n"[..]), (managed_native_fixture(&managed_fixture()), &b"hello\n"[..]), (managed_native_fixture(&array_fixture()), &b"6\n"[..]), (managed_native_fixture(&retained_fixture()), &b"hello\nhello\n6\n6\n"[..]), (managed_native_fixture(&transient_fixture()), &b"before\nbefore\n6\n"[..]), (composite_native_fixture(), &b"1 seed 1 1 1 1.5 true 65535\n1 seed 1 1 1 1.5 true 65535\n1 1 1.5 true 65535\n"[..]), (typed_failure_native_fixture(true, true), &b""[..]), (typed_failure_native_fixture(false, true), &b"1\n"[..]), (typed_failure_native_fixture(true, false), &b""[..]), (pipeline::emit_source(include_str!("../../../research/continuations/integration.fc"), "integration.fc").unwrap(), &b"starting\ncaller\ncaller\nstarting\nsecond\nsecond\ncaller\n"[..]), (pipeline::emit_source("sync fn square(x: int) -> int = x * x\nfn main() { print(square(9)) }", "direct.fc").unwrap(), &b"81\n"[..])] {
         std::fs::write(&source, c).unwrap();
         for cc in ["gcc", "clang"] {
-            for flags in [&["-O2"][..], &["-O0", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"][..]] {
+            for flags in [&["-O0", "-g", "-DFC_DEBUG"][..], &["-O2"][..], &["-O0", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"][..]] {
             let status = std::process::Command::new(cc).args(["-std=gnu11", "-Wall", "-Wextra", "-Werror"]).args(flags).arg("-I").arg(&root).arg("-I").arg(runtime.join("include")).arg(root.join("scheduler.c")).args(["alloc.c", "fmt.c", "map.c", "rt.c", "str.c"].map(|name| runtime.join("src").join(name))).arg(&source).arg("-lm").arg("-o").arg(&binary).status().unwrap();
             assert!(status.success());
             let output = std::process::Command::new(&binary).output().unwrap();
@@ -678,7 +679,7 @@ int main(void) {
             }
         }
         }
-        assert_eq!(native_executions, 48);
+        assert_eq!(native_executions, 84);
         eprintln!("validated native continuation executions={native_executions}");
     }
 }

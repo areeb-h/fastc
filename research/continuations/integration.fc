@@ -1,0 +1,20 @@
+fn pause(text: str, milliseconds: int) {
+    snapshot = [text]
+    sleep(milliseconds)
+    print(snapshot[0])
+}
+
+fn work(text: str) {
+    print("starting")
+    pause(text, 0)
+    sleep(0)
+    print(text)
+}
+
+fn main() {
+    prefix = "call"
+    label = "{prefix}er"
+    work(label)
+    work("second")
+    print(label)
+}
