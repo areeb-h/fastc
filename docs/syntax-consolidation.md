@@ -29,3 +29,7 @@ Prefer explicit semantic intent, locally understandable contracts, deterministic
 7. Run dev, golden, quick and full gates. Record exact revision and results; update accepted ADRs and language contract.
 
 The initial concise-body parser commit is unvalidated. Do not claim SC1 complete or remove existing syntax before repository migration and validation.
+
+## Implementation checkpoint
+
+All sixteen SC1 changes are approved. Scoped resources and automatic concurrency inference remain deferred. The concise control-flow parser passed the development and golden gates; dedicated syntax tests and the new `fails` parser remain unvalidated. Legacy failure markers are transitional only. Strict enforcement follows migration and semantic validation.
