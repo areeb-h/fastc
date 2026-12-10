@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Linux native dependency and lifecycle regression checks."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+def run(*args, env=None):
+    return subprocess.check_output(args, text=True, env=env)
+
+def main():
+    compiler = str(Path(sys.argv[1] if len(sys.argv) > 1 else "target/debug/fastc").resolve())
+    if sys.platform != "linux":
+        print("Runtime symbol checks require Linux")
+        return
+    cases = [
+        ("empty", "fn main() {}\n", "", False),
+        ("scalar", "fn square(x: int) -> int = x * x\nfn main() { print(square(7)) }\n", "49\n", False),
+        ("format", "fn main() { print(1, 2) }\n", "1 2\n", True),
+        ("array", "fn main() { print([1, 2].count()) }\n", "2\n", True),
+    ]
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        env = dict(os.environ, FASTC_CACHE=str(root / "cache"), FASTC_TARGET_CPU="portable")
+        for name, source, expected, managed in cases:
+            src = root / (name + ".fc")
+            src.write_text(source)
+            for debug in (False, True):
+                exe = root / (name + ("-debug" if debug else "-release"))
+                args = [compiler, "build", str(src), "-o", str(exe)]
+                if debug:
+                    args.append("--debug")
+                run(*args, env=env)
+                assert run(str(exe), env=env) == expected, name
+                symbols = {line.split()[-1] for line in run("nm", str(exe)).splitlines() if line.split()}
+                if debug:
+                    assert "fc_rt_init" in symbols, name
+                    assert "fc_tracker_alloc" in symbols, name
+                elif managed:
+                    assert "fc_rt_init_release" in symbols, name
+                else:
+                    forbidden = {"fc_rt_init", "fc_rt_init_release", "fc_rt_finish", "fc_rt_finish_release", "fc_rt_al", "fc_heap", "heap_fn", "fc_tracker_alloc"}
+                    assert not symbols & forbidden, (name, symbols & forbidden)
+    print("Runtime capability dependency checks passed")
+
+if __name__ == "__main__":
+    main()
