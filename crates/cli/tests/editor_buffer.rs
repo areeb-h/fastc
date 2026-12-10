@@ -1,0 +1,34 @@
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+fn check(source: &[u8]) -> (i32, String) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fastc"))
+        .args(["check-buffer", "editor-test.fc"])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
+        .spawn().unwrap();
+    child.stdin.take().unwrap().write_all(source).unwrap();
+    let out = child.wait_with_output().unwrap();
+    (out.status.code().unwrap(), String::from_utf8(out.stdout).unwrap())
+}
+
+#[test]
+fn editor_buffer_protocol() {
+    let (code, json) = check(b"fn main() { print(42) }");
+    assert_eq!(code, 0, "{json}");
+    assert_eq!(json.trim(), r#"{"schema_version":1,"status":"ok","diagnostics":[]}"#);
+    let (code, json) = check(b"fn main() { print(unknown) }");
+    assert_eq!(code, 1, "{json}");
+    assert!(json.contains(r#""status":"source_error""#));
+    assert!(json.contains("editor-test.fc"));
+    let (code, json) = check(&[255]);
+    assert_eq!(code, 3);
+    assert!(json.contains(r#""status":"io_error""#));
+}
+
+#[test]
+fn editor_buffer_requires_entry_path() {
+    let out = Command::new(env!("CARGO_BIN_EXE_fastc"))
+        .arg("check-buffer").output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8(out.stdout).unwrap().contains("invocation_error"));
+}
