@@ -75,7 +75,10 @@
     "collection_pipelines": "supported",
     "local_modules": "experimental",
     "package_registry": "not_available",
-    "stable_concurrency_api": "not_available"
+    "stable_concurrency_api": "not_available",
+    "explicit_typed_fail": "supported",
+    "named_record_argument_shorthand": "supported",
+    "sc1_syntax_migration": "in_progress"
   },
   "diagnostics": {
     "format": "json-v1",

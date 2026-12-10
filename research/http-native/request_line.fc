@@ -20,37 +20,37 @@ fn target_byte(c: int) -> bool {
     return (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or (c >= 48 and c <= 57) or c == 47 or c == 45 or c == 95 or c == 46 or c == 126
 }
 
-fn parse_line(src: str) -> RequestLine ! LineError {
+fn parse_line(src: str) -> RequestLine fails LineError {
     n = src.byte_count()
-    if n > 8192 { return TooLong }
-    if n < 16 { return BadLine }
-    if src.byte_at(n - 2).to(int) != 13 or src.byte_at(n - 1).to(int) != 10 { return BadLine }
+    if n > 8192 { fail TooLong }
+    if n < 16 { fail BadLine }
+    if src.byte_at(n - 2).to(int) != 13 or src.byte_at(n - 1).to(int) != 10 { fail BadLine }
     mut first = 0
     while first < n - 2 {
         c = src.byte_at(first).to(int)
         if c == 32 { break }
-        if c < 65 or c > 90 { return UnsupportedMethod }
+        if c < 65 or c > 90 { fail UnsupportedMethod }
         first += 1
     }
-    if first == 0 or first >= n - 2 { return BadLine }
+    if first == 0 or first >= n - 2 { fail BadLine }
     m = method(src[0..first])
-    if m == 0 { return UnsupportedMethod }
+    if m == 0 { fail UnsupportedMethod }
     start = first + 1
-    if src.byte_at(start).to(int) != 47 { return UnsupportedTarget }
+    if src.byte_at(start).to(int) != 47 { fail UnsupportedTarget }
     mut end = start
     while end < n - 2 {
         c = src.byte_at(end).to(int)
         if c == 32 { break }
-        if not target_byte(c) { return UnsupportedTarget }
+        if not target_byte(c) { fail UnsupportedTarget }
         end += 1
     }
-    if end >= n - 2 { return BadLine }
-    if n - 2 - (end + 1) != 8 { return UnsupportedVersion }
+    if end >= n - 2 { fail BadLine }
+    if n - 2 - (end + 1) != 8 { fail UnsupportedVersion }
     # All version bytes must be ASCII before slicing a UTF-8 string.
     for i in end + 1..n - 2 {
-        if src.byte_at(i).to(int) > 127 { return UnsupportedVersion }
+        if src.byte_at(i).to(int) > 127 { fail UnsupportedVersion }
     }
-    if src[end + 1..n - 2] != "HTTP/1.1" { return UnsupportedVersion }
+    if src[end + 1..n - 2] != "HTTP/1.1" { fail UnsupportedVersion }
     return RequestLine(method: m, target_start: start, target_end: end)
 }
 

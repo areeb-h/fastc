@@ -1,9 +1,9 @@
-//! Absence and failure: `T?`, `T ! E`, `?`, `catch`, `if let`, and
+//! Absence and failure: `T?`, `T fails E`, `?`, `catch`, `if let`, and
 //! returning errors.
 //!
 //! A call that can fail has type `Fail`, which only `?` and `catch` accept,
 //! so an error can't be stored, passed along or forgotten. A function
-//! declared `-> T !` has its error set inferred: checking runs again until
+//! declared `-> T fails` has its error set inferred: checking runs again until
 //! no set grows (see `check`).
 
 use super::*;
@@ -53,20 +53,34 @@ impl Checker<'_> {
                 let mut all = set.clone();
                 all.push(err.clone());
                 all.sort_by_key(type_id);
-                let ok = if sig.ret == Ty::Unit { String::new() } else { format!("{} ", sig.ret.name()) };
-                let help = format!("add it: `-> {ok}! {}`, or handle it here with `catch`", Ty::Errs(all).name());
+                let ok = if sig.ret == Ty::Unit { String::new() } else { format!("-> {} ", sig.ret.name()) };
+                let help = format!("add it: `{ok}fails {}`, or handle it here with `catch`", Ty::Errs(all).name());
                 let msg = format!("`{fname}` can't fail with {}", err.name());
                 self.err(span, msg, help);
                 false
             }
             None => {
-                let ok = if sig.ret == Ty::Unit { String::new() } else { format!("{} ", sig.ret.name()) };
-                let help = format!("declare that it can fail: `-> {ok}! {}`, or `-> {ok}!` to infer the errors; or handle it here with `catch`", err.name());
+                let ok = if sig.ret == Ty::Unit { String::new() } else { format!("-> {} ", sig.ret.name()) };
+                let help = format!("declare that it can fail: `{ok}fails {}`, or `{ok}fails` to infer the errors; or handle it here with `catch`", err.name());
                 let msg = format!("`{fname}` doesn't fail, so it can't pass on {}", err.name());
                 self.err(span, msg, help);
                 false
             }
         }
+    }
+
+    /// Explicit typed failure. Error selection does not depend on the success
+    /// return type; caught error unions are checked member by member.
+    pub(crate) fn failed(&mut self, cx: &mut FnCx, e: &Expr) -> HStmtKind {
+        let value = self.expr(cx, e, None);
+        match &value.ty {
+            Ty::Error => {},
+            Ty::Record(_) | Ty::Sum(_) => { self.allow_error(cx, &value.ty, e.span); },
+            Ty::Errs(errors) => for error in errors { self.allow_error(cx, error, e.span); },
+            other => self.err(e.span, format!("`fail` needs a record, sum type or caught error union; found {}", other.name()),
+                "construct an error value, for example `fail ParseError(...)`"),
+        }
+        HStmtKind::Raise(value)
     }
 
     /// `return v`, or a function's last line (`tail`): an ok value, or an
@@ -103,7 +117,7 @@ impl Checker<'_> {
             Ty::Opt(t) => {
                 if !matches!(cx.ret, Ty::Opt(_)) {
                     let help = if self.sigs[cx.index].errs.is_some() {
-                        "turn it into an error: `x catch return SomeError(…)`".to_string()
+                        "turn it into an error: `x catch fail SomeError(…)`".to_string()
                     } else {
                         format!("handle it here with `catch`, `if let` or `match`, or make `{fname}` return a `T?`")
                     };

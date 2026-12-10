@@ -230,7 +230,7 @@ We take the same shape:
   tracker like any leak.
 - C never receives a fastc value, and never calls back into fastc in v1.
 - Errors stay C's codes at the boundary. A fastc wrapper module turns them
-  into `T ! E`, and that wrapper is the API users see.
+  into `T fails E`, and that wrapper is the API users see.
 - Calling C is the `ffi` effect. `gate.sh` counts `extern` blocks, and docs
   quote the count; nobody writes it by hand.
 - Sockets and `epoll` come through the same mechanism. The runtime stays
@@ -612,3 +612,18 @@ including README, references, ADRs, research, benchmarks, examples, editor and
 agent documentation. Correct stale claims in the same batch, label historical
 evidence and distinguish planned from validated features. Follow the mandatory
 repository-wide documentation integrity section of the language change contract.
+
+## SC1 execution checkpoint (2026-12-10)
+
+On `language/sc1-consolidation`, explicit `fail value` and named constructor
+shorthand `name:` are implemented through syntax, checking, native lowering,
+module regressions, editor metadata and agent discovery. `fails` type display and
+API discovery now agree. Existing error-return ABI and ownership machinery are
+reused; checked-HIR/generated-C equivalence tests cover unchanged paths.
+
+The semantic migration tool updated 13 checked standalone sources, including
+benchmarks and error/ownership fixtures. Legacy contracts/implicit error returns
+remain temporary compatibility while module sources and generated producers are
+migrated. Do not mark the sixteen-item SC1 consolidation complete. See ADR 0040
+and the current syntax-consolidation validation record. Scoped resources and
+automatic concurrency inference remain deferred.

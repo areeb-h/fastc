@@ -1,5 +1,9 @@
 # ADR 0002: Text, bytes and string positions
 
+Historical syntax note (SC1, 2026-12-10): `str ! InvalidUtf8` is now displayed
+as `str fails InvalidUtf8`; use explicit `fail` in new error-return code. The
+original examples below preserve the recorded decision.
+
 - **Status:** Accepted; point 1 amended by [ADR 0010](0010-string-api.md)
   (raw data is `[byte]`, not a `bytes` type).
 - **Date:** 2026-12-06

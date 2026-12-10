@@ -32,5 +32,21 @@
       "}"
     ],
     "description": "Program entry"
+  },
+  "Typed failure": {
+    "prefix": "fail",
+    "body": [
+      "fail ${1:Error}(${2})"
+    ],
+    "description": "Leave with a typed error (function needs a fails contract)"
+  },
+  "Failing function": {
+    "prefix": "fnfails",
+    "body": [
+      "fn ${1:name}(${2}) -> ${3:int} fails ${4:Error} {",
+      "    $0",
+      "}"
+    ],
+    "description": "Function with an explicit typed failure contract"
   }
 }

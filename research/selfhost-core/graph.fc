@@ -4,15 +4,15 @@ type Limits(nodes: int, edges: int, depth: int)
 type GraphError = Budget | InvalidTarget(from: int, to: int) | Cycle(nodes: [int])
 type Frame(node: int, next: int)
 
-fn dependency_order(edges: [[int]], limits: Limits) -> [int] ! GraphError {
+fn dependency_order(edges: [[int]], limits: Limits) -> [int] fails GraphError {
     n = edges.count()
-    if limits.nodes < 0 or limits.edges < 0 or limits.depth < 0 or n > limits.nodes { return Budget }
+    if limits.nodes < 0 or limits.edges < 0 or limits.depth < 0 or n > limits.nodes { fail Budget }
     mut remaining = limits.edges
     for from in 0..n {
-        if edges[from].count() > remaining { return Budget }
+        if edges[from].count() > remaining { fail Budget }
         remaining -= edges[from].count()
         for to in edges[from] {
-            if to < 0 or to >= n { return InvalidTarget(from: from, to: to) }
+            if to < 0 or to >= n { fail InvalidTarget(from: from, to: to) }
         }
     }
     mut state: [int] = []
@@ -26,7 +26,7 @@ fn dependency_order(edges: [[int]], limits: Limits) -> [int] ! GraphError {
     }
     for root in 0..n {
         if state[root] != 0 { continue }
-        if limits.depth == 0 { return Budget }
+        if limits.depth == 0 { fail Budget }
         state[root] = 1
         stack[0] = Frame(node: root, next: 0)
         mut depth = 1
@@ -38,7 +38,7 @@ fn dependency_order(edges: [[int]], limits: Limits) -> [int] ! GraphError {
                 for dep in edges[node] {
                     if height[dep] > h { h = height[dep] }
                 }
-                if h >= limits.depth { return Budget }
+                if h >= limits.depth { fail Budget }
                 height[node] = h + 1
                 state[node] = 2
                 order.push(node)
@@ -47,7 +47,7 @@ fn dependency_order(edges: [[int]], limits: Limits) -> [int] ! GraphError {
                 stack[depth - 1] = Frame(node: node, next: frame.next + 1)
                 dep = edges[node][frame.next]
                 if state[dep] == 0 {
-                    if depth >= limits.depth { return Budget }
+                    if depth >= limits.depth { fail Budget }
                     state[dep] = 1
                     stack[depth] = Frame(node: dep, next: 0)
                     depth += 1
@@ -59,7 +59,7 @@ fn dependency_order(edges: [[int]], limits: Limits) -> [int] ! GraphError {
                         if found { cycle.push(stack[i].node) }
                     }
                     cycle.push(dep)
-                    return Cycle(nodes: cycle)
+                    fail Cycle(nodes: cycle)
                 }
             }
         }

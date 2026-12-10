@@ -8,13 +8,13 @@ type EvalError = BadGraph | Overflow
 # nominal type alone does not prove provenance.
 fn valid_child(id: ExprId, bound: int) -> bool = id.index >= 0 and id.index < bound
 
-fn validate(nodes: [Expr], limit: int) -> int ! ArenaError {
-    if limit < 0 or nodes.count() > limit { return NodeBudget }
+fn validate(nodes: [Expr], limit: int) -> int fails ArenaError {
+    if limit < 0 or nodes.count() > limit { fail NodeBudget }
     for i in 0..nodes.count() {
         match nodes[i] {
             Literal(value: _) => {}
             Add(left, right) => {
-                if not valid_child(left, i) or not valid_child(right, i) { return InvalidNode }
+                if not valid_child(left, i) or not valid_child(right, i) { fail InvalidNode }
             }
         }
     }

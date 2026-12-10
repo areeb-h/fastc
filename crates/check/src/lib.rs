@@ -81,7 +81,7 @@ pub fn check(prog: &ast::Program, file: &SourceFile) -> Result<HProgram, Vec<Dia
     let types = prelude.types.into_iter().chain(prog.types.iter().cloned()).collect();
     c.collect_types(&ast::Program { fns: Vec::new(), types });
     c.collect(prog);
-    // A function declared `-> T !` fails with whatever its body passes up.
+    // A function declared `-> T fails` fails with whatever its body passes up.
     // Checking a body can grow its set, which callers then pass up too, so
     // all bodies are checked again until no set grows; only the last
     // round's diagnostics count. Sets only grow and are bounded by the
@@ -108,7 +108,7 @@ pub fn check(prog: &ast::Program, file: &SourceFile) -> Result<HProgram, Vec<Dia
         let sig = &c.sigs[i];
         if sig.infer && sig.errs.as_ref().is_some_and(|e| e.is_empty()) && c.fn_index.get(&f.name) == Some(&i) {
             let span = f.fails.as_ref().map(|x| x.span).unwrap_or(f.name_span);
-            c.err(span, format!("`{}` never fails", f.name), "remove the `!`");
+            c.err(span, format!("`{}` never fails", f.name), "remove the `fails` contract");
         }
     }
     let main = match c.fn_index.get("main") {
@@ -117,7 +117,7 @@ pub fn check(prog: &ast::Program, file: &SourceFile) -> Result<HProgram, Vec<Dia
             if !sig.params.is_empty() {
                 c.err(prog.fns[i].name_span, "`main` can't take parameters yet", "command-line arguments as `main` parameters come in milestone 2");
             } else if sig.ret != Ty::Unit {
-                let help = if sig.errs.is_some() { "`main` can fail but has no value: `fn main() -> ! E`" } else { "remove `-> …` from `fn main()`" };
+                let help = if sig.errs.is_some() { "`main` can fail but has no value: `fn main() fails E`" } else { "remove `-> …` from `fn main()`" };
                 c.err(prog.fns[i].name_span, "`main` must not return a value", help);
             }
             i
@@ -162,7 +162,7 @@ struct Sig {
     ret: Ty,
     /// The errors it can fail with (sorted by type id), if it can fail.
     errs: Option<Vec<Ty>>,
-    /// The error set is inferred from the body (`-> T !`).
+    /// The error set is inferred from the body (`-> T fails`).
     infer: bool,
 }
 

@@ -90,10 +90,12 @@ fn area(s: Shape) -> float = match s {
 ```
 
 - Optionals: `T?` holds a value or `none`. `"42".to_int()` is an `int?`.
-- Errors: `-> T ! E` fails with an `E`, a record or sum type.
-  `-> T !` infers which errors.
+- Errors: `-> T fails E` declares typed errors; bare `fails` infers them.
+  A function without a success value uses `fn work() fails E`. Use `fail E(...)`
+  to leave with an error record or sum value. Legacy `!` contracts and implicit
+  error returns are transitional SC1 migration syntax, not the final grammar.
 - Two operators for both: `?` passes absence or the error up, and `catch`
-  handles it here with a value, `return`/`break`/`continue`, or `panic(…)`.
+  handles it here with a value, `fail`/`return`/`break`/`continue`, or `panic(…)`.
   A call that can fail must be handled where it's made, so an error can't
   be ignored. Also `if let x = opt { … }` and `match` with `none`.
 - When an error reaches the end of `main`, it is printed with where it was
@@ -102,11 +104,11 @@ fn area(s: Shape) -> float = match s {
 ```
 type ParseError(line: int, text: str)
 
-fn parse(line: int, s: str) -> int ! ParseError {
-    s.to_int() catch return ParseError(line: line, text: s)
+fn parse(line: int, s: str) -> int fails ParseError {
+    s.to_int() catch fail ParseError(line: line, text: s)
 }
 
-fn total(lines: [str]) -> int ! {
+fn total(lines: [str]) -> int fails {
     mut sum = 0
     for i in 0..lines.count() {
         sum += parse(i + 1, lines[i])?
@@ -334,3 +336,8 @@ docs/design.md  the language design and milestones
 
 The runtime's sources are embedded in the `fastc` binary. `make -C runtime test`
 runs its unit tests.
+
+SC1 adds named constructor shorthand: `User(id:, name:)` means
+`User(id: id, name: name)`. Name, field, duplicate and type checks are unchanged.
+See [the syntax consolidation checkpoint](docs/syntax-consolidation.md); the
+full sixteen-item migration is in progress.

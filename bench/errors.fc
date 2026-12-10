@@ -4,23 +4,23 @@
 type ParseError(line: int, text: str)
 type TooBig(value: int)
 
-fn parse(line: int, s: str) -> int ! ParseError {
-    n = s.to_int() catch return ParseError(line: line, text: s)
+fn parse(line: int, s: str) -> int fails ParseError {
+    n = s.to_int() catch fail ParseError(line: line, text: s)
     n
 }
 
-fn limited(n: int) -> int ! TooBig {
+fn limited(n: int) -> int fails TooBig {
     if n > 900000 {
-        return TooBig(value: n)
+        fail TooBig(value: n)
     }
     n
 }
 
-fn score(line: int, s: str) -> int ! {
+fn score(line: int, s: str) -> int fails {
     limited(parse(line, s)?)? % 1000
 }
 
-fn step(line: int, s: str) -> int ! {
+fn step(line: int, s: str) -> int fails {
     score(line, s)? + 1
 }
 

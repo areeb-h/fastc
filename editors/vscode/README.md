@@ -23,3 +23,8 @@ Fastc provides light and dark language file icons. File icon themes may override
 Compiler diagnostics appear on open and save for the checked file, using the v1 JSON interface. Unsaved edits clear stale diagnostics. Imported-file diagnostics and live buffer checking are not yet supported. Set `fastc.checkOnSave` to false to disable automatic checks. Snippets: `fn`, `type`, `for`, `main`.
 
 Compiler selection defaults to `auto`: workspace debug build, release build, then PATH. Explicit compiler paths override discovery. Click Fastc in the status bar to inspect the selected executable. Rebuild the workspace compiler after pulling compiler changes; discovery does not verify binary freshness.
+
+SC1: typed failure keywords `fail` / `fails` are highlighted and have snippets.
+Named constructor shorthand `name:` uses the existing punctuation/name grammar;
+compiler-backed formatting and diagnostics handle it without an editor parser.
+This is not a claim of a complete SC1 migration or a language server.

@@ -1,5 +1,9 @@
 # ADR 0010: The string API
 
+Historical syntax note (SC1, 2026-12-10): `str ! InvalidUtf8` is now displayed
+as `str fails InvalidUtf8`; use explicit `fail` in new error-return code. The
+original examples below preserve the recorded decision.
+
 - **Status:** Accepted
 - **Date:** 2026-12-06
 - **Amends:** [ADR 0002](0002-text-and-bytes.md), point 1: raw data is

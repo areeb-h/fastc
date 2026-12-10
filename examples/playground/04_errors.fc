@@ -1,7 +1,7 @@
 type ParseError(text: str)
 
-fn parse(s: str) -> int ! ParseError {
-    s.to_int() catch return ParseError(text: s)
+fn parse(s: str) -> int fails ParseError {
+    s.to_int() catch fail ParseError(text: s)
 }
 
 fn main() {

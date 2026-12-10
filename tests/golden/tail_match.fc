@@ -26,11 +26,11 @@ fn label(s: Shape) -> str {
 }
 
 # The error set is inferred.
-fn checked(s: Shape) -> int ! {
+fn checked(s: Shape) -> int fails {
     match s {
         Circle(r) => {
             if r > 10 {
-                return TooBig(area: area(s))
+                fail TooBig(area: area(s))
             }
             return area(s)
         }

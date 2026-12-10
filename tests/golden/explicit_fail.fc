@@ -1,0 +1,44 @@
+type First(text: str, values: [str])
+type Second(text: str)
+type Third = Reserved
+
+fn origin(which: int) -> int fails First | Second {
+    values = ["a", "b"]
+    if which == 0 then fail First(text: "x{values.count()}", values: values)
+    if which == 1 then fail Second("y")
+    return 42
+}
+
+fn relay(which: int) -> int fails First | Second | Third {
+    retained = ["keep"]
+    print(retained.count())
+    return origin(which) catch error => fail error
+}
+
+fn wrapper(which: int) -> int fails {
+    return relay(which)?
+}
+
+fn first_value(text: str, values: [str]) -> int {
+    print(text, values.count())
+    return -1
+}
+
+fn second_value(text: str) -> int {
+    print(text)
+    return -2
+}
+
+fn recover(which: int) -> int {
+    return wrapper(which) catch error => match error {
+        First(text, values) => first_value(text, values)
+        Second(text) => second_value(text)
+        Reserved => -3
+    }
+}
+
+fn main() {
+    print(recover(0))
+    print(recover(1))
+    print(recover(2))
+}

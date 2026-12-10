@@ -1,0 +1,10 @@
+type User(id: int, name: str, roles: [str])
+
+fn main() {
+    id = 7
+    name = "Ada"
+    roles = ["reader", "writer"]
+    user = User(id:, name:, roles:)
+    print(user.id, user.name, user.roles.count())
+    print(name, roles.count())
+}

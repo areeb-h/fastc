@@ -44,7 +44,7 @@ pub(super) fn verify(program: &Program) -> Result<(), Span> {
                 PatKind::Wild | PatKind::None | PatKind::Bind(_) | PatKind::Int(_) | PatKind::Bool(_) | PatKind::Str(_) | PatKind::Range { .. } => {},
             },
             Node::Stmt(s) => match &s.kind {
-                StmtKind::Set { value, .. } | StmtKind::Expr(value) => push(Node::Expr(value)),
+                StmtKind::Set { value, .. } | StmtKind::Expr(value) | StmtKind::Fail(value) => push(Node::Expr(value)),
                 StmtKind::Let { ty,value,.. } => { if let Some(t)=ty { push(Node::Ty(t)); } push(Node::Expr(value)); },
                 StmtKind::Assign { target,value,.. } => { push(Node::Expr(target)); push(Node::Expr(value)); },
                 StmtKind::If { cond,then,els } => { push(Node::Expr(cond)); push(Node::Block(then)); if let Some(e)=els { match e.as_ref() { Else::If(s)=>push(Node::Stmt(s)), Else::Block(b)=>push(Node::Block(b)) } } },

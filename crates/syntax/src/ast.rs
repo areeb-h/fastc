@@ -39,7 +39,7 @@ pub struct FnDecl {
     pub name_span: Span,
     pub params: Vec<Param>,
     pub ret: Option<TypeExpr>,
-    /// `-> T ! E | F`: the errors it can fail with. Empty: inferred (`-> T !`).
+    /// `-> T fails E | F`: error types; an empty set means inferred `fails`.
     pub fails: Option<Fails>,
     pub body: FnBody,
     pub span: Span,
@@ -114,6 +114,8 @@ pub enum StmtKind {
     /// `(a, b) = value`: declares each name; the pattern can't fail.
     Destructure { pat: Pat, value: Expr },
     Return(Option<Expr>),
+    /// `fail value`: explicitly leave with a typed error.
+    Fail(Expr),
     /// `if let name = optional { … } else { … }`
     IfLet { name: String, name_span: Span, value: Expr, then: Block, els: Option<Block> },
     Break,
@@ -225,7 +227,7 @@ pub struct FieldPat {
     pub pat: Option<Pat>,
 }
 
-/// A call argument: `value`, `label: value`, or `...value` (spread).
+/// A call argument: `value`, `label: value`, `label:`, or `...value` (spread).
 #[derive(Clone, Debug)]
 pub struct Arg {
     pub label: Option<(String, Span)>,

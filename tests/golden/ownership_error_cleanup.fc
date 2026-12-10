@@ -1,16 +1,16 @@
 type Failure(reason: str)
 
-fn prepare(items: [str], fail: bool) -> [str] ! Failure {
+fn prepare(items: [str], should_fail: bool) -> [str] fails Failure {
     mut copy = items
     copy.push("temporary")
-    if fail {
-        return Failure(reason: "rejected")
+    if should_fail {
+        fail Failure(reason: "rejected")
     }
     copy
 }
 
-fn forward(items: [str], fail: bool) -> [str] ! Failure {
-    result = prepare(items, fail)?
+fn forward(items: [str], should_fail: bool) -> [str] fails Failure {
+    result = prepare(items, should_fail)?
     result
 }
 

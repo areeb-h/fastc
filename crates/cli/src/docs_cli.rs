@@ -121,7 +121,7 @@ fn simple_signatures(ty: &Ty) -> String {
                 return Some(format!(r#"{{"name":"take","parameters":"count: int","returns":"{}","mutable":false,"example":"x.take(1)"}}"#, ty.name()));
             }
             if *name == "to_str" && **elem == Ty::Fixed(Fixed::Byte) {
-                return Some(r#"{"name":"to_str","parameters":"","returns":"str ! InvalidUtf8","mutable":false,"example":"x.to_str()"}"#.into());
+                return Some(r#"{"name":"to_str","parameters":"","returns":"str fails InvalidUtf8","mutable":false,"example":"x.to_str()"}"#.into());
             }
             if let Some((parameters, returns, args)) = fastc_check::each_signature(name, elem) {
                 let constraints = match *name { "map" => "U must be a value type", "sort_by" => "K must be orderable", _ => "" };

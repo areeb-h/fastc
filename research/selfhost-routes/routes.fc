@@ -17,32 +17,32 @@ fn same_span(a: str, lo: int, hi: int, b: str, from: int, until: int) -> bool {
     return true
 }
 
-fn parse_route(path: str) -> [RouteSegment] ! RouteError {
+fn parse_route(path: str) -> [RouteSegment] fails RouteError {
     n = path.byte_count()
-    if n > 4096 { return Budget }
-    if n == 0 or path.byte_at(0).to(int) != 47 { return NotAbsolute }
+    if n > 4096 { fail Budget }
+    if n == 0 or path.byte_at(0).to(int) != 47 { fail NotAbsolute }
     mut segments: [RouteSegment] = []
     if n == 1 { return segments }
     mut start = 1
     while start <= n {
-        if segments.count() == 64 { return Budget }
+        if segments.count() == 64 { fail Budget }
         mut end = start
         while end < n and path.byte_at(end).to(int) != 47 { end += 1 }
-        if end == start { return EmptySegment }
+        if end == start { fail EmptySegment }
         parameter = path.byte_at(start).to(int) == 58
         if parameter {
-            if end == start + 1 or not identifier_start(path.byte_at(start + 1).to(int)) { return InvalidParameter }
+            if end == start + 1 or not identifier_start(path.byte_at(start + 1).to(int)) { fail InvalidParameter }
             for i in start + 2..end {
                 c = path.byte_at(i).to(int)
-                if not (identifier_start(c) or digit(c)) { return InvalidParameter }
+                if not (identifier_start(c) or digit(c)) { fail InvalidParameter }
             }
             for previous in segments {
-                if previous.parameter and same_span(path, previous.start, previous.end, path, start, end) { return DuplicateParameter }
+                if previous.parameter and same_span(path, previous.start, previous.end, path, start, end) { fail DuplicateParameter }
             }
         } else {
-            if same_span(path, start, end, ".", 0, 1) or same_span(path, start, end, "..", 0, 2) { return InvalidLiteral }
+            if same_span(path, start, end, ".", 0, 1) or same_span(path, start, end, "..", 0, 2) { fail InvalidLiteral }
             for i in start..end {
-                if not literal_byte(path.byte_at(i).to(int)) { return InvalidLiteral }
+                if not literal_byte(path.byte_at(i).to(int)) { fail InvalidLiteral }
             }
         }
         segments.push(RouteSegment(start: start, end: end, parameter: parameter))
@@ -62,7 +62,7 @@ fn overlaps_parsed(a: str, left: [RouteSegment], b: str, right: [RouteSegment]) 
     return true
 }
 
-fn overlaps(a: str, b: str) -> bool ! RouteError {
+fn overlaps(a: str, b: str) -> bool fails RouteError {
     left = parse_route(a)?
     right = parse_route(b)?
     return overlaps_parsed(a, left, b, right)

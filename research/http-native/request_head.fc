@@ -47,34 +47,34 @@ fn valid_path(src: [byte], start: int, end: int) -> bool {
     return true
 }
 
-fn line_end(src: [byte], start: int) -> int ! HeadError {
+fn line_end(src: [byte], start: int) -> int fails HeadError {
     mut pos = start
     while pos < src.count() {
         c = src[pos].to(int)
         if c == 13 {
-            if pos + 1 >= src.count() or src[pos + 1].to(int) != 10 { return MalformedHead }
+            if pos + 1 >= src.count() or src[pos + 1].to(int) != 10 { fail MalformedHead }
             return pos
         }
-        if c == 10 { return MalformedHead }
+        if c == 10 { fail MalformedHead }
         pos += 1
-        if pos - start > 8192 { return HeadLimit }
+        if pos - start > 8192 { fail HeadLimit }
     }
-    return MalformedHead
+    fail MalformedHead
 }
 
-fn parse_head(src: [byte]) -> Head ! HeadError {
+fn parse_head(src: [byte]) -> Head fails HeadError {
     n = src.count()
-    if n > 32768 { return HeadLimit }
+    if n > 32768 { fail HeadLimit }
     end = line_end(src, 0)?
     mut first = 0
     while first < end and src[first].to(int) != 32 { first += 1 }
     m = method_id(src, first)
-    if m == 0 { return UnsupportedHead }
+    if m == 0 { fail UnsupportedHead }
     start = first + 1
     mut stop = start
     while stop < end and src[stop].to(int) != 32 { stop += 1 }
-    if not valid_path(src, start, stop) { return UnsupportedHead }
-    if not equal_ascii(src, stop + 1, end, "HTTP/1.1", false) { return UnsupportedHead }
+    if not valid_path(src, start, stop) { fail UnsupportedHead }
+    if not equal_ascii(src, stop + 1, end, "HTTP/1.1", false) { fail UnsupportedHead }
 
     mut pos = end + 2
     mut fields = 0
@@ -85,54 +85,54 @@ fn parse_head(src: [byte]) -> Head ! HeadError {
     while pos < n {
         last = line_end(src, pos)?
         if last == pos {
-            if last + 2 != n { return MalformedHead }
-            if not host { return MissingHost }
-            if m == 8 and (not content_type or not length_seen) { return UnsupportedHead }
-            if (m == 1 or m == 2) and length != 0 { return UnsupportedHead }
+            if last + 2 != n { fail MalformedHead }
+            if not host { fail MissingHost }
+            if m == 8 and (not content_type or not length_seen) { fail UnsupportedHead }
+            if (m == 1 or m == 2) and length != 0 { fail UnsupportedHead }
             return Head(method: m, target_start: start, target_end: stop, content_length: length)
         }
         fields += 1
-        if fields > 64 { return HeadLimit }
+        if fields > 64 { fail HeadLimit }
         mut colon = pos
         while colon < last and src[colon].to(int) != 58 {
             c = src[colon].to(int)
             # Restricted header-name alphabet.
-            if not (alpha_num(c) or c == 45) { return MalformedHead }
+            if not (alpha_num(c) or c == 45) { fail MalformedHead }
             colon += 1
         }
-        if colon == pos or colon == last { return MalformedHead }
+        if colon == pos or colon == last { fail MalformedHead }
         mut value = colon + 1
         while value < last and src[value].to(int) == 32 { value += 1 }
         mut tail = last
         while tail > value and src[tail - 1].to(int) == 32 { tail -= 1 }
         for i in value..tail {
             c = src[i].to(int)
-            if c < 32 or c > 126 { return UnsupportedHead }
+            if c < 32 or c > 126 { fail UnsupportedHead }
         }
         if equal_ascii(src, pos, colon, "host", true) {
             # Loopback-only prototype authority policy, no general Host parser.
-            if host or not equal_ascii(src, value, tail, "localhost", true) { return UnsupportedHead }
+            if host or not equal_ascii(src, value, tail, "localhost", true) { fail UnsupportedHead }
             host = true
         } else if equal_ascii(src, pos, colon, "content-length", true) {
-            if length_seen or value == tail { return BadLength }
+            if length_seen or value == tail { fail BadLength }
             length_seen = true
             for i in value..tail {
                 digit = src[i].to(int) - 48
-                if digit < 0 or digit > 9 { return BadLength }
-                if length > (1048576 - digit) // 10 { return HeadLimit }
+                if digit < 0 or digit > 9 { fail BadLength }
+                if length > (1048576 - digit) // 10 { fail HeadLimit }
                 length = length * 10 + digit
             }
         } else if equal_ascii(src, pos, colon, "content-type", true) {
-            if content_type or not equal_ascii(src, value, tail, "application/json", true) { return UnsupportedHead }
+            if content_type or not equal_ascii(src, value, tail, "application/json", true) { fail UnsupportedHead }
             content_type = true
         } else {
             # Fail closed: no transfer coding, upgrades, Expect, or other
             # headers until their semantics are specified.
-            return UnsupportedHead
+            fail UnsupportedHead
         }
         pos = last + 2
     }
-    return MalformedHead
+    fail MalformedHead
 }
 
 fn main() {}

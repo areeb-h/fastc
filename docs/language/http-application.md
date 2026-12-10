@@ -10,7 +10,7 @@ functions. Start with explicit bindings, not handler-name conventions.
     import app.pages
     import app.config
 
-    fn main() -> ! {
+    fn main() fails {
         app = routes([
             get("/", pages.home),
             routes([

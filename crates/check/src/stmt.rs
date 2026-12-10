@@ -92,6 +92,11 @@ impl Checker<'_> {
             }
             StmtKind::For { pat, iter, body } => self.for_stmt(cx, pat, iter, body, line)?,
             StmtKind::Destructure { pat, value } => self.destructure(cx, pat, value, line)?,
+            StmtKind::Fail(_) if !cx.lambdas.is_empty() => {
+                self.err(s.span, "`fail` can't leave a lambda", "write a named function with a `fails` contract");
+                return None;
+            }
+            StmtKind::Fail(value) => self.failed(cx, value),
             StmtKind::Return(_) if !cx.lambdas.is_empty() => {
                 self.err(s.span, "`return` can't leave a lambda", "a lambda gives its body's value; for more, write a named function");
                 return None;
@@ -224,7 +229,7 @@ fn root_span(e: &Expr) -> Span {
 /// Does every path through these statements end in `return`?
 pub(crate) fn block_returns(stmts: &[Stmt]) -> bool {
     match stmts.last().map(|s| &s.kind) {
-        Some(StmtKind::Return(_)) => true,
+        Some(StmtKind::Return(_) | StmtKind::Fail(_)) => true,
         Some(StmtKind::IfLet { then, els: Some(els), .. }) => block_returns(&then.stmts) && block_returns(&els.stmts),
         // Every arm returns; the checker makes sure the arms cover every value.
         Some(StmtKind::Expr(Expr { kind: ExprKind::Match { arms, .. }, .. })) => {

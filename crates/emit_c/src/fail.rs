@@ -1,4 +1,4 @@
-//! `T?` and `T ! E`: `?`, `catch`, `if let`, returning errors.
+//! `T?` and `T fails E`: `?`, `catch`, `if let`, returning errors.
 //!
 //! A function that can fail returns a result struct (tag 0: ok). Raising
 //! an error starts the error-return trace and each `?` that passes it on
@@ -176,7 +176,8 @@ impl Gen<'_> {
         let o = self.take(v, &value.ty);
         let t = self.tmp();
         self.line(format!("{} {t} = {o};", self.ctype(&value.ty)));
-        self.leave_with_error(&t, std::slice::from_ref(&value.ty), true);
+        let from = match &value.ty { Ty::Errs(errors) => errors.as_slice(), _ => std::slice::from_ref(&value.ty) };
+        self.leave_with_error(&t, from, true);
         self.frames.pop();
     }
 

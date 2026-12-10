@@ -30,7 +30,7 @@ pub enum StrPiece {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kw {
-    Fn, Type, Mut, If, Then, Else, Match, Catch, None, While, For, In, Return, Break, Continue, True, False, And, Or, Not,
+    Fn, Type, Mut, If, Then, Else, Match, Catch, None, While, For, In, Return, Fail, Break, Continue, True, False, And, Or, Not,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +64,7 @@ pub fn keyword(s: &str) -> Option<Kw> {
         "for" => Kw::For,
         "in" => Kw::In,
         "return" => Kw::Return,
+        "fail" => Kw::Fail,
         "break" => Kw::Break,
         "continue" => Kw::Continue,
         "true" => Kw::True,

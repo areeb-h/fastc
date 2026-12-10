@@ -70,7 +70,7 @@
     "to_str": {
       "mutable": false,
       "parameters": "",
-      "returns": "str ! InvalidUtf8"
+      "returns": "str fails InvalidUtf8"
     }
   },
   "[float]": {

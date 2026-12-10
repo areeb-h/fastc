@@ -3,7 +3,7 @@
 
 type Missing(key: str)
 
-fn get(keys: [str], key: str) -> int ! Missing {
+fn get(keys: [str], key: str) -> int fails Missing {
     for i in 0..keys.count() {
         if keys[i] == key {
             return i
@@ -12,11 +12,11 @@ fn get(keys: [str], key: str) -> int ! Missing {
     Missing(key: key)
 }
 
-fn both(keys: [str], a: str, b: str) -> int ! Missing {
+fn both(keys: [str], a: str, b: str) -> int fails Missing {
     get(keys, a)? + get(keys, b)?
 }
 
-fn main() -> ! Missing {
+fn main() fails Missing {
     keys = ["x", "y", "z"]
     print(both(keys, "y", "z")?)
     print(both(keys, "x", "w")?)

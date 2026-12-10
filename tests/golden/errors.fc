@@ -4,20 +4,20 @@ type ParseError(line: int, text: str)
 type TooBig(value: int, limit: int)
 type Io = NotFound(path: str) | Denied
 
-fn parse(line: int, text: str) -> int ! ParseError {
-    n = text.to_int() catch return ParseError(line: line, text: text)
+fn parse(line: int, text: str) -> int fails ParseError {
+    n = text.to_int() catch fail ParseError(line: line, text: text)
     n
 }
 
-fn limited(n: int, limit: int) -> int ! TooBig {
+fn limited(n: int, limit: int) -> int fails TooBig {
     if n > limit {
-        return TooBig(value: n, limit: limit)
+        fail TooBig(value: n, limit: limit)
     }
     n
 }
 
 # The errors are inferred: ParseError | TooBig.
-fn total(lines: [str]) -> int ! {
+fn total(lines: [str]) -> int fails {
     mut sum = 0
     for i in 0..lines.count() {
         sum += limited(parse(i + 1, lines[i])?, 100)?
@@ -25,18 +25,18 @@ fn total(lines: [str]) -> int ! {
     sum
 }
 
-fn open(path: str) -> str ! Io {
+fn open(path: str) -> str fails Io {
     if path == "" {
-        return NotFound(path: "(empty)")
+        fail NotFound(path: "(empty)")
     }
     if path.count() > 8 {
-        return Denied
+        fail Denied
     }
     "data of {path}"
 }
 
 # Declared explicitly, so callers see the set at a glance.
-fn load(path: str) -> int ! Io | ParseError | TooBig {
+fn load(path: str) -> int fails Io | ParseError | TooBig {
     text = open(path)?
     total([text])?
 }
@@ -49,7 +49,7 @@ fn explain(lines: [str]) -> str {
     "total {n}"
 }
 
-fn check(path: str) -> ! Io {
+fn check(path: str)  fails Io {
     _ = open(path)?
 }
 

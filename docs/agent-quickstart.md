@@ -69,8 +69,19 @@ Symbol responses now include a status and, for checked source, a revision of the
 ## Built-in API discovery (experimental)
 Use `fastc docs map --json` for method names and `fastc docs map --json --signatures` for concrete signatures on a `{str: int}` map. The latter derives types from the checker's shared map signature resolver and has checker regression fixtures. Other receivers have partial signature coverage.
 
-Non-map receivers also accept `--signatures`. Numeric and string queries retain their existing subset labels. Array queries report `registered_method_names`: every method in the selected receiver's registry has a signature, including `take(count: int)` and `[byte].to_str() -> str ! InvalidUtf8`. Higher-order types are symbolic; this is not a complete language API inventory. The two special signatures are checker-tested projections, not shared type resolvers.
+Non-map receivers also accept `--signatures`. Numeric and string queries retain their existing subset labels. Array queries report `registered_method_names`: every method in the selected receiver's registry has a signature, including `take(count: int)` and `[byte].to_str() -> str fails InvalidUtf8`. Higher-order types are symbolic; this is not a complete language API inventory. The two special signatures are checker-tested projections, not shared type resolvers.
 
 Text signature parameter names describe their roles (for example `needle`, `start`, `old`, `new`, `separator`); these are documentation labels, not named-call syntax.
 
 SL1.1 (implementation pending validation): float methods `round`, `floor`, `ceil`, `trunc` return float; round ties away from zero, floor toward negative infinity, ceil toward positive infinity, trunc toward zero. Native C math lowering; no new heap allocation. Discover with `fastc docs float --json --signatures`; runnable example `fastc examples rounding`. No syntax change, editor grammar and formatter unaffected. Repository-wide claim audit and performance validation pending.
+
+## SC1 typed failure and named constructor shorthand
+
+Use `fn parse(text: str) -> int fails ParseError` for an explicit error set, or
+bare `fails` to infer it. Unit-returning functions use `fn work() fails Error`.
+Use `fail ParseError(text:)` to leave with a typed error; `catch fail Error(...)`
+and `catch error => fail error` are jump handlers. `name:` in a named record
+constructor means `name: name`; the local must exist and have the field type.
+These lower to the existing typed HIR and native ownership machinery. Legacy
+`!` and implicit error returns remain accepted only while SC1 source migration
+is in progress. Other SC1 syntax proposals are not implied by this checkpoint.

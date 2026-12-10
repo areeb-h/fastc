@@ -28,7 +28,7 @@ impl Parser {
             _ => None,
         };
         let handler = match self.peek() {
-            Tok::Kw(Kw::Return | Kw::Break | Kw::Continue) => Handler::Jump(self.stmt()?),
+            Tok::Kw(Kw::Return | Kw::Fail | Kw::Break | Kw::Continue) => Handler::Jump(self.stmt()?),
             _ => Handler::Value(self.expr_bp(0)?),
         };
         let span = e.span.to(self.prev_span());
@@ -229,7 +229,10 @@ impl Parser {
                 }
                 _ => None,
             };
-            let value = self.expr()?;
+            let value = if matches!(self.peek(), Tok::Sym(Sym::Comma | Sym::RParen)) {
+                if let Some((name, span)) = &label { Expr { kind: ExprKind::Name(name.clone()), span: *span } }
+                else { self.expr()? }
+            } else { self.expr()? };
             args.push(Arg { label, spread, value });
             if !self.eat_sym(Sym::Comma) {
                 break;

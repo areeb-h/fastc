@@ -96,6 +96,13 @@ impl Parser {
                 let body = self.loop_body()?;
                 StmtKind::For { pat, iter, body }
             }
+            Tok::Kw(Kw::Fail) => {
+                self.bump();
+                if matches!(self.peek(), Tok::Newline | Tok::Sym(Sym::RBrace) | Tok::Kw(Kw::Else) | Tok::Eof) {
+                    return self.error(start, "`fail` needs an error value", "write `fail ErrorType(...)`");
+                }
+                StmtKind::Fail(self.expr()?)
+            }
             Tok::Kw(Kw::Return) => {
                 self.bump();
                 if matches!(self.peek(), Tok::Newline | Tok::Sym(Sym::RBrace) | Tok::Kw(Kw::Else) | Tok::Eof) {

@@ -1,10 +1,10 @@
 # Bytes that aren't UTF-8 are an error whose trace starts at `to_str`.
-fn decode(raw: [byte]) -> str ! InvalidUtf8 {
+fn decode(raw: [byte]) -> str fails InvalidUtf8 {
     text = raw.to_str()?
     text
 }
 
-fn main() -> ! InvalidUtf8 {
+fn main() fails InvalidUtf8 {
     print(decode([111, 107])?)
     print(decode([111, 0xFF, 107])?)
     print("not reached")
