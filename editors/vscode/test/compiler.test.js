@@ -1,0 +1,10 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('path');
+const {resolveCompiler} = require('../compiler');
+const root = path.resolve('workspace');
+test('workspace debug preferred', () => assert.equal(resolveCompiler('auto', root, 'linux', () => true), path.join(root,'target','debug','fastc')));
+test('release fallback', () => assert.equal(resolveCompiler('auto', root, 'linux', p => p.includes('release')), path.join(root,'target','release','fastc')));
+test('explicit override', () => assert.equal(resolveCompiler('/custom/fastc', root, 'linux', () => true), '/custom/fastc'));
+test('PATH fallback', () => assert.equal(resolveCompiler('auto', root, 'linux', () => false), 'fastc'));
+test('Windows executable', () => assert.equal(resolveCompiler('auto', root, 'win32', () => true), path.join(root,'target','debug','fastc.exe')));

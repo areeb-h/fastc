@@ -1,4 +1,5 @@
 const vscode = require('vscode');
+const {compilerFor} = require('./compiler');
 const path = require('path');
 const fs = require('fs/promises');
 const os = require('os');
@@ -7,12 +8,29 @@ const {promisify} = require('util');
 const exec = promisify(execFile);
 function activate(context) {
     require('./diagnostics').register(context, vscode);
+    const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 50);
+    status.command = 'fastc.showCompiler';
+    function refresh() {
+        const doc = vscode.window.activeTextEditor?.document;
+        if (!doc || doc.languageId !== 'fastc' || !vscode.workspace.isTrusted) { status.hide(); return; }
+        status.text = '$(terminal) Fastc';
+        status.tooltip = 'Compiler: ' + compilerFor(vscode, doc.uri);
+        status.show();
+    }
+    context.subscriptions.push(status, vscode.window.onDidChangeActiveTextEditor(refresh),
+        vscode.workspace.onDidChangeConfiguration(refresh),
+        vscode.commands.registerCommand('fastc.showCompiler', () => {
+            const doc = vscode.window.activeTextEditor?.document;
+            if (doc?.languageId === 'fastc' && vscode.workspace.isTrusted)
+                vscode.window.showInformationMessage('Fastc compiler: ' + compilerFor(vscode, doc.uri));
+        }));
+    refresh();
     context.subscriptions.push(vscode.languages.registerDocumentFormattingEditProvider('fastc', {
         async provideDocumentFormattingEdits(document, options, token) {
             if (!vscode.workspace.isTrusted || token.isCancellationRequested) return [];
             const original = document.getText();
             const version = document.version;
-            const compiler = vscode.workspace.getConfiguration('fastc', document.uri).get('compilerPath', 'fastc');
+            const compiler = compilerFor(vscode, document.uri);
             const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'fastc-format-'));
             try {
                 const file = path.join(dir, 'format.fc');
@@ -39,7 +57,7 @@ function activate(context) {
         }
         if (editor.document.isDirty && !(await editor.document.save())) return;
         const file = editor.document.uri.fsPath;
-        const compiler = vscode.workspace.getConfiguration('fastc', editor.document.uri).get('compilerPath', 'fastc');
+        const compiler = compilerFor(vscode, editor.document.uri);
         const task = new vscode.Task({type:'fastc', action}, vscode.workspace.getWorkspaceFolder(editor.document.uri) || vscode.TaskScope.Workspace,
             action + ' ' + path.basename(file), 'Fastc',
             new vscode.ProcessExecution(compiler, [action, file], {cwd:path.dirname(file)}));

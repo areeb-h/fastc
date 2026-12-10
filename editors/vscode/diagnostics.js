@@ -1,4 +1,5 @@
 const path = require('path');
+const {compilerFor} = require('./compiler');
 const {execFile} = require('child_process');
 
 function column(text, col) {
@@ -25,7 +26,8 @@ function register(context, vscode) {
         const file = doc.uri.fsPath;
         const version = doc.version;
         const key = doc.uri.toString();
-        const job = execFile(config.get('compilerPath', 'fastc'), ['check', file, '--json-v1'],
+        const compiler = compilerFor(vscode, doc.uri);
+        const job = execFile(compiler, ['check', file, '--json-v1'],
             {cwd:path.dirname(file), timeout:10000, maxBuffer:2*1024*1024, windowsHide:true},
             (error, stdout) => {
                 if (pending.get(key) !== job) return;
@@ -49,7 +51,7 @@ function register(context, vscode) {
                     }
                     collection.set(doc.uri,items);
                 } catch (e) {
-                    output.appendLine(file+': '+(error ? error.message : e.message));
+                    output.appendLine(compiler+' | '+file+': '+(error ? error.message : e.message));
                 }
             });
         pending.set(key,job);
@@ -58,6 +60,7 @@ function register(context, vscode) {
         vscode.workspace.onDidOpenTextDocument(check),
         vscode.workspace.onDidChangeTextDocument(e => { if(e.contentChanges.length) cancel(e.document); }),
         vscode.workspace.onDidCloseTextDocument(cancel),
+        vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('fastc')) for (const doc of vscode.workspace.textDocuments) check(doc); }),
         {dispose(){for(const job of pending.values()) job.kill();pending.clear();}});
     for(const doc of vscode.workspace.textDocuments) check(doc);
 }

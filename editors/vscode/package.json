@@ -2,7 +2,7 @@
   "name": "fastc-language",
   "displayName": "Fastc",
   "description": "Language support for Fastc",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "publisher": "areeb-h",
   "engines": {
     "vscode": "^1.90.0"
@@ -49,6 +49,10 @@
         "command": "fastc.check",
         "title": "Fastc: Check Current File",
         "icon": "$(check)"
+      },
+      {
+        "command": "fastc.showCompiler",
+        "title": "Fastc: Show Active Compiler"
       }
     ],
     "configuration": {
@@ -56,8 +60,8 @@
       "properties": {
         "fastc.compilerPath": {
           "type": "string",
-          "default": "fastc",
-          "description": "Path to the Fastc compiler."
+          "default": "auto",
+          "description": "Compiler path, or auto to prefer workspace target/debug then target/release before PATH."
         },
         "fastc.checkOnSave": {
           "type": "boolean",
