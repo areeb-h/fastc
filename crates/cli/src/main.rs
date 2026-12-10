@@ -13,6 +13,8 @@ mod protocol_json;
 mod protocol_rpc;
 mod protocol_lifecycle;
 mod lsp_cli;
+#[cfg(test)]
+mod lsp_position;
 mod docs_cli;
 mod executable_cache;
 #[cfg(test)]
