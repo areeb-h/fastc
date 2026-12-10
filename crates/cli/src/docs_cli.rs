@@ -17,6 +17,23 @@ fn receiver(name: &str) -> Option<Ty> {
     })
 }
 
+fn signature_coverage(ty: &Ty) -> &'static str {
+    match ty {
+        Ty::Array(_) => "registered_method_names",
+        Ty::Str => "simple_text_and_mutation_subset",
+        _ => "zero_argument_builtin_subset",
+    }
+}
+
+#[test]
+fn signature_coverage_preserves_receiver_contract() {
+    for name in ["array", "[int]", "[float]", "[str]", "[byte]"] {
+        assert_eq!(signature_coverage(&receiver(name).unwrap()), "registered_method_names");
+    }
+    assert_eq!(signature_coverage(&Ty::Str), "simple_text_and_mutation_subset");
+    assert_eq!(signature_coverage(&Ty::Float), "zero_argument_builtin_subset");
+}
+
 pub fn run(args: &[String]) -> i32 {
     if matches!(args, [name, flag, detail] if name == "map" && flag == "--json" && detail == "--signatures") {
         println!("{}", map_signatures());
@@ -26,7 +43,7 @@ pub fn run(args: &[String]) -> i32 {
         if flag == "--json" && detail == "--signatures" {
             if let Some(ty) = receiver(name) {
                 let methods = simple_signatures(&ty);
-                let coverage = if matches!(&ty, Ty::Array(_)) { "registered_method_names" } else if name == "[str]" { "simple_text_mutation_and_higher_order_subset" } else if matches!(&ty, Ty::Str) { "simple_text_and_mutation_subset" } else if matches!(&ty, Ty::Array(_)) { "simple_mutation_and_higher_order_subset" } else { "zero_argument_builtin_subset" };
+                let coverage = signature_coverage(&ty);
                 println!(r#"{{"schema":"fastc.docs.signatures.v1","status":"ok","receiver":"{name}","coverage":"{coverage}","methods":[{methods}]}}"#);
                 return 0;
             }
