@@ -101,7 +101,7 @@ pub fn load_overlays(root: &Path, entry: &Path, limits: LoadLimits,
     load_inner(&root, entry, limits, None, &overlays)
 }
 
-fn resolve_source(root: &Path, entry: &Path, allow_missing: bool) -> Result<PathBuf, LoadError> {
+pub fn resolve_source(root: &Path, entry: &Path, allow_missing: bool) -> Result<PathBuf, LoadError> {
     let requested = root.join(entry);
     let entry = match canonical(&requested) {
         Ok(path) => path,
