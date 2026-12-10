@@ -30,6 +30,9 @@ def main():
         ("match_block", "type Decision = Approved(amount: int) | Rejected\nfn process(d: Decision) {\nmatch d {\nApproved(amount) => { print(amount) }\nRejected => { print(0) }\n}\n}\nfn main() { process(Approved(42))\nprocess(Rejected) }\n", "42\n0\n", False),
         ("if_let", "fn process(x: int?) {\nif let v = x { print(v) } else { print(0) }\n}\nfn main() { process(42)\nprocess(none) }\n", "42\n0\n", False),
         ("match_managed", "fn process(x: bool) {\nmatch x {\ntrue => { print(1, 2) }\nfalse => { print(0) }\n}\n}\nfn main() { process(true) }\n", "1 2\n", True),
+        ("field_mutation", "type Account(balance: int, transactions: int)\nfn main() {\nmut a = Account(100000, 0)\na.balance += 50000\na.transactions += 1\na.balance -= 25000\nprint(a.balance)\nprint(a.transactions)\n}\n", "125000\n1\n", False),
+        ("nested_mutation", "type Point(x: int, y: int)\ntype Pair(a: Point, b: Point)\nfn main() {\nmut p = Pair(Point(10, 20), Point(12, 30))\nq = p\np.a.x = 42\nprint(p.a.x)\nprint(q.a.x)\n}\n", "42\n10\n", False),
+        ("array_mutation", "fn main() {\nmut a = [1, 2]\na[0] = 42\nprint(a[0])\n}\n", "42\n", True),
         ("format", "fn main() { print(1, 2) }\n", "1 2\n", True),
         ("array", "fn main() { print([1, 2].count()) }\n", "2\n", True),
     ]
