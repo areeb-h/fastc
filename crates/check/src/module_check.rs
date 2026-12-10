@@ -16,6 +16,15 @@ fn error(module: usize, span: Span, message: impl Into<String>) -> Vec<ModuleDia
 
 /// Restricted initial checker API. Unsupported module features fail closed.
 pub fn check_modules(graph: &LoadedGraph) -> Result<HProgram, Vec<ModuleDiagnostic>> {
+    check_graph(graph, true)
+}
+
+/// Validate a reusable module graph without producing an executable HIR.
+pub fn validate_modules(graph: &LoadedGraph) -> Result<(), Vec<ModuleDiagnostic>> {
+    check_graph(graph, false).map(|_| ())
+}
+
+fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<ModuleDiagnostic>> {
     if graph.modules.is_empty() {
         return Err(error(0, Span::default(), "empty module graph"));
     }
@@ -147,14 +156,14 @@ pub fn check_modules(graph: &LoadedGraph) -> Result<HProgram, Vec<ModuleDiagnost
             i
         }
         None => {
-            c.err(Span::default(), "entry module has no main function", "");
+            if require_main { c.err(Span::default(), "entry module has no main function", ""); }
             0
         }
     };
     if c.diags.is_empty() {
         // Unique internal names for native emission; call indices remain unchanged.
         for (i, f) in fns.iter_mut().enumerate() {
-            if i != main {
+            if !require_main || i != main {
                 let (module, _) = declarations[i];
                 // Injective encoding of the canonical module path. Unlike a
                 // dense graph index, this survives unrelated declaration edits.
