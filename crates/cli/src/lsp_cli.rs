@@ -1,4 +1,4 @@
-//! Native stdio LSP transport. No semantic capabilities until implemented.
+//! Native stdio LSP transport.
 use std::io::{self, BufRead, Write};
 use super::protocol_frame::{read_frame, write_frame};
 use super::protocol_json::encode;
@@ -14,6 +14,13 @@ fn serve(input: &mut impl BufRead, output: &mut impl Write) -> io::Result<i32> {
         match state.dispatch(&body, BODY_LIMIT, NODE_LIMIT) {
             Action::Exit(code) => return Ok(code),
             Action::Continue(None) => {}
+            Action::Publish(messages) => {
+                for message in messages {
+                    let body = encode(&message, BODY_LIMIT, NODE_LIMIT)
+                        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "notification budget"))?;
+                    write_frame(output, &body, BODY_LIMIT)?;
+                }
+            }
             Action::Continue(Some(reply)) => {
                 let body = encode(&reply, BODY_LIMIT, NODE_LIMIT)
                     .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "response budget"))?;
