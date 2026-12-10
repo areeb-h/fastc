@@ -5,6 +5,7 @@ fn scalar(t: &Ty) -> bool {
     match t {
         Ty::Int | Ty::Fixed(_) | Ty::Float | Ty::Bool | Ty::Unit => true,
         Ty::Tuple(items) => items.iter().all(scalar),
+        Ty::Opt(inner) => scalar(inner),
         Ty::Record(r) => !r.drop,
         _ => false,
     }
@@ -14,7 +15,8 @@ fn expr(e: &HExpr, calls: &mut Vec<usize>) -> bool {
     if !scalar(&e.ty) { return false; }
     use HExprKind::*;
     match &e.kind {
-        Int(_) | Float(_) | Bool(_) | Local(_) => true,
+        Int(_) | Float(_) | Bool(_) | Local(_) | None => true,
+        Some(value) => expr(value, calls),
         IntNeg(x) | FloatNeg(x) | BitNot(x) | Not(x) => expr(x, calls),
         Arith(_, a, b) | And(a, b) | Or(a, b) => expr(a, calls) && expr(b, calls),
         Cmp(_, a, b) => matches!(a.ty, Ty::Int | Ty::Fixed(_) | Ty::Float | Ty::Bool)
