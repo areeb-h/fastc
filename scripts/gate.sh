@@ -27,6 +27,7 @@ api_compatibility() {
     cargo build --quiet -p fastc
     python3 scripts/test-api-compat.py
     python3 scripts/api-compat.py
+    python3 scripts/test-cpu-cache.py
 }
 
 if [[ $profile == dev ]]; then
