@@ -15,7 +15,6 @@ pub enum RpcError {
     InvalidParams,
     MethodNotFound,
     ParseError,
-    InternalError,
     ServerNotInitialized,
 }
 
@@ -27,7 +26,6 @@ impl RpcError {
             Self::InvalidRequest => (-32600, "Invalid Request"),
             Self::MethodNotFound => (-32601, "Method not found"),
             Self::InvalidParams => (-32602, "Invalid params"),
-            Self::InternalError => (-32603, "Internal error"),
         }
     }
 }
@@ -116,7 +114,6 @@ mod tests {
             (RpcError::InvalidRequest, -32600, "Invalid Request"),
             (RpcError::MethodNotFound, -32601, "Method not found"),
             (RpcError::InvalidParams, -32602, "Invalid params"),
-            (RpcError::InternalError, -32603, "Internal error"),
         ] {
             assert_eq!(error_response(Json::Null, error), json(&format!(
                 r#"{{"jsonrpc":"2.0","id":null,"error":{{"code":{code},"message":"{message}"}}}}"#)));
