@@ -1,13 +1,11 @@
 //! The formatter.
 //!
-//! Token-preserving by construction: it only changes whitespace at the start
-//! and end of lines and collapses runs of blank lines. It never joins or
-//! splits lines and has no options. It works on files
-//! that don't parse. Property: `lex(format(s)) == lex(s)` (see tests).
+//! Indentation and conservative token-gap spacing. Never splits lines.
+//! Spacing is accepted only when re-lexing preserves every token spelling.
 
 use crate::lexer::{lex, Sym, Tok};
 
-pub fn format(src: &str) -> String {
+fn indent(src: &str) -> String {
     let (toks, _) = lex(src, 0);
 
     // For every line: its indent level, and whether it sits inside a raw
@@ -119,4 +117,79 @@ pub fn format(src: &str) -> String {
         out.push('\n');
     }
     out
+}
+
+pub fn format(src: &str) -> String {
+    let (tokens, errors) = lex(src, 0);
+    if !errors.is_empty() {
+        return src.to_owned();
+    }
+    let mut out = String::with_capacity(src.len());
+    let mut cursor = 0;
+    for pair in tokens.windows(2) {
+        let (a, b) = (&pair[0], &pair[1]);
+        let start = a.span.end as usize;
+        let end = b.span.start as usize;
+        if start > end || start < cursor || end > src.len() {
+            continue;
+        }
+        let gap = &src[start..end];
+        if !gap.bytes().all(|c| matches!(c, b' ' | b'\t')) {
+            continue;
+        }
+        if matches!(a.tok, Tok::Newline | Tok::Eof) || matches!(b.tok, Tok::Newline | Tok::Eof) {
+            continue;
+        }
+        let space = if matches!(b.tok, Tok::Sym(Sym::Comma | Sym::Colon | Sym::RParen | Sym::RBracket | Sym::Dot))
+            || matches!(a.tok, Tok::Sym(Sym::LParen | Sym::LBracket | Sym::Dot)) {
+            Some("")
+        } else if matches!(a.tok, Tok::Sym(Sym::Comma | Sym::Colon))
+            || matches!(a.tok, Tok::Sym(Sym::Eq | Sym::EqEq | Sym::NotEq | Sym::Arrow | Sym::FatArrow | Sym::PlusEq | Sym::MinusEq))
+            || matches!(b.tok, Tok::Sym(Sym::Eq | Sym::EqEq | Sym::NotEq | Sym::Arrow | Sym::FatArrow | Sym::PlusEq | Sym::MinusEq)) {
+            Some(" ")
+        } else {
+            None
+        };
+        if let Some(space) = space {
+            out.push_str(&src[cursor..start]);
+            out.push_str(space);
+            cursor = end;
+        }
+    }
+    out.push_str(&src[cursor..]);
+    let candidate = indent(&out);
+    let (after, errors) = lex(&candidate, 0);
+    let spellings = |source: &str, ts: &[crate::lexer::Token]| {
+        ts.iter().map(|t| {
+            if matches!(t.tok, Tok::Newline | Tok::Eof) {
+                format!("{:?}", t.tok)
+            } else {
+                source[t.span.start as usize..t.span.end as usize].to_owned()
+            }
+        }).collect::<Vec<_>>()
+    };
+    if errors.is_empty() && spellings(src, &tokens) == spellings(&candidate, &after) {
+        candidate
+    } else {
+        src.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod spacing_tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_safe_gaps_and_preserves_literals() {
+        let source = "type Expense(category:str,amount:int)\nfn main() {\nx=Expense(\"a,b\",25) # keep\nprint(x.amount)\n}\n";
+        let expected = "type Expense(category: str, amount: int)\nfn main() {\n    x = Expense(\"a,b\", 25) # keep\n    print(x.amount)\n}\n";
+        assert_eq!(format(source), expected);
+        assert_eq!(format(expected), expected);
+    }
+
+    #[test]
+    fn leaves_lexically_invalid_source_untouched() {
+        let source = "fn main() { x = 1 && 2 }";
+        assert_eq!(format(source), source);
+    }
 }
