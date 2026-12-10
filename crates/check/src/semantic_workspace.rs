@@ -10,6 +10,17 @@ pub struct SemanticWorkspace {
     environment: Vec<u8>,
 }
 
+/// A capture bound to the document generation that supplied its overlays.
+pub struct DocumentRevision {
+    generation: u64,
+    revision: SemanticRevision,
+}
+
+impl DocumentRevision {
+    pub fn generation(&self) -> u64 { self.generation }
+    pub fn revision(&self) -> &SemanticRevision { &self.revision }
+}
+
 pub struct SemanticRevision {
     graph: LoadedGraph,
     identity: Vec<u8>,
@@ -32,6 +43,12 @@ impl SemanticWorkspace {
             return Err(CaptureError::Load(LoadError::NotFile(root)));
         }
         Ok(Self { root, limits, environment: environment.to_vec() })
+    }
+
+    pub fn capture_documents(&self, entry: &Path, documents: &Documents)
+        -> Result<DocumentRevision, CaptureError> {
+        Ok(DocumentRevision { generation: documents.generation(),
+            revision: self.capture(entry, documents.sources())? })
     }
 
     pub fn capture(&self, entry: &Path, overlays: &BTreeMap<PathBuf, String>)
@@ -175,6 +192,50 @@ mod tests {
         assert_eq!(docs.bytes(), 0);
         assert_eq!(docs.version(&path), None);
         docs.open("b.fc".into(), 1, "1234".into()).unwrap();
+    }
+
+    #[test]
+    fn disk_and_overlay_revisions_agree() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let root = loop {
+            let path = std::env::temp_dir().join(format!("fastc-semantic-parity-{}-{}",
+                std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+            match std::fs::create_dir(&path) {
+                Ok(()) => break path,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => panic!("fixture: {e}"),
+            }
+        };
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+        }
+        let _cleanup = Cleanup(root.clone());
+        let entry = Path::new("main.fc");
+        let source = "import helper\n";
+        let helper = "export fn value() -> int = 1\n";
+        std::fs::write(root.join(entry), source).unwrap();
+        std::fs::write(root.join("helper.fc"), helper).unwrap();
+        let workspace = SemanticWorkspace::new(&root, LoadLimits {
+            graph: GraphLimits { nodes: 4, edges: 4, depth: 4 },
+            source_bytes: 4096,
+        }, b"parity-v1").unwrap();
+        let disk = workspace.capture(entry, &BTreeMap::new()).unwrap();
+        let mut docs = Documents::new(4, 4096);
+        docs.open(entry.into(), 1, source.into()).unwrap();
+        docs.open("helper.fc".into(), 1, helper.into()).unwrap();
+        let captured = workspace.capture_documents(entry, &docs).unwrap();
+        assert_eq!(disk.identity(), captured.revision().identity());
+        assert!(disk.validate().is_ok());
+        assert!(captured.revision().validate().is_ok());
+        docs.replace(Path::new("helper.fc"), 2,
+            "export fn value() -> int = true\n".into()).unwrap();
+        let invalid = workspace.capture_documents(entry, &docs).unwrap();
+        assert_ne!(captured.generation(), invalid.generation());
+        assert!(invalid.revision().validate().is_err());
+        assert!(captured.revision().validate().is_ok());
+        assert_eq!(std::fs::read_to_string(root.join("helper.fc")).unwrap(), helper);
     }
 
     #[test]
