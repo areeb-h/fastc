@@ -4,7 +4,8 @@ use fastc_check::hir::*;
 fn scalar(t: &Ty) -> bool {
     match t {
         Ty::Int | Ty::Fixed(_) | Ty::Float | Ty::Bool | Ty::Unit => true,
-        Ty::Tuple(items) => items.iter().all(scalar),
+        Ty::Tuple(items) | Ty::Errs(items) => items.iter().all(scalar),
+        Ty::Fail(ok, errs) => scalar(ok) && errs.iter().all(scalar),
         Ty::Opt(inner) => scalar(inner),
         Ty::Record(r) | Ty::Sum(r) => !r.drop,
         _ => false,
@@ -47,8 +48,8 @@ fn expr(e: &HExpr, calls: &mut Vec<usize>) -> bool {
                     HArmBody::Block(body) => block(body, calls),
                 }
         }),
-        Try(value) => matches!(value.ty, Ty::Opt(_)) && expr(value, calls),
-        Catch { value, handler, .. } => matches!(value.ty, Ty::Opt(_)) && expr(value, calls)
+        Try(value) => matches!(value.ty, Ty::Opt(_) | Ty::Fail(..)) && expr(value, calls),
+        Catch { value, handler, .. } => matches!(value.ty, Ty::Opt(_) | Ty::Fail(..)) && expr(value, calls)
             && match handler.as_ref() {
                 HHandler::Value(e) => expr(e, calls),
                 HHandler::Jump(s) => stmt(s, calls),
@@ -83,6 +84,7 @@ fn stmt(s: &HStmt, calls: &mut Vec<usize>) -> bool {
             && els.as_ref().is_none_or(|b| block(b, calls)),
         While { cond, body } => expr(cond, calls) && block(body, calls),
         ForRange { start, end, body, .. } => expr(start, calls) && expr(end, calls) && block(body, calls),
+        Raise(value) => expr(value, calls),
         Return(value) => value.as_ref().is_none_or(|e| expr(e, calls)),
         Seq(stmts) => stmts.iter().all(|s| stmt(s, calls)),
         Break | Continue => true,
@@ -101,7 +103,8 @@ pub(super) fn heap_free(p: &HProgram) -> bool {
         let Some(f) = p.fns.get(index) else { return false; };
         if seen[index] { continue; }
         seen[index] = true;
-        if f.is_generic() || f.errs.is_some() || !scalar(&f.ret)
+        if f.is_generic() || (index == p.main && f.errs.is_some())
+            || f.errs.as_ref().is_some_and(|errs| !errs.iter().all(scalar)) || !scalar(&f.ret)
             || !f.locals.iter().all(|l| scalar(&l.ty)) || !block(&f.body, &mut pending) {
             return false;
         }
