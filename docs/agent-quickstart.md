@@ -60,3 +60,6 @@ Generated programs can have side effects; inspect source before running.
 
 ## Offline examples
 Run `fastc examples` to list names. Run `fastc examples expense-report` to print source, or redirect it into a new file and check it. Examples are embedded from the repository at build time.
+
+## Semantic inspection (experimental)
+Use `fastc symbols app.fc --json` for checked declarations, or append `--locals` for inferred local types, mutability and binding kinds. Standalone valid files only. Local IDs are function-local HIR indices, not stable across edits; the output is not a lexical scope map and may include compiler-generated bindings. On failure use `fastc check app.fc --json-v1` for structured diagnostics.

@@ -53,7 +53,8 @@
     "symbols": {
       "args": [
         "file",
-        "--json"
+        "--json",
+        "--locals (optional)"
       ],
       "status": "experimental",
       "scope": "checked standalone files"
