@@ -95,3 +95,11 @@ semantics, early returns, graph liveness and recursive child-frame calls.
 ## Mandatory language change completion rule
 
 Every language or public API change must update affected tooling, examples and agent-facing interfaces in the same change batch. Follow the [language change completion contract](language-change-contract.md). Record validation and justify unaffected surfaces before marking a milestone complete.
+
+### Documentation integrity gate
+
+Every change requires a repository-wide search for affected documentation claims,
+including README, references, ADRs, research, benchmarks, examples, editor and
+agent documentation. Correct stale claims in the same batch, label historical
+evidence and distinguish planned from validated features. Follow the mandatory
+repository-wide documentation integrity section of the language change contract.

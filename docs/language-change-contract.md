@@ -25,3 +25,29 @@ change batch. This is a definition of done, not a later cleanup milestone.
 A feature is not complete until these obligations are satisfied. Internal
 refactors with no observable change may record why public surfaces are
 unaffected. Never weaken existing tests to satisfy the contract.
+
+## Repository-wide documentation integrity (mandatory)
+
+For every change, audit all affected claims across the entire repository, not
+only the files edited by the implementation. Search README files, language
+references, guides, ADRs, roadmaps, research reports, benchmarks, examples,
+code comments, editor documentation, CLI help, agent instructions and
+machine-readable manifests. Correct contradictory, obsolete or misleading
+claims in the same batch; remove obsolete guidance or clearly mark it superseded.
+
+- Verify commands, syntax, API signatures, defaults, limitations and platform
+  support against the current implementation and executable tests.
+- Distinguish proposed, experimental, implemented, validated and released
+  features. Never present plans as existing functionality.
+- Preserve historical ADRs and benchmark evidence with explicit dates,
+  revisions, configurations and supersession notices; do not rewrite history
+  or present historical measurements as current results.
+- Verify links, examples, expected output and cross-document consistency.
+- Record the audit scope, checks performed, corrections and remaining blockers.
+  A change cannot be marked complete while known stale claims remain.
+- Prefer generated references and shared metadata; add automated drift checks
+  and documentation tests as infrastructure permits. Manual review remains
+  mandatory until automated coverage is sufficient.
+
+A repository-wide audit is also required before release. Do not claim that all
+documentation is current unless the audit and its validation support that claim.
