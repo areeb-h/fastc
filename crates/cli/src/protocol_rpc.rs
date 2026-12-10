@@ -16,11 +16,13 @@ pub enum RpcError {
     MethodNotFound,
     ParseError,
     InternalError,
+    ServerNotInitialized,
 }
 
 impl RpcError {
     fn details(&self) -> (i32, &'static str) {
         match self {
+            Self::ServerNotInitialized => (-32002, "Server not initialized"),
             Self::ParseError => (-32700, "Parse error"),
             Self::InvalidRequest => (-32600, "Invalid Request"),
             Self::MethodNotFound => (-32601, "Method not found"),
