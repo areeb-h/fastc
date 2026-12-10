@@ -1,0 +1,114 @@
+{
+  "name": "Fastc Porcelain",
+  "type": "light",
+  "colors": {
+    "editor.background": "#FAFBFC",
+    "editor.foreground": "#253442",
+    "sideBar.background": "#EFF3F5",
+    "activityBar.background": "#EFF3F5",
+    "activityBar.foreground": "#087C70",
+    "statusBar.background": "#EFF3F5",
+    "statusBar.foreground": "#253442",
+    "editorGroupHeader.tabsBackground": "#EFF3F5",
+    "tab.activeBackground": "#FAFBFC",
+    "tab.activeForeground": "#253442",
+    "tab.inactiveBackground": "#EFF3F5",
+    "tab.inactiveForeground": "#586C7C",
+    "editorLineNumber.foreground": "#586C7C",
+    "editor.selectionBackground": "#CDE8E5",
+    "editorCursor.foreground": "#087C70",
+    "focusBorder": "#087C70",
+    "editorError.foreground": "#B52240",
+    "panel.border": "#D3DDE4",
+    "sideBar.border": "#D3DDE4"
+  },
+  "tokenColors": [
+    {
+      "scope": [
+        "comment"
+      ],
+      "settings": {
+        "foreground": "#586C7C"
+      }
+    },
+    {
+      "scope": [
+        "keyword",
+        "storage.modifier",
+        "storage.type.function"
+      ],
+      "settings": {
+        "foreground": "#7846A8"
+      }
+    },
+    {
+      "scope": [
+        "entity.name.type",
+        "storage.type",
+        "support.type"
+      ],
+      "settings": {
+        "foreground": "#12688E"
+      }
+    },
+    {
+      "scope": [
+        "entity.name.function",
+        "support.function"
+      ],
+      "settings": {
+        "foreground": "#805300"
+      }
+    },
+    {
+      "scope": [
+        "string"
+      ],
+      "settings": {
+        "foreground": "#39753B"
+      }
+    },
+    {
+      "scope": [
+        "constant.numeric"
+      ],
+      "settings": {
+        "foreground": "#A34825"
+      }
+    },
+    {
+      "scope": [
+        "constant.language",
+        "variable.language"
+      ],
+      "settings": {
+        "foreground": "#087C70"
+      }
+    },
+    {
+      "scope": [
+        "variable.parameter",
+        "variable.other.member"
+      ],
+      "settings": {
+        "foreground": "#253442"
+      }
+    },
+    {
+      "scope": [
+        "keyword.operator"
+      ],
+      "settings": {
+        "foreground": "#087C70"
+      }
+    },
+    {
+      "scope": [
+        "invalid"
+      ],
+      "settings": {
+        "foreground": "#B52240"
+      }
+    }
+  ]
+}

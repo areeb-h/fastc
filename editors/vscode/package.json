@@ -2,13 +2,14 @@
   "name": "fastc-language",
   "displayName": "Fastc",
   "description": "Language support for Fastc",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "publisher": "areeb-h",
   "engines": {
     "vscode": "^1.90.0"
   },
   "categories": [
-    "Programming Languages"
+    "Programming Languages",
+    "Themes"
   ],
   "activationEvents": [
     "onLanguage:fastc"
@@ -97,6 +98,18 @@
       {
         "language": "fastc",
         "path": "./snippets/fastc.json"
+      }
+    ],
+    "themes": [
+      {
+        "label": "Fastc Carbon",
+        "uiTheme": "vs-dark",
+        "path": "./themes/carbon.json"
+      },
+      {
+        "label": "Fastc Porcelain",
+        "uiTheme": "vs",
+        "path": "./themes/porcelain.json"
       }
     ]
   },
