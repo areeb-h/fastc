@@ -14,7 +14,7 @@ fn position(p: Position) -> Json {
 
 pub fn project(source: &str, diagnostics: &[Diagnostic]) -> Option<Vec<Json>> {
     let lines = Lines::new(source);
-    diagnostics.iter().map(|d| {
+    diagnostics.iter().take(256).map(|d| {
         if d.span.start > d.span.end { return None; }
         let start = lines.position(d.span.start as usize)?;
         let end = lines.position(d.span.end as usize)?;
@@ -23,13 +23,29 @@ pub fn project(source: &str, diagnostics: &[Diagnostic]) -> Option<Vec<Json>> {
             message.push_str("\nHelp: ");
             message.push_str(help);
         }
+        if message.len() > 2048 {
+            let mut end = 2048;
+            while !message.is_char_boundary(end) { end -= 1; }
+            message.truncate(end);
+            message.push_str("…");
+        }
         Some(object([
             ("range", object([("start", position(start)), ("end", position(end))])),
             ("severity", Json::Number("1".into())),
             ("source", Json::String("fastc".into())),
             ("message", Json::String(message)),
         ]))
-    }).collect()
+    }).collect::<Option<Vec<_>>>().map(|mut result| {
+        if diagnostics.len() > 256 {
+            result.push(object([
+                ("range", object([("start", position(Position { line: 0, character: 0 })), ("end", position(Position { line: 0, character: 0 }))])),
+                ("severity", Json::Number("2".into())),
+                ("source", Json::String("fastc".into())),
+                ("message", Json::String("Additional diagnostics omitted (publication limit)".into())),
+            ]));
+        }
+        result
+    })
 }
 
 pub fn notification(uri: &str, version: i64, diagnostics: Vec<Json>) -> Json {
