@@ -15,6 +15,8 @@ mod protocol_lifecycle;
 mod lsp_cli;
 #[cfg(test)]
 mod lsp_position;
+#[cfg(test)]
+mod lsp_uri;
 mod docs_cli;
 mod executable_cache;
 #[cfg(test)]
