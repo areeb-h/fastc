@@ -59,3 +59,48 @@ fn exact_ranges_and_versioned_publication() {
     let clear = notification("file:///a.fc", 7, Vec::new());
     assert_eq!(clear, decode(r#"{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":"file:///a.fc","version":7,"diagnostics":[]}}"#, 4096, 128).unwrap());
 }
+
+ /// Analyze a captured workspace revision, preserving diagnostic provenance.
+ /// Load failures remain explicit rather than being reported as a clean file.
+pub fn analyze(workspace: &fastc_check::semantic_workspace::SemanticWorkspace,
+    documents: &fastc_check::semantic_workspace::Documents, entry: &std::path::Path)
+    -> Result<Vec<(std::path::PathBuf, Vec<Json>)>, fastc_check::semantic_workspace::CaptureError>
+{
+    use fastc_check::semantic_workspace::CaptureError;
+    let revision = workspace.capture_documents(entry, documents)?;
+    let graph = revision.revision().graph();
+    let errors = revision.revision().validate().err().unwrap_or_default();
+    let mut grouped = BTreeMap::<usize, Vec<Diagnostic>>::new();
+    for error in errors {
+        grouped.entry(error.module).or_default().push(error.diagnostic);
+    }
+    if grouped.keys().any(|&index| index >= graph.modules.len()) {
+        return Err(CaptureError::Identity);
+    }
+    graph.modules.iter().enumerate().map(|(index, module)| {
+        let diagnostics = grouped.remove(&index).unwrap_or_default();
+        let projected = project(&module.source, &diagnostics).ok_or(CaptureError::Identity)?;
+        Ok((module.path.clone(), projected))
+    }).collect()
+}
+
+#[test]
+fn workspace_analysis_uses_unsaved_source() {
+    use fastc_check::semantic_workspace::{Documents, SemanticWorkspace};
+    use fastc_syntax::{module_graph::GraphLimits, module_loader::LoadLimits};
+    let root = std::env::temp_dir();
+    let entry = root.join(format!("fastc-lsp-analysis-{}.fc", std::process::id()));
+    let workspace = SemanticWorkspace::new(&root, LoadLimits {
+        graph: GraphLimits { nodes: 8, edges: 8, depth: 8 },
+        source_bytes: 4096,
+    }, b"lsp-v1").unwrap();
+    let mut docs = Documents::new(8, 4096);
+    docs.open(entry.clone(), 1, "export fn value() -> int = true\n".into()).unwrap();
+    let errors = analyze(&workspace, &docs, &entry).unwrap();
+    assert_eq!(errors.len(), 1);
+    assert!(!errors[0].1.is_empty());
+    docs.replace(&entry, 2, "export fn value() -> int = 1\n".into()).unwrap();
+    let clean = analyze(&workspace, &docs, &entry).unwrap();
+    assert_eq!(clean.len(), 1);
+    assert!(clean[0].1.is_empty());
+}
