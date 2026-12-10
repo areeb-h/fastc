@@ -15,6 +15,15 @@ Every new capability preserves existing guarantees. Every optimization reduces c
 | Research leakage | Existing production policy tests, portable fallback, full certification |
 | API drift | Signature/effect/failure inventory and compatibility tests |
 
+## Semantic tooling assurance
+
+The [SE0–SE8 plan](agent-native-semantic-engine.md) adds clean-vs-incremental
+analysis equivalence, exact source provenance, protocol conformance, bounded
+resource and malformed-input tests, stale-result rejection, session isolation,
+no-write previews, authorization and recovery tests. Agent task/token metrics
+require matched workloads. Do not advertise unsupported LSP capabilities or
+promote a milestone without its executable acceptance evidence.
+
 ## Validation policy
 Use scripts/gate.sh --dev for small changes, focused golden tests for affected behavior, --quick for integration during development, --full for CI, release and graduation. Cross-cutting ownership, concurrency and semantic changes require full validation before acceptance. Never report a skipped gate as passed. Record revision, dirty state, compiler, target, commands and results.
 
