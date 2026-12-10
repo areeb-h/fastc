@@ -139,3 +139,7 @@ CPU1 validated locally for scalar workload. CPU2 cache isolation integration tes
 ### RO3 release tracker checkpoint — 2026-12-10
 
 At 376eb2b, dev gate (182 Rust tests, 2 ignored, API and CPU cache checks), golden harness and release build passed locally. Rounding executable text/data/bss changed from 7300/736/144 to 5283/728/64 bytes; stripped file remains 14544 bytes. Tracker symbols absent from reported largest symbols. Standalone runtime debug-request compatibility and full runtime gate remain unverified; do not mark full certification complete. Next: audit lifecycle callers and preserve explicit tracking contract before further runtime elimination.
+
+## RAA4 scalar lifecycle elimination (e0fa280)
+
+User-measured Linux x86_64 WSL2: dev gate passed (184 Rust tests, 2 ignored; API and CPU cache checks passed), golden passed, release build succeeded. Rounding checksum -1920912. GNU size text/data/bss 2864/632/48 bytes (3544 total); stripped ELF 14464 bytes versus C baseline 14472. nm grep for fc_rt_, fc_heap, heap_fn and tracker returned no matches. Combined sections reduced 77.92% from original 16052 bytes. This establishes symbol elimination for this workload, not universal allocation freedom or speed improvement. Full gate and dedicated dependency regression remain pending.
