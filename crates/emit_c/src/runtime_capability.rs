@@ -68,6 +68,8 @@ fn stmt(s: &HStmt, calls: &mut Vec<usize>) -> bool {
     use HStmtKind::*;
     match &s.kind {
         Let { value, .. } | Assign { value, .. } | Compound { value, .. } | Expr(value) => expr(value, calls),
+        PlaceSet { place, value } | PlaceCompound { place, value, .. } =>
+            place.path.iter().all(|step| matches!(step, Step::Field(_))) && expr(value, calls),
         If { cond, then, els } => expr(cond, calls) && block(then, calls) && els.as_ref().is_none_or(|b| block(b, calls)),
         IfLet { value, then, els, .. } => expr(value, calls) && block(then, calls)
             && els.as_ref().is_none_or(|b| block(b, calls)),
