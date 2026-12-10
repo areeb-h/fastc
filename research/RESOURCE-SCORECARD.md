@@ -87,3 +87,7 @@ Build the rounding examples with the release Fastc compiler and GCC -O3. Run eac
 ## Change log
 
 - 2026-12-10: recorded pre-RO1 rounding baseline and minimal executable size; RO1.1 committed but not yet rebuilt or tested. Next: validate RO1.1 and compare against preserved baseline binaries.
+
+### RO1.1 measured follow-up
+
+Release build succeeded (8.50 s incremental); checksum -1920912. Stripped bytes 22736 -> 14544 (36.03% reduction), C 14472. size text 15132 -> 7300, data 776 -> 736, bss unchanged 144. Generic formatter absent from reported largest symbols. Post-change CPU/RSS pending. Full validation pending: err_records expects named-only construction; identical failure reproduced at pre-RO1 c2a54b4. Pre-RO1 generated oracle passed 4896 comparisons in 613.37 s; golden integration suite 31 passed, 1 failed. Do not attribute this baseline failure to RO1.1. Resolve constructor contract and add targeted tests. Use focused tests during development, full gate at integration/release and after high-risk cross-cutting changes.
