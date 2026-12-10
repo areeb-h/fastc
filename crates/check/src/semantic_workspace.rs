@@ -70,6 +70,51 @@ impl SemanticRevision {
     }
 }
 
+/// Session-owned FIFO retention. IDs never repeat within a store.
+/// The byte budget accounts for source and exact identity bytes, not AST heap.
+pub struct RevisionStore {
+    entries: std::collections::VecDeque<(u64, usize, DocumentRevision)>,
+    next: u64,
+    bytes: usize,
+    max_bytes: usize,
+    max_entries: usize,
+}
+
+impl RevisionStore {
+    pub fn new(max_entries: usize, max_bytes: usize) -> Self {
+        Self { entries: Default::default(), next: 0, bytes: 0, max_bytes, max_entries }
+    }
+
+    pub fn insert(&mut self, revision: DocumentRevision) -> Result<u64, DocumentError> {
+        let size = revision.revision.graph.modules.iter().try_fold(
+            revision.revision.identity.len(), |n, m| n.checked_add(m.source.len()))
+            .ok_or(DocumentError::Budget)?;
+        if self.max_entries == 0 || size > self.max_bytes {
+            return Err(DocumentError::Budget);
+        }
+        let id = self.next.checked_add(1).ok_or(DocumentError::GenerationExhausted)?;
+        while self.entries.len() >= self.max_entries || self.bytes > self.max_bytes - size {
+            let (_, old_size, _) = self.entries.pop_front().expect("retention accounting");
+            self.bytes -= old_size;
+        }
+        self.entries.push_back((id, size, revision));
+        self.bytes += size;
+        self.next = id;
+        Ok(id)
+    }
+
+    pub fn get(&self, id: u64) -> Option<&DocumentRevision> {
+        self.entries.iter().find(|(key, _, _)| *key == id).map(|(_, _, revision)| revision)
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.bytes = 0;
+    }
+
+    pub fn bytes(&self) -> usize { self.bytes }
+}
+
 /// Session-local full-text document store. Paths are logical keys; the
 /// workspace loader performs canonical containment and alias checks at capture.
 pub struct Documents {
@@ -192,6 +237,36 @@ mod tests {
         assert_eq!(docs.bytes(), 0);
         assert_eq!(docs.version(&path), None);
         docs.open("b.fc".into(), 1, "1234".into()).unwrap();
+    }
+
+    #[test]
+    fn revision_retention_is_bounded_and_ids_are_not_reused() {
+        let workspace = SemanticWorkspace::new(&std::env::temp_dir(), LoadLimits {
+            graph: GraphLimits { nodes: 4, edges: 4, depth: 4 },
+            source_bytes: 4096,
+        }, b"retention-v1").unwrap();
+        let entry = PathBuf::from(format!("fastc-retention-{}.fc", std::process::id()));
+        let mut docs = Documents::new(1, 4096);
+        docs.open(entry.clone(), 1, "export fn value() -> int = 1\n".into()).unwrap();
+        let capture = || workspace.capture_documents(&entry, &docs).unwrap();
+        let mut store = RevisionStore::new(1, 4096);
+        let first = store.insert(capture()).unwrap();
+        let size = store.bytes();
+        let second = store.insert(capture()).unwrap();
+        assert!(store.get(first).is_none());
+        assert!(store.get(second).is_some());
+        assert_eq!(store.bytes(), size);
+        store.clear();
+        assert_eq!(store.bytes(), 0);
+        assert!(store.insert(capture()).unwrap() > second);
+        let mut limited = RevisionStore::new(2, size - 1);
+        assert_eq!(limited.insert(capture()), Err(DocumentError::Budget));
+        assert_eq!(limited.bytes(), 0);
+        let mut byte_limited = RevisionStore::new(2, size);
+        let a = byte_limited.insert(capture()).unwrap();
+        let b = byte_limited.insert(capture()).unwrap();
+        assert!(byte_limited.get(a).is_none());
+        assert!(byte_limited.get(b).is_some());
     }
 
     #[test]
