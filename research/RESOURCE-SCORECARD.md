@@ -95,3 +95,17 @@ Release build succeeded (8.50 s incremental); checksum -1920912. Stripped bytes 
 ### Automated resource checkpoint — 2026-12-10
 
 At 8d44be9, user local WSL2 run (GCC 13.3.0, CPython 3.12.3), nine interleaved samples, all checksums matched. Median ms: Fastc 27.30958, C 27.07054, Python 1576.187445. Peak RSS KiB (single measurement): 1640, 1640, 10560. User seconds: 0.02, 0.02, 1.68. Native binary bytes Fastc/C 17464/15968; stripped 14544/14472. Fastc program build 0.154653295 s; incremental release compiler build 7.94 s. EA14 scalar automation validated. Hardware counters after optimization, repeated RSS, broader workloads and EA15 thresholds remain pending. These results are workload-specific, not universal language rankings.
+
+### Five-language scalar checkpoint — 2026-12-10
+
+User local run at 5feab1a, WSL2, GCC 13.3, Rust 1.100.0, Go 1.26.8, CPython 3.12.3. Nine interleaved samples, matching checksums.
+
+| Language | Median ms | Peak RSS KiB | Binary bytes | Stripped bytes |
+|---|---:|---:|---:|---:|
+| Fastc | 27.515202 | 1640 | 17464 | 14544 |
+| C | 27.399071 | 1632 | 15968 | 14472 |
+| Rust | 63.556862 | 2156 | 4504752 | 338520 |
+| Go | 17.487878 | 2052 | 2398379 | 1588344 |
+| CPython | 1600.900583 | 10588 | n/a | n/a |
+
+Fastc program build 0.228348347 s. Go leads this workload. Investigate actual rounding instruction selection, default target differences, native-target variants, and hardware counters before changing lowering. Default linking differs; RSS is single-run. No general language ranking or post-change certification implied.
