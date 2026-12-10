@@ -31,10 +31,9 @@ function register(context, vscode) {
         const version = doc.version;
         const key = doc.uri.toString();
         const compiler = compilerFor(vscode, doc.uri);
-        const dirty = doc.isDirty;
-        const source = dirty ? doc.getText() : null;
+        const source = doc.getText();
         if (source !== null && Buffer.byteLength(source, 'utf8') > 8 * 1024 * 1024) return;
-        const job = execFile(compiler, dirty ? ['check-buffer', file] : ['check', file, '--json-v1'],
+        const job = execFile(compiler, ['check-buffer', file],
             {cwd:path.dirname(file), timeout:10000, maxBuffer:2*1024*1024, windowsHide:true},
             (error, stdout) => {
                 if (pending.get(key) !== job) return;
@@ -64,7 +63,7 @@ function register(context, vscode) {
                 }
             });
         pending.set(key,job);
-        if (dirty && job.stdin) {
+        if (job.stdin) {
             job.stdin.on('error', () => {});
             job.stdin.end(source, 'utf8');
         }
