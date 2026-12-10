@@ -8,12 +8,13 @@ use fastc_check::semantic_workspace::Documents;
 pub enum State {
     #[default]
     New,
-    Running(Documents, Option<fastc_check::semantic_workspace::SemanticWorkspace>),
+    Running(Documents, Option<fastc_check::semantic_workspace::SemanticWorkspace>, BTreeMap<std::path::PathBuf, String>),
     Shutdown,
 }
 
 pub enum Action {
     Continue(Option<Json>),
+    Publish(Vec<Json>),
     Exit(i32),
 }
 
@@ -57,7 +58,7 @@ impl State {
                 if !matches!(request.params, Some(Json::Object(_))) {
                     request.failure(RpcError::InvalidParams)
                 } else {
-                    *self = Self::Running(Documents::new(256, 32 * 1024 * 1024), workspace(request.params.as_ref()));
+                    *self = Self::Running(Documents::new(256, 32 * 1024 * 1024), workspace(request.params.as_ref()), BTreeMap::new());
                     request.success(Json::Object(BTreeMap::from([
                         ("capabilities".into(), Json::Object(BTreeMap::from([
                             ("textDocumentSync".into(), Json::Object(BTreeMap::from([
@@ -79,7 +80,7 @@ impl State {
                     request.success(Json::Null)
                 }
             }
-            (Self::Running(docs, workspace), method @ ("textDocument/didOpen" | "textDocument/didChange" | "textDocument/didClose")) if request.id.is_none() => {
+            (Self::Running(docs, workspace, uris), method @ ("textDocument/didOpen" | "textDocument/didChange" | "textDocument/didClose")) if request.id.is_none() => {
                 if let Some(params) = &request.params {
                     use super::{lsp_documents, lsp_diagnostics, lsp_uri};
                     let Some(uri) = lsp_documents::document_uri(params) else {
@@ -99,16 +100,35 @@ impl State {
                     if lsp_documents::apply(docs, method, params, workspace.as_ref()).is_none() {
                         eprintln!("fastc lsp: rejected document notification");
                     } else if let Some(workspace) = workspace {
+                        let mut messages = Vec::new();
                         if method == "textDocument/didClose" {
-                            return Action::Continue(Some(lsp_diagnostics::notification(
-                                uri, previous.unwrap_or_default(), Vec::new())));
+                            let original = uris.remove(&path).unwrap_or_else(|| uri.into());
+                            messages.push(lsp_diagnostics::notification(
+                                &original, previous.unwrap_or_default(), Vec::new()));
+                        } else {
+                            uris.entry(path.clone()).or_insert_with(|| uri.into());
                         }
-                        if let Ok(results) = lsp_diagnostics::analyze(workspace, docs, &path) {
-                            if let Some((_, diagnostics)) = results.into_iter().find(|(p, _)| *p == path) {
-                                return Action::Continue(Some(lsp_diagnostics::notification(
-                                    uri, docs.version(&path).unwrap_or_default(), diagnostics)));
-                            }
+                        // Conservative invalidation: every open entry may depend on the edit.
+                        for (entry, original) in uris.iter() {
+                            let Some(version) = docs.version(entry) else { continue };
+                            let diagnostics = match lsp_diagnostics::analyze(workspace, docs, entry) {
+                                Ok(results) => results.into_iter().find(|(p, _)| p == entry)
+                                    .map(|(_, diagnostics)| diagnostics),
+                                Err(_) => None,
+                            };
+                            let diagnostics = diagnostics.unwrap_or_else(|| {
+                                lsp_diagnostics::project("", &[fastc_syntax::Diagnostic::new(
+                                    fastc_syntax::Span::default(),
+                                    "Workspace analysis incomplete: check imports or resource limits")])
+                                    .unwrap_or_default()
+                            });
+                            messages.push(lsp_diagnostics::notification(original, version, diagnostics));
                         }
+                        return match messages.len() {
+                            0 => Action::Continue(None),
+                            1 => Action::Continue(messages.pop()),
+                            _ => Action::Publish(messages),
+                        };
                     }
                 }
                 None
@@ -154,16 +174,16 @@ mod tests {
         let path = super::super::lsp_uri::file_path(uri).unwrap();
         let open = format!(r#","params":{{"textDocument":{{"uri":"{uri}","languageId":"fastc","version":1,"text":"abc"}}}}"#);
         assert!(matches!(send(&mut state, "textDocument/didOpen", false, &open), Action::Continue(None)));
-        let State::Running(docs, _) = &state else { panic!("not running") };
+        let State::Running(docs, ..) = &state else { panic!("not running") };
         assert_eq!(docs.sources()[&path], "abc");
         let change = format!(r#","params":{{"textDocument":{{"uri":"{uri}","version":2}},"contentChanges":[{{"text":"xyz"}}]}}"#);
         assert!(matches!(send(&mut state, "textDocument/didChange", false, &change), Action::Continue(None)));
-        let State::Running(docs, _) = &state else { panic!("not running") };
+        let State::Running(docs, ..) = &state else { panic!("not running") };
         assert_eq!(docs.sources()[&path], "xyz");
         assert_eq!(docs.version(&path), Some(2));
         let close = format!(r#","params":{{"textDocument":{{"uri":"{uri}"}}}}"#);
         assert!(matches!(send(&mut state, "textDocument/didClose", false, &close), Action::Continue(None)));
-        let State::Running(docs, _) = &state else { panic!("not running") };
+        let State::Running(docs, ..) = &state else { panic!("not running") };
         assert_eq!(docs.bytes(), 0);
         assert_eq!(docs.generation(), 3);
     }
@@ -180,7 +200,7 @@ mod tests {
         let path = root.join("entry.fc");
         let raw = path.to_str().unwrap().replace('\\', "/").replace('%', "%25").replace(' ', "%20").replace('#', "%23").replace('?', "%3F");
         let uri = if cfg!(windows) { format!("file:///{raw}") } else { format!("file://{raw}") };
-        let mut state = State::Running(Documents::new(8, 4096), Some(workspace));
+        let mut state = State::Running(Documents::new(8, 4096), Some(workspace), BTreeMap::new());
         let open = format!(r#","params":{{"textDocument":{{"uri":"{uri}","languageId":"fastc","version":1,"text":"export fn value() -> int = true"}}}}"#);
         let check = |action, version: &str, empty: bool| {
             let Action::Continue(Some(message)) = action else { panic!("missing publication") };
@@ -198,7 +218,7 @@ mod tests {
         let outside = if cfg!(windows) { "file:///C:/outside.fc" } else { "file:///outside.fc" };
         let rejected = open.replace(&uri, outside);
         assert!(matches!(send(&mut state, "textDocument/didOpen", false, &rejected), Action::Continue(None)));
-        let State::Running(docs, _) = &state else { panic!("not running") };
+        let State::Running(docs, ..) = &state else { panic!("not running") };
         assert_eq!(docs.sources().len(), 1);
         let close = format!(r#","params":{{"textDocument":{{"uri":"{uri}"}}}}"#);
         check(send(&mut state, "textDocument/didClose", false, &close), "2", true);
