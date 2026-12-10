@@ -42,7 +42,7 @@ fn expr(e: &HExpr, calls: &mut Vec<usize>) -> bool {
                 && arm.guard.as_ref().is_none_or(|e| expr(e, calls))
                 && match &arm.body {
                     HArmBody::Expr(e) => expr(e, calls),
-                    HArmBody::Block(_) => false,
+                    HArmBody::Block(body) => block(body, calls),
                 }
         }),
         IfElse(a, b, c) => expr(a, calls) && expr(b, calls) && expr(c, calls),
@@ -69,6 +69,8 @@ fn stmt(s: &HStmt, calls: &mut Vec<usize>) -> bool {
     match &s.kind {
         Let { value, .. } | Assign { value, .. } | Compound { value, .. } | Expr(value) => expr(value, calls),
         If { cond, then, els } => expr(cond, calls) && block(then, calls) && els.as_ref().is_none_or(|b| block(b, calls)),
+        IfLet { value, then, els, .. } => expr(value, calls) && block(then, calls)
+            && els.as_ref().is_none_or(|b| block(b, calls)),
         While { cond, body } => expr(cond, calls) && block(body, calls),
         ForRange { start, end, body, .. } => expr(start, calls) && expr(end, calls) && block(body, calls),
         Return(value) => value.as_ref().is_none_or(|e| expr(e, calls)),
