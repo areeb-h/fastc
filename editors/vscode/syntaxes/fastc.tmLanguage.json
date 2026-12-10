@@ -90,7 +90,7 @@
         },
         {
           "name": "keyword.control.fastc",
-          "match": "\\b(if|else|then|while|for|in|break|continue|return|fail|fails|match|catch|let)\\b"
+          "match": "\\b(if|else|then|do|while|for|in|break|continue|return|fail|fails|match|catch|let)\\b"
         },
         {
           "name": "storage.modifier.fastc",
