@@ -1,0 +1,89 @@
+# Fastc performance and resource engineering scorecard
+
+Living record. Updated 2026-12-10. Scope: concurrency/managed-frames.
+Update this document after every validated optimization; never replace measured results with estimates.
+
+## Evidence and status
+
+Baseline: research/rounding-bench, 10 million iterations, checksum -1920912.
+Ryzen 7 7700X, Ubuntu 24.04 under WSL2, GCC -O3, CPython 3.12.
+Hardware counters: perf 6.8.12, nine runs per language, user-space counters.
+Earlier randomized timing medians: C 27.105 ms, Fastc 27.115 ms, Python 1634.328 ms.
+The following means are from a separate perf experiment. RSS is single-run.
+
+| Metric | C | Fastc | CPython 3.12 |
+|---|---:|---:|---:|
+| Mean elapsed ms | 26.791 | 26.994 | 1592.5 |
+| Task clock ms | 28.86 | 29.01 | 1735.61 |
+| Cycles | 151134394 | 151971404 | 8997883641 |
+| Instructions | 530147973 | 530162244 | 40885125348 |
+| IPC | 3.51 | 3.49 | 4.54 |
+| Branches | 40032752 | 40035122 | 7744301673 |
+| Branch misses | 2660 | 2853 | 5767255 |
+| Cache references | 18229 | 19145 | 23920996 |
+| Cache misses | 5619 | 5900 | 835892 |
+| Page faults (perf) | 58 | 54 | 1054 |
+| Peak RSS KiB | 1640 | 1392 | 10528 |
+| Stripped executable bytes | 14472 | 22736 | N/A |
+
+Fastc empty stripped executable: 14544 bytes. Empty C baseline pending.
+Fastc compiler: approximately 22 MiB unstripped. Python interpreter approximately 8 MiB, excluding standard library.
+Fastc and C depend on libc and the dynamic loader in this workload.
+Fastc .text section: 9250 bytes; fmt_plain 2788 bytes, fc_fmt 1902 bytes.
+
+## Engineering scorecard
+
+| Area | Status | Next evidence |
+|---|---|---|
+| Scalar execution | C parity on rounding only | More scalar workloads |
+| Instruction efficiency | C parity on rounding (0.0027% excess) | Disassembly and additional workloads |
+| CPU cycles | Near C parity on rounding | Interleaved repeated counters |
+| Branch efficiency | Near C parity on rounding | Branch-heavy workloads |
+| Memory footprint | Promising single-run RSS | Repeated RSS, allocation counts, peak live heap |
+| Binary footprint | Measured, optimizable | Empty C baseline and post-RO1 comparison |
+| Runtime dependencies | Minimal on rounding | Feature-specific dependency audit |
+| Compilation resources | Pending | Cold/warm build time, compiler CPU/RSS, cache disk size |
+| Heap allocation efficiency | Pending | Allocation count, bytes, throughput, peak live heap |
+| Ownership overhead | Pending | Retain/release counts, transfer and escape benchmarks |
+| Concurrency scalability | Pending | Task memory, spawn/suspend cost, throughput, tail latency |
+| SIMD optimization | Pending validation | Scalar/vector assembly and throughput |
+| Networking performance | Pending | HTTP throughput, p50/p99 latency, RSS per connection |
+| Energy consumption | Pending | Bare-metal energy measurement |
+| Startup latency | Pending | Empty and representative programs |
+| Deployment footprint | Partial | Static/dynamic artifacts and full dependency closure |
+
+## Resource optimization backlog
+
+| ID | Work | State |
+|---|---|---|
+| RO1.1 | Single native integer print specialization | Committed 29bebe220d96ba9ed11de1f828ffebf9f0e1729a; validation pending |
+| RO1.2 | Boolean and fixed-width integer output | Pending |
+| RO1.3 | Allocation-free string output | Pending |
+| RO1.4 | Specialized multi-value formatting preserving evaluation and failure semantics | Pending |
+| RO2 | Demand-driven runtime initialization | Pending |
+| RO3 | Eliminate unused allocation tracking while preserving explicit diagnostics | Pending |
+| RO4 | Runtime capability dependency analysis | Pending |
+| RO5 | Audit section GC and LTO | Pending |
+| RO6 | Whole-program allocation elimination | Pending |
+| RO7 | Automatic SIMD specialization | Pending |
+| RO8 | CPU-specific optimization with portable fallback | Pending |
+| RO9 | Permanent resource regression suite | Pending |
+
+## Validation protocol
+
+- Preserve checksums, safety checks, output and failure semantics; run workspace tests and release validation.
+- Compare equivalent workloads and compiler settings; record versions, flags, commit, OS, hardware, warmups, repetitions and variance.
+- Record before/after elapsed time, CPU time, counters, peak RSS, binary sections and stripped bytes where applicable.
+- Use randomized interleaved runs; investigate regressions rather than treating noisy thresholds as proof.
+- Proposed scalar targets: within 5% of optimized C for time and cycles; no unnecessary heap allocations or runtime dependencies; small binaries near equivalent C. These are targets, not guarantees.
+- Record cold and cached compilation separately. Measure deployment dependencies separately from compiler installation size.
+- WSL2 counters/accounting may be anomalous; confirm hardware and energy results on bare metal. RSS includes shared pages. Python floor/ceil/trunc return integers unlike native floating-point operations; checksum equality does not imply identical intermediate semantics.
+- Do not generalize a single scalar benchmark to language-wide performance. Latest CPython comparison remains pending.
+
+## Reproduction
+
+Build the rounding examples with the release Fastc compiler and GCC -O3. Run each executable and Python script, verify checksum, then use /usr/bin/time -v, perf stat -r 9, size, nm -S --size-sort, strip on copies, and ldd. On the recorded WSL installation perf is /usr/lib/linux-tools-6.8.0-155/perf.
+
+## Change log
+
+- 2026-12-10: recorded pre-RO1 rounding baseline and minimal executable size; RO1.1 committed but not yet rebuilt or tested. Next: validate RO1.1 and compare against preserved baseline binaries.
