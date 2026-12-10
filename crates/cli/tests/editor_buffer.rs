@@ -2,12 +2,17 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 fn check(source: &[u8]) -> (i32, String) {
+    let dir = std::env::temp_dir().join(format!("fastc-editor-test-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("editor-test.fc"), "").unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_fastc"))
-        .args(["check-buffer", "editor-test.fc"])
+        .current_dir(&dir).args(["check-buffer", "editor-test.fc"])
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
         .spawn().unwrap();
     child.stdin.take().unwrap().write_all(source).unwrap();
     let out = child.wait_with_output().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
     (out.status.code().unwrap(), String::from_utf8(out.stdout).unwrap())
 }
 
