@@ -14,6 +14,8 @@ mod protocol_frame;
 mod protocol_json;
 #[cfg(test)]
 mod protocol_rpc;
+#[cfg(test)]
+mod protocol_lifecycle;
 mod docs_cli;
 mod executable_cache;
 #[cfg(test)]
