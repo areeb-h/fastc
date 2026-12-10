@@ -1,0 +1,18 @@
+type Account(name: str, amounts: [int])
+
+fn append(account: Account, amount: int) -> Account {
+    mut copy = account
+    copy.amounts.push(amount)
+    copy
+}
+
+fn main() {
+    original = Account(name: "Alice", amounts: [10, 20])
+    changed = append(original, 30)
+    mut nested = [original, changed]
+    nested[0].amounts.push(40)
+    print(original.amounts)
+    print(changed.amounts)
+    print(nested[0].amounts)
+    print(nested[1].amounts)
+}
