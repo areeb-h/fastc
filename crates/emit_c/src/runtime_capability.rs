@@ -2,7 +2,12 @@
 use fastc_check::hir::*;
 
 fn scalar(t: &Ty) -> bool {
-    matches!(t, Ty::Int | Ty::Fixed(_) | Ty::Float | Ty::Bool | Ty::Unit)
+    match t {
+        Ty::Int | Ty::Fixed(_) | Ty::Float | Ty::Bool | Ty::Unit => true,
+        Ty::Tuple(items) => items.iter().all(scalar),
+        Ty::Record(r) => !r.drop,
+        _ => false,
+    }
 }
 
 fn expr(e: &HExpr, calls: &mut Vec<usize>) -> bool {
@@ -11,7 +16,13 @@ fn expr(e: &HExpr, calls: &mut Vec<usize>) -> bool {
     match &e.kind {
         Int(_) | Float(_) | Bool(_) | Local(_) => true,
         IntNeg(x) | FloatNeg(x) | BitNot(x) | Not(x) => expr(x, calls),
-        Arith(_, a, b) | Cmp(_, a, b) | And(a, b) | Or(a, b) => expr(a, calls) && expr(b, calls),
+        Arith(_, a, b) | And(a, b) | Or(a, b) => expr(a, calls) && expr(b, calls),
+        Cmp(_, a, b) => matches!(a.ty, Ty::Int | Ty::Fixed(_) | Ty::Float | Ty::Bool)
+            && expr(a, calls) && expr(b, calls),
+        Tuple(items) => items.iter().all(|e| expr(e, calls)),
+        Record { spread, fields } => spread.as_ref().is_none_or(|e| expr(e, calls))
+            && fields.iter().all(|(_, e)| expr(e, calls)),
+        Field(base, _) => expr(base, calls),
         IfElse(a, b, c) => expr(a, calls) && expr(b, calls) && expr(c, calls),
         Call(index, args) => { calls.push(*index); args.iter().all(|e| expr(e, calls)) },
         Builtin(b, args) => {
