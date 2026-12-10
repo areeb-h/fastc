@@ -33,9 +33,7 @@ fn main() {
     for expense in expenses {
         totals[expense.category] = (totals.get(expense.category) catch 0) + expense.amount
     }
-    for (category, amount) in totals.pairs().sort_by(p => p.0) {
-        print(category, amount)
-    }
+    for (category, amount) in totals.pairs().sort_by(p => p.0) do print(category, amount)
 }
 ```
 Expected output:
@@ -46,7 +44,7 @@ travel 40
 ```fastc
 fn main() {
     values = [1, 2, 3, 4, 5]
-    result = values.filter(it > 2).map(it * 2).reduce(0, (acc, x) => acc + x)
+    result = values.filter(x => x > 2).map(x => x * 2).reduce(0, (acc, x) => acc + x)
     print(result)
 }
 ```
