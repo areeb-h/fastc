@@ -73,6 +73,25 @@ def gemm_fixture(m, k, n):
     )
     return source, expected
 
+def edge_fixture():
+    # Exact binary fractions, cancellation, and rounding boundaries.
+    # Avoid nonfinite output until its public formatting contract is audited.
+    source = """fn main() {
+    print(0.0 - 0.0)
+    print(0.125 + 0.375)
+    print(1.0 / 8.0)
+    print(1024.0 * 0.125)
+    print((1024.0 + 0.125) - 1024.0)
+    print(2.5.round())
+    print((-2.5).round())
+    print((-2.5).floor())
+    print((-2.5).ceil())
+    print((-2.5).trunc())
+}
+"""
+    return source, [Fraction(x) for x in
+                    ("0", "1/2", "1/8", "128", "1/8", "3", "-3", "-3", "-2", "-2")]
+
 def run():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fastc", default="target/release/fastc")
@@ -94,6 +113,7 @@ def run():
                  for n in (1, 7, 31, 128, 257, 1024)]
         cases += [("gemm", list(shape), gemm_fixture(*shape))
                   for shape in ((1, 1, 1), (2, 3, 4), (7, 5, 3), (16, 17, 8))]
+        cases.append(("scalar_edges", [], edge_fixture()))
         for name, shape, (source, expected) in cases:
             expected = expected if isinstance(expected, list) else [expected]
             path = root / "dot.fc"
