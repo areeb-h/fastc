@@ -190,7 +190,7 @@ pub fn stable_definition_key(
     id: DefinitionId,
 ) -> Option<StableDefinitionKey> {
     let module = graph.modules.get(id.module)?;
-    let relative = module.path.strip_prefix(canonical_root).ok()?;
+    let relative = crate::std_library::module_key(canonical_root, &module.path)?;
     let name = match id.kind {
         DefinitionKind::Function => &module.program.fns.get(id.index)?.name,
         DefinitionKind::Type => &module.program.types.get(id.index)?.name,

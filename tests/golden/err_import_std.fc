@@ -1,0 +1,6 @@
+# std modules come from the compiler, never from the project folder.
+import std.nothing_here
+
+fn main() {
+    print(1)
+}

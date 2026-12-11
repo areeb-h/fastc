@@ -1,7 +1,8 @@
 //! Local source graph loader for a trusted, stable project filesystem.
 //! Canonicalization is not a sandbox against concurrent filesystem mutation.
 use crate::{ast::Program, diag::{Diagnostic, Span}, module_decl::ModuleDeclarations,
-    module_graph::{dependency_order, GraphError, GraphLimits}, parser::parse_module};
+    module_graph::{dependency_order, GraphError, GraphLimits}, parser::parse_module,
+    std_library::{self, StdSource, STD_SOURCES}};
 use std::{collections::BTreeMap, fs::{self, File}, io::{self, Read}, path::{Path, PathBuf}};
 
 #[derive(Clone, Copy, Debug)]
@@ -23,6 +24,8 @@ pub enum LoadError {
     /// Imports that lead back to where they started, located at the first
     /// import on the loop.
     Cycle { path: PathBuf, source: String, span: Span, message: String },
+    /// An import of `std.…` that can't be served (ADR 0043).
+    Std { message: String, help: String },
     Graph(GraphError),
 }
 
@@ -37,6 +40,10 @@ impl LoadError {
                 Diagnostic::new(*span, message.clone())
                     .help("move what the modules share into one that none of them imports")])),
             LoadError::Import { cause, .. } if matches!(**cause, LoadError::Syntax { .. } | LoadError::Import { .. }) => cause.located(),
+            LoadError::Import { path, source, span, cause, .. } if matches!(**cause, LoadError::Std { .. }) => {
+                let LoadError::Std { message, help } = &**cause else { unreachable!() };
+                Some((path.clone(), source.clone(), vec![Diagnostic::new(*span, message.clone()).help(help.clone())]))
+            }
             LoadError::Import { path, source, span, module, cause } => {
                 let file = module.replace('.', "/") + ".fc";
                 let d = match &**cause {
@@ -67,7 +74,7 @@ impl std::fmt::Display for LoadError {
             LoadError::Budget | LoadError::Graph(_) => write!(f, "too many modules or too much source to load"),
             LoadError::Syntax { path, .. } => write!(f, "syntax errors in {}", path.display()),
             LoadError::Import { cause, .. } => cause.fmt(f),
-            LoadError::Cycle { message, .. } => f.write_str(message),
+            LoadError::Cycle { message, .. } | LoadError::Std { message, .. } => f.write_str(message),
         }
     }
 }
@@ -123,14 +130,21 @@ fn parse_source(path: PathBuf, source: String) -> Result<LoadedModule, LoadError
 /// Entry is relative to root (or an absolute path inside it). Index zero is entry.
 /// No package lookup, external fetch, or user code execution.
 pub fn load(root: &Path, entry: &Path, limits: LoadLimits) -> Result<LoadedGraph, LoadError> {
-    load_inner(root, entry, limits, None, &BTreeMap::new())
+    load_inner(root, entry, limits, None, &BTreeMap::new(), STD_SOURCES)
+}
+
+/// `load` with another set of std modules in place of the compiler's own.
+/// Tests of std loading use it; the compiler always serves `STD_SOURCES`.
+pub fn load_with_std(root: &Path, entry: &Path, limits: LoadLimits, std: &[StdSource])
+    -> Result<LoadedGraph, LoadError> {
+    load_inner(root, entry, limits, None, &BTreeMap::new(), std)
 }
 
 /// Reuse the exact entry snapshot already read and parsed by the caller.
 pub fn load_parsed(root: &Path, entry: &Path, limits: LoadLimits,
     source: String, program: Program, declarations: ModuleDeclarations,
 ) -> Result<LoadedGraph, LoadError> {
-    load_inner(root, entry, limits, Some((source, program, declarations)), &BTreeMap::new())
+    load_inner(root, entry, limits, Some((source, program, declarations)), &BTreeMap::new(), STD_SOURCES)
 }
 
 /// Capture a graph using an immutable set of editor source overrides.
@@ -149,7 +163,7 @@ pub fn load_overlays(root: &Path, entry: &Path, limits: LoadLimits,
             return Err(LoadError::Budget);
         }
     }
-    load_inner(&root, entry, limits, None, &overlays)
+    load_inner(&root, entry, limits, None, &overlays, STD_SOURCES)
 }
 
 pub fn resolve_source(root: &Path, entry: &Path, allow_missing: bool) -> Result<PathBuf, LoadError> {
@@ -181,6 +195,7 @@ pub fn resolve_source(root: &Path, entry: &Path, allow_missing: bool) -> Result<
 fn load_inner(root: &Path, entry: &Path, limits: LoadLimits,
     parsed: Option<(String, Program, ModuleDeclarations)>,
     overlays: &BTreeMap<PathBuf, String>,
+    std: &[StdSource],
 ) -> Result<LoadedGraph, LoadError> {
     let root = canonical(root)?;
     let entry = resolve_source(&root, entry, parsed.is_some() || !overlays.is_empty())?;
@@ -208,7 +223,27 @@ fn load_inner(root: &Path, entry: &Path, limits: LoadLimits,
             let relative = import.path.relative_file();
             let span = import.span;
             let module = import.path.qualified();
+            let std_name = std_library::std_import(&import.path).map(|n| n.map(str::to_owned));
+            let from_std = std_library::is_std(&modules[index].path);
             let target = (|| {
+                if let Some(name) = std_name {
+                    let (path, source) = std_module(&root, overlays, std, &module, name)?;
+                    if let Some(&id) = ids.get(&path) {
+                        return Ok(id);
+                    }
+                    if modules.len() >= limits.graph.nodes {
+                        return Err(LoadError::Budget);
+                    }
+                    remaining = remaining.checked_sub(source.len()).ok_or(LoadError::Budget)?;
+                    let id = modules.len();
+                    modules.push(parse_source(path.clone(), source.to_owned())?);
+                    ids.insert(path, id);
+                    return Ok(id);
+                }
+                if from_std {
+                    return Err(LoadError::Std { message: format!("a std module can't import `{module}`"),
+                        help: "std modules import only other std modules".into() });
+                }
                 let path = resolve_source(&root, &relative, !overlays.is_empty())?;
                 if !path.starts_with(&root) {
                     return Err(LoadError::OutsideRoot(path));
@@ -237,6 +272,25 @@ fn load_inner(root: &Path, entry: &Path, limits: LoadLimits,
     Ok(LoadedGraph { modules, order })
 }
 
+/// The path and source of the std module `name`, refusing a project file
+/// that would sit where it does (ADR 0043).
+fn std_module(root: &Path, overlays: &BTreeMap<PathBuf, String>, std: &[StdSource], module: &str,
+    name: Option<String>) -> Result<(PathBuf, &'static str), LoadError> {
+    let Some(name) = name else {
+        return Err(LoadError::Std { message: format!("`{module}` can't name a std module"),
+            help: "std modules have one-level names, like `std.net`".into() });
+    };
+    let local = root.join("std").join(&name).with_extension("fc");
+    if local.exists() || overlays.contains_key(&local) {
+        return Err(LoadError::Std {
+            message: format!("`std` is reserved for the standard library, so std/{name}.fc can't be imported"),
+            help: "rename the project's std folder".into() });
+    }
+    let source = std.iter().find(|(n, _)| *n == name).map(|(_, s)| *s).ok_or_else(||
+        LoadError::Std { message: format!("no std module `{name}`"), help: std_library::missing_help(&name, std) })?;
+    Ok((std_library::std_path(&name), source))
+}
+
 /// `a.fc:1 imports b, b.fc:2 imports a`: each import on the loop, located
 /// at the first.
 fn cycle_error(root: &Path, modules: &[LoadedModule], cycle: &[usize]) -> LoadError {
@@ -247,7 +301,7 @@ fn cycle_error(root: &Path, modules: &[LoadedModule], cycle: &[usize]) -> LoadEr
         let Some(i) = from.dependencies.iter().position(|&d| d == pair[1]) else { continue };
         let import = &from.declarations.imports[i];
         let line = from.source[..import.span.start as usize].matches('\n').count() + 1;
-        let file = from.path.strip_prefix(root).unwrap_or(&from.path).display();
+        let file = std_library::module_key(root, &from.path).unwrap_or(&from.path).display();
         steps.push(format!("{file}:{line} imports {}", import.path.qualified()));
         first.get_or_insert((pair[0], import.span));
     }
@@ -357,6 +411,56 @@ mod tests {
         assert_eq!(g.order, vec![3, 1, 2, 0]);
     }
 
+    const STD: &[StdSource] = &[
+        ("greet", "import std.words\nexport fn hello() -> str = words.word()\n"),
+        ("words", "export fn word() -> str = \"hi\"\n"),
+        ("leaky", "import helper\n"),
+    ];
+
+    fn std_error(graph: Result<LoadedGraph, LoadError>) -> (String, String) {
+        match graph {
+            Err(LoadError::Import { cause, .. }) => match *cause {
+                LoadError::Std { message, help } => (message, help),
+                other => panic!("expected a std error, got {other:?}"),
+            },
+            other => panic!("expected an import error, got {:?}", other.map(|g| g.modules.len())),
+        }
+    }
+
+    #[test]
+    fn std_imports_come_from_the_embedded_table() {
+        let f = Fixture::new();
+        f.write("main.fc", "import std.greet\nfn main() {}\n");
+        let g = load_with_std(&f.0, Path::new("main.fc"), LIMITS, STD).unwrap();
+        let paths: Vec<_> = g.modules.iter().map(|m| m.path.clone()).collect();
+        assert_eq!(paths[1], std_library::std_path("greet"));
+        assert_eq!(paths[2], std_library::std_path("words"));
+        assert_eq!(g.modules[2].source, STD[1].1);
+        let snapshot = graph_snapshot(&g, &f.0).expect("std modules have snapshot keys");
+        assert!(snapshot.contains_key(std_library::std_path("words").as_path()));
+    }
+
+    #[test]
+    fn std_imports_fail_with_located_reasons() {
+        let f = Fixture::new();
+        f.write("main.fc", "import std.gret\n");
+        assert_eq!(std_error(load_with_std(&f.0, Path::new("main.fc"), LIMITS, STD)),
+            ("no std module `gret`".into(), "did you mean `std.greet`?".into()));
+        assert_eq!(std_error(f.load(LIMITS)).1, "this compiler ships no std modules yet");
+        f.write("main.fc", "import std.greet.deep\n");
+        assert_eq!(std_error(load_with_std(&f.0, Path::new("main.fc"), LIMITS, STD)).0,
+            "`std.greet.deep` can't name a std module");
+        f.write("main.fc", "import std.leaky\n");
+        f.write("helper.fc", "");
+        let leaky = std_error(load_with_std(&f.0, Path::new("main.fc"), LIMITS, STD));
+        assert_eq!(leaky.0, "a std module can't import `helper`");
+        f.write("main.fc", "import std.greet\n");
+        fs::create_dir(f.0.join("std")).unwrap();
+        f.write("std/greet.fc", "");
+        assert_eq!(std_error(load_with_std(&f.0, Path::new("main.fc"), LIMITS, STD)).0,
+            "`std` is reserved for the standard library, so std/greet.fc can't be imported");
+    }
+
     #[test]
     fn cycle_and_missing_import_fail() {
         let f = Fixture::new();
@@ -401,19 +505,19 @@ mod tests {
 pub fn changed_sources(previous: &LoadedGraph, previous_root: &Path,
     current: &LoadedGraph, current_root: &Path) -> Vec<bool> {
     let old: BTreeMap<_, _> = previous.modules.iter().filter_map(|m|
-        m.path.strip_prefix(previous_root).ok().map(|p| (p, m))
+        std_library::module_key(previous_root, &m.path).map(|p| (p, m))
     ).collect();
     current.modules.iter().map(|m| {
-        m.path.strip_prefix(current_root).ok()
+        std_library::module_key(current_root, &m.path)
             .and_then(|p| old.get(p))
             .is_none_or(|prior| {
                 prior.source != m.source ||
                     prior.dependencies.len() != m.dependencies.len() ||
                     prior.dependencies.iter().zip(&m.dependencies).any(|(&a, &b)| {
                         let old_path = previous.modules.get(a)
-                            .and_then(|d| d.path.strip_prefix(previous_root).ok());
+                            .and_then(|d| std_library::module_key(previous_root, &d.path));
                         let new_path = current.modules.get(b)
-                            .and_then(|d| d.path.strip_prefix(current_root).ok());
+                            .and_then(|d| std_library::module_key(current_root, &d.path));
                         old_path.is_none() || old_path != new_path
                     })
             })
@@ -509,9 +613,9 @@ pub fn graph_snapshot<'a>(graph: &'a LoadedGraph, root: &Path)
     -> Option<BTreeMap<&'a Path, ModuleSnapshot<'a>>> {
     let mut result = BTreeMap::new();
     for module in &graph.modules {
-        let path = module.path.strip_prefix(root).ok()?;
+        let path = std_library::module_key(root, &module.path)?;
         let dependencies = module.dependencies.iter().map(|&id|
-            graph.modules.get(id)?.path.strip_prefix(root).ok()
+            std_library::module_key(root, &graph.modules.get(id)?.path)
         ).collect::<Option<Vec<_>>>()?;
         if result.insert(path, ModuleSnapshot {
             source: &module.source, dependencies,

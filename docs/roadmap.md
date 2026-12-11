@@ -38,7 +38,7 @@ open; historical priorities below are not the immediate execution order.
 | 2: maps | **Done** (ADRs 0003, 0013) |
 | 2A: semantic optimization and adaptive collections | Proposed / experimental |
 | 3: modules | Exit met 2026-12-11 ([ADR 0041](adr/0041-finishing-modules.md)): qualified names, located import errors, module round trip of every golden, error goldens. Packages and `std` wait as planned |
-| 4: C interop | [ADR 0042](adr/0042-c-interop.md) and [ADR 0043](adr/0043-std-modules.md) (`std` names) accepted; module ADRs [0044 `std.net`](adr/0044-std-net.md) and [0045 `std.sqlite`](adr/0045-std-sqlite.md) accepted; implementation not started |
+| 4: C interop | [ADR 0042](adr/0042-c-interop.md) and [ADR 0043](adr/0043-std-modules.md) (`std` names) accepted; module ADRs [0044 `std.net`](adr/0044-std-net.md) and [0045 `std.sqlite`](adr/0045-std-sqlite.md) accepted. `std` loading implemented; `extern` blocks next |
 | 5: concurrency | — |
 | 6: the web service | ADR 0004 accepted; ADR 0008 proposed |
 | 7: mobile (after the service) | not started |

@@ -1,6 +1,10 @@
 # ADR 0043 — `std` modules: names, shipping and stability
 
-- **Status:** Accepted 2026-12-11. Not implemented.
+- **Status:** Accepted 2026-12-11. Loading is implemented: `std.*` imports
+  are served from `STD_SOURCES` in `crates/syntax/src/std_library.rs`, the
+  project's `std/` folder is refused, and std modules are keyed by `<std>/`
+  paths. No std module ships yet, so the `std_modules` manifest entry is
+  empty, and `fastc docs std.…` waits for the first module.
 - **Date:** 2026-12-11
 
 ## Context

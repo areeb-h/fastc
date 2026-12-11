@@ -122,12 +122,12 @@ pub fn analyze_cached(cache: &mut CleanCache, workspace: &fastc_check::semantic_
     let graph = revision.revision().graph();
     let identity = revision.revision().identity();
     if cache.contains(identity) {
-        return Ok(graph.modules.iter().map(|module| (module.path.clone(), Vec::new())).collect());
+        return Ok(project_files(graph).map(|module| (module.path.clone(), Vec::new())).collect());
     }
     let errors = match revision.revision().validate() {
         Ok(()) => {
             cache.insert(identity);
-            return Ok(graph.modules.iter().map(|module| (module.path.clone(), Vec::new())).collect());
+            return Ok(project_files(graph).map(|module| (module.path.clone(), Vec::new())).collect());
         }
         Err(errors) => errors,
     };
@@ -138,11 +138,17 @@ pub fn analyze_cached(cache: &mut CleanCache, workspace: &fastc_check::semantic_
     if grouped.keys().any(|&index| index >= graph.modules.len()) {
         return Err(CaptureError::Identity);
     }
-    graph.modules.iter().enumerate().map(|(index, module)| {
+    graph.modules.iter().enumerate().filter(|(_, m)| !fastc_syntax::std_library::is_std(&m.path)).map(|(index, module)| {
         let diagnostics = grouped.remove(&index).unwrap_or_default();
         let projected = project(&module.source, &diagnostics).ok_or(CaptureError::Identity)?;
         Ok((module.path.clone(), projected))
     }).collect()
+}
+
+/// The modules that are files in the project. std modules ship inside the
+/// compiler, so an editor has no file to show their diagnostics in.
+fn project_files(graph: &fastc_syntax::module_loader::LoadedGraph) -> impl Iterator<Item = &fastc_syntax::module_loader::LoadedModule> {
+    graph.modules.iter().filter(|m| !fastc_syntax::std_library::is_std(&m.path))
 }
 
 #[test]

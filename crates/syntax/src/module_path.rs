@@ -38,6 +38,10 @@ impl ModulePath {
         Ok(Self(segments))
     }
 
+    pub fn segments(&self) -> &[String] {
+        &self.0
+    }
+
     pub fn qualified(&self) -> String {
         self.0.join(".")
     }

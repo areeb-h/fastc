@@ -57,6 +57,8 @@ Reach exports through the last segment: `shapes.area(s)`, `x: shapes.Shape`, `sh
 `import geo.shapes.{Shape, area}` binds names directly; importing a type brings its variants.
 Modules hold only fn and type definitions. Cycles, private names, conflicting imports and
 redefining print or panic are compile errors. The run-modules and check-modules commands are experimental.
+`import std.name` is reserved for standard library modules shipped inside the compiler; a project's own
+std folder can't be imported. This compiler ships none yet (`std_modules` in the capability manifest).
 Do not assume package registry, HTTP, async/await, or stable concurrency APIs exist.
 Use fastc --help for actual command signatures.
 Generated programs can have side effects; inspect source before running.
