@@ -82,13 +82,45 @@ fn corpus() -> Vec<Case> {
     cases
 }
 
+/// Run every job on up to eight workers, reporting each through `progress`.
+/// Stops taking new jobs after the first failure, and panics with every
+/// failure once the running jobs finish.
+fn parallel<J: Sync>(jobs: &[J], progress: Progress, label: impl Fn(&J) -> String + Sync,
+    check: impl Fn(&J) -> Result<usize, String> + Sync) {
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let progress = std::sync::Mutex::new(progress);
+    let failures = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                if !failures.lock().unwrap().is_empty() { break; }
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(job) = jobs.get(i) else { break };
+                progress.lock().unwrap().start(&label(job));
+                match check(job) {
+                    Ok(comparisons) => progress.lock().unwrap().verified(comparisons),
+                    Err(failure) => failures.lock().unwrap().push(failure),
+                }
+            });
+        }
+    });
+    let failures = failures.into_inner().unwrap();
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    progress.into_inner().unwrap().finish();
+}
+
+fn matrix_label(name: &str, mode: Mode, debug: bool) -> String {
+    format!("{name} | {} | {}", mode.name, if debug { "debug" } else { "release" })
+}
+
 #[test]
 fn generated_integer_pipeline_oracle() {
     let cases = corpus();
     assert_eq!(cases.len(), 272);
-    let mut progress = Progress::new("success", cases.len().div_ceil(68) * MODES.len() * 2);
     // Keep each generated translation unit bounded; one source is reused
     // across the execution matrix to make failures reproducible.
+    let mut batches = Vec::new();
     for (batch, chunk) in cases.chunks(68).enumerate() {
         let mut source = String::from("fn main() {\n");
         let mut expected = String::new();
@@ -99,23 +131,29 @@ fn generated_integer_pipeline_oracle() {
         source.push_str("}\n");
         let path = root().join("target").join(format!("oracle-{}-{batch}.fc", std::process::id()));
         std::fs::write(&path, source).unwrap();
-        for &mode in MODES {
-            for debug in [false, true] {
-                progress.start(&format!("batch {} | {} | {}", batch + 1, mode.name, if debug { "debug" } else { "release" }));
-                let out = run(mode, debug, path.to_str().unwrap());
-                assert!(out.status.success(), "{mode:?} debug={debug} {}: {}", path.display(), String::from_utf8_lossy(&out.stderr));
-                assert!(out.stderr.is_empty(), "{mode:?} {}", String::from_utf8_lossy(&out.stderr));
-                let actual = String::from_utf8_lossy(&out.stdout);
-                if actual != expected {
-                    let mismatch = actual.lines().zip(expected.lines()).position(|(a,b)| a != b);
-                    panic!("{} debug={debug} batch={batch} local case={mismatch:?} source={}\nexpected={expected}\nactual={actual}", mode.name, path.display());
-                }
-                progress.verified(chunk.len());
+        batches.push((path, expected, chunk.len()));
+    }
+    let jobs: Vec<_> = (0..batches.len()).flat_map(|batch| MODES.iter()
+        .flat_map(move |&mode| [false, true].map(|debug| (batch, mode, debug)))).collect();
+    let progress = Progress::new("success", jobs.len());
+    parallel(&jobs, progress, |&(batch, mode, debug)| matrix_label(&format!("batch {}", batch + 1), mode, debug),
+        |&(batch, mode, debug)| {
+            let (path, expected, count) = &batches[batch];
+            let out = run(mode, debug, path.to_str().unwrap());
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            if !out.status.success() || !stderr.is_empty() {
+                return Err(format!("{mode:?} debug={debug} {}: exit {:?}\n{stderr}", path.display(), out.status.code()));
             }
-        }
+            let actual = String::from_utf8_lossy(&out.stdout);
+            if actual != *expected {
+                let mismatch = actual.lines().zip(expected.lines()).position(|(a, b)| a != b);
+                return Err(format!("{} debug={debug} batch={batch} local case={mismatch:?} source={}\nexpected={expected}\nactual={actual}", mode.name, path.display()));
+            }
+            Ok(*count)
+        });
+    for (path, _, _) in batches {
         std::fs::remove_file(path).unwrap();
     }
-    progress.finish();
 }
 
 #[test]
@@ -131,7 +169,7 @@ fn integer_pipeline_failure_oracle() {
         Case { values: vec![1, 1, -1], stages: vec![map(Op::Add, 0)], seed: i64::MAX - 1 },
         Case { values: vec![1, 2, 3], stages: vec![Stage::Filter(0, 3), map(Op::Mul, 2)], seed: i64::MAX - 4 },
     ];
-    let mut progress = Progress::new("failure", cases.len() * 3 * 2);
+    let mut programs = Vec::new();
     for (i, case) in cases.iter().enumerate() {
         let failure = case.eval().expect_err("failure corpus");
         if i == 0 { assert_eq!(failure.stage, 0); }
@@ -140,18 +178,24 @@ fn integer_pipeline_failure_oracle() {
         let path = root().join("target").join(format!("oracle-fail-{}-{i}.fc", std::process::id()));
         std::fs::write(&path, source).unwrap();
         let expected = format!("{}:{line}: integer overflow: {}", path.file_name().unwrap().to_string_lossy(), failure.op);
-        for &mode in &[MODES[0], MODES[1], MODES[7]] {
-            for debug in [false, true] {
-                progress.start(&format!("failure case {} | {} | {}", i + 1, mode.name, if debug { "debug" } else { "release" }));
-                let out = run(mode, debug, path.to_str().unwrap());
-                let stderr = String::from_utf8_lossy(&out.stderr);
-                assert_eq!(out.status.code(), Some(101), "{mode:?} {}: {stderr}", path.display());
-                assert_eq!(String::from_utf8_lossy(&out.stdout), "12345\n");
-                assert!(stderr.contains(&expected), "{mode:?} {} stage={} expected={expected} got={stderr}", path.display(), failure.stage);
-                progress.verified(1);
+        programs.push((path, expected, failure.stage));
+    }
+    let jobs: Vec<_> = (0..programs.len()).flat_map(|i| [MODES[0], MODES[1], MODES[7]].into_iter()
+        .flat_map(move |mode| [false, true].map(|debug| (i, mode, debug)))).collect();
+    let progress = Progress::new("failure", jobs.len());
+    parallel(&jobs, progress, |&(i, mode, debug)| matrix_label(&format!("failure case {}", i + 1), mode, debug),
+        |&(i, mode, debug)| {
+            let (path, expected, stage) = &programs[i];
+            let out = run(mode, debug, path.to_str().unwrap());
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            if out.status.code() != Some(101) || stdout != "12345\n" || !stderr.contains(expected.as_str()) {
+                return Err(format!("{mode:?} debug={debug} {} stage={stage}: exit {:?}, stdout={stdout:?}\nexpected={expected}\ngot={stderr}",
+                    path.display(), out.status.code()));
             }
-        }
+            Ok(1)
+        });
+    for (path, _, _) in programs {
         std::fs::remove_file(path).unwrap();
     }
-    progress.finish();
 }

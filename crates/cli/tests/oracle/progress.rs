@@ -61,19 +61,20 @@ pub(super) struct Progress {
     completed: usize,
     comparisons: usize,
     started: Instant,
-    active: bool,
+    /// Runs started and not yet verified; several run at once.
+    active: usize,
     sink: Sink,
 }
 
 impl Progress {
     pub(super) fn new(task: &str, total: usize) -> Self {
         Self { total, completed: 0, comparisons: 0, started: Instant::now(),
-            active: false, sink: Sink::open(task) }
+            active: 0, sink: Sink::open(task) }
     }
 
     pub(super) fn start(&mut self, label: &str) {
-        assert!(!self.active && self.completed < self.total);
-        self.active = true;
+        assert!(self.completed + self.active < self.total);
+        self.active += 1;
         self.sink.record(&record("running", self.completed, self.total,
             self.comparisons, self.started.elapsed(), label));
         eprintln!("{}", render(Event::Started {
@@ -82,8 +83,8 @@ impl Progress {
     }
 
     pub(super) fn verified(&mut self, comparisons: usize) {
-        assert!(self.active);
-        self.active = false;
+        assert!(self.active > 0);
+        self.active -= 1;
         self.completed += 1;
         self.comparisons += comparisons;
         let elapsed = self.started.elapsed();
@@ -96,7 +97,7 @@ impl Progress {
     }
 
     pub(super) fn finish(self) {
-        assert!(!self.active);
+        assert_eq!(self.active, 0);
         assert_eq!(self.completed, self.total);
     }
 }
