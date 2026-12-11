@@ -41,6 +41,14 @@ _Static_assert(sizeof(double) == 8 && FLT_RADIX == 2 &&
                DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024 &&
                DBL_MIN_EXP == -1021, "Fastc float requires binary64");
 
+/* Native binary32 foundation; not yet exposed as a language type. */
+_Static_assert(sizeof(float) == 4 && FLT_MANT_DIG == 24 &&
+               FLT_MAX_EXP == 128 && FLT_MIN_EXP == -125,
+               "Fastc numerical runtime requires binary32");
+
+static inline float fc_f32_from_f64(double value) { return (float)value; }
+static inline double fc_f64_from_f32(float value) { return (double)value; }
+
 /* ---------------------------------------------------------------- types */
 
 typedef enum { FC_T_INT, FC_T_FIXED, FC_T_FLOAT, FC_T_BOOL, FC_T_STR, FC_T_ARR, FC_T_REC, FC_T_SUM, FC_T_MAP } FcKind;
