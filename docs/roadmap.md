@@ -38,7 +38,7 @@ open; historical priorities below are not the immediate execution order.
 | 2: maps | **Done** (ADRs 0003, 0013) |
 | 2A: semantic optimization and adaptive collections | Proposed / experimental |
 | 3: modules | Exit met 2026-12-11 ([ADR 0041](adr/0041-finishing-modules.md)): qualified names, located import errors, module round trip of every golden, error goldens. Packages and `std` wait as planned |
-| 4: C interop | — |
+| 4: C interop | [ADR 0042](adr/0042-c-interop.md) and [ADR 0043](adr/0043-std-modules.md) (`std` names) accepted; next the `std.net` and `std.sqlite` module ADRs |
 | 5: concurrency | — |
 | 6: the web service | ADR 0004 accepted; ADR 0008 proposed |
 | 7: mobile (after the service) | not started |
@@ -236,7 +236,7 @@ extern "sqlite3.h" link "sqlite3" {
 }
 ```
 
-**ADR: a narrow boundary.** Helix's native calls passed only packed number
+**ADR: a narrow boundary** ([ADR 0042](adr/0042-c-interop.md), accepted). Helix's native calls passed only packed number
 buffers, never refcounted values, and had no ownership bugs at the boundary.
 We take the same shape:
 

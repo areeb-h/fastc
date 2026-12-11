@@ -89,8 +89,9 @@ no stable suspension claims before production validation.
 std.test, std.log, std.trace, std.cli, std.bench;
 std.decimal (exact financial arithmetic), statistics (mean, median,
 variance, stddev, percentile), std.compress (gzip, zstd, deflate).
-Official SQLite, PostgreSQL, image processing and AI integrations belong
-in packages where appropriate, not mandatory core runtime dependencies.
+SQLite ships as `std.sqlite` ([ADR 0043](adr/0043-std-modules.md)),
+linked only when imported. PostgreSQL, image processing and AI integrations
+belong in packages, not mandatory core runtime dependencies.
 
 ## Agent-native contract (cross-cutting, SL0–SL12)
 
