@@ -13,6 +13,7 @@ fn position(p: Position) -> Json {
 }
 
 pub fn project(source: &str, diagnostics: &[Diagnostic]) -> Option<Vec<Json>> {
+    if diagnostics.is_empty() { return Some(Vec::new()); }
     let lines = Lines::new(source);
     diagnostics.iter().take(256).map(|d| {
         if d.span.start > d.span.end { return None; }
@@ -125,13 +126,15 @@ pub fn analyze_cached(cache: &mut CleanCache, workspace: &fastc_check::semantic_
     };
     let graph = revision.revision().graph();
     let identity = revision.revision().identity();
-    let errors = if cache.contains(identity) {
-        Vec::new()
-    } else {
-        match revision.revision().validate() {
-            Ok(()) => { cache.insert(identity); Vec::new() }
-            Err(errors) => errors,
+    if cache.contains(identity) {
+        return Ok(graph.modules.iter().map(|module| (module.path.clone(), Vec::new())).collect());
+    }
+    let errors = match revision.revision().validate() {
+        Ok(()) => {
+            cache.insert(identity);
+            return Ok(graph.modules.iter().map(|module| (module.path.clone(), Vec::new())).collect());
         }
+        Err(errors) => errors,
     };
     let mut grouped = BTreeMap::<usize, Vec<Diagnostic>>::new();
     for error in errors {
