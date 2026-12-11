@@ -135,11 +135,7 @@ fn golden() {
         })
         .collect();
     names.sort();
-    assert!(
-        names.len() >= 10,
-        "expected golden tests in {}",
-        dir.display()
-    );
+    assert!(names.len() >= 10, "expected golden tests in {}", dir.display());
 
     let mut failures = Vec::new();
     // An expectation whose program was renamed or removed would otherwise
@@ -151,76 +147,91 @@ fn golden() {
             failures.push(format!("{}: no {stem}.fc, so it tests nothing", p.file_name().unwrap().to_string_lossy()));
         }
     }
-    for name in &names {
-        let rel = format!("tests/golden/{name}.fc");
-        let file = |ext: &str| dir.join(format!("{name}.{ext}"));
+    // Each program builds and runs in its own processes, so they run on
+    // several workers. Failures keep the order of the names.
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut results: Vec<(usize, Vec<String>)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers).map(|_| scope.spawn(|| {
+            let mut done = Vec::new();
+            loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(name) = names.get(i) else { break done };
+                done.push((i, golden_case(&dir, name)));
+            }
+        })).collect();
+        handles.into_iter().flat_map(|h| h.join().unwrap()).collect()
+    });
+    results.sort_by_key(|r| r.0);
+    failures.extend(results.into_iter().flat_map(|r| r.1));
+    assert!(failures.is_empty(), "{} golden failure(s) out of {} tests:\n\n{}",
+        failures.len(), names.len(), failures.join("\n\n"));
+}
 
-        if let Some(expected) = read(&file("err")) {
-            let out = fastc(&["check", &rel], false);
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            if expected.lines().all(|l| l.is_empty()) {
-                failures.push(format!("{name}.err is empty, so any compile error would pass"));
-            }
-            if out.status.code() != Some(1) {
-                failures.push(format!(
-                    "{name}: expected compile failure (exit 1), got {:?}",
-                    out.status.code()
-                ));
-            }
-            for line in expected.lines().filter(|l| !l.is_empty()) {
-                if !stderr.contains(line) {
-                    failures.push(format!(
-                        "{name}: stderr is missing `{line}`\n--- stderr ---\n{stderr}"
-                    ));
-                }
-            }
-            continue;
+/// The failures of one golden program, checked against its expectations.
+fn golden_case(dir: &Path, name: &str) -> Vec<String> {
+    let mut failures = Vec::new();
+    let rel = format!("tests/golden/{name}.fc");
+    let file = |ext: &str| dir.join(format!("{name}.{ext}"));
+
+    if let Some(expected) = read(&file("err")) {
+        let out = fastc(&["check", &rel], false);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if expected.lines().all(|l| l.is_empty()) {
+            failures.push(format!("{name}.err is empty, so any compile error would pass"));
         }
-
-        let want_out = read(&file("out")).unwrap_or_else(|| panic!("{name}: missing {name}.out"));
-        let want_code: i32 = read(&file("code"))
-            .map(|s| s.trim().parse().unwrap())
-            .unwrap_or(0);
-        let want_err = read(&file("stderr"));
-        for (mode, args) in [
-            ("debug", vec!["run", "--debug", &rel]),
-            ("release", vec!["run", &rel]),
-        ] {
-            let out = fastc(&args, true);
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            if stdout != want_out {
-                failures.push(format!("{name} [{mode}]: stdout differs\n--- expected ---\n{want_out}--- actual ---\n{stdout}--- stderr ---\n{stderr}"));
-            }
-            if out.status.code() != Some(want_code) {
+        if out.status.code() != Some(1) {
+            failures.push(format!(
+                "{name}: expected compile failure (exit 1), got {:?}",
+                out.status.code()
+            ));
+        }
+        for line in expected.lines().filter(|l| !l.is_empty()) {
+            if !stderr.contains(line) {
                 failures.push(format!(
-                    "{name} [{mode}]: exit {:?}, expected {want_code}\n--- stderr ---\n{stderr}",
-                    out.status.code()
+                    "{name}: stderr is missing `{line}`\n--- stderr ---\n{stderr}"
                 ));
             }
-            match &want_err {
-                Some(lines) => {
-                    for line in lines.lines().filter(|l| !l.is_empty()) {
-                        if !stderr.contains(line) {
-                            failures.push(format!("{name} [{mode}]: stderr is missing `{line}`\n--- stderr ---\n{stderr}"));
-                        }
+        }
+        return failures;
+    }
+
+    let want_out = read(&file("out")).unwrap_or_else(|| panic!("{name}: missing {name}.out"));
+    let want_code: i32 = read(&file("code"))
+        .map(|s| s.trim().parse().unwrap())
+        .unwrap_or(0);
+    let want_err = read(&file("stderr"));
+    for (mode, args) in [
+        ("debug", vec!["run", "--debug", &rel]),
+        ("release", vec!["run", &rel]),
+    ] {
+        let out = fastc(&args, true);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if stdout != want_out {
+            failures.push(format!("{name} [{mode}]: stdout differs\n--- expected ---\n{want_out}--- actual ---\n{stdout}--- stderr ---\n{stderr}"));
+        }
+        if out.status.code() != Some(want_code) {
+            failures.push(format!(
+                "{name} [{mode}]: exit {:?}, expected {want_code}\n--- stderr ---\n{stderr}",
+                out.status.code()
+            ));
+        }
+        match &want_err {
+            Some(lines) => {
+                for line in lines.lines().filter(|l| !l.is_empty()) {
+                    if !stderr.contains(line) {
+                        failures.push(format!("{name} [{mode}]: stderr is missing `{line}`\n--- stderr ---\n{stderr}"));
                     }
                 }
-                None if !stderr.is_empty() => {
-                    failures.push(format!("{name} [{mode}]: unexpected stderr\n{stderr}"))
-                }
-                None => {}
             }
+            None if !stderr.is_empty() => {
+                failures.push(format!("{name} [{mode}]: unexpected stderr\n{stderr}"))
+            }
+            None => {}
         }
     }
-    if !failures.is_empty() {
-        panic!(
-            "{} golden failure(s) out of {} tests:\n\n{}",
-            failures.len(),
-            names.len(),
-            failures.join("\n\n")
-        );
-    }
+    failures
 }
 
 #[test]
