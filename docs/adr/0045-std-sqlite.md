@@ -1,0 +1,121 @@
+# ADR 0045 — `std.sqlite`: an embedded database
+
+- **Status:** Accepted 2026-12-11. Not implemented.
+- **Date:** 2026-12-11
+
+## Context
+
+Phase 6's `examples/todo-api` is CRUD over SQLite, with typed errors
+mapped to HTTP status codes. ADR 0043 puts SQLite in `std`, linking
+`-lsqlite3` only for programs that import `std.sqlite`. ADR 0042 sets the
+C boundary.
+
+Three things about SQLite's C API shape this design:
+
+- Binding text or a blob with `sqlite3_bind_text64` needs
+  `SQLITE_TRANSIENT`, a pointer-valued macro that can't cross ADR 0042's
+  boundary.
+- Column text can contain NUL bytes. Its length comes from
+  `sqlite3_column_bytes`, so reading it as a `cstr` would cut it short.
+- SQLite calls block on disk I/O and on locks held by other connections.
+
+fastc has no reflection, so rows can't become records automatically.
+
+## Decision
+
+### Exports
+
+```
+export type Db                 # a connection, closed when dropped
+
+export type Value = Null | Int(v: int) | Float(v: float) | Text(v: str) | Blob(v: [byte])
+
+export type SqlError =
+    CantOpen(message: str) | Busy(message: str) | Constraint(message: str)
+    | ReadOnly(message: str) | NotText(column: int)
+    | Other(code: int, message: str)
+
+export fn open(path: str) -> Db fails SqlError
+export fn exec(db: Db, sql: str) fails SqlError
+export fn run(db: Db, sql: str, params: [Value]) -> int fails SqlError
+export fn query(db: Db, sql: str, params: [Value]) -> [[Value]] fails SqlError
+export fn last_id(db: Db) -> int
+```
+
+### Behavior
+
+- **`open`** creates the file if needed, opening it read-write. `":memory:"`
+  gives a private in-memory database. The busy timeout is 5 seconds, so
+  a lock held briefly elsewhere waits instead of failing at once.
+- **`exec`** runs SQL that may contain several statements but no
+  parameters: schema setup, `BEGIN`, `COMMIT`.
+- **`run`** executes one statement with `?` parameters and returns how many
+  rows it changed.
+- **`query`** executes one statement and returns every row, each a list of
+  values in column order. The parameter count must match the statement's
+  placeholders, or it fails with `Other` and SQLite's own message.
+- **Parameters bind by type:**
+  - `Int` binds as a 64-bit integer, `Float` as a double, `Text` as UTF-8
+    and `Blob` as bytes.
+  - `Null` binds as NULL. A NaN `Float` also becomes NULL, as SQLite
+    does.
+- **Columns come back by SQLite's storage class.** Text that isn't UTF-8
+  fails with `NotText(column)` instead of being replaced or truncated.
+- **Errors map from SQLite's primary result code:**
+  - `SQLITE_CANTOPEN` gives `CantOpen`, `SQLITE_BUSY` and
+    `SQLITE_LOCKED` give `Busy`, `SQLITE_CONSTRAINT` gives `Constraint`,
+    and `SQLITE_READONLY` gives `ReadOnly`.
+  - Anything else is `Other(code)`.
+  - Each carries `sqlite3_errmsg`'s text, so `todo-api` can match
+    `Constraint` and answer 409.
+- **Statements are prepared, used and finalized inside each call.** No
+  statement handle escapes, so no statement can outlive its database or
+  be used after an error.
+
+### Implementation shape
+
+`std/sqlite.fc` holds two private handles,
+`type Conn = ptr sqlite3 drop sqlite3_close_v2` and
+`type Stmt = ptr sqlite3_stmt drop sqlite3_finalize`, plus the typed
+wrappers. `Db` is a record around a `Conn`. `sqlite3_close_v2` defers
+the close until any remaining statements are finalized, so the order in
+which handles are dropped can't matter.
+
+`std/sqlite.c` is the std shim for what the boundary can't express:
+- binding text and blobs with `SQLITE_TRANSIENT`;
+- copying a column's exact bytes into a `mut [byte]` that the wrapper
+  sized from `sqlite3_column_bytes`, using `[0].repeat(n)` (ADR 0042,
+  resolved question 3).
+
+## Rejected alternatives
+
+- **Exposing prepared statements** (`prepare`, `step`, `bind`). That's
+  more speed for repeated queries, but it hands users a handle whose
+  correct use depends on call order, and it isn't needed for `todo-api`.
+  A statement cache inside `Db` can come later without changing any
+  signature.
+- **Rows as records** (`query<Todo>(…)`). That needs compile-time
+  generated mapping. The standard library roadmap plans that for
+  `std.json` (SL4), and SQLite should reuse that design, not invent its
+  own first.
+- **Lazy row iteration.** It keeps a statement alive across user code, so
+  `Db` could be dropped mid-iteration. Eager rows are simple and correct,
+  and `todo-api` result sets are small. A cursor can be added when a
+  workload needs it.
+- **One error record with a numeric code.** `todo-api` maps errors to HTTP
+  statuses, and a sum type makes that an exhaustive `match`.
+
+## Consequences
+
+- Every call blocks the thread while SQLite works. In phase 6's readiness
+  loop, a slow query stalls that core's other connections. The
+  concurrency contract's "bounded blocking FFI bridge" (gate 4) is where
+  that gets fixed; until then, `todo-api` measures it and reports it.
+- Goldens use `":memory:"` databases, so they need no files or cleanup.
+- The gate needs `libsqlite3` and its headers; `gate.sh` checks for them
+  up front.
+- A deliberate-mistake golden replaces `sqlite3_close_v2` with a no-op
+  destructor. LeakSanitizer then reports SQLite's leaked memory, and the
+  debug run must fail (the phase 4 exit check).
+- Like every std module, it is labeled experimental until the first
+  release (ADR 0043).
