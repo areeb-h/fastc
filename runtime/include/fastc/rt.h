@@ -32,6 +32,10 @@
 /* Numerical ABI: reject targets that cannot represent the language's
  * existing binary64 float. These are representation checks, not a proof
  * of the floating-point environment or optimizer behavior. */
+/* Fast-math invalidates NaN, infinity and signed-zero semantics. */
+#if defined(__FAST_MATH__) || (defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__ > 0)
+#error "Fastc requires nonfinite-aware floating-point compilation"
+#endif
 _Static_assert(CHAR_BIT == 8, "Fastc requires eight-bit bytes");
 _Static_assert(sizeof(double) == 8 && FLT_RADIX == 2 &&
                DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024 &&
