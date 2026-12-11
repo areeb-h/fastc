@@ -76,9 +76,33 @@ fn exact_ranges_and_versioned_publication() {
     assert_eq!(clear, decode(r#"{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":"file:///a.fc","version":7,"diagnostics":[]}}"#, 4096, 128).unwrap());
 }
 
+// Cache only clean validation results. Exact captured identities include dependency
+// bytes and configuration; failed captures and erroneous revisions are never reused.
+#[derive(Default)]
+pub struct CleanCache {
+    entries: std::collections::VecDeque<Vec<u8>>,
+    bytes: usize,
+}
+
+impl CleanCache {
+    fn contains(&self, identity: &[u8]) -> bool {
+        self.entries.iter().any(|entry| entry == identity)
+    }
+
+    fn insert(&mut self, identity: &[u8]) {
+        const LIMIT: usize = 8 * 1024 * 1024;
+        if identity.len() > LIMIT || self.contains(identity) { return; }
+        while self.entries.len() >= 64 || self.bytes + identity.len() > LIMIT {
+            if let Some(old) = self.entries.pop_front() { self.bytes -= old.len(); }
+        }
+        self.bytes += identity.len();
+        self.entries.push_back(identity.to_vec());
+    }
+}
+
  /// Analyze a captured workspace revision, preserving diagnostic provenance.
  /// Load failures remain explicit rather than being reported as a clean file.
-pub fn analyze(workspace: &fastc_check::semantic_workspace::SemanticWorkspace,
+pub fn analyze_cached(cache: &mut CleanCache, workspace: &fastc_check::semantic_workspace::SemanticWorkspace,
     documents: &fastc_check::semantic_workspace::Documents, entry: &std::path::Path)
     -> Result<Vec<(std::path::PathBuf, Vec<Json>)>, fastc_check::semantic_workspace::CaptureError>
 {
@@ -100,7 +124,15 @@ pub fn analyze(workspace: &fastc_check::semantic_workspace::SemanticWorkspace,
         Err(error) => return Err(error),
     };
     let graph = revision.revision().graph();
-    let errors = revision.revision().validate().err().unwrap_or_default();
+    let identity = revision.revision().identity();
+    let errors = if cache.contains(identity) {
+        Vec::new()
+    } else {
+        match revision.revision().validate() {
+            Ok(()) => { cache.insert(identity); Vec::new() }
+            Err(errors) => errors,
+        }
+    };
     let mut grouped = BTreeMap::<usize, Vec<Diagnostic>>::new();
     for error in errors {
         grouped.entry(error.module).or_default().push(error.diagnostic);
@@ -127,15 +159,19 @@ fn workspace_analysis_uses_unsaved_source() {
     }, b"lsp-v1").unwrap();
     let mut docs = Documents::new(8, 4096);
     docs.open(entry.clone(), 1, "export fn value() -> int = true\n".into()).unwrap();
-    let errors = analyze(&workspace, &docs, &entry).unwrap();
+    let mut cache = CleanCache::default();
+    let errors = analyze_cached(&mut cache, &workspace, &docs, &entry).unwrap();
     assert_eq!(errors.len(), 1);
     assert!(!errors[0].1.is_empty());
     docs.replace(&entry, 2, "export fn value() -> int = 1\n".into()).unwrap();
-    let clean = analyze(&workspace, &docs, &entry).unwrap();
+    let clean = analyze_cached(&mut cache, &workspace, &docs, &entry).unwrap();
     assert_eq!(clean.len(), 1);
     assert!(clean[0].1.is_empty());
+    assert_eq!(cache.entries.len(), 1);
+    assert_eq!(analyze_cached(&mut cache, &workspace, &docs, &entry).unwrap(), clean);
+    assert_eq!(cache.entries.len(), 1);
     docs.replace(&entry, 3, "fn (\n".into()).unwrap();
-    let syntax = analyze(&workspace, &docs, &entry).unwrap();
+    let syntax = analyze_cached(&mut cache, &workspace, &docs, &entry).unwrap();
     assert_eq!(syntax.len(), 1);
     assert!(!syntax[0].1.is_empty());
 }
@@ -154,4 +190,16 @@ fn publication_limits_preserve_unicode_and_report_omissions() {
     let Json::Object(last) = &result[256] else { panic!("expected omission warning") };
     assert_eq!(last["severity"], Json::Number("2".into()));
     assert!(super::protocol_json::encode(&notification("file:///a.fc", 1, result), 16 * 1024 * 1024, 262144).is_ok());
+}
+
+#[test]
+fn clean_cache_exact_identity_and_eviction() {
+    let mut cache = CleanCache::default();
+    for n in 0..65u8 { cache.insert(&[n]); }
+    assert!(!cache.contains(&[0]));
+    assert!(cache.contains(&[64]));
+    assert!(!cache.contains(&[64, 0]));
+    assert_eq!(cache.bytes, 64);
+    cache.insert(&vec![0; 8 * 1024 * 1024 + 1]);
+    assert_eq!(cache.bytes, 64);
 }
