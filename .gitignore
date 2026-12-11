@@ -2,3 +2,6 @@ build/
 *.o
 *.a
 /target
+*.vsix
+.vscode/
+__pycache__/
