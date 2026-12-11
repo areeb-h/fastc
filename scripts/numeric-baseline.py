@@ -29,6 +29,50 @@ def fixture(n):
     )
     return source, expected
 
+def affine_fixture(n):
+    a = [Fraction((i % 17) - 8, 8) for i in range(n)]
+    b = [Fraction((i % 11) - 5, 4) for i in range(n)]
+    bias = Fraction(1, 8)
+    expected = sum((max(Fraction(), x * y + bias)
+                    for x, y in zip(a, b)), Fraction())
+    source = (
+        "fn main() {\n"
+        "    a = [" + ", ".join(str(float(x)) for x in a) + "]\n"
+        "    b = [" + ", ".join(str(float(x)) for x in b) + "]\n"
+        "    mut total = 0.0\n"
+        f"    for i in 0..{n} {{\n"
+        "        z = a[i] * b[i] + 0.125\n"
+        "        if z > 0.0 {\n"
+        "            total += z\n"
+        "        }\n"
+        "    }\n"
+        "    print(total)\n"
+        "}\n"
+    )
+    return source, expected
+
+def gemm_fixture(m, k, n):
+    a = [Fraction((i % 13) - 6, 8) for i in range(m * k)]
+    b = [Fraction((i % 7) - 3, 4) for i in range(k * n)]
+    expected = [sum((a[i*k+t] * b[t*n+j] for t in range(k)), Fraction())
+                for i in range(m) for j in range(n)]
+    source = (
+        "fn main() {\n"
+        "    a = [" + ", ".join(str(float(x)) for x in a) + "]\n"
+        "    b = [" + ", ".join(str(float(x)) for x in b) + "]\n"
+        f"    for i in 0..{m} {{\n"
+        f"        for j in 0..{n} {{\n"
+        "            mut total = 0.0\n"
+        f"            for t in 0..{k} {{\n"
+        f"                total += a[i * {k} + t] * b[t * {n} + j]\n"
+        "            }\n"
+        "            print(total)\n"
+        "        }\n"
+        "    }\n"
+        "}\n"
+    )
+    return source, expected
+
 def run():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fastc", default="target/release/fastc")
@@ -45,8 +89,13 @@ def run():
               "workloads": []}
     with tempfile.TemporaryDirectory(prefix="fastc-numeric-") as tmp:
         root = pathlib.Path(tmp)
-        for n in (1, 7, 31, 128, 257, 1024):
-            source, expected = fixture(n)
+        cases = [(name, [n], factory(n))
+                 for name, factory in (("dot", fixture), ("affine_relu", affine_fixture))
+                 for n in (1, 7, 31, 128, 257, 1024)]
+        cases += [("gemm", list(shape), gemm_fixture(*shape))
+                  for shape in ((1, 1, 1), (2, 3, 4), (7, 5, 3), (16, 17, 8))]
+        for name, shape, (source, expected) in cases:
+            expected = expected if isinstance(expected, list) else [expected]
             path = root / "dot.fc"
             exe = root / ("dot.exe" if platform.system() == "Windows" else "dot")
             path.write_text(source, encoding="utf-8")
@@ -59,13 +108,13 @@ def run():
                 start = time.perf_counter_ns()
                 output = subprocess.check_output([str(exe)], text=True, timeout=30)
                 elapsed = time.perf_counter_ns() - start
-                actual = Fraction(output.strip())
+                actual = [Fraction(line) for line in output.splitlines()]
                 if actual != expected:
-                    raise AssertionError(f"dot {n}: {actual} != {expected}")
+                    raise AssertionError(f"{name} {shape}: {actual} != {expected}")
                 if i:
                     samples.append(elapsed)
             report["workloads"].append({
-                "name": "dot", "elements": n, "expected": str(expected),
+                "name": name, "shape": shape, "expected": [str(x) for x in expected],
                 "compile_ns": compile_ns, "samples_ns": samples,
                 "median_ns": statistics.median(samples)})
     print(json.dumps(report, indent=2))
