@@ -92,6 +92,28 @@ def edge_fixture():
     return source, [Fraction(x) for x in
                     ("0", "1/2", "1/8", "128", "1/8", "3", "-3", "-3", "-2", "-2")]
 
+def ieee_fixture():
+    # Use numeric flags rather than relying on nonfinite formatting.
+    source = """fn zero() -> float = 0.0
+
+fn main() {
+    z = zero()
+    pos = 1.0 / z
+    neg = -1.0 / z
+    nan = z / z
+    print(if pos > 1.0 then 1 else 0)
+    print(if neg < -1.0 then 1 else 0)
+    print(if nan != nan then 1 else 0)
+    print(if nan == nan then 1 else 0)
+    print(if 1.0 / (-z) == neg then 1 else 0)
+    print(if pos + neg != pos + neg then 1 else 0)
+    print(if z * pos != z * pos then 1 else 0)
+    print(if (9007199254740992.0 + 1.0) == 9007199254740992.0 then 1 else 0)
+    print(if (9007199254740992.0 + 2.0) > 9007199254740992.0 then 1 else 0)
+}
+"""
+    return source, [Fraction(x) for x in (1, 1, 1, 0, 1, 1, 1, 1, 1)]
+
 def run():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fastc", default="target/release/fastc")
@@ -114,6 +136,7 @@ def run():
         cases += [("gemm", list(shape), gemm_fixture(*shape))
                   for shape in ((1, 1, 1), (2, 3, 4), (7, 5, 3), (16, 17, 8))]
         cases.append(("scalar_edges", [], edge_fixture()))
+        cases.append(("ieee_edges", [], ieee_fixture()))
         for name, shape, (source, expected) in cases:
             expected = expected if isinstance(expected, list) else [expected]
             path = root / "dot.fc"
