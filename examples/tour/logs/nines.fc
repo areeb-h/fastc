@@ -1,0 +1,14 @@
+# C's libm behind a fastc API: callers never see c_double.
+extern "math.h" link "m" {
+    fn log10(x: c_double) -> c_double
+    fn floor(x: c_double) -> c_double
+}
+
+# Availability as "nines": 99.9% ok is 3.0 nines.
+export fn nines(ok: int, total: int) -> float {
+    failed = (total - ok).to_float() / total.to_float()
+    if failed == 0.0 {
+        return 9.0
+    }
+    floor(-log10(failed) * 10.0) / 10.0
+}

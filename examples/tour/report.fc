@@ -1,0 +1,29 @@
+# A log report: modules, a C library, a map, pipelines and typed failures.
+import logs.parse.{Line, Level, parse}
+import logs.nines.{nines}
+
+fn is_error(l: Line) -> bool = match l.level {
+    Error => true
+    _ => false
+}
+
+fn main() {
+    text = "INFO api 120\nWARN api 340\nINFO db 15\nERROR api 900\nINFO db 22\nbogus\nINFO api 80"
+    mut lines: [Line] = []
+    rows = text.lines()
+    for row in rows {
+        lines.push(parse(row) catch continue)
+    }
+    print("parsed {lines.count()} of {rows.count()} lines")
+    mut slowest: {str: int} = {}
+    for l in lines {
+        if l.ms > (slowest.get(l.service) catch 0) {
+            slowest[l.service] = l.ms
+        }
+    }
+    for (service, ms) in slowest.pairs().sort_by(p => p.0) {
+        print("{service}: slowest {ms} ms")
+    }
+    errors = lines.filter(l => is_error(l)).count()
+    print("mean {lines.map(l => l.ms).sum() // lines.count()} ms, {errors} error, {nines(lines.count() - errors, lines.count())} nines")
+}

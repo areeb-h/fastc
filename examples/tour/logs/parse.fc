@@ -1,0 +1,28 @@
+# One log line, "WARN api 340": a sum type, a record and a typed failure.
+export type Level = Info | Warn | Error
+
+export type Line(level: Level, service: str, ms: int)
+
+export type BadLine(text: str)
+
+fn level(word: str) -> Level fails BadLine {
+    if word == "INFO" {
+        return Info
+    }
+    if word == "WARN" {
+        return Warn
+    }
+    if word == "ERROR" {
+        return Error
+    }
+    fail BadLine(text: word)
+}
+
+export fn parse(text: str) -> Line fails BadLine {
+    parts = text.words()
+    if parts.count() != 3 {
+        fail BadLine(text: text)
+    }
+    ms = parts[2].to_int() catch fail BadLine(text: text)
+    Line(level: level(parts[0])?, service: parts[1], ms: ms)
+}

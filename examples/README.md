@@ -15,6 +15,8 @@ bash examples/check.sh
 | Text parsing | text/request_line.fc |
 | Numeric and bytes | numeric/bytes.fc |
 | Modules | modules/catalog/main.fc, modules/specialization/main.fc, modules/shapes/main.fc |
+| C interop | interop/libc.fc |
+| Everything together | tour/report.fc (modules, a C library, a sum type, typed failures, a map, pipelines) |
 | Experimental concurrency | concurrency/README.md |
 
 The ordinary examples use documented language features and local module
