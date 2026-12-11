@@ -8,7 +8,7 @@ use fastc_check::semantic_workspace::Documents;
 pub enum State {
     #[default]
     New,
-    Running(Documents, Option<fastc_check::semantic_workspace::SemanticWorkspace>, BTreeMap<std::path::PathBuf, String>, super::lsp_diagnostics::CleanCache),
+    Running(Documents, Option<fastc_check::semantic_workspace::SemanticWorkspace>, BTreeMap<std::path::PathBuf, String>, Box<super::lsp_diagnostics::CleanCache>),
     Shutdown,
 }
 
