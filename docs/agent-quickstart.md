@@ -61,7 +61,12 @@ redefining print or panic are compile errors. The run-modules and check-modules 
 std folder can't be imported. Shipped (experimental): std.sqlite: `open(path) -> Db`, `exec(db, sql)`,
 `run(db, sql, [Value]) -> int` (rows changed), `query(db, sql, [Value]) -> [[Value]]`, `last_id(db)`;
 `Value = Null | Int(v) | Float(v) | Text(v) | Blob(v)`; all fail with `SqlError` (CantOpen, Busy,
-Constraint, ReadOnly, NotText, Other). `fastc docs std.sqlite --json` lists the signatures.
+Constraint, ReadOnly, NotText, Other). std.net: `listen(addr, port) -> Listener`, `port(l)`,
+`accept(l) -> Conn?` (none: nothing waiting), `connect(addr, port) -> Conn`, `read(c, max) -> [byte]?`
+(none: nothing yet; empty: peer closed), `write(c, bytes) -> int` (may be partial), `poller()`,
+`watch_listener(p, l, token)`, `watch(p, c, token, write)`, `wait(p, timeout_ms) -> [Event]`; numeric
+addresses only; sockets are non-blocking and close when dropped; failures are `NetError`.
+`fastc docs std.net --json` lists the signatures.
 C functions are declared in `extern "header.h" link "lib" { fn name(x: c_int) -> c_int }` blocks
 and called like fastc functions, by position. Boundary types: i8..u64, c_int, c_uint, c_long, c_ulong,
 size_t, ssize_t, c_double, bool, cstr (a str argument; a cstr result is [byte], cstr? gives none for NULL),

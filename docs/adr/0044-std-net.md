@@ -1,6 +1,7 @@
 # ADR 0044 — `std.net`: TCP sockets and readiness polling
 
-- **Status:** Accepted 2026-12-11. Not implemented.
+- **Status:** Accepted 2026-12-11. Implemented 2026-12-12 on Linux,
+  experimental: see Implementation status.
 - **Date:** 2026-12-11
 
 ## Context
@@ -120,3 +121,31 @@ and `type PollFd = c_int drop close`, private to the module.
   and connects to itself. That works without network access.
 - Like every std module, it is labeled experimental until the first
   release (ADR 0043).
+
+## Implementation status
+
+As of 2026-12-12, `std/net.fc` and `std/net.c` implement every export
+and behavior above. Details settled in implementation:
+
+- **Tested on Linux only.** The kqueue and `SO_NOSIGPIPE` branches of
+  the shim are written but have not been compiled or run on macOS.
+- `Listener`, `Conn` and `Poller` are records around private handles
+  (`Socket`, `PollFd`), as in `std.sqlite`: fastc has no opaque exported
+  types.
+- `accept` uses `accept` and `fcntl`, not Linux's `accept4`, which is a
+  GNU extension that strict ISO C builds hide.
+- `wait`'s events are kept in a per-thread array in the shim and read
+  back one at a time, since only scalars and byte buffers cross the
+  boundary. On macOS, a socket's read and write events are merged into
+  one `Event`.
+- A port outside `0..=65535` fails with `BadAddress`, its text naming
+  the address and port. `read` with `max` below 1 and `wait` with a
+  timeout below -1 panic: both are bugs in the caller.
+- After a peer closes, a write may fail with `BrokenPipe` or `Reset`,
+  depending on when the peer's reset arrives.
+
+Tests: `tests/golden/std_net.fc` (a readiness loop over loopback, debug
+with the sanitizers and release), `crates/cli/tests/std_net.rs` (1000
+rounds of three sockets under a 256-descriptor limit, and the same limit
+failing with `TooManyFiles` when sockets are held), and
+`examples/applications/echo.fc`.

@@ -1,0 +1,12 @@
+nobody waiting: none
+listener ready: true
+nothing sent yet: (nothing yet)
+sent 4
+server true ping
+client true po ng
+writable true readable false
+peer closed true true []
+write failed: the peer is gone
+Refused
+BadAddress(text: "localhost")
+BadAddress(text: "127.0.0.1 port 70000")

@@ -9,12 +9,14 @@ pub type StdSource = (&'static str, &'static str);
 /// The std modules this compiler ships, embedded from the repository's
 /// `std/` directory. Each is added with its own ADR.
 pub const STD_SOURCES: &[StdSource] = &[
+    ("net", include_str!("../../../std/net.fc")),
     ("sqlite", include_str!("../../../std/sqlite.fc")),
 ];
 
 /// The C shims std modules carry (ADR 0042, section 8), by module name:
 /// pasted into the generated C of a program that imports the module.
 const STD_SHIMS: &[(&str, &str)] = &[
+    ("net", include_str!("../../../std/net.c")),
     ("sqlite", include_str!("../../../std/sqlite.c")),
 ];
 

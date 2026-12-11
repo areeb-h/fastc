@@ -82,6 +82,7 @@
     "sc1_syntax_migration": "in_progress"
   },
   "std_modules": {
+    "net": "experimental",
     "sqlite": "experimental"
   },
   "diagnostics": {

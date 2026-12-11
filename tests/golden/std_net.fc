@@ -1,0 +1,90 @@
+# std.net: a readiness loop serving one loopback connection, then each
+# failure typed.
+import std.net.{Conn, Listener, Poller, NetError, Event, listen, port, accept, connect, read, write, poller, watch, watch_listener, wait}
+
+# The first event for `token`, waiting as long as it takes.
+fn next(p: Poller, token: int) -> Event {
+    while true {
+        for e in wait(p, 1000) catch [] {
+            if e.token == token {
+                return e
+            }
+        }
+    }
+    Event(token: -1, readable: false, writable: false, hangup: false)
+}
+
+fn text(data: [byte]?) -> str {
+    if let d = data {
+        return d.to_str() catch "(not text)"
+    }
+    return "(nothing yet)"
+}
+
+# Writes into a connection whose peer has gone until it fails.
+fn write_until_fails(c: Conn) -> str {
+    for _ in 0..100 {
+        write(c, "x".bytes()) catch e => return match e {
+            BrokenPipe => "write failed: the peer is gone"
+            Reset => "write failed: the peer is gone"
+            _ => "{e}"
+        }
+    }
+    return "never failed"
+}
+
+# A port nothing listens on: one the system chose, then closed.
+fn closed_port() -> int {
+    l = listen("127.0.0.1", 0) catch e => panic("listen: {e}")
+    return port(l)
+}
+
+fn refused() -> str {
+    _c = connect("127.0.0.1", closed_port()) catch e => return "{e}"
+    return "connected"
+}
+
+fn bad(address: str, p: int) -> str {
+    _l = listen(address, p) catch e => return "{e}"
+    return "listening"
+}
+
+fn main() {
+    l = listen("127.0.0.1", 0) catch e => panic("listen: {e}")
+    p = poller() catch e => panic("poller: {e}")
+    watch_listener(p, l, 0) catch e => panic("watch: {e}")
+    print("nobody waiting:", accept(l) catch none)
+    if let server = exchange(p, l) {
+        # The client was closed when `exchange` returned, so the server
+        # sees the end of the stream.
+        gone = next(p, 1)
+        print("peer closed", gone.readable, gone.hangup, read(server, 64) catch none)
+        print(write_until_fails(server))
+    }
+    print(refused())
+    print(bad("localhost", 80))
+    print(bad("127.0.0.1", 70000))
+}
+
+# Connects a client, serves it one message, and gives the server's end.
+fn exchange(p: Poller, l: Listener) -> Conn? {
+    client = connect("127.0.0.1", port(l)) catch e => panic("connect: {e}")
+    print("listener ready:", next(p, 0).readable)
+    waiting = accept(l) catch e => panic("accept: {e}")
+    if let server = waiting {
+        watch(p, server, 1, false) catch e => panic("watch: {e}")
+        watch(p, client, 2, false) catch e => panic("watch: {e}")
+        print("nothing sent yet:", text(read(server, 64) catch none))
+        print("sent", write(client, "ping".bytes()) catch -1)
+        print("server", next(p, 1).readable, text(read(server, 64) catch none))
+        write(server, "pong".bytes()) catch e => panic("write: {e}")
+        print("client", next(p, 2).readable, text(read(client, 2) catch none), text(read(client, 64) catch none))
+        # Asking for writability reports it at once: the buffer is empty.
+        watch(p, server, 1, true) catch e => panic("watch: {e}")
+        e = next(p, 1)
+        print("writable", e.writable, "readable", e.readable)
+        watch(p, server, 1, false) catch e => panic("watch: {e}")
+        return server
+    }
+    none
+}

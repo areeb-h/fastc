@@ -16,6 +16,7 @@ bash examples/check.sh
 | Numeric and bytes | numeric/bytes.fc |
 | Modules | modules/catalog/main.fc, modules/specialization/main.fc, modules/shapes/main.fc |
 | C interop | interop/libc.fc |
+| Sockets | applications/echo.fc (an echo server on one readiness loop, with `std.net`) |
 | A database | applications/todos.fc (CRUD with `std.sqlite`, a duplicate answered as 409) |
 | Everything together | tour/report.fc (modules, a C library, a sum type, typed failures, a map, pipelines) |
 | Experimental concurrency | concurrency/README.md |

@@ -9,4 +9,4 @@ module is added with its own ADR, and its C shim, if any, sits beside it
 | Module | ADR | Status |
 |---|---|---|
 | `std.sqlite` | [0045](../docs/adr/0045-std-sqlite.md) | experimental |
-| `std.net` | [0044](../docs/adr/0044-std-net.md) | accepted, not implemented |
+| `std.net` | [0044](../docs/adr/0044-std-net.md) | experimental; tested on Linux only |

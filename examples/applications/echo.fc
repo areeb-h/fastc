@@ -1,0 +1,59 @@
+# An echo server on one readiness loop. It connects two clients of its own,
+# so it runs without a network and stops when both have been answered.
+import std.net.{Conn, Poller, listen, port, accept, connect, read, write, poller, watch, watch_listener, wait}
+
+# Echoes whatever `c` has sent; true when there was something to echo.
+fn echo(c: Conn) -> bool {
+    data = read(c, 4096) catch return false
+    if let bytes = data {
+        written = write(c, bytes) catch return false
+        return written > 0
+    }
+    return false
+}
+
+# Waits for the reply on `c`, which `p` watches.
+fn reply(p: Poller, c: Conn) -> str {
+    while true {
+        if let bytes = read(c, 4096) catch none {
+            return bytes.to_str() catch "(not text)"
+        }
+        wait(p, 100) catch []
+    }
+    return ""
+}
+
+fn main() {
+    l = listen("127.0.0.1", 0) catch e => panic("listen: {e}")
+    server = poller() catch e => panic("poller: {e}")
+    watch_listener(server, l, 0) catch e => panic("watch: {e}")
+    clients = poller() catch e => panic("poller: {e}")
+    alice = connect("127.0.0.1", port(l)) catch e => panic("connect: {e}")
+    bob = connect("127.0.0.1", port(l)) catch e => panic("connect: {e}")
+
+    # The loop: accept new connections, echo the ready ones.
+    mut conns: [Conn] = []
+    while conns.count() < 2 {
+        for e in wait(server, 100) catch [] {
+            if e.token == 0 {
+                if let c = accept(l) catch none {
+                    watch(server, c, conns.count() + 1, false) catch e => panic("watch: {e}")
+                    conns.push(c)
+                }
+            }
+        }
+    }
+    write(alice, "hello".bytes()) catch e => panic("write: {e}")
+    write(bob, "world".bytes()) catch e => panic("write: {e}")
+    mut echoed = 0
+    while echoed < 2 {
+        for e in wait(server, 100) catch [] {
+            if e.token > 0 and e.readable and echo(conns[e.token - 1]) {
+                echoed += 1
+            }
+        }
+    }
+    watch(clients, alice, 1, false) catch e => panic("watch: {e}")
+    watch(clients, bob, 2, false) catch e => panic("watch: {e}")
+    print(reply(clients, alice), reply(clients, bob))
+}

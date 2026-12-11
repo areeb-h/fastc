@@ -1,0 +1,181 @@
+# std.net (ADR 0044): TCP sockets and readiness polling. Experimental until
+# the first release (ADR 0043).
+
+extern "unistd.h" {
+    type Socket = c_int drop close
+    type PollFd = c_int drop close
+    fn fastc_net_error() -> c_int
+    fn fastc_net_listen(address: cstr, port: c_int) -> Socket?
+    fn fastc_net_port(fd: Socket) -> c_int
+    fn fastc_net_accept(fd: Socket) -> Socket?
+    fn fastc_net_connect(address: cstr, port: c_int) -> Socket?
+    fn fastc_net_read(fd: Socket, buf: mut [byte]) -> ssize_t
+    fn fastc_net_write(fd: Socket, data: [byte]) -> ssize_t
+    fn fastc_net_poller() -> PollFd?
+    fn fastc_net_watch(poller: PollFd, fd: Socket, token: i64, write: bool) -> c_int
+    fn fastc_net_wait(poller: PollFd, timeout_ms: c_int) -> c_int
+    fn fastc_net_event_token(i: c_int) -> i64
+    fn fastc_net_event_flags(i: c_int) -> c_int
+}
+
+extern "errno.h" {
+    const EADDRINUSE: c_int
+    const EADDRNOTAVAIL: c_int
+    const ECONNREFUSED: c_int
+    const ECONNRESET: c_int
+    const EPIPE: c_int
+    const ETIMEDOUT: c_int
+    const EACCES: c_int
+    const EMFILE: c_int
+    const ENFILE: c_int
+}
+
+# A listening socket, closed when dropped.
+export type Listener(socket: Socket)
+
+# A connected socket, closed when dropped.
+export type Conn(socket: Socket)
+
+# An epoll or kqueue instance, closed when dropped.
+export type Poller(fd: PollFd)
+
+export type NetError =
+    AddressInUse | AddressUnavailable | Refused | Reset | BrokenPipe
+    | TimedOut | Denied | TooManyFiles | BadAddress(text: str)
+    | Other(code: int)
+
+export type Event(token: int, readable: bool, writable: bool, hangup: bool)
+
+# The error for the shim's last failed call.
+fn error(address: str) -> NetError {
+    code = fastc_net_error()
+    if code == -1 {
+        return BadAddress(text: address)
+    }
+    if code == EADDRINUSE {
+        return AddressInUse
+    }
+    if code == EADDRNOTAVAIL {
+        return AddressUnavailable
+    }
+    if code == ECONNREFUSED {
+        return Refused
+    }
+    if code == ECONNRESET {
+        return Reset
+    }
+    if code == EPIPE {
+        return BrokenPipe
+    }
+    if code == ETIMEDOUT {
+        return TimedOut
+    }
+    if code == EACCES {
+        return Denied
+    }
+    if code == EMFILE or code == ENFILE {
+        return TooManyFiles
+    }
+    Other(code: code.to(int))
+}
+
+fn c_port(address: str, port: int) -> i32 fails NetError {
+    if port < 0 or port > 65535 {
+        fail BadAddress(text: "{address} port {port}")
+    }
+    port.to(i32)
+}
+
+# Listens on a numeric address, like "127.0.0.1" or "::"; port 0 lets the
+# system choose one, which `port` gives.
+export fn listen(address: str, port: int) -> Listener fails NetError {
+    s = fastc_net_listen(address, c_port(address, port)?) catch fail error(address)
+    Listener(socket: s)
+}
+
+# The port a listener is bound to.
+export fn port(l: Listener) -> int = fastc_net_port(l.socket).to(int)
+
+# A waiting connection, or none when no connection is waiting.
+export fn accept(l: Listener) -> Conn? fails NetError {
+    if let s = fastc_net_accept(l.socket) {
+        return Conn(socket: s)
+    }
+    if fastc_net_error() == 0 {
+        return none
+    }
+    fail error("")
+}
+
+# Connects to a numeric address, blocking until connected.
+export fn connect(address: str, port: int) -> Conn fails NetError {
+    s = fastc_net_connect(address, c_port(address, port)?) catch fail error(address)
+    Conn(socket: s)
+}
+
+# Up to `max` bytes; none when nothing is available yet, and an empty
+# array when the peer has closed.
+export fn read(c: Conn, max: int) -> [byte]? fails NetError {
+    if max < 1 {
+        panic("read needs max of at least 1, not {max}")
+    }
+    mut buf: [byte] = [0].repeat(max)
+    got = fastc_net_read(c.socket, buf)
+    if got == -1 {
+        return none
+    }
+    if got < 0 {
+        fail error("")
+    }
+    buf.take(got.to(int))
+}
+
+# How many bytes went out: maybe fewer than given, and 0 when the socket's
+# buffer is full. The caller keeps the rest.
+export fn write(c: Conn, data: [byte]) -> int fails NetError {
+    sent = fastc_net_write(c.socket, data)
+    if sent < 0 {
+        fail error("")
+    }
+    sent.to(int)
+}
+
+export fn poller() -> Poller fails NetError {
+    fd = fastc_net_poller() catch fail error("")
+    Poller(fd: fd)
+}
+
+# Reports a listener as readable when a connection is waiting.
+export fn watch_listener(p: Poller, l: Listener, token: int) fails NetError {
+    if fastc_net_watch(p.fd, l.socket, token, false) != 0 {
+        fail error("")
+    }
+}
+
+# Watches a connection for reading, and for writing when `write` is true.
+# Watching it again replaces the earlier registration.
+export fn watch(p: Poller, c: Conn, token: int, write: bool) fails NetError {
+    if fastc_net_watch(p.fd, c.socket, token, write) != 0 {
+        fail error("")
+    }
+}
+
+# Waits up to `timeout_ms`, or indefinitely for -1, and gives at most 1024
+# events.
+export fn wait(p: Poller, timeout_ms: int) -> [Event] fails NetError {
+    if timeout_ms < -1 {
+        panic("wait needs a timeout of -1 or more, not {timeout_ms}")
+    }
+    capped = if timeout_ms > 2147483647 then 2147483647 else timeout_ms
+    n = fastc_net_wait(p.fd, capped.to(i32))
+    if n < 0 {
+        fail error("")
+    }
+    mut events: [Event] = []
+    for i in 0..n.to(int) {
+        k = i.to(i32)
+        flags = fastc_net_event_flags(k)
+        events.push(Event(token: fastc_net_event_token(k), readable: flags & 1 != 0, writable: flags & 2 != 0, hangup: flags & 4 != 0))
+    }
+    events
+}

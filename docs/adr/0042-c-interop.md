@@ -168,7 +168,7 @@ the runtime's flags. User code can't, in v1.
 
 ## Implementation status
 
-As of 2026-12-12. Extern blocks in the repository: 12. `gate.sh` counts
+As of 2026-12-12. Extern blocks in the repository: 14. `gate.sh` counts
 them and fails when this number is stale.
 
 - **Implemented:** everything in sections 1 to 4: parsing and the name
@@ -184,7 +184,7 @@ them and fails when this number is stale.
   generated C of a program that imports its module, after the headers, so
   it is compiled with that program's flags, sanitizers included, and its
   functions are checked against their declarations like any header's.
-  `std/sqlite.c` is the first.
+  `std/sqlite.c` and `std/net.c` are the two so far.
 - **Not yet:** the cache key additions in section 7.
 - **Section 5 differs.** There is no separate probe. The checks are
   appended to the generated C:

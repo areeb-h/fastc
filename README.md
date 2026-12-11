@@ -255,7 +255,10 @@ run(db, "INSERT INTO todos (title) VALUES (?)", [Text(v: "buy milk")]) catch e =
 rows = query(db, "SELECT id, title FROM todos", []) catch []
 ```
 
-`std.net` comes next.
+`std.net` gives non-blocking TCP sockets and a readiness poller (epoll),
+the base the HTTP server in phase 6 builds on:
+[examples/applications/echo.fc](examples/applications/echo.fc) is an echo
+server on one loop.
 
 ```
 extern "sqlite3.h" link "sqlite3" {
