@@ -97,3 +97,20 @@ accuracy, native execution time, peak RSS, allocation counts and deployment
 size. Do not inherit Helix implementation choices without evidence. Record
 unsupported workloads as unavailable, not as zero performance. No superiority
 claim is accepted without measurements.
+
+## Sustained baseline (428d56d)
+
+Owner validation on Linux x86-64 WSL2, GCC 13.3, CPython 3.12.3,
+2000 repeats, five measured samples after warmup, exact oracle parity.
+Median process-inclusive milliseconds:
+
+| Elements | Fastc | C | CPython |
+|---:|---:|---:|---:|
+| 127 | 1.063411 | 0.852699 | 36.890858 |
+| 1024 | 1.954457 | 2.183718 | 197.629630 |
+| 4093 | 6.012073 | 4.706236 | 667.500202 |
+
+C flags: -O3 -ffp-contract=off -fno-fast-math. Compiler SHA256:
+821b55c391db5e51f27fe77851f30650703d4b51b8607bf5b2c4ee4144000e0f.
+These shifted-index loops include modulo, initialization and process overhead;
+not BLAS or isolated kernel measurements. No general C superiority claim.
