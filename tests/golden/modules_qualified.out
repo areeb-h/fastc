@@ -1,0 +1,4 @@
+Scene(items: [Circle(r: 1.0), Rect(w: 2.0, h: 5.0), Dot], tag: Box(label: "demo"))
+10.0 0.0
+shape demo 3 items
+Box(count: 3) Box(label: "x")

@@ -322,7 +322,7 @@ impl Gen<'_> {
             Ty::Float => "&fc_t_float".into(),
             Ty::Bool => "&fc_t_bool".into(),
             Ty::Str => "&fc_t_str".into(),
-            Ty::Record(r) | Ty::Sum(r) => format!("&{}_ty", r.name),
+            Ty::Record(r) | Ty::Sum(r) => format!("&{}_ty", r.c),
             Ty::Opt(_) | Ty::Errs(_) | Ty::Tuple(_) => format!("&{}_ty", self.anon(t)),
             Ty::Array(_) | Ty::Map(..) => {
                 if let Some(d) = self.ty_descs.get(t) {

@@ -49,6 +49,7 @@ impl Checker<'_> {
         }
         self.type_drop = drop;
         self.type_names = decls.iter().map(|t| t.name.clone()).collect();
+        self.type_c = self.type_names.clone();
         self.type_sum = decls.iter().map(|t| matches!(t.body, ast::TypeBody::Sum(_))).collect();
 
         for t in &decls {
@@ -67,10 +68,10 @@ impl Checker<'_> {
                     let ty = self.resolve_type(&f.ty);
                     fields.push((f.name.clone(), ty));
                 }
-                variants.push(HVariant { name, fields });
+                variants.push(HVariant { c: name.clone(), name, fields });
             }
             let id = self.types.len();
-            self.types.push(HType { name: t.name.clone(), sum: self.type_sum[id], variants, drop: self.type_drop[id] });
+            self.types.push(HType { name: t.name.clone(), c: t.name.clone(), sum: self.type_sum[id], variants, drop: self.type_drop[id] });
         }
 
         self.check_map_keys();
@@ -108,7 +109,7 @@ impl Checker<'_> {
             TypeExpr::Array(..) | TypeExpr::Map(..) => true,
             TypeExpr::Opt(inner, _) => self.drops_syntactically(inner, drop),
             TypeExpr::Tuple(items, _) => items.iter().any(|t| self.drops_syntactically(t, drop)),
-            TypeExpr::Name(n, _) => n == "str" || self.type_ids.get(n).is_some_and(|&id| drop[id]),
+            TypeExpr::Name(n, _) => n == "str" || self.type_id_of(n).is_some_and(|id| drop[id]),
             TypeExpr::Fn(..) => false,
         }
     }
@@ -133,7 +134,7 @@ impl Checker<'_> {
     }
 
     pub(crate) fn user_ty(&self, id: usize) -> Ty {
-        let r = TyRef { id, name: self.type_names[id].clone(), drop: self.type_drop[id] };
+        let r = TyRef { id, name: self.type_names[id].clone(), c: self.type_c[id].clone(), drop: self.type_drop[id] };
         if self.type_sum[id] {
             Ty::Sum(r)
         } else {
@@ -176,9 +177,11 @@ impl Checker<'_> {
     pub(crate) fn collect_module_types(
         &mut self, decls: &[(usize, &ast::TypeDecl)],
         scopes: &[HashMap<String, usize>],
+        module_scopes: &[HashMap<String, ModuleScope>],
         module_keys: &[String],
     ) {
-        self.type_names = decls.iter().enumerate().map(|(id, (module, t))|
+        self.type_names = decls.iter().map(|(_, t)| t.name.clone()).collect();
+        self.type_c = decls.iter().enumerate().map(|(id, (module, t))|
             if id == 0 { t.name.clone() } else { format!("FCModuleType{}_{}", module_keys[*module], t.name) }).collect();
         self.type_sum = decls.iter().map(|(_, t)| matches!(t.body, ast::TypeBody::Sum(_))).collect();
         let mut drop = vec![false; decls.len()];
@@ -186,6 +189,7 @@ impl Checker<'_> {
             let mut changed = false;
             for (i, &(module, t)) in decls.iter().enumerate() {
                 self.type_ids.clone_from(&scopes[module]);
+                self.modules.clone_from(&module_scopes[module]);
                 if !drop[i] && variants_of(t).iter().flat_map(|(_, _, fields)| fields.iter())
                     .any(|f| self.drops_syntactically(&f.ty, &drop)) {
                     drop[i] = true;
@@ -198,6 +202,7 @@ impl Checker<'_> {
         for (id, &(module, t)) in decls.iter().enumerate() {
             self.current_module = module;
             self.type_ids.clone_from(&scopes[module]);
+            self.modules.clone_from(&module_scopes[module]);
             if matches!(&t.body, ast::TypeBody::Record(fields) if fields.is_empty()) {
                 self.err(t.name_span, "a record needs at least one field", "");
             }
@@ -210,9 +215,9 @@ impl Checker<'_> {
                     }
                     fields.push((f.name.clone(), self.resolve_type(&f.ty)));
                 }
-                variants.push(HVariant { name, fields });
+                variants.push(HVariant { c: name.clone(), name, fields });
             }
-            self.types.push(HType { name: self.type_names[id].clone(),
+            self.types.push(HType { name: self.type_names[id].clone(), c: self.type_c[id].clone(),
                 sum: self.type_sum[id], variants, drop: self.type_drop[id] });
         }
         for (i, &(module, t)) in decls.iter().enumerate() {

@@ -51,7 +51,12 @@ fn main() {
 Expected output: 24
 
 ## Boundaries
-Local module commands are experimental. Inspect repository examples before using imports.
+Local modules are supported by run, check and build: `import geo.shapes` loads geo/shapes.fc
+from the entry file's folder. Definitions are private unless written `export fn` or `export type`.
+Reach exports through the last segment: `shapes.area(s)`, `x: shapes.Shape`, `shapes.Circle(r: 1.0)`.
+`import geo.shapes.{Shape, area}` binds names directly; importing a type brings its variants.
+Modules hold only fn and type definitions. Cycles, private names, conflicting imports and
+redefining print or panic are compile errors. The run-modules and check-modules commands are experimental.
 Do not assume package registry, HTTP, async/await, or stable concurrency APIs exist.
 Use fastc --help for actual command signatures.
 Generated programs can have side effects; inspect source before running.

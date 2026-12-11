@@ -89,7 +89,10 @@ impl Fixed {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TyRef {
     pub id: usize,
+    /// As written in the source: what diagnostics and printing show.
     pub name: String,
+    /// The C identifier stem, unique across modules.
+    pub c: String,
     /// Has reference-counted parts (a `str`, an array, or such a record).
     pub drop: bool,
 }
@@ -200,7 +203,10 @@ pub struct HProgram {
 /// has one or more. The variant index is the tag.
 #[derive(Clone, Debug)]
 pub struct HType {
+    /// As written in the source: what diagnostics and printing show.
     pub name: String,
+    /// The C identifier stem, unique across modules.
+    pub c: String,
     pub sum: bool,
     pub variants: Vec<HVariant>,
     pub drop: bool,
@@ -209,6 +215,8 @@ pub struct HType {
 #[derive(Clone, Debug)]
 pub struct HVariant {
     pub name: String,
+    /// The C identifier stem, unique across modules.
+    pub c: String,
     pub fields: Vec<(String, Ty)>,
 }
 

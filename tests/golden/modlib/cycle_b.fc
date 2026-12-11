@@ -1,0 +1,4 @@
+# Imports the module that imports it.
+import modlib.cycle_a
+
+export fn b() -> int = 2

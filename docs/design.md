@@ -427,6 +427,9 @@ From Helix ADRs 0013, 0019 and 0040, nearly unchanged:
 - `import a.b.c` maps to `a/b/c.fc`. Imports use identifier segments only, so they can't escape
   the project. `import geometry.{Shape, area}` checks the names at the import and says when a
   name exists but is private.
+- A dot after a module name reaches any export: `shapes.area(s)`, `x: shapes.Shape`,
+  `shapes.Circle(r: 1.0)`. Importing a type by name brings its variants; a variant can't be
+  imported alone (ADR 0041).
 - **Private by default; `export` to expose.**
 - **Modules contain definitions only.** Importing never runs code; only the entry file has side effects.
 - `fastc.toml` plus a generated lockfile. Resolution happens at `add`, never at install;

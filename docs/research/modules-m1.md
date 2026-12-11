@@ -1,6 +1,7 @@
 # M1: module implementation contract
 
-Status: proposed ADR input, not implemented. Builds on design section 10 and
+Status: historical proposal. The local module slice is implemented; see
+[ADR 0041](../adr/0041-finishing-modules.md) for the rules as built (2026-12-11). Builds on design section 10 and
 roadmap phase 3. No new syntax beyond the existing design is accepted here.
 
 ## First vertical slice

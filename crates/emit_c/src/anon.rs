@@ -41,7 +41,7 @@ fn abi_key(t: &Ty) -> String {
             Ty::Fixed(w) => { let _ = write!(out, "w{};", w.name()); }
             Ty::Record(r) | Ty::Sum(r) => {
                 let tag = if matches!(t, Ty::Record(_)) { 'r' } else { 'v' };
-                let _ = write!(out, "{tag}{}:{};", r.name.len(), r.name);
+                let _ = write!(out, "{tag}{}:{};", r.c.len(), r.c);
             }
             Ty::Array(e) | Ty::Opt(e) => {
                 out.push(if matches!(t, Ty::Array(_)) { 'a' } else { 'o' });
@@ -162,7 +162,7 @@ impl Gen<'_> {
         }
         let mut ids: Vec<_> = required.into_iter().collect();
         if self.anon.borrow().canonical {
-            ids.sort_by(|&a, &b| prog.types[a].name.cmp(&prog.types[b].name));
+            ids.sort_by(|&a, &b| prog.types[a].c.cmp(&prog.types[b].c));
         }
         let users: Vec<_> = ids.iter().map(|&i| &prog.types[i]).collect();
         for t in &users { self.describe(t); }
@@ -178,7 +178,7 @@ impl Gen<'_> {
 
         let mut out = String::new();
         for t in &users {
-            let _ = writeln!(out, "typedef struct {0}_t {0}_t;", t.name);
+            let _ = writeln!(out, "typedef struct {0}_t {0}_t;", t.c);
         }
         for t in &anon {
             let _ = writeln!(out, "typedef struct {0}_t {0}_t;", self.anon(t));
@@ -192,13 +192,13 @@ impl Gen<'_> {
             self.define(n, &anon, &mut done_user, &mut done_anon, &mut out);
         }
         for t in &users {
-            let _ = writeln!(out, "static const __attribute__((unused)) FcType {0}_ty;\nstatic const __attribute__((unused)) {0}_t {0}_zero = {{ 0 }};", t.name);
+            let _ = writeln!(out, "static const __attribute__((unused)) FcType {0}_ty;\nstatic const __attribute__((unused)) {0}_t {0}_zero = {{ 0 }};", t.c);
         }
         for t in anon.iter().filter(|t| !matches!(t, Ty::Fail(..))) {
             let _ = writeln!(out, "static const __attribute__((unused)) FcType {0}_ty;\nstatic const __attribute__((unused)) {0}_t {0}_zero = {{ 0 }};", self.anon(t));
         }
         // Release and retain call each other's, in any order.
-        let names = users.iter().map(|t| t.name.clone()).chain(anon.iter().filter(|t| !matches!(t, Ty::Fail(..))).map(|t| self.anon(t)));
+        let names = users.iter().map(|t| t.c.clone()).chain(anon.iter().filter(|t| !matches!(t, Ty::Fail(..))).map(|t| self.anon(t)));
         for n in names.collect::<Vec<_>>() {
             let _ = writeln!(out, "static inline void {n}_rel({n}_t v);\nstatic inline {n}_t {n}_ret({n}_t v);");
         }
@@ -260,14 +260,14 @@ impl Gen<'_> {
     fn define_user(&self, t: &HType, out: &mut String) {
         let fields = |v: &HVariant| v.fields.iter().map(|(name, ty)| format!("{} {};", self.ctype(ty), field_c(name))).collect::<Vec<_>>().join(" ");
         if !t.sum {
-            let _ = writeln!(out, "struct {}_t {{ {} }};", t.name, fields(&t.variants[0]));
+            let _ = writeln!(out, "struct {}_t {{ {} }};", t.c, fields(&t.variants[0]));
             return;
         }
-        let members: Vec<String> = t.variants.iter().filter(|v| !v.fields.is_empty()).map(|v| format!("        struct {{ {} }} {}_v;", fields(v), v.name)).collect();
+        let members: Vec<String> = t.variants.iter().filter(|v| !v.fields.is_empty()).map(|v| format!("        struct {{ {} }} {}_v;", fields(v), v.c)).collect();
         if members.is_empty() {
-            let _ = writeln!(out, "struct {}_t {{ uint32_t tag; }};", t.name);
+            let _ = writeln!(out, "struct {}_t {{ uint32_t tag; }};", t.c);
         } else {
-            let _ = writeln!(out, "struct {}_t {{\n    uint32_t tag;\n    union {{\n{}\n    }} u;\n}};", t.name, members.join("\n"));
+            let _ = writeln!(out, "struct {}_t {{\n    uint32_t tag;\n    union {{\n{}\n    }} u;\n}};", t.c, members.join("\n"));
         }
     }
 
@@ -330,7 +330,7 @@ impl Gen<'_> {
     /// the runtime.
     pub(crate) fn helpers(&mut self, t: &Ty) {
         let n = match t {
-            Ty::Record(r) | Ty::Sum(r) => r.name.clone(),
+            Ty::Record(r) | Ty::Sum(r) => r.c.clone(),
             _ => self.anon(t),
         };
         // Expand only unmanaged record/tuple trees. Bound expansion so

@@ -1,0 +1,93 @@
+//! Names reached through an imported module (ADR 0041): `shapes.area(s)`,
+//! `shapes.Shape`, `shapes.Circle(r: 1.0)` and `shapes.Dot`.
+
+use super::*;
+
+impl Checker<'_> {
+    /// The type a name means here: a type in scope, or `module.Type`.
+    pub(crate) fn type_id_of(&self, name: &str) -> Option<usize> {
+        match name.split_once('.') {
+            Some((alias, ty)) => self.modules.get(alias)?.types.get(ty).copied(),
+            None => self.type_ids.get(name).copied(),
+        }
+    }
+
+    /// The error for `module.Type` naming no exported type.
+    pub(crate) fn qualified_type_error(&mut self, name: &str, span: Span) {
+        let (alias, ty) = name.split_once('.').expect("a qualified name");
+        if !self.modules.contains_key(alias) {
+            self.err(span, format!("`{alias}` is not an imported module"), format!("import it first: `import {alias}`"));
+            return;
+        }
+        let help = self.not_exported_help(alias, ty);
+        self.err(span, format!("module `{alias}` has no exported type `{ty}`"), help);
+    }
+
+    /// `module.Ctor(…)`: a constructor of a type the module exports.
+    pub(crate) fn qualified_construct(&mut self, cx: &mut FnCx, name: &str, name_span: Span, args: &[ast::Arg], span: Span) -> (HExprKind, Ty) {
+        let (alias, ctor) = name.split_once('.').expect("a qualified name");
+        let found = self.modules.get(alias).map(|scope| scope.ctors.get(ctor).copied());
+        match found {
+            Some(Some((id, tag))) => self.construct(cx, id, tag, args, span),
+            missing => {
+                for a in args {
+                    self.expr(cx, &a.value, None);
+                }
+                if missing.is_none() {
+                    self.err(name_span, format!("`{alias}` is not an imported module"), format!("import it first: `import {alias}`"));
+                } else {
+                    let help = self.not_exported_help(alias, ctor);
+                    self.err(name_span, format!("module `{alias}` has no exported constructor `{ctor}`"), help);
+                }
+                (HExprKind::Int(0), Ty::Error)
+            }
+        }
+    }
+
+    /// `module.x` used as a value: a variant without fields, like `shapes.Dot`.
+    /// None when `alias` isn't an imported module (or is shadowed by a local).
+    pub(crate) fn qualified_value(&mut self, cx: &FnCx, alias: &str, name: &str, span: Span) -> Option<(HExprKind, Ty)> {
+        if self.lookup(cx, alias).is_some() {
+            return None;
+        }
+        let scope = self.modules.get(alias)?;
+        let err = (HExprKind::Int(0), Ty::Error);
+        if let Some(&(id, tag)) = scope.ctors.get(name) {
+            let var = &self.types[id].variants[tag];
+            if self.types[id].sum && var.fields.is_empty() {
+                return Some((HExprKind::Variant { tag, fields: Vec::new() }, self.user_ty(id)));
+            }
+            let example = var.fields.iter().map(|(n, _)| format!("{n}: …")).collect::<Vec<_>>().join(", ");
+            self.err(span, format!("`{alias}.{name}` needs its fields"), format!("write `{alias}.{name}({example})`"));
+            return Some(err);
+        }
+        if scope.fns.contains_key(name) {
+            self.err(span, format!("`{alias}.{name}` is a function, so it can only be called or passed on"), format!("call it: `{alias}.{name}(…)`"));
+            return Some(err);
+        }
+        let help = self.not_exported_help(alias, name);
+        self.err(span, format!("module `{alias}` exports no `{name}`"), help);
+        Some(err)
+    }
+
+    /// Help for `module.name` when the module doesn't export `name`.
+    pub(crate) fn not_exported_help(&self, alias: &str, name: &str) -> String {
+        let Some(scope) = self.modules.get(alias) else { return String::new() };
+        if scope.private.iter().any(|p| p == name) {
+            let file = scope.path.replace('.', "/");
+            return format!("`{name}` is in {} but isn't exported: write `export` before it in {file}.fc", scope.path);
+        }
+        let exported = scope.fns.keys().chain(scope.types.keys()).chain(scope.ctors.keys()).map(|s| s.as_str());
+        near_match(name, exported).map(|m| format!("did you mean `{alias}.{m}`?")).unwrap_or_default()
+    }
+
+    /// Help for a constructor that isn't in scope but an imported module exports.
+    pub(crate) fn ctor_elsewhere_help(&self, name: &str) -> Option<String> {
+        let mut found: Vec<(&String, &ModuleScope)> = self.modules.iter().filter(|(_, s)| s.ctors.contains_key(name)).collect();
+        found.sort_by_key(|(alias, _)| alias.as_str());
+        let (alias, scope) = found.first()?;
+        let (id, _) = scope.ctors[name];
+        let ty = &self.types[id].name;
+        Some(format!("write `{alias}.{name}(…)`, or import its type: `import {}.{{{ty}}}`", scope.path))
+    }
+}

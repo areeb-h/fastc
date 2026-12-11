@@ -33,7 +33,7 @@ impl Support {
         // complete checked nominal table, including recursively managed fields.
         for (id, ty) in program.types.iter().enumerate() {
             if ty.variants.is_empty() || (!ty.sum && ty.variants.len() != 1) { return None; }
-            let reference = TyRef { id, name: ty.name.clone(), drop: ty.drop };
+            let reference = TyRef { id, name: ty.name.clone(), c: ty.c.clone(), drop: ty.drop };
             let ty = if ty.sum { Ty::Sum(reference) } else { Ty::Record(reference) };
             if !supported_type(program, &ty, &mut BTreeSet::new(), 0) { return None; }
         }

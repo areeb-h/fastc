@@ -1,0 +1,3 @@
+import modlib.cycle_b
+
+export fn a() -> int = 1

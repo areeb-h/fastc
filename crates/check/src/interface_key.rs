@@ -50,11 +50,8 @@ impl Encoder<'_> {
                     self.tag(u8::from(layout.sum));
                     self.tag(u8::from(layout.drop));
                     self.number(layout.variants.len());
-                    for (tag, v) in layout.variants.iter().enumerate() {
-                        // Strip only the exact checker-generated prefix.
-                        let prefix = format!("FCModuleVariant{}_{tag}_", layout.name);
-                        let name = if r.id == 0 { v.name.as_str() } else { v.name.strip_prefix(&prefix)? };
-                        self.blob(name.as_bytes());
+                    for v in &layout.variants {
+                        self.blob(v.name.as_bytes());
                         self.number(v.fields.len());
                         for (name, ty) in &v.fields {
                             self.blob(name.as_bytes()); self.ty(ty)?;

@@ -435,7 +435,14 @@ impl Parser {
             let end = self.expect_sym(Sym::RBrace, "to close the map type")?;
             return self.optional(TypeExpr::Map(Box::new(key), Box::new(value), start.to(end)));
         }
-        let (name, span) = self.ident("a type")?;
+        let (mut name, mut span) = self.ident("a type")?;
+        if self.is_sym(Sym::Dot) && matches!(self.peek_at(1), Tok::Ident(_)) {
+            // `shapes.Shape`: a type reached through a module.
+            self.bump();
+            let (part, end) = self.ident("a type")?;
+            name = format!("{name}.{part}");
+            span = span.to(end);
+        }
         if self.is_sym(Sym::Lt) {
             let span = self.span();
             return self.error(span, "generic types use square brackets, and arrays are written `[T]`", "write `[int]` instead of `Array<int>`");

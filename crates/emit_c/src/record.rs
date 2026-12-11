@@ -14,7 +14,7 @@ use super::*;
 impl Gen<'_> {
     /// A user type's runtime descriptor, helpers and constructors.
     pub(crate) fn describe(&mut self, t: &HType) {
-        let n = &t.name;
+        let n = &t.c;
         for v in &t.variants {
             if v.fields.is_empty() {
                 continue;
@@ -24,9 +24,9 @@ impl Gen<'_> {
                 .iter()
                 .map(|(f, ty)| format!("    {{ \"{f}\", offsetof({n}_t, {}), {} }},", field_path(t, v, f), self.desc(ty)))
                 .collect();
-            let _ = writeln!(self.statics, "static const FcField {}_fields[] = {{\n{}\n}};", v.name, fields.join("\n"));
+            let _ = writeln!(self.statics, "static const FcField {}_fields[] = {{\n{}\n}};", v.c, fields.join("\n"));
         }
-        let fields_of = |v: &HVariant| if v.fields.is_empty() { "NULL".to_string() } else { format!("{}_fields", v.name) };
+        let fields_of = |v: &HVariant| if v.fields.is_empty() { "NULL".to_string() } else { format!("{}_fields", v.c) };
         let shape = if t.sum {
             let vs: Vec<String> = t.variants.iter().map(|v| format!("    {{ \"{}\", {}, {} }},", v.name, v.fields.len(), fields_of(v))).collect();
             let _ = writeln!(self.statics, "static const FcVariant {n}_variants[] = {{\n{}\n}};", vs.join("\n"));
@@ -34,19 +34,19 @@ impl Gen<'_> {
         } else {
             format!(".kind = FC_T_REC, .nfields = {}, .fields = {}", t.variants[0].fields.len(), fields_of(&t.variants[0]))
         };
-        let _ = writeln!(self.statics, "static const __attribute__((unused)) FcType {n}_ty = {{ {shape}, .name = \"{n}\", .size = sizeof({n}_t), .drop = {} }};", t.drop);
-        let id = self.prog.types.iter().position(|x| x.name == t.name).expect("a program type");
-        let r = TyRef { id, name: t.name.clone(), drop: t.drop };
+        let _ = writeln!(self.statics, "static const __attribute__((unused)) FcType {n}_ty = {{ {shape}, .name = \"{}\", .size = sizeof({n}_t), .drop = {} }};", t.name, t.drop);
+        let id = self.prog.types.iter().position(|x| x.c == t.c).expect("a program type");
+        let r = TyRef { id, name: t.name.clone(), c: t.c.clone(), drop: t.drop };
         self.helpers(&if t.sum { Ty::Sum(r) } else { Ty::Record(r) });
         if t.sum {
             for (tag, v) in t.variants.iter().enumerate() {
                 let params: Vec<String> = v.fields.iter().map(|(f, ty)| format!("{} {}", self.ctype(ty), field_c(f))).collect();
                 let params = if params.is_empty() { "void".to_string() } else { params.join(", ") };
-                let sets: String = v.fields.iter().map(|(f, _)| format!(" x.u.{}_v.{f} = {f};", v.name, f = field_c(f))).collect();
+                let sets: String = v.fields.iter().map(|(f, _)| format!(" x.u.{}_v.{f} = {f};", v.c, f = field_c(f))).collect();
                 let _ = writeln!(
                     self.statics,
                     "static inline __attribute__((unused)) {n}_t {}_new({params}) {{ {n}_t x = {{ 0 }}; x.tag = {tag}u;{sets} return x; }}",
-                    v.name
+                    v.c
                 );
             }
         }
@@ -75,7 +75,7 @@ impl Gen<'_> {
                 format!(".{} = {value}", field_c(name))
             })
             .collect();
-        self.materialize(ty, format!("({}_t){{ {} }}", rec.name, inits.join(", ")), true)
+        self.materialize(ty, format!("({}_t){{ {} }}", rec.c, inits.join(", ")), true)
     }
 
     /// `Circle(r: …)` or `Red`.
@@ -84,7 +84,7 @@ impl Gen<'_> {
         let v = self.prog.types[r.id].variants[tag].clone();
         let vals = self.field_temps(v.fields.len(), fields);
         let args: Vec<String> = vals.into_iter().map(|x| x.expect("checker requires every field")).collect();
-        self.materialize(ty, format!("{}_new({})", v.name, args.join(", ")), true)
+        self.materialize(ty, format!("{}_new({})", v.c, args.join(", ")), true)
     }
 
     /// Field values, evaluated in source order into owned temporaries and
@@ -136,7 +136,7 @@ impl Gen<'_> {
 /// `u.Circle_v.r_` in a sum.
 pub(crate) fn field_path(t: &HType, v: &HVariant, field: &str) -> String {
     if t.sum {
-        format!("u.{}_v.{}", v.name, field_c(field))
+        format!("u.{}_v.{}", v.c, field_c(field))
     } else {
         field_c(field)
     }

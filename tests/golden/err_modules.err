@@ -1,0 +1,12 @@
+error: `print` is a builtin, so it can't be redefined
+help: give yours another name, like `my_print`
+error: module `shapes` has no exported function `secret`
+help: `secret` is in modlib.shapes but isn't exported: write `export` before it in modlib/shapes.fc
+error: module `shapes` has no exported type `Shap`
+help: did you mean `shapes.Shape`?
+error: `Circle` is not in scope here
+help: write `shapes.Circle(…)`, or import its type: `import modlib.shapes.{Shape}`
+error: `shapes.Circle` needs its fields
+help: write `shapes.Circle(r: …)`
+error: `nowhere` is not an imported module
+help: import it first: `import nowhere`

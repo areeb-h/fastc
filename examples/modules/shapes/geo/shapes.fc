@@ -1,0 +1,7 @@
+export type Shape = Circle(r: float) | Rect(w: float, h: float) | Dot
+
+export fn area(s: Shape) -> float = match s {
+    Circle(r) => 3.0 * r * r
+    Rect(w, h) => w * h
+    Dot => 0.0
+}

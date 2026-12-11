@@ -1,0 +1,6 @@
+import modlib.shapes.{label}
+import modlib.boxes.{label}
+
+fn main() {
+    print(1)
+}

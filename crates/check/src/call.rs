@@ -8,6 +8,16 @@ impl Checker<'_> {
         if let Some(&(id, tag)) = self.ctors.get(name) {
             return self.construct(cx, id, tag, args, span);
         }
+        if name.contains('.') {
+            return self.qualified_construct(cx, name, name_span, args, span);
+        }
+        if let (false, Some(help)) = (self.fn_index.contains_key(name), self.ctor_elsewhere_help(name)) {
+            for a in args {
+                self.expr(cx, &a.value, None);
+            }
+            self.err(name_span, format!("`{name}` is not in scope here"), help);
+            return err;
+        }
         let mut by_position = true;
         for a in args.iter().filter(|a| a.spread || a.label.is_some()) {
             let at = a.label.as_ref().map(|(_, s)| *s).unwrap_or(a.value.span);
@@ -60,7 +70,7 @@ impl Checker<'_> {
             "str" | "string" | "String" | "toString" | "to_string" => "use interpolation: \"{x}\"".to_string(),
             _ => {
                 let mut cands: Vec<&str> = self.fn_index.keys().map(|s| s.as_str()).collect();
-                cands.extend(["print", "panic"]);
+                cands.extend(BUILTIN_FNS);
                 near_match(name, cands).map(|m| format!("did you mean `{m}`?")).unwrap_or_default()
             }
         };
@@ -90,12 +100,16 @@ impl Checker<'_> {
         let err = (HExprKind::Int(0), Ty::Error);
         if let ExprKind::Name(alias) = &recv.kind {
             if self.lookup(cx, alias).is_none() {
-                if let Some(exports) = self.qualified_functions.get(alias) {
-                    if let Some(&idx) = exports.get(name) {
+                if let Some(scope) = self.modules.get(alias) {
+                    if let Some(&idx) = scope.fns.get(name) {
                         let args: Vec<_> = args.iter().collect();
                         return self.call_resolved(cx, idx, &format!("{alias}.{name}"), &args, span);
                     }
-                    self.err(name_span, format!("module `{alias}` has no exported function `{name}`"), "");
+                    let help = self.not_exported_help(alias, name);
+                    self.err(name_span, format!("module `{alias}` has no exported function `{name}`"), help);
+                    for a in args {
+                        self.expr(cx, a, None);
+                    }
                     return err;
                 }
             }

@@ -14,7 +14,7 @@ bash examples/check.sh
 | Typed errors | errors/validation.fc |
 | Text parsing | text/request_line.fc |
 | Numeric and bytes | numeric/bytes.fc |
-| Modules | modules/catalog/main.fc, modules/specialization/main.fc |
+| Modules | modules/catalog/main.fc, modules/specialization/main.fc, modules/shapes/main.fc |
 | Experimental concurrency | concurrency/README.md |
 
 The ordinary examples use documented language features and local module

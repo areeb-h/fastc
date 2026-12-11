@@ -1,0 +1,12 @@
+import modlib.shapes
+
+fn print(x: int) -> int = x
+
+fn main() {
+    a = shapes.secret()
+    b: shapes.Shap = shapes.Dot
+    c = Circle(r: 1.0)
+    d = shapes.Circle
+    e = nowhere.Thing(x: 1)
+    print(a, b, c, d, e)
+}

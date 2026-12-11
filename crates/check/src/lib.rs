@@ -36,6 +36,7 @@ mod fail;
 mod lambda;
 pub use lambda::each_signature;
 mod map;
+mod qualified;
 pub use map::map_signature;
 mod matching;
 mod record;
@@ -77,10 +78,11 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         fn_names: prog.fns.iter().map(|f| f.name.clone()).collect(),
         grew: false,
         fn_index: HashMap::new(),
-        qualified_functions: HashMap::new(),
+        modules: HashMap::new(),
         type_ids: HashMap::new(),
         ctors: HashMap::new(),
         type_names: Vec::new(),
+        type_c: Vec::new(),
         type_drop: Vec::new(),
         type_sum: Vec::new(),
         types: Vec::new(),
@@ -188,19 +190,36 @@ struct Checker<'a> {
     /// An inferred error set grew during this round of checking.
     grew: bool,
     fn_index: HashMap<String, usize>,
-    qualified_functions: HashMap<String, HashMap<String, usize>>,
+    /// Imported modules by the name they're reached through (`shapes` for
+    /// `import geo.shapes`): what `shapes.x` can name.
+    modules: HashMap<String, ModuleScope>,
     /// Type name -> index into `types`.
     type_ids: HashMap<String, usize>,
     /// Constructor name (a record's name, or a variant's) -> (type, tag).
     ctors: HashMap<String, (usize, usize)>,
     // Known before `types` is filled, since field types refer to them.
     type_names: Vec<String>,
+    /// Each type's C identifier stem: its name, made unique across modules.
+    type_c: Vec<String>,
     type_drop: Vec<bool>,
     type_sum: Vec<bool>,
     types: Vec<HType>,
     /// Map key types met before every type was declared (see `map_key`).
     map_keys: Vec<(Ty, Span, usize)>,
     diags: Vec<Diagnostic>,
+}
+
+/// What an imported module exports, for names written `module.x`.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ModuleScope {
+    /// The module's path as imported: `geo.shapes`.
+    pub(crate) path: String,
+    pub(crate) fns: HashMap<String, usize>,
+    pub(crate) types: HashMap<String, usize>,
+    /// The constructors of its exported types: (type, tag).
+    pub(crate) ctors: HashMap<String, (usize, usize)>,
+    /// Its definitions that aren't exported, for "exists but isn't exported".
+    pub(crate) private: Vec<String>,
 }
 
 struct LocalInfo {
@@ -223,6 +242,7 @@ struct FnCx {
     lambdas: Vec<LocalId>,
 }
 
+use fastc_syntax::module_symbols::BUILTIN_FUNCTIONS as BUILTIN_FNS;
 const BUILTIN_TYPES: [&str; 11] = ["int", "float", "bool", "str", "i8", "i16", "i32", "byte", "u16", "u32", "u64"];
 
 impl<'a> Checker<'a> {
@@ -258,6 +278,11 @@ impl<'a> Checker<'a> {
     /// Append a signature using the active type scope. Name registration is
     /// separate so module-local names need not be globally unique.
     fn collect_signature(&mut self, f: &ast::FnDecl) {
+        if BUILTIN_FNS.contains(&f.name.as_str()) {
+            // A program that redefined `print` would read differently from
+            // every other (ADR 0041).
+            self.err(f.name_span, format!("`{}` is a builtin, so it can't be redefined", f.name), format!("give yours another name, like `my_{}`", f.name));
+        }
         let params = f.params.iter().map(|p| (p.name.clone(), self.param_type(&p.ty))).collect();
         let ret = f.ret.as_ref().map(|t| self.resolve_type(t)).unwrap_or(Ty::Unit);
         let (errs, infer) = match &f.fails {
@@ -326,6 +351,13 @@ impl<'a> Checker<'a> {
                     Ty::Error
                 }
                 t => Ty::Opt(Box::new(t)),
+            },
+            TypeExpr::Name(name, span) if name.contains('.') => match self.type_id_of(name) {
+                Some(id) => self.user_ty(id),
+                None => {
+                    self.qualified_type_error(name, *span);
+                    Ty::Error
+                }
             },
             TypeExpr::Name(name, span) => match name.as_str() {
                 "int" => Ty::Int,

@@ -206,7 +206,15 @@ impl Parser {
                     Tok::Int(i) => (i.to_string(), self.bump().span),
                     _ => self.ident("a field or method name")?,
                 };
-                if self.is_sym(Sym::LParen) {
+                let module_ctor = name.starts_with(|c: char| c.is_ascii_uppercase()) && self.is_sym(Sym::LParen);
+                if let (true, ExprKind::Name(module)) = (module_ctor, &e.kind) {
+                    // `shapes.Circle(r: 1.0)`: a constructor reached through a
+                    // module, with the labels a constructor takes.
+                    let name = format!("{module}.{name}");
+                    let args = self.call_args()?;
+                    let span = e.span.to(self.prev_span());
+                    e = Expr { kind: ExprKind::Call { name, name_span, args }, span };
+                } else if self.is_sym(Sym::LParen) {
                     let args = self.args()?;
                     let span = e.span.to(self.prev_span());
                     e = Expr { kind: ExprKind::Method { recv: Box::new(e), name, name_span, args }, span };

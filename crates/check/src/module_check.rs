@@ -28,8 +28,10 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
     if graph.modules.is_empty() {
         return Err(error(0, Span::default(), "empty module graph"));
     }
-    let tables = module_symbols::resolve(graph)
-        .map_err(|e| error(e.module, e.span, e.message))?;
+    let tables = module_symbols::resolve(graph).map_err(|e| {
+        let diagnostic = Diagnostic::new(e.span, e.message);
+        vec![ModuleDiagnostic { module: e.module, diagnostic: match e.help { Some(h) => diagnostic.help(h), None => diagnostic } }]
+    })?;
     let indices = ModuleIndices::new(graph, 1)
         .ok_or_else(|| error(0, Span::default(), "module index overflow"))?;
     let mut scopes = Vec::new();
@@ -37,24 +39,11 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         scopes.push(visible_indices(&indices, table, DefinitionKind::Function)
             .ok_or_else(|| error(i, Span::default(), "invalid function scope"))?);
     }
-    let mut qualified = Vec::new();
-    for (module, table) in tables.iter().enumerate() {
-        let mut aliases = HashMap::new();
-        for (alias, binding) in &table.imports {
-            if let module_symbols::Binding::Module(target) = binding {
-                let mut exports = HashMap::new();
-                for (name, id) in &tables[*target].exports {
-                    if id.kind == DefinitionKind::Function {
-                        let idx = indices.index(*id).ok_or_else(||
-                            error(module, Span::default(), "invalid exported function identity"))?;
-                        exports.insert(name.clone(), idx);
-                    }
-                }
-                aliases.insert(alias.clone(), exports);
-            }
-        }
-        qualified.push(aliases);
-    }
+    let (prelude, _) = fastc_syntax::parse(PRELUDE);
+    let types: Vec<_> = prelude.types.iter().map(|t| (0, t))
+        .chain(graph.modules.iter().enumerate().flat_map(|(m, source)|
+            source.program.types.iter().map(move |t| (m, t)))).collect();
+    let qualified = module_scopes(graph, &tables, &indices, &types)?;
     let sources: Vec<_> = graph.modules.iter().map(|m|
         SourceFile::new(m.path.to_string_lossy().into_owned(), m.source.clone())).collect();
     let files: Vec<_> = sources.iter().collect();
@@ -63,14 +52,10 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
     let mut c = Checker {
         files: &files, diagnostic_files: Vec::new(), current_module: 0,
         sigs: Vec::new(), fn_names: declarations.iter().map(|(_, f)| f.name.clone()).collect(),
-        grew: false, fn_index: HashMap::new(), qualified_functions: HashMap::new(), type_ids: HashMap::new(),
-        ctors: HashMap::new(), type_names: Vec::new(), type_drop: Vec::new(),
+        grew: false, fn_index: HashMap::new(), modules: HashMap::new(), type_ids: HashMap::new(),
+        ctors: HashMap::new(), type_names: Vec::new(), type_c: Vec::new(), type_drop: Vec::new(),
         type_sum: Vec::new(), types: Vec::new(), map_keys: Vec::new(), diags: Vec::new(),
     };
-    let (prelude, _) = fastc_syntax::parse(PRELUDE);
-    let types: Vec<_> = prelude.types.iter().map(|t| (0, t))
-        .chain(graph.modules.iter().enumerate().flat_map(|(m, source)|
-            source.program.types.iter().map(move |t| (m, t)))).collect();
     let mut type_scopes = Vec::new();
     let mut ctor_scopes = Vec::new();
     for (module, table) in tables.iter().enumerate() {
@@ -105,12 +90,13 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
     }
     let module_keys: Vec<String> = graph.modules.iter().map(|m|
         m.path.as_os_str().as_encoded_bytes().iter().map(|b| format!("{b:02x}")).collect()).collect();
-    c.collect_module_types(&types, &type_scopes, &module_keys);
+    c.collect_module_types(&types, &type_scopes, &qualified, &module_keys);
     if !c.diags.is_empty() { return Err(module_diagnostics(c)); }
     for &(module, f) in &declarations {
         c.current_module = module;
         c.type_ids.clone_from(&type_scopes[module]);
         c.ctors.clone_from(&ctor_scopes[module]);
+        c.modules.clone_from(&qualified[module]);
         c.collect_signature(f);
         let mut seen = std::collections::BTreeSet::new();
         for p in &f.params {
@@ -129,7 +115,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
             if c.current_module != module || i == 0 {
                 c.current_module = module;
                 c.fn_index.clone_from(&scopes[module]);
-                c.qualified_functions.clone_from(&qualified[module]);
+                c.modules.clone_from(&qualified[module]);
                 c.type_ids.clone_from(&type_scopes[module]);
                 c.ctors.clone_from(&ctor_scopes[module]);
             }
@@ -175,7 +161,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         // Constructor symbols are globally unique; HIR references use type/tag IDs.
         for t in c.types.iter_mut().skip(1) {
             for (tag, v) in t.variants.iter_mut().enumerate() {
-                v.name = format!("FCModuleVariant{}_{tag}_{}", t.name, v.name);
+                v.c = format!("FCModuleVariant{}_{tag}_{}", t.c, v.name);
             }
         }
         match specialize::run(fns) {
@@ -200,6 +186,47 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         }
     }
     Err(module_diagnostics(c))
+}
+
+/// For each module, what each module it imports whole exports: what
+/// `alias.x` can name there.
+fn module_scopes(graph: &LoadedGraph, tables: &[module_symbols::ModuleSymbols], indices: &ModuleIndices,
+    types: &[(usize, &ast::TypeDecl)]) -> Result<Vec<HashMap<String, ModuleScope>>, Vec<ModuleDiagnostic>> {
+    let mut paths = vec![String::new(); graph.modules.len()];
+    for m in &graph.modules {
+        for (import, &target) in m.declarations.imports.iter().zip(&m.dependencies) {
+            paths[target] = import.path.qualified();
+        }
+    }
+    let mut out = Vec::new();
+    for (module, table) in tables.iter().enumerate() {
+        let mut aliases = HashMap::new();
+        for (alias, binding) in &table.imports {
+            let module_symbols::Binding::Module(target) = binding else { continue };
+            let target_table = &tables[*target];
+            let mut scope = ModuleScope { path: paths[*target].clone(), ..ModuleScope::default() };
+            for (name, id) in &target_table.exports {
+                let idx = indices.index(*id).ok_or_else(||
+                    error(module, Span::default(), "invalid exported definition identity"))?;
+                match id.kind {
+                    DefinitionKind::Function => { scope.fns.insert(name.clone(), idx); }
+                    DefinitionKind::Type => {
+                        scope.types.insert(name.clone(), idx);
+                        match &types[idx].1.body {
+                            ast::TypeBody::Record(_) => { scope.ctors.insert(name.clone(), (idx, 0)); }
+                            ast::TypeBody::Sum(vs) => for (tag, v) in vs.iter().enumerate() {
+                                scope.ctors.insert(v.name.clone(), (idx, tag));
+                            },
+                        }
+                    }
+                }
+            }
+            scope.private = target_table.local.keys().filter(|n| !target_table.exports.contains_key(*n)).cloned().collect();
+            aliases.insert(alias.clone(), scope);
+        }
+        out.push(aliases);
+    }
+    Ok(out)
 }
 
 fn module_diagnostics(c: Checker<'_>) -> Vec<ModuleDiagnostic> {

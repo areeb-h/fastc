@@ -1,0 +1,5 @@
+# A second `Box`, distinct from the one in modlib/shapes.fc.
+
+export type Box(count: int)
+
+export fn label(b: Box) -> str = "{b.count} items"

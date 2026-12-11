@@ -1,0 +1,2 @@
+error: these imports form a cycle: modlib/cycle_a.fc:1 imports modlib.cycle_b, modlib/cycle_b.fc:2 imports modlib.cycle_a
+help: move what the modules share into one that none of them imports

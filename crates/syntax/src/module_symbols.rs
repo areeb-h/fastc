@@ -1,5 +1,5 @@
 //! Declaration-level resolution. Expression and type checking are separate.
-use crate::{diag::Span, module_decl::{DefinitionKind, ImportSelection},
+use crate::{ast::TypeBody, diag::Span, module_decl::{DefinitionKind, ImportSelection},
     module_loader::LoadedGraph};
 use std::collections::BTreeMap;
 
@@ -29,40 +29,47 @@ pub struct ResolveError {
     pub module: usize,
     pub span: Span,
     pub message: String,
+    pub help: Option<String>,
 }
+
+/// The functions every program has. No definition or import may take
+/// their names (ADR 0041).
+pub const BUILTIN_FUNCTIONS: [&str; 2] = ["print", "panic"];
 
 pub fn resolve(graph: &LoadedGraph) -> Result<Vec<ModuleSymbols>, ResolveError> {
     let mut tables = Vec::with_capacity(graph.modules.len());
     for (module, m) in graph.modules.iter().enumerate() {
         let mut table = ModuleSymbols::default();
-        let err = |span, message| ResolveError { module, span, message };
+        let err = |span, message| ResolveError { module, span, message, help: None };
         let definitions = m.program.fns.iter().enumerate()
             .map(|(index, f)| (&f.name, f.name_span, DefinitionKind::Function, index))
             .chain(m.program.types.iter().enumerate()
                 .map(|(index, t)| (&t.name, t.name_span, DefinitionKind::Type, index)));
         for (name, span, kind, index) in definitions {
             if table.local.insert(name.clone(), DefinitionId { module, kind, index }).is_some() {
-                return Err(err(span, format!("duplicate definition: {name}")));
+                return Err(ResolveError { help: Some("rename one of them".into()),
+                    ..err(span, format!("`{name}` is defined twice")) });
             }
         }
         for export in &m.declarations.exports {
             let Some(&id) = table.local.get(&export.name) else {
-                return Err(err(export.span, format!("unknown export: {}", export.name)));
+                return Err(err(export.span, format!("`{}` is exported but not defined", export.name)));
             };
             if id.kind != export.kind || table.exports.insert(export.name.clone(), id).is_some() {
-                return Err(err(export.span, format!("invalid or duplicate export: {}", export.name)));
+                return Err(err(export.span, format!("`{}` is exported twice", export.name)));
             }
         }
         tables.push(table);
     }
     for (module, m) in graph.modules.iter().enumerate() {
-        let err = |span, message| ResolveError { module, span, message };
+        let err = |span, message, help: Option<String>| ResolveError { module, span, message, help };
         if m.dependencies.len() != m.declarations.imports.len() {
-            return Err(err(Span::default(), "invalid import graph".into()));
+            return Err(err(Span::default(), "invalid import graph".into(), None));
         }
+        let mut origins = BTreeMap::new();
         for (import, &target) in m.declarations.imports.iter().zip(&m.dependencies) {
             let Some(target_table) = tables.get(target) else {
-                return Err(err(import.span, "invalid import target".into()));
+                return Err(err(import.span, "invalid import target".into(), None));
             };
             let bindings = match &import.selection {
                 ImportSelection::Module => {
@@ -74,8 +81,8 @@ pub fn resolve(graph: &LoadedGraph) -> Result<Vec<ModuleSymbols>, ResolveError> 
                     let mut bindings = Vec::with_capacity(names.len());
                     for name in names {
                         let Some(&id) = target_table.exports.get(&name.name) else {
-                            return Err(err(name.span, format!("not exported by {}: {}",
-                                import.path.qualified(), name.name)));
+                            let (message, help) = not_importable(graph, target, target_table, &import.path.qualified(), &name.name);
+                            return Err(err(name.span, message, help));
                         };
                         bindings.push((name.name.clone(), name.span, Binding::Definition(id)));
                     }
@@ -84,14 +91,46 @@ pub fn resolve(graph: &LoadedGraph) -> Result<Vec<ModuleSymbols>, ResolveError> 
             };
             let table = &mut tables[module];
             for (name, span, binding) in bindings {
-                if table.local.contains_key(&name) || table.imports.contains_key(&name) {
-                    return Err(err(span, format!("conflicting import binding: {name}")));
+                let from = import.path.qualified();
+                if BUILTIN_FUNCTIONS.contains(&name.as_str()) {
+                    return Err(err(span, format!("this import would hide the builtin `{name}`"),
+                        Some(format!("rename `{name}` in {}", from.replace('.', "/") + ".fc"))));
                 }
+                if table.local.contains_key(&name) {
+                    return Err(err(span, format!("`{name}` is imported from {from} but also defined here"),
+                        Some("rename the definition, or import the module whole and write the qualified name".into())));
+                }
+                if let Some(earlier) = origins.get(&name) {
+                    return Err(err(span, format!("`{name}` is imported from both {earlier} and {from}"),
+                        Some("import one of the modules whole and write the qualified name".into())));
+                }
+                origins.insert(name.clone(), from);
                 table.imports.insert(name, binding);
             }
         }
     }
     Ok(tables)
+}
+
+/// Why `name` can't be imported from `path`, and what to write instead.
+fn not_importable(graph: &LoadedGraph, target: usize, table: &ModuleSymbols, path: &str, name: &str)
+    -> (String, Option<String>) {
+    let file = path.replace('.', "/") + ".fc";
+    for t in &graph.modules[target].program.types {
+        let TypeBody::Sum(variants) = &t.body else { continue };
+        if variants.iter().any(|v| v.name == name) {
+            let help = if table.exports.contains_key(&t.name) {
+                format!("import its type, which brings its variants: `import {path}.{{{}}}`", t.name)
+            } else {
+                format!("export `{}` from {file}, then import it", t.name)
+            };
+            return (format!("`{name}` is a variant of `{}`, so it can't be imported by itself", t.name), Some(help));
+        }
+    }
+    if table.local.contains_key(name) {
+        return (format!("`{name}` is in {path} but isn't exported"), Some(format!("write `export` before it in {file}")));
+    }
+    (format!("{path} has no `{name}`"), None)
 }
 
 /// Lookup only module-level names. The checker must resolve lexical locals first.

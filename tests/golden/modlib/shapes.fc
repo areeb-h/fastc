@@ -1,0 +1,15 @@
+# A module for the module golden tests.
+
+export type Shape = Circle(r: float) | Rect(w: float, h: float) | Dot
+
+export type Box(label: str)
+
+export fn area(s: Shape) -> float = match s {
+    Circle(r) => 3.0 * r * r
+    Rect(w, h) => w * h
+    Dot => 0.0
+}
+
+export fn label(b: Box) -> str = "shape {b.label}"
+
+fn secret() -> int = 42

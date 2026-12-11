@@ -108,17 +108,12 @@ pub fn analyze_cached(cache: &mut CleanCache, workspace: &fastc_check::semantic_
     -> Result<Vec<(std::path::PathBuf, Vec<Json>)>, fastc_check::semantic_workspace::CaptureError>
 {
     use fastc_check::semantic_workspace::CaptureError;
-    use fastc_syntax::module_loader::LoadError;
     let revision = match workspace.capture_documents(entry, documents) {
         Ok(revision) => revision,
         Err(CaptureError::Load(error)) => {
-            let mut cause = &error;
-            while let LoadError::Import { cause: nested, .. } = cause {
-                cause = nested;
-            }
-            if let LoadError::Syntax { path, source, diagnostics } = cause {
-                let projected = project(source, diagnostics).ok_or(CaptureError::Identity)?;
-                return Ok(vec![(path.clone(), projected)]);
+            if let Some((path, source, diagnostics)) = error.located() {
+                let projected = project(&source, &diagnostics).ok_or(CaptureError::Identity)?;
+                return Ok(vec![(path, projected)]);
             }
             return Err(CaptureError::Load(error));
         }

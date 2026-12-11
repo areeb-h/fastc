@@ -302,23 +302,10 @@ fn check_loaded_graph(graph: &LoadedGraph) -> Result<ModuleProgram, i32> {
     }
 }
 
-fn report_load(mut error: &LoadError) {
-    loop {
-        match error {
-            LoadError::Import { path, span, cause } => {
-                eprintln!("import in {} at byte {}", path.display(), span.start);
-                error = cause.as_ref();
-            }
-            LoadError::Syntax { path, source, diagnostics } => {
-                let sf = SourceFile::new(path.to_string_lossy(), source);
-                super::report(&sf, diagnostics);
-                break;
-            }
-            other => {
-                eprintln!("module load failed: {other:?}");
-                break;
-            }
-        }
+fn report_load(error: &LoadError) {
+    match error.located() {
+        Some((path, source, diagnostics)) => super::report(&SourceFile::new(path.to_string_lossy(), &source), &diagnostics),
+        None => eprintln!("error: {error}"),
     }
 }
 
@@ -340,17 +327,12 @@ pub(super) fn diagnostic_json(path: &str, source: &str, versioned: bool, parsed:
         },
         Err(error) => {
             report_load(&error);
-            let mut cause = &error;
-            while let LoadError::Import { cause: nested, .. } = cause {
-                cause = nested.as_ref();
-            }
-            if let LoadError::Syntax { path, source, diagnostics } = cause {
-                (1, SourceFile::new(path.to_string_lossy(), source).to_json(diagnostics))
-            } else {
-            let sf = SourceFile::new(path, source);
-            let diagnostic = fastc_syntax::Diagnostic::new(Default::default(),
-                format!("module load failed: {error:?}"));
-            (1, sf.to_json(&[diagnostic]))
+            match error.located() {
+                Some((path, source, diagnostics)) => (1, SourceFile::new(path.to_string_lossy(), &source).to_json(&diagnostics)),
+                None => {
+                    let diagnostic = fastc_syntax::Diagnostic::new(Default::default(), error.to_string());
+                    (1, SourceFile::new(path, source).to_json(&[diagnostic]))
+                }
             }
         }
     };

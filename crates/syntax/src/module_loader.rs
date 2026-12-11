@@ -17,8 +17,59 @@ pub enum LoadError {
     NotFile(PathBuf),
     Budget,
     Syntax { path: PathBuf, source: String, diagnostics: Vec<Diagnostic> },
-    Import { path: PathBuf, span: Span, cause: Box<LoadError> },
+    /// An import that couldn't be followed: the importing file, its source,
+    /// the import's span and the module path as written (`geo.shapes`).
+    Import { path: PathBuf, source: String, span: Span, module: String, cause: Box<LoadError> },
+    /// Imports that lead back to where they started, located at the first
+    /// import on the loop.
+    Cycle { path: PathBuf, source: String, span: Span, message: String },
     Graph(GraphError),
+}
+
+impl LoadError {
+    /// The error as diagnostics in the file they belong to, when it has a
+    /// place in one. Errors before any file is read (a missing entry file)
+    /// have none; their `Display` says what went wrong.
+    pub fn located(&self) -> Option<(PathBuf, String, Vec<Diagnostic>)> {
+        match self {
+            LoadError::Syntax { path, source, diagnostics } => Some((path.clone(), source.clone(), diagnostics.clone())),
+            LoadError::Cycle { path, source, span, message } => Some((path.clone(), source.clone(), vec![
+                Diagnostic::new(*span, message.clone())
+                    .help("move what the modules share into one that none of them imports")])),
+            LoadError::Import { cause, .. } if matches!(**cause, LoadError::Syntax { .. } | LoadError::Import { .. }) => cause.located(),
+            LoadError::Import { path, source, span, module, cause } => {
+                let file = module.replace('.', "/") + ".fc";
+                let d = match &**cause {
+                    LoadError::Io { error, .. } if error.kind() == io::ErrorKind::NotFound =>
+                        Diagnostic::new(*span, format!("no module `{module}`: there is no {file}"))
+                            .help("module paths start from the entry file's folder; check the spelling, or create the file"),
+                    LoadError::Io { error, .. } => Diagnostic::new(*span, format!("can't read {file}: {error}")),
+                    LoadError::OutsideRoot(_) => Diagnostic::new(*span, format!("`{module}` leads outside the project folder"))
+                        .help("modules must be inside the entry file's folder"),
+                    LoadError::NotFile(_) => Diagnostic::new(*span, format!("{file} is not a file")),
+                    LoadError::Budget | LoadError::Graph(_) => Diagnostic::new(*span, "too many modules or too much source to load")
+                        .help("split the program into fewer, larger modules"),
+                    _ => return cause.located(),
+                };
+                Some((path.clone(), source.clone(), vec![d]))
+            }
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for LoadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            LoadError::Io { path, error } => write!(f, "can't read {}: {error}", path.display()),
+            LoadError::OutsideRoot(path) => write!(f, "{} is outside the project folder", path.display()),
+            LoadError::NotFile(path) => write!(f, "{} is not a file", path.display()),
+            LoadError::Budget | LoadError::Graph(_) => write!(f, "too many modules or too much source to load"),
+            LoadError::Syntax { path, .. } => write!(f, "syntax errors in {}", path.display()),
+            LoadError::Import { cause, .. } => cause.fmt(f),
+            LoadError::Cycle { message, .. } => f.write_str(message),
+        }
+    }
 }
 
 pub struct LoadedModule {
@@ -156,7 +207,7 @@ fn load_inner(root: &Path, entry: &Path, limits: LoadLimits,
             let import = &modules[index].declarations.imports[i];
             let relative = import.path.relative_file();
             let span = import.span;
-            let importer = modules[index].path.clone();
+            let module = import.path.qualified();
             let target = (|| {
                 let path = resolve_source(&root, &relative, !overlays.is_empty())?;
                 if !path.starts_with(&root) {
@@ -172,14 +223,39 @@ fn load_inner(root: &Path, entry: &Path, limits: LoadLimits,
                 modules.push(read_module(path.clone(), &mut remaining, overlays)?);
                 ids.insert(path, id);
                 Ok(id)
-            })().map_err(|cause| LoadError::Import { path: importer, span, cause: Box::new(cause) })?;
+            })().map_err(|cause| LoadError::Import { path: modules[index].path.clone(),
+                source: modules[index].source.clone(), span, module, cause: Box::new(cause) })?;
             modules[index].dependencies.push(target);
         }
         index += 1;
     }
     let edges: Vec<_> = modules.iter().map(|m| m.dependencies.clone()).collect();
-    let order = dependency_order(&edges, limits.graph).map_err(LoadError::Graph)?;
+    let order = dependency_order(&edges, limits.graph).map_err(|error| match error {
+        GraphError::Cycle(cycle) => cycle_error(&root, &modules, &cycle),
+        other => LoadError::Graph(other),
+    })?;
     Ok(LoadedGraph { modules, order })
+}
+
+/// `a.fc:1 imports b, b.fc:2 imports a`: each import on the loop, located
+/// at the first.
+fn cycle_error(root: &Path, modules: &[LoadedModule], cycle: &[usize]) -> LoadError {
+    let mut steps = Vec::new();
+    let mut first = None;
+    for pair in cycle.windows(2) {
+        let from = &modules[pair[0]];
+        let Some(i) = from.dependencies.iter().position(|&d| d == pair[1]) else { continue };
+        let import = &from.declarations.imports[i];
+        let line = from.source[..import.span.start as usize].matches('\n').count() + 1;
+        let file = from.path.strip_prefix(root).unwrap_or(&from.path).display();
+        steps.push(format!("{file}:{line} imports {}", import.path.qualified()));
+        first.get_or_insert((pair[0], import.span));
+    }
+    let (module, span) = first.unwrap_or((cycle[0], Span::default()));
+    LoadError::Cycle {
+        path: modules[module].path.clone(), source: modules[module].source.clone(), span,
+        message: format!("these imports form a cycle: {}", steps.join(", ")),
+    }
 }
 
 #[cfg(test)]
@@ -287,7 +363,11 @@ mod tests {
         f.write("main.fc", "import a\n");
         assert!(matches!(f.load(LIMITS), Err(LoadError::Import { .. })));
         f.write("a.fc", "import main\n");
-        assert!(matches!(f.load(LIMITS), Err(LoadError::Graph(GraphError::Cycle(_)))));
+        match f.load(LIMITS) {
+            Err(LoadError::Cycle { message, .. }) =>
+                assert_eq!(message, "these imports form a cycle: main.fc:1 imports a, a.fc:1 imports main"),
+            _ => panic!("expected a cycle"),
+        }
     }
 
     #[test]

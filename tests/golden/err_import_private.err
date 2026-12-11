@@ -1,0 +1,2 @@
+error: `secret` is in modlib.shapes but isn't exported
+help: write `export` before it in modlib/shapes.fc

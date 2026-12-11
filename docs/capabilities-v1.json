@@ -73,7 +73,7 @@
     "positional_records": "supported",
     "named_records": "supported",
     "collection_pipelines": "supported",
-    "local_modules": "experimental",
+    "local_modules": "supported",
     "package_registry": "not_available",
     "stable_concurrency_api": "not_available",
     "explicit_typed_fail": "supported",

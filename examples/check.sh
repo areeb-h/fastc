@@ -24,6 +24,7 @@ check "$base/text/request_line.fc" 'GET /health'
 check "$base/numeric/bytes.fc" $'hi\n15'
 check "$base/modules/catalog/main.fc" 'Notebook 75'
 check "$base/modules/specialization/main.fc" '11'
+check "$base/modules/shapes/main.fc" 'Rect(w: 2.0, h: 5.0) 13.0'
 "$compiler" check "$base/types/shapes.fc"
 check "$base/collections/inventory.fc" '12 4'
 check "$base/ownership/nested_values.fc" '1 2'

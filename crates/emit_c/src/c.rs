@@ -12,7 +12,7 @@ impl Gen<'_> {
             Ty::Str => "FcStr *".into(),
             Ty::Array(_) => "FcArr *".into(),
             Ty::Map(..) => "FcMap *".into(),
-            Ty::Record(r) | Ty::Sum(r) => format!("{}_t", r.name),
+            Ty::Record(r) | Ty::Sum(r) => format!("{}_t", r.c),
             Ty::Opt(_) | Ty::Errs(_) | Ty::Fail(..) | Ty::Tuple(_) => format!("{}_t", self.anon(t)),
             Ty::Unit => "void".into(),
             Ty::Error | Ty::Fn(..) => unreachable!("{} reached codegen", t.name()),
@@ -24,7 +24,7 @@ impl Gen<'_> {
             Ty::Int | Ty::Fixed(_) => "0".into(),
             Ty::Float => "0.0".into(),
             Ty::Bool => "false".into(),
-            Ty::Record(r) | Ty::Sum(r) => format!("{}_zero", r.name),
+            Ty::Record(r) | Ty::Sum(r) => format!("{}_zero", r.c),
             Ty::Opt(_) | Ty::Errs(_) | Ty::Tuple(_) => format!("{}_zero", self.anon(t)),
             _ => "NULL".into(),
         }
@@ -35,7 +35,7 @@ impl Gen<'_> {
             Ty::Str => format!("fc_str_release({c});"),
             Ty::Array(_) => format!("fc_arr_release({c});"),
             Ty::Map(..) => format!("fc_map_release({c});"),
-            Ty::Record(r) | Ty::Sum(r) => format!("{}_rel({c});", r.name),
+            Ty::Record(r) | Ty::Sum(r) => format!("{}_rel({c});", r.c),
             Ty::Opt(_) | Ty::Errs(_) | Ty::Tuple(_) => format!("{}_rel({c});", self.anon(t)),
             _ => unreachable!(),
         }
@@ -46,7 +46,7 @@ impl Gen<'_> {
             Ty::Str => format!("fc_str_retain({c})"),
             Ty::Array(_) => format!("fc_arr_retain({c})"),
             Ty::Map(..) => format!("fc_map_retain({c})"),
-            Ty::Record(r) | Ty::Sum(r) => format!("{}_ret({c})", r.name),
+            Ty::Record(r) | Ty::Sum(r) => format!("{}_ret({c})", r.c),
             Ty::Opt(_) | Ty::Errs(_) | Ty::Tuple(_) => format!("{}_ret({c})", self.anon(t)),
             _ => unreachable!(),
         }
@@ -86,7 +86,7 @@ impl Gen<'_> {
             Ty::Tuple(_) if !matches!(op, Cmp::Eq | Cmp::Ne) => format!("({}_cmp({a}, {b}, FC_LOC) {sym} 0)", self.anon(t)),
             Ty::Record(_) | Ty::Sum(_) | Ty::Opt(_) | Ty::Errs(_) | Ty::Tuple(_) => {
                 let n = match t {
-                    Ty::Record(r) | Ty::Sum(r) => r.name.clone(),
+                    Ty::Record(r) | Ty::Sum(r) => r.c.clone(),
                     _ => self.anon(t),
                 };
                 match op {

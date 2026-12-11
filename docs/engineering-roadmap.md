@@ -18,7 +18,7 @@ secure resource handling and compact agent-readable contracts.
 | M1 Compiler | Operational subset | Native execution, typed errors, deterministic cleanup |
 | M2 Semantic optimization | Targeted defaults validated | Full cross-compiler gate and matched workload measurements |
 | M3 Native I/O | Read validated; write pending validation | Fastc executable reads, processes and atomically writes a file with typed failures |
-| M4 Modules and packages | Partial module infrastructure | Qualified types, provenance, locked offline dependencies |
+| M4 Modules and packages | Local modules supported (qualified types and constructors, ADR 0041, 2026-12-11); packages not started | Provenance, locked offline dependencies |
 | M5 Structured data | Pending | Bounded JSON parser, typed decoding, independent malformed-input oracle |
 | M6 Applications | HTTP prototypes | Real HTTP and database application, explicit resource lifetimes |
 | M7 Concurrency | Managed continuation research validated; production integration pending | Bounded tasks, cancellation, cleanup and race tests |
@@ -58,7 +58,7 @@ not the immediate execution order. No research feature is promoted by this chang
 4. Exercise a standalone file-processing program under canonical and auto
    profiles, including missing files, limits and invalid UTF-8.
 5. Record actual latency, peak RSS, allocation and binary-size measurements.
-6. Finish qualified module types and package identity before expanding libraries.
+6. Finish package identity before expanding libraries (qualified module types landed in ADR 0041).
 
 Current native ABI lives under research/selfhost-abi; it is not yet callable
 from Fastc. Parent directories are trusted; atomic replacement is not

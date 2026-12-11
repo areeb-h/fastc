@@ -37,7 +37,7 @@ open; historical priorities below are not the immediate execution order.
 | 1: strings and bytes | **Done** (ADRs 0002, 0009–0012) |
 | 2: maps | **Done** (ADRs 0003, 0013) |
 | 2A: semantic optimization and adaptive collections | Proposed / experimental |
-| 3: modules | In progress: local graph, stable IDs, native execution, diagnostics and single-pass entry parsing implemented |
+| 3: modules | Exit met 2026-12-11 ([ADR 0041](adr/0041-finishing-modules.md)): qualified names, located import errors, module round trip of every golden, error goldens. Packages and `std` wait as planned |
 | 4: C interop | — |
 | 5: concurrency | — |
 | 6: the web service | ADR 0004 accepted; ADR 0008 proposed |
@@ -217,6 +217,14 @@ from that id in one function.
 Exit: the golden harness runs every golden twice, once as is and once with its
 functions and types moved into an imported module; outputs must match.
 Error goldens for cycles, private names and shadowing.
+
+Status 2026-12-11: met. `crates/cli/tests/golden_modules.rs` rebuilds every
+running golden that defines more than `main` (29 of them) with those
+definitions in an imported module, in release builds; the sanitized debug
+build of the same programs stays in `golden.rs`. `err_import_*` and
+`err_modules` cover cycles, missing modules, private names, imported
+variants, conflicting imports and builtin redefinition.
+[ADR 0041](adr/0041-finishing-modules.md) records the rules this added.
 
 ## Phase 4: C interop
 

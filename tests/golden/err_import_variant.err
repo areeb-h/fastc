@@ -1,0 +1,2 @@
+error: `Circle` is a variant of `Shape`, so it can't be imported by itself
+help: import its type, which brings its variants: `import modlib.shapes.{Shape}`

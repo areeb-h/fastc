@@ -1,0 +1,12 @@
+# `import geo.shapes` reaches everything it exports with a dot:
+# `shapes.Shape`, `shapes.Rect(…)`, `shapes.area(…)`. Importing a type by
+# name brings its variants with it, so `Circle` and `Dot` need no prefix.
+import geo.shapes
+import geo.shapes.{Shape}
+
+fn total(xs: [shapes.Shape]) -> float = xs.map(s => shapes.area(s)).sum()
+
+fn main() {
+    xs: [Shape] = [Circle(r: 1.0), shapes.Rect(w: 2.0, h: 5.0), Dot]
+    print(xs[1], total(xs))
+}

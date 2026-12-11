@@ -210,6 +210,31 @@ for w in text.words() {
 top = counts.pairs().sort_by(p => (-p.1, p.0)).take(3)
 ```
 
+## What phase 3 added
+
+Modules, as design §10 and [ADR 0041](docs/adr/0041-finishing-modules.md)
+describe them. `fastc run`, `check` and `build` follow imports from the entry
+file's folder:
+
+- `import geo.shapes` loads `geo/shapes.fc`. Everything in it is private
+  unless written `export fn` or `export type`, and it holds only definitions.
+- A dot reaches an export: `shapes.area(s)`, `x: shapes.Shape`,
+  `shapes.Circle(r: 1.0)`. `import geo.shapes.{Shape, area}` binds names
+  directly, and importing a type brings its variants.
+- Import cycles, missing modules, private names, two imports of one name
+  and a redefined `print` are compile errors that point at the import.
+- Every golden test that defines more than `main` also runs with those
+  definitions moved into an imported module.
+
+Packages and `std` modules come after the web service.
+
+```
+import geo.shapes
+import geo.shapes.{Shape}
+
+fn total(xs: [shapes.Shape]) -> float = xs.map(s => shapes.area(s)).sum()
+```
+
 ## What a mistake looks like
 
 Compile errors point at the code and give one fix:

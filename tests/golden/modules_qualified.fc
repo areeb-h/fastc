@@ -1,0 +1,29 @@
+# Names reached through modules: qualified types, constructors and
+# fieldless variants, a type imported by name with its variants, and two
+# modules that each define a `Box`.
+import modlib.shapes
+import modlib.boxes
+import modlib.shapes.{Shape, area}
+
+type Scene(items: [shapes.Shape], tag: shapes.Box)
+
+fn largest(xs: [shapes.Shape]) -> float {
+    mut best = 0.0
+    for s in xs {
+        a = shapes.area(s)
+        if a > best {
+            best = a
+        }
+    }
+    best
+}
+
+fn main() {
+    s: Shape = Circle(r: 1.0)
+    items = [s, shapes.Rect(w: 2.0, h: 5.0), shapes.Dot]
+    scene = Scene(items: items, tag: shapes.Box(label: "demo"))
+    print(scene)
+    print(largest(scene.items), area(Dot))
+    print(shapes.label(scene.tag), boxes.label(boxes.Box(count: 3)))
+    print(boxes.Box(count: 3), shapes.Box(label: "x"))
+}

@@ -1,0 +1,2 @@
+error: this import would hide the builtin `print`
+help: rename `print` in modlib/print.fc

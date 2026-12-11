@@ -24,6 +24,22 @@
     ],
     "description": "For loop"
   },
+  "Import": {
+    "prefix": "import",
+    "body": [
+      "import ${1:dir}.${2:module}"
+    ],
+    "description": "Import a module: dir/module.fc, reached as module.name"
+  },
+  "Exported function": {
+    "prefix": "export",
+    "body": [
+      "export fn ${1:name}(${2}) {",
+      "    $0",
+      "}"
+    ],
+    "description": "Function other modules can import"
+  },
   "Main": {
     "prefix": "main",
     "body": [

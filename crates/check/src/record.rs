@@ -128,6 +128,11 @@ impl Checker<'_> {
     // ------------------------------------------------------------ fields
 
     pub(crate) fn field(&mut self, cx: &mut FnCx, base: &Expr, name: &str, name_span: Span) -> (HExprKind, Ty) {
+        if let ExprKind::Name(alias) = &base.kind {
+            if let Some(found) = self.qualified_value(cx, alias, name, base.span.to(name_span)) {
+                return found;
+            }
+        }
         let b = self.expr(cx, base, None);
         match self.field_of(&b.ty, name, name_span) {
             Some((i, ty)) => (HExprKind::Field(Box::new(b), i), ty),
