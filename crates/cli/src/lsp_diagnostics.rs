@@ -203,3 +203,32 @@ fn clean_cache_exact_identity_and_eviction() {
     cache.insert(&vec![0; 8 * 1024 * 1024 + 1]);
     assert_eq!(cache.bytes, 64);
 }
+
+#[test]
+fn cache_rechecks_external_dependency_changes() {
+    use fastc_check::semantic_workspace::{Documents, SemanticWorkspace};
+    use fastc_syntax::{module_graph::GraphLimits, module_loader::LoadLimits};
+    let root = std::env::temp_dir().join(format!("fastc-cache-disk-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let entry = root.join("entry.fc");
+    let helper = root.join("helper.fc");
+    std::fs::write(&helper, "export fn value() -> int = 1\n").unwrap();
+    let workspace = SemanticWorkspace::new(&root, LoadLimits {
+        graph: GraphLimits { nodes: 8, edges: 8, depth: 8 },
+        source_bytes: 4096,
+    }, b"lsp-v1").unwrap();
+    let mut docs = Documents::new(8, 4096);
+    docs.open(entry.clone(), 1, "import helper\n".into()).unwrap();
+    let mut cache = CleanCache::default();
+    let first = analyze_cached(&mut cache, &workspace, &docs, &entry).unwrap();
+    assert!(first.iter().all(|(_, diagnostics)| diagnostics.is_empty()));
+    assert_eq!(cache.entries.len(), 1);
+    std::fs::write(&helper, "export fn value() -> int = true\n").unwrap();
+    let changed = analyze_cached(&mut cache, &workspace, &docs, &entry).unwrap();
+    assert!(changed.iter().any(|(_, diagnostics)| !diagnostics.is_empty()));
+    assert_eq!(cache.entries.len(), 1);
+    std::fs::write(&helper, "export fn value() -> int = 1\n").unwrap();
+    assert_eq!(analyze_cached(&mut cache, &workspace, &docs, &entry).unwrap(), first);
+    std::fs::remove_dir_all(root).unwrap();
+}
