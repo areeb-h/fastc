@@ -82,6 +82,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         modules: HashMap::new(),
         externs: Vec::new(),
         extern_index: HashMap::new(),
+        handles: Vec::new(),
         links: Vec::new(),
         type_ids: HashMap::new(),
         ctors: HashMap::new(),
@@ -95,6 +96,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
     };
     let (prelude, _) = fastc_syntax::parse(PRELUDE);
     let types = prelude.types.into_iter().chain(prog.types.iter().cloned()).collect();
+    c.collect_handles(prog, 0);
     c.collect_types(&ast::Program { fns: Vec::new(), types, externs: Vec::new() });
     c.collect(prog);
     c.collect_externs(prog, 0);
@@ -159,7 +161,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         fns
     };
     if c.diags.is_empty() {
-        let program = HProgram { fns, types: c.types, main, externs: c.externs, links: c.links };
+        let program = HProgram { fns, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links };
         let mut sync = vec![false; program.fns.len()];
         for (i, f) in prog.fns.iter().enumerate() { sync[i] = f.synchronous; }
         if !sync.iter().any(|&contract| contract) { return Ok(program); }
@@ -198,6 +200,7 @@ struct Checker<'a> {
     /// C functions from `extern` blocks, and the ones in scope by name.
     externs: Vec<HExtern>,
     extern_index: HashMap<String, usize>,
+    handles: Vec<HHandle>,
     links: Vec<String>,
     /// Imported modules by the name they're reached through (`shapes` for
     /// `import geo.shapes`): what `shapes.x` can name.
@@ -375,6 +378,7 @@ impl<'a> Checker<'a> {
                 "str" => Ty::Str,
                 other if Fixed::ALL.iter().any(|f| f.name() == other) => Ty::Fixed(*Fixed::ALL.iter().find(|f| f.name() == other).unwrap()),
                 other if self.type_ids.contains_key(other) => self.user_ty(self.type_ids[other]),
+                other if self.handle_id(other).is_some() => self.handle_ty(self.handle_id(other).unwrap_or_default()),
                 other => {
                     let help = match other {
                         "string" | "String" => "the string type is `str`".to_string(),

@@ -1,0 +1,13 @@
+error: a handle holds a pointer or an integer, not c_double
+error: c_int can't be optional here
+error: only a byte buffer can be `mut`
+error: only a handle can be `out`
+error: Fd can't be optional here
+error: a C function can't return a buffer
+error: Fd values can't be compared
+error: Fd can't be a map key: Fd has no hash
+error: `read` writes to `buf`, so it must be declared `mut`
+help: write `mut buf = …`
+error: `read` writes to this buffer, so it must be a `mut` variable holding a [byte]
+error: Holder values can't be compared
+error: `SEEK_SET` is a C constant, not a function

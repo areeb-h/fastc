@@ -28,6 +28,9 @@ pub enum Ty {
     /// The result of a call that can fail: an ok value or one of the
     /// errors. Only `?` and `catch` accept it, so it is never stored.
     Fail(Box<Ty>, Vec<Ty>),
+    /// A handle owning one C resource (ADR 0042): an index into
+    /// `HProgram::handles`. Reference-counted; closed after its last use.
+    Handle(TyRef),
     /// `fn(A) -> R`: only ever a parameter's type (ADR 0007). Calls that
     /// pass one are specialized, so it never reaches code generation.
     Fn(Vec<Ty>, Box<Ty>),
@@ -102,7 +105,7 @@ impl Ty {
     /// end of its life.
     pub fn needs_drop(&self) -> bool {
         match self {
-            Ty::Str | Ty::Array(_) | Ty::Map(..) => true,
+            Ty::Str | Ty::Array(_) | Ty::Map(..) | Ty::Handle(_) => true,
             Ty::Record(r) | Ty::Sum(r) => r.drop,
             Ty::Opt(t) => t.needs_drop(),
             Ty::Errs(ts) | Ty::Tuple(ts) => ts.iter().any(|t| t.needs_drop()),
@@ -119,7 +122,7 @@ impl Ty {
             Ty::Unit => "nothing".into(),
             Ty::Array(t) => format!("[{}]", t.name()),
             Ty::Map(k, v) => format!("{{{}: {}}}", k.name(), v.name()),
-            Ty::Record(r) | Ty::Sum(r) => r.name.clone(),
+            Ty::Record(r) | Ty::Sum(r) | Ty::Handle(r) => r.name.clone(),
             Ty::Opt(t) => format!("{}?", t.name()),
             Ty::Tuple(ts) => format!("({})", ts.iter().map(|t| t.name()).collect::<Vec<_>>().join(", ")),
             Ty::Errs(ts) => ts.iter().map(|t| t.name()).collect::<Vec<_>>().join(" | "),
@@ -197,14 +200,16 @@ pub struct HProgram {
     pub fns: Vec<HFn>,
     pub types: Vec<HType>,
     pub main: usize,
-    /// C functions the program calls, from `extern` blocks (ADR 0042).
+    /// C functions and constants the program uses, from `extern` blocks
+    /// (ADR 0042).
     pub externs: Vec<HExtern>,
+    pub handles: Vec<HHandle>,
     /// Libraries to link with `-l`, sorted and without repeats.
     pub links: Vec<String>,
 }
 
-/// A C function declared in an `extern` block. It has no fastc body: calls
-/// go to the header's own prototype.
+/// A C function or constant declared in an `extern` block. A function has
+/// no fastc body: calls go to the header's own prototype.
 #[derive(Clone, Debug)]
 pub struct HExtern {
     /// The C name, also the name fastc code calls it by.
@@ -213,6 +218,8 @@ pub struct HExtern {
     pub params: Vec<CType>,
     /// None for a C function returning `void`.
     pub ret: Option<CType>,
+    /// A `const`: used without parentheses, with no parameters.
+    pub konst: bool,
     /// The declaration's source file and line, for diagnostics when the
     /// header disagrees with it.
     pub path: String,
@@ -222,12 +229,52 @@ pub struct HExtern {
 /// A type at the C boundary: how C spells it, and what fastc sees.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CType {
-    /// `int`, `size_t`, `const char *`.
-    pub c: &'static str,
-    /// The fastc type: `i32` for `c_int`, `str` for a `cstr` argument and
-    /// `[byte]` for a `cstr` result.
+    /// `int`, `size_t`, `const char *`, `sqlite3 *`. For a buffer, the
+    /// pointer; its `size_t` length follows it in C.
+    pub c: String,
+    /// The fastc type: `i32` for `c_int`, `str` for a `cstr` argument,
+    /// `[byte]` (or `[byte]?`) for a `cstr` result, `Db` or `Db?` for a
+    /// handle.
     pub ty: Ty,
-    pub cstr: bool,
+    pub kind: CKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CKind {
+    Scalar,
+    /// A NUL-terminated string: borrowed as an argument, copied as a result.
+    Cstr,
+    /// `[byte]`: a pointer and a length, read during the call.
+    Bytes,
+    /// `mut [byte]`: the same, and C may write to it.
+    BytesMut,
+    /// A handle, passed as what it holds or taken from a result.
+    Handle,
+    /// `out Db`: C stores a handle through the pointer; an extra result.
+    Out,
+}
+
+/// `type Db = ptr sqlite3 drop sqlite3_close`: a value owning one C
+/// resource.
+#[derive(Clone, Debug)]
+pub struct HHandle {
+    /// As written: what printing and diagnostics show.
+    pub name: String,
+    /// The C identifier stem, unique across modules.
+    pub c: String,
+    /// The module that declares it: only its code can name the type.
+    pub module: usize,
+    /// What the handle holds in C: `sqlite3 *`, or an integer type.
+    pub repr: String,
+    /// An integer handle (a file descriptor), stored in `v.i`, which is -1
+    /// when absent. Otherwise a pointer in `v.p`, NULL when absent.
+    pub int: bool,
+    /// The C function that closes it.
+    pub drop: String,
+    pub header: String,
+    /// The declaration's source file and line.
+    pub path: String,
+    pub line: usize,
 }
 
 /// A record is a type with one variant, named like the type; a sum type
@@ -400,6 +447,9 @@ pub enum Builtin {
     Enumerate,
     /// `xs.take(n)`: the first n elements, or all of them if fewer.
     Take,
+    /// `xs.repeat(n)`: xs's elements n times over, as for a buffer
+    /// `[0].repeat(n)` that C fills (ADR 0042).
+    ArrayRepeat,
     /// A map method (ADR 0013): the map, then the method's arguments.
     Map(MapOp),
     /// A string method or a slice (ADR 0010): the receiver, then the

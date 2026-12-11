@@ -19,5 +19,12 @@ test('extern blocks highlight and have a snippet', () => {
     for (const word of ['extern', 'link']) assert.ok(new RegExp(declarations.match).test(word));
     for (const word of ['cstr', 'c_int', 'size_t', 'c_double']) assert.ok(new RegExp(types.match).test(word));
     assert.ok(snippets['C functions'].body[0].startsWith('extern "'));
+    assert.ok(snippets['C handle'].body[0].includes(' = ptr ') && snippets['C handle'].body[0].includes(' drop '));
+    const handle = grammar.repository.code.patterns.find(p => p.match && p.match.includes('(drop)'));
+    const handleMatch = new RegExp(handle.match).exec('    type Db = ptr sqlite3 drop sqlite3_close');
+    assert.equal(handleMatch[1], 'ptr');
+    assert.equal(handleMatch[2], 'drop');
+    assert.ok(new RegExp(handle.match).test('    type Fd = c_int drop close'));
+    assert.equal(new RegExp(handle.match).test('type Point(x: int)'), false);
     assert.equal(capabilities.features.c_interop, 'in_progress');
 });

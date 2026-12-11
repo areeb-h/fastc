@@ -97,6 +97,18 @@
           "match": "\\b(mut|export|import|extern|link|sync|fn|type)\\b"
         },
         {
+          "comment": "Contextual words inside extern blocks (ADR 0042): `out` parameters, constants and handles.",
+          "match": "^\\s*type\\s+[A-Za-z_][A-Za-z0-9_]*\\s*=\\s*(?:(ptr)\\s+[A-Za-z_][A-Za-z0-9_]*|[a-z_0-9]+)\\s+(drop)\\b",
+          "captures": {
+            "1": { "name": "storage.modifier.fastc" },
+            "2": { "name": "storage.modifier.fastc" }
+          }
+        },
+        {
+          "name": "storage.modifier.fastc",
+          "match": "(?<=: )out\\b|^\\s*const\\b"
+        },
+        {
           "name": "keyword.operator.word.fastc",
           "match": "\\b(and|or|not)\\b"
         },

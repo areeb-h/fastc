@@ -51,7 +51,7 @@ static inline double fc_f64_from_f32(float value) { return (double)value; }
 
 /* ---------------------------------------------------------------- types */
 
-typedef enum { FC_T_INT, FC_T_FIXED, FC_T_FLOAT, FC_T_BOOL, FC_T_STR, FC_T_ARR, FC_T_REC, FC_T_SUM, FC_T_MAP } FcKind;
+typedef enum { FC_T_INT, FC_T_FIXED, FC_T_FLOAT, FC_T_BOOL, FC_T_STR, FC_T_ARR, FC_T_REC, FC_T_SUM, FC_T_MAP, FC_T_HANDLE } FcKind;
 
 typedef struct FcField FcField;
 typedef struct FcVariant FcVariant;
@@ -62,7 +62,7 @@ typedef struct FcType {
     FcKind kind;
     const struct FcType *elem; /* FC_T_ARR: element type; FC_T_MAP: value type */
     const struct FcType *key;  /* FC_T_MAP: key type */
-    const char *name;          /* FC_T_REC and FC_T_SUM: */
+    const char *name;          /* FC_T_REC, FC_T_SUM and FC_T_HANDLE */
     usize size;                /* also FC_T_FIXED, with is_signed */
     bool is_signed;
     usize nfields;             /* FC_T_REC */
@@ -358,7 +358,28 @@ FcArr *fc_str_words(const FcStr *s);
 FcArr *fc_str_chars(const FcStr *s);
 FcArr *fc_str_bytes(const FcStr *s);
 
-/* C interop (ADR 0042). A string borrowed for a C call: NUL-terminated,
+/* C interop (ADR 0042). A handle owns one C resource: a pointer or an
+ * integer such as a file descriptor. close calls the C destructor once,
+ * when the last reference goes. */
+typedef struct FcHandle {
+    FcObj h;
+    const char *name; /* the fastc type's name, for printing */
+    void (*close)(struct FcHandle *);
+    union { void *p; i64 i; } v;
+} FcHandle;
+FcHandle *fc_handle_new(const char *name, void (*close)(FcHandle *));
+void fc_handle_free(FcHandle *h);
+static inline FcHandle *fc_handle_retain(FcHandle *h) {
+    FC_OWN_COUNT(retain_calls);
+    h->h.rc++;
+    return h;
+}
+static inline void fc_handle_release(FcHandle *h) {
+    FC_OWN_COUNT(release_calls);
+    if (h && --h->h.rc == 0) fc_handle_free(h);
+}
+
+/* A string borrowed for a C call: NUL-terminated,
  * and copied only when s isn't. A NUL inside s panics, since C would stop
  * reading there. Pair every fc_cstr_borrow with fc_cstr_done after the
  * call. fc_cstr_bytes copies a string C returned; NULL panics. */
@@ -441,6 +462,7 @@ void   fc_arr_append_false(FcArr **slot, i64 start, i64 end, bool inclusive);
 void   fc_arr_pop(FcArr **slot, void *out, const char *f, int l);
 bool   fc_arr_eq(const FcArr *a, const FcArr *b);
 FcArr *fc_arr_take(const FcArr *a, i64 n, const char *f, int l); /* the first n, or all if fewer */
+FcArr *fc_arr_repeat(const FcArr *a, i64 n, const char *f, int l); /* a's elements n times over */
 i64    fc_arr_sum_int(const FcArr *a, const char *f, int l);
 f64    fc_arr_sum_float(const FcArr *a);
 /* `xs.sort_by(key)`: a sorted copy of a, ordered by keys[i] for a's

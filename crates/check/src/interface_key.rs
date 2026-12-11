@@ -34,6 +34,7 @@ impl Encoder<'_> {
             Ty::Tuple(ts) => { self.tag(b't'); self.types(ts)?; }
             Ty::Errs(ts) => { self.tag(b'e'); self.types(ts)?; }
             Ty::Fail(ok, es) => { self.tag(b'x'); self.ty(ok)?; self.types(es)?; }
+            Ty::Handle(h) => { self.tag(b'h'); self.blob(h.name.as_bytes()); }
             Ty::Record(r) | Ty::Sum(r) => {
                 self.tag(if matches!(t, Ty::Record(_)) { b'r' } else { b'v' });
                 match self.identities.get(r.id)?.clone() {

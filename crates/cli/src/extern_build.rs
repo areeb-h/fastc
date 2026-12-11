@@ -22,6 +22,22 @@ fn header_lines<'a>(c: &'a str, prefix: &'a str) -> impl Iterator<Item = &'a str
     c.lines().take_while(|l| l.starts_with("// fastc-")).filter_map(move |l| l.strip_prefix(prefix))
 }
 
+/// A handle the program declares: its destructor, name, header and
+/// `path:line`.
+struct Drop<'a> {
+    close: &'a str,
+    handle: &'a str,
+    header: &'a str,
+    at: &'a str,
+}
+
+fn drops(c: &str) -> Vec<Drop<'_>> {
+    header_lines(c, "// fastc-drop: ").filter_map(|l| {
+        let mut parts = l.splitn(4, ' ');
+        Some(Drop { close: parts.next()?, handle: parts.next()?, header: parts.next()?, at: parts.next()? })
+    }).collect()
+}
+
 fn declared(c: &str) -> Vec<Declared<'_>> {
     header_lines(c, "// fastc-extern: ").filter_map(|l| {
         let (name, rest) = l.split_once(' ')?;
@@ -35,8 +51,9 @@ fn declared(c: &str) -> Vec<Declared<'_>> {
 /// failure is something else, which is then a fastc bug.
 pub(super) fn explain(c: &str, stderr: &str) -> Option<Vec<String>> {
     let decls = declared(c);
+    let drops = drops(c);
     let links = c_links(c);
-    if decls.is_empty() && links.is_empty() {
+    if decls.is_empty() && drops.is_empty() && links.is_empty() {
         return None;
     }
     let mut found = Vec::new();
@@ -47,9 +64,17 @@ pub(super) fn explain(c: &str, stderr: &str) -> Option<Vec<String>> {
         if !found.contains(&text) { found.push(text); }
     };
     for line in stderr.lines() {
+        if let Some(name) = line.split("fastc-drop-check:").nth(1).and_then(|rest| rest.split(':').next()) {
+            if let Some(d) = drops.iter().find(|d| d.handle == name) {
+                push(format!("`{}` can't close a `{}`", d.close, d.handle), Some(d.at),
+                    &format!("a destructor takes exactly what the handle holds; check what `{}` takes", d.close));
+                continue;
+            }
+        }
         if line.contains("fatal error") {
-            if let Some(d) = decls.iter().find(|d| line.contains(d.header)) {
-                push(format!("the header {} wasn't found", d.header), Some(d.at),
+            if let Some((header, at)) = decls.iter().find(|d| line.contains(d.header)).map(|d| (d.header, d.at))
+                .or_else(|| drops.iter().find(|d| line.contains(d.header)).map(|d| (d.header, d.at))) {
+                push(format!("the header {header} wasn't found"), Some(at),
                     "install the library's development package, which provides its headers");
                 continue;
             }
@@ -86,7 +111,7 @@ pub(super) fn explain(c: &str, stderr: &str) -> Option<Vec<String>> {
 mod tests {
     use super::*;
 
-    const C: &str = "// fastc-link: m\n// fastc-extern: cbrt math.h app.fc:6\n// fastc-extern: nosuch stdlib.h app.fc:9\n#include <math.h>\n";
+    const C: &str = "// fastc-link: m\n// fastc-extern: cbrt math.h app.fc:6\n// fastc-extern: nosuch stdlib.h app.fc:9\n// fastc-drop: fclose Conn sqlite3.h app.fc:12\n#include <math.h>\n";
 
     #[test]
     fn links_come_from_leading_lines_only() {
@@ -105,6 +130,8 @@ mod tests {
         assert!(explain(C, missing).unwrap()[0].starts_with("error: the header math.h wasn't found"));
         let ld = "/usr/bin/ld: cannot find -lm: No such file or directory\n";
         assert!(explain(C, ld).unwrap()[0].starts_with("error: the library `m` wasn't found"));
+        let drop = "fastc-drop-check:Conn:1:60: error: passing argument 1 of 'fclose' from incompatible pointer type\n";
+        assert!(explain(C, drop).unwrap()[0].starts_with("error: `fclose` can't close a `Conn`\n --> app.fc:12"));
         assert!(explain(C, "x.c:9: error: something else\n").is_none());
         assert!(explain("int main;\n", "error\n").is_none());
     }

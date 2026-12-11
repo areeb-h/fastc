@@ -53,7 +53,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         files: &files, diagnostic_files: Vec::new(), current_module: 0,
         sigs: Vec::new(), fn_names: declarations.iter().map(|(_, f)| f.name.clone()).collect(),
         grew: false, fn_index: HashMap::new(), modules: HashMap::new(),
-        externs: Vec::new(), extern_index: HashMap::new(), links: Vec::new(), type_ids: HashMap::new(),
+        externs: Vec::new(), extern_index: HashMap::new(), handles: Vec::new(), links: Vec::new(), type_ids: HashMap::new(),
         ctors: HashMap::new(), type_names: Vec::new(), type_c: Vec::new(), type_drop: Vec::new(),
         type_sum: Vec::new(), types: Vec::new(), map_keys: Vec::new(), diags: Vec::new(),
     };
@@ -91,6 +91,9 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
     }
     let module_keys: Vec<String> = graph.modules.iter().map(|m|
         m.path.as_os_str().as_encoded_bytes().iter().map(|b| format!("{b:02x}")).collect()).collect();
+    for (module, m) in graph.modules.iter().enumerate() {
+        c.collect_handles(&m.program, module);
+    }
     c.collect_module_types(&types, &type_scopes, &qualified, &module_keys);
     if !c.diags.is_empty() { return Err(module_diagnostics(c)); }
     for &(module, f) in &declarations {
@@ -177,7 +180,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         }
         match specialize::run(fns) {
             Ok(result) => {
-                let program = HProgram { fns: result, types: c.types, main, externs: c.externs, links: c.links };
+                let program = HProgram { fns: result, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links };
                 let mut sync = vec![false; program.fns.len()];
                 for (i, (_, f)) in declarations.iter().enumerate() { sync[i] = f.synchronous; }
                 if !sync.iter().any(|&contract| contract) { return Ok(program); }

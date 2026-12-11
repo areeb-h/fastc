@@ -109,7 +109,7 @@ impl Checker<'_> {
             TypeExpr::Array(..) | TypeExpr::Map(..) => true,
             TypeExpr::Opt(inner, _) => self.drops_syntactically(inner, drop),
             TypeExpr::Tuple(items, _) => items.iter().any(|t| self.drops_syntactically(t, drop)),
-            TypeExpr::Name(n, _) => n == "str" || self.type_id_of(n).is_some_and(|id| drop[id]),
+            TypeExpr::Name(n, _) => n == "str" || self.handle_id(n).is_some() || self.type_id_of(n).is_some_and(|id| drop[id]),
             TypeExpr::Fn(..) => false,
         }
     }
@@ -188,6 +188,7 @@ impl Checker<'_> {
         loop {
             let mut changed = false;
             for (i, &(module, t)) in decls.iter().enumerate() {
+                self.current_module = module;
                 self.type_ids.clone_from(&scopes[module]);
                 self.modules.clone_from(&module_scopes[module]);
                 if !drop[i] && variants_of(t).iter().flat_map(|(_, _, fields)| fields.iter())

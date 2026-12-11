@@ -18,6 +18,8 @@ pub struct ExternBlock {
     pub header_span: Span,
     /// Libraries linked with `-l`.
     pub links: Vec<(String, Span)>,
+    pub handles: Vec<ExternHandle>,
+    pub consts: Vec<ExternConst>,
     pub fns: Vec<ExternFn>,
     pub span: Span,
 }
@@ -27,8 +29,57 @@ pub struct ExternBlock {
 pub struct ExternFn {
     pub name: String,
     pub name_span: Span,
-    pub params: Vec<Param>,
+    pub params: Vec<ExternParam>,
     pub ret: Option<TypeExpr>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct ExternParam {
+    pub name: String,
+    pub span: Span,
+    pub mode: ParamMode,
+    pub ty: TypeExpr,
+}
+
+/// How C uses a parameter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParamMode {
+    /// Read during the call.
+    In,
+    /// `mut [byte]`: C may write to the buffer.
+    Mut,
+    /// `out Db`: C stores a handle through a pointer; it becomes a result.
+    Out,
+}
+
+/// `type Db = ptr sqlite3 drop sqlite3_close` or `type Fd = c_int drop
+/// close`: a value owning one C resource, closed after its last use.
+#[derive(Clone, Debug)]
+pub struct ExternHandle {
+    pub name: String,
+    pub name_span: Span,
+    pub repr: HandleRepr,
+    /// The C function that closes it.
+    pub drop: String,
+    pub drop_span: Span,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum HandleRepr {
+    /// A pointer to the named C struct: `ptr sqlite3` is `sqlite3 *`.
+    Ptr(String, Span),
+    /// An integer, like a file descriptor.
+    Int(TypeExpr),
+}
+
+/// `const SQLITE_OK: c_int`: a C constant, read once at its use.
+#[derive(Clone, Debug)]
+pub struct ExternConst {
+    pub name: String,
+    pub name_span: Span,
+    pub ty: TypeExpr,
     pub span: Span,
 }
 

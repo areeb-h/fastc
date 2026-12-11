@@ -8,6 +8,7 @@ extern "stdlib.h" {
     fn abs(x: c_int) -> c_int
     fn atoi(s: cstr) -> c_int
     fn srand(seed: c_uint)
+    fn getenv(name: cstr) -> cstr?
 }
 
 extern "math.h" link "m" {
@@ -25,4 +26,10 @@ fn main() {
     print(strlen(word))
     # A string C returns is copied into bytes.
     print(strchr("key=value", 61).to_str() catch "not text")
+    # `cstr?` gives none for NULL.
+    if let _ = getenv("FASTC_SURELY_UNSET_VARIABLE") {
+        print("set")
+    } else {
+        print("unset")
+    }
 }

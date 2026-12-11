@@ -1,6 +1,6 @@
 # ADR 0042 — C interop: a narrow boundary
 
-- **Status:** Accepted 2026-12-11. Partly implemented 2026-12-12: see
+- **Status:** Accepted 2026-12-11. Implemented 2026-12-12 except caching and std shims: see
   [Implementation status](#implementation-status). `std` names are settled
   by [ADR 0043](0043-std-modules.md); each std module still gets its own ADR.
 - **Date:** 2026-12-11
@@ -168,27 +168,44 @@ the runtime's flags. User code can't, in v1.
 
 ## Implementation status
 
-As of 2026-12-12:
+As of 2026-12-12. Extern blocks in the repository: 11. `gate.sh` counts
+them and fails when this number is stale.
 
-- **Implemented:** parsing and the name checks in section 1; the scalar
-  types and `cstr` in sections 2 and 3, including the NUL panic, the copy
-  of an unterminated slice and the NULL panic on a `cstr` result; `link`;
-  module privacy; the signature check in section 5; extern calls as
-  unknown calls in section 6; the `sizeof(long) == 8` assertion.
-- **Not yet:** `cstr?`, `[byte]` and `mut [byte]` parameters, handles,
-  `out` parameters, `const`, counting in `gate.sh`, the cache key additions
-  in section 7, and std shims.
-- **Section 5 differs in one way.** There is no separate probe. The checks
-  are appended to the generated C, one per function: a pointer of the
-  declared type initialized with the header's function, with incompatible
-  pointer types made an error by `#pragma`, not by `-Werror`. Each check
-  sits behind a `#line` naming its function, so the build maps compiler
-  output back to the declaration. `run` and `build` print the fastc
-  diagnostic without the C compiler's note. A `cstr` result also matches a
-  header's `char *`. A C `char *` parameter is not a `cstr`, so a function
-  that writes to its string (`strtok`) is refused.
-- Tests: `tests/golden/extern_libc.fc`, `tests/golden/err_extern_types.fc`,
-  `crates/cli/tests/extern_blocks.rs` and `examples/interop/libc.fc`.
+- **Implemented:** everything in sections 1 to 4: parsing and the name
+  checks; the scalar types; `cstr` and `cstr?`, with the NUL panic, the
+  copy of an unterminated slice and the NULL panic; `[byte]` and
+  `mut [byte]` parameters, with the array made unique first; handles with
+  destructors, printing and the refusal of `==` and map keys; `out`
+  handles as extra results; `const`; `link`; module privacy. Also the
+  signature check in section 5, extern calls as unknown calls in section
+  6, the `sizeof(long) == 8` assertion, the count in `gate.sh`, and
+  `xs.repeat(k)` for making buffers.
+- **Not yet:** the cache key additions in section 7, and std shims
+  (section 8).
+- **Section 5 differs.** There is no separate probe. The checks are
+  appended to the generated C:
+  - each function's type must be one of the prototypes its declaration
+    allows, tested with `_Generic`. A buffer may be `void *`, `char *` or
+    `unsigned char *` (`const` unless `mut`), followed by `size_t`. A
+    `cstr` result may be `char *` or `const char *`. A `cstr` parameter
+    must be `const char *`, so a function that writes to its string
+    (`strtok`) is refused;
+  - each constant's type must be the declared one;
+  - each handle's close function calls its destructor, with incompatible
+    pointer types made an error by `#pragma`.
+
+  Each check sits behind a `#line` naming its declaration, so the build
+  maps compiler output back to it. `run` and `build` print the fastc
+  diagnostic without the C compiler's note.
+- **Details settled in implementation:** an integer handle is absent when
+  C returns a negative value, as POSIX functions do on error; a
+  `mut [byte]` argument must be a `mut` variable; `[0].repeat(n)` takes its
+  element type from where the result goes, so `buf: [byte] = [0].repeat(n)`
+  is a byte buffer.
+- Tests: `tests/golden/extern_libc.fc`, `tests/golden/extern_handles.fc`,
+  `tests/golden/err_extern_types.fc`, `tests/golden/err_extern_handles.fc`,
+  `crates/cli/tests/extern_blocks.rs` (including SQLite's `sqlite3_open`
+  when its header is installed) and `examples/interop/libc.fc`.
 
 ## Rejected alternatives
 

@@ -61,9 +61,13 @@ redefining print or panic are compile errors. The run-modules and check-modules 
 std folder can't be imported. This compiler ships none yet (`std_modules` in the capability manifest).
 C functions are declared in `extern "header.h" link "lib" { fn name(x: c_int) -> c_int }` blocks
 and called like fastc functions, by position. Boundary types: i8..u64, c_int, c_uint, c_long, c_ulong,
-size_t, ssize_t, c_double, bool and cstr (a str argument; a cstr result is [byte]). int, float and str are
-refused there. Extern functions can't be exported; wrap them in a fastc function. run and build report a
-declaration the header disagrees with. Handles, buffers, out parameters and constants are not implemented yet.
+size_t, ssize_t, c_double, bool, cstr (a str argument; a cstr result is [byte], cstr? gives none for NULL),
+[byte] (data and size_t length) and `mut [byte]` (C may write; pass a mut variable, e.g. [0].repeat(n)).
+int, float and str are refused there. Handles: `type Db = ptr sqlite3 drop sqlite3_close` or
+`type Fd = c_int drop close`, closed after their last use; `out Db?` becomes an extra result:
+`(code, db) = sqlite3_open(path)`. `const NAME: c_int` reads a C constant. Nothing in an extern block
+can be exported; wrap it in fastc functions and records. run and build report a declaration the header
+disagrees with.
 Do not assume package registry, HTTP, async/await, or stable concurrency APIs exist.
 Use fastc --help for actual command signatures.
 Generated programs can have side effects; inspect source before running.

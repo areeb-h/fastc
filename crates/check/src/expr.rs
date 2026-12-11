@@ -88,6 +88,10 @@ impl Checker<'_> {
                     if let Some(found) = self.bare_ctor(name, e.span) {
                         return HExpr { kind: found.0, ty: found.1 };
                     }
+                    if let Some(&idx) = self.extern_index.get(name.as_str()).filter(|&&i| self.externs[i].konst) {
+                        let ty = self.externs[idx].ret.as_ref().map_or(Ty::Error, |r| r.ty.clone());
+                        return HExpr { kind: HExprKind::ExternCall(idx, Vec::new()), ty };
+                    }
                     let help = self.unknown_name_help(cx, name);
                     self.err(e.span, format!("`{name}` is not defined"), help);
                     (HExprKind::Int(0), Ty::Error)
@@ -191,7 +195,7 @@ impl Checker<'_> {
             }
             ExprKind::Call { name, name_span, args } => self.call(cx, name, *name_span, args, e.span),
             ExprKind::Field { base, name, name_span } => self.field(cx, base, name, *name_span),
-            ExprKind::Method { recv, name, name_span, args } => self.method(cx, recv, name, *name_span, args, e.span),
+            ExprKind::Method { recv, name, name_span, args } => self.method(cx, recv, (name, *name_span), args, e.span, expected),
             ExprKind::Index(base, idx) => {
                 let a = self.expr(cx, base, None);
                 if let Some((k, v)) = a.ty.map_parts().map(|(k, v)| (k.clone(), v.clone())) {
@@ -443,6 +447,11 @@ impl Checker<'_> {
                 match &a.ty {
                     Ty::Unit => {
                         self.err(span, "can't compare nothing", "");
+                        return err;
+                    }
+                    t if self.holds_handle(t) => {
+                        self.err(span, format!("{} values can't be compared", t.name()),
+                            "a handle owns a C resource; two handles have no meaningful equality");
                         return err;
                     }
                     t if ordering && !t.ordered() => {

@@ -33,6 +33,13 @@
     ],
     "description": "C functions declared from a header (ADR 0042)"
   },
+  "C handle": {
+    "prefix": "handle",
+    "body": [
+      "type ${1:Db} = ptr ${2:sqlite3} drop ${3:sqlite3_close}"
+    ],
+    "description": "A handle owning one C resource, closed after its last use (ADR 0042)"
+  },
   "Import": {
     "prefix": "import",
     "body": [

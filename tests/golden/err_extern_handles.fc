@@ -1,0 +1,27 @@
+extern "unistd.h" {
+    type Fd = c_int drop close
+    type Bad = c_double drop close
+    const LIMIT: c_int?
+    const SEEK_SET: c_int
+    fn dup(fd: c_int) -> Fd?
+    fn f1(x: mut c_int) -> c_int
+    fn f2(x: out c_int) -> c_int
+    fn f3(x: Fd?) -> c_int
+    fn f4() -> [byte]
+    fn read(fd: Fd, buf: mut [byte]) -> ssize_t
+}
+
+type Holder(fd: Fd)
+
+fn main() {
+    a = dup(1) catch panic("a")
+    b = dup(1) catch panic("b")
+    print(a == b)
+    m: {Fd: int} = {}
+    print(m)
+    buf: [byte] = [0].repeat(4)
+    read(a, buf)
+    read(a, [0].repeat(4))
+    print(Holder(fd: a) == Holder(fd: b))
+    print(SEEK_SET())
+}

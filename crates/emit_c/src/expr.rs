@@ -290,10 +290,11 @@ impl Gen<'_> {
         if let Builtin::Map(op) = b {
             return self.map_op(op, args, ty);
         }
-        if b == Builtin::Take {
+        if let Builtin::Take | Builtin::ArrayRepeat = b {
             let a = self.expr(&args[0]);
             let n = self.expr(&args[1]);
-            return self.materialize(ty, format!("fc_arr_take({}, {}, FC_LOC)", a.c, n.c), true);
+            let f = if b == Builtin::Take { "fc_arr_take" } else { "fc_arr_repeat" };
+            return self.materialize(ty, format!("{f}({}, {}, FC_LOC)", a.c, n.c), true);
         }
         let x = self.expr(&args[0]).c;
         let c = match b {
@@ -327,7 +328,7 @@ impl Gen<'_> {
             Builtin::Ceil => format!("ceil({x})"),
             Builtin::Floor => format!("floor({x})"),
             Builtin::Round => format!("round({x})"),
-            Builtin::Print | Builtin::Enumerate | Builtin::Text(_) | Builtin::Map(_) | Builtin::Take => unreachable!(),
+            Builtin::Print | Builtin::Enumerate | Builtin::Text(_) | Builtin::Map(_) | Builtin::Take | Builtin::ArrayRepeat => unreachable!(),
         };
         V::plain(c)
     }

@@ -3,64 +3,171 @@
 use super::*;
 
 impl Gen<'_> {
-    /// `name(args…)` through the header's own prototype. A `cstr` argument
-    /// is borrowed for the call; a `cstr` result is copied into `[byte]`.
+    /// `name(args…)` through the header's own prototype, or a constant's
+    /// value. A `cstr` argument is borrowed for the call, a buffer is passed
+    /// as its data and length, and a handle as what it holds. `out`
+    /// handles become results after the return value.
     pub(crate) fn extern_call(&mut self, idx: usize, args: &[HExpr], ty: &Ty) -> V {
         let f = self.prog.externs[idx].clone();
-        let vals: Vec<V> = args.iter().map(|a| self.expr(a)).collect();
-        let mut cargs = Vec::new();
-        let mut after = Vec::new();
-        for (v, p) in vals.iter().zip(&f.params) {
-            if p.cstr {
+        if f.konst {
+            let c = self.ctype(ty);
+            return self.materialize(ty, format!("({c})({})", f.name), false);
+        }
+        let mut args = args.iter();
+        let (mut cargs, mut after, mut outs) = (Vec::new(), Vec::new(), Vec::new());
+        for p in &f.params {
+            if p.kind == CKind::Out {
                 let t = self.tmp();
-                self.line(format!("const char *{t} = fc_cstr_borrow({}, FC_LOC);", v.c));
-                after.push(format!("fc_cstr_done({}, {t});", v.c));
-                cargs.push(t);
-            } else {
-                cargs.push(format!("({})({})", p.c, v.c));
+                let h = &self.prog.handles[handle_of(&p.ty)];
+                self.line(format!("{} {t} = {};", h.repr, if h.int { "-1" } else { "NULL" }));
+                cargs.push(format!("&{t}"));
+                outs.push((t, p.ty.clone()));
+                continue;
+            }
+            let a = args.next().expect("the checker matched arguments to parameters");
+            if p.kind == CKind::BytesMut {
+                let HExprKind::Local(local) = a.kind else { unreachable!("a mut buffer argument is a local") };
+                let place = Place { local, path: Vec::new() };
+                let idx = self.place_indices(&place);
+                let (lv, _) = self.place_walk(&place, &idx);
+                self.line(format!("fc_arr_unique(&({lv}));"));
+                cargs.push(format!("(void *)({lv})->data"));
+                cargs.push(format!("(size_t)({lv})->len"));
+                continue;
+            }
+            let v = self.expr(a);
+            match p.kind {
+                CKind::Cstr => {
+                    let t = self.tmp();
+                    self.line(format!("const char *{t} = fc_cstr_borrow({}, FC_LOC);", v.c));
+                    after.push(format!("fc_cstr_done({}, {t});", v.c));
+                    cargs.push(t);
+                }
+                CKind::Bytes => {
+                    cargs.push(format!("(const void *)({})->data", v.c));
+                    cargs.push(format!("(size_t)({})->len", v.c));
+                }
+                CKind::Handle => {
+                    let h = &self.prog.handles[handle_of(&p.ty)];
+                    cargs.push(format!("({})({})->v.{}", h.repr, v.c, if h.int { "i" } else { "p" }));
+                }
+                _ => cargs.push(format!("({})({})", p.c, v.c)),
             }
         }
         let call = format!("{}({})", f.name, cargs.join(", "));
-        let Some(ret) = &f.ret else {
-            self.line(format!("{call};"));
-            for line in after {
-                self.line(line);
+        let mut parts = Vec::new();
+        match &f.ret {
+            None => self.line(format!("{call};")),
+            Some(ret) => {
+                let raw = self.tmp();
+                self.line(format!("{} {raw} = {call};", ret.c));
+                parts.push((raw, ret.clone()));
             }
-            return V::plain("/* nothing */");
-        };
-        let raw = self.tmp();
-        self.line(format!("{} {raw} = {call};", ret.c));
+        }
         for line in after {
             self.line(line);
         }
-        if ret.cstr {
-            self.materialize(ty, format!("fc_cstr_bytes({raw}, FC_LOC)"), true)
-        } else {
-            let c = self.ctype(ty);
-            self.materialize(ty, format!("({c}){raw}"), false)
+        let mut owned: Vec<String> = parts.into_iter().map(|(raw, ret)| match ret.kind {
+            CKind::Cstr => self.string_result(&ret.ty, &raw, &f.name),
+            CKind::Handle => self.handle_result(&ret.ty, &raw, &f.name),
+            _ => format!("({}){raw}", self.ctype(&ret.ty)),
+        }).collect();
+        for (t, out_ty) in outs {
+            let v = self.handle_result(&out_ty, &t, &f.name);
+            owned.push(v);
+        }
+        match owned.len() {
+            0 => V::plain("/* nothing */"),
+            1 => self.materialize(ty, owned.remove(0), true),
+            _ => {
+                let inits: Vec<String> = owned.iter().enumerate().map(|(i, c)| format!(".f{i} = {c}")).collect();
+                self.materialize(ty, format!("({}){{ {} }}", self.ctype(ty), inits.join(", ")), true)
+            }
         }
     }
+
+    /// A string C returned, copied into an owned `[byte]`, or `[byte]?`
+    /// when NULL is allowed.
+    fn string_result(&mut self, ty: &Ty, raw: &str, callee: &str) -> String {
+        let Ty::Opt(_) = ty else {
+            let msg = c_str(&format!("`{callee}` returned NULL where it was declared to return a string"));
+            self.line(format!("if (!{raw}) fc_panic(FC_LOC, {msg});"));
+            return format!("fc_cstr_bytes({raw}, FC_LOC)");
+        };
+        let (t, ct) = (self.tmp(), self.ctype(ty));
+        self.line(format!("{ct} {t} = {};", self.zero(ty)));
+        self.line(format!("if ({raw}) {t} = ({ct}){{ .tag = 1u, .v = fc_cstr_bytes({raw}, FC_LOC) }};"));
+        t
+    }
+
+    /// A new handle owning what C returned, or `none` for NULL (or a
+    /// negative integer) when the type is optional; otherwise that panics.
+    fn handle_result(&mut self, ty: &Ty, raw: &str, callee: &str) -> String {
+        let h = self.prog.handles[handle_of(ty)].clone();
+        let absent = if h.int { format!("{raw} < 0") } else { format!("{raw} == NULL") };
+        if !matches!(ty, Ty::Opt(_)) {
+            let msg = c_str(&format!("`{callee}` returned no {} where it was declared to return one", h.name));
+            self.line(format!("if ({absent}) fc_panic(FC_LOC, {msg});"));
+        }
+        let t = self.tmp();
+        let (field, cast) = if h.int { ("i", "i64") } else { ("p", "void *") };
+        self.line(format!("FcHandle *{t} = NULL;"));
+        self.line(format!("if (!({absent})) {{ {t} = fc_handle_new({}, {}_close); {t}->v.{field} = ({cast}){raw}; }}",
+            c_str(&h.name), h.c));
+        match ty {
+            Ty::Opt(_) => format!("({}){{ .tag = {t} != NULL, .v = {t} }}", self.ctype(ty)),
+            _ => t,
+        }
+    }
+}
+
+/// The handle a `Db` or `Db?` names.
+fn handle_of(ty: &Ty) -> usize {
+    match ty {
+        Ty::Handle(r) => r.id,
+        Ty::Opt(t) => handle_of(t),
+        _ => unreachable!("a handle parameter has a handle type"),
+    }
+}
+
+/// Each handle type's descriptor, and its close function's prototype; the
+/// close functions themselves come last, with the checks.
+pub(crate) fn handle_defs(prog: &HProgram) -> String {
+    let mut out = String::new();
+    for h in &prog.handles {
+        out.push_str(&format!("static void {}_close(FcHandle *h) __attribute__((unused));
+", h.c));
+        out.push_str(&format!("static const FcType {}_ty __attribute__((unused)) = {{ .kind = FC_T_HANDLE, .name = {}, .drop = true }};
+",
+            h.c, c_str(&h.name)));
+    }
+    out
 }
 
 /// What the generated C needs before the runtime header for a program's C
 /// functions:
 /// - one `// fastc-link: lib` line per library, which the native build
 ///   turns into `-l` flags;
-/// - one `// fastc-extern: name header path:line` line per function, so a
-///   failed compile can be reported at the declaration;
+/// - one `// fastc-extern: name header path:line` line per C function and
+///   constant, and one `// fastc-drop: close handle header path:line` per
+///   handle, so a failed compile can be reported at the declaration;
 /// - each header once.
 pub(crate) fn extern_prelude(prog: &HProgram) -> String {
     let mut out = String::new();
     for lib in &prog.links {
         out.push_str(&format!("// fastc-link: {lib}\n"));
     }
-    if prog.externs.is_empty() {
+    if prog.externs.is_empty() && prog.handles.is_empty() {
         return out;
     }
     for e in &prog.externs {
         out.push_str(&format!("// fastc-extern: {} {} {}:{}\n", e.name, e.header, e.path, e.line));
     }
-    let mut headers: Vec<&str> = prog.externs.iter().map(|e| e.header.as_str()).collect();
+    for h in &prog.handles {
+        out.push_str(&format!("// fastc-drop: {} {} {} {}:{}\n", h.drop, h.name, h.header, h.path, h.line));
+    }
+    let mut headers: Vec<&str> = prog.externs.iter().map(|e| e.header.as_str())
+        .chain(prog.handles.iter().map(|h| h.header.as_str())).collect();
     headers.sort_unstable();
     headers.dedup();
     out.push_str("#include <sys/types.h>\n");
@@ -70,43 +177,75 @@ pub(crate) fn extern_prelude(prog: &HProgram) -> String {
     out
 }
 
-/// One check per C function that the header's prototype is the declared
-/// one (ADR 0042, section 5), at the end of the generated C. Each is a
-/// pointer of the declared type initialized with the real function, with
-/// incompatible pointer types made an error. Each sits behind a `#line`
-/// naming its function, so a failure names it; at the end of the file, that
-/// `#line` affects nothing after it.
+/// The C types a header may use for one boundary type: each declared
+/// function's prototype must be one of their combinations.
+fn spellings(p: &CType, prog: &HProgram) -> Vec<Vec<String>> {
+    let one = |c: &str| vec![vec![c.to_string()]];
+    match p.kind {
+        CKind::Bytes => vec![["const void *", "const char *", "const unsigned char *"].map(String::from).to_vec(), vec!["size_t".into()]],
+        CKind::BytesMut => vec![["void *", "char *", "unsigned char *"].map(String::from).to_vec(), vec!["size_t".into()]],
+        CKind::Out => one(&format!("{} *", prog.handles[handle_of(&p.ty)].repr)),
+        _ => one(&p.c),
+    }
+}
+
+/// The header checks (ADR 0042, section 5), at the end of the generated C.
+/// Each sits behind a `#line` naming its function, so a failure names it;
+/// at the end of the file, that `#line` affects nothing after it.
+/// - A function's type must be one of the prototypes its declaration
+///   allows, tested with `_Generic`.
+/// - A constant's type must be the declared one.
+/// - Each handle's close function calls its destructor, with incompatible
+///   pointer types made an error.
 pub(crate) fn extern_checks(prog: &HProgram) -> String {
-    if prog.externs.is_empty() {
+    if prog.externs.is_empty() && prog.handles.is_empty() {
         return String::new();
     }
-    let mut out = String::from("\n#pragma GCC diagnostic error \"-Wincompatible-pointer-types\"\n\
-#ifdef __clang__\n#pragma clang diagnostic error \"-Wincompatible-function-pointer-types\"\n#endif\n");
+    let mut out = String::from("\n");
     let long = |t: &CType| t.c.ends_with("long");
     if prog.externs.iter().any(|e| e.params.iter().chain(&e.ret).any(long)) {
         out.push_str("_Static_assert(sizeof(long) == 8, \"fastc maps c_long to a 64-bit int, which needs LP64\");\n");
     }
     for e in &prog.externs {
-        let params = if e.params.is_empty() { "void".to_string() } else {
-            e.params.iter().map(|p| p.c).collect::<Vec<_>>().join(", ")
-        };
         out.push_str(&format!("#line 1 \"fastc-extern-check:{}\"\n", e.name));
-        let ret = match &e.ret {
-            None => "void".to_string(),
+        if e.konst {
+            let ty = e.ret.as_ref().map_or("int", |r| r.c.as_str());
+            out.push_str(&format!("_Static_assert(_Generic(({}), {ty}: 1, default: 0), \"fastc-extern: {}\");\n", e.name, e.name));
+            continue;
+        }
+        let mut positions: Vec<Vec<String>> = e.params.iter().flat_map(|p| spellings(p, prog)).collect();
+        if positions.is_empty() {
+            positions.push(vec!["void".into()]);
+        }
+        let rets: Vec<String> = match &e.ret {
+            None => vec!["void".into()],
             // A string C returns is only read, so `char *` matches as well.
-            Some(r) if r.cstr => {
-                // The call isn't evaluated; its arguments only need the right types,
-                // and a string argument isn't NULL so `nonnull` stays quiet.
-                let dummies = e.params.iter().map(|p| if p.cstr { "\"\"".to_string() } else { format!("({})0", p.c) })
-                    .collect::<Vec<_>>().join(", ");
-                let result = format!("__typeof__({}({dummies}))", e.name);
-                out.push_str(&format!("_Static_assert(__builtin_types_compatible_p({result}, const char *) \
-|| __builtin_types_compatible_p({result}, char *), \"a string result\");\n"));
-                result
-            }
-            Some(r) => r.c.to_string(),
+            Some(r) if r.kind == CKind::Cstr => vec!["const char *".into(), "char *".into()],
+            Some(r) => vec![r.c.clone()],
         };
-        out.push_str(&format!("static {ret} (*const fc_extern_check_{0})({params}) __attribute__((unused)) = {0};\n", e.name));
+        let mut prototypes: Vec<String> = Vec::new();
+        for ret in &rets {
+            let mut lists: Vec<Vec<&str>> = vec![Vec::new()];
+            for alternatives in &positions {
+                lists = lists.iter().flat_map(|l| alternatives.iter().map(move |a| {
+                    let mut next = l.clone();
+                    next.push(a.as_str());
+                    next
+                })).collect();
+            }
+            prototypes.extend(lists.into_iter().map(|l| format!("{ret} (*)({}): 1", l.join(", "))));
+        }
+        out.push_str(&format!("_Static_assert(_Generic(&{}, {}, default: 0), \"fastc-extern: {}\");\n",
+            e.name, prototypes.join(", "), e.name));
+    }
+    if !prog.handles.is_empty() {
+        out.push_str("#pragma GCC diagnostic error \"-Wincompatible-pointer-types\"\n");
+        out.push_str("#pragma GCC diagnostic error \"-Wint-conversion\"\n");
+    }
+    for h in &prog.handles {
+        out.push_str(&format!("#line 1 \"fastc-drop-check:{}\"\n", h.name));
+        let field = if h.int { "i" } else { "p" };
+        out.push_str(&format!("static void {}_close(FcHandle *h) {{ {}(({})h->v.{field}); }}\n", h.c, h.drop, h.repr));
     }
     out
 }

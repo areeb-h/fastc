@@ -188,6 +188,12 @@ hygiene() {
         case $v in HOME|XDG_CACHE_HOME) continue ;; esac
         { grep -q "$v" <<<"$help" || grep -Fq "`$v`" docs/optimization-inventory.md || grep -Fq "| $v |" docs/optimization-inventory.md; } || { echo "env var $v is read but not documented in help or optimization inventory"; exit 1; }
     done
+    # Calling C is where fastc's guarantees end (ADR 0042), so the number of
+    # extern blocks is counted here and the ADR quotes this count.
+    externs=$(find . -name '*.fc' -not -path './target/*' -print0 | xargs -0 cat | grep -c '^extern "' || true)
+    quoted=$(grep -oiE 'extern blocks in the repository: [0-9]+' docs/adr/0042-c-interop.md | grep -oE '[0-9]+$')
+    echo "extern blocks: $externs"
+    [ "$externs" = "$quoted" ] || { echo "ADR 0042 quotes $quoted extern blocks in the repository, but there are $externs"; exit 1; }
 }
 
 benchmarks() {

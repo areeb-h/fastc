@@ -99,7 +99,9 @@ impl Checker<'_> {
             (HExprKind::Call(idx, hargs), self.call_ty(idx))
     }
 
-    pub(crate) fn method(&mut self, cx: &mut FnCx, recv: &Expr, name: &str, name_span: Span, args: &[Expr], span: Span) -> (HExprKind, Ty) {
+    /// `recv.name(args…)`; `method` is the name and its span.
+    pub(crate) fn method(&mut self, cx: &mut FnCx, recv: &Expr, method: (&str, Span), args: &[Expr], span: Span, expected: Option<&Ty>) -> (HExprKind, Ty) {
+        let (name, name_span) = method;
         let err = (HExprKind::Int(0), Ty::Error);
         if let ExprKind::Name(alias) = &recv.kind {
             if self.lookup(cx, alias).is_none() {
@@ -127,7 +129,10 @@ impl Checker<'_> {
                 return result;
             }
         }
-        let r = self.expr(cx, recv, None);
+        // `[0].repeat(n)` has its receiver's type, so `buf: [byte] = …`
+        // makes the 0 a byte.
+        let hint = expected.filter(|t| name == "repeat" && matches!(t, Ty::Array(_)));
+        let r = self.expr(cx, recv, hint);
         if r.ty.has_error() {
             for a in args {
                 self.expr(cx, a, None);
@@ -157,6 +162,14 @@ impl Checker<'_> {
             }
             let n = self.arg_for(cx, &args[0], &Ty::Int, || "argument 1 of `.take()`".into());
             return (HExprKind::Builtin(Builtin::Take, vec![r, n]), rty);
+        }
+        if let (Ty::Array(_), "repeat") = (&rty, name) {
+            if args.len() != 1 {
+                self.err(span, "`.repeat()` takes how many times to repeat the array", "like `[0].repeat(n)` for n zeros");
+                return err;
+            }
+            let n = self.arg_for(cx, &args[0], &Ty::Int, || "argument 1 of `.repeat()`".into());
+            return (HExprKind::Builtin(Builtin::ArrayRepeat, vec![r, n]), rty);
         }
         if self.text_method(&rty, name).is_some() {
             return self.text_call(cx, r, name, args, span).expect("a text method");
@@ -287,10 +300,10 @@ impl Checker<'_> {
 
 pub fn methods_of(t: &Ty) -> Vec<&'static str> {
     match t {
-        Ty::Array(e) if **e == Ty::Int || **e == Ty::Float => vec!["all", "any", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "sort_by", "sum", "take"],
-        Ty::Array(e) if **e == Ty::Fixed(Fixed::Byte) => vec!["all", "any", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "sort_by", "take", "to_str"],
-        Ty::Array(e) if **e == Ty::Str => vec!["all", "any", "count", "enumerate", "filter", "find", "join", "map", "pop", "push", "reduce", "sort_by", "take"],
-        Ty::Array(_) => vec!["all", "any", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "sort_by", "take"],
+        Ty::Array(e) if **e == Ty::Int || **e == Ty::Float => vec!["all", "any", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "repeat", "sort_by", "sum", "take"],
+        Ty::Array(e) if **e == Ty::Fixed(Fixed::Byte) => vec!["all", "any", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "repeat", "sort_by", "take", "to_str"],
+        Ty::Array(e) if **e == Ty::Str => vec!["all", "any", "count", "enumerate", "filter", "find", "join", "map", "pop", "push", "reduce", "repeat", "sort_by", "take"],
+        Ty::Array(_) => vec!["all", "any", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "repeat", "sort_by", "take"],
         Ty::Map(..) => vec!["contains", "count", "get", "keys", "pairs", "remove", "values"],
         Ty::Str => text::text_methods(t).to_vec(),
         Ty::Int => vec!["abs", "to", "to_float", "wrap"],

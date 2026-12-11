@@ -165,7 +165,7 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
         required.sort_by_cached_key(|f| fn_name(f));
         for f in required { let _ = writeln!(protos, "extern {};", g.signature(f)); }
     }
-    let types = g.types();
+    let types = format!("{}{}", extern_call::handle_defs(prog), g.types());
     if partition.is_some_and(|(owners, unit)| owners[prog.main] != unit) {
         return format!("{}#include \"fastc/rt.h\"\n\n{types}{}\n{protos}\n{}{}", extern_call::extern_prelude(prog), g.statics, g.out, extern_call::extern_checks(prog));
     }
@@ -325,7 +325,7 @@ impl Gen<'_> {
             Ty::Float => "&fc_t_float".into(),
             Ty::Bool => "&fc_t_bool".into(),
             Ty::Str => "&fc_t_str".into(),
-            Ty::Record(r) | Ty::Sum(r) => format!("&{}_ty", r.c),
+            Ty::Record(r) | Ty::Sum(r) | Ty::Handle(r) => format!("&{}_ty", r.c),
             Ty::Opt(_) | Ty::Errs(_) | Ty::Tuple(_) => format!("&{}_ty", self.anon(t)),
             Ty::Array(_) | Ty::Map(..) => {
                 if let Some(d) = self.ty_descs.get(t) {

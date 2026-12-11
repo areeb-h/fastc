@@ -161,6 +161,7 @@ static void fmt_plain(FcBuf *b, const FcType *t, const void *val, int prec, bool
         add_char(b, ']');
         break;
     }
+    case FC_T_HANDLE: add_cstr(b, t->name); break;
     case FC_T_MAP: {
         const FcMap *m = *(FcMap *const *)val;
         add_char(b, '{');

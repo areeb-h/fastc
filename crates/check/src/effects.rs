@@ -87,7 +87,7 @@ impl Effects {
                 crate::hir::Builtin::Ceil | crate::hir::Builtin::Floor |
                 crate::hir::Builtin::Round | crate::hir::Builtin::IntTo |
                 crate::hir::Builtin::Panic => self.may_fail = true,
-                crate::hir::Builtin::Enumerate | crate::hir::Builtin::Take |
+                crate::hir::Builtin::Enumerate | crate::hir::Builtin::Take | crate::hir::Builtin::ArrayRepeat |
                 crate::hir::Builtin::Map(_) | crate::hir::Builtin::Text(_) => {
                     self.may_allocate = true;
                     self.may_fail = true;

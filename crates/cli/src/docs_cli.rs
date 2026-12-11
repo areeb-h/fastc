@@ -120,6 +120,9 @@ fn simple_signatures(ty: &Ty) -> String {
             if *name == "take" {
                 return Some(format!(r#"{{"name":"take","parameters":"count: int","returns":"{}","mutable":false,"example":"x.take(1)"}}"#, ty.name()));
             }
+            if *name == "repeat" {
+                return Some(format!(r#"{{"name":"repeat","parameters":"times: int","returns":"{}","mutable":false,"example":"x.repeat(3)"}}"#, ty.name()));
+            }
             if *name == "to_str" && **elem == Ty::Fixed(Fixed::Byte) {
                 return Some(r#"{"name":"to_str","parameters":"","returns":"str fails InvalidUtf8","mutable":false,"example":"x.to_str()"}"#.into());
             }

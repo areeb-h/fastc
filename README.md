@@ -200,7 +200,8 @@ Maps, as [ADR 0013](docs/adr/0013-map-operations.md) lists them:
 - `for k in m.keys()`, `for v in m.values()` and `for (k, v) in m.pairs()`
   walk the map as it was when the loop began, without building an array.
 - Maps nest in records, arrays and maps, and change in place there.
-- `xs.take(n)`: the first n elements, or all of them.
+- `xs.take(n)`: the first n elements, or all of them. `xs.repeat(n)`: its
+  elements n times over, like `[0].repeat(64)` for a buffer.
 
 ```
 mut counts: {str: int} = {}
@@ -237,15 +238,22 @@ fn total(xs: [shapes.Shape]) -> float = xs.map(s => shapes.area(s)).sum()
 
 ## Phase 4 so far
 
-C functions, as [ADR 0042](docs/adr/0042-c-interop.md) describes. This much
-works: scalars and strings cross, `link` adds a library, and `run` and
-`build` check each declaration against its header, reporting a mismatch at
-the declaration. Handles, buffers, `out` parameters and constants come next.
+C functions, as [ADR 0042](docs/adr/0042-c-interop.md) describes. Scalars,
+strings, byte buffers and handles cross; `link` adds a library; and `run`
+and `build` check each declaration against its header, reporting a mismatch
+at the declaration. A handle owns one C resource and is closed after its
+last use, so a leaked one fails the leak tracker. The `std` modules built on
+this, `std.net` and `std.sqlite`, come next.
 
 ```
-extern "math.h" link "m" {
-    fn pow(x: c_double, y: c_double) -> c_double
+extern "sqlite3.h" link "sqlite3" {
+    type Conn = ptr sqlite3 drop sqlite3_close_v2
+    const SQLITE_OK: c_int
+    fn sqlite3_open(path: cstr, db: out Conn?) -> c_int
+    fn sqlite3_errmsg(db: Conn) -> cstr
 }
+
+(code, conn) = sqlite3_open(":memory:")
 ```
 
 ## What a mistake looks like

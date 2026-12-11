@@ -75,6 +75,7 @@ usize fc_type_size(const FcType *t) {
     case FC_T_STR:   return sizeof(FcStr *);
     case FC_T_ARR:   return sizeof(FcArr *);
     case FC_T_MAP:   return sizeof(FcMap *);
+    case FC_T_HANDLE: return sizeof(FcHandle *);
     case FC_T_FIXED:
     case FC_T_REC:
     case FC_T_SUM:   return t->size;
@@ -95,7 +96,7 @@ const FcField *fc_fields_of(const FcType *t, const void *slot, usize *n, const c
 }
 
 bool fc_type_drops(const FcType *t) {
-    return t->kind == FC_T_STR || t->kind == FC_T_ARR || t->kind == FC_T_MAP || ((t->kind == FC_T_REC || t->kind == FC_T_SUM) && t->drop);
+    return t->kind == FC_T_STR || t->kind == FC_T_ARR || t->kind == FC_T_MAP || t->kind == FC_T_HANDLE || ((t->kind == FC_T_REC || t->kind == FC_T_SUM) && t->drop);
 }
 
 void fc_val_retain(const FcType *t, const void *slot) {
@@ -103,6 +104,7 @@ void fc_val_retain(const FcType *t, const void *slot) {
     case FC_T_STR: fc_str_retain(*(FcStr *const *)slot); break;
     case FC_T_ARR: fc_arr_retain(*(FcArr *const *)slot); break;
     case FC_T_MAP: fc_map_retain(*(FcMap *const *)slot); break;
+    case FC_T_HANDLE: fc_handle_retain(*(FcHandle *const *)slot); break;
     case FC_T_REC:
     case FC_T_SUM: {
         if (!t->drop) break;
@@ -121,6 +123,7 @@ void fc_val_release(const FcType *t, const void *slot) {
     case FC_T_STR: fc_str_release(*(FcStr *const *)slot); break;
     case FC_T_ARR: fc_arr_release(*(FcArr *const *)slot); break;
     case FC_T_MAP: fc_map_release(*(FcMap *const *)slot); break;
+    case FC_T_HANDLE: fc_handle_release(*(FcHandle *const *)slot); break;
     case FC_T_REC:
     case FC_T_SUM: {
         if (!t->drop) break;
@@ -322,6 +325,7 @@ bool fc_val_eq(const FcType *t, const void *a, const void *b) {
     case FC_T_STR:   return fc_str_eq(*(FcStr *const *)a, *(FcStr *const *)b);
     case FC_T_ARR:   return fc_arr_eq(*(FcArr *const *)a, *(FcArr *const *)b);
     case FC_T_MAP:   return fc_map_eq(*(FcMap *const *)a, *(FcMap *const *)b);
+    case FC_T_HANDLE: return *(FcHandle *const *)a == *(FcHandle *const *)b; /* the checker refuses == on handles */
     case FC_T_SUM:
         if (*(const uint32_t *)a != *(const uint32_t *)b) return false;
         __attribute__((fallthrough)); /* same variant: compare its fields */
@@ -386,6 +390,19 @@ FcArr *fc_arr_take(const FcArr *a, i64 n, const char *f, int l) {
     return r;
 }
 
+FcArr *fc_arr_repeat(const FcArr *a, i64 n, const char *f, int l) {
+    if (n < 0) fc_panic(f, l, "repeat(%lld): the count can't be negative", (long long)n);
+    usize es = fc_type_size(a->et);
+    if (a->len && (u64)n > (SIZE_MAX / es) / a->len) fc_panic(f, l, "repeat(%lld): the array would be too large", (long long)n);
+    usize k = a->len * (usize)n;
+    FcArr *r = fc_arr_new(a->et, k);
+    for (usize i = 0; i < (usize)n && a->len; i++) memcpy((char *)r->data + i * a->len * es, a->data, a->len * es);
+    r->len = k;
+    if (fc_type_drops(a->et))
+        for (usize i = 0; i < k; i++) fc_val_retain(a->et, (char *)r->data + i * es);
+    return r;
+}
+
 i64 fc_arr_sum_int(const FcArr *a, const char *f, int l) {
     i64 s = 0;
     for (usize i = 0; i < a->len; i++) s = fc_add(s, ((const i64 *)a->data)[i], f, l);
@@ -421,4 +438,20 @@ void fc_trace_fail(const FcType *t, const void *err) {
     if (fc_trace_len > kept) fprintf(stderr, "  ... and %zu more\n", fc_trace_len - kept);
     fflush(stderr);
     _exit(1);
+}
+
+/* ---------------------------------------------------------------- handles (ADR 0042) */
+
+FcHandle *fc_handle_new(const char *name, void (*close)(FcHandle *)) {
+    FcHandle *h = fc_alloc(fc_rt_al, sizeof *h);
+    h->h.rc = 1;
+    h->name = name;
+    h->close = close;
+    h->v.p = NULL;
+    return h;
+}
+
+void fc_handle_free(FcHandle *h) {
+    h->close(h);
+    fc_free(fc_rt_al, h, sizeof *h);
 }

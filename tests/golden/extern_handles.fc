@@ -1,0 +1,33 @@
+# Handles own C resources and close them after their last use. A buffer
+# crosses as its data and length; C may write to a `mut` one.
+extern "stdio.h" {
+    type File = ptr FILE drop fclose
+    fn tmpfile() -> File?
+    fn fileno(f: File) -> c_int
+}
+
+extern "unistd.h" {
+    type Fd = c_int drop close
+    const SEEK_SET: c_int
+    fn dup(fd: c_int) -> Fd?
+    fn write(fd: Fd, buf: [byte]) -> ssize_t
+    fn pread(fd: Fd, buf: mut [byte], offset: c_long) -> ssize_t
+}
+
+type Scratch(file: File, fd: Fd)
+
+fn scratch() -> Scratch {
+    file = tmpfile() catch panic("no temporary file")
+    fd = dup(fileno(file)) catch panic("no descriptor")
+    Scratch(file: file, fd: fd)
+}
+
+fn main() {
+    s = scratch()
+    print(s)
+    print(write(s.fd, "hello, handles".bytes()))
+    mut buf: [byte] = [0].repeat(7)
+    copy = buf
+    print(pread(s.fd, buf, 7), buf.to_str() catch "not text", copy)
+    print(SEEK_SET, [1, 2].repeat(2))
+}
