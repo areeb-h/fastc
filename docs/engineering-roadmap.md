@@ -37,10 +37,14 @@ flowchart TD
  C --> H
 ```
 
-## Current owner priority — production semantic tooling (2026-12-11)
+## Current owner priority — native numerical computation (2026-12-11)
 
-The [agent-native semantic engine](agent-native-semantic-engine.md) is the current
-production tooling priority on main. Execute SE0–SE8 in order; start with source
+Execute [NC0–NC13](numerical-computation-roadmap.md), beginning with numeric contracts and reproducible baselines. Preserve existing syntax, compiler and runtime. Semantic tooling is paused at validated baseline 3b61881; its acceptance requirements remain open.
+
+## Previous owner priority — production semantic tooling (2026-12-11)
+
+The [agent-native semantic engine](agent-native-semantic-engine.md) was the previous
+production tooling priority on main. On resumption, execute SE0–SE8 in order; start with source
 providers and immutable snapshots. Preserve the compiler, syntax and runtime.
 Earlier native-I/O and concurrency sequences below remain open historical work,
 not the immediate execution order. No research feature is promoted by this change.
