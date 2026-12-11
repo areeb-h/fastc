@@ -18,6 +18,7 @@ mod lsp_diagnostics;
 mod lsp_uri;
 mod lsp_documents;
 mod docs_cli;
+mod std_docs;
 mod executable_cache;
 #[cfg(test)]
 mod artifact_store;

@@ -1,0 +1,67 @@
+# std.sqlite: CRUD on an in-memory database, with each failure typed.
+import std.sqlite.{Db, Value, SqlError, open, exec, run, query, last_id}
+
+type Todo(id: int, title: str, done: bool)
+
+fn int(value: Value) -> int = match value {
+    Int(v) => v
+    _ => -1
+}
+
+fn text(value: Value) -> str = match value {
+    Text(v) => v
+    _ => "{value}"
+}
+
+fn todo(row: [Value]) -> Todo = Todo(id: int(row[0]), title: text(row[1]), done: int(row[2]) != 0)
+
+fn todos(db: Db) -> [Todo] fails SqlError {
+    rows = query(db, "SELECT id, title, done FROM todos ORDER BY id", [])?
+    mut out: [Todo] = []
+    for row in rows {
+        out.push(todo(row))
+    }
+    out
+}
+
+fn add(db: Db, title: str) -> str {
+    run(db, "INSERT INTO todos (title, done) VALUES (?, 0)", [Text(v: title)]) catch e => return match e {
+        Constraint(message) => "409 {message}"
+        _ => "500 {e}"
+    }
+    return "201 {last_id(db)}"
+}
+
+fn show(db: Db, sql: str, params: [Value]) -> str {
+    rows = query(db, sql, params) catch e => return "{e}"
+    return "{rows}"
+}
+
+fn main() {
+    db = open(":memory:") catch e => panic("open: {e}")
+    exec(db, "CREATE TABLE todos (id INTEGER PRIMARY KEY, title TEXT NOT NULL UNIQUE, done INTEGER NOT NULL); CREATE TABLE kinds (i, f, t, b, n)") catch e => panic("schema: {e}")
+    print(add(db, "write std.sqlite"))
+    print(add(db, "ship it"))
+    print(add(db, "ship it"))
+    changed = run(db, "UPDATE todos SET done = 1 WHERE id = ?", [Int(v: 1)]) catch -1
+    print(changed, todos(db) catch [])
+    gone = run(db, "DELETE FROM todos WHERE done = ?", [Int(v: 1)]) catch -1
+    print(gone, todos(db) catch [])
+    # Every storage class round-trips, NUL bytes included.
+    kinds = [Int(v: -9), Float(v: 0.25), Text(v: "a\0b"), Blob(v: [0, 255]), Null]
+    run(db, "INSERT INTO kinds VALUES (?, ?, ?, ?, ?)", kinds) catch -1
+    print(show(db, "SELECT i, f, hex(t), b, n FROM kinds", []))
+    back = query(db, "SELECT t FROM kinds", []) catch []
+    print(back == [[Text(v: "a\0b")]])
+    print(show(db, "SELECT * FROM todos WHERE id = ?", []))
+    print(show(db, "SELECT nope FROM todos", []))
+    print(show(db, "SELECT 1; SELECT 2", []))
+    print(show(db, "SELECT CAST(x'ff' AS TEXT)", []))
+    print(show(db, "SELECT 1 WHERE 0", []))
+    print(opened("/nonexistent/dir/x.db"))
+}
+
+fn opened(path: str) -> str {
+    db = open(path) catch e => return "{e}"
+    return "{db}"
+}

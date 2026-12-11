@@ -1,6 +1,6 @@
 # ADR 0042 — C interop: a narrow boundary
 
-- **Status:** Accepted 2026-12-11. Implemented 2026-12-12 except caching and std shims: see
+- **Status:** Accepted 2026-12-11. Implemented 2026-12-12 except the cache key additions: see
   [Implementation status](#implementation-status). `std` names are settled
   by [ADR 0043](0043-std-modules.md); each std module still gets its own ADR.
 - **Date:** 2026-12-11
@@ -168,7 +168,7 @@ the runtime's flags. User code can't, in v1.
 
 ## Implementation status
 
-As of 2026-12-12. Extern blocks in the repository: 11. `gate.sh` counts
+As of 2026-12-12. Extern blocks in the repository: 12. `gate.sh` counts
 them and fails when this number is stale.
 
 - **Implemented:** everything in sections 1 to 4: parsing and the name
@@ -180,8 +180,12 @@ them and fails when this number is stale.
   signature check in section 5, extern calls as unknown calls in section
   6, the `sizeof(long) == 8` assertion, the count in `gate.sh`, and
   `xs.repeat(k)` for making buffers.
-- **Not yet:** the cache key additions in section 7, and std shims
-  (section 8).
+- **Std shims (section 8)** are implemented. A shim is pasted into the
+  generated C of a program that imports its module, after the headers, so
+  it is compiled with that program's flags, sanitizers included, and its
+  functions are checked against their declarations like any header's.
+  `std/sqlite.c` is the first.
+- **Not yet:** the cache key additions in section 7.
 - **Section 5 differs.** There is no separate probe. The checks are
   appended to the generated C:
   - each function's type must be one of the prototypes its declaration

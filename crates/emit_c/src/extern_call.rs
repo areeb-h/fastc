@@ -174,6 +174,9 @@ pub(crate) fn extern_prelude(prog: &HProgram) -> String {
     for h in headers {
         out.push_str(&format!("#include <{h}>\n"));
     }
+    for shim in &prog.shims {
+        out.push_str(shim);
+    }
     out
 }
 

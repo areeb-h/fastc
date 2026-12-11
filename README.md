@@ -242,8 +242,20 @@ C functions, as [ADR 0042](docs/adr/0042-c-interop.md) describes. Scalars,
 strings, byte buffers and handles cross; `link` adds a library; and `run`
 and `build` check each declaration against its header, reporting a mismatch
 at the declaration. A handle owns one C resource and is closed after its
-last use, so a leaked one fails the leak tracker. The `std` modules built on
-this, `std.net` and `std.sqlite`, come next.
+last use, so a leaked one fails the leak tracker.
+
+`std.sqlite` is the first std module built on this (experimental):
+
+```
+import std.sqlite.{Value, open, exec, run, query}
+
+db = open("todos.db") catch e => panic("{e}")
+exec(db, "CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY KEY, title TEXT)") catch e => panic("{e}")
+run(db, "INSERT INTO todos (title) VALUES (?)", [Text(v: "buy milk")]) catch e => panic("{e}")
+rows = query(db, "SELECT id, title FROM todos", []) catch []
+```
+
+`std.net` comes next.
 
 ```
 extern "sqlite3.h" link "sqlite3" {

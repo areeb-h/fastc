@@ -446,7 +446,9 @@ mod tests {
         f.write("main.fc", "import std.gret\n");
         assert_eq!(std_error(load_with_std(&f.0, Path::new("main.fc"), LIMITS, STD)),
             ("no std module `gret`".into(), "did you mean `std.greet`?".into()));
-        assert_eq!(std_error(f.load(LIMITS)).1, "this compiler ships no std modules yet");
+        assert_eq!(std_error(load_with_std(&f.0, Path::new("main.fc"), LIMITS, &[])).1, "this compiler ships no std modules yet");
+        f.write("main.fc", "import std.sqlit\n");
+        assert_eq!(std_error(f.load(LIMITS)).1, "did you mean `std.sqlite`?");
         f.write("main.fc", "import std.greet.deep\n");
         assert_eq!(std_error(load_with_std(&f.0, Path::new("main.fc"), LIMITS, STD)).0,
             "`std.greet.deep` can't name a std module");

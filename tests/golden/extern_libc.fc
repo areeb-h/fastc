@@ -24,6 +24,12 @@ fn main() {
     # A slice isn't NUL-terminated, so C gets a copy for the call.
     word = "abcdef"[1..4]
     print(strlen(word))
+    # A loop condition that calls C is checked on every pass.
+    mut x: i32 = -5
+    while abs(x) > 2 {
+        x += 1
+    }
+    print(x)
     # A string C returns is copied into bytes.
     print(strchr("key=value", 61).to_str() catch "not text")
     # `cstr?` gives none for NULL.

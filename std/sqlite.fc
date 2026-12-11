@@ -1,0 +1,175 @@
+# std.sqlite (ADR 0045): an embedded database. Experimental until the
+# first release (ADR 0043).
+
+extern "sqlite3.h" link "sqlite3" {
+    type Conn = ptr sqlite3 drop sqlite3_close_v2
+    type Stmt = ptr sqlite3_stmt drop sqlite3_finalize
+    const SQLITE_OK: c_int
+    const SQLITE_ROW: c_int
+    const SQLITE_DONE: c_int
+    const SQLITE_NOMEM: c_int
+    const SQLITE_RANGE: c_int
+    const SQLITE_MISUSE: c_int
+    const SQLITE_CANTOPEN: c_int
+    const SQLITE_BUSY: c_int
+    const SQLITE_LOCKED: c_int
+    const SQLITE_CONSTRAINT: c_int
+    const SQLITE_READONLY: c_int
+    const SQLITE_INTEGER: c_int
+    const SQLITE_FLOAT: c_int
+    const SQLITE_BLOB: c_int
+    const SQLITE_NULL: c_int
+    fn sqlite3_open(path: cstr, db: out Conn?) -> c_int
+    fn sqlite3_errmsg(db: Conn) -> cstr
+    fn sqlite3_busy_timeout(db: Conn, ms: c_int) -> c_int
+    fn sqlite3_changes(db: Conn) -> c_int
+    fn sqlite3_step(stmt: Stmt) -> c_int
+    fn sqlite3_bind_parameter_count(stmt: Stmt) -> c_int
+    fn sqlite3_bind_null(stmt: Stmt, i: c_int) -> c_int
+    fn sqlite3_bind_double(stmt: Stmt, i: c_int, v: c_double) -> c_int
+    fn sqlite3_column_count(stmt: Stmt) -> c_int
+    fn sqlite3_column_type(stmt: Stmt, col: c_int) -> c_int
+    fn sqlite3_column_double(stmt: Stmt, col: c_int) -> c_double
+    fn sqlite3_column_bytes(stmt: Stmt, col: c_int) -> c_int
+    fn fastc_sqlite_exec(db: Conn, sql: cstr) -> c_int
+    fn fastc_sqlite_prepare(db: Conn, sql: cstr, stmt: out Stmt?) -> c_int
+    fn fastc_sqlite_bind_text(stmt: Stmt, i: c_int, v: [byte]) -> c_int
+    fn fastc_sqlite_bind_blob(stmt: Stmt, i: c_int, v: [byte]) -> c_int
+    fn fastc_sqlite_bind_int(stmt: Stmt, i: c_int, v: i64) -> c_int
+    fn fastc_sqlite_column_int(stmt: Stmt, col: c_int) -> i64
+    fn fastc_sqlite_last_id(db: Conn) -> i64
+    fn fastc_sqlite_column_copy(stmt: Stmt, col: c_int, buf: mut [byte])
+}
+
+# A connection, closed when dropped.
+export type Db(conn: Conn)
+
+export type Value = Null | Int(v: int) | Float(v: float) | Text(v: str) | Blob(v: [byte])
+
+export type SqlError =
+    CantOpen(message: str) | Busy(message: str) | Constraint(message: str)
+    | ReadOnly(message: str) | NotText(column: int)
+    | Other(code: int, message: str)
+
+# The error for a failed call, from SQLite's primary result code.
+fn error(conn: Conn, code: i32) -> SqlError {
+    message = sqlite3_errmsg(conn).to_str() catch "(not UTF-8)"
+    primary = code & 255
+    if primary == SQLITE_CANTOPEN {
+        return CantOpen(message: message)
+    }
+    if primary == SQLITE_BUSY or primary == SQLITE_LOCKED {
+        return Busy(message: message)
+    }
+    if primary == SQLITE_CONSTRAINT {
+        return Constraint(message: message)
+    }
+    if primary == SQLITE_READONLY {
+        return ReadOnly(message: message)
+    }
+    Other(code: code.to(int), message: message)
+}
+
+# Opens or creates a database file read-write; ":memory:" is a private
+# in-memory database. A lock held elsewhere is waited on for 5 seconds.
+export fn open(path: str) -> Db fails SqlError {
+    (code, conn) = sqlite3_open(path)
+    c = conn catch fail Other(code: SQLITE_NOMEM.to(int), message: "out of memory")
+    if code != SQLITE_OK {
+        fail error(c, code)
+    }
+    sqlite3_busy_timeout(c, 5000)
+    Db(conn: c)
+}
+
+# Runs SQL without parameters, which may hold several statements.
+export fn exec(db: Db, sql: str) fails SqlError {
+    code = fastc_sqlite_exec(db.conn, sql)
+    if code != SQLITE_OK {
+        fail error(db.conn, code)
+    }
+}
+
+# One statement with its `?` parameters bound.
+fn prepare(db: Db, sql: str, params: [Value]) -> Stmt fails SqlError {
+    (code, stmt) = fastc_sqlite_prepare(db.conn, sql)
+    if code == -1 {
+        fail Other(code: SQLITE_MISUSE.to(int), message: "run and query take one statement; use exec for several")
+    }
+    if code != SQLITE_OK {
+        fail error(db.conn, code)
+    }
+    s = stmt catch fail Other(code: SQLITE_MISUSE.to(int), message: "the SQL holds no statement")
+    wanted = sqlite3_bind_parameter_count(s).to(int)
+    if wanted != params.count() {
+        fail Other(code: SQLITE_RANGE.to(int), message: "values given: {params.count()}, `?` placeholders in the statement: {wanted}")
+    }
+    for (i, p) in params.enumerate() {
+        n = (i + 1).to(i32)
+        bound = match p {
+            Null => sqlite3_bind_null(s, n)
+            Int(v) => fastc_sqlite_bind_int(s, n, v)
+            Float(v) => sqlite3_bind_double(s, n, v)
+            Text(v) => fastc_sqlite_bind_text(s, n, v.bytes())
+            Blob(v) => fastc_sqlite_bind_blob(s, n, v)
+        }
+        if bound != SQLITE_OK {
+            fail error(db.conn, bound)
+        }
+    }
+    s
+}
+
+# Runs one statement and gives how many rows it changed.
+export fn run(db: Db, sql: str, params: [Value]) -> int fails SqlError {
+    s = prepare(db, sql, params)?
+    code = sqlite3_step(s)
+    if code != SQLITE_DONE and code != SQLITE_ROW {
+        fail error(db.conn, code)
+    }
+    sqlite3_changes(db.conn).to(int)
+}
+
+# Runs one statement and gives every row, each a list of its columns.
+export fn query(db: Db, sql: str, params: [Value]) -> [[Value]] fails SqlError {
+    s = prepare(db, sql, params)?
+    columns = sqlite3_column_count(s).to(int)
+    mut rows: [[Value]] = []
+    mut code = sqlite3_step(s)
+    while code == SQLITE_ROW {
+        mut row: [Value] = []
+        for c in 0..columns {
+            row.push(column(s, c.to(i32))?)
+        }
+        rows.push(row)
+        code = sqlite3_step(s)
+    }
+    if code != SQLITE_DONE {
+        fail error(db.conn, code)
+    }
+    rows
+}
+
+# A column of the current row, by its storage class.
+fn column(s: Stmt, c: i32) -> Value fails SqlError {
+    kind = sqlite3_column_type(s, c)
+    if kind == SQLITE_INTEGER {
+        return Int(v: fastc_sqlite_column_int(s, c))
+    }
+    if kind == SQLITE_FLOAT {
+        return Float(v: sqlite3_column_double(s, c))
+    }
+    if kind == SQLITE_NULL {
+        return Null
+    }
+    mut buf: [byte] = [0].repeat(sqlite3_column_bytes(s, c).to(int))
+    fastc_sqlite_column_copy(s, c, buf)
+    if kind == SQLITE_BLOB {
+        return Blob(v: buf)
+    }
+    text = buf.to_str() catch fail NotText(column: c.to(int))
+    Text(v: text)
+}
+
+# The rowid of the last row inserted through this connection.
+export fn last_id(db: Db) -> int = fastc_sqlite_last_id(db.conn)

@@ -206,6 +206,9 @@ pub struct HProgram {
     pub handles: Vec<HHandle>,
     /// Libraries to link with `-l`, sorted and without repeats.
     pub links: Vec<String>,
+    /// The C shims of the std modules the program imports (ADR 0042,
+    /// section 8), pasted in after the headers.
+    pub shims: Vec<&'static str>,
 }
 
 /// A C function or constant declared in an `extern` block. A function has

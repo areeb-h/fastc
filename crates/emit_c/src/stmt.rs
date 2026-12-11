@@ -560,6 +560,11 @@ impl Gen<'_> {
                 } else {
                     self.line("while (1) {");
                     self.out.push_str(&code);
+                    if simple {
+                        self.indent += 1;
+                        self.line(format!("if (!({})) break;", bare(&c)));
+                        self.indent -= 1;
+                    }
                 }
                 self.block(body, true);
                 self.line("}");

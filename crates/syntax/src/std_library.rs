@@ -8,7 +8,24 @@ pub type StdSource = (&'static str, &'static str);
 
 /// The std modules this compiler ships, embedded from the repository's
 /// `std/` directory. Each is added with its own ADR.
-pub const STD_SOURCES: &[StdSource] = &[];
+pub const STD_SOURCES: &[StdSource] = &[
+    ("sqlite", include_str!("../../../std/sqlite.fc")),
+];
+
+/// The C shims std modules carry (ADR 0042, section 8), by module name:
+/// pasted into the generated C of a program that imports the module.
+const STD_SHIMS: &[(&str, &str)] = &[
+    ("sqlite", include_str!("../../../std/sqlite.c")),
+];
+
+/// The C shim of the std module at `path`, if it has one.
+pub fn std_shim(path: &Path) -> Option<&'static str> {
+    if !is_std(path) {
+        return None;
+    }
+    let name = path.file_stem()?.to_str()?;
+    STD_SHIMS.iter().find(|(n, _)| *n == name).map(|(_, c)| *c)
+}
 
 /// The directory std module paths live under. It isn't a real directory:
 /// a project path is always absolute, so `<std>/net.fc` can't name one, and

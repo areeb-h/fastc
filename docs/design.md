@@ -4,7 +4,9 @@ Development is governed by the [foundational principles](principles.md).
 
 Historical syntax notice (SC1, 2026-12-10): error examples using `!` and
 `return Error(...)` below record the draft. Current code should use `fails` and
-`fail Error(...)`; see syntax-consolidation.md.
+`fail Error(...)`; see syntax-consolidation.md. The table below that keeps
+SQLite drivers out of the compiler was superseded by ADR 0043, which ships
+`std.sqlite` with the compiler.
 
 Status: **proposal for review**. Nothing here is implemented. Working name **fastc**, file
 extension `.fc`. Compiler written in **Rust**; generated code is C; the runtime is the C

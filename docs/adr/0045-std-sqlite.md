@@ -1,6 +1,7 @@
 # ADR 0045 — `std.sqlite`: an embedded database
 
-- **Status:** Accepted 2026-12-11. Not implemented.
+- **Status:** Accepted 2026-12-11. Implemented 2026-12-12, experimental:
+  see Implementation status.
 - **Date:** 2026-12-11
 
 ## Context
@@ -119,3 +120,29 @@ which handles are dropped can't matter.
   debug run must fail (the phase 4 exit check).
 - Like every std module, it is labeled experimental until the first
   release (ADR 0043).
+
+## Implementation status
+
+As of 2026-12-12, `std/sqlite.fc` and `std/sqlite.c` implement every
+export and behavior above. Details settled in implementation:
+
+- `Db` is `export type Db(conn: Conn)`. fastc has no opaque exported
+  types, so the field shows in `fastc docs std.sqlite`, but its type is
+  private and no export makes or takes a `Conn`.
+- `run` and `query` refuse SQL holding more than one statement with
+  `Other(SQLITE_MISUSE)`, naming `exec`, so a second statement is never
+  dropped silently.
+- A wrong parameter count fails with `Other(SQLITE_RANGE)` and a message
+  giving both counts, not SQLite's own message, because SQLite binds
+  missing parameters as NULL without complaint.
+- The shim also wraps `sqlite3_exec` (no callback), the 64-bit integer
+  calls (`sqlite3_int64` is `long long`, which the boundary doesn't name)
+  and `sqlite3_last_insert_rowid`.
+- `gate.sh` doesn't check for `libsqlite3` up front: the golden fails to
+  build without it, naming the missing header.
+
+Tests: `tests/golden/std_sqlite.fc` (debug with the sanitizers and
+release), `a_destructor_that_does_not_close_fails_the_leak_check` in
+`crates/cli/tests/extern_blocks.rs` (the deliberate mistake: a destructor
+that doesn't close leaks SQLite's memory and the debug run fails), and
+`examples/applications/todos.fc`.

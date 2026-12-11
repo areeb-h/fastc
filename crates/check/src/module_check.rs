@@ -180,7 +180,8 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         }
         match specialize::run(fns) {
             Ok(result) => {
-                let program = HProgram { fns: result, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links };
+                let program = HProgram { fns: result, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links,
+                    shims: graph.modules.iter().filter_map(|m| fastc_syntax::std_library::std_shim(&m.path)).collect() };
                 let mut sync = vec![false; program.fns.len()];
                 for (i, (_, f)) in declarations.iter().enumerate() { sync[i] = f.synchronous; }
                 if !sync.iter().any(|&contract| contract) { return Ok(program); }

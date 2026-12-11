@@ -1,7 +1,7 @@
 //! Read-only semantic projection from checked HIR, not source heuristics.
 use fastc_check::hir::{HProgram, Ty};
 
-fn quote(s: &str) -> String {
+pub(crate) fn quote(s: &str) -> String {
     let mut out = String::from("\"");
     for c in s.chars() {
         match c {

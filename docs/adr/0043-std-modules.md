@@ -3,8 +3,9 @@
 - **Status:** Accepted 2026-12-11. Loading is implemented: `std.*` imports
   are served from `STD_SOURCES` in `crates/syntax/src/std_library.rs`, the
   project's `std/` folder is refused, and std modules are keyed by `<std>/`
-  paths. No std module ships yet, so the `std_modules` manifest entry is
-  empty, and `fastc docs std.…` waits for the first module.
+  paths. `std.sqlite` ships (ADR 0045), listed in the `std_modules`
+  manifest entry and by `fastc agent`; `fastc docs std.sqlite --json`
+  prints its exports.
 - **Date:** 2026-12-11
 
 ## Context

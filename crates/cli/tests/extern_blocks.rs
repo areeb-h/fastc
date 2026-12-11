@@ -144,3 +144,20 @@ fn an_out_handle_from_sqlite_opens_and_reports_errors() {
     }
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
+
+#[test]
+fn a_destructor_that_does_not_close_fails_the_leak_check() {
+    if !Path::new("/usr/include/sqlite3.h").exists() {
+        eprintln!("skipped: sqlite3.h isn't installed");
+        return;
+    }
+    // `sqlite3_db_cacheflush` takes the connection but doesn't close it, so
+    // everything `sqlite3_open` allocated leaks.
+    let path = program("noclose", "extern \"sqlite3.h\" link \"sqlite3\" {\n    type Conn = ptr sqlite3 drop sqlite3_db_cacheflush\n    fn sqlite3_open(path: cstr, db: out Conn?) -> c_int\n}\n\nfn main() {\n    (code, _conn) = sqlite3_open(\":memory:\")\n    print(code)\n}\n");
+    let (code, _) = run(&path, false);
+    assert_eq!(code, Some(0));
+    let (code, stderr) = run(&path, true);
+    assert_ne!(code, Some(0), "{stderr}");
+    assert!(stderr.contains("LeakSanitizer") && stderr.contains("libsqlite3"), "{stderr}");
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}

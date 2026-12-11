@@ -1,5 +1,5 @@
-//! std modules through the checker and C emitter (ADR 0043). The compiler
-//! ships no std modules yet, so these use a stand-in table.
+//! std modules through the checker and C emitter (ADR 0043), with a
+//! stand-in table, so the rules are tested apart from the shipped modules.
 
 use fastc_syntax::module_graph::GraphLimits;
 use fastc_syntax::module_loader::{load_with_std, LoadLimits};

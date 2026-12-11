@@ -58,7 +58,10 @@ Reach exports through the last segment: `shapes.area(s)`, `x: shapes.Shape`, `sh
 Modules hold only fn and type definitions. Cycles, private names, conflicting imports and
 redefining print or panic are compile errors. The run-modules and check-modules commands are experimental.
 `import std.name` is reserved for standard library modules shipped inside the compiler; a project's own
-std folder can't be imported. This compiler ships none yet (`std_modules` in the capability manifest).
+std folder can't be imported. Shipped (experimental): std.sqlite: `open(path) -> Db`, `exec(db, sql)`,
+`run(db, sql, [Value]) -> int` (rows changed), `query(db, sql, [Value]) -> [[Value]]`, `last_id(db)`;
+`Value = Null | Int(v) | Float(v) | Text(v) | Blob(v)`; all fail with `SqlError` (CantOpen, Busy,
+Constraint, ReadOnly, NotText, Other). `fastc docs std.sqlite --json` lists the signatures.
 C functions are declared in `extern "header.h" link "lib" { fn name(x: c_int) -> c_int }` blocks
 and called like fastc functions, by position. Boundary types: i8..u64, c_int, c_uint, c_long, c_ulong,
 size_t, ssize_t, c_double, bool, cstr (a str argument; a cstr result is [byte], cstr? gives none for NULL),

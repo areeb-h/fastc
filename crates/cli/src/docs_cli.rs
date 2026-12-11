@@ -51,6 +51,10 @@ pub fn run(args: &[String]) -> i32 {
     }
     if let [name, flag] = args {
         if flag == "--json" {
+            if let Some(docs) = crate::std_docs::module_docs(name) {
+                println!("{docs}");
+                return 0;
+            }
             if let Some(ty) = receiver(name) {
                 let names = fastc_check::methods_of(&ty).iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(",");
                 println!("{{\"schema\":\"fastc.docs.v1\",\"status\":\"ok\",\"receiver\":\"{name}\",\"methods\":[{names}]}}");
@@ -58,7 +62,8 @@ pub fn run(args: &[String]) -> i32 {
             }
         }
     }
-    println!("{{\"schema\":\"fastc.docs.v1\",\"status\":\"invocation_error\",\"receivers\":[\"str\",\"int\",\"float\",\"byte\",\"array\",\"[int]\",\"[float]\",\"[str]\",\"[byte]\",\"map\"]}}");
+    println!("{{\"schema\":\"fastc.docs.v1\",\"status\":\"invocation_error\",\"receivers\":[\"str\",\"int\",\"float\",\"byte\",\"array\",\"[int]\",\"[float]\",\"[str]\",\"[byte]\",\"map\"],\"modules\":[{}]}}",
+        crate::std_docs::module_names().iter().map(|m| format!("\"{m}\"")).collect::<Vec<_>>().join(","));
     2
 }
 
