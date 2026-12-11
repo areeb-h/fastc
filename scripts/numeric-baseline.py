@@ -114,6 +114,19 @@ fn main() {
 """
     return source, [Fraction(x) for x in (1, 1, 1, 0, 1, 1, 1, 1, 1)]
 
+def underflow_fixture():
+    source = """fn main() {
+    mut x = 1.0
+    for _ in 0..1022 do x = x / 2.0
+    print(if x > 0.0 then 1 else 0)
+    for _ in 0..52 do x = x / 2.0
+    print(if x > 0.0 then 1 else 0)
+    print(if x / 2.0 == 0.0 then 1 else 0)
+    print(if 1.0 / (-x / 2.0) == -1.0 / 0.0 then 1 else 0)
+}
+"""
+    return source, [Fraction(1)] * 4
+
 def run():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fastc", default="target/release/fastc")
@@ -137,6 +150,7 @@ def run():
                   for shape in ((1, 1, 1), (2, 3, 4), (7, 5, 3), (16, 17, 8))]
         cases.append(("scalar_edges", [], edge_fixture()))
         cases.append(("ieee_edges", [], ieee_fixture()))
+        cases.append(("underflow", [], underflow_fixture()))
         for name, shape, (source, expected) in cases:
             expected = expected if isinstance(expected, list) else [expected]
             path = root / "dot.fc"
