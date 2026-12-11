@@ -34,6 +34,9 @@ impl Checker<'_> {
         if let Some(f) = self.lookup(cx, name).filter(|&id| matches!(cx.locals[id].ty, Ty::Fn(..))) {
             return self.call_param(cx, f, &args, span);
         }
+        if let Some(&idx) = self.extern_index.get(name) {
+            return self.extern_call(cx, idx, &args, span);
+        }
         if let Some(&idx) = self.fn_index.get(name) {
             return self.call_resolved(cx, idx, name, &args, span);
         }

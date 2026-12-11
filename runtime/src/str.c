@@ -370,6 +370,29 @@ FcArr *fc_str_bytes(const FcStr *s) {
     return a;
 }
 
+const char *fc_cstr_borrow(const FcStr *s, const char *f, int l) {
+    if (s->len == 0) return "";
+    if (memchr(s->ptr, 0, s->len)) fc_panic(f, l, "a string passed to C contains a NUL byte, where C would stop reading");
+    if (s->ptr[s->len] == '\0') return s->ptr;
+    char *p = fc_alloc(fc_rt_al, s->len + 1);
+    memcpy(p, s->ptr, s->len);
+    p[s->len] = '\0';
+    return p;
+}
+
+void fc_cstr_done(const FcStr *s, const char *p) {
+    if (s->len != 0 && p != s->ptr) fc_free(fc_rt_al, (void *)p, s->len + 1);
+}
+
+FcArr *fc_cstr_bytes(const char *p, const char *f, int l) {
+    if (!p) fc_panic(f, l, "a C function returned NULL where it was declared to return a string");
+    usize n = strlen(p);
+    FcArr *a = fc_arr_new(&fc_t_byte, n);
+    if (n) memcpy(a->data, p, n);
+    a->len = n;
+    return a;
+}
+
 i64 fc_utf8_invalid_at(const unsigned char *p, usize n) {
     usize i = 0;
     while (i < n) {

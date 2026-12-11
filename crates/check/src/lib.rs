@@ -36,6 +36,7 @@ mod fail;
 mod lambda;
 pub use lambda::each_signature;
 mod map;
+mod extern_fn;
 mod qualified;
 pub use map::map_signature;
 mod matching;
@@ -79,6 +80,9 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         grew: false,
         fn_index: HashMap::new(),
         modules: HashMap::new(),
+        externs: Vec::new(),
+        extern_index: HashMap::new(),
+        links: Vec::new(),
         type_ids: HashMap::new(),
         ctors: HashMap::new(),
         type_names: Vec::new(),
@@ -91,8 +95,9 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
     };
     let (prelude, _) = fastc_syntax::parse(PRELUDE);
     let types = prelude.types.into_iter().chain(prog.types.iter().cloned()).collect();
-    c.collect_types(&ast::Program { fns: Vec::new(), types });
+    c.collect_types(&ast::Program { fns: Vec::new(), types, externs: Vec::new() });
     c.collect(prog);
+    c.collect_externs(prog, 0);
     // A function declared `-> T fails` fails with whatever its body passes up.
     // Checking a body can grow its set, which callers then pass up too, so
     // all bodies are checked again until no set grows; only the last
@@ -154,7 +159,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         fns
     };
     if c.diags.is_empty() {
-        let program = HProgram { fns, types: c.types, main };
+        let program = HProgram { fns, types: c.types, main, externs: c.externs, links: c.links };
         let mut sync = vec![false; program.fns.len()];
         for (i, f) in prog.fns.iter().enumerate() { sync[i] = f.synchronous; }
         if !sync.iter().any(|&contract| contract) { return Ok(program); }
@@ -190,6 +195,10 @@ struct Checker<'a> {
     /// An inferred error set grew during this round of checking.
     grew: bool,
     fn_index: HashMap<String, usize>,
+    /// C functions from `extern` blocks, and the ones in scope by name.
+    externs: Vec<HExtern>,
+    extern_index: HashMap<String, usize>,
+    links: Vec<String>,
     /// Imported modules by the name they're reached through (`shapes` for
     /// `import geo.shapes`): what `shapes.x` can name.
     modules: HashMap<String, ModuleScope>,

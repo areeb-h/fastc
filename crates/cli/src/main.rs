@@ -35,6 +35,7 @@ mod module_cli;
 mod export_cli;
 mod cache_paths;
 mod build_lock;
+mod extern_build;
 use cache_paths::{prepare_cache, validate_path};
 
 // Opt-in timing records go to a separate file, never program output.
@@ -559,7 +560,7 @@ fn build_c(c: &str, mode: Mode, out: &Path) -> Result<(), i32> {
     if cfg!(target_os = "linux") {
         cmd.args(["-pie", "-Wl,-z,relro,-z,now,-z,noexecstack"]);
     }
-    cmd.args(&objs).arg("-lm").arg("-o").arg(&tmp_out);
+    cmd.args(&objs).args(extern_build::c_links(c).iter().map(|lib| format!("-l{lib}"))).arg("-lm").arg("-o").arg(&tmp_out);
     let started = std::time::Instant::now();
     let output = cmd.output().map_err(|e| {
         eprintln!(
@@ -570,8 +571,14 @@ fn build_c(c: &str, mode: Mode, out: &Path) -> Result<(), i32> {
     })?;
     timing("native_compile_link", started);
     if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if let Some(errors) = extern_build::explain(c, &stderr) {
+            eprintln!("{}", errors.join("\n\n"));
+            let _ = fs::remove_file(&tmp_out);
+            return Err(1);
+        }
         eprintln!("error: the C compiler rejected the generated code (this is a fastc bug)");
-        eprintln!("{}", String::from_utf8_lossy(&output.stderr));
+        eprintln!("{stderr}");
         eprintln!("generated C: {}", c_path.display());
         let _ = fs::remove_file(&tmp_out);
         return Err(1);

@@ -74,6 +74,7 @@
     "named_records": "supported",
     "collection_pipelines": "supported",
     "local_modules": "supported",
+    "c_interop": "in_progress",
     "package_registry": "not_available",
     "stable_concurrency_api": "not_available",
     "explicit_typed_fail": "supported",

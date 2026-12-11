@@ -1,0 +1,19 @@
+# Calling C: libc's strlen and atoi, and libm's pow.
+extern "string.h" {
+    fn strlen(s: cstr) -> size_t
+}
+
+extern "stdlib.h" {
+    fn atoi(s: cstr) -> c_int
+}
+
+extern "math.h" link "m" {
+    fn pow(x: c_double, y: c_double) -> c_double
+}
+
+# The fastc wrapper is the API: C's types stay inside it.
+fn text_len(s: str) -> int = strlen(s).wrap(int)
+
+fn main() {
+    print(text_len("hello"), atoi("42"), pow(2.0, 8.0))
+}

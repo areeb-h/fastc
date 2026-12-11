@@ -57,7 +57,7 @@ impl Effects {
             IntNeg(_) | FloatNeg(_) | Arith(..) | Cmp(..) | Index { .. } | Key { .. } => {
                 self.may_fail = true;
             }
-            Call(..) | CallParam(..) => {
+            Call(..) | ExternCall(..) | CallParam(..) => {
                 self.unknown_call = true;
                 self.may_allocate = true;
                 self.may_fail = true;
@@ -440,7 +440,8 @@ pub fn execution_effects(program: &HProgram, seeds: &[ExecutionEffects]) -> Opti
                 match &e.kind {
                     HExprKind::Call(target, _) => { edges.insert(*target); }
                     HExprKind::CallParam(..) => { facts[i].merge(unknown); }
-                    HExprKind::Builtin(Builtin::Print | Builtin::Panic, _) => {
+                    // C code may block, but it can't suspend a fastc task.
+                    HExprKind::ExternCall(..) | HExprKind::Builtin(Builtin::Print | Builtin::Panic, _) => {
                         facts[i].may_block = true;
                     }
                     _ => {}

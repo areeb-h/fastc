@@ -1,0 +1,28 @@
+# C functions from libc and libm, declared in extern blocks.
+extern "string.h" {
+    fn strlen(s: cstr) -> size_t
+    fn strchr(s: cstr, c: c_int) -> cstr
+}
+
+extern "stdlib.h" {
+    fn abs(x: c_int) -> c_int
+    fn atoi(s: cstr) -> c_int
+    fn srand(seed: c_uint)
+}
+
+extern "math.h" link "m" {
+    fn pow(x: c_double, y: c_double) -> c_double
+    fn floor(x: c_double) -> c_double
+}
+
+fn main() {
+    print(strlen("hello"), strlen(""))
+    print(abs(-7), atoi("42"))
+    srand(1)
+    print(pow(2.0, 10.0), floor(2.5))
+    # A slice isn't NUL-terminated, so C gets a copy for the call.
+    word = "abcdef"[1..4]
+    print(strlen(word))
+    # A string C returns is copied into bytes.
+    print(strchr("key=value", 61).to_str() catch "not text")
+}

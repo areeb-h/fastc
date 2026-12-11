@@ -143,6 +143,7 @@ impl Gen<'_> {
                     self.materialize(&e.ty, call, true)
                 }
             }
+            HExprKind::ExternCall(idx, args) => self.extern_call(*idx, args, &e.ty),
             HExprKind::Builtin(Builtin::Enumerate, args) => self.enumerate(&args[0], &e.ty),
             HExprKind::Builtin(b, args) => self.builtin(*b, args, &e.ty),
             HExprKind::Inline { binds, body } => self.inline(binds, body),

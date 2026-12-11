@@ -44,7 +44,7 @@ impl Gen<'_> {
         let mut calls = false;
         let mut inner_loop = false;
         walk_block(body, &mut |n| match n {
-            Node::Expr(HExpr { kind: HExprKind::Call(..), .. }) => calls = true,
+            Node::Expr(HExpr { kind: HExprKind::Call(..) | HExprKind::ExternCall(..), .. }) => calls = true,
             Node::Stmt(HStmt { kind: HStmtKind::While { .. } | HStmtKind::ForRange { .. } | HStmtKind::ForArray { .. }, .. }) => inner_loop = true,
             _ => {}
         });

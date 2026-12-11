@@ -1,0 +1,14 @@
+extern "stdlib.h" {
+    fn abs(x: int) -> c_int
+    fn labs(x: c_long) -> float
+    fn atoi(s: str) -> c_int
+    fn atol(s: cstr) -> c_long
+    fn exit(code: c_int)
+}
+
+fn exit() {
+}
+
+fn main() {
+    print(atol("1", "2"))
+}

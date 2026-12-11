@@ -197,6 +197,37 @@ pub struct HProgram {
     pub fns: Vec<HFn>,
     pub types: Vec<HType>,
     pub main: usize,
+    /// C functions the program calls, from `extern` blocks (ADR 0042).
+    pub externs: Vec<HExtern>,
+    /// Libraries to link with `-l`, sorted and without repeats.
+    pub links: Vec<String>,
+}
+
+/// A C function declared in an `extern` block. It has no fastc body: calls
+/// go to the header's own prototype.
+#[derive(Clone, Debug)]
+pub struct HExtern {
+    /// The C name, also the name fastc code calls it by.
+    pub name: String,
+    pub header: String,
+    pub params: Vec<CType>,
+    /// None for a C function returning `void`.
+    pub ret: Option<CType>,
+    /// The declaration's source file and line, for diagnostics when the
+    /// header disagrees with it.
+    pub path: String,
+    pub line: usize,
+}
+
+/// A type at the C boundary: how C spells it, and what fastc sees.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CType {
+    /// `int`, `size_t`, `const char *`.
+    pub c: &'static str,
+    /// The fastc type: `i32` for `c_int`, `str` for a `cstr` argument and
+    /// `[byte]` for a `cstr` result.
+    pub ty: Ty,
+    pub cstr: bool,
 }
 
 /// A record is a type with one variant, named like the type; a sum type
@@ -436,6 +467,9 @@ pub enum HExprKind {
     And(Box<HExpr>, Box<HExpr>),
     Or(Box<HExpr>, Box<HExpr>),
     Call(usize, Vec<HExpr>),
+    /// A call to `HProgram::externs[i]`. The optimizer treats it as unknown:
+    /// it may allocate, fail, block and produce output.
+    ExternCall(usize, Vec<HExpr>),
     /// A function argument: only in a call to a function that takes one.
     Lambda(Box<HLambda>),
     /// Calling a parameter of function type.

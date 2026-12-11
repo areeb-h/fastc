@@ -81,7 +81,7 @@ macro_rules! walker {
                         }
                     }
                 }
-                HExprKind::Array(xs) | HExprKind::Tuple(xs) | HExprKind::Call(_, xs) | HExprKind::CallParam(_, xs) | HExprKind::Builtin(_, xs) => {
+                HExprKind::Array(xs) | HExprKind::Tuple(xs) | HExprKind::Call(_, xs) | HExprKind::ExternCall(_, xs) | HExprKind::CallParam(_, xs) | HExprKind::Builtin(_, xs) => {
                     for x in xs {
                         walk_expr(x, f);
                     }

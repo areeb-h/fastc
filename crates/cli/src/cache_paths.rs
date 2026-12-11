@@ -46,6 +46,25 @@ pub(super) fn validate_path(path: &Path, directory: bool) -> io::Result<bool> {
 }
 
 pub(super) fn validate_under(root: &Path, path: &Path, directory: bool, #[cfg(unix)] owner: u32) -> io::Result<bool> {
+    // Another fastc process may create the missing part of the path while
+    // this walk is under way: a component turning up below a missing one.
+    // Walk again, so everything that exists is still checked.
+    for _ in 0..3 {
+        match walk(root, path, directory, #[cfg(unix)] owner)? {
+            Walk::Present(present) => return Ok(present),
+            Walk::Raced => continue,
+        }
+    }
+    Err(unsafe_path(path))
+}
+
+enum Walk {
+    Present(bool),
+    /// A component exists below one that was missing.
+    Raced,
+}
+
+fn walk(root: &Path, path: &Path, directory: bool, #[cfg(unix)] owner: u32) -> io::Result<Walk> {
     let relative = path.strip_prefix(root).map_err(|_| unsafe_path(path))?;
     let mut current = root.to_path_buf();
     let mut parts = relative.components().peekable();
@@ -53,8 +72,9 @@ pub(super) fn validate_under(root: &Path, path: &Path, directory: bool, #[cfg(un
     loop {
         let is_dir = parts.peek().is_some() || directory || current == root;
         match fs::symlink_metadata(&current) {
+            Ok(_) if !present => return Ok(Walk::Raced),
             Ok(m) => {
-                if !present || (if is_dir { !m.is_dir() } else { !m.is_file() }) {
+                if if is_dir { !m.is_dir() } else { !m.is_file() } {
                     return Err(unsafe_path(&current));
                 }
                 #[cfg(unix)]
@@ -68,7 +88,7 @@ pub(super) fn validate_under(root: &Path, path: &Path, directory: bool, #[cfg(un
         match parts.next() {
             Some(std::path::Component::Normal(name)) => current.push(name),
             Some(_) => return Err(unsafe_path(path)),
-            None => return Ok(present),
+            None => return Ok(Walk::Present(present)),
         }
     }
 }

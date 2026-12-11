@@ -1,0 +1,7 @@
+error: C's int is 32 bits, but fastc's int is 64
+help: write c_int for C's int, or i64 for int64_t
+error: fastc's float is C's double
+help: write c_double
+error: a string crosses into C as cstr
+error: `exit` is declared twice
+error: `atol` takes 1 argument, but 2 were given

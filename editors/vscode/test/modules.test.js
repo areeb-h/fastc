@@ -13,3 +13,11 @@ test('module keywords, snippets and compiler capabilities agree', () => {
     assert.equal(capabilities.features.local_modules, 'supported');
     assert.equal(capabilities.commands['check-modules'].status, 'experimental');
 });
+test('extern blocks highlight and have a snippet', () => {
+    const declarations = grammar.repository.code.patterns.find(p => p.match && p.match.includes('extern'));
+    const types = grammar.repository.code.patterns.find(p => p.match && p.match.includes('cstr'));
+    for (const word of ['extern', 'link']) assert.ok(new RegExp(declarations.match).test(word));
+    for (const word of ['cstr', 'c_int', 'size_t', 'c_double']) assert.ok(new RegExp(types.match).test(word));
+    assert.ok(snippets['C functions'].body[0].startsWith('extern "'));
+    assert.equal(capabilities.features.c_interop, 'in_progress');
+});

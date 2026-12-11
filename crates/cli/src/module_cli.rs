@@ -253,9 +253,16 @@ fn link_partitions(units: &[String], mode: super::Mode, out: &Path) -> Result<()
         cmd.args(["-pie", "-Wl,-z,relro,-z,now,-z,noexecstack"]);
     }
     let started = std::time::Instant::now();
-    let output = cmd.args(objects).arg("-lm").arg("-o").arg(&artifact).output().map_err(report)?;
+    // Every unit starts with the same extern prelude, so any one lists the libraries.
+    let first = units.first().map_or("", String::as_str);
+    let links = super::extern_build::c_links(first).into_iter().map(|lib| format!("-l{lib}"));
+    let output = cmd.args(objects).args(links).arg("-lm").arg("-o").arg(&artifact).output().map_err(report)?;
     if !output.status.success() {
-        eprintln!("{}", String::from_utf8_lossy(&output.stderr));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        match super::extern_build::explain(first, &stderr) {
+            Some(errors) => eprintln!("{}", errors.join("\n\n")),
+            None => eprintln!("{stderr}"),
+        }
         return Err(1);
     }
     super::timing("partition_link", started);

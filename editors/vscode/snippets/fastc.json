@@ -24,6 +24,15 @@
     ],
     "description": "For loop"
   },
+  "C functions": {
+    "prefix": "extern",
+    "body": [
+      "extern \"${1:header.h}\" {",
+      "    fn ${2:name}(${3:x}: ${4:c_int}) -> ${5:c_int}",
+      "}"
+    ],
+    "description": "C functions declared from a header (ADR 0042)"
+  },
   "Import": {
     "prefix": "import",
     "body": [

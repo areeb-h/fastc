@@ -340,7 +340,11 @@ pub(super) fn compile_partition_object(c: &str, mode: Mode, job: ObjectJob) -> R
         .arg("-c").arg(&source).arg("-o").arg(stage.path.join("artifact"))
         .output().map_err(report)?;
     if !output.status.success() {
-        eprintln!("{}", String::from_utf8_lossy(&output.stderr));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        match super::extern_build::explain(c, &stderr) {
+            Some(errors) => eprintln!("{}", errors.join("\n\n")),
+            None => eprintln!("{stderr}"),
+        }
         return Err(1);
     }
     super::timing("partition_native_compile", started);

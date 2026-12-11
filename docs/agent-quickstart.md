@@ -59,6 +59,11 @@ Modules hold only fn and type definitions. Cycles, private names, conflicting im
 redefining print or panic are compile errors. The run-modules and check-modules commands are experimental.
 `import std.name` is reserved for standard library modules shipped inside the compiler; a project's own
 std folder can't be imported. This compiler ships none yet (`std_modules` in the capability manifest).
+C functions are declared in `extern "header.h" link "lib" { fn name(x: c_int) -> c_int }` blocks
+and called like fastc functions, by position. Boundary types: i8..u64, c_int, c_uint, c_long, c_ulong,
+size_t, ssize_t, c_double, bool and cstr (a str argument; a cstr result is [byte]). int, float and str are
+refused there. Extern functions can't be exported; wrap them in a fastc function. run and build report a
+declaration the header disagrees with. Handles, buffers, out parameters and constants are not implemented yet.
 Do not assume package registry, HTTP, async/await, or stable concurrency APIs exist.
 Use fastc --help for actual command signatures.
 Generated programs can have side effects; inspect source before running.

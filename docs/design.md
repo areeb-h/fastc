@@ -440,10 +440,14 @@ From Helix ADRs 0013, 0019 and 0040, nearly unchanged:
 **C interop** is the day-one ecosystem: SQLite, libpq, zlib, BLAS and so on.
 
 ```
-extern "sqlite3.h" { fn sqlite3_libversion() -> cstr }
+extern "sqlite3.h" link "sqlite3" {
+    fn sqlite3_libversion() -> cstr
+}
 ```
 
-- Raw pointers exist only in `unsafe { }` and `extern`.
+- [ADR 0042](adr/0042-c-interop.md) narrows this: no raw pointers cross at
+  all. Scalars, borrowed strings and buffers, and handles with a destructor
+  do.
 - `export fn … with c` emits a C header, so fastc code drops into C projects.
 
 ## 11. Tooling: one binary, and every question answerable by it

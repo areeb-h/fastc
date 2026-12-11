@@ -12,6 +12,7 @@ mod expr;
 mod pat;
 mod stmt;
 mod structure;
+mod extern_decl;
 
 pub fn parse(src: &str) -> (Program, Vec<Diagnostic>) {
     let (prog, modules, mut diags) = parse_module(src);
@@ -183,10 +184,17 @@ impl Parser {
         let mut modules = ModuleDeclarations::default();
         let mut fns = Vec::new();
         let mut types = Vec::new();
+        let mut externs = Vec::new();
         loop {
             self.skip_newlines();
             match self.peek() {
                 Tok::Eof => break,
+                Tok::Ident(n) if n == "extern" && matches!(self.peek_at(1), Tok::Str(_)) => {
+                    match self.extern_block() {
+                        Ok(b) => externs.push(b),
+                        Err(()) => self.synchronize_top(),
+                    }
+                }
                 Tok::Ident(n) if n == "import" => {
                     match self.import_decl() {
                         Ok(d) => modules.imports.push(d),
@@ -212,6 +220,11 @@ impl Parser {
                             }
                             Err(()) => self.synchronize_top(),
                         },
+                        Tok::Ident(n) if n == "extern" => {
+                            let _: PResult<()> = self.error(start.to(self.span()), "nothing in an extern block can be exported",
+                                "export a fastc function that calls the C one");
+                            self.synchronize_top();
+                        }
                         _ => {
                             let _: PResult<()> = self.error(self.span(), "expected fn or type after export", "");
                             self.synchronize_top();
@@ -243,7 +256,7 @@ impl Parser {
                 }
             }
         }
-        (Program { fns, types }, modules)
+        (Program { fns, types, externs }, modules)
     }
 
     fn synchronize_top(&mut self) {

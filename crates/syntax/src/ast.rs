@@ -6,6 +6,30 @@ use crate::diag::Span;
 pub struct Program {
     pub fns: Vec<FnDecl>,
     pub types: Vec<TypeDecl>,
+    pub externs: Vec<ExternBlock>,
+}
+
+/// `extern "math.h" link "m" { fn cbrt(x: c_double) -> c_double }`: C
+/// functions declared from a header (ADR 0042). Nothing in one is exported.
+#[derive(Clone, Debug)]
+pub struct ExternBlock {
+    /// The header as written, included as `<header>`.
+    pub header: String,
+    pub header_span: Span,
+    /// Libraries linked with `-l`.
+    pub links: Vec<(String, Span)>,
+    pub fns: Vec<ExternFn>,
+    pub span: Span,
+}
+
+/// One C function in an `extern` block; its types are C's, like `c_int`.
+#[derive(Clone, Debug)]
+pub struct ExternFn {
+    pub name: String,
+    pub name_span: Span,
+    pub params: Vec<Param>,
+    pub ret: Option<TypeExpr>,
+    pub span: Span,
 }
 
 /// `type Point(x: float, y: float)` or `type Shape = Circle(r: float) | Empty`.

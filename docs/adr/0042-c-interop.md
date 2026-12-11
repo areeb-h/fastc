@@ -1,6 +1,7 @@
 # ADR 0042 — C interop: a narrow boundary
 
-- **Status:** Accepted 2026-12-11. Not implemented. `std` names are settled
+- **Status:** Accepted 2026-12-11. Partly implemented 2026-12-12: see
+  [Implementation status](#implementation-status). `std` names are settled
   by [ADR 0043](0043-std-modules.md); each std module still gets its own ADR.
 - **Date:** 2026-12-11
 
@@ -164,6 +165,30 @@ Some C APIs can't be declared within these rules. `sqlite3_bind_text64`
 takes `SQLITE_TRANSIENT`, a pointer-valued macro. Modules shipped inside
 the compiler as `std` may carry small reviewed C shim files, compiled with
 the runtime's flags. User code can't, in v1.
+
+## Implementation status
+
+As of 2026-12-12:
+
+- **Implemented:** parsing and the name checks in section 1; the scalar
+  types and `cstr` in sections 2 and 3, including the NUL panic, the copy
+  of an unterminated slice and the NULL panic on a `cstr` result; `link`;
+  module privacy; the signature check in section 5; extern calls as
+  unknown calls in section 6; the `sizeof(long) == 8` assertion.
+- **Not yet:** `cstr?`, `[byte]` and `mut [byte]` parameters, handles,
+  `out` parameters, `const`, counting in `gate.sh`, the cache key additions
+  in section 7, and std shims.
+- **Section 5 differs in one way.** There is no separate probe. The checks
+  are appended to the generated C, one per function: a pointer of the
+  declared type initialized with the header's function, with incompatible
+  pointer types made an error by `#pragma`, not by `-Werror`. Each check
+  sits behind a `#line` naming its function, so the build maps compiler
+  output back to the declaration. `run` and `build` print the fastc
+  diagnostic without the C compiler's note. A `cstr` result also matches a
+  header's `char *`. A C `char *` parameter is not a `cstr`, so a function
+  that writes to its string (`strtok`) is refused.
+- Tests: `tests/golden/extern_libc.fc`, `tests/golden/err_extern_types.fc`,
+  `crates/cli/tests/extern_blocks.rs` and `examples/interop/libc.fc`.
 
 ## Rejected alternatives
 

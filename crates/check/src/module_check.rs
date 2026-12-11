@@ -52,7 +52,8 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
     let mut c = Checker {
         files: &files, diagnostic_files: Vec::new(), current_module: 0,
         sigs: Vec::new(), fn_names: declarations.iter().map(|(_, f)| f.name.clone()).collect(),
-        grew: false, fn_index: HashMap::new(), modules: HashMap::new(), type_ids: HashMap::new(),
+        grew: false, fn_index: HashMap::new(), modules: HashMap::new(),
+        externs: Vec::new(), extern_index: HashMap::new(), links: Vec::new(), type_ids: HashMap::new(),
         ctors: HashMap::new(), type_names: Vec::new(), type_c: Vec::new(), type_drop: Vec::new(),
         type_sum: Vec::new(), types: Vec::new(), map_keys: Vec::new(), diags: Vec::new(),
     };
@@ -105,6 +106,15 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
             }
         }
     }
+    // Each module's C functions are its own: never exported (ADR 0042).
+    let mut extern_scopes = Vec::new();
+    for (module, m) in graph.modules.iter().enumerate() {
+        c.current_module = module;
+        c.fn_index.clone_from(&scopes[module]);
+        c.extern_index.clear();
+        c.collect_externs(&m.program, module);
+        extern_scopes.push(std::mem::take(&mut c.extern_index));
+    }
     let baseline = c.diags.len();
     let mut fns = loop {
         c.grew = false;
@@ -115,6 +125,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
             if c.current_module != module || i == 0 {
                 c.current_module = module;
                 c.fn_index.clone_from(&scopes[module]);
+                c.extern_index.clone_from(&extern_scopes[module]);
                 c.modules.clone_from(&qualified[module]);
                 c.type_ids.clone_from(&type_scopes[module]);
                 c.ctors.clone_from(&ctor_scopes[module]);
@@ -166,7 +177,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         }
         match specialize::run(fns) {
             Ok(result) => {
-                let program = HProgram { fns: result, types: c.types, main };
+                let program = HProgram { fns: result, types: c.types, main, externs: c.externs, links: c.links };
                 let mut sync = vec![false; program.fns.len()];
                 for (i, (_, f)) in declarations.iter().enumerate() { sync[i] = f.synchronous; }
                 if !sync.iter().any(|&contract| contract) { return Ok(program); }

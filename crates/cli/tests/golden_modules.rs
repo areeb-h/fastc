@@ -19,11 +19,12 @@ fn root() -> PathBuf {
 }
 
 /// `main.fc` and `moved.fc` for a program, or None when it has nothing
-/// besides `main` to move or already imports modules.
+/// besides `main` to move, already imports modules, or calls C (whose
+/// declarations a module keeps to itself).
 fn split(source: &str) -> Option<(String, String)> {
     let (program, declarations, diagnostics) = fastc_syntax::parser::parse_module(source);
     assert!(diagnostics.is_empty(), "a running golden test parses");
-    if !declarations.imports.is_empty() {
+    if !declarations.imports.is_empty() || !program.externs.is_empty() {
         return None;
     }
     let mut items: Vec<(usize, usize, String, bool)> = program.fns.iter()

@@ -94,7 +94,7 @@
         },
         {
           "name": "storage.modifier.fastc",
-          "match": "\\b(mut|export|import|sync|fn|type)\\b"
+          "match": "\\b(mut|export|import|extern|link|sync|fn|type)\\b"
         },
         {
           "name": "keyword.operator.word.fastc",
@@ -106,7 +106,7 @@
         },
         {
           "name": "storage.type.fastc",
-          "match": "\\b(int|float|bool|str|byte|i8|i16|i32|u16|u32|u64)\\b"
+          "match": "\\b(int|float|bool|str|byte|i8|i16|i32|i64|u16|u32|u64|cstr|c_int|c_uint|c_long|c_ulong|c_double|size_t|ssize_t)\\b"
         },
         {
           "name": "variable.language.fastc",

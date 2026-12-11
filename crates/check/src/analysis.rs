@@ -98,7 +98,7 @@ fn collection_invariants_with_pipelines(f: &HFn, local_mut: &[bool], pipelines: 
         }
         // Until interprocedural and inline binding effects are modeled,
         // decline this proof for functions containing these constructs.
-        Node::Expr(HExpr { kind: HExprKind::Inline { .. } | HExprKind::Call(..) | HExprKind::CallParam(..) , .. }) => {
+        Node::Expr(HExpr { kind: HExprKind::Inline { .. } | HExprKind::Call(..) | HExprKind::ExternCall(..) | HExprKind::CallParam(..) , .. }) => {
             candidates.clear();
         }
         Node::Expr(HExpr { kind: HExprKind::Each { .. }, .. }) if !pipelines => candidates.clear(),

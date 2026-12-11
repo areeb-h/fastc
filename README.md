@@ -235,6 +235,19 @@ import geo.shapes.{Shape}
 fn total(xs: [shapes.Shape]) -> float = xs.map(s => shapes.area(s)).sum()
 ```
 
+## Phase 4 so far
+
+C functions, as [ADR 0042](docs/adr/0042-c-interop.md) describes. This much
+works: scalars and strings cross, `link` adds a library, and `run` and
+`build` check each declaration against its header, reporting a mismatch at
+the declaration. Handles, buffers, `out` parameters and constants come next.
+
+```
+extern "math.h" link "m" {
+    fn pow(x: c_double, y: c_double) -> c_double
+}
+```
+
 ## What a mistake looks like
 
 Compile errors point at the code and give one fix:

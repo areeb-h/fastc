@@ -357,6 +357,14 @@ FcArr *fc_str_lines(const FcStr *s);
 FcArr *fc_str_words(const FcStr *s);
 FcArr *fc_str_chars(const FcStr *s);
 FcArr *fc_str_bytes(const FcStr *s);
+
+/* C interop (ADR 0042). A string borrowed for a C call: NUL-terminated,
+ * and copied only when s isn't. A NUL inside s panics, since C would stop
+ * reading there. Pair every fc_cstr_borrow with fc_cstr_done after the
+ * call. fc_cstr_bytes copies a string C returned; NULL panics. */
+const char *fc_cstr_borrow(const FcStr *s, const char *f, int l);
+void fc_cstr_done(const FcStr *s, const char *p);
+FcArr *fc_cstr_bytes(const char *p, const char *f, int l);
 bool   fc_str_to_float(const FcStr *s, f64 *out);
 /* The offset of the first byte that doesn't start a valid UTF-8
  * character, or -1 if all of p is valid. */
