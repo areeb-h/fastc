@@ -23,9 +23,19 @@
 
 #include "alloc.h"
 
+#include <float.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+
+/* Numerical ABI: reject targets that cannot represent the language's
+ * existing binary64 float. These are representation checks, not a proof
+ * of the floating-point environment or optimizer behavior. */
+_Static_assert(CHAR_BIT == 8, "Fastc requires eight-bit bytes");
+_Static_assert(sizeof(double) == 8 && FLT_RADIX == 2 &&
+               DBL_MANT_DIG == 53 && DBL_MAX_EXP == 1024 &&
+               DBL_MIN_EXP == -1021, "Fastc float requires binary64");
 
 /* ---------------------------------------------------------------- types */
 
