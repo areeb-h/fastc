@@ -78,3 +78,22 @@ memory traffic, intermediates and deployment overhead. Track regressions by
 workload; use stable hardware and noise-aware thresholds before enforcing
 performance gates. Do not make optional accelerators or Python dependencies
 mandatory for building ordinary Fastc applications.
+
+## Validated checkpoints
+
+- dd6a3e2: six dot fixtures, 66 native executions, exact oracle parity;
+  217 Rust tests passed, two ignored, development gate and release build passed.
+- 3076237: 16 dot, affine/ReLU and rectangular GEMM fixtures, 176 native
+  executions with exact output parity.
+- 4bced7e: 17 fixtures, 51 executions, including ten scalar arithmetic and
+  rounding outputs. Owner-supplied Linux x86-64 WSL2 logs confirm parity.
+  These are process-level measurements, not isolated kernel throughput.
+
+## Helix comparison
+
+Include Helix at a pinned revision as an additional comparator when equivalent
+workloads are available. Compare matched precision, data, thread budgets,
+accuracy, native execution time, peak RSS, allocation counts and deployment
+size. Do not inherit Helix implementation choices without evidence. Record
+unsupported workloads as unavailable, not as zero performance. No superiority
+claim is accepted without measurements.
