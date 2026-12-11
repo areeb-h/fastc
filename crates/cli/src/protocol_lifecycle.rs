@@ -8,7 +8,7 @@ use fastc_check::semantic_workspace::Documents;
 pub enum State {
     #[default]
     New,
-    Running(Documents, Option<fastc_check::semantic_workspace::SemanticWorkspace>, BTreeMap<std::path::PathBuf, String>),
+    Running(Documents, Option<fastc_check::semantic_workspace::SemanticWorkspace>, BTreeMap<std::path::PathBuf, String>, super::lsp_diagnostics::CleanCache),
     Shutdown,
 }
 
@@ -62,7 +62,7 @@ impl State {
                 if fields.is_none() || (explicit_root && root.is_none()) {
                     request.failure(RpcError::InvalidParams)
                 } else {
-                    *self = Self::Running(Documents::new(256, 32 * 1024 * 1024), root, BTreeMap::new());
+                    *self = Self::Running(Documents::new(256, 32 * 1024 * 1024), root, BTreeMap::new(), Default::default());
                     request.success(Json::Object(BTreeMap::from([
                         ("capabilities".into(), Json::Object(BTreeMap::from([
                             ("textDocumentSync".into(), Json::Object(BTreeMap::from([
@@ -84,7 +84,7 @@ impl State {
                     request.success(Json::Null)
                 }
             }
-            (Self::Running(docs, workspace, uris), method @ ("textDocument/didOpen" | "textDocument/didChange" | "textDocument/didClose")) if request.id.is_none() => {
+            (Self::Running(docs, workspace, uris, cache), method @ ("textDocument/didOpen" | "textDocument/didChange" | "textDocument/didClose")) if request.id.is_none() => {
                 if let Some(params) = &request.params {
                     use super::{lsp_documents, lsp_diagnostics, lsp_uri};
                     let Some(uri) = lsp_documents::document_uri(params) else {
@@ -122,7 +122,7 @@ impl State {
                         // Conservative invalidation: every open entry may depend on the edit.
                         for (entry, original) in uris.iter() {
                             let Some(version) = docs.version(entry) else { continue };
-                            let diagnostics = match lsp_diagnostics::analyze(workspace, docs, entry) {
+                            let diagnostics = match lsp_diagnostics::analyze_cached(cache, workspace, docs, entry) {
                                 Ok(results) => results.into_iter().find(|(p, _)| p == entry)
                                     .map(|(_, diagnostics)| diagnostics),
                                 Err(_) => None,
@@ -212,7 +212,7 @@ mod tests {
         let path = root.join("entry.fc");
         let raw = path.to_str().unwrap().replace('\\', "/").replace('%', "%25").replace(' ', "%20").replace('#', "%23").replace('?', "%3F");
         let uri = if cfg!(windows) { format!("file:///{raw}") } else { format!("file://{raw}") };
-        let mut state = State::Running(Documents::new(8, 4096), Some(workspace), BTreeMap::new());
+        let mut state = State::Running(Documents::new(8, 4096), Some(workspace), BTreeMap::new(), Default::default());
         let open = format!(r#","params":{{"textDocument":{{"uri":"{uri}","languageId":"fastc","version":1,"text":"export fn value() -> int = true"}}}}"#);
         let check = |action, version: &str, empty: bool| {
             let Action::Continue(Some(message)) = action else { panic!("missing publication") };
@@ -251,7 +251,7 @@ mod tests {
         let base = if cfg!(windows) { format!("file:///{raw}") } else { format!("file://{raw}") };
         let entry = format!("{base}/entry.fc");
         let helper = format!("{base}/helper.fc");
-        let mut state = State::Running(Documents::new(8, 4096), Some(workspace), BTreeMap::new());
+        let mut state = State::Running(Documents::new(8, 4096), Some(workspace), BTreeMap::new(), Default::default());
         let open = |uri: &str, source: &str| format!(r#","params":{{"textDocument":{{"uri":"{uri}","languageId":"fastc","version":1,"text":"{source}"}}}}"#);
         send(&mut state, "textDocument/didOpen", false, &open(&helper, "export fn value() -> int = 1"));
         let check = |action, helper_version: &str, empty: bool| {
