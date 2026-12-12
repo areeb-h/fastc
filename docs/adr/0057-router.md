@@ -1,6 +1,8 @@
 # ADR 0057 — Routes as values in `std.http`
 
-- **Status:** Revised and proposed again 2026-12-12. The first version,
+- **Status:** Accepted 2026-12-12, as revised: routes are values, and
+  duplicates are checked when compiled because tables are static. The
+  first version,
   accepted earlier that day, registered routes on a mutable `Router`. A
   review argued that this, and any route-block syntax, makes fastc look
   like a configuration language. This version keeps its compile-time
@@ -159,13 +161,38 @@ export fn through[S, T, E](routes: [Route[T, E]], guard: fn(S, Request) -> T fai
   handler failing with fewer errors fit. ADR 0058's implementation
   settles how. This ADR isn't implemented before that.
 
-### 4. The table is checked before serving
+### 4. Tables are static, so the whole table is checked when compiled
 
-Tables are built by ordinary code, so checks across routes happen when
-`serve` starts, before it accepts a connection. It fails with
-`RouteError` naming both routes when two are duplicates or match the same
-paths (`/tasks/{id}` and `/tasks/{task}`). Checks of a single route stay
-compile-time (section 2).
+A table is a value, but its shape is fixed when compiled. A **table
+expression** is one of:
+
+- `get(…)`, `post(…)`, `put(…)`, `patch(…)` or `delete(…)`;
+- an array literal of table expressions;
+- `t.mount("/literal")`, `t.through(guard)` or `t.flatten()`, where `t`
+  is a table expression. The guard can be any expression, since it
+  doesn't change paths;
+- a call to a function, in any module, whose body is a table
+  expression, or a local bound to one.
+
+Anything typed `[Route[S, E]]` that isn't one is an error where it's
+built: ``error: a route table is built with `push`; build it from
+`get(…)`, `[…]`, `.mount`, `.through` and `.flatten` so its routes are
+checked when compiled``. Loops, conditions and `push` can't make a table.
+
+Because patterns and prefixes are literals, the compiler knows every
+route in every table. At each table expression, and again at each
+`serve` call for the whole table, it reports:
+
+- the same method and path twice: ``error: `GET /tasks/{id}` is routed
+  twice``, pointing at both `get(…)` calls, even in different modules;
+- two patterns matching the same paths: `/tasks/{id}` and
+  `/tasks/{task}`. A literal segment beside a parameter isn't a clash:
+  `/tasks/new` and `/tasks/{id}` are both allowed, and the literal wins
+  (section 5);
+- `mount` producing a path that clashes with one already in the table.
+
+A library's table is checked when the library is compiled, so a package
+can't ship a table with duplicates. Nothing is checked at startup.
 
 ### 5. Matching
 
@@ -205,9 +232,9 @@ export fn serve[S, E](routes: [Route[S, E]], state: fn() -> S fails E,
   of typed handlers over shared state), a later ADR generalizes the
   adapter, so all of them use generics, function values and typed
   failures instead of each having its own registry.
-- Duplicate routes are now found at startup rather than at compile time.
-  That's the cost of building tables with ordinary code. `fastc test`
-  catches them, since a test that builds the table fails the same way.
+- Tables can't be built by loops or conditions. Routes switched on at
+  run time (a feature flag) are written as a guard that answers 404,
+  which keeps the table, and its checks, fixed.
 
 Exit checks:
 
@@ -215,10 +242,11 @@ Exit checks:
   integer, a JSON body, a `Request` parameter, each return form, a
   handler error through `errors`, `mount`, `through` changing the state
   type, a guard that fails, 404, 405 with `Allow`, `HEAD`,
-  percent-escapes, a parameter that doesn't convert, a duplicate route
-  failing `serve`;
-- error goldens: each mismatch in section 2, and routes needing `Authed`
-  served without the guard;
+  percent-escapes, a parameter that doesn't convert;
+- error goldens: each mismatch in section 2; routes needing `Authed`
+  served without the guard; a duplicate within one table, across two
+  modules and made by `mount`; overlapping parameters; a table built by
+  a loop or `push`;
 - the HTTP fuzzing (ADR 0046) runs through a table;
 - `bench/http` measures a table against today's hand-written routing,
   and it must stay within 5% on one core.
@@ -228,6 +256,10 @@ Exit checks:
 - **A mutable `Router` with `app.get(…)`** (this ADR's first version):
   tables can't be returned, combined or wrapped without more router API,
   and every other kind of handler table would need its own.
+- **Checking duplicates at startup** (this revision's first draft): it
+  lets tables be built by any code, but a duplicate then shows up only
+  when the server runs. Static tables lose little, since route tables
+  are written out by hand anyway.
 - **Route blocks** (`routes { GET "/x" => f }`, `group`, `resource`,
   `use`): grammar used only for web code.
 - **`resource("/tasks", tasks)`, with a module as the argument:** the

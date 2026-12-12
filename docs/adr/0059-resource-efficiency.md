@@ -1,6 +1,6 @@
 # ADR 0059 — Resource efficiency as a compiler objective
 
-- **Status:** Proposed 2026-12-12.
+- **Status:** Accepted 2026-12-12.
 - **Date:** 2026-12-12
 - **Builds on:** ADRs 0014–0032 (semantic optimization, fusion, vector
   pipelines, narrow layouts), ADR 0038 (reachable emission), ADR 0048
