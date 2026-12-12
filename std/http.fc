@@ -1,6 +1,6 @@
 # std.http (ADR 0046): an HTTP/1.1 server on std.net. Experimental until
 # the first release (ADR 0043).
-import std.json.{encode, decode, json_text, JsonError}
+import std.json.{encode, encode_only, decode, json_keys, json_text, JsonError}
 import std.net.{Conn, Listener, Poller, NetError, Event, accept, listen, read, write, poller, watch, watch_listener, wait}
 
 extern "time.h" {
@@ -59,9 +59,18 @@ export fn text(status: int, body: str) -> Response = Response(status: status, he
 
 # A JSON response: `value` encoded (ADR 0056), or a `str` taken as JSON
 # text already written. It fails only for a float with no JSON form, so
-# for a type without one it needs no `?`.
-export fn json[T: Data](status: int, value: T) -> Response fails JsonError {
-    body = json_text(value)?
+# for a type without one it needs no `?`. `only` keeps the members it
+# names, each a key of the value's type or 400 (ADR 0060 section 7).
+export fn json[T: Data](status: int, value: T, only: [str] = []) -> Response fails JsonError {
+    mut names: [str] = []
+    for n in only {
+        names.append(n.split(",").filter(it != ""))
+    }
+    keys = json_keys(value)
+    if let unknown = names.find(n => not keys.any(it == n)) {
+        return problem(400, "Bad Request", detail: "there's no field `{unknown}` to choose")
+    }
+    body = if names.count() == 0 then json_text(value)? else encode_only(value, names)?
     Response(status: status, headers: [("content-type", "application/json")], body: body.bytes())
 }
 
@@ -705,13 +714,7 @@ fn route_path(ps: [str], i: int) -> str = ps[i]
 
 fn route_path_int(ps: [str], i: int) -> int = ps[i].to_int() catch 0
 
-fn route_query(r: Request, name: str) -> str? {
-    values = route_queries(r, name)
-    if values.count() == 0 {
-        return none
-    }
-    values[0]
-}
+fn route_query(r: Request, name: str) -> str? = route_queries(r, name).find(_ => true)
 
 fn route_query_int(r: Request, name: str) -> int? = match route_query(r, name) {
     none => none

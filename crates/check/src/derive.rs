@@ -25,7 +25,7 @@ pub(crate) struct Derive {
 
 impl crate::Checker<'_> {
     /// A call to a function that fails only for a float it can't write,
-    /// std.json's `encode` and std.http's `json`: with a type holding no
+    /// std.json's `encode` and `encode_only` and std.http's `json`: with a type holding no
     /// float it can't fail, so it is called without `?`. It still fails as
     /// a copy, so the call handles that with a panic that never happens.
     pub(crate) fn only_floats_fail(&self, idx: usize, binding: &[Option<Ty>], kind: HExprKind, ty: Ty) -> (HExprKind, Ty) {
@@ -36,7 +36,7 @@ impl crate::Checker<'_> {
         let Ty::Fail(ok, _) = &ty else { return (kind, ty) };
         // `json(status, value)`, not `r.json()`, which reads.
         let response = named(self.http_module, "json") && self.sigs[idx].params.first().is_some_and(|p| p.1 == Ty::Int);
-        let writes = named(self.json_module, "encode") || response;
+        let writes = named(self.json_module, "encode") || named(self.json_module, "encode_only") || response;
         if !writes || binding.first().cloned().flatten().is_none_or(|t| self.holds_float(&t)) {
             return (kind, ty);
         }
@@ -59,6 +59,7 @@ impl Derive {
     pub(crate) fn body(&self, template: usize, args: &[Ty], f: &mut HFn, instances: &mut Instances) -> Option<HBlock> {
         let t = args.first()?;
         let param = HExpr { kind: HExprKind::Local(*f.params.first()?), ty: f.locals[f.params[0]].ty.clone() };
+        let only = f.params.get(1).map(|&id| HExpr { kind: HExprKind::Local(id), ty: Ty::Array(Box::new(Ty::Str)) });
         let mut w = Writer { d: self, locals: &mut f.locals, instances };
         let value = if Some(&template) == self.fns.get("encode") {
             w.encode(t, param)
@@ -66,6 +67,11 @@ impl Derive {
             if *t == Ty::Str { param } else { w.helper("encode", vec![param], vec![t.clone()]) }
         } else if Some(&template) == self.fns.get("from_node") {
             w.decode(t, param)
+        } else if Some(&template) == self.fns.get("encode_only") {
+            w.encode_only(t, param, only?)
+        } else if Some(&template) == self.fns.get("json_keys") {
+            let keys = w.keys(t).iter().map(|k| text(k)).collect();
+            HExpr { kind: HExprKind::Array(keys), ty: Ty::Array(Box::new(Ty::Str)) }
         } else {
             return None;
         };
@@ -117,6 +123,42 @@ impl Writer<'_> {
                 HExpr { kind: HExprKind::Match { scrut: Box::new(value), arms }, ty: Ty::Str }
             }
             _ => text("null"),
+        }
+    }
+
+    /// `value` with only the members `only` names, each written when
+    /// `wanted`: a record's, or each item's of an array or optional.
+    fn encode_only(&mut self, t: &Ty, value: HExpr, only: HExpr) -> HExpr {
+        match t {
+            Ty::Record(r) => {
+                let values = self.fields(r, 0).iter().enumerate().map(|(i, (_, ft))| (field(&value, i, ft), ft.clone())).collect();
+                let some_str = Ty::Opt(Box::new(Ty::Str));
+                let members = self.keyed(r, 0, values).into_iter().map(|(key, m)| {
+                    let v = match m {
+                        Member::Always(v) => HExpr { kind: HExprKind::Some(Box::new(v)), ty: some_str.clone() },
+                        Member::Maybe(v) => v,
+                    };
+                    let wanted = self.helper("wanted", vec![only.clone(), text(&key)], vec![]);
+                    let none = HExpr { kind: HExprKind::None, ty: some_str.clone() };
+                    (key, Member::Maybe(HExpr { kind: HExprKind::IfElse(Box::new(wanted), Box::new(v), Box::new(none)), ty: some_str.clone() }))
+                }).collect();
+                self.members(members, true)
+            }
+            Ty::Array(x) if **x != Ty::Fixed(Fixed::Byte) => self.helper("array_only_json", vec![value, only], vec![(**x).clone()]),
+            Ty::Opt(x) => self.helper("optional_only_json", vec![value, only], vec![(**x).clone()]),
+            _ => self.part(t, value),
+        }
+    }
+
+    /// The keys `encode_only` can choose from for `t`.
+    fn keys(&self, t: &Ty) -> Vec<String> {
+        match t {
+            Ty::Record(r) => match self.d.shapes.get(&r.id) {
+                Some(s) => s.keys[0].iter().flatten().cloned().collect(),
+                None => self.fields(r, 0).into_iter().map(|(n, _)| n).collect(),
+            },
+            Ty::Array(x) | Ty::Opt(x) if **x != Ty::Fixed(Fixed::Byte) => self.keys(x),
+            _ => Vec::new(),
         }
     }
 

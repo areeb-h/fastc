@@ -23,6 +23,17 @@ export fn json_text[T: Data](value: T) -> str fails JsonError {
     fail JsonError(at: 0, message: "json_text is written by the compiler")
 }
 
+# The keys `value` can have: a record's, or for an array or optional,
+# its item's; written by the compiler.
+export fn json_keys[T: Data](_value: T) -> [str] = []
+
+# `value` as JSON text with only the members `only` names: a record's,
+# or for an array or optional, each item's (ADR 0060 section 7); written
+# by the compiler.
+export fn encode_only[T: Data](value: T, only: [str]) -> str fails JsonError {
+    fail JsonError(at: 0, message: "encode_only is written by the compiler")
+}
+
 # The value of type `T` that `text` holds, `T` being where it goes:
 # `todo: Todo = json.decode(text)?`.
 export fn decode[T: Data](text: str) -> T fails JsonError = from_node(parse(text)?)?
@@ -358,6 +369,27 @@ fn array_json[T: Data](xs: [T]) -> str fails JsonError {
     out.push("]")
     out
 }
+
+fn array_only_json[T: Data](xs: [T], only: [str]) -> str fails JsonError {
+    mut out = "["
+    for (i, x) in xs.enumerate() {
+        if i > 0 {
+            out.push(",")
+        }
+        out.push(encode_only(x, only)?)
+    }
+    out.push("]")
+    out
+}
+
+fn optional_only_json[T: Data](x: T?, only: [str]) -> str fails JsonError {
+    if let v = x {
+        return encode_only(v, only)?
+    }
+    "null"
+}
+
+fn wanted(only: [str], key: str) -> bool = only.any(it == key)
 
 fn optional_json[T: Data](x: T?) -> str fails JsonError {
     if let v = x {

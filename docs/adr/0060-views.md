@@ -1,6 +1,6 @@
 # ADR 0060 — Views: the shape of what an API sends and takes
 
-- **Status:** Accepted 2026-12-12. Steps 1, 2 and 4 implemented, experimental.
+- **Status:** Accepted 2026-12-12. Steps 1 to 4 implemented, experimental.
 - **Date:** 2026-12-12
 - **Builds on:** ADR 0055 (defaults, `with`, spreading), ADR 0056 (data
   types, `std.json`), ADR 0057 (routes, responses), ADR 0058 (generic
@@ -190,7 +190,16 @@ Step 4, implemented 2026-12-12: a data-typed last parameter of a
 its type's options, and a handler may return a data value, sent as 200
 JSON (ADR 0057's implementation section, golden `bodies`).
 
-Not yet: `only:` (section 7) and `fastc docs --openapi` (section 8).
+Step 3, implemented 2026-12-12: std.json's `encode_only(value, names)`
+and `json_keys(value)` are written by the compiler, for a record, or an
+array or optional of records, per item; `json(status, value, only:
+fields)` refuses a name that isn't one of the type's keys (its JSON key,
+after `case` and `rename`; skipped fields aren't keys) with 400, and
+takes names repeated (`?fields=id&fields=title`) or comma-separated
+(`?fields=id,title`). No names sends the whole value. Golden
+`sparse_fields`.
+
+Not yet: `fastc docs --openapi` (section 8).
 
 ## Consequences
 

@@ -1,0 +1,8 @@
+200 {"id":1,"title":"milk","createdAt":"today","note":"n"}
+200 {"id":1,"createdAt":"today"}
+200 {"id":1,"title":"milk"}
+400 {"type":"about:blank","title":"Bad Request","status":400,"detail":"there's no field `secret` to choose"}
+400 {"type":"about:blank","title":"Bad Request","status":400,"detail":"there's no field `created_at` to choose"}
+200 [{"title":"milk"},{"title":"milk"}]
+200 [{"id":1,"title":"milk","createdAt":"today","note":"n"},{"id":2,"title":"milk","createdAt":"today","note":"n"}]
+{"title":"milk","note":"n"}

@@ -278,7 +278,9 @@ A view is a record listing what an API sends (ADR 0060). `T(...value, field: …
 record of another type: each field not written out comes from `value`'s field of the same name and
 type, others are left behind. `json(…)` after the fields takes `case: camel` (or `pascal`, `kebab`),
 `rename: [title: "name"]`, `skip: [field]` (decoding uses its default), `omit_none` (leave out `none`
-fields) and `deny_unknown` (decoding refuses other keys). Beside std.http, import
+fields) and `deny_unknown` (decoding refuses other keys). `json(200, view, only: fields)` with a
+handler parameter `fields: [str] = []` sends only the keys a client names (`?fields=id,title`); a
+name outside the view is a 400, and `encode_only(value, names)` does the same without HTTP. Beside std.http, import
 `std.json.{encode, decode}`: the module name `json` would clash with std.http's `json`.
 
 ### Function values (experimental)
@@ -358,7 +360,7 @@ core); `setup: fn() -> fn(Request) -> Response` runs in each worker, so open dat
 Workers share nothing: in-memory state is per worker. SIGTERM or SIGINT stops them and it returns. `handler: fn(Request) -> Response`, usually a lambda reading your state:
 `serve(l, r => app(db, r))`. `Request(method, path, query, headers: [(str, str)], body: [byte])`, header
 names lowercase, `header(r, name) -> str?`; `Response(status, headers, body)`, or `text(status, s)` /
-`json(status, value)` (any data value encoded; a `str` is JSON text). Route with a table of `get(…)`, `post(…)` and the rest (see Routes, experimental), or
+`json(status, value, only: fields)` (any data value encoded; a `str` is JSON text; `only` keeps the named keys). Route with a table of `get(…)`, `post(…)` and the rest (see Routes, experimental), or
 by matching `r.method` and `r.path.split("/")` in a plain handler, which can't fail: map errors to
 statuses. There is no JSON library yet. See examples/applications/todo_server.fc.
 C functions are declared in `extern "header.h" link "lib" { fn name(x: c_int) -> c_int }` blocks
