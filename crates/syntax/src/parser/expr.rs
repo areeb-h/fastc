@@ -329,6 +329,11 @@ impl Parser {
             }
             Tok::Sym(Sym::LParen) => {
                 self.bump();
+                // `() => x`: a lambda without parameters.
+                if self.is_sym(Sym::RParen) && matches!(self.peek_at(1), Tok::Sym(Sym::FatArrow)) {
+                    self.bump();
+                    return self.lambda(Vec::new(), start);
+                }
                 let mut items = vec![self.expr()?];
                 while self.eat_sym(Sym::Comma) && !self.is_sym(Sym::RParen) {
                     items.push(self.expr()?);

@@ -48,7 +48,7 @@ pub(crate) fn std_import(path: &ModulePath) -> Option<Option<&str>> {
 }
 
 /// Where a std module's source sits in a loaded graph.
-pub(crate) fn std_path(name: &str) -> PathBuf {
+pub fn std_path(name: &str) -> PathBuf {
     Path::new(STD_ROOT).join(name).with_extension("fc")
 }
 

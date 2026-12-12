@@ -460,7 +460,7 @@ impl Parser {
                 return self.error(span, format!("{what} `{pname}` needs a type"), format!("write `{pname}: int` (or str, float, bool, [T])"));
             }
             self.bump();
-            let ty = self.type_expr()?;
+            let ty = self.type_or_union()?;
             let default = if self.eat_sym(Sym::Eq) { Some(self.expr()?) } else { None };
             if default.is_none() {
                 if let Some(d) = params.iter().find(|p: &&Param| p.default.is_some()) {
@@ -522,6 +522,21 @@ impl Parser {
             }
         }
         Ok(TypeDecl { name, name_span, generics, body: TypeBody::Sum(variants), span: start.to(self.prev_span()) })
+    }
+
+    /// A type, or a set of errors as one: `SqlError | AuthError`, where a
+    /// parameter's or field's type or a type argument is written.
+    fn type_or_union(&mut self) -> PResult<TypeExpr> {
+        let first = self.type_expr()?;
+        if !self.is_sym(Sym::Bar) {
+            return Ok(first);
+        }
+        let start = first.span();
+        let mut members = vec![first];
+        while self.eat_sym(Sym::Bar) {
+            members.push(self.type_expr()?);
+        }
+        Ok(TypeExpr::Union(members, start.to(self.prev_span())))
     }
 
     fn type_expr(&mut self) -> PResult<TypeExpr> {
@@ -604,17 +619,7 @@ impl Parser {
             // `Page[int]`: a generic type with its type arguments.
             let mut args = Vec::new();
             while !self.is_sym(Sym::RBracket) {
-                let first = self.type_expr()?;
-                if self.is_sym(Sym::Bar) {
-                    let start = first.span();
-                    let mut members = vec![first];
-                    while self.eat_sym(Sym::Bar) {
-                        members.push(self.type_expr()?);
-                    }
-                    args.push(TypeExpr::Union(members, start.to(self.prev_span())));
-                } else {
-                    args.push(first);
-                }
+                args.push(self.type_or_union()?);
                 if !self.eat_sym(Sym::Comma) {
                     break;
                 }

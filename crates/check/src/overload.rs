@@ -35,10 +35,16 @@ impl Checker<'_> {
     pub(crate) fn call_overloaded(&mut self, cx: &mut FnCx, idx: usize, name: &str, given: Args, span: Span) -> (HExprKind, Ty) {
         let err = (HExprKind::Int(0), Ty::Error);
         let Some((&first, rest)) = given.positional.split_first() else {
+            // All by name: the one whose first parameter is named.
+            let by_name: Vec<usize> = self.members(idx).into_iter()
+                .filter(|&i| self.sigs[i].params.first().is_some_and(|(p, _)| given.named.iter().any(|a| a.label == p))).collect();
+            if let [i] = by_name.as_slice() {
+                return self.call_resolved(cx, *i, name, None, &given, span);
+            }
             for a in &given.named {
                 self.expr(cx, a.value, None);
             }
-            self.err(span, format!("`{name}` needs its first argument by position, to choose which `{name}`"),
+            self.err(span, format!("`{name}` needs its first argument by position or by name, to choose which `{name}`"),
                 format!("there's one for {}", self.overload_types(idx, "or")));
             return err;
         };

@@ -251,7 +251,13 @@ Slice 4, implemented 2026-12-12, experimental (`error_set_parameters`):
   constructor given the wider type widens its function fields.
 - Not yet: an empty set. Passing only functions that can't fail is an
   error saying so.
+- A set of errors can also be a parameter's or a field's type,
+  `fn respond(e: Missing | Unauthorized)`, as `catch e` gives one.
 - Goldens `error_sets`, `err_error_sets`.
+
+A call giving every argument by name chooses among functions sharing a
+name by the one whose first parameter it names, when only one has it:
+`serve(routes: …, state: …)`.
 
 Not yet: explicit type arguments (`f[int](…)`, `Page[int](…)`), empty
 error sets, generic functions satisfying an interface, and `Data`.

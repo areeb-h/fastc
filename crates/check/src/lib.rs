@@ -37,6 +37,7 @@ mod expr;
 mod generic;
 mod overload;
 mod interface;
+mod route;
 mod fail;
 mod lambda;
 pub use lambda::each_signature;
@@ -106,6 +107,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         overloads: HashMap::new(),
         type_iface: Vec::new(),
         type_modules: Vec::new(),
+        http_module: None,
         ifaces: HashMap::new(),
         impls: HashMap::new(),
         module_fns: Vec::new(),
@@ -289,6 +291,9 @@ struct Checker<'a> {
     type_iface: Vec<bool>,
     /// The module declaring each type.
     type_modules: Vec<usize>,
+    /// `std.http`, when the program imports it: its route functions are
+    /// checked against their handlers (ADR 0057).
+    http_module: Option<usize>,
     /// Each interface's functions, by its type number.
     ifaces: HashMap<usize, interface::Iface>,
     /// The functions types satisfy interfaces with.

@@ -1,0 +1,18 @@
+GET /tasks/3  200 - task 3 in main
+GET /tasks/42  404 - {"type":"about:blank","title":"No task 42","status":404}
+GET /tasks/abc  404 - {"type":"about:blank","title":"Not Found","status":404,"detail":"no route for /tasks/abc"}
+GET /tasks/search q=milk&page=2&tag=a&tag=b%20c 200 - q=milk page=2 done=none tags=["a", "b c"]
+GET /tasks/search q=a+b&done=true 200 - q=a b page=1 done=true tags=[]
+GET /tasks/search page=2 400 - {"type":"about:blank","title":"Bad Request","status":400,"detail":"missing query parameter `q`"}
+GET /tasks/search q=x&page=two 400 - {"type":"about:blank","title":"Bad Request","status":400,"detail":"query parameter `page` must be an int"}
+GET /tasks/agent  200 - curl Cookie(value: "s3")
+GET /tasks/agent  400 - {"type":"about:blank","title":"Bad Request","status":400,"detail":"missing header `user-agent`"}
+POST /tasks/echo/b%2Fc  200 - POST b/c
+GET /tasks/me  401 - {"type":"about:blank","title":"Sign in","status":401,"detail":"no token"}
+GET /tasks/me  200 - you are ada
+DELETE /tasks/4  401 - {"type":"about:blank","title":"Sign in","status":401,"detail":"bad token"}
+DELETE /tasks/4  204 - 
+DELETE /tasks/44  404 - {"type":"about:blank","title":"No task 44","status":404}
+PUT /tasks/4  405 GET, HEAD, DELETE, OPTIONS {"type":"about:blank","title":"Method Not Allowed","status":405,"detail":"PUT isn't allowed on /tasks/4"}
+OPTIONS /tasks/4  204 GET, HEAD, DELETE, OPTIONS 
+GET /nowhere  404 - {"type":"about:blank","title":"Not Found","status":404,"detail":"no route for /nowhere"}

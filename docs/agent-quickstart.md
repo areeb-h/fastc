@@ -187,7 +187,43 @@ fn main() {
 Expected output: 1
 
 A type parameter in `fails` stands for the errors of the functions given for it; `E | F` joins two
-sets, also as a type argument (`Step[S, E | F]`). It can't be empty yet: pass something that can fail.
+sets, also as a type argument (`Step[S, E | F]`) or a parameter's type (`e: Busy | Gone`). It can't be
+empty yet: pass something that can fail.
+
+### Routes (experimental)
+```fastc
+import std.http.{get, handle, text, problem, Request, Response, Route}
+
+type Missing(id: int)
+type Db(name: str)
+
+fn show(db: Db, id: int) -> Response fails Missing {
+    if id > 10 {
+        fail Missing(id)
+    }
+    text(200, "task {id}")
+}
+
+fn search(db: Db, q: str, page: int = 1) -> Response = text(200, "{q} page {page}")
+
+fn routes() -> [Route[Db, Missing]] = [get("/{id}", show), get("/search", search)]
+
+fn main() {
+    for (path, query) in [("/tasks/3", ""), ("/tasks/42", ""), ("/tasks/search", "q=milk&page=2")] {
+        r = Request(method: "GET", path: path, query: query, headers: [], body: [])
+        res = handle(routes().mount("/tasks"), Db(name: "app"), e => problem(404, "no task {e.id}"), r)
+        print(res.status)
+    }
+}
+```
+Expected output: 200, 404, 200, one per line
+
+A handler takes the state first; each other parameter comes from the path (named in the pattern:
+`str` or `int`), the query (`str`, `int`, `float`, `bool`, optional, default or array), a `Header`,
+a `Cookie` or the `Request`, each checked when compiled. It returns a `Response`, or nothing (204).
+A table's type lists every error its routes can fail with. Serve with `serve(routes: …, state: () =>
+open_db()?, errors: respond, port: 8080)`; `.mount("/p")`, `.through(guard)` and `[a, b].flatten()`
+combine tables. Not yet: JSON bodies and data responses (ADR 0056), and duplicate checks.
 
 ### Function values (experimental)
 ```fastc
@@ -266,8 +302,9 @@ core); `setup: fn() -> fn(Request) -> Response` runs in each worker, so open dat
 Workers share nothing: in-memory state is per worker. SIGTERM or SIGINT stops them and it returns. `handler: fn(Request) -> Response`, usually a lambda reading your state:
 `serve(l, r => app(db, r))`. `Request(method, path, query, headers: [(str, str)], body: [byte])`, header
 names lowercase, `header(r, name) -> str?`; `Response(status, headers, body)`, or `text(status, s)` /
-`json(status, s)`. Route by matching `r.method` and `r.path.split("/")`; there is no router type and no
-JSON library yet. Handlers can't fail: map errors to statuses. See examples/applications/todo_server.fc.
+`json(status, s)`. Route with a table of `get(…)`, `post(…)` and the rest (see Routes, experimental), or
+by matching `r.method` and `r.path.split("/")` in a plain handler, which can't fail: map errors to
+statuses. There is no JSON library yet. See examples/applications/todo_server.fc.
 C functions are declared in `extern "header.h" link "lib" { fn name(x: c_int) -> c_int }` blocks
 and called like fastc functions, by position. Boundary types: i8..u64, c_int, c_uint, c_long, c_ulong,
 size_t, ssize_t, c_double, bool, cstr (a str argument; a cstr result is [byte], cstr? gives none for NULL),

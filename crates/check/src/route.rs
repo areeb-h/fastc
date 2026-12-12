@@ -1,0 +1,320 @@
+//! Routes checked where they're made (ADR 0057). `get("/tasks/{id}", show)`
+//! is checked against `show`'s parameters and becomes a `Route` whose
+//! adapter reads each parameter from the request and calls `show`. The
+//! rest of routing is ordinary `std.http` code.
+
+use super::*;
+use crate::args::Args;
+
+/// `std.http`'s functions that make a route, and the method of each.
+const ROUTE_FUNCTIONS: [(&str, &str); 6] =
+    [("get", "GET"), ("post", "POST"), ("put", "PUT"), ("patch", "PATCH"), ("delete", "DELETE"), ("query", "QUERY")];
+
+/// Where a handler's parameter comes from.
+enum Source {
+    State,
+    Path(usize),
+    Query,
+    Header(String),
+    Cookie,
+    Raw,
+}
+
+impl Checker<'_> {
+    /// The method `get`, `post`, … stand for, when function `idx` is
+    /// `std.http`'s.
+    pub(crate) fn route_method(&self, idx: usize, name: &str) -> Option<&'static str> {
+        let http = self.module_fns.get(self.http_module?)?;
+        let &(_, method) = ROUTE_FUNCTIONS.iter().find(|(n, _)| *n == name)?;
+        (http.get(name) == Some(&idx)).then_some(method)
+    }
+
+    /// `get(pattern, handler)`: the handler checked against the pattern,
+    /// and the route made by `std.http`'s `route_value` or `route_unit`.
+    pub(crate) fn route_call(&mut self, cx: &mut FnCx, method: &str, name: &str, given: &Args, span: Span) -> (HExprKind, Ty) {
+        let err = (HExprKind::Int(0), Ty::Error);
+        let [pat, handler] = given.positional.as_slice() else {
+            self.err(span, format!("`{name}` takes a pattern and a handler"), format!("like `{name}(\"/tasks/{{id}}\", show)`"));
+            return err;
+        };
+        if !given.named.is_empty() {
+            self.err(span, format!("`{name}` takes its pattern and handler by position"), "");
+            return err;
+        }
+        let Some((pattern, params)) = self.route_pattern(pat) else { return err };
+        let Some((h, hname)) = self.route_handler(handler) else { return err };
+        let Some(sources) = self.route_sources(h, &hname, &pattern, &params, handler.span) else { return err };
+        let unit = match &self.sigs[h].ret.clone() {
+            Ty::Unit => true,
+            t if self.http_type(t, "Response") => false,
+            t => {
+                self.err(handler.span, format!("`{hname}` returns {}, and a handler returns a `Response` or nothing", t.name()),
+                    "data values sent as JSON come with typed conversions (ADR 0056)");
+                return err;
+            }
+        };
+        let Some(errs) = self.route_errors(h, &hname, given.expected.as_ref(), handler.span) else { return err };
+        let specs = self.route_specs(h, &sources);
+        let adapter = self.route_adapter(cx, h, &sources, errs, span);
+        let lit = |s: &str| Expr { kind: ExprKind::Str(vec![StrPart::Lit(s.to_string())]), span };
+        let (m, p, sp) = (lit(method), lit(&pattern), lit(&specs));
+        let make = if unit { "route_unit" } else { "route_value" };
+        let Some(&idx) = self.http_fn(make) else { return err };
+        let args = Args { positional: vec![&m, &p, &sp], named: Vec::new(), expected: given.expected.clone() };
+        self.call_resolved(cx, idx, make, Some(adapter), &args, span)
+    }
+
+    fn http_fn(&self, name: &str) -> Option<&usize> {
+        self.module_fns.get(self.http_module?)?.get(name)
+    }
+
+    /// Whether `t` is `std.http`'s type `name`.
+    fn http_type(&self, t: &Ty, name: &str) -> bool {
+        matches!(t, Ty::Record(r) if self.type_names[r.id] == name && Some(self.type_modules[r.id]) == self.http_module)
+    }
+
+    /// A pattern written as a string, `"/tasks/{id}"`: its holes are the
+    /// parameters' names. The pattern, and the names in order.
+    fn route_pattern(&mut self, e: &Expr) -> Option<(String, Vec<String>)> {
+        let wrong = |c: &mut Self| {
+            c.err(e.span, "a route's pattern is a path written out", "like `\"/tasks/{id}\"`: literal segments, and `{name}` for a parameter");
+            None
+        };
+        let ExprKind::Str(parts) = &e.kind else { return wrong(self) };
+        let mut text = String::new();
+        let mut names: Vec<String> = Vec::new();
+        for part in parts {
+            match part {
+                StrPart::Lit(t) if !t.contains(['{', '}', '?', '#']) => text.push_str(t),
+                StrPart::Hole(inner, None) => match &inner.kind {
+                    ExprKind::Name(n) if !names.contains(n) => {
+                        text.push_str(&format!("{{{n}}}"));
+                        names.push(n.clone());
+                    }
+                    ExprKind::Name(n) => {
+                        self.err(e.span, format!("`{{{n}}}` is in the pattern twice"), "give each parameter its own name");
+                        return None;
+                    }
+                    _ => return wrong(self),
+                },
+                _ => return wrong(self),
+            }
+        }
+        let whole = text.split('/').all(|seg| !seg.contains('{') || (seg.starts_with('{') && seg.ends_with('}') && seg.matches('{').count() == 1));
+        if !text.starts_with('/') || !whole {
+            self.err(e.span, format!("`{text}` isn't a route's pattern"), "it starts with `/`, and a parameter is a whole segment: `/tasks/{id}/done`");
+            return None;
+        }
+        Some((text, names))
+    }
+
+    /// The function a handler names: `show` or `tasks.show`.
+    fn route_handler(&mut self, e: &Expr) -> Option<(usize, String)> {
+        let found = match &e.kind {
+            ExprKind::Name(n) => self.fn_index.get(n).map(|&i| (i, n.clone())),
+            ExprKind::Field { base, name, .. } => match &base.kind {
+                ExprKind::Name(alias) => self.modules.get(alias).and_then(|m| m.fns.get(name)).map(|&i| (i, format!("{alias}.{name}"))),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some((i, name)) = found else {
+            self.err(e.span, "a route's handler is a function, by name", "like `get(\"/tasks\", list)` or `get(\"/tasks\", tasks.list)`");
+            return None;
+        };
+        if self.overloads.contains_key(&i) || !self.sigs[i].generics.is_empty() {
+            self.err(e.span, format!("`{name}` can't be a handler: it's generic or shares its name"), "write a function for the route");
+            return None;
+        }
+        Some((i, name))
+    }
+
+    /// Where each of handler `h`'s parameters comes from (ADR 0057, section
+    /// 2a), or None after reporting why one can't.
+    fn route_sources(&mut self, h: usize, hname: &str, pattern: &str, names: &[String], span: Span) -> Option<Vec<Source>> {
+        let params = self.sigs[h].params.clone();
+        if params.is_empty() {
+            self.err(span, format!("`{hname}` takes nothing, and a handler takes the state first"), format!("like `fn {}(db: Db, …)`", hname.rsplit('.').next().unwrap_or(hname)));
+            return None;
+        }
+        let mut sources = vec![Source::State];
+        let mut headers: Vec<String> = Vec::new();
+        let mut ok = true;
+        for (pname, pty) in &params[1..] {
+            let inner = match pty { Ty::Opt(t) => &**t, t => t };
+            let source = if let Some(i) = names.iter().position(|n| n == pname) {
+                if !matches!(pty, Ty::Str | Ty::Int) {
+                    self.err(span, format!("`{pname}` comes from the path, so it's a str or an int, not {}", pty.name()), "");
+                    ok = false;
+                }
+                Source::Path(i)
+            } else if self.http_type(inner, "Header") {
+                let header = pname.replace('_', "-");
+                if headers.contains(&header) {
+                    self.err(span, format!("two of `{hname}`'s parameters read the header `{header}`"), "read it once");
+                    ok = false;
+                }
+                headers.push(header.clone());
+                Source::Header(header)
+            } else if self.http_type(inner, "Cookie") {
+                Source::Cookie
+            } else if self.http_type(pty, "Request") {
+                Source::Raw
+            } else if matches!(inner, Ty::Str | Ty::Int | Ty::Float | Ty::Bool) || matches!(pty, Ty::Array(t) if matches!(**t, Ty::Str | Ty::Int)) {
+                Source::Query
+            } else {
+                self.err(span, format!("`{hname}`'s parameter `{pname}` is {}, which a request doesn't carry", pty.name()),
+                    "a parameter comes from the path, the query (str, int, float, bool, optional or array), a `Header`, a `Cookie` or the `Request`; record bodies come with ADR 0056");
+                ok = false;
+                Source::Query
+            };
+            sources.push(source);
+        }
+        for n in names {
+            if !params[1..].iter().any(|(p, _)| p == n) {
+                let list = params[1..].iter().map(|(p, _)| format!("`{p}`")).collect::<Vec<_>>().join(", ");
+                let help = if list.is_empty() { format!("add a parameter `{n}`") } else { format!("name one of its parameters `{n}`: they're {list}") };
+                self.err(span, format!("`{pattern}` has a parameter `{n}`, but `{hname}` has no parameter `{n}`"), help);
+                ok = false;
+            }
+        }
+        ok.then_some(sources)
+    }
+
+    /// The errors a route's adapter fails with: its table's, when the
+    /// route's type is expected, which must include the handler's.
+    fn route_errors(&mut self, h: usize, hname: &str, expected: Option<&Ty>, span: Span) -> Option<Vec<Ty>> {
+        let own = self.sigs[h].errs.clone().unwrap_or_default();
+        let state = self.sigs[h].params[0].1.clone();
+        let Some(Ty::Record(r)) = expected.filter(|t| self.http_type(t, "Route")) else {
+            if own.is_empty() {
+                self.err(span, format!("`{hname}` can't fail, so its route's errors aren't known"), "give the table a type, like `-> [Route[Db, SqlError]]`");
+                return None;
+            }
+            return Some(own);
+        };
+        if r.args.len() != 2 || r.args[0] != state {
+            let want = r.args.first().map(Ty::name).unwrap_or_default();
+            self.err(span, format!("`{hname}` takes {} first, and this table's state is {want}", state.name()),
+                format!("serve its routes `.through` a guard that makes {} from {want}", state.name()));
+            return None;
+        }
+        let set = generic::members(&r.args[1]);
+        let extra: Vec<Ty> = own.iter().filter(|e| !set.contains(e)).cloned().collect();
+        if !extra.is_empty() {
+            self.err(span, format!("`{hname}` can fail with {}, which this table's routes don't", Ty::Errs(extra).name()),
+                format!("add it to the table's type: `Route[{}, {}]`", state.name(), generic::error_set(own.into_iter().chain(set.clone()).collect()).name()));
+            return None;
+        }
+        Some(set)
+    }
+
+    /// What `std.http`'s `route_check` checks before the handler runs.
+    fn route_specs(&self, h: usize, sources: &[Source]) -> String {
+        let params = &self.sigs[h].params;
+        let mut specs = Vec::new();
+        for (j, source) in sources.iter().enumerate() {
+            let (pname, pty) = &params[j];
+            let required = if matches!(pty, Ty::Opt(_) | Ty::Array(_)) || self.param_defaults.contains_key(&(h, j)) { "0" } else { "1" };
+            let kind = match pty { Ty::Opt(t) | Ty::Array(t) => t.name(), t => t.name() };
+            match source {
+                Source::Path(i) if *pty == Ty::Int => specs.push(format!("p:{i}:int")),
+                Source::Query => specs.push(format!("q:{pname}:{kind}:{required}")),
+                Source::Header(name) => specs.push(format!("h:{name}:{required}")),
+                Source::Cookie => specs.push(format!("c:{pname}:{required}")),
+                _ => {}
+            }
+        }
+        specs.join(";")
+    }
+
+    /// `(state, request, params) => handler(…)?`: reads each parameter
+    /// from where `sources` says, and fails with `errs`.
+    fn route_adapter(&mut self, cx: &mut FnCx, h: usize, sources: &[Source], errs: Vec<Ty>, span: Span) -> HExpr {
+        let params = self.sigs[h].params.clone();
+        let request = self.http_module.and_then(|m| (0..self.type_names.len()).find(|&id| self.type_names[id] == "Request" && self.type_modules[id] == m))
+            .map(|id| self.bare_user_ty(id, span)).unwrap_or(Ty::Error);
+        let words = Ty::Array(Box::new(Ty::Str));
+        cx.scopes.push(Vec::new());
+        let own = |c: &mut Self, cx: &mut FnCx, name: &str, ty: Ty| {
+            let id = c.declare(cx, name, span, ty, LocalKind::Param, false);
+            cx.locals[id].used = true;
+            id
+        };
+        let s = own(self, cx, "route_state", params[0].1.clone());
+        let r = own(self, cx, "route_request", request.clone());
+        let ps = own(self, cx, "route_params", words.clone());
+        let local = |id: LocalId, ty: &Ty| HExpr { kind: HExprKind::Local(id), ty: ty.clone() };
+        let mut args = Vec::new();
+        for (j, source) in sources.iter().enumerate() {
+            let (pname, pty) = &params[j];
+            let text = |t: &str| HExpr { kind: HExprKind::Str(t.to_string()), ty: Ty::Str };
+            let arg = match source {
+                Source::State => local(s, &params[0].1),
+                Source::Raw => local(r, &request),
+                Source::Path(i) => {
+                    let helper = if *pty == Ty::Int { "route_path_int" } else { "route_path" };
+                    self.http_call(helper, vec![local(ps, &words), HExpr { kind: HExprKind::Int(*i as i64), ty: Ty::Int }], pty.clone())
+                }
+                Source::Query | Source::Header(_) | Source::Cookie => {
+                    let key = match source { Source::Header(name) => name.clone(), _ => pname.clone() };
+                    let read = vec![local(r, &request), text(&key)];
+                    let inner = match pty { Ty::Opt(t) => (**t).clone(), t => t.clone() };
+                    let helper = match (source, &inner) {
+                        (Source::Header(_), _) => "route_header",
+                        (Source::Cookie, _) => "route_cookie",
+                        (_, Ty::Array(t)) if **t == Ty::Int => "route_query_ints",
+                        (_, Ty::Array(_)) => "route_queries",
+                        (_, Ty::Int) => "route_query_int",
+                        (_, Ty::Float) => "route_query_float",
+                        (_, Ty::Bool) => "route_query_bool",
+                        _ => "route_query",
+                    };
+                    if matches!(inner, Ty::Array(_)) {
+                        self.http_call(helper, read, pty.clone())
+                    } else {
+                        let found = self.http_call(helper, read, Ty::Opt(Box::new(inner.clone())));
+                        let fallback = match (pty, self.param_defaults.get(&(h, j))) {
+                            (Ty::Opt(_), _) => None,
+                            (_, Some(&d)) => Some(HExpr { kind: HExprKind::Call(d, Vec::new()), ty: pty.clone() }),
+                            // `route_check` has made sure it's there.
+                            (_, None) => Some(self.blank(&inner)),
+                        };
+                        match fallback {
+                            None => found,
+                            Some(f) => HExpr { kind: HExprKind::Catch { value: Box::new(found), bind: None, handler: Box::new(HHandler::Value(f)) }, ty: pty.clone() },
+                        }
+                    }
+                }
+            };
+            args.push(arg);
+        }
+        let call = HExpr { kind: HExprKind::Call(h, args), ty: self.call_ty(h) };
+        let body = crate::lambda::passed_on(call);
+        self.pop_scope(cx);
+        let ret = if errs.is_empty() { body.ty.clone() } else { Ty::Fail(Box::new(body.ty.clone()), errs) };
+        let ty = Ty::Fn(vec![params[0].1.clone(), request, words], Box::new(ret));
+        let l = HLambda { params: vec![s, r, ps], body };
+        HExpr { kind: HExprKind::MakeFn(Box::new(l), FnSite { span, module: self.current_module }), ty }
+    }
+
+    fn http_call(&self, name: &str, args: Vec<HExpr>, ty: Ty) -> HExpr {
+        match self.http_fn(name) {
+            Some(&i) => HExpr { kind: HExprKind::Call(i, args), ty },
+            None => HExpr { kind: HExprKind::Int(0), ty: Ty::Error },
+        }
+    }
+
+    /// A value of `t` standing in for one `route_check` made sure of.
+    fn blank(&self, t: &Ty) -> HExpr {
+        let kind = match t {
+            Ty::Int => HExprKind::Int(0),
+            Ty::Float => HExprKind::Float(0.0),
+            Ty::Bool => HExprKind::Bool(false),
+            Ty::Str => HExprKind::Str(String::new()),
+            t if self.http_type(t, "Cookie") => return self.http_call("route_no_cookie", Vec::new(), t.clone()),
+            t => return self.http_call("route_no_header", Vec::new(), t.clone()),
+        };
+        HExpr { kind, ty: t.clone() }
+    }
+}

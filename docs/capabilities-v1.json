@@ -112,6 +112,7 @@
     "interfaces": "experimental",
     "shared_function_names": "experimental",
     "error_set_parameters": "experimental",
+    "routes": "experimental",
     "array_slices": "supported",
     "local_modules": "supported",
     "c_interop": "in_progress",

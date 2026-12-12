@@ -1,0 +1,23 @@
+error: `/tasks/{id}` has a parameter `id`, but `show` has no parameter `id`
+help: name one of its parameters `id`: they're `task_id`
+error: `odd`'s parameter `when` is Other, which a request doesn't carry
+help: a parameter comes from the path, the query (str, int, float, bool, optional or array), a `Header`, a `Cookie` or the `Request`; record bodies come with ADR 0056
+error: `data` returns int, and a handler returns a `Response` or nothing
+help: data values sent as JSON come with typed conversions (ADR 0056)
+error: `fails_more` can fail with Gone, which this table's routes don't
+help: add it to the table's type: `Route[Db, Missing | Gone]`
+error: `other_state` takes int first, and this table's state is Db
+help: serve its routes `.through` a guard that makes int from Db
+error: `nothing` takes nothing, and a handler takes the state first
+help: like `fn nothing(db: Db, …)`
+error: `id` comes from the path, so it's a str or an int, not float
+error: `tasks` isn't a route's pattern
+help: it starts with `/`, and a parameter is a whole segment: `/tasks/{id}/done`
+error: `/a{id}` isn't a route's pattern
+help: it starts with `/`, and a parameter is a whole segment: `/tasks/{id}/done`
+error: a route's pattern is a path written out
+help: like `"/tasks/{id}"`: literal segments, and `{name}` for a parameter
+error: `{x}` is in the pattern twice
+help: give each parameter its own name
+error: a route's handler is a function, by name
+help: like `get("/tasks", list)` or `get("/tasks", tasks.list)`

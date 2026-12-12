@@ -1,0 +1,33 @@
+import std.http.{get, text, Response, Route}
+
+type Missing(id: int)
+type Gone(why: str)
+type Db(name: str)
+type Other(n: int)
+
+fn show(db: Db, task_id: int) -> Response fails Missing = text(200, "")
+fn odd(db: Db, when: Other) -> Response = text(200, "")
+fn data(db: Db) -> int = 1
+fn fails_more(db: Db) -> Response fails Gone = text(200, "")
+fn other_state(n: int) -> Response = text(200, "")
+fn nothing() -> Response = text(200, "")
+fn path_float(db: Db, id: float) -> Response = text(200, "")
+
+fn routes(p: str) -> [Route[Db, Missing]] = [
+    get("/tasks/{id}", show),
+    get("/odd", odd),
+    get("/data", data),
+    get("/more", fails_more),
+    get("/n", other_state),
+    get("/nothing", nothing),
+    get("/f/{id}", path_float),
+    get("tasks", show),
+    get("/a{id}", show),
+    get(p, show),
+    get("/{x}/{x}", show),
+    get("/x", 3),
+]
+
+fn main() {
+    print(routes("/").count())
+}

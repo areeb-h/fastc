@@ -71,6 +71,9 @@ impl Checker<'_> {
             return self.extern_call(cx, idx, args, span);
         }
         if let Some(&idx) = self.fn_index.get(name) {
+            if let Some(method) = self.route_method(idx, name) {
+                return self.route_call(cx, method, name, &given, span);
+            }
             if self.overloads.contains_key(&idx) {
                 return self.call_overloaded(cx, idx, name, given, span);
             }

@@ -357,6 +357,37 @@ export fn serve[S, E](routes: [Route[S, E]], state: fn() -> S fails E,
 3. R2, after ADR 0056: record bodies (2b), data responses, `status`
    and `created` with data values.
 
+## Implementation
+
+Router R1, slice 1, implemented 2026-12-12, experimental (`routes`):
+
+- `get`, `post`, `put`, `patch`, `delete` and `query` are checked
+  against their handlers where they're called (sections 2, 2a and 2d):
+  the state, path parameters of `str` or `int`, query parameters
+  (`str`, `int`, `float`, `bool`, optionals, defaults, arrays of `str`
+  or `int`), `Header`, `Cookie` and `Request`. A handler returns a
+  `Response`, or nothing for 204. A pattern is written as a string, and
+  its holes name the parameters: `"/tasks/{id}"`.
+- The compiler builds each route's adapter and calls `std.http`'s
+  `route_value` or `route_unit`. Matching, `mount`, `through`,
+  `flatten`, `handle` and `serve` are ordinary `std.http` code.
+  `serve` also takes `address`.
+- 404 and 405 with `Allow`, `OPTIONS`, `HEAD` (through the server),
+  percent-decoding, 400 for a missing or malformed query parameter,
+  header or cookie, and 404 for a path parameter that doesn't convert.
+  The router's own errors are RFC 9457 problem responses. `problem`,
+  `redirect` and `Response.header` are in.
+- A table's type names every error its routes can fail with:
+  `[Route[Db, Missing | Unauthorized]]`. A route's handler may fail with
+  fewer.
+- Goldens `routes` and `err_routes`.
+
+Not yet: the static table checks of section 4 (duplicates, overlaps,
+tables built by loops); bodies (2b) and data responses; `created`,
+`file`, `files`, `.cookie` and `.etag` (2c); `same_origin` and `cors`
+(3a); sized integer path parameters; the HTTP fuzzing through a table
+and the `bench/http` comparison.
+
 ## Consequences
 
 - An app is its domain functions, a table per domain, its guards, and

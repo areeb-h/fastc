@@ -1,0 +1,99 @@
+# Routes as values (ADR 0057): handlers checked against their patterns,
+# parameters from the path, the query, headers, cookies and the request;
+# 204 for a handler returning nothing; 404, 405 and OPTIONS; errors
+# answered by `errors`; tables mounted, guarded with `through`, joined.
+import std.http.{get, post, delete, handle, text, problem, Cookie, Header, Request, Response, Route}
+
+type Missing(id: int)
+type Unauthorized(why: str)
+type Db(name: str)
+type User(name: str)
+type Authed(db: Db, user: User)
+
+fn show(db: Db, id: int) -> Response fails Missing {
+    if id > 10 {
+        fail Missing(id)
+    }
+    text(200, "task {id} in {db.name}")
+}
+
+fn search(db: Db, q: str, page: int = 1, done: bool? = none, tag: [str] = []) -> Response =
+    text(200, "q={q} page={page} done={done} tags={tag}")
+
+fn agent(db: Db, user_agent: Header, session: Cookie?) -> Response = text(200, "{user_agent.value} {session}")
+
+fn echo(db: Db, r: Request, name: str) -> Response = text(200, "{r.method} {name}")
+
+fn me(a: Authed) -> Response = text(200, "you are {a.user.name}")
+
+fn remove(a: Authed, id: int) fails Missing {
+    if id > 10 {
+        fail Missing(id)
+    }
+}
+
+fn required(db: Db, r: Request) -> Authed fails Unauthorized {
+    token = r.header("authorization") catch fail Unauthorized("no token")
+    if token != "Bearer ada" {
+        fail Unauthorized("bad token")
+    }
+    Authed(db: db, user: User(name: "ada"))
+}
+
+fn public() -> [Route[Db, Missing | Unauthorized]] = [
+    get("/{id}", show),
+    get("/search", search),
+    get("/agent", agent),
+    post("/echo/{name}", echo),
+]
+
+fn private() -> [Route[Authed, Missing]] = [get("/me", me), delete("/{id}", remove)]
+
+fn respond(e: Missing | Unauthorized) -> Response = match e {
+    Missing(id) => problem(404, "No task {id}")
+    Unauthorized(why) => problem(401, "Sign in", detail: why)
+}
+
+fn app() -> [Route[
+    Db,
+    Missing | Unauthorized
+]] = [
+    public().mount("/tasks"),
+    private().mount("/tasks").through(required)
+].flatten()
+
+fn ask(method: str, path: str, query: str = "", headers: [(str, str)] = []) {
+    res = handle(app(), Db(name: "main"), respond, Request(method: method, path: path, query: query, headers: headers, body: []))
+    allow = allow_of(res)
+    print(method, path, query, res.status, allow, res.body.to_str() catch "?")
+}
+
+fn allow_of(res: Response) -> str {
+    for (n, v) in res.headers {
+        if n == "allow" {
+            return v
+        }
+    }
+    "-"
+}
+
+fn main() {
+    ask("GET", "/tasks/3")
+    ask("GET", "/tasks/42")
+    ask("GET", "/tasks/abc")
+    ask("GET", "/tasks/search", query: "q=milk&page=2&tag=a&tag=b%20c")
+    ask("GET", "/tasks/search", query: "q=a+b&done=true")
+    ask("GET", "/tasks/search", query: "page=2")
+    ask("GET", "/tasks/search", query: "q=x&page=two")
+    ask("GET", "/tasks/agent", headers: [("user-agent", "curl"), ("cookie", "a=1; session=s3")])
+    ask("GET", "/tasks/agent")
+    ask("POST", "/tasks/echo/b%2Fc")
+    ask("GET", "/tasks/me")
+    ask("GET", "/tasks/me", headers: [("authorization", "Bearer ada")])
+    ask("DELETE", "/tasks/4", headers: [("authorization", "Bearer x")])
+    ask("DELETE", "/tasks/4", headers: [("authorization", "Bearer ada")])
+    ask("DELETE", "/tasks/44", headers: [("authorization", "Bearer ada")])
+    ask("PUT", "/tasks/4")
+    ask("OPTIONS", "/tasks/4")
+    ask("GET", "/nowhere")
+}

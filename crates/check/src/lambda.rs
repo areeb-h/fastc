@@ -428,7 +428,7 @@ fn lambda_result(ret: Option<&Ty>) -> (Option<&Ty>, Option<LambdaErrs>) {
 
 /// A call's result as a failing lambda's body: its errors are passed on,
 /// as `?` does, to the dispatch function the lambda becomes part of.
-fn passed_on(body: HExpr) -> HExpr {
+pub(crate) fn passed_on(body: HExpr) -> HExpr {
     match &body.ty {
         Ty::Fail(ok, _) => HExpr { ty: (**ok).clone(), kind: HExprKind::Try(Box::new(body)) },
         _ => body,

@@ -10,5 +10,5 @@ error: `twice` is a function for each of int and str, so it can't be one functio
 help: wrap it in a lambda, which chooses by the argument: `x => twice(x)`
 error: `twice` is a function for each of int and str, so it can't be one function value
 help: wrap it in a lambda, which chooses by the argument: `x => twice(x)`
-error: `twice` needs its first argument by position, to choose which `twice`
+error: `twice` needs its first argument by position or by name, to choose which `twice`
 help: there's one for int or str
