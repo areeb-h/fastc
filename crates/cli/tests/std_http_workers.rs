@@ -1,5 +1,6 @@
 //! `serve_workers` (ADR 0048): several processes on one port, a killed
-//! worker replaced, SIGTERM stopping them all, and failures at start.
+//! worker replaced, SIGTERM stopping them all, failures at start, and
+//! requests that panic, which never stop the server.
 
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
@@ -27,8 +28,11 @@ fn worker() -> fn(Request) -> Response {
     if env_int("FAIL") == 1 {
         panic("setup failed")
     }
-    r => text(200, "{me}")
+    r => answer(me, r)
 }
+
+# `/boom` panics, as a request reaching a bug would.
+fn answer(me: int, r: Request) -> Response = text(200, if r.path == "/boom" then "{[me][r.path.byte_count()]}" else "{me}")
 
 fn main() {
     serve_workers("127.0.0.1", env_int("PORT"), 3, worker) catch e => panic("serve_workers: {e}")
@@ -77,9 +81,13 @@ fn alive(pid: u32) -> bool {
 
 /// The pid of the worker that answered one request on a new connection.
 fn ask(port: u16) -> Option<u32> {
+    ask_path(port, "/")
+}
+
+fn ask_path(port: u16, path: &str) -> Option<u32> {
     let mut s = TcpStream::connect(("127.0.0.1", port)).ok()?;
     s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    s.write_all(b"GET / HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n").ok()?;
+    s.write_all(format!("GET {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n").as_bytes()).ok()?;
     let mut out = String::new();
     s.read_to_string(&mut out).ok()?;
     out.rsplit("\r\n\r\n").next()?.trim().parse().ok()
@@ -152,6 +160,27 @@ fn a_setup_that_always_fails_stops_the_parent() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("exited within a second of starting, 3 times in a row"), "{stderr}");
     assert!(stderr.contains("serve_workers: WorkersFailing"), "{stderr}");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn requests_that_panic_restart_workers_and_never_stop_the_server() {
+    let app = build("panics");
+    let port = free_port();
+    let mut parent = run(&app, port, false);
+    wait_for("the workers", || ask(port).is_some());
+    // Each panic ends the worker that read it; more of them, faster than
+    // a startup failure would be counted, still leave a server answering.
+    for _ in 0..12 {
+        assert_eq!(ask_path(port, "/boom"), None);
+        wait_for("a worker", || ask(port).is_some());
+    }
+    assert!(parent.try_wait().unwrap().is_none(), "the parent stopped");
+    signal(parent.id(), "-TERM");
+    let out = finish(parent);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success() && !stderr.contains("WorkersFailing"), "{stderr}");
+    assert!(stderr.contains("index 5 out of bounds"), "{stderr}");
 }
 
 #[test]

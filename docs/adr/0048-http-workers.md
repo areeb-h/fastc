@@ -65,6 +65,8 @@ fn main() {
   before forking, and fails with `NetError` if not. A worker that exits
   within its first second, every time, three times in a row, stops the
   parent with an error, so a broken `setup` doesn't restart forever.
+  Only a worker that exits before reading a request counts (amended
+  2026-12-12, below).
 - Output buffered before the fork is flushed first, so it isn't printed
   once per worker.
 - `serve` and `serve_count` stay as they are: one loop, in this process.
@@ -116,6 +118,14 @@ implementation:
   in a row. A fork that fails gives `Other(code)` with its errno.
 - A worker that exits is logged to stderr with its pid and exit status or
   signal, and restarted after 200 ms.
+- **A request can't stop the server** (fixed 2026-12-12). Every exit
+  within a second used to count, so three requests reaching a panic, each
+  right after a restart, stopped the parent with `WorkersFailing`: a
+  remote off switch. Now a worker marks itself in memory shared with the
+  parent when it starts reading requests (`fastc_http_scan`); one that
+  exits after that is restarted at once and never counts. The panic still
+  ends that worker's other connections; answering it with 500 and going
+  on is a separate decision.
 - **Workers aren't pinned to cores.** Pinning each to one core of the
   affinity mask was measured and changed nothing, so it was removed.
 - `examples/applications/todo_server.fc` serves from one worker per core,
@@ -139,4 +149,5 @@ the script.
 Tests: `crates/cli/tests/std_http_workers.rs` (several workers on one
 port, a SIGKILLed worker replaced, SIGTERM stopping all and returning, a
 failing `setup` ending in `WorkersFailing`, a taken port failing before
-any worker starts).
+any worker starts, twelve panicking requests leaving the server
+answering).

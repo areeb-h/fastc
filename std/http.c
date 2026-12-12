@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -135,11 +136,19 @@ static inline __attribute__((unused)) bool fastc_http_closes(const unsigned char
     return http10;
 }
 
+/* Whether each worker has started reading requests, in memory the
+ * supervisor shares, and this worker's place in it (-1 outside one). A
+ * worker that dies before that is broken at startup; one that dies after
+ * was ended by a request, and is always started again. */
+static volatile int *fastc_http_ready __attribute__((unused));
+static int fastc_http_slot __attribute__((unused)) = -1;
+
 /* Reads one request from the front of `data` (RFC 9112): the bytes it
  * used, 0 if more input is needed, or minus the status to refuse it with.
  * The checks and their order are std/http.fc's `parse` contract. */
 static inline __attribute__((unused)) int64_t fastc_http_scan(const void *data, size_t n) {
     const unsigned char *d = data;
+    if (fastc_http_slot >= 0) fastc_http_ready[fastc_http_slot] = 1;
     fastc_http_req.headers = 0;
     /* Blank lines before a request are skipped (section 2.2). */
     size_t start = 0;
@@ -473,10 +482,12 @@ static inline __attribute__((unused)) void fastc_http_sleep_ms(int ms) {
 
 /* Starts one worker. In the child it returns 0, and the child goes back
  * to fastc to run setup and serve; in the parent, the child's pid, or -1. */
-static inline __attribute__((unused)) pid_t fastc_http_fork(FastcHttpWorker *w) {
+static inline __attribute__((unused)) pid_t fastc_http_fork(FastcHttpWorker *w, int slot) {
     fflush(NULL); /* or buffered output would be printed by each child too */
+    if (fastc_http_ready) fastc_http_ready[slot] = 0;
     pid_t pid = fork();
     if (pid == 0) {
+        if (fastc_http_ready) fastc_http_slot = slot;
         signal(SIGTERM, SIG_DFL);
         signal(SIGINT, SIG_DFL);
 #ifdef __linux__
@@ -530,6 +541,9 @@ static inline __attribute__((unused)) void fastc_http_report(pid_t pid, int stat
 static inline __attribute__((unused)) int fastc_http_supervise(int n) {
     FastcHttpWorker *ws = calloc((size_t)n, sizeof *ws);
     if (!ws) return -1;
+    /* Without the shared flags, every early exit counts, as before. */
+    void *flags = mmap(NULL, (size_t)n * sizeof(int), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    fastc_http_ready = flags == MAP_FAILED ? NULL : flags;
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
     sa.sa_handler = fastc_http_on_stop;
@@ -539,7 +553,7 @@ static inline __attribute__((unused)) int fastc_http_supervise(int n) {
     sigaction(SIGINT, &sa, &old_int);
     int result = 0;
     for (int i = 0; i < n && result == 0; i++) {
-        pid_t pid = fastc_http_fork(&ws[i]);
+        pid_t pid = fastc_http_fork(&ws[i], i);
         if (pid == 0) { free(ws); return 1; }
         if (pid < 0) result = -1;
     }
@@ -555,7 +569,8 @@ static inline __attribute__((unused)) int fastc_http_supervise(int n) {
         while (i < n && ws[i].pid != pid) i++;
         if (i == n) continue; /* not a worker: a child of the program's own */
         ws[i].pid = 0;
-        ws[i].early = fastc_http_now_ms() - ws[i].started_ms < FASTC_HTTP_EARLY_MS ? ws[i].early + 1 : 0;
+        bool served = fastc_http_ready && fastc_http_ready[i];
+        ws[i].early = !served && fastc_http_now_ms() - ws[i].started_ms < FASTC_HTTP_EARLY_MS ? ws[i].early + 1 : 0;
         if (ws[i].early >= FASTC_HTTP_EARLY_LIMIT) {
             fprintf(stderr, "std.http: worker %d exited within a second of starting, %d times in a row; stopping\n",
                     (int)pid, FASTC_HTTP_EARLY_LIMIT);
@@ -563,15 +578,17 @@ static inline __attribute__((unused)) int fastc_http_supervise(int n) {
             break;
         }
         fastc_http_report(pid, status);
-        fastc_http_sleep_ms(FASTC_HTTP_RESTART_MS);
+        if (!served) fastc_http_sleep_ms(FASTC_HTTP_RESTART_MS);
         if (fastc_http_stopping) break;
-        pid_t again = fastc_http_fork(&ws[i]);
+        pid_t again = fastc_http_fork(&ws[i], i);
         if (again == 0) { free(ws); return 1; }
         if (again < 0) result = -1;
     }
     int saved = errno;
     fastc_http_stop_all(ws, n);
     free(ws);
+    if (fastc_http_ready) munmap((void *)fastc_http_ready, (size_t)n * sizeof(int));
+    fastc_http_ready = NULL;
     sigaction(SIGTERM, &old_term, NULL);
     sigaction(SIGINT, &old_int, NULL);
     fastc_http_stopping = 0;
