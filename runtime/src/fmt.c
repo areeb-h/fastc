@@ -177,8 +177,9 @@ static void fmt_plain(FcBuf *b, const FcType *t, const void *val, int prec, bool
     }
     case FC_T_REC:
     case FC_T_SUM: {
-        if (t->opaque) {
+        if (t->opaque) { /* a function value, or a secret: `Secret(…)` */
             add_cstr(b, t->name);
+            if (t->kind == FC_T_REC) add_cstr(b, "(\u2026)");
             break;
         }
         usize n;

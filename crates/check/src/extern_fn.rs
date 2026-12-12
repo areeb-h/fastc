@@ -266,7 +266,23 @@ impl Checker<'_> {
     /// Holds what isn't data (ADR 0056): a function value, a handle, or a
     /// map whose keys aren't `str`.
     pub(crate) fn holds_non_data(&self, t: &Ty) -> bool {
-        self.holds(t, &|t| matches!(t, Ty::Fn(..) | Ty::Handle(_) | Ty::Unit) || matches!(t, Ty::Map(k, _) if **k != Ty::Str), &mut Vec::new())
+        let non_data = |t: &Ty| matches!(t, Ty::Fn(..) | Ty::Handle(_) | Ty::Unit) || matches!(t, Ty::Map(k, _) if **k != Ty::Str) || self.is_secret(t);
+        self.holds(t, &non_data, &mut Vec::new())
+    }
+
+    /// Whether type `id` is std.auth's `Secret`.
+    pub(crate) fn is_secret_type(&self, id: usize) -> bool {
+        self.auth_module.is_some() && self.type_names.get(id).is_some_and(|n| n == "Secret") && self.type_modules.get(id) == self.auth_module.as_ref()
+    }
+
+    pub(crate) fn is_secret(&self, t: &Ty) -> bool {
+        matches!(t, Ty::Record(r) if self.is_secret_type(r.id))
+    }
+
+    /// Holds a std.auth `Secret`, which `==` would compare in time that
+    /// depends on its bytes (ADR 0061).
+    pub(crate) fn holds_secret(&self, t: &Ty) -> bool {
+        self.holds(t, &|t| self.is_secret(t), &mut Vec::new())
     }
 
     /// Holds a float, or a type parameter that might be one.

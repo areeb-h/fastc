@@ -1,6 +1,6 @@
 # ADR 0061 — Identity and authorization: who asks, and what they may see and do
 
-- **Status:** Proposed 2026-12-12.
+- **Status:** Accepted 2026-12-12. Slice 1 implemented, experimental.
 - **Date:** 2026-12-12
 - **Builds on:** ADR 0057 (routes, guards with `through`, cookies,
   `same_origin`), ADR 0058 (generics, error sets), ADR 0060 (views, its
@@ -47,18 +47,25 @@ ordinary code.
 
 ## Decision
 
-### 1. `std.auth`: the primitives, done once and right
+### 1. `std.crypto` and `std.auth`: the primitives, done once and right
 
 ```fastc
-import std.auth.{token, hash_password, verify_password, sign, unsign, same, Secret}
+import std.auth.{token, hash_password, verify_password, sign, unsign, Secret}
+import std.crypto.{same, sha256, hmac_sha256, blake2b, argon2id, hex}
 
 t = token()                                   # 32 random bytes, base64url
 h = hash_password(input.password)             # Argon2id, PHC string
 ok = verify_password(input.password, user.password_hash)
-cookie = sign(key, "user:42", expires: now + 86400)
+cookie = sign(key, "user:42", lasts: 86400)  # seconds
 value = unsign(key, cookie)                   # str?, none if forged or expired
 ```
 
+- `std.crypto` holds the algorithms as functions of their own, for any
+  use: `random_bytes(n)`, `same`, `sha256`, `hmac_sha256`,
+  `blake2b(data, size:)`, `argon2id(password, salt, memory_kib:, passes:,
+  lanes:, size:, secret:, data:)`, with `hex` and `unhex` for digests.
+  The byte functions also take a `str`. Parameters an algorithm can't
+  work with fail with `CryptoError`. `std.auth` is built on it.
 - `token(bytes: int = 32) -> str`: from the operating system's
   cryptographic source (`getrandom`), base64url without padding.
 - `hash_password(p: str) -> str` and `verify_password(p: str, hash: str)
@@ -66,14 +73,14 @@ value = unsign(key, cookie)                   # str?, none if forged or expired
   (19 MiB, 2 passes, 1 lane), written as a PHC string so the parameters
   travel with the hash. `needs_rehash(hash) -> bool` says when they have
   changed, so a login can upgrade the stored hash.
-- `sign(key, value, expires:)` and `unsign(key, signed) -> str?`:
+- `sign(key, value, lasts:)` and `unsign(key, signed) -> str?`:
   HMAC-SHA256 over the value and its expiry, for stateless session
   cookies and links. A key is a `Secret[[byte]]` (section 5) of at
   least 32 bytes, checked when it is made.
 - `same(a: str, b: str) -> bool`: comparison in constant time, for
   anything secret. Comparing a `Secret` with `==` is a compile error
   pointing at `same`.
-- These are in the C shim (`std/auth.c`), with SHA-256, HMAC, BLAKE2b and
+- These are in the C shim (`std/crypto.c`), with SHA-256, HMAC, BLAKE2b and
   Argon2id implemented from their specifications and tested against the
   RFC and NIST vectors. No library is linked: the compiler and its std
   stay self-contained, as with std.http.
@@ -88,10 +95,12 @@ type Role = Member | Officer | Compliance | Admin
 
 type Viewer(db: Db, user: User, role: Role)
 
-fn signed_in(db: Db, session: Cookie) -> Viewer fails AuthError, SqlError {
-    id = unsign(key(), session.value) catch none => fail Unauthorized
-    user = users.find(db, id.to_int() catch none => fail Unauthorized)?
-    Viewer(db, user, user.role)
+fn signed_in(db: Db, session: Cookie) -> Viewer fails AuthError | SqlError {
+    if let id = unsign(key(), session.value) {
+        user = users.find(db, id.to_int() catch 0)?
+        return Viewer(db, user, user.role)
+    }
+    fail Unauthorized
 }
 
 fn routes() -> [Route[Db, AuthError | SqlError]] = [
@@ -233,6 +242,36 @@ served, as it does for `mount`.
 3. `visible:` with `viewer:`, its compile errors, `only:` and OpenAPI;
    the clause on its own line.
 4. `writable:`, and section 6's headers and `serve` check.
+
+## Implementation
+
+Slice 1, implemented 2026-12-12, experimental (`std_modules.auth` in
+`capabilities-v1.json`):
+
+- `std/crypto.c`: `getentropy` in chunks, comparison in constant time,
+  SHA-256, HMAC-SHA256, BLAKE2b and Argon2id (version 0x13, any lanes,
+  computed one after another), the Argon2id memory cleared before it is
+  freed. `std/crypto.fc` exports them (`random_bytes`, `same`, `sha256`,
+  `hmac_sha256`, `blake2b`, `argon2id`, `hex`, `unhex`, `CryptoError`).
+  Checked against FIPS 180-4's three examples, RFC 4231 cases 2 and 6,
+  RFC 7693's `abc`, the empty input and BLAKE2b-256 of `abc`, and RFC
+  9106's Argon2id vector with its secret and associated data, in golden
+  `crypto`; the same vectors pass under ASan and UBSan in a C harness.
+  19 MiB and 2 passes take about 19 ms (WSL2, GCC 13, -O2).
+- `std/auth.fc`: `token`, `new_key`, `key_of` (base64url text
+  of at least 32 bytes, else `KeyError`), `key_text`, `sign(key, value,
+  lasts:)` and `unsign` (base64url value, expiry, HMAC; a key shorter
+  than 32 bytes panics), `hash_password`, `verify_password` and
+  `needs_rehash` over PHC strings. Parsing is strict, so each value has
+  one spelling: canonical unpadded base64 only, and the parameters
+  exactly `m=…,t=…,p=…` within 1 GiB, 16 passes and 16 lanes.
+- `Secret[T]`: not data (so `encode`, `json` and data routes refuse
+  what holds one), refused by `==` and `!=` and by the `Eq` constraint,
+  its field read only inside std.auth (`.reveal()` elsewhere), not spread
+  into another record, and printed as `Secret(…)` wherever it is, by the
+  runtime's opaque-type printing. Golden `auth`.
+- Golden `std_auth_fuzz`: 3000 edited signed values and 400 edited
+  password hashes, each refused or unchanged. Golden `err_auth`.
 
 ## Consequences
 

@@ -510,6 +510,11 @@ impl Checker<'_> {
                             "a handle owns a C resource; two handles have no meaningful equality");
                         return err;
                     }
+                    t if !ordering && self.holds_secret(t) => {
+                        self.err(span, format!("{} values can't be compared with `{}`", t.name(), if op == BinOp::Eq { "==" } else { "!=" }),
+                            "`==` takes longer the more bytes match, which leaks a secret: use std.auth's `same(a.reveal(), b.reveal())`");
+                        return err;
+                    }
                     t if !ordering && crate::args::lacks(t, bound::EQ) => {
                         self.err(span, format!("{} values can't be compared: a type parameter here has no `Eq`", t.name()), "add the constraint: `[T: Eq]`");
                         return err;

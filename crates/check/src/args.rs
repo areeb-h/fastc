@@ -280,7 +280,7 @@ impl Checker<'_> {
     /// The constraints in `bits` that type `t` doesn't meet, if any.
     pub(crate) fn missing_bounds(&self, t: &Ty, bits: u8) -> Option<u8> {
         let mut missing = 0;
-        if bits & bound::EQ != 0 && (*t == Ty::Unit || self.holds_fn(t) || self.holds_handle(t) || lacks(t, bound::EQ)) {
+        if bits & bound::EQ != 0 && (*t == Ty::Unit || self.holds_fn(t) || self.holds_handle(t) || self.holds_secret(t) || lacks(t, bound::EQ)) {
             missing |= bound::EQ;
         }
         if bits & bound::ORDERED != 0 && !t.ordered() {
@@ -377,7 +377,7 @@ pub(crate) fn bound_help(missing: u8) -> &'static str {
     } else if missing & bound::EQ != 0 {
         "functions and handles can't be compared"
     } else if missing & bound::DATA != 0 {
-        "data is numbers, `bool`, `str`, and arrays, optionals, tuples, records, sum types and maps with `str` keys of those; not functions or handles"
+        "data is numbers, `bool`, `str`, and arrays, optionals, tuples, records, sum types and maps with `str` keys of those; not functions, handles or secrets"
     } else {
         "`nothing` can't be shown"
     }

@@ -24,6 +24,8 @@ Initial inventory from README, principles, recent measurements and observed test
 | Typed JSON body parameters and data-returning handlers (experimental, ADR 0057 R2, ADR 0060 step 4) | O | bodies.fc; err_routes |
 | Sparse fieldsets, `json(status, value, only: fields)` (experimental, ADR 0060 step 3) | O | sparse_fields.fc |
 | OpenAPI 3.1 from served routes, `openapi(routes)` and `fastc docs --openapi` (experimental, ADR 0060 step 5) | O | openapi.fc |
+| std.crypto: SHA-256, HMAC-SHA256, BLAKE2b, Argon2id, random bytes, constant-time comparison (experimental, ADR 0061 slice 1) | O | crypto.fc |
+| std.auth: tokens, signed values, Argon2id passwords, `Secret[T]` (experimental, ADR 0061 slice 1) | O | auth.fc, std_auth_fuzz.fc; err_auth |
 | RC/COW and ownership transfer | D/R | aliasing, nested mutation, leaks, failure cleanup |
 | Scalar print specialization | O | integer extremes, evaluation once, output/failure ordering |
 | Semantic optimization and SIMD | R | independent oracle, portable fallback, failure equivalence |

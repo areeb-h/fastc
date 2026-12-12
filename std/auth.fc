@@ -1,0 +1,214 @@
+# std.auth (ADR 0061): random tokens, signed values, password hashes and
+# secrets, built on std.crypto. Experimental until the first release
+# (ADR 0043).
+import std.crypto.{random_bytes, same, hmac_sha256, argon2id}
+
+extern "time.h" {
+    fn fastc_auth_now() -> i64
+}
+
+# A value that can't be sent, printed or compared with `==`: it isn't
+# data, prints as `Secret(…)`, and is read only with `.reveal()`.
+export type Secret[T](value: T)
+
+# What a key's text can be wrong with.
+export type KeyError(message: str)
+
+# The value a secret holds, where it's used.
+export fn reveal[T](s: Secret[T]) -> T = s.value
+
+# A random token of `bytes` bytes, base64url: a session id, a reset link.
+export fn token(bytes: int = 32) -> str = base64(random_bytes(bytes), url: true)
+
+# A new random key for `sign`.
+export fn new_key() -> Secret[[byte]] = Secret(value: random_bytes(32))
+
+# A key from its base64url text, as `key_text` writes it: from the
+# environment or a secrets store. It has at least 32 bytes.
+export fn key_of(text: str) -> Secret[[byte]] fails KeyError {
+    if let bytes = unbase64(text, url: true) {
+        if bytes.count() < 32 {
+            fail KeyError(message: "a key has at least 32 bytes, and this one has {bytes.count()}")
+        }
+        return Secret(value: bytes)
+    }
+    fail KeyError(message: "a key is base64url text")
+}
+
+# A key's base64url text, to store it.
+export fn key_text(key: Secret[[byte]]) -> str = base64(key.value, url: true)
+
+# `value` signed with `key` for `lasts` seconds: `unsign` gives it back
+# until then, and refuses it if it was changed. For session cookies and
+# links. It isn't encrypted: anyone can read the value.
+export fn sign(key: Secret[[byte]], value: str, lasts: int) -> str {
+    body = "{base64(value.bytes(), url: true)}.{now() + lasts}"
+    "{body}.{mac(key, body)}"
+}
+
+# The value `sign` signed with `key`, or none when it was changed, signed
+# with another key or has expired.
+export fn unsign(key: Secret[[byte]], signed: str) -> str? {
+    parts = signed.split(".")
+    if parts.count() != 3 or not same(mac(key, "{parts[0]}.{parts[1]}"), parts[2]) {
+        return none
+    }
+    expires = parts[1].to_int() catch 0
+    if expires <= now() {
+        return none
+    }
+    if let bytes = unbase64(parts[0], url: true) {
+        text = bytes.to_str() catch return none
+        return text
+    }
+    none
+}
+
+fn mac(key: Secret[[byte]], body: str) -> str {
+    if key.value.count() < 32 {
+        panic("a signing key has at least 32 bytes: make one with `new_key` or `key_of`")
+    }
+    base64(hmac_sha256(key.value, body.bytes()), url: true)
+}
+
+fn now() -> int = fastc_auth_now()
+
+# Argon2id's cost (RFC 9106), OWASP's minimum: 19 MiB, 2 passes, 1 lane.
+fn memory_kib() -> int = 19456
+
+fn passes() -> int = 2
+
+# `password` hashed with Argon2id and a random salt, as a PHC string that
+# carries its parameters: what a database stores.
+export fn hash_password(password: str) -> str {
+    salt = random_bytes(16)
+    m = memory_kib()
+    t = passes()
+    "$argon2id$v=19$m={m},t={t},p=1${base64(salt, url: false)}${base64(stretch(password, salt, m, t, 1, 32), url: false)}"
+}
+
+# Whether `password` is the one `hash` was made from. A hash that isn't a
+# PHC Argon2id string, or asks for more than 1 GiB, 16 passes or 16
+# lanes, is false.
+export fn verify_password(password: str, hash: str) -> bool {
+    if let p = phc(hash) {
+        return same(stretch(password, p.salt, p.m, p.t, p.lanes, p.tag.count()), p.tag)
+    }
+    false
+}
+
+# Whether `hash` was made with other parameters than `hash_password`
+# uses now: hash the password again after a successful login.
+export fn needs_rehash(hash: str) -> bool {
+    if let p = phc(hash) {
+        return p.m != memory_kib() or p.t != passes() or p.lanes != 1
+    }
+    true
+}
+
+type Phc(m: int, t: int, lanes: int, salt: [byte], tag: [byte])
+
+fn phc(hash: str) -> Phc? {
+    f = hash.split("$")
+    if f.count() != 6 or f[0] != "" or f[1] != "argon2id" or f[2] != "v=19" {
+        return none
+    }
+    mut m = 0
+    mut t = 0
+    mut lanes = 0
+    for kv in f[3].split(",") {
+        if let pair = kv.split_once("=") {
+            n = pair.1.to_int() catch 0
+            if pair.0 == "m" {
+                m = n
+            } else if pair.0 == "t" {
+                t = n
+            } else if pair.0 == "p" {
+                lanes = n
+            }
+        }
+    }
+    # One spelling per hash: the parameters exactly as `hash_password` writes them.
+    if f[3] != "m={m},t={t},p={lanes}" or m > 1048576 or t < 1 or t > 16 or lanes < 1 or lanes > 16 or m < 8 * lanes {
+        return none
+    }
+    if let salt = unbase64(f[4], url: false) {
+        if let tag = unbase64(f[5], url: false) {
+            if salt.count() >= 8 and tag.count() >= 16 and tag.count() <= 64 {
+                return Phc(m: m, t: t, lanes: lanes, salt: salt, tag: tag)
+            }
+        }
+    }
+    none
+}
+
+# Argon2id with parameters `phc` or `hash_password` checked.
+fn stretch(password: str, salt: [byte], m: int, t: int, lanes: int, size: int) -> [byte] =
+    argon2id(password, salt, memory_kib: m, passes: t, lanes: lanes, size: size) catch e => panic(e.message)
+
+fn alphabet(url: bool) -> str =
+    if url then "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_" else "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+# `b` in base64 without padding: the URL alphabet, or the standard one.
+fn base64(b: [byte], url: bool) -> str {
+    letters = alphabet(url)
+    mut out = ""
+    mut i = 0
+    while i < b.count() {
+        n = b.count() - i
+        x = b[i].to(int) * 65536 + (if n > 1 then b[i + 1].to(int) * 256 else 0) + (if n > 2 then b[i + 2].to(int) else 0)
+        for k in 0..4 {
+            if k <= n {
+                d = x // [262144, 4096, 64, 1][k] % 64
+                out.push(letters[d..d + 1])
+            }
+        }
+        i += 3
+    }
+    out
+}
+
+# The bytes of unpadded, canonical base64 `text`, or none if it isn't.
+fn unbase64(text: str, url: bool) -> [byte]? {
+    size = text.byte_count()
+    if size % 4 == 1 {
+        return none
+    }
+    mut out: [byte] = []
+    mut i = 0
+    while i < size {
+        group = if size - i < 4 then size - i else 4
+        mut x = 0
+        for k in 0..4 {
+            mut d = 0
+            if k < group {
+                d = sextet(text.byte_at(i + k).to(int), url)
+                if d < 0 {
+                    return none
+                }
+            }
+            x = x * 64 + d
+        }
+        # The bits past the last byte are zero, so each value has one spelling.
+        if (group == 2 and x % 65536 != 0) or (group == 3 and x % 256 != 0) {
+            return none
+        }
+        out.push((x // 65536).to(byte))
+        if group > 2 {
+            out.push((x // 256 % 256).to(byte))
+        }
+        if group > 3 {
+            out.push((x % 256).to(byte))
+        }
+        i += 4
+    }
+    out
+}
+
+# The value of base64 letter `c`, or -1.
+fn sextet(c: int, url: bool) -> int = match c {
+    65..=90 => c - 65
+    97..=122 => c - 71
+    48..=57 => c + 4
+    _ => if c == (if url then 45 else 43) then 62 else if c == (if url then 95 else 47) then 63 else -1
+}

@@ -1,0 +1,34 @@
+import std.crypto.{random_bytes, same, sha256, hmac_sha256, blake2b, argon2id, hex, unhex, CryptoError}
+
+fn repeated(b: int, n: int) -> [byte] = [b.to(byte)].repeat(n)
+
+fn main() fails CryptoError {
+    # FIPS 180-4's examples.
+    print(hex(sha256("abc")))
+    print(hex(sha256("")))
+    print(hex(sha256("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")))
+    # RFC 4231, test cases 2 and 6.
+    print(hex(hmac_sha256("Jefe".bytes(), "what do ya want for nothing?".bytes())))
+    print(hex(hmac_sha256(repeated(170, 131), "Test Using Larger Than Block-Size Key - Hash Key First".bytes())))
+    # RFC 7693 appendix A, the empty input, and BLAKE2b-256.
+    print(hex(blake2b("abc")?))
+    print(hex(blake2b("")?))
+    print(hex(blake2b("abc", size: 32)?))
+    # RFC 9106 section 5.3.
+    tag = argon2id(repeated(1, 32), repeated(2, 16), memory_kib: 32, passes: 3, lanes: 4, secret: repeated(3, 8), data: repeated(4, 12))?
+    print(hex(tag))
+    print(hex(argon2id("pw", repeated(2, 16), memory_kib: 64, passes: 1)?) == hex(argon2id("pw".bytes(), repeated(2, 16), memory_kib: 64, passes: 1)?))
+
+    print(random_bytes(16).count(), random_bytes(16) == random_bytes(16))
+    print(same("abc", "abc"), same("abc", "abd"), same("abc", "ab"), same(sha256("x"), sha256("x")))
+    print(unhex("00ff7Fa0"), unhex("abc"), unhex("zz"), hex(unhex("ba7816bf") catch []))
+    for bad in [0, 65] {
+        print(blake2b("abc", size: bad) catch e => refused(e))
+    }
+    print(argon2id("pw", repeated(2, 4), memory_kib: 64, passes: 1) catch e => refused(e))
+}
+
+fn refused(e: CryptoError) -> [byte] {
+    print(e.message)
+    []
+}

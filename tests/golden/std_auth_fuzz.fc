@@ -1,0 +1,98 @@
+# std.auth's parsers fed hostile input (ADR 0061): signed values and
+# password hashes with random edits. Each must be refused, or give back
+# exactly what was signed or verified; a crash, a panic or a read past
+# the input fails the run, and so does a "forged" line in the output.
+import std.auth.{new_key, sign, unsign, verify_password}
+import std.crypto.{argon2id}
+
+fn next(x: int) -> int = (x * 1103515245 + 12345) % 2147483648
+
+# One random edit of `text` from `from` on, chosen by `r`.
+fn mutate(text: str, from: int, r: int) -> str {
+    data = text.bytes()
+    n = data.count()
+    at = from + (r // 8) % (n - from + 1)
+    picks = [46, 36, 61, 44, 45, 95, 43, 47, 65, 122, 48, 57, (r // 65536) % 256, 0]
+    pick = picks[(r // 4096) % 14].to(byte)
+    kind = r % 5
+    mut out: [byte] = []
+    for (i, b) in data.enumerate() {
+        if i == at and kind == 0 {
+            continue
+        }
+        if i == at and kind == 1 {
+            out.push(pick)
+            continue
+        }
+        if i == at and kind == 2 {
+            out.push(pick)
+        }
+        out.push(b)
+    }
+    if kind == 3 {
+        return (data[..at].to_str() catch "")
+    }
+    if kind == 4 and at == n {
+        out.push(pick)
+    }
+    out.to_str() catch text
+}
+
+fn b64(b: [byte]) -> str {
+    letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    mut out = ""
+    mut i = 0
+    while i < b.count() {
+        n = b.count() - i
+        x = b[i].to(int) * 65536 + (if n > 1 then b[i + 1].to(int) * 256 else 0) + (if n > 2 then b[i + 2].to(int) else 0)
+        for k in 0..4 {
+            if k <= n {
+                d = x // [262144, 4096, 64, 1][k] % 64
+                out.push(letters[d..d + 1])
+            }
+        }
+        i += 3
+    }
+    out
+}
+
+fn main() {
+    key = new_key()
+    signed = sign(key, "user:42", lasts: 3600)
+    mut r = 7
+    mut unchanged = 0
+    mut kept = 0
+    for _ in 0..3000 {
+        r = next(r)
+        edited = mutate(signed, 0, r)
+        if let value = unsign(key, edited) {
+            if edited != signed {
+                print("forged: {edited} gave {value}")
+            }
+            kept += 1
+        }
+        if edited == signed {
+            unchanged += 1
+        }
+    }
+    print("signed: only the unchanged ones kept: {kept == unchanged}, {unchanged < 1000}")
+
+    # A cheap hash (64 KiB, 1 pass) to edit: the parameters are checked
+    # before any memory is asked for.
+    salt: [byte] = [7.to(byte)].repeat(16)
+    tag = argon2id("pw", salt, memory_kib: 64, passes: 1) catch e => panic(e.message)
+    hash = "$argon2id$v=19$m=64,t=1,p=1${b64(salt)}${b64(tag)}"
+    print(verify_password("pw", hash), verify_password("px", hash))
+    mut wrong = 0
+    for _ in 0..400 {
+        r = next(r)
+        edited = mutate(hash, 25, r)
+        if verify_password("pw", edited) and edited != hash {
+            print("forged: {edited}")
+        }
+        if not verify_password("pw", edited) {
+            wrong += 1
+        }
+    }
+    print("hashes: {wrong > 300}")
+}

@@ -1,0 +1,19 @@
+import std.auth.{Secret, new_key}
+import std.json.{encode}
+
+type User(id: int, password_hash: Secret[str])
+
+type Leak(id: int, password_hash: str)
+
+type Raw(value: str)
+
+fn main() {
+    u = User(id: 1, password_hash: Secret(value: "h"))
+    print(encode(u))
+    print(u.password_hash == u.password_hash)
+    print(u.password_hash.value)
+    print(Leak(...u))
+    print(Raw(...u.password_hash))
+    print([u].any(it == u))
+    print(new_key())
+}

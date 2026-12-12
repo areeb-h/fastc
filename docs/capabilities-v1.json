@@ -130,6 +130,8 @@
     "sc1_syntax_migration": "in_progress"
   },
   "std_modules": {
+    "auth": "experimental",
+    "crypto": "experimental",
     "http": "experimental",
     "json": "experimental",
     "net": "experimental",

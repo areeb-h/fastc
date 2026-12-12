@@ -81,6 +81,11 @@ impl Checker<'_> {
                     ok = false;
                 }
                 if let Ty::Record(other) = &v.ty {
+                    if self.is_secret_type(other.id) && !self.is_secret_type(id) {
+                        self.err(a.value.span, "a secret can't be spread into another record", "read it with `.reveal()` where it's needed");
+                        ok = false;
+                        continue;
+                    }
                     if other.id != id {
                         let from = generic::bind_args(&other.args);
                         let fields = self.types[other.id].fields().iter().map(|(n, t)| (n.clone(), generic::subst(t, &from))).collect();
@@ -352,6 +357,10 @@ impl Checker<'_> {
             Ty::Error => None,
             Ty::Record(r) => {
                 let fields = self.fields_at(r, 0);
+                if self.is_secret_type(r.id) && Some(self.current_module) != self.auth_module {
+                    self.err(span, "a secret's value is read with `.reveal()`", "so each use of it shows in the code");
+                    return None;
+                }
                 if let Some(i) = fields.iter().position(|(n, _)| n == name) {
                     return Some((i, fields[i].1.clone()));
                 }

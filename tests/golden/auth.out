@@ -1,0 +1,17 @@
+43 22 true false true
+user:42
+none none none none
+user:42 43
+a key is base64url text
+Secret(…)
+a key has at least 32 bytes, and this one has 5
+Secret(…)
+a key is base64url text
+Secret(…)
+true 6
+true false false
+false
+false false
+true true
+User(id: 1, email: "ada@x", password_hash: Secret(…))
+Secret(…) true

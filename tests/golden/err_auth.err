@@ -1,0 +1,12 @@
+error: `encode` needs `T` to be Data, and User isn't
+help: data is numbers, `bool`, `str`, and arrays, optionals, tuples, records, sum types and maps with `str` keys of those; not functions, handles or secrets
+error: Secret[str] values can't be compared with `==`
+help: `==` takes longer the more bytes match, which leaks a secret: use std.auth's `same(a.reveal(), b.reveal())`
+error: a secret's value is read with `.reveal()`
+help: so each use of it shows in the code
+error: `password_hash` of User is Secret[str], but Leak's is str
+help: convert it: `Leak(...u, password_hash: …)`
+error: a secret can't be spread into another record
+help: read it with `.reveal()` where it's needed
+error: User values can't be compared with `==`
+help: `==` takes longer the more bytes match, which leaks a secret: use std.auth's `same(a.reveal(), b.reveal())`
