@@ -1,0 +1,10 @@
+error: `parse` can fail, so it can't be passed to fn(str) -> int
+help: pass a lambda that handles the error: `x => parse(x) catch …`, or take a failing function type: `fn(…) -> … fails ParseError`
+error: `fetch` can fail with NetError, which fn(str) -> int fails ParseError doesn't list
+error: this lambda can't fail with NetError: its type lists only ParseError
+help: list it in the function type: `fails ParseError | NetError`, or handle it here with `catch`
+error: `?` can't leave a lambda
+help: handle it inside with `catch`, or give the lambda a failing function type: `fn(int) -> int fails E`
+error: `parse` can fail, so it can't be passed to argument 1 of `apply`
+error: this can fail, so its result must be handled
+help: add `?` to pass the error up, or `catch` to handle it here

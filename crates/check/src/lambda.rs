@@ -33,13 +33,13 @@ impl Checker<'_> {
                 let id = self.lookup(cx, name).unwrap();
                 cx.locals[id].used = true;
                 let ty = cx.locals[id].ty.clone();
-                let Ty::Fn(ps, r) = ty.clone() else { unreachable!() };
-                if ps != params || ret.is_some_and(|t| *t != *r) {
-                    let want = Ty::Fn(params.to_vec(), Box::new(ret.cloned().unwrap_or(*r)));
+                let Ty::Fn(_, r) = ty.clone() else { unreachable!() };
+                let want = Ty::Fn(params.to_vec(), Box::new(ret.cloned().unwrap_or(*r)));
+                if !ty.fn_fits(&want) {
                     self.err(arg.span, format!("expected {}, found {}", want.name(), ty.name()), "");
                     return None;
                 }
-                if self.specialized_param(cx, id) {
+                if ty == want && self.specialized_param(cx, id) {
                     return Some(FnArg::Param(id));
                 }
                 // A function value passed on is called through: `x => f(x)`.
@@ -86,16 +86,20 @@ impl Checker<'_> {
         let start = cx.locals.len();
         cx.scopes.push(Vec::new());
         let it = self.declare(cx, "it", arg.span, param.clone(), LocalKind::Param, false);
+        let full = ret;
+        let (ret, errs) = lambda_result(ret);
         cx.lambdas.push(start);
+        cx.lambda_errs.push(errs);
         let loops = std::mem::replace(&mut cx.loops, 0);
         let body = self.expr(cx, arg, ret);
         cx.loops = loops;
         cx.lambdas.pop();
+        cx.lambda_errs.pop();
         let used = cx.locals[it].used;
         self.pop_scope(cx);
         if !used {
             if let Ty::Fn(ps, r) = &body.ty {
-                if ps.as_slice() == std::slice::from_ref(param) && ret.is_none_or(|t| t == &**r) {
+                if ps.as_slice() == std::slice::from_ref(param) && full.is_none_or(|t| t == &**r) {
                     return Some(self.hoist(cx, body));
                 }
             }
@@ -130,7 +134,9 @@ impl Checker<'_> {
     }
 
     fn lambda_body(&mut self, cx: &mut FnCx, start: LocalId, body: &Expr, ret: Option<&Ty>) -> HExpr {
+        let (ret, errs) = lambda_result(ret);
         cx.lambdas.push(start);
+        cx.lambda_errs.push(errs);
         let loops = std::mem::replace(&mut cx.loops, 0);
         let v = self.expr(cx, body, ret);
         let v = match ret {
@@ -139,7 +145,16 @@ impl Checker<'_> {
         };
         cx.loops = loops;
         cx.lambdas.pop();
+        cx.lambda_errs.pop();
         v
+    }
+
+    /// `v`, a function value that fails with fewer errors than `want` or
+    /// none, made into a `want`: computed once, and called through.
+    pub(crate) fn widen_fn(&mut self, cx: &mut FnCx, v: HExpr, want: &Ty, span: Span) -> HExpr {
+        let FnArg::Lambda(mut l) = self.hoist(cx, v) else { unreachable!("a call through a value") };
+        l.body = passed_on(l.body);
+        HExpr { kind: HExprKind::MakeFn(Box::new(l), FnSite { span, module: self.current_module }), ty: want.clone() }
     }
 
     /// A function value where `expected` is a function type: a lambda, a
@@ -153,13 +168,7 @@ impl Checker<'_> {
             ExprKind::Name(name) => match self.lookup(cx, name) {
                 Some(id) if self.specialized_param(cx, id) => self.fn_arg(cx, e, params, Some(ret), &what),
                 Some(_) => return None,
-                None if self.fn_index.contains_key(name) => {
-                    if self.refuse_failing(name, e.span) {
-                        None
-                    } else {
-                        self.named_fn(cx, name, e.span, params, Some(ret), &what)
-                    }
-                }
+                None if self.fn_index.contains_key(name) => self.named_fn(cx, name, e.span, params, Some(ret), &what),
                 None => return None,
             },
             _ => return None,
@@ -177,19 +186,10 @@ impl Checker<'_> {
     pub(crate) fn named_fn_value(&mut self, cx: &mut FnCx, name: &str, span: Span) -> HExpr {
         let idx = self.fn_index[name];
         let params: Vec<Ty> = self.sigs[idx].params.iter().map(|(_, t)| t.clone()).collect();
-        let ret = self.sigs[idx].ret.clone();
+        // A function that can fail gives a failing function type (ADR 0054).
+        let ret = self.call_ty(idx);
         let e = Expr { kind: ExprKind::Name(name.to_string()), span };
         self.make_fn(cx, &e, &params, &ret).expect("a named function")
-    }
-
-    /// A function that can fail has no function type (ADR 0008, point 7).
-    fn refuse_failing(&mut self, name: &str, span: Span) -> bool {
-        let can_fail = self.sigs[self.fn_index[name]].errs.is_some();
-        if can_fail {
-            self.err(span, format!("`{name}` can fail, so it can't be a function value"),
-                format!("wrap it in a lambda that handles the error: `x => {name}(x) catch …`"));
-        }
-        can_fail
     }
 
     /// A named function passed as an argument: `p => f(p)`.
@@ -197,23 +197,36 @@ impl Checker<'_> {
         let idx = self.fn_index[name];
         let sig = &self.sigs[idx];
         let ps: Vec<Ty> = sig.params.iter().map(|(_, t)| t.clone()).collect();
-        let r = sig.ret.clone();
-        if sig.errs.is_some() {
-            self.err(span, format!("`{name}` can fail, so it can't be passed to {what}"), "pass a lambda that handles the error: `x => f(x) catch …`");
-            return None;
+        let errs = sig.errs.clone();
+        let full = self.call_ty(idx);
+        let (want_ok, want_errs) = lambda_result(ret);
+        if let Some(errs) = &errs {
+            match &want_errs {
+                None => {
+                    self.err(span, format!("`{name}` can fail, so it can't be passed to {what}"),
+                        format!("pass a lambda that handles the error: `x => {name}(x) catch …`, or take a failing function type: `fn(…) -> … fails {}`", Ty::Errs(errs.clone()).name()));
+                    return None;
+                }
+                Some(listed) if !errs.iter().all(|e| listed.contains(e)) => {
+                    let extra: Vec<Ty> = errs.iter().filter(|e| !listed.contains(e)).cloned().collect();
+                    self.err(span, format!("`{name}` can fail with {}, which {what} doesn't list", Ty::Errs(extra).name()), "");
+                    return None;
+                }
+                Some(_) => {}
+            }
         }
         if ps.iter().any(|t| matches!(t, Ty::Fn(..))) {
             self.err(span, format!("`{name}` takes a function, so it can't be passed as one"), "");
             return None;
         }
-        if ps != params || ret.is_some_and(|t| *t != r) {
-            let want = Ty::Fn(params.to_vec(), Box::new(ret.cloned().unwrap_or_else(|| r.clone())));
-            self.err(span, format!("expected {}, found `{name}`: {}", want.name(), Ty::Fn(ps, Box::new(r)).name()), "");
+        if ps != params || want_ok.is_some_and(|t| *t != self.sigs[idx].ret) {
+            let want = Ty::Fn(params.to_vec(), Box::new(ret.cloned().unwrap_or_else(|| full.clone())));
+            self.err(span, format!("expected {}, found `{name}`: {}", want.name(), Ty::Fn(ps, Box::new(full)).name()), "");
             return None;
         }
         let ids: Vec<LocalId> = params.iter().map(|t| self.hidden(cx, "arg", t.clone())).collect();
         let args = ids.iter().zip(params).map(|(&id, t)| HExpr { kind: HExprKind::Local(id), ty: t.clone() }).collect();
-        let body = HExpr { kind: HExprKind::Call(idx, args), ty: r };
+        let body = passed_on(HExpr { kind: HExprKind::Call(idx, args), ty: full });
         Some(FnArg::Lambda(HLambda { params: ids, body }))
     }
 
@@ -233,9 +246,13 @@ impl Checker<'_> {
 
     /// An argument for parameter type `p` of a user function.
     pub(crate) fn arg_for(&mut self, cx: &mut FnCx, a: &Expr, p: &Ty, what: impl Fn() -> String) -> HExpr {
-        let Ty::Fn(ps, r) = p else {
-            let v = self.expr(cx, a, Some(p));
-            return self.fit(v, p, a.span, what);
+        // A failing function type is passed as a value (ADR 0054).
+        let (ps, r) = match p {
+            Ty::Fn(ps, r) if p.is_specialized_fn() => (ps, r),
+            _ => {
+                let v = self.expr(cx, a, Some(p));
+                return self.fit(v, p, a.span, what);
+            }
         };
         match self.fn_arg(cx, a, ps, Some(r), &what()) {
             Some(FnArg::Lambda(l)) => HExpr { kind: HExprKind::Lambda(Box::new(l)), ty: p.clone() },
@@ -266,7 +283,7 @@ impl Checker<'_> {
     /// locals. Every other function-typed local holds a function value
     /// (ADR 0008).
     pub(crate) fn specialized_param(&self, cx: &FnCx, id: LocalId) -> bool {
-        id < self.sigs[cx.index].params.len() && matches!(cx.locals[id].ty, Ty::Fn(..))
+        id < self.sigs[cx.index].params.len() && cx.locals[id].ty.is_specialized_fn()
     }
 
     /// `f(args)` where `f` is a function value; `what` names it for errors.
@@ -339,6 +356,24 @@ impl Checker<'_> {
             Each::Find => Ty::Opt(Box::new(elem.clone())),
         };
         (HExprKind::Each { op, arr: Box::new(arr), init: init.map(Box::new), lambda: Box::new(lambda) }, ty)
+    }
+}
+
+/// For a lambda made for function type result `ret`: the value its body
+/// gives, and the errors it may fail with when `ret` is a failing result.
+fn lambda_result(ret: Option<&Ty>) -> (Option<&Ty>, Option<Vec<Ty>>) {
+    match ret {
+        Some(Ty::Fail(ok, errs)) => (Some(&**ok), Some(errs.clone())),
+        other => (other, None),
+    }
+}
+
+/// A call's result as a failing lambda's body: its errors are passed on,
+/// as `?` does, to the dispatch function the lambda becomes part of.
+fn passed_on(body: HExpr) -> HExpr {
+    match &body.ty {
+        Ty::Fail(ok, _) => HExpr { ty: (**ok).clone(), kind: HExprKind::Try(Box::new(body)) },
+        _ => body,
     }
 }
 

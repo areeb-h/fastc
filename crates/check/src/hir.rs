@@ -115,6 +115,27 @@ impl Ty {
             _ => false,
         }
     }
+    /// A function type whose arguments are specialized at each call (ADR
+    /// 0007). A failing one is passed as a value instead, so a `?` in a
+    /// lambda passed to it leaves the lambda, not the function called.
+    pub fn is_specialized_fn(&self) -> bool {
+        matches!(self, Ty::Fn(_, r) if !matches!(**r, Ty::Fail(..)))
+    }
+
+    /// Whether a function value of type `self` can be used as `to`: the
+    /// same parameters and result, failing with no error `to` doesn't list.
+    pub fn fn_fits(&self, to: &Ty) -> bool {
+        let (Ty::Fn(ps, r), Ty::Fn(qs, want)) = (self, to) else { return false };
+        if ps != qs {
+            return false;
+        }
+        match (&**r, &**want) {
+            (Ty::Fail(ok, es), Ty::Fail(wok, wes)) => ok == wok && es.iter().all(|e| wes.contains(e)),
+            (ok, Ty::Fail(wok, _)) => ok == &**wok,
+            (a, b) => a == b,
+        }
+    }
+
     pub fn name(&self) -> String {
         match self {
             Ty::Int => "int".into(),
@@ -132,6 +153,8 @@ impl Ty {
             Ty::Fail(ok, errs) if **ok == Ty::Unit => format!("fails {}", Ty::Errs(errs.clone()).name()),
             Ty::Fail(ok, errs) => format!("{} fails {}", ok.name(), Ty::Errs(errs.clone()).name()),
             Ty::Fn(ps, r) if **r == Ty::Unit => format!("fn({})", ps.iter().map(|t| t.name()).collect::<Vec<_>>().join(", ")),
+            Ty::Fn(ps, r) if matches!(&**r, Ty::Fail(ok, _) if **ok == Ty::Unit) =>
+                format!("fn({}) {}", ps.iter().map(|t| t.name()).collect::<Vec<_>>().join(", "), r.name()),
             Ty::Fn(ps, r) => format!("fn({}) -> {}", ps.iter().map(|t| t.name()).collect::<Vec<_>>().join(", "), r.name()),
             Ty::Error => "?".into(),
         }
@@ -334,7 +357,7 @@ impl HFn {
     /// copy's own parameters may still be function values it captured
     /// (ADR 0008), which are passed like any other value.
     pub fn is_generic(&self) -> bool {
-        self.instance == 0 && self.params.iter().any(|&p| matches!(self.locals[p].ty, Ty::Fn(..)))
+        self.instance == 0 && self.params.iter().any(|&p| self.locals[p].ty.is_specialized_fn())
     }
 }
 

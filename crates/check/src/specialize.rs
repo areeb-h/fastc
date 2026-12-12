@@ -112,7 +112,7 @@ impl Spec {
                 for a in std::mem::take(args) {
                     match a.kind {
                         HExprKind::Lambda(l) => bounds.push(bind(&l, &self.fns[i].locals)),
-                        HExprKind::Local(f) if matches!(a.ty, Ty::Fn(..)) => bounds.push(env[&f].clone()),
+                        HExprKind::Local(f) if a.ty.is_specialized_fn() => bounds.push(env[&f].clone()),
                         _ => plain.push(a),
                     }
                 }
@@ -145,7 +145,7 @@ impl Spec {
         let mut extra: Vec<LocalId> = Vec::new();
         let mut next = bounds.iter();
         for &p in &f.params {
-            if !matches!(f.locals[p].ty, Ty::Fn(..)) {
+            if !f.locals[p].ty.is_specialized_fn() {
                 params.push(p);
                 continue;
             }

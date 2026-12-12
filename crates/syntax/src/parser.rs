@@ -442,7 +442,21 @@ impl Parser {
             }
             self.expect_sym(Sym::RParen, "to close the parameter types")?;
             let ret = if self.eat_sym(Sym::Arrow) { Some(Box::new(self.type_expr()?)) } else { None };
-            return Ok(TypeExpr::Fn(params, ret, start.to(self.prev_span())));
+            // `fails E | F` on the same line belongs to this type (ADR 0054).
+            let mut errs = Vec::new();
+            if matches!(self.peek(), Tok::Ident(n) if n == "fails") {
+                let at = self.bump().span;
+                if !matches!(self.peek(), Tok::Ident(_)) {
+                    return self.error(at, "a function type lists the errors it can fail with", "like `fn(str) -> int fails ParseError`");
+                }
+                loop {
+                    errs.push(self.type_expr()?);
+                    if !self.eat_sym(Sym::Bar) {
+                        break;
+                    }
+                }
+            }
+            return Ok(TypeExpr::Fn(params, ret, errs, start.to(self.prev_span())));
         }
         if self.is_sym(Sym::LParen) {
             let start = self.bump().span;

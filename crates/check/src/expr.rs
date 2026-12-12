@@ -42,6 +42,16 @@ impl Checker<'_> {
                 return v;
             }
         }
+        if let Some(want @ Ty::Fn(..)) = expected {
+            // A function value that fails with fewer errors, or none, is
+            // used as the failing type expected (ADR 0054).
+            let v = self.expr_unhoisted_plain(cx, e, expected);
+            return if v.ty != *want && v.ty.fn_fits(want) { self.widen_fn(cx, v, want, e.span) } else { v };
+        }
+        self.expr_unhoisted_plain(cx, e, expected)
+    }
+
+    fn expr_unhoisted_plain(&mut self, cx: &mut FnCx, e: &Expr, expected: Option<&Ty>) -> HExpr {
         let (kind, ty) = match &e.kind {
             ExprKind::Int(v) => self.int_literal(*v, expected, e.span),
             ExprKind::Float(v) => (HExprKind::Float(*v), Ty::Float),
@@ -59,8 +69,8 @@ impl Checker<'_> {
                     (HExprKind::Int(0), Ty::Error)
                 }
             },
-            ExprKind::Try(_) if !cx.lambdas.is_empty() => {
-                self.err(e.span, "`?` can't leave a lambda", "handle it inside with `catch`, or write a named function");
+            ExprKind::Try(_) if !cx.lambdas.is_empty() && cx.failing_lambda().is_none() => {
+                self.err(e.span, "`?` can't leave a lambda", "handle it inside with `catch`, or give the lambda a failing function type: `fn(int) -> int fails E`");
                 (HExprKind::Int(0), Ty::Error)
             }
             ExprKind::Try(inner) => self.try_expr(cx, inner, e.span),

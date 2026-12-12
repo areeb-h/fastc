@@ -153,6 +153,8 @@ fn forwards(l: &HLambda, dispatch: usize, locals: &[Local], ty: &Ty) -> Option<L
                 }
                 body = inner;
             }
+            // `x => f(x)?` with `f` failing as the lambda's type does.
+            HExprKind::Try(inner) => body = inner,
             HExprKind::Call(target, args) if *target == dispatch => {
                 let (callee, args) = args.split_first()?;
                 let HExprKind::Local(f) = callee.kind else { return None };
@@ -234,6 +236,12 @@ pub fn is_dispatch(prog: &HProgram, f: &HFn) -> bool {
 /// with what it reads bound from the variant's fields.
 fn dispatch(name: &str, t: &FnType) -> HFn {
     let Ty::Fn(ps, r) = &t.ty else { unreachable!("a function type") };
+    // A failing function type's dispatch fails with its errors (ADR 0054);
+    // each lambda's body gives the ok value and passes its errors on.
+    let (r, errs) = match &**r {
+        Ty::Fail(ok, errs) => (ok, Some(errs.clone())),
+        _ => (r, None),
+    };
     let mut locals = vec![Local { name: "f".into(), ty: t.ty.clone(), kind: LocalKind::Param, mutable: false }];
     locals.extend(ps.iter().map(|p| Local { name: "arg".into(), ty: p.clone(), kind: LocalKind::Param, mutable: false }));
     let params: Vec<LocalId> = (0..locals.len()).collect();
@@ -263,7 +271,7 @@ fn dispatch(name: &str, t: &FnType) -> HFn {
         instance: 0,
         params,
         ret: (**r).clone(),
-        errs: None,
+        errs,
         locals,
         body: HBlock { stmts: vec![HStmt { kind: stmt, line: 0 }], end_line: 0 },
         line: 0,

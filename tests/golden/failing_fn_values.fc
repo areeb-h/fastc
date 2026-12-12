@@ -1,0 +1,52 @@
+# Function types that fail (ADR 0054): stored handlers, a table of them,
+# lambdas using `?`, a function that can't fail in a failing slot, and a
+# failing function as a parameter.
+type ParseError(text: str)
+type NetError = Timeout | Refused
+
+type Route(path: str, handler: fn(str) -> int fails ParseError)
+
+fn parse(s: str) -> int fails ParseError = s.to_int() catch fail ParseError(s)
+
+fn double(s: str) -> int = s.count() * 2
+
+fn flaky(n: int) -> str fails NetError {
+    if n < 2 {
+        fail Timeout
+    }
+    "ok after {n}"
+}
+
+fn retry(times: int, attempt: fn(int) -> str fails NetError) -> str fails NetError {
+    for i in 0..times {
+        s = attempt(i) catch continue
+        return s
+    }
+    attempt(times)?
+}
+
+fn run(routes: [Route], path: str, arg: str) -> int fails ParseError {
+    for r in routes {
+        if r.path == path {
+            return r.handler(arg)?
+        }
+    }
+    0
+}
+
+fn main() {
+    routes = [
+        Route("/parse", parse),
+        Route("/double", double),
+        Route("/plus", s => parse(s)? + 1),
+    ]
+    print(run(routes, "/parse", "41") catch -1)
+    print(run(routes, "/plus", "41") catch -1)
+    print(run(routes, "/double", "abc") catch -1)
+    print(run(routes, "/parse", "abc") catch e => e.text.count())
+    f: fn(str) -> int fails ParseError = parse
+    print(f("7") catch 0, f("x") catch 0)
+    print(retry(5, flaky) catch "gave up")
+    print(retry(1, flaky) catch e => "gave up: {e}")
+    print(retry(3, n => if n == 2 then "lambda {n}" else flaky(0)?) catch "no")
+}

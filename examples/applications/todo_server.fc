@@ -66,30 +66,48 @@ fn app(db: Db, r: Request) -> Response = route(db, r) catch e => match e {
     _ => text(500, "{e}")
 }
 
-fn route(db: Db, r: Request) -> Response fails SqlError {
-    parts = r.path.split("/")
-    if parts.count() < 2 or parts[1] != "todos" {
-        return text(404, "try /todos")
+# Each route: a method, a path shape where `:id` stands for a number,
+# and a handler that can fail with SqlError (ADR 0054).
+type Route(method: str, shape: str, handler: fn(Db, Request, int) -> Response fails SqlError)
+
+fn routes() -> [Route] = [
+    Route("GET", "/todos", (db, _r, _id) => list(db)?),
+    Route("POST", "/todos", (db, r, _id) => create(db, r.body)?),
+    Route("GET", "/todos/:id", (db, _r, id) => show(db, id)?),
+    Route("PUT", "/todos/:id/done", (db, _r, id) => change(db, "UPDATE todos SET done = 1 WHERE id = ?", id)?),
+    Route("DELETE", "/todos/:id", (db, _r, id) => change(db, "DELETE FROM todos WHERE id = ?", id)?),
+]
+
+# The `:id` when `parts` fit `shape` (0 if it has none), or none.
+fn fit(shape: str, parts: [str]) -> int? {
+    want = shape.split("/")
+    if want.count() != parts.count() {
+        return none
     }
-    if parts.count() == 2 {
-        return match r.method {
-            "GET" => list(db)?
-            "POST" => create(db, r.body)?
-            _ => text(405, "use GET or POST")
+    mut id = 0
+    for (i, w) in want.enumerate() {
+        if w == ":id" {
+            id = parts[i].to_int() catch return none
+        } else if w != parts[i] {
+            return none
         }
     }
-    id = parts[2].to_int() catch return text(404, "no todo {parts[2]}")
-    if parts.count() == 4 and parts[3] == "done" and r.method == "PUT" {
-        return change(db, "UPDATE todos SET done = 1 WHERE id = ?", id)?
+    id
+}
+
+# 404 when no route has this path, 405 when one does but not this method.
+fn route(db: Db, r: Request) -> Response fails SqlError {
+    parts = r.path.split("/")
+    mut path_found = false
+    for rt in routes() {
+        if let id = fit(rt.shape, parts) {
+            if rt.method == r.method {
+                return rt.handler(db, r, id)?
+            }
+            path_found = true
+        }
     }
-    if parts.count() != 3 {
-        return text(404, "try /todos/{id}")
-    }
-    match r.method {
-        "GET" => show(db, id)?
-        "DELETE" => change(db, "DELETE FROM todos WHERE id = ?", id)?
-        _ => text(405, "use GET or DELETE")
-    }
+    if path_found then text(405, "method not allowed") else text(404, "no such route")
 }
 
 # Creates the table once, before the workers start. WAL mode lets

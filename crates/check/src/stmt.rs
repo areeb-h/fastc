@@ -92,8 +92,8 @@ impl Checker<'_> {
             }
             StmtKind::For { pat, iter, body } => self.for_stmt(cx, pat, iter, body, line)?,
             StmtKind::Destructure { pat, value } => self.destructure(cx, pat, value, line)?,
-            StmtKind::Fail(_) if !cx.lambdas.is_empty() => {
-                self.err(s.span, "`fail` can't leave a lambda", "write a named function with a `fails` contract");
+            StmtKind::Fail(_) if !cx.lambdas.is_empty() && cx.failing_lambda().is_none() => {
+                self.err(s.span, "`fail` can't leave a lambda", "give it a failing function type, like `fn(int) -> int fails E`, or write a named function");
                 return None;
             }
             StmtKind::Fail(value) => self.failed(cx, value),

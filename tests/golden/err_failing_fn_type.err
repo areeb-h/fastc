@@ -1,0 +1,2 @@
+error: a function type lists the errors it can fail with
+help: like `fn(str) -> int fails ParseError`

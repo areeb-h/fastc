@@ -36,7 +36,7 @@ pub(super) fn verify(program: &Program) -> Result<(), Span> {
                 TypeExpr::Array(t, _) | TypeExpr::Opt(t, _) => push(Node::Ty(t)),
                 TypeExpr::Tuple(ts, _) => for t in ts { push(Node::Ty(t)); },
                 TypeExpr::Map(k,v,_) => { push(Node::Ty(k)); push(Node::Ty(v)); },
-                TypeExpr::Fn(ps,r,_) => { for t in ps { push(Node::Ty(t)); } if let Some(t)=r { push(Node::Ty(t)); } },
+                TypeExpr::Fn(ps,r,es,_) => { for t in ps.iter().chain(es) { push(Node::Ty(t)); } if let Some(t)=r { push(Node::Ty(t)); } },
             },
             Node::Pat(p) => match &p.kind {
                 PatKind::Variant { fields, .. } => for f in fields { if let Some(p)=&f.pat { push(Node::Pat(p)); } },

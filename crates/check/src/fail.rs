@@ -39,6 +39,17 @@ impl Checker<'_> {
     /// Lets the current function fail with `err`: already declared, or
     /// added to an inferred set. Reports why not otherwise.
     fn allow_error(&mut self, cx: &FnCx, err: &Ty, span: Span) -> bool {
+        if let Some(errs) = cx.failing_lambda() {
+            if errs.contains(err) {
+                return true;
+            }
+            let mut all = errs.clone();
+            all.push(err.clone());
+            all.sort_by_key(type_id);
+            self.err(span, format!("this lambda can't fail with {}: its type lists only {}", err.name(), Ty::Errs(errs.clone()).name()),
+                format!("list it in the function type: `fails {}`, or handle it here with `catch`", Ty::Errs(all).name()));
+            return false;
+        }
         let sig = &mut self.sigs[cx.index];
         let fname = &self.fn_names[cx.index];
         match &mut sig.errs {
@@ -114,6 +125,10 @@ impl Checker<'_> {
         let fname = self.fn_names[cx.index].clone();
         let ty = match &v.ty {
             Ty::Error => return (HExprKind::Int(0), Ty::Error),
+            Ty::Opt(_) if !cx.lambdas.is_empty() => {
+                self.err(span, "`?` on an optional can't leave a lambda", "handle `none` here with `catch`");
+                return (HExprKind::Int(0), Ty::Error);
+            }
             Ty::Opt(t) => {
                 if !matches!(cx.ret, Ty::Opt(_)) {
                     let help = if self.sigs[cx.index].errs.is_some() {

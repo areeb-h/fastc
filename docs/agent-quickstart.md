@@ -107,8 +107,11 @@ Expected output:
 A lambda or a function's name becomes a value where that type is expected; `f = double` also works.
 Lambdas read the variables around them. Call a value through a name or a field: `f(x)`, `r.handler(x)`;
 bind anything else first. Function values print as their type and can't be compared or used as map
-keys. Refused for now: functions that can fail, a module's function as a value (`x => m.f(x)` instead),
-and a function holding another of its own type, like `x => f(x) + 1` with `f: fn(int) -> int`.
+keys. A function type can fail: `fn(str) -> int fails ParseError` (experimental, ADR 0054). Failing
+functions fit it, and so do functions failing with fewer errors or none; a lambda made for it may use `?`
+and `fail`. Calls through it need `?` or `catch`, like direct calls. Refused for now: a module's function
+as a value (`x => m.f(x)` instead), and a function holding another of its own type, like
+`x => f(x) + 1` with `f: fn(int) -> int`.
 
 ### Tests (experimental)
 ```fastc

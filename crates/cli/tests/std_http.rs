@@ -163,5 +163,6 @@ fn the_todo_server_example_creates_lists_updates_and_deletes() {
     assert_eq!(curl(&["-X", "DELETE", "-w", " %{http_code}", &format!("{todos}/2")]).unwrap(), "no todo 2 404");
     assert_eq!(curl(&[&todos]).unwrap(), r#"[{"id": 1, "title": "buy \"milk\"", "done": true}]"#);
     assert_eq!(curl(&[&format!("{todos}/1")]).unwrap(), r#"{"id": 1, "title": "buy \"milk\"", "done": true}"#);
-    assert_eq!(curl(&["-w", " %{http_code}", &format!("{todos}/x")]).unwrap(), "no todo x 404");
+    assert_eq!(curl(&["-w", " %{http_code}", &format!("{todos}/x")]).unwrap(), "no such route 404");
+    assert_eq!(curl(&["-X", "PATCH", "-w", " %{http_code}", &todos]).unwrap(), "method not allowed 405");
 }

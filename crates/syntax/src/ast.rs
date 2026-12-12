@@ -167,13 +167,15 @@ pub enum TypeExpr {
     /// `{K: V}`
     Map(Box<TypeExpr>, Box<TypeExpr>, Span),
     /// `fn(A, B) -> R`, or `fn(A)` for one that returns nothing.
-    Fn(Vec<TypeExpr>, Option<Box<TypeExpr>>, Span),
+    /// `fn(A) -> R fails E | F`: parameters, result, and the errors it can
+    /// fail with, none when it can't fail (ADR 0054).
+    Fn(Vec<TypeExpr>, Option<Box<TypeExpr>>, Vec<TypeExpr>, Span),
 }
 
 impl TypeExpr {
     pub fn span(&self) -> Span {
         match self {
-            TypeExpr::Name(_, s) | TypeExpr::Array(_, s) | TypeExpr::Opt(_, s) | TypeExpr::Tuple(_, s) | TypeExpr::Map(_, _, s) | TypeExpr::Fn(_, _, s) => *s,
+            TypeExpr::Name(_, s) | TypeExpr::Array(_, s) | TypeExpr::Opt(_, s) | TypeExpr::Tuple(_, s) | TypeExpr::Map(_, _, s) | TypeExpr::Fn(_, _, _, s) => *s,
         }
     }
 }

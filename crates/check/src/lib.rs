@@ -280,9 +280,19 @@ struct FnCx {
     loops: usize,
     /// For each lambda being checked, inside out: its first local.
     lambdas: Vec<LocalId>,
+    /// Beside `lambdas`: the errors each may fail with, when it was made
+    /// for a failing function type (ADR 0054).
+    lambda_errs: Vec<Option<Vec<Ty>>>,
     /// Function values computed once before the expression being checked,
     /// for the calls through them passed to a function parameter.
     hoisted: Vec<(LocalId, HExpr)>,
+}
+
+impl FnCx {
+    /// The errors the innermost lambda may fail with, when it may fail.
+    fn failing_lambda(&self) -> Option<&Vec<Ty>> {
+        self.lambda_errs.last().and_then(|e| e.as_ref())
+    }
 }
 
 use fastc_syntax::module_symbols::BUILTIN_FUNCTIONS as BUILTIN_FNS;
@@ -365,10 +375,14 @@ impl<'a> Checker<'a> {
     /// A parameter's type, which can be a function's: `fn(int) -> int`.
     fn resolve_type(&mut self, t: &TypeExpr) -> Ty {
         match t {
-            TypeExpr::Fn(params, ret, _) => {
+            TypeExpr::Fn(params, ret, errs, span) => {
                 let ps = params.iter().map(|p| self.resolve_type(p)).collect();
                 let r = ret.as_ref().map(|r| self.resolve_type(r)).unwrap_or(Ty::Unit);
-                Ty::Fn(ps, Box::new(r))
+                if errs.is_empty() {
+                    return Ty::Fn(ps, Box::new(r));
+                }
+                let errs = self.error_set(&ast::Fails { errs: errs.clone(), span: *span }, &r);
+                Ty::Fn(ps, Box::new(Ty::Fail(Box::new(r), errs)))
             }
             TypeExpr::Array(inner, _) => Ty::Array(Box::new(self.resolve_type(inner))),
             TypeExpr::Map(k, v, _) => {
@@ -431,7 +445,7 @@ impl<'a> Checker<'a> {
     fn function(&mut self, f: &ast::FnDecl, index: usize) -> HFn {
         let ret = self.sigs[index].ret.clone();
         let fails = self.sigs[index].errs.is_some();
-        let mut cx = FnCx { locals: Vec::new(), scopes: vec![Vec::new()], index, ret: ret.clone(), loops: 0, lambdas: Vec::new(), hoisted: Vec::new() };
+        let mut cx = FnCx { locals: Vec::new(), scopes: vec![Vec::new()], index, ret: ret.clone(), loops: 0, lambdas: Vec::new(), lambda_errs: Vec::new(), hoisted: Vec::new() };
         let mut params = Vec::new();
         for (p, (_, ty)) in f.params.iter().zip(self.sigs[index].params.clone()) {
             let id = self.declare(&mut cx, &p.name, p.span, ty, LocalKind::Param, false);

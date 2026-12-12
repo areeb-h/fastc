@@ -58,6 +58,7 @@ a given function type.
      `-> R fails E` can't become a value; a handler reports failure in its
      result, as `std.http` handlers do. Failing function types are a later
      ADR, because `?` through a stored call must name its error types.
+     (ADR 0054 added them on 2026-12-12.)
    - A function the checker infers may suspend (concurrency contract) can't
      become a value, with an error naming the function, until the
      suspension model says how a call through a tag suspends.

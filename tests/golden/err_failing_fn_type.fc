@@ -1,0 +1,5 @@
+type E(m: str)
+
+fn main() {
+    f: fn() -> int fails = () => 1
+}

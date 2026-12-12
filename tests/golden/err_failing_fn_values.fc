@@ -1,0 +1,24 @@
+type ParseError(text: str)
+type NetError = Timeout | Refused
+
+fn parse(s: str) -> int fails ParseError = s.to_int() catch fail ParseError(s)
+
+fn fetch(s: str) -> int fails NetError {
+    if s == "" {
+        fail Timeout
+    }
+    1
+}
+
+fn apply(f: fn(str) -> int, s: str) -> int = f(s)
+
+fn main() {
+    a: fn(str) -> int = parse
+    b: fn(str) -> int fails ParseError = fetch
+    c: fn(str) -> int fails ParseError = s => fetch(s)?
+    d: fn(str) -> int = s => parse(s)?
+    print(apply(parse, "1"))
+    e: fn(str) -> int fails ParseError = parse
+    e("1")
+    print(a("1"), b("1") catch 0, c("1") catch 0, d("1"))
+}

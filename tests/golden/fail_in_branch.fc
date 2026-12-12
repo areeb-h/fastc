@@ -1,0 +1,16 @@
+# A `?` failing in one branch of an `if` expression releases only that
+# branch's temporaries, never the other branch's.
+type NetError = Timeout | Refused
+
+fn flaky(n: int) -> str fails NetError {
+    if n < 2 {
+        fail Timeout
+    }
+    "ok after {n}"
+}
+
+fn g(n: int) -> str fails NetError = if n == 2 then "lambda {n}" else flaky(0)?
+
+fn main() {
+    print(g(2) catch "no", g(1) catch "no")
+}

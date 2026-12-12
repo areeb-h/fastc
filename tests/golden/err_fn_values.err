@@ -1,8 +1,8 @@
 error: fn(int) -> int values can't be compared
 help: two functions have no meaningful equality (ADR 0008)
 error: fn(int) -> int can't be a map key: fn(int) -> int has no hash
-error: `parse` can fail, so it can't be a function value
-help: wrap it in a lambda that handles the error: `x => parse(x) catch …`
+error: `parse` can fail, so it can't be passed to fn(str) -> int
+help: pass a lambda that handles the error: `x => parse(x) catch …`, or take a failing function type: `fn(…) -> … fails Empty`
 error: expected int, found a lambda
 error: `.handler` takes 1 argument(s), but 2 were given
 error: `f` takes 1 argument(s), but 0 were given

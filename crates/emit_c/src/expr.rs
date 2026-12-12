@@ -207,6 +207,10 @@ impl Gen<'_> {
             g.nonneg.truncate(mark);
             (v, g.frames.last().unwrap().is_empty())
         });
+        // The else branch can't see the then branch's temporaries: a
+        // failure in it must not release them.
+        self.indent -= 1;
+        let frame_a = self.frames.pop().unwrap();
         let (code_b, (vb, simple_b)) = self.capture(|g| {
             g.indent += 1;
             g.begin_frame();
@@ -215,10 +219,9 @@ impl Gen<'_> {
             g.nonneg.truncate(mark);
             (v, g.frames.last().unwrap().is_empty())
         });
-        // capture() left both frames pushed and indent raised twice
-        self.indent -= 2;
+        // capture() left the else frame pushed and indent raised
+        self.indent -= 1;
         let frame_b = self.frames.pop().unwrap();
-        let frame_a = self.frames.pop().unwrap();
         if *ty != Ty::Unit && !ty.needs_drop() && simple_a && simple_b && code_a.is_empty() && code_b.is_empty() {
             return V::plain(format!("({} ? {} : {})", cv.c, va.c, vb.c));
         }

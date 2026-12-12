@@ -53,7 +53,7 @@ fn retry(times: int, attempt: fn() -> str fails NetError) -> str fails NetError 
 
 ```fastc
 routes = [
-    Route("GET", "/todos", (db, _r) => list(db)),
+    Route("GET", "/todos", (db, _r) => list(db)?),
     Route("GET", "/todos/{id}", show_route),
 ]
 ```
@@ -94,6 +94,33 @@ Exit checks:
   expected; a function failing with an unlisted error; a failing lambda
   with no failing type expected; an unhandled call through a value;
 - `examples/applications/todo_server.fc` routes through a table of
+  failing handlers.
+
+## Implementation status
+
+Implemented 2026-12-12, experimental (`failing_function_values` in
+`docs/capabilities-v1.json`):
+
+- `fn(A) -> R fails E | F` parses, on one line, after the result. The
+  errors are written out; a bare `fails` in a function type is an error.
+- A failing function type is a function type whose result is the
+  checker's failure result, so a call through one is handled exactly
+  like a direct call, by `?` or `catch`.
+- A lambda made for one may use `?` and `fail`, reporting to the
+  lambda's own error list. As in section 2's example, a lambda passing a
+  call's errors on writes `?`: `(db, _r) => list(db)?`. A lambda's errors
+  are checked against the type, not inferred into it.
+- A parameter of failing function type is passed as a value, not
+  specialized per call (ADR 0007), so a `?` inside a lambda leaves the
+  lambda and never the function it was passed to.
+- The dispatch function generated for a failing type fails with its
+  errors; values failing with fewer errors, or none, are widened to it.
+- Fixed on the way: a `?` failing in one branch of an `if` expression
+  released temporaries of the other branch, which C rejected. Golden
+  `fail_in_branch`.
+- Goldens `failing_fn_values`, `err_failing_fn_values`,
+  `err_failing_fn_type`; `err_fn_values` updated for the new message.
+  `examples/applications/todo_server.fc` routes through a table of
   failing handlers.
 
 ## Rejected alternatives

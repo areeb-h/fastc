@@ -106,6 +106,7 @@
     "named_records": "supported",
     "collection_pipelines": "supported",
     "function_values": "experimental",
+    "failing_function_values": "experimental",
     "array_slices": "supported",
     "local_modules": "supported",
     "c_interop": "in_progress",
