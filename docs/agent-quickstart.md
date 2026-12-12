@@ -223,7 +223,8 @@ A handler takes the state first; each other parameter comes from the path (named
 a `Cookie` or the `Request`, each checked when compiled. It returns a `Response`, or nothing (204).
 A table's type lists every error its routes can fail with. Serve with `serve(routes: …, state: () =>
 open_db()?, errors: respond, port: 8080)`; `.mount("/p")`, `.through(guard)` and `[a, b].flatten()`
-combine tables. Not yet: JSON bodies and data responses (ADR 0056), and duplicate checks.
+combine tables; a method and path routed twice, or two patterns matching the same paths, is an error
+when compiled. Not yet: JSON bodies and data responses (ADR 0056).
 
 ### Function values (experimental)
 ```fastc

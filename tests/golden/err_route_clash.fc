@@ -1,0 +1,20 @@
+import std.http.{get, post, handle, text, problem, Request, Response, Route}
+import modlib.task_routes.{Db, Missing}
+import modlib.task_routes
+
+fn list(db: Db) -> Response = text(200, "all")
+
+fn other(db: Db, task: int) -> Response = text(200, "{task}")
+
+fn mine() -> [Route[Db, Missing]] = [
+    get("/tasks", list),
+    get("/tasks/{task}", other),
+    post("/tasks", list),
+    get("/tasks", list),
+]
+
+fn main() {
+    table = [mine(), task_routes.routes().mount("/tasks")].flatten()
+    r = Request(method: "GET", path: "/tasks/new", query: "", headers: [], body: [])
+    print(handle(table, Db(name: "x"), e => problem(404, "no task {e.id}"), r).status)
+}

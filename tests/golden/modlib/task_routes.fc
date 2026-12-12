@@ -1,0 +1,10 @@
+import std.http.{get, text, Response, Route}
+
+export type Db(name: str)
+export type Missing(id: int)
+
+export fn show(db: Db, id: int) -> Response = text(200, "{id}")
+
+fn fresh(db: Db) -> Response = text(200, "new")
+
+export fn routes() -> [Route[Db, Missing]] = [get("/{id}", show), get("/new", fresh)]

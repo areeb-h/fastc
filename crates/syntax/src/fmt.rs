@@ -122,6 +122,8 @@ fn indent(src: &str) -> String {
 
  // Wrap only single-line square-bracket groups with multiple elements.
  // Nested groups are kept intact; comments and raw strings are never rewritten.
+ // Brackets attached to a name, as type arguments (`Route[Db, E]`) and
+ // type parameters (`fn f[T, U]`) are, never wrap.
 fn wrap_lists(src: &str) -> String {
     let (tokens, errors) = lex(src, 0);
     if !errors.is_empty() { return src.to_owned(); }
@@ -131,7 +133,9 @@ fn wrap_lists(src: &str) -> String {
     for (i, token) in tokens.iter().enumerate() {
         match token.tok {
             Tok::Sym(sym @ (Sym::LParen | Sym::LBracket | Sym::LBrace)) => {
-                stack.push((sym, i, Vec::new()));
+                let attached = sym == Sym::LBracket && i > 0
+                    && matches!(tokens[i - 1].tok, Tok::Ident(_)) && tokens[i - 1].span.end == token.span.start;
+                stack.push((if attached { Sym::LParen } else { sym }, i, Vec::new()));
             }
             Tok::Sym(Sym::Comma) => {
                 if let Some((Sym::LBracket, _, commas)) = stack.last_mut() {
@@ -255,6 +259,12 @@ mod spacing_tests {
         assert!(formatted.contains("xs = [\n        \""));
         assert!(formatted.contains("\n    ]"));
         assert_eq!(format(&formatted), formatted);
+    }
+
+    #[test]
+    fn keeps_type_arguments_together() {
+        let source = format!("fn ask(routes: [Route[Db, Missing | Unauthorized]], {}: str, q: str = \"\") {{\n}}\n", "p".repeat(60));
+        assert_eq!(format(&source), source);
     }
 
     #[test]

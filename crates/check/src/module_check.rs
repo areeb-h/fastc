@@ -196,6 +196,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
             0
         }
     };
+    c.check_route_tables(&fns);
     c.name_overloads(&mut fns);
     if c.diags.is_empty() {
         // Unique internal names for native emission; call indices remain unchanged.

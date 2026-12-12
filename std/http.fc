@@ -710,9 +710,19 @@ fn json_string(s: str) -> str {
 
 # RFC 9457 problem details.
 export fn problem(status: int, title: str, detail: str = "") -> Response {
-    d = if detail == "" then "" else ",\"detail\":{json_string(detail)}"
-    body = "{{\"type\":\"about:blank\",\"title\":{json_string(title)},\"status\":{status}{d}}}"
-    Response(status: status, headers: [("content-type", "application/problem+json")], body: body.bytes())
+    mut fields = [("type", json_string("about:blank")), ("title", json_string(title)), ("status", "{status}")]
+    if detail != "" {
+        fields.push(("detail", json_string(detail)))
+    }
+    Response(status: status, headers: [("content-type", "application/problem+json")], body: json_object(fields).bytes())
+}
+
+# A JSON object from names and values already written as JSON. Until
+# `std.json` (ADR 0056), JSON is built as text here.
+fn json_object(fields: [(str, str)]) -> str {
+    members = fields.map(f => "{json_string(f.0)}:{f.1}").reduce("", (all, m) => if all == "" then m else "{all},{m}")
+    # `{{` and `}}` are literal braces around the interpolated members.
+    "{{{members}}}"
 }
 
 # 303 See Other to `location`, unless `status` says otherwise.

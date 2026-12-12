@@ -38,6 +38,7 @@ mod generic;
 mod overload;
 mod interface;
 mod route;
+mod route_clash;
 mod fail;
 mod lambda;
 pub use lambda::each_signature;
@@ -178,6 +179,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         }
     };
     let mut fns = fns;
+    c.check_route_tables(&fns);
     c.name_overloads(&mut fns);
     let fns = if c.diags.is_empty() {
         let templates: Vec<bool> = c.sigs.iter().map(|s| !s.generics.is_empty()).collect();

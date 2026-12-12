@@ -382,8 +382,15 @@ Router R1, slice 1, implemented 2026-12-12, experimental (`routes`):
   fewer.
 - Goldens `routes` and `err_routes`.
 
-Not yet: the static table checks of section 4 (duplicates, overlaps,
-tables built by loops); bodies (2b) and data responses; `created`,
+Slice 2, implemented 2026-12-12: section 4's checks of each table. Every
+table expression (`[…]`, `.mount`, `.through`, `.flatten()`, a local, or
+a call to a function returning one, in any module) is followed to its
+routes. The same method and path twice, or two patterns matching the
+same paths, is an error at the second route, naming where the first is;
+a literal segment beside a parameter is allowed. Golden
+`err_route_clash`, with `modlib/task_routes.fc`.
+
+Not yet: refusing a table built by a loop or `push` (section 4); bodies (2b) and data responses; `created`,
 `file`, `files`, `.cookie` and `.etag` (2c); `same_origin` and `cors`
 (3a); sized integer path parameters; the HTTP fuzzing through a table
 and the `bench/http` comparison.
