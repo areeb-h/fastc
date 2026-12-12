@@ -11,7 +11,7 @@ const ROUTE_FUNCTIONS: [(&str, &str); 7] =
     [("get", "GET"), ("post", "POST"), ("put", "PUT"), ("patch", "PATCH"), ("delete", "DELETE"), ("query", "QUERY"), ("files", "GET")];
 
 /// Where a handler's parameter comes from.
-enum Source {
+pub(crate) enum Source {
     State,
     Path(usize),
     Query,
@@ -36,7 +36,7 @@ struct Handler<'a> {
 /// What a handler gives back: a `Response`, nothing (204), or a data
 /// value (200 JSON).
 #[derive(PartialEq)]
-enum Returns {
+pub(crate) enum Returns {
     Response,
     Nothing,
     Data,
@@ -86,10 +86,11 @@ impl Checker<'_> {
         let specs = self.route_specs(h, &plan.sources);
         let adapter = self.route_adapter(cx, &plan, errs, span);
         let lit = |s: &str| Expr { kind: ExprKind::Str(vec![StrPart::Lit(s.to_string())]), span };
-        let (m, p, sp) = (lit(method), lit(&pattern), lit(&specs));
+        let op = self.operation(h, &hname, &plan.sources, &plan.returns);
+        let (m, p, sp, doc, schemas) = (lit(method), lit(&pattern), lit(&specs), lit(&op.doc), lit(&op.schemas));
         let make = if unit { "route_unit" } else { "route_value" };
         let Some(&idx) = self.http_fn(make) else { return err };
-        let args = Args { positional: vec![&m, &p, &sp], named: Vec::new(), expected: given.expected.clone() };
+        let args = Args { positional: vec![&m, &p, &sp, &doc, &schemas], named: Vec::new(), expected: given.expected.clone() };
         self.call_resolved(cx, idx, make, Some(adapter), &args, span)
     }
 

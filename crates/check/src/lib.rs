@@ -37,6 +37,7 @@ mod expr;
 mod generic;
 mod overload;
 mod interface;
+mod openapi;
 mod route;
 mod route_clash;
 mod derive;

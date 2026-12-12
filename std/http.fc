@@ -28,6 +28,8 @@ extern "time.h" {
     fn fastc_http_file_mtime(path: cstr) -> i64
     fn fastc_http_date_of(when: i64, buf: mut [byte])
     fn fastc_http_read_file(path: cstr, buf: mut [byte]) -> bool
+    fn fastc_http_reason(status: c_int) -> cstr
+    fn fastc_http_describe() -> bool
 }
 
 export type Request(method: str, path: str, query: str, headers: [(str, str)], body: [byte])
@@ -118,41 +120,8 @@ fn read_request(data: [byte]) -> (Parsed, bool) {
 # Piece `i` of the head just scanned.
 fn piece(head: str, i: int) -> str = head[fastc_http_piece_start(i.to(i32))..fastc_http_piece_end(i.to(i32))]
 
-fn reason(status: int) -> str = match status {
-    100 => "Continue"
-    200 => "OK"
-    201 => "Created"
-    202 => "Accepted"
-    204 => "No Content"
-    206 => "Partial Content"
-    301 => "Moved Permanently"
-    302 => "Found"
-    303 => "See Other"
-    304 => "Not Modified"
-    307 => "Temporary Redirect"
-    308 => "Permanent Redirect"
-    400 => "Bad Request"
-    401 => "Unauthorized"
-    403 => "Forbidden"
-    404 => "Not Found"
-    405 => "Method Not Allowed"
-    409 => "Conflict"
-    410 => "Gone"
-    411 => "Length Required"
-    412 => "Precondition Failed"
-    413 => "Content Too Large"
-    415 => "Unsupported Media Type"
-    416 => "Range Not Satisfiable"
-    422 => "Unprocessable Content"
-    429 => "Too Many Requests"
-    431 => "Request Header Fields Too Large"
-    500 => "Internal Server Error"
-    501 => "Not Implemented"
-    502 => "Bad Gateway"
-    503 => "Service Unavailable"
-    504 => "Gateway Timeout"
-    _ => "Unknown"
-}
+# The reason phrase of `status` (RFC 9110), from std/http.c.
+fn reason(status: int) -> str = fastc_http_reason(status.to(i32)).to_str() catch "Unknown"
 
 # The bytes of `res`, the body left out for HEAD.
 fn wire_bytes(res: Response, head_only: bool, close: bool) -> [byte] {
@@ -401,7 +370,7 @@ fn pump(p: Poller, token: int, client: Client, readable: bool, budget: int, now:
 # against its handler and makes the route with `route_value`: a method,
 # the pattern's segments, what the handler reads from the request
 # (`specs`, checked before it runs), and an adapter calling it.
-export type Route[S, E](method: str, segments: [str], specs: str, run: fn(S, Request, [str]) -> Response fails E)
+export type Route[S, E](method: str, segments: [str], specs: str, run: fn(S, Request, [str]) -> Response fails E, doc: str = "", schemas: str = "")
 
 # A header a handler reads by naming a parameter: `user_agent: Header`.
 export type Header(value: str)
@@ -415,15 +384,10 @@ export type Cookie(value: str)
 # Called without the compiler's check, as from a function value, the
 # handler is the adapter itself.
 export fn get[S, E](pattern: str, handler: fn(S, Request, [str]) -> Response fails E) -> Route[S, E] = route_value(handler, "GET", pattern, "")
-
 export fn post[S, E](pattern: str, handler: fn(S, Request, [str]) -> Response fails E) -> Route[S, E] = route_value(handler, "POST", pattern, "")
-
 export fn put[S, E](pattern: str, handler: fn(S, Request, [str]) -> Response fails E) -> Route[S, E] = route_value(handler, "PUT", pattern, "")
-
 export fn patch[S, E](pattern: str, handler: fn(S, Request, [str]) -> Response fails E) -> Route[S, E] = route_value(handler, "PATCH", pattern, "")
-
 export fn delete[S, E](pattern: str, handler: fn(S, Request, [str]) -> Response fails E) -> Route[S, E] = route_value(handler, "DELETE", pattern, "")
-
 export fn query[S, E](pattern: str, handler: fn(S, Request, [str]) -> Response fails E) -> Route[S, E] = route_value(handler, "QUERY", pattern, "")
 
 # `GET prefix/…` answered with the file under `dir`, written
@@ -432,8 +396,10 @@ export fn query[S, E](pattern: str, handler: fn(S, Request, [str]) -> Response f
 export fn files[S, E](prefix: str, dir: str, run: fn(S, Request, [str]) -> Response fails E) -> Route[S, E] =
     route_value(run, "GET", "{prefix}/*", "")
 
-export fn route_value[S, E](run: fn(S, Request, [str]) -> Response fails E, method: str, pattern: str, specs: str) -> Route[S, E] =
-    Route(method: method, segments: segments_of(pattern), specs: specs, run: run)
+# `doc` is the route's OpenAPI operation and `schemas` the schemas it
+# uses, a line each with the name and the schema split by a tab.
+export fn route_value[S, E](run: fn(S, Request, [str]) -> Response fails E, method: str, pattern: str, specs: str, doc: str = "",
+    schemas: str = "") -> Route[S, E] = Route(method: method, segments: segments_of(pattern), specs: specs, run: run, doc: doc, schemas: schemas)
 
 # A request body read for a handler (ADR 0057 section 2b), or the
 # response refusing it.
@@ -468,8 +434,8 @@ fn route_json[T: Data](value: T) -> Response = json(200, value) catch e => probl
 fn route_done() -> Response = Response(status: 204)
 
 # A handler that returns nothing answers 204.
-export fn route_unit[S, E](run: fn(S, Request, [str]) fails E, method: str, pattern: str, specs: str) -> Route[S, E] =
-    Route(method: method, segments: segments_of(pattern), specs: specs, run: (s, r, ps) => no_content(run, s, r, ps)?)
+export fn route_unit[S, E](run: fn(S, Request, [str]) fails E, method: str, pattern: str, specs: str, doc: str = "", schemas: str = "") -> Route[S, E] =
+    Route(method: method, segments: segments_of(pattern), specs: specs, run: (s, r, ps) => no_content(run, s, r, ps)?, doc: doc, schemas: schemas)
 
 fn no_content[S, E](run: fn(S, Request, [str]) fails E, s: S, r: Request, ps: [str]) -> Response fails E {
     run(s, r, ps)?
@@ -495,7 +461,7 @@ export fn through[S, T, E, F](routes: [Route[T, E]], guard: fn(S, Request) -> T 
     routes.map(r => guarded(r, guard))
 
 fn guarded[S, T, E, F](r: Route[T, E], guard: fn(S, Request) -> T fails F) -> Route[S, E | F] =
-    Route(method: r.method, segments: r.segments, specs: r.specs, run: (s, q, ps) => r.run(guard(s, q)?, q, ps)?)
+    Route(method: r.method, segments: r.segments, specs: r.specs, run: (s, q, ps) => r.run(guard(s, q)?, q, ps)?, doc: r.doc, schemas: r.schemas)
 
 # Answers `r` from `routes`: the route matching its method and path,
 # literal segments before parameters; 404 when none matches the path;
@@ -596,11 +562,48 @@ fn response_header(res: Response, name: str) -> str? {
     none
 }
 
+# An OpenAPI 3.1 description of `routes` as served, mounts included
+# (ADR 0060 section 8): each route's operation, written by the compiler
+# from its handler, under its path and method.
+export fn openapi[S, E](routes: [Route[S, E]], title: str = "API", version: str = "0.1.0") -> str {
+    mut paths: [(str, str)] = []
+    mut schemas: [(str, str)] = []
+    for r in routes.filter(it.doc != "") {
+        path = r.segments.reduce("", (all, seg) => "{all}/{seg}")
+        # OpenAPI 3.1 has no `query` operation: it's an extension there.
+        method = if r.method == "QUERY" then "x-query" else r.method.lower()
+        op = "{encode(method)}:{r.doc}"
+        if let i = paths.enumerate().find(it.1.0 == path) {
+            paths[i.0] = (path, "{paths[i.0].1},{op}")
+        } else {
+            paths.push((path, op))
+        }
+        for line in r.schemas.lines() {
+            if let entry = line.split_once("\t") {
+                if not schemas.any(it.0 == entry.0) {
+                    schemas.push(entry)
+                }
+            }
+        }
+    }
+    info = "\"info\":{{\"title\":{encode(title)},\"version\":{encode(version)}}}"
+    ops = listed(paths.map(p => "{encode(p.0)}:{{{p.1}}}"))
+    defs = listed(schemas.map(p => "{encode(p.0)}:{p.1}"))
+    "{{\"openapi\":\"3.1.0\",{info},\"paths\":{{{ops}}},\"components\":{{\"schemas\":{{{defs}}}}}}}"
+}
+
+# `items` separated by commas.
+fn listed(items: [str]) -> str = items.reduce("", (all, i) => if all == "" then i else "{all},{i}")
+
 # Serves `routes` from `workers` processes, or one per core (ADR 0048).
 # Each worker makes its own state with `state`, for example opening its
 # own database, and answers a handler's error with `errors`.
 export fn serve[S, E](routes: [Route[S, E]], state: fn() -> S fails E, errors: fn(E) -> Response, port: int = 8080,
     workers: int = 0, address: str = "0.0.0.0") fails NetError {
+    if fastc_http_describe() {
+        print(openapi(routes))
+        return
+    }
     serve_workers(address, port, workers, () => worker(routes, state, errors))?
 }
 
@@ -711,7 +714,6 @@ fn fits(v: str, kind: str) -> bool = match kind {
 
 # The handler's parameters, read after `route_check` accepted them.
 fn route_path(ps: [str], i: int) -> str = ps[i]
-
 fn route_path_int(ps: [str], i: int) -> int = ps[i].to_int() catch 0
 
 fn route_query(r: Request, name: str) -> str? = route_queries(r, name).find(_ => true)
@@ -757,7 +759,6 @@ fn route_cookie(r: Request, name: str) -> Cookie? = match cookie_of(r, name) {
 }
 
 fn route_no_header() -> Header = Header(value: "")
-
 fn route_no_cookie() -> Cookie = Cookie(value: "")
 
 # The cookie `name` from the `Cookie` header.

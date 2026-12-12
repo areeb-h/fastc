@@ -92,6 +92,7 @@ usage:
   fastc export-classifier <file> <name> experimental native C export
   fastc capabilities --json            machine-readable feature discovery
   fastc docs <receiver> --json [--signatures] discover builtin APIs
+  fastc docs --openapi app.fc          OpenAPI 3.1 for the routes app.fc serves (experimental)
   fastc check-buffer <file>           check UTF-8 stdin as entry source (JSON v1)\n  fastc symbols <file> --json [--locals] inspect checked standalone declarations
   fastc examples [name]              list or print embedded source examples
   fastc lsp                          native stdio protocol foundation
@@ -123,11 +124,13 @@ fn main() {
     };
     let rest = &args[1..];
     // Validate the complete policy before compilation or cache side effects.
-    if matches!(cmd.as_str(), "run" | "build" | "run-modules" | "build-modules" | "explain-c" | "explain-modules") {
+    // `fastc docs --openapi` builds and runs the program.
+    let describes = cmd == "docs" && rest.first().is_some_and(|f| f == "--openapi");
+    if describes || matches!(cmd.as_str(), "run" | "build" | "run-modules" | "build-modules" | "explain-c" | "explain-modules") {
         let _ = emit_options();
         let _ = cflags(Mode::Release);
     }
-    if matches!(cmd.as_str(), "run" | "build" | "test" | "run-modules" | "build-modules") {
+    if describes || matches!(cmd.as_str(), "run" | "build" | "test" | "run-modules" | "build-modules") {
         if let Err(e) = prepare_cache() {
             eprintln!("error: unsafe or unavailable build cache: {e}");
             exit(1);

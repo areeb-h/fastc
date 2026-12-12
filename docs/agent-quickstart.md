@@ -224,6 +224,9 @@ a `Cookie`, the `Request`, or, last in a `post`, `put`, `patch` or `query` route
 type decoded from JSON (415 for another content type, 400 when it doesn't decode), or `body: str` /
 `body: [byte]` raw; each checked when compiled. It returns a `Response`, a data value (200 JSON), or
 nothing (204), e.g. `fn create(db: Db, input: NewTask) -> TaskView fails SqlError`.
+`openapi(routes, title: "Tasks")` is the OpenAPI 3.1 description of a table as served (paths with
+mounts, parameters, bodies, results and their schemas with `json(…)` options); `fastc docs --openapi
+app.fc` prints it for the routes `app.fc` passes to `serve`, without serving.
 A table's type lists every error its routes can fail with. Serve with `serve(routes: …, state: () =>
 open_db()?, errors: respond, port: 8080)`; `.mount("/p")`, `.through(guard)` and `[a, b].flatten()`
 combine tables; a method and path routed twice, or two patterns matching the same paths, is an error

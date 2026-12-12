@@ -1,6 +1,6 @@
 # ADR 0060 — Views: the shape of what an API sends and takes
 
-- **Status:** Accepted 2026-12-12. Steps 1 to 4 implemented, experimental.
+- **Status:** Accepted 2026-12-12. Implemented, experimental (steps 1 to 5).
 - **Date:** 2026-12-12
 - **Builds on:** ADR 0055 (defaults, `with`, spreading), ADR 0056 (data
   types, `std.json`), ADR 0057 (routes, responses), ADR 0058 (generic
@@ -158,6 +158,16 @@ then check that every role named exists and that a route's guard
 provides the identity a view needs. Nothing here depends on that ADR:
 it adds an option to the clause, not a new kind of type.
 
+That ADR should also weigh, as proposals rather than decisions:
+permissions rather than roles alone (`visible: [risk_score:
+can(ReadRisk)]`), so ownership, tenant and attribute rules are ordinary
+functions of the identity and the value; the same for input views
+(`writable:`), refusing a field the caller may not set rather than
+ignoring it; a way to keep domain records that hold secrets from being
+sent whole by mistake; and `Vary` or `Cache-Control: private` on
+responses whose fields depend on who asks, so a shared cache doesn't
+serve one viewer's response to another.
+
 ## Order of implementation
 
 1. Spreading across types (section 2), with its errors.
@@ -199,7 +209,19 @@ takes names repeated (`?fields=id&fields=title`) or comma-separated
 (`?fields=id,title`). No names sends the whole value. Golden
 `sparse_fields`.
 
-Not yet: `fastc docs --openapi` (section 8).
+Step 5, implemented 2026-12-12: each checked route carries its OpenAPI
+operation, written by the compiler from the handler (parameters with
+their places and types, the body, the result, 400 and 415 when they can
+happen) and the JSON Schemas of its types with their `json(…)` options
+(`crates/check/src/openapi.rs`). std.http's `openapi(routes, title:,
+version:)` puts them under the paths the table serves, so `mount` and
+`through` are included and the description is of what is served.
+`fastc docs --openapi app.fc` runs the program with `FASTC_OPENAPI` set,
+and `serve` prints `openapi(routes)` instead of serving; code before
+`serve` runs as usual. `QUERY` routes appear as `x-query`, which OpenAPI
+3.1 has no operation for. A handler returning a `Response` is described
+as `default`; the errors a table's `errors` function turns into
+responses aren't described. Golden `openapi`.
 
 ## Consequences
 

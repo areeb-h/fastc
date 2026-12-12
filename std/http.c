@@ -387,6 +387,51 @@ static inline __attribute__((unused)) void fastc_http_take_response(void *buf, s
 
 /* The cores this process may run on: its affinity mask on Linux, so
  * `taskset` is respected; otherwise the cores online. */
+/* The reason phrase of `status` (RFC 9110). */
+static inline __attribute__((unused)) const char *fastc_http_reason(int status) {
+    switch (status) {
+    case 100: return "Continue";
+    case 200: return "OK";
+    case 201: return "Created";
+    case 202: return "Accepted";
+    case 204: return "No Content";
+    case 206: return "Partial Content";
+    case 301: return "Moved Permanently";
+    case 302: return "Found";
+    case 303: return "See Other";
+    case 304: return "Not Modified";
+    case 307: return "Temporary Redirect";
+    case 308: return "Permanent Redirect";
+    case 400: return "Bad Request";
+    case 401: return "Unauthorized";
+    case 403: return "Forbidden";
+    case 404: return "Not Found";
+    case 405: return "Method Not Allowed";
+    case 409: return "Conflict";
+    case 410: return "Gone";
+    case 411: return "Length Required";
+    case 412: return "Precondition Failed";
+    case 413: return "Content Too Large";
+    case 415: return "Unsupported Media Type";
+    case 416: return "Range Not Satisfiable";
+    case 422: return "Unprocessable Content";
+    case 429: return "Too Many Requests";
+    case 431: return "Request Header Fields Too Large";
+    case 500: return "Internal Server Error";
+    case 501: return "Not Implemented";
+    case 502: return "Bad Gateway";
+    case 503: return "Service Unavailable";
+    case 504: return "Gateway Timeout";
+    default: return "Unknown";
+    }
+}
+
+/* Whether `fastc docs --openapi` started the program: `serve` then prints
+   the routes' description instead of serving them. */
+static inline __attribute__((unused)) bool fastc_http_describe(void) {
+    return getenv("FASTC_OPENAPI") != NULL;
+}
+
 static inline __attribute__((unused)) int fastc_http_cores(void) {
 #ifdef __linux__
     unsigned long mask[16] = { 0 };

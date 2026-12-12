@@ -35,6 +35,11 @@ fn signature_coverage_preserves_receiver_contract() {
 }
 
 pub fn run(args: &[String]) -> i32 {
+    if let [flag, file] = args {
+        if flag == "--openapi" {
+            return openapi(file);
+        }
+    }
     if matches!(args, [name, flag, detail] if name == "map" && flag == "--json" && detail == "--signatures") {
         println!("{}", map_signatures());
         return 0;
@@ -248,5 +253,31 @@ fn array_signature_inventory_covers_registry() {
     for src in ["fn main() {\n x = [1, 2]\n y: [int] = x.take(1)\n print(y)\n}", "fn main() {\n x = \"hi\".bytes()\n y: str = x.to_str() catch \"\"\n print(y)\n}"] {
         let sf = fastc_syntax::SourceFile::new("test.fc", src);
         assert!(super::check_parsed(&sf, fastc_syntax::parser::parse_module(src)).is_ok(), "{src}");
+    }
+}
+
+/// `fastc docs --openapi app.fc`: the app run with `FASTC_OPENAPI` set, so
+/// std.http's `serve` prints the OpenAPI description of the routes it was
+/// given and returns instead of serving them (ADR 0060, section 8).
+fn openapi(file: &str) -> i32 {
+    let (path, src) = match crate::read_source(file) {
+        Ok(x) => x,
+        Err(code) => return code,
+    };
+    let parsed = fastc_syntax::parser::parse_module(&src);
+    let Some(result) = crate::module_cli::automatic_cached(&path, &src, parsed) else {
+        eprintln!("error: `{file}` imports nothing, so it serves no routes\nhelp: describe a program that serves routes with std.http's `serve`");
+        return 1;
+    };
+    let bin = match result.and_then(|c| crate::executable_cache::get_or_build(&c, crate::Mode::Release)) {
+        Ok(bin) => bin,
+        Err(code) => return code,
+    };
+    match std::process::Command::new(&bin).env("FASTC_OPENAPI", "1").status() {
+        Ok(status) => status.code().unwrap_or(1),
+        Err(e) => {
+            eprintln!("error: couldn't run {}: {e}", bin.display());
+            1
+        }
     }
 }

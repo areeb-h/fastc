@@ -1,0 +1,39 @@
+import std.http.{get, post, delete, openapi, problem, Header, Response, Route}
+
+type Db(name: str)
+
+type Missing(id: int)
+
+type Shape = Dot | Box(w: i32, h: byte)
+
+type Page[T](items: [T], next: str?)
+
+type TaskView(id: int, title: str, created_at: str, shape: Shape, secret: str = "") json(case: camel, skip: [secret], rename: [title: "name"])
+
+type NewTask(title: str, tags: [str] = []) json(deny_unknown)
+
+fn list(_db: Db, done: bool?, page: int = 1) -> Page[TaskView] = Page(items: [], next: if page > 1 then "/tasks?page={page - 1}" else none)
+
+fn show(_db: Db, id: int, user_agent: Header) -> TaskView fails Missing {
+    if id > 10 or user_agent.value == "" {
+        fail Missing(id: id)
+    }
+    TaskView(id: id, title: "t", created_at: "now", shape: Dot)
+}
+
+fn create(_db: Db, input: NewTask) -> Response = problem(409, "Conflict", detail: input.title)
+
+fn remove(db: Db, id: int) {
+    print("removed {id} from {db.name}")
+}
+
+fn app() -> [Route[Db, Missing]] = [
+    get("/tasks", list),
+    get("/tasks/{id}", show),
+    post("/tasks", create),
+    delete("/tasks/{id}", remove)
+]
+
+fn main() {
+    print(openapi(app().mount("/v1"), title: "Tasks", version: "1.0.0"))
+}
