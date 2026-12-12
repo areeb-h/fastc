@@ -1,0 +1,40 @@
+import std.http.{get, files, text, Response, Route}
+
+type Missing(id: int)
+type Db(name: str)
+
+fn page(db: Db) -> Response = text(200, "x")
+
+fn scoped(db: Db) -> Response = page(db).cookie("__Host-s", "1", path: "/app")
+
+fn shared(db: Db) -> Response = page(db).cookie("__Host-s", "1", domain: "x.example")
+
+fn plain(db: Db) -> Response = page(db).cookie("s", "1", secure: false, partitioned: true)
+
+fn local(db: Db) -> Response = page(db).cookie("s", "1", secure: false)
+
+fn app() -> [Route[Db, Missing]] = [
+    get("/a", scoped),
+    get("/b", shared),
+    get("/c", plain),
+    get("/d", local),
+    files("/static", "public"),
+    get("/static/logo.png", page),
+]
+
+fn open() -> [Route[Db, Missing]] = app().cors(origins: ["*"], credentials: true)
+
+fn grown() -> [Route[Db, Missing]] {
+    mut t = app()
+    t.push(get("/late", page))
+    t
+}
+
+fn local_dev() -> [Route[Db, Missing]] = app().cors(origins: [
+    "http://localhost:5173",
+    "https://app.example/"
+])
+
+fn main() {
+    print(open().count(), grown().count(), local_dev().count())
+}

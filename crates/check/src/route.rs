@@ -7,8 +7,8 @@ use super::*;
 use crate::args::Args;
 
 /// `std.http`'s functions that make a route, and the method of each.
-const ROUTE_FUNCTIONS: [(&str, &str); 6] =
-    [("get", "GET"), ("post", "POST"), ("put", "PUT"), ("patch", "PATCH"), ("delete", "DELETE"), ("query", "QUERY")];
+const ROUTE_FUNCTIONS: [(&str, &str); 7] =
+    [("get", "GET"), ("post", "POST"), ("put", "PUT"), ("patch", "PATCH"), ("delete", "DELETE"), ("query", "QUERY"), ("files", "GET")];
 
 /// Where a handler's parameter comes from.
 enum Source {
@@ -33,6 +33,9 @@ impl Checker<'_> {
     /// and the route made by `std.http`'s `route_value` or `route_unit`.
     pub(crate) fn route_call(&mut self, cx: &mut FnCx, method: &str, name: &str, given: &Args, span: Span) -> (HExprKind, Ty) {
         let err = (HExprKind::Int(0), Ty::Error);
+        if name == "files" {
+            return self.files_call(cx, given, span);
+        }
         let [pat, handler] = given.positional.as_slice() else {
             self.err(span, format!("`{name}` takes a pattern and a handler"), format!("like `{name}(\"/tasks/{{id}}\", show)`"));
             return err;
@@ -62,6 +65,92 @@ impl Checker<'_> {
         let Some(&idx) = self.http_fn(make) else { return err };
         let args = Args { positional: vec![&m, &p, &sp], named: Vec::new(), expected: given.expected.clone() };
         self.call_resolved(cx, idx, make, Some(adapter), &args, span)
+    }
+
+    /// `files("/static", "public")`: `GET /static/…` answered from the
+    /// folder, a route in a table whose type is expected.
+    fn files_call(&mut self, cx: &mut FnCx, given: &Args, span: Span) -> (HExprKind, Ty) {
+        let err = (HExprKind::Int(0), Ty::Error);
+        let lits: Vec<Option<String>> = given.positional.iter().map(|e| literal(e)).collect();
+        let [Some(prefix), Some(dir)] = lits.as_slice() else {
+            self.err(span, "`files` takes a path and a folder, both written out", "like `files(\"/static\", \"public\")`");
+            return err;
+        };
+        if !prefix.starts_with('/') || prefix.contains(['{', '}', '*', '?']) {
+            self.err(span, format!("`{prefix}` isn't a path for `files`"), "it starts with `/` and has no parameters, like `/static`");
+            return err;
+        }
+        let Some(Ty::Record(r)) = given.expected.as_ref().filter(|t| self.http_type(t, "Route")) else {
+            self.err(span, "the table holding `files` needs a type", "like `-> [Route[Db, SqlError]]`");
+            return err;
+        };
+        let (state, errs) = (r.args[0].clone(), generic::members(&r.args[1]));
+        let request = self.request_ty(span);
+        let words = Ty::Array(Box::new(Ty::Str));
+        cx.scopes.push(Vec::new());
+        let ids: Vec<LocalId> = [("route_state", state.clone()), ("route_request", request.clone()), ("route_params", words.clone())].into_iter()
+            .map(|(n, t)| {
+                let id = self.declare(cx, n, span, t, LocalKind::Param, false);
+                cx.locals[id].used = true;
+                id
+            }).collect();
+        let first = HExpr { kind: HExprKind::Int(0), ty: Ty::Int };
+        let rest = self.http_call("route_path", vec![HExpr { kind: HExprKind::Local(ids[2]), ty: words.clone() }, first], Ty::Str);
+        let response = self.sigs.get(*self.http_fn("file_under").unwrap_or(&0)).map(|s| s.ret.clone()).unwrap_or(Ty::Error);
+        let body = self.http_call("file_under", vec![HExpr { kind: HExprKind::Str(dir.clone()), ty: Ty::Str }, rest], response.clone());
+        self.pop_scope(cx);
+        let ty = Ty::Fn(vec![state, request, words], Box::new(Ty::Fail(Box::new(response), errs)));
+        let adapter = HExpr { kind: HExprKind::MakeFn(Box::new(HLambda { params: ids, body }), FnSite { span, module: self.current_module }), ty };
+        let lit = |s: String| Expr { kind: ExprKind::Str(vec![StrPart::Lit(s)]), span };
+        let (m, p, sp) = (lit("GET".into()), lit(format!("{}/*", prefix.trim_end_matches('/'))), lit(String::new()));
+        let Some(&idx) = self.http_fn("route_value") else { return err };
+        let args = Args { positional: vec![&m, &p, &sp], named: Vec::new(), expected: given.expected.clone() };
+        self.call_resolved(cx, idx, "route_value", Some(adapter), &args, span)
+    }
+
+    fn request_ty(&mut self, span: Span) -> Ty {
+        self.http_module.and_then(|m| (0..self.type_names.len()).find(|&id| self.type_names[id] == "Request" && self.type_modules[id] == m))
+            .map(|id| self.bare_user_ty(id, span)).unwrap_or(Ty::Error)
+    }
+
+    /// What browsers refuse, checked when written out: a `__Host-` cookie
+    /// with a domain, another path or without `secure`; `partitioned`
+    /// without `secure`; CORS allowing `"*"` with credentials.
+    pub(crate) fn check_http_literals(&mut self, idx: usize, given: &Args, span: Span) {
+        let named = |label: &str| given.named.iter().find(|a| a.label == label).map(|a| a.value);
+        let is = |e: Option<&Expr>, v: bool| matches!(e.map(|e| &e.kind), Some(ExprKind::Bool(b)) if *b == v);
+        if self.http_fn("cookie") == Some(&idx) {
+            let name = given.positional.first().and_then(|e| literal(e)).unwrap_or_default();
+            if name.starts_with("__Host-") {
+                let path = named("path").and_then(literal);
+                if named("domain").is_some() || path.is_some_and(|p| p != "/") || is(named("secure"), false) {
+                    self.err(span, format!("`{name}` is a `__Host-` cookie, so it has no `domain`, its path is `/` and it's `secure`"),
+                        "browsers ignore one set otherwise: remove those arguments");
+                }
+            }
+            if is(named("partitioned"), true) && is(named("secure"), false) {
+                self.err(span, "a partitioned cookie must be `secure`", "browsers ignore it otherwise: remove `secure: false`");
+            }
+        }
+        if self.http_fn("cors") == Some(&idx) {
+            let origins = named("origins").or(given.positional.first().copied());
+            let Some(ExprKind::Array(items)) = origins.map(|e| &e.kind) else {
+                self.err(span, "`cors` origins are written out", "like `origins: [\"https://app.example\"]`");
+                return;
+            };
+            for item in items {
+                match literal(item) {
+                    Some(o) if o == "*" || is_origin(&o) => {}
+                    Some(o) => self.err(item.span, format!("`{o}` isn't an origin"),
+                        "an origin is a scheme and host, maybe a port, without a path: `https://app.example`"),
+                    None => self.err(item.span, "`cors` origins are written out", "like `\"https://app.example\"`"),
+                }
+            }
+            let any = items.iter().any(|i| literal(i).as_deref() == Some("*"));
+            if any && is(named("credentials"), true) {
+                self.err(span, "browsers refuse `\"*\"` with credentials", "list the origins: `origins: [\"https://app.example\"]`");
+            }
+        }
     }
 
     fn http_fn(&self, name: &str) -> Option<&usize> {
@@ -232,8 +321,7 @@ impl Checker<'_> {
     /// from where `sources` says, and fails with `errs`.
     fn route_adapter(&mut self, cx: &mut FnCx, h: usize, sources: &[Source], errs: Vec<Ty>, span: Span) -> HExpr {
         let params = self.sigs[h].params.clone();
-        let request = self.http_module.and_then(|m| (0..self.type_names.len()).find(|&id| self.type_names[id] == "Request" && self.type_modules[id] == m))
-            .map(|id| self.bare_user_ty(id, span)).unwrap_or(Ty::Error);
+        let request = self.request_ty(span);
         let words = Ty::Array(Box::new(Ty::Str));
         cx.scopes.push(Vec::new());
         let own = |c: &mut Self, cx: &mut FnCx, name: &str, ty: Ty| {
@@ -317,4 +405,24 @@ impl Checker<'_> {
         };
         HExpr { kind, ty: t.clone() }
     }
+}
+
+/// A string written out without holes.
+fn literal(e: &Expr) -> Option<String> {
+    match &e.kind {
+        ExprKind::Str(parts) => parts.iter().map(|p| match p {
+            StrPart::Lit(t) => Some(t.as_str()),
+            StrPart::Hole(..) => None,
+        }).collect::<Option<String>>(),
+        _ => None,
+    }
+}
+
+/// `https://app.example` or `http://localhost:5173`: what a browser sends
+/// as `Origin`.
+fn is_origin(o: &str) -> bool {
+    let Some(host) = o.strip_prefix("https://").or_else(|| o.strip_prefix("http://")) else { return false };
+    let (name, port) = host.split_once(':').unwrap_or((host, "1"));
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        && !port.is_empty() && port.chars().all(|c| c.is_ascii_digit())
 }

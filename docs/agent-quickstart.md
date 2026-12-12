@@ -224,7 +224,13 @@ a `Cookie` or the `Request`, each checked when compiled. It returns a `Response`
 A table's type lists every error its routes can fail with. Serve with `serve(routes: …, state: () =>
 open_db()?, errors: respond, port: 8080)`; `.mount("/p")`, `.through(guard)` and `[a, b].flatten()`
 combine tables; a method and path routed twice, or two patterns matching the same paths, is an error
-when compiled. Not yet: JSON bodies and data responses (ADR 0056).
+when compiled, and so is a `mut` table. Responses: `text`, `redirect`, `created("/tasks/7")`,
+`problem(409, "Title taken", detail: …)`, `file("static/app.css")`, `.header(name, value)`,
+`.cookie("session", token, max_age: 3600)` (`Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` unless
+named arguments say otherwise) and `.etag("v1")` (304 when `If-None-Match` lists it); `files("/static",
+"public")` is a route serving a folder, with ranges. `routes.same_origin()` refuses unsafe requests
+from other sites with 403; `routes.cors(origins: ["https://app.example"], credentials: true)` answers
+preflights. Not yet: JSON bodies and data responses (ADR 0056).
 
 ### Function values (experimental)
 ```fastc

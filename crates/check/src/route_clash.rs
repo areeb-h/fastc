@@ -46,7 +46,7 @@ impl Checker<'_> {
         }
     }
 
-    fn is_table(&self, t: &Ty) -> bool {
+    pub(crate) fn is_table(&self, t: &Ty) -> bool {
         matches!(t, Ty::Array(e) if self.route_ty(e))
     }
 
@@ -134,7 +134,9 @@ impl Checker<'_> {
                 let (pa, pb) = (path_text(&a.segments), path_text(&b.segments));
                 let msg = if pa == pb { format!("`{} {pb}` is routed twice", b.method) } else { format!("`{} {pa}` and `{} {pb}` match the same paths", a.method, b.method) };
                 let module = std::mem::replace(&mut self.current_module, b.site.module);
-                self.err(b.site.span, msg, format!("the first is at {first}: keep one, or tell them apart with a literal segment"));
+                let files = [a, b].iter().any(|e| e.segments.last().is_some_and(|x| x == "*"));
+                let fix = if files { "move the files or the route to another prefix" } else { "keep one, or tell them apart with a literal segment" };
+                self.err(b.site.span, msg, format!("the first is at {first}: {fix}"));
                 self.current_module = module;
             }
         }
@@ -156,13 +158,21 @@ fn segments(pattern: &str) -> Vec<String> {
 }
 
 fn path_text(segments: &[String]) -> String {
-    format!("/{}", segments.join("/"))
+    format!("/{}", segments.iter().map(|x| if x == "*" { "…" } else { x }).collect::<Vec<_>>().join("/"))
 }
 
 /// Whether two patterns match the same paths: each segment the same
-/// literal, or a parameter in both.
+/// literal, or a parameter in both. `files`' `*` takes one segment or
+/// more, so routes under its prefix clash with it.
 fn same_paths(a: &[String], b: &[String]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x == y || (x.starts_with('{') && y.starts_with('{')))
+    let fits = |x: &String, y: &String| x == y || (x.starts_with('{') && y.starts_with('{'));
+    let rest = |s: &[String]| s.last().is_some_and(|x| x == "*");
+    match (rest(a), rest(b)) {
+        (false, false) => a.len() == b.len() && a.iter().zip(b).all(|(x, y)| fits(x, y)),
+        (true, true) => a.iter().zip(b).take(a.len().min(b.len()) - 1).all(|(x, y)| fits(x, y)),
+        (true, false) => b.len() >= a.len() && a[..a.len() - 1].iter().zip(b).all(|(x, y)| fits(x, y)),
+        (false, true) => same_paths(b, a),
+    }
 }
 
 /// Each local's value where a `let` binds it, for following a table

@@ -1,0 +1,24 @@
+POST /login 303 location: / set-cookie: __Host-session=abc; Path=/; SameSite=Lax; Max-Age=3600; Secure; HttpOnly
+POST /tasks 201 location: /tasks/7
+POST /tasks 403 content-type: application/problem+json
+POST /tasks 403 content-type: application/problem+json
+POST /tasks 201 location: /tasks/7
+POST /tasks 201 location: /tasks/7
+GET /page 200 etag: "v1" content-type: text/plain; charset=utf-8
+  hello
+GET /page 304 etag: "v1"
+GET /static/css/app.css 200 content-type: text/css; charset=utf-8 last-modified: (a date)
+  body { color: red }
+GET /static/css/app.css 206 content-type: text/css; charset=utf-8 content-range: bytes 0-3/19
+  body
+GET /static/css/app.css 206 content-type: text/css; charset=utf-8 content-range: bytes 16-18/19
+  d }
+GET /static/css/app.css 416 content-range: bytes */19
+GET /static/.hidden 404 content-type: application/problem+json
+GET /static/css/%2e%2e/%2e%2e/http_responses.fc 404 content-type: application/problem+json
+OPTIONS /api 204 access-control-allow-origin: https://app.example access-control-allow-credentials: true
+OPTIONS /api 403 content-type: application/problem+json
+GET /api 200 etag: "v1" content-type: text/plain; charset=utf-8 access-control-allow-origin: https://app.example access-control-allow-credentials: true
+  hello
+GET /api 200 etag: "v1" content-type: text/plain; charset=utf-8
+  hello

@@ -23,6 +23,10 @@ extern "time.h" {
     fn fastc_http_supervise(workers: c_int) -> c_int
     fn fastc_http_errno() -> c_int
     fn fastc_http_worker_exit(code: c_int)
+    fn fastc_http_file_size(path: cstr) -> i64
+    fn fastc_http_file_mtime(path: cstr) -> i64
+    fn fastc_http_date_of(when: i64, buf: mut [byte])
+    fn fastc_http_read_file(path: cstr, buf: mut [byte]) -> bool
 }
 
 export type Request(method: str, path: str, query: str, headers: [(str, str)], body: [byte])
@@ -99,6 +103,7 @@ fn reason(status: int) -> str = match status {
     201 => "Created"
     202 => "Accepted"
     204 => "No Content"
+    206 => "Partial Content"
     301 => "Moved Permanently"
     302 => "Found"
     303 => "See Other"
@@ -113,8 +118,10 @@ fn reason(status: int) -> str = match status {
     409 => "Conflict"
     410 => "Gone"
     411 => "Length Required"
+    412 => "Precondition Failed"
     413 => "Content Too Large"
     415 => "Unsupported Media Type"
+    416 => "Range Not Satisfiable"
     422 => "Unprocessable Content"
     429 => "Too Many Requests"
     431 => "Request Header Fields Too Large"
@@ -398,6 +405,12 @@ export fn delete[S, E](pattern: str, handler: fn(S, Request, [str]) -> Response 
 
 export fn query[S, E](pattern: str, handler: fn(S, Request, [str]) -> Response fails E) -> Route[S, E] = route_value(handler, "QUERY", pattern, "")
 
+# `GET prefix/…` answered with the file under `dir`, written
+# `files("/static", "public")`: the compiler supplies `run`, which serves
+# it. A path climbing out of `dir` or naming a hidden file is 404.
+export fn files[S, E](prefix: str, dir: str, run: fn(S, Request, [str]) -> Response fails E) -> Route[S, E] =
+    route_value(run, "GET", "{prefix}/*", "")
+
 export fn route_value[S, E](run: fn(S, Request, [str]) -> Response fails E, method: str, pattern: str, specs: str) -> Route[S, E] =
     Route(method: method, segments: segments_of(pattern), specs: specs, run: run)
 
@@ -458,7 +471,12 @@ export fn handle[S, E](routes: [Route[S, E]], state: S, errors: fn(E) -> Respons
     if allowed.count() == 0 {
         return problem(404, "Not Found", detail: "no route for {r.path}")
     }
+    # The CORS rules of the routes on this path, if any.
+    cors = routes.filter(rt => match_rank(rt.segments, parts) != "-").map(rt => spec_of(rt.specs, "x")).find(it != "") catch ""
     if r.method == "OPTIONS" {
+        if cors != "" and present(r.header("access-control-request-method")) {
+            return preflight(r, cors, allow_header(allowed))
+        }
         return Response(status: 204, headers: [("allow", allow_header(allowed))])
     }
     if best == -1 {
@@ -469,7 +487,60 @@ export fn handle[S, E](routes: [Route[S, E]], state: S, errors: fn(E) -> Respons
     if let p = route_check(r, ps, route.specs) {
         return p
     }
-    route.run(state, r, ps) catch e => errors(e)
+    res = route.run(state, r, ps) catch e => errors(e)
+    with_cors(r, cors, conditional(r, res))
+}
+
+# A response to a `GET` or `HEAD` made smaller by what the client has:
+# 304 when `If-None-Match` lists its `ETag`, 206 for the bytes a `Range`
+# asks for when it accepts ranges, 416 when none of them exist.
+fn conditional(r: Request, res: Response) -> Response {
+    if res.status != 200 or not (r.method == "GET" or r.method == "HEAD") {
+        return res
+    }
+    if let tag = response_header(res, "etag") {
+        if let wanted = r.header("if-none-match") {
+            if wanted.trim() == "*" or wanted.split(",").any(it.trim() == tag) {
+                kept = res.headers.filter(h => h.0 == "etag" or h.0 == "cache-control" or h.0 == "last-modified")
+                return Response(status: 304, headers: kept)
+            }
+        }
+    }
+    if let range = r.header("range") {
+        if (response_header(res, "accept-ranges") catch "") == "bytes" {
+            return ranged(res, range)
+        }
+    }
+    res
+}
+
+# `bytes=a-b`, `bytes=a-` or `bytes=-n`, one range; anything else is
+# answered whole.
+fn ranged(res: Response, range: str) -> Response {
+    size = res.body.count()
+    spec = range.strip_prefix("bytes=") catch ""
+    parts = spec.split("-")
+    if spec == "" or spec.contains(",") or parts.count() != 2 {
+        return res
+    }
+    first = if parts[0] == "" then size - (parts[1].to_int() catch 0) else parts[0].to_int() catch -1
+    last = if parts[0] == "" or parts[1] == "" then size - 1 else parts[1].to_int() catch -1
+    if first < 0 or first >= size or last < first {
+        return Response(status: 416, headers: [("content-range", "bytes */{size}")])
+    }
+    end = if last >= size then size - 1 else last
+    mut headers = res.headers
+    headers.push(("content-range", "bytes {first}-{end}/{size}"))
+    res with (status: 206, headers: headers, body: res.body[first..end + 1])
+}
+
+fn response_header(res: Response, name: str) -> str? {
+    for (n, v) in res.headers {
+        if n == name {
+            return v
+        }
+    }
+    none
 }
 
 # Serves `routes` from `workers` processes, or one per core (ADR 0048).
@@ -489,12 +560,15 @@ fn worker[S, E](routes: [Route[S, E]], state: fn() -> S fails E, errors: fn(E) -
 # per segment, `a` for a literal and `b` for a parameter, so the smallest
 # is the most literal.
 fn match_rank(pattern: [str], parts: [str]) -> str {
-    if pattern.count() != parts.count() {
+    rest = pattern.count() > 0 and pattern[pattern.count() - 1] == "*"
+    if (rest and parts.count() < pattern.count()) or (not rest and pattern.count() != parts.count()) {
         return "-"
     }
     mut rank = ""
     for (i, seg) in pattern.enumerate() {
-        if seg.starts_with("{{") {
+        if seg == "*" {
+            rank.push("c")
+        } else if seg.starts_with("{{") {
             rank.push("b")
         } else if seg == parts[i] {
             rank.push("a")
@@ -508,7 +582,9 @@ fn match_rank(pattern: [str], parts: [str]) -> str {
 fn params_of(pattern: [str], parts: [str]) -> [str] {
     mut ps: [str] = []
     for (i, seg) in pattern.enumerate() {
-        if seg.starts_with("{{") {
+        if seg == "*" {
+            ps.push(parts[i..].map(p => percent_decoded(p, false)).reduce("", (all, p) => if all == "" then p else "{all}/{p}"))
+        } else if seg.starts_with("{{") {
             ps.push(percent_decoded(parts[i], false))
         }
     }
@@ -530,7 +606,9 @@ fn allow_header(methods: [str]) -> str {
 # The answer for a request whose parameters can't be read as the handler
 # takes them, from its `specs`: `p:0:int` for a path parameter,
 # `q:page:int:0` for a query parameter (`1` when required), `h:user-agent:1`
-# for a header and `c:session:0` for a cookie, separated by `;`.
+# for a header and `c:session:0` for a cookie, separated by `;`. `o` refuses
+# unsafe requests from other sites (`same_origin`); `x:1:origins`
+# is a CORS rule, applied by `handle`.
 fn route_check(r: Request, ps: [str], specs: str) -> Response? {
     if specs == "" {
         return none
@@ -553,6 +631,8 @@ fn route_check(r: Request, ps: [str], specs: str) -> Response? {
             return problem(400, "Bad Request", detail: "missing header `{f[1]}`")
         } else if f[0] == "c" and f[2] == "1" and not present(cookie_of(r, f[1])) {
             return problem(400, "Bad Request", detail: "missing cookie `{f[1]}`")
+        } else if f[0] == "o" and not safe_method(r.method) and cross_site(r) {
+            return problem(403, "Forbidden", detail: "{r.method} from another site isn't allowed")
         }
     }
     none
@@ -708,9 +788,175 @@ fn json_string(s: str) -> str {
     "\"{escaped}\""
 }
 
+# 201 Created, with where the new resource is.
+export fn created(location: str) -> Response = Response(status: 201, headers: [("location", location)])
+
+# `res` setting cookie `name`. The defaults are the safe ones: only over
+# HTTPS (`secure`), hidden from scripts (`http_only`), not sent with
+# other sites' requests (`same_site: "Lax"`), for the whole site. A
+# `max_age` of 0 deletes it; -1 keeps it until the browser closes. A
+# name starting `__Host-` needs `secure`, path `/` and no `domain`, and
+# `partitioned` needs `secure`: these are checked when compiled.
+export fn cookie(res: Response, name: str, value: str, max_age: int = -1, path: str = "/", domain: str = "",
+    secure: bool = true, http_only: bool = true, same_site: str = "Lax", partitioned: bool = false) -> Response {
+    mut c = "{name}={value}; Path={path}; SameSite={same_site}"
+    if max_age >= 0 {
+        c.push("; Max-Age={max_age}")
+    }
+    if domain != "" {
+        c.push("; Domain={domain}")
+    }
+    if secure {
+        c.push("; Secure")
+    }
+    if http_only {
+        c.push("; HttpOnly")
+    }
+    if partitioned {
+        c.push("; Partitioned")
+    }
+    res.header("set-cookie", c)
+}
+
+# `res` with an `ETag`, so a `GET` whose `If-None-Match` lists it is
+# answered 304 without the body.
+export fn etag(res: Response, tag: str) -> Response = res.header("etag", "\"{tag}\"")
+
+# The file at `path`, typed by its extension, with `ETag` and
+# `Last-Modified` from its size and time, answering `Range` requests; 404
+# when there's no such file.
+export fn file(path: str) -> Response {
+    size = fastc_http_file_size(path).to(int)
+    if size < 0 {
+        return problem(404, "Not Found", detail: "no such file")
+    }
+    mut data = [(0).to(byte)].repeat(size)
+    if not fastc_http_read_file(path, data) {
+        return problem(404, "Not Found", detail: "no such file")
+    }
+    changed = fastc_http_file_mtime(path)
+    mut date = [(0).to(byte)].repeat(29)
+    fastc_http_date_of(changed, date)
+    modified = date.to_str() catch ""
+    headers = [
+        ("content-type", content_type(path)),
+        ("accept-ranges", "bytes"),
+        ("last-modified", modified)
+    ]
+    Response(status: 200, headers: headers, body: data).etag("{size}-{changed}")
+}
+
+# `rest`, the path after a `files` route's prefix, under `dir`; 404 for a
+# path climbing out of it or naming a hidden file.
+fn file_under(dir: str, rest: str) -> Response {
+    if rest.split("/").any(seg => seg == "" or seg.starts_with(".") or seg.contains("\\")) {
+        return problem(404, "Not Found", detail: "no such file")
+    }
+    file("{dir.strip_suffix("/") catch dir}/{rest}")
+}
+
+fn content_type(path: str) -> str {
+    pieces = path.lower().split(".")
+    match pieces[pieces.count() - 1] {
+        "html" => "text/html; charset=utf-8"
+        "css" => "text/css; charset=utf-8"
+        "js" | "mjs" => "text/javascript; charset=utf-8"
+        "json" => "application/json"
+        "txt" => "text/plain; charset=utf-8"
+        "svg" => "image/svg+xml"
+        "png" => "image/png"
+        "jpg" | "jpeg" => "image/jpeg"
+        "gif" => "image/gif"
+        "webp" => "image/webp"
+        "ico" => "image/x-icon"
+        "wasm" => "application/wasm"
+        "pdf" => "application/pdf"
+        "woff2" => "font/woff2"
+        _ => "application/octet-stream"
+    }
+}
+
+# Routes refusing unsafe requests (`POST`, `PUT`, `PATCH`, `DELETE`)
+# from other sites with 403, by `Sec-Fetch-Site`, or `Origin` against
+# `Host` when a client doesn't send it. Requests with neither don't come
+# from browsers, and are let through.
+export fn same_origin[S, E](routes: [Route[S, E]]) -> [Route[S, E]] = routes.map(r => r with (specs: spec_added(r.specs, "o")))
+
+# Routes other sites' pages may call from `origins`: preflight `OPTIONS`
+# requests are answered, and responses say which origin may read them.
+# `"*"` allows any site, but not with `credentials`.
+export fn cors[S, E](routes: [Route[S, E]], origins: [str], credentials: bool = false) -> [Route[S, E]] {
+    rule = "x:{if credentials then 1 else 0}:{origins.reduce("", (all, o) => if all == "" then o else "{all} {o}")}"
+    routes.map(r => r with (specs: spec_added(r.specs, rule)))
+}
+
+fn spec_added(specs: str, spec: str) -> str = if specs == "" then spec else "{specs};{spec}"
+
+# The rest of the first spec of `kind` in `specs`, or "".
+fn spec_of(specs: str, kind: str) -> str = specs.split(";").filter(it.starts_with("{kind}:")).map(it.strip_prefix("{kind}:") catch "").find(_s => true) catch ""
+
+# Methods that only read (RFC 9110, and `QUERY` by RFC 10008).
+fn safe_method(method: str) -> bool = method == "GET" or method == "HEAD" or method == "OPTIONS" or method == "QUERY"
+
+fn cross_site(r: Request) -> bool {
+    if let site = r.header("sec-fetch-site") {
+        return site == "cross-site" or site == "same-site"
+    }
+    if let origin = r.header("origin") {
+        host = r.header("host") catch ""
+        return origin != "http://{host}" and origin != "https://{host}"
+    }
+    false
+}
+
+# Which origin may read a response under CORS rule `rule`: `1:` or `0:`
+# for credentials, then the origins.
+fn allowed_origin(r: Request, rule: str) -> str? {
+    origin = r.header("origin") catch return none
+    origins = rule[2..].split(" ")
+    if origins.any(it == "*") {
+        return "*"
+    }
+    if origins.any(it == origin) {
+        return origin
+    }
+    none
+}
+
+fn with_cors(r: Request, rule: str, res: Response) -> Response {
+    if rule == "" {
+        return res
+    }
+    if let origin = allowed_origin(r, rule) {
+        mut out = res.header("access-control-allow-origin", origin).header("vary", "Origin")
+        if rule.starts_with("1:") {
+            out = out.header("access-control-allow-credentials", "true")
+        }
+        return out
+    }
+    res
+}
+
+fn preflight(r: Request, rule: str, allow: str) -> Response {
+    origin = allowed_origin(r, rule) catch return problem(403, "Forbidden", detail: "this origin may not call {r.path}")
+    mut res = Response(status: 204, headers: [("access-control-allow-origin", origin), ("vary", "Origin"),
+        ("access-control-allow-methods", allow), ("access-control-max-age", "600")])
+    if let wanted = r.header("access-control-request-headers") {
+        res = res.header("access-control-allow-headers", wanted)
+    }
+    if rule.starts_with("1:") {
+        res = res.header("access-control-allow-credentials", "true")
+    }
+    res
+}
+
 # RFC 9457 problem details.
 export fn problem(status: int, title: str, detail: str = "") -> Response {
-    mut fields = [("type", json_string("about:blank")), ("title", json_string(title)), ("status", "{status}")]
+    mut fields = [
+        ("type", json_string("about:blank")),
+        ("title", json_string(title)),
+        ("status", "{status}")
+    ]
     if detail != "" {
         fields.push(("detail", json_string(detail)))
     }

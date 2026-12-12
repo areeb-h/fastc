@@ -1,0 +1,14 @@
+error: `__Host-s` is a `__Host-` cookie, so it has no `domain`, its path is `/` and it's `secure`
+help: browsers ignore one set otherwise: remove those arguments
+error: `__Host-s` is a `__Host-` cookie, so it has no `domain`, its path is `/` and it's `secure`
+help: browsers ignore one set otherwise: remove those arguments
+error: a partitioned cookie must be `secure`
+help: browsers ignore it otherwise: remove `secure: false`
+error: `GET /static/…` and `GET /static/logo.png` match the same paths
+help: the first is at err_http_responses.fc:21: move the files or the route to another prefix
+error: browsers refuse `"*"` with credentials
+help: list the origins: `origins: ["https://app.example"]`
+error: `t` is a route table that can change, so its routes can't be checked when compiled
+help: build it from `get(…)`, `[…]`, `.mount`, `.through` and `.flatten()` (ADR 0057)
+error: `https://app.example/` isn't an origin
+help: an origin is a scheme and host, maybe a port, without a path: `https://app.example`

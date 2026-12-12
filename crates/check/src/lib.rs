@@ -635,6 +635,10 @@ impl<'a> Checker<'a> {
     }
 
     fn declare(&mut self, cx: &mut FnCx, name: &str, span: Span, ty: Ty, kind: LocalKind, mutable: bool) -> LocalId {
+        if mutable && self.http_module.is_some_and(|m| m != self.current_module) && self.is_table(&ty) {
+            self.err(span, format!("`{name}` is a route table that can change, so its routes can't be checked when compiled"),
+                "build it from `get(…)`, `[…]`, `.mount`, `.through` and `.flatten()` (ADR 0057)");
+        }
         let id = cx.locals.len();
         cx.locals.push(LocalInfo { name: name.to_string(), ty, kind, mutable, used: false, span, field: None });
         cx.scopes.last_mut().unwrap().push(id);

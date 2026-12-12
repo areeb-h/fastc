@@ -1,0 +1,86 @@
+import std.http.{get, post, files, handle, text, problem, created, redirect, Request, Response, Route}
+
+type Missing(id: int)
+type Db(name: str)
+
+fn login(db: Db) -> Response = redirect("/").cookie("__Host-session", "abc", max_age: 3600)
+
+fn add(db: Db) -> Response = created("/tasks/7")
+
+fn page(db: Db) -> Response = text(200, "hello").etag("v1")
+
+fn site() -> [Route[Db, Missing]] = [
+    post("/login", login),
+    post("/tasks", add),
+    get("/page", page),
+    files("/static", "tests/golden/static"),
+]
+
+fn api() -> [Route[Db, Missing]] = [get("/api", page)]
+
+fn shown(name: str, res: Response) -> str {
+    for (n, v) in res.headers {
+        if n == name {
+            return " {n}: {v}"
+        }
+    }
+    ""
+}
+
+fn ask(method: str, path: str, headers: [(str, str)] = []) {
+    table = [
+        site().same_origin(),
+        api().cors(origins: ["https://app.example"], credentials: true)
+    ].flatten()
+    r = Request(method: method, path: path, query: "", headers: headers, body: [])
+    res = handle(table, Db(name: "x"), e => problem(404, "no task {e.id}"), r)
+    mut line = "{method} {path} {res.status}"
+    for name in [
+        "location",
+        "set-cookie",
+        "etag",
+        "content-type",
+        "content-range",
+        "access-control-allow-origin",
+        "access-control-allow-credentials"
+    ] {
+        if not (name == "etag" and path.starts_with("/static")) {
+            line.push(shown(name, res))
+        }
+    }
+    if path.starts_with("/static") and res.status == 200 {
+        modified = shown("last-modified", res)
+        line.push(if modified.ends_with(" GMT") and modified.count() == 45 then " last-modified: (a date)" else " last-modified: missing")
+    }
+    print(line)
+    if res.status == 200 or res.status == 206 {
+        print("  {res.body.to_str() catch "?"}")
+    }
+}
+
+fn main() {
+    ask("POST", "/login")
+    ask("POST", "/tasks")
+    ask("POST", "/tasks", headers: [("sec-fetch-site", "cross-site")])
+    ask("POST", "/tasks", headers: [("origin", "https://evil.example"), ("host", "app.example")])
+    ask("POST", "/tasks", headers: [("origin", "https://app.example"), ("host", "app.example")])
+    ask("POST", "/tasks", headers: [("sec-fetch-site", "same-origin")])
+    ask("GET", "/page")
+    ask("GET", "/page", headers: [("if-none-match", "\"v0\", \"v1\"")])
+    ask("GET", "/static/css/app.css")
+    ask("GET", "/static/css/app.css", headers: [("range", "bytes=0-3")])
+    ask("GET", "/static/css/app.css", headers: [("range", "bytes=-3")])
+    ask("GET", "/static/css/app.css", headers: [("range", "bytes=99-")])
+    ask("GET", "/static/.hidden")
+    ask("GET", "/static/css/%2e%2e/%2e%2e/http_responses.fc")
+    ask("OPTIONS", "/api", headers: [
+        ("origin", "https://app.example"),
+        ("access-control-request-method", "GET")
+    ])
+    ask("OPTIONS", "/api", headers: [
+        ("origin", "https://evil.example"),
+        ("access-control-request-method", "GET")
+    ])
+    ask("GET", "/api", headers: [("origin", "https://app.example")])
+    ask("GET", "/api", headers: [("origin", "https://evil.example")])
+}

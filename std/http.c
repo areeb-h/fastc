@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -34,19 +35,24 @@ static inline __attribute__((unused)) int64_t fastc_http_now_us(void) {
     return (int64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
 }
 
-/* The current time as an IMF-fixdate, "Sun, 06 Nov 1994 08:49:37 GMT":
- * always 29 bytes, written into a buffer at least that long. */
-static inline __attribute__((unused)) void fastc_http_date(void *buf, size_t n) {
+/* A time in seconds since 1970 as an IMF-fixdate, "Sun, 06 Nov 1994
+ * 08:49:37 GMT": always 29 bytes, written into a buffer at least that long. */
+static inline __attribute__((unused)) void fastc_http_date_of(int64_t when, void *buf, size_t n) {
     static const char days[7][4] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
     static const char months[12][4] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun",
                                         "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
-    time_t now = time(NULL);
+    time_t at = (time_t)when;
     struct tm t;
     char text[80]; /* room for any int fields; a real date is 29 bytes */
-    if (n < 29 || !gmtime_r(&now, &t)) return;
+    if (n < 29 || !gmtime_r(&at, &t)) return;
     snprintf(text, sizeof text, "%s, %02d %s %04d %02d:%02d:%02d GMT", days[t.tm_wday], t.tm_mday,
              months[t.tm_mon], t.tm_year + 1900, t.tm_hour, t.tm_min, t.tm_sec);
     memcpy(buf, text, 29);
+}
+
+/* The current time as an IMF-fixdate. */
+static inline __attribute__((unused)) void fastc_http_date(void *buf, size_t n) {
+    fastc_http_date_of((int64_t)time(NULL), buf, n);
 }
 
 /* Limits on a request, read by std/http.fc as constants. */
@@ -536,4 +542,26 @@ static inline __attribute__((unused)) int fastc_http_errno(void) {
 static inline __attribute__((unused)) void fastc_http_worker_exit(int code) {
     fflush(NULL);
     _exit(code);
+}
+
+/* A regular file's size in bytes, or -1 when there's no such file. */
+static inline __attribute__((unused)) int64_t fastc_http_file_size(const char *path) {
+    struct stat st;
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) return -1;
+    return (int64_t)st.st_size;
+}
+
+/* When a file last changed, in seconds since 1970, or 0. */
+static inline __attribute__((unused)) int64_t fastc_http_file_mtime(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0 ? (int64_t)st.st_mtime : 0;
+}
+
+/* Reads exactly `n` bytes of the file into `buf`: false when it can't. */
+static inline __attribute__((unused)) bool fastc_http_read_file(const char *path, void *buf, size_t n) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    size_t got = n ? fread(buf, 1, n, f) : 0;
+    fclose(f);
+    return got == n;
 }

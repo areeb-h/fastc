@@ -25,6 +25,9 @@ impl Checker<'_> {
     pub(crate) fn call_resolved(&mut self, cx: &mut FnCx, idx: usize, name: &str, recv: Option<HExpr>,
         given: &Args, span: Span) -> (HExprKind, Ty) {
         let (args, named) = (given.positional.as_slice(), given.named.as_slice());
+        if self.http_module.is_some() {
+            self.check_http_literals(idx, given, span);
+        }
         let params = self.sigs[idx].params.clone();
         let generics = self.sigs[idx].generics.clone();
         let mut binding: Vec<Option<Ty>> = vec![None; generics.len()];

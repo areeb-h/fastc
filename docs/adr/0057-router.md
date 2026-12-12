@@ -390,10 +390,31 @@ same paths, is an error at the second route, naming where the first is;
 a literal segment beside a parameter is allowed. Golden
 `err_route_clash`, with `modlib/task_routes.fc`.
 
-Not yet: refusing a table built by a loop or `push` (section 4); bodies (2b) and data responses; `created`,
-`file`, `files`, `.cookie` and `.etag` (2c); `same_origin` and `cors`
-(3a); sized integer path parameters; the HTTP fuzzing through a table
-and the `bench/http` comparison.
+Slice 3, implemented 2026-12-12: responses (2c), browser protections
+(3a), `files` (6) and the rest of section 4.
+
+- `created(location)` (201), `.cookie(…)` with the safe defaults,
+  `.etag(tag)`, and `file(path)`: typed by extension, with `ETag` and
+  `Last-Modified`. `handle` answers 304 for a matching `If-None-Match`
+  and 206 or 416 for a single `bytes` range of a response with
+  `Accept-Ranges: bytes`.
+- `files("/static", "public")` is a route for `GET /static/…`. The path
+  after the prefix may not climb out of the folder, have an empty
+  segment or name a hidden file (404). Its prefix clashes with any
+  route under it.
+- `same_origin()` and `cors(origins, credentials)` are table functions.
+  Their rules ride in each route's specs, so `handle` applies them with
+  the route. CORS is applied to every route on a path that has a rule.
+- Checked when compiled: `__Host-` cookie names with `domain`, another
+  path or `secure: false`; `partitioned: true` with `secure: false`;
+  origins that aren't written out or aren't `scheme://host[:port]`;
+  `"*"` with `credentials: true`. A `mut` local holding a table is an
+  error, which refuses tables built by loops and `push`.
+- Goldens `http_responses` (with `static/`) and `err_http_responses`.
+
+Not yet: bodies (2b) and data responses, so `status(201, task)` and
+`created(location, task)`; sized integer path parameters; the HTTP
+fuzzing through a table and the `bench/http` comparison.
 
 ## Consequences
 
