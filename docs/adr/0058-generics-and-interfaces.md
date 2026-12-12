@@ -235,9 +235,26 @@ Slice 3, implemented 2026-12-12, experimental (`interfaces`,
   `modlib/circle.fc`), `err_interfaces`, `err_overloads`,
   `err_overload_export` (with `modlib/partial.fc`).
 
-Not yet: explicit type arguments (`f[int](…)`, `Page[int](…)`), type
-parameters standing for error sets, generic functions satisfying an
-interface, and `Data`.
+Slice 4, implemented 2026-12-12, experimental (`error_set_parameters`):
+
+- A type parameter listed in a `fails` clause stands for a set of
+  errors, and can't have constraints. It's bound to the errors of the
+  function values given for it, beyond those the clause lists. Several
+  arguments add to it, and each is widened to the whole set. A lambda
+  given for it decides it from what its body fails with.
+- `E | F` joins sets, in a `fails` clause or as a type argument
+  (`Step[S, E | F]`, ADR 0057's `Route[S, E | F]`). One error is the
+  type itself; sets are kept in one order, so equal sets are one type
+  and one compiled copy.
+- Values other than function values must have the same set: a
+  `[Step[int, Busy]]` isn't a `[Step[int, Busy | Denied]]`. A
+  constructor given the wider type widens its function fields.
+- Not yet: an empty set. Passing only functions that can't fail is an
+  error saying so.
+- Goldens `error_sets`, `err_error_sets`.
+
+Not yet: explicit type arguments (`f[int](…)`, `Page[int](…)`), empty
+error sets, generic functions satisfying an interface, and `Data`.
 
 ## Consequences
 

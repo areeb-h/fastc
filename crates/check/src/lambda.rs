@@ -64,6 +64,14 @@ impl Checker<'_> {
 
     fn lambda(&mut self, cx: &mut FnCx, names: &[(String, Span)], params: &[Ty], body: &Expr, ret: Option<&Ty>) -> HLambda {
         let start = cx.locals.len();
+        let ids = self.lambda_params(cx, names, params);
+        let body = self.lambda_body(cx, start, body, ret);
+        self.pop_scope(cx);
+        HLambda { params: ids, body }
+    }
+
+    /// A lambda's parameters, declared in a new scope.
+    fn lambda_params(&mut self, cx: &mut FnCx, names: &[(String, Span)], params: &[Ty]) -> Vec<LocalId> {
         cx.scopes.push(Vec::new());
         let mut ids = Vec::new();
         for ((name, span), ty) in names.iter().zip(params) {
@@ -72,9 +80,37 @@ impl Checker<'_> {
             }
             ids.push(self.declare(cx, name, *span, ty.clone(), LocalKind::Param, false));
         }
-        let body = self.lambda_body(cx, start, body, ret);
+        ids
+    }
+
+    /// A lambda whose errors decide a type parameter, as for
+    /// `f: fn(int) -> T fails E` in `apply(2, n => three(n)?)`: its body
+    /// may fail with any error, and its type lists those it does. None
+    /// when `e` isn't a lambda taking `params`.
+    pub(crate) fn open_lambda(&mut self, cx: &mut FnCx, e: &Expr, params: &[Ty]) -> Option<HExpr> {
+        let ExprKind::Lambda { params: names, body } = &e.kind else { return None };
+        if names.len() != params.len() {
+            return None;
+        }
+        let start = cx.locals.len();
+        let ids = self.lambda_params(cx, names, params);
+        cx.lambdas.push(start);
+        cx.lambda_errs.push(Some(LambdaErrs { errs: Vec::new(), open: true }));
+        let loops = std::mem::replace(&mut cx.loops, 0);
+        let v = self.expr(cx, body, None);
+        cx.loops = loops;
+        cx.lambdas.pop();
+        let mut errs = cx.lambda_errs.pop().flatten().map(|l| l.errs).unwrap_or_default();
         self.pop_scope(cx);
-        HLambda { params: ids, body }
+        if let Ty::Fail(_, es) = &v.ty {
+            errs.extend(es.iter().cloned());
+        }
+        generic::canonical_errors(&mut errs);
+        let v = passed_on(v);
+        let ret = if errs.is_empty() { v.ty.clone() } else { Ty::Fail(Box::new(v.ty.clone()), errs) };
+        let ty = Ty::Fn(params.to_vec(), Box::new(ret));
+        let l = HLambda { params: ids, body: v };
+        Some(HExpr { kind: HExprKind::MakeFn(Box::new(l), FnSite { span: e.span, module: self.current_module }), ty })
     }
 
     /// `xs.filter(it > 0)`: an argument that names `it` is a function of it.
@@ -229,8 +265,8 @@ impl Checker<'_> {
                         format!("pass a lambda that handles the error: `x => {name}(x) catch …`, or take a failing function type: `fn(…) -> … fails {}`", Ty::Errs(errs.clone()).name()));
                     return None;
                 }
-                Some(listed) if !errs.iter().all(|e| listed.contains(e)) => {
-                    let extra: Vec<Ty> = errs.iter().filter(|e| !listed.contains(e)).cloned().collect();
+                Some(listed) if !errs.iter().all(|e| listed.errs.contains(e)) => {
+                    let extra: Vec<Ty> = errs.iter().filter(|e| !listed.errs.contains(e)).cloned().collect();
                     self.err(span, format!("`{name}` can fail with {}, which {what} doesn't list", Ty::Errs(extra).name()), "");
                     return None;
                 }
@@ -383,9 +419,9 @@ impl Checker<'_> {
 
 /// For a lambda made for function type result `ret`: the value its body
 /// gives, and the errors it may fail with when `ret` is a failing result.
-fn lambda_result(ret: Option<&Ty>) -> (Option<&Ty>, Option<Vec<Ty>>) {
+fn lambda_result(ret: Option<&Ty>) -> (Option<&Ty>, Option<LambdaErrs>) {
     match ret {
-        Some(Ty::Fail(ok, errs)) => (Some(&**ok), Some(errs.clone())),
+        Some(Ty::Fail(ok, errs)) => (Some(&**ok), Some(LambdaErrs { errs: errs.clone(), open: false })),
         other => (other, None),
     }
 }

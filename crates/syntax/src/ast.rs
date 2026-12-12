@@ -197,12 +197,15 @@ pub enum TypeExpr {
     /// `fn(A) -> R fails E | F`: parameters, result, and the errors it can
     /// fail with, none when it can't fail (ADR 0054).
     Fn(Vec<TypeExpr>, Option<Box<TypeExpr>>, Vec<TypeExpr>, Span),
+    /// `SqlError | AuthError`: a set of errors, as a type argument standing
+    /// for one (ADR 0058).
+    Union(Vec<TypeExpr>, Span),
 }
 
 impl TypeExpr {
     pub fn span(&self) -> Span {
         match self {
-            TypeExpr::Name(_, s) | TypeExpr::Applied(_, _, s) | TypeExpr::Array(_, s) | TypeExpr::Opt(_, s) | TypeExpr::Tuple(_, s) | TypeExpr::Map(_, _, s) | TypeExpr::Fn(_, _, _, s) => *s,
+            TypeExpr::Name(_, s) | TypeExpr::Applied(_, _, s) | TypeExpr::Array(_, s) | TypeExpr::Opt(_, s) | TypeExpr::Tuple(_, s) | TypeExpr::Map(_, _, s) | TypeExpr::Fn(_, _, _, s) | TypeExpr::Union(_, s) => *s,
         }
     }
 }

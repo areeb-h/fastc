@@ -221,7 +221,7 @@ the table, with no route written.
 
 ```fastc
 export fn mount[S, E](routes: [Route[S, E]], prefix: str) -> [Route[S, E]]
-export fn through[S, T, E](routes: [Route[T, E]], guard: fn(S, Request) -> T fails E) -> [Route[S, E]]
+export fn through[S, T, E, F](routes: [Route[T, E]], guard: fn(S, Request) -> T fails F) -> [Route[S, E | F]]
 ```
 
 - `mount` prefixes every pattern. The prefix is a literal path without
@@ -244,11 +244,11 @@ export fn through[S, T, E](routes: [Route[T, E]], guard: fn(S, Request) -> T fai
 - One route takes the same: `[post("/", tasks.create)].through(auth.admin)`.
 - `[[Route[S, E]]].flatten()` joins tables, as with any array of arrays.
 
-- **Open question:** a guard usually adds an error (`AuthError`) that
-  the routes don't have. Then `E` is a set of error types, so generics
-  need to accept one (`Route[Db, SqlError | AuthError]`) and let a
-  handler failing with fewer errors fit. ADR 0058's implementation
-  settles how. This ADR isn't implemented before that.
+- A guard usually adds an error (`AuthError`) that the routes don't
+  have, so `through` returns `[Route[S, E | F]]`: error sets as type
+  parameters (ADR 0058, slice 4) join the two. A handler failing with
+  fewer errors than its table's set is widened to it where its route is
+  made.
 
 ### 3a. Browser protections as table functions
 

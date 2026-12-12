@@ -1,0 +1,20 @@
+type Busy(tries: int)
+type Denied(who: str)
+
+type Step[S, E](name: str, run: fn(S) -> int fails E)
+
+fn either[T, E](a: fn() -> T fails E, b: fn() -> T fails E) -> T fails E = a() catch _ => b()?
+
+fn shown[E: Show](f: fn() -> int fails E) -> int fails E = f()?
+
+fn fine() -> int = 7
+
+fn double(n: int) -> int fails Busy = n * 2
+
+fn main() {
+    print(either(fine, fine))
+    one = Step(name: "a", run: double)
+    steps: [Step[int, Busy | Denied]] = [one]
+    odd: [Step[int, Busy | int]] = []
+    print(steps.count(), odd.count())
+}

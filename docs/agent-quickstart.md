@@ -165,6 +165,30 @@ type first, in the type's module (exported) or the interface's module; there is 
 interface is only a constraint: `x: Shape` is an error, so use a sum type for a mix of shapes. A
 shared name isn't a function value: wrap it, `s => area(s)`.
 
+### Error sets as type parameters (experimental)
+```fastc
+type Busy(tries: int)
+
+fn retry[T, E](times: int, attempt: fn() -> T fails E) -> T fails E {
+    if times <= 1 {
+        return attempt()?
+    }
+    attempt() catch _ => retry(times - 1, attempt)?
+}
+
+fn flaky() -> int fails Busy {
+    fail Busy(1)
+}
+
+fn main() {
+    print(retry(3, flaky) catch e => e.tries)
+}
+```
+Expected output: 1
+
+A type parameter in `fails` stands for the errors of the functions given for it; `E | F` joins two
+sets, also as a type argument (`Step[S, E | F]`). It can't be empty yet: pass something that can fail.
+
 ### Function values (experimental)
 ```fastc
 type Route(path: str, handler: fn(str) -> str)

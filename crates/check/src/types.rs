@@ -119,7 +119,7 @@ impl Checker<'_> {
         match t {
             TypeExpr::Array(..) | TypeExpr::Map(..) => true,
             TypeExpr::Opt(inner, _) => self.drops_syntactically(inner, drop),
-            TypeExpr::Tuple(items, _) => items.iter().any(|t| self.drops_syntactically(t, drop)),
+            TypeExpr::Tuple(items, _) | TypeExpr::Union(items, _) => items.iter().any(|t| self.drops_syntactically(t, drop)),
             TypeExpr::Applied(n, args, _) => self.type_id_of(n).is_some_and(|id| drop[id]) || args.iter().any(|t| self.drops_syntactically(t, drop)),
             TypeExpr::Name(n, _) => n == "str" || self.handle_id(n).is_some() || self.type_id_of(n).is_some_and(|id| drop[id]),
             TypeExpr::Fn(..) => true,

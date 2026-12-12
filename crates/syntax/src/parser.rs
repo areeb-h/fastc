@@ -604,7 +604,17 @@ impl Parser {
             // `Page[int]`: a generic type with its type arguments.
             let mut args = Vec::new();
             while !self.is_sym(Sym::RBracket) {
-                args.push(self.type_expr()?);
+                let first = self.type_expr()?;
+                if self.is_sym(Sym::Bar) {
+                    let start = first.span();
+                    let mut members = vec![first];
+                    while self.eat_sym(Sym::Bar) {
+                        members.push(self.type_expr()?);
+                    }
+                    args.push(TypeExpr::Union(members, start.to(self.prev_span())));
+                } else {
+                    args.push(first);
+                }
                 if !self.eat_sym(Sym::Comma) {
                     break;
                 }

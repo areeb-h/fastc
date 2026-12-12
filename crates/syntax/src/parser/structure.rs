@@ -37,7 +37,7 @@ pub(super) fn verify(program: &Program) -> Result<(), Span> {
             Node::Ty(t) => match t {
                 TypeExpr::Name(..) => {},
                 TypeExpr::Array(t, _) | TypeExpr::Opt(t, _) => push(Node::Ty(t)),
-                TypeExpr::Tuple(ts, _) | TypeExpr::Applied(_, ts, _) => for t in ts { push(Node::Ty(t)); },
+                TypeExpr::Tuple(ts, _) | TypeExpr::Applied(_, ts, _) | TypeExpr::Union(ts, _) => for t in ts { push(Node::Ty(t)); },
                 TypeExpr::Map(k,v,_) => { push(Node::Ty(k)); push(Node::Ty(v)); },
                 TypeExpr::Fn(ps,r,es,_) => { for t in ps.iter().chain(es) { push(Node::Ty(t)); } if let Some(t)=r { push(Node::Ty(t)); } },
             },

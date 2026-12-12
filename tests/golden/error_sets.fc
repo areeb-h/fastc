@@ -1,0 +1,98 @@
+# Error sets as type parameters (ADR 0058): `fails E` binds to the errors
+# of the functions given, function values failing with fewer are widened,
+# lambdas decide it from their bodies, and `E | F` joins two sets, as
+# ADR 0057's `through` does.
+type Busy(tries: int)
+type Gone(what: str)
+type Denied(who: str)
+
+fn retry[T, E](times: int, attempt: fn() -> T fails E) -> T fails E {
+    if times <= 1 {
+        return attempt()?
+    }
+    attempt() catch _ => retry(times - 1, attempt)?
+}
+
+fn either[T, E](a: fn() -> T fails E, b: fn() -> T fails E) -> T fails E = a() catch _ => b()?
+
+fn apply[T, E](x: int, f: fn(int) -> T fails E) -> T fails E = f(x)?
+
+type Step[S, E](name: str, run: fn(S) -> int fails E)
+
+fn guarded[S, E, F](s: Step[S, E], guard: fn(S) -> S fails F) -> Step[S, E | F] =
+    Step(name: "guarded {s.name}", run: x => s.run(guard(x)?)?)
+
+fn run_all[S, E](steps: [Step[S, E]], input: S) -> [int] fails E {
+    mut out: [int] = []
+    for s in steps {
+        out.push(s.run(input)?)
+    }
+    out
+}
+
+fn flaky() -> int fails Busy {
+    fail Busy(1)
+}
+
+fn picky(n: int) -> str fails Busy | Gone {
+    if n > 2 {
+        fail Gone("big")
+    }
+    if n < 0 {
+        fail Busy(n)
+    }
+    "n{n}"
+}
+
+fn small() -> str fails Busy | Gone = picky(1)?
+fn large() -> str fails Busy | Gone = picky(5)?
+
+fn denied() -> int fails Denied {
+    fail Denied("x")
+}
+
+fn fine() -> int = 7
+
+fn nine() -> int fails Busy = 9
+
+fn three(n: int) -> int fails Busy {
+    if n > 9 {
+        fail Busy(n)
+    }
+    n * 3
+}
+
+fn double(n: int) -> int fails Busy {
+    if n > 5 {
+        fail Busy(n)
+    }
+    n * 2
+}
+
+fn check(n: int) -> int fails Denied {
+    if n == 0 {
+        fail Denied("zero")
+    }
+    n
+}
+
+fn main() {
+    print(retry(3, flaky) catch _ => -1, retry(2, small) catch _ => "-")
+    print(retry(2, large) catch e => match e {
+        Busy(t) => "busy {t}"
+        Gone(w) => "gone {w}"
+    })
+    r = either(flaky, denied) catch e => match e {
+        Busy(_) => -1
+        Denied(_) => -2
+    }
+    print(r, either(fine, flaky) catch _ => 0, either(flaky, nine) catch _ => 0)
+    print(apply(2, n => three(n)?) catch _ => -1, apply(20, n => three(n + 1)?) catch e => e.tries)
+    g = guarded(Step(name: "a", run: double), check)
+    print(g.name, g.run(3) catch _ => -1, g.run(0) catch e => match e {
+        Busy(t) => t
+        Denied(_) => -2
+    })
+    steps: [Step[int, Busy | Denied]] = [g, g]
+    print(run_all(steps, 2) catch _ => [])
+}

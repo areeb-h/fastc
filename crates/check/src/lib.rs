@@ -340,15 +340,22 @@ struct FnCx {
     lambdas: Vec<LocalId>,
     /// Beside `lambdas`: the errors each may fail with, when it was made
     /// for a failing function type (ADR 0054).
-    lambda_errs: Vec<Option<Vec<Ty>>>,
+    lambda_errs: Vec<Option<LambdaErrs>>,
     /// Function values computed once before the expression being checked,
     /// for the calls through them passed to a function parameter.
     hoisted: Vec<(LocalId, HExpr)>,
 }
 
+/// The errors a lambda may fail with: its function type's, or, when its
+/// errors decide a type parameter (ADR 0058), any its body fails with.
+struct LambdaErrs {
+    errs: Vec<Ty>,
+    open: bool,
+}
+
 impl FnCx {
     /// The errors the innermost lambda may fail with, when it may fail.
-    fn failing_lambda(&self) -> Option<&Vec<Ty>> {
+    fn failing_lambda(&self) -> Option<&LambdaErrs> {
         self.lambda_errs.last().and_then(|e| e.as_ref())
     }
 }
@@ -410,6 +417,10 @@ impl<'a> Checker<'a> {
         };
         self.type_params.clear();
         for (p, decl) in generics.iter().zip(&f.generics) {
+            let errs_of = |t: &Ty| in_errors(t, p.index);
+            if (p.bounds != 0 || !p.ifaces.is_empty()) && (params.iter().any(|(_, t)| errs_of(t)) || errs.iter().flatten().any(errs_of)) {
+                self.err(decl.span, format!("`{}` stands for errors, so it can't have constraints", p.name), format!("write `{}` alone", p.name));
+            }
             // A generic type's default is given its type's arguments.
             if !params.iter().any(|(_, t)| mentions(t, p.index)) && !fastc_syntax::defaults::is_default_function(&f.name) {
                 self.err(decl.span, format!("`{}` isn't used by `{}`'s parameters", p.name, f.name),
@@ -433,16 +444,16 @@ impl<'a> Checker<'a> {
                     self.err(t.span(), format!("{} is listed twice", ty.name()), "remove one");
                 }
                 Ty::Record(_) | Ty::Sum(_) => set.push(ty),
+                // A type parameter stands for a set of errors (ADR 0058).
+                Ty::Param(_) if set.contains(&ty) => self.err(t.span(), format!("{} is listed twice", ty.name()), "remove one"),
+                Ty::Param(_) => set.push(ty),
                 other => {
                     let help = "errors carry what went wrong: a record like `type ParseError(line: int)`, or a sum type like `type IoError = NotFound | Denied`";
                     self.err(t.span(), format!("an error must be a record or sum type, not {}", other.name()), help);
                 }
             }
         }
-        set.sort_by_key(|t| match t {
-            Ty::Record(r) | Ty::Sum(r) => r.id,
-            _ => 0,
-        });
+        generic::canonical_errors(&mut set);
         set
     }
 
@@ -474,6 +485,13 @@ impl<'a> Checker<'a> {
                 t => Ty::Opt(Box::new(t)),
             },
             TypeExpr::Applied(name, args, span) => self.applied_type(name, args, *span),
+            TypeExpr::Union(members, span) => {
+                let set = self.error_set(&ast::Fails { errs: members.clone(), span: *span }, &Ty::Unit);
+                if set.len() < members.len() {
+                    return Ty::Error;
+                }
+                generic::error_set(set)
+            }
             TypeExpr::Name(name, span) if name.contains('.') => match self.type_id_of(name) {
                 Some(id) => self.bare_user_ty(id, *span),
                 None => {
@@ -651,6 +669,22 @@ fn source_sync_contract_accepts_direct_and_blocking_functions() {
 }
 
 /// Whether `t` mentions type parameter `index`.
+/// Whether type parameter `index` stands for errors in `t`: listed in a
+/// `fails`.
+fn in_errors(t: &Ty, index: usize) -> bool {
+    match t {
+        Ty::Param(_) => false,
+        Ty::Array(x) | Ty::Opt(x) => in_errors(x, index),
+        Ty::Map(k, v) => in_errors(k, index) || in_errors(v, index),
+        Ty::Tuple(ts) => ts.iter().any(|t| in_errors(t, index)),
+        Ty::Errs(ts) => ts.iter().any(|t| matches!(t, Ty::Param(p) if p.index == index)),
+        Ty::Fn(ps, r) => ps.iter().any(|t| in_errors(t, index)) || in_errors(r, index),
+        Ty::Fail(ok, es) => in_errors(ok, index) || es.iter().any(|t| matches!(t, Ty::Param(p) if p.index == index)),
+        Ty::Record(r) | Ty::Sum(r) => r.args.iter().any(|t| in_errors(t, index)),
+        _ => false,
+    }
+}
+
 fn mentions(t: &Ty, index: usize) -> bool {
     match t {
         Ty::Param(p) => p.index == index,

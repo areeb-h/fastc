@@ -38,11 +38,84 @@ pub(crate) fn unify(pattern: &Ty, ty: &Ty, binding: &mut [Option<Ty>]) -> bool {
         (Ty::Map(k, v), Ty::Map(k2, v2)) => unify(k, k2, binding) && unify(v, v2, binding),
         (Ty::Tuple(xs), Ty::Tuple(ys)) => xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| unify(x, y, binding)),
         (Ty::Fn(ps, r), Ty::Fn(qs, r2)) => ps.len() == qs.len() && ps.iter().zip(qs).all(|(p, q)| unify(p, q, binding)) && unify(r, r2, binding),
-        (Ty::Fail(ok, es), Ty::Fail(ok2, es2)) => es == es2 && unify(ok, ok2, binding),
+        (Ty::Fail(ok, es), Ty::Fail(ok2, es2)) => unify_errs(es, es2, binding) && unify(ok, ok2, binding),
+        // A function that can't fail, where one failing with a set is taken.
+        (Ty::Fail(ok, es), ok2) if es.iter().any(|e| matches!(e, Ty::Param(_))) => unify_errs(es, &[], binding) && unify(ok, ok2, binding),
         (Ty::Record(a), Ty::Record(b)) | (Ty::Sum(a), Ty::Sum(b)) if a.id == b.id && !a.args.is_empty() =>
             a.args.len() == b.args.len() && a.args.iter().zip(&b.args).all(|(x, y)| unify(x, y, binding)),
         (a, b) => a == b,
     }
+}
+
+/// Binds the type parameter standing for an error set in `pattern`, as
+/// `E` in `fails E | NetError`, to the errors of `found` the pattern
+/// doesn't list. Already bound, it grows to take them in: function values
+/// failing with fewer errors are widened to it. Two parameters in one set
+/// can't be told apart, so neither is bound.
+fn unify_errs(pattern: &[Ty], found: &[Ty], binding: &mut [Option<Ty>]) -> bool {
+    let params: Vec<usize> = pattern.iter().filter_map(|e| match e { Ty::Param(p) => Some(p.index), _ => None }).collect();
+    // A generic caller's own parameters are errors to bind like any other.
+    let rest: Vec<Ty> = found.iter().filter(|e| !pattern.iter().any(|p| p == *e && !matches!(p, Ty::Param(_)))).cloned().collect();
+    match params.as_slice() {
+        [] => rest.is_empty(),
+        [p] => {
+            let mut set = binding[*p].as_ref().map(members).unwrap_or_default();
+            set.extend(rest);
+            binding[*p] = Some(error_set(set));
+            true
+        }
+        _ => true,
+    }
+}
+
+/// Whether `t` is a function type failing with a set that has a type
+/// parameter, as `fn() -> T fails E`: arguments for it each add their
+/// errors to `E`, and are widened to the whole set once it's known.
+pub(crate) fn takes_error_set(t: &Ty) -> bool {
+    matches!(t, Ty::Fn(_, r) if matches!(&**r, Ty::Fail(_, es) if es.iter().any(|e| matches!(e, Ty::Param(_)))))
+}
+
+/// The errors a type standing for an error set holds.
+pub(crate) fn members(t: &Ty) -> Vec<Ty> {
+    match t {
+        Ty::Errs(ts) => ts.clone(),
+        t => vec![t.clone()],
+    }
+}
+
+/// A set of errors as a type: one error is itself, more an `Errs`, in the
+/// order every error set is kept in.
+pub(crate) fn error_set(mut set: Vec<Ty>) -> Ty {
+    canonical_errors(&mut set);
+    if set.len() == 1 {
+        return set.remove(0);
+    }
+    Ty::Errs(set)
+}
+
+/// Sorts errors as declared sets are: by type, type parameters last, each
+/// once.
+pub(crate) fn canonical_errors(set: &mut Vec<Ty>) {
+    set.sort_by_key(|t| match t {
+        Ty::Record(r) | Ty::Sum(r) => (0, r.id, format!("{:?}", r.args)),
+        Ty::Param(p) => (1, p.index, String::new()),
+        _ => (2, 0, String::new()),
+    });
+    set.dedup();
+}
+
+/// An error set with the type parameters bound in `binding` replaced by
+/// the errors they stand for.
+pub(crate) fn subst_errors(es: &[Ty], binding: &[Option<Ty>]) -> Vec<Ty> {
+    let mut set: Vec<Ty> = es.iter().flat_map(|e| match e {
+        Ty::Param(p) => match binding.get(p.index).cloned().flatten() {
+            Some(t) => members(&t),
+            None => vec![e.clone()],
+        },
+        e => vec![subst(e, binding)],
+    }).collect();
+    canonical_errors(&mut set);
+    set
 }
 
 /// Whether `pattern` mentions a type parameter that `binding` leaves
@@ -71,9 +144,9 @@ pub(crate) fn subst(t: &Ty, binding: &[Option<Ty>]) -> Ty {
         Ty::Opt(x) => Ty::Opt(Box::new(s(x))),
         Ty::Map(k, v) => Ty::Map(Box::new(s(k)), Box::new(s(v))),
         Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(s).collect()),
-        Ty::Errs(ts) => Ty::Errs(ts.iter().map(s).collect()),
+        Ty::Errs(ts) => error_set(subst_errors(ts, binding)),
         Ty::Fn(ps, r) => Ty::Fn(ps.iter().map(s).collect(), Box::new(s(r))),
-        Ty::Fail(ok, es) => Ty::Fail(Box::new(s(ok)), es.iter().map(s).collect()),
+        Ty::Fail(ok, es) => Ty::Fail(Box::new(s(ok)), subst_errors(es, binding)),
         Ty::Record(r) | Ty::Sum(r) if !r.args.is_empty() => {
             // Substituting only adds parts, so a type that dropped still does.
             let args: Vec<Ty> = r.args.iter().map(s).collect();
@@ -192,7 +265,7 @@ fn copy_of(template: &HFn, args: &[Ty], n: usize, base: usize, instances: &mut I
     f.locals.iter_mut().for_each(|l| l.ty = subst(&l.ty, &binding));
     f.ret = subst(&f.ret, &binding);
     if let Some(errs) = &mut f.errs {
-        errs.iter_mut().for_each(|e| *e = subst(e, &binding));
+        *errs = subst_errors(errs, &binding);
     }
     walk_block(&mut f.body, &mut |node| {
         let NodeMut::Expr(e) = node else { return };

@@ -38,14 +38,19 @@ impl Checker<'_> {
 
     /// Lets the current function fail with `err`: already declared, or
     /// added to an inferred set. Reports why not otherwise.
-    fn allow_error(&mut self, cx: &FnCx, err: &Ty, span: Span) -> bool {
-        if let Some(errs) = cx.failing_lambda() {
+    fn allow_error(&mut self, cx: &mut FnCx, err: &Ty, span: Span) -> bool {
+        if let Some(LambdaErrs { errs, open }) = cx.lambda_errs.last_mut().and_then(|e| e.as_mut()) {
             if errs.contains(err) {
+                return true;
+            }
+            if *open {
+                errs.push(err.clone());
+                generic::canonical_errors(errs);
                 return true;
             }
             let mut all = errs.clone();
             all.push(err.clone());
-            all.sort_by_key(type_id);
+            generic::canonical_errors(&mut all);
             self.err(span, format!("this lambda can't fail with {}: its type lists only {}", err.name(), Ty::Errs(errs.clone()).name()),
                 format!("list it in the function type: `fails {}`, or handle it here with `catch`", Ty::Errs(all).name()));
             return false;
@@ -56,14 +61,14 @@ impl Checker<'_> {
             Some(set) if set.contains(err) => true,
             Some(set) if sig.infer => {
                 set.push(err.clone());
-                set.sort_by_key(type_id);
+                generic::canonical_errors(set);
                 self.grew = true;
                 true
             }
             Some(set) => {
                 let mut all = set.clone();
                 all.push(err.clone());
-                all.sort_by_key(type_id);
+                generic::canonical_errors(&mut all);
                 let ok = if sig.ret == Ty::Unit { String::new() } else { format!("-> {} ", sig.ret.name()) };
                 let help = format!("add it: `{ok}fails {}`, or handle it here with `catch`", Ty::Errs(all).name());
                 let msg = format!("`{fname}` can't fail with {}", err.name());
@@ -224,13 +229,6 @@ impl Checker<'_> {
             return None;
         }
         Some(HStmtKind::IfLet { local, value: v, then: t, els: e })
-    }
-}
-
-fn type_id(t: &Ty) -> usize {
-    match t {
-        Ty::Record(r) | Ty::Sum(r) => r.id,
-        _ => usize::MAX,
     }
 }
 

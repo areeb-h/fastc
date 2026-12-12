@@ -89,11 +89,36 @@ impl Checker<'_> {
         let slot_of: Vec<usize> = (0..sources.len())
             .map(|k| slots.iter().position(|s| *s == Some(k)).expect("every argument has a slot")).collect();
         let mut checked: Vec<Option<HExpr>> = vec![None; sources.len()];
+        let mut widened: Vec<usize> = Vec::new();
         for k in check_order(&sources, !generics.is_empty()) {
             let a = sources[k];
             let j = slot_of[k];
             let (pname, pty) = &params[j];
             let what = if k < args.len() { format!("argument {} of `{name}`", j + 1) } else { format!("argument `{pname}` of `{name}`") };
+            // A function value adds its errors to the set; a lambda is
+            // checked against what the set already is.
+            let lambda = matches!(a.kind, ExprKind::Lambda { .. });
+            let open = match pty {
+                Ty::Fn(ps, _) if generic::takes_error_set(pty) => !lambda || !ps.iter().any(|p| generic::unbound(p, &binding)),
+                _ => false,
+            };
+            if open {
+                let v = match pty {
+                    Ty::Fn(ps, _) if lambda => {
+                        let ps: Vec<Ty> = ps.iter().map(|p| generic::subst(p, &binding)).collect();
+                        self.open_lambda(cx, a, &ps)
+                    }
+                    _ => None,
+                };
+                let v = v.unwrap_or_else(|| self.expr(cx, a, None));
+                if !generic::unify(pty, &v.ty, &mut binding) {
+                    self.err(a.span, format!("{what} is {}, but it must be {}", v.ty.name(), generic::subst(pty, &binding).name()), "");
+                    ok = false;
+                }
+                widened.push(k);
+                checked[k] = Some(v);
+                continue;
+            }
             if generic::unbound(pty, &binding) && !expected_used {
                 // The result's expected type can say what an argument can't.
                 expected_used = true;
@@ -119,6 +144,11 @@ impl Checker<'_> {
         }
         if !expected_used {
             self.bind_expected(idx, given.expected.as_ref(), &mut binding);
+        }
+        for k in widened {
+            let want = generic::subst(&params[slot_of[k]].1, &binding);
+            let v = checked[k].take().expect("checked");
+            checked[k] = Some(if v.ty != want && v.ty.fn_fits(&want) { self.widen_fn(cx, v, &want, sources[k].span) } else { v });
         }
         let target = match self.instance_for(idx, name, &binding, span) {
             Some(target) if ok => target,
@@ -213,6 +243,11 @@ impl Checker<'_> {
                 return None;
             };
             if t.has_error() {
+                return None;
+            }
+            if *t == Ty::Errs(Vec::new()) {
+                self.err(span, format!("`{}` stands for the errors of what's given to `{name}`, and none of it can fail", p.name),
+                    "call the function directly: an empty set of errors isn't supported yet");
                 return None;
             }
             if let Some(missing) = self.missing_bounds(t, p.bounds) {
