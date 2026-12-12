@@ -34,6 +34,9 @@ impl Checker<'_> {
     /// says which function to call.
     pub(crate) fn call_overloaded(&mut self, cx: &mut FnCx, idx: usize, name: &str, given: Args, span: Span) -> (HExprKind, Ty) {
         let err = (HExprKind::Int(0), Ty::Error);
+        if let Some(copy) = self.members(idx).into_iter().find_map(|i| self.viewer_copy(i, &given)) {
+            return self.call_resolved(cx, copy, name, None, &given, span);
+        }
         let Some((&first, rest)) = given.positional.split_first() else {
             // All by name: the one whose first parameter is named.
             let by_name: Vec<usize> = self.members(idx).into_iter()

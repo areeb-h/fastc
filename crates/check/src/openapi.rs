@@ -140,10 +140,17 @@ impl Checker<'_> {
                     None => fname.clone(),
                 };
                 let fty = subst(fty, &binding);
-                if !matches!(fty, Ty::Opt(_)) && !self.field_defaults.contains_key(&(r.id, tag, i)) {
+                // A field with a rule is sent to some viewers only (ADR 0061).
+                let rule = shape.and_then(|s| s.visible[tag][i].as_ref());
+                if !matches!(fty, Ty::Opt(_)) && !self.field_defaults.contains_key(&(r.id, tag, i)) && rule.is_none() {
                     required.push(quote(&key));
                 }
-                props.push(format!("{}:{}", quote(&key), self.schema(&fty, schemas)));
+                let schema = self.schema(&fty, schemas);
+                let schema = match rule {
+                    Some(rule) => format!(r#"{{"x-visible":{},{}"#, quote(&rule.name), &schema[1..]),
+                    None => schema,
+                };
+                props.push(format!("{}:{}", quote(&key), schema));
             }
             let closed = if shape.is_some_and(|s| s.deny_unknown) { r#","additionalProperties":false"# } else { "" };
             format!(r#"{{"type":"object","properties":{{{}}},"required":[{}]{closed}}}"#, props.join(","), required.join(","))

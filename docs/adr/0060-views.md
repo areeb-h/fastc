@@ -158,7 +158,8 @@ then check that every role named exists and that a route's guard
 provides the identity a view needs. Nothing here depends on that ADR:
 it adds an option to the clause, not a new kind of type.
 
-[ADR 0061](0061-authorization.md) is that ADR (proposed). It was to
+[ADR 0061](0061-authorization.md) is that ADR (accepted; `visible:` is its
+slice 3, implemented). It was to
 weigh, as proposals rather than decisions:
 permissions rather than roles alone (`visible: [risk_score:
 can(ReadRisk)]`), so ownership, tenant and attribute rules are ordinary
@@ -188,8 +189,9 @@ Steps 1 and 2, implemented 2026-12-12, experimental (`views` in
   field falls back to `T`'s default, else it is an error naming the
   field, as is a field of another type. The value is made once, first.
 - The `json(…)` clause follows a record's fields or a sum type's
-  variants: `case`, `rename`, `skip`, `omit_none`, `deny_unknown`, each
-  checked where the type is declared (`crates/check/src/json_options.rs`).
+  variants: `case`, `rename`, `skip`, `omit_none`, `deny_unknown`, and
+  since ADR 0061 `visible`, each checked where the type is declared
+  (`crates/check/src/json_options.rs`). It may start on the next line.
   The generated encoders and decoders use each field's key; a skipped
   field decodes as its default. `json` stays an ordinary name elsewhere.
 - Goldens `views` (a role-dependent field, a nested view, every option

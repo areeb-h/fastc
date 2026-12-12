@@ -25,6 +25,9 @@ impl Checker<'_> {
     pub(crate) fn call_resolved(&mut self, cx: &mut FnCx, idx: usize, name: &str, recv: Option<HExpr>,
         given: &Args, span: Span) -> (HExprKind, Ty) {
         let (args, named) = (given.positional.as_slice(), given.named.as_slice());
+        if let Some(copy) = self.viewer_copy(idx, given) {
+            return self.call_resolved(cx, copy, name, recv, given, span);
+        }
         if self.http_module.is_some() {
             if self.http_fn("through") == Some(&idx) {
                 if let Some(checked) = self.through_call(cx, recv.as_ref(), given, span) {
@@ -192,6 +195,9 @@ impl Checker<'_> {
             });
         }
         let ty = generic::subst(&self.call_ty(idx), &binding);
+        if self.json_module.is_some() {
+            self.check_viewer(idx, &binding, span);
+        }
         if binds.is_empty() {
             return self.only_floats_fail(idx, &binding, HExprKind::Call(target, hargs), ty);
         }
@@ -346,7 +352,7 @@ impl Checker<'_> {
                     }
                 }
             }
-            self.json_shape(id, t, module);
+            self.json_shape(id, t, module, &lookup);
         }
     }
 }

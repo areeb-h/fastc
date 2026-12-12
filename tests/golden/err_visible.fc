@@ -1,0 +1,30 @@
+import std.json.{encode, JsonError}
+import std.http.{Route, get, json}
+
+type Viewer(id: int)
+type Other(id: int)
+
+type UserView(id: int, email: str) json(visible: [email: owner])
+
+fn owner(v: Viewer, u: UserView) -> bool = v.id == u.id
+fn other(o: Other) -> bool = o.id == 0
+fn counts(v: Viewer) -> int = v.id
+
+type NoRule(id: int) json(visible: [id: nowhere])
+type BadRule(id: int) json(visible: [id: counts])
+type Mixed(id: int, name: str) json(visible: [id: owner_of, name: other])
+type Unknown(id: int) json(visible: [nope: other])
+type Skipped(id: int = 0) json(skip: [id], visible: [id: other])
+
+fn owner_of(v: Viewer, m: Mixed) -> bool = v.id == m.id
+
+fn show(o: Other, id: int) -> UserView fails JsonError = UserView(id: id, email: "")
+
+fn routes() -> [Route[Other, JsonError]] = [get("/users/{id}", show)]
+
+fn main() fails JsonError {
+    u = UserView(id: 1, email: "a@x")
+    print(encode(u))
+    print(json(200, [u]).status)
+    print(encode(u, viewer: Other(id: 1)))
+}

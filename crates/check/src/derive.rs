@@ -36,7 +36,8 @@ impl crate::Checker<'_> {
         let Ty::Fail(ok, _) = &ty else { return (kind, ty) };
         // `json(status, value)`, not `r.json()`, which reads.
         let response = named(self.http_module, "json") && self.sigs[idx].params.first().is_some_and(|p| p.1 == Ty::Int);
-        let writes = named(self.json_module, "encode") || named(self.json_module, "encode_only") || response;
+        let seen = named(self.json_module, "encode_for") || named(self.json_module, "encode_only_for") || named(self.http_module, "json_for");
+        let writes = named(self.json_module, "encode") || named(self.json_module, "encode_only") || response || seen;
         if !writes || binding.first().cloned().flatten().is_none_or(|t| self.holds_float(&t)) {
             return (kind, ty);
         }
@@ -60,15 +61,23 @@ impl Derive {
         let t = args.first()?;
         let param = HExpr { kind: HExprKind::Local(*f.params.first()?), ty: f.locals[f.params[0]].ty.clone() };
         let only = f.params.get(1).map(|&id| HExpr { kind: HExprKind::Local(id), ty: Ty::Array(Box::new(Ty::Str)) });
-        let mut w = Writer { d: self, locals: &mut f.locals, instances };
-        let value = if Some(&template) == self.fns.get("encode") {
+        let is = |name: &str| Some(&template) == self.fns.get(name);
+        // The copies taking a viewer have it last.
+        let viewer = (is("encode_for") || is("encode_only_for") || is("json_keys_for")).then(|| {
+            let &id = f.params.last().expect("a viewer");
+            HExpr { kind: HExprKind::Local(id), ty: f.locals[id].ty.clone() }
+        });
+        let mut w = Writer { d: self, locals: &mut f.locals, instances, viewer };
+        let value = if is("encode") || is("encode_for") {
             w.encode(t, param)
         } else if Some(&template) == self.fns.get("json_text") {
             if *t == Ty::Str { param } else { w.helper("encode", vec![param], vec![t.clone()]) }
         } else if Some(&template) == self.fns.get("from_node") {
             w.decode(t, param)
-        } else if Some(&template) == self.fns.get("encode_only") {
+        } else if is("encode_only") || is("encode_only_for") {
             w.encode_only(t, param, only?)
+        } else if is("json_keys_for") {
+            w.keys_for(t)
         } else if Some(&template) == self.fns.get("json_keys") {
             let keys = w.keys(t).iter().map(|k| text(k)).collect();
             HExpr { kind: HExprKind::Array(keys), ty: Ty::Array(Box::new(Ty::Str)) }
@@ -83,6 +92,31 @@ struct Writer<'a> {
     d: &'a Derive,
     locals: &'a mut Vec<Local>,
     instances: &'a mut Instances,
+    /// The viewer fields' rules are asked about (ADR 0061 section 4).
+    /// Without one, a field with a rule is left out.
+    viewer: Option<HExpr>,
+}
+
+impl Derive {
+    /// Whether `t` is or holds a type whose fields have rules.
+    fn holds_rules(&self, t: &Ty, seen: &mut Vec<usize>) -> bool {
+        match t {
+            Ty::Array(x) | Ty::Opt(x) | Ty::Map(_, x) => self.holds_rules(x, seen),
+            Ty::Tuple(ts) => ts.iter().any(|x| self.holds_rules(x, seen)),
+            Ty::Record(r) | Ty::Sum(r) => {
+                if seen.contains(&r.id) {
+                    return false;
+                }
+                seen.push(r.id);
+                if self.shapes.get(&r.id).is_some_and(|s| s.visible.iter().flatten().any(Option::is_some)) {
+                    return true;
+                }
+                let binding: Vec<Option<Ty>> = r.args.iter().cloned().map(Some).collect();
+                self.types[r.id].variants.iter().flat_map(|v| &v.fields).any(|(_, ft)| self.holds_rules(&subst(ft, &binding), seen))
+            }
+            _ => false,
+        }
+    }
 }
 
 impl Writer<'_> {
@@ -93,17 +127,18 @@ impl Writer<'_> {
             Ty::Float => self.helper("float_json", vec![value], vec![]),
             Ty::Str => self.helper("quote", vec![value], vec![]),
             Ty::Array(x) if **x == Ty::Fixed(Fixed::Byte) => self.helper("bytes_json", vec![value], vec![]),
-            Ty::Array(x) => self.helper("array_json", vec![value], vec![(**x).clone()]),
-            Ty::Opt(x) => self.helper("optional_json", vec![value], vec![(**x).clone()]),
-            Ty::Map(_, x) => self.helper("map_json", vec![value], vec![(**x).clone()]),
+            Ty::Array(x) => self.container("array_json", value, x),
+            Ty::Opt(x) => self.container("optional_json", value, x),
+            Ty::Map(_, x) => self.container("map_json", value, x),
             Ty::Tuple(ts) => {
                 let items = ts.iter().enumerate().map(|(i, ti)| self.part(ti, field(&value, i, ti))).collect();
                 self.helper("items_json", vec![HExpr { kind: HExprKind::Array(items), ty: Ty::Array(Box::new(Ty::Str)) }], vec![])
             }
             Ty::Record(r) => {
                 let values = self.fields(r, 0).iter().enumerate().map(|(i, (_, ft))| (field(&value, i, ft), ft.clone())).collect();
-                let members = self.keyed(r, 0, values);
-                self.members(members, self.omits(r))
+                let members = self.keyed(r, 0, values, &value);
+                let omits = self.omits(r, &members);
+                self.members(members, omits)
             }
             Ty::Sum(r) => {
                 let arms = (0..self.d.types[r.id].variants.len()).map(|tag| {
@@ -115,9 +150,9 @@ impl Writer<'_> {
                     let bound: Vec<(usize, LocalId)> = fields.iter().enumerate().map(|(i, (n, ft))| (i, self.local(n, ft))).collect();
                     let values = fields.iter().zip(&bound).map(|((_, ft), (_, id))| (local(*id, ft), ft.clone())).collect();
                     let mut members = vec![("type".to_string(), Member::Always(text(&format!("\"{name}\""))))];
-                    members.extend(self.keyed(r, tag, values));
+                    members.extend(self.keyed(r, tag, values, &value));
                     let pat = HPat::Variant { tag, fields: bound.iter().map(|&(i, id)| (i, HPat::Bind(id))).collect() };
-                    let omits = self.omits(r);
+                    let omits = self.omits(r, &members);
                     arm(pat, self.members(members, omits))
                 }).collect();
                 HExpr { kind: HExprKind::Match { scrut: Box::new(value), arms }, ty: Ty::Str }
@@ -133,7 +168,7 @@ impl Writer<'_> {
             Ty::Record(r) => {
                 let values = self.fields(r, 0).iter().enumerate().map(|(i, (_, ft))| (field(&value, i, ft), ft.clone())).collect();
                 let some_str = Ty::Opt(Box::new(Ty::Str));
-                let members = self.keyed(r, 0, values).into_iter().map(|(key, m)| {
+                let members = self.keyed(r, 0, values, &value).into_iter().map(|(key, m)| {
                     let v = match m {
                         Member::Always(v) => HExpr { kind: HExprKind::Some(Box::new(v)), ty: some_str.clone() },
                         Member::Maybe(v) => v,
@@ -144,8 +179,8 @@ impl Writer<'_> {
                 }).collect();
                 self.members(members, true)
             }
-            Ty::Array(x) if **x != Ty::Fixed(Fixed::Byte) => self.helper("array_only_json", vec![value, only], vec![(**x).clone()]),
-            Ty::Opt(x) => self.helper("optional_only_json", vec![value, only], vec![(**x).clone()]),
+            Ty::Array(x) if **x != Ty::Fixed(Fixed::Byte) => self.container_only("array_only_json", value, only, x),
+            Ty::Opt(x) => self.container_only("optional_only_json", value, only, x),
             _ => self.part(t, value),
         }
     }
@@ -162,15 +197,76 @@ impl Writer<'_> {
         }
     }
 
-    /// The JSON text of a part of type `t`: its own copy of `encode`.
+    /// The keys the viewer can name in `t`: those without a rule, with a
+    /// rule taking the value (shown for some values), or with a rule
+    /// taking the viewer alone that lets it see the field.
+    fn keys_for(&mut self, t: &Ty) -> HExpr {
+        let strs = Ty::Array(Box::new(Ty::Str));
+        match t {
+            Ty::Record(r) => {
+                let shape = self.d.shapes.get(&r.id).cloned();
+                let pair = Ty::Tuple(vec![Ty::Str, Ty::Bool]);
+                let keys = self.keys(t).into_iter().map(|key| {
+                    let rule = shape.as_ref().and_then(|s| s.keys[0].iter().position(|k| k.as_deref() == Some(key.as_str())).and_then(|i| s.visible[0][i].clone()));
+                    let shown = match (rule, &self.viewer) {
+                        (Some(rule), Some(v)) if !rule.with_value => HExpr { kind: HExprKind::Call(rule.func, vec![v.clone()]), ty: Ty::Bool },
+                        _ => HExpr { kind: HExprKind::Bool(true), ty: Ty::Bool },
+                    };
+                    HExpr { kind: HExprKind::Tuple(vec![text(&key), shown]), ty: pair.clone() }
+                }).collect();
+                self.helper("shown_keys", vec![HExpr { kind: HExprKind::Array(keys), ty: Ty::Array(Box::new(pair)) }], vec![])
+            }
+            Ty::Array(x) | Ty::Opt(x) if **x != Ty::Fixed(Fixed::Byte) => self.keys_for(x),
+            _ => HExpr { kind: HExprKind::Array(Vec::new()), ty: strs },
+        }
+    }
+
+    /// The viewer, when parts of `t` have rules for it to be asked.
+    fn viewer_for(&self, t: &Ty) -> Option<HExpr> {
+        self.viewer.clone().filter(|_| self.d.holds_rules(t, &mut Vec::new()))
+    }
+
+    /// The JSON text of a part of type `t`: its own copy of `encode`, or
+    /// of `encode_for` when it holds rules.
     fn part(&mut self, t: &Ty, value: HExpr) -> HExpr {
-        self.helper("encode", vec![value], vec![t.clone()])
+        match self.viewer_for(t) {
+            Some(v) => {
+                let vt = v.ty.clone();
+                self.helper("encode_for", vec![value, v], vec![t.clone(), vt])
+            }
+            None => self.helper("encode", vec![value], vec![t.clone()]),
+        }
+    }
+
+    /// std.json's piece `name` for a container of `x`, or its `_for`
+    /// version taking the viewer when `x` holds rules.
+    fn container(&mut self, name: &str, value: HExpr, x: &Ty) -> HExpr {
+        match self.viewer_for(x) {
+            Some(v) => {
+                let vt = v.ty.clone();
+                self.helper(&format!("{name}_for"), vec![value, v], vec![x.clone(), vt])
+            }
+            None => self.helper(name, vec![value], vec![x.clone()]),
+        }
+    }
+
+    fn container_only(&mut self, name: &str, value: HExpr, only: HExpr, x: &Ty) -> HExpr {
+        match self.viewer_for(x) {
+            Some(v) => {
+                let vt = v.ty.clone();
+                self.helper(&format!("{name}_for"), vec![value, only, v], vec![x.clone(), vt])
+            }
+            None => self.helper(name, vec![value, only], vec![x.clone()]),
+        }
     }
 
     /// Variant `tag`'s values under their keys, skipped fields left out:
     /// with `omit_none`, an optional field is a member only when it holds
     /// a value.
-    fn keyed(&mut self, r: &TyRef, tag: usize, values: Vec<(HExpr, Ty)>) -> Vec<(String, Member)> {
+    /// A field with a rule is a member only when the rule lets the viewer
+    /// see it, asked of the viewer and, when it takes it, `whole`; without
+    /// a viewer it's left out.
+    fn keyed(&mut self, r: &TyRef, tag: usize, values: Vec<(HExpr, Ty)>, whole: &HExpr) -> Vec<(String, Member)> {
         let fields = self.fields(r, tag);
         let shape = self.d.shapes.get(&r.id).cloned();
         let mut out = Vec::new();
@@ -183,16 +279,34 @@ impl Writer<'_> {
                 None => name.clone(),
             };
             let member = match &ft {
-                Ty::Opt(inner) if shape.as_ref().is_some_and(|s| s.omit_none) => Member::Maybe(self.helper("present_json", vec![v], vec![(**inner).clone()])),
+                Ty::Opt(inner) if shape.as_ref().is_some_and(|s| s.omit_none) => Member::Maybe(self.container("present_json", v, inner)),
                 _ => Member::Always(self.part(&ft, v)),
+            };
+            let rule = shape.as_ref().and_then(|s| s.visible.get(tag)).and_then(|fs| fs[i].clone());
+            let member = match (rule, self.viewer.clone()) {
+                (None, _) => member,
+                (Some(_), None) => continue,
+                (Some(rule), Some(viewer)) => {
+                    let args = if rule.with_value { vec![viewer, whole.clone()] } else { vec![viewer] };
+                    let shown = HExpr { kind: HExprKind::Call(rule.func, args), ty: Ty::Bool };
+                    let some_str = Ty::Opt(Box::new(Ty::Str));
+                    let v = match member {
+                        Member::Always(v) => HExpr { kind: HExprKind::Some(Box::new(v)), ty: some_str.clone() },
+                        Member::Maybe(v) => v,
+                    };
+                    let hidden = HExpr { kind: HExprKind::None, ty: some_str.clone() };
+                    Member::Maybe(HExpr { kind: HExprKind::IfElse(Box::new(shown), Box::new(v), Box::new(hidden)), ty: some_str })
+                }
             };
             out.push((key, member));
         }
         out
     }
 
-    fn omits(&self, r: &TyRef) -> bool {
-        self.d.shapes.get(&r.id).is_some_and(|s| s.omit_none)
+    /// Whether `members` are written leaving out the empty ones: with
+    /// `omit_none`, or when a rule may hide one.
+    fn omits(&self, r: &TyRef, members: &[(String, Member)]) -> bool {
+        self.d.shapes.get(&r.id).is_some_and(|s| s.omit_none) || members.iter().any(|(_, m)| matches!(m, Member::Maybe(_)))
     }
 
     /// An object of `members`. With `omit_none`, each is a `str?`, and the

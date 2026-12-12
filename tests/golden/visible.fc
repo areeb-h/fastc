@@ -1,0 +1,73 @@
+# Fields shown by viewer (ADR 0061 section 4): `visible:` rules, a view
+# sent with its viewer, `only:` treating a hidden field as unknown, a
+# data handler sending with its state, and the OpenAPI schema.
+import std.json.{encode, json_keys, JsonError}
+import std.http.{Request, Response, Route, Bearer, AuthError, get, handle, json, problem, openapi}
+
+type Role = Member | Admin
+type Viewer(id: int, role: Role)
+
+type UserView(id: int, name: str, email: str, risk_score: int, note: str?)
+    json(case: camel, visible: [email: owner_or_admin, risk_score: admin, note: admin])
+
+type Page(items: [UserView], total: int)
+
+type Missing(id: int)
+
+fn owner_or_admin(v: Viewer, u: UserView) -> bool = v.id == u.id or admin(v)
+
+fn admin(v: Viewer) -> bool = match v.role {
+    Admin => true
+    Member => false
+}
+
+fn ada() -> UserView = UserView(id: 1, name: "ada", email: "ada@x", risk_score: 7, note: "watch")
+
+# Generic code can't name a viewer, so it sends no field with a rule.
+fn sent[T: Data](value: T) -> str fails JsonError = encode(value)?
+
+fn signed_in(db: str, token: Bearer) -> Viewer fails AuthError {
+    if token.token == "admin" {
+        return Viewer(id: 9, role: Admin)
+    }
+    Viewer(id: token.token.to_int() catch fail Unauthorized, role: Member)
+}
+
+fn show(v: Viewer, id: int) -> UserView fails Missing {
+    if id != 1 {
+        fail Missing(id: id)
+    }
+    ada()
+}
+
+fn users() -> [Route[Viewer, Missing]] = [get("/users/{id}", show)]
+
+fn app() -> [Route[str, Missing]] = users().through(signed_in)
+
+fn respond(e: Missing) -> Response = problem(404, "No user {e.id}")
+
+fn ask(path: str, token: str) {
+    res = handle(app(), "db", respond, Request(method: "GET", path: path, query: "", headers: [("authorization", "Bearer {token}")], body: []))
+    print(res.status, res.body.to_str() catch "?")
+}
+
+fn main() fails JsonError {
+    u = ada()
+    for v in [
+        Viewer(id: 1, role: Member),
+        Viewer(id: 2, role: Member),
+        Viewer(id: 3, role: Admin)
+    ] {
+        print(encode(u, viewer: v))
+        print(encode(Page(items: [u, u with (id: 2)], total: 2), viewer: v))
+        print(json_keys(u, viewer: v))
+        res = json(200, [u], viewer: v, only: ["name,riskScore"])
+        print(res.status, res.body.to_str() catch "?")
+    }
+    print(sent(u)?)
+    ask("/users/1", "1")
+    ask("/users/1", "2")
+    ask("/users/1", "admin")
+    ask("/users/5", "admin")
+    print(openapi(app(), title: "Users", version: "1"))
+}

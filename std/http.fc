@@ -57,17 +57,30 @@ export fn text(status: int, body: str) -> Response = Response(status: status, he
 # for a type without one it needs no `?`. `only` keeps the members it
 # names, each a key of the value's type or 400 (ADR 0060 section 7).
 export fn json[T: Data](status: int, value: T, only: [str] = []) -> Response fails JsonError {
-    mut names: [str] = []
-    for n in only {
-        names.append(n.split(",").filter(it != ""))
+    names = chosen(only)
+    if let refused = unknown_key(names, json_keys(value)) {
+        return refused
     }
-    keys = json_keys(value)
-    if let unknown = names.find(n => not keys.any(it == n)) {
-        return problem(400, "Bad Request", detail: "there's no field `{unknown}` to choose")
-    }
-    body = if names.count() == 0 then json_text(value)? else encode_only(value, names)?
-    Response(status: status, headers: [("content-type", "application/json")], body: body.bytes())
+    json_body(status, if names.count() == 0 then json_text(value)? else encode_only(value, names)?)
 }
+
+# `json(status, value, viewer: v)`: `value` as `viewer` may see it, for a
+# type whose fields have `visible:` rules (ADR 0061 section 4). A field
+# it can't see is one `only` can't name.
+fn json_for[T: Data, V](status: int, value: T, viewer: V, only: [str] = []) -> Response fails JsonError {
+    names = chosen(only)
+    if let refused = unknown_key(names, json_keys(value, viewer: viewer)) {
+        return refused
+    }
+    json_body(status, if names.count() == 0 then encode(value, viewer: viewer)? else encode_only(value, names, viewer: viewer)?)
+}
+
+# The names `only` lists, one or more in each, separated by commas.
+fn chosen(only: [str]) -> [str] = only.reduce(only.take(0), (all, n) => joined_all(all, n.split(",").filter(it != "")))
+fn unknown_key(names: [str], keys: [str]) -> Response? =
+    problem(400, "Bad Request", detail: "there's no field `{names.find(n => not keys.any(it == n)) catch return none}` to choose")
+
+fn json_body(status: int, body: str) -> Response = Response(status: status, headers: [("content-type", "application/json")], body: body.bytes())
 
 # The body as JSON, decoded as the type it goes to: `input: NewTodo = r.json()?`.
 export fn json[T: Data](r: Request) -> T fails JsonError {
@@ -432,6 +445,7 @@ fn route_bytes(r: Request) -> [byte] = r.body
 # A handler's data value sent as JSON; a float with no JSON form is the
 # server's fault.
 fn route_json[T: Data](value: T) -> Response = json(200, value) catch e => problem(500, "Internal Server Error", detail: e.message)
+fn route_json_for[T: Data, V](value: T, viewer: V) -> Response = json_for(200, value, viewer) catch e => problem(500, "Internal Server Error", detail: e.message)
 
 fn route_done() -> Response = Response(status: 204)
 
@@ -792,12 +806,8 @@ fn route_cookie(r: Request, name: str) -> Cookie? = Cookie(value: cookie_of(r, n
 
 # The token of `Authorization: Bearer …`, the scheme in any case.
 fn route_bearer(r: Request, name: str) -> Bearer? {
-    if let pair = (r.header(name) catch "").trim().split_once(" ") {
-        if pair.0.lower() == "bearer" and pair.1.trim() != "" {
-            return Bearer(token: pair.1.trim())
-        }
-    }
-    none
+    pair = (r.header(name) catch "").trim().split_once(" ") catch return none
+    if pair.0.lower() == "bearer" and pair.1.trim() != "" then Bearer(token: pair.1.trim()) else none
 }
 
 fn route_no_bearer() -> Bearer = Bearer(token: "")
@@ -805,18 +815,8 @@ fn route_no_header() -> Header = Header(value: "")
 fn route_no_cookie() -> Cookie = Cookie(value: "")
 
 # The cookie `name` from the `Cookie` header.
-fn cookie_of(r: Request, name: str) -> str? {
-    if let all = r.header("cookie") {
-        for part in all.split(";") {
-            if let kv = part.trim().split_once("=") {
-                if kv.0 == name {
-                    return kv.1
-                }
-            }
-        }
-    }
-    none
-}
+fn cookie_of(r: Request, name: str) -> str? =
+    ((r.header("cookie") catch return none).split(";").map(it.trim()).find(it.starts_with("{name}=")) catch return none)[name.byte_count() + 1..]
 
 # `%2F` and the rest decoded, and `+` as a space in a query (`plus`).
 # A `%` not followed by two hex digits stays as it is.

@@ -11,14 +11,26 @@ pub(crate) struct JsonShape {
     pub omit_none: bool,
     /// Decoding refuses keys the type doesn't have.
     pub deny_unknown: bool,
+    /// Each variant's fields' rules, `visible:` (ADR 0061 section 4).
+    pub visible: Vec<Vec<Option<Rule>>>,
 }
 
-const OPTIONS: &str = "`case: camel`, `omit_none`, `deny_unknown`, `skip: [field]` and `rename: [field: \"key\"]`";
+/// A function deciding whether a field is sent to a viewer.
+#[derive(Clone, Debug)]
+pub(crate) struct Rule {
+    pub func: usize,
+    pub name: String,
+    /// It takes the value too, after the viewer: `fn(Viewer, UserView)`.
+    pub with_value: bool,
+    pub viewer: Ty,
+}
+
+const OPTIONS: &str = "`case: camel`, `omit_none`, `deny_unknown`, `skip: [field]`, `rename: [field: \"key\"]` and `visible: [field: rule]`";
 
 impl Checker<'_> {
     /// Type `id`'s shape from declaration `t` in `module`, after its fields'
     /// defaults are known. Types without a clause have none.
-    pub(crate) fn json_shape(&mut self, id: usize, t: &ast::TypeDecl, module: usize) {
+    pub(crate) fn json_shape(&mut self, id: usize, t: &ast::TypeDecl, module: usize, lookup: &dyn Fn(usize, &str) -> Option<usize>) {
         if t.json.is_empty() {
             return;
         }
@@ -32,6 +44,7 @@ impl Checker<'_> {
         let mut case = "snake".to_string();
         let mut skip: Vec<(String, Span)> = Vec::new();
         let mut rename: Vec<(String, Span, String)> = Vec::new();
+        let mut visible: Vec<(String, Span, String, Span)> = Vec::new();
         for o in &t.json {
             match (o.name.as_str(), &o.value) {
                 ("omit_none", ast::JsonValue::None) => shape.omit_none = true,
@@ -45,15 +58,17 @@ impl Checker<'_> {
                 }
                 ("skip", ast::JsonValue::Names(names)) => skip.extend(names.iter().cloned()),
                 ("rename", ast::JsonValue::Renames(pairs)) => rename.extend(pairs.iter().cloned()),
+                ("visible", ast::JsonValue::Rules(rules)) => visible.extend(rules.iter().cloned()),
                 ("omit_none" | "deny_unknown", _) => self.err(o.span, format!("`{}` takes no value", o.name), format!("write `{}` alone", o.name)),
                 ("case", _) => self.err(o.span, "`case` takes a word", "like `case: camel`"),
                 ("skip", _) => self.err(o.span, "`skip` takes field names", "like `skip: [password_hash]`"),
                 ("rename", _) => self.err(o.span, "`rename` takes fields and their keys", "like `rename: [title: \"name\"]`"),
+                ("visible", _) => self.err(o.span, "`visible` takes fields and the functions deciding who sees them", "like `visible: [email: owner_or_admin]`"),
                 _ => self.err(o.span, format!("`{}` isn't a JSON option", o.name), format!("the options are {OPTIONS}")),
             }
         }
         let has = |name: &str| variants.iter().flatten().any(|(n, _)| n == name);
-        for (name, span) in skip.iter().map(|(n, s)| (n, *s)).chain(rename.iter().map(|(n, s, _)| (n, *s))) {
+        for (name, span) in skip.iter().map(|(n, s)| (n, *s)).chain(rename.iter().map(|(n, s, _)| (n, *s))).chain(visible.iter().map(|(n, s, _, _)| (n, *s))) {
             if !has(name) {
                 self.err(span, format!("{} has no field `{name}`", t.name), format!("{} has {}", t.name, self.field_list(id, 0)));
             }
@@ -78,8 +93,53 @@ impl Checker<'_> {
             }
             shape.keys.push(keys);
         }
+        let rules = self.visible_rules(id, t, module, &visible, &skip, lookup);
+        shape.visible = variants.iter().map(|fields| fields.iter().map(|(n, _)| rules.iter().find(|(f, _)| f == n).map(|(_, r)| r.clone())).collect()).collect();
         self.json_shapes.insert(id, shape);
         self.current_module = saved;
+    }
+}
+
+impl Checker<'_> {
+    /// The functions `visible:` names, each checked to take the viewer,
+    /// or the viewer and the value, and give a `bool`, every one the same
+    /// viewer.
+    fn visible_rules(&mut self, id: usize, t: &ast::TypeDecl, module: usize, visible: &[(String, Span, String, Span)], skip: &[(String, Span)],
+        lookup: &dyn Fn(usize, &str) -> Option<usize>) -> Vec<(String, Rule)> {
+        let mut rules: Vec<(String, Rule)> = Vec::new();
+        for (field, fspan, name, span) in visible {
+            if skip.iter().any(|(n, _)| n == field) {
+                self.err(*fspan, format!("`{field}` is skipped, so it's never sent"), "drop it from `visible:` or from `skip:`");
+                continue;
+            }
+            if rules.iter().any(|(f, _)| f == field) {
+                self.err(*fspan, format!("`{field}` has two rules"), "give it one function, which may check both");
+                continue;
+            }
+            let Some(func) = lookup(module, name).filter(|f| !self.overloads.contains_key(f) && self.sigs[*f].generics.is_empty()) else {
+                self.err(*span, format!("`{name}` isn't a function here"), format!("write `fn {name}(viewer: Viewer) -> bool`, or `fn {name}(viewer: Viewer, value: {}) -> bool`", t.name));
+                continue;
+            };
+            let params = self.sigs[func].params.clone();
+            let own = |ty: &Ty| matches!(ty, Ty::Record(r) | Ty::Sum(r) if r.id == id);
+            let shaped = self.sigs[func].ret == Ty::Bool && self.sigs[func].errs.is_none() && match params.as_slice() {
+                [_] => true,
+                [_, (_, value)] => own(value),
+                _ => false,
+            };
+            if !shaped {
+                self.err(*span, format!("`{name}` can't decide who sees `{field}`"), format!("a rule takes the viewer, or the viewer and the {}, and returns a `bool`", t.name));
+                continue;
+            }
+            let viewer = params[0].1.clone();
+            if let Some((other, r)) = rules.iter().find(|(_, r)| r.viewer != viewer) {
+                self.err(*span, format!("`{name}` takes {}, and `{other}`'s rule `{}` takes {}", viewer.name(), r.name, r.viewer.name()),
+                    "every rule of a type takes the same viewer");
+                continue;
+            }
+            rules.push((field.clone(), Rule { func, name: name.clone(), with_value: params.len() == 2, viewer }));
+        }
+        rules
     }
 }
 

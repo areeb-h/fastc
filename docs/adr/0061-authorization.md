@@ -1,6 +1,6 @@
 # ADR 0061 — Identity and authorization: who asks, and what they may see and do
 
-- **Status:** Accepted 2026-12-12. Slices 1 and 2 implemented, experimental.
+- **Status:** Accepted 2026-12-12. Slices 1 to 3 implemented, experimental.
 - **Date:** 2026-12-12
 - **Builds on:** ADR 0057 (routes, guards with `through`, cookies,
   `same_origin`), ADR 0058 (generics, error sets), ADR 0060 (views, its
@@ -189,8 +189,13 @@ fn show(v: Viewer, id: int) -> Response fails SqlError = json(200, view(users.fi
 - `only:` (ADR 0060 section 7) treats a hidden field as unknown, with
   the same 400 message, so a client can't learn what it isn't shown.
 - A `json(…)` clause may start on the line after the fields, indented,
-  which long rule lists need; today it must follow on the same line.
-  The parser and formatter learn that in this slice.
+  which long rule lists need. The parser and formatter learned that in
+  this slice.
+- For `only:`, a field whose rule takes the value too is a key the
+  viewer can name, since it is shown for some values; a rule taking the
+  viewer alone decides it. Generic code can't name a viewer, so a view
+  with rules reaching `encode` through it sends none of its ruled
+  fields.
 - Fields decided while building the view (ADR 0060 section 3) remain
   the way to compute a value per viewer; `visible:` is for hiding, and
   can't be forgotten when the view is reused.
@@ -300,6 +305,31 @@ Slice 2, implemented 2026-12-12, experimental:
   another error, a handler and `allow` answering 403, the OpenAPI
   document; under ASan and UBSan in its debug run. Golden `err_guards`.
 
+Slice 3, implemented 2026-12-12, experimental (`field_rules` in
+`capabilities-v1.json`):
+
+- The parser reads `visible: [field: rule]` and a clause on the next
+  line, which the formatter indents. `crates/check/src/json_options.rs`
+  resolves each rule in the type's module and checks it takes the viewer,
+  or the viewer and the type, and returns `bool`, every rule one viewer
+  type; a skipped field, an unknown field and two rules for a field are
+  errors.
+- `crates/check/src/viewer.rs`: `encode`, `encode_only`, `json_keys` and
+  std.http's `json` with `viewer:` call their copies `encode_for`,
+  `encode_only_for`, `json_keys_for` and `json_for`; a type with rules,
+  or holding one, sent without a viewer or with a viewer of another type
+  is an error naming the field and its rule. A data handler's view is
+  sent with its state, which must be the viewer type.
+- `crates/check/src/derive.rs` writes the copies taking the viewer: a
+  field with a rule is a member only when the rule accepts, parts holding
+  rules get the viewer through std.json's `_for` pieces, and without a
+  viewer a field with a rule is left out.
+- OpenAPI: a field with a rule isn't required and carries `x-visible`
+  naming its rule.
+- Golden `visible`: three viewers over a view and a page of views,
+  ownership, `only:`, the generic path, a guarded data handler, the
+  OpenAPI schema. Golden `err_visible`.
+
 ## Consequences
 
 - An app's access rules are its guards, its policy functions and its
@@ -309,7 +339,12 @@ Slice 2, implemented 2026-12-12, experimental:
 - std gains its first cryptography. It is small (hashes, a MAC, a
   password hash, a random source) and tested against vectors, but it is
   security code: its slice gets its own review, fuzzing of `unsign` and
-  `verify_password` on hostile input, and a sanitizer run.
+  `verify_password` on hostile input, and a sanitizer run. As of slice 3
+  the vectors, the fuzzing and the sanitizer runs are done; an
+  independent review and a measurement of the constant-time comparison
+  are not, so std.crypto is not yet for production secrets. Login rate
+  limits, session revocation and TLS are an app's or a proxy's, outside
+  this ADR.
 - Argon2id costs about 19 MiB and tens of milliseconds per login by
   design; `serve_workers` bounds how many run at once by core count.
 - Exit checks: vector tests for SHA-256, HMAC-SHA256, BLAKE2b and

@@ -497,13 +497,16 @@ impl Parser {
     }
 
     /// `json(case: camel, omit_none, skip: [a], rename: [b: "c"])` after a
-    /// type's fields (ADR 0060); `json` is a name anywhere else.
+    /// type's fields (ADR 0060), on the same line or the next;
+    /// `json` is a name anywhere else.
     fn json_clause(&mut self) -> PResult<Vec<JsonOption>> {
-        if !matches!(self.peek(), Tok::Ident(w) if w == "json") || *self.peek_at(1) != Tok::Sym(Sym::LParen) {
+        let at = if *self.peek() == Tok::Newline { 1 } else { 0 };
+        if !matches!(self.peek_at(at), Tok::Ident(w) if w == "json") || *self.peek_at(at + 1) != Tok::Sym(Sym::LParen) {
             return Ok(Vec::new());
         }
-        self.bump();
-        self.bump();
+        for _ in 0..at + 2 {
+            self.bump();
+        }
         let mut options = Vec::new();
         self.skip_newlines();
         while !self.is_sym(Sym::RParen) {
@@ -513,22 +516,26 @@ impl Parser {
             } else if self.eat_sym(Sym::LBracket) {
                 let mut names = Vec::new();
                 let mut renames = Vec::new();
+                let mut rules = Vec::new();
                 self.skip_newlines();
                 while !self.is_sym(Sym::RBracket) {
                     let (field, fspan) = self.ident("a field name")?;
-                    if self.eat_sym(Sym::Colon) {
+                    if !self.eat_sym(Sym::Colon) {
+                        names.push((field, fspan));
+                    } else if matches!(self.peek(), Tok::Ident(_)) {
+                        let (rule, rspan) = self.ident("a function's name")?;
+                        rules.push((field, fspan, rule, rspan));
+                    } else {
                         let key = match self.peek() {
                             Tok::Str(parts) => match parts.as_slice() {
                                 [crate::lexer::StrPiece::Lit(k)] => k.clone(),
                                 [] => String::new(),
                                 _ => return self.error(self.span(), "a JSON key is written out", "like `title: \"name\"`"),
                             },
-                            _ => return self.error(self.span(), "expected the key in quotes", format!("like `{field}: \"{field}\"`")),
+                            _ => return self.error(self.span(), "expected the key in quotes or a function's name", format!("like `{field}: \"{field}\"`")),
                         };
                         self.bump();
                         renames.push((field, fspan, key));
-                    } else {
-                        names.push((field, fspan));
                     }
                     self.skip_newlines();
                     if !self.eat_sym(Sym::Comma) {
@@ -537,7 +544,12 @@ impl Parser {
                     self.skip_newlines();
                 }
                 self.expect_sym(Sym::RBracket, "to close the list")?;
-                if renames.is_empty() { JsonValue::Names(names) } else { JsonValue::Renames(renames) }
+                match (names.is_empty(), renames.is_empty(), rules.is_empty()) {
+                    (true, true, false) => JsonValue::Rules(rules),
+                    (true, false, true) => JsonValue::Renames(renames),
+                    (_, true, true) => JsonValue::Names(names),
+                    _ => return self.error(span, format!("`{name}` takes one kind of list"), "fields alone, fields and keys in quotes, or fields and functions"),
+                }
             } else {
                 let (word, wspan) = self.ident("a word, like `camel`")?;
                 JsonValue::Word(word, wspan)

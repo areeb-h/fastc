@@ -343,7 +343,11 @@ A view is a record listing what an API sends (ADR 0060). `T(...value, field: …
 record of another type: each field not written out comes from `value`'s field of the same name and
 type, others are left behind. `json(…)` after the fields takes `case: camel` (or `pascal`, `kebab`),
 `rename: [title: "name"]`, `skip: [field]` (decoding uses its default), `omit_none` (leave out `none`
-fields) and `deny_unknown` (decoding refuses other keys). `json(200, view, only: fields)` with a
+fields) and `deny_unknown` (decoding refuses other keys); the clause may start on the next line,
+indented. `visible: [email: owner_or_admin]` (ADR 0061) names a function per field, `fn(v: Viewer) ->
+bool` or `fn(v: Viewer, u: UserView) -> bool`; such a type, or one holding it, is sent as
+`json(200, view, viewer: v)` or `encode(view, viewer: v)` (an error without), a refused field left out
+and unknown to `only:`; a data handler sends it with its state as the viewer. `json(200, view, only: fields)` with a
 handler parameter `fields: [str] = []` sends only the keys a client names (`?fields=id,title`); a
 name outside the view is a 400, and `encode_only(value, names)` does the same without HTTP. Beside std.http, import
 `std.json.{encode, decode}`: the module name `json` would clash with std.http's `json`.

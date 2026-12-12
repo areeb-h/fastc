@@ -1,0 +1,18 @@
+{"id":1,"name":"ada","email":"ada@x"}
+{"items":[{"id":1,"name":"ada","email":"ada@x"},{"id":2,"name":"ada"}],"total":2}
+["id", "name", "email"]
+400 {"type":"about:blank","title":"Bad Request","status":400,"detail":"there's no field `riskScore` to choose"}
+{"id":1,"name":"ada"}
+{"items":[{"id":1,"name":"ada"},{"id":2,"name":"ada","email":"ada@x"}],"total":2}
+["id", "name", "email"]
+400 {"type":"about:blank","title":"Bad Request","status":400,"detail":"there's no field `riskScore` to choose"}
+{"id":1,"name":"ada","email":"ada@x","riskScore":7,"note":"watch"}
+{"items":[{"id":1,"name":"ada","email":"ada@x","riskScore":7,"note":"watch"},{"id":2,"name":"ada","email":"ada@x","riskScore":7,"note":"watch"}],"total":2}
+["id", "name", "email", "riskScore", "note"]
+200 [{"name":"ada","riskScore":7}]
+{"id":1,"name":"ada"}
+200 {"id":1,"name":"ada","email":"ada@x"}
+200 {"id":1,"name":"ada"}
+200 {"id":1,"name":"ada","email":"ada@x","riskScore":7,"note":"watch"}
+404 {"type":"about:blank","title":"No user 5","status":404}
+{"openapi":"3.1.0","info":{"title":"Users","version":"1"},"paths":{"/users/{id}":{"get":{"operationId":"show","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"integer"}}],"responses":{"401":{"description":"Unauthorized","content":{"application/problem+json":{}}},"403":{"description":"Forbidden","content":{"application/problem+json":{}}},"200":{"description":"OK","content":{"application/json":{"schema":{"$ref":"#/components/schemas/UserView"}}}}},"security":[{"bearer":[]}]}}},"components":{"schemas":{"UserView":{"type":"object","properties":{"id":{"type":"integer"},"name":{"type":"string"},"email":{"x-visible":"owner_or_admin","type":"string"},"riskScore":{"x-visible":"admin","type":"integer"},"note":{"x-visible":"admin","anyOf":[{"type":"string"},{"type":"null"}]}},"required":["id","name"]}},"securitySchemes":{"bearer":{"type":"http","scheme":"bearer"}}}}

@@ -57,6 +57,7 @@ mod stmt;
 mod text;
 pub use text::text_signature;
 mod types;
+mod viewer;
 mod unpack;
 
 use std::collections::HashMap;

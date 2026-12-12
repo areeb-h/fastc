@@ -86,6 +86,14 @@ impl Checker<'_> {
                 return err;
             }
         };
+        if returns == Returns::Data {
+            let state = self.sigs[h].params[0].1.clone();
+            if let Some(r) = self.ruled_fields(&self.sigs[h].ret.clone()).into_iter().find(|r| r.viewer != state) {
+                self.err(handler.span, format!("`{hname}` returns {}, whose `{}.{}` is shown by `{}` to a {}, and its state is {}", self.sigs[h].ret.name(), r.owner, r.field, r.rule,
+                    r.viewer.name(), state.name()), format!("a handler's data is sent with its state as the viewer: take a {} first, made by a guard", r.viewer.name()));
+                return err;
+            }
+        }
         let body = sources.iter().any(|s| matches!(s, Source::Body | Source::RawBody));
         let auth = self.http_type_named("AuthError");
         let refuses = self.sigs[h].errs.iter().flatten().any(|e| Some(e) == auth.as_ref());
@@ -492,6 +500,13 @@ impl Checker<'_> {
                 let args = vec![local(n, &nty), local(rules, &rty), call, local(r, &request), local(ps, &words)];
                 let ty = match &nty { Ty::Fn(_, ret) => (**ret).clone(), _ => Ty::Error };
                 crate::lambda::passed_on(HExpr { kind: HExprKind::Call(target, args), ty })
+            }
+            // A view with field rules is sent with the state as its viewer.
+            Returns::Data if !self.ruled_fields(&call.ty).is_empty() => {
+                let idx = self.http_fn("route_json_for").copied().unwrap_or(0);
+                let state = params[0].1.clone();
+                let target = self.instances.id(self.sigs.len(), generic::Target::Fn(idx), vec![call.ty.clone(), state.clone()]);
+                HExpr { kind: HExprKind::Call(target, vec![call, local(s, &state)]), ty: response.clone() }
             }
             Returns::Data => {
                 let idx = self.http_fn("route_json").copied().unwrap_or(0);

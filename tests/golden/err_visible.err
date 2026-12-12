@@ -1,0 +1,18 @@
+error: `nowhere` isn't a function here
+help: write `fn nowhere(viewer: Viewer) -> bool`, or `fn nowhere(viewer: Viewer, value: NoRule) -> bool`
+error: `counts` can't decide who sees `id`
+help: a rule takes the viewer, or the viewer and the BadRule, and returns a `bool`
+error: `other` takes Other, and `id`'s rule `owner_of` takes Viewer
+help: every rule of a type takes the same viewer
+error: Unknown has no field `nope`
+help: Unknown has `id`
+error: `id` is skipped, so it's never sent
+help: drop it from `visible:` or from `skip:`
+error: `show` returns UserView, whose `UserView.email` is shown by `owner` to a Viewer, and its state is Other
+help: a handler's data is sent with its state as the viewer: take a Viewer first, made by a guard
+error: UserView can't be sent without its viewer: `UserView.email` is shown by `owner`
+help: pass the Viewer who asks: `json(200, value, viewer: v)` or `encode(value, viewer: v)`
+error: [UserView] can't be sent without its viewer: `UserView.email` is shown by `owner`
+help: pass the Viewer who asks: `json(200, value, viewer: v)` or `encode(value, viewer: v)`
+error: `UserView.email`'s rule `owner` takes Viewer, and the viewer here is Other
+help: pass a Viewer

@@ -34,6 +34,22 @@ export fn encode_only[T: Data](value: T, only: [str]) -> str fails JsonError {
     fail JsonError(at: 0, message: "encode_only is written by the compiler")
 }
 
+# `encode(value, viewer: v)`, `encode_only(value, only, viewer: v)` and
+# `json_keys(value, viewer: v)` call these, written by the compiler: each
+# field with a `visible:` rule (ADR 0061 section 4) is written only when
+# its rule lets the viewer see it, and a key is one the viewer can name
+# when a rule taking the viewer alone lets it. A type with rules, or
+# holding one, is written this way, the viewer being what its rules take.
+fn encode_for[T: Data, V](value: T, viewer: V) -> str fails JsonError {
+    fail JsonError(at: 0, message: "encode_for is written by the compiler")
+}
+
+fn encode_only_for[T: Data, V](value: T, only: [str], viewer: V) -> str fails JsonError {
+    fail JsonError(at: 0, message: "encode_only_for is written by the compiler")
+}
+
+fn json_keys_for[T: Data, V](value: T, viewer: V) -> [str] = []
+
 # The value of type `T` that `text` holds, `T` being where it goes:
 # `todo: Todo = json.decode(text)?`.
 export fn decode[T: Data](text: str) -> T fails JsonError = from_node(parse(text)?)?
@@ -441,6 +457,50 @@ fn present_members_json(fields: [(str, str?)]) -> str {
 
 # An array from its items' JSON text.
 fn items_json(items: [str]) -> str = "[{items.join(",")}]"
+
+# The pieces above for parts holding fields with rules, given the viewer.
+fn array_json_for[T: Data, V](xs: [T], viewer: V) -> str fails JsonError {
+    mut items: [str] = []
+    for x in xs {
+        items.push(encode_for(x, viewer)?)
+    }
+    items_json(items)
+}
+
+fn array_only_json_for[T: Data, V](xs: [T], only: [str], viewer: V) -> str fails JsonError {
+    mut items: [str] = []
+    for x in xs {
+        items.push(encode_only_for(x, only, viewer)?)
+    }
+    items_json(items)
+}
+
+fn optional_json_for[T: Data, V](x: T?, viewer: V) -> str fails JsonError = (present_json_for(x, viewer)?) catch "null"
+
+fn optional_only_json_for[T: Data, V](x: T?, only: [str], viewer: V) -> str fails JsonError {
+    if let v = x {
+        return encode_only_for(v, only, viewer)?
+    }
+    "null"
+}
+
+fn present_json_for[T: Data, V](x: T?, viewer: V) -> str? fails JsonError {
+    if let v = x {
+        return encode_for(v, viewer)?
+    }
+    none
+}
+
+fn map_json_for[T: Data, V](m: {str: T}, viewer: V) -> str fails JsonError {
+    mut fields: [(str, str)] = []
+    for (k, v) in m {
+        fields.push((k, encode_for(v, viewer)?))
+    }
+    members_json(fields)
+}
+
+# The keys whose rules let the viewer see them.
+fn shown_keys(keys: [(str, bool)]) -> [str] = keys.filter(it.1).map(it.0)
 
 # Pieces `from_node` is written with.
 

@@ -74,7 +74,9 @@ fn indent(src: &str) -> String {
             continue;
         };
         let still_open = &at_start[..at_start.len().saturating_sub(leading_closers)];
-        let continues = matches!(first, Tok::Sym(Sym::Dot | Sym::Bar)) || prev_last == Some(Tok::Sym(Sym::Eq));
+        // At the top level, a line starting with `json` is a type's clause.
+        let clause = still_open.is_empty() && matches!(&first, Tok::Ident(w) if w == "json");
+        let continues = matches!(first, Tok::Sym(Sym::Dot | Sym::Bar)) || prev_last == Some(Tok::Sym(Sym::Eq)) || clause;
         level[line] = open_lines(still_open) + continues as i32;
         prev_last = last;
     }
@@ -265,6 +267,13 @@ mod spacing_tests {
     fn keeps_type_arguments_together() {
         let source = format!("fn ask(routes: [Route[Db, Missing | Unauthorized]], {}: str, q: str = \"\") {{\n}}\n", "p".repeat(60));
         assert_eq!(format(&source), source);
+    }
+
+    #[test]
+    fn indents_a_json_clause_on_its_own_line() {
+        let source = "type U(id: int, email: str)\njson(visible: [email: owner])\nfn main() {\njson(1)\n}\n";
+        let expected = "type U(id: int, email: str)\n    json(visible: [email: owner])\nfn main() {\n    json(1)\n}\n";
+        assert_eq!(format(source), expected);
     }
 
     #[test]

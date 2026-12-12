@@ -115,6 +115,7 @@
     "routes": "experimental",
     "views": "experimental",
     "guards": "experimental",
+    "field_rules": "experimental",
     "array_slices": "supported",
     "local_modules": "supported",
     "c_interop": "in_progress",
