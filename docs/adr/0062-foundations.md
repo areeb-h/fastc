@@ -1,6 +1,6 @@
 # ADR 0062: Foundations before libraries
 
-- **Status:** Proposed 2026-12-13.
+- **Status:** Proposed 2026-12-13, revised the same day after review.
 - **Date:** 2026-12-13
 
 ## Context
@@ -12,119 +12,211 @@ compiler about one library by name:
   (`crates/check/src/extern_fn.rs` `is_secret_type`, `record.rs`), so
   another type that mustn't be sent or printed needs another exception.
 - `viewer:` calls are redirected by function name (`viewer.rs`'s
-  `WRITERS`), and route handlers, guards and `allow` are found through
-  std.http's names (`http_fn`, eleven call sites).
+  `WRITERS`), route handlers, guards and `allow` are found through
+  std.http's names (`http_fn`, eleven call sites), and std.json's
+  generated functions are templates whose bodies say "written by the
+  compiler".
 - `fastc docs --openapi` builds the program and runs it with
   `FASTC_OPENAPI=1` so that `serve` prints the document: anything before
   `serve` runs too, opening databases, reading secrets, migrating.
-- OpenAPI's version is the literal `"3.1.0"` in `std/http.fc`, and the
-  other formats fastc speaks have their versions in comments or nowhere.
+- OpenAPI's version is the literal `"3.1.0"` in `std/http.fc`; the other
+  formats fastc speaks have their versions in comments or nowhere.
 - A check that std.sqlite's SQL is constant text, written after ADR 0061
-  and set aside, named `exec`, `run` and `query`. It worked: it caught
-  interpolated SQL, SQL built and passed through helpers, and SQL
-  functions passed as values. But `std.postgres`, process commands or
-  templates would each need it again.
+  and set aside, named `exec`, `run` and `query`, and tracked text
+  through helpers by analysis. It caught interpolated SQL, SQL passed
+  through helpers and SQL functions passed as values, but `std.postgres`
+  or process commands would each need it again.
 - Anyone can construct any type, so a handler taking a `Viewer` proves a
   guard ran only by convention (ADR 0061, Hardening).
 
-Each of these works and is tested. Together they mean every new library
-costs compiler changes, and every security rule lives in one module's
-special case. PostgreSQL, field encryption, masking and secret providers,
-all proposed in reviews, would multiply that.
+Each works and is tested. Together they mean every library costs
+compiler changes and every security rule is one module's special case.
 
 ## Decision
 
-Before another library or security feature, five general mechanisms,
-each replacing special cases that exist today. Libraries are then
-written on them, in fastc, and the compiler stops knowing their names.
+Five mechanisms, each replacing special cases that exist today, with
+the syntax below. A type's options follow its fields, where `json(…)`
+already goes, so a declaration still reads left to right: name, fields,
+who may build and read it, what it can't do, how it's sent.
 
-### 1. Construction kept to the defining module
+```fastc
+export type Money(minor: int, currency: Currency) sealed
+export type SigningKey(bytes: [byte]) sealed opaque without(Encode, Decode, Eq, Hash)
+export type Secret[T](value: T) opaque without(Encode, Decode, Eq, Hash)
+export type Sql(text: str) sealed opaque literal
+export type Viewer(user: User, role: Role) sealed without(Encode, Decode)
+```
 
-A type can be exported with its constructor, its fields or both kept to
-its module. Outside, it can be named, passed, and read through the
-functions the module exports, but not built or taken apart. This is
-what makes a `Viewer` mean a guard ran, an `Email` mean it was checked,
-a `Money` mean its currency was, and a `SigningKey` mean it has 32
-bytes. Syntax and the exact rules (spreading, `with`, patterns, JSON
-decoding) are this ADR's first slice to settle.
+### 1. `sealed` and `opaque`: who may build a type and who may look inside
 
-### 2. What a type may do, declared on the type
+Two independent words, each meaning "only in the module that declares
+it". Neither costs anything at run time: they are checks.
 
-A type declares what it refuses: being data (sent, decoded, stored),
-printed, compared with `==` or hashed. `Secret[T]` becomes ordinary
-std.auth code declaring that it refuses all four; the checker loses its
-name. The same declaration serves keys, credentials and any later
-`Masked` or `Encrypted` type, and a type holding a refusing type
-inherits the refusal, as a record holding a `Secret` does now.
+| Outside the module | `sealed` | `opaque` |
+|---|---|---|
+| `T(…)`, positional or named | refused | allowed |
+| `T(...other)`, a spread into `T` | refused | allowed |
+| `t with (field: …)` | refused | refused |
+| decoding a `T` (`decode`, a body, later a row) | refused unless `json(check: f)` | refused |
+| `t.field`, `T(field:)` patterns, spreading from `t` | allowed | refused |
+| passing, returning, storing, `==` if `Eq` | allowed | allowed |
+| `print(t)`, `"{t}"` | its fields | `T(…)` |
 
-### 3. Parameters that take constant text
+- `sealed` keeps an invariant: every `Money` was made by a function of
+  its module, so it was checked there. `with` would make one without the
+  check, so it is refused too; the module exports the changes it allows
+  (`fn plus(a: Money, b: Money) -> Money fails MoneyError`).
+- A sealed type can still come from JSON when its clause names a
+  function of its module that checks a decoded value:
+  `json(check: valid)` with `fn valid(m: Money) -> Money fails MoneyError`.
+  Decoding calls it, and its error is the decoder's 400.
+- `opaque` hides the representation: fields, patterns and printing.
+  `Secret` is opaque but not sealed: anyone may make one, only std.auth
+  reads it, through `reveal`.
+- Generic code obeys the same rules for the type it's copied with.
+- A sealed `Viewer` proves the value came from a guard's module, not
+  that it belongs to this request; keeping it from outliving the request
+  is section 6's.
 
-A `str` parameter can require constant text: a literal, an immutable
-local holding one, a choice between such, or a parameter of the calling
-function that requires it too, so helpers are checked at their callers.
-A function with such a parameter can't be a function value, and route
-handlers' and guards' `str` parameters, which come from the request,
-never count as constant. One explicit, searchable function per library
-turns built text into constant text (std.sqlite's `unchecked`). std.sqlite
-uses it first, from the set-aside check; a later `std.postgres`, process
-commands and regex patterns get it by declaring it.
+### 2. `without(…)`: what a type can't do, named by its constraints
 
-### 4. Descriptions from the compiler, not from running the program
+Fastc's constraints already name what types can do: `Eq`, `Ordered`,
+`Hash`, `Show`, `Data`. A type gives some up with `without(…)`:
 
-The checker already sees route tables (`route_clash.rs` reads them to
-find clashes). A table built from constant expressions is described
-from that: `fastc docs --openapi` stops running the program, and needs
-no database or secret. A table the compiler can't follow is an error
-for `docs` naming where, not a silent run. The document is built from
-one model of routes, parameters, bodies, results, security and field
-rules.
+- `Data` splits into `Encode` (written as JSON) and `Decode` (read from
+  JSON); `[T: Data]` stays and means both. `Store` (written to and read
+  from a database column) joins when rows do (ADR 0056 section 3), so a
+  password hash can be stored but never sent: `without(Encode, Decode)`.
+- A type without `Eq` refuses `==` and can't be a map key without
+  `Hash`; a generic function needing what a type gave up refuses it, with
+  the same message as any missing constraint.
+- **It spreads outward.** A record, variant, tuple, array, optional, map
+  or generic copy holding a type without `Encode` has no `Encode` either:
+  `[Secret[str]]`, `Page[Secret[str]]` and `{str: Secret[str]}` can't be
+  sent, as a record holding a `Secret` can't be today.
+- `Secret` becomes ordinary std.auth code with the line shown above, and
+  `is_secret_type` and its uses are deleted in the same change.
+
+### 3. `literal`: text that came from the source, as a type
+
+A sealed type marked `literal`, with one `str` field, accepts a string
+literal without holes where it's expected, from any module:
+
+```fastc
+rows = db.query("SELECT id FROM users WHERE email = ?", [Text(v: email)])?   # a literal: an Sql
+rows = db.query("SELECT id FROM users WHERE email = '{email}'", [])?          # refused: it has a hole
+sql = if newest then "… ORDER BY id DESC" else "… ORDER BY id"                # both literals: an Sql
+fn find(db: Db, sql: Sql) -> [[Value]] fails SqlError = db.query(sql, [])?    # helpers just take an Sql
+```
+
+- The guarantee is carried by the type, so helpers, function values
+  (`fn(Db, Sql, [Value])`) and generics keep it with no analysis. The
+  set-aside check, which needed whole-program tracking and refused
+  function values, is replaced, not revived.
+- Text built at run time isn't an `Sql`. The module that owns the type
+  exports the one door, named for what it trusts:
+  `fn trusted(text: str, reason: str) -> Sql` in std.sqlite. Trusting SQL
+  doesn't trust a shell command or HTML: each is its own type
+  (`Command`, `Html`), with its own door, found with a search.
+- Safe composition is the owning module's functions over its type
+  (`where`, `order_by` taking columns from a sealed list), written in
+  fastc when std.postgres needs them, not in the compiler.
+- A later ADR may let a literal type take holes as bound parameters
+  (`"… WHERE id = {id}"` becoming `?` and a value); until then a hole is
+  refused.
+
+### 4. Built-ins declared in std, and an API model the compiler builds
+
+- **Built-ins.** A std function the compiler writes or treats specially
+  is declared with the body `= builtin`, allowed only in std modules:
+  `export fn encode[T: Encode](value: T) -> str fails JsonError = builtin`.
+  One table in the compiler (`crates/check/src/builtins.rs`) maps each
+  to its operation by the declaration it resolved to, not by a name
+  compared at the call. A `builtin` the table lacks, or a table entry
+  without its `builtin`, fails the compiler's own tests. `WRITERS`,
+  `http_fn("…")`, the "written by the compiler" templates and the
+  name comparisons in `derive.rs` move to it; packages can't declare
+  built-ins.
+- **The API model.** From route tables it can follow (built from
+  function calls and constant expressions, as `route_clash.rs` already
+  reads them), the checker builds one model: routes, parameters and
+  their sources, bodies, results, schemas, security, field rules,
+  errors. Values, not JSON text.
+- `fastc docs --openapi` writes the model without running the program,
+  so it needs no database or secret. A table it can't follow is an
+  error naming where. The OpenAPI writer, a JSON Schema writer, a later
+  client generator and security reports are consumers of the same model.
 
 ### 5. Every external format has a version, in one place
 
-Each format fastc reads or writes names its version where it's
-implemented and in `capabilities-v1.json`: OpenAPI and its JSON Schema
-dialect, HTTP (RFC 9110, 9112), problem details (RFC 9457), cookies,
-PHC strings with Argon2 `v=19`, JSON (RFC 8259). For OpenAPI, the model
-of section 4 is written by one writer per supported version, chosen by
-`fastc docs --openapi 3.1` with a stated default; supporting 3.2 adds a
-writer and its golden, not a rewrite. The same rule covers fastc's own
-contracts: `capabilities-v1.json`, the JSON diagnostics and the package
-lock already carry versions, and a change to any of them follows
-ADR 0043.
+- `fastc docs --openapi` writes 3.1.0 by default; `--openapi 3.1` names
+  it, and each supported version is one writer from the model of section
+  4 and one golden. Adding 3.2 adds a writer.
+- `capabilities-v1.json` gains `formats`, each with its version and the
+  file implementing it: OpenAPI and its JSON Schema dialect, JSON (RFC
+  8259), HTTP (RFC 9110, 9112), problem details (RFC 9457), cookies (RFC
+  6265), PHC strings with Argon2 `v=19`. Changing one follows ADR 0043,
+  as fastc's own versioned contracts (diagnostics JSON, the package
+  lock, the capabilities file) already do.
+
+### 6. Scoped values: a requirement, decided in its own ADR
+
+Transactions, cursors, a viewer for one request, revealed secret bytes
+and tenant-scoped connections must not outlive their scope: returned,
+stored or captured by a function run later. That needs ownership
+analysis this ADR doesn't decide. It is recorded as a prerequisite:
+no database transactions, tenant-scoped connections or secret memory
+before an ADR on scoped values, which should infer scopes where it can
+rather than ask for lifetime annotations.
 
 ## Order of implementation
 
-1. Construction kept to the module (section 1), then `Viewer` in the
-   docs and goldens built that way.
-2. Declared refusals (section 2), with `Secret` moved onto them and the
-   name checks removed.
-3. Constant-text parameters (section 3), with std.sqlite's SQL.
-4. OpenAPI from compiler metadata, versioned writers (sections 4, 5).
-5. Versions recorded for the other formats (section 5).
+1. `sealed` and `opaque`, every row of section 1's table with a negative
+   test, `json(check:)`, and the docs' `Viewer` examples made `sealed`.
+2. `without(…)`, `Encode` and `Decode`, outward spreading; `Secret` moved
+   onto them and `is_secret_type` removed.
+3. `literal`, with std.sqlite's `Sql` and `trusted`.
+4. `= builtin` and its table, removing the name lookups listed above.
+5. The API model, `fastc docs --openapi` without running, versioned
+   writers, and `formats` in the capabilities file.
 
-Each slice removes the special case it replaces in the same change, and
-keeps the goldens of the behaviour it moves passing unchanged.
+Each slice deletes the special cases it replaces in the same change,
+keeps the goldens of the behaviour it moves passing unchanged, and
+shows no change in the generated C of programs that don't use it.
 
 ## Not in this ADR
 
-PostgreSQL, field encryption, masking, secret providers, capability
-types for permissions, crypto providers and resource budgets wait for
-these. Each will be an ADR built on them, not a new compiler exception.
+- Scoped values (section 6), PostgreSQL, secret providers, encryption,
+  masking, capability types for permissions, crypto providers and
+  resource budgets: each a later ADR built on these.
+- Worker restarts (ADR 0048): backing off when one slot keeps crashing
+  and reporting crash counts are a follow-up there. A panicking request
+  isn't recovered from: unwinding through C and std state isn't safe.
 
 ## Consequences
 
-- A library can enforce what std.auth and std.sqlite enforce without
-  changing the compiler.
-- Fewer places know std's names; the checker shrinks where special
-  cases are replaced.
-- `fastc docs --openapi` becomes safe to run in CI with no secrets.
-- Breaking for programs that construct identity types outside their
-  module once they opt in; nothing changes for types that don't.
+- A library can enforce what std.auth and std.sqlite enforce without a
+  compiler change, and the guarantees survive helpers and function
+  values because they are types.
+- Fewer places in the compiler know std's names, and those that do are
+  listed in one table.
+- `fastc docs --openapi` can run in CI with no secrets.
+- Breaking only where a module opts in: a type marked `sealed` or
+  `opaque` stops being built or read elsewhere, and std.sqlite's SQL
+  parameters become `Sql`, which every literal already is.
 
 ## Rejected alternatives
 
-- **Keep adding special cases.** Fastest per feature, and the reason
-  for this ADR.
-- **Annotations read by the compiler on any declaration.** A general
-  attribute system is larger than these five needs and harder to keep
-  checked; each mechanism here is a small, specific rule.
+- **Keep adding special cases.** Fastest per feature; the reason for
+  this ADR.
+- **A `restrict(…)` list separate from constraints.** Two vocabularies
+  for what a type can do; `without(…)` reuses the constraint names
+  generic code already uses.
+- **`private` before the fields.** It reads as if the fields were
+  private and doesn't say which of building or reading is meant; two
+  words after the fields do.
+- **Tracking constant text by analysis** (the set-aside check). It
+  worked, but needed whole-program propagation, refused function values
+  and lost the guarantee in generic code; a type keeps it everywhere.
+- **Annotations on any declaration.** A general attribute system is
+  larger than these needs and harder to keep checked.
