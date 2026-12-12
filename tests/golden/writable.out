@@ -1,0 +1,14 @@
+UpdateUser(name: "ada", role: none, limit: none)
+can't set role
+UpdateUser(name: none, role: "admin", limit: 5)
+can't set limit unknown key `other` unknown key `other`
+200 1 set ada none none [("cache-control", "no-store"), ("vary", "authorization")]
+403 {"type":"about:blank","title":"Forbidden","status":403,"detail":"you can't set `role`"} [("cache-control", "no-store"), ("vary", "authorization")]
+200 9 set none admin none [("cache-control", "no-store"), ("vary", "authorization")]
+400 {"type":"about:blank","title":"Bad Request","status":400,"detail":"at 8: expected a value"} [("cache-control", "no-store"), ("vary", "authorization")]
+200 user 1 [("cache-control", "no-store"), ("vary", "authorization")]
+401 {"type":"about:blank","title":"Unauthorized","status":401} [("cache-control", "no-store"), ("vary", "authorization")]
+200 mine [("cache-control", "private, max-age=60"), ("vary", "authorization")]
+200 user 4 [("cache-control", "no-store"), ("vary", "cookie")]
+403 {"type":"about:blank","title":"Forbidden","status":403,"detail":"you can't set `limit`"} [("cache-control", "no-store"), ("vary", "cookie")]
+{"openapi":"3.1.0","info":{"title":"Users","version":"1"},"paths":{"/users/{id}":{"patch":{"operationId":"update","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"integer"}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/UpdateUser"}}}},"responses":{"401":{"description":"Unauthorized","content":{"application/problem+json":{}}},"default":{"description":"The handler's response"},"400":{"description":"Bad Request","content":{"application/problem+json":{}}},"415":{"description":"Unsupported Media Type","content":{"application/problem+json":{}}},"403":{"description":"Forbidden","content":{"application/problem+json":{}}}},"security":[{"bearer":[]}]}}},"components":{"schemas":{"UpdateUser":{"type":"object","properties":{"name":{"anyOf":[{"type":"string"},{"type":"null"}]},"role":{"x-writable":"admin","anyOf":[{"type":"string"},{"type":"null"}]},"limit":{"x-writable":"admin","anyOf":[{"type":"integer"},{"type":"null"}]}},"required":[],"additionalProperties":false}},"securitySchemes":{"bearer":{"type":"http","scheme":"bearer"}}}}

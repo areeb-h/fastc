@@ -5,6 +5,10 @@
 # Where the text stops being JSON the type can take: `at` is a byte offset.
 export type JsonError(at: int, message: str)
 
+# A key the body set that a `writable:` rule (ADR 0061 section 5) refuses
+# its viewer: std.http answers it with 403.
+export type NotWritable(field: str)
+
 # A value parsed from JSON text, and where it starts.
 type Node(at: int, value: Json)
 
@@ -53,6 +57,28 @@ fn json_keys_for[T: Data, V](value: T, viewer: V) -> [str] = []
 # The value of type `T` that `text` holds, `T` being where it goes:
 # `todo: Todo = json.decode(text)?`.
 export fn decode[T: Data](text: str) -> T fails JsonError = from_node(parse(text)?)?
+
+# `decode(text, viewer: v)` calls this: the value, unless the object sets
+# a key whose `writable:` rule refuses `viewer`. A type with such rules
+# is decoded this way, the viewer being what its rules take.
+fn decode_for[T: Data, V](text: str, viewer: V) -> T fails JsonError | NotWritable {
+    n = parse(text)?
+    value: T = from_node(n)?
+    refused = refused_keys(value, viewer)
+    match n.value {
+        Object(fields) => {
+            if let set = fields.find(f => refused.any(it == f.0)) {
+                fail NotWritable(field: set.0)
+            }
+        }
+        _ => {}
+    }
+    value
+}
+
+# The keys of `T` whose `writable:` rules refuse `viewer`, written by the
+# compiler.
+fn refused_keys[T: Data, V](_value: T, _viewer: V) -> [str] = []
 
 # `T` read from a parsed value, written by the compiler for each type.
 fn from_node[T: Data](n: Node) -> T fails JsonError {

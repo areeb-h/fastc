@@ -275,7 +275,9 @@ from the request (`token: Bearer` reads `Authorization: Bearer …`, `session: C
 query), and a missing one is 401. It returns the state its routes take. `AuthError` (`Unauthorized`,
 `Forbidden(reason: …)`, std.http) from a guard or handler is answered where it's raised, 401 with
 `WWW-Authenticate` or 403, so tables and `errors` don't list it. `routes.allow(v => v.admin)` answers
-403 when the rule fails. `openapi` lists each guarded route's `security` and scheme.
+403 when the rule fails. `openapi` lists each guarded route's `security` and scheme. Guarded answers get
+`Cache-Control: no-store` and `Vary` unless the handler set them, and `serve` refuses to start if a
+cookie-guarded `POST`, `PUT`, `PATCH` or `DELETE` route isn't under `same_origin()`.
 
 ### Passwords, tokens and secrets (experimental)
 ```fastc
@@ -350,7 +352,10 @@ fields) and `deny_unknown` (decoding refuses other keys); the clause may start o
 indented. `visible: [email: owner_or_admin]` (ADR 0061) names a function per field, `fn(v: Viewer) ->
 bool` or `fn(v: Viewer, u: UserView) -> bool`; such a type, or one holding it, is sent as
 `json(200, view, viewer: v)` or `encode(view, viewer: v)` (an error without), a refused field left out
-and unknown to `only:`; a data handler sends it with its state as the viewer. `json(200, view, only: fields)` with a
+and unknown to `only:`; a data handler sends it with its state as the viewer. `writable: [role: admin]`
+on a body's type answers 403 when the body sets `role` (even to `null`) and the rule, `fn(v: Viewer) ->
+bool`, refuses the handler's state; outside a route, `decode(text, viewer: v)` fails with std.json's
+`NotWritable(field)`. `json(200, view, only: fields)` with a
 handler parameter `fields: [str] = []` sends only the keys a client names (`?fields=id,title`); a
 name outside the view is a 400, and `encode_only(value, names)` does the same without HTTP. Beside std.http, import
 `std.json.{encode, decode}`: the module name `json` would clash with std.http's `json`.

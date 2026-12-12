@@ -1,6 +1,6 @@
 # ADR 0061 — Identity and authorization: who asks, and what they may see and do
 
-- **Status:** Accepted 2026-12-12. Slices 1 to 3 implemented, experimental.
+- **Status:** Accepted 2026-12-12. Slices 1 to 4 and the hardening implemented, experimental.
 - **Date:** 2026-12-12
 - **Builds on:** ADR 0057 (routes, guards with `through`, cookies,
   `same_origin`), ADR 0058 (generics, error sets), ADR 0060 (views, its
@@ -216,7 +216,16 @@ fn update(v: Viewer, id: int, input: UpdateUser) -> UserView fails SqlError
 - `writable: [field: rule]` on an input view: a body setting a field
   whose rule refuses the viewer is answered 403 naming the field, not
   quietly ignored. The viewer is the handler's state, checked as in
-  section 4. `decode(text, viewer: v)` does the same outside a route.
+  section 4. `decode(text, viewer: v)` does the same outside a route,
+  failing with std.json's `NotWritable(field)`.
+- A key is set when the body's object has it, even as `null`. A rule
+  takes the viewer alone: what the caller may set doesn't depend on the
+  value it sends. The rules are checked on the body's own fields, so a
+  type with them held inside the body is an error, as is decoding such
+  a type with `decode` or `r.json()` without a viewer. With
+  `deny_unknown`, an unknown key is a 400 before refused keys are
+  checked. OpenAPI marks the field with `x-writable` naming its rule and
+  lists 403.
 - `Secret[T]` in std.auth holds a value that can't be sent, printed or
   compared with `==`. It isn't `Data` (ADR 0056), so a record holding
   one can't be encoded, and so neither can a view spreading it by
@@ -231,10 +240,12 @@ type User(id: int, email: str, password_hash: Secret[str], role: Role)
 
 ### 6. Answers that depend on who asks say so
 
-- A response encoded with `viewer:`, or answered by a route behind a
-  guard reading a `Cookie`, `Header` or `Bearer` credential, gets
-  `Cache-Control: no-store` and `Vary` naming that credential's header,
-  unless the handler set them. No cache, shared or the browser's, keeps
+- An answer from a route behind a guard, or a data handler's view sent
+  with its viewer, gets `Cache-Control: no-store`, and behind a guard
+  reading a `Cookie`, `Header` or `Bearer` credential, `Vary` naming
+  that credential's header, unless the handler set them. (A `Response`
+  a handler builds with `json(…, viewer: v)` is covered by its route's
+  guard; one built outside a route is the caller's to mark.) No cache, shared or the browser's, keeps
   one viewer's response; a handler that wants private caching sets
   `Cache-Control: private` itself. (`private` was the first plan; an
   answer that depends on who asks is often one a later user of the same
@@ -243,7 +254,9 @@ type User(id: int, email: str, password_hash: Secret[str], role: Role)
   reads a cookie credential for routes taking `POST`, `PUT`, `PATCH` or
   `DELETE` that aren't under `same_origin()` (ADR 0057), since cookies
   are sent with other sites' requests. It is checked when serving, the
-  first point where the composed table is known.
+  first point where the composed table is known. A guard passed as a
+  function value has no known credential, so only guards passed by name
+  are checked.
 
 ### 7. The API's description includes its security
 
@@ -384,6 +397,32 @@ Slice 3, implemented 2026-12-12, experimental (`field_rules` in
   ownership, `only:`, the generic path, a guarded data handler, the
   OpenAPI schema. Golden `err_visible`.
 
+Slice 4, implemented 2026-12-12, experimental (`field_rules` in
+`capabilities-v1.json` covers both kinds of rule):
+
+- `writable:` is checked in `crates/check/src/json_options.rs` with
+  `visible:`, the two sharing one viewer type. std.json's `decode_for`,
+  which `decode(text, viewer: v)` calls, decodes and then refuses a key
+  of the object whose rule refuses the viewer; `refused_keys` is
+  written by `crates/check/src/derive.rs`. std.http's `route_body`
+  always decodes with the handler's state as the viewer, so a type
+  without rules costs an empty list, and answers `NotWritable` with 403.
+  `crates/check/src/viewer.rs` refuses a body whose state isn't the
+  rules' viewer, rules held inside a body, and decoding without a
+  viewer.
+- std.http's `no_store` adds `Cache-Control: no-store` and `Vary` to
+  guarded answers (`through`, by name or as a value) and to data
+  handlers' views sent with a viewer; the OpenAPI writer avoids listing
+  403 twice.
+- `serve` panics before listening, naming each unsafe route whose guard
+  reads a cookie and that isn't under `same_origin()`.
+- Golden `writable`: decoding for two viewers, a refused `null`, the
+  403 from a bearer and a cookie route, cache headers including a
+  handler's own `Cache-Control`, the OpenAPI document. Golden
+  `err_writable`. `crates/cli/tests/std_http.rs`: `serve` refusing a
+  cookie-guarded `POST`, and serving it under `same_origin()` with
+  `no-store` and `Vary: cookie` on the wire.
+
 ## Consequences
 
 - An app's access rules are its guards, its policy functions and its
@@ -408,7 +447,8 @@ Slice 3, implemented 2026-12-12, experimental (`field_rules` in
   `writable:` field, a `Secret` refused by `encode` and `==`, the cache
   headers, the `serve` check; error goldens for a view sent without
   `viewer:`, rules taking different viewer types, a rule naming no
-  function.
+  function. All met as of slice 4 (goldens `auth`, `crypto`, `guards`,
+  `visible`, `writable`, their error goldens, and `std_http.rs`).
 
 ## Rejected alternatives
 

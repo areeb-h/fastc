@@ -1,0 +1,18 @@
+error: `owns` can't decide who sets `role`
+help: a rule takes the viewer and returns a `bool`
+error: `role` is skipped, so it's never read
+help: drop it from `writable:` or from `skip:`
+error: `admin` takes Viewer, and `email`'s rule `sees` takes Other
+help: every rule of a type takes the same viewer
+error: UpdateUser can't be decoded without its viewer: `UpdateUser.role` is set only by `admin`
+help: pass the Viewer who sends it: `decode(text, viewer: v)`
+error: `update`'s body `input` has `UpdateUser.role`, set only by `admin` for a Viewer, and its state is Other
+help: a body is read with the handler's state as the viewer: take a Viewer first, made by a guard
+error: `UpdateUser.role`'s `writable:` rule is checked where UpdateUser is the body, and `input` is Holder
+help: take UpdateUser as the body, or give Holder's field the rule
+error: UpdateUser can't be decoded without its viewer: `UpdateUser.role` is set only by `admin`
+help: pass the Viewer who sends it: `decode(text, viewer: v)`
+error: `UpdateUser.role`'s rule `admin` takes Viewer, and the viewer here is Other
+help: pass a Viewer
+error: `UpdateUser.role`'s `writable:` rule is checked where UpdateUser is the body, and here it's inside Holder
+help: decode UpdateUser itself, or give Holder's field the rule

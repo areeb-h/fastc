@@ -304,6 +304,7 @@ impl Checker<'_> {
                 Source::Query
             } else if self.missing_bounds(pty, bound::DATA).is_none() {
                 self.body_allowed(method, hname, pname, k == last, span, &mut ok);
+                ok &= self.check_body_rules(hname, pname, pty, &params[0].1, span);
                 Source::Body
             } else {
                 self.err(span, format!("`{hname}`'s parameter `{pname}` is {}, which a request doesn't carry", pty.name()),
@@ -434,8 +435,9 @@ impl Checker<'_> {
                         self.http_call("route_text", vec![local(r, &request)], read_ty)
                     } else {
                         let idx = self.http_fn("route_body").copied().unwrap_or(0);
-                        let target = self.instances.id(self.sigs.len(), generic::Target::Fn(idx), vec![pty.clone()]);
-                        HExpr { kind: HExprKind::Call(target, vec![local(r, &request), text(method)]), ty: read_ty }
+                        let state = params[0].1.clone();
+                        let target = self.instances.id(self.sigs.len(), generic::Target::Fn(idx), vec![pty.clone(), state.clone()]);
+                        HExpr { kind: HExprKind::Call(target, vec![local(r, &request), text(method), local(s, &state)]), ty: read_ty }
                     };
                     let v = own(self, cx, "route_body", pty.clone());
                     body = Some((read, v));

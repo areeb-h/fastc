@@ -1,0 +1,29 @@
+import std.json.{decode, JsonError, NotWritable}
+import std.http.{Request, Response, Route, patch, text, json}
+
+type Viewer(id: int)
+type Other(id: int)
+
+type UpdateUser(name: str? = none, role: str? = none) json(writable: [role: admin])
+type Holder(user: UpdateUser)
+
+type ByValue(role: str) json(writable: [role: owns])
+type Skipped(role: str = "") json(skip: [role], writable: [role: admin])
+type Mixed(email: str, role: str) json(visible: [email: sees], writable: [role: admin])
+
+fn admin(v: Viewer) -> bool = v.id == 0
+fn owns(v: Viewer, b: ByValue) -> bool = v.id == 0
+fn sees(o: Other) -> bool = o.id == 0
+
+fn update(o: Other, input: UpdateUser) -> Response = text(200, "")
+fn nested(v: Viewer, input: Holder) -> Response = text(200, "")
+fn reads(r: Request) -> UpdateUser fails JsonError = r.json()?
+
+fn routes() -> [Route[Other, JsonError]] = [patch("/users", update)]
+fn more() -> [Route[Viewer, JsonError]] = [patch("/holders", nested)]
+
+fn main() fails JsonError | NotWritable {
+    _a: UpdateUser = decode("{{}}")?
+    _b: UpdateUser = decode("{{}}", viewer: Other(id: 1))?
+    _c: Holder = decode("{{}}", viewer: Viewer(id: 1))?
+}

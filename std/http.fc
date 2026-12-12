@@ -1,6 +1,6 @@
 # std.http (ADR 0046): an HTTP/1.1 server on std.net. Experimental until
 # the first release (ADR 0043).
-import std.json.{encode, encode_only, decode, json_keys, json_text, JsonError}
+import std.json.{encode, encode_only, decode, json_keys, json_text, JsonError, NotWritable}
 import std.net.{Conn, Listener, Poller, NetError, Event, accept, listen, read, write, poller, watch, watch_listener, wait}
 
 extern "time.h" {
@@ -86,16 +86,6 @@ fn json_body(status: int, body: str) -> Response = Response(status: status, head
 export fn json[T: Data](r: Request) -> T fails JsonError {
     text = r.body.to_str() catch fail JsonError(at: 0, message: "the body isn't UTF-8")
     decode(text)?
-}
-
-# `a` followed by `b`, without a copy when `a` is empty.
-fn joined(a: [byte], b: [byte]) -> [byte] {
-    if a.count() == 0 {
-        return b
-    }
-    mut out = a
-    out.append(b)
-    out
 }
 
 # Reads one request from the front of `data`.
@@ -311,7 +301,7 @@ fn pump(p: Poller, token: int, client: Client, readable: bool, budget: int, now:
                     c.closing = true
                     reading = false
                 } else {
-                    c.input = joined(c.input, bytes)
+                    c.input = joined_all(c.input, bytes)
                     c.last_ms = now
                     # A short read emptied the socket; the poller says
                     # when more arrives.
@@ -329,7 +319,7 @@ fn pump(p: Poller, token: int, client: Client, readable: bool, budget: int, now:
         match parsed {
             Complete(request, used) => {
                 res = handler(request)
-                c.output = joined(c.output, wire_bytes(res, request.method == "HEAD", close))
+                c.output = joined_all(c.output, wire_bytes(res, request.method == "HEAD", close))
                 c.input = c.input[used..]
                 served += 1
                 if close {
@@ -342,7 +332,7 @@ fn pump(p: Poller, token: int, client: Client, readable: bool, budget: int, now:
                 parsing = false
             }
             Invalid(status) => {
-                c.output = joined(c.output, wire_bytes(text(status, "{status} {reason(status)}\n"), false, true))
+                c.output = joined_all(c.output, wire_bytes(text(status, "{status} {reason(status)}\n"), false, true))
                 served += 1
                 c.closing = true
                 c.input = []
@@ -421,16 +411,21 @@ export fn route_value[S, E](run: fn(S, Request, [str]) -> Response fails E, meth
 type Body[T] = Good(value: T) | Bad(response: Response)
 
 # The JSON body as the handler's type: 415 for another content type,
-# naming the one accepted in `Accept-Post` (or `-Patch`, `-Query`), and
-# 400 with the decoder's message when it doesn't decode.
-fn route_body[T: Data](r: Request, method: str) -> Body[T] {
+# naming the one accepted in `Accept-Post` (or `-Patch`, `-Query`), 400
+# with the decoder's message when it doesn't decode, and 403 naming a key
+# a `writable:` rule (ADR 0061 section 5) refuses the handler's state.
+fn route_body[T: Data, V](r: Request, method: str, viewer: V) -> Body[T] {
     kind = (r.header("content-type") catch "").split(";")[0].trim().lower()
     if kind != "application/json" {
         accept = if method == "PATCH" then "accept-patch" else if method == "QUERY" then "accept-query" else "accept-post"
         refused = problem(415, "Unsupported Media Type", detail: "send application/json").header(accept, "application/json")
         return Bad(response: refused)
     }
-    value: T = json(r) catch e => return Bad(response: problem(400, "Bad Request", detail: "at {e.at}: {e.message}"))
+    text = r.body.to_str() catch return Bad(response: problem(400, "Bad Request", detail: "the body isn't UTF-8"))
+    value: T = decode(text, viewer: viewer) catch e => return Bad(response: match e {
+        NotWritable(field:) => problem(403, "Forbidden", detail: "you can't set `{field}`")
+        JsonError(at:, message:) => problem(400, "Bad Request", detail: "at {at}: {message}")
+    })
     Good(value: value)
 }
 
@@ -445,7 +440,16 @@ fn route_bytes(r: Request) -> [byte] = r.body
 # A handler's data value sent as JSON; a float with no JSON form is the
 # server's fault.
 fn route_json[T: Data](value: T) -> Response = json(200, value) catch e => problem(500, "Internal Server Error", detail: e.message)
-fn route_json_for[T: Data, V](value: T, viewer: V) -> Response = json_for(200, value, viewer) catch e => problem(500, "Internal Server Error", detail: e.message)
+fn route_json_for[T: Data, V](value: T, viewer: V) -> Response = no_store(json_for(200, value, viewer) catch e => problem(500, "Internal Server Error", detail: e.message), "")
+
+# An answer that depends on who asks (ADR 0061 section 6): kept by no
+# cache, and varying on the credential `scheme` reads, unless the handler
+# said otherwise.
+fn no_store(res: Response, scheme: str) -> Response {
+    kept = if res.headers.any(it.0.lower() == "cache-control") then res else res.header("cache-control", "no-store")
+    vary = if scheme.starts_with("Cookie") then "cookie" else if scheme.starts_with("Header") then scheme.split("\"")[1] else if scheme == "" then "" else "authorization"
+    if vary == "" or kept.headers.any(it.0.lower() == "vary") then kept else kept.header("vary", vary)
+}
 
 fn route_done() -> Response = Response(status: 204)
 
@@ -465,7 +469,11 @@ fn segments_of(path: str) -> [str] = path.split("/").filter(it != "")
 export fn mount[S, E](routes: [Route[S, E]], prefix: str) -> [Route[S, E]] =
     routes.map(r => r with (segments: joined_all(segments_of(prefix), r.segments)))
 
+# `a` followed by `b`, without a copy when `a` is empty.
 fn joined_all[T](a: [T], b: [T]) -> [T] {
+    if a.count() == 0 {
+        return b
+    }
     mut all = a
     all.append(b)
     all
@@ -477,7 +485,7 @@ export fn through[S, T, E, F](routes: [Route[T, E]], guard: fn(S, Request) -> T 
     routes.map(r => guarded(r, guard))
 
 fn guarded[S, T, E, F](r: Route[T, E], guard: fn(S, Request) -> T fails F) -> Route[S, E | F] =
-    Route(method: r.method, segments: r.segments, specs: r.specs, run: (s, q, ps) => route_pass(r.run, r.rules, guard(s, q)?, q, ps)?, doc: r.doc,
+    Route(method: r.method, segments: r.segments, specs: r.specs, run: (s, q, ps) => no_store(route_pass(r.run, r.rules, guard(s, q)?, q, ps)?, ""), doc: r.doc,
     schemas: r.schemas, security: r.security)
 
 # `through(guard)` as the compiler checks it: `guard` is the adapter
@@ -490,7 +498,7 @@ fn route_through[S, T, E, F](routes: [Route[T, E]], guard: fn(S, Request, [str],
 
 fn passing[S, T, E, F](r: Route[T, E], guard: fn(S, Request, [str], fn(T, Request, [str]) -> Response fails E, [fn(T) -> bool]) -> Response fails F, specs: str,
     scheme: str, security: str) -> Route[S, F] = Route(method: r.method, segments: r.segments, specs: r.specs,
-    run: (s, q, ps) => passed(r, guard, specs, scheme, s, q, ps)?, doc: r.doc, schemas: r.schemas, security: both(security, r.security))
+    run: (s, q, ps) => no_store(passed(r, guard, specs, scheme, s, q, ps)?, scheme), doc: r.doc, schemas: r.schemas, security: both(security, r.security))
 
 # Two lists separated by commas, either empty.
 fn both(a: str, b: str) -> str = if a == "" or b == "" then "{a}{b}" else "{a},{b}"
@@ -656,7 +664,9 @@ fn secured(doc: str, security: str) -> str {
     }
     needed = listed(security.split(",").map(s => "{encode(s)}:[]"))
     problem = "\"content\":{{\"application/problem+json\":{{}}}}"
-    refused = "\"responses\":{{\"401\":{{\"description\":\"Unauthorized\",{problem}}},\"403\":{{\"description\":\"Forbidden\",{problem}}},"
+    # A handler refusing fields by `writable:` rules lists 403 already.
+    forbidden = if doc.contains("\"403\":") then "" else "\"403\":{{\"description\":\"Forbidden\",{problem}}},"
+    refused = "\"responses\":{{\"401\":{{\"description\":\"Unauthorized\",{problem}}},{forbidden}"
     answered = if doc.contains("\"401\":") then doc else doc.replace("\"responses\":{{", refused)
     "{answered[..answered.byte_count() - 1]},\"security\":[{{{needed}}}]}}"
 }
@@ -678,6 +688,11 @@ export fn serve[S, E](routes: [Route[S, E]], state: fn() -> S fails E, errors: f
     if fastc_http_describe() {
         print(openapi(routes))
         return
+    }
+    # Browsers send cookies with other sites' requests (ADR 0061 section 6).
+    exposed = routes.filter(r => not safe_method(r.method) and r.security.split(",").any(it.starts_with("cookie.")) and not r.specs.split(";").any(it == "o"))
+    if exposed.count() > 0 {
+        panic("{listed(exposed.map(r => "{r.method} /{r.segments.reduce("", (a, s) => if a == "" then s else "{a}/{s}")}"))} take a cookie credential, so wrap them in `same_origin()`: another site's page could send them with the user's cookie")
     }
     serve_workers(address, port, workers, () => worker(routes, state, errors))?
 }
@@ -779,9 +794,7 @@ fn fits(v: str, kind: str) -> bool = match kind {
 # The handler's parameters, read after `route_check` accepted them.
 fn route_path(ps: [str], i: int) -> str = ps[i]
 fn route_path_int(ps: [str], i: int) -> int = ps[i].to_int() catch 0
-
 fn route_query(r: Request, name: str) -> str? = route_queries(r, name).find(_ => true)
-
 fn route_query_int(r: Request, name: str) -> int? = (route_query(r, name) catch return none).to_int()
 fn route_query_float(r: Request, name: str) -> float? = (route_query(r, name) catch return none).to_float()
 fn route_query_bool(r: Request, name: str) -> bool? = (route_query(r, name) catch return none) == "true"
@@ -840,24 +853,11 @@ export fn created(location: str) -> Response = Response(status: 201, headers: [(
 # `partitioned` needs `secure`: these are checked when compiled.
 export fn cookie(res: Response, name: str, value: str, max_age: int = -1, path: str = "/", domain: str = "",
     secure: bool = true, http_only: bool = true, same_site: str = "Lax", partitioned: bool = false) -> Response {
-    mut c = "{name}={value}; Path={path}; SameSite={same_site}"
-    if max_age >= 0 {
-        c.push("; Max-Age={max_age}")
-    }
-    if domain != "" {
-        c.push("; Domain={domain}")
-    }
-    if secure {
-        c.push("; Secure")
-    }
-    if http_only {
-        c.push("; HttpOnly")
-    }
-    if partitioned {
-        c.push("; Partitioned")
-    }
-    res.header("set-cookie", c)
+    c = "{name}={value}; Path={path}; SameSite={same_site}{flag(max_age >= 0, "; Max-Age={max_age}")}{flag(domain != "", "; Domain={domain}")}"
+    res.header("set-cookie", "{c}{flag(secure, "; Secure")}{flag(http_only, "; HttpOnly")}{flag(partitioned, "; Partitioned")}")
 }
+
+fn flag(on: bool, text: str) -> str = if on then text else ""
 
 # `res` with an `ETag`, so a `GET` whose `If-None-Match` lists it is
 # answered 304 without the body.

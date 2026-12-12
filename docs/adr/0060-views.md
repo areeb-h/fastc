@@ -158,8 +158,9 @@ then check that every role named exists and that a route's guard
 provides the identity a view needs. Nothing here depends on that ADR:
 it adds an option to the clause, not a new kind of type.
 
-[ADR 0061](0061-authorization.md) is that ADR (accepted; `visible:` is its
-slice 3, implemented). It was to
+[ADR 0061](0061-authorization.md) is that ADR (accepted; `visible:` and
+`writable:`, its slices 3 and 4, implemented; it chose `no-store` over
+`private`). It was to
 weigh, as proposals rather than decisions:
 permissions rather than roles alone (`visible: [risk_score:
 can(ReadRisk)]`), so ownership, tenant and attribute rules are ordinary

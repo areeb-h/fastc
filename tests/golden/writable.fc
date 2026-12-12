@@ -1,0 +1,79 @@
+# Fields set by viewer and answers that depend on who asks (ADR 0061
+# sections 5 and 6): `writable:` rules refusing a body with 403, `decode`
+# with a viewer, `no-store` and `Vary` on guarded answers, and OpenAPI.
+import std.json.{decode, JsonError, NotWritable}
+import std.http.{Request, Response, Route, Bearer, Cookie, AuthError, get, patch, handle, json, text, problem, header, same_origin, openapi}
+
+type Role = Member | Admin
+type Viewer(id: int, role: Role)
+
+type UpdateUser(name: str? = none, role: str? = none, limit: int? = none)
+    json(deny_unknown, writable: [role: admin, limit: admin])
+
+type Missing(id: int)
+
+fn admin(v: Viewer) -> bool = match v.role {
+    Admin => true
+    Member => false
+}
+
+fn by_token(db: str, token: Bearer) -> Viewer fails AuthError = if token.token == "admin" then Viewer(id: 9, role: Admin) else Viewer(id: 1, role: Member)
+
+fn by_cookie(db: str, session: Cookie) -> Viewer fails AuthError = Viewer(id: session.value.to_int() catch fail Unauthorized, role: Member)
+
+fn update(v: Viewer, id: int, input: UpdateUser) -> Response = text(200, "{v.id} set {input.name} {input.role} {input.limit}")
+
+fn me(v: Viewer) -> Response = text(200, "user {v.id}")
+
+fn cached(v: Viewer) -> Response = text(200, "mine").header("cache-control", "private, max-age=60")
+
+fn users() -> [Route[Viewer, Missing]] = [
+    patch("/users/{id}", update),
+    get("/me", me),
+    get("/cached", cached)
+]
+
+fn updates() -> [Route[Viewer, Missing]] = [patch("/users/{id}", update)]
+
+fn respond(e: Missing) -> Response = problem(404, "No user {e.id}")
+
+fn ask(routes: [Route[str, Missing]], method: str, path: str, credential: (str, str), body: str) {
+    headers = [credential, ("content-type", "application/json")]
+    res = handle(routes, "db", respond, Request(method: method, path: path, query: "", headers: headers, body: body.bytes()))
+    caching = res.headers.filter(h => h.0 == "cache-control" or h.0 == "vary")
+    print(res.status, res.body.to_str() catch "?", caching)
+}
+
+fn read(body: str, v: Viewer) -> str {
+    input: UpdateUser = decode(body, viewer: v) catch e => return match e {
+        NotWritable(field:) => "can't set {field}"
+        JsonError(message:) => message
+    }
+    "{input}"
+}
+
+fn main() {
+    member = Viewer(id: 1, role: Member)
+    for (v, body) in [
+        (member, """{"name":"ada"}"""),
+        (member, """{"name":"ada","role":"admin"}"""),
+        (Viewer(id: 9, role: Admin), """{"role":"admin","limit":5}""")
+    ] {
+        print(read(body, v))
+    }
+    # A refused key is refused even when it is null; an unknown key is refused first.
+    print(read("""{"limit":null}""", member), read("""{"limit":1,"other":2}""", member), read("""{"other":2}""", member))
+
+    bearer = users().through(by_token)
+    ask(bearer, "PATCH", "/users/1", ("authorization", "Bearer 1"), """{"name":"ada"}""")
+    ask(bearer, "PATCH", "/users/1", ("authorization", "Bearer 1"), """{"role":"admin"}""")
+    ask(bearer, "PATCH", "/users/1", ("authorization", "Bearer admin"), """{"role":"admin"}""")
+    ask(bearer, "PATCH", "/users/1", ("authorization", "Bearer 1"), """{"role":""")
+    ask(bearer, "GET", "/me", ("authorization", "Bearer 1"), "")
+    ask(bearer, "GET", "/me", ("x", "y"), "")
+    ask(bearer, "GET", "/cached", ("authorization", "Bearer 1"), "")
+    cookie = same_origin(users()).through(by_cookie)
+    ask(cookie, "GET", "/me", ("cookie", "session=4"), "")
+    ask(cookie, "PATCH", "/users/1", ("cookie", "session=4"), """{"limit":1}""")
+    print(openapi(updates().through(by_token), title: "Users", version: "1"))
+}

@@ -166,3 +166,63 @@ fn the_todo_server_example_creates_lists_updates_and_deletes() {
     assert_eq!(curl(&["-w", " %{http_code}", &format!("{todos}/x")]).unwrap(), "no such route 404");
     assert_eq!(curl(&["-X", "PATCH", "-w", " %{http_code}", &todos]).unwrap(), "method not allowed 405");
 }
+
+#[test]
+fn serve_refuses_cookie_guarded_unsafe_routes_from_other_sites() {
+    let source = r#"import std.http.{Request, Response, Route, Cookie, AuthError, get, post, serve, text, same_origin}
+
+type Viewer(id: int)
+type Oops(code: int)
+
+fn signed_in(db: str, session: Cookie) -> Viewer fails AuthError = Viewer(id: session.value.to_int() catch fail Unauthorized)
+fn me(v: Viewer) -> Response = text(200, "me")
+fn send(v: Viewer) -> Response = text(200, "sent")
+fn routes() -> [Route[Viewer, Oops]] = [get("/me", me), post("/send", send)]
+fn open() -> str fails Oops = "db"
+fn refuse(e: Oops) -> Response = text(500, "")
+
+fn main() {
+    serve(routes().through(signed_in), open, refuse, port: 18080) catch _ => print("net")
+}
+"#;
+    let dir = std::env::temp_dir().join(format!("fastc-std-http-cookie-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("app.fc");
+    std::fs::write(&src, source).unwrap();
+    let ran = Command::new(env!("CARGO_BIN_EXE_fastc")).env_remove("FASTC_STRICT").arg("run").arg(&src).output().unwrap();
+    let stderr = String::from_utf8_lossy(&ran.stderr);
+    assert!(!ran.status.success(), "serve started: {stderr}");
+    assert!(stderr.contains("POST /send take a cookie credential, so wrap them in `same_origin()`"), "{stderr}");
+    assert!(!stderr.contains("GET /me"), "{stderr}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cookie_guarded_routes_under_same_origin_are_served_and_not_stored() {
+    let server = start_source("cookie-served", r#"import std.http.{Request, Response, Route, Cookie, AuthError, get, post, serve, text, same_origin}
+
+extern "stdlib.h" {
+    fn getenv(name: cstr) -> cstr?
+}
+
+type Viewer(id: int)
+type Oops(code: int)
+
+fn signed_in(db: str, session: Cookie) -> Viewer fails AuthError = Viewer(id: session.value.to_int() catch fail Unauthorized)
+fn me(v: Viewer) -> Response = text(200, "user {v.id}")
+fn send(v: Viewer) -> Response = text(200, "sent")
+fn routes() -> [Route[Viewer, Oops]] = [get("/me", me), post("/send", send)]
+fn open() -> str fails Oops = "db"
+fn refuse(e: Oops) -> Response = text(500, "")
+
+fn main() {
+    raw = getenv("PORT") catch panic("PORT is unset")
+    at = (raw.to_str() catch "").to_int() catch panic("PORT isn't a number")
+    serve(same_origin(routes()).through(signed_in), open, refuse, port: at, workers: 1, address: "127.0.0.1") catch e => panic("serve: {e}")
+}
+"#);
+    let answer = exchange(server.port, b"GET /me HTTP/1.1\r\nHost: x\r\nCookie: session=4\r\nConnection: close\r\n\r\n");
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    assert!(answer.contains("cache-control: no-store\r\n") && answer.contains("vary: cookie\r\n"), "{answer}");
+    assert!(answer.ends_with("user 4"), "{answer}");
+}

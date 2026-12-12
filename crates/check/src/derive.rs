@@ -63,7 +63,7 @@ impl Derive {
         let only = f.params.get(1).map(|&id| HExpr { kind: HExprKind::Local(id), ty: Ty::Array(Box::new(Ty::Str)) });
         let is = |name: &str| Some(&template) == self.fns.get(name);
         // The copies taking a viewer have it last.
-        let viewer = (is("encode_for") || is("encode_only_for") || is("json_keys_for")).then(|| {
+        let viewer = (is("encode_for") || is("encode_only_for") || is("json_keys_for") || is("refused_keys")).then(|| {
             let &id = f.params.last().expect("a viewer");
             HExpr { kind: HExprKind::Local(id), ty: f.locals[id].ty.clone() }
         });
@@ -78,6 +78,8 @@ impl Derive {
             w.encode_only(t, param, only?)
         } else if is("json_keys_for") {
             w.keys_for(t)
+        } else if is("refused_keys") {
+            w.refused(t)
         } else if Some(&template) == self.fns.get("json_keys") {
             let keys = w.keys(t).iter().map(|k| text(k)).collect();
             HExpr { kind: HExprKind::Array(keys), ty: Ty::Array(Box::new(Ty::Str)) }
@@ -219,6 +221,27 @@ impl Writer<'_> {
             Ty::Array(x) | Ty::Opt(x) if **x != Ty::Fixed(Fixed::Byte) => self.keys_for(x),
             _ => HExpr { kind: HExprKind::Array(Vec::new()), ty: strs },
         }
+    }
+
+    /// The keys of `t`'s fields whose `writable:` rules refuse the viewer
+    /// (ADR 0061 section 5): a body's own fields, not those of its parts.
+    fn refused(&mut self, t: &Ty) -> HExpr {
+        let pair = Ty::Tuple(vec![Ty::Str, Ty::Bool]);
+        let mut keys = Vec::new();
+        if let (Ty::Record(r) | Ty::Sum(r), Some(viewer)) = (t, &self.viewer) {
+            if let Some(shape) = self.d.shapes.get(&r.id) {
+                for (rules, names) in shape.writable.iter().zip(&shape.keys) {
+                    for (rule, key) in rules.iter().zip(names) {
+                        if let (Some(rule), Some(key)) = (rule, key) {
+                            let allowed = HExpr { kind: HExprKind::Call(rule.func, vec![viewer.clone()]), ty: Ty::Bool };
+                            let refused = HExpr { kind: HExprKind::Not(Box::new(allowed)), ty: Ty::Bool };
+                            keys.push(HExpr { kind: HExprKind::Tuple(vec![text(key), refused]), ty: pair.clone() });
+                        }
+                    }
+                }
+            }
+        }
+        self.helper("shown_keys", vec![HExpr { kind: HExprKind::Array(keys), ty: Ty::Array(Box::new(pair)) }], vec![])
     }
 
     /// The viewer, when parts of `t` have rules for it to be asked.

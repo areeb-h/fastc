@@ -20,6 +20,7 @@ impl Checker<'_> {
         let mut parameters = Vec::new();
         let mut body = None;
         let mut checked = false;
+        let mut refuses_fields = false;
         for (j, source) in sources.iter().enumerate() {
             let (pname, pty) = &params[j];
             let optional = matches!(pty, Ty::Opt(_) | Ty::Array(_)) || self.param_defaults.contains_key(&(h, j));
@@ -31,6 +32,7 @@ impl Checker<'_> {
                 Source::Cookie => (pname.clone(), "cookie", r#"{"type":"string"}"#.to_string()),
                 Source::Bearer => ("Authorization".to_string(), "header", r#"{"type":"string","pattern":"^Bearer "}"#.to_string()),
                 Source::Body => {
+                    refuses_fields = self.sets_by_rule(pty);
                     body = Some(("application/json", self.schema(pty, &mut schemas)));
                     continue;
                 }
@@ -72,6 +74,8 @@ impl Checker<'_> {
         let auth = self.http_type_named("AuthError");
         if self.sigs[h].errs.iter().flatten().any(|e| Some(e) == auth.as_ref()) {
             responses.extend([problem("401", "Unauthorized"), problem("403", "Forbidden")]);
+        } else if refuses_fields {
+            responses.push(problem("403", "Forbidden"));
         }
         doc.push_str(&format!(r#","responses":{{{}}}}}"#, responses.join(",")));
         let schemas = schemas.into_iter().map(|(n, s)| format!("{n}\t{s}")).collect::<Vec<_>>().join("\n");
@@ -145,11 +149,14 @@ impl Checker<'_> {
                 if !matches!(fty, Ty::Opt(_)) && !self.field_defaults.contains_key(&(r.id, tag, i)) && rule.is_none() {
                     required.push(quote(&key));
                 }
-                let schema = self.schema(&fty, schemas);
-                let schema = match rule {
-                    Some(rule) => format!(r#"{{"x-visible":{},{}"#, quote(&rule.name), &schema[1..]),
-                    None => schema,
-                };
+                let mut schema = self.schema(&fty, schemas);
+                if let Some(rule) = rule {
+                    schema = format!(r#"{{"x-visible":{},{}"#, quote(&rule.name), &schema[1..]);
+                }
+                // A field only some viewers may set: others get 403.
+                if let Some(rule) = shape.and_then(|s| s.writable[tag][i].as_ref()) {
+                    schema = format!(r#"{{"x-writable":{},{}"#, quote(&rule.name), &schema[1..]);
+                }
                 props.push(format!("{}:{}", quote(&key), schema));
             }
             let closed = if shape.is_some_and(|s| s.deny_unknown) { r#","additionalProperties":false"# } else { "" };

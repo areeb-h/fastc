@@ -13,9 +13,11 @@ pub(crate) struct JsonShape {
     pub deny_unknown: bool,
     /// Each variant's fields' rules, `visible:` (ADR 0061 section 4).
     pub visible: Vec<Vec<Option<Rule>>>,
+    /// Each variant's fields' rules, `writable:` (ADR 0061 section 5).
+    pub writable: Vec<Vec<Option<Rule>>>,
 }
 
-/// A function deciding whether a field is sent to a viewer.
+/// A function deciding whether a viewer is sent a field, or may set it.
 #[derive(Clone, Debug)]
 pub(crate) struct Rule {
     pub func: usize,
@@ -25,7 +27,7 @@ pub(crate) struct Rule {
     pub viewer: Ty,
 }
 
-const OPTIONS: &str = "`case: camel`, `omit_none`, `deny_unknown`, `skip: [field]`, `rename: [field: \"key\"]` and `visible: [field: rule]`";
+const OPTIONS: &str = "`case: camel`, `omit_none`, `deny_unknown`, `skip: [field]`, `rename: [field: \"key\"]`, `visible: [field: rule]` and `writable: [field: rule]`";
 
 impl Checker<'_> {
     /// Type `id`'s shape from declaration `t` in `module`, after its fields'
@@ -45,6 +47,7 @@ impl Checker<'_> {
         let mut skip: Vec<(String, Span)> = Vec::new();
         let mut rename: Vec<(String, Span, String)> = Vec::new();
         let mut visible: Vec<(String, Span, String, Span)> = Vec::new();
+        let mut writable: Vec<(String, Span, String, Span)> = Vec::new();
         for o in &t.json {
             match (o.name.as_str(), &o.value) {
                 ("omit_none", ast::JsonValue::None) => shape.omit_none = true,
@@ -59,16 +62,18 @@ impl Checker<'_> {
                 ("skip", ast::JsonValue::Names(names)) => skip.extend(names.iter().cloned()),
                 ("rename", ast::JsonValue::Renames(pairs)) => rename.extend(pairs.iter().cloned()),
                 ("visible", ast::JsonValue::Rules(rules)) => visible.extend(rules.iter().cloned()),
+                ("writable", ast::JsonValue::Rules(rules)) => writable.extend(rules.iter().cloned()),
                 ("omit_none" | "deny_unknown", _) => self.err(o.span, format!("`{}` takes no value", o.name), format!("write `{}` alone", o.name)),
                 ("case", _) => self.err(o.span, "`case` takes a word", "like `case: camel`"),
                 ("skip", _) => self.err(o.span, "`skip` takes field names", "like `skip: [password_hash]`"),
                 ("rename", _) => self.err(o.span, "`rename` takes fields and their keys", "like `rename: [title: \"name\"]`"),
                 ("visible", _) => self.err(o.span, "`visible` takes fields and the functions deciding who sees them", "like `visible: [email: owner_or_admin]`"),
+                ("writable", _) => self.err(o.span, "`writable` takes fields and the functions deciding who sets them", "like `writable: [role: admin]`"),
                 _ => self.err(o.span, format!("`{}` isn't a JSON option", o.name), format!("the options are {OPTIONS}")),
             }
         }
         let has = |name: &str| variants.iter().flatten().any(|(n, _)| n == name);
-        for (name, span) in skip.iter().map(|(n, s)| (n, *s)).chain(rename.iter().map(|(n, s, _)| (n, *s))).chain(visible.iter().map(|(n, s, _, _)| (n, *s))) {
+        for (name, span) in skip.iter().map(|(n, s)| (n, *s)).chain(rename.iter().map(|(n, s, _)| (n, *s))).chain(visible.iter().chain(&writable).map(|(n, s, _, _)| (n, *s))) {
             if !has(name) {
                 self.err(span, format!("{} has no field `{name}`", t.name), format!("{} has {}", t.name, self.field_list(id, 0)));
             }
@@ -93,46 +98,65 @@ impl Checker<'_> {
             }
             shape.keys.push(keys);
         }
-        let rules = self.visible_rules(id, t, module, &visible, &skip, lookup);
-        shape.visible = variants.iter().map(|fields| fields.iter().map(|(n, _)| rules.iter().find(|(f, _)| f == n).map(|(_, r)| r.clone())).collect()).collect();
+        let shown = self.field_rules(Kind::Visible, id, t, module, &visible, &skip, &[], lookup);
+        let set = self.field_rules(Kind::Writable, id, t, module, &writable, &skip, &shown, lookup);
+        let per_field = |rules: &[(String, Rule)]| -> Vec<Vec<Option<Rule>>> {
+            variants.iter().map(|fields| fields.iter().map(|(n, _)| rules.iter().find(|(f, _)| f == n).map(|(_, r)| r.clone())).collect()).collect()
+        };
+        shape.visible = per_field(&shown);
+        shape.writable = per_field(&set);
         self.json_shapes.insert(id, shape);
         self.current_module = saved;
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Visible,
+    Writable,
+}
+
 impl Checker<'_> {
-    /// The functions `visible:` names, each checked to take the viewer,
-    /// or the viewer and the value, and give a `bool`, every one the same
-    /// viewer.
-    fn visible_rules(&mut self, id: usize, t: &ast::TypeDecl, module: usize, visible: &[(String, Span, String, Span)], skip: &[(String, Span)],
-        lookup: &dyn Fn(usize, &str) -> Option<usize>) -> Vec<(String, Rule)> {
+    /// The functions `visible:` or `writable:` names, each checked to take
+    /// the viewer, or for `visible:` the viewer and the value, and give a
+    /// `bool`, every one of the type's rules, `earlier` too, the same viewer.
+    #[allow(clippy::too_many_arguments)]
+    fn field_rules(&mut self, kind: Kind, id: usize, t: &ast::TypeDecl, module: usize, listed: &[(String, Span, String, Span)], skip: &[(String, Span)],
+        earlier: &[(String, Rule)], lookup: &dyn Fn(usize, &str) -> Option<usize>) -> Vec<(String, Rule)> {
+        let (option, verb) = if kind == Kind::Visible { ("visible", "sent") } else { ("writable", "read") };
         let mut rules: Vec<(String, Rule)> = Vec::new();
-        for (field, fspan, name, span) in visible {
+        for (field, fspan, name, span) in listed {
             if skip.iter().any(|(n, _)| n == field) {
-                self.err(*fspan, format!("`{field}` is skipped, so it's never sent"), "drop it from `visible:` or from `skip:`");
+                self.err(*fspan, format!("`{field}` is skipped, so it's never {verb}"), format!("drop it from `{option}:` or from `skip:`"));
                 continue;
             }
             if rules.iter().any(|(f, _)| f == field) {
                 self.err(*fspan, format!("`{field}` has two rules"), "give it one function, which may check both");
                 continue;
             }
+            let shapes = if kind == Kind::Visible { format!("`fn {name}(viewer: Viewer) -> bool`, or `fn {name}(viewer: Viewer, value: {}) -> bool`", t.name) } else { format!("`fn {name}(viewer: Viewer) -> bool`") };
             let Some(func) = lookup(module, name).filter(|f| !self.overloads.contains_key(f) && self.sigs[*f].generics.is_empty()) else {
-                self.err(*span, format!("`{name}` isn't a function here"), format!("write `fn {name}(viewer: Viewer) -> bool`, or `fn {name}(viewer: Viewer, value: {}) -> bool`", t.name));
+                self.err(*span, format!("`{name}` isn't a function here"), format!("write {shapes}"));
                 continue;
             };
             let params = self.sigs[func].params.clone();
             let own = |ty: &Ty| matches!(ty, Ty::Record(r) | Ty::Sum(r) if r.id == id);
             let shaped = self.sigs[func].ret == Ty::Bool && self.sigs[func].errs.is_none() && match params.as_slice() {
                 [_] => true,
-                [_, (_, value)] => own(value),
+                [_, (_, value)] => kind == Kind::Visible && own(value),
                 _ => false,
             };
             if !shaped {
-                self.err(*span, format!("`{name}` can't decide who sees `{field}`"), format!("a rule takes the viewer, or the viewer and the {}, and returns a `bool`", t.name));
+                let (does, takes) = if kind == Kind::Visible {
+                    ("sees", format!("the viewer, or the viewer and the {},", t.name))
+                } else {
+                    ("sets", "the viewer".to_string())
+                };
+                self.err(*span, format!("`{name}` can't decide who {does} `{field}`"), format!("a rule takes {takes} and returns a `bool`"));
                 continue;
             }
             let viewer = params[0].1.clone();
-            if let Some((other, r)) = rules.iter().find(|(_, r)| r.viewer != viewer) {
+            if let Some((other, r)) = earlier.iter().chain(&rules).find(|(_, r)| r.viewer != viewer) {
                 self.err(*span, format!("`{name}` takes {}, and `{other}`'s rule `{}` takes {}", viewer.name(), r.name, r.viewer.name()),
                     "every rule of a type takes the same viewer");
                 continue;
