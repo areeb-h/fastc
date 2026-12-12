@@ -6,7 +6,11 @@
   accepted earlier that day, registered routes on a mutable `Router`. A
   review argued that this, and any route-block syntax, makes fastc look
   like a configuration language. This version keeps its compile-time
-  checks and makes routes ordinary immutable values.
+  checks and makes routes ordinary immutable values. Amended and
+  accepted the same day: sections 2a to 2d (query strings, headers,
+  cookies, bodies, responses, `QUERY`), 3a (browser protections), 5a
+  and section 6's `handle` and `files`, after reviewing current HTTP
+  standards.
 - **Date:** 2026-12-12
 - **Builds on:** ADR 0046 and 0048 (`std.http`, workers), ADR 0054
   (failing function values), ADR 0055 (methods from a type's module,
@@ -106,15 +110,14 @@ arguments with defaults.
 - `Route[S, E]` is a method, a path pattern and an adapter: a function
   value of type `fn(S, Request, [str]) -> Response fails E`. It is
   immutable, and its fields are private to `std.http`.
-- `get`, `post`, `put`, `patch` and `delete` take a pattern and a
+- `get`, `post`, `put`, `patch`, `delete` and `query` take a pattern and a
   handler. The pattern is a string literal: segments, and `{name}` for a
   parameter taking one whole segment.
 - The handler's parameters, in order:
   1. the state, as `S`;
   2. one parameter per `{name}`, **with the same name**, of `str` or a
      type `str.to(T)` converts to (ADR 0056);
-  3. optionally, last: a `Request` for the raw request, or a data type
-     decoded from a JSON body.
+  3. any of the request's other parts, by name and type (section 2a).
 - It returns a `Response`, a data value (sent as 200 JSON), or nothing
   (204). It may fail with `E`.
 - `status(code)` is an empty response; `status(code, text)` with a `str`
@@ -127,6 +130,92 @@ The compiler checks each `get(…)` call and generates its adapter, which
 converts the parameters and the body, calls the handler and turns its
 result into a response. That is the one part a library can't write in
 fastc. The rest is ordinary `std.http` code over arrays.
+
+### 2a. Everything else a request carries, by parameter
+
+A handler reads the whole request through its parameters. After the
+state, each parameter says where its value comes from by its name and
+type, in any order:
+
+| Parameter | Comes from |
+| --- | --- |
+| named in the pattern (`{id}`) | that path segment |
+| of type `Header` or `Header?` | the header of that name: `user_agent` reads `User-Agent`, case ignored |
+| of type `Cookie` or `Cookie?` | the cookie of exactly that name |
+| of type `Request` | the raw request |
+| a record type, last | the body (section 2b) |
+| `str`, a number, `bool`, an optional or an array of these | the query string, by name |
+
+```fastc
+get("/tasks/search", search)
+get("/me", me)
+
+fn search(db: Db, q: str, page: int = 1, done: bool? = none, tag: [str] = []) -> [Task] fails SqlError
+fn me(db: Db, authorization: Header, session: Cookie?) -> User fails SqlError
+```
+
+- `/tasks/search?q=milk&page=2&tag=a&tag=b` gives `tag == ["a", "b"]`.
+  Query values are percent-decoded and `+` is a space. A `bool` is
+  `true` or `false`. Keys the handler doesn't name are ignored.
+- A parameter with a default, or an optional, may be missing. A required
+  query parameter, header or cookie that's missing, or a query value
+  that doesn't convert, is `400` with a problem response naming it
+  (section 2c). A path segment that doesn't convert is still `404`.
+- `Header` and `Cookie` are `std.http` types holding a `str` (`.value`),
+  so a plain `str` always means the query: where a value comes from is
+  visible in the signature.
+- Compile errors at the `get(…)` call: a parameter whose type none of
+  these rows accept; a `Header` or `Cookie` parameter named in the
+  pattern; two parameters reading the same header; a record anywhere
+  but last; a body on `get`, `delete` or `head`.
+
+### 2b. Bodies by content type (after ADR 0056)
+
+- `post`, `put`, `patch` and `query` (section 2d) may take a record type
+  last. It's decoded from `application/json`, or from
+  `application/x-www-form-urlencoded` with each field read like a query
+  parameter. A `str` or `[byte]` parameter named `body` takes the raw
+  body.
+- A body that doesn't decode: `400` with the decoder's message. Any other
+  content type: `415` with `Accept-Post` (or `Accept-Patch`, or
+  `Accept-Query`) listing the two.
+
+### 2c. Responses
+
+A handler returns a `Response`, a data value (200 JSON), or nothing
+(204), as in section 2. `std.http` gains:
+
+```fastc
+status(201, task)                              # JSON with a status
+created("/tasks/{task.id}", task)              # 201 with Location
+redirect("/tasks/{task.id}")                   # 303 See Other
+problem(409, "Title taken", detail: "a task is called {t}")
+file("static/app.css")                         # type from the extension; 404 if missing
+text(200, "ok").header("cache-control", "no-store")
+ok.cookie("session", token, max_age: 3600)
+```
+
+- `problem` writes RFC 9457 problem details:
+  `application/problem+json` with `type`, `title`, `status` and
+  `detail`. The router's own errors (400, 404, 405, 415) are problem
+  responses, so an API's clients see one error format.
+- `.cookie` sets `HttpOnly`, `Secure`, `SameSite=Lax` and `Path=/`
+  unless named arguments say otherwise. A literal name starting
+  `__Host-` is checked when compiled: no `domain`, `path` stays `/`,
+  `secure` stays on. `partitioned: true` (CHIPS) requires `secure`.
+- `.etag(tag)` sets `ETag`. On `GET` and `HEAD`, a request whose
+  `If-None-Match` lists it gets `304` without the body.
+- A `file` response answers `Range` requests with `206`, and gets
+  `ETag` and `Last-Modified` from the file.
+
+### 2d. Methods
+
+`get`, `post`, `put`, `patch`, `delete` and `query`. `QUERY` (RFC 10008,
+June 2026) is a safe, idempotent request with a body, for searches too
+large or structured for a URL; its handler takes a body like `post`, and
+the router advertises `Accept-Query`. `HEAD` answers as `GET` without
+the body, and `OPTIONS` answers `204` with `Allow`, for every path in
+the table, with no route written.
 
 ### 3. Composition is functions on arrays
 
@@ -161,14 +250,37 @@ export fn through[S, T, E](routes: [Route[T, E]], guard: fn(S, Request) -> T fai
   handler failing with fewer errors fit. ADR 0058's implementation
   settles how. This ADR isn't implemented before that.
 
+### 3a. Browser protections as table functions
+
+Two table functions answer requests themselves, so they don't add
+errors to `E`, and are table expressions like `mount`:
+
+```fastc
+api.routes().same_origin()
+api.routes().cors(origins: ["https://app.example"], credentials: true)
+```
+
+- `same_origin()` refuses unsafe methods (`POST`, `PUT`, `PATCH`,
+  `DELETE`) from other sites with `403`, using `Sec-Fetch-Site` and,
+  when a client doesn't send it, `Origin` against `Host`. MDN's CSRF
+  guide describes this check; Go 1.25 ships it as
+  `CrossOriginProtection`. Requests with neither header are allowed,
+  since they don't come from browsers.
+- `cors(…)` answers preflight `OPTIONS` requests for the table's paths
+  and adds `Access-Control-Allow-*` to its responses. Origins are
+  literals, checked when compiled; `"*"` with `credentials: true` is a
+  compile error, as browsers refuse it.
+
 ### 4. Tables are static, so the whole table is checked when compiled
 
 A table is a value, but its shape is fixed when compiled. A **table
 expression** is one of:
 
-- `get(…)`, `post(…)`, `put(…)`, `patch(…)` or `delete(…)`;
+- `get(…)`, `post(…)`, `put(…)`, `patch(…)`, `delete(…)`, `query(…)` or
+  `files(…)`;
 - an array literal of table expressions;
-- `t.mount("/literal")`, `t.through(guard)` or `t.flatten()`, where `t`
+- `t.mount("/literal")`, `t.through(guard)`, `t.flatten()`,
+  `t.same_origin()` or `t.cors(…)`, where `t`
   is a table expression. The guard can be any expression, since it
   doesn't change paths;
 - a call to a function, in any module, whose body is a table
@@ -207,6 +319,16 @@ can't ship a table with duplicates. Nothing is checked at startup.
   `400` with the `JsonError` message.
 - `/tasks/` and `/tasks` are different paths; neither redirects.
 
+### 5a. Not in this ADR
+
+Each needs something this ADR doesn't provide, so it's left to later
+ADRs: streaming responses (server-sent events, WebSockets) and
+`103 Early Hints`, which need informational and streamed writes;
+`zstd` and dictionary compression (RFC 9842); digest headers
+(`Content-Digest`, `Repr-Digest`); parsing structured header values
+(RFC 9651, used by `Priority`); `Idempotency-Key`, still an IETF draft
+in November 2026; and content negotiation beyond JSON and forms.
+
 ### 6. Serving
 
 ```fastc
@@ -216,9 +338,24 @@ export fn serve[S, E](routes: [Route[S, E]], state: fn() -> S fails E,
 
 - It serves on every core (ADR 0048). Each worker calls `state` once,
   for example to open its own database connection, and keeps it.
+- `handle(routes, state, request) -> Response` answers one request
+  through a table without a socket, for tests:
+  `handle(api.routes(), db, Request.get("/tasks/search?q=a"))`.
+- `files("/static", "public/")` is a route serving a directory as
+  `file` responses. It is a table expression; its prefix can't overlap
+  another route.
 - `serve` and `serve_workers` with a plain `fn(Request) -> Response`
   stay as they are. A table is one more way to make such a function,
   not a replacement.
+
+### Order of implementation
+
+1. Error sets as type parameters (ADR 0058), since `through` needs them.
+2. R1: sections 2, 2a, 2c without data values, 2d, 3, 3a, 4, 5 and 6,
+   with `str`, number and `bool` parameters, `Header`, `Cookie`,
+   `Request`, and a `str` or `[byte]` `body`.
+3. R2, after ADR 0056: record bodies (2b), data responses, `status`
+   and `created` with data values.
 
 ## Consequences
 
@@ -242,11 +379,16 @@ Exit checks:
   integer, a JSON body, a `Request` parameter, each return form, a
   handler error through `errors`, `mount`, `through` changing the state
   type, a guard that fails, 404, 405 with `Allow`, `HEAD`,
-  percent-escapes, a parameter that doesn't convert;
+  percent-escapes, a parameter that doesn't convert; query parameters
+  of each kind, missing and malformed; `Header` and `Cookie`; `QUERY`;
+  `OPTIONS`; problem responses; cookie defaults; `304` from an ETag;
+  `206` from a file; `same_origin` refusing a cross-site `POST`; `cors`
+  preflight; `handle` in a test;
 - error goldens: each mismatch in section 2; routes needing `Authed`
   served without the guard; a duplicate within one table, across two
   modules and made by `mount`; overlapping parameters; a table built by
-  a loop or `push`;
+  a loop or `push`; each compile error in sections 2a and 2c; `"*"`
+  with credentials;
 - the HTTP fuzzing (ADR 0046) runs through a table;
 - `bench/http` measures a table against today's hand-written routing,
   and it must stay within 5% on one core.
@@ -272,5 +414,12 @@ Exit checks:
 - **Run-time route parsing** with untyped parameters (`r.param("id")`):
   every handler converts its own parameters again, and a typo is a 404
   in production.
+- **Header and cookie parameters as plain `str`, told apart by name**
+  (`user_agent: str`): shorter, but a signature wouldn't say where a
+  value comes from, and a query key named like a header would be
+  ambiguous.
+- **CSRF tokens built into forms:** `same_origin()` covers browsers
+  that send `Sec-Fetch-Site` or `Origin`, which every current one does,
+  without state; tokens remain possible in user code.
 - **A regex router.** Segments cover REST paths; regex routes are slower
   and ambiguous to order.
