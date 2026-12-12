@@ -389,3 +389,8 @@ pub(crate) fn mentions(t: &Ty, index: usize) -> bool {
         _ => false,
     }
 }
+
+/// A generic type's arguments as a binding for its fields' types.
+pub(crate) fn bind_args(args: &[Ty]) -> Vec<Option<Ty>> {
+    args.iter().cloned().map(Some).collect()
+}

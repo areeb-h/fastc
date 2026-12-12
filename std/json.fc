@@ -387,6 +387,26 @@ fn members_json(fields: [(str, str)]) -> str {
     out
 }
 
+# An optional field's JSON text, or none to leave it out (`omit_none`).
+fn present_json[T: Data](x: T?) -> str? fails JsonError {
+    if let v = x {
+        return encode(v)?
+    }
+    none
+}
+
+# An object from its keys and their values' JSON text, leaving out keys
+# without one.
+fn present_members_json(fields: [(str, str?)]) -> str {
+    mut present: [(str, str)] = []
+    for f in fields {
+        if let v = f.1 {
+            present.push((f.0, v))
+        }
+    }
+    members_json(present)
+}
+
 # An array from its items' JSON text.
 fn items_json(items: [str]) -> str = "[{items.join(",")}]"
 
@@ -577,6 +597,17 @@ fn node_fields(n: Node) -> [(str, Node)] fails JsonError {
         _ => {}
     }
     fail JsonError(at: n.at, message: "expected an object")
+}
+
+# The object's fields, each key one of `allowed` (`deny_unknown`).
+fn node_known_fields(n: Node, allowed: [str]) -> [(str, Node)] fails JsonError {
+    fields = node_fields(n)?
+    for f in fields {
+        if not allowed.any(it == f.0) {
+            fail JsonError(at: f.1.at, message: "unknown key `{f.0}`")
+        }
+    }
+    fields
 }
 
 fn node_field(fields: [(str, Node)], name: str, n: Node) -> Node fails JsonError {

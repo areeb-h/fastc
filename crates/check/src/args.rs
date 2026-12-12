@@ -341,6 +341,7 @@ impl Checker<'_> {
                     }
                 }
             }
+            self.json_shape(id, t, module);
         }
     }
 }

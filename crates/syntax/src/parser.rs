@@ -344,7 +344,7 @@ impl Parser {
             fns.push(InterfaceFn { name: fname, span: fstart.to(self.prev_span()), params, ret, fails });
         }
         let end = self.expect_sym(Sym::RBrace, "to close the interface")?;
-        Ok(TypeDecl { name, name_span, generics: Vec::new(), body: TypeBody::Interface(fns), span: start.to(end) })
+        Ok(TypeDecl { name, name_span, generics: Vec::new(), body: TypeBody::Interface(fns), json: Vec::new(), span: start.to(end) })
     }
 
     fn at_function_decl(&self) -> bool {
@@ -491,8 +491,66 @@ impl Parser {
         }
         self.expect_sym(Sym::LParen, "after the type name")?;
         let fields = self.params("field")?;
-        let end = self.expect_sym(Sym::RParen, "to close the field list")?;
-        Ok(TypeDecl { name, name_span, generics, body: TypeBody::Record(fields), span: start.to(end) })
+        self.expect_sym(Sym::RParen, "to close the field list")?;
+        let json = self.json_clause()?;
+        Ok(TypeDecl { name, name_span, generics, body: TypeBody::Record(fields), json, span: start.to(self.prev_span()) })
+    }
+
+    /// `json(case: camel, omit_none, skip: [a], rename: [b: "c"])` after a
+    /// type's fields (ADR 0060); `json` is a name anywhere else.
+    fn json_clause(&mut self) -> PResult<Vec<JsonOption>> {
+        if !matches!(self.peek(), Tok::Ident(w) if w == "json") || *self.peek_at(1) != Tok::Sym(Sym::LParen) {
+            return Ok(Vec::new());
+        }
+        self.bump();
+        self.bump();
+        let mut options = Vec::new();
+        self.skip_newlines();
+        while !self.is_sym(Sym::RParen) {
+            let (name, span) = self.ident("a JSON option, like `case: camel` or `omit_none`")?;
+            let value = if !self.eat_sym(Sym::Colon) {
+                JsonValue::None
+            } else if self.eat_sym(Sym::LBracket) {
+                let mut names = Vec::new();
+                let mut renames = Vec::new();
+                self.skip_newlines();
+                while !self.is_sym(Sym::RBracket) {
+                    let (field, fspan) = self.ident("a field name")?;
+                    if self.eat_sym(Sym::Colon) {
+                        let key = match self.peek() {
+                            Tok::Str(parts) => match parts.as_slice() {
+                                [crate::lexer::StrPiece::Lit(k)] => k.clone(),
+                                [] => String::new(),
+                                _ => return self.error(self.span(), "a JSON key is written out", "like `title: \"name\"`"),
+                            },
+                            _ => return self.error(self.span(), "expected the key in quotes", format!("like `{field}: \"{field}\"`")),
+                        };
+                        self.bump();
+                        renames.push((field, fspan, key));
+                    } else {
+                        names.push((field, fspan));
+                    }
+                    self.skip_newlines();
+                    if !self.eat_sym(Sym::Comma) {
+                        break;
+                    }
+                    self.skip_newlines();
+                }
+                self.expect_sym(Sym::RBracket, "to close the list")?;
+                if renames.is_empty() { JsonValue::Names(names) } else { JsonValue::Renames(renames) }
+            } else {
+                let (word, wspan) = self.ident("a word, like `camel`")?;
+                JsonValue::Word(word, wspan)
+            };
+            options.push(JsonOption { name, span, value });
+            self.skip_newlines();
+            if !self.eat_sym(Sym::Comma) {
+                break;
+            }
+            self.skip_newlines();
+        }
+        self.expect_sym(Sym::RParen, "to close `json(…)`")?;
+        Ok(options)
     }
 
     /// After `type Name =`: `A(x: int) | B | C(…)`, which may continue on
@@ -521,7 +579,8 @@ impl Parser {
                 break;
             }
         }
-        Ok(TypeDecl { name, name_span, generics, body: TypeBody::Sum(variants), span: start.to(self.prev_span()) })
+        let json = self.json_clause()?;
+        Ok(TypeDecl { name, name_span, generics, body: TypeBody::Sum(variants), json, span: start.to(self.prev_span()) })
     }
 
     /// A type, or a set of errors as one: `SqlError | AuthError`, where a

@@ -18,6 +18,7 @@ Initial inventory from README, principles, recent measurements and observed test
 | Generic functions and types (experimental, ADR 0058) | O | generics.fc, generic_types.fc, generic_module.fc; err_generics, err_generic_types, err_generic_recursion |
 | Interfaces and shared function names (experimental, ADR 0058) | O | interfaces.fc, interface_module.fc; err_interfaces, err_overloads, err_overload_export |
 | Error sets as type parameters (experimental, ADR 0058) | O | error_sets.fc; err_error_sets |
+| Views: spreading across record types and `json(…)` options (experimental, ADR 0060 steps 1–2) | O | views.fc; err_views |
 | JSON for data types: `std.json` encode and decode (experimental, ADR 0056 slice 1) | O | json.fc, std_json_fuzz.fc, failing_field.fc; err_json |
 | Routes checked against handlers, responses and browser protections (experimental, ADR 0057, slices 1 to 3) | O | routes.fc, http_responses.fc; err_routes, err_route_clash, err_http_responses |
 | RC/COW and ownership transfer | D/R | aliasing, nested mutation, leaks, failure cleanup |

@@ -1,0 +1,45 @@
+import std.json.{encode, decode, JsonError}
+
+type User(id: int, email: str, password_hash: str, admin: bool, created: int)
+
+type UserView(id: int, email: str, created: int, admin: bool?, role: str = "member") json(omit_none)
+
+type Task(id: int, title: str, created_at: str, owner: User, internal_note: str)
+
+type TaskView(id: int, title: str, created_at: str, url: str, owner: UserView, internal_note: str = "") json(case: camel, skip: [internal_note], rename: [title: "name"])
+
+type NewTask(title: str, due_on: str?) json(deny_unknown, case: kebab)
+
+type Event = Opened(by_user: str) | Closed(at_time: int, reason: str?) json(case: pascal, omit_none)
+
+fn view(u: User, me: User) -> UserView = UserView(...u, admin: if me.admin then u.admin else none)
+
+fn task_view(t: Task, me: User) -> TaskView = TaskView(...t, url: "/tasks/{t.id}", owner: view(t.owner, me))
+
+fn input(text: str) -> str {
+    n: NewTask = decode(text) catch e => return "error at {e.at}: {e.message}"
+    "{n}"
+}
+
+fn main() fails JsonError {
+    ada = User(id: 1, email: "ada@x", password_hash: "secret", admin: true, created: 99)
+    bob = User(id: 2, email: "bob@x", password_hash: "hidden", admin: false, created: 7)
+    print(encode(view(bob, bob)))
+    print(encode(view(bob, ada)))
+    print(UserView(...ada, admin: none, role: "owner"))
+    task = Task(id: 7, title: "milk", created_at: "today", owner: ada, internal_note: "private")
+    print(encode(task_view(task, bob)))
+    back: TaskView = decode("{{\"id\": 2, \"name\": \"x\", \"createdAt\": \"d\", \"url\": \"/u\", \"owner\": {{\"id\": 1, \"email\": \"e\", \"created\": 3}}, \"internalNote\": \"no\"}}")?
+    print(back)
+    print(input("{{\"title\": \"a\", \"due-on\": \"mon\"}}"))
+    print(input("{{\"title\": \"a\"}}"))
+    print(input("{{\"title\": \"a\", \"owner\": 1}}"))
+    events = [
+        Opened(by_user: "ada"),
+        Closed(at_time: 5, reason: none),
+        Closed(at_time: 6, reason: "done")
+    ]
+    print(encode(events))
+    again: [Event] = decode(encode(events))?
+    print(again == events)
+}

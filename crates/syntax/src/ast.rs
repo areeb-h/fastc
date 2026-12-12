@@ -105,7 +105,31 @@ pub struct TypeDecl {
     /// `[T, U: Eq]` after the name (ADR 0058).
     pub generics: Vec<TypeParam>,
     pub body: TypeBody,
+    /// `json(case: camel, omit_none, …)` after the fields (ADR 0060).
+    pub json: Vec<JsonOption>,
     pub span: Span,
+}
+
+/// One option of a type's `json(…)` clause (ADR 0060), checked by the
+/// checker: `case: camel`, `omit_none`, `deny_unknown`, `skip: [a, b]`,
+/// `rename: [title: "name"]`.
+#[derive(Clone, Debug)]
+pub struct JsonOption {
+    pub name: String,
+    pub span: Span,
+    pub value: JsonValue,
+}
+
+#[derive(Clone, Debug)]
+pub enum JsonValue {
+    /// A flag: `omit_none`.
+    None,
+    /// `case: camel`.
+    Word(String, Span),
+    /// `skip: [a, b]`.
+    Names(Vec<(String, Span)>),
+    /// `rename: [title: "name"]`.
+    Renames(Vec<(String, Span, String)>),
 }
 
 #[derive(Clone, Debug)]

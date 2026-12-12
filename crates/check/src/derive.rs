@@ -19,6 +19,8 @@ pub(crate) struct Derive {
     pub generic_defaults: Vec<usize>,
     /// The number of declared functions: copies are numbered after them.
     pub base: usize,
+    /// Types' `json(…)` clauses (ADR 0060).
+    pub shapes: HashMap<usize, crate::json_options::JsonShape>,
 }
 
 impl crate::Checker<'_> {
@@ -48,7 +50,7 @@ impl crate::Checker<'_> {
         let fns = self.module_fns.get(self.json_module?)?.clone();
         let sigs = fns.values().map(|&i| (i, (self.sigs[i].ret.clone(), self.sigs[i].errs.clone()))).collect();
         let generic_defaults = self.field_defaults.values().copied().filter(|&d| !self.sigs[d].generics.is_empty()).collect();
-        Some(Derive { fns, sigs, types: self.types.clone(), defaults: self.field_defaults.clone(), generic_defaults, base: self.sigs.len() })
+        Some(Derive { fns, sigs, types: self.types.clone(), defaults: self.field_defaults.clone(), generic_defaults, base: self.sigs.len(), shapes: self.json_shapes.clone() })
     }
 }
 
@@ -93,9 +95,9 @@ impl Writer<'_> {
                 self.helper("items_json", vec![HExpr { kind: HExprKind::Array(items), ty: Ty::Array(Box::new(Ty::Str)) }], vec![])
             }
             Ty::Record(r) => {
-                let fields = self.fields(r, 0);
-                let members = fields.iter().enumerate().map(|(i, (name, ft))| (name.clone(), self.part(ft, field(&value, i, ft)))).collect();
-                self.members(members)
+                let values = self.fields(r, 0).iter().enumerate().map(|(i, (_, ft))| (field(&value, i, ft), ft.clone())).collect();
+                let members = self.keyed(r, 0, values);
+                self.members(members, self.omits(r))
             }
             Ty::Sum(r) => {
                 let arms = (0..self.d.types[r.id].variants.len()).map(|tag| {
@@ -105,13 +107,12 @@ impl Writer<'_> {
                         return arm(HPat::Variant { tag, fields: vec![] }, text(&format!("\"{name}\"")));
                     }
                     let bound: Vec<(usize, LocalId)> = fields.iter().enumerate().map(|(i, (n, ft))| (i, self.local(n, ft))).collect();
-                    let mut members = vec![("type".to_string(), text(&format!("\"{name}\"")))];
-                    for ((n, ft), (_, id)) in fields.iter().zip(&bound) {
-                        let v = HExpr { kind: HExprKind::Local(*id), ty: ft.clone() };
-                        members.push((n.clone(), self.part(ft, v)));
-                    }
+                    let values = fields.iter().zip(&bound).map(|((_, ft), (_, id))| (local(*id, ft), ft.clone())).collect();
+                    let mut members = vec![("type".to_string(), Member::Always(text(&format!("\"{name}\""))))];
+                    members.extend(self.keyed(r, tag, values));
                     let pat = HPat::Variant { tag, fields: bound.iter().map(|&(i, id)| (i, HPat::Bind(id))).collect() };
-                    arm(pat, self.members(members))
+                    let omits = self.omits(r);
+                    arm(pat, self.members(members, omits))
                 }).collect();
                 HExpr { kind: HExprKind::Match { scrut: Box::new(value), arms }, ty: Ty::Str }
             }
@@ -124,10 +125,48 @@ impl Writer<'_> {
         self.helper("encode", vec![value], vec![t.clone()])
     }
 
-    fn members(&mut self, members: Vec<(String, HExpr)>) -> HExpr {
-        let pair = Ty::Tuple(vec![Ty::Str, Ty::Str]);
-        let items = members.into_iter().map(|(n, v)| HExpr { kind: HExprKind::Tuple(vec![text(&n), v]), ty: pair.clone() }).collect();
-        self.helper("members_json", vec![HExpr { kind: HExprKind::Array(items), ty: Ty::Array(Box::new(pair)) }], vec![])
+    /// Variant `tag`'s values under their keys, skipped fields left out:
+    /// with `omit_none`, an optional field is a member only when it holds
+    /// a value.
+    fn keyed(&mut self, r: &TyRef, tag: usize, values: Vec<(HExpr, Ty)>) -> Vec<(String, Member)> {
+        let fields = self.fields(r, tag);
+        let shape = self.d.shapes.get(&r.id).cloned();
+        let mut out = Vec::new();
+        for (i, ((name, _), (v, ft))) in fields.iter().zip(values).enumerate() {
+            let key = match &shape {
+                Some(s) => match &s.keys[tag][i] {
+                    Some(k) => k.clone(),
+                    None => continue,
+                },
+                None => name.clone(),
+            };
+            let member = match &ft {
+                Ty::Opt(inner) if shape.as_ref().is_some_and(|s| s.omit_none) => Member::Maybe(self.helper("present_json", vec![v], vec![(**inner).clone()])),
+                _ => Member::Always(self.part(&ft, v)),
+            };
+            out.push((key, member));
+        }
+        out
+    }
+
+    fn omits(&self, r: &TyRef) -> bool {
+        self.d.shapes.get(&r.id).is_some_and(|s| s.omit_none)
+    }
+
+    /// An object of `members`. With `omit_none`, each is a `str?`, and the
+    /// empty ones are left out.
+    fn members(&mut self, members: Vec<(String, Member)>, omit_none: bool) -> HExpr {
+        let value_ty = if omit_none { Ty::Opt(Box::new(Ty::Str)) } else { Ty::Str };
+        let pair = Ty::Tuple(vec![Ty::Str, value_ty.clone()]);
+        let items = members.into_iter().map(|(n, m)| {
+            let v = match (m, omit_none) {
+                (Member::Always(v), true) => HExpr { kind: HExprKind::Some(Box::new(v)), ty: value_ty.clone() },
+                (Member::Always(v) | Member::Maybe(v), _) => v,
+            };
+            HExpr { kind: HExprKind::Tuple(vec![text(&n), v]), ty: pair.clone() }
+        }).collect();
+        let name = if omit_none { "present_members_json" } else { "members_json" };
+        self.helper(name, vec![HExpr { kind: HExprKind::Array(items), ty: Ty::Array(Box::new(pair)) }], vec![])
     }
 
     /// The `t` that parsed value `node` holds.
@@ -153,7 +192,7 @@ impl Writer<'_> {
                 inline(id, items, HExpr { kind: HExprKind::Tuple(parts), ty })
             }
             Ty::Record(r) => {
-                let (id, fields) = self.object(&node);
+                let (id, fields) = self.object(&node, r, 0);
                 let values = self.field_values(r, 0, id, &fields.ty, &node);
                 inline(id, fields, HExpr { kind: HExprKind::Record { spread: None, fields: values }, ty })
             }
@@ -165,7 +204,7 @@ impl Writer<'_> {
                     let value = if self.fields(r, v).is_empty() {
                         HExpr { kind: HExprKind::Variant { tag: v, fields: vec![] }, ty: ty.clone() }
                     } else {
-                        let (id, fields) = self.object(&node);
+                        let (id, fields) = self.object(&node, r, v);
                         let values = self.field_values(r, v, id, &fields.ty, &node);
                         inline(id, fields, HExpr { kind: HExprKind::Variant { tag: v, fields: values }, ty: ty.clone() })
                     };
@@ -184,9 +223,18 @@ impl Writer<'_> {
         self.helper("from_node", vec![node], vec![t.clone()])
     }
 
-    /// The fields of the object `node`, bound to a new local.
-    fn object(&mut self, node: &HExpr) -> (LocalId, HExpr) {
-        let fields = self.helper("node_fields", vec![node.clone()], vec![]);
+    /// The fields of the object `node`, bound to a new local. With
+    /// `deny_unknown`, a key variant `tag` doesn't have is an error.
+    fn object(&mut self, node: &HExpr, r: &TyRef, tag: usize) -> (LocalId, HExpr) {
+        let fields = match self.d.shapes.get(&r.id).filter(|s| s.deny_unknown) {
+            Some(s) => {
+                let sum = self.d.types[r.id].sum;
+                let keys = s.keys[tag].iter().flatten().map(|k| text(k)).chain(sum.then(|| text("type"))).collect();
+                let allowed = HExpr { kind: HExprKind::Array(keys), ty: Ty::Array(Box::new(Ty::Str)) };
+                self.helper("node_known_fields", vec![node.clone(), allowed], vec![])
+            }
+            None => self.helper("node_fields", vec![node.clone()], vec![]),
+        };
         (self.local("fields", &fields.ty), fields)
     }
 
@@ -194,7 +242,16 @@ impl Writer<'_> {
     /// optional one may be absent, and one with a default is that default
     /// when absent.
     fn field_values(&mut self, r: &TyRef, tag: usize, fields: LocalId, fields_ty: &Ty, node: &HExpr) -> Vec<(usize, HExpr)> {
-        self.fields(r, tag).into_iter().enumerate().map(|(i, (name, ft))| {
+        let shape = self.d.shapes.get(&r.id).cloned();
+        self.fields(r, tag).into_iter().enumerate().map(|(i, (field_name, ft))| {
+            let name = match &shape {
+                Some(s) => match &s.keys[tag][i] {
+                    Some(k) => k.clone(),
+                    // A skipped field is its default, checked to exist.
+                    None => return (i, self.default(r, tag, i, &ft).expect("a skipped field has a default")),
+                },
+                None => field_name,
+            };
             let all = local(fields, fields_ty);
             let value = if matches!(ft, Ty::Opt(_)) {
                 let found = self.helper("node_field_or_null", vec![all, text(&name), node.clone()], vec![]);
@@ -247,6 +304,13 @@ impl Writer<'_> {
             None => HExpr { kind: HExprKind::Call(target, args), ty: ret },
         }
     }
+}
+
+/// An object member's value: always written, or with `omit_none`, an
+/// optional field's `str?`.
+enum Member {
+    Always(HExpr),
+    Maybe(HExpr),
 }
 
 fn text(s: &str) -> HExpr {

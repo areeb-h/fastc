@@ -1,0 +1,20 @@
+error: `secret` is skipped, so decoding needs its default
+help: give it one: `secret: … = …`
+error: `userId`'s JSON key `userId` is another field's key
+help: rename it: `rename: [field: "key"]`
+error: `shouting` isn't a case
+help: the cases are `snake`, `camel`, `pascal` and `kebab`
+error: `verbose` isn't a JSON option
+help: the options are `case: camel`, `omit_none`, `deny_unknown`, `skip: [field]` and `rename: [field: "key"]`
+error: C has no field `nope`
+help: C has `id`
+error: `type_name`'s JSON key `type` is a variant's `"type"`
+help: rename it: `rename: [field: "key"]`
+error: `omit_none` takes no value
+help: write `omit_none` alone
+error: `id` of User is int, but Wrong's is str
+help: convert it: `Wrong(...u, id: …)`
+error: User has no field `phone` for Extra
+help: give it: `Extra(...u, phone: …)`
+error: `...` must come first
+help: write `Extra(...value, field: …)`

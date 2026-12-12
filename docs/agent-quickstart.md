@@ -257,6 +257,27 @@ only for a type holding a float (NaN has no JSON form). Errors are `JsonError(at
 byte offset. Generic functions take `[T: Data]`. In std.http, `json(201, todo)` encodes and
 `input: NewTodo = r.json()?` decodes the body.
 
+### Views (experimental)
+```fastc
+import std.json.{encode}
+
+type User(id: int, email: str, password_hash: str, created_at: int)
+type UserView(id: int, email: str, created_at: int, note: str?) json(case: camel, omit_none)
+
+fn main() {
+    u = User(id: 1, email: "ada@x", password_hash: "secret", created_at: 9)
+    print(encode(UserView(...u, note: none)))
+}
+```
+Expected output: `{"id":1,"email":"ada@x","createdAt":9}`
+
+A view is a record listing what an API sends (ADR 0060). `T(...value, field: …)` builds one from a
+record of another type: each field not written out comes from `value`'s field of the same name and
+type, others are left behind. `json(…)` after the fields takes `case: camel` (or `pascal`, `kebab`),
+`rename: [title: "name"]`, `skip: [field]` (decoding uses its default), `omit_none` (leave out `none`
+fields) and `deny_unknown` (decoding refuses other keys). Beside std.http, import
+`std.json.{encode, decode}`: the module name `json` would clash with std.http's `json`.
+
 ### Function values (experimental)
 ```fastc
 type Route(path: str, handler: fn(str) -> str)

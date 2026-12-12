@@ -40,6 +40,7 @@ mod interface;
 mod route;
 mod route_clash;
 mod derive;
+mod json_options;
 mod fail;
 mod lambda;
 pub use lambda::each_signature;
@@ -111,6 +112,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         type_modules: Vec::new(),
         http_module: None,
         json_module: None,
+        json_shapes: HashMap::new(),
         ifaces: HashMap::new(),
         impls: HashMap::new(),
         module_fns: Vec::new(),
@@ -301,6 +303,8 @@ struct Checker<'a> {
     /// `std.json`, when the program imports it, directly or through
     /// `std.http`: the compiler writes its conversions (ADR 0056).
     json_module: Option<usize>,
+    /// Types with a `json(…)` clause: their keys and options (ADR 0060).
+    json_shapes: HashMap<usize, json_options::JsonShape>,
     /// Each interface's functions, by its type number.
     ifaces: HashMap<usize, interface::Iface>,
     /// The functions types satisfy interfaces with.

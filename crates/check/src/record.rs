@@ -56,6 +56,8 @@ impl Checker<'_> {
             };
         }
         let mut spread = None;
+        // `...value` of another record type (ADR 0060): its fields by name.
+        let mut source: Option<(HExpr, Vec<(String, Ty)>)> = None;
         let mut given = vec![false; var.fields.len()];
         let mut fields = Vec::new();
         let mut ok = true;
@@ -74,13 +76,21 @@ impl Checker<'_> {
                 let pattern = self.own_ty(id);
                 let known = (!binding.iter().any(Option::is_none)).then(|| generic::subst(&pattern, &binding));
                 let v = self.expr(cx, &a.value, known.as_ref());
-                if !generic::unify(&pattern, &v.ty, &mut binding) {
-                    let want = known.unwrap_or(pattern);
-                    self.expect_ty(&v.ty, &want, a.value.span, || format!("`...` copies the fields of another {name}"));
-                }
                 if k != 0 {
                     self.err(a.value.span, "`...` must come first", format!("write `{name}(...value, field: …)`"));
                     ok = false;
+                }
+                if let Ty::Record(other) = &v.ty {
+                    if other.id != id {
+                        let from = generic::bind_args(&other.args);
+                        let fields = self.types[other.id].fields().iter().map(|(n, t)| (n.clone(), generic::subst(t, &from))).collect();
+                        source = Some((v, fields));
+                        continue;
+                    }
+                }
+                if !generic::unify(&pattern, &v.ty, &mut binding) {
+                    let want = known.unwrap_or(pattern);
+                    self.expect_ty(&v.ty, &want, a.value.span, || format!("`...` copies the fields of a record, and this is {}", v.ty.name()));
                 }
                 spread = Some(Box::new(v));
                 continue;
@@ -116,6 +126,34 @@ impl Checker<'_> {
         // Back in the order written, which is the order they run in.
         let written: Vec<usize> = args.iter().filter_map(|a| a.label.as_ref()).filter_map(|(l, _)| var.fields.iter().position(|(n, _)| n == l)).collect();
         fields.sort_by_key(|(fi, _)| written.iter().position(|w| w == fi));
+        let mut taken = Vec::new();
+        if let Some((value, from)) = &source {
+            let spread_span = args[0].value.span;
+            let shown = match &args[0].value.kind {
+                ExprKind::Name(n) => n.clone(),
+                _ => "value".to_string(),
+            };
+            for (fi, (fname, fty)) in var.fields.iter().enumerate() {
+                if given[fi] {
+                    continue;
+                }
+                let want = generic::subst(fty, &binding);
+                match from.iter().position(|(n, _)| n == fname) {
+                    Some(j) if generic::unify(fty, &from[j].1, &mut binding) => taken.push((fi, j, from[j].1.clone())),
+                    Some(j) => {
+                        self.err(spread_span, format!("`{fname}` of {} is {}, but {name}'s is {}", value.ty.name(), from[j].1.name(), want.name()),
+                            format!("convert it: `{name}(...{shown}, {fname}: …)`"));
+                        ok = false;
+                    }
+                    None if self.field_defaults.contains_key(&(id, tag, fi)) => {}
+                    None => {
+                        self.err(spread_span, format!("{} has no field `{fname}` for {name}", value.ty.name()), format!("give it: `{name}(...{shown}, {fname}: …)`"));
+                        ok = false;
+                    }
+                }
+                given[fi] = taken.last().is_some_and(|t| t.0 == fi);
+            }
+        }
         let missing: Vec<&str> = var.fields.iter().enumerate()
             .filter(|&(fi, _)| !given[fi] && spread.is_none() && !self.field_defaults.contains_key(&(id, tag, fi)))
             .map(|(_, (n, _))| n.as_str()).collect();
@@ -137,6 +175,18 @@ impl Checker<'_> {
                     fields.push((fi, self.field_default(id, tag, fi, &fty, &targs).expect("checked above")));
                 }
             }
+        }
+        if let Some((value, _)) = source {
+            // The value is made once, before the fields written out.
+            let local = self.declare(cx, "_spread", args[0].value.span, value.ty.clone(), LocalKind::Var, false);
+            cx.locals[local].used = true;
+            cx.scopes.last_mut().expect("a scope").retain(|&l| l != local);
+            let from = HExpr { kind: HExprKind::Local(local), ty: value.ty.clone() };
+            for (fi, j, fty) in taken {
+                fields.push((fi, HExpr { kind: HExprKind::Field(Box::new(from.clone()), j), ty: fty }));
+            }
+            let record = HExpr { kind: HExprKind::Record { spread: None, fields }, ty: ty.clone() };
+            return (HExprKind::Inline { binds: vec![(local, value)], body: Box::new(record) }, ty);
         }
         if sum {
             (HExprKind::Variant { tag, fields }, ty)

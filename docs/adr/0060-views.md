@@ -1,6 +1,6 @@
 # ADR 0060 — Views: the shape of what an API sends and takes
 
-- **Status:** Accepted 2026-12-12.
+- **Status:** Accepted 2026-12-12. Steps 1 and 2 implemented, experimental.
 - **Date:** 2026-12-12
 - **Builds on:** ADR 0055 (defaults, `with`, spreading), ADR 0056 (data
   types, `std.json`), ADR 0057 (routes, responses), ADR 0058 (generic
@@ -146,6 +146,18 @@ headers, cookies) and the views each handler takes and returns, with the
 JSON options applied. It can't drift from the code, because it is
 generated from what the compiler checked.
 
+### 9. Roles, later
+
+Views already vary by viewer: an optional field filled for some roles
+(section 3), or one view per audience (`UserView`, `AdminUserView`)
+chosen by the handler. When an authentication and authorization ADR
+gives requests an identity with roles, a field may say who sees it,
+`json(visible: [admin_note: admin])`, and the generated encoder takes
+the identity and leaves the field out for others. The compiler can
+then check that every role named exists and that a route's guard
+provides the identity a view needs. Nothing here depends on that ADR:
+it adds an option to the clause, not a new kind of type.
+
 ## Order of implementation
 
 1. Spreading across types (section 2), with its errors.
@@ -154,6 +166,27 @@ generated from what the compiler checked.
 3. `only:` (section 7).
 4. Body parameters by type, with ADR 0057 section 2b (section 6).
 5. `fastc docs --openapi` (section 8).
+
+## Implementation
+
+Steps 1 and 2, implemented 2026-12-12, experimental (`views` in
+`capabilities-v1.json`):
+
+- `T(...value, fields)` with `value` of another record type takes each
+  field not written out from `value`'s field of that name; a missing
+  field falls back to `T`'s default, else it is an error naming the
+  field, as is a field of another type. The value is made once, first.
+- The `json(…)` clause follows a record's fields or a sum type's
+  variants: `case`, `rename`, `skip`, `omit_none`, `deny_unknown`, each
+  checked where the type is declared (`crates/check/src/json_options.rs`).
+  The generated encoders and decoders use each field's key; a skipped
+  field decodes as its default. `json` stays an ordinary name elsewhere.
+- Goldens `views` (a role-dependent field, a nested view, every option
+  both ways, a sum type) and `err_views`.
+- `deny_unknown` reports the offset of the unknown member's value.
+
+Not yet: `only:` (section 7), body parameters (section 6, with ADR
+0057's data responses) and `fastc docs --openapi` (section 8).
 
 ## Consequences
 

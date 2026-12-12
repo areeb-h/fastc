@@ -1,0 +1,10 @@
+{"id":2,"email":"bob@x","created":7,"role":"member"}
+{"id":2,"email":"bob@x","created":7,"admin":false,"role":"member"}
+UserView(id: 1, email: "ada@x", created: 99, admin: none, role: "owner")
+{"id":7,"name":"milk","createdAt":"today","url":"/tasks/7","owner":{"id":1,"email":"ada@x","created":99,"role":"member"}}
+TaskView(id: 2, title: "x", created_at: "d", url: "/u", owner: UserView(id: 1, email: "e", created: 3, admin: none, role: "member"), internal_note: "")
+NewTask(title: "a", due_on: "mon")
+NewTask(title: "a", due_on: none)
+error at 24: unknown key `owner`
+[{"type":"Opened","ByUser":"ada"},{"type":"Closed","AtTime":5},{"type":"Closed","AtTime":6,"Reason":"done"}]
+true
