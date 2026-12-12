@@ -114,6 +114,7 @@
     "error_set_parameters": "experimental",
     "routes": "experimental",
     "views": "experimental",
+    "guards": "experimental",
     "array_slices": "supported",
     "local_modules": "supported",
     "c_interop": "in_progress",

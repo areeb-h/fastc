@@ -15,7 +15,7 @@ for the UTF-8 check `to_str` uses).
 |---|---|---|
 | `std.sqlite` | [0045](../docs/adr/0045-std-sqlite.md) | experimental |
 | `std.net` | [0044](../docs/adr/0044-std-net.md) | experimental; tested on Linux only |
-| `std.http` | [0046](../docs/adr/0046-std-http.md) | experimental |
+| `std.http` | [0046](../docs/adr/0046-std-http.md) | experimental; routes (0057), guards, `Bearer`, `AuthError` and `allow` (0061) |
 | `std.json` | [0056](../docs/adr/0056-typed-conversions.md) | experimental |
 | `std.crypto` | [0061](../docs/adr/0061-authorization.md) | experimental; random bytes, constant-time comparison, SHA-256, HMAC-SHA256, BLAKE2b, Argon2id |
 | `std.auth` | [0061](../docs/adr/0061-authorization.md) | experimental; tokens, signed values, Argon2id passwords, `Secret` |

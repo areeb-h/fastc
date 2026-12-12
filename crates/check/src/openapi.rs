@@ -29,6 +29,7 @@ impl Checker<'_> {
                 Source::Query => (pname.clone(), "query", self.schema(inner, &mut schemas)),
                 Source::Header(header) => (header.clone(), "header", r#"{"type":"string"}"#.to_string()),
                 Source::Cookie => (pname.clone(), "cookie", r#"{"type":"string"}"#.to_string()),
+                Source::Bearer => ("Authorization".to_string(), "header", r#"{"type":"string","pattern":"^Bearer "}"#.to_string()),
                 Source::Body => {
                     body = Some(("application/json", self.schema(pty, &mut schemas)));
                     continue;
@@ -55,7 +56,7 @@ impl Checker<'_> {
         let mut responses = vec![match returns {
             Returns::Data => format!(r#""200":{{"description":"OK","content":{{"application/json":{{"schema":{}}}}}}}"#, self.schema(&self.sigs[h].ret, &mut schemas)),
             Returns::Nothing => r#""204":{"description":"No Content"}"#.to_string(),
-            Returns::Response => r#""default":{"description":"The handler's response"}"#.to_string(),
+            Returns::Response | Returns::Itself => r#""default":{"description":"The handler's response"}"#.to_string(),
         }];
         let problem = |code: &str, why: &str| format!(r#""{code}":{{"description":"{why}","content":{{"application/problem+json":{{}}}}}}"#);
         if let Some((kind, schema)) = body {
@@ -67,6 +68,10 @@ impl Checker<'_> {
         }
         if checked {
             responses.insert(responses.len().min(1), problem("400", "Bad Request"));
+        }
+        let auth = self.http_type_named("AuthError");
+        if self.sigs[h].errs.iter().flatten().any(|e| Some(e) == auth.as_ref()) {
+            responses.extend([problem("401", "Unauthorized"), problem("403", "Forbidden")]);
         }
         doc.push_str(&format!(r#","responses":{{{}}}}}"#, responses.join(",")));
         let schemas = schemas.into_iter().map(|(n, s)| format!("{n}\t{s}")).collect::<Vec<_>>().join("\n");

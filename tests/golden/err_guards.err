@@ -1,0 +1,12 @@
+error: `makes_other` makes Other, and these routes take Viewer
+help: a guard returns the state its routes take
+error: `never_refuses` can't fail, so it refuses nothing
+help: a guard fails with `Unauthorized` or `Forbidden(reason)`, std.http's `AuthError`, when it refuses
+error: `reads_body`'s parameter `input` would be the request's body, and a guard doesn't read it
+help: a guard reads a `Cookie`, a `Header`, a `Bearer` token, the query or the `Request`; the handler reads the body
+error: `takes_nothing` takes nothing, and a guard takes the state first
+help: like `fn takes_nothing(db: Db, session: Cookie)`
+error: `through` takes a table of routes, not [int]
+help: like `routes().through(signed_in)`
+error: `mine` fails only with `AuthError`, answered with 401 or 403, so its route's errors aren't known
+help: give the table a type, like `-> [Route[Db, SqlError]]`

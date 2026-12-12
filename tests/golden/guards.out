@@ -1,0 +1,15 @@
+GET /me 401 Bearer {"type":"about:blank","title":"Unauthorized","status":401}
+GET /me 200 - ada on main
+GET /me 200 - bob on main
+GET /me 401 Bearer {"type":"about:blank","title":"Unauthorized","status":401}
+GET /me 401 Bearer {"type":"about:blank","title":"Unauthorized","status":401}
+GET /me 404 - {"type":"about:blank","title":"No task 7","status":404}
+DELETE /tasks/3 403 - {"type":"about:blank","title":"Forbidden","status":403,"detail":"only ada removes"}
+DELETE /tasks/3 204 - (empty)
+DELETE /tasks/0 404 - {"type":"about:blank","title":"No task 0","status":404}
+GET /admin 403 - {"type":"about:blank","title":"Forbidden","status":403,"detail":"not allowed"}
+GET /admin 200 - ada on main
+GET /session 401 Cookie name="session" {"type":"about:blank","title":"Unauthorized","status":401}
+GET /session 403 - {"type":"about:blank","title":"Forbidden","status":403,"detail":"that session ended"}
+GET /session 200 - ada on main
+{"openapi":"3.1.0","info":{"title":"Guards","version":"1"},"paths":{"/admin":{"get":{"operationId":"me","responses":{"401":{"description":"Unauthorized","content":{"application/problem+json":{}}},"403":{"description":"Forbidden","content":{"application/problem+json":{}}},"default":{"description":"The handler's response"}},"security":[{"bearer":[]}]}},"/session":{"get":{"operationId":"me","responses":{"401":{"description":"Unauthorized","content":{"application/problem+json":{}}},"403":{"description":"Forbidden","content":{"application/problem+json":{}}},"default":{"description":"The handler's response"}},"security":[{"cookie.session":[]}]}},"/tasks/{id}":{"delete":{"operationId":"remove","parameters":[{"name":"id","in":"path","required":true,"schema":{"type":"integer"}}],"responses":{"204":{"description":"No Content"},"401":{"description":"Unauthorized","content":{"application/problem+json":{}}},"403":{"description":"Forbidden","content":{"application/problem+json":{}}}},"security":[{"cookie.session":[]}]}}},"components":{"schemas":{},"securitySchemes":{"bearer":{"type":"http","scheme":"bearer"},"cookie.session":{"type":"apiKey","in":"cookie","name":"session"}}}}

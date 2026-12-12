@@ -236,7 +236,46 @@ when compiled, and so is a `mut` table. Responses: `text`, `redirect`, `created(
 named arguments say otherwise) and `.etag("v1")` (304 when `If-None-Match` lists it); `files("/static",
 "public")` is a route serving a folder, with ranges. `routes.same_origin()` refuses unsafe requests
 from other sites with 403; `routes.cors(origins: ["https://app.example"], credentials: true)` answers
-preflights. Not yet: JSON bodies and data responses (ADR 0056).
+preflights.
+
+### Guards and roles (experimental)
+```fastc
+import std.http.{Request, Response, Route, Bearer, AuthError, get, handle, problem, text}
+
+type Db(name: str)
+type NotFound(id: int)
+type Viewer(db: Db, name: str)
+
+fn signed_in(db: Db, token: Bearer) -> Viewer fails AuthError {
+    if token.token != "t1" {
+        fail Unauthorized
+    }
+    Viewer(db: db, name: "ada")
+}
+
+fn me(v: Viewer) -> Response = text(200, v.name)
+
+fn private() -> [Route[Viewer, NotFound]] = [get("/me", me)]
+
+fn routes() -> [Route[Db, NotFound]] = private().through(signed_in)
+
+fn respond(e: NotFound) -> Response = problem(404, "No {e.id}")
+
+fn main() {
+    for token in ["", "Bearer t2", "Bearer t1"] {
+        res = handle(routes(), Db(name: "app"), respond, Request(method: "GET", path: "/me", query: "", headers: [("authorization", token)], body: []))
+        print(res.status)
+    }
+}
+```
+Expected output: 401, 401, 200, one per line
+
+A guard passed by name to `.through` is checked like a handler: after the state, its parameters come
+from the request (`token: Bearer` reads `Authorization: Bearer …`, `session: Cookie`, a `Header`, the
+query), and a missing one is 401. It returns the state its routes take. `AuthError` (`Unauthorized`,
+`Forbidden(reason: …)`, std.http) from a guard or handler is answered where it's raised, 401 with
+`WWW-Authenticate` or 403, so tables and `errors` don't list it. `routes.allow(v => v.admin)` answers
+403 when the rule fails. `openapi` lists each guarded route's `security` and scheme.
 
 ### Passwords, tokens and secrets (experimental)
 ```fastc

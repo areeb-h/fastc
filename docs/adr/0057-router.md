@@ -249,6 +249,12 @@ export fn through[S, T, E, F](routes: [Route[T, E]], guard: fn(S, Request) -> T 
   parameters (ADR 0058, slice 4) join the two. A handler failing with
   fewer errors than its table's set is widened to it where its route is
   made.
+- Since ADR 0061 (slice 2), a guard passed by name is checked as a
+  handler is: its parameters after the state come from the request
+  (`session: Cookie`, `token: Bearer`, a `Header`, the query or the
+  `Request`), and std.http's `AuthError` it fails with is answered where
+  it's raised, 401 or 403, so tables don't list it. A guard passed as a
+  function value is still `fn(S, Request) -> T fails F`.
 
 ### 3a. Browser protections as table functions
 

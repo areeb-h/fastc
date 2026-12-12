@@ -1,7 +1,7 @@
 error: `/tasks/{id}` has a parameter `id`, but `show` has no parameter `id`
 help: name one of its parameters `id`: they're `task_id`
 error: `odd`'s parameter `when` is Other, which a request doesn't carry
-help: a parameter comes from the path, the query (str, int, float, bool, optional or array), a `Header`, a `Cookie`, the `Request`, or the body (a data type, last)
+help: a parameter comes from the path, the query (str, int, float, bool, optional or array), a `Header`, a `Cookie`, a `Bearer` token, the `Request`, or the body (a data type, last)
 error: `data` returns Other, and a handler returns a `Response`, a data value or nothing
 help: data is sent as JSON: numbers, `bool`, `str`, and arrays, optionals, records and sum types of those
 error: `sent`'s parameter `input` is the request's body, and GET requests have none

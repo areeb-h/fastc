@@ -35,6 +35,7 @@ pub mod defunc;
 pub use call::{methods_of, simple_method_result, mutation_signature};
 mod expr;
 mod generic;
+mod guard;
 mod overload;
 mod interface;
 mod openapi;

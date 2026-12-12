@@ -26,6 +26,11 @@ impl Checker<'_> {
         given: &Args, span: Span) -> (HExprKind, Ty) {
         let (args, named) = (given.positional.as_slice(), given.named.as_slice());
         if self.http_module.is_some() {
+            if self.http_fn("through") == Some(&idx) {
+                if let Some(checked) = self.through_call(cx, recv.as_ref(), given, span) {
+                    return checked;
+                }
+            }
             self.check_http_literals(idx, given, span);
         }
         let params = self.sigs[idx].params.clone();

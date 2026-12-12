@@ -30,6 +30,8 @@ extern "time.h" {
     fn fastc_http_read_file(path: cstr, buf: mut [byte]) -> bool
     fn fastc_http_reason(status: c_int) -> cstr
     fn fastc_http_describe() -> bool
+    fn fastc_http_percent_decode(s: [byte], plus: bool, out: mut [byte]) -> i64
+    fn fastc_http_content_type(path: cstr) -> cstr
 }
 
 export type Request(method: str, path: str, query: str, headers: [(str, str)], body: [byte])
@@ -43,19 +45,10 @@ export type Parsed = Complete(request: Request, used: int) | Incomplete | Invali
 # The request line and headers fit in this many bytes, and a body in
 # this many; std/http.c's parser holds the limits.
 fn head_limit() -> int = FASTC_HTTP_HEAD_LIMIT.to(int)
-
 fn body_limit() -> int = FASTC_HTTP_BODY_LIMIT.to(int)
 
 # The first header called `name`, ignoring case.
-export fn header(r: Request, name: str) -> str? {
-    wanted = name.lower()
-    for (n, v) in r.headers {
-        if n == wanted {
-            return v
-        }
-    }
-    none
-}
+export fn header(r: Request, name: str) -> str? = (r.headers.find(it.0 == name.lower()) catch return none).1
 
 export fn text(status: int, body: str) -> Response = Response(status: status, headers: [("content-type", "text/plain; charset=utf-8")], body: body.bytes())
 
@@ -370,13 +363,22 @@ fn pump(p: Poller, token: int, client: Client, readable: bool, budget: int, now:
 # against its handler and makes the route with `route_value`: a method,
 # the pattern's segments, what the handler reads from the request
 # (`specs`, checked before it runs), and an adapter calling it.
-export type Route[S, E](method: str, segments: [str], specs: str, run: fn(S, Request, [str]) -> Response fails E, doc: str = "", schemas: str = "")
+export type Route[S, E](method: str, segments: [str], specs: str, run: fn(S, Request, [str]) -> Response fails E, doc: str = "", schemas: str = "",
+    security: str = "", rules: [fn(S) -> bool] = [])
 
 # A header a handler reads by naming a parameter: `user_agent: Header`.
 export type Header(value: str)
 
 # A cookie a handler reads by naming a parameter: `session: Cookie`.
 export type Cookie(value: str)
+
+# The token of `Authorization: Bearer …`, read by naming a parameter
+# `token: Bearer`. Missing, it's answered with 401.
+export type Bearer(token: str)
+
+# Why a guard or handler refuses a request: answered with 401 and
+# `WWW-Authenticate`, or 403, where it's raised (ADR 0061).
+export type AuthError = Unauthorized | Forbidden(reason: str)
 
 # A route for each method: `get("/tasks/{id}", show)`. The compiler
 # checks the pattern against the handler's parameters and makes the route
@@ -447,9 +449,9 @@ fn segments_of(path: str) -> [str] = path.split("/").filter(it != "")
 
 # Every pattern prefixed with `prefix`, a path without parameters.
 export fn mount[S, E](routes: [Route[S, E]], prefix: str) -> [Route[S, E]] =
-    routes.map(r => r with (segments: joined_segments(segments_of(prefix), r.segments)))
+    routes.map(r => r with (segments: joined_all(segments_of(prefix), r.segments)))
 
-fn joined_segments(a: [str], b: [str]) -> [str] {
+fn joined_all[T](a: [T], b: [T]) -> [T] {
     mut all = a
     all.append(b)
     all
@@ -461,7 +463,51 @@ export fn through[S, T, E, F](routes: [Route[T, E]], guard: fn(S, Request) -> T 
     routes.map(r => guarded(r, guard))
 
 fn guarded[S, T, E, F](r: Route[T, E], guard: fn(S, Request) -> T fails F) -> Route[S, E | F] =
-    Route(method: r.method, segments: r.segments, specs: r.specs, run: (s, q, ps) => r.run(guard(s, q)?, q, ps)?, doc: r.doc, schemas: r.schemas)
+    Route(method: r.method, segments: r.segments, specs: r.specs, run: (s, q, ps) => route_pass(r.run, r.rules, guard(s, q)?, q, ps)?, doc: r.doc,
+    schemas: r.schemas, security: r.security)
+
+# `through(guard)` as the compiler checks it: `guard` is the adapter
+# reading the guard's parameters and passing what it makes to the route
+# with `route_pass`.
+# `specs` are what it reads, `scheme` what a 401 asks for and `security`
+# the OpenAPI schemes.
+fn route_through[S, T, E, F](routes: [Route[T, E]], guard: fn(S, Request, [str], fn(T, Request, [str]) -> Response fails E, [fn(T) -> bool]) -> Response fails F,
+    specs: str, scheme: str, security: str) -> [Route[S, F]] = routes.map(r => passing(r, guard, specs, scheme, security))
+
+fn passing[S, T, E, F](r: Route[T, E], guard: fn(S, Request, [str], fn(T, Request, [str]) -> Response fails E, [fn(T) -> bool]) -> Response fails F, specs: str,
+    scheme: str, security: str) -> Route[S, F] = Route(method: r.method, segments: r.segments, specs: r.specs,
+    run: (s, q, ps) => passed(r, guard, specs, scheme, s, q, ps)?, doc: r.doc, schemas: r.schemas, security: both(security, r.security))
+
+# Two lists separated by commas, either empty.
+fn both(a: str, b: str) -> str = if a == "" or b == "" then "{a}{b}" else "{a},{b}"
+
+fn passed[S, T, E, F](r: Route[T, E], guard: fn(S, Request, [str], fn(T, Request, [str]) -> Response fails E, [fn(T) -> bool]) -> Response fails F,
+    specs: str, scheme: str, s: S, q: Request, ps: [str]) -> Response fails F {
+    missing = specs.split(";").map(it.split(":")).any(f => f.count() == 3 and f[2] == "1" and (f[0] == "h" and not present(q.header(f[1]))
+        or f[0] == "c" and not present(cookie_of(q, f[1]))))
+    if missing {
+        return denied(Unauthorized, scheme)
+    }
+    if let refused = route_check(q, ps, specs) {
+        return refused
+    }
+    guard(s, q, ps, r.run, r.rules)?
+}
+
+# The route run with the state a guard made, or 403 when the state fails
+# one of its `allow` rules.
+fn route_pass[T, E](run: fn(T, Request, [str]) -> Response fails E, rules: [fn(T) -> bool], v: T, q: Request, ps: [str]) -> Response fails E =
+    if rules.all(rule => rule(v)) then run(v, q, ps)? else denied(Forbidden(reason: "not allowed"), "")
+
+# Routes refusing with 403 the requests whose state fails `rule`, like
+# `.allow(v => v.can(ManageUsers))` after a guard made the state.
+export fn allow[S, E](routes: [Route[S, E]], rule: fn(S) -> bool) -> [Route[S, E]] = routes.map(r => r with (rules: joined_all(r.rules, [rule])))
+
+# The answer to an `AuthError`: 401 asking for `scheme`, or 403.
+fn denied(e: AuthError, scheme: str) -> Response = match e {
+    Unauthorized => problem(401, "Unauthorized").header("www-authenticate", scheme)
+    Forbidden(why) => problem(403, "Forbidden", detail: why)
+}
 
 # Answers `r` from `routes`: the route matching its method and path,
 # literal segments before parameters; 404 when none matches the path;
@@ -506,7 +552,7 @@ export fn handle[S, E](routes: [Route[S, E]], state: S, errors: fn(E) -> Respons
     if let p = route_check(r, ps, route.specs) {
         return p
     }
-    res = route.run(state, r, ps) catch e => errors(e)
+    res = route_pass(route.run, route.rules, state, r, ps) catch e => errors(e)
     with_cors(r, cors, conditional(r, res))
 }
 
@@ -553,14 +599,7 @@ fn ranged(res: Response, range: str) -> Response {
     res with (status: 206, headers: headers, body: res.body[first..end + 1])
 }
 
-fn response_header(res: Response, name: str) -> str? {
-    for (n, v) in res.headers {
-        if n == name {
-            return v
-        }
-    }
-    none
-}
+fn response_header(res: Response, name: str) -> str? = (res.headers.find(it.0 == name) catch return none).1
 
 # An OpenAPI 3.1 description of `routes` as served, mounts included
 # (ADR 0060 section 8): each route's operation, written by the compiler
@@ -568,11 +607,13 @@ fn response_header(res: Response, name: str) -> str? {
 export fn openapi[S, E](routes: [Route[S, E]], title: str = "API", version: str = "0.1.0") -> str {
     mut paths: [(str, str)] = []
     mut schemas: [(str, str)] = []
+    mut schemes: [str] = []
     for r in routes.filter(it.doc != "") {
+        schemes.append(r.security.split(",").filter(s => s != "" and not schemes.any(it == s)))
         path = r.segments.reduce("", (all, seg) => "{all}/{seg}")
         # OpenAPI 3.1 has no `query` operation: it's an extension there.
         method = if r.method == "QUERY" then "x-query" else r.method.lower()
-        op = "{encode(method)}:{r.doc}"
+        op = "{encode(method)}:{secured(r.doc, r.security)}"
         if let i = paths.enumerate().find(it.1.0 == path) {
             paths[i.0] = (path, "{paths[i.0].1},{op}")
         } else {
@@ -589,7 +630,27 @@ export fn openapi[S, E](routes: [Route[S, E]], title: str = "API", version: str 
     info = "\"info\":{{\"title\":{encode(title)},\"version\":{encode(version)}}}"
     ops = listed(paths.map(p => "{encode(p.0)}:{{{p.1}}}"))
     defs = listed(schemas.map(p => "{encode(p.0)}:{p.1}"))
-    "{{\"openapi\":\"3.1.0\",{info},\"paths\":{{{ops}}},\"components\":{{\"schemas\":{{{defs}}}}}}}"
+    security = if schemes.count() == 0 then "" else ",\"securitySchemes\":{{{listed(schemes.map(s => "{encode(s)}:{scheme_doc(s)}"))}}}"
+    "{{\"openapi\":\"3.1.0\",{info},\"paths\":{{{ops}}},\"components\":{{\"schemas\":{{{defs}}}{security}}}}}"
+}
+
+# An operation requiring each of `security`'s schemes, which a request
+# without them is refused.
+fn secured(doc: str, security: str) -> str {
+    if security == "" {
+        return doc
+    }
+    needed = listed(security.split(",").map(s => "{encode(s)}:[]"))
+    problem = "\"content\":{{\"application/problem+json\":{{}}}}"
+    refused = "\"responses\":{{\"401\":{{\"description\":\"Unauthorized\",{problem}}},\"403\":{{\"description\":\"Forbidden\",{problem}}},"
+    answered = if doc.contains("\"401\":") then doc else doc.replace("\"responses\":{{", refused)
+    "{answered[..answered.byte_count() - 1]},\"security\":[{{{needed}}}]}}"
+}
+
+# `bearer`, `cookie.session` or `header.x-api-key` as an OpenAPI scheme.
+fn scheme_doc(s: str) -> str = match s.split_once(".") {
+    none => "{{\"type\":\"http\",\"scheme\":\"bearer\"}}"
+    p => "{{\"type\":\"apiKey\",\"in\":{encode(p.0)},\"name\":{encode(p.1)}}}"
 }
 
 # `items` separated by commas.
@@ -647,22 +708,13 @@ fn params_of(pattern: [str], parts: [str]) -> [str] {
     ps
 }
 
-fn allow_header(methods: [str]) -> str {
-    mut all: [str] = []
-    for m in methods {
-        all.push(m)
-        if m == "GET" {
-            all.push("HEAD")
-        }
-    }
-    all.push("OPTIONS")
-    all.reduce("", (acc, m) => if acc == "" then m else "{acc}, {m}")
-}
+fn allow_header(methods: [str]) -> str = "{methods.map(m => if m == "GET" then "GET, HEAD" else m).reduce("", (all, m) => "{all}{m}, ")}OPTIONS"
 
 # The answer for a request whose parameters can't be read as the handler
 # takes them, from its `specs`: `p:0:int` for a path parameter,
 # `q:page:int:0` for a query parameter (`1` when required), `h:user-agent:1`
-# for a header and `c:session:0` for a cookie, separated by `;`. `o` refuses
+# for a header, `c:session:0` for a cookie and `b:token:1` for a bearer
+# token, separated by `;`. `o` refuses
 # unsafe requests from other sites (`same_origin`); `x:1:origins`
 # is a CORS rule, applied by `handle`.
 fn route_check(r: Request, ps: [str], specs: str) -> Response? {
@@ -687,6 +739,8 @@ fn route_check(r: Request, ps: [str], specs: str) -> Response? {
             return problem(400, "Bad Request", detail: "missing header `{f[1]}`")
         } else if f[0] == "c" and f[2] == "1" and not present(cookie_of(r, f[1])) {
             return problem(400, "Bad Request", detail: "missing cookie `{f[1]}`")
+        } else if f[0] == "b" and f[2] == "1" and not present(route_bearer(r, "authorization")) {
+            return denied(Unauthorized, "Bearer")
         } else if f[0] == "o" and not safe_method(r.method) and cross_site(r) {
             return problem(403, "Forbidden", detail: "{r.method} from another site isn't allowed")
         }
@@ -694,11 +748,7 @@ fn route_check(r: Request, ps: [str], specs: str) -> Response? {
     none
 }
 
-fn kind_text(kind: str) -> str = match kind {
-    "int" => "an int"
-    "float" => "a float"
-    _ => "true or false"
-}
+fn kind_text(kind: str) -> str = if kind == "int" then "an int" else if kind == "float" then "a float" else "true or false"
 
 fn present[T](v: T?) -> bool = match v {
     none => false
@@ -718,20 +768,9 @@ fn route_path_int(ps: [str], i: int) -> int = ps[i].to_int() catch 0
 
 fn route_query(r: Request, name: str) -> str? = route_queries(r, name).find(_ => true)
 
-fn route_query_int(r: Request, name: str) -> int? = match route_query(r, name) {
-    none => none
-    v => v.to_int()
-}
-
-fn route_query_float(r: Request, name: str) -> float? = match route_query(r, name) {
-    none => none
-    v => v.to_float()
-}
-
-fn route_query_bool(r: Request, name: str) -> bool? = match route_query(r, name) {
-    none => none
-    v => v == "true"
-}
+fn route_query_int(r: Request, name: str) -> int? = (route_query(r, name) catch return none).to_int()
+fn route_query_float(r: Request, name: str) -> float? = (route_query(r, name) catch return none).to_float()
+fn route_query_bool(r: Request, name: str) -> bool? = (route_query(r, name) catch return none) == "true"
 
 # Every value of query parameter `name`, decoded: `tag=a&tag=b`.
 fn route_queries(r: Request, name: str) -> [str] {
@@ -748,16 +787,20 @@ fn route_queries(r: Request, name: str) -> [str] {
 
 fn route_query_ints(r: Request, name: str) -> [int] = route_queries(r, name).map(v => v.to_int() catch 0)
 
-fn route_header(r: Request, name: str) -> Header? = match r.header(name) {
-    none => none
-    v => Header(value: v)
+fn route_header(r: Request, name: str) -> Header? = Header(value: r.header(name) catch return none)
+fn route_cookie(r: Request, name: str) -> Cookie? = Cookie(value: cookie_of(r, name) catch return none)
+
+# The token of `Authorization: Bearer …`, the scheme in any case.
+fn route_bearer(r: Request, name: str) -> Bearer? {
+    if let pair = (r.header(name) catch "").trim().split_once(" ") {
+        if pair.0.lower() == "bearer" and pair.1.trim() != "" {
+            return Bearer(token: pair.1.trim())
+        }
+    }
+    none
 }
 
-fn route_cookie(r: Request, name: str) -> Cookie? = match cookie_of(r, name) {
-    none => none
-    v => Cookie(value: v)
-}
-
+fn route_no_bearer() -> Bearer = Bearer(token: "")
 fn route_no_header() -> Header = Header(value: "")
 fn route_no_cookie() -> Cookie = Cookie(value: "")
 
@@ -781,33 +824,9 @@ fn percent_decoded(s: str, plus: bool) -> str {
     if not s.contains("%") and not (plus and s.contains("+")) {
         return s
     }
-    bs = s.bytes()
-    mut out: [byte] = []
-    mut i = 0
-    while i < bs.count() {
-        b = bs[i].to(int)
-        if b == 37 and i + 2 < bs.count() and hex(bs[i + 1].to(int)) >= 0 and hex(bs[i + 2].to(int)) >= 0 {
-            out.push((hex(bs[i + 1].to(int)) * 16 + hex(bs[i + 2].to(int))).to(byte))
-            i = i + 3
-        } else {
-            out.push(if plus and b == 43 then (32).to(byte) else bs[i])
-            i = i + 1
-        }
-    }
-    out.to_str() catch s
-}
-
-fn hex(b: int) -> int {
-    if b >= 48 and b <= 57 {
-        return b - 48
-    }
-    if b >= 97 and b <= 102 {
-        return b - 87
-    }
-    if b >= 65 and b <= 70 {
-        return b - 55
-    }
-    -1
+    mut out: [byte] = [0].repeat(s.byte_count())
+    n = fastc_http_percent_decode(s.bytes(), plus, out).to(int)
+    out[..n].to_str() catch s
 }
 
 # 201 Created, with where the new resource is.
@@ -877,26 +896,7 @@ fn file_under(dir: str, rest: str) -> Response {
     file("{dir.strip_suffix("/") catch dir}/{rest}")
 }
 
-fn content_type(path: str) -> str {
-    pieces = path.lower().split(".")
-    match pieces[pieces.count() - 1] {
-        "html" => "text/html; charset=utf-8"
-        "css" => "text/css; charset=utf-8"
-        "js" | "mjs" => "text/javascript; charset=utf-8"
-        "json" => "application/json"
-        "txt" => "text/plain; charset=utf-8"
-        "svg" => "image/svg+xml"
-        "png" => "image/png"
-        "jpg" | "jpeg" => "image/jpeg"
-        "gif" => "image/gif"
-        "webp" => "image/webp"
-        "ico" => "image/x-icon"
-        "wasm" => "application/wasm"
-        "pdf" => "application/pdf"
-        "woff2" => "font/woff2"
-        _ => "application/octet-stream"
-    }
-}
+fn content_type(path: str) -> str = fastc_http_content_type(path).to_str() catch "application/octet-stream"
 
 # Routes refusing unsafe requests (`POST`, `PUT`, `PATCH`, `DELETE`)
 # from other sites with 403, by `Sec-Fetch-Site`, or `Origin` against

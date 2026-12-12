@@ -1,0 +1,29 @@
+import std.http.{Request, Response, Route, Bearer, AuthError, get, text, through}
+
+type Db(name: str)
+type Viewer(name: str)
+type Other(name: str)
+type NewTask(title: str)
+
+fn makes_other(db: Db, token: Bearer) -> Other fails AuthError = Other(name: token.token)
+
+fn never_refuses(db: Db, token: Bearer) -> Viewer = Viewer(name: token.token)
+
+fn reads_body(db: Db, input: NewTask) -> Viewer fails AuthError = Viewer(name: input.title)
+
+fn takes_nothing() -> Viewer fails AuthError = Viewer(name: "?")
+
+fn me(v: Viewer) -> Response = text(200, v.name)
+
+fn mine(v: Viewer, id: int) -> Response fails AuthError = text(200, "{v.name} {id}")
+
+fn private() -> [Route[Viewer, AuthError]] = [get("/me", me)]
+
+fn main() {
+    a = private().through(makes_other)
+    b = private().through(never_refuses)
+    c = private().through(reads_body)
+    d = private().through(takes_nothing)
+    e = through([1, 2], makes_other)
+    f = get("/mine/{id}", mine)
+}

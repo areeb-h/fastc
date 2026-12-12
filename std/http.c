@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -609,4 +610,51 @@ static inline __attribute__((unused)) bool fastc_http_read_file(const char *path
     size_t got = n ? fread(buf, 1, n, f) : 0;
     fclose(f);
     return got == n;
+}
+
+static inline __attribute__((unused)) int fastc_http_hex_digit(unsigned char b) {
+    if (b >= '0' && b <= '9') return b - '0';
+    if (b >= 'a' && b <= 'f') return b - 'a' + 10;
+    if (b >= 'A' && b <= 'F') return b - 'A' + 10;
+    return -1;
+}
+
+/* `%2F` and the rest of `s` decoded into `out`, and `+` as a space when
+ * `plus`; a `%` not followed by two hex digits stays as it is. Returns the
+ * decoded length, which is at most `n`. */
+static inline __attribute__((unused)) int64_t fastc_http_percent_decode(const void *s, size_t n, bool plus, void *out, size_t out_n) {
+    const unsigned char *in = s;
+    unsigned char *o = out;
+    size_t k = 0;
+    for (size_t i = 0; i < n && k < out_n; k++) {
+        int hi = i + 2 < n ? fastc_http_hex_digit(in[i + 1]) : -1;
+        int lo = i + 2 < n ? fastc_http_hex_digit(in[i + 2]) : -1;
+        if (in[i] == '%' && hi >= 0 && lo >= 0) {
+            o[k] = (unsigned char)(hi * 16 + lo);
+            i += 3;
+        } else {
+            o[k] = plus && in[i] == '+' ? ' ' : in[i];
+            i += 1;
+        }
+    }
+    return (int64_t)k;
+}
+
+/* The media type a file is served with, by the extension of `path`. */
+static inline __attribute__((unused)) const char *fastc_http_content_type(const char *path) {
+    static const char *const types[][2] = {
+        {"html", "text/html; charset=utf-8"}, {"css", "text/css; charset=utf-8"},
+        {"js", "text/javascript; charset=utf-8"}, {"mjs", "text/javascript; charset=utf-8"},
+        {"json", "application/json"}, {"txt", "text/plain; charset=utf-8"},
+        {"svg", "image/svg+xml"}, {"png", "image/png"}, {"jpg", "image/jpeg"},
+        {"jpeg", "image/jpeg"}, {"gif", "image/gif"}, {"webp", "image/webp"},
+        {"ico", "image/x-icon"}, {"wasm", "application/wasm"}, {"pdf", "application/pdf"},
+        {"woff2", "font/woff2"},
+    };
+    const char *dot = strrchr(path, '.');
+    const char *ext = dot ? dot + 1 : path;
+    for (size_t i = 0; i < sizeof types / sizeof types[0]; i++) {
+        if (strcasecmp(ext, types[i][0]) == 0) return types[i][1];
+    }
+    return "application/octet-stream";
 }

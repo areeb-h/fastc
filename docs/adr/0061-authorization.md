@@ -1,6 +1,6 @@
 # ADR 0061 — Identity and authorization: who asks, and what they may see and do
 
-- **Status:** Accepted 2026-12-12. Slice 1 implemented, experimental.
+- **Status:** Accepted 2026-12-12. Slices 1 and 2 implemented, experimental.
 - **Date:** 2026-12-12
 - **Builds on:** ADR 0057 (routes, guards with `through`, cookies,
   `same_origin`), ADR 0058 (generics, error sets), ADR 0060 (views, its
@@ -98,12 +98,12 @@ type Viewer(db: Db, user: User, role: Role)
 fn signed_in(db: Db, session: Cookie) -> Viewer fails AuthError | SqlError {
     if let id = unsign(key(), session.value) {
         user = users.find(db, id.to_int() catch 0)?
-        return Viewer(db, user, user.role)
+        return Viewer(db: db, user: user, role: user.role)
     }
     fail Unauthorized
 }
 
-fn routes() -> [Route[Db, AuthError | SqlError]] = [
+fn routes() -> [Route[Db, SqlError]] = [
     auth.routes().mount("/auth"),
     tasks.routes().mount("/tasks").through(signed_in),
 ].flatten()
@@ -114,13 +114,20 @@ fn routes() -> [Route[Db, AuthError | SqlError]] = [
   0057 section 2a): `session: Cookie`, `authorization: Header`, or the
   new `token: Bearer`, which reads `Authorization: Bearer …`. The
   compiler checks a `through(guard)` call as it checks `get(…)`, and
-  writes its adapter. A guard taking `(S, Request)` still works.
-- **`AuthError = Unauthorized | Forbidden(reason: str)`** in std.auth.
-  `handle` answers `Unauthorized` with 401 and a `WWW-Authenticate`
-  header naming the scheme the guard reads (`Bearer`, or `Cookie` for a
-  session), as RFC 9110 requires, and `Forbidden` with 403. Both are
-  problem responses. An app's `errors` function may still answer them
-  itself.
+  writes its adapter. A guard taking `(S, Request)` still works. A
+  guard's missing required credential is answered with 401, not 400. A
+  guard that can't fail refuses nothing, and is an error.
+- **`AuthError = Unauthorized | Forbidden(reason: str)`** in std.http,
+  beside `Bearer` and `through`. The adapter the compiler writes for a
+  guard or a handler answers it where it's raised: `Unauthorized` with
+  401 and a `WWW-Authenticate` header naming the scheme the guard reads
+  (`Bearer`, `Cookie name="session"` or `Header name="x-api-key"`), as
+  RFC 9110 requires, and `Forbidden` with 403, both problem responses.
+  Its other errors go on to the table's `errors` as before, so tables
+  and `errors` functions don't list `AuthError`. (Answering it in
+  `handle` was the first plan, but `handle` is generic over the error
+  set and can't pick one member out of it.) A guard passed as a
+  function value isn't checked, and its `AuthError` goes to `errors`.
 - **Handlers that need an identity take it as their state**, so serving
   one without the guard is a type error (already true by ADR 0057).
   Nothing marks routes public: a route outside `through` is public, and
@@ -138,18 +145,19 @@ fn can(v: Viewer, p: Permission) -> bool = match v.role {
 
 fn admin_routes() -> [Route[Viewer, SqlError]] = [get("/users", users.list), delete("/users/{id}", users.remove)]
 
-fn routes() -> [Route[Viewer, SqlError | AuthError]] = admin_routes().mount("/admin").allow(v => v.can(ManageUsers))
+fn routes() -> [Route[Viewer, SqlError]] = admin_routes().mount("/admin").allow(v => v.can(ManageUsers))
 ```
 
 - Roles and permissions are the app's sum types, and the mapping between
   them is a `match`, checked for exhaustiveness. Ownership, tenancy and
   attributes are more parameters: `fn can_edit(v: Viewer, t: Task) ->
   bool = t.owner == v.user.id or v.can(EditAny)`.
-- `allow(routes, rule: fn(S) -> bool) -> [Route[S, E | AuthError]]` in
-  std.http refuses requests whose identity fails the rule with 403
-  before the handler runs.
+- `allow(routes, rule: fn(S) -> bool) -> [Route[S, E]]` in std.http
+  refuses requests whose identity fails the rule with 403 before the
+  handler runs. The rules are kept on the route (`Route.rules`) and
+  checked by `handle`, or after the guard that makes the state.
 - A check that needs the resource stays in the handler, where the
-  resource is: `if not v.can_edit(task) { fail Forbidden("not yours") }`.
+  resource is: `if not v.can_edit(task) { fail Forbidden(reason: "not yours") }`.
   A policy that can only be enforced after a lookup is not hidden in a
   route attribute that can't see it.
 
@@ -228,9 +236,10 @@ type User(id: int, email: str, password_hash: Secret[str], role: Role)
 
 A route behind a guard carries the guard's scheme into its OpenAPI
 operation (ADR 0060 section 8): `Bearer` as an HTTP bearer scheme, a
-cookie as an API key in a cookie, with 401 and 403 responses. `through`
+cookie or header as an API key there, with 401 and 403 responses. `through`
 adds them at run time, so `openapi(routes)` describes the table as
-served, as it does for `mount`.
+served, as it does for `mount`. A handler failing with `AuthError` lists
+401 and 403 itself.
 
 ## Order of implementation
 
@@ -272,6 +281,24 @@ Slice 1, implemented 2026-12-12, experimental (`std_modules.auth` in
   runtime's opaque-type printing. Golden `auth`.
 - Golden `std_auth_fuzz`: 3000 edited signed values and 400 edited
   password hashes, each refused or unchanged. Golden `err_auth`.
+
+Slice 2, implemented 2026-12-12, experimental:
+
+- `crates/check/src/guard.rs`: a `through` call with a guard named is
+  checked as a route is, its parameters read by the rules of ADR 0057
+  section 2a (a body refused), and its adapter takes the route's `run`
+  and `allow` rules and passes the state on through `route_pass`. An
+  `AuthError` from a guard or handler is caught in the adapter, where its
+  members are known: returned as `denied`'s 401 or 403, the other
+  members raised again. The result is `[Route[S, E | F]]`, `F` the
+  guard's errors without `AuthError`.
+- std.http: `Bearer` (missing: 401), `AuthError`, `allow`, `Route`'s
+  `security` and `rules` fields, `openapi`'s `security`,
+  `securitySchemes` and 401 and 403 responses. Percent-decoding and
+  media types moved to std/http.c to keep std/http.fc under 1000 lines.
+- Golden `guards`: bearer and cookie guards, a guard failing with
+  another error, a handler and `allow` answering 403, the OpenAPI
+  document; under ASan and UBSan in its debug run. Golden `err_guards`.
 
 ## Consequences
 

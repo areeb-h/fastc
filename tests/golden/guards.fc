@@ -1,0 +1,86 @@
+import std.http.{Request, Response, Route, Bearer, Cookie, AuthError, get, delete, handle, problem, text, allow, openapi}
+
+type Db(name: str)
+type Missing(id: int)
+type Role = Member | Admin
+type Viewer(db: Db, name: str, role: Role)
+
+fn by_token(db: Db, token: Bearer) -> Viewer fails AuthError | Missing {
+    if token.token == "gone" {
+        fail Missing(id: 7)
+    }
+    if token.token != "ada" and token.token != "bob" {
+        fail Unauthorized
+    }
+    Viewer(db: db, name: token.token, role: if token.token == "ada" then Admin else Member)
+}
+
+fn by_session(db: Db, session: Cookie) -> Viewer fails AuthError {
+    if session.value != "s1" {
+        fail Forbidden(reason: "that session ended")
+    }
+    Viewer(db: db, name: "ada", role: Admin)
+}
+
+fn me(v: Viewer) -> Response = text(200, "{v.name} on {v.db.name}")
+
+fn remove(v: Viewer, id: int) fails AuthError | Missing {
+    if id == 0 {
+        fail Missing(id: 0)
+    }
+    if v.name != "ada" {
+        fail Forbidden(reason: "only ada removes")
+    }
+}
+
+fn admin(v: Viewer) -> bool = match v.role {
+    Admin => true
+    Member => false
+}
+
+fn private() -> [Route[Viewer, Missing]] = [get("/me", me), delete("/tasks/{id}", remove)]
+
+fn admins() -> [Route[Viewer, Missing]] = [get("/admin", me)]
+
+fn sessions() -> [Route[Viewer, Missing]] = [get("/session", me)]
+
+fn app() -> [Route[Db, Missing]] = [
+    private().through(by_token),
+    admins().allow(admin).through(by_token),
+    sessions().through(by_session),
+].flatten()
+
+# The routes `openapi` describes: a bearer token, a session cookie, and
+# a handler that refuses by itself.
+fn described() -> [Route[Db, Missing]] = [
+    admins().through(by_token),
+    sessions().through(by_session),
+    [delete("/tasks/{id}", remove)].through(by_session)
+].flatten()
+
+fn respond(e: Missing) -> Response = problem(404, "No task {e.id}")
+
+fn ask(method: str, path: str, headers: [(str, str)] = []) {
+    res = handle(app(), Db(name: "main"), respond, Request(method: method, path: path, query: "", headers: headers, body: []))
+    challenge = res.headers.find(it.0 == "www-authenticate") catch ("", "-")
+    body = res.body.to_str() catch "?"
+    print(method, path, res.status, challenge.1, if body == "" then "(empty)" else body)
+}
+
+fn main() {
+    ask("GET", "/me")
+    ask("GET", "/me", headers: [("authorization", "Bearer ada")])
+    ask("GET", "/me", headers: [("authorization", "bearer   bob ")])
+    ask("GET", "/me", headers: [("authorization", "Bearer eve")])
+    ask("GET", "/me", headers: [("authorization", "Basic abc")])
+    ask("GET", "/me", headers: [("authorization", "Bearer gone")])
+    ask("DELETE", "/tasks/3", headers: [("authorization", "Bearer bob")])
+    ask("DELETE", "/tasks/3", headers: [("authorization", "Bearer ada")])
+    ask("DELETE", "/tasks/0", headers: [("authorization", "Bearer ada")])
+    ask("GET", "/admin", headers: [("authorization", "Bearer bob")])
+    ask("GET", "/admin", headers: [("authorization", "Bearer ada")])
+    ask("GET", "/session")
+    ask("GET", "/session", headers: [("cookie", "session=s2")])
+    ask("GET", "/session", headers: [("cookie", "session=s1")])
+    print(openapi(described(), title: "Guards", version: "1"))
+}
