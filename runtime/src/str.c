@@ -1,6 +1,7 @@
-/* String operations from ADR 0010. Offsets are byte offsets; every result
- * is a new string, sized before it is allocated, except the compiler-internal
- * read-only slice-view helper. */
+/* String operations from ADR 0010. Offsets are byte offsets. A result that
+ * is a run of its input's bytes is a view of 64 bytes or more (ADR 0050)
+ * and a new string below; other results are new strings, sized before they
+ * are allocated. */
 #define _GNU_SOURCE /* memmem: linear-time search in glibc and musl */
 #include "fastc/rt.h"
 
@@ -27,6 +28,7 @@ static FcStr *str_alloc(usize len) {
     s->len = len;
     s->ptr = data;
     s->cap = len;
+    s->owner = NULL;
     return s;
 }
 
@@ -38,6 +40,24 @@ FcStr *fc_str_new(const char *bytes, usize len) {
     FcStr *s = str_alloc(len);
     if (len) memcpy(str_data(s), bytes, len);
     return s;
+}
+
+/* s's bytes from lo, n of them: s itself for all of it, a copy under 64
+ * bytes, and a view of s's root from 64. A borrowed view on the stack
+ * (fc_str_slice_view) is never given back, since it can't outlive its
+ * frame. */
+static FcStr *str_part(const FcStr *s, usize lo, usize n) {
+    bool on_stack = s->h.rc < 0 && s->owner;
+    if (lo == 0 && n == s->len && !on_stack) return fc_str_retain((FcStr *)s);
+    if (n < 64) return fc_str_new(s->ptr + lo, n);
+    FcStr *root = s->owner ? s->owner : (FcStr *)s;
+    FcStr *v = fc_alloc(fc_rt_al, sizeof(FcStr));
+    v->h.rc = 1;
+    v->len = n;
+    v->ptr = s->ptr + lo;
+    v->cap = 0;
+    v->owner = fc_str_retain(root);
+    return v;
 }
 
 /* ---------------------------------------------------------------- slices */
@@ -62,18 +82,20 @@ static usize cut(const FcStr *s, i64 i, const char *what, const char *f, int l) 
 FcStr fc_str_slice_view(const FcStr *s, i64 a, i64 b, const char *f, int l) {
     usize lo = cut(s, a, "start", f, l), hi = cut(s, b, "end", f, l);
     if (lo > hi) fc_panic(f, l, "slice start %zu is after its end %zu", lo, hi);
-    return (FcStr){ { -1 }, hi - lo, s->ptr + lo, 0 };
+    /* Borrowed: the owner isn't retained, but a view made from this one
+     * points at the real root, never at this header on the stack. */
+    return (FcStr){ { -1 }, hi - lo, s->ptr + lo, 0, s->owner ? s->owner : (FcStr *)s };
 }
 
 FcStr *fc_str_slice(const FcStr *s, i64 a, i64 b, const char *f, int l) {
     usize lo = cut(s, a, "start", f, l), hi = cut(s, b, "end", f, l);
     if (lo > hi) fc_panic(f, l, "slice start %zu is after its end %zu", lo, hi);
-    return fc_str_new(s->ptr + lo, hi - lo);
+    return str_part(s, lo, hi - lo);
 }
 
 FcStr *fc_str_slice_from(const FcStr *s, i64 a, const char *f, int l) {
     usize lo = cut(s, a, "start", f, l);
-    return fc_str_new(s->ptr + lo, s->len - lo);
+    return str_part(s, lo, s->len - lo);
 }
 
 /* ---------------------------------------------------------------- building */
@@ -84,11 +106,11 @@ void fc_str_push(FcStr **slot, const FcStr *x) {
     if (n == 0) return;
     if (n > SIZE_MAX / 2 - sizeof(FcStr) - len) fc_panic(FC_LOC, "string too large: %zu + %zu bytes", len, n);
     usize need = len + n;
-    if (s->h.rc != 1 || need > s->cap) {
+    if (s->h.rc != 1 || s->owner || need > s->cap) {
         /* Doubling keeps a loop of pushes linear. */
         usize cap = need > 2 * s->cap ? need : 2 * s->cap;
         if (cap < 15) cap = 15;
-        if (s->h.rc == 1 && x != s) {
+        if (s->h.rc == 1 && !s->owner && x != s) {
             s = fc_grow(fc_rt_al, s, sizeof(FcStr) + s->cap + 1, sizeof(FcStr) + cap + 1);
         } else {
             /* Shared, a literal, or pushing onto itself: copy, then let go. */
@@ -96,6 +118,7 @@ void fc_str_push(FcStr **slot, const FcStr *x) {
             memcpy(c + 1, s->ptr, len);
             memcpy((char *)(c + 1) + len, x->ptr, n);
             c->h.rc = 1;
+            c->owner = NULL;
             fc_str_release(s);
             s = c;
             x = NULL;
@@ -188,7 +211,7 @@ static FcStr *trimmed(const FcStr *s, bool start, bool end) {
     usize a = 0, b = s->len;
     while (start && a < b && is_space(s->ptr[a])) a++;
     while (end && b > a && is_space(s->ptr[b - 1])) b--;
-    return fc_str_new(s->ptr + a, b - a);
+    return str_part(s, a, b - a);
 }
 
 FcStr *fc_str_trim(const FcStr *s) {
@@ -272,8 +295,8 @@ bool fc_str_split_once(const FcStr *s, const FcStr *sep, FcStr **a, FcStr **b, c
     const char *hit = memmem(s->ptr, s->len, sep->ptr, sep->len);
     if (!hit) return false;
     usize at = (usize)(hit - s->ptr);
-    *a = fc_str_new(s->ptr, at);
-    *b = fc_str_new(hit + sep->len, s->len - at - sep->len);
+    *a = str_part(s, 0, at);
+    *b = str_part(s, at + sep->len, s->len - at - sep->len);
     return true;
 }
 
@@ -283,9 +306,9 @@ bool fc_str_split_once(const FcStr *s, const FcStr *sep, FcStr **a, FcStr **b, c
  * releasing the one before, and returns false when there are none left.
  * A `for` loop calls it directly; the array methods collect its pieces. */
 
-static bool give(FcStr **piece, const char *p, usize n) {
+static bool give(FcStr **piece, const FcStr *s, usize from, usize n) {
     fc_str_release(*piece);
-    *piece = fc_str_new(p, n);
+    *piece = str_part(s, from, n);
     return true;
 }
 
@@ -302,7 +325,7 @@ bool fc_str_next_split(const FcStr *s, const FcStr *sep, usize *at, FcStr **piec
     const char *hit = memmem(s->ptr + from, s->len - from, sep->ptr, sep->len);
     usize to = hit ? (usize)(hit - s->ptr) : s->len;
     *at = hit ? to + sep->len : s->len + 1;
-    return give(piece, s->ptr + from, to - from);
+    return give(piece, s, from, to - from);
 }
 
 bool fc_str_next_lines(const FcStr *s, usize *at, FcStr **piece) {
@@ -312,7 +335,7 @@ bool fc_str_next_lines(const FcStr *s, usize *at, FcStr **piece) {
     usize to = nl ? (usize)(nl - s->ptr) : s->len;
     *at = nl ? to + 1 : s->len;
     if (nl && to > from && s->ptr[to - 1] == '\r') to--;
-    return give(piece, s->ptr + from, to - from);
+    return give(piece, s, from, to - from);
 }
 
 bool fc_str_next_words(const FcStr *s, usize *at, FcStr **piece) {
@@ -322,7 +345,7 @@ bool fc_str_next_words(const FcStr *s, usize *at, FcStr **piece) {
     usize to = from;
     while (to < s->len && !is_space(s->ptr[to])) to++;
     *at = to;
-    return give(piece, s->ptr + from, to - from);
+    return give(piece, s, from, to - from);
 }
 
 bool fc_str_next_chars(const FcStr *s, usize *at, FcStr **piece) {
@@ -331,7 +354,7 @@ bool fc_str_next_chars(const FcStr *s, usize *at, FcStr **piece) {
     usize to = from + 1;
     while (to < s->len && is_cont(s->ptr[to])) to++;
     *at = to;
-    return give(piece, s->ptr + from, to - from);
+    return give(piece, s, from, to - from);
 }
 
 /* Moves each piece into a new [str]. */
@@ -396,6 +419,14 @@ FcArr *fc_cstr_bytes(const char *p, const char *f, int l) {
 i64 fc_utf8_invalid_at(const unsigned char *p, usize n) {
     usize i = 0;
     while (i < n) {
+        /* ASCII eight bytes at a time: most text is mostly ASCII. */
+        while (n - i >= 8) {
+            u64 w;
+            memcpy(&w, p + i, 8);
+            if (w & 0x8080808080808080ULL) break;
+            i += 8;
+        }
+        if (i >= n) break;
         unsigned char c = p[i];
         if (c < 0x80) {
             i++;
@@ -443,6 +474,13 @@ bool fc_str_to_float(const FcStr *s, f64 *out) {
         if (!digits) return false;
     }
     if (p != end) return false;
-    *out = strtod(s->ptr, NULL); /* s is NUL-terminated, and the C locale reads `.` */
+    /* strtod reads until it stops, and a view's bytes run on into its
+     * root's, so it parses a copy that ends at len. The C locale reads `.`. */
+    char small[64];
+    char *text = s->len < sizeof small ? small : fc_alloc(fc_rt_al, s->len + 1);
+    memcpy(text, s->ptr, s->len);
+    text[s->len] = '\0';
+    *out = strtod(text, NULL);
+    if (text != small) fc_free(fc_rt_al, text, s->len + 1);
     return true;
 }

@@ -1,0 +1,11 @@
+fn main() {
+    xs = [1, 2, 3]
+    print(xs[-1..])
+    mut ys = [1]
+    ys.append(2)
+    xs.append([4])
+    ys.extend([5])
+    ys.append()
+    [1].append([2])
+    ys.append(["a"])
+}

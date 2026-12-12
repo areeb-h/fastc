@@ -3,6 +3,7 @@
 //! and every statement knows its source line.
 
 use fastc_syntax::ast::FmtSpec;
+use fastc_syntax::diag::Span;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
@@ -31,8 +32,10 @@ pub enum Ty {
     /// A handle owning one C resource (ADR 0042): an index into
     /// `HProgram::handles`. Reference-counted; closed after its last use.
     Handle(TyRef),
-    /// `fn(A) -> R`: only ever a parameter's type (ADR 0007). Calls that
-    /// pass one are specialized, so it never reaches code generation.
+    /// `fn(A) -> R`. As a function's parameter, calls that pass one are
+    /// specialized (ADR 0007). Anywhere else it is a function value (ADR
+    /// 0008), lowered to a generated sum type before code generation, so
+    /// it never reaches it.
     Fn(Vec<Ty>, Box<Ty>),
     /// Produced after an error was already reported; suppresses cascades.
     /// Never reaches code generation and has no surface syntax.
@@ -105,7 +108,7 @@ impl Ty {
     /// end of its life.
     pub fn needs_drop(&self) -> bool {
         match self {
-            Ty::Str | Ty::Array(_) | Ty::Map(..) | Ty::Handle(_) => true,
+            Ty::Str | Ty::Array(_) | Ty::Map(..) | Ty::Handle(_) | Ty::Fn(..) => true,
             Ty::Record(r) | Ty::Sum(r) => r.drop,
             Ty::Opt(t) => t.needs_drop(),
             Ty::Errs(ts) | Ty::Tuple(ts) => ts.iter().any(|t| t.needs_drop()),
@@ -291,6 +294,9 @@ pub struct HType {
     pub sum: bool,
     pub variants: Vec<HVariant>,
     pub drop: bool,
+    /// Prints as its name alone: the sum type a function type is lowered
+    /// to (ADR 0008), whose variants are the program's lambdas.
+    pub opaque: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -324,9 +330,11 @@ pub struct HFn {
 }
 
 impl HFn {
-    /// Takes a function, so only its specialized copies are compiled.
+    /// Takes a function, so only its specialized copies are compiled. A
+    /// copy's own parameters may still be function values it captured
+    /// (ADR 0008), which are passed like any other value.
     pub fn is_generic(&self) -> bool {
-        self.params.iter().any(|&p| matches!(self.locals[p].ty, Ty::Fn(..)))
+        self.instance == 0 && self.params.iter().any(|&p| matches!(self.locals[p].ty, Ty::Fn(..)))
     }
 }
 
@@ -453,6 +461,10 @@ pub enum Builtin {
     /// `xs.repeat(n)`: xs's elements n times over, as for a buffer
     /// `[0].repeat(n)` that C fills (ADR 0042).
     ArrayRepeat,
+    /// `xs[a..b]` (ADR 0049): the array, then both bounds.
+    ArraySlice,
+    /// `xs[a..]`: the array and the start.
+    ArraySliceFrom,
     /// A map method (ADR 0013): the map, then the method's arguments.
     Map(MapOp),
     /// A string method or a slice (ADR 0010): the receiver, then the
@@ -482,6 +494,14 @@ pub enum Each {
     All,
     Find,
     SortBy,
+}
+
+/// Where a function value was made: its span and module, for diagnostics
+/// after checking.
+#[derive(Clone, Copy, Debug)]
+pub struct FnSite {
+    pub span: Span,
+    pub module: usize,
 }
 
 /// `x => body`, or a named function passed as one.
@@ -527,6 +547,10 @@ pub enum HExprKind {
     Lambda(Box<HLambda>),
     /// Calling a parameter of function type.
     CallParam(LocalId, Vec<HExpr>),
+    /// A lambda becoming a function value (ADR 0008), of type `Ty::Fn`.
+    MakeFn(Box<HLambda>, FnSite),
+    /// Calling a function value.
+    CallFn(Box<HExpr>, Vec<HExpr>),
     /// A lambda's body in place of a call: each local is bound to its
     /// argument, which it borrows, and then the body gives the value.
     Inline { binds: Vec<(LocalId, HExpr)>, body: Box<HExpr> },
@@ -535,6 +559,9 @@ pub enum HExprKind {
     Each { op: Each, arr: Box<HExpr>, init: Option<Box<HExpr>>, lambda: Box<HLambda> },
     Builtin(Builtin, Vec<HExpr>),
     Push(Place, Box<HExpr>),
+    /// `xs.append(ys)` (ADR 0049): every element of an array of the
+    /// place's own type.
+    Append(Place, Box<HExpr>),
     Pop(Place),
     /// `m.remove(k)`: the removed value, a `V?`.
     Remove(Place, Box<HExpr>),

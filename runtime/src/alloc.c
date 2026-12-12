@@ -97,7 +97,7 @@ static void *heap_fn(void *ctx, void *old, usize old_size, usize new_size) {
         free(old);
         return NULL;
     }
-    return realloc(old, new_size);
+    return old ? realloc(old, new_size) : malloc(new_size);
 }
 #else
 static void *heap_fn(void *ctx, void *old, usize old_size, usize new_size) {
@@ -106,7 +106,7 @@ static void *heap_fn(void *ctx, void *old, usize old_size, usize new_size) {
         free(old);
         return NULL;
     }
-    return realloc(old, new_size);
+    return old ? realloc(old, new_size) : malloc(new_size);
 }
 #endif
 

@@ -140,6 +140,13 @@ void fc_val_release(const FcType *t, const void *slot) {
 /* ---------------------------------------------------------------- strings */
 
 void fc_str_free(FcStr *s) {
+    if (s->owner) {
+        /* A view: the bytes are its root's. */
+        FcStr *root = s->owner;
+        fc_free(fc_rt_al, s, sizeof(FcStr));
+        fc_str_release(root);
+        return;
+    }
     fc_free(fc_rt_al, s, sizeof(FcStr) + s->cap + 1);
 }
 
@@ -163,37 +170,122 @@ i64 fc_str_count(const FcStr *s) {
 
 /* ---------------------------------------------------------------- arrays */
 
+/* Elements start this far into an array's block when they share it with
+ * the header. No fastc element type needs more than 8-byte alignment. */
+#define FC_ARR_INLINE_AT ((sizeof(FcArr) + 7) & ~(usize)7)
+/* Arrays created with at most this many bytes of elements take one
+ * allocation, not two. */
+#define FC_ARR_INLINE_MAX 1024
+
+static bool arr_inline(const FcArr *a) {
+    return a->room && a->data == (char *)a + FC_ARR_INLINE_AT;
+}
+
 FcArr *fc_arr_new(const FcType *et, usize cap) {
-    FcArr *a = fc_alloc(fc_rt_al, sizeof(FcArr));
+    usize bytes = cap ? fc_mul_size(cap, fc_type_size(et)) : 0;
+    usize room = bytes && bytes <= FC_ARR_INLINE_MAX ? bytes : 0;
+    FcArr *a = fc_alloc(fc_rt_al, FC_ARR_INLINE_AT + room);
+    memset(a, 0, sizeof *a);
     a->h.rc = 1;
     a->et = et;
-    if (cap) {
-        a->data = fc_grow(fc_rt_al, NULL, 0, fc_mul_size(cap, fc_type_size(et)));
+    a->room = room;
+    if (room) {
+        a->data = (char *)a + FC_ARR_INLINE_AT;
+        a->cap = cap;
+    } else if (cap) {
+        a->data = fc_grow(fc_rt_al, NULL, 0, bytes);
         a->cap = cap;
     }
     return a;
 }
 
+/* Resizes an array's element space to `cap` elements. Inline elements
+ * move to a block of their own; the header never moves. */
+static void arr_resize(FcArr *a, usize cap) {
+    usize es = fc_type_size(a->et), bytes = fc_mul_size(cap, es);
+    if (arr_inline(a)) {
+        void *p = fc_grow(fc_rt_al, NULL, 0, bytes);
+        memcpy(p, a->data, (a->len < cap ? a->len : cap) * es);
+        a->data = p;
+    } else {
+        a->data = fc_grow(fc_rt_al, a->data, a->cap * es, bytes);
+    }
+    a->cap = cap;
+}
+
 void fc_arr_free(FcArr *a) {
+    if (a->owner) {
+        /* A view: the elements are its root's. */
+        FcArr *root = a->owner;
+        fc_free(fc_rt_al, a, FC_ARR_INLINE_AT);
+        fc_arr_release(root);
+        return;
+    }
     usize es = fc_type_size(a->et);
     if (fc_type_drops(a->et))
         for (usize i = 0; i < a->len; i++) fc_val_release(a->et, (char *)a->data + i * es);
-    fc_free(fc_rt_al, a->data, a->cap * es);
-    fc_free(fc_rt_al, a, sizeof(FcArr));
+    if (!arr_inline(a)) fc_free(fc_rt_al, a->data, a->cap * es);
+    fc_free(fc_rt_al, a, FC_ARR_INLINE_AT + a->room);
+}
+
+/* A copy owning its elements, for an array that is shared or a view. */
+static FcArr *arr_copy(const FcArr *a, usize lo, usize n) {
+    usize es = fc_type_size(a->et);
+    FcArr *c = fc_arr_new(a->et, n);
+    if (n) memcpy(c->data, (const char *)a->data + lo * es, n * es);
+    c->len = n;
+    if (fc_type_drops(a->et))
+        for (usize i = 0; i < n; i++) fc_val_retain(c->et, (char *)c->data + i * es);
+    return c;
 }
 
 void fc_arr_unique_slow(FcArr **slot) {
     FcArr *a = *slot;
-    if (a->h.rc == 1) return;
-    usize es = fc_type_size(a->et);
-    FcArr *c = fc_arr_new(a->et, a->len);
-    if (a->len) memcpy(c->data, a->data, a->len * es);
-    c->len = a->len;
-    if (fc_type_drops(a->et))
-        for (usize i = 0; i < c->len; i++) fc_val_retain(c->et, (char *)c->data + i * es);
-    a->h.rc--;
-    *slot = c;
+    if (a->h.rc == 1 && !a->owner) return;
+    *slot = arr_copy(a, 0, a->len);
+    fc_arr_release(a);
     FC_OWN_COUNT(array_clones);
+}
+
+FcArr *fc_arr_slice(FcArr *a, i64 lo, i64 hi, const char *f, int l) {
+    if (lo < 0 || lo > hi || (u64)hi > a->len)
+        fc_panic(f, l, "slice %lld..%lld out of bounds (count %zu)", (long long)lo, (long long)hi, a->len);
+    if (lo == 0 && (usize)hi == a->len) return fc_arr_retain(a); /* the same value */
+    usize n = (usize)(hi - lo), es = fc_type_size(a->et);
+    if (n * es < 64) return arr_copy(a, (usize)lo, n);
+    FcArr *root = a->owner ? a->owner : a;
+    FcArr *v = fc_alloc(fc_rt_al, FC_ARR_INLINE_AT);
+    memset(v, 0, sizeof *v);
+    v->h.rc = 1;
+    v->et = a->et;
+    v->data = (char *)a->data + (usize)lo * es;
+    v->len = v->cap = n;
+    v->owner = fc_arr_retain(root);
+    return v;
+}
+
+FcArr *fc_arr_slice_from(FcArr *a, i64 lo, const char *f, int l) {
+    return fc_arr_slice(a, lo, (i64)a->len, f, l);
+}
+
+void fc_arr_append(FcArr **slot, const FcArr *xs) {
+    usize n = xs->len;
+    if (n == 0) return;
+    FcArr *keep = fc_arr_retain((FcArr *)xs); /* xs may be *slot itself */
+    fc_arr_unique(slot);
+    FcArr *a = *slot;
+    usize es = fc_type_size(a->et);
+    if (n > SIZE_MAX - a->len) fc_panic(__FILE__, __LINE__, "array size overflow");
+    if (a->len + n > a->cap) {
+        usize cap = a->cap ? a->cap : 4;
+        while (cap < a->len + n) cap = fc_mul_size(cap, 2);
+        arr_resize(a, cap);
+    }
+    memcpy((char *)a->data + a->len * es, keep->data, n * es);
+    if (fc_type_drops(a->et))
+        for (usize i = 0; i < n; i++) fc_val_retain(a->et, (char *)a->data + (a->len + i) * es);
+    a->len += n;
+    fc_arr_release(keep);
 }
 
 void fc_bounds_panic(const FcArr *a, i64 index, const char *f, int l) {
@@ -204,11 +296,7 @@ void fc_arr_push(FcArr **slot, const void *owned_elem) {
     fc_arr_unique(slot);
     FcArr *a = *slot;
     usize es = fc_type_size(a->et);
-    if (a->len == a->cap) {
-        usize cap = a->cap ? fc_mul_size(a->cap, 2) : 4;
-        a->data = fc_grow(fc_rt_al, a->data, a->cap * es, fc_mul_size(cap, es));
-        a->cap = cap;
-    }
+    if (a->len == a->cap) arr_resize(a, a->cap ? fc_mul_size(a->cap, 2) : 4);
     memcpy((char *)a->data + a->len * es, owned_elem, es);
     a->len++;
 }
@@ -221,11 +309,10 @@ void fc_arr_reserve_range(FcArr **slot, i64 start, i64 end, bool inclusive) {
     if (inclusive && ++n == 0) return;
     FcArr *a = *slot;
     usize es = fc_type_size(a->et);
-    if (a->h.rc != 1 || n > SIZE_MAX - a->len) return;
+    if (a->h.rc != 1 || a->owner || n > SIZE_MAX - a->len) return;
     usize cap = a->len + (usize)n;
     if (cap <= a->cap || cap > SIZE_MAX / es || cap > (usize)134217728 / es) return;
-    a->data = fc_grow(fc_rt_al, a->data, a->cap * es, cap * es);
-    a->cap = cap;
+    arr_resize(a, cap);
 }
 
 /* Allocation-free periodic reduction. Failure leaves the accumulator unchanged. */
@@ -299,10 +386,7 @@ void fc_arr_append_false(FcArr **slot, i64 start, i64 end, bool inclusive) {
     FcArr *a = *slot;
     if (n > SIZE_MAX - a->len) fc_panic(__FILE__, __LINE__, "array size overflow");
     usize len = a->len + (usize)n;
-    if (len > a->cap) {
-        a->data = fc_grow(fc_rt_al, a->data, a->cap * sizeof(bool), fc_mul_size(len, sizeof(bool)));
-        a->cap = len;
-    }
+    if (len > a->cap) arr_resize(a, len);
     memset((bool *)a->data + a->len, 0, (usize)n * sizeof(bool));
     a->len = len;
 }
@@ -396,7 +480,14 @@ FcArr *fc_arr_repeat(const FcArr *a, i64 n, const char *f, int l) {
     if (a->len && (u64)n > (SIZE_MAX / es) / a->len) fc_panic(f, l, "repeat(%lld): the array would be too large", (long long)n);
     usize k = a->len * (usize)n;
     FcArr *r = fc_arr_new(a->et, k);
-    for (usize i = 0; i < (usize)n && a->len; i++) memcpy((char *)r->data + i * a->len * es, a->data, a->len * es);
+    /* One copy, then the filled part doubles: log2(n) copies, not n. */
+    usize total = k * es, done = k ? a->len * es : 0;
+    if (done) memcpy(r->data, a->data, done);
+    while (done < total) {
+        usize step = done < total - done ? done : total - done;
+        memcpy((char *)r->data + done, r->data, step);
+        done += step;
+    }
     r->len = k;
     if (fc_type_drops(a->et))
         for (usize i = 0; i < k; i++) fc_val_retain(a->et, (char *)r->data + i * es);

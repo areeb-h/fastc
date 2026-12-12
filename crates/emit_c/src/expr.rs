@@ -149,7 +149,9 @@ impl Gen<'_> {
             HExprKind::Inline { binds, body } => self.inline(binds, body),
             HExprKind::Each { op, arr, init, lambda } => self.each(*op, arr, init.as_deref(), lambda, &e.ty),
             HExprKind::Lambda(_) | HExprKind::CallParam(..) => unreachable!("specialized before code generation"),
+            HExprKind::MakeFn(..) | HExprKind::CallFn(..) => unreachable!("lowered to sum types before code generation"),
             HExprKind::Push(place, x) => self.place_push(place, x),
+            HExprKind::Append(place, xs) => self.place_append(place, xs),
             HExprKind::Pop(place) => self.place_pop(place, &e.ty),
             HExprKind::Remove(place, key) => self.place_remove(place, key, &e.ty),
             HExprKind::Map(entries) => self.map_value(&e.ty, entries),
@@ -290,6 +292,18 @@ impl Gen<'_> {
         if let Builtin::Map(op) = b {
             return self.map_op(op, args, ty);
         }
+        if let Builtin::ArraySlice | Builtin::ArraySliceFrom = b {
+            let a = self.expr(&args[0]);
+            let lo = self.expr(&args[1]);
+            let call = match args.get(2) {
+                Some(hi) => {
+                    let hi = self.expr(hi);
+                    format!("fc_arr_slice({}, {}, {}, FC_LOC)", a.c, lo.c, hi.c)
+                }
+                None => format!("fc_arr_slice_from({}, {}, FC_LOC)", a.c, lo.c),
+            };
+            return self.materialize(ty, call, true);
+        }
         if let Builtin::Take | Builtin::ArrayRepeat = b {
             let a = self.expr(&args[0]);
             let n = self.expr(&args[1]);
@@ -328,7 +342,8 @@ impl Gen<'_> {
             Builtin::Ceil => format!("ceil({x})"),
             Builtin::Floor => format!("floor({x})"),
             Builtin::Round => format!("round({x})"),
-            Builtin::Print | Builtin::Enumerate | Builtin::Text(_) | Builtin::Map(_) | Builtin::Take | Builtin::ArrayRepeat => unreachable!(),
+            Builtin::Print | Builtin::Enumerate | Builtin::Text(_) | Builtin::Map(_) | Builtin::Take | Builtin::ArrayRepeat
+            | Builtin::ArraySlice | Builtin::ArraySliceFrom => unreachable!(),
         };
         V::plain(c)
     }

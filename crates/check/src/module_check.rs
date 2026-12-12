@@ -180,8 +180,14 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         }
         match specialize::run(fns) {
             Ok(result) => {
-                let program = HProgram { fns: result, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links,
+                let mut program = HProgram { fns: result, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links,
                     shims: graph.modules.iter().filter_map(|m| fastc_syntax::std_library::std_shim(&m.path)).collect() };
+                if let Err(refused) = defunc::run(&mut program) {
+                    return Err(refused.into_iter().map(|r| ModuleDiagnostic {
+                        module: r.site.module,
+                        diagnostic: Diagnostic::new(r.site.span, r.message).help(r.help),
+                    }).collect());
+                }
                 let mut sync = vec![false; program.fns.len()];
                 for (i, (_, f)) in declarations.iter().enumerate() { sync[i] = f.synchronous; }
                 if !sync.iter().any(|&contract| contract) { return Ok(program); }
@@ -219,7 +225,8 @@ fn module_scopes(graph: &LoadedGraph, tables: &[module_symbols::ModuleSymbols], 
         for (alias, binding) in &table.imports {
             let module_symbols::Binding::Module(target) = binding else { continue };
             let target_table = &tables[*target];
-            let mut scope = ModuleScope { path: paths[*target].clone(), ..ModuleScope::default() };
+            let file = fastc_syntax::packages::source_name(&paths[*target], &graph.modules[*target].path);
+            let mut scope = ModuleScope { path: paths[*target].clone(), file, ..ModuleScope::default() };
             for (name, id) in &target_table.exports {
                 let idx = indices.index(*id).ok_or_else(||
                     error(module, Span::default(), "invalid exported definition identity"))?;

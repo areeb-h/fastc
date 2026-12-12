@@ -2,8 +2,8 @@
 # first release (ADR 0043).
 
 extern "sqlite3.h" link "sqlite3" {
-    type Conn = ptr sqlite3 drop sqlite3_close_v2
-    type Stmt = ptr sqlite3_stmt drop sqlite3_finalize
+    type Conn = ptr sqlite3 drop fastc_sqlite_close
+    type Stmt = ptr sqlite3_stmt drop fastc_sqlite_release
     const SQLITE_OK: c_int
     const SQLITE_ROW: c_int
     const SQLITE_DONE: c_int
@@ -32,7 +32,7 @@ extern "sqlite3.h" link "sqlite3" {
     fn sqlite3_column_double(stmt: Stmt, col: c_int) -> c_double
     fn sqlite3_column_bytes(stmt: Stmt, col: c_int) -> c_int
     fn fastc_sqlite_exec(db: Conn, sql: cstr) -> c_int
-    fn fastc_sqlite_prepare(db: Conn, sql: cstr, stmt: out Stmt?) -> c_int
+    fn fastc_sqlite_prepare_cached(db: Conn, sql: cstr, stmt: out Stmt?) -> c_int
     fn fastc_sqlite_bind_text(stmt: Stmt, i: c_int, v: [byte]) -> c_int
     fn fastc_sqlite_bind_blob(stmt: Stmt, i: c_int, v: [byte]) -> c_int
     fn fastc_sqlite_bind_int(stmt: Stmt, i: c_int, v: i64) -> c_int
@@ -90,9 +90,10 @@ export fn exec(db: Db, sql: str) fails SqlError {
     }
 }
 
-# One statement with its `?` parameters bound.
+# One statement with its `?` parameters bound, borrowed from the
+# connection's cache of prepared statements until it is dropped.
 fn prepare(db: Db, sql: str, params: [Value]) -> Stmt fails SqlError {
-    (code, stmt) = fastc_sqlite_prepare(db.conn, sql)
+    (code, stmt) = fastc_sqlite_prepare_cached(db.conn, sql)
     if code == -1 {
         fail Other(code: SQLITE_MISUSE.to(int), message: "run and query take one statement; use exec for several")
     }

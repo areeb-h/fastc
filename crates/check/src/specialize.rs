@@ -18,12 +18,12 @@ use crate::visit::by_ref;
 /// locals it reads from outside are numbered `0..reads`, and the ones it
 /// declares follow.
 #[derive(Clone)]
-struct Bound {
-    lambda: HLambda,
-    locals: Vec<Local>,
-    reads: usize,
+pub(crate) struct Bound {
+    pub(crate) lambda: HLambda,
+    pub(crate) locals: Vec<Local>,
+    pub(crate) reads: usize,
     /// Equal for equal functions: what a copy is made for.
-    key: String,
+    pub(crate) key: String,
 }
 
 /// What a parameter of function type is in the copy being compiled: the
@@ -187,7 +187,7 @@ impl Spec {
 
 /// `l`, a lambda in a function with `locals`, as a Bound, with the locals
 /// it reads from outside.
-fn bind(l: &HLambda, locals: &[Local]) -> (Bound, Vec<LocalId>) {
+pub(crate) fn bind(l: &HLambda, locals: &[Local]) -> (Bound, Vec<LocalId>) {
     let mut own = l.params.clone();
     let mut used: Vec<LocalId> = Vec::new();
     by_ref::walk_expr(&l.body, &mut |n| match n {
@@ -196,7 +196,7 @@ fn bind(l: &HLambda, locals: &[Local]) -> (Bound, Vec<LocalId>) {
             HExprKind::Catch { bind: Some(b), .. } => own.push(*b),
             HExprKind::Match { arms, .. } => arms.iter().for_each(|a| pat_binds(&a.pat, &mut own)),
             HExprKind::Inline { binds, .. } => own.extend(binds.iter().map(|(id, _)| *id)),
-            HExprKind::Lambda(m) | HExprKind::Each { lambda: m, .. } => own.extend(&m.params),
+            HExprKind::Lambda(m) | HExprKind::MakeFn(m, _) | HExprKind::Each { lambda: m, .. } => own.extend(&m.params),
             _ => {}
         },
         by_ref::Node::Stmt(s) => match &s.kind {
@@ -237,15 +237,15 @@ fn pat_binds(p: &HPat, out: &mut Vec<LocalId>) {
 }
 
 /// Renumbers every local `e` mentions.
-fn remap(e: &mut HExpr, map: &dyn Fn(LocalId) -> LocalId) {
+pub(crate) fn remap(e: &mut HExpr, map: &dyn Fn(LocalId) -> LocalId) {
     walk_expr(e, &mut |n| match n {
         NodeMut::Expr(x) => match &mut x.kind {
             HExprKind::Local(id) | HExprKind::CallParam(id, _) => *id = map(*id),
-            HExprKind::Push(p, _) | HExprKind::Pop(p) | HExprKind::Remove(p, _) => p.local = map(p.local),
+            HExprKind::Push(p, _) | HExprKind::Append(p, _) | HExprKind::Pop(p) | HExprKind::Remove(p, _) => p.local = map(p.local),
             HExprKind::Catch { bind: Some(b), .. } => *b = map(*b),
             HExprKind::Match { arms, .. } => arms.iter_mut().for_each(|a| remap_pat(&mut a.pat, map)),
             HExprKind::Inline { binds, .. } => binds.iter_mut().for_each(|(id, _)| *id = map(*id)),
-            HExprKind::Lambda(l) | HExprKind::Each { lambda: l, .. } => l.params.iter_mut().for_each(|p| *p = map(*p)),
+            HExprKind::Lambda(l) | HExprKind::MakeFn(l, _) | HExprKind::Each { lambda: l, .. } => l.params.iter_mut().for_each(|p| *p = map(*p)),
             _ => {}
         },
         NodeMut::Stmt(s) => match &mut s.kind {

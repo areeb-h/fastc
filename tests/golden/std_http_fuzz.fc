@@ -1,0 +1,86 @@
+# std.http's parser fed mutated requests (ADR 0004's never-crash oracle).
+# A crash, a panic or a read past the input fails the run; each Complete
+# must use between 1 and all of the input, and parse the same again from
+# exactly the bytes it used.
+import std.http.{Parsed, parse}
+
+fn next(x: int) -> int = (x * 1103515245 + 12345) % 2147483648
+
+# One random edit of `data`, chosen by `r`.
+fn mutate(data: [byte], r: int) -> [byte] {
+    n = data.count()
+    at = (r // 8) % (n + 1)
+    pick = (r // 65536) % 256
+    kind = r % 8
+    if kind == 0 and n > 0 {
+        return data[..at]
+    }
+    mut out: [byte] = []
+    for (i, b) in data.enumerate() {
+        if i == at {
+            if kind == 1 {
+                out.push(pick.to(byte))
+            } else if kind == 2 {
+                out.push(13)
+                out.push(10)
+            } else if kind == 3 {
+                out.push(58)
+            } else if kind == 4 {
+                out.push(b)
+                out.push(b)
+            }
+        }
+        if not (i == at and (kind == 5 or kind == 6)) {
+            out.push(b)
+        }
+    }
+    if kind == 7 {
+        out.append(data[..at])
+    }
+    out
+}
+
+fn main() {
+    seeds = [
+        "GET /a?b=c HTTP/1.1\r\nHost: x\r\nAccept: */*\r\n\r\n",
+        "POST /todos HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: 17\r\n\r\n{{\"title\": \"milk\"}}",
+        "PUT /todos/1 HTTP/1.0\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nokGET / HTTP/1.1\r\n\r\n",
+        "\r\nDELETE /todos/1 HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
+    ]
+    mut r = 7
+    mut complete = 0
+    mut incomplete = 0
+    mut invalid: {int: int} = {}
+    mut problems = 0
+    for round in 0..3000 {
+        r = next(r)
+        mut data = seeds[round % seeds.count()].bytes()
+        # Several edits stacked on one another reach deeper states.
+        for _ in 0..1 + r % 4 {
+            r = next(r)
+            data = mutate(data, r)
+        }
+        match parse(data) {
+            Complete(request, used) => {
+                complete += 1
+                if used < 1 or used > data.count() {
+                    problems += 1
+                }
+                again = parse(data[..used])
+                if again != Complete(request: request, used: used) {
+                    problems += 1
+                    print("not stable: {data}")
+                }
+            }
+            Incomplete => {
+                incomplete += 1
+            }
+            Invalid(status) => {
+                invalid[status] = (invalid.get(status) catch 0) + 1
+            }
+        }
+    }
+    print("complete", complete, "incomplete", incomplete)
+    print("invalid", invalid.pairs().sort_by(it.0))
+    print("problems", problems)
+}

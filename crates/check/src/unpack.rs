@@ -175,7 +175,7 @@ impl Checker<'_> {
     /// A local the program can't name: it isn't in any scope.
     pub(crate) fn hidden(&mut self, cx: &mut FnCx, name: &str, ty: Ty) -> LocalId {
         let id = cx.locals.len();
-        cx.locals.push(LocalInfo { name: name.to_string(), ty, kind: LocalKind::Var, mutable: false, used: true, span: Span::new(0, 0) });
+        cx.locals.push(LocalInfo { name: name.to_string(), ty, kind: LocalKind::Var, mutable: false, used: true, span: Span::new(0, 0), field: None });
         id
     }
 }

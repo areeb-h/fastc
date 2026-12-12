@@ -1,0 +1,59 @@
+# String views (ADR 0050). Slices and pieces of 64 bytes or more share
+# their source's bytes and copy before a change; shorter ones copy at
+# once. Both behave as values.
+extern "string.h" {
+    fn strlen(s: cstr) -> size_t
+}
+
+fn c_len(s: str) -> int = strlen(s).wrap(int)
+
+fn tail(s: str, from: int) -> str = s[from..]
+
+fn main() {
+    line = "ab".repeat(50)
+
+    # A view: changing it leaves the source alone.
+    mut view = line[10..90]
+    view.push("!")
+    print(view.byte_count(), line.byte_count(), view.ends_with("b!"), line.ends_with("b"))
+
+    # A copy: the same.
+    mut small = line[0..3]
+    small.push("?")
+    print(small, line[0..3])
+
+    # Changing the source leaves a view alone.
+    mut source = "x".repeat(80)
+    kept = source[0..70]
+    source.push("y")
+    print(kept.byte_count(), source.byte_count(), kept.ends_with("x"))
+
+    # A view outlives the string it came from, and slices of it work.
+    rest = tail("0123456789".repeat(10), 30)
+    print(rest.byte_count(), rest[0..5], line[5..95][10..20])
+
+    # Trimming, splitting and lines give views of 64 bytes or more.
+    padded = "  {line}  "
+    print(padded.trim() == line, padded.trim_start().byte_count(), padded.trim_end().byte_count())
+    right = "cd".repeat(40)
+    (key, value) = "{line}={right}".split_once("=") catch ("", "")
+    print(key == line, value == right)
+    parts = "{line},{right},z".split(",")
+    print(parts.count(), parts[1] == right, parts[2])
+    for row in "{line}\r\n{right}\nshort".lines() {
+        print(row.byte_count())
+    }
+    words = "{line} {right} w".words()
+    print(words[0] == line, words[2])
+
+    # A number cut from a longer one reads only its own bytes.
+    pad = " ".repeat(70)
+    exp = "1.5e5{pad}"
+    print(exp[0..3].to_float() catch 0.0, exp.trim().to_float() catch 0.0)
+    zeros = "0".repeat(70)
+    long = "2.5{zeros}e1"
+    print(long[0..73].to_float() catch 0.0)
+
+    # Views passed to C: one ending at its source's end, one before.
+    print(c_len(line[30..]), c_len(line[0..70]), c_len(view))
+}

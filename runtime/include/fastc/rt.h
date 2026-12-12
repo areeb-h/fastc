@@ -70,6 +70,7 @@ typedef struct FcType {
     usize nvariants;           /* FC_T_SUM: indexed by the tag */
     const FcVariant *variants;
     bool drop;                 /* has reference-counted parts */
+    bool opaque;               /* FC_T_SUM: prints as its name alone (a function value) */
 } FcType;
 
 /* Offsets are from the start of the whole value, also for a variant's fields. */
@@ -92,18 +93,27 @@ extern const FcType fc_t_i8, fc_t_i16, fc_t_i32, fc_t_byte, fc_t_u16, fc_t_u32, 
 
 typedef struct { i64 rc; } FcObj; /* rc < 0: immortal */
 
-typedef struct {
+typedef struct FcStr {
     FcObj h;
     usize len;
-    const char *ptr; /* heap strings: bytes follow this header, NUL-terminated */
-    usize cap;       /* heap strings: room for this many bytes before the NUL */
+    const char *ptr;     /* heap strings: bytes follow this header, NUL-terminated */
+    usize cap;           /* heap strings: room for this many bytes before the NUL;
+                          * 0 for a view */
+    struct FcStr *owner; /* a view's root (ADR 0050), which keeps the bytes ptr
+                          * points into; NULL for a string owning its bytes */
 } FcStr;
 
-typedef struct {
+typedef struct FcArr {
     FcObj h;
     const FcType *et;
     usize len, cap;
     void *data;
+    usize room;          /* bytes of element space allocated with the header;
+                          * data points there until the array outgrows it */
+    struct FcArr *owner; /* a slice's root (ADR 0049): data points into the
+                          * root's elements, which the root keeps. A view's
+                          * cap equals its len, so paths that check for room
+                          * decline it; NULL for an array owning its data */
 } FcArr;
 
 /* ---------------------------------------------------------------- lifecycle */
@@ -439,7 +449,7 @@ FcArr *fc_arr_new(const FcType *et, usize cap);
 void   fc_arr_free(FcArr *a);
 void   fc_arr_unique_slow(FcArr **slot);
 static inline void fc_arr_unique(FcArr **slot) {       /* copy-on-write */
-    if ((*slot)->h.rc != 1) fc_arr_unique_slow(slot);
+    if ((*slot)->h.rc != 1 || (*slot)->owner) fc_arr_unique_slow(slot);
 }
 __attribute__((noreturn, cold)) void fc_bounds_panic(const FcArr *a, i64 index, const char *f, int l);
 /* Resolves a (possibly from-end) index to a checked position. */
@@ -462,6 +472,13 @@ void   fc_arr_append_false(FcArr **slot, i64 start, i64 end, bool inclusive);
 void   fc_arr_pop(FcArr **slot, void *out, const char *f, int l);
 bool   fc_arr_eq(const FcArr *a, const FcArr *b);
 FcArr *fc_arr_take(const FcArr *a, i64 n, const char *f, int l); /* the first n, or all if fewer */
+/* a[lo..hi] (ADR 0049): a view sharing a's elements from 64 bytes, a copy
+ * below. Panics unless 0 <= lo <= hi <= count. */
+FcArr *fc_arr_slice(FcArr *a, i64 lo, i64 hi, const char *f, int l);
+FcArr *fc_arr_slice_from(FcArr *a, i64 lo, const char *f, int l); /* a[lo..] */
+/* Adds xs's elements to *slot, in place when it is unshared and owns its
+ * elements. */
+void   fc_arr_append(FcArr **slot, const FcArr *xs);
 FcArr *fc_arr_repeat(const FcArr *a, i64 n, const char *f, int l); /* a's elements n times over */
 i64    fc_arr_sum_int(const FcArr *a, const char *f, int l);
 f64    fc_arr_sum_float(const FcArr *a);

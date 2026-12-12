@@ -155,6 +155,16 @@ impl Gen<'_> {
         V::plain("/* nothing */")
     }
 
+    /// `xs.append(ys)`: ys stays borrowed, as the runtime retains what it
+    /// copies.
+    pub(crate) fn place_append(&mut self, place: &Place, xs: &HExpr) -> V {
+        let idx = self.place_indices(place);
+        let v = self.expr(xs);
+        let (lv, _) = self.place_walk(place, &idx);
+        self.line(format!("fc_arr_append(&({lv}), {});", v.c));
+        V::plain("/* nothing */")
+    }
+
     /// The type of the value a place names, without emitting anything.
     fn place_ty(&self, place: &Place) -> Ty {
         let mut ty = self.local_tys[place.local].clone();

@@ -1,0 +1,220 @@
+# ADR 0046 — `std.http`: an HTTP/1.1 server
+
+- **Status:** Accepted 2026-12-12. Implemented 2026-12-12, experimental:
+  see Implementation status.
+- **Date:** 2026-12-12
+
+## Context
+
+Phase 6's `examples/todo-api` serves CRUD over HTTP. ADR 0004 puts the
+HTTP layer in fastc source on top of `std.net` (ADR 0044), with a parser
+fuzzed against a never-crash oracle. `std.net` and `std.sqlite` (ADR
+0045) are implemented.
+
+The language shapes the API:
+
+- Functions can be passed to a function, but not stored or returned (ADR
+  0007). ADR 0008, which would allow storing them, is proposed, not
+  accepted. The route-table design in `docs/language/http-application.md`
+  needs stored handlers, so it can't be built yet.
+- Lambdas read the variables around them, so a handler can reach a
+  database: `serve(l, req => app(db, req))`. A lambda can't use `?`.
+- Values can't be changed through a parameter, so a server's connection
+  state can only live inside the function running the loop.
+- fastc has no clock and no threads a std module can use.
+
+Phase 6's exit checks include a fuzzed parser and a slowloris client that
+can't stop other connections.
+
+## Decision
+
+### Exports
+
+```
+export type Request(method: str, path: str, query: str,
+                    headers: [(str, str)], body: [byte])
+export type Response(status: int, headers: [(str, str)], body: [byte])
+
+export type Parsed = Complete(request: Request, used: int) | Incomplete
+                   | Invalid(status: int)
+
+export fn header(r: Request, name: str) -> str?
+export fn text(status: int, body: str) -> Response
+export fn json(status: int, body: str) -> Response
+export fn parse(data: [byte]) -> Parsed
+
+export fn serve(l: Listener, handler: fn(Request) -> Response) fails NetError
+export fn serve_count(l: Listener, count: int, handler: fn(Request) -> Response) fails NetError
+```
+
+### Requests
+
+- **`parse`** reads one request from the front of `data`. `Complete`
+  carries the request and how many bytes it used, `Incomplete` asks for
+  more bytes, and `Invalid` gives the status to answer with. The server
+  uses it, and it is exported so it can be tested and fuzzed directly.
+- **`method`** is case-sensitive, as sent. `path` is the target up to `?`
+  and `query` what follows it, both raw: percent-decoding is `std.url`'s
+  (SL8). Only origin-form targets (`/…`) are accepted.
+- **Header names are lowercased**, values have surrounding spaces and tabs
+  removed, and order is kept. `header(r, name)` finds the first one,
+  ignoring case.
+- **Framing is strict** (RFC 9112):
+  - Lines end in CRLF. A bare LF, obsolete line folding, a space before a
+    header's colon, or a request line that isn't `METHOD target
+    HTTP/1.1` or `HTTP/1.0` gives 400.
+  - A body is read only from `Content-Length`. `Transfer-Encoding` gives
+    501, so chunked request bodies aren't supported in v1. Both headers
+    together, two different `Content-Length` values, or one that isn't
+    digits give 400.
+- **Limits are fixed:** the request line and headers fit in 16 KiB (431
+  otherwise), with at most 100 headers (431). A body is at most 1 MiB
+  (413). These become settings when a workload needs it.
+
+### Responses
+
+- **The server adds** `Content-Length`, a `Date` header, and
+  `Connection: close` when it is closing. A handler's own headers come
+  first and are sent as given. A header value holding CR or LF is a bug,
+  and panics.
+- `text` sets `content-type: text/plain; charset=utf-8`. `json` sets
+  `content-type: application/json` around a body the caller has already
+  written as JSON. Encoding and decoding JSON is `std.json`'s, with its
+  own ADR.
+- **HEAD** gets the headers its GET would get, with the body left out.
+- The reason phrase comes from the status code, and is `Unknown` for codes
+  the module doesn't name. A status outside `100..=999` panics.
+
+### Connections
+
+- **One readiness loop** over a `std.net` `Poller` runs `serve`. Each
+  connection keeps its unparsed input and unsent output. A slow or idle
+  client holds one descriptor and stalls no one else.
+- **Keep-alive is the default for HTTP/1.1.** `Connection: close`, or
+  HTTP/1.0 without `Connection: keep-alive`, closes after the response.
+  Pipelined requests are answered in order, one at a time.
+- **After an `Invalid`,** the server answers with that status and closes,
+  because the rest of the stream can't be trusted.
+- **Timeouts:** a connection that has sent part of a request and nothing
+  more for 10 seconds, or an idle keep-alive connection after 60 seconds,
+  is closed. A client that stops reading has 10 seconds to accept any
+  output before the server closes it. This is what stops slowloris.
+- **Errors on one connection close that connection** and never fail
+  `serve`. `serve` fails only when the listener or poller does.
+- **`serve` runs until the process ends.** `serve_count` returns after
+  answering `count` requests. Goldens use it: a client connects and writes
+  its request first, the kernel holds both, `serve_count` answers, and the
+  client reads the response, all on one thread.
+- **A handler that panics ends the process,** as a panic always does.
+  Handlers report failures as responses: 404, 409, 500.
+
+### Implementation shape
+
+`std/http.fc` holds the parser, the loop and the helpers, in fastc as ADR
+0004 requires. `std/http.c` is a std shim (ADR 0042, section 8) with two
+functions that need the C library's clock: milliseconds from a monotonic
+clock, for timeouts, and the `Date` header's IMF-fixdate text.
+
+## Rejected alternatives
+
+- **Routes as values** (`routes([get("/", home)])`). These need stored
+  handlers, which ADR 0007 rules out until ADR 0008 is accepted and
+  implemented. A handler matches on
+  `(req.method, req.path.split("/"))` instead. The route-table design
+  comes back once function values can be stored, with this `Request` and
+  `Response` unchanged.
+- **A blocking server, one connection at a time.** It's simpler, but one
+  slow client stops every other, which fails the slowloris check.
+- **Handlers that can fail** (`fn(Request) -> Response fails E`). A failure
+  type parameter is generics fastc doesn't have, and an untyped failure
+  would hide which errors map to which status. `todo-api` maps its
+  `SqlError` to statuses in the handler, where `match` makes that
+  exhaustive.
+- **Chunked request bodies in v1.** They add a second framing path to
+  fuzz, and `todo-api`'s clients send `Content-Length`. Refused with 501
+  until needed.
+- **A client.** Tests use `std.net` with raw requests. A client is a
+  separate ADR.
+- **Many cores.** The roadmap's one loop per core with `SO_REUSEPORT` needs
+  threads or processes a std module can start. `listen` already sets
+  `SO_REUSEPORT`, so this comes with the concurrency work, not before.
+
+## Consequences
+
+- A handler runs on the loop's only thread, so a slow handler (a SQLite
+  query) delays every connection. Phase 6 measures it.
+- Every request allocates its own strings and arrays. Phase 6 measures
+  before any buffer reuse.
+- The fuzz test feeds `parse` mutated requests under the sanitizers, and
+  must never panic, hang or read past the input.
+- An integration test serves real HTTP to `curl`, when it is installed.
+- `serve_count` is in the public API for tests. It stays as a name to
+  freeze at the first release.
+- Like every std module, it is labeled experimental until the first
+  release (ADR 0043).
+
+## Implementation status
+
+As of 2026-12-12, `std/http.fc` and `std/http.c` implement every export
+and behavior above. Details settled in implementation:
+
+- `serve_workers`, one process per core, was added by ADR 0048. `serve`
+  and `serve_count` are unchanged.
+
+- The citation of ADR 0008 for "functions can't be stored" was corrected
+  to ADR 0007 after acceptance; the decision is unchanged. Since then, ADR
+  0008's slice 1 lets functions be stored. The Context above describes
+  the language when this ADR was written; a router type is left to its
+  own ADR.
+- **An error response counts toward `serve_count`,** as an answered
+  request, so a test can wait for one.
+- **Blank lines before a request are skipped,** as RFC 9112 section 2.2
+  allows, and count toward `used`.
+- **`Expect: 100-continue` gets no interim response.** The request is
+  answered once its body arrives. `curl` sends that header for bodies over
+  1 KiB and waits up to a second before sending the body anyway.
+- **When accepting fails** (out of descriptors), the server stops
+  accepting until the next wait. The listener stays readable, so the loop
+  retries every pass, using CPU until a descriptor frees.
+- **The parser and the response head are in C** (`std/http.c`), measured
+  2026-12-12: the fastc version split, lowercased and trimmed strings, about
+  50 allocations a request, and a profile put most of the server's own time
+  in copying and allocating. `fastc_http_scan` runs the same checks in the
+  same order as the fastc parser did, so every verdict in
+  `tests/golden/std_http.fc` is unchanged, and records where each piece
+  is, as `std.net` keeps its events. `read_request` makes the head one
+  string, from a copy C makes with header names lowercased, and slices
+  each piece from it. A `cstr` result becomes a `[byte]` before `to_str`,
+  so one string per piece took three allocations; one head string and a
+  slice per piece takes one each. With the runtime's ASCII fast path in
+  `fc_utf8_invalid_at` and inline array storage, a request went from about
+  50 allocations to 24.5. The shim includes `fastc/rt.h` for `fc_utf8_invalid_at`, the
+  check `to_str` uses, so the two can't disagree.
+- **The response head is built by `fastc_http_begin`, `fastc_http_header`
+  and `fastc_http_head_end`,** with the Date header formatted once a
+  second. A response header containing a NUL byte now panics, with the
+  same message as CR or LF; it was sent before, which RFC 9110 forbids.
+- Input and output are cut and joined with array slices and `append`
+  (ADR 0049). Before those existed, the module copied byte by byte in
+  loops, then through a C `memcpy` helper. A response is written into one
+  buffer of its exact size by `fastc_http_take_response`, head then body. Input is read in 64 KiB
+  pieces, and reading stops after a short read: the socket is empty and
+  the poller says when more arrives.
+- **The loop polls without blocking for up to 100 µs before sleeping.** A
+  worker that slept after each answer had to be woken for nearly every
+  request; on the benchmark machine (WSL2) the wakeup cost the sending
+  core more than the server's whole answer. With 4 workers on 4 threads
+  this took plaintext from 138,000 to 225,000 requests a second. An idle
+  worker pays the 100 µs once per wakeup.
+
+Tests:
+- `tests/golden/std_http.fc`: the parser's verdicts, and a server
+  answering pipelined, HEAD, closing, broken and stalled loopback clients;
+- `tests/golden/std_http_fuzz.fc`: 3,000 mutated requests under the
+  sanitizers, with the oracle above (200,000 were run once by hand, with
+  no failures);
+- `crates/cli/tests/std_http.rs`: `curl` against a running server,
+  connection reuse, 32 clients at once, 413 and 501, a stalled client
+  closed after 10 seconds while another is served, and the todo example's
+  full cycle;
+- `examples/applications/todo_server.fc`: CRUD over SQLite and HTTP.

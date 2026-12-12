@@ -4,16 +4,17 @@
  * its headers. */
 #include <sqlite3.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* sqlite3_exec without a row callback. */
-static inline int fastc_sqlite_exec(sqlite3 *db, const char *sql) {
+static inline __attribute__((unused)) int fastc_sqlite_exec(sqlite3 *db, const char *sql) {
     return sqlite3_exec(db, sql, NULL, NULL, NULL);
 }
 
 /* Prepares exactly one statement: -1 when SQL other than whitespace and
  * semicolons follows it. *stmt stays NULL for SQL with no statement. */
-static inline int fastc_sqlite_prepare(sqlite3 *db, const char *sql, sqlite3_stmt **stmt) {
+static inline __attribute__((unused)) int fastc_sqlite_prepare(sqlite3 *db, const char *sql, sqlite3_stmt **stmt) {
     const char *tail = NULL;
     int code = sqlite3_prepare_v2(db, sql, -1, stmt, &tail);
     if (code != SQLITE_OK || !tail) return code;
@@ -27,32 +28,134 @@ static inline int fastc_sqlite_prepare(sqlite3 *db, const char *sql, sqlite3_stm
     return code;
 }
 
+/* Prepared statements kept per connection, so a statement run again is
+ * reset and rebound instead of parsed and planned again. A statement is
+ * borrowed for one call and returned by fastc_sqlite_release. The cache
+ * belongs to this process and isn't locked: fastc runs one thread. */
+#define FASTC_SQLITE_CACHE 64
+
+typedef struct {
+    char *sql;
+    sqlite3_stmt *stmt;
+    uint64_t used; /* when last borrowed, for eviction */
+    int busy;      /* borrowed now: never evicted */
+} FcSqlEntry;
+
+typedef struct FcSqlCache {
+    sqlite3 *db;
+    uint64_t clock;
+    FcSqlEntry entries[FASTC_SQLITE_CACHE];
+    struct FcSqlCache *next;
+} FcSqlCache;
+
+static FcSqlCache *fastc_sqlite_caches;
+
+static inline __attribute__((unused)) FcSqlCache *fastc_sqlite_cache(sqlite3 *db, int create) {
+    for (FcSqlCache *c = fastc_sqlite_caches; c; c = c->next)
+        if (c->db == db) return c;
+    if (!create) return NULL;
+    FcSqlCache *c = calloc(1, sizeof *c);
+    if (!c) return NULL;
+    c->db = db;
+    c->next = fastc_sqlite_caches;
+    fastc_sqlite_caches = c;
+    return c;
+}
+
+/* Like fastc_sqlite_prepare, from the cache when the same SQL was
+ * prepared before on this connection. Without memory for the cache the
+ * statement is still prepared, and finalized on release. */
+static inline __attribute__((unused)) int fastc_sqlite_prepare_cached(sqlite3 *db, const char *sql, sqlite3_stmt **stmt) {
+    FcSqlCache *c = fastc_sqlite_cache(db, 1);
+    if (c) {
+        for (int i = 0; i < FASTC_SQLITE_CACHE; i++) {
+            FcSqlEntry *e = &c->entries[i];
+            if (e->stmt && !e->busy && strcmp(e->sql, sql) == 0) {
+                e->busy = 1;
+                e->used = ++c->clock;
+                *stmt = e->stmt;
+                return SQLITE_OK;
+            }
+        }
+    }
+    int code = fastc_sqlite_prepare(db, sql, stmt);
+    if (code != SQLITE_OK || !*stmt || !c) return code;
+    /* An empty slot, or else the least recently borrowed idle one. */
+    FcSqlEntry *slot = NULL;
+    for (int i = 0; i < FASTC_SQLITE_CACHE; i++) {
+        FcSqlEntry *e = &c->entries[i];
+        if (!e->stmt) { slot = e; break; }
+        if (!e->busy && (!slot || e->used < slot->used)) slot = e;
+    }
+    char *copy = slot ? strdup(sql) : NULL;
+    if (!copy) return code;
+    if (slot->stmt) {
+        sqlite3_finalize(slot->stmt);
+        free(slot->sql);
+    }
+    *slot = (FcSqlEntry){ .sql = copy, .stmt = *stmt, .used = ++c->clock, .busy = 1 };
+    return code;
+}
+
+/* Gives a borrowed statement back: reset, which also ends its read of
+ * the database. A statement the cache doesn't hold is finalized. */
+static inline __attribute__((unused)) void fastc_sqlite_release(sqlite3_stmt *stmt) {
+    FcSqlCache *c = fastc_sqlite_cache(sqlite3_db_handle(stmt), 0);
+    for (int i = 0; c && i < FASTC_SQLITE_CACHE; i++) {
+        if (c->entries[i].stmt == stmt) {
+            sqlite3_reset(stmt);
+            c->entries[i].busy = 0;
+            return;
+        }
+    }
+    sqlite3_finalize(stmt);
+}
+
+/* Closes a connection after finalizing what its cache holds; otherwise
+ * sqlite3_close_v2 would leave it open until they were. */
+static inline __attribute__((unused)) void fastc_sqlite_close(sqlite3 *db) {
+    for (FcSqlCache **at = &fastc_sqlite_caches; *at; at = &(*at)->next) {
+        FcSqlCache *c = *at;
+        if (c->db != db) continue;
+        for (int i = 0; i < FASTC_SQLITE_CACHE; i++) {
+            if (c->entries[i].stmt) {
+                sqlite3_finalize(c->entries[i].stmt);
+                free(c->entries[i].sql);
+            }
+        }
+        *at = c->next;
+        free(c);
+        break;
+    }
+    sqlite3_close_v2(db);
+}
+
 /* Text and blobs are copied by SQLite (SQLITE_TRANSIENT), so the fastc
  * buffer is only borrowed for the call. */
-static inline int fastc_sqlite_bind_text(sqlite3_stmt *stmt, int i, const void *p, size_t n) {
+static inline __attribute__((unused)) int fastc_sqlite_bind_text(sqlite3_stmt *stmt, int i, const void *p, size_t n) {
     return sqlite3_bind_text64(stmt, i, n ? p : "", n, SQLITE_TRANSIENT, SQLITE_UTF8);
 }
 
-static inline int fastc_sqlite_bind_blob(sqlite3_stmt *stmt, int i, const void *p, size_t n) {
+static inline __attribute__((unused)) int fastc_sqlite_bind_blob(sqlite3_stmt *stmt, int i, const void *p, size_t n) {
     return sqlite3_bind_blob64(stmt, i, n ? p : "", n, SQLITE_TRANSIENT);
 }
 
 /* sqlite3_int64 is long long, which fastc's boundary doesn't name. */
-static inline int fastc_sqlite_bind_int(sqlite3_stmt *stmt, int i, int64_t v) {
+static inline __attribute__((unused)) int fastc_sqlite_bind_int(sqlite3_stmt *stmt, int i, int64_t v) {
     return sqlite3_bind_int64(stmt, i, (sqlite3_int64)v);
 }
 
-static inline int64_t fastc_sqlite_column_int(sqlite3_stmt *stmt, int col) {
+static inline __attribute__((unused)) int64_t fastc_sqlite_column_int(sqlite3_stmt *stmt, int col) {
     return (int64_t)sqlite3_column_int64(stmt, col);
 }
 
-static inline int64_t fastc_sqlite_last_id(sqlite3 *db) {
+static inline __attribute__((unused)) int64_t fastc_sqlite_last_id(sqlite3 *db) {
     return (int64_t)sqlite3_last_insert_rowid(db);
 }
 
 /* Copies a text or blob column's exact bytes, NULs included, into a
  * buffer the caller sized from sqlite3_column_bytes. */
-static inline void fastc_sqlite_column_copy(sqlite3_stmt *stmt, int col, void *p, size_t n) {
+static inline __attribute__((unused)) void fastc_sqlite_column_copy(sqlite3_stmt *stmt, int col, void *p, size_t n) {
     const void *src = sqlite3_column_type(stmt, col) == SQLITE_BLOB
         ? sqlite3_column_blob(stmt, col) : (const void *)sqlite3_column_text(stmt, col);
     size_t have = (size_t)sqlite3_column_bytes(stmt, col);

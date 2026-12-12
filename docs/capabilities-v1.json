@@ -67,14 +67,38 @@
       ],
       "status": "experimental",
       "scope": "builtin method names and partial checker-backed signatures"
+    },
+    "new": {
+      "args": [
+        "name"
+      ],
+      "status": "experimental"
+    },
+    "add": {
+      "args": [
+        "name",
+        "--git url [--rev commit] | --path dir"
+      ],
+      "status": "experimental"
+    },
+    "sync": {
+      "args": [],
+      "status": "experimental"
+    },
+    "verify": {
+      "args": [],
+      "status": "experimental"
     }
   },
   "features": {
     "positional_records": "supported",
     "named_records": "supported",
     "collection_pipelines": "supported",
+    "function_values": "experimental",
+    "array_slices": "supported",
     "local_modules": "supported",
     "c_interop": "in_progress",
+    "packages": "experimental",
     "package_registry": "not_available",
     "stable_concurrency_api": "not_available",
     "explicit_typed_fail": "supported",
@@ -82,6 +106,7 @@
     "sc1_syntax_migration": "in_progress"
   },
   "std_modules": {
+    "http": "experimental",
     "net": "experimental",
     "sqlite": "experimental"
   },

@@ -24,6 +24,24 @@ impl Checker<'_> {
 
     /// A value, or the result of a call that can fail (for `?` and `catch`).
     pub(crate) fn expr_any(&mut self, cx: &mut FnCx, e: &Expr, expected: Option<&Ty>) -> HExpr {
+        let mark = cx.hoisted.len();
+        let v = self.expr_unhoisted(cx, e, expected);
+        if cx.hoisted.len() == mark {
+            return v;
+        }
+        let binds = cx.hoisted.split_off(mark);
+        let ty = v.ty.clone();
+        HExpr { kind: HExprKind::Inline { binds, body: Box::new(v) }, ty }
+    }
+
+    fn expr_unhoisted(&mut self, cx: &mut FnCx, e: &Expr, expected: Option<&Ty>) -> HExpr {
+        // A lambda or a function's name where a function type is expected
+        // is a function value (ADR 0008).
+        if let Some(Ty::Fn(ps, r)) = expected {
+            if let Some(v) = self.make_fn(cx, e, ps, r) {
+                return v;
+            }
+        }
         let (kind, ty) = match &e.kind {
             ExprKind::Int(v) => self.int_literal(*v, expected, e.span),
             ExprKind::Float(v) => (HExprKind::Float(*v), Ty::Float),
@@ -47,7 +65,13 @@ impl Checker<'_> {
             }
             ExprKind::Try(inner) => self.try_expr(cx, inner, e.span),
             ExprKind::Lambda { .. } => {
-                self.err(e.span, "a lambda can only be passed to a function that takes one", "like `xs.map(x => x * 2)`");
+                match expected {
+                    // `make_fn` already reported what was wrong with it.
+                    Some(Ty::Fn(..)) => {}
+                    Some(t) if !t.has_error() => self.err(e.span, format!("expected {}, found a lambda", t.name()), ""),
+                    Some(_) => {}
+                    None => self.err(e.span, "can't tell this lambda's type", "say its type: `f: fn(int) -> int = x => x * 2`"),
+                }
                 (HExprKind::Int(0), Ty::Error)
             }
             ExprKind::Catch { value, bind, handler } => self.catch_expr(cx, value, bind, handler, expected),
@@ -75,10 +99,9 @@ impl Checker<'_> {
                 }
             }
             ExprKind::Name(name) => match self.lookup(cx, name) {
-                Some(id) if matches!(cx.locals[id].ty, Ty::Fn(..)) => {
-                    cx.locals[id].used = true;
-                    self.err(e.span, format!("`{name}` is a function, so it can only be called or passed on"), format!("call it: `{name}(…)`"));
-                    (HExprKind::Int(0), Ty::Error)
+                Some(id) if self.specialized_param(cx, id) => {
+                    let Ty::Fn(ps, r) = cx.locals[id].ty.clone() else { unreachable!() };
+                    return self.make_fn(cx, e, &ps, &r).expect("a specialized parameter is a function");
                 }
                 Some(id) => {
                     cx.locals[id].used = true;
@@ -91,6 +114,9 @@ impl Checker<'_> {
                     if let Some(&idx) = self.extern_index.get(name.as_str()).filter(|&&i| self.externs[i].konst) {
                         let ty = self.externs[idx].ret.as_ref().map_or(Ty::Error, |r| r.ty.clone());
                         return HExpr { kind: HExprKind::ExternCall(idx, Vec::new()), ty };
+                    }
+                    if self.fn_index.contains_key(name.as_str()) {
+                        return self.named_fn_value(cx, name, e.span);
                     }
                     let help = self.unknown_name_help(cx, name);
                     self.err(e.span, format!("`{name}` is not defined"), help);
@@ -241,10 +267,15 @@ impl Checker<'_> {
     /// `s[a..b]`, `s[a..]`, `s[..b]` (ADR 0010): a copy of the bytes a to b.
     fn slice(&mut self, cx: &mut FnCx, base: &Expr, start: Option<&Expr>, end: Option<&Expr>, span: Span) -> (HExprKind, Ty) {
         let s = self.expr(cx, base, None);
+        let array = matches!(s.ty, Ty::Array(_));
         let mut bound = |c: &mut Self, x: &Expr| {
             if let ExprKind::Unary(UnOp::Neg, inner) = &x.kind {
                 if let ExprKind::Int(_) = inner.kind {
-                    c.err(x.span, "a slice bound is a byte offset, never negative", "offsets count from the start: `s[s.byte_count() - 3..]`");
+                    if array {
+                        c.err(x.span, "a slice bound counts elements from the start, never negative", "like `xs[xs.count() - 3..]`");
+                    } else {
+                        c.err(x.span, "a slice bound is a byte offset, never negative", "offsets count from the start: `s[s.byte_count() - 3..]`");
+                    }
                 }
             }
             let v = c.expr(cx, x, Some(&Ty::Int));
@@ -261,9 +292,16 @@ impl Checker<'_> {
                 Some(b) => (HExprKind::Builtin(Builtin::Text(TextOp::Slice), vec![s, a, b]), Ty::Str),
                 None => (HExprKind::Builtin(Builtin::Text(TextOp::SliceFrom), vec![s, a]), Ty::Str),
             },
+            Ty::Array(_) => {
+                let ty = s.ty.clone();
+                match b {
+                    Some(b) => (HExprKind::Builtin(Builtin::ArraySlice, vec![s, a, b]), ty),
+                    None => (HExprKind::Builtin(Builtin::ArraySliceFrom, vec![s, a]), ty),
+                }
+            }
             Ty::Error => (HExprKind::Int(0), Ty::Error),
             other => {
-                self.err(span, format!("{} can't be sliced", other.name()), "only strings can be sliced");
+                self.err(span, format!("{} can't be sliced", other.name()), "only strings and arrays can be sliced");
                 (HExprKind::Int(0), Ty::Error)
             }
         }
@@ -447,6 +485,11 @@ impl Checker<'_> {
                 match &a.ty {
                     Ty::Unit => {
                         self.err(span, "can't compare nothing", "");
+                        return err;
+                    }
+                    t if self.holds_fn(t) => {
+                        self.err(span, format!("{} values can't be compared", t.name()),
+                            "two functions have no meaningful equality (ADR 0008)");
                         return err;
                     }
                     t if self.holds_handle(t) => {

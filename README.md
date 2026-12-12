@@ -135,10 +135,14 @@ fn main() {
   checks that the value fits, and `x.wrap(byte)` keeps the low bits.
 - Lambdas: `x => x * 2`, `(acc, x) => acc + x`, or `it` for one value. They
   are passed to `map`, `filter`, `reduce`, `any`, `all`, `find` and
-  `sort_by`, or to a function taking `f: fn(int) -> int`. They can't be
-  stored, and they can read the variables around them but not change them.
-  No function pointer exists at run time: builtins inline the lambda, and a
-  function taking one is compiled once per function passed to it.
+  `sort_by`, or to a function taking `f: fn(int) -> int`. They can read the
+  variables around them but not change them. Builtins inline the lambda, and
+  a function taking one is compiled once per function passed to it.
+- Function values (experimental, ADR 0008): `fn(A) -> R` in locals, fields,
+  arrays, maps, optionals and returns, so `Route(path, handler)` can hold a
+  lambda. Still no function pointer: each function type becomes a tagged
+  value holding what its lambdas read, and a call is a `switch` of direct
+  calls.
 
 ```
 by_score = players.sort_by(p => (-p.score, p.name))
@@ -154,8 +158,11 @@ total = xs.reduce(0, (acc, x) => acc + x)
   signed value's sign, and a shift amount outside the type's width panics.
 - Hex and binary literals: `0xFF`, `0b1010`, with `_` separators.
 - Strings by byte offset: `s.byte_count()`, `s.byte_at(i)`, and slices
-  `s[a..b]`, `s[a..]`, `s[..b]` that copy. A cut inside a character
-  panics and names it.
+  `s[a..b]`, `s[a..]`, `s[..b]`. A cut inside a character panics and
+  names it. A slice is a value; one of 64 bytes or more, like a long
+  piece from `trim`, `split`, `lines` or `words`, shares its source's
+  bytes instead of copying them, and keeps that source alive
+  ([ADR 0050](docs/adr/0050-string-views.md)).
 - `s.push(x)` builds a `mut` string in place, in a local, a record field
   or an array element alike, so a loop of pushes is linear.
 - Raw data is `[byte]`: `s.bytes()` copies a string's bytes, and
@@ -202,6 +209,11 @@ Maps, as [ADR 0013](docs/adr/0013-map-operations.md) lists them:
 - Maps nest in records, arrays and maps, and change in place there.
 - `xs.take(n)`: the first n elements, or all of them. `xs.repeat(n)`: its
   elements n times over, like `[0].repeat(64)` for a buffer.
+- Arrays slice as strings do: `xs[a..b]`, `xs[a..]`, `xs[..b]`. A slice is
+  a value: changing it never changes the array it came from. One of 64
+  bytes or more shares its source's elements instead of copying them, and
+  keeps that source alive. `out.append(xs)` adds every element of `xs` to
+  a `mut` array, in place ([ADR 0049](docs/adr/0049-array-slices.md)).
 
 ```
 mut counts: {str: int} = {}
@@ -227,7 +239,8 @@ file's folder:
 - Every golden test that defines more than `main` also runs with those
   definitions moved into an imported module.
 
-Packages and `std` modules come after the web service.
+`std` modules ship inside the compiler ([ADR 0043](docs/adr/0043-std-modules.md));
+other libraries come as packages (see [Packages](#packages)).
 
 ```
 import geo.shapes
@@ -256,9 +269,26 @@ rows = query(db, "SELECT id, title FROM todos", []) catch []
 ```
 
 `std.net` gives non-blocking TCP sockets and a readiness poller (epoll),
-the base the HTTP server in phase 6 builds on:
+the base the HTTP server builds on:
 [examples/applications/echo.fc](examples/applications/echo.fc) is an echo
 server on one loop.
+
+`std.http` is an HTTP/1.1 server on that loop. A handler is one function
+that matches on the request:
+
+```
+serve(l, r => app(db, r)) catch e => panic("serve: {e}")
+```
+
+`serve_workers(address, port, 0, setup)` serves from one process per core
+(ADR 0048). `setup` runs in each worker and returns its handler, so every
+worker opens its own database connection; workers share nothing.
+`bench/http/` compares it with Fiber v3 and axum on the same machine.
+
+[examples/applications/todo_server.fc](examples/applications/todo_server.fc)
+is a todo API over SQLite, one worker per core: `fastc run` it, then
+`curl -d 'buy milk' localhost:8080/todos`. JSON is written by hand until
+`std.json` exists.
 
 ```
 extern "sqlite3.h" link "sqlite3" {
@@ -270,6 +300,38 @@ extern "sqlite3.h" link "sqlite3" {
 
 (code, conn) = sqlite3_open(":memory:")
 ```
+
+## Packages
+
+Experimental ([ADR 0051](docs/adr/0051-packages.md)). A project is a folder
+with `fastc.toml` and `main.fc`; dependencies are other folders or git
+repositories, pinned to a commit and, for git, a sha256 of their files:
+
+```sh
+fastc new todo_api && cd todo_api
+fastc add json --git https://example.com/fastc-json --rev 3f2a9c1
+fastc add shared --path ../shared
+fastc run
+```
+
+```toml
+[dependencies]
+json = { git = "https://example.com/fastc-json", rev = "3f2a9c1e0b7d" }
+shared = { path = "../shared" }
+```
+
+- `import json.{parse}` loads the package's `lib.fc`; `import json.value`
+  loads its `value.fc`. Only `export`ed names are visible.
+- `fastc add` writes `fastc.toml` and `fastc.lock`. `fastc sync` fetches
+  what the lock pins, checking each hash, and locks dependencies new to
+  `fastc.toml`; a pinned entry never moves. `fastc verify` checks the
+  cached packages against the lock without building, for CI.
+- A package imports only its own dependencies; one name has one source
+  across the whole tree, or `sync` names both; a dependency named like a
+  local module is an error. Nothing in a package runs on `add` or `sync`.
+- Git sources are fetched with the system `git` into the build cache
+  (`FASTC_CACHE`), keyed by hash, so a fetched commit works offline.
+- No registry yet, no version ranges, and no C shims in packages.
 
 ## What a mistake looks like
 

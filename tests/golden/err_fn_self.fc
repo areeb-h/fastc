@@ -1,0 +1,7 @@
+fn double(x: int) -> int = x * 2
+
+fn main() {
+    f: fn(int) -> int = double
+    g: fn(int) -> int = x => f(x) + 1
+    print(g(1))
+}

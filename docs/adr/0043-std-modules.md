@@ -3,7 +3,8 @@
 - **Status:** Accepted 2026-12-11. Loading is implemented: `std.*` imports
   are served from `STD_SOURCES` in `crates/syntax/src/std_library.rs`, the
   project's `std/` folder is refused, and std modules are keyed by `<std>/`
-  paths. `std.sqlite` (ADR 0045) and `std.net` (ADR 0044) ship, listed
+  paths. `std.sqlite` (ADR 0045), `std.net` (ADR 0044) and `std.http`
+  (ADR 0046) ship, listed
   in the `std_modules` manifest entry and by `fastc agent`;
   `fastc docs std.sqlite --json` prints a module's exports.
 - **Date:** 2026-12-11

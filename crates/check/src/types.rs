@@ -71,7 +71,7 @@ impl Checker<'_> {
                 variants.push(HVariant { c: name.clone(), name, fields });
             }
             let id = self.types.len();
-            self.types.push(HType { name: t.name.clone(), c: t.name.clone(), sum: self.type_sum[id], variants, drop: self.type_drop[id] });
+            self.types.push(HType { name: t.name.clone(), c: t.name.clone(), sum: self.type_sum[id], variants, drop: self.type_drop[id], opaque: false });
         }
 
         self.check_map_keys();
@@ -110,7 +110,7 @@ impl Checker<'_> {
             TypeExpr::Opt(inner, _) => self.drops_syntactically(inner, drop),
             TypeExpr::Tuple(items, _) => items.iter().any(|t| self.drops_syntactically(t, drop)),
             TypeExpr::Name(n, _) => n == "str" || self.handle_id(n).is_some() || self.type_id_of(n).is_some_and(|id| drop[id]),
-            TypeExpr::Fn(..) => false,
+            TypeExpr::Fn(..) => true,
         }
     }
 
@@ -163,7 +163,7 @@ fn variants_of(t: &ast::TypeDecl) -> Vec<(String, Span, &[ast::Param])> {
 
 /// The user types a value of type `t` holds inline, not behind a pointer:
 /// optionals and tuples hold their parts by value, arrays don't.
-fn held_by_value(t: &Ty) -> Vec<usize> {
+pub(crate) fn held_by_value(t: &Ty) -> Vec<usize> {
     match t {
         Ty::Record(r) | Ty::Sum(r) => vec![r.id],
         Ty::Opt(inner) => held_by_value(inner),
@@ -219,7 +219,7 @@ impl Checker<'_> {
                 variants.push(HVariant { c: name.clone(), name, fields });
             }
             self.types.push(HType { name: self.type_names[id].clone(), c: self.type_c[id].clone(),
-                sum: self.type_sum[id], variants, drop: self.type_drop[id] });
+                sum: self.type_sum[id], variants, drop: self.type_drop[id], opaque: false });
         }
         for (i, &(module, t)) in decls.iter().enumerate() {
             self.current_module = module;

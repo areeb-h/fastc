@@ -1,8 +1,8 @@
 //! Local source graph loader for a trusted, stable project filesystem.
 //! Canonicalization is not a sandbox against concurrent filesystem mutation.
 use crate::{ast::Program, diag::{Diagnostic, Span}, module_decl::ModuleDeclarations,
-    module_graph::{dependency_order, GraphError, GraphLimits}, parser::parse_module,
-    std_library::{self, StdSource, STD_SOURCES}};
+    module_graph::{dependency_order, GraphError, GraphLimits}, packages::{self, Packages, NO_PACKAGES},
+    parser::parse_module, std_library::{self, StdSource, STD_SOURCES}};
 use std::{collections::BTreeMap, fs::{self, File}, io::{self, Read}, path::{Path, PathBuf}};
 
 #[derive(Clone, Copy, Debug)]
@@ -26,6 +26,8 @@ pub enum LoadError {
     Cycle { path: PathBuf, source: String, span: Span, message: String },
     /// An import of `std.…` that can't be served (ADR 0043).
     Std { message: String, help: String },
+    /// An import that breaks a package rule (ADR 0051).
+    Package { message: String, help: String },
     Graph(GraphError),
 }
 
@@ -40,8 +42,8 @@ impl LoadError {
                 Diagnostic::new(*span, message.clone())
                     .help("move what the modules share into one that none of them imports")])),
             LoadError::Import { cause, .. } if matches!(**cause, LoadError::Syntax { .. } | LoadError::Import { .. }) => cause.located(),
-            LoadError::Import { path, source, span, cause, .. } if matches!(**cause, LoadError::Std { .. }) => {
-                let LoadError::Std { message, help } = &**cause else { unreachable!() };
+            LoadError::Import { path, source, span, cause, .. } if matches!(**cause, LoadError::Std { .. } | LoadError::Package { .. }) => {
+                let (LoadError::Std { message, help } | LoadError::Package { message, help }) = &**cause else { unreachable!() };
                 Some((path.clone(), source.clone(), vec![Diagnostic::new(*span, message.clone()).help(help.clone())]))
             }
             LoadError::Import { path, source, span, module, cause } => {
@@ -75,6 +77,8 @@ impl std::fmt::Display for LoadError {
             LoadError::Syntax { path, .. } => write!(f, "syntax errors in {}", path.display()),
             LoadError::Import { cause, .. } => cause.fmt(f),
             LoadError::Cycle { message, .. } | LoadError::Std { message, .. } => f.write_str(message),
+            LoadError::Package { message, help } if help.is_empty() => f.write_str(message),
+            LoadError::Package { message, help } => write!(f, "{message}\nhelp: {help}"),
         }
     }
 }
@@ -98,16 +102,23 @@ fn canonical(path: &Path) -> Result<PathBuf, LoadError> {
 }
 
 fn read_module(path: PathBuf, remaining: &mut usize, overlays: &BTreeMap<PathBuf, String>) -> Result<LoadedModule, LoadError> {
-    if let Some(source) = overlays.get(&path) {
+    let real = path.clone();
+    read_module_at(&real, path, remaining, overlays)
+}
+
+/// Reads the file at `real` as the module `path`: they differ for a
+/// package's module, whose graph path is `<pkg>/name/…`.
+fn read_module_at(real: &Path, path: PathBuf, remaining: &mut usize, overlays: &BTreeMap<PathBuf, String>) -> Result<LoadedModule, LoadError> {
+    if let Some(source) = overlays.get(real) {
         *remaining = remaining.checked_sub(source.len()).ok_or(LoadError::Budget)?;
         if source.len() >= u32::MAX as usize { return Err(LoadError::Budget); }
         return parse_source(path, source.clone());
     }
     let io_error = |error| LoadError::Io { path: path.clone(), error };
-    if !fs::metadata(&path).map_err(io_error)?.is_file() {
+    if !fs::metadata(real).map_err(io_error)?.is_file() {
         return Err(LoadError::NotFile(path));
     }
-    let file = File::open(&path).map_err(io_error)?;
+    let file = File::open(real).map_err(io_error)?;
     let cap = remaining.saturating_add(1).min(u32::MAX as usize);
     let mut bytes = Vec::new();
     file.take(cap as u64).read_to_end(&mut bytes).map_err(io_error)?;
@@ -130,28 +141,36 @@ fn parse_source(path: PathBuf, source: String) -> Result<LoadedModule, LoadError
 /// Entry is relative to root (or an absolute path inside it). Index zero is entry.
 /// No package lookup, external fetch, or user code execution.
 pub fn load(root: &Path, entry: &Path, limits: LoadLimits) -> Result<LoadedGraph, LoadError> {
-    load_inner(root, entry, limits, None, &BTreeMap::new(), STD_SOURCES)
+    load_inner(root, entry, limits, None, &BTreeMap::new(), STD_SOURCES, &NO_PACKAGES)
+}
+
+/// `load_parsed` for a project with packages (ADR 0051): an import whose
+/// first segment names a dependency loads from that package's directory.
+pub fn load_project(root: &Path, entry: &Path, limits: LoadLimits,
+    parsed: Option<(String, Program, ModuleDeclarations)>, packages: &Packages,
+) -> Result<LoadedGraph, LoadError> {
+    load_inner(root, entry, limits, parsed, &BTreeMap::new(), STD_SOURCES, packages)
 }
 
 /// `load` with another set of std modules in place of the compiler's own.
 /// Tests of std loading use it; the compiler always serves `STD_SOURCES`.
 pub fn load_with_std(root: &Path, entry: &Path, limits: LoadLimits, std: &[StdSource])
     -> Result<LoadedGraph, LoadError> {
-    load_inner(root, entry, limits, None, &BTreeMap::new(), std)
+    load_inner(root, entry, limits, None, &BTreeMap::new(), std, &NO_PACKAGES)
 }
 
 /// Reuse the exact entry snapshot already read and parsed by the caller.
 pub fn load_parsed(root: &Path, entry: &Path, limits: LoadLimits,
     source: String, program: Program, declarations: ModuleDeclarations,
 ) -> Result<LoadedGraph, LoadError> {
-    load_inner(root, entry, limits, Some((source, program, declarations)), &BTreeMap::new(), STD_SOURCES)
+    load_inner(root, entry, limits, Some((source, program, declarations)), &BTreeMap::new(), STD_SOURCES, &NO_PACKAGES)
 }
 
 /// Capture a graph using an immutable set of editor source overrides.
  /// Paths are root-relative or absolute inside the canonical root.
  /// The caller must keep the project filesystem stable during capture.
 pub fn load_overlays(root: &Path, entry: &Path, limits: LoadLimits,
-    sources: &BTreeMap<PathBuf, String>) -> Result<LoadedGraph, LoadError> {
+    sources: &BTreeMap<PathBuf, String>, packages: &Packages) -> Result<LoadedGraph, LoadError> {
     let root = canonical(root)?;
     if sources.len() > limits.graph.nodes { return Err(LoadError::Budget); }
     let mut remaining = limits.source_bytes;
@@ -163,7 +182,7 @@ pub fn load_overlays(root: &Path, entry: &Path, limits: LoadLimits,
             return Err(LoadError::Budget);
         }
     }
-    load_inner(&root, entry, limits, None, &overlays, STD_SOURCES)
+    load_inner(&root, entry, limits, None, &overlays, STD_SOURCES, packages)
 }
 
 pub fn resolve_source(root: &Path, entry: &Path, allow_missing: bool) -> Result<PathBuf, LoadError> {
@@ -196,6 +215,7 @@ fn load_inner(root: &Path, entry: &Path, limits: LoadLimits,
     parsed: Option<(String, Program, ModuleDeclarations)>,
     overlays: &BTreeMap<PathBuf, String>,
     std: &[StdSource],
+    packages: &Packages,
 ) -> Result<LoadedGraph, LoadError> {
     let root = canonical(root)?;
     let entry = resolve_source(&root, entry, parsed.is_some() || !overlays.is_empty())?;
@@ -221,6 +241,7 @@ fn load_inner(root: &Path, entry: &Path, limits: LoadLimits,
         for i in 0..count {
             let import = &modules[index].declarations.imports[i];
             let relative = import.path.relative_file();
+            let segments = import.path.segments().to_vec();
             let span = import.span;
             let module = import.path.qualified();
             let std_name = std_library::std_import(&import.path).map(|n| n.map(str::to_owned));
@@ -244,10 +265,13 @@ fn load_inner(root: &Path, entry: &Path, limits: LoadLimits,
                     return Err(LoadError::Std { message: format!("a std module can't import `{module}`"),
                         help: "std modules import only other std modules".into() });
                 }
-                let path = resolve_source(&root, &relative, !overlays.is_empty())?;
-                if !path.starts_with(&root) {
-                    return Err(LoadError::OutsideRoot(path));
-                }
+                let (real, path) = match package_target(&root, packages, &modules[index].path, &segments, &relative)? {
+                    Some(found) => found,
+                    None => {
+                        let path = resolve_source(&root, &relative, !overlays.is_empty())?;
+                        (path.clone(), path)
+                    }
+                };
                 if let Some(&id) = ids.get(&path) {
                     return Ok(id);
                 }
@@ -255,7 +279,7 @@ fn load_inner(root: &Path, entry: &Path, limits: LoadLimits,
                     return Err(LoadError::Budget);
                 }
                 let id = modules.len();
-                modules.push(read_module(path.clone(), &mut remaining, overlays)?);
+                modules.push(read_module_at(&real, path.clone(), &mut remaining, overlays)?);
                 ids.insert(path, id);
                 Ok(id)
             })().map_err(|cause| LoadError::Import { path: modules[index].path.clone(),
@@ -270,6 +294,46 @@ fn load_inner(root: &Path, entry: &Path, limits: LoadLimits,
         other => LoadError::Graph(other),
     })?;
     Ok(LoadedGraph { modules, order })
+}
+
+/// Where an import from the module at `from` leads when packages are
+/// involved: the file to read and its graph path. `None` means a plain
+/// project module, resolved as before.
+fn package_target(root: &Path, packages: &Packages, from: &Path, segments: &[String], relative: &Path)
+    -> Result<Option<(PathBuf, PathBuf)>, LoadError> {
+    let context = packages::package_of(from);
+    let first = segments[0].as_str();
+    let home = match context {
+        Some(name) => packages.get(name).map(|p| p.root.clone()).ok_or(LoadError::OutsideRoot(from.into()))?,
+        None => root.to_path_buf(),
+    };
+    let local = home.join(first).with_extension("fc").exists() || home.join(first).is_dir();
+    let rule = |message: String, help: &str| Err(LoadError::Package { message, help: help.into() });
+    if packages.visible(context).iter().any(|d| d == first) {
+        if local {
+            return rule(format!("`{first}` names both a dependency and a module in this folder"),
+                "rename the module, or the dependency in fastc.toml");
+        }
+        let package = packages.get(first).ok_or(LoadError::OutsideRoot(from.into()))?;
+        let inside: PathBuf = if segments.len() == 1 {
+            PathBuf::from(packages::ROOT_MODULE)
+        } else {
+            segments[1..].iter().collect::<PathBuf>().with_extension("fc")
+        };
+        let real = resolve_source(&package.root, &inside, false)?;
+        return Ok(Some((real, packages::package_path(first, &inside))));
+    }
+    if !local && packages.get(first).is_some() {
+        return match context {
+            Some(name) => rule(format!("package `{name}` doesn't depend on `{first}`"),
+                "a package imports only its own dependencies, listed in its fastc.toml"),
+            None => rule(format!("the project doesn't depend on `{first}`; one of its packages does"),
+                &format!("to use it here too: fastc add {first}")),
+        };
+    }
+    let Some(name) = context else { return Ok(None) };
+    let real = resolve_source(&home, relative, false)?;
+    Ok(Some((real, packages::package_path(name, relative))))
 }
 
 /// The path and source of the std module `name`, refusing a project file
@@ -371,7 +435,7 @@ mod tests {
             (PathBuf::from("helper.fc"), "export fn value() -> int = 2\n".into()),
             (PathBuf::from("fresh.fc"), "export fn other() -> int = 3\n".into()),
         ]);
-        let graph = load_overlays(&f.0, Path::new("main.fc"), LIMITS, &sources).unwrap();
+        let graph = load_overlays(&f.0, Path::new("main.fc"), LIMITS, &sources, &NO_PACKAGES).unwrap();
         assert_eq!(graph.modules.len(), 3);
         assert_eq!(graph.modules[1].source, sources[Path::new("helper.fc")]);
         assert_eq!(graph.modules[2].source, sources[Path::new("fresh.fc")]);
@@ -380,7 +444,7 @@ mod tests {
         let identity = encode_graph_snapshot(&graph, &canonical(&f.0).unwrap()).unwrap();
         let mut changed = sources.clone();
         changed.insert("helper.fc".into(), "export fn value() -> int = 4\n".into());
-        let next = load_overlays(&f.0, Path::new("main.fc"), LIMITS, &changed).unwrap();
+        let next = load_overlays(&f.0, Path::new("main.fc"), LIMITS, &changed, &NO_PACKAGES).unwrap();
         assert_ne!(Some(identity), encode_graph_snapshot(&next, &canonical(&f.0).unwrap()));
         assert_eq!(graph.modules[1].source, sources[Path::new("helper.fc")]);
     }
@@ -390,10 +454,10 @@ mod tests {
         let f = Fixture::new();
         let outside = Fixture::new();
         let sources = BTreeMap::from([(outside.0.join("new.fc"), String::new())]);
-        assert!(matches!(load_overlays(&f.0, Path::new("main.fc"), LIMITS, &sources),
+        assert!(matches!(load_overlays(&f.0, Path::new("main.fc"), LIMITS, &sources, &NO_PACKAGES),
             Err(LoadError::OutsideRoot(_))));
         let sources = BTreeMap::from([(PathBuf::from("main.fc"), " ".repeat(4097))]);
-        assert!(matches!(load_overlays(&f.0, Path::new("main.fc"), LIMITS, &sources),
+        assert!(matches!(load_overlays(&f.0, Path::new("main.fc"), LIMITS, &sources, &NO_PACKAGES),
             Err(LoadError::Budget)));
     }
 

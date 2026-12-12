@@ -68,3 +68,7 @@ fn main() {
         _ => print("other")
     }
 }
+
+fn whole(x: int) -> int = match x {
+    v => 1
+}

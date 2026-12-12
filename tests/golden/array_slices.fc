@@ -1,0 +1,54 @@
+# Array slices and append (ADR 0049). Slices of 64 bytes or more share
+# their source's elements and copy before a change; shorter ones copy at
+# once. Both behave as values.
+type Point(x: int, y: int)
+
+fn rest(xs: [int], from: int) -> [int] = xs[from..]
+
+fn main() {
+    xs = [1, 2, 3, 4, 5]
+    print(xs[1..3], xs[3..], xs[..2], xs[2..2], xs[5..])
+    words = ["a", "b", "c", "d"]
+    print(words[1..], words[..1].count())
+    points = [Point(x: 1, y: 2), Point(x: 3, y: 4)]
+    print(points[1..])
+
+    # A view: changing it leaves the source alone.
+    big = [0].repeat(100)
+    mut view = big[10..90]
+    view[0] = 7
+    print(big[10], view[0], view.count())
+
+    # A copy: the same.
+    mut small = xs[0..2]
+    small.push(9)
+    print(xs, small)
+
+    # Changing the source leaves a view alone.
+    mut source = [5].repeat(20)
+    kept = source[2..18]
+    source[3] = 1
+    print(kept[1], source[3])
+
+    # A view outlives the variable it came from.
+    tail = rest([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], 2)
+    print(tail)
+
+    # A slice of a slice.
+    print(big[5..95][10..20].count())
+
+    mut out: [int] = []
+    out.append(xs[..2])
+    out.append([])
+    out.append(out)
+    print(out)
+    mut names = ["x"]
+    names.append(words[2..])
+    print(names)
+    mut grown = big[0..10]
+    grown.append(big[90..])
+    print(grown.count(), big.count())
+
+    bytes = "hello world".bytes()
+    print(bytes[6..].to_str() catch "?")
+}

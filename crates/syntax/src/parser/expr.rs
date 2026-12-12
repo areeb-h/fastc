@@ -227,7 +227,7 @@ impl Parser {
                 e = self.index_or_slice(e)?;
             } else if self.is_sym(Sym::LParen) && !matches!(e.kind, ExprKind::Name(_)) {
                 let span = self.span();
-                return self.error(span, "only named functions can be called", "");
+                return self.error(span, "only a name or a field can be called", "bind the function to a name first: `f = ops[\"key\"]`, then `f(x)`");
             } else {
                 return Ok(e);
             }

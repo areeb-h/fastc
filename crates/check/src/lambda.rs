@@ -32,19 +32,32 @@ impl Checker<'_> {
             ExprKind::Name(name) if self.lookup(cx, name).is_some_and(|id| matches!(cx.locals[id].ty, Ty::Fn(..))) => {
                 let id = self.lookup(cx, name).unwrap();
                 cx.locals[id].used = true;
-                let Ty::Fn(ps, r) = cx.locals[id].ty.clone() else { unreachable!() };
+                let ty = cx.locals[id].ty.clone();
+                let Ty::Fn(ps, r) = ty.clone() else { unreachable!() };
                 if ps != params || ret.is_some_and(|t| *t != *r) {
                     let want = Ty::Fn(params.to_vec(), Box::new(ret.cloned().unwrap_or(*r)));
-                    self.err(arg.span, format!("expected {}, found {}", want.name(), cx.locals[id].ty.name()), "");
+                    self.err(arg.span, format!("expected {}, found {}", want.name(), ty.name()), "");
                     return None;
                 }
-                Some(FnArg::Param(id))
+                if self.specialized_param(cx, id) {
+                    return Some(FnArg::Param(id));
+                }
+                // A function value passed on is called through: `x => f(x)`.
+                Some(self.call_through(cx, id, &ty))
             }
             ExprKind::Name(name) if self.lookup(cx, name).is_none() && self.fn_index.contains_key(name) => self.named_fn(cx, name, arg.span, params, ret, what),
             _ if n == 1 => self.implicit_it(cx, arg, &params[0], ret, what),
             _ => {
-                self.err(arg.span, format!("{what} takes a function of {n} parameters"), "name them: `(a, b) => …`");
-                None
+                let want = ret.map(|r| Ty::Fn(params.to_vec(), Box::new(r.clone())));
+                let v = self.expr(cx, arg, want.as_ref());
+                match &v.ty {
+                    Ty::Fn(ps, r) if ps.as_slice() == params && ret.is_none_or(|t| t == &**r) => Some(self.hoist(cx, v)),
+                    t if t.has_error() => None,
+                    _ => {
+                        self.err(arg.span, format!("{what} takes a function of {n} parameters"), "name them: `(a, b) => …`");
+                        None
+                    }
+                }
             }
         }
     }
@@ -73,16 +86,47 @@ impl Checker<'_> {
         let start = cx.locals.len();
         cx.scopes.push(Vec::new());
         let it = self.declare(cx, "it", arg.span, param.clone(), LocalKind::Param, false);
-        let body = self.lambda_body(cx, start, arg, ret);
+        cx.lambdas.push(start);
+        let loops = std::mem::replace(&mut cx.loops, 0);
+        let body = self.expr(cx, arg, ret);
+        cx.loops = loops;
+        cx.lambdas.pop();
         let used = cx.locals[it].used;
         self.pop_scope(cx);
         if !used {
+            if let Ty::Fn(ps, r) = &body.ty {
+                if ps.as_slice() == std::slice::from_ref(param) && ret.is_none_or(|t| t == &**r) {
+                    return Some(self.hoist(cx, body));
+                }
+            }
             if !body.ty.has_error() {
                 self.err(arg.span, format!("{what} takes a function, not {}", body.ty.name()), "like `x => x * 2`, or `it` for the value: `it * 2`");
             }
             return None;
         }
+        let body = match ret {
+            Some(t) => self.fit(body, t, arg.span, || "the function's result".into()),
+            None => body,
+        };
         Some(FnArg::Lambda(HLambda { params: vec![it], body }))
+    }
+
+    /// A function value computed by an expression and passed to a function
+    /// parameter: computed once, before the call, and called through.
+    fn hoist(&mut self, cx: &mut FnCx, value: HExpr) -> FnArg {
+        let ty = value.ty.clone();
+        let tmp = self.hidden(cx, "fn", ty.clone());
+        cx.hoisted.push((tmp, value));
+        self.call_through(cx, tmp, &ty)
+    }
+
+    /// `x => f(x)`, where local `f` holds a function value.
+    fn call_through(&mut self, cx: &mut FnCx, f: LocalId, ty: &Ty) -> FnArg {
+        let Ty::Fn(ps, r) = ty else { unreachable!("a function value") };
+        let ids: Vec<LocalId> = ps.iter().map(|t| self.hidden(cx, "arg", t.clone())).collect();
+        let args = ids.iter().zip(ps).map(|(&id, t)| HExpr { kind: HExprKind::Local(id), ty: t.clone() }).collect();
+        let callee = HExpr { kind: HExprKind::Local(f), ty: ty.clone() };
+        FnArg::Lambda(HLambda { params: ids, body: HExpr { kind: HExprKind::CallFn(Box::new(callee), args), ty: (**r).clone() } })
     }
 
     fn lambda_body(&mut self, cx: &mut FnCx, start: LocalId, body: &Expr, ret: Option<&Ty>) -> HExpr {
@@ -96,6 +140,56 @@ impl Checker<'_> {
         cx.loops = loops;
         cx.lambdas.pop();
         v
+    }
+
+    /// A function value where `expected` is a function type: a lambda, a
+    /// named function, or a specialized parameter (ADR 0008). None when
+    /// `e` is none of these, and is checked as an ordinary expression.
+    pub(crate) fn make_fn(&mut self, cx: &mut FnCx, e: &Expr, params: &[Ty], ret: &Ty) -> Option<HExpr> {
+        let ty = Ty::Fn(params.to_vec(), Box::new(ret.clone()));
+        let what = ty.name();
+        let lambda = match &e.kind {
+            ExprKind::Lambda { .. } => self.fn_arg(cx, e, params, Some(ret), &what),
+            ExprKind::Name(name) => match self.lookup(cx, name) {
+                Some(id) if self.specialized_param(cx, id) => self.fn_arg(cx, e, params, Some(ret), &what),
+                Some(_) => return None,
+                None if self.fn_index.contains_key(name) => {
+                    if self.refuse_failing(name, e.span) {
+                        None
+                    } else {
+                        self.named_fn(cx, name, e.span, params, Some(ret), &what)
+                    }
+                }
+                None => return None,
+            },
+            _ => return None,
+        };
+        Some(match lambda {
+            Some(l) => {
+                let l = self.as_lambda(cx, l);
+                HExpr { kind: HExprKind::MakeFn(Box::new(l), FnSite { span: e.span, module: self.current_module }), ty }
+            }
+            None => HExpr { kind: HExprKind::Int(0), ty: Ty::Error },
+        })
+    }
+
+    /// A named function used as a value with no expected type: `f = double`.
+    pub(crate) fn named_fn_value(&mut self, cx: &mut FnCx, name: &str, span: Span) -> HExpr {
+        let idx = self.fn_index[name];
+        let params: Vec<Ty> = self.sigs[idx].params.iter().map(|(_, t)| t.clone()).collect();
+        let ret = self.sigs[idx].ret.clone();
+        let e = Expr { kind: ExprKind::Name(name.to_string()), span };
+        self.make_fn(cx, &e, &params, &ret).expect("a named function")
+    }
+
+    /// A function that can fail has no function type (ADR 0008, point 7).
+    fn refuse_failing(&mut self, name: &str, span: Span) -> bool {
+        let can_fail = self.sigs[self.fn_index[name]].errs.is_some();
+        if can_fail {
+            self.err(span, format!("`{name}` can fail, so it can't be a function value"),
+                format!("wrap it in a lambda that handles the error: `x => {name}(x) catch …`"));
+        }
+        can_fail
     }
 
     /// A named function passed as an argument: `p => f(p)`.
@@ -165,6 +259,31 @@ impl Checker<'_> {
             hargs.push(self.fit(v, p, a.span, || format!("argument {} of `{name}`", i + 1)));
         }
         (HExprKind::CallParam(f, hargs), *r)
+    }
+
+    /// Is `id` a function-typed parameter of the function being checked,
+    /// whose calls are specialized (ADR 0007)? Its parameters are its first
+    /// locals. Every other function-typed local holds a function value
+    /// (ADR 0008).
+    pub(crate) fn specialized_param(&self, cx: &FnCx, id: LocalId) -> bool {
+        id < self.sigs[cx.index].params.len() && matches!(cx.locals[id].ty, Ty::Fn(..))
+    }
+
+    /// `f(args)` where `f` is a function value; `what` names it for errors.
+    pub(crate) fn call_value(&mut self, cx: &mut FnCx, f: HExpr, what: &str, args: &[&Expr], span: Span) -> (HExprKind, Ty) {
+        let Ty::Fn(ps, r) = f.ty.clone() else { unreachable!("a function value") };
+        if args.len() != ps.len() {
+            self.err(span, format!("{what} takes {} argument(s), but {} were given", ps.len(), args.len()), "");
+            return (HExprKind::Int(0), Ty::Error);
+        }
+        let mut hargs = Vec::new();
+        // Arguments are values, functions included: a call through a value
+        // isn't specialized.
+        for (i, (a, p)) in args.iter().zip(&ps).enumerate() {
+            let v = self.expr(cx, a, Some(p));
+            hargs.push(self.fit(v, p, a.span, || format!("argument {} of {what}", i + 1)));
+        }
+        (HExprKind::CallFn(Box::new(f), hargs), *r)
     }
 
     /// Is `id` a variable from outside the lambda being checked?

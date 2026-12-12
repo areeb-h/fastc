@@ -5,7 +5,7 @@ fn main() {
     mut t = "a"
     t.push(1)
     xs = [1, 2, 3]
-    print(xs[0..2], xs.to_str())
+    print(xs.count()[0..2], xs.to_str())
     print(s[-1..], s.substring(1, 2), s.byte_at("1"))
     "a".push("b")
 }

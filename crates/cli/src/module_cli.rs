@@ -1,7 +1,7 @@
 //! Explicit experimental entry point; existing check JSON contracts are unchanged.
 use std::path::Path;
 use fastc_syntax::{SourceFile, module_graph::GraphLimits,
-    module_loader::{load, load_parsed, LoadedGraph, LoadLimits, LoadError}};
+    module_loader::{load, load_project, LoadedGraph, LoadLimits, LoadError}};
 
 const LIMITS: LoadLimits = LoadLimits {
     graph: GraphLimits { nodes: 256, edges: 4096, depth: 64 },
@@ -104,7 +104,11 @@ fn automatic_graph(path: &str, source: &str, parsed: ParsedEntry) -> Option<Resu
     }
     let root = entry.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let name = entry.file_name()?;
-    Some(load_parsed(root, Path::new(name), LIMITS, source.to_owned(), program, declarations))
+    let packages = match super::package_cli::project_packages(root) {
+        Ok(found) => found.unwrap_or_default(),
+        Err((message, help)) => return Some(Err(LoadError::Package { message, help })),
+    };
+    Some(load_project(root, Path::new(name), LIMITS, Some((source.to_owned(), program, declarations)), &packages))
 }
 
 pub(super) struct ModuleProgram {

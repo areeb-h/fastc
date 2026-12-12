@@ -19,6 +19,8 @@ Never interpret a failed check as permission to remove validation or change requ
 Bindings are inferred; use mut for reassignment. Comments start with #.
 Functions use fn, types use type, blocks use braces.
 Strings use double quotes. Arrays use [T], maps use {K: V}.
+Strings and arrays slice by offset: `xs[a..b]`, `xs[a..]`, `xs[..b]`; bounds are never negative literals,
+and out of range panics. A slice is a value; one of 64 bytes or more shares its source and keeps all of it alive. `out.append(xs)` adds an array to a `mut` array; `push` adds one element.
 Use named or positional record constructors. Do not mix them.
 Use catch for fallback from failed lookup.
 Use it or explicit lambda parameters in collection pipelines.
@@ -50,6 +52,30 @@ fn main() {
 ```
 Expected output: 24
 
+### Function values (experimental)
+```fastc
+type Route(path: str, handler: fn(str) -> str)
+
+fn greeter(greeting: str) -> fn(str) -> str = name => "{greeting}, {name}"
+
+fn main() {
+    routes = [Route("/hi", greeter("hi")), Route("/shout", s => "{s}!")]
+    for r in routes {
+        print(r.path, r.handler("ada"))
+    }
+}
+```
+Expected output:
+/hi hi, ada
+/shout ada!
+
+`fn(A) -> R` types work in locals, fields, arrays, maps, optionals (`(fn(int) -> int)?`) and returns.
+A lambda or a function's name becomes a value where that type is expected; `f = double` also works.
+Lambdas read the variables around them. Call a value through a name or a field: `f(x)`, `r.handler(x)`;
+bind anything else first. Function values print as their type and can't be compared or used as map
+keys. Refused for now: functions that can fail, a module's function as a value (`x => m.f(x)` instead),
+and a function holding another of its own type, like `x => f(x) + 1` with `f: fn(int) -> int`.
+
 ## Boundaries
 Local modules are supported by run, check and build: `import geo.shapes` loads geo/shapes.fc
 from the entry file's folder. Definitions are private unless written `export fn` or `export type`.
@@ -67,6 +93,14 @@ Constraint, ReadOnly, NotText, Other). std.net: `listen(addr, port) -> Listener`
 `watch_listener(p, l, token)`, `watch(p, c, token, write)`, `wait(p, timeout_ms) -> [Event]`; numeric
 addresses only; sockets are non-blocking and close when dropped; failures are `NetError`.
 `fastc docs std.net --json` lists the signatures.
+std.http: `serve(listener, handler)` runs an HTTP/1.1 server forever; `serve_count(l, n, handler)` returns
+after n answers. `serve_workers(address, port, workers, setup)` serves from worker processes (0: one per
+core); `setup: fn() -> fn(Request) -> Response` runs in each worker, so open databases there, not in main.
+Workers share nothing: in-memory state is per worker. SIGTERM or SIGINT stops them and it returns. `handler: fn(Request) -> Response`, usually a lambda reading your state:
+`serve(l, r => app(db, r))`. `Request(method, path, query, headers: [(str, str)], body: [byte])`, header
+names lowercase, `header(r, name) -> str?`; `Response(status, headers, body)`, or `text(status, s)` /
+`json(status, s)`. Route by matching `r.method` and `r.path.split("/")`; there is no router type and no
+JSON library yet. Handlers can't fail: map errors to statuses. See examples/applications/todo_server.fc.
 C functions are declared in `extern "header.h" link "lib" { fn name(x: c_int) -> c_int }` blocks
 and called like fastc functions, by position. Boundary types: i8..u64, c_int, c_uint, c_long, c_ulong,
 size_t, ssize_t, c_double, bool, cstr (a str argument; a cstr result is [byte], cstr? gives none for NULL),
@@ -76,7 +110,8 @@ int, float and str are refused there. Handles: `type Db = ptr sqlite3 drop sqlit
 `(code, db) = sqlite3_open(path)`. `const NAME: c_int` reads a C constant. Nothing in an extern block
 can be exported; wrap it in fastc functions and records. run and build report a declaration the header
 disagrees with.
-Do not assume package registry, HTTP, async/await, or stable concurrency APIs exist.
+Projects with packages are experimental (ADR 0051): `fastc new app` makes `fastc.toml` and `main.fc`; `fastc add json --git <url> [--rev <commit>]` or `--path <dir>` pins a dependency in `fastc.toml` and `fastc.lock`; `import json.{parse}` loads the package's `lib.fc`, `import json.value` its `value.fc`. `fastc run`, `build` and `check` with no file use `main.fc`; `fastc sync` fetches what the lock pins, `fastc verify` checks hashes. Only `export`ed names are visible, and a package imports only its own dependencies.
+Do not assume a package registry, async/await, or stable concurrency APIs exist.
 Use fastc --help for actual command signatures.
 Generated programs can have side effects; inspect source before running.
 

@@ -1,6 +1,12 @@
 # HTTP application foundation
 
 Design direction approved; APIs below are proposed, not executable today.
+What runs today is `std.http` ([ADR 0046](../adr/0046-std-http.md)): one
+handler function and no route values, served from one process or one per
+core ([ADR 0048](../adr/0048-http-workers.md)). Stored functions now exist
+([ADR 0008](../adr/0008-function-values.md), slice 1, experimental), so a
+program can keep its own table of routes; route values in `std.http` wait
+for their own ADR.
 No HTTP keywords. Routes are immutable typed values composed using ordinary
 functions. Start with explicit bindings, not handler-name conventions.
 
@@ -24,8 +30,8 @@ functions. Start with explicit bindings, not handler-name conventions.
         serve(app, port: config.port)?
     }
 
-Named ordinary arguments, stored handlers and resource expansion are future
-features. Resource expansion exposes only explicitly supplied operations.
+Named ordinary arguments, route values in `std.http` and resource expansion
+are future features. Resource expansion exposes only explicitly supplied operations.
 Handler adapters must explicitly identify path, body, query and dependency
 sources; never infer authority from a parameter name. A middleware provider
 must establish the exact required nominal capability; authentication is not

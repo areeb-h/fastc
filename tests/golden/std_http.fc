@@ -1,0 +1,81 @@
+# std.http: the parser's verdicts, then a server answering loopback
+# clients that wrote their requests before it started.
+import std.http.{Request, Response, Parsed, header, text, parse, serve_count}
+import std.net.{Conn, listen, port, connect, read, write}
+
+fn verdict(raw: str) -> str = match parse(raw.bytes()) {
+    Complete(request, used) => "{request.method} {request.path} ?{request.query} {request.headers} body {request.body.count()} used {used}"
+    Incomplete => "incomplete"
+    Invalid(status) => "invalid {status}"
+}
+
+fn app(r: Request) -> Response = match r.path {
+    "/hello" => text(200, "hi {header(r, "HOST") catch "?"}\n")
+    "/echo" => Response(status: 201, headers: [("x-echo", "yes")], body: r.body)
+    _ => text(404, "nothing at {r.path}\n")
+}
+
+fn client(port: int, request: str) -> Conn {
+    c = connect("127.0.0.1", port) catch e => panic("connect: {e}")
+    write(c, request.bytes()) catch e => panic("write: {e}")
+    c
+}
+
+# Everything the server sent, with the date masked: it changes each second.
+fn response(c: Conn) -> str {
+    mut out = ""
+    mut more = true
+    while more {
+        got = read(c, 65536) catch none
+        if let bytes = got {
+            out.push(bytes.to_str() catch "(not text)")
+            more = bytes.count() > 0
+        } else {
+            more = false
+        }
+    }
+    out.replace("\r\n", "\n").split("\n").map(if it.starts_with("date: ") then "date: (now)" else it).filter(it != "").reduce("", (acc, line) => "{acc}  {line}\n")
+}
+
+fn main() {
+    print(verdict("GET /x?y=1&z HTTP/1.1\r\nHost:  a.test \r\nX-Two: b\r\n\r\n"))
+    print(verdict("POST /p HTTP/1.0\r\nContent-Length: 5\r\n\r\nhelloGET"))
+    print(verdict("\r\n\r\nGET / HTTP/1.1\r\n\r\n"))
+    print(verdict("GET / HTTP/1.1\r\nHost: a\r\n"))
+    print(verdict("POST / HTTP/1.1\r\nContent-Length: 9\r\n\r\nhalf"))
+    print(verdict("GET / HTTP/1.1\nHost: a\r\n\r\n"))
+    print(verdict("GET / HTTP/1.1\r\nHost: a\r\n  folded\r\n\r\n"))
+    print(verdict("GET / HTTP/1.1\r\nHost : a\r\n\r\n"))
+    print(verdict("GET / HTTP/2\r\n\r\n"))
+    print(verdict("GET * HTTP/1.1\r\n\r\n"))
+    print(verdict("GET /a b HTTP/1.1\r\n\r\n"))
+    print(verdict("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n"))
+    print(verdict("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nContent-Length: 3\r\n\r\n"))
+    print(verdict("POST / HTTP/1.1\r\nContent-Length: +3\r\n\r\nabc"))
+    print(verdict("POST / HTTP/1.1\r\nContent-Length: 3\r\nContent-Length: 4\r\n\r\nabcd"))
+    print(verdict("POST / HTTP/1.1\r\nContent-Length: 3\r\nContent-Length: 3\r\n\r\nabc"))
+    print(verdict("POST / HTTP/1.1\r\nContent-Length: 2000000\r\n\r\n"))
+    print(verdict("GET / HTTP/1.1\r\nX: {"a".repeat(17000)}"))
+    print(verdict("GET / HTTP/1.1\r\n{"X: 1\r\n".repeat(101)}\r\n"))
+    bad: [byte] = [71, 69, 84, 32, 47, 255, 32, 72, 84, 84, 80, 47, 49, 46, 49, 13, 10, 13, 10]
+    print(match parse(bad) {
+        Invalid(status) => "invalid {status}"
+        _ => "accepted"
+    })
+
+    l = listen("127.0.0.1", 0) catch e => panic("listen: {e}")
+    at = port(l)
+    # Two pipelined requests on one connection, kept alive.
+    a = client(at, "GET /hello HTTP/1.1\r\nHost: a.test\r\n\r\nPOST /echo HTTP/1.1\r\nContent-Length: 4\r\n\r\nping")
+    b = client(at, "HEAD /hello HTTP/1.1\r\nHost: b.test\r\nConnection: close\r\n\r\n")
+    c = client(at, "NONSENSE\r\n\r\n")
+    # A client that never finishes its request doesn't hold up the others.
+    _slow = client(at, "GET /slow HTTP/1.1\r\nHost: s")
+    serve_count(l, 4, app) catch e => panic("serve: {e}")
+    print("a:")
+    print(response(a))
+    print("b:")
+    print(response(b))
+    print("c:")
+    print(response(c))
+}

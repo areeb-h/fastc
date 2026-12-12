@@ -37,10 +37,10 @@ open; historical priorities below are not the immediate execution order.
 | 1: strings and bytes | **Done** (ADRs 0002, 0009–0012) |
 | 2: maps | **Done** (ADRs 0003, 0013) |
 | 2A: semantic optimization and adaptive collections | Proposed / experimental |
-| 3: modules | Exit met 2026-12-11 ([ADR 0041](adr/0041-finishing-modules.md)): qualified names, located import errors, module round trip of every golden, error goldens. Packages and `std` wait as planned |
+| 3: modules | Exit met 2026-12-11 ([ADR 0041](adr/0041-finishing-modules.md)): qualified names, located import errors, module round trip of every golden, error goldens. `std` followed in phase 4; packages in [ADR 0051](adr/0051-packages.md) (experimental, 2026-12-12) |
 | 4: C interop | [ADR 0042](adr/0042-c-interop.md) and [ADR 0043](adr/0043-std-modules.md) (`std` names) accepted; module ADRs [0044 `std.net`](adr/0044-std-net.md) and [0045 `std.sqlite`](adr/0045-std-sqlite.md) accepted. `std` loading implemented. `extern` blocks implemented: scalars, `cstr`, byte buffers, handles, `out`, `const`, links and header checks. `std.sqlite` and `std.net` implemented (experimental; `std.net` tested on Linux only), with goldens under the sanitizers and the deliberate-mistake test, which is this phase's exit check. Left: the cache key additions (ADR 0042 section 7) |
 | 5: concurrency | — |
-| 6: the web service | ADR 0004 accepted; ADR 0008 proposed |
+| 6: the web service | ADR 0004 accepted. [ADR 0008](adr/0008-function-values.md) function values, slice 1 implemented (experimental): locals, fields, arrays, maps, optionals, returns. [ADR 0046](adr/0046-std-http.md) `std.http` implemented (experimental): an HTTP/1.1 server on one readiness loop, strict parsing, fuzzed, with timeouts. [ADR 0048](adr/0048-http-workers.md) `serve_workers` implemented: one process per core. [ADR 0049](adr/0049-array-slices.md) array slices and `append` implemented. [ADR 0050](adr/0050-string-views.md) string views implemented. `examples/applications/todo_server.fc` serves CRUD over SQLite. `bench/http/` measures it ahead of Fiber v3 and axum on one thread and one core (informal, WSL2). Next: `std.json`, the exit measurements |
 | 7: mobile (after the service) | not started |
 
 The gate fails when a test step runs nothing and builds every benchmark
@@ -118,7 +118,8 @@ panic goldens for each.
 
 Decided before code:
 - [ADR 0002](adr/0002-text-and-bytes.md): `str` is always valid UTF-8,
-  positions are byte offsets, slices copy. This answers Helix's O(i)
+  positions are byte offsets, slices copy (from 64 bytes they share their
+  source since [ADR 0050](adr/0050-string-views.md)). This answers Helix's O(i)
   `char_at`, its retrofitted `Bytes` (Helix ADR 0042) and its
   precomposed-vs-combining bug.
 - [ADR 0009](adr/0009-division.md): division, which Helix changed weeks
@@ -212,7 +213,8 @@ from that id in one function.
 - Initially retain single-C-file lowering. Measure compile time at 50k lines
   and edit latency; prototype separate compilation after stable module identities.
 - Packages (`fastc.toml`, lockfile, sha256) wait until after the web service;
-  the service doesn't need them.
+  the service doesn't need them. (Implemented after it, experimental:
+  [ADR 0051](adr/0051-packages.md).)
 
 Exit: the golden harness runs every golden twice, once as is and once with its
 functions and types moved into an imported module; outputs must match.
@@ -284,7 +286,9 @@ Exit:
 router taking handler functions, and one `epoll` loop per core with
 `SO_REUSEPORT`, sharing nothing between cores. Plus `std.json`. Then
 `examples/todo-api`: CRUD over SQLite, with typed errors mapped to status
-codes.
+codes. As built, the parser and response head moved into `std.http`'s C
+shim for speed (ADR 0046's implementation status); the loop and API are
+fastc.
 
 Exit checks, all measured by one script, with the single source of numbers
 in `bench/`:
@@ -332,17 +336,19 @@ settled first.
 - [ADR 0001](adr/0001-decision-records.md): ADRs live in `docs/adr/`,
   numbered from 0001; Helix's are cited as "Helix ADR n".
 - [ADR 0002](adr/0002-text-and-bytes.md): text and raw data are separate;
-  positions are byte offsets; slices copy.
+  positions are byte offsets; slices copy (views from 64 bytes since
+  [ADR 0050](adr/0050-string-views.md)).
 - [ADR 0003](adr/0003-maps.md): insertion order, keyed hashing, and `m[k]`
   (including `m[k] += 1`) panics on a missing key.
 - [ADR 0004](adr/0004-http-in-fastc.md): the HTTP parser is written in fastc.
 - [ADR 0005](adr/0005-tuples.md): tuples, and destructuring that can't fail.
 - [ADR 0006](adr/0006-sized-integers.md): sized integers, `byte` instead of
   `u8`, and no implicit mixing.
-- [ADR 0007](adr/0007-lambdas.md): lambdas that don't escape, specialized at
-  each call.
-- [ADR 0008](adr/0008-function-values.md) (proposed, for phase 6): functions
-  stored as values, compiled as a tag and a `switch` instead of a pointer.
+- [ADR 0007](adr/0007-lambdas.md): lambdas specialized at each call; its
+  "they don't escape" point is superseded by ADR 0008.
+- [ADR 0008](adr/0008-function-values.md): functions stored as values,
+  compiled as a tag and a `switch` instead of a pointer. Slice 1 is
+  implemented; self-containing function types and exports are next.
 - [ADR 0009](adr/0009-division.md): `/` always gives a float; `//` and `%`
   are euclidean; integer division by zero panics.
 - [ADR 0010](adr/0010-string-api.md): the string methods, their costs and

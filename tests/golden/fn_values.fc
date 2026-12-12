@@ -1,0 +1,95 @@
+type Route(path: str, handler: fn(str) -> str)
+
+type Shape = Circle(radius: int) | Square(side: int, scale: fn(int) -> int)
+
+fn double(x: int) -> int = x * 2
+
+fn shout(s: str) -> str = "{s}!"
+
+fn log(s: str) {
+    print("log: {s}")
+}
+
+fn apply(f: fn(int) -> int, x: int) -> int = f(x)
+
+fn adder(n: int) -> fn(int) -> int {
+    return x => x + n
+}
+
+fn greeter(greeting: str) -> fn(str) -> str = name => "{greeting}, {name}"
+
+fn maker() -> fn(int) -> fn(int) -> int = n => adder(n)
+
+fn route(path: str, handler: fn(str) -> str) -> Route = Route(path: path, handler: handler)
+
+fn pick(routes: [Route], path: str) -> (fn(str) -> str)? {
+    for r in routes {
+        if r.path == path {
+            return r.handler
+        }
+    }
+    return none
+}
+
+fn main() {
+    # A named function and a lambda as values; a lambda reading a local.
+    f: fn(int) -> int = double
+    k = 10
+    g: fn(int) -> int = x => x + k
+    print(f(4), g(1))
+
+    # Values passed on to a function parameter, and to .map().
+    print(apply(f, 5), apply(g, 5), [1, 2, 3].map(g))
+
+    # Returned from functions, including a function returning one.
+    h = adder(100)
+    hello = greeter("hello")
+    make = maker()
+    add3 = make(3)
+    print(h(1), hello("ada"), add3(4))
+
+    # In arrays and maps.
+    fs: [fn(int) -> int] = [double, x => x * x, adder(3)]
+    mut outs: [int] = []
+    for q in fs {
+        outs.push(q(7))
+    }
+    print(outs)
+    ops: {str: fn(int) -> int} = {"double": double, "square": x => x * x}
+    square = ops["square"]
+    print(square(9))
+
+    # In records and sums, called through a field, printed by type.
+    words = ["a", "b"]
+    r = route("/count", s => "{s}: {words.count()} words")
+    print(r.handler("count"), r)
+    shapes = [Circle(radius: 1), Square(side: 2, scale: double)]
+    for s in shapes {
+        match s {
+            Circle(radius) => print("circle", radius)
+            Square(side, scale) => print("square", scale(side))
+        }
+    }
+
+    # Optionals: found and missing.
+    routes = [route("/a", shout), route("/b", greeter("hi"))]
+    if let found = pick(routes, "/b") {
+        print(found("bo"))
+    }
+    missing = pick(routes, "/z")
+    if let _ = missing {
+        print("found /z")
+    } else {
+        print("no /z")
+    }
+
+    # Reassigned: the old value and what it read are dropped.
+    mut current: fn(str) -> str = shout
+    print(current("one"))
+    current = greeter("hey")
+    print(current("two"))
+
+    # Returning nothing.
+    say: fn(str) = log
+    say("done")
+}

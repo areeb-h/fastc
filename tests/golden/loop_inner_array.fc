@@ -1,0 +1,17 @@
+# An array declared inside a loop and grown by an inner loop: its
+# copy-on-write check can't move out of the outer loop, where it doesn't
+# exist yet.
+fn main() {
+    word = "abc".bytes()
+    mut total = 0
+    for round in 0..3 {
+        mut out: [byte] = []
+        for b in word {
+            out.push(b)
+        }
+        out.push(round.to(byte))
+        total += out.count()
+    }
+    print(total)
+    print([7].repeat(5), [1, 2].repeat(3), ["x"].repeat(2), [0].repeat(0))
+}

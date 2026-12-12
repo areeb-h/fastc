@@ -113,7 +113,9 @@ Keep general last-use and branch-sensitive ownership transfers out of this subse
 non-escaping substring views for proven read-only integer classifiers. Ordinary
 `keyword(source[start..end])` syntax can avoid allocating the slice when the
 source, bounds and complete callee meet the restricted structural proof.
-General string slices continue to copy; this is not a public borrowed-string ABI.
+General string slices copied when this was written; since ADR 0050 those of 64
+bytes or more are heap views with their own header. This is still not a public
+borrowed-string ABI.
 
 The runtime view validates both endpoints and UTF-8 boundaries in canonical
 order. Effects, mutation, escaping results and unsupported control flow fall

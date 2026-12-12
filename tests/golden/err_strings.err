@@ -4,8 +4,8 @@ error: `s` is immutable, so `.push()` can't change it
 help: declare it with `mut s = …`
 error: expected str, found int (a string's `.push()` takes a str)
 help: use interpolation: "{x}"
-error: [int] can't be sliced
-help: only strings can be sliced
+error: int can't be sliced
+help: only strings and arrays can be sliced
 error: [int] has no method `to_str`
 help: use interpolation: "{x}"
 error: a slice bound is a byte offset, never negative

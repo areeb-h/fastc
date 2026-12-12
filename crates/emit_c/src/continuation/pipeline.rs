@@ -21,6 +21,9 @@ pub fn emit_source(source: &str, path: &str) -> Result<String, String> {
     let mut seeds = vec![ExecutionEffects::default(); program.fns.len()];
     seeds[timer].may_suspend = true;
     let effects = execution_effects(&program, &seeds).ok_or("invalid effect table")?;
+    if program.fns.iter().zip(&effects).any(|(f, e)| e.may_suspend && fastc_check::defunc::is_dispatch(&program, f)) {
+        return Err("a function value may suspend, which isn't supported yet (ADR 0008, point 7)".into());
+    }
     // Specializations retain the source name, so bind contracts after checking
     // rather than assuming source and specialized function indices coincide.
     for (function, effect) in program.fns.iter().zip(&effects) {

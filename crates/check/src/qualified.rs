@@ -62,7 +62,7 @@ impl Checker<'_> {
             return Some(err);
         }
         if scope.fns.contains_key(name) {
-            self.err(span, format!("`{alias}.{name}` is a function, so it can only be called or passed on"), format!("call it: `{alias}.{name}(…)`"));
+            self.err(span, format!("`{alias}.{name}` can't be a function value yet"), format!("call it, or wrap it in a lambda: `x => {alias}.{name}(x)`"));
             return Some(err);
         }
         let help = self.not_exported_help(alias, name);
@@ -74,8 +74,7 @@ impl Checker<'_> {
     pub(crate) fn not_exported_help(&self, alias: &str, name: &str) -> String {
         let Some(scope) = self.modules.get(alias) else { return String::new() };
         if scope.private.iter().any(|p| p == name) {
-            let file = scope.path.replace('.', "/");
-            return format!("`{name}` is in {} but isn't exported: write `export` before it in {file}.fc", scope.path);
+            return format!("`{name}` is in {} but isn't exported: write `export` before it in {}", scope.path, scope.file);
         }
         let exported = scope.fns.keys().chain(scope.types.keys()).chain(scope.ctors.keys()).map(|s| s.as_str());
         near_match(name, exported).map(|m| format!("did you mean `{alias}.{m}`?")).unwrap_or_default()

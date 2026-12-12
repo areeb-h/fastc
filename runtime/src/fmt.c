@@ -177,6 +177,10 @@ static void fmt_plain(FcBuf *b, const FcType *t, const void *val, int prec, bool
     }
     case FC_T_REC:
     case FC_T_SUM: {
+        if (t->opaque) {
+            add_cstr(b, t->name);
+            break;
+        }
         usize n;
         const char *name;
         const FcField *f = fc_fields_of(t, val, &n, &name);

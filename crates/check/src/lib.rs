@@ -30,6 +30,7 @@ pub use module_indices::{nominal_identities, NominalIdentity};
 mod module_check;
 pub use module_check::{validate_modules, check_modules, scalar_exports, execution_exports, ExecutionExport, function_exports, FunctionExport, ModuleDiagnostic, ScalarExport};
 mod call;
+pub mod defunc;
 pub use call::{methods_of, simple_method_result, mutation_signature};
 mod expr;
 mod fail;
@@ -161,7 +162,10 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         fns
     };
     if c.diags.is_empty() {
-        let program = HProgram { fns, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links, shims: Vec::new() };
+        let mut program = HProgram { fns, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links, shims: Vec::new() };
+        if let Err(refused) = defunc::run(&mut program) {
+            return Err(refused.into_iter().map(|r| Diagnostic::new(r.site.span, r.message).help(r.help)).collect());
+        }
         let mut sync = vec![false; program.fns.len()];
         for (i, f) in prog.fns.iter().enumerate() { sync[i] = f.synchronous; }
         if !sync.iter().any(|&contract| contract) { return Ok(program); }
@@ -226,6 +230,8 @@ struct Checker<'a> {
 pub(crate) struct ModuleScope {
     /// The module's path as imported: `geo.shapes`.
     pub(crate) path: String,
+    /// Its file, as messages name it (`geo/shapes.fc`).
+    pub(crate) file: String,
     pub(crate) fns: HashMap<String, usize>,
     pub(crate) types: HashMap<String, usize>,
     /// The constructors of its exported types: (type, tag).
@@ -241,6 +247,9 @@ struct LocalInfo {
     mutable: bool,
     used: bool,
     span: Span,
+    /// The field it was bound from, in a variant or record pattern:
+    /// `message` in `Constraint(message)` or `Constraint(message: m)`.
+    field: Option<String>,
 }
 
 struct FnCx {
@@ -252,6 +261,9 @@ struct FnCx {
     loops: usize,
     /// For each lambda being checked, inside out: its first local.
     lambdas: Vec<LocalId>,
+    /// Function values computed once before the expression being checked,
+    /// for the calls through them passed to a function parameter.
+    hoisted: Vec<(LocalId, HExpr)>,
 }
 
 use fastc_syntax::module_symbols::BUILTIN_FUNCTIONS as BUILTIN_FNS;
@@ -295,7 +307,7 @@ impl<'a> Checker<'a> {
             // every other (ADR 0041).
             self.err(f.name_span, format!("`{}` is a builtin, so it can't be redefined", f.name), format!("give yours another name, like `my_{}`", f.name));
         }
-        let params = f.params.iter().map(|p| (p.name.clone(), self.param_type(&p.ty))).collect();
+        let params = f.params.iter().map(|p| (p.name.clone(), self.resolve_type(&p.ty))).collect();
         let ret = f.ret.as_ref().map(|t| self.resolve_type(t)).unwrap_or(Ty::Unit);
         let (errs, infer) = match &f.fails {
             None => (None, false),
@@ -332,22 +344,12 @@ impl<'a> Checker<'a> {
     }
 
     /// A parameter's type, which can be a function's: `fn(int) -> int`.
-    fn param_type(&mut self, t: &TypeExpr) -> Ty {
+    fn resolve_type(&mut self, t: &TypeExpr) -> Ty {
         match t {
             TypeExpr::Fn(params, ret, _) => {
                 let ps = params.iter().map(|p| self.resolve_type(p)).collect();
                 let r = ret.as_ref().map(|r| self.resolve_type(r)).unwrap_or(Ty::Unit);
                 Ty::Fn(ps, Box::new(r))
-            }
-            _ => self.resolve_type(t),
-        }
-    }
-
-    fn resolve_type(&mut self, t: &TypeExpr) -> Ty {
-        match t {
-            TypeExpr::Fn(_, _, span) => {
-                self.err(*span, "a function type can only be a parameter's type", "functions can be passed to a function, but not stored or returned (ADR 0007)");
-                Ty::Error
             }
             TypeExpr::Array(inner, _) => Ty::Array(Box::new(self.resolve_type(inner))),
             TypeExpr::Map(k, v, _) => {
@@ -410,7 +412,7 @@ impl<'a> Checker<'a> {
     fn function(&mut self, f: &ast::FnDecl, index: usize) -> HFn {
         let ret = self.sigs[index].ret.clone();
         let fails = self.sigs[index].errs.is_some();
-        let mut cx = FnCx { locals: Vec::new(), scopes: vec![Vec::new()], index, ret: ret.clone(), loops: 0, lambdas: Vec::new() };
+        let mut cx = FnCx { locals: Vec::new(), scopes: vec![Vec::new()], index, ret: ret.clone(), loops: 0, lambdas: Vec::new(), hoisted: Vec::new() };
         let mut params = Vec::new();
         for (p, (_, ty)) in f.params.iter().zip(self.sigs[index].params.clone()) {
             let id = self.declare(&mut cx, &p.name, p.span, ty, LocalKind::Param, false);
@@ -462,7 +464,7 @@ impl<'a> Checker<'a> {
 
     fn declare(&mut self, cx: &mut FnCx, name: &str, span: Span, ty: Ty, kind: LocalKind, mutable: bool) -> LocalId {
         let id = cx.locals.len();
-        cx.locals.push(LocalInfo { name: name.to_string(), ty, kind, mutable, used: false, span });
+        cx.locals.push(LocalInfo { name: name.to_string(), ty, kind, mutable, used: false, span, field: None });
         cx.scopes.last_mut().unwrap().push(id);
         id
     }
@@ -477,8 +479,10 @@ impl<'a> Checker<'a> {
             let l = &cx.locals[id];
             if !l.used && !l.name.starts_with('_') && l.kind != LocalKind::Param {
                 let (span, name) = (l.span, l.name.clone());
-                let help = if l.kind == LocalKind::Pattern {
-                    "leave it out of the pattern, or write `_` in its place".to_string()
+                let help = if let Some(field) = &l.field {
+                    format!("leave `{field}` out of the pattern: fields left out aren't checked")
+                } else if l.kind == LocalKind::Pattern {
+                    "write `_` in its place".to_string()
                 } else {
                     format!("remove it, or rename it to `_{name}` to keep it")
                 };

@@ -181,6 +181,8 @@ the production Rust lexer, including generated-C/runtime ASan/UBSan checks.
 
 On the tested GCC 14.2 / Rust 1.100.1 / EPYC 7763 virtual host, copying string slices
 and sequential string-match calls make the ordinary Fastc port slower than Rust.
+(Measured before ADR 0050. Its views start at 64 bytes, so a scanner's short
+token slices still copy, and this result still stands.)
 An explicit allocation-free byte-span version reduces scanner allocations from
 thousands to 13–14 calls/resizes and measures roughly 1.08–1.39× faster than the
 current Rust restricted baseline across the tested workloads. A matched Rust

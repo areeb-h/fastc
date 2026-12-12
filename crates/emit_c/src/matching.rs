@@ -24,12 +24,24 @@ impl Gen<'_> {
             self.line(format!("{} {r} = {};", self.ctype(ty), self.zero(ty)));
         }
         let end = format!("{}_end", self.tmp());
+        // Arms that each pick a different variant, binding its fields, are
+        // a `switch`: a jump table rather than a test per arm. A call
+        // through a function value is one (ADR 0008).
+        let switched = matches!(st, Ty::Sum(_)) && arms.iter().enumerate().all(|(i, a)| a.guard.is_none() && match &a.pat {
+            HPat::Variant { tag, fields } => fields.iter().all(|(_, p)| matches!(p, HPat::Bind(_) | HPat::Wild))
+                && arms[..i].iter().all(|b| !matches!(b.pat, HPat::Variant { tag: t, .. } if t == *tag)),
+            _ => false,
+        });
+        if switched {
+            self.line(format!("switch ({sn}.tag) {{"));
+        }
         for arm in arms {
             let mut binds = Vec::new();
             let test = self.pat_test(&arm.pat, &sn, &st, &mut binds);
-            self.line(match &test {
-                Some(t) => format!("if ({}) {{", bare(t)),
-                None => "{".to_string(),
+            self.line(match (&test, &arm.pat) {
+                (_, HPat::Variant { tag, .. }) if switched => format!("case {tag}u: {{"),
+                (Some(t), _) => format!("if ({}) {{", bare(t)),
+                (None, _) => "{".to_string(),
             });
             self.indent += 1;
             for (local, path) in binds {
@@ -74,7 +86,12 @@ impl Gen<'_> {
             self.indent -= 1;
             self.line("}");
         }
-        self.line(format!("{end}:;"));
+        if switched {
+            self.line("}");
+        }
+        if !arms.is_empty() {
+            self.line(format!("{end}:;"));
+        }
         let depth = self.scopes.len() - 1;
         self.release_scopes_from(depth);
         self.scopes.pop();

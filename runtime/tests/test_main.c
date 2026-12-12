@@ -373,23 +373,23 @@ static void test_optionals(void) {
     fc_arr_release(a);
 
     i64 v = 0;
-    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 3, "-42", 0 }, &v) && v == -42);
-    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 19, "9223372036854775807", 0 }, &v) && v == INT64_MAX);
-    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 20, "-9223372036854775808", 0 }, &v) && v == INT64_MIN);
-    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 19, "9223372036854775808", 0 }, &v));
-    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 0, "", 0 }, &v));
-    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 1, "-", 0 }, &v));
-    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 3, "1x2", 0 }, &v));
-    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 3, " 12", 0 }, &v));
+    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 3, "-42", 0, NULL }, &v) && v == -42);
+    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 19, "9223372036854775807", 0, NULL }, &v) && v == INT64_MAX);
+    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 20, "-9223372036854775808", 0, NULL }, &v) && v == INT64_MIN);
+    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 19, "9223372036854775808", 0, NULL }, &v));
+    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 0, "", 0, NULL }, &v));
+    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 1, "-", 0, NULL }, &v));
+    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 3, "1x2", 0, NULL }, &v));
+    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 3, " 12", 0, NULL }, &v));
     /* 18 digits take the unchecked path; 19 the checked one. */
-    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 18, "999999999999999999", 0 }, &v) && v == INT64_C(999999999999999999));
-    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 19, "-999999999999999999", 0 }, &v) && v == -INT64_C(999999999999999999));
-    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 19, "1000000000000000000", 0 }, &v) && v == INT64_C(1000000000000000000));
-    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 19, "0000000000000000007", 0 }, &v) && v == 7);
-    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 2, "+0", 0 }, &v) && v == 0);
-    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 2, "1/", 0 }, &v));
-    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 2, "1:", 0 }, &v));
-    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 21, "99999999999999999999x", 0 }, &v));
+    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 18, "999999999999999999", 0, NULL }, &v) && v == INT64_C(999999999999999999));
+    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 19, "-999999999999999999", 0, NULL }, &v) && v == -INT64_C(999999999999999999));
+    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 19, "1000000000000000000", 0, NULL }, &v) && v == INT64_C(1000000000000000000));
+    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 19, "0000000000000000007", 0, NULL }, &v) && v == 7);
+    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 2, "+0", 0, NULL }, &v) && v == 0);
+    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 2, "1/", 0, NULL }, &v));
+    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 2, "1:", 0, NULL }, &v));
+    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 21, "99999999999999999999x", 0, NULL }, &v));
 }
 
 #define VALID(lit) (fc_utf8_invalid_at((const unsigned char *)(lit), sizeof(lit) - 1) == -1)
@@ -400,7 +400,7 @@ static bool str_is(const FcStr *s, const char *want) {
 }
 
 static void test_strings(void) {
-    static FcStr lit = { { -1 }, 2, "ab", 0 };
+    static FcStr lit = { { -1 }, 2, "ab", 0, NULL };
     FcStr *s = &lit;
     fc_str_push(&s, &lit); /* a literal is copied before it grows */
     CHECK(s != &lit && str_is(s, "abab") && str_is(&lit, "ab"));
@@ -419,7 +419,7 @@ static void test_strings(void) {
     CHECK(s->len == want && s->cap >= want);
     fc_str_release(s);
 
-    FcStr word = { { -1 }, 6, "h\xc3\xa9llo", 0 }; /* "héllo": é is bytes 1 to 2 */
+    FcStr word = { { -1 }, 6, "h\xc3\xa9llo", 0, NULL }; /* "héllo": é is bytes 1 to 2 */
     FcStr *t = fc_str_slice(&word, 0, 3, FC_LOC);
     CHECK(str_is(t, "h\xc3\xa9"));
     fc_str_release(t);
@@ -462,7 +462,7 @@ static void test_find_last(void) {
         i64 want = -1, got = -1;
         for (usize i = 0; m <= n && i <= n - m; i++)
             if (memcmp(t + i, p, m) == 0) want = (i64)i;
-        bool found = fc_str_find_last(&(FcStr){ { -1 }, n, t, 0 }, &(FcStr){ { -1 }, m, p, 0 }, &got);
+        bool found = fc_str_find_last(&(FcStr){ { -1 }, n, t, 0, NULL }, &(FcStr){ { -1 }, m, p, 0, NULL }, &got);
         bad += found != (want >= 0) || (found && got != want);
     }
     CHECK(bad == 0);
@@ -497,7 +497,7 @@ static void test_split_join(void) {
         fc_str_release(str);
     }
     CHECK(bad == 0);
-    FcStr word = { { -1 }, 3, "a,b", 0 }, empty = { { -1 }, 0, "", 0 };
+    FcStr word = { { -1 }, 3, "a,b", 0, NULL }, empty = { { -1 }, 0, "", 0, NULL };
     FcStr *a = NULL, *b = NULL;
     EXPECT_PANIC((void)fc_str_split_once(&word, &empty, &a, &b, FC_LOC));
 }
@@ -550,7 +550,7 @@ static void test_map_model(void) {
 }
 
 static void test_maps(void) {
-    FcStr a = { { -1 }, 1, "a", 0 }, b = { { -1 }, 1, "b", 0 };
+    FcStr a = { { -1 }, 1, "a", 0, NULL }, b = { { -1 }, 1, "b", 0, NULL };
     FcStr *ka = &a, *kb = &b;
     FcMap *m = fc_map_new(&fc_t_str, &fc_t_int);
     i64 one = 1, two = 2, three = 3;
@@ -567,7 +567,7 @@ static void test_maps(void) {
     FcStr *heap = fc_str_new("long key", 8);
     fc_map_set(&m, &heap, &one, FC_LOC);
     fc_str_release(heap);
-    FcStr probe = { { -1 }, 8, "long key", 0 };
+    FcStr probe = { { -1 }, 8, "long key", 0, NULL };
     FcStr *pk = &probe;
     CHECK(fc_map_contains(m, &pk));
 
@@ -590,7 +590,7 @@ static void test_maps(void) {
     CHECK(keys->len == 3 && fc_str_eq(((FcStr **)keys->data)[2], &probe));
     fc_arr_release(keys);
 
-    FcStr c = { { -1 }, 1, "c", 0 };
+    FcStr c = { { -1 }, 1, "c", 0, NULL };
     FcStr *kc = &c;
     EXPECT_PANIC((void)fc_map_get_or_panic(m, &kc, FC_LOC));
     i64 out;
@@ -604,7 +604,7 @@ static void test_maps(void) {
     typedef struct { FcStr *f0, *f1; } Pair;
     const FcField pf[] = { { "0", offsetof(Pair, f0), &fc_t_str }, { "1", offsetof(Pair, f1), &fc_t_str } };
     const FcType pt = { .kind = FC_T_REC, .size = sizeof(Pair), .nfields = 2, .fields = pf, .drop = true };
-    FcStr ab = { { -1 }, 2, "ab", 0 }, bc = { { -1 }, 2, "bc", 0 };
+    FcStr ab = { { -1 }, 2, "ab", 0, NULL }, bc = { { -1 }, 2, "bc", 0, NULL };
     Pair p1 = { &ab, &c }, p2 = { &a, &bc };
     FcMap *t = fc_map_new(&pt, &fc_t_int);
     fc_map_set(&t, &p1, &one, FC_LOC);
@@ -737,7 +737,10 @@ static void test_string_slice_views(void) {
     CHECK(local.total_allocs == allocations && local.live_count == 1);
     FcStr empty = fc_str_slice_view(source, 4, 4, FC_LOC);
     CHECK(empty.len == 0 && empty.ptr == source->ptr + 4);
-    CHECK(fc_str_eq(&empty, &(FcStr){ { -1 }, 0, "", 0 }));
+    CHECK(fc_str_eq(&empty, &(FcStr){ { -1 }, 0, "", 0, NULL }));
+    FcStr *whole = fc_str_slice(&view, 0, 2, FC_LOC); /* not the stack header */
+    CHECK(whole != &view && whole->len == 2 && !whole->owner);
+    fc_str_release(whole);
     EXPECT_PANIC((void)fc_str_slice_view(source, -1, 3, FC_LOC));
     EXPECT_PANIC((void)fc_str_slice_view(source, 0, 5, FC_LOC));
     EXPECT_PANIC((void)fc_str_slice_view(source, 3, 1, FC_LOC));
@@ -746,6 +749,91 @@ static void test_string_slice_views(void) {
     fc_str_release(source);
     CHECK(local.live_count == 0);
     fc_rt_al = saved;
+}
+
+/* ADR 0049: views share their root's elements, copy before a change, and
+ * free everything once the last one goes. */
+static void test_array_slices(void) {
+    FcAlloc saved = fc_rt_al;
+    ResourceAccounting s = { .parent = saved };
+    fc_rt_al = (FcAlloc){ account_request, &s };
+    FcArr *a = fc_arr_new(&fc_t_int, 0);
+    for (i64 i = 0; i < 100; i++) fc_arr_push(&a, &i);
+    usize before = s.allocations;
+    FcArr *v = fc_arr_slice(a, 10, 90, FC_LOC); /* 640 bytes: a view */
+    CHECK(v->owner == a && v->len == 80 && v->cap == 80 && ((i64 *)v->data)[0] == 10);
+    CHECK(s.allocations == before + 1);
+    FcArr *w = fc_arr_slice(v, 5, 15, FC_LOC); /* points at the root */
+    CHECK(w->owner == a && ((i64 *)w->data)[0] == 15);
+    FcArr *c = fc_arr_slice(a, 0, 3, FC_LOC); /* 24 bytes: a copy */
+    CHECK(!c->owner && c->len == 3 && ((i64 *)c->data)[2] == 2);
+    FcArr *all = fc_arr_slice(a, 0, 100, FC_LOC);
+    CHECK(all == a && a->h.rc == 4);
+    fc_arr_release(all);
+    i64 x = 7;
+    fc_arr_push(&v, &x); /* copies before changing */
+    CHECK(!v->owner && v->len == 81 && ((i64 *)v->data)[80] == 7);
+    CHECK(((i64 *)a->data)[10] == 10 && a->h.rc == 2);
+    fc_arr_append(&c, w);
+    CHECK(c->len == 13 && ((i64 *)c->data)[3] == 15);
+    fc_arr_append(&c, c);
+    CHECK(c->len == 26 && ((i64 *)c->data)[13] == 0 && ((i64 *)c->data)[25] == 24);
+    fc_arr_release(a); /* w still holds the root */
+    CHECK(((i64 *)w->data)[9] == 24);
+    fc_arr_release(w);
+    fc_arr_release(v);
+    fc_arr_release(c);
+    fc_rt_al = saved;
+    CHECK(s.live == 0 && !s.overflow);
+}
+
+static void test_string_views(void) {
+    FcAlloc saved = fc_rt_al;
+    ResourceAccounting s = { .parent = saved };
+    fc_rt_al = (FcAlloc){ account_request, &s };
+    char text[201];
+    for (int i = 0; i < 200; i++) text[i] = (char)('a' + i % 26);
+    text[100] = ',';
+    text[200] = '\0';
+    FcStr *a = fc_str_new(text, 200);
+    usize before = s.allocations;
+    FcStr *v = fc_str_slice(a, 10, 90, FC_LOC); /* 80 bytes: a view */
+    CHECK(v->owner == a && v->len == 80 && v->cap == 0 && v->ptr == a->ptr + 10);
+    CHECK(s.allocations == before + 1);
+    FcStr *w = fc_str_slice(v, 5, 75, FC_LOC); /* points at the root */
+    CHECK(w->owner == a && w->ptr == a->ptr + 15);
+    FcStr *c = fc_str_slice(a, 0, 3, FC_LOC); /* 3 bytes: a copy */
+    CHECK(!c->owner && c->len == 3 && c->ptr[3] == '\0');
+    FcStr *all = fc_str_slice(a, 0, 200, FC_LOC);
+    CHECK(all == a && a->h.rc == 4);
+    fc_str_release(all);
+    FcStr *tail = fc_str_slice_from(a, 120, FC_LOC); /* ends at the root's NUL */
+    CHECK(tail->owner == a && fc_cstr_borrow(tail, FC_LOC) == tail->ptr);
+    const char *borrowed = fc_cstr_borrow(v, FC_LOC); /* stops early: a copy */
+    CHECK(borrowed != v->ptr && strlen(borrowed) == 80);
+    fc_cstr_done(v, borrowed);
+    FcStr *x = fc_str_new("!", 1);
+    fc_str_push(&v, x); /* copies before changing */
+    CHECK(!v->owner && v->len == 81 && v->ptr[80] == '!' && v->ptr[81] == '\0');
+    CHECK(a->ptr[90] == text[90] && a->h.rc == 3);
+    FcStr *sep = fc_str_new(",", 1), *left = NULL, *right = NULL;
+    CHECK(fc_str_split_once(a, sep, &left, &right, FC_LOC));
+    CHECK(left->owner == a && left->len == 100 && right->owner == a && right->len == 99);
+    usize at = 0;
+    FcStr *piece = NULL;
+    CHECK(fc_str_next_split(a, sep, &at, &piece, FC_LOC) && piece->owner == a);
+    CHECK(fc_str_next_split(a, sep, &at, &piece, FC_LOC) && piece->len == 99);
+    CHECK(!fc_str_next_split(a, sep, &at, &piece, FC_LOC) && !piece);
+    FcStr *num = fc_str_new("1.5e5", 5);
+    FcStr *n3 = fc_str_slice(num, 0, 3, FC_LOC);
+    f64 f = 0;
+    CHECK(fc_str_to_float(n3, &f) && f == 1.5);
+    fc_str_release(a); /* the views still hold the root */
+    CHECK(w->ptr[69] == text[84] && tail->ptr[79] == text[199]);
+    FcStr *list[] = { v, w, c, tail, x, sep, left, right, num, n3 };
+    for (usize i = 0; i < sizeof list / sizeof *list; i++) fc_str_release(list[i]);
+    fc_rt_al = saved;
+    CHECK(s.live == 0 && !s.overflow);
 }
 
 int main(void) {
@@ -772,6 +860,8 @@ int main(void) {
     RUN(test_fixed);
     RUN(test_format);
     RUN(test_arrays);
+    RUN(test_array_slices);
+    RUN(test_string_views);
     RUN(test_records);
     RUN(test_sums);
     RUN(test_optionals);

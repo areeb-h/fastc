@@ -1,0 +1,32 @@
+# A table of handlers: function values stored in records (ADR 0008).
+
+type Route(method: str, path: str, handle: fn(str) -> str)
+
+fn health(body: str) -> str = "ok"
+
+fn echo(body: str) -> str = body
+
+fn greeter(greeting: str) -> fn(str) -> str = name => "{greeting}, {name}"
+
+fn dispatch(routes: [Route], method: str, path: str, body: str) -> str {
+    for r in routes {
+        if r.method == method and r.path == path {
+            return r.handle(body)
+        }
+    }
+    return "404 {method} {path}"
+}
+
+fn main() {
+    limit = 5
+    routes = [
+        Route("GET", "/health", health),
+        Route("POST", "/echo", echo),
+        Route("POST", "/greet", greeter("hello")),
+        Route("POST", "/short", s => s[0..limit]),
+    ]
+    print(dispatch(routes, "GET", "/health", ""))
+    print(dispatch(routes, "POST", "/greet", "ada"))
+    print(dispatch(routes, "POST", "/short", "truncated"))
+    print(dispatch(routes, "GET", "/missing", ""))
+}

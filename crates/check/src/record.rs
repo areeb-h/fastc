@@ -141,6 +141,13 @@ impl Checker<'_> {
     }
 
     /// The index and type of field `name` of `ty`, or an error.
+    /// A record's field by name, without reporting anything.
+    pub(crate) fn field_lookup(&self, ty: &Ty, name: &str) -> Option<(usize, Ty)> {
+        let Ty::Record(r) = ty else { return None };
+        let fields = self.types[r.id].fields();
+        fields.iter().position(|(n, _)| n == name).map(|i| (i, fields[i].1.clone()))
+    }
+
     fn field_of(&mut self, ty: &Ty, name: &str, span: Span) -> Option<(usize, Ty)> {
         match ty {
             Ty::Error => None,

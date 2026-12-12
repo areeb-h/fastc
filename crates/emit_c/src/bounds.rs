@@ -110,7 +110,7 @@ impl Gen<'_> {
                     }
                 }
             }
-            Node::Expr(HExpr { kind: HExprKind::Push(p, _) | HExprKind::Pop(p), .. }) if p.path.is_empty() => changed.push(p.local),
+            Node::Expr(HExpr { kind: HExprKind::Push(p, _) | HExprKind::Append(p, _) | HExprKind::Pop(p), .. }) if p.path.is_empty() => changed.push(p.local),
             Node::Stmt(HStmt { kind: HStmtKind::Assign { local, .. }, .. }) => changed.push(*local),
             _ => {}
         });
@@ -184,9 +184,13 @@ impl Gen<'_> {
         let mut written: Vec<LocalId> = Vec::new();
         let mut uses: Vec<LocalId> = Vec::new();
         let mut lent: Vec<LocalId> = Vec::new();
+        // Declared inside the loop: it doesn't exist yet where the check
+        // would go, and is new on each pass anyway.
+        let mut declared: Vec<LocalId> = Vec::new();
         let mut visit = |n: Node| match n {
+            Node::Stmt(HStmt { kind: HStmtKind::Let { local, .. }, .. }) => declared.push(*local),
             Node::Stmt(HStmt { kind: HStmtKind::PlaceSet { place, .. } | HStmtKind::PlaceCompound { place, .. }, .. }) => written.push(place.local),
-            Node::Expr(HExpr { kind: HExprKind::Push(p, _) | HExprKind::Pop(p) | HExprKind::Remove(p, _), .. }) => written.push(p.local),
+            Node::Expr(HExpr { kind: HExprKind::Push(p, _) | HExprKind::Append(p, _) | HExprKind::Pop(p) | HExprKind::Remove(p, _), .. }) => written.push(p.local),
             // Assigning a whole new array may share it with another.
             Node::Stmt(HStmt { kind: HStmtKind::Assign { local, .. }, .. }) => uses.push(*local),
             Node::Expr(HExpr { kind: HExprKind::Local(x), .. }) => uses.push(*x),
@@ -209,7 +213,8 @@ impl Gen<'_> {
         let mut out: Vec<LocalId> = written
             .iter()
             .copied()
-            .filter(|&a| matches!(self.local_tys[a], Ty::Array(_)) && !self.unique.contains(&a) && count(&uses, a) == count(&lent, a))
+            .filter(|&a| matches!(self.local_tys[a], Ty::Array(_)) && !self.unique.contains(&a) && !declared.contains(&a)
+                && count(&uses, a) == count(&lent, a))
             .collect();
         out.sort_unstable();
         out.dedup();

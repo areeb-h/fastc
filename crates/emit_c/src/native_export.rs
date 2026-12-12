@@ -35,7 +35,7 @@ int32_t fc_abi_keyword(const uint8_t *input, size_t length, int64_t *result) {{
     if (length > 4096) return 2;
     for (size_t i = 0; i < length; ++i)
         if (input[i] > 127) return 1;
-    FcStr view = {{ {{ -1 }}, length, length ? (const char *)input : "", 0 }};
+    FcStr view = {{ {{ -1 }}, length, length ? (const char *)input : "", 0, NULL }};
     *result = {symbol}(&view);
     return 0;
 }}

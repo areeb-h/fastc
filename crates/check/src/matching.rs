@@ -218,6 +218,9 @@ impl Checker<'_> {
                 Some(sp) => self.pattern(cx, sp, &fty),
                 None => self.bind(cx, &f.name, f.span, &fty),
             };
+            if let HPat::Bind(id) = sub {
+                cx.locals[id].field = Some(f.name.clone());
+            }
             out.push((fi, sub));
         }
         HPat::Variant { tag, fields: out }

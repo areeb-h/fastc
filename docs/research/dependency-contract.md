@@ -3,6 +3,13 @@
 Extends design section 10 and M1 without introducing a package manager now.
 The local module milestone must not depend on package infrastructure.
 
+Status 2026-12-12: [ADR 0051](../adr/0051-packages.md) implements packages
+(experimental) with these graphs kept apart, imports bound to direct
+dependencies, offline locked builds and a content digest per git package.
+It differs on one point below: it allows one source per name, and
+reports two as an error, where this note requires several versions. That
+remains the direction, not yet implemented.
+
 ## Separate graphs
 
 Source imports, package requirements, native link inputs and external effects

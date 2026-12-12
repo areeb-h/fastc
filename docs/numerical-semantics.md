@@ -9,7 +9,9 @@ No new public type or behavior is implemented by this document.
 - crates/emit_c/src/c.rs: Float lowers to double; direct C arithmetic;
   ordered float comparisons call checked runtime helpers.
 - runtime/include/fastc/rt.h: FcArr stores element descriptor, length,
-  capacity and data pointer; reference-counted copy-on-write semantics.
+  capacity, data pointer and inline room; reference-counted copy-on-write
+  semantics. Since 2026-12-12 an array created with up to 1 KiB of
+  elements keeps them in the header's allocation.
 - ADR 0009: IEEE division, checked integer division and conversion,
   IEEE equality and panic on ordered NaN comparisons.
 - Existing finite arithmetic fixtures passed at 4bced7e. New IEEE fixtures

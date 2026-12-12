@@ -1,0 +1,12 @@
+error: a slice bound counts elements from the start, never negative
+help: like `xs[xs.count() - 3..]`
+error: expected [int], found int (`.append()` takes an array of the same type)
+error: `xs` is immutable, so `.append()` can't change it
+help: declare it with `mut xs = …`
+error: [int] has no method `extend`
+help: use `.append(xs)`
+error: `.append()` takes one array
+help: like `xs.append(more)`; `.push(x)` adds one element
+error: `.append()` changes its array, so it needs a variable
+help: bind it first: `mut x = …` then `x.append(…)`
+error: expected int, found str (array element)

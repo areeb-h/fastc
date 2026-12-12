@@ -1,0 +1,24 @@
+type Route(path: str, handler: fn(int) -> int)
+
+fn double(x: int) -> int = x * 2
+
+type Empty(at: int)
+
+fn parse(s: str) -> int fails Empty {
+    if s == "" {
+        fail Empty(at: 0)
+    }
+    return s.count()
+}
+
+fn main() {
+    f: fn(int) -> int = double
+    g: fn(int) -> int = x => x + 1
+    print(f == g)
+    m: {fn(int) -> int: int} = {}
+    p: fn(str) -> int = parse
+    n: int = x => x
+    r = Route(path: "/", handler: double)
+    print(r.handler(1, 2), f())
+    print(m, p("a"), n)
+}

@@ -1,0 +1,47 @@
+GET /x ?y=1&z [("host", "a.test"), ("x-two", "b")] body 0 used 51
+POST /p ? [("content-length", "5")] body 5 used 44
+GET / ? [] body 0 used 22
+incomplete
+incomplete
+invalid 400
+invalid 400
+invalid 400
+invalid 400
+invalid 400
+invalid 400
+invalid 501
+invalid 400
+invalid 400
+invalid 400
+POST / ? [("content-length", "3"), ("content-length", "3")] body 3 used 60
+invalid 413
+invalid 431
+invalid 431
+invalid 400
+a:
+  HTTP/1.1 200 OK
+  content-type: text/plain; charset=utf-8
+  content-length: 10
+  date: (now)
+  hi a.test
+  HTTP/1.1 201 Created
+  x-echo: yes
+  content-length: 4
+  date: (now)
+  ping
+
+b:
+  HTTP/1.1 200 OK
+  content-type: text/plain; charset=utf-8
+  content-length: 10
+  date: (now)
+  connection: close
+
+c:
+  HTTP/1.1 400 Bad Request
+  content-type: text/plain; charset=utf-8
+  content-length: 16
+  date: (now)
+  connection: close
+  400 Bad Request
+

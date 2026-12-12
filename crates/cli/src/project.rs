@@ -1,0 +1,266 @@
+//! A project's `fastc.toml` and `fastc.lock` as types (ADR 0051), and the
+//! one edit `fastc add` makes to a manifest.
+use super::manifest::{parse, quote, Section, Value};
+use std::path::{Component, Path, PathBuf};
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Source {
+    /// A directory, relative to the project.
+    Path(String),
+    /// A repository and a commit: a prefix in a manifest, all 40 digits in
+    /// a lock.
+    Git { url: String, rev: String },
+}
+
+impl Source {
+    /// True when a lock entry (`self`, fully pinned) is what `wanted`
+    /// asks for.
+    pub(super) fn satisfies(&self, wanted: &Source) -> bool {
+        match (self, wanted) {
+            (Source::Path(a), Source::Path(b)) => a == b,
+            (Source::Git { url: a, rev: full }, Source::Git { url: b, rev: prefix }) =>
+                a == b && full.starts_with(prefix.as_str()),
+            _ => false,
+        }
+    }
+
+    pub(super) fn describe(&self) -> String {
+        match self {
+            Source::Path(p) => format!("path {p}"),
+            Source::Git { url, rev } => format!("{url} at {}", &rev[..rev.len().min(12)]),
+        }
+    }
+}
+
+pub(super) struct Dependency {
+    pub name: String,
+    pub source: Source,
+}
+
+pub(super) struct Manifest {
+    pub dependencies: Vec<Dependency>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Locked {
+    pub name: String,
+    pub source: Source,
+    /// The hash of a git package's files. A path package is code being
+    /// edited alongside the project, so it has none.
+    pub sha256: Option<String>,
+    pub dependencies: Vec<String>,
+}
+
+/// A name a dependency can have: one import segment, and not `std`.
+pub(super) fn valid_name(name: &str) -> bool {
+    !name.contains('.') && name != "std" && fastc_syntax::module_path::ModulePath::parse(name).is_ok()
+}
+
+fn strings<'a>(section: &'a Section, file: &str, keys: &[&str]) -> Result<Vec<Option<&'a str>>, String> {
+    for e in &section.entries {
+        if !keys.contains(&e.key.as_str()) {
+            return Err(format!("{file}:{}: `{}` isn't a setting of [{}]; the settings are {}",
+                e.line, e.key, section.name, keys.iter().map(|k| format!("`{k}`")).collect::<Vec<_>>().join(", ")));
+        }
+    }
+    Ok(keys.iter().map(|k| section.entries.iter().find(|e| e.key == *k).and_then(|e| match &e.value {
+        Value::Str(s) => Some(s.as_str()),
+        _ => None,
+    })).collect())
+}
+
+pub(super) fn read_manifest(text: &str, file: &str) -> Result<Manifest, String> {
+    let mut dependencies = Vec::new();
+    let mut named = false;
+    for section in parse(text, file)? {
+        match (section.name.as_str(), section.many) {
+            ("package", false) => {
+                let values = strings(&section, file, &["name", "version"])?;
+                let name = values[0].ok_or_else(|| format!("{file}:{}: [package] needs `name = \"…\"`", section.line))?;
+                if !valid_name(name) {
+                    return Err(format!("{file}:{}: `{name}` can't name a package: use letters, digits and `_`, \
+                        starting with a letter, and not a keyword", section.line));
+                }
+                named = true;
+            }
+            ("dependencies", false) => {
+                for e in &section.entries {
+                    dependencies.push(read_dependency(e, file)?);
+                }
+            }
+            (other, _) => return Err(format!("{file}:{}: fastc.toml has [package] and [dependencies], not [{other}]", section.line)),
+        }
+    }
+    if !named {
+        return Err(format!("{file}: missing [package] with `name = \"…\"`"));
+    }
+    Ok(Manifest { dependencies })
+}
+
+fn read_dependency(e: &super::manifest::Entry, file: &str) -> Result<Dependency, String> {
+    let at = |message: String| format!("{file}:{}: {message}", e.line);
+    if !valid_name(&e.key) {
+        return Err(at(format!("`{}` can't name a dependency: imports use it, so it must be a module name, and not `std`", e.key)));
+    }
+    let Value::Table(fields) = &e.value else {
+        return Err(at(format!("expected `{} = {{ git = \"…\", rev = \"…\" }}` or `{{ path = \"…\" }}`", e.key)));
+    };
+    let get = |k: &str| fields.iter().find(|(f, _)| f == k).map(|(_, v)| v.clone());
+    let keys: Vec<&str> = fields.iter().map(|(k, _)| k.as_str()).collect();
+    let source = match keys.as_slice() {
+        ["path"] => Source::Path(get("path").unwrap_or_default()),
+        ["git", "rev"] | ["rev", "git"] => Source::Git { url: get("git").unwrap_or_default(), rev: get("rev").unwrap_or_default() },
+        ["git"] => return Err(at(format!("`{}` needs a commit to pin: `rev = \"…\"`", e.key))),
+        _ => return Err(at(format!("expected `{} = {{ git = \"…\", rev = \"…\" }}` or `{{ path = \"…\" }}`", e.key))),
+    };
+    if let Source::Git { rev, .. } = &source {
+        if rev.len() < 7 || !rev.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(at(format!("`rev` is a commit, at least 7 hex digits; `fastc add {} --git … --rev {rev}` writes it", e.key)));
+        }
+    }
+    Ok(Dependency { name: e.key.clone(), source })
+}
+
+pub(super) fn read_lock(text: &str, file: &str) -> Result<Vec<Locked>, String> {
+    let mut out = Vec::new();
+    for section in parse(text, file)? {
+        let at = |m: &str| format!("{file}:{}: {m}; run `fastc sync` to rewrite the lock", section.line);
+        if section.name != "package" || !section.many {
+            return Err(at("a lock has only [[package]] tables"));
+        }
+        let values = strings(&section, file, &["name", "source", "rev", "sha256", "dependencies"])?;
+        let name = values[0].ok_or_else(|| at("missing `name`"))?.to_string();
+        let source = match values[1].ok_or_else(|| at("missing `source`"))? {
+            s if s.starts_with("path+") => Source::Path(s["path+".len()..].to_string()),
+            s if s.starts_with("git+") => Source::Git { url: s["git+".len()..].to_string(),
+                rev: values[2].ok_or_else(|| at("missing `rev`"))?.to_string() },
+            _ => return Err(at("`source` starts with path+ or git+")),
+        };
+        let sha256 = values[3].map(str::to_string);
+        if matches!(source, Source::Git { .. }) && sha256.is_none() {
+            return Err(at("missing `sha256`"));
+        }
+        let dependencies = match section.entries.iter().find(|e| e.key == "dependencies").map(|e| &e.value) {
+            Some(Value::List(items)) => items.clone(),
+            None => Vec::new(),
+            Some(_) => return Err(at("`dependencies` is a list of names")),
+        };
+        out.push(Locked { name, source, sha256, dependencies });
+    }
+    Ok(out)
+}
+
+pub(super) fn write_lock(packages: &[Locked]) -> String {
+    let mut out = String::from("# Generated by fastc. Do not edit.\n");
+    for p in packages {
+        out.push_str(&format!("\n[[package]]\nname = {}\n", quote(&p.name)));
+        match &p.source {
+            Source::Path(path) => out.push_str(&format!("source = {}\n", quote(&format!("path+{path}")))),
+            Source::Git { url, rev } => out.push_str(&format!("source = {}\nrev = {}\n", quote(&format!("git+{url}")), quote(rev))),
+        }
+        if let Some(sha) = &p.sha256 {
+            out.push_str(&format!("sha256 = {}\n", quote(sha)));
+        }
+        if !p.dependencies.is_empty() {
+            let names: Vec<String> = p.dependencies.iter().map(|d| quote(d)).collect();
+            out.push_str(&format!("dependencies = [{}]\n", names.join(", ")));
+        }
+    }
+    out
+}
+
+/// The manifest with dependency `name` set to `line`: the line it had is
+/// replaced, or the line added to [dependencies]. Every other line stays.
+pub(super) fn set_dependency(text: &str, name: &str, line: &str) -> String {
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let header = |l: &str| l.trim_start().starts_with('[');
+    let Some(start) = lines.iter().position(|l| l.trim() == "[dependencies]") else {
+        let mut out = text.trim_end().to_string();
+        out.push_str(&format!("\n\n[dependencies]\n{line}\n"));
+        return out;
+    };
+    let end = lines[start + 1..].iter().position(|l| header(l)).map_or(lines.len(), |i| start + 1 + i);
+    let existing = (start + 1..end).find(|&i| lines[i].split_once('=').is_some_and(|(k, _)| k.trim() == name));
+    match existing {
+        Some(i) => lines[i] = line.to_string(),
+        None => {
+            let entry = |l: &str| { let t = l.trim(); !t.is_empty() && !t.starts_with('#') };
+            let last = (start + 1..end).rev().find(|&i| entry(&lines[i])).unwrap_or(start);
+            lines.insert(last + 1, line.to_string());
+        }
+    }
+    lines.join("\n") + "\n"
+}
+
+pub(super) fn dependency_line(name: &str, source: &Source, note: Option<&str>) -> String {
+    let body = match source {
+        Source::Path(p) => format!("{{ path = {} }}", quote(p)),
+        Source::Git { url, rev } => format!("{{ git = {}, rev = {} }}", quote(url), quote(rev)),
+    };
+    match note {
+        Some(n) => format!("{name} = {body} # {n}"),
+        None => format!("{name} = {body}"),
+    }
+}
+
+/// `base` joined with `relative`, with `.` and `..` worked out without
+/// touching the filesystem: how a path dependency's own path dependencies
+/// are recorded relative to the project.
+pub(super) fn join_lexically(base: &str, relative: &str) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for c in Path::new(base).join(relative).components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir if parts.last().is_some_and(|p| p != "..") => { parts.pop(); }
+            other => parts.push(other.as_os_str().to_string_lossy().into_owned()),
+        }
+    }
+    if parts.is_empty() { ".".into() } else { parts.iter().collect::<PathBuf>().to_string_lossy().into_owned() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifests_and_locks_round_trip() {
+        let m = read_manifest("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
+            json = { git = \"https://x/json\", rev = \"3f2a9c1\" }\nshared = { path = \"../shared\" }\n", "fastc.toml").unwrap();
+        assert_eq!(m.dependencies[0].source, Source::Git { url: "https://x/json".into(), rev: "3f2a9c1".into() });
+        assert_eq!(m.dependencies[1].source, Source::Path("../shared".into()));
+        let lock = vec![Locked { name: "json".into(), source: Source::Git { url: "https://x/json".into(),
+            rev: "3f2a9c1e0b7d4a5f9e8c2b1a0d9f8e7c6b5a4d3c".into() }, sha256: Some("ab".repeat(32)),
+            dependencies: vec!["text".into()] }];
+        assert_eq!(read_lock(&write_lock(&lock), "fastc.lock").unwrap(), lock);
+        assert!(lock[0].source.satisfies(&m.dependencies[0].source));
+    }
+
+    #[test]
+    fn manifest_errors_name_the_line() {
+        let error = |deps: &str| read_manifest(&format!("[package]\nname = \"app\"\n[dependencies]\n{deps}\n"), "fastc.toml").err().unwrap();
+        assert_eq!(error("json = { git = \"u\" }"), "fastc.toml:4: `json` needs a commit to pin: `rev = \"…\"`");
+        assert_eq!(error("std = { path = \"x\" }"),
+            "fastc.toml:4: `std` can't name a dependency: imports use it, so it must be a module name, and not `std`");
+        assert!(error("json = { git = \"u\", rev = \"main\" }").starts_with("fastc.toml:4: `rev` is a commit"));
+        assert!(read_manifest("[package]\nname = \"app\"\nedition = \"1\"\n", "f").err().unwrap()
+            .contains("`edition` isn't a setting of [package]"));
+    }
+
+    #[test]
+    fn adding_a_dependency_keeps_every_other_line() {
+        let text = "# mine\n[package]\nname = \"app\"\n\n[dependencies]\njson = { path = \"a\" } # old\n\n# after\n";
+        assert_eq!(set_dependency(text, "json", "json = { path = \"b\" }"),
+            "# mine\n[package]\nname = \"app\"\n\n[dependencies]\njson = { path = \"b\" }\n\n# after\n");
+        assert_eq!(set_dependency(text, "util", "util = { path = \"u\" }"),
+            "# mine\n[package]\nname = \"app\"\n\n[dependencies]\njson = { path = \"a\" } # old\nutil = { path = \"u\" }\n\n# after\n");
+        assert_eq!(set_dependency("[package]\nname = \"app\"\n", "u", "u = { path = \"u\" }"),
+            "[package]\nname = \"app\"\n\n[dependencies]\nu = { path = \"u\" }\n");
+    }
+
+    #[test]
+    fn path_dependencies_join_lexically() {
+        assert_eq!(join_lexically("../shared", "../util"), "../util");
+        assert_eq!(join_lexically(".", "./lib/x"), "lib/x");
+        assert_eq!(join_lexically("..", "../a"), "../../a");
+    }
+}

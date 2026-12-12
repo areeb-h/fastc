@@ -93,7 +93,7 @@ fn collection_invariants_with_pipelines(f: &HFn, local_mut: &[bool], pipelines: 
                 candidates.remove(&p.local);
             }
         }
-        Node::Expr(HExpr { kind: HExprKind::Remove(p, _), .. }) => {
+        Node::Expr(HExpr { kind: HExprKind::Remove(p, _) | HExprKind::Append(p, _), .. }) => {
             candidates.remove(&p.local);
         }
         // Until interprocedural and inline binding effects are modeled,

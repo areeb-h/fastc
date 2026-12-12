@@ -126,6 +126,14 @@ which handles are dropped can't matter.
 As of 2026-12-12, `std/sqlite.fc` and `std/sqlite.c` implement every
 export and behavior above. Details settled in implementation:
 
+- **Prepared statements are cached,** up to 64 per connection, keyed by
+  their SQL. `run` and `query` borrow one for the call and reset it after,
+  which also ends its read of the database; the least recently used idle
+  statement is evicted. Closing a connection finalizes what its cache
+  holds. The cache is per process and unlocked, as fastc runs one thread.
+  On `bench/http/`'s `/db` read, one core, it took fastc from 22,185 to
+  32,249 requests a second. Tested by `tests/golden/std_sqlite_cache.fc`.
+
 - `Db` is `export type Db(conn: Conn)`. fastc has no opaque exported
   types, so the field shows in `fastc docs std.sqlite`, but its type is
   private and no export makes or takes a `Conn`.

@@ -129,8 +129,9 @@ any order. Helix ADR 0027 learned that "when does a shadow take effect" splits e
 - `"hi {name}"`, with format specs `"{x:.2}"` and `"{n:>6}"`, and `{{` for a literal brace.
 - Raw strings `"""…"""` (for regex and paths).
 - **No string `+`**: build strings with `push`, interpolation or `join`. That keeps string
-  building linear, as in Helix. Positions are byte offsets and slices copy: `s[a..b]`
-  ([ADR 0010](adr/0010-string-api.md)).
+  building linear, as in Helix. Positions are byte offsets: `s[a..b]`
+  ([ADR 0010](adr/0010-string-api.md)). Slices and pieces of 64 bytes or more share
+  their source's bytes, and shorter ones copy ([ADR 0050](adr/0050-string-views.md)).
 
 ## 3. Types
 
@@ -143,7 +144,7 @@ any order. Helix ADR 0027 learned that "when does a shadow take effect" splits e
 | `[T]`, `{K: V}`, `(A, B)` | Array, map, tuple. Maps iterate in **insertion order**, deterministically. Helix's maps (Helix ADR 0020) are sorted and O(log n); see [ADR 0003](adr/0003-maps.md). |
 | `T?` | Optional. `none` is the absent value. |
 | `T ! E` | Result (§6). |
-| `fn(A) -> B` | Function. Every lambda has its own type and is specialized at the call (§7). |
+| `fn(A) -> B` | Function. Passed to a function parameter, it is specialized at the call (§7). Stored, it is a tagged value whose tag picks the lambda (ADR 0008). |
 | `Never` | Type of `panic`/`exit`. It disappears when combined with another type, so `x catch panic("…")` has `x`'s type. |
 
 **Numbers:** these are Helix's final rules, after its reversals. Division is
@@ -254,7 +255,7 @@ fn status(code: int) -> str = match code {
 - `xs[i]` is bounds-checked.
 - Negative indices are allowed **only as literals** (`xs[-1]`), so a variable index never pays
   for a sign branch.
-- Slices are `xs[1..3]` and `xs[..-1]`, using the same half-open ranges as loops and patterns.
+- Strings slice as `s[1..3]`, `s[2..]` and `s[..4]`, by byte offsets, using the same half-open ranges as loops and patterns; negative bounds are refused. Arrays slice the same way, counting elements ([ADR 0049](adr/0049-array-slices.md)).
 
 ## 6. Errors
 
@@ -436,7 +437,8 @@ From Helix ADRs 0013, 0019 and 0040, nearly unchanged:
 - **Modules contain definitions only.** Importing never runs code; only the entry file has side effects.
 - `fastc.toml` plus a generated lockfile. Resolution happens at `add`, never at install;
   `sync` and `verify` only fetch and check sha256. Packages are **source only, with no build
-  scripts**. The hash, not TLS, is the trust boundary.
+  scripts**. The hash, not TLS, is the trust boundary. Implemented, experimental:
+  [ADR 0051](adr/0051-packages.md).
 - Workspaces (one level) come later.
 
 **C interop** is the day-one ecosystem: SQLite, libpq, zlib, BLAS and so on.

@@ -115,7 +115,7 @@ pub fn resolve(graph: &LoadedGraph) -> Result<Vec<ModuleSymbols>, ResolveError> 
 /// Why `name` can't be imported from `path`, and what to write instead.
 fn not_importable(graph: &LoadedGraph, target: usize, table: &ModuleSymbols, path: &str, name: &str)
     -> (String, Option<String>) {
-    let file = path.replace('.', "/") + ".fc";
+    let file = crate::packages::source_name(path, &graph.modules[target].path);
     for t in &graph.modules[target].program.types {
         let TypeBody::Sum(variants) = &t.body else { continue };
         if variants.iter().any(|v| v.name == name) {

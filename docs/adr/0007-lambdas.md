@@ -1,6 +1,7 @@
 # ADR 0007: Lambdas
 
-- **Status:** Accepted
+- **Status:** Accepted. Point 3 ("they don't escape") is superseded by
+  [ADR 0008](0008-function-values.md), accepted 2026-12-12.
 - **Date:** 2026-12-06
 
 ## Context

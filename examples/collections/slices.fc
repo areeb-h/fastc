@@ -1,0 +1,15 @@
+# Array slices and append (ADR 0049). A slice is a value: changing it
+# leaves the array it came from alone.
+fn main() {
+    readings = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    window = readings[2..5]
+    mut last = readings[10..]
+    last[0] = 9
+    last[1] = 9
+    print(window, last)
+
+    # Gather the halves back into one array.
+    mut all = readings[..6]
+    all.append(readings[6..])
+    print(all, readings[..6].count())
+}

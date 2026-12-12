@@ -144,6 +144,17 @@ and behavior above. Details settled in implementation:
 - After a peer closes, a write may fail with `BrokenPipe` or `Reset`,
   depending on when the peer's reset arrives.
 
+- **`read` of up to 64 KiB reads into one buffer the shim reuses** and
+  allocates only what arrived. It used to allocate and zero `max` bytes
+  each call, which a profile of `std.http` showed as its largest cost.
+- Added 2026-12-12 for ADR 0048: `NetError` has a `WorkersFailing` case,
+  which `std.http.serve_workers` fails with when its workers keep exiting
+  at start.
+- `listen` sets `SO_REUSEPORT`, which `serve_workers` relies on. It also
+  means two unrelated servers run by the same user can bind one port and
+  split its connections, instead of the second failing with
+  `AddressInUse`.
+
 Tests: `tests/golden/std_net.fc` (a readiness loop over loopback, debug
 with the sanitizers and release), `crates/cli/tests/std_net.rs` (1000
 rounds of three sockets under a 256-descriptor limit, and the same limit

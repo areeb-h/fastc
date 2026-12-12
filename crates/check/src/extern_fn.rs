@@ -260,18 +260,26 @@ impl Checker<'_> {
     /// Does a value of this type hold a handle somewhere? Handles have no
     /// meaningful equality and no hash.
     pub(crate) fn holds_handle(&self, t: &Ty) -> bool {
-        self.holds_handle_in(t, &mut Vec::new())
+        self.holds(t, &|t| matches!(t, Ty::Handle(_)), &mut Vec::new())
     }
 
-    fn holds_handle_in(&self, t: &Ty, seen: &mut Vec<usize>) -> bool {
+    /// Holds a function value, which has no equality (ADR 0008).
+    pub(crate) fn holds_fn(&self, t: &Ty) -> bool {
+        self.holds(t, &|t| matches!(t, Ty::Fn(..)), &mut Vec::new())
+    }
+
+    /// Whether `t` is, or holds somewhere inside, a type `is` picks.
+    fn holds(&self, t: &Ty, is: &dyn Fn(&Ty) -> bool, seen: &mut Vec<usize>) -> bool {
+        if is(t) {
+            return true;
+        }
         match t {
-            Ty::Handle(_) => true,
-            Ty::Array(t) | Ty::Opt(t) => self.holds_handle_in(t, seen),
-            Ty::Map(k, v) => self.holds_handle_in(k, seen) || self.holds_handle_in(v, seen),
-            Ty::Tuple(ts) => ts.iter().any(|t| self.holds_handle_in(t, seen)),
+            Ty::Array(t) | Ty::Opt(t) => self.holds(t, is, seen),
+            Ty::Map(k, v) => self.holds(k, is, seen) || self.holds(v, is, seen),
+            Ty::Tuple(ts) => ts.iter().any(|t| self.holds(t, is, seen)),
             Ty::Record(r) | Ty::Sum(r) if !seen.contains(&r.id) => {
                 seen.push(r.id);
-                self.types.get(r.id).is_some_and(|ty| ty.variants.iter().flat_map(|v| &v.fields).any(|(_, t)| self.holds_handle_in(t, seen)))
+                self.types.get(r.id).is_some_and(|ty| ty.variants.iter().flat_map(|v| &v.fields).any(|(_, t)| self.holds(t, is, seen)))
             }
             _ => false,
         }

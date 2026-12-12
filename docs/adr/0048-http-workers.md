@@ -1,0 +1,142 @@
+# ADR 0048 — `std.http` workers: one process per core
+
+- **Status:** Accepted 2026-12-12. Implemented; see Implementation status.
+- **Date:** 2026-12-12
+
+## Context
+
+`std.http` (ADR 0046) serves on one readiness loop in one thread. The
+HTTP benchmark in `bench/http/` shows it at Fiber v3's speed on one core
+and about a third of Fiber's and axum's on four, because it uses one.
+Phase 6 plans "one `epoll` loop per core with `SO_REUSEPORT`, sharing
+nothing between cores".
+
+What the language and runtime allow:
+
+- **Reference counts aren't atomic,** and fastc has no threads a program
+  can start. Sharing a value between threads would need both, which is
+  the concurrency phase's work.
+- **A handle owns a C resource** (ADR 0042). SQLite's documentation says
+  a connection must not be carried across `fork`: each process opens its
+  own.
+- **Function values exist** (ADR 0008), so a function can return the
+  handler it builds, with the state it reads.
+- `std.net.listen` already sets `SO_REUSEPORT`, so several sockets can
+  listen on one port and the kernel spreads connections among them.
+
+## Decision
+
+### Export
+
+```
+export fn serve_workers(address: str, port: int, workers: int,
+                        setup: fn() -> fn(Request) -> Response) fails NetError
+```
+
+```fastc
+import std.http.{Request, Response, serve_workers}
+import std.sqlite.{Db, open}
+
+fn worker() -> fn(Request) -> Response {
+    db = open("todos.db") catch e => panic("open: {e}")
+    r => app(db, r)
+}
+
+fn main() {
+    serve_workers("0.0.0.0", 8080, 0, worker) catch e => panic("{e}")
+}
+```
+
+### Behavior
+
+- **Workers are processes.** `serve_workers` starts `workers` copies of
+  the program with `fork`, or one per core it may run on when `workers` is
+  0 (`sched_getaffinity` on Linux, so `taskset` is respected). Each runs
+  `setup`, listens on `address:port` with its own socket, and serves with
+  the handler `setup` returned, exactly as `serve` does.
+- **Nothing is shared.** Each worker has its own memory, handles and
+  database connections, opened in `setup` after the fork. A value a
+  handler changes, such as a counter in a map, is per worker; state all
+  workers see belongs in the database.
+- **The parent supervises.** It serves nothing. A worker that exits or
+  panics is started again after a short delay, with the reason on stderr.
+  SIGTERM or SIGINT to the parent stops every worker and returns.
+- **Starting fails early.** The parent checks the address can be bound
+  before forking, and fails with `NetError` if not. A worker that exits
+  within its first second, every time, three times in a row, stops the
+  parent with an error, so a broken `setup` doesn't restart forever.
+- Output buffered before the fork is flushed first, so it isn't printed
+  once per worker.
+- `serve` and `serve_count` stay as they are: one loop, in this process.
+
+### Implementation shape
+
+`std/http.fc` gains `serve_workers`; `std/http.c` gains `fork`,
+`waitpid`, signal forwarding and the core count. Linux and macOS share the
+code except the core count, which is `sysconf(_SC_NPROCESSORS_ONLN)` on
+macOS.
+
+## Rejected alternatives
+
+- **Threads in one process.** Faster to share caches, but every reference
+  count would have to become atomic, or the compiler would have to prove
+  nothing crosses threads. That belongs to the concurrency phase, and
+  share-nothing processes give the same scaling without it.
+- **One listener accepting for all workers.** The workers would contend
+  for one queue; `SO_REUSEPORT` gives each its own.
+- **`setup` returning state instead of a handler.** That needs generic
+  types (`Route[S]`). A function returning a handler expresses the same
+  thing with what exists.
+
+## Consequences
+
+- Memory grows with the worker count: each has its own heap and
+  connections.
+- SQLite in several processes: reads run in parallel, writes wait on a
+  lock (5 seconds, as `open` sets). WAL mode, `PRAGMA journal_mode=WAL`,
+  lets reads continue during a write; the todo example will set it.
+- Windows has no `fork`; `serve_workers` isn't available there until an
+  ADR settles process creation.
+- Exit checks:
+  - an integration test: several workers answer on one port, a worker
+    killed with SIGKILL is replaced, and SIGTERM stops them all;
+  - a worker's `setup` panicking at start fails `serve_workers` instead of
+    restarting forever;
+  - `bench/http/` runs fastc with one worker per core, next to Fiber and
+    axum on the same cores.
+
+## Implementation status
+
+As of 2026-12-12, `serve_workers` in `std/http.fc` and its supervisor in
+`std/http.c` implement the decision above. Details settled in
+implementation:
+
+- **`NetError` gained `WorkersFailing`** (ADR 0044's implementation
+  status), for workers that exit within a second of starting three times
+  in a row. A fork that fails gives `Other(code)` with its errno.
+- A worker that exits is logged to stderr with its pid and exit status or
+  signal, and restarted after 200 ms.
+- **Workers aren't pinned to cores.** Pinning each to one core of the
+  affinity mask was measured and changed nothing, so it was removed.
+- `examples/applications/todo_server.fc` serves from one worker per core,
+  creating its table and setting WAL mode once before the workers start.
+
+Measured with `bench/http/run.sh` on 2026-12-11 (WSL2, 3 cores with 2
+threads each; `results.md` holds the full table), after the `std.http`
+changes in ADR 0046's implementation status. Requests a second:
+
+| Server CPU | Endpoint | fastc | Fiber v3 | axum |
+|---|---|---:|---:|---:|
+| 1 thread | /plaintext | 101,075 | 66,147 | 80,192 |
+| 1 thread | /db | 44,203 | 24,452 | 34,987 |
+| 1 core, 2 threads | /plaintext | 231,052 | 181,924 | 203,122 |
+| 1 core, 2 threads | /db | 97,598 | 54,858 | 69,597 |
+
+With 4 server threads the load generator had one core left and capped
+all three servers near 220,000 for plaintext, so that layout isn't in
+the script.
+
+Tests: `crates/cli/tests/std_http_workers.rs` (several workers on one
+port, a SIGKILLed worker replaced, SIGTERM stopping all and returning, a
+failing `setup` ending in `WorkersFailing`, a taken port failing before
+any worker starts).

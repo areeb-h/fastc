@@ -1,0 +1,2 @@
+error: this function holds a value of its own type, fn(int) -> int
+help: a function value that keeps another of its type isn't supported yet (ADR 0008, point 6)

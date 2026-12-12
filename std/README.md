@@ -4,9 +4,15 @@ Modules shipped inside the compiler ([ADR 0043](../docs/adr/0043-std-modules.md)
 `import std.net` loads `net.fc` from here, embedded in the compiler at build
 time and listed in `STD_SOURCES` (`crates/syntax/src/std_library.rs`). Each
 module is added with its own ADR, and its C shim, if any, sits beside it
-(`sqlite.c`) and is listed in `STD_SHIMS`.
+(`sqlite.c`) and is listed in `STD_SHIMS`. Shim functions are
+`static inline __attribute__((unused))`: a program may use only part of a
+module, and strict clang builds reject a function the header checks name
+but nothing calls. Shims come before the runtime header in the generated
+C; one that needs the runtime includes `"fastc/rt.h"` itself (`http.c`,
+for the UTF-8 check `to_str` uses).
 
 | Module | ADR | Status |
 |---|---|---|
 | `std.sqlite` | [0045](../docs/adr/0045-std-sqlite.md) | experimental |
 | `std.net` | [0044](../docs/adr/0044-std-net.md) | experimental; tested on Linux only |
+| `std.http` | [0046](../docs/adr/0046-std-http.md) | experimental |

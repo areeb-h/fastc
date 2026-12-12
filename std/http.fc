@@ -1,0 +1,370 @@
+# std.http (ADR 0046): an HTTP/1.1 server on std.net. Experimental until
+# the first release (ADR 0043).
+import std.net.{Conn, Listener, Poller, NetError, Event, accept, listen, read, write, poller, watch, watch_listener, wait}
+
+extern "time.h" {
+    const FASTC_HTTP_HEAD_LIMIT: c_int
+    const FASTC_HTTP_BODY_LIMIT: c_int
+    fn fastc_http_now_ms() -> i64
+    fn fastc_http_now_us() -> i64
+    fn fastc_http_scan(data: [byte]) -> i64
+    fn fastc_http_headers() -> c_int
+    fn fastc_http_head_text(data: [byte]) -> cstr
+    fn fastc_http_piece_start(i: c_int) -> i64
+    fn fastc_http_piece_end(i: c_int) -> i64
+    fn fastc_http_body_start() -> i64
+    fn fastc_http_body_end() -> i64
+    fn fastc_http_close() -> bool
+    fn fastc_http_begin(status: c_int, reason: cstr, body: i64, close: bool)
+    fn fastc_http_header(name: cstr, value: cstr) -> bool
+    fn fastc_http_head_end() -> i64
+    fn fastc_http_take_response(buf: mut [byte], body: [byte])
+    fn fastc_http_cores() -> c_int
+    fn fastc_http_supervise(workers: c_int) -> c_int
+    fn fastc_http_errno() -> c_int
+    fn fastc_http_worker_exit(code: c_int)
+}
+
+export type Request(method: str, path: str, query: str, headers: [(str, str)], body: [byte])
+
+export type Response(status: int, headers: [(str, str)], body: [byte])
+
+# One request read from the front of the input, how many bytes it used;
+# more input needed; or the status to answer a broken request with.
+export type Parsed = Complete(request: Request, used: int) | Incomplete | Invalid(status: int)
+
+# The request line and headers fit in this many bytes, and a body in
+# this many; std/http.c's parser holds the limits.
+fn head_limit() -> int = FASTC_HTTP_HEAD_LIMIT.to(int)
+
+fn body_limit() -> int = FASTC_HTTP_BODY_LIMIT.to(int)
+
+# The first header called `name`, ignoring case.
+export fn header(r: Request, name: str) -> str? {
+    wanted = name.lower()
+    for (n, v) in r.headers {
+        if n == wanted {
+            return v
+        }
+    }
+    none
+}
+
+export fn text(status: int, body: str) -> Response = Response(status: status, headers: [("content-type", "text/plain; charset=utf-8")], body: body.bytes())
+
+# A response whose body is already JSON text.
+export fn json(status: int, body: str) -> Response = Response(status: status, headers: [("content-type", "application/json")], body: body.bytes())
+
+# `a` followed by `b`, without a copy when `a` is empty.
+fn joined(a: [byte], b: [byte]) -> [byte] {
+    if a.count() == 0 {
+        return b
+    }
+    mut out = a
+    out.append(b)
+    out
+}
+
+# Reads one request from the front of `data`.
+export fn parse(data: [byte]) -> Parsed = read_request(data).0
+
+# `parse`, and whether the connection closes after the request is
+# answered. std/http.c does the checking (RFC 9112) and says where each
+# piece is; this makes the strings.
+fn read_request(data: [byte]) -> (Parsed, bool) {
+    used = fastc_http_scan(data)
+    if used == 0 {
+        return (Incomplete, false)
+    }
+    if used < 0 {
+        return (Invalid(status: -used), false)
+    }
+    # The scan has checked the head is UTF-8, so this can't fail.
+    head = fastc_http_head_text(data).to_str() catch ""
+    mut headers: [(str, str)] = []
+    for k in 0..fastc_http_headers().to(int) {
+        headers.push((piece(head, 3 + 2 * k), piece(head, 4 + 2 * k)))
+    }
+    body = data[fastc_http_body_start()..fastc_http_body_end()]
+    request = Request(method: piece(head, 0), path: piece(head, 1), query: piece(head, 2), headers: headers, body: body)
+    (Complete(request: request, used: used), fastc_http_close())
+}
+
+# Piece `i` of the head just scanned.
+fn piece(head: str, i: int) -> str = head[fastc_http_piece_start(i.to(i32))..fastc_http_piece_end(i.to(i32))]
+
+fn reason(status: int) -> str = match status {
+    100 => "Continue"
+    200 => "OK"
+    201 => "Created"
+    202 => "Accepted"
+    204 => "No Content"
+    301 => "Moved Permanently"
+    302 => "Found"
+    303 => "See Other"
+    304 => "Not Modified"
+    307 => "Temporary Redirect"
+    308 => "Permanent Redirect"
+    400 => "Bad Request"
+    401 => "Unauthorized"
+    403 => "Forbidden"
+    404 => "Not Found"
+    405 => "Method Not Allowed"
+    409 => "Conflict"
+    410 => "Gone"
+    411 => "Length Required"
+    413 => "Content Too Large"
+    415 => "Unsupported Media Type"
+    422 => "Unprocessable Content"
+    429 => "Too Many Requests"
+    431 => "Request Header Fields Too Large"
+    500 => "Internal Server Error"
+    501 => "Not Implemented"
+    502 => "Bad Gateway"
+    503 => "Service Unavailable"
+    504 => "Gateway Timeout"
+    _ => "Unknown"
+}
+
+# The bytes of `res`, the body left out for HEAD.
+fn encode(res: Response, head_only: bool, close: bool) -> [byte] {
+    if res.status < 100 or res.status > 999 {
+        panic("an HTTP status is 100 to 999, not {res.status}")
+    }
+    fastc_http_begin(res.status.to(i32), reason(res.status), res.body.count(), close)
+    for (name, value) in res.headers {
+        if name.contains("\0") or value.contains("\0") or not fastc_http_header(name, value) {
+            panic("the response header `{name}` can't be sent")
+        }
+    }
+    size = fastc_http_head_end()
+    body = if head_only then 0 else res.body.count()
+    mut out: [byte] = [0].repeat(size + body)
+    fastc_http_take_response(out, res.body)
+    out
+}
+
+# A connection being served: input not yet parsed, output not yet sent,
+# and when it last made progress.
+type Client(conn: Conn, input: [byte], output: [byte], closing: bool, writing: bool, last_ms: int)
+
+# Bytes asked for in one read.
+fn read_size() -> int = 65536
+
+# Milliseconds a connection may sit with a partial request or unsent
+# output, and idle between requests.
+fn stall_ms() -> int = 10000
+
+fn idle_ms() -> int = 60000
+
+# Serves until the process ends.
+export fn serve(l: Listener, handler: fn(Request) -> Response) fails NetError {
+    run_server(l, -1, handler)?
+}
+
+# Answers `count` requests, sends their responses, and returns. A broken
+# request answered with an error status counts as answered.
+export fn serve_count(l: Listener, count: int, handler: fn(Request) -> Response) fails NetError {
+    if count < 0 {
+        panic("serve_count needs a count of 0 or more, not {count}")
+    }
+    run_server(l, count, handler)?
+}
+
+# Serves from `workers` processes, or one per core when it is 0, each
+# listening on `address:port` with the handler its own call of `setup`
+# returns (ADR 0048). Nothing is shared between workers: open databases
+# and other handles in `setup`. A worker that exits is started again.
+# Returns once SIGTERM or SIGINT has stopped them all.
+export fn serve_workers(address: str, port: int, workers: int, setup: fn() -> fn(Request) -> Response) fails NetError {
+    if workers < 0 {
+        panic("serve_workers needs 0 workers (one per core) or more, not {workers}")
+    }
+    # Fails here, before any worker starts, when the address can't be used.
+    probe(address, port)?
+    n = if workers == 0 then fastc_http_cores().to(int) else workers
+    role = fastc_http_supervise(n.to(i32))
+    if role == 1 {
+        run_worker(address, port, setup)
+        fastc_http_worker_exit(0)
+    }
+    if role == -1 {
+        fail Other(code: fastc_http_errno().to(int))
+    }
+    if role == -2 {
+        fail WorkersFailing
+    }
+}
+
+# Listens on `address:port` and closes again.
+fn probe(address: str, port: int) fails NetError {
+    _l = listen(address, port)?
+}
+
+# A worker's life: its own state from `setup`, its own socket. A failure
+# ends the process, and the parent starts another.
+fn run_worker(address: str, port: int, setup: fn() -> fn(Request) -> Response) {
+    handler = setup()
+    l = listen(address, port) catch e => panic("worker can't listen on {address}:{port}: {e}")
+    serve(l, handler) catch e => panic("worker stopped: {e}")
+}
+
+# The readiness loop. A `limit` of -1 serves forever.
+fn run_server(l: Listener, limit: int, handler: fn(Request) -> Response) fails NetError {
+    p = poller()?
+    watch_listener(p, l, 0)?
+    mut clients: {int: Client} = {}
+    mut next_token = 1
+    mut answered = 0
+    mut last_sweep = fastc_http_now_ms()
+    while limit < 0 or answered < limit or clients.values().any(it.output.count() > 0) {
+        events = next_events(p)?
+        now = fastc_http_now_ms()
+        for e in events {
+            if e.token == 0 {
+                # Accepting stops at the first error: the listener stays
+                # readable, so the next wait tries again.
+                mut more = true
+                while more {
+                    waiting = accept(l) catch none
+                    if let c = waiting {
+                        if watched(p, c, next_token) {
+                            clients[next_token] = Client(conn: c, input: [], output: [], closing: false, writing: false, last_ms: now)
+                            next_token += 1
+                        }
+                    } else {
+                        more = false
+                    }
+                }
+            } else if let c = clients.remove(e.token) {
+                budget = if limit < 0 then -1 else limit - answered
+                (after, served) = pump(p, e.token, c, e.readable, budget, now, handler)
+                answered += served
+                if let kept = after {
+                    clients[e.token] = kept
+                }
+            }
+        }
+        if now - last_sweep >= 1000 {
+            last_sweep = now
+            for (token, c) in clients.pairs() {
+                if stalled(c, now) {
+                    clients.remove(token)
+                }
+            }
+        }
+    }
+}
+
+# Polls without blocking for up to `spin_us()` before sleeping. A worker
+# that slept after each answer would need waking for nearly every
+# request, and the wakeup costs the sending core more than the polls cost
+# here. An idle worker spends that long once per wakeup.
+fn next_events(p: Poller) -> [Event] fails NetError {
+    mut events = wait(p, 0)?
+    if events.count() > 0 {
+        return events
+    }
+    until = fastc_http_now_us() + spin_us()
+    while events.count() == 0 and fastc_http_now_us() < until {
+        events = wait(p, 0)?
+    }
+    if events.count() == 0 {
+        events = wait(p, 1000)?
+    }
+    events
+}
+
+fn spin_us() -> int = 100
+
+# Watches a new connection for reading; false if that fails, and the
+# connection is then closed.
+fn watched(p: Poller, c: Conn, token: int) -> bool {
+    watch(p, c, token, false) catch return false
+    true
+}
+
+# Whether `c` has gone too long without progress.
+fn stalled(c: Client, now: int) -> bool {
+    waited = now - c.last_ms
+    if c.output.count() > 0 or c.input.count() > 0 {
+        return waited > stall_ms()
+    }
+    waited > idle_ms()
+}
+
+# Reads what `c` has sent, answers each complete request while `budget`
+# allows (-1 for no limit), and sends what it can. Gives the client back,
+# or none once it should be closed, and how many requests it answered.
+fn pump(p: Poller, token: int, client: Client, readable: bool, budget: int, now: int, handler: fn(Request) -> Response) -> (Client?, int) {
+    mut c = client
+    if readable and not c.closing {
+        mut reading = true
+        while reading and c.input.count() <= head_limit() + body_limit() {
+            got = read(c.conn, read_size()) catch return (none, 0)
+            if let bytes = got {
+                if bytes.count() == 0 {
+                    # The peer closed. A partial request is dropped with it.
+                    c.closing = true
+                    reading = false
+                } else {
+                    c.input = joined(c.input, bytes)
+                    c.last_ms = now
+                    # A short read emptied the socket; the poller says
+                    # when more arrives.
+                    reading = bytes.count() == read_size()
+                }
+            } else {
+                reading = false
+            }
+        }
+    }
+    mut served = 0
+    mut parsing = not c.closing or c.input.count() > 0
+    while parsing and (budget < 0 or served < budget) {
+        (parsed, close) = read_request(c.input)
+        match parsed {
+            Complete(request, used) => {
+                res = handler(request)
+                c.output = joined(c.output, encode(res, request.method == "HEAD", close))
+                c.input = c.input[used..]
+                served += 1
+                if close {
+                    c.closing = true
+                    c.input = []
+                    parsing = false
+                }
+            }
+            Incomplete => {
+                parsing = false
+            }
+            Invalid(status) => {
+                c.output = joined(c.output, encode(text(status, "{status} {reason(status)}\n"), false, true))
+                served += 1
+                c.closing = true
+                c.input = []
+                parsing = false
+            }
+        }
+    }
+    mut sending = c.output.count() > 0
+    while sending {
+        sent = write(c.conn, c.output) catch return (none, served)
+        if sent == 0 {
+            sending = false
+        } else {
+            c.output = c.output[sent..]
+            c.last_ms = now
+            sending = c.output.count() > 0
+        }
+    }
+    if c.closing and c.output.count() == 0 {
+        return (none, served)
+    }
+    wants = c.output.count() > 0
+    if wants != c.writing {
+        watch(p, c.conn, token, wants) catch return (none, served)
+        c.writing = wants
+    }
+    (c, served)
+}

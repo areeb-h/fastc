@@ -9,6 +9,7 @@ pub mod module_graph;
 pub mod module_loader;
 pub mod module_path;
 pub mod module_symbols;
+pub mod packages;
 pub mod parser;
 pub mod std_library;
 

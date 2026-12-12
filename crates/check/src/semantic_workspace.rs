@@ -1,13 +1,14 @@
 //! Shared semantic capture for future editor and agent adapters.
 //! Capture assumes a trusted, stable filesystem; snapshots never reread disk.
 use std::{collections::BTreeMap, path::{Path, PathBuf}};
-use fastc_syntax::module_loader::{self, LoadedGraph, LoadError, LoadLimits};
+use fastc_syntax::{module_loader::{self, LoadedGraph, LoadError, LoadLimits}, packages::Packages};
 use crate::{validate_modules, ModuleDiagnostic};
 
 pub struct SemanticWorkspace {
     root: PathBuf,
     limits: LoadLimits,
     environment: Vec<u8>,
+    packages: Box<Packages>,
 }
 
 /// A capture bound to the document generation that supplied its overlays.
@@ -42,7 +43,13 @@ impl SemanticWorkspace {
         if !root.is_dir() {
             return Err(CaptureError::Load(LoadError::NotFile(root)));
         }
-        Ok(Self { root, limits, environment: environment.to_vec() })
+        Ok(Self { root, limits, environment: environment.to_vec(), packages: Box::default() })
+    }
+
+    /// The packages the project's modules import (ADR 0051).
+    pub fn with_packages(mut self, packages: Packages) -> Self {
+        self.packages = Box::new(packages);
+        self
     }
 
     /// Resolve a document using the same containment policy as graph capture.
@@ -58,7 +65,7 @@ impl SemanticWorkspace {
 
     pub fn capture(&self, entry: &Path, overlays: &BTreeMap<PathBuf, String>)
         -> Result<SemanticRevision, CaptureError> {
-        let graph = module_loader::load_overlays(&self.root, entry, self.limits, overlays)
+        let graph = module_loader::load_overlays(&self.root, entry, self.limits, overlays, &self.packages)
             .map_err(CaptureError::Load)?;
         let entry = &graph.modules.first().ok_or(CaptureError::Identity)?.path;
         let identity = module_loader::encode_compilation_identity(

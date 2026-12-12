@@ -430,6 +430,11 @@ impl Parser {
             }
             let end = self.expect_sym(Sym::RParen, "to close the tuple type")?;
             if items.len() == 1 {
+                // `(fn(int) -> int)?`: parentheses group a function type, so
+                // its `?` applies to it rather than to what it returns.
+                if let Some(TypeExpr::Fn(..)) = items.first() {
+                    return self.optional(items.remove(0));
+                }
                 return self.error(start.to(end), "a tuple has two or more parts", "write the type without parentheses");
             }
             return self.optional(TypeExpr::Tuple(items, start.to(end)));

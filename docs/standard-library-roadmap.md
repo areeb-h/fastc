@@ -50,7 +50,8 @@ must preserve the accepted numeric contract.
 is_empty, is_blank, is_numeric, is_alpha, pad_start, pad_end, center,
 capitalize, count_occurrences, find_all, replace_first, replace_last,
 reverse, split_n, split_last, normalize, casefold, graphemes,
-equals_ignore_case, compare, HTML/URL/JSON escaping, regex search/capture/replace.
+equals_ignore_case, compare, HTML/URL/JSON escaping, regex search/capture/replace
+([ADR 0047](adr/0047-std-regex.md), proposed: linear-time `std.regex`).
 Distinguish byte offsets, Unicode scalar values and grapheme clusters; test
 Arabic and Dhivehi. Define Unicode version and locale behavior.
 

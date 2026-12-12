@@ -4,7 +4,7 @@ Historical syntax note (SC1, 2026-12-10): `str ! InvalidUtf8` is now displayed
 as `str fails InvalidUtf8`; use explicit `fail` in new error-return code. The
 original examples below preserve the recorded decision.
 
-- **Status:** Accepted; point 1 amended by [ADR 0010](0010-string-api.md)
+- **Status:** Accepted; point 1 amended by [ADR 0010](0010-string-api.md); point 3 amended by [ADR 0050](0050-string-views.md): slices of 64 bytes or more are views
   (raw data is `[byte]`, not a `bytes` type).
 - **Date:** 2026-12-06
 

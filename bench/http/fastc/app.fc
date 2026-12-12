@@ -1,0 +1,51 @@
+# The benchmark app: /plaintext, /json and /db?id=N (one row of `world`).
+# Run from the database's folder; PORT overrides 8080, WORKERS sets the
+# worker processes (default 1; 0 for one per core).
+import std.http.{Request, Response, text, json, serve_workers}
+import std.sqlite.{Db, Value, open, query}
+
+extern "stdlib.h" {
+    fn getenv(name: cstr) -> cstr?
+}
+
+fn row(db: Db, query_text: str) -> Response {
+    parts = query_text.split("=")
+    if parts.count() != 2 or parts[0] != "id" {
+        return text(400, "use /db?id=N")
+    }
+    id = parts[1].to_int() catch return text(400, "id must be a number")
+    rows = query(db, "SELECT randomNumber FROM world WHERE id = ?", [Int(v: id)]) catch e => return text(500, "{e}")
+    if rows.count() == 0 {
+        return text(404, "no row {id}")
+    }
+    n = match rows[0][0] {
+        Int(v) => v
+        _ => 0
+    }
+    json(200, "{{\"id\":{id},\"randomNumber\":{n}}}")
+}
+
+fn app(db: Db, r: Request) -> Response = match r.path {
+    "/plaintext" => text(200, "Hello, World!")
+    "/json" => json(200, "{{\"message\":\"Hello, World!\"}}")
+    "/db" => row(db, r.query)
+    _ => text(404, "not found")
+}
+
+fn env_int(name: str, default: int) -> int {
+    if let raw = getenv(name) {
+        return (raw.to_str() catch "").to_int() catch default
+    }
+    default
+}
+
+# Each worker opens its own connection.
+fn worker() -> fn(Request) -> Response {
+    db = open("bench.db") catch e => panic("open: {e}")
+    r => app(db, r)
+}
+
+fn main() {
+    port = env_int("PORT", 8080)
+    serve_workers("127.0.0.1", port, env_int("WORKERS", 1), worker) catch e => panic("serve on {port}: {e}")
+}

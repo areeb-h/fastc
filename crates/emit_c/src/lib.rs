@@ -351,7 +351,7 @@ impl Gen<'_> {
             return n.clone();
         }
         let name = format!("s{}", self.str_lits.len());
-        let _ = writeln!(self.statics, "static FcStr {name} = {{ {{ -1 }}, {}, {}, 0 }};", s.len(), c_str(s));
+        let _ = writeln!(self.statics, "static FcStr {name} = {{ {{ -1 }}, {}, {}, 0, NULL }};", s.len(), c_str(s));
         let r = format!("(&{name})");
         self.str_lits.insert(s.to_string(), r.clone());
         r

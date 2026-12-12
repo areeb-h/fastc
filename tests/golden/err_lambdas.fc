@@ -1,5 +1,4 @@
 fn twice(x: int, f: fn(int) -> int) -> int {
-    g = f
     f(f(x))
 }
 

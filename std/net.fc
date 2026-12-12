@@ -10,6 +10,8 @@ extern "unistd.h" {
     fn fastc_net_accept(fd: Socket) -> Socket?
     fn fastc_net_connect(address: cstr, port: c_int) -> Socket?
     fn fastc_net_read(fd: Socket, buf: mut [byte]) -> ssize_t
+    fn fastc_net_read_scratch(fd: Socket, n: size_t) -> ssize_t
+    fn fastc_net_take_scratch(buf: mut [byte])
     fn fastc_net_write(fd: Socket, data: [byte]) -> ssize_t
     fn fastc_net_poller() -> PollFd?
     fn fastc_net_watch(poller: PollFd, fd: Socket, token: i64, write: bool) -> c_int
@@ -42,7 +44,7 @@ export type Poller(fd: PollFd)
 export type NetError =
     AddressInUse | AddressUnavailable | Refused | Reset | BrokenPipe
     | TimedOut | Denied | TooManyFiles | BadAddress(text: str)
-    | Other(code: int)
+    | WorkersFailing | Other(code: int)
 
 export type Event(token: int, readable: bool, writable: bool, hangup: bool)
 
@@ -119,6 +121,18 @@ export fn read(c: Conn, max: int) -> [byte]? fails NetError {
     if max < 1 {
         panic("read needs max of at least 1, not {max}")
     }
+    if max <= scratch_size() {
+        got = fastc_net_read_scratch(c.socket, max.to(u64))
+        if got == -1 {
+            return none
+        }
+        if got < 0 {
+            fail error("")
+        }
+        mut small: [byte] = [0].repeat(got.to(int))
+        fastc_net_take_scratch(small)
+        return small
+    }
     mut buf: [byte] = [0].repeat(max)
     got = fastc_net_read(c.socket, buf)
     if got == -1 {
@@ -129,6 +143,10 @@ export fn read(c: Conn, max: int) -> [byte]? fails NetError {
     }
     buf.take(got.to(int))
 }
+
+# Reads up to this size go through a buffer the C side reuses, so a read
+# allocates only what arrived.
+fn scratch_size() -> int = 65536
 
 # How many bytes went out: maybe fewer than given, and 0 when the socket's
 # buffer is full. The caller keeps the rest.

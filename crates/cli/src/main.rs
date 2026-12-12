@@ -37,6 +37,12 @@ mod export_cli;
 mod cache_paths;
 mod build_lock;
 mod extern_build;
+mod info_cli;
+mod manifest;
+mod package_cli;
+mod package_fetch;
+mod project;
+mod sha256;
 use cache_paths::{prepare_cache, validate_path};
 
 // Opt-in timing records go to a separate file, never program output.
@@ -68,9 +74,13 @@ const HELP: &str = "\
 fastc — a readable language that compiles to C
 
 usage:
-  fastc run [--debug] <file> [args…]   compile (cached) and run
-  fastc build <file> [-o out] [--debug] compile to a native binary
-  fastc check <file> [--json|--json-v1]           type-check without compiling
+  fastc run [--debug] [file] [args…]   compile (cached) and run; no file: the project's main.fc
+  fastc build [file] [-o out] [--debug] compile to a native binary
+  fastc check [file] [--json|--json-v1]           type-check without compiling
+  fastc new <name>                     start a project: fastc.toml and main.fc
+  fastc add <name> --git <url> [--rev <commit>] | --path <dir>   add a dependency
+  fastc sync                           fetch what fastc.lock pins; lock new dependencies
+  fastc verify                         check packages against fastc.lock
   fastc run-modules <root> <entry> [--debug] [-- args…] experimental cached run
   fastc check-modules <root> <entry>    experimental local module check
   fastc explain-modules <root> <entry>  experimental module graph C output
@@ -133,11 +143,15 @@ fn main() {
         "build-modules" => module_cli::build(rest),
         "fmt" => cmd_fmt(rest),
         "doctor" => doctor_cli::cmd_doctor(rest),
-        "agent" => cmd_agent(rest),
+        "agent" => info_cli::cmd_agent(rest),
         "examples" => example_cli::run(rest),
         "symbols" => symbols_cli::run(rest),
         "docs" => docs_cli::run(rest),
-        "capabilities" => cmd_capabilities(rest),
+        "capabilities" => info_cli::cmd_capabilities(rest),
+        "new" => package_cli::new(rest),
+        "add" => package_cli::add(rest),
+        "sync" => package_cli::sync(rest),
+        "verify" => package_cli::verify(rest),
         "explain-c" => cmd_explain(rest),
         "export-classifier" => export_cli::run(rest),
         "version" | "--version" | "-V" => {
@@ -178,7 +192,7 @@ fn cmd_run(args: &[String]) -> i32 {
             prog_args.push(a.clone());
         }
     }
-    let Some(file) = file else {
+    let Some(file) = file.or_else(|| package_cli::project_entry().map(String::from)) else {
         eprintln!("error: `fastc run` needs a file\nhelp: fastc run app.fc");
         return 2;
     };
@@ -232,7 +246,7 @@ fn cmd_build(args: &[String]) -> i32 {
             }
         }
     }
-    let Some(file) = file else {
+    let Some(file) = file.or_else(|| package_cli::project_entry().map(String::from)) else {
         eprintln!("error: `fastc build` needs a file\nhelp: fastc build app.fc -o app");
         return 2;
     };
@@ -280,7 +294,10 @@ fn check_args(args: &[String]) -> Result<(&str, CheckOutput), &'static str> {
             }
         }
     }
-    file.map(|path| (path, json)).ok_or("fastc check needs a file")
+    match file {
+        Some(path) => Ok((path, json)),
+        None => package_cli::project_entry().map(|path| (path, json)).ok_or("fastc check needs a file"),
+    }
 }
 
 #[test]
@@ -948,44 +965,4 @@ fn runtime_objects(mode: Mode) -> Result<Vec<PathBuf>, String> {
         result
     })?;
     Ok(objs)
-}
-
-const AGENT_GUIDE: &str = include_str!("../../../docs/agent-quickstart.md");
-
-fn cmd_agent(args: &[String]) -> i32 {
-    match args {
-        [] => { print!("{AGENT_GUIDE}"); 0 }
-        [flag] if flag == "--help" => { println!("usage: fastc agent"); 0 }
-        _ => { eprintln!("error: fastc agent accepts no arguments"); 2 }
-    }
-}
-
-#[test]
-fn agent_reference_embeds_current_examples() {
-    for example in [
-        include_str!("../../../examples/applications/expense_report.fc"),
-        include_str!("../../../examples/collections/pipelines.fc"),
-    ] {
-        assert!(AGENT_GUIDE.contains(example.trim()));
-        let (_, diagnostics) = fastc_syntax::parse(example);
-        assert!(diagnostics.is_empty());
-    }
-    assert_eq!(cmd_agent(&["--unknown".into()]), 2);
-}
-
-const CAPABILITIES: &str = include_str!("../../../docs/capabilities-v1.json");
-
-fn cmd_capabilities(args: &[String]) -> i32 {
-    match args {
-        [flag] if flag == "--json" => { print!("{CAPABILITIES}"); 0 }
-        [flag] if flag == "--help" => { println!("usage: fastc capabilities --json"); 0 }
-        _ => { eprintln!("error: expected fastc capabilities --json"); 2 }
-    }
-}
-
-#[test]
-fn capabilities_argument_contract() {
-    assert_eq!(cmd_capabilities(&[]), 2);
-    assert_eq!(cmd_capabilities(&["--unknown".into()]), 2);
-    assert_eq!(cmd_capabilities(&["--json".into()]), 0);
 }

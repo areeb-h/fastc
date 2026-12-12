@@ -110,7 +110,7 @@ macro_rules! walker {
                     walk_expr(a, f);
                     walk_expr(b, f);
                 }
-                HExprKind::Push(p, x) => {
+                HExprKind::Push(p, x) | HExprKind::Append(p, x) => {
                     walk_place(p, f);
                     walk_expr(x, f);
                 }
@@ -147,7 +147,13 @@ macro_rules! walker {
                         HHandler::Jump(s) => walk_stmt(s, f),
                     }
                 }
-                HExprKind::Lambda(l) => walk_expr(& $($m)? l.body, f),
+                HExprKind::Lambda(l) | HExprKind::MakeFn(l, _) => walk_expr(& $($m)? l.body, f),
+                HExprKind::CallFn(callee, xs) => {
+                    walk_expr(callee, f);
+                    for x in xs {
+                        walk_expr(x, f);
+                    }
+                }
                 HExprKind::Inline { binds, body } => {
                     for (_, x) in binds {
                         walk_expr(x, f);

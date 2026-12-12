@@ -1,0 +1,6 @@
+fn main() {
+    xs = [1, 2, 3]
+    n = xs.count()
+    print("before")
+    print(xs[1..n + 1])
+}

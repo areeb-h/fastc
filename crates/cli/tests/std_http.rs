@@ -1,0 +1,167 @@
+//! std.http (ADR 0046) as a real server: `curl`, keep-alive, many clients
+//! at once, and a slow client closed by the timeout while others are
+//! served.
+
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+const APP: &str = r#"import std.http.{Request, Response, header, text, serve}
+import std.net.{listen}
+
+extern "stdlib.h" {
+    fn getenv(name: cstr) -> cstr?
+}
+
+fn app(r: Request) -> Response = match r.path {
+    "/hello" => text(200, "hi {header(r, "host") catch "?"}")
+    "/echo" => Response(status: 201, headers: [("x-echo", "yes")], body: r.body)
+    _ => text(404, "nothing at {r.path}")
+}
+
+fn main() {
+    raw = getenv("PORT") catch panic("PORT is unset")
+    at = (raw.to_str() catch "").to_int() catch panic("PORT isn't a number")
+    l = listen("127.0.0.1", at) catch e => panic("listen: {e}")
+    serve(l, app) catch e => panic("serve: {e}")
+}
+"#;
+
+/// The server, killed when dropped.
+struct Server {
+    child: Child,
+    port: u16,
+    dir: std::path::PathBuf,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn start(name: &str) -> Server {
+    start_source(name, APP)
+}
+
+/// Builds and runs `source` in its own folder, which is its working
+/// directory.
+fn start_source(name: &str, source: &str) -> Server {
+    let dir = std::env::temp_dir().join(format!("fastc-std-http-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (src, bin) = (dir.join("app.fc"), dir.join("app"));
+    std::fs::write(&src, source).unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_fastc")).env_remove("FASTC_STRICT")
+        .arg("build").arg(&src).arg("-o").arg(&bin).output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let child = Command::new(&bin).current_dir(&dir).env("PORT", port.to_string()).stdout(Stdio::null()).spawn().unwrap();
+    let server = Server { child, port, dir };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while TcpStream::connect(("127.0.0.1", port)).is_err() {
+        assert!(Instant::now() < deadline, "the server never listened");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    server
+}
+
+/// Sends `request` raw and reads until the server closes.
+fn exchange(port: u16, request: &[u8]) -> String {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    s.write_all(request).unwrap();
+    let mut out = Vec::new();
+    let _ = s.read_to_end(&mut out);
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn curl(args: &[&str]) -> Option<String> {
+    let out = Command::new("curl").args(["-sS", "--max-time", "5"]).args(args).output().ok()?;
+    assert!(out.status.success(), "curl {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    Some(format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+}
+
+#[test]
+fn curl_gets_posts_and_reuses_the_connection() {
+    let server = start("curl");
+    let base = format!("http://127.0.0.1:{}", server.port);
+    let Some(hello) = curl(&[&format!("{base}/hello")]) else {
+        eprintln!("skipped: curl isn't installed");
+        return;
+    };
+    assert_eq!(hello, format!("hi 127.0.0.1:{}", server.port));
+    assert_eq!(curl(&["-d", "ping", &format!("{base}/echo")]).unwrap(), "ping");
+    let head = curl(&["-I", &format!("{base}/hello")]).unwrap();
+    assert!(head.starts_with("HTTP/1.1 200 OK\r\n") && head.contains("content-length: "), "{head}");
+    let date = head.lines().find_map(|l| l.strip_prefix("date: ")).expect("a date header");
+    assert!(date.len() == 29 && date.ends_with(" GMT") && date.as_bytes()[3] == b',', "{date}");
+    let both = curl(&["-v", &format!("{base}/hello"), &format!("{base}/missing")]).unwrap();
+    assert!(both.contains("nothing at /missing"), "{both}");
+    assert!(both.contains("Re-using existing connection") || both.contains("Reusing existing"), "{both}");
+}
+
+#[test]
+fn many_clients_at_once_are_all_answered() {
+    let server = start("many");
+    let port = server.port;
+    let clients: Vec<_> = (0..32).map(|i| std::thread::spawn(move || {
+        exchange(port, format!("GET /hello HTTP/1.1\r\nHost: c{i}\r\nConnection: close\r\n\r\n").as_bytes())
+    })).collect();
+    for (i, c) in clients.into_iter().enumerate() {
+        let out = c.join().unwrap();
+        assert!(out.starts_with("HTTP/1.1 200 OK\r\n") && out.ends_with(&format!("hi c{i}")), "{out}");
+    }
+}
+
+#[test]
+fn broken_and_oversized_requests_are_refused_and_closed() {
+    let server = start("refused");
+    let out = exchange(server.port, b"POST /echo HTTP/1.1\r\nContent-Length: 2000000\r\n\r\n");
+    assert!(out.starts_with("HTTP/1.1 413 Content Too Large\r\n") && out.contains("connection: close"), "{out}");
+    let out = exchange(server.port, b"GET / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n");
+    assert!(out.starts_with("HTTP/1.1 501 Not Implemented\r\n"), "{out}");
+}
+
+#[test]
+fn a_slow_client_is_closed_while_others_are_served() {
+    let server = start("slow");
+    let mut slow = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+    slow.write_all(b"GET /hello HTTP/1.1\r\nHost: sl").unwrap();
+    let began = Instant::now();
+    let out = exchange(server.port, b"GET /hello HTTP/1.1\r\nHost: quick\r\nConnection: close\r\n\r\n");
+    assert!(out.ends_with("hi quick"), "{out}");
+    slow.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let mut rest = Vec::new();
+    let n = slow.read_to_end(&mut rest).expect("the server closes the slow client");
+    let waited = began.elapsed();
+    assert_eq!(n, 0, "the slow client got {}", String::from_utf8_lossy(&rest));
+    assert!(waited >= Duration::from_secs(9) && waited <= Duration::from_secs(13), "closed after {waited:?}");
+}
+
+#[test]
+fn the_todo_server_example_creates_lists_updates_and_deletes() {
+    if !std::path::Path::new("/usr/include/sqlite3.h").exists() {
+        eprintln!("skipped: sqlite3.h isn't installed");
+        return;
+    }
+    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/applications/todo_server.fc")).unwrap();
+    let server = start_source("todos", &source);
+    let todos = format!("http://127.0.0.1:{}/todos", server.port);
+    let Some(created) = curl(&["-d", "buy \"milk\"", "-w", " %{http_code}", &todos]) else {
+        eprintln!("skipped: curl isn't installed");
+        return;
+    };
+    assert_eq!(created, r#"{"id": 1} 201"#);
+    assert_eq!(curl(&["-d", "write docs", "-w", " %{http_code}", &todos]).unwrap(), r#"{"id": 2} 201"#);
+    let duplicate = curl(&["-d", "write docs", "-w", " %{http_code}", &todos]).unwrap();
+    assert!(duplicate.ends_with(" 409") && duplicate.contains("UNIQUE"), "{duplicate}");
+    assert_eq!(curl(&["-X", "PUT", "-w", "%{http_code}", &format!("{todos}/1/done")]).unwrap(), "204");
+    assert_eq!(curl(&["-X", "DELETE", "-w", "%{http_code}", &format!("{todos}/2")]).unwrap(), "204");
+    assert_eq!(curl(&["-X", "DELETE", "-w", " %{http_code}", &format!("{todos}/2")]).unwrap(), "no todo 2 404");
+    assert_eq!(curl(&[&todos]).unwrap(), r#"[{"id": 1, "title": "buy \"milk\"", "done": true}]"#);
+    assert_eq!(curl(&[&format!("{todos}/1")]).unwrap(), r#"{"id": 1, "title": "buy \"milk\"", "done": true}"#);
+    assert_eq!(curl(&["-w", " %{http_code}", &format!("{todos}/x")]).unwrap(), "no todo x 404");
+}

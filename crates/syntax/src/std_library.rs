@@ -9,6 +9,7 @@ pub type StdSource = (&'static str, &'static str);
 /// The std modules this compiler ships, embedded from the repository's
 /// `std/` directory. Each is added with its own ADR.
 pub const STD_SOURCES: &[StdSource] = &[
+    ("http", include_str!("../../../std/http.fc")),
     ("net", include_str!("../../../std/net.fc")),
     ("sqlite", include_str!("../../../std/sqlite.fc")),
 ];
@@ -16,6 +17,7 @@ pub const STD_SOURCES: &[StdSource] = &[
 /// The C shims std modules carry (ADR 0042, section 8), by module name:
 /// pasted into the generated C of a program that imports the module.
 const STD_SHIMS: &[(&str, &str)] = &[
+    ("http", include_str!("../../../std/http.c")),
     ("net", include_str!("../../../std/net.c")),
     ("sqlite", include_str!("../../../std/sqlite.c")),
 ];
@@ -55,11 +57,11 @@ pub fn is_std(path: &Path) -> bool {
     path.starts_with(STD_ROOT)
 }
 
-/// A module's path relative to the project root, or its std path, which is
-/// already relative. This is how snapshots, caches and stable identities
-/// key a module, so they treat std and project modules alike.
+/// A module's path relative to the project root, or its std or package
+/// path, which is already relative. This is how snapshots, caches and
+/// stable identities key a module, so they treat every module alike.
 pub fn module_key<'a>(root: &Path, path: &'a Path) -> Option<&'a Path> {
-    if is_std(path) { Some(path) } else { path.strip_prefix(root).ok() }
+    if is_std(path) || crate::packages::is_package(path) { Some(path) } else { path.strip_prefix(root).ok() }
 }
 
 /// The help for `import std.name` when no such module ships.

@@ -145,9 +145,11 @@ fn simple_signatures(ty: &Ty) -> String {
                         Ty::Float => "1.0",
                         Ty::Bool => "true",
                         Ty::Fixed(Fixed::Byte) => "1.to(byte)",
+                        Ty::Array(_) => "x",
                         _ => return None,
                     };
-                    (format!("value: {}", t.name()), arg)
+                    let param = if matches!(t, Ty::Array(_)) { "items" } else { "value" };
+                    (format!("{param}: {}", t.name()), arg)
                 }
                 None => (String::new(), ""),
             };

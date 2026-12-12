@@ -1,0 +1,48 @@
+# The prepared-statement cache: statements run again, more distinct
+# statements than it holds, reuse after a failure, two connections, and
+# connections closed with statements still cached (the leak tracker
+# checks they are finalized).
+import std.sqlite.{Db, Value, SqlError, open, exec, run, query}
+
+fn count(db: Db) -> int {
+    rows = query(db, "SELECT count(*) FROM t", []) catch e => panic("{e}")
+    match rows[0][0] {
+        Int(v) => v
+        _ => -1
+    }
+}
+
+fn main() {
+    db = open(":memory:") catch e => panic("{e}")
+    exec(db, "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT UNIQUE)") catch e => panic("{e}")
+
+    # The same insert 100 times, then a duplicate, then the same insert again.
+    for i in 0..100 {
+        run(db, "INSERT INTO t (name) VALUES (?)", [Text(v: "n{i}")]) catch e => panic("{e}")
+    }
+    dup = run(db, "INSERT INTO t (name) VALUES (?)", [Text(v: "n5")]) catch e => match e {
+        Constraint(message: _) => -1
+        _ => -2
+    }
+    run(db, "INSERT INTO t (name) VALUES (?)", [Text(v: "last")]) catch e => panic("{e}")
+    print(dup, count(db))
+
+    # 200 distinct statements: more than the cache holds.
+    mut total = 0
+    for i in 0..200 {
+        rows = query(db, "SELECT id + {i} FROM t WHERE id = ?", [Int(v: 1)]) catch e => panic("{e}")
+        total += match rows[0][0] {
+            Int(v) => v
+            _ => 0
+        }
+    }
+    print(total)
+
+    # Earlier statements still answer after being evicted.
+    print(count(db))
+
+    # A second connection keeps its own statements.
+    other = open(":memory:") catch e => panic("{e}")
+    exec(other, "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT UNIQUE)") catch e => panic("{e}")
+    print(count(other), count(db))
+}

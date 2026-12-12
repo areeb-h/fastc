@@ -21,6 +21,10 @@ pub(super) fn cmd_doctor(args: &[String]) -> i32 {
     } else {
         println!("  Not found on PATH or at configured path");
     }
+    match find_compiler("git") {
+        Some(path) => println!("git (for git dependencies): {}", path.display()),
+        None => println!("git (for git dependencies): not found on PATH; path dependencies still work"),
+    }
     println!("Cache override: {}", env::var("FASTC_CACHE").unwrap_or_else(|_| "(default)".into()));
     println!("Optimization profile: {}", env::var("FASTC_OPT_PROFILE").unwrap_or_else(|_| "auto".into()));
     println!("CPU target: {}", target_cpu_flag().unwrap_or("portable"));

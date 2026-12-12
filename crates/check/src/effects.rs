@@ -57,7 +57,7 @@ impl Effects {
             IntNeg(_) | FloatNeg(_) | Arith(..) | Cmp(..) | Index { .. } | Key { .. } => {
                 self.may_fail = true;
             }
-            Call(..) | ExternCall(..) | CallParam(..) => {
+            Call(..) | ExternCall(..) | CallParam(..) | CallFn(..) => {
                 self.unknown_call = true;
                 self.may_allocate = true;
                 self.may_fail = true;
@@ -66,6 +66,11 @@ impl Effects {
                 if let CallParam(id, _) = &e.kind { self.reads.insert(*id); }
             }
             Lambda(l) => self.defines.extend(l.params.iter().copied()),
+            MakeFn(l, _) => {
+                self.defines.extend(l.params.iter().copied());
+                self.may_allocate = true;
+                self.may_fail = true;
+            }
             Inline { binds, .. } => self.defines.extend(binds.iter().map(|(id, _)| *id)),
             Each { lambda, .. } => {
                 self.defines.extend(lambda.params.iter().copied());
@@ -88,12 +93,13 @@ impl Effects {
                 crate::hir::Builtin::Round | crate::hir::Builtin::IntTo |
                 crate::hir::Builtin::Panic => self.may_fail = true,
                 crate::hir::Builtin::Enumerate | crate::hir::Builtin::Take | crate::hir::Builtin::ArrayRepeat |
+                crate::hir::Builtin::ArraySlice | crate::hir::Builtin::ArraySliceFrom |
                 crate::hir::Builtin::Map(_) | crate::hir::Builtin::Text(_) => {
                     self.may_allocate = true;
                     self.may_fail = true;
                 }
             },
-            Push(p, _) | Pop(p) | Remove(p, _) => self.place(p),
+            Push(p, _) | Append(p, _) | Pop(p) | Remove(p, _) => self.place(p),
             Match { arms, .. } => {
                 self.control = true;
                 for arm in arms { self.pattern(&arm.pat); }

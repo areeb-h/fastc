@@ -32,7 +32,12 @@ impl Checker<'_> {
             return err;
         }
         if let Some(f) = self.lookup(cx, name).filter(|&id| matches!(cx.locals[id].ty, Ty::Fn(..))) {
-            return self.call_param(cx, f, &args, span);
+            if self.specialized_param(cx, f) {
+                return self.call_param(cx, f, &args, span);
+            }
+            cx.locals[f].used = true;
+            let ty = cx.locals[f].ty.clone();
+            return self.call_value(cx, HExpr { kind: HExprKind::Local(f), ty }, &format!("`{name}`"), &args, span);
         }
         if let Some(&idx) = self.extern_index.get(name) {
             return self.extern_call(cx, idx, &args, span);
@@ -119,7 +124,7 @@ impl Checker<'_> {
                 }
             }
         }
-        if matches!(name, "push" | "pop") && Self::is_place(recv) {
+        if matches!(name, "push" | "pop" | "append") && Self::is_place(recv) {
             if let Some(result) = self.push_pop(cx, recv, name, args, span) {
                 return result;
             }
@@ -143,7 +148,7 @@ impl Checker<'_> {
         if rty.is_integer() && matches!(name, "to" | "wrap") {
             return self.int_convert(r, name, args, span);
         }
-        if let (Ty::Array(_), "push" | "pop") | (Ty::Str, "push") | (Ty::Map(..), "remove") = (&rty, name) {
+        if let (Ty::Array(_), "push" | "pop" | "append") | (Ty::Str, "push") | (Ty::Map(..), "remove") = (&rty, name) {
             let what = match rty {
                 Ty::Str => "string",
                 Ty::Map(..) => "map",
@@ -186,6 +191,13 @@ impl Checker<'_> {
             }
             return (HExprKind::Builtin(b, vec![r]), ty);
         }
+        // A field holding a function: `r.handler(req)` calls it.
+        if let Ty::Record(_) = &rty {
+            if let Some((i, ty @ Ty::Fn(..))) = self.field_lookup(&rty, name) {
+                let args: Vec<&Expr> = args.iter().collect();
+                return self.call_value(cx, HExpr { kind: HExprKind::Field(Box::new(r), i), ty }, &format!("`.{name}`"), &args, span);
+            }
+        }
         // UFCS: `x.f(a)` calls a free function `f(x, a)` whose first parameter is x's type.
         if let Some(&idx) = self.fn_index.get(name) {
             let params: Vec<Ty> = self.sigs[idx].params.iter().map(|(_, t)| t.clone()).collect();
@@ -208,6 +220,7 @@ impl Checker<'_> {
         let help = match name {
             _ if matches!(rty, Ty::Map(..)) && map::map_help(name).is_some() => map::map_help(name).unwrap().to_string(),
             "len" | "length" | "size" => "use `.count()`".to_string(),
+            "concat" | "extend" | "push_all" if matches!(rty, Ty::Array(_)) => "use `.append(xs)`".to_string(),
             "append" | "push_back" | "add" | "concat" => "use `.push(x)`".to_string(),
             "substring" | "substr" | "slice" if rty == Ty::Str => "use a slice: `s[a..b]`".to_string(),
             "strip" | "trimmed" if rty == Ty::Str => "use `.trim()`".to_string(),
@@ -256,6 +269,15 @@ impl Checker<'_> {
         if !self.changeable(cx, place.local, recv.span, name) {
             return Some(err);
         }
+        if name == "append" {
+            if args.len() != 1 {
+                self.err(span, "`.append()` takes one array", "like `xs.append(more)`; `.push(x)` adds one element");
+                return Some(err);
+            }
+            let v = self.expr(cx, &args[0], Some(&ty));
+            let v = self.fit(v, &ty, args[0].span, || "`.append()` takes an array of the same type".into());
+            return Some((HExprKind::Append(place, Box::new(v)), Ty::Unit));
+        }
         if name == "push" {
             if args.len() != 1 {
                 self.err(span, "`.push()` takes one value", "");
@@ -300,10 +322,10 @@ impl Checker<'_> {
 
 pub fn methods_of(t: &Ty) -> Vec<&'static str> {
     match t {
-        Ty::Array(e) if **e == Ty::Int || **e == Ty::Float => vec!["all", "any", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "repeat", "sort_by", "sum", "take"],
-        Ty::Array(e) if **e == Ty::Fixed(Fixed::Byte) => vec!["all", "any", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "repeat", "sort_by", "take", "to_str"],
-        Ty::Array(e) if **e == Ty::Str => vec!["all", "any", "count", "enumerate", "filter", "find", "join", "map", "pop", "push", "reduce", "repeat", "sort_by", "take"],
-        Ty::Array(_) => vec!["all", "any", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "repeat", "sort_by", "take"],
+        Ty::Array(e) if **e == Ty::Int || **e == Ty::Float => vec!["all", "any", "append", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "repeat", "sort_by", "sum", "take"],
+        Ty::Array(e) if **e == Ty::Fixed(Fixed::Byte) => vec!["all", "any", "append", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "repeat", "sort_by", "take", "to_str"],
+        Ty::Array(e) if **e == Ty::Str => vec!["all", "any", "append", "count", "enumerate", "filter", "find", "join", "map", "pop", "push", "reduce", "repeat", "sort_by", "take"],
+        Ty::Array(_) => vec!["all", "any", "append", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "repeat", "sort_by", "take"],
         Ty::Map(..) => vec!["contains", "count", "get", "keys", "pairs", "remove", "values"],
         Ty::Str => text::text_methods(t).to_vec(),
         Ty::Int => vec!["abs", "to", "to_float", "wrap"],
@@ -342,6 +364,7 @@ pub fn simple_method_result(rty: &Ty, name: &str) -> Option<Ty> {
 pub fn mutation_signature(ty: &Ty, name: &str) -> Option<(Option<Ty>, Ty)> {
     match (ty, name) {
         (Ty::Array(elem), "push") => Some((Some((**elem).clone()), Ty::Unit)),
+        (Ty::Array(_), "append") => Some((Some(ty.clone()), Ty::Unit)),
         (Ty::Array(elem), "pop") => Some((None, (**elem).clone())),
         (Ty::Str, "push") => Some((Some(Ty::Str), Ty::Unit)),
         _ => None,

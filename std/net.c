@@ -24,17 +24,17 @@
 static _Thread_local int fastc_net_err;
 static _Thread_local struct { int64_t token; int flags; } fastc_net_events[FASTC_NET_MAX_EVENTS];
 
-static inline int fastc_net_error(void) {
+static inline __attribute__((unused)) int fastc_net_error(void) {
     return fastc_net_err;
 }
 
-static inline int fastc_net_fail(void) {
+static inline __attribute__((unused)) int fastc_net_fail(void) {
     fastc_net_err = errno;
     return -1;
 }
 
 /* Parses a numeric IPv4 or IPv6 address; 0 when it isn't one. */
-static inline socklen_t fastc_net_address(const char *text, int port, struct sockaddr_storage *sa) {
+static inline __attribute__((unused)) socklen_t fastc_net_address(const char *text, int port, struct sockaddr_storage *sa) {
     memset(sa, 0, sizeof *sa);
     struct sockaddr_in *v4 = (struct sockaddr_in *)sa;
     struct sockaddr_in6 *v6 = (struct sockaddr_in6 *)sa;
@@ -52,13 +52,13 @@ static inline socklen_t fastc_net_address(const char *text, int port, struct soc
     return 0;
 }
 
-static inline int fastc_net_nonblocking(int fd) {
+static inline __attribute__((unused)) int fastc_net_nonblocking(int fd) {
     int flags = fcntl(fd, F_GETFL);
     return flags < 0 ? -1 : fcntl(fd, F_SETFL, flags | O_NONBLOCK);
 }
 
 /* A close-on-exec stream socket, without SIGPIPE on macOS. */
-static inline int fastc_net_socket(int family) {
+static inline __attribute__((unused)) int fastc_net_socket(int family) {
     int fd = socket(family, SOCK_STREAM, 0);
     if (fd < 0) return fastc_net_fail();
     if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) goto fail;
@@ -73,7 +73,7 @@ fail:
     return -1;
 }
 
-static inline int fastc_net_listen(const char *address, int port) {
+static inline __attribute__((unused)) int fastc_net_listen(const char *address, int port) {
     struct sockaddr_storage sa;
     socklen_t len = fastc_net_address(address, port, &sa);
     if (!len) return -1;
@@ -92,7 +92,7 @@ static inline int fastc_net_listen(const char *address, int port) {
     return fd;
 }
 
-static inline int fastc_net_port(int fd) {
+static inline __attribute__((unused)) int fastc_net_port(int fd) {
     struct sockaddr_storage sa;
     socklen_t len = sizeof sa;
     if (getsockname(fd, (struct sockaddr *)&sa, &len) < 0) return fastc_net_fail();
@@ -102,7 +102,7 @@ static inline int fastc_net_port(int fd) {
 
 /* A waiting connection, non-blocking; -1 with error 0 when none waits.
  * accept4 would save the fcntl calls, but it is a GNU extension. */
-static inline int fastc_net_accept(int fd) {
+static inline __attribute__((unused)) int fastc_net_accept(int fd) {
     for (;;) {
         int c = accept(fd, NULL, NULL);
         if (c >= 0) {
@@ -129,7 +129,7 @@ static inline int fastc_net_accept(int fd) {
 /* Connects, blocking until it succeeds or fails, then makes the socket
  * non-blocking. An interrupted connect continues in the background, so it
  * is finished by waiting for the socket to become writable. */
-static inline int fastc_net_connect(const char *address, int port) {
+static inline __attribute__((unused)) int fastc_net_connect(const char *address, int port) {
     struct sockaddr_storage sa;
     socklen_t len = fastc_net_address(address, port, &sa);
     if (!len) return -1;
@@ -159,7 +159,7 @@ fail:
 
 /* Bytes read, 0 when the peer has closed, -1 when nothing is available
  * yet, and -2 on failure. */
-static inline ssize_t fastc_net_read(int fd, void *buf, size_t n) {
+static inline __attribute__((unused)) ssize_t fastc_net_read(int fd, void *buf, size_t n) {
     for (;;) {
         ssize_t got = read(fd, buf, n);
         if (got >= 0) return got;
@@ -170,8 +170,23 @@ static inline ssize_t fastc_net_read(int fd, void *buf, size_t n) {
     }
 }
 
+/* Reads of up to this many bytes go through one reused buffer, so `read`
+ * allocates only what arrived. fastc runs one thread per process. */
+#define FASTC_NET_SCRATCH 65536
+static unsigned char fastc_net_scratch[FASTC_NET_SCRATCH] __attribute__((unused));
+
+/* `fastc_net_read` into the reused buffer, `n` at most FASTC_NET_SCRATCH. */
+static inline __attribute__((unused)) ssize_t fastc_net_read_scratch(int fd, size_t n) {
+    return fastc_net_read(fd, fastc_net_scratch, n < FASTC_NET_SCRATCH ? n : FASTC_NET_SCRATCH);
+}
+
+/* The first `n` bytes of the reused buffer, copied into `buf`. */
+static inline __attribute__((unused)) void fastc_net_take_scratch(void *buf, size_t n) {
+    if (n) memcpy(buf, fastc_net_scratch, n < FASTC_NET_SCRATCH ? n : FASTC_NET_SCRATCH);
+}
+
 /* Bytes written, 0 when the socket's buffer is full, -1 on failure. */
-static inline ssize_t fastc_net_write(int fd, const void *buf, size_t n) {
+static inline __attribute__((unused)) ssize_t fastc_net_write(int fd, const void *buf, size_t n) {
 #ifdef __APPLE__
     const int flags = 0;
 #else
@@ -186,7 +201,7 @@ static inline ssize_t fastc_net_write(int fd, const void *buf, size_t n) {
     }
 }
 
-static inline int fastc_net_poller(void) {
+static inline __attribute__((unused)) int fastc_net_poller(void) {
 #ifdef __APPLE__
     int fd = kqueue();
     if (fd < 0) return fastc_net_fail();
@@ -204,7 +219,7 @@ static inline int fastc_net_poller(void) {
 
 /* Watches `fd` for reading, and for writing when `write` is set; a second
  * call replaces the first. Polling is level-triggered. */
-static inline int fastc_net_watch(int poller, int fd, int64_t token, bool write) {
+static inline __attribute__((unused)) int fastc_net_watch(int poller, int fd, int64_t token, bool write) {
 #ifdef __APPLE__
     struct kevent ch[2];
     EV_SET(&ch[0], fd, EVFILT_READ, EV_ADD, 0, 0, (void *)(intptr_t)token);
@@ -223,7 +238,7 @@ static inline int fastc_net_watch(int poller, int fd, int64_t token, bool write)
 /* Waits for events, at most FASTC_NET_MAX_EVENTS, keeping them for
  * fastc_net_event_token and fastc_net_event_flags: 1 readable,
  * 2 writable, 4 hung up. Returns how many there are. */
-static inline int fastc_net_wait(int poller, int timeout_ms) {
+static inline __attribute__((unused)) int fastc_net_wait(int poller, int timeout_ms) {
     int n;
 #ifdef __APPLE__
     struct kevent evs[FASTC_NET_MAX_EVENTS];
@@ -257,10 +272,10 @@ static inline int fastc_net_wait(int poller, int timeout_ms) {
 #endif
 }
 
-static inline int64_t fastc_net_event_token(int i) {
+static inline __attribute__((unused)) int64_t fastc_net_event_token(int i) {
     return fastc_net_events[i].token;
 }
 
-static inline int fastc_net_event_flags(int i) {
+static inline __attribute__((unused)) int fastc_net_event_flags(int i) {
     return fastc_net_events[i].flags;
 }
