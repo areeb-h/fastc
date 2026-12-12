@@ -108,7 +108,10 @@ Expected output: 9 pear
 
 Type parameters come in brackets after the name and are inferred from the arguments (what a lambda
 argument returns counts), or from the expected result type; each must appear in a parameter. Constraints: `Eq` (`==`), `Ordered` (`<`,
-implies `Eq`), `Hash` (map keys, implies `Eq`), `Show` (`print`, interpolation), joined with `+`.
+implies `Eq`), `Hash` (map keys, implies `Eq`), `Show` (`print`, interpolation), `Encode` (written as
+JSON), `Decode` (read from JSON) and `Data` (both), joined with `+`. A type gives some up after its
+fields: `type Hash(text: str) without(Encode, Eq)` can be decoded but not sent or compared, and a type
+holding one, `[Hash]` or a record with a `Hash` field, gives them up too (ADR 0062, experimental).
 A generic body may only do what its constraints allow; each call is compiled as a copy for its types.
 Not yet: interfaces you declare, explicit `f[int](…)`, and a generic function as a value (wrap it:
 `x => first(x)`).
@@ -363,7 +366,8 @@ Experimentally (ADR 0062), `sealed` and `opaque` go after a type's fields, befor
 outside its module a `sealed` type isn't built, spread into, changed with `with` or field by field,
 or decoded, unless `json(check: valid)` names its module's `fn valid(m: Money) -> str?`, whose
 reason refuses a decoded one (a 400 for a body); an `opaque` type isn't read, matched on its fields,
-spread from or converted to or from JSON, and prints as `T(…)`. std.auth's `Secret` is `opaque`. Beside std.http, import
+spread from or converted to or from JSON, and prints as `T(…)`. std.auth's `Secret` is
+`opaque without(Data, Eq, Hash)`. Beside std.http, import
 `std.json.{encode, decode}`: the module name `json` would clash with std.http's `json`.
 
 ### Function values (experimental)

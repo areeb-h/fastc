@@ -117,6 +117,7 @@
     "guards": "experimental",
     "field_rules": "experimental",
     "sealed_and_opaque": "experimental",
+    "without_constraints": "experimental",
     "array_slices": "supported",
     "local_modules": "supported",
     "c_interop": "in_progress",

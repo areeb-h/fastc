@@ -2,11 +2,11 @@ error: `absent` isn't a function here
 help: write `fn absent(value: Checked) -> str?`, giving the reason a decoded one is refused
 error: `wrong` doesn't check a decoded Wrong
 help: write `fn wrong(value: Wrong) -> str?`, giving the reason a decoded one is refused
-error: Ticket is sealed, so decoding one needs its check
-help: its module adds `json(check: f)`, with `fn f(value: Ticket) -> str?` giving the reason a decoded one is refused
-error: Key is opaque, so it's encoded only in its own module
-help: use its module's functions, like `.key_json()`, `.length()`
-error: Key is opaque, so it's decoded only in its own module
+error: `take`'s body `body` is Ticket, which isn't read from JSON here
+help: Ticket is sealed, so decoding one needs its check: its module adds `json(check: f)`, with `fn f(value: Ticket) -> str?` giving the reason a decoded one is refused
+error: `give` returns Key, which isn't sent as JSON here
+help: Key is opaque, so only its own module converts it to or from JSON: use its module's functions, like `.key_json()`, `.length()`
+error: `keyed`'s body `body` is Key, which isn't read from JSON here
 error: Money is sealed, so `Money(…)` is written only in its own module
 help: make one with a function that module exports, then use its module's functions, like `.plus()`
 error: Money is sealed, so `with` makes one only in its own module
@@ -14,11 +14,14 @@ error: Money is sealed, so its fields are changed only in its own module
 error: Key is opaque, so its fields are read only in its own module
 error: Key is opaque, so its fields are matched only in its own module
 error: Key is opaque, so spreading one reads its fields, which is done only in its own module
-error: `encode` needs `T` to be Data, and Key isn't
-help: Key is opaque, so it's data only in its own module: use its module's functions, like `.key_json()`, `.length()`
-error: `decode` needs `T` to be Data, and Pass isn't
-help: Pass is opaque, so it's data only in its own module: use its module's functions, like `.who()`
-error: Ticket, inside [Ticket], is sealed, so decoding one needs its check
+error: `encode` needs `T` to be Encode, and Key isn't
+help: Key is opaque, so only its own module converts it to or from JSON: use its module's functions, like `.key_json()`, `.length()`
+error: `decode` needs `T` to be Decode, and Pass isn't
+help: Pass is opaque, so only its own module converts it to or from JSON: use its module's functions, like `.who()`
+error: `decode` needs `T` to be Decode, and Ticket isn't
+error: `decode` needs `T` to be Decode, and [Ticket] isn't
+help: [Ticket] holds Ticket, and Ticket is sealed, so decoding one needs its check
+error: `parse` needs `T` to be Decode, and Ticket isn't
 error: `parse` needs `T` to be Data, and Key isn't
 error: Ticket is sealed, so `with` makes one only in its own module
 help: make one with a function that module exports, then use the functions its module exports

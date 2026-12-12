@@ -17,24 +17,24 @@ type Json = Null | Truth(yes: bool) | Number(text: str) | Text(s: str) | List(it
 # `value` as compact JSON text: records are objects keyed by field name,
 # in field order. It fails only for a float that is NaN or infinite, so
 # for a type without a float it needs no `?`.
-export fn encode[T: Data](value: T) -> str fails JsonError {
+export fn encode[T: Encode](value: T) -> str fails JsonError {
     fail JsonError(at: 0, message: "encode is written by the compiler")
 }
 
 # `value` as JSON text, except a `str`, which is JSON text already
 # written: what std.http's `json` sends.
-export fn json_text[T: Data](value: T) -> str fails JsonError {
+export fn json_text[T: Encode](value: T) -> str fails JsonError {
     fail JsonError(at: 0, message: "json_text is written by the compiler")
 }
 
 # The keys `value` can have: a record's, or for an array or optional,
 # its item's; written by the compiler.
-export fn json_keys[T: Data](_value: T) -> [str] = []
+export fn json_keys[T: Encode](_value: T) -> [str] = []
 
 # `value` as JSON text with only the members `only` names: a record's,
 # or for an array or optional, each item's (ADR 0060 section 7); written
 # by the compiler.
-export fn encode_only[T: Data](value: T, only: [str]) -> str fails JsonError {
+export fn encode_only[T: Encode](value: T, only: [str]) -> str fails JsonError {
     fail JsonError(at: 0, message: "encode_only is written by the compiler")
 }
 
@@ -56,7 +56,7 @@ fn json_keys_for[T: Data, V](value: T, viewer: V) -> [str] = []
 
 # The value of type `T` that `text` holds, `T` being where it goes:
 # `todo: Todo = json.decode(text)?`.
-export fn decode[T: Data](text: str) -> T fails JsonError = from_node(parse(text)?)?
+export fn decode[T: Decode](text: str) -> T fails JsonError = from_node(parse(text)?)?
 
 # `decode(text, viewer: v)` calls this: the value, unless the object sets
 # a key whose `writable:` rule refuses `viewer`. A type with such rules
@@ -81,7 +81,7 @@ fn decode_for[T: Data, V](text: str, viewer: V) -> T fails JsonError | NotWritab
 fn refused_keys[T: Data, V](_value: T, _viewer: V) -> [str] = []
 
 # `T` read from a parsed value, written by the compiler for each type.
-fn from_node[T: Data](n: Node) -> T fails JsonError {
+fn from_node[T: Decode](n: Node) -> T fails JsonError {
     fail JsonError(at: n.at, message: "from_node is written by the compiler")
 }
 
@@ -400,7 +400,7 @@ fn bytes_json(b: [byte]) -> str {
     out
 }
 
-fn array_json[T: Data](xs: [T]) -> str fails JsonError {
+fn array_json[T: Encode](xs: [T]) -> str fails JsonError {
     mut out = "["
     for (i, x) in xs.enumerate() {
         if i > 0 {
@@ -412,7 +412,7 @@ fn array_json[T: Data](xs: [T]) -> str fails JsonError {
     out
 }
 
-fn array_only_json[T: Data](xs: [T], only: [str]) -> str fails JsonError {
+fn array_only_json[T: Encode](xs: [T], only: [str]) -> str fails JsonError {
     mut out = "["
     for (i, x) in xs.enumerate() {
         if i > 0 {
@@ -424,7 +424,7 @@ fn array_only_json[T: Data](xs: [T], only: [str]) -> str fails JsonError {
     out
 }
 
-fn optional_only_json[T: Data](x: T?, only: [str]) -> str fails JsonError {
+fn optional_only_json[T: Encode](x: T?, only: [str]) -> str fails JsonError {
     if let v = x {
         return encode_only(v, only)?
     }
@@ -433,14 +433,14 @@ fn optional_only_json[T: Data](x: T?, only: [str]) -> str fails JsonError {
 
 fn wanted(only: [str], key: str) -> bool = only.any(it == key)
 
-fn optional_json[T: Data](x: T?) -> str fails JsonError {
+fn optional_json[T: Encode](x: T?) -> str fails JsonError {
     if let v = x {
         return encode(v)?
     }
     "null"
 }
 
-fn map_json[T: Data](m: {str: T}) -> str fails JsonError {
+fn map_json[T: Encode](m: {str: T}) -> str fails JsonError {
     mut fields: [(str, str)] = []
     for (k, v) in m {
         fields.push((k, encode(v)?))
@@ -462,7 +462,7 @@ fn members_json(fields: [(str, str)]) -> str {
 }
 
 # An optional field's JSON text, or none to leave it out (`omit_none`).
-fn present_json[T: Data](x: T?) -> str? fails JsonError {
+fn present_json[T: Encode](x: T?) -> str? fails JsonError {
     if let v = x {
         return encode(v)?
     }
@@ -661,7 +661,7 @@ fn sextet(c: int) -> int {
     -1
 }
 
-fn node_array[T: Data](n: Node) -> [T] fails JsonError {
+fn node_array[T: Decode](n: Node) -> [T] fails JsonError {
     mut out: [T] = []
     for item in node_list(n, "an array")? {
         out.push(from_node(item)?)
@@ -669,7 +669,7 @@ fn node_array[T: Data](n: Node) -> [T] fails JsonError {
     out
 }
 
-fn node_optional[T: Data](n: Node) -> T? fails JsonError {
+fn node_optional[T: Decode](n: Node) -> T? fails JsonError {
     match n.value {
         Null => {
             return none
@@ -680,7 +680,7 @@ fn node_optional[T: Data](n: Node) -> T? fails JsonError {
     v
 }
 
-fn node_map[T: Data](n: Node) -> {str: T} fails JsonError {
+fn node_map[T: Decode](n: Node) -> {str: T} fails JsonError {
     mut out: {str: T} = {}
     for (k, v) in node_fields(n)? {
         out[k] = from_node(v)?
@@ -770,6 +770,6 @@ fn node_checked[T](value: T, reason: str?, n: Node) -> T fails JsonError {
     value
 }
 
-fn node_variant[T: Data](n: Node, name: str) -> T fails JsonError {
+fn node_variant[T: Decode](n: Node, name: str) -> T fails JsonError {
     fail JsonError(at: n.at, message: "no variant `{name}`")
 }

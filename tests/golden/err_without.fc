@@ -1,0 +1,24 @@
+import std.json.{encode, decode, JsonError}
+import std.auth.{Secret}
+
+type Hash(text: str) without(Encode, Eq)
+type Login(name: str, hash: Hash)
+type Page[T](items: [T])
+type Token(text: str) without(Decode)
+type Shown(n: int) without(Show)
+type Keyed(n: int) without(Hash)
+type Shape = Dot | Box(w: int) sealed
+
+fn main() fails JsonError {
+    h = Hash(text: "x")
+    _a = encode(h)
+    _b = encode(Login(name: "ada", hash: h))
+    _c = encode([h])
+    _d = encode(Page(items: [Secret(value: "s")]))
+    _e: Token = decode("{{}}")?
+    _f: Page[Token] = decode("{{}}")?
+    print(h == h)
+    print(Login(name: "a", hash: h) != Login(name: "b", hash: h))
+    _g = {Keyed(n: 1): 1}
+    _h = encode({"k": Secret(value: 1)})
+}

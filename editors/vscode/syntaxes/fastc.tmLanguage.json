@@ -109,8 +109,8 @@
           "match": "\\bwith(?=\\s*\\()"
         },
         {
-          "comment": "`sealed` and `opaque` (ADR 0062) are keywords only after a record's fields, or starting the next line.",
-          "match": "(?:(?<=\\))\\s*|^\\s+)(sealed|opaque)\\b(?:\\s+(sealed|opaque)\\b)?",
+          "comment": "`sealed`, `opaque` and `without(` (ADR 0062) are keywords only after a type's fields, or starting the next line.",
+          "match": "(?:(?<=\\))\\s*|^\\s+)(sealed|opaque|without(?=\\())\\b(?:\\s+(sealed|opaque|without(?=\\())\\b)?",
           "captures": {
             "1": { "name": "storage.modifier.fastc" },
             "2": { "name": "storage.modifier.fastc" }

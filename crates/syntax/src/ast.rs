@@ -113,11 +113,13 @@ pub struct TypeDecl {
 }
 
 /// Who may build a type and who may look inside it, outside the module
-/// declaring it (ADR 0062 section 1): the words' spans when written.
+/// declaring it (ADR 0062 section 1): the words' spans when written; and
+/// the constraints it gives up, `without(Encode, Eq)` (section 2).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Access {
     pub sealed: Option<Span>,
     pub opaque: Option<Span>,
+    pub without: Option<(Vec<(String, Span)>, Span)>,
 }
 
 /// One option of a type's `json(…)` clause (ADR 0060), checked by the

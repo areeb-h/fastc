@@ -56,7 +56,7 @@ export fn text(status: int, body: str) -> Response = Response(status: status, he
 # text already written. It fails only for a float with no JSON form, so
 # for a type without one it needs no `?`. `only` keeps the members it
 # names, each a key of the value's type or 400 (ADR 0060 section 7).
-export fn json[T: Data](status: int, value: T, only: [str] = []) -> Response fails JsonError {
+export fn json[T: Encode](status: int, value: T, only: [str] = []) -> Response fails JsonError {
     names = chosen(only)
     if let refused = unknown_key(names, json_keys(value)) {
         return refused
@@ -83,7 +83,7 @@ fn unknown_key(names: [str], keys: [str]) -> Response? =
 fn json_body(status: int, body: str) -> Response = Response(status: status, headers: [("content-type", "application/json")], body: body.bytes())
 
 # The body as JSON, decoded as the type it goes to: `input: NewTodo = r.json()?`.
-export fn json[T: Data](r: Request) -> T fails JsonError {
+export fn json[T: Decode](r: Request) -> T fails JsonError {
     text = r.body.to_str() catch fail JsonError(at: 0, message: "the body isn't UTF-8")
     decode(text)?
 }
@@ -439,7 +439,7 @@ fn route_bytes(r: Request) -> [byte] = r.body
 
 # A handler's data value sent as JSON; a float with no JSON form is the
 # server's fault.
-fn route_json[T: Data](value: T) -> Response = json(200, value) catch e => problem(500, "Internal Server Error", detail: e.message)
+fn route_json[T: Encode](value: T) -> Response = json(200, value) catch e => problem(500, "Internal Server Error", detail: e.message)
 fn route_json_for[T: Data, V](value: T, viewer: V) -> Response = no_store(json_for(200, value, viewer) catch e => problem(500, "Internal Server Error", detail: e.message), "")
 
 # An answer that depends on who asks (ADR 0061 section 6): kept by no

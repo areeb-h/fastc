@@ -510,9 +510,8 @@ impl Checker<'_> {
                             "a handle owns a C resource; two handles have no meaningful equality");
                         return err;
                     }
-                    t if !ordering && self.holds_secret(t) => {
-                        self.err(span, format!("{} values can't be compared with `{}`", t.name(), if op == BinOp::Eq { "==" } else { "!=" }),
-                            "`==` takes longer the more bytes match, which leaks a secret: use std.auth's `same(a.reveal(), b.reveal())`");
+                    t if !ordering && self.gives_up(t, bound::EQ).is_some() => {
+                        self.err(span, format!("{} values can't be compared with `{}`", t.name(), if op == BinOp::Eq { "==" } else { "!=" }), self.missing_help(t, bound::EQ));
                         return err;
                     }
                     t if !ordering && crate::args::lacks(t, bound::EQ) => {

@@ -1,7 +1,7 @@
 # ADR 0062: Foundations before libraries
 
-- **Status:** Accepted 2026-12-13, after review. Slice 1 implemented
-  (experimental).
+- **Status:** Accepted 2026-12-13, after review. Slices 1 and 2
+  implemented (experimental).
 - **Date:** 2026-12-13
 
 ## Context
@@ -43,7 +43,7 @@ who may build and read it, what it can't do, how it's sent.
 ```fastc
 export type Money(minor: int, currency: Currency) sealed
 export type SigningKey(bytes: [byte]) sealed opaque without(Encode, Decode, Eq, Hash)
-export type Secret[T](value: T) opaque without(Encode, Decode, Eq, Hash)
+export type Secret[T](value: T) opaque without(Data, Eq, Hash)
 export type Sql(text: str) sealed opaque literal
 export type Viewer(user: User, role: Role) sealed without(Encode, Decode)
 ```
@@ -78,10 +78,10 @@ it". Neither costs anything at run time: they are checks.
   generic `[T: Data]` function refuses it too.
   `Secret` is opaque but not sealed: anyone may make one, only std.auth
   reads it, through `reveal`.
-- Generic code obeys the same rules for the type it's copied with, with
-  one gap until slice 2: a generic `[T: Data]` function of another
-  module can decode a sealed type without a check, since `Data` also
-  means encoding, which sealed types allow. `Decode` closes it.
+- Generic code obeys the same rules for the type it's copied with:
+  outside its module an opaque type lacks `Encode` and `Decode`, and a
+  sealed type without a check lacks `Decode` (section 2), so a generic
+  `[T: Decode]` or `[T: Data]` function of another module refuses it.
 - A sealed `Viewer` proves the value came from a guard's module, not
   that it belongs to this request; keeping it from outliving the request
   is section 6's.
@@ -189,9 +189,28 @@ rather than ask for lifetime annotations.
 - Printing an opaque value shows `T(…)` in its own module too: the
   printer has no module.
 - `Secret` is `opaque` in std.auth; its field and spreading refusals,
-  and the name lookup marking it opaque, are gone. Its `==` refusal and
-  its not being data in std.auth itself stay on `is_secret_type` until
-  slice 2.
+  and the name lookup marking it opaque, are gone.
+
+## Slice 2 as implemented
+
+- `Encode` and `Decode` are constraints, and `Data` is both: std.json's
+  and std.http's writers take `[T: Encode]`, its readers `[T: Decode]`,
+  and a handler's result needs `Encode`, its body `Decode`.
+- `without(…)` follows a record's fields or a sum type's variants,
+  beside `sealed` and `opaque`, and takes `Encode`, `Decode`, `Data`,
+  `Eq` and `Hash`. `Ordered` and `Show` aren't given up: records have no
+  order, and printing an opaque type already shows `T(…)`.
+- What a type gives up here is its `without(…)`, and outside its module
+  `Data` when opaque and `Decode` when sealed without a check; a type
+  holding it through fields, variants, arrays, optionals, maps, tuples
+  or type arguments lacks the same, and a message names the type held
+  and why (`tests/golden/err_without.fc`, `without.fc`).
+- std.auth's `Secret` is `opaque without(Data, Eq, Hash)`;
+  `is_secret_type`, `holds_secret` and the checker's std.auth module
+  are deleted, and no compiler code names `Secret`. Its `==` message is
+  the general one; the timing reason moved to its declaration's comment.
+- The slice 1 call-site JSON checks are replaced by the constraints.
+- `Store` waits for rows (ADR 0056 section 3).
 
 ## Order of implementation
 

@@ -1,0 +1,16 @@
+error: `Show` isn't something a type gives up
+help: a type can be `without(Encode, Decode, Data, Eq, Hash)`
+error: only a record is `sealed` or `opaque`
+error: `encode` needs `T` to be Encode, and Hash isn't
+help: Hash is declared `without(Encode)`: use the functions its module exports
+help: Login holds Hash, and Hash is declared `without(Encode)`: use the functions its module exports
+help: [Hash] holds Hash, and Hash is declared `without(Encode)`: use the functions its module exports
+help: Page[Secret[str]] holds Secret, and Secret is declared `without(Encode)`
+error: `decode` needs `T` to be Decode, and Token isn't
+help: Page[Token] holds Token, and Token is declared `without(Decode)`
+error: Hash values can't be compared with `==`
+help: Hash is declared `without(Eq)`: use the functions its module exports
+error: Login values can't be compared with `!=`
+help: Login holds Hash, and Hash is declared `without(Eq)`
+error: Keyed can't be a map key: Keyed is declared `without(Hash)`
+error: `encode` needs `T` to be Encode, and {str: Secret[int]} isn't

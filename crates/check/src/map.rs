@@ -31,6 +31,7 @@ impl Checker<'_> {
             Ty::Param(p) if p.bounds & bound::HASH != 0 => None,
             Ty::Param(p) => Some(format!("type parameter `{0}` has no `Hash`; add `[{0}: Hash]`", p.name)),
             Ty::Int | Ty::Fixed(_) | Ty::Str | Ty::Bool | Ty::Error => None,
+            Ty::Record(r) if self.given_up(r.id) & bound::HASH != 0 => Some(format!("{} is declared `without(Hash)`", self.type_names[r.id])),
             Ty::Float => Some("a float can be NaN, which equals nothing, itself included".into()),
             Ty::Tuple(ts) => ts.iter().find_map(|t| self.key_problem(t)),
             Ty::Record(r) if r.id < self.types.len() => self.fields_at(r, 0).iter().find_map(|(n, t)| self.key_problem(t).map(|why| format!("field `{n}` is {}, and {why}", t.name()))),

@@ -55,9 +55,9 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         grew: false, fn_index: HashMap::new(), modules: HashMap::new(),
         externs: Vec::new(), extern_index: HashMap::new(), handles: Vec::new(), links: Vec::new(), type_ids: HashMap::new(),
         ctors: HashMap::new(), type_names: Vec::new(), type_c: Vec::new(), type_drop: Vec::new(),
-        type_sum: Vec::new(), type_access: Vec::new(), types: Vec::new(), map_keys: Vec::new(), diags: Vec::new(),
+        type_sum: Vec::new(), type_access: Vec::new(), type_without: Vec::new(), types: Vec::new(), map_keys: Vec::new(), diags: Vec::new(),
         param_defaults: HashMap::new(), field_defaults: HashMap::new(), type_methods: HashMap::new(), handle_methods: HashMap::new(),
-        type_params: Vec::new(), instances: Default::default(), type_generics: Vec::new(), overloads: HashMap::new(), type_iface: Vec::new(), type_modules: Vec::new(), http_module: None, json_module: None, auth_module: None, json_shapes: HashMap::new(), ifaces: HashMap::new(),
+        type_params: Vec::new(), instances: Default::default(), type_generics: Vec::new(), overloads: HashMap::new(), type_iface: Vec::new(), type_modules: Vec::new(), http_module: None, json_module: None, json_shapes: HashMap::new(), ifaces: HashMap::new(),
         impls: HashMap::new(), module_fns: Vec::new(), pending_conformance: Vec::new(),
     };
     let mut type_scopes = Vec::new();
@@ -143,8 +143,6 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
     c.http_module = graph.modules.iter().position(|m| m.path == http);
     let json = fastc_syntax::std_library::std_path("json");
     c.json_module = graph.modules.iter().position(|m| m.path == json);
-    let auth = fastc_syntax::std_library::std_path("auth");
-    c.auth_module = graph.modules.iter().position(|m| m.path == auth);
     c.link_defaults(declarations.iter().enumerate().map(|(i, &(module, f))| (i, f, module)),
         types.iter().enumerate().map(|(id, &(module, t))| (id, t, module)),
         |module, name| scopes[module].get(name).copied());

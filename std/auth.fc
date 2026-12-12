@@ -7,9 +7,10 @@ extern "time.h" {
     fn fastc_auth_now() -> i64
 }
 
-# A value that can't be sent, printed or compared with `==`: it isn't
-# data, prints as `Secret(…)`, and is read only with `.reveal()`.
-export type Secret[T](value: T) opaque
+# A value that can't be sent, printed or compared with `==`, since `==`
+# takes longer the more bytes match: compare with `same(a.reveal(),
+# b.reveal())`. It prints as `Secret(…)`, and is read only with `.reveal()`.
+export type Secret[T](value: T) opaque without(Data, Eq, Hash)
 
 # What a key's text can be wrong with.
 export type KeyError(message: str)

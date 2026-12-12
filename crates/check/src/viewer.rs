@@ -59,7 +59,6 @@ impl Checker<'_> {
     /// isn't the type the rules take.
     pub(crate) fn check_viewer(&mut self, idx: usize, binding: &[Option<Ty>], span: Span) {
         let Some(Some(t)) = binding.first() else { return };
-        self.check_access(idx, t, span);
         self.check_reader(idx, t, binding.get(1).cloned().flatten(), span);
         let plain = ["encode", "json_text", "encode_only"].iter().any(|n| self.is_writer(idx, false, n))
             || (self.is_writer(idx, true, "json") && self.sigs[idx].params.first().is_some_and(|p| p.1 == Ty::Int));
@@ -81,21 +80,6 @@ impl Checker<'_> {
         if let Some(r) = ruled.iter().find(|r| r.viewer != *viewer) {
             self.err(span, format!("`{}.{}`'s rule `{}` takes {}, and the viewer here is {}", r.owner, r.field, r.rule, r.viewer.name(), viewer.name()),
                 format!("pass a {}", r.viewer.name()));
-        }
-    }
-
-    /// A call converting `t` to or from JSON outside std: refused when `t`
-    /// holds a type its module keeps that to itself (ADR 0062).
-    fn check_access(&mut self, idx: usize, t: &Ty, span: Span) {
-        if Some(self.current_module) == self.json_module || Some(self.current_module) == self.http_module {
-            return;
-        }
-        let reads = self.is_writer(idx, false, "decode") || self.writer_fn(false, "decode_for") == Some(idx)
-            || (self.is_writer(idx, true, "json") && self.sigs[idx].params.first().is_some_and(|p| p.1 != Ty::Int));
-        let writes = WRITERS.iter().any(|(http, name, copy)| (self.is_writer(idx, *http, name) || self.writer_fn(*http, copy) == Some(idx)) && *name != "decode" && *name != "json_keys")
-            || self.is_writer(idx, false, "json_text");
-        if reads || writes {
-            self.check_conversion(t, reads, span);
         }
     }
 

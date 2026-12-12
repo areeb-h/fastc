@@ -62,8 +62,12 @@ pub mod bound {
     pub const ORDERED: u8 = 2;
     pub const HASH: u8 = 4;
     pub const SHOW: u8 = 8;
-    /// Converts to and from JSON and rows (ADR 0056).
-    pub const DATA: u8 = 16;
+    /// Written as JSON (ADR 0062).
+    pub const ENCODE: u8 = 16;
+    /// Read from JSON (ADR 0062).
+    pub const DECODE: u8 = 32;
+    /// Converts to and from JSON (ADR 0056): both.
+    pub const DATA: u8 = ENCODE | DECODE;
 
     /// The builtin interface named `name`.
     pub fn named(name: &str) -> Option<u8> {
@@ -72,15 +76,19 @@ pub mod bound {
             "Ordered" => ORDERED,
             "Hash" => HASH,
             "Show" => SHOW,
+            "Encode" => ENCODE,
+            "Decode" => DECODE,
             "Data" => DATA,
             _ => return None,
         })
     }
 
-    /// The names of the interfaces in `bits`, for messages.
+    /// The names of the interfaces in `bits`, for messages, `Data` for
+    /// both of its halves.
     pub fn names(bits: u8) -> Vec<&'static str> {
-        [(EQ, "Eq"), (ORDERED, "Ordered"), (HASH, "Hash"), (SHOW, "Show"), (DATA, "Data")].into_iter()
-            .filter(|(b, _)| bits & b != 0).map(|(_, n)| n).collect()
+        let halves = if bits & DATA == DATA { DATA } else { 0 };
+        [(EQ, "Eq"), (ORDERED, "Ordered"), (HASH, "Hash"), (SHOW, "Show"), (DATA, "Data"), (ENCODE, "Encode"), (DECODE, "Decode")].into_iter()
+            .filter(|&(b, _)| if b == DATA { halves == DATA } else { bits & b != 0 && halves & b == 0 }).map(|(_, n)| n).collect()
     }
 }
 

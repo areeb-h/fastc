@@ -1,0 +1,27 @@
+import std.json.{encode, decode, JsonError}
+
+# A password hash: read from a store, never sent or compared with `==`.
+type Hash(text: str) without(Encode, Eq)
+
+type Login(name: str, hash: Hash)
+
+type Page[T](items: [T], next: int?)
+
+type Token(text: str) without(Decode)
+
+fn send[T: Encode](value: T) -> str = encode(value) catch "?"
+
+fn read[T: Decode](text: str) -> T? = decode(text) catch none
+
+fn matches(a: Hash, b: str) -> bool = a.text == b
+
+fn main() fails JsonError {
+    login: Login = decode("""{"name": "ada", "hash": {"text": "$argon2id$x"}}""")?
+    print(login.name, matches(login.hash, "$argon2id$x"), login)
+    page = Page(items: [Token(text: "t1"), Token(text: "t2")], next: 2)
+    print(send(page))
+    found: Page[int]? = read("""{"items": [1, 2], "next": null}""")
+    if let p = found {
+        print(p.items.count(), p.next)
+    }
+}

@@ -56,6 +56,7 @@ impl Checker<'_> {
         self.type_c = self.type_names.clone();
         self.type_sum = decls.iter().map(|t| matches!(t.body, ast::TypeBody::Sum(_))).collect();
         self.type_access = decls.iter().map(|t| t.access.clone()).collect();
+        self.type_without = vec![0; decls.len()];
 
         for t in &decls {
             if let ast::TypeBody::Record(fields) = &t.body {
@@ -300,6 +301,7 @@ impl Checker<'_> {
             if id == 0 { t.name.clone() } else { format!("FCModuleType{}_{}", module_keys[*module], t.name) }).collect();
         self.type_sum = decls.iter().map(|(_, t)| matches!(t.body, ast::TypeBody::Sum(_))).collect();
         self.type_access = decls.iter().map(|(_, t)| t.access.clone()).collect();
+        self.type_without = vec![0; decls.len()];
         let mut drop = vec![false; decls.len()];
         loop {
             let mut changed = false;

@@ -1,9 +1,10 @@
-error: `encode` needs `T` to be Data, and User isn't
-help: Secret is opaque, so it's data only in its own module: use its module's functions, like `.key_text()`, `.reveal()`, `.sign()`
+error: `encode` needs `T` to be Encode, and User isn't
+help: User holds Secret, and Secret is declared `without(Encode)`
 error: Secret[str] values can't be compared with `==`
-help: `==` takes longer the more bytes match, which leaks a secret: use std.auth's `same(a.reveal(), b.reveal())`
+help: Secret is declared `without(Eq)`
 error: Secret is opaque, so its fields are read only in its own module
 error: `password_hash` of User is Secret[str], but Leak's is str
 help: convert it: `Leak(...u, password_hash: …)`
 error: Secret is opaque, so spreading one reads its fields, which is done only in its own module
 error: User values can't be compared with `==`
+help: User holds Secret, and Secret is declared `without(Eq)`
