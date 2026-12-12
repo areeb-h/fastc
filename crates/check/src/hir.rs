@@ -37,9 +37,46 @@ pub enum Ty {
     /// 0008), lowered to a generated sum type before code generation, so
     /// it never reaches it.
     Fn(Vec<Ty>, Box<Ty>),
+    /// A type parameter, inside a generic function (ADR 0058). Replaced by
+    /// a concrete type in each copy, so it never reaches code generation.
+    Param(TyParam),
     /// Produced after an error was already reported; suppresses cascades.
     /// Never reaches code generation and has no surface syntax.
     Error,
+}
+
+/// A generic function's type parameter: its position, its name, and the
+/// builtin constraints it has (`bound::EQ` and the rest).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct TyParam {
+    pub index: usize,
+    pub name: String,
+    pub bounds: u8,
+}
+
+/// The builtin interfaces a type parameter can require (ADR 0058).
+pub mod bound {
+    pub const EQ: u8 = 1;
+    pub const ORDERED: u8 = 2;
+    pub const HASH: u8 = 4;
+    pub const SHOW: u8 = 8;
+
+    /// The builtin interface named `name`.
+    pub fn named(name: &str) -> Option<u8> {
+        Some(match name {
+            "Eq" => EQ,
+            "Ordered" => ORDERED,
+            "Hash" => HASH,
+            "Show" => SHOW,
+            _ => return None,
+        })
+    }
+
+    /// The names of the interfaces in `bits`, for messages.
+    pub fn names(bits: u8) -> Vec<&'static str> {
+        [(EQ, "Eq"), (ORDERED, "Ordered"), (HASH, "Hash"), (SHOW, "Show")].into_iter()
+            .filter(|(b, _)| bits & b != 0).map(|(_, n)| n).collect()
+    }
 }
 
 /// The exact-width integer types (ADR 0006). `int` is the 64-bit one.
@@ -156,6 +193,7 @@ impl Ty {
             Ty::Fn(ps, r) if matches!(&**r, Ty::Fail(ok, _) if **ok == Ty::Unit) =>
                 format!("fn({}) {}", ps.iter().map(|t| t.name()).collect::<Vec<_>>().join(", "), r.name()),
             Ty::Fn(ps, r) => format!("fn({}) -> {}", ps.iter().map(|t| t.name()).collect::<Vec<_>>().join(", "), r.name()),
+            Ty::Param(p) => p.name.clone(),
             Ty::Error => "?".into(),
         }
     }
@@ -165,6 +203,7 @@ impl Ty {
         match self {
             Ty::Int | Ty::Fixed(_) | Ty::Float | Ty::Str => true,
             Ty::Tuple(ts) => ts.iter().all(|t| t.ordered()),
+            Ty::Param(p) => p.bounds & bound::ORDERED != 0,
             _ => false,
         }
     }

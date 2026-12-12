@@ -35,6 +35,7 @@ fn add(out: &mut Vec<FnDecl>, owner: &str, params: &[Param]) {
     for (i, p) in params.iter().enumerate() {
         let Some(value) = &p.default else { continue };
         out.push(FnDecl {
+            generics: Vec::new(),
             synchronous: false,
             asynchronous: false,
             name: default_function(owner, i),

@@ -26,8 +26,10 @@ impl Checker<'_> {
         self.current_module = previous;
     }
 
-    fn key_problem(&self, t: &Ty) -> Option<String> {
+    pub(crate) fn key_problem(&self, t: &Ty) -> Option<String> {
         match t {
+            Ty::Param(p) if p.bounds & bound::HASH != 0 => None,
+            Ty::Param(p) => Some(format!("type parameter `{0}` has no `Hash`; add `[{0}: Hash]`", p.name)),
             Ty::Int | Ty::Fixed(_) | Ty::Str | Ty::Bool | Ty::Error => None,
             Ty::Float => Some("a float can be NaN, which equals nothing, itself included".into()),
             Ty::Tuple(ts) => ts.iter().find_map(|t| self.key_problem(t)),

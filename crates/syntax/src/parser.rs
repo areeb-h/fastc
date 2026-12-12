@@ -298,6 +298,7 @@ impl Parser {
         if synchronous || asynchronous { self.bump(); }
         self.bump(); // fn
         let (name, name_span) = self.ident("a function name")?;
+        let generics = self.type_params()?;
         self.expect_sym(Sym::LParen, "after the function name")?;
         let params = self.params("parameter")?;
         self.expect_sym(Sym::RParen, "to close the parameter list")?;
@@ -333,7 +334,43 @@ impl Parser {
             let found = Self::describe(self.peek());
             return self.error(span, format!("expected `{{` or `=` to start the body of `{name}`, found {found}"), "");
         };
-        Ok(FnDecl { synchronous, asynchronous, name, name_span, params, ret, fails, body, span: start.to(self.prev_span()) })
+        Ok(FnDecl { synchronous, asynchronous, name, name_span, generics, params, ret, fails, body, span: start.to(self.prev_span()) })
+    }
+
+    /// `[T, U: Ordered + Show]` after a declaration's name, or nothing.
+    fn type_params(&mut self) -> PResult<Vec<TypeParam>> {
+        let mut out: Vec<TypeParam> = Vec::new();
+        if !self.eat_sym(Sym::LBracket) {
+            return Ok(out);
+        }
+        while !self.is_sym(Sym::RBracket) {
+            let (name, span) = self.ident("a type parameter")?;
+            if !name.starts_with(|c: char| c.is_ascii_uppercase()) {
+                return self.error(span, "a type parameter starts with an uppercase letter", "like `T`, or `Item`");
+            }
+            if out.iter().any(|p| p.name == name) {
+                return self.error(span, format!("`{name}` is listed twice"), "give each type parameter its own name");
+            }
+            let mut bounds = Vec::new();
+            if self.eat_sym(Sym::Colon) {
+                loop {
+                    bounds.push(self.ident("a constraint, like `Ordered`")?);
+                    if !self.eat_sym(Sym::Plus) {
+                        break;
+                    }
+                }
+            }
+            out.push(TypeParam { name, span, bounds });
+            if !self.eat_sym(Sym::Comma) {
+                break;
+            }
+        }
+        self.expect_sym(Sym::RBracket, "to close the type parameters")?;
+        if out.is_empty() {
+            let span = self.prev_span();
+            return self.error(span, "`[]` lists no type parameters", "remove it, or name one: `[T]`");
+        }
+        Ok(out)
     }
 
     /// `fails E | F`, or bare `fails` (the errors are inferred).

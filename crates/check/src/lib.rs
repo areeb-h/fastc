@@ -34,6 +34,7 @@ mod call;
 pub mod defunc;
 pub use call::{methods_of, simple_method_result, mutation_signature};
 mod expr;
+mod generic;
 mod fail;
 mod lambda;
 pub use lambda::each_signature;
@@ -97,6 +98,8 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         param_defaults: HashMap::new(),
         field_defaults: HashMap::new(),
         type_methods: HashMap::new(),
+        type_params: Vec::new(),
+        instances: generic::Instances::default(),
         handle_methods: HashMap::new(),
         diags: Vec::new(),
     };
@@ -161,10 +164,23 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         }
     };
     let fns = if c.diags.is_empty() {
-        match specialize::run(fns) {
+        let templates: Vec<bool> = c.sigs.iter().map(|s| !s.generics.is_empty()).collect();
+        match generic::instantiate(fns, &templates, std::mem::take(&mut c.instances)) {
             Ok(fns) => fns,
             Err(i) => {
                 let f = &prog.fns[i];
+                c.err(f.name_span, format!("copying `{}` never ends: each copy needs a new type", f.name), "call it with the same type parameters it was given");
+                Vec::new()
+            }
+        }
+    } else {
+        fns
+    };
+    let fns = if c.diags.is_empty() {
+        match specialize::run(fns) {
+            Ok(fns) => fns,
+            Err(i) => {
+                let f = prog.fns.get(i).unwrap_or(&prog.fns[main]);
                 c.err(f.name_span, format!("specializing `{}` never ends: each call passes it a new function", f.name), "pass the function parameter on unchanged");
                 Vec::new()
             }
@@ -200,6 +216,8 @@ struct Sig {
     errs: Option<Vec<Ty>>,
     /// The error set is inferred from the body (`-> T fails`).
     infer: bool,
+    /// `fn first[T]`: its type parameters (ADR 0058).
+    generics: Vec<TyParam>,
 }
 
 struct Checker<'a> {
@@ -240,6 +258,11 @@ struct Checker<'a> {
     /// The exported functions of the module declaring each type and each
     /// handle: methods of values of those types, imported or not (ADR 0055).
     type_methods: HashMap<usize, HashMap<String, usize>>,
+    /// The type parameters in scope: the generic function being declared
+    /// or checked (ADR 0058).
+    type_params: Vec<TyParam>,
+    /// Calls to generic functions, each a reserved function number.
+    instances: generic::Instances,
     handle_methods: HashMap<usize, HashMap<String, usize>>,
     diags: Vec<Diagnostic>,
 }
@@ -336,13 +359,22 @@ impl<'a> Checker<'a> {
             // every other (ADR 0041).
             self.err(f.name_span, format!("`{}` is a builtin, so it can't be redefined", f.name), format!("give yours another name, like `my_{}`", f.name));
         }
-        let params = f.params.iter().map(|p| (p.name.clone(), self.resolve_type(&p.ty))).collect();
+        let generics = self.type_param_list(&f.generics);
+        self.type_params = generics.clone();
+        let params: Vec<(String, Ty)> = f.params.iter().map(|p| (p.name.clone(), self.resolve_type(&p.ty))).collect();
         let ret = f.ret.as_ref().map(|t| self.resolve_type(t)).unwrap_or(Ty::Unit);
         let (errs, infer) = match &f.fails {
             None => (None, false),
             Some(fails) => (Some(self.error_set(fails, &ret)), fails.errs.is_empty()),
         };
-        self.sigs.push(Sig { params, ret, errs, infer });
+        self.type_params.clear();
+        for (p, decl) in generics.iter().zip(&f.generics) {
+            if !params.iter().any(|(_, t)| mentions(t, p.index)) {
+                self.err(decl.span, format!("`{}` isn't used by `{}`'s parameters", p.name, f.name),
+                    "a type parameter is found from the arguments, so one of them must use it");
+            }
+        }
+        self.sigs.push(Sig { params, ret, errs, infer, generics });
     }
 
     /// The types after `!`: records or sum types, none of them the ok type.
@@ -407,6 +439,8 @@ impl<'a> Checker<'a> {
                 }
             },
             TypeExpr::Name(name, span) => match name.as_str() {
+                other if self.type_params.iter().any(|p| p.name == other) =>
+                    Ty::Param(self.type_params.iter().find(|p| p.name == other).cloned().expect("found")),
                 "int" => Ty::Int,
                 "float" => Ty::Float,
                 "bool" => Ty::Bool,
@@ -443,6 +477,31 @@ impl<'a> Checker<'a> {
     // ------------------------------------------------------------ functions
 
     fn function(&mut self, f: &ast::FnDecl, index: usize) -> HFn {
+        self.type_params = self.sigs[index].generics.clone();
+        let hfn = self.function_body(f, index);
+        self.type_params.clear();
+        hfn
+    }
+
+    /// `[T, U: Ordered]` as type parameters, the constraints checked.
+    fn type_param_list(&mut self, params: &[ast::TypeParam]) -> Vec<TyParam> {
+        params.iter().enumerate().map(|(index, p)| {
+            let mut bounds = 0;
+            for (name, span) in &p.bounds {
+                match bound::named(name) {
+                    Some(b) => bounds |= b,
+                    None => self.err(*span, format!("unknown constraint `{name}`"), "the constraints are `Eq`, `Ordered`, `Hash` and `Show`"),
+                }
+            }
+            // An order or a hash comes with equality.
+            if bounds & (bound::ORDERED | bound::HASH) != 0 {
+                bounds |= bound::EQ;
+            }
+            TyParam { index, name: p.name.clone(), bounds }
+        }).collect()
+    }
+
+    fn function_body(&mut self, f: &ast::FnDecl, index: usize) -> HFn {
         let ret = self.sigs[index].ret.clone();
         let fails = self.sigs[index].errs.is_some();
         let mut cx = FnCx { locals: Vec::new(), scopes: vec![Vec::new()], index, ret: ret.clone(), loops: 0, lambdas: Vec::new(), lambda_errs: Vec::new(), hoisted: Vec::new() };
@@ -534,4 +593,17 @@ fn source_sync_contract_accepts_direct_and_blocking_functions() {
     assert!(!ast.fns[2].synchronous);
     let file = SourceFile::new("sync.fc", src.to_owned());
     assert!(check(&ast, &file).is_ok());
+}
+
+/// Whether `t` mentions type parameter `index`.
+fn mentions(t: &Ty, index: usize) -> bool {
+    match t {
+        Ty::Param(p) => p.index == index,
+        Ty::Array(x) | Ty::Opt(x) => mentions(x, index),
+        Ty::Map(k, v) => mentions(k, index) || mentions(v, index),
+        Ty::Tuple(ts) | Ty::Errs(ts) => ts.iter().any(|t| mentions(t, index)),
+        Ty::Fn(ps, r) => ps.iter().any(|t| mentions(t, index)) || mentions(r, index),
+        Ty::Fail(ok, es) => mentions(ok, index) || es.iter().any(|t| mentions(t, index)),
+        _ => false,
+    }
 }

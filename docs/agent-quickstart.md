@@ -86,6 +86,33 @@ hi, ada true
   declaring `x`'s type, or a type inside it (`[Route]`, `Route?`), without
   importing them. Builtin methods come first; two candidates are an error.
 
+### Generic functions (experimental)
+```fastc
+fn largest[T: Ordered](xs: [T]) -> T? {
+    mut best = xs.first()?
+    for x in xs {
+        if x > best {
+            best = x
+        }
+    }
+    best
+}
+
+fn first[T](xs: [T]) -> T? = if xs.count() == 0 then none else xs[0]
+
+fn main() {
+    print(largest([3, 9, 2]) catch 0, largest(["pear", "apple"]) catch "")
+}
+```
+Expected output: 9 pear
+
+Type parameters come in brackets after the name and are inferred from the arguments, or from the
+expected result type; each must appear in a parameter. Constraints: `Eq` (`==`), `Ordered` (`<`,
+implies `Eq`), `Hash` (map keys, implies `Eq`), `Show` (`print`, interpolation), joined with `+`.
+A generic body may only do what its constraints allow; each call is compiled as a copy for its types.
+Not yet: generic types (`Page[T]`), interfaces you declare, explicit `f[int](…)`, and a generic
+function as a value (wrap it: `x => first(x)`).
+
 ### Function values (experimental)
 ```fastc
 type Route(path: str, handler: fn(str) -> str)

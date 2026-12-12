@@ -61,6 +61,7 @@ fn abi_key(t: &Ty) -> String {
                 for ty in errs { encode(ty, out); }
             }
             Ty::Error => out.push('z'),
+            Ty::Param(_) => unreachable!("{} reached codegen", t.name()),
         }
     }
     let mut out = String::from("v2;");

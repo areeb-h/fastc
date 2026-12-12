@@ -116,6 +116,32 @@ No associated types, no higher-kinded types, no specialization, no
 default methods in interfaces, no variance rules (values don't alias,
 so there is nothing to vary), no const generics.
 
+## Implementation status
+
+Slice 1, implemented 2026-12-12, experimental (`generic_functions` in
+`docs/capabilities-v1.json`):
+
+- Generic functions with the builtin constraints `Eq`, `Ordered`,
+  `Hash` and `Show`; `Ordered` and `Hash` imply `Eq`. Type arguments
+  are inferred from the arguments in order, then from the expected
+  result type; a parameter no argument uses is refused at the
+  declaration.
+- The body is checked once, with each type parameter an opaque type
+  that allows only what its constraints do. Errors are reported against
+  the declaration. A call checks the type arguments against the
+  constraints, and a function number is reserved for the template and
+  those types; after checking, each one a compiled function calls is
+  built by copying the template's HIR with the types substituted,
+  before function arguments are specialized (ADR 0007). Copies stop
+  after 1000, with an error naming the function.
+- Generic functions are called directly, through a module, and as
+  methods; a generic function can't be a value yet.
+- Goldens `generics`, `err_generics`, `err_generic_recursion`; the
+  module round trip runs `generics` through an imported module.
+
+Not yet: generic types, declared interfaces, explicit type arguments
+(`f[int](…)`), type parameters standing for error sets, and `Data`.
+
 ## Consequences
 
 - Libraries can be written in fastc: collections, caches, JSON-shaped

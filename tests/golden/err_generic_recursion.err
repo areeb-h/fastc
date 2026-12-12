@@ -1,0 +1,2 @@
+error: copying `deep` never ends: each copy needs a new type
+help: call it with the same type parameters it was given

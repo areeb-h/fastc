@@ -126,12 +126,22 @@ pub struct FnDecl {
     pub asynchronous: bool,
     pub name: String,
     pub name_span: Span,
+    /// `fn first[T](…)`: type parameters (ADR 0058).
+    pub generics: Vec<TypeParam>,
     pub params: Vec<Param>,
     pub ret: Option<TypeExpr>,
     /// `-> T fails E | F`: error types; an empty set means inferred `fails`.
     pub fails: Option<Fails>,
     pub body: FnBody,
     pub span: Span,
+}
+
+/// `T`, or `T: Ordered + Show`: a type parameter and its constraints.
+#[derive(Clone, Debug)]
+pub struct TypeParam {
+    pub name: String,
+    pub span: Span,
+    pub bounds: Vec<(String, Span)>,
 }
 
 #[derive(Clone, Debug)]

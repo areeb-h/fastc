@@ -229,7 +229,7 @@ impl Checker<'_> {
                 self.err(e.span, "a range can only be used in a `for` loop for now", "write `for i in a..b { … }`");
                 (HExprKind::Int(0), Ty::Error)
             }
-            ExprKind::Call { name, name_span, args } => self.call(cx, name, *name_span, args, e.span),
+            ExprKind::Call { name, name_span, args } => self.call(cx, name, *name_span, args, e.span, expected),
             ExprKind::Field { base, name, name_span } => self.field(cx, base, name, *name_span),
             ExprKind::With { base, fields } => self.with_fields(cx, base, fields, expected),
             ExprKind::Method { recv, name, name_span, args, named } => self.method(cx, recv, (name, *name_span), (args, named), e.span, expected),
@@ -336,6 +336,8 @@ impl Checker<'_> {
     pub(crate) fn printable(&mut self, v: &HExpr, span: Span) {
         if v.ty == Ty::Unit {
             self.err(span, "this returns nothing, so there is nothing to show", "");
+        } else if crate::args::lacks(&v.ty, bound::SHOW) {
+            self.err(span, format!("{} can't be shown: a type parameter here has no `Show`", v.ty.name()), "add the constraint: `[T: Show]`");
         }
     }
 
@@ -506,6 +508,14 @@ impl Checker<'_> {
                     t if self.holds_handle(t) => {
                         self.err(span, format!("{} values can't be compared", t.name()),
                             "a handle owns a C resource; two handles have no meaningful equality");
+                        return err;
+                    }
+                    t if !ordering && crate::args::lacks(t, bound::EQ) => {
+                        self.err(span, format!("{} values can't be compared: a type parameter here has no `Eq`", t.name()), "add the constraint: `[T: Eq]`");
+                        return err;
+                    }
+                    t if ordering && crate::args::lacks(t, bound::ORDERED) => {
+                        self.err(span, format!("{} values have no order: a type parameter here has no `Ordered`", t.name()), "add the constraint: `[T: Ordered]`");
                         return err;
                     }
                     t if ordering && !t.ordered() => {

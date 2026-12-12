@@ -1,0 +1,52 @@
+# Generic functions (ADR 0058): type parameters inferred from the
+# arguments, builtin constraints, generics calling generics, a generic
+# taking a function, failing generics, and the method form.
+type Empty(what: str)
+
+fn first[T](xs: [T]) -> T? = if xs.count() == 0 then none else xs[0]
+
+fn largest[T: Ordered](xs: [T]) -> T? {
+    mut best = first(xs)?
+    for x in xs {
+        if x > best {
+            best = x
+        }
+    }
+    best
+}
+
+fn swap[A, B](pair: (A, B)) -> (B, A) = (pair.1, pair.0)
+
+fn count_equal[T: Eq](xs: [T], x: T) -> int = xs.filter(y => y == x).count()
+
+fn show_all[T: Show](xs: [T]) -> str = xs.map(x => "<{x}>").join("")
+
+fn twice[T](x: T, f: fn(T) -> T) -> T = f(f(x))
+
+fn only[T](xs: [T]) -> T fails Empty {
+    if xs.count() != 1 {
+        fail Empty("{xs.count()} items")
+    }
+    xs[0]
+}
+
+fn tally[K: Hash](keys: [K]) -> {K: int} {
+    mut out: {K: int} = {}
+    for k in keys {
+        out[k] = (out.get(k) catch 0) + 1
+    }
+    out
+}
+
+fn main() {
+    print(first([1, 2, 3]) catch 0, first(["a"]) catch "-")
+    print(largest([3, 9, 2]) catch 0, largest(["pear", "apple"]) catch "")
+    print(swap((1, "one")))
+    print(count_equal([1, 2, 1, 1], 1), count_equal(["a", "b"], "c"))
+    print(show_all([1.5, 2.0]), show_all([(1, "x")]))
+    print(twice(3, x => x * 2), twice("a", s => "{s}b"))
+    print(only([42]) catch 0, only(["a", "b"]) catch e => e.what)
+    print([5, 6].first() catch 0, tally(["x", "y", "x"])["x"])
+    empty: [int] = []
+    print(largest(empty) catch -1)
+}

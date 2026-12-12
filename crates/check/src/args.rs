@@ -9,10 +9,12 @@ pub(crate) struct Named<'e> {
     pub value: &'e Expr,
 }
 
-/// A call's arguments: by position, then by name.
+/// A call's arguments: by position, then by name; and the type its
+/// result is expected to have, which can bind type parameters.
 pub(crate) struct Args<'e> {
     pub positional: Vec<&'e Expr>,
     pub named: Vec<Named<'e>>,
+    pub expected: Option<Ty>,
 }
 
 impl Checker<'_> {
@@ -23,6 +25,12 @@ impl Checker<'_> {
         given: &Args, span: Span) -> (HExprKind, Ty) {
         let (args, named) = (given.positional.as_slice(), given.named.as_slice());
         let params = self.sigs[idx].params.clone();
+        let generics = self.sigs[idx].generics.clone();
+        let mut binding: Vec<Option<Ty>> = vec![None; generics.len()];
+        if let (Some(r), Some((_, p))) = (&recv, params.first()) {
+            generic::unify(p, &r.ty, &mut binding);
+        }
+        let mut expected_used = generics.is_empty();
         let skip = usize::from(recv.is_some());
         let mut slots: Vec<Option<usize>> = vec![None; params.len()];
         let mut ok = true;
@@ -84,8 +92,34 @@ impl Checker<'_> {
             let j = slot_of[k];
             let (pname, pty) = &params[j];
             let what = if k < args.len() { format!("argument {} of `{name}`", j + 1) } else { format!("argument `{pname}` of `{name}`") };
-            checked.push(Some(self.arg_for(cx, a, pty, || what.clone())));
+            let mut want = generic::subst(pty, &binding);
+            if generic::has_param(&want) && !expected_used {
+                // The result's expected type can say what an argument can't.
+                expected_used = true;
+                self.bind_expected(idx, given.expected.as_ref(), &mut binding);
+                want = generic::subst(pty, &binding);
+            }
+            if !generic::has_param(&want) {
+                checked.push(Some(self.arg_for(cx, a, &want, || what.clone())));
+                continue;
+            }
+            let v = self.expr(cx, a, None);
+            if !generic::unify(pty, &v.ty, &mut binding) {
+                self.err(a.span, format!("{what} is {}, but it must be {}", v.ty.name(), generic::subst(pty, &binding).name()),
+                    "the arguments that share a type parameter must have the same type");
+                ok = false;
+            }
+            let want = generic::subst(pty, &binding);
+            checked.push(Some(self.fit(v, &want, a.span, || what.clone())));
         }
+        if !expected_used {
+            self.bind_expected(idx, given.expected.as_ref(), &mut binding);
+        }
+        let target = match self.instance_for(idx, name, &binding, span) {
+            Some(target) if ok => target,
+            _ => return (HExprKind::Int(0), Ty::Error),
+        };
+        let params: Vec<(String, Ty)> = params.iter().map(|(n, t)| (n.clone(), generic::subst(t, &binding))).collect();
         // Reordered named arguments are bound first, in the order written.
         // Function arguments have no effects and stay in place.
         let mut binds = Vec::new();
@@ -114,12 +148,69 @@ impl Checker<'_> {
                 }
             });
         }
-        let ty = self.call_ty(idx);
+        let ty = generic::subst(&self.call_ty(idx), &binding);
         if binds.is_empty() {
-            return (HExprKind::Call(idx, hargs), ty);
+            return (HExprKind::Call(target, hargs), ty);
         }
-        let call = HExpr { kind: HExprKind::Call(idx, hargs), ty: ty.clone() };
+        let call = HExpr { kind: HExprKind::Call(target, hargs), ty: ty.clone() };
         (HExprKind::Inline { binds, body: Box::new(call) }, ty)
+    }
+
+    /// Binds the type parameters of function `idx`'s result that are still
+    /// unbound, from the type its call is expected to have.
+    fn bind_expected(&self, idx: usize, expected: Option<&Ty>, binding: &mut [Option<Ty>]) {
+        let Some(expected) = expected else { return };
+        let mut tried = binding.to_vec();
+        if generic::unify(&self.sigs[idx].ret, expected, &mut tried) {
+            binding.clone_from_slice(&tried);
+        }
+    }
+
+    /// The function a call to `idx` runs: itself, or for a generic function
+    /// the copy for these type arguments, once each is known and meets its
+    /// constraints. None after reporting why not.
+    fn instance_for(&mut self, idx: usize, name: &str, binding: &[Option<Ty>], span: Span) -> Option<usize> {
+        let generics = self.sigs[idx].generics.clone();
+        if generics.is_empty() {
+            return Some(idx);
+        }
+        let mut args = Vec::new();
+        for (p, b) in generics.iter().zip(binding) {
+            let Some(t) = b else {
+                self.err(span, format!("can't tell what `{}` is in this call to `{name}`", p.name),
+                    "give the argument a type first, like `xs: [int] = []`");
+                return None;
+            };
+            if t.has_error() {
+                return None;
+            }
+            if let Some(missing) = self.missing_bounds(t, p.bounds) {
+                self.err(span, format!("`{name}` needs `{}` to be {}, and {} isn't", p.name, bound::names(missing).join(" and "), t.name()),
+                    bound_help(missing));
+                return None;
+            }
+            args.push(t.clone());
+        }
+        let base = self.sigs.len();
+        Some(self.instances.id(base, idx, args))
+    }
+
+    /// The constraints in `bits` that type `t` doesn't meet, if any.
+    pub(crate) fn missing_bounds(&self, t: &Ty, bits: u8) -> Option<u8> {
+        let mut missing = 0;
+        if bits & bound::EQ != 0 && (*t == Ty::Unit || self.holds_fn(t) || self.holds_handle(t) || lacks(t, bound::EQ)) {
+            missing |= bound::EQ;
+        }
+        if bits & bound::ORDERED != 0 && !t.ordered() {
+            missing |= bound::ORDERED;
+        }
+        if bits & bound::HASH != 0 && self.key_problem(t).is_some() {
+            missing |= bound::HASH;
+        }
+        if bits & bound::SHOW != 0 && (*t == Ty::Unit || lacks(t, bound::SHOW)) {
+            missing |= bound::SHOW;
+        }
+        (missing != 0).then_some(missing)
     }
 
     /// The default for field `fi` of a constructor, as a call.
@@ -163,5 +254,29 @@ fn count_message(name: &str, want: usize, given: usize, method: bool) -> String 
         format!("`{name}` takes {want} argument{s} after the receiver, but {given} {were} given")
     } else {
         format!("`{name}` takes {want} argument{s}, but {given} {were} given")
+    }
+}
+
+/// Whether `t` holds a type parameter without the constraints in `bits`.
+pub(crate) fn lacks(t: &Ty, bits: u8) -> bool {
+    match t {
+        Ty::Param(p) => p.bounds & bits != bits,
+        Ty::Array(x) | Ty::Opt(x) => lacks(x, bits),
+        Ty::Map(k, v) => lacks(k, bits) || lacks(v, bits),
+        Ty::Tuple(ts) => ts.iter().any(|t| lacks(t, bits)),
+        _ => false,
+    }
+}
+
+/// How to meet the constraints in `missing`, for a message.
+pub(crate) fn bound_help(missing: u8) -> &'static str {
+    if missing & bound::ORDERED != 0 {
+        "ints, floats, strs and tuples of them have an order"
+    } else if missing & bound::HASH != 0 {
+        "keys are integers, `str`, `bool`, and tuples and records of those"
+    } else if missing & bound::EQ != 0 {
+        "functions and handles can't be compared"
+    } else {
+        "`nothing` can't be shown"
     }
 }

@@ -168,6 +168,10 @@ impl Checker<'_> {
             ExprKind::Name(name) => match self.lookup(cx, name) {
                 Some(id) if self.specialized_param(cx, id) => self.fn_arg(cx, e, params, Some(ret), &what),
                 Some(_) => return None,
+                None if self.fn_index.contains_key(name) && !self.sigs[self.fn_index[name]].generics.is_empty() => {
+                    self.err(e.span, format!("`{name}` is generic, so it can't be a function value yet"), format!("wrap it in a lambda, which fixes its types: `x => {name}(x)`"));
+                    None
+                }
                 None if self.fn_index.contains_key(name) => self.named_fn(cx, name, e.span, params, Some(ret), &what),
                 None => return None,
             },

@@ -4,7 +4,7 @@ use super::*;
 use crate::args::{Args, Named};
 
 impl Checker<'_> {
-    pub(crate) fn call(&mut self, cx: &mut FnCx, name: &str, name_span: Span, args: &[ast::Arg], span: Span) -> (HExprKind, Ty) {
+    pub(crate) fn call(&mut self, cx: &mut FnCx, name: &str, name_span: Span, args: &[ast::Arg], span: Span, expected: Option<&Ty>) -> (HExprKind, Ty) {
         let err = (HExprKind::Int(0), Ty::Error);
         if let Some(&(id, tag)) = self.ctors.get(name) {
             return self.construct(cx, id, tag, args, span);
@@ -48,7 +48,7 @@ impl Checker<'_> {
                 }
             }
         }
-        let given = Args { positional, named };
+        let given = Args { positional, named, expected: expected.cloned() };
         let (args, named) = (&given.positional, &given.named);
         if !by_position {
             for a in args {
@@ -144,7 +144,7 @@ impl Checker<'_> {
             if self.lookup(cx, alias).is_none() {
                 if let Some(scope) = self.modules.get(alias) {
                     if let Some(&idx) = scope.fns.get(name) {
-                        let given = Args { positional: args.iter().collect(), named };
+                        let given = Args { positional: args.iter().collect(), named, expected: expected.cloned() };
                         return self.call_resolved(cx, idx, &format!("{alias}.{name}"), None, &given, span);
                     }
                     let help = self.not_exported_help(alias, name);
@@ -177,7 +177,9 @@ impl Checker<'_> {
             return err;
         }
         let rty = r.ty.clone();
-        let takes = |c: &Self, i: usize| c.sigs[i].params.first().map(|(_, t)| t) == Some(&rty);
+        // A generic function's first parameter takes the receiver when it unifies.
+        let takes = |c: &Self, i: usize| c.sigs[i].params.first().is_some_and(|(_, t)|
+            generic::unify(t, &rty, &mut vec![None; c.sigs[i].generics.len()]) && !matches!(t, Ty::Opt(_)) == !matches!(rty, Ty::Opt(_)));
         let visible = self.fn_index.get(name).copied().filter(|&i| takes(self, i));
         let mut owned: Vec<usize> = self.owning_modules(&rty).iter().filter_map(|m| m.get(name).copied())
             .filter(|&i| takes(self, i)).collect();
@@ -262,7 +264,7 @@ impl Checker<'_> {
         }
         // UFCS: `x.f(a)` calls a free function `f(x, a)` whose first parameter is x's type.
         if let Some(idx) = ufcs {
-            let given = Args { positional: args.iter().collect(), named };
+            let given = Args { positional: args.iter().collect(), named, expected: expected.cloned() };
             return self.call_resolved(cx, idx, name, Some(r), &given, span);
         }
         for a in args {

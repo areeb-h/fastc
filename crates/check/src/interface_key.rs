@@ -60,7 +60,7 @@ impl Encoder<'_> {
                     }
                 }
             }
-            Ty::Fn(..) | Ty::Error => return None,
+            Ty::Fn(..) | Ty::Param(_) | Ty::Error => return None,
         }
         Some(())
     }

@@ -1,0 +1,27 @@
+type Point(x: int, y: int)
+
+fn first[T](xs: [T]) -> T? = if xs.count() == 0 then none else xs[0]
+
+fn eq[T](a: T, b: T) -> bool = a == b
+
+fn lt[T: Eq](a: T, b: T) -> bool = a < b
+
+fn show[T](x: T) -> str = "{x}"
+
+fn keyed[T](x: T) -> {T: int} = {x: 1}
+
+fn largest[T: Ordered](xs: [T]) -> int = xs.count()
+
+fn same[T](a: T, b: T) -> int = 0
+
+fn unused[T](x: int) -> int = x
+
+fn bad[T: Sortable](x: T) -> int = 0
+
+fn main() {
+    print(largest([Point(1, 2)]))
+    print(same(1, "a"))
+    print(first([]))
+    f = first
+    print(eq(1, 1), lt(1, 2), show(1), keyed(1), unused(1), bad(1))
+}

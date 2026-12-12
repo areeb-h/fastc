@@ -16,7 +16,7 @@ impl Gen<'_> {
             Ty::Record(r) | Ty::Sum(r) => format!("{}_t", r.c),
             Ty::Opt(_) | Ty::Errs(_) | Ty::Fail(..) | Ty::Tuple(_) => format!("{}_t", self.anon(t)),
             Ty::Unit => "void".into(),
-            Ty::Error | Ty::Fn(..) => unreachable!("{} reached codegen", t.name()),
+            Ty::Error | Ty::Fn(..) | Ty::Param(_) => unreachable!("{} reached codegen", t.name()),
         }
     }
 

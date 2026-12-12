@@ -36,6 +36,7 @@ pub fn include(prog: &mut Program) {
     }
     for (i, t) in prog.tests.iter().enumerate() {
         prog.fns.push(FnDecl {
+            generics: Vec::new(),
             synchronous: false,
             asynchronous: false,
             name: test_function(i),
@@ -50,6 +51,7 @@ pub fn include(prog: &mut Program) {
     if !prog.fns.iter().any(|f| f.name == "main") {
         let span = prog.tests[0].name_span;
         prog.fns.push(FnDecl {
+            generics: Vec::new(),
             synchronous: false,
             asynchronous: false,
             name: "main".into(),
