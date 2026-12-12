@@ -1,6 +1,7 @@
 //! Arguments by position and by name, and defaults (ADR 0055).
 
 use super::*;
+use crate::lambda::FnArg;
 
 /// `label: value` in a call.
 pub(crate) struct Named<'e> {
@@ -103,6 +104,10 @@ impl Checker<'_> {
                 checked[k] = Some(self.arg_for(cx, a, &want, || what.clone()));
                 continue;
             }
+            if let Some(v) = self.lambda_binding(cx, a, pty, &mut binding, &what) {
+                checked[k] = Some(v);
+                continue;
+            }
             let v = self.expr(cx, a, None);
             if !generic::unify(pty, &v.ty, &mut binding) {
                 self.err(a.span, format!("{what} is {}, but it must be {}", v.ty.name(), generic::subst(pty, &binding).name()),
@@ -154,6 +159,32 @@ impl Checker<'_> {
         }
         let call = HExpr { kind: HExprKind::Call(target, hargs), ty: ty.clone() };
         (HExprKind::Inline { binds, body: Box::new(call) }, ty)
+    }
+
+    /// A function argument whose parameter types are known but whose result
+    /// mentions an unbound type parameter, as `K` in `key: fn(T) -> K`
+    /// with `T` known: the lambda's body says what the result is. None
+    /// when that isn't the case, to check the argument another way.
+    fn lambda_binding(&mut self, cx: &mut FnCx, a: &Expr, pty: &Ty, binding: &mut [Option<Ty>], what: &str) -> Option<HExpr> {
+        let Ty::Fn(ps, _) = pty else { return None };
+        if !pty.is_specialized_fn() || ps.iter().any(|p| generic::unbound(p, binding)) {
+            return None;
+        }
+        let ps: Vec<Ty> = ps.iter().map(|p| generic::subst(p, binding)).collect();
+        let (kind, found) = match self.fn_arg(cx, a, &ps, None, what)? {
+            FnArg::Lambda(l) => {
+                let ret = l.body.ty.clone();
+                (HExprKind::Lambda(Box::new(l)), Ty::Fn(ps, Box::new(ret)))
+            }
+            FnArg::Param(f) => (HExprKind::Local(f), cx.locals[f].ty.clone()),
+        };
+        if found.has_error() || !generic::unify(pty, &found, binding) {
+            if !found.has_error() {
+                self.err(a.span, format!("{what} is {}, but it must be {}", found.name(), generic::subst(pty, binding).name()), "");
+            }
+            return Some(HExpr { kind: HExprKind::Int(0), ty: Ty::Error });
+        }
+        Some(HExpr { kind, ty: generic::subst(pty, binding) })
     }
 
     /// Binds the type parameters of function `idx`'s result that are still

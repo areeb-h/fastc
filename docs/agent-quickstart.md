@@ -106,8 +106,8 @@ fn main() {
 ```
 Expected output: 9 pear
 
-Type parameters come in brackets after the name and are inferred from the arguments, or from the
-expected result type; each must appear in a parameter. Constraints: `Eq` (`==`), `Ordered` (`<`,
+Type parameters come in brackets after the name and are inferred from the arguments (what a lambda
+argument returns counts), or from the expected result type; each must appear in a parameter. Constraints: `Eq` (`==`), `Ordered` (`<`,
 implies `Eq`), `Hash` (map keys, implies `Eq`), `Show` (`print`, interpolation), joined with `+`.
 A generic body may only do what its constraints allow; each call is compiled as a copy for its types.
 Not yet: interfaces you declare, explicit `f[int](…)`, and a generic function as a value (wrap it:

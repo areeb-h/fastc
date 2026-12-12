@@ -1,6 +1,7 @@
 # Generic functions (ADR 0058): type parameters inferred from the
 # arguments, builtin constraints, generics calling generics, a generic
-# taking a function, failing generics, and the method form.
+# taking a function, failing generics, the method form, and a type
+# parameter decided by what a lambda returns.
 type Empty(what: str)
 
 fn first[T](xs: [T]) -> T? = if xs.count() == 0 then none else xs[0]
@@ -38,6 +39,19 @@ fn tally[K: Hash](keys: [K]) -> {K: int} {
     out
 }
 
+fn group[K: Hash, T](xs: [T], key: fn(T) -> K) -> {K: [T]} {
+    mut out: {K: [T]} = {}
+    for x in xs {
+        k = key(x)
+        mut list = out.get(k) catch []
+        list.push(x)
+        out[k] = list
+    }
+    out
+}
+
+fn apply[T, R](x: T, f: fn(T) -> R) -> R = f(x)
+
 fn main() {
     print(first([1, 2, 3]) catch 0, first(["a"]) catch "-")
     print(largest([3, 9, 2]) catch 0, largest(["pear", "apple"]) catch "")
@@ -47,6 +61,8 @@ fn main() {
     print(twice(3, x => x * 2), twice("a", s => "{s}b"))
     print(only([42]) catch 0, only(["a", "b"]) catch e => e.what)
     print([5, 6].first() catch 0, tally(["x", "y", "x"])["x"])
+    by_len = group(["a", "bb", "cc"], s => s.count())
+    print(by_len[2], apply(3, x => "n{x}"), apply("ab", it.count()))
     empty: [int] = []
     print(largest(empty) catch -1)
 }
