@@ -29,6 +29,7 @@ api_compatibility() {
     python3 scripts/api-compat.py
     python3 scripts/test-cpu-cache.py
     python3 scripts/test-runtime-capability.py target/debug/fastc
+    python3 scripts/test-crypto-diff.py target/debug/fastc
     python3 scripts/test-lsp.py target/debug/fastc
 }
 

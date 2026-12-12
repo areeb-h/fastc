@@ -54,10 +54,10 @@ import std.auth.{token, hash_password, verify_password, sign, unsign, Secret}
 import std.crypto.{same, sha256, hmac_sha256, blake2b, argon2id, hex}
 
 t = token()                                   # 32 random bytes, base64url
-h = hash_password(input.password)             # Argon2id, PHC string
+h = hash_password(input.password)?            # Argon2id, PHC string
 ok = verify_password(input.password, user.password_hash)
-cookie = sign(key, "user:42", lasts: 86400)  # seconds
-value = unsign(key, cookie)                   # str?, none if forged or expired
+cookie = sign(key, "user:42", purpose: "session", lasts: 86400)  # seconds
+value = unsign(key, cookie, purpose: "session")  # str?, none if forged, expired or for another purpose
 ```
 
 - `std.crypto` holds the algorithms as functions of their own, for any
@@ -68,15 +68,18 @@ value = unsign(key, cookie)                   # str?, none if forged or expired
   work with fail with `CryptoError`. `std.auth` is built on it.
 - `token(bytes: int = 32) -> str`: from the operating system's
   cryptographic source (`getrandom`), base64url without padding.
-- `hash_password(p: str) -> str` and `verify_password(p: str, hash: str)
-  -> bool`: Argon2id (RFC 9106) with OWASP's minimum parameters
-  (19 MiB, 2 passes, 1 lane), written as a PHC string so the parameters
-  travel with the hash. `needs_rehash(hash) -> bool` says when they have
-  changed, so a login can upgrade the stored hash.
-- `sign(key, value, lasts:)` and `unsign(key, signed) -> str?`:
-  HMAC-SHA256 over the value and its expiry, for stateless session
-  cookies and links. A key is a `Secret[[byte]]` (section 5) of at
-  least 32 bytes, checked when it is made.
+- `hash_password(p: str) -> str fails CryptoError` and
+  `verify_password(p: str, hash: str) -> bool`: Argon2id (RFC 9106) with
+  OWASP's minimum parameters (19 MiB, 2 passes, 1 lane), written as a
+  PHC string so the parameters travel with the hash. `needs_rehash(hash)
+  -> bool` says when they, the salt length or the output length have
+  changed, so a login can upgrade the stored hash. Verifying is bounded
+  (see Hardening).
+- `sign(key, value, purpose:, lasts:)` and `unsign(key, signed, purpose:)
+  -> str?`: HMAC-SHA256 over the purpose, the value and its expiry, for
+  stateless session cookies and links. `unsign` also takes a list of
+  keys, newest first, for rotation. A key is a `Secret[[byte]]`
+  (section 5) of at least 32 bytes, checked when it is made.
 - `same(a: str, b: str) -> bool`: comparison in constant time, for
   anything secret. Comparing a `Secret` with `==` is a compile error
   pointing at `same`.
@@ -96,7 +99,7 @@ type Role = Member | Officer | Compliance | Admin
 type Viewer(db: Db, user: User, role: Role)
 
 fn signed_in(db: Db, session: Cookie) -> Viewer fails AuthError | SqlError {
-    if let id = unsign(key(), session.value) {
+    if let id = unsign(key(), session.value, purpose: "session") {
         user = users.find(db, id.to_int() catch 0)?
         return Viewer(db: db, user: user, role: user.role)
     }
@@ -127,7 +130,9 @@ fn routes() -> [Route[Db, SqlError]] = [
   and `errors` functions don't list `AuthError`. (Answering it in
   `handle` was the first plan, but `handle` is generic over the error
   set and can't pick one member out of it.) A guard passed as a
-  function value isn't checked, and its `AuthError` goes to `errors`.
+  function value isn't checked as one, so if it fails with `AuthError`
+  that is a compile error asking for it by name: guards have one
+  behaviour.
 - **Handlers that need an identity take it as their state**, so serving
   one without the guard is a type error (already true by ADR 0057).
   Nothing marks routes public: a route outside `through` is public, and
@@ -228,9 +233,12 @@ type User(id: int, email: str, password_hash: Secret[str], role: Role)
 
 - A response encoded with `viewer:`, or answered by a route behind a
   guard reading a `Cookie`, `Header` or `Bearer` credential, gets
-  `Cache-Control: private` and `Vary` naming that credential's header,
-  unless the handler set them. A shared cache then can't serve one
-  viewer's response to another.
+  `Cache-Control: no-store` and `Vary` naming that credential's header,
+  unless the handler set them. No cache, shared or the browser's, keeps
+  one viewer's response; a handler that wants private caching sets
+  `Cache-Control: private` itself. (`private` was the first plan; an
+  answer that depends on who asks is often one a later user of the same
+  browser shouldn't see.)
 - `serve` refuses to start, with a message naming the routes, if a guard
   reads a cookie credential for routes taking `POST`, `PUT`, `PATCH` or
   `DELETE` that aren't under `same_origin()` (ADR 0057), since cookies
@@ -245,6 +253,49 @@ cookie or header as an API key there, with 401 and 403 responses. `through`
 adds them at run time, so `openapi(routes)` describes the table as
 served, as it does for `mount`. A handler failing with `AuthError` lists
 401 and 403 itself.
+
+### Hardening
+
+Accepted 2026-12-12, after two reviews of slices 1 and 2:
+
+- **Verifying is bounded.** `verify_password` refuses a stored hash
+  asking for more than 64 MiB, 8 passes or 8 lanes, as false, without
+  running it: a corrupted or imported hash can't make a login take a
+  server's memory. Creating stays at 19 MiB.
+- **Failures are values, not panics.** If Argon2id can't get its memory,
+  `verify_password` is false and `hash_password` fails with
+  `CryptoError`. A key shorter than 32 bytes still panics in `sign`: it
+  can only come from code bypassing `new_key` and `key_of`.
+- **Signatures name their purpose.** `sign` and `unsign` take a
+  `purpose:` the MAC covers, length first, so a session value can't be
+  used as a reset link signed with the same key. `unsign` takes a list
+  of keys, so a key can be rotated without signing everyone out.
+- **`needs_rehash`** also compares the salt and output lengths.
+- **Differential tests.** SHA-256, HMAC-SHA256 and BLAKE2b are compared
+  with Python's `hashlib` and `hmac` on every length up to 300 bytes,
+  keys around the block size and every BLAKE2b output size listed in
+  `scripts/test-crypto-diff.py`, in the gate. Argon2id has no hashlib
+  counterpart; its RFC 9106 vector stands.
+
+Recorded, not done here:
+
+- **A viewer type anyone can construct.** A handler taking `Viewer`
+  proves a guard ran only if nothing else makes a `Viewer`. Fastc has no
+  private constructors yet; until it does, keep identity types in a
+  module whose only exported way to make one is the guard. A later ADR
+  on module-private construction closes this.
+- **Memory.** `Secret[T]` stops accidental sending, printing and `==`;
+  it doesn't zero memory, prevent copies or survive a memory dump, and
+  a revealed value is ordinary data. A `SecureBytes` with zeroing is a
+  later ADR, once the runtime can promise it.
+- **An audited provider.** std.crypto stays self-contained. Until it has
+  an independent review, production deployments holding money or
+  personal data should treat it as unreviewed; a build option linking a
+  reviewed library (libsodium, BoringSSL) behind the same functions is
+  the planned route, in a later ADR.
+- **Sessions that can be revoked, login rate limits, TLS, OAuth and
+  MFA** remain an app's, a proxy's or later ADRs'. A server-side session
+  is a `token()` stored in the app's database, checked by its guard.
 
 ## Order of implementation
 
@@ -271,14 +322,17 @@ Slice 1, implemented 2026-12-12, experimental (`std_modules.auth` in
   RFC 7693's `abc`, the empty input and BLAKE2b-256 of `abc`, and RFC
   9106's Argon2id vector with its secret and associated data, in golden
   `crypto`; the same vectors pass under ASan and UBSan in a C harness.
+  Since the hardening, `scripts/test-crypto-diff.py` compares 700 cases
+  with Python's hashlib in the gate.
   19 MiB and 2 passes take about 19 ms (WSL2, GCC 13, -O2).
 - `std/auth.fc`: `token`, `new_key`, `key_of` (base64url text
   of at least 32 bytes, else `KeyError`), `key_text`, `sign(key, value,
-  lasts:)` and `unsign` (base64url value, expiry, HMAC; a key shorter
-  than 32 bytes panics), `hash_password`, `verify_password` and
-  `needs_rehash` over PHC strings. Parsing is strict, so each value has
-  one spelling: canonical unpadded base64 only, and the parameters
-  exactly `m=…,t=…,p=…` within 1 GiB, 16 passes and 16 lanes.
+  purpose:, lasts:)` and `unsign` (base64url value, expiry, HMAC over the
+  purpose too; a key shorter than 32 bytes panics), `hash_password`,
+  `verify_password` and `needs_rehash` over PHC strings. Parsing is
+  strict, so each value has one spelling: canonical unpadded base64
+  only, and the parameters exactly `m=…,t=…,p=…`, within 64 MiB, 8
+  passes and 8 lanes since the hardening (1 GiB, 16 and 16 before).
 - `Secret[T]`: not data (so `encode`, `json` and data routes refuse
   what holds one), refused by `==` and `!=` and by the `Eq` constraint,
   its field read only inside std.auth (`.reveal()` elsewhere), not spread
@@ -342,9 +396,9 @@ Slice 3, implemented 2026-12-12, experimental (`field_rules` in
   `verify_password` on hostile input, and a sanitizer run. As of slice 3
   the vectors, the fuzzing and the sanitizer runs are done; an
   independent review and a measurement of the constant-time comparison
-  are not, so std.crypto is not yet for production secrets. Login rate
-  limits, session revocation and TLS are an app's or a proxy's, outside
-  this ADR.
+  are not, so std.crypto is not yet for production secrets. The
+  Hardening section adds bounds, purposes, rotation and differential
+  tests, and records what remains.
 - Argon2id costs about 19 MiB and tens of milliseconds per login by
   design; `serve_workers` bounds how many run at once by core count.
 - Exit checks: vector tests for SHA-256, HMAC-SHA256, BLAKE2b and

@@ -25,7 +25,7 @@ Initial inventory from README, principles, recent measurements and observed test
 | Sparse fieldsets, `json(status, value, only: fields)` (experimental, ADR 0060 step 3) | O | sparse_fields.fc |
 | OpenAPI 3.1 from served routes, `openapi(routes)` and `fastc docs --openapi` (experimental, ADR 0060 step 5) | O | openapi.fc |
 | std.crypto: SHA-256, HMAC-SHA256, BLAKE2b, Argon2id, random bytes, constant-time comparison (experimental, ADR 0061 slice 1) | O | crypto.fc |
-| std.auth: tokens, signed values, Argon2id passwords, `Secret[T]` (experimental, ADR 0061 slice 1) | O | auth.fc, std_auth_fuzz.fc; err_auth |
+| std.auth: tokens, signed values, Argon2id passwords, `Secret[T]` (experimental, ADR 0061 slice 1); purposes, key rotation, bounded verification, hashlib differential tests (hardening) | O | auth.fc, std_auth_fuzz.fc; err_auth; scripts/test-crypto-diff.py |
 | Guards checked like handlers, `Bearer`, `AuthError` answered 401/403, `allow`, OpenAPI security (experimental, ADR 0061 slice 2) | O | guards.fc; err_guards |
 | Field rules: `visible:` with `viewer:`, `only:` hiding refused fields, data handlers sending with their state, OpenAPI `x-visible` (experimental, ADR 0061 slice 3) | O | visible.fc; err_visible |
 | RC/COW and ownership transfer | D/R | aliasing, nested mutation, leaks, failure cleanup |

@@ -198,6 +198,9 @@ impl Checker<'_> {
         if self.json_module.is_some() {
             self.check_viewer(idx, &binding, span);
         }
+        if self.http_module.is_some() {
+            self.check_value_guard(idx, &binding, span);
+        }
         if binds.is_empty() {
             return self.only_floats_fail(idx, &binding, HExprKind::Call(target, hargs), ty);
         }

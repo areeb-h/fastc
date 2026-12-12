@@ -80,6 +80,19 @@ impl Checker<'_> {
         Some((HExprKind::Call(target, args), Ty::Array(Box::new(route))))
     }
 
+    /// `through` called with a function value, which isn't checked as a
+    /// guard: refused when it fails with `AuthError`, which only a guard
+    /// passed by name has answered with 401 or 403.
+    pub(crate) fn check_value_guard(&mut self, idx: usize, binding: &[Option<Ty>], span: Span) {
+        if self.http_fn("through") != Some(&idx) {
+            return;
+        }
+        let auth = self.http_type_named("AuthError");
+        if binding.get(3).cloned().flatten().is_some_and(|f| generic::members(&f).iter().any(|e| Some(e) == auth.as_ref())) {
+            self.err(span, "a guard failing with `AuthError` is passed by name", "write it as a function and pass its name, `.through(signed_in)`, so its 401 and 403 are answered");
+        }
+    }
+
     /// The function `e` names, when it's one written by name and not
     /// generic or overloaded.
     fn guard_fn(&self, cx: &FnCx, e: &Expr) -> Option<(usize, String)> {

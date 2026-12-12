@@ -1,28 +1,42 @@
 import std.auth.{Secret, token, new_key, key_of, key_text, sign, unsign, hash_password, verify_password, needs_rehash}
-import std.crypto.{same}
+import std.crypto.{same, CryptoError}
 
 type User(id: int, email: str, password_hash: Secret[str])
 
-fn main() {
+fn main() fails CryptoError {
     t = token()
     print(t.byte_count(), token(bytes: 16).byte_count(), same(t, t), same(t, token()), same([1.to(byte)], [1.to(byte)]))
 
     key = new_key()
-    signed = sign(key, "user:42", lasts: 60)
-    print(unsign(key, signed))
-    print(unsign(new_key(), signed), unsign(key, "{signed}x"), unsign(key, sign(key, "old", lasts: -1)), unsign(key, "a.b"))
+    signed = sign(key, "user:42", purpose: "session", lasts: 60)
+    print(unsign(key, signed, purpose: "session"))
+    old = sign(key, "old", purpose: "session", lasts: -1)
+    print(unsign(new_key(), signed, purpose: "session"), unsign(key, "{signed}x", purpose: "session"), unsign(key, old, purpose: "session"), unsign(key, "a.b", purpose: "session"))
+    # Signed for one purpose, refused for another; rotated keys tried in turn.
+    print(unsign(key, signed, purpose: "reset"), unsign([
+        new_key(),
+        key
+        ], signed, purpose: "session"), unsign([new_key()], signed, purpose: "session"))
     restored = key_of(key_text(key)) catch e => panic(e.message)
-    print(unsign(restored, signed), key_text(key).byte_count())
+    print(unsign(restored, signed, purpose: "session"), key_text(key).byte_count())
     for text in ["short", "c2hvcnQ", "!!!!"] {
         print(key_of(text) catch e => refused(e.message))
     }
 
-    hash = hash_password("correct horse")
+    hash = hash_password("correct horse")?
     print(hash.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"), hash.split("$").count())
     print(verify_password("correct horse", hash), verify_password("correct horsf", hash), needs_rehash(hash))
-    print(hash_password("correct horse") == hash)
-    print(verify_password("x", "garbage"), verify_password("x", "$argon2id$v=19$m=999999999,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNoaGFzaA"))
-    print(needs_rehash("$argon2id$v=19$m=4096,t=3,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNoaGFzaA"), needs_rehash("bcrypt"))
+    print(hash_password("correct horse")? == hash)
+    # More than verifying is allowed to take: 128 MiB, 9 passes, 9 lanes.
+    over = [
+        "m=131072,t=2,p=1",
+        "m=19456,t=9,p=1",
+        "m=19456,t=2,p=9"
+    ].map(p => "$argon2id$v=19${p}$c2FsdHNhbHQ$aGFzaGhhc2hoYXNoaGFzaA")
+    print(verify_password("x", "garbage"), over.map(h => verify_password("x", h)))
+    # Other parameters, or the parameters with a shorter salt and tag.
+    print(needs_rehash("$argon2id$v=19$m=4096,t=3,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNoaGFzaA"), needs_rehash("bcrypt"),
+        needs_rehash("$argon2id$v=19$m=19456,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNoaGFzaA"))
 
     u = User(id: 1, email: "ada@x", password_hash: Secret(value: hash))
     print(u)

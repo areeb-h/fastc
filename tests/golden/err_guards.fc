@@ -26,4 +26,8 @@ fn main() {
     d = private().through(takes_nothing)
     e = through([1, 2], makes_other)
     f = get("/mine/{id}", mine)
+    guard = by_request
+    _g = private().through(guard)
 }
+
+fn by_request(db: Db, r: Request) -> Viewer fails AuthError = Viewer(name: r.path)

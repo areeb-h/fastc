@@ -1,7 +1,7 @@
 # std.auth (ADR 0061): random tokens, signed values, password hashes and
 # secrets, built on std.crypto. Experimental until the first release
 # (ADR 0043).
-import std.crypto.{random_bytes, same, hmac_sha256, argon2id}
+import std.crypto.{random_bytes, same, hmac_sha256, argon2id, CryptoError}
 
 extern "time.h" {
     fn fastc_auth_now() -> i64
@@ -38,19 +38,21 @@ export fn key_of(text: str) -> Secret[[byte]] fails KeyError {
 # A key's base64url text, to store it.
 export fn key_text(key: Secret[[byte]]) -> str = base64(key.value, url: true)
 
-# `value` signed with `key` for `lasts` seconds: `unsign` gives it back
-# until then, and refuses it if it was changed. For session cookies and
-# links. It isn't encrypted: anyone can read the value.
-export fn sign(key: Secret[[byte]], value: str, lasts: int) -> str {
+# `value` signed with `key` for `purpose` and `lasts` seconds: `unsign`
+# gives it back for the same purpose until then, and refuses it if it was
+# changed. The purpose (`"session"`, `"reset"`, `"verify-email"`) is
+# signed too, so a value signed for one can't be used for another. For
+# session cookies and links. It isn't encrypted: anyone can read the value.
+export fn sign(key: Secret[[byte]], value: str, purpose: str, lasts: int) -> str {
     body = "{base64(value.bytes(), url: true)}.{now() + lasts}"
-    "{body}.{mac(key, body)}"
+    "{body}.{mac(key, purpose, body)}"
 }
 
-# The value `sign` signed with `key`, or none when it was changed, signed
-# with another key or has expired.
-export fn unsign(key: Secret[[byte]], signed: str) -> str? {
+# The value `sign` signed with `key` for `purpose`, or none when it was
+# changed, signed with another key or for another purpose, or has expired.
+export fn unsign(key: Secret[[byte]], signed: str, purpose: str) -> str? {
     parts = signed.split(".")
-    if parts.count() != 3 or not same(mac(key, "{parts[0]}.{parts[1]}"), parts[2]) {
+    if parts.count() != 3 or not same(mac(key, purpose, "{parts[0]}.{parts[1]}"), parts[2]) {
         return none
     }
     expires = parts[1].to_int() catch 0
@@ -64,11 +66,24 @@ export fn unsign(key: Secret[[byte]], signed: str) -> str? {
     none
 }
 
-fn mac(key: Secret[[byte]], body: str) -> str {
+# `unsign` with any of `keys`, newest first: while keys are rotated, values
+# signed with the one before still verify.
+export fn unsign(keys: [Secret[[byte]]], signed: str, purpose: str) -> str? {
+    for key in keys {
+        if let value = unsign(key, signed, purpose) {
+            return value
+        }
+    }
+    none
+}
+
+# The MAC of `body` for `purpose`, its length first, so no purpose and
+# body can be read as another.
+fn mac(key: Secret[[byte]], purpose: str, body: str) -> str {
     if key.value.count() < 32 {
         panic("a signing key has at least 32 bytes: make one with `new_key` or `key_of`")
     }
-    base64(hmac_sha256(key.value, body.bytes()), url: true)
+    base64(hmac_sha256(key.value, "{purpose.byte_count()}:{purpose}.{body}".bytes()), url: true)
 }
 
 fn now() -> int = fastc_auth_now()
@@ -79,29 +94,32 @@ fn memory_kib() -> int = 19456
 fn passes() -> int = 2
 
 # `password` hashed with Argon2id and a random salt, as a PHC string that
-# carries its parameters: what a database stores.
-export fn hash_password(password: str) -> str {
+# carries its parameters: what a database stores. It fails when Argon2id
+# can't get its 19 MiB.
+export fn hash_password(password: str) -> str fails CryptoError {
     salt = random_bytes(16)
     m = memory_kib()
     t = passes()
-    "$argon2id$v=19$m={m},t={t},p=1${base64(salt, url: false)}${base64(stretch(password, salt, m, t, 1, 32), url: false)}"
+    "$argon2id$v=19$m={m},t={t},p=1${base64(salt, url: false)}${base64(stretch(password, salt, m, t, 1, 32)?, url: false)}"
 }
 
 # Whether `password` is the one `hash` was made from. A hash that isn't a
-# PHC Argon2id string, or asks for more than 1 GiB, 16 passes or 16
-# lanes, is false.
+# PHC Argon2id string, or asks for more than verifying is allowed (64 MiB,
+# 8 passes, 8 lanes), is false, and so is one Argon2id can't get the
+# memory for: a stored hash can't make a login take a server's memory.
 export fn verify_password(password: str, hash: str) -> bool {
     if let p = phc(hash) {
-        return same(stretch(password, p.salt, p.m, p.t, p.lanes, p.tag.count()), p.tag)
+        return same(stretch(password, p.salt, p.m, p.t, p.lanes, p.tag.count()) catch return false, p.tag)
     }
     false
 }
 
-# Whether `hash` was made with other parameters than `hash_password`
-# uses now: hash the password again after a successful login.
+# Whether `hash` was made otherwise than `hash_password` makes one now:
+# other parameters, salt or length. Hash the password again after a
+# successful login.
 export fn needs_rehash(hash: str) -> bool {
     if let p = phc(hash) {
-        return p.m != memory_kib() or p.t != passes() or p.lanes != 1
+        return p.m != memory_kib() or p.t != passes() or p.lanes != 1 or p.salt.count() != 16 or p.tag.count() != 32
     }
     true
 }
@@ -129,7 +147,7 @@ fn phc(hash: str) -> Phc? {
         }
     }
     # One spelling per hash: the parameters exactly as `hash_password` writes them.
-    if f[3] != "m={m},t={t},p={lanes}" or m > 1048576 or t < 1 or t > 16 or lanes < 1 or lanes > 16 or m < 8 * lanes {
+    if f[3] != "m={m},t={t},p={lanes}" or m > 65536 or t < 1 or t > 8 or lanes < 1 or lanes > 8 or m < 8 * lanes {
         return none
     }
     if let salt = unbase64(f[4], url: false) {
@@ -142,9 +160,10 @@ fn phc(hash: str) -> Phc? {
     none
 }
 
-# Argon2id with parameters `phc` or `hash_password` checked.
-fn stretch(password: str, salt: [byte], m: int, t: int, lanes: int, size: int) -> [byte] =
-    argon2id(password, salt, memory_kib: m, passes: t, lanes: lanes, size: size) catch e => panic(e.message)
+# Argon2id with parameters `phc` or `hash_password` checked, failing
+# only when it can't get the memory.
+fn stretch(password: str, salt: [byte], m: int, t: int, lanes: int, size: int) -> [byte] fails CryptoError =
+    argon2id(password, salt, memory_kib: m, passes: t, lanes: lanes, size: size)?
 
 fn alphabet(url: bool) -> str =
     if url then "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_" else "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"

@@ -280,21 +280,24 @@ query), and a missing one is 401. It returns the state its routes take. `AuthErr
 ### Passwords, tokens and secrets (experimental)
 ```fastc
 import std.auth.{Secret, hash_password, verify_password, new_key, sign, unsign}
+import std.crypto.{CryptoError}
 
 type User(id: int, password_hash: Secret[str])
 
-fn main() {
-    u = User(id: 1, password_hash: Secret(value: hash_password("correct horse")))
+fn main() fails CryptoError {
+    u = User(id: 1, password_hash: Secret(value: hash_password("correct horse")?))
     print(verify_password("correct horse", u.password_hash.reveal()), u)
     key = new_key()
-    print(unsign(key, sign(key, "user:1", lasts: 3600)))
+    print(unsign(key, sign(key, "user:1", purpose: "session", lasts: 3600), purpose: "session"))
 }
 ```
 Expected output: `true User(id: 1, password_hash: Secret(…))`, then `user:1`
 
-std.auth (ADR 0061): `token()` (random, base64url), `hash_password`/`verify_password`/`needs_rehash`
-(Argon2id, PHC strings), `sign(key, value, lasts: seconds)`/`unsign(key, s) -> str?` (HMAC-SHA256;
-`new_key()`, `key_of(text)`, `key_text(key)`). std.crypto: `same(a, b)` (constant time: compare secrets
+std.auth (ADR 0061): `token()` (random, base64url), `hash_password(p)?` (fails with `CryptoError` without
+memory)/`verify_password` (false for a hash over 64 MiB, 8 passes or 8 lanes)/`needs_rehash` (Argon2id,
+PHC strings), `sign(key, value, purpose: "session", lasts: seconds)`/`unsign(key, s, purpose:) -> str?`
+(HMAC-SHA256 over the purpose too; `unsign([new, old], …)` for rotated keys; `new_key()`, `key_of(text)`,
+`key_text(key)`). std.crypto: `same(a, b)` (constant time: compare secrets
 with it), `sha256(x)`, `hmac_sha256(key, data)`, `blake2b(x, size: 64)`, `argon2id(password, salt,
 memory_kib:, passes:, lanes: 1, size: 32)`, `random_bytes(n)`, `hex(b)`, `unhex(s) -> [byte]?`; `x` is
 `[byte]` or `str`; bad parameters fail with `CryptoError`. `Secret[T]` isn't data, so a record holding one can't be

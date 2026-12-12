@@ -10,3 +10,5 @@ error: `through` takes a table of routes, not [int]
 help: like `routes().through(signed_in)`
 error: `mine` fails only with `AuthError`, answered with 401 or 403, so its route's errors aren't known
 help: give the table a type, like `-> [Route[Db, SqlError]]`
+error: a guard failing with `AuthError` is passed by name
+help: write it as a function and pass its name, `.through(signed_in)`, so its 401 and 403 are answered

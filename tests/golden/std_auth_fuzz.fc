@@ -58,14 +58,14 @@ fn b64(b: [byte]) -> str {
 
 fn main() {
     key = new_key()
-    signed = sign(key, "user:42", lasts: 3600)
+    signed = sign(key, "user:42", purpose: "session", lasts: 3600)
     mut r = 7
     mut unchanged = 0
     mut kept = 0
     for _ in 0..3000 {
         r = next(r)
         edited = mutate(signed, 0, r)
-        if let value = unsign(key, edited) {
+        if let value = unsign(key, edited, purpose: "session") {
             if edited != signed {
                 print("forged: {edited} gave {value}")
             }
