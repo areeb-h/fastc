@@ -110,8 +110,34 @@ Type parameters come in brackets after the name and are inferred from the argume
 expected result type; each must appear in a parameter. Constraints: `Eq` (`==`), `Ordered` (`<`,
 implies `Eq`), `Hash` (map keys, implies `Eq`), `Show` (`print`, interpolation), joined with `+`.
 A generic body may only do what its constraints allow; each call is compiled as a copy for its types.
-Not yet: generic types (`Page[T]`), interfaces you declare, explicit `f[int](…)`, and a generic
-function as a value (wrap it: `x => first(x)`).
+Not yet: interfaces you declare, explicit `f[int](…)`, and a generic function as a value (wrap it:
+`x => first(x)`).
+
+### Generic types (experimental)
+```fastc
+type Page[T](items: [T] = [], next: int? = none)
+
+type Tree[T] = Leaf | Node(children: [Tree[T]], value: T)
+
+fn size[T](t: Tree[T]) -> int {
+    match t {
+        Leaf => 0
+        Node(children, _) => 1 + children.map(c => size(c)).sum()
+    }
+}
+
+fn main() {
+    p = Page(items: ["a", "b"])
+    empty: Page[int] = Page()
+    t = Node(children: [Node(children: [], value: 2)], value: 1)
+    print(p.items.count(), empty.items.count(), size(t))
+}
+```
+Expected output: 2 0 2
+
+Type arguments are inferred when a value is built; write them in a type (`Page[int]`) when nothing
+else says, as for `Leaf` or `Page()`. Each type parameter must appear in a field. A type can't hold
+itself directly: put recursive parts in an array.
 
 ### Function values (experimental)
 ```fastc

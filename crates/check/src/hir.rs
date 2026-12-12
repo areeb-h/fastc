@@ -138,6 +138,9 @@ pub struct TyRef {
     pub c: String,
     /// Has reference-counted parts (a `str`, an array, or such a record).
     pub drop: bool,
+    /// A generic type's type arguments, while checking: `Page[int]` is
+    /// `Page` with `[int]`. Compiled types have none (ADR 0058).
+    pub args: Vec<Ty>,
 }
 
 impl Ty {
@@ -183,6 +186,8 @@ impl Ty {
             Ty::Unit => "nothing".into(),
             Ty::Array(t) => format!("[{}]", t.name()),
             Ty::Map(k, v) => format!("{{{}: {}}}", k.name(), v.name()),
+            Ty::Record(r) | Ty::Sum(r) if !r.args.is_empty() =>
+                format!("{}[{}]", r.name, r.args.iter().map(|t| t.name()).collect::<Vec<_>>().join(", ")),
             Ty::Record(r) | Ty::Sum(r) | Ty::Handle(r) => r.name.clone(),
             Ty::Opt(t) => format!("{}?", t.name()),
             Ty::Tuple(ts) => format!("({})", ts.iter().map(|t| t.name()).collect::<Vec<_>>().join(", ")),
@@ -359,6 +364,9 @@ pub struct HType {
     /// Prints as its name alone: the sum type a function type is lowered
     /// to (ADR 0008), whose variants are the program's lambdas.
     pub opaque: bool,
+    /// A generic type's declaration, whose fields mention its type
+    /// parameters: only its copies are compiled (ADR 0058).
+    pub template: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -652,7 +660,7 @@ pub enum HExprKind {
 pub enum HHandler {
     Value(HExpr),
     /// `return`, `break`, `continue` or `panic(…)`: doesn't give a value.
-    Jump(HStmt),
+    Jump(Box<HStmt>),
 }
 
 #[derive(Clone, Debug)]

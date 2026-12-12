@@ -57,7 +57,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         ctors: HashMap::new(), type_names: Vec::new(), type_c: Vec::new(), type_drop: Vec::new(),
         type_sum: Vec::new(), types: Vec::new(), map_keys: Vec::new(), diags: Vec::new(),
         param_defaults: HashMap::new(), field_defaults: HashMap::new(), type_methods: HashMap::new(), handle_methods: HashMap::new(),
-        type_params: Vec::new(), instances: Default::default(),
+        type_params: Vec::new(), instances: Default::default(), type_generics: Vec::new(),
     };
     let mut type_scopes = Vec::new();
     let mut ctor_scopes = Vec::new();
@@ -198,7 +198,10 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         }
         let templates: Vec<bool> = c.sigs.iter().map(|s| !s.generics.is_empty()).collect();
         let fns = match generic::instantiate(fns, &templates, std::mem::take(&mut c.instances)) {
-            Ok(fns) => fns,
+            Ok(mut fns) => {
+                generic::concrete_types(&mut fns, &mut c.types);
+                fns
+            }
             Err(i) => {
                 let (module, f) = declarations[i];
                 c.current_module = module;

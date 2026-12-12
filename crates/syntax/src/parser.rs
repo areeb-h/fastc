@@ -420,8 +420,9 @@ impl Parser {
     fn type_decl(&mut self) -> PResult<TypeDecl> {
         let start = self.bump().span; // type
         let (name, name_span) = self.ident("a type name")?;
+        let generics = self.type_params()?;
         if self.eat_sym(Sym::Eq) {
-            return self.sum_decl(start, name, name_span);
+            return self.sum_decl(start, name, name_span, generics);
         }
         if self.is_sym(Sym::LBrace) {
             let span = self.span();
@@ -430,12 +431,12 @@ impl Parser {
         self.expect_sym(Sym::LParen, "after the type name")?;
         let fields = self.params("field")?;
         let end = self.expect_sym(Sym::RParen, "to close the field list")?;
-        Ok(TypeDecl { name, name_span, body: TypeBody::Record(fields), span: start.to(end) })
+        Ok(TypeDecl { name, name_span, generics, body: TypeBody::Record(fields), span: start.to(end) })
     }
 
     /// After `type Name =`: `A(x: int) | B | C(…)`, which may continue on
     /// lines that start with `|`.
-    fn sum_decl(&mut self, start: Span, name: String, name_span: Span) -> PResult<TypeDecl> {
+    fn sum_decl(&mut self, start: Span, name: String, name_span: Span, generics: Vec<TypeParam>) -> PResult<TypeDecl> {
         self.skip_newlines();
         let mut variants = Vec::new();
         loop {
@@ -459,7 +460,7 @@ impl Parser {
                 break;
             }
         }
-        Ok(TypeDecl { name, name_span, body: TypeBody::Sum(variants), span: start.to(self.prev_span()) })
+        Ok(TypeDecl { name, name_span, generics, body: TypeBody::Sum(variants), span: start.to(self.prev_span()) })
     }
 
     fn type_expr(&mut self) -> PResult<TypeExpr> {
@@ -537,6 +538,21 @@ impl Parser {
         if self.is_sym(Sym::Lt) {
             let span = self.span();
             return self.error(span, "generic types use square brackets, and arrays are written `[T]`", "write `[int]` instead of `Array<int>`");
+        }
+        if self.eat_sym(Sym::LBracket) {
+            // `Page[int]`: a generic type with its type arguments.
+            let mut args = Vec::new();
+            while !self.is_sym(Sym::RBracket) {
+                args.push(self.type_expr()?);
+                if !self.eat_sym(Sym::Comma) {
+                    break;
+                }
+            }
+            let end = self.expect_sym(Sym::RBracket, "to close the type arguments")?;
+            if args.is_empty() {
+                return self.error(span.to(end), format!("`{name}[]` gives no type arguments"), format!("give one, like `{name}[int]`"));
+            }
+            return self.optional(TypeExpr::Applied(name, args, span.to(end)));
         }
         self.optional(TypeExpr::Name(name, span))
     }

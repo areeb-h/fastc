@@ -33,7 +33,7 @@ impl Checker<'_> {
             Ty::Int | Ty::Fixed(_) | Ty::Str | Ty::Bool | Ty::Error => None,
             Ty::Float => Some("a float can be NaN, which equals nothing, itself included".into()),
             Ty::Tuple(ts) => ts.iter().find_map(|t| self.key_problem(t)),
-            Ty::Record(r) => self.types[r.id].fields().iter().find_map(|(n, t)| self.key_problem(t).map(|why| format!("field `{n}` is {}, and {why}", t.name()))),
+            Ty::Record(r) if r.id < self.types.len() => self.fields_at(r, 0).iter().find_map(|(n, t)| self.key_problem(t).map(|why| format!("field `{n}` is {}, and {why}", t.name()))),
             Ty::Sum(_) => Some("sum types aren't hashed".into()),
             Ty::Opt(_) => Some("optionals aren't hashed".into()),
             Ty::Array(_) | Ty::Map(..) => Some("its contents can change".into()),

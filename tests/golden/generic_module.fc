@@ -1,0 +1,22 @@
+# Generic types and functions from another module: their methods, a
+# type reached through the module, and its variants.
+import modlib.stack.{Stack, Opt}
+import modlib.stack
+
+fn describe(o: Opt[int]) -> str {
+    match o {
+        Just(v) => "top {v}"
+        Nothing => "empty"
+    }
+}
+
+fn main() {
+    s: Stack[int] = Stack()
+    print(describe(s.peek()))
+    t = s.push(1).push(2)
+    print(describe(t.peek()), t.items)
+    q: stack.Stack[str] = stack.Stack(items: ["z"])
+    print(q.peek())
+    n: Opt[int] = stack.Nothing
+    print(describe(n))
+}

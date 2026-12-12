@@ -199,7 +199,10 @@ impl Checker<'_> {
             self.declare_as_error(cx, p);
             return HPat::Wild;
         }
-        let var = self.types[id].variants[tag].clone();
+        let mut var = self.types[id].variants[tag].clone();
+        if let Ty::Record(r) | Ty::Sum(r) = ty {
+            var.fields = self.fields_at(r, tag);
+        }
         // An entry without a field name makes the pattern positional (ADR 0055).
         if fields.iter().any(|f| f.name.is_empty()) {
             return self.positional_pattern(cx, p, name, tag, &var.fields, fields);
@@ -338,7 +341,7 @@ impl Checker<'_> {
 
     fn spec_tys(&self, tys: &[Ty], c: &Ctor) -> Vec<Ty> {
         let mut out = match (c, &tys[0]) {
-            (Ctor::Tag(t), Ty::Record(r) | Ty::Sum(r)) => self.types[r.id].variants[*t].fields.iter().map(|(_, t)| t.clone()).collect(),
+            (Ctor::Tag(t), Ty::Record(r) | Ty::Sum(r)) => self.fields_at(r, *t).into_iter().map(|(_, t)| t).collect(),
             (Ctor::Tag(0), Ty::Tuple(ts)) => ts.clone(),
             (Ctor::Some, Ty::Opt(inner)) => vec![(**inner).clone()],
             (Ctor::Member(k), Ty::Errs(members)) => vec![members[*k].clone()],

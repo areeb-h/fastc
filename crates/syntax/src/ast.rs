@@ -102,6 +102,8 @@ pub struct ExternConst {
 pub struct TypeDecl {
     pub name: String,
     pub name_span: Span,
+    /// `[T, U: Eq]` after the name (ADR 0058).
+    pub generics: Vec<TypeParam>,
     pub body: TypeBody,
     pub span: Span,
 }
@@ -169,6 +171,8 @@ pub struct Param {
 #[derive(Clone, Debug)]
 pub enum TypeExpr {
     Name(String, Span),
+    /// `Page[int]`: a generic type and its type arguments.
+    Applied(String, Vec<TypeExpr>, Span),
     Array(Box<TypeExpr>, Span),
     /// `T?`
     Opt(Box<TypeExpr>, Span),
@@ -185,7 +189,7 @@ pub enum TypeExpr {
 impl TypeExpr {
     pub fn span(&self) -> Span {
         match self {
-            TypeExpr::Name(_, s) | TypeExpr::Array(_, s) | TypeExpr::Opt(_, s) | TypeExpr::Tuple(_, s) | TypeExpr::Map(_, _, s) | TypeExpr::Fn(_, _, _, s) => *s,
+            TypeExpr::Name(_, s) | TypeExpr::Applied(_, _, s) | TypeExpr::Array(_, s) | TypeExpr::Opt(_, s) | TypeExpr::Tuple(_, s) | TypeExpr::Map(_, _, s) | TypeExpr::Fn(_, _, _, s) => *s,
         }
     }
 }

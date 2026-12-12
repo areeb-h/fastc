@@ -183,10 +183,10 @@ impl Checker<'_> {
             (None, _) => None,
         };
         let h = match handler {
-            Handler::Jump(s) => self.stmt(cx, s).map(HHandler::Jump),
+            Handler::Jump(s) => self.stmt(cx, s).map(|s| HHandler::Jump(Box::new(s))),
             Handler::Value(e) if leaves(e) => {
                 let p = self.expr(cx, e, None);
-                Some(HHandler::Jump(HStmt { kind: HStmtKind::Expr(p), line: self.line(e.span) }))
+                Some(HHandler::Jump(Box::new(HStmt { kind: HStmtKind::Expr(p), line: self.line(e.span) })))
             }
             Handler::Value(e) => {
                 let h = self.expr(cx, e, Some(&ok));

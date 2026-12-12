@@ -1,0 +1,45 @@
+# Generic types (ADR 0058): records and sum types with type parameters,
+# inferred when built, defaults that use them, nested and recursive
+# through arrays, and generic functions over them.
+type Page[T](items: [T] = [], next: int? = none)
+
+type Tree[T] = Leaf | Node(children: [Tree[T]], value: T)
+
+type Pair[A, B](first: A, second: B)
+
+type Keyed[K: Hash, V](key: K, value: V)
+
+type Shelf(pages: [Page[str]])
+
+fn size[T](t: Tree[T]) -> int {
+    match t {
+        Leaf => 0
+        Node(children, _) => 1 + children.map(c => size(c)).sum()
+    }
+}
+
+fn wrap[T](x: T) -> Page[T] = Page(items: [x])
+
+fn swap[A, B](p: Pair[A, B]) -> Pair[B, A] = Pair(first: p.second, second: p.first)
+
+fn main() {
+    p = Page(items: ["a", "b"])
+    print(p.items.count(), p.next catch -1)
+    q: Page[float] = Page(next: 3)
+    print(q.items.count(), q.next catch -1)
+    t = Node(children: [Node(children: [], value: 2), Leaf], value: 1)
+    e: Tree[str] = Leaf
+    print(size(t), size(e))
+    pr = Pair(first: 1, second: "x")
+    print(pr, swap(pr))
+    match pr {
+        Pair(n, s) => print(n + 1, s)
+    }
+    print(wrap(4.5).items[0], wrap("w"))
+    k = Keyed(key: "id", value: [1, 2])
+    print(k.key, k.value.count(), k with (value: [3]))
+    shelf = Shelf(pages: [p, Page(items: ["c"])])
+    print(shelf.pages.map(pg => pg.items.count()).sum())
+    nested = Pair(first: Pair(first: 1, second: 2), second: "n")
+    print(nested.first.second, nested == Pair(...nested, second: "n"))
+}

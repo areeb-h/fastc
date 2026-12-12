@@ -39,19 +39,24 @@ pub(crate) fn unify(pattern: &Ty, ty: &Ty, binding: &mut [Option<Ty>]) -> bool {
         (Ty::Tuple(xs), Ty::Tuple(ys)) => xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| unify(x, y, binding)),
         (Ty::Fn(ps, r), Ty::Fn(qs, r2)) => ps.len() == qs.len() && ps.iter().zip(qs).all(|(p, q)| unify(p, q, binding)) && unify(r, r2, binding),
         (Ty::Fail(ok, es), Ty::Fail(ok2, es2)) => es == es2 && unify(ok, ok2, binding),
+        (Ty::Record(a), Ty::Record(b)) | (Ty::Sum(a), Ty::Sum(b)) if a.id == b.id && !a.args.is_empty() =>
+            a.args.len() == b.args.len() && a.args.iter().zip(&b.args).all(|(x, y)| unify(x, y, binding)),
         (a, b) => a == b,
     }
 }
 
-/// Whether `t` mentions a type parameter.
-pub(crate) fn has_param(t: &Ty) -> bool {
-    match t {
-        Ty::Param(_) => true,
-        Ty::Array(x) | Ty::Opt(x) => has_param(x),
-        Ty::Map(k, v) => has_param(k) || has_param(v),
-        Ty::Tuple(ts) | Ty::Errs(ts) => ts.iter().any(has_param),
-        Ty::Fn(ps, r) => ps.iter().any(has_param) || has_param(r),
-        Ty::Fail(ok, es) => has_param(ok) || es.iter().any(has_param),
+/// Whether `pattern` mentions a type parameter that `binding` leaves
+/// unbound. Asked of the declared type, before substituting: after, a
+/// generic caller's own type parameters would look unbound too.
+pub(crate) fn unbound(pattern: &Ty, binding: &[Option<Ty>]) -> bool {
+    match pattern {
+        Ty::Param(p) => binding.get(p.index).is_some_and(Option::is_none),
+        Ty::Array(x) | Ty::Opt(x) => unbound(x, binding),
+        Ty::Map(k, v) => unbound(k, binding) || unbound(v, binding),
+        Ty::Tuple(ts) | Ty::Errs(ts) => ts.iter().any(|t| unbound(t, binding)),
+        Ty::Fn(ps, r) => ps.iter().any(|t| unbound(t, binding)) || unbound(r, binding),
+        Ty::Fail(ok, es) => unbound(ok, binding) || es.iter().any(|t| unbound(t, binding)),
+        Ty::Record(r) | Ty::Sum(r) => r.args.iter().any(|t| unbound(t, binding)),
         _ => false,
     }
 }
@@ -69,6 +74,13 @@ pub(crate) fn subst(t: &Ty, binding: &[Option<Ty>]) -> Ty {
         Ty::Errs(ts) => Ty::Errs(ts.iter().map(s).collect()),
         Ty::Fn(ps, r) => Ty::Fn(ps.iter().map(s).collect(), Box::new(s(r))),
         Ty::Fail(ok, es) => Ty::Fail(Box::new(s(ok)), es.iter().map(s).collect()),
+        Ty::Record(r) | Ty::Sum(r) if !r.args.is_empty() => {
+            // Substituting only adds parts, so a type that dropped still does.
+            let args: Vec<Ty> = r.args.iter().map(s).collect();
+            let drop = r.drop || args.iter().any(Ty::needs_drop);
+            let r = TyRef { args, drop, ..r.clone() };
+            if matches!(t, Ty::Sum(_)) { Ty::Sum(r) } else { Ty::Record(r) }
+        }
         other => other.clone(),
     }
 }
@@ -179,4 +191,91 @@ fn copy_of(template: &HFn, args: &[Ty], n: usize, base: usize, instances: &mut I
         }
     });
     f
+}
+
+/// Replaces each generic type with its type arguments, like `Page[int]`,
+/// by a compiled copy of the type, added to `types` the first time it's
+/// used. Templates stay as they are, marked, and are never compiled.
+pub(crate) fn concrete_types(fns: &mut [HFn], types: &mut Vec<HType>) {
+    let mut c = Concrete { types, ids: HashMap::new() };
+    for id in 0..c.types.len() {
+        if c.types[id].template {
+            continue;
+        }
+        for tag in 0..c.types[id].variants.len() {
+            for fi in 0..c.types[id].variants[tag].fields.len() {
+                let t = c.ty(&c.types[id].variants[tag].fields[fi].1.clone());
+                c.types[id].variants[tag].fields[fi].1 = t;
+            }
+        }
+    }
+    for f in fns.iter_mut() {
+        for l in &mut f.locals {
+            l.ty = c.ty(&l.ty);
+        }
+        f.ret = c.ty(&f.ret);
+        if let Some(errs) = &mut f.errs {
+            errs.iter_mut().for_each(|e| *e = c.ty(e));
+        }
+        walk_block(&mut f.body, &mut |node| {
+            if let NodeMut::Expr(e) = node {
+                e.ty = c.ty(&e.ty);
+            }
+        });
+    }
+}
+
+struct Concrete<'a> {
+    types: &'a mut Vec<HType>,
+    ids: HashMap<(usize, Vec<Ty>), usize>,
+}
+
+impl Concrete<'_> {
+    fn ty(&mut self, t: &Ty) -> Ty {
+        let mut s = |t: &Ty| self.ty(t);
+        match t {
+            Ty::Record(r) | Ty::Sum(r) if !r.args.is_empty() => {
+                let args: Vec<Ty> = r.args.iter().map(&mut s).collect();
+                let id = self.instance(r.id, args);
+                let h = &self.types[id];
+                let r = TyRef { id, name: h.name.clone(), c: h.c.clone(), drop: h.drop, args: Vec::new() };
+                if h.sum { Ty::Sum(r) } else { Ty::Record(r) }
+            }
+            Ty::Array(x) => Ty::Array(Box::new(s(x))),
+            Ty::Opt(x) => Ty::Opt(Box::new(s(x))),
+            Ty::Map(k, v) => Ty::Map(Box::new(s(k)), Box::new(s(v))),
+            Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(s).collect()),
+            Ty::Errs(ts) => Ty::Errs(ts.iter().map(s).collect()),
+            Ty::Fn(ps, r) => Ty::Fn(ps.iter().map(&mut s).collect(), Box::new(s(r))),
+            Ty::Fail(ok, es) => Ty::Fail(Box::new(s(ok)), es.iter().map(s).collect()),
+            other => other.clone(),
+        }
+    }
+
+    /// The copy of type `template` for `args`, which hold no generic types.
+    /// It's recorded before its fields are built, so a field can hold it.
+    fn instance(&mut self, template: usize, args: Vec<Ty>) -> usize {
+        let key = (template, args);
+        if let Some(&id) = self.ids.get(&key) {
+            return id;
+        }
+        let id = self.types.len();
+        let t = self.types[template].clone();
+        let args = key.1.clone();
+        // Printed as it's built, `Page(items: …)`; the C name tells copies apart.
+        let name = t.name.clone();
+        let drop = t.drop || args.iter().any(Ty::needs_drop);
+        let c = format!("{}__t{id}", t.c);
+        self.types.push(HType { name, c: c.clone(), sum: t.sum, variants: Vec::new(), drop, opaque: false, template: false });
+        self.ids.insert(key, id);
+        let binding: Vec<Option<Ty>> = args.into_iter().map(Some).collect();
+        let variants = t.variants.iter().map(|v| HVariant {
+            name: v.name.clone(),
+            // Variant names are C symbols, so each copy needs its own.
+            c: format!("{c}_{}", v.c),
+            fields: v.fields.iter().map(|(n, ty)| (n.clone(), self.ty(&subst(ty, &binding)))).collect(),
+        }).collect();
+        self.types[id].variants = variants;
+        id
+    }
 }

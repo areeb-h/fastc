@@ -3,7 +3,7 @@
 //! resolved and checked there and can't read other parameters. Callers
 //! that leave the argument out call it.
 
-use crate::ast::{FnBody, FnDecl, Param, TypeBody, TypeDecl};
+use crate::ast::{FnBody, FnDecl, Param, TypeBody, TypeDecl, TypeParam};
 
 const PREFIX: &str = "__default_";
 
@@ -20,22 +20,23 @@ pub fn is_default_function(name: &str) -> bool {
 pub(crate) fn functions(fns: &[FnDecl], types: &[TypeDecl]) -> Vec<FnDecl> {
     let mut out = Vec::new();
     for f in fns {
-        add(&mut out, &f.name, &f.params);
+        add(&mut out, &f.name, &f.params, &[]);
     }
     for t in types {
+        // A generic type's defaults take its type parameters (ADR 0058).
         match &t.body {
-            TypeBody::Record(fields) => add(&mut out, &t.name, fields),
-            TypeBody::Sum(variants) => variants.iter().for_each(|v| add(&mut out, &v.name, &v.fields)),
+            TypeBody::Record(fields) => add(&mut out, &t.name, fields, &t.generics),
+            TypeBody::Sum(variants) => variants.iter().for_each(|v| add(&mut out, &v.name, &v.fields, &t.generics)),
         }
     }
     out
 }
 
-fn add(out: &mut Vec<FnDecl>, owner: &str, params: &[Param]) {
+fn add(out: &mut Vec<FnDecl>, owner: &str, params: &[Param], generics: &[TypeParam]) {
     for (i, p) in params.iter().enumerate() {
         let Some(value) = &p.default else { continue };
         out.push(FnDecl {
-            generics: Vec::new(),
+            generics: generics.to_vec(),
             synchronous: false,
             asynchronous: false,
             name: default_function(owner, i),

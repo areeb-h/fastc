@@ -7,10 +7,10 @@ impl Checker<'_> {
     pub(crate) fn call(&mut self, cx: &mut FnCx, name: &str, name_span: Span, args: &[ast::Arg], span: Span, expected: Option<&Ty>) -> (HExprKind, Ty) {
         let err = (HExprKind::Int(0), Ty::Error);
         if let Some(&(id, tag)) = self.ctors.get(name) {
-            return self.construct(cx, id, tag, args, span);
+            return self.construct(cx, id, tag, args, span, expected);
         }
         if name.contains('.') {
-            return self.qualified_construct(cx, name, name_span, args, span);
+            return self.qualified_construct(cx, name, name_span, args, span, expected);
         }
         if let (false, Some(help)) = (self.fn_index.contains_key(name), self.ctor_elsewhere_help(name)) {
             for a in args {

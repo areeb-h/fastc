@@ -87,20 +87,20 @@ impl Checker<'_> {
         let sources: Vec<&Expr> = args.iter().copied().chain(named.iter().map(|a| a.value)).collect();
         let slot_of: Vec<usize> = (0..sources.len())
             .map(|k| slots.iter().position(|s| *s == Some(k)).expect("every argument has a slot")).collect();
-        let mut checked = Vec::new();
-        for (k, a) in sources.iter().enumerate() {
+        let mut checked: Vec<Option<HExpr>> = vec![None; sources.len()];
+        for k in check_order(&sources, !generics.is_empty()) {
+            let a = sources[k];
             let j = slot_of[k];
             let (pname, pty) = &params[j];
             let what = if k < args.len() { format!("argument {} of `{name}`", j + 1) } else { format!("argument `{pname}` of `{name}`") };
-            let mut want = generic::subst(pty, &binding);
-            if generic::has_param(&want) && !expected_used {
+            if generic::unbound(pty, &binding) && !expected_used {
                 // The result's expected type can say what an argument can't.
                 expected_used = true;
                 self.bind_expected(idx, given.expected.as_ref(), &mut binding);
-                want = generic::subst(pty, &binding);
             }
-            if !generic::has_param(&want) {
-                checked.push(Some(self.arg_for(cx, a, &want, || what.clone())));
+            if !generic::unbound(pty, &binding) {
+                let want = generic::subst(pty, &binding);
+                checked[k] = Some(self.arg_for(cx, a, &want, || what.clone()));
                 continue;
             }
             let v = self.expr(cx, a, None);
@@ -110,7 +110,7 @@ impl Checker<'_> {
                 ok = false;
             }
             let want = generic::subst(pty, &binding);
-            checked.push(Some(self.fit(v, &want, a.span, || what.clone())));
+            checked[k] = Some(self.fit(v, &want, a.span, || what.clone()));
         }
         if !expected_used {
             self.bind_expected(idx, given.expected.as_ref(), &mut binding);
@@ -214,9 +214,17 @@ impl Checker<'_> {
     }
 
     /// The default for field `fi` of a constructor, as a call.
-    pub(crate) fn field_default(&self, id: usize, tag: usize, fi: usize, ty: &Ty) -> Option<HExpr> {
+    /// The default of a generic type's field is a copy for the value's type
+    /// arguments, `args`.
+    pub(crate) fn field_default(&mut self, id: usize, tag: usize, fi: usize, ty: &Ty, args: &[Ty]) -> Option<HExpr> {
         let &d = self.field_defaults.get(&(id, tag, fi))?;
-        Some(HExpr { kind: HExprKind::Call(d, Vec::new()), ty: ty.clone() })
+        let target = if self.sigs[d].generics.is_empty() {
+            d
+        } else {
+            let base = self.sigs.len();
+            self.instances.id(base, d, args.to_vec())
+        };
+        Some(HExpr { kind: HExprKind::Call(target, Vec::new()), ty: ty.clone() })
     }
 
     /// Links each parameter and field with a default to its hidden function,
@@ -264,6 +272,7 @@ pub(crate) fn lacks(t: &Ty, bits: u8) -> bool {
         Ty::Array(x) | Ty::Opt(x) => lacks(x, bits),
         Ty::Map(k, v) => lacks(k, bits) || lacks(v, bits),
         Ty::Tuple(ts) => ts.iter().any(|t| lacks(t, bits)),
+        Ty::Record(r) | Ty::Sum(r) => r.args.iter().any(|t| lacks(t, bits)),
         _ => false,
     }
 }
@@ -279,4 +288,23 @@ pub(crate) fn bound_help(missing: u8) -> &'static str {
     } else {
         "`nothing` can't be shown"
     }
+}
+
+/// The order to check arguments in: as written, except that values only
+/// the expected type can type, like `[]`, `none` and `Leaf`, wait until
+/// the others have said what the type parameters are. These values are
+/// pure, so checking them later changes nothing when the program runs.
+pub(crate) fn check_order(values: &[&Expr], generic: bool) -> Vec<usize> {
+    if !generic {
+        return (0..values.len()).collect();
+    }
+    let outside = |e: &Expr| match &e.kind {
+        ExprKind::Array(items) => items.is_empty(),
+        ExprKind::Map(entries) => entries.is_empty(),
+        ExprKind::None => true,
+        ExprKind::Name(n) => n.starts_with(|c: char| c.is_ascii_uppercase()),
+        _ => false,
+    };
+    let (late, early): (Vec<usize>, Vec<usize>) = (0..values.len()).partition(|&k| outside(values[k]));
+    early.into_iter().chain(late).collect()
 }

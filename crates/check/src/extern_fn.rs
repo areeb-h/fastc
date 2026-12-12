@@ -54,7 +54,7 @@ impl Checker<'_> {
 
     pub(crate) fn handle_ty(&self, id: usize) -> Ty {
         let h = &self.handles[id];
-        Ty::Handle(TyRef { id, name: h.name.clone(), c: h.c.clone(), drop: true })
+        Ty::Handle(TyRef { id, name: h.name.clone(), c: h.c.clone(), drop: true, args: Vec::new() })
     }
 
     /// Register the C functions and constants `prog` declares, in the
@@ -279,7 +279,7 @@ impl Checker<'_> {
             Ty::Tuple(ts) => ts.iter().any(|t| self.holds(t, is, seen)),
             Ty::Record(r) | Ty::Sum(r) if !seen.contains(&r.id) => {
                 seen.push(r.id);
-                self.types.get(r.id).is_some_and(|ty| ty.variants.iter().flat_map(|v| &v.fields).any(|(_, t)| self.holds(t, is, seen)))
+                self.types.get(r.id).is_some_and(|ty| (0..ty.variants.len()).flat_map(|tag| self.fields_at(r, tag)).any(|(_, t)| self.holds(&t, is, seen)))
             }
             _ => false,
         }

@@ -100,6 +100,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         type_methods: HashMap::new(),
         type_params: Vec::new(),
         instances: generic::Instances::default(),
+        type_generics: Vec::new(),
         handle_methods: HashMap::new(),
         diags: Vec::new(),
     };
@@ -166,7 +167,10 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
     let fns = if c.diags.is_empty() {
         let templates: Vec<bool> = c.sigs.iter().map(|s| !s.generics.is_empty()).collect();
         match generic::instantiate(fns, &templates, std::mem::take(&mut c.instances)) {
-            Ok(fns) => fns,
+            Ok(mut fns) => {
+                generic::concrete_types(&mut fns, &mut c.types);
+                fns
+            }
             Err(i) => {
                 let f = &prog.fns[i];
                 c.err(f.name_span, format!("copying `{}` never ends: each copy needs a new type", f.name), "call it with the same type parameters it was given");
@@ -263,6 +267,8 @@ struct Checker<'a> {
     type_params: Vec<TyParam>,
     /// Calls to generic functions, each a reserved function number.
     instances: generic::Instances,
+    /// Each type's type parameters; none for a type that isn't generic.
+    type_generics: Vec<Vec<TyParam>>,
     handle_methods: HashMap<usize, HashMap<String, usize>>,
     diags: Vec<Diagnostic>,
 }
@@ -369,7 +375,8 @@ impl<'a> Checker<'a> {
         };
         self.type_params.clear();
         for (p, decl) in generics.iter().zip(&f.generics) {
-            if !params.iter().any(|(_, t)| mentions(t, p.index)) {
+            // A generic type's default is given its type's arguments.
+            if !params.iter().any(|(_, t)| mentions(t, p.index)) && !fastc_syntax::defaults::is_default_function(&f.name) {
                 self.err(decl.span, format!("`{}` isn't used by `{}`'s parameters", p.name, f.name),
                     "a type parameter is found from the arguments, so one of them must use it");
             }
@@ -431,8 +438,9 @@ impl<'a> Checker<'a> {
                 }
                 t => Ty::Opt(Box::new(t)),
             },
+            TypeExpr::Applied(name, args, span) => self.applied_type(name, args, *span),
             TypeExpr::Name(name, span) if name.contains('.') => match self.type_id_of(name) {
-                Some(id) => self.user_ty(id),
+                Some(id) => self.bare_user_ty(id, *span),
                 None => {
                     self.qualified_type_error(name, *span);
                     Ty::Error
@@ -446,7 +454,7 @@ impl<'a> Checker<'a> {
                 "bool" => Ty::Bool,
                 "str" => Ty::Str,
                 other if Fixed::ALL.iter().any(|f| f.name() == other) => Ty::Fixed(*Fixed::ALL.iter().find(|f| f.name() == other).unwrap()),
-                other if self.type_ids.contains_key(other) => self.user_ty(self.type_ids[other]),
+                other if self.type_ids.contains_key(other) => self.bare_user_ty(self.type_ids[other], *span),
                 other if self.handle_id(other).is_some() => self.handle_ty(self.handle_id(other).unwrap_or_default()),
                 other => {
                     let help = match other {
@@ -604,6 +612,7 @@ fn mentions(t: &Ty, index: usize) -> bool {
         Ty::Tuple(ts) | Ty::Errs(ts) => ts.iter().any(|t| mentions(t, index)),
         Ty::Fn(ps, r) => ps.iter().any(|t| mentions(t, index)) || mentions(r, index),
         Ty::Fail(ok, es) => mentions(ok, index) || es.iter().any(|t| mentions(t, index)),
+        Ty::Record(r) | Ty::Sum(r) => r.args.iter().any(|t| mentions(t, index)),
         _ => false,
     }
 }

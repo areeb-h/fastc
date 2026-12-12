@@ -24,11 +24,11 @@ impl Checker<'_> {
     }
 
     /// `module.Ctor(…)`: a constructor of a type the module exports.
-    pub(crate) fn qualified_construct(&mut self, cx: &mut FnCx, name: &str, name_span: Span, args: &[ast::Arg], span: Span) -> (HExprKind, Ty) {
+    pub(crate) fn qualified_construct(&mut self, cx: &mut FnCx, name: &str, name_span: Span, args: &[ast::Arg], span: Span, expected: Option<&Ty>) -> (HExprKind, Ty) {
         let (alias, ctor) = name.split_once('.').expect("a qualified name");
         let found = self.modules.get(alias).map(|scope| scope.ctors.get(ctor).copied());
         match found {
-            Some(Some((id, tag))) => self.construct(cx, id, tag, args, span),
+            Some(Some((id, tag))) => self.construct(cx, id, tag, args, span, expected),
             missing => {
                 for a in args {
                     self.expr(cx, &a.value, None);
@@ -46,7 +46,7 @@ impl Checker<'_> {
 
     /// `module.x` used as a value: a variant without fields, like `shapes.Dot`.
     /// None when `alias` isn't an imported module (or is shadowed by a local).
-    pub(crate) fn qualified_value(&mut self, cx: &FnCx, alias: &str, name: &str, span: Span) -> Option<(HExprKind, Ty)> {
+    pub(crate) fn qualified_value(&mut self, cx: &FnCx, alias: &str, name: &str, span: Span, expected: Option<&Ty>) -> Option<(HExprKind, Ty)> {
         if self.lookup(cx, alias).is_some() {
             return None;
         }
@@ -55,7 +55,11 @@ impl Checker<'_> {
         if let Some(&(id, tag)) = scope.ctors.get(name) {
             let var = &self.types[id].variants[tag];
             if self.types[id].sum && var.fields.is_empty() {
-                return Some((HExprKind::Variant { tag, fields: Vec::new() }, self.user_ty(id)));
+                let binding = self.expected_args(id, expected);
+                return Some(match self.constructed_ty(id, name, &binding, span) {
+                    Some((ty, _)) => (HExprKind::Variant { tag, fields: Vec::new() }, ty),
+                    None => err,
+                });
             }
             let example = var.fields.iter().map(|(n, _)| format!("{n}: …")).collect::<Vec<_>>().join(", ");
             self.err(span, format!("`{alias}.{name}` needs its fields"), format!("write `{alias}.{name}({example})`"));

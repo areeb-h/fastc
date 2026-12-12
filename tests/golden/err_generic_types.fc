@@ -1,0 +1,29 @@
+type Point(x: int, y: int)
+
+type Box[T](value: T)
+
+type Keyed[K: Hash](key: K)
+
+type Tree[T] = Leaf | Node(value: T)
+
+type Ghost[T](n: int)
+
+type Pair[A](first: A, second: A)
+
+fn bare(b: Box) -> int = 0
+
+fn extra(b: Box[int, str]) -> int = 0
+
+fn plain(p: Point[int]) -> int = 0
+
+fn unhashed(k: Keyed[float]) -> int = 0
+
+fn show[T](b: Box[T]) -> str = "{b.value}"
+
+fn main() {
+    print(Leaf)
+    print(Keyed(key: 1.5))
+    print(Pair(first: 1, second: "a"))
+    b: Box[int] = Box(value: "s")
+    print(b)
+}

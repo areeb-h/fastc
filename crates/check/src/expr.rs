@@ -118,7 +118,7 @@ impl Checker<'_> {
                     (HExprKind::Local(id), cx.locals[id].ty.clone())
                 }
                 None => {
-                    if let Some(found) = self.bare_ctor(name, e.span) {
+                    if let Some(found) = self.bare_ctor(name, e.span, expected) {
                         return HExpr { kind: found.0, ty: found.1 };
                     }
                     if let Some(&idx) = self.extern_index.get(name.as_str()).filter(|&&i| self.externs[i].konst) {
@@ -230,7 +230,7 @@ impl Checker<'_> {
                 (HExprKind::Int(0), Ty::Error)
             }
             ExprKind::Call { name, name_span, args } => self.call(cx, name, *name_span, args, e.span, expected),
-            ExprKind::Field { base, name, name_span } => self.field(cx, base, name, *name_span),
+            ExprKind::Field { base, name, name_span } => self.field(cx, base, name, *name_span, expected),
             ExprKind::With { base, fields } => self.with_fields(cx, base, fields, expected),
             ExprKind::Method { recv, name, name_span, args, named } => self.method(cx, recv, (name, *name_span), (args, named), e.span, expected),
             ExprKind::Index(base, idx) => {

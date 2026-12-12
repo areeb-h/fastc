@@ -25,7 +25,7 @@ fn first[T](xs: [T]) -> T? = if xs.count() == 0 then none else xs[0]
 
 type Page[T](items: [T], next: int? = none)
 
-type Tree[T] = Leaf | Node(left: Tree[T], value: T, right: Tree[T])
+type Tree[T] = Leaf | Node(children: [Tree[T]], value: T)
 
 fn retry[T, E](times: int, attempt: fn() -> T fails E) -> T fails E { … }
 ```
@@ -139,8 +139,29 @@ Slice 1, implemented 2026-12-12, experimental (`generic_functions` in
 - Goldens `generics`, `err_generics`, `err_generic_recursion`; the
   module round trip runs `generics` through an imported module.
 
-Not yet: generic types, declared interfaces, explicit type arguments
-(`f[int](…)`), type parameters standing for error sets, and `Data`.
+Slice 2, implemented 2026-12-12, experimental (`generic_types`):
+
+- Records and sum types take type parameters: `type Page[T](items:
+  [T] = [])`, `type Tree[T] = Leaf | Node(children: [Tree[T]], value:
+  T)`. Each parameter must appear in a field. A type that contains
+  itself by value is still refused, so `Tree` holds its children in an
+  array; the example in section 1 was corrected to match.
+- `Page[int]` in a type checks the number of arguments and their
+  constraints; a generic type named without arguments is an error.
+- A constructor infers the arguments from the expected type, a spread
+  and the fields; `[]`, `{}`, `none` and fieldless variants are checked
+  after the other arguments so those can say what the parameters are.
+  A fieldless variant like `Leaf` takes them from the expected type.
+- Defaults of a generic type's fields are generic hidden functions,
+  copied for the value's type arguments.
+- After checking, each generic type used with concrete arguments gets a
+  compiled copy; templates are never compiled. Copies print as they are
+  built, `Page(items: […])`.
+- Goldens `generic_types`, `err_generic_types`, `generic_module` (with
+  `tests/golden/modlib/stack.fc`).
+
+Not yet: declared interfaces, explicit type arguments (`f[int](…)`,
+`Page[int](…)`), type parameters standing for error sets, and `Data`.
 
 ## Consequences
 

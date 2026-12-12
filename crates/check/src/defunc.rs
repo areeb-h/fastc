@@ -35,7 +35,7 @@ struct FnType {
 pub(crate) fn run(prog: &mut HProgram) -> Result<(), Vec<Refused>> {
     let live: Vec<usize> = (0..prog.fns.len()).filter(|&i| !prog.fns[i].is_generic()).collect();
     let mut found: Vec<Ty> = Vec::new();
-    for t in &prog.types {
+    for t in prog.types.iter().filter(|t| !t.template) {
         for (_, ty) in t.variants.iter().flat_map(|v| &v.fields) {
             collect(ty, &mut found);
         }
@@ -61,7 +61,7 @@ pub(crate) fn run(prog: &mut HProgram) -> Result<(), Vec<Refused>> {
     let first_fn = prog.fns.len();
     let index: HashMap<Ty, usize> = found.iter().enumerate().map(|(k, t)| (t.clone(), k)).collect();
     let refs: Vec<TyRef> = found.iter().enumerate()
-        .map(|(k, t)| TyRef { id: first_type + k, name: t.name(), c: format!("fcfn{k}"), drop: true })
+        .map(|(k, t)| TyRef { id: first_type + k, name: t.name(), c: format!("fcfn{k}"), drop: true, args: Vec::new() })
         .collect();
     // Lowercase type names can't meet a user type's, which start uppercase.
     // A function's can, so the dispatch functions take a prefix no
@@ -115,7 +115,7 @@ pub(crate) fn run(prog: &mut HProgram) -> Result<(), Vec<Refused>> {
         prog.fns.push(dispatch(&format!("{prefix}_call{k}"), t));
     }
     let lower_ty = |t: &Ty| lower(t, &index, &refs);
-    for t in &mut prog.types {
+    for t in prog.types.iter_mut().filter(|t| !t.template) {
         for (_, ty) in t.variants.iter_mut().flat_map(|v| &mut v.fields) {
             *ty = lower_ty(ty);
         }
@@ -223,7 +223,7 @@ fn sum_type(k: usize, t: &FnType) -> HType {
     if variants.is_empty() {
         variants.push(HVariant { name: name.clone(), c: format!("fcfn{k}_unused"), fields: Vec::new() });
     }
-    HType { name, c: format!("fcfn{k}"), sum: true, variants, drop: true, opaque: true }
+    HType { name, c: format!("fcfn{k}"), sum: true, variants, drop: true, opaque: true, template: false }
 }
 
 /// Whether `f` is a dispatch function: its first parameter is a lowered

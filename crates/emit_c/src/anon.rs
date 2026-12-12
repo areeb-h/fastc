@@ -160,7 +160,7 @@ impl Gen<'_> {
             // Builtins can introduce the prelude error implicitly.
             if !prog.types.is_empty() { required.insert(0); }
         } else {
-            required.extend(0..prog.types.len());
+            required.extend((0..prog.types.len()).filter(|&i| !prog.types[i].template));
         }
         let mut ids: Vec<_> = required.into_iter().collect();
         if self.anon.borrow().canonical {

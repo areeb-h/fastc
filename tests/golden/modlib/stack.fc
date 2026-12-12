@@ -1,0 +1,16 @@
+export type Stack[T](items: [T] = [])
+
+export type Opt[T] = Nothing | Just(value: T)
+
+export fn push[T](s: Stack[T], x: T) -> Stack[T] {
+    mut items = s.items
+    items.push(x)
+    Stack(items: items)
+}
+
+export fn peek[T](s: Stack[T]) -> Opt[T] {
+    if s.items.count() == 0 {
+        return Nothing
+    }
+    Just(value: s.items[s.items.count() - 1])
+}

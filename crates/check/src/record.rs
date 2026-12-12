@@ -8,10 +8,10 @@ impl Checker<'_> {
     // ------------------------------------------------------------ construction
 
     /// `Point(x: 1.0, y: 2.0)`, `Point(...p, y: 5.0)`, or a variant like
-    /// `Circle(r: 1.0)`.
-    pub(crate) fn construct(&mut self, cx: &mut FnCx, id: usize, tag: usize, args: &[ast::Arg], span: Span) -> (HExprKind, Ty) {
+    /// `Circle(r: 1.0)`. A generic type's arguments come from the expected
+    /// type, a spread, and the fields, in that order (ADR 0058).
+    pub(crate) fn construct(&mut self, cx: &mut FnCx, id: usize, tag: usize, args: &[ast::Arg], span: Span, expected: Option<&Ty>) -> (HExprKind, Ty) {
         let err = (HExprKind::Int(0), Ty::Error);
-        let ty = self.user_ty(id);
         let sum = self.types[id].sum;
         let var = self.types[id].variants[tag].clone();
         let name = var.name.clone();
@@ -22,6 +22,7 @@ impl Checker<'_> {
             self.err(span, format!("`{name}` has no fields"), format!("write `{name}` without parentheses"));
             return err;
         }
+        let mut binding = self.expected_args(id, expected);
         // Positional construction uses declaration order and the same typed HIR
         // as named construction. Mixing modes would obscure field identity.
         if args.iter().any(|a| a.label.is_none() && !a.spread) {
@@ -35,12 +36,18 @@ impl Checker<'_> {
                 self.err(span, format!("{name} expects {} fields, found {}", var.fields.len(), args.len()), "supply every field in declaration order");
                 return err;
             }
-            let mut fields: Vec<(usize, HExpr)> = args.iter().zip(&var.fields).enumerate().map(|(i, (a, (label, fty)))| {
-                let v = self.expr(cx, &a.value, Some(fty));
-                (i, self.fit(v, fty, a.value.span, || format!("field `{label}` of {name}")))
-            }).collect();
+            let mut fields = Vec::new();
+            let values: Vec<&Expr> = args.iter().map(|a| &a.value).collect();
+            for i in crate::args::check_order(&values, !binding.is_empty()) {
+                let (label, fty) = &var.fields[i];
+                let v = self.field_value(cx, values[i], fty, &mut binding, || format!("field `{label}` of {name}"));
+                fields.push((i, v));
+            }
+            fields.sort_by_key(|(i, _)| *i);
+            let Some((ty, targs)) = self.constructed_ty(id, &name, &binding, span) else { return err };
             for (fi, (_, fty)) in var.fields.iter().enumerate().skip(args.len()) {
-                fields.push((fi, self.field_default(id, tag, fi, fty).expect("checked above")));
+                let fty = generic::subst(fty, &binding);
+                fields.push((fi, self.field_default(id, tag, fi, &fty, &targs).expect("checked above")));
             }
             return if sum {
                 (HExprKind::Variant { tag, fields }, ty)
@@ -53,16 +60,24 @@ impl Checker<'_> {
         let mut fields = Vec::new();
         let mut ok = true;
         let mut unnamed = false; // reported once per call
-        for (k, a) in args.iter().enumerate() {
+        let values: Vec<&Expr> = args.iter().map(|a| &a.value).collect();
+        let order = crate::args::check_order(&values, !binding.is_empty());
+        for &k in &order {
+            let a = &args[k];
             if a.spread {
                 if sum {
                     self.expr(cx, &a.value, None);
-                    self.err(a.value.span, "`...` copies the fields of a record", format!("`{name}` is a variant of {}: list its fields", ty.name()));
+                    self.err(a.value.span, "`...` copies the fields of a record", format!("`{name}` is a variant of {}: list its fields", self.type_names[id]));
                     ok = false;
                     continue;
                 }
-                let v = self.expr(cx, &a.value, Some(&ty));
-                self.expect_ty(&v.ty, &ty, a.value.span, || format!("`...` copies the fields of another {name}"));
+                let pattern = self.own_ty(id);
+                let known = (!binding.iter().any(Option::is_none)).then(|| generic::subst(&pattern, &binding));
+                let v = self.expr(cx, &a.value, known.as_ref());
+                if !generic::unify(&pattern, &v.ty, &mut binding) {
+                    let want = known.unwrap_or(pattern);
+                    self.expect_ty(&v.ty, &want, a.value.span, || format!("`...` copies the fields of another {name}"));
+                }
                 if k != 0 {
                     self.err(a.value.span, "`...` must come first", format!("write `{name}(...value, field: …)`"));
                     ok = false;
@@ -90,8 +105,7 @@ impl Checker<'_> {
                 continue;
             };
             let fty = var.fields[fi].1.clone();
-            let v = self.expr(cx, &a.value, Some(&fty));
-            let v = self.fit(v, &fty, a.value.span, || format!("field `{label}` of {name}"));
+            let v = self.field_value(cx, &a.value, &fty, &mut binding, || format!("field `{label}` of {name}"));
             if given[fi] {
                 self.err(*lspan, format!("field `{label}` is given twice"), "remove one of them");
                 ok = false;
@@ -99,16 +113,13 @@ impl Checker<'_> {
             given[fi] = true;
             fields.push((fi, v));
         }
-        if spread.is_none() {
-            for (fi, (_, fty)) in var.fields.iter().enumerate() {
-                if let Some(d) = self.field_default(id, tag, fi, fty).filter(|_| !given[fi]) {
-                    given[fi] = true;
-                    fields.push((fi, d));
-                }
-            }
-        }
-        let missing: Vec<&str> = var.fields.iter().zip(&given).filter(|(_, &g)| !g).map(|((n, _), _)| n.as_str()).collect();
-        if spread.is_none() && !missing.is_empty() && ok {
+        // Back in the order written, which is the order they run in.
+        let written: Vec<usize> = args.iter().filter_map(|a| a.label.as_ref()).filter_map(|(l, _)| var.fields.iter().position(|(n, _)| n == l)).collect();
+        fields.sort_by_key(|(fi, _)| written.iter().position(|w| w == fi));
+        let missing: Vec<&str> = var.fields.iter().enumerate()
+            .filter(|&(fi, _)| !given[fi] && spread.is_none() && !self.field_defaults.contains_key(&(id, tag, fi)))
+            .map(|(_, (n, _))| n.as_str()).collect();
+        if !missing.is_empty() && ok {
             let s = if missing.len() == 1 { "" } else { "s" };
             let list = missing.iter().map(|m| format!("`{m}`")).collect::<Vec<_>>().join(", ");
             let add = missing.iter().map(|m| format!("{m}: …")).collect::<Vec<_>>().join(", ");
@@ -118,11 +129,79 @@ impl Checker<'_> {
         if !ok {
             return err;
         }
+        let Some((ty, targs)) = self.constructed_ty(id, &name, &binding, span) else { return err };
+        if spread.is_none() {
+            for (fi, (_, fty)) in var.fields.iter().enumerate() {
+                if !given[fi] {
+                    let fty = generic::subst(fty, &binding);
+                    fields.push((fi, self.field_default(id, tag, fi, &fty, &targs).expect("checked above")));
+                }
+            }
+        }
         if sum {
             (HExprKind::Variant { tag, fields }, ty)
         } else {
             (HExprKind::Record { spread, fields }, ty)
         }
+    }
+
+    /// A field's value. While the field's type mentions a type parameter
+    /// not yet known, the value says what it is.
+    fn field_value(&mut self, cx: &mut FnCx, value: &Expr, fty: &Ty, binding: &mut [Option<Ty>], what: impl Fn() -> String) -> HExpr {
+        if !generic::unbound(fty, binding) {
+            let want = generic::subst(fty, binding);
+            let v = self.expr(cx, value, Some(&want));
+            return self.fit(v, &want, value.span, what);
+        }
+        let v = self.expr(cx, value, None);
+        if !generic::unify(fty, &v.ty, binding) {
+            let want = generic::subst(fty, binding);
+            self.err(value.span, format!("{} is {}, but it must be {}", what(), v.ty.name(), want.name()),
+                "the fields that share a type parameter must have the same type");
+            return HExpr { kind: HExprKind::Int(0), ty: Ty::Error };
+        }
+        let want = generic::subst(fty, binding);
+        self.fit(v, &want, value.span, what)
+    }
+
+    /// The type arguments of type `id` that the expected type gives: none
+    /// known yet, unless it expects that type.
+    pub(crate) fn expected_args(&self, id: usize, expected: Option<&Ty>) -> Vec<Option<Ty>> {
+        match expected {
+            Some(Ty::Record(r) | Ty::Sum(r)) if r.id == id && !r.args.is_empty() => r.args.iter().cloned().map(Some).collect(),
+            _ => vec![None; self.type_generics.get(id).map_or(0, Vec::len)],
+        }
+    }
+
+    /// Type `id` as its own fields see it: with its type parameters.
+    fn own_ty(&self, id: usize) -> Ty {
+        let params = self.type_generics.get(id).cloned().unwrap_or_default();
+        self.user_ty_with(id, params.into_iter().map(Ty::Param).collect())
+    }
+
+    /// The type a constructor builds, with its type arguments, once each
+    /// is known and meets its constraints. None after reporting why not.
+    pub(crate) fn constructed_ty(&mut self, id: usize, name: &str, binding: &[Option<Ty>], span: Span) -> Option<(Ty, Vec<Ty>)> {
+        let generics = self.type_generics.get(id).cloned().unwrap_or_default();
+        let mut args = Vec::new();
+        for (p, b) in generics.iter().zip(binding) {
+            let Some(t) = b else {
+                let example = generics.iter().map(|_| "int").collect::<Vec<_>>().join(", ");
+                self.err(span, format!("can't tell what `{}` is in this `{name}`", p.name),
+                    format!("say which type it builds, like `x: {}[{example}] = …`", self.type_names[id]));
+                return None;
+            };
+            if t.has_error() {
+                return None;
+            }
+            if let Some(missing) = self.missing_bounds(t, p.bounds) {
+                self.err(span, format!("`{}` needs `{}` to be {}, and {} isn't", self.type_names[id], p.name, bound::names(missing).join(" and "), t.name()),
+                    crate::args::bound_help(missing));
+                return None;
+            }
+            args.push(t.clone());
+        }
+        Some((self.user_ty_with(id, args.clone()), args))
     }
 
     /// `value with (field: v, …)`: a copy of a record with fields changed,
@@ -143,7 +222,10 @@ impl Checker<'_> {
                 return err;
             }
         };
-        let var = self.types[id].variants[0].clone();
+        let mut var = self.types[id].variants[0].clone();
+        if let Ty::Record(r) = &b.ty {
+            var.fields = self.fields_at(r, 0);
+        }
         let mut out: Vec<(usize, HExpr)> = Vec::new();
         let mut ok = true;
         for (label, lspan, value) in fields {
@@ -173,11 +255,15 @@ impl Checker<'_> {
 
     /// A constructor named without parentheses: a variant with no fields,
     /// like `Red`. `None` when `name` is no constructor.
-    pub(crate) fn bare_ctor(&mut self, name: &str, span: Span) -> Option<(HExprKind, Ty)> {
+    pub(crate) fn bare_ctor(&mut self, name: &str, span: Span, expected: Option<&Ty>) -> Option<(HExprKind, Ty)> {
         let &(id, tag) = self.ctors.get(name)?;
         let var = &self.types[id].variants[tag];
         if self.types[id].sum && var.fields.is_empty() {
-            return Some((HExprKind::Variant { tag, fields: Vec::new() }, self.user_ty(id)));
+            let binding = self.expected_args(id, expected);
+            return Some(match self.constructed_ty(id, name, &binding, span) {
+                Some((ty, _)) => (HExprKind::Variant { tag, fields: Vec::new() }, ty),
+                None => (HExprKind::Int(0), Ty::Error),
+            });
         }
         let example = var.fields.iter().map(|(n, _)| format!("{n}: …")).collect::<Vec<_>>().join(", ");
         self.err(span, format!("`{name}` needs its fields"), format!("write `{name}({example})`"));
@@ -186,9 +272,9 @@ impl Checker<'_> {
 
     // ------------------------------------------------------------ fields
 
-    pub(crate) fn field(&mut self, cx: &mut FnCx, base: &Expr, name: &str, name_span: Span) -> (HExprKind, Ty) {
+    pub(crate) fn field(&mut self, cx: &mut FnCx, base: &Expr, name: &str, name_span: Span, expected: Option<&Ty>) -> (HExprKind, Ty) {
         if let ExprKind::Name(alias) = &base.kind {
-            if let Some(found) = self.qualified_value(cx, alias, name, base.span.to(name_span)) {
+            if let Some(found) = self.qualified_value(cx, alias, name, base.span.to(name_span), expected) {
                 return found;
             }
         }
@@ -203,7 +289,7 @@ impl Checker<'_> {
     /// A record's field by name, without reporting anything.
     pub(crate) fn field_lookup(&self, ty: &Ty, name: &str) -> Option<(usize, Ty)> {
         let Ty::Record(r) = ty else { return None };
-        let fields = self.types[r.id].fields();
+        let fields = self.fields_at(r, 0);
         fields.iter().position(|(n, _)| n == name).map(|i| (i, fields[i].1.clone()))
     }
 
@@ -211,7 +297,7 @@ impl Checker<'_> {
         match ty {
             Ty::Error => None,
             Ty::Record(r) => {
-                let fields = self.types[r.id].fields();
+                let fields = self.fields_at(r, 0);
                 if let Some(i) = fields.iter().position(|(n, _)| n == name) {
                     return Some((i, fields[i].1.clone()));
                 }

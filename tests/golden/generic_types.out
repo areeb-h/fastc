@@ -1,0 +1,9 @@
+2 -1
+0 3
+2 0
+Pair(first: 1, second: "x") Pair(first: "x", second: 1)
+2 x
+4.5 Page(items: ["w"], next: none)
+id 2 Keyed(key: "id", value: [3])
+3
+2 true

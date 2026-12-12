@@ -48,6 +48,7 @@ impl Checker<'_> {
             }
         }
         self.type_drop = drop;
+        self.declare_type_params(decls.iter().copied());
         self.type_names = decls.iter().map(|t| t.name.clone()).collect();
         self.type_c = self.type_names.clone();
         self.type_sum = decls.iter().map(|t| matches!(t.body, ast::TypeBody::Sum(_))).collect();
@@ -58,6 +59,8 @@ impl Checker<'_> {
                     self.err(t.name_span, format!("`{}` has no fields", t.name), "a record needs at least one field");
                 }
             }
+            let id = self.types.len();
+            self.type_params = self.type_generics[id].clone();
             let mut variants = Vec::new();
             for (name, _, params) in variants_of(t) {
                 let mut fields: Vec<(String, Ty)> = Vec::new();
@@ -70,8 +73,10 @@ impl Checker<'_> {
                 }
                 variants.push(HVariant { c: name.clone(), name, fields });
             }
-            let id = self.types.len();
-            self.types.push(HType { name: t.name.clone(), c: t.name.clone(), sum: self.type_sum[id], variants, drop: self.type_drop[id], opaque: false });
+            self.type_params.clear();
+            self.unused_type_params(t, &variants);
+            self.types.push(HType { name: t.name.clone(), c: t.name.clone(), sum: self.type_sum[id], variants, drop: self.type_drop[id], opaque: false,
+                template: !t.generics.is_empty() });
         }
 
         self.check_map_keys();
@@ -109,6 +114,7 @@ impl Checker<'_> {
             TypeExpr::Array(..) | TypeExpr::Map(..) => true,
             TypeExpr::Opt(inner, _) => self.drops_syntactically(inner, drop),
             TypeExpr::Tuple(items, _) => items.iter().any(|t| self.drops_syntactically(t, drop)),
+            TypeExpr::Applied(n, args, _) => self.type_id_of(n).is_some_and(|id| drop[id]) || args.iter().any(|t| self.drops_syntactically(t, drop)),
             TypeExpr::Name(n, _) => n == "str" || self.handle_id(n).is_some() || self.type_id_of(n).is_some_and(|id| drop[id]),
             TypeExpr::Fn(..) => true,
         }
@@ -134,12 +140,91 @@ impl Checker<'_> {
     }
 
     pub(crate) fn user_ty(&self, id: usize) -> Ty {
-        let r = TyRef { id, name: self.type_names[id].clone(), c: self.type_c[id].clone(), drop: self.type_drop[id] };
+        self.user_ty_with(id, Vec::new())
+    }
+
+    /// Type `id` with type arguments `args`, none for a type that isn't
+    /// generic. It holds reference-counted parts if the type does without
+    /// them, or one of them does.
+    pub(crate) fn user_ty_with(&self, id: usize, args: Vec<Ty>) -> Ty {
+        let drop = self.type_drop[id] || args.iter().any(Ty::needs_drop);
+        let r = TyRef { id, name: self.type_names[id].clone(), c: self.type_c[id].clone(), drop, args };
         if self.type_sum[id] {
             Ty::Sum(r)
         } else {
             Ty::Record(r)
         }
+    }
+
+    /// The fields of variant `tag` of `r`, with its type arguments in place
+    /// of the type's parameters.
+    pub(crate) fn fields_at(&self, r: &TyRef, tag: usize) -> Vec<(String, Ty)> {
+        let fields = &self.types[r.id].variants[tag].fields;
+        if r.args.is_empty() {
+            return fields.clone();
+        }
+        let binding: Vec<Option<Ty>> = r.args.iter().cloned().map(Some).collect();
+        fields.iter().map(|(n, t)| (n.clone(), generic::subst(t, &binding))).collect()
+    }
+
+    /// Records each declared type's type parameters, before any field type
+    /// is resolved, so a field can name a generic type declared later.
+    fn declare_type_params<'d>(&mut self, decls: impl Iterator<Item = &'d ast::TypeDecl>) {
+        let decls: Vec<&ast::TypeDecl> = decls.collect();
+        self.type_generics = decls.iter().map(|t| self.type_param_list(&t.generics)).collect();
+    }
+
+    /// A type parameter no field uses could never be inferred.
+    fn unused_type_params(&mut self, t: &ast::TypeDecl, variants: &[HVariant]) {
+        for (index, p) in t.generics.iter().enumerate() {
+            if !variants.iter().flat_map(|v| &v.fields).any(|(_, ty)| mentions(ty, index)) {
+                self.err(p.span, format!("`{}` isn't used by `{}`'s fields", p.name, t.name), "remove it, or give a field its type");
+            }
+        }
+    }
+
+    /// A user type written without type arguments, which a generic type
+    /// needs.
+    pub(crate) fn bare_user_ty(&mut self, id: usize, span: Span) -> Ty {
+        let generics = self.type_generics.get(id).cloned().unwrap_or_default();
+        if generics.is_empty() {
+            return self.user_ty(id);
+        }
+        let name = &self.type_names[id];
+        let example = generics.iter().map(|_| "int").collect::<Vec<_>>().join(", ");
+        self.err(span, format!("`{name}` is generic, so it needs type arguments"), format!("write them in brackets, like `{name}[{example}]`"));
+        Ty::Error
+    }
+
+    /// `Page[int]`: a generic type given its type arguments, each meeting
+    /// its parameter's constraints.
+    pub(crate) fn applied_type(&mut self, name: &str, args: &[TypeExpr], span: Span) -> Ty {
+        let Some(id) = self.type_id_of(name) else {
+            if name.contains('.') {
+                self.qualified_type_error(name, span);
+            } else {
+                self.err(span, format!("unknown type `{name}`"), "");
+            }
+            return Ty::Error;
+        };
+        let generics = self.type_generics.get(id).cloned().unwrap_or_default();
+        let tys: Vec<Ty> = args.iter().map(|a| self.resolve_type(a)).collect();
+        if generics.len() != tys.len() {
+            let want = if generics.is_empty() { "no type arguments".to_string() } else { format!("{} type argument{}", generics.len(), if generics.len() == 1 { "" } else { "s" }) };
+            self.err(span, format!("`{name}` takes {want}, but {} {} given", tys.len(), if tys.len() == 1 { "is" } else { "are" }), "");
+            return Ty::Error;
+        }
+        if tys.iter().any(Ty::has_error) {
+            return Ty::Error;
+        }
+        for ((p, t), a) in generics.iter().zip(&tys).zip(args) {
+            if let Some(missing) = self.missing_bounds(t, p.bounds) {
+                self.err(a.span(), format!("`{name}` needs `{}` to be {}, and {} isn't", p.name, bound::names(missing).join(" and "), t.name()),
+                    crate::args::bound_help(missing));
+                return Ty::Error;
+            }
+        }
+        self.user_ty_with(id, tys)
     }
 
     /// "`x`, `y`": the fields of variant `tag` of type `id`, for help text.
@@ -200,6 +285,7 @@ impl Checker<'_> {
             if !changed { break; }
         }
         self.type_drop = drop;
+        self.declare_type_params(decls.iter().map(|(_, t)| *t));
         for (id, &(module, t)) in decls.iter().enumerate() {
             self.current_module = module;
             self.type_ids.clone_from(&scopes[module]);
@@ -207,6 +293,7 @@ impl Checker<'_> {
             if matches!(&t.body, ast::TypeBody::Record(fields) if fields.is_empty()) {
                 self.err(t.name_span, "a record needs at least one field", "");
             }
+            self.type_params = self.type_generics[id].clone();
             let mut variants = Vec::new();
             for (name, _, params) in variants_of(t) {
                 let mut fields: Vec<(String, Ty)> = Vec::new();
@@ -218,8 +305,10 @@ impl Checker<'_> {
                 }
                 variants.push(HVariant { c: name.clone(), name, fields });
             }
+            self.type_params.clear();
+            self.unused_type_params(t, &variants);
             self.types.push(HType { name: self.type_names[id].clone(), c: self.type_c[id].clone(),
-                sum: self.type_sum[id], variants, drop: self.type_drop[id], opaque: false });
+                sum: self.type_sum[id], variants, drop: self.type_drop[id], opaque: false, template: !t.generics.is_empty() });
         }
         for (i, &(module, t)) in decls.iter().enumerate() {
             self.current_module = module;

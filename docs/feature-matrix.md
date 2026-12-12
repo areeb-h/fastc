@@ -15,6 +15,7 @@ Initial inventory from README, principles, recent measurements and observed test
 | Maps | D | collisions, ordering, mutation, iteration snapshots |
 | UTF-8 and byte APIs | D | malformed bytes, slicing boundaries, search misses |
 | Lambdas and collection pipelines | D | specialization, captures, differential tests |
+| Generic functions and types (experimental, ADR 0058) | O | generics.fc, generic_types.fc, generic_module.fc; err_generics, err_generic_types, err_generic_recursion |
 | RC/COW and ownership transfer | D/R | aliasing, nested mutation, leaks, failure cleanup |
 | Scalar print specialization | O | integer extremes, evaluation once, output/failure ordering |
 | Semantic optimization and SIMD | R | independent oracle, portable fallback, failure equivalence |

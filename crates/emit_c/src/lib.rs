@@ -105,7 +105,7 @@ pub fn emit_partitions(prog: &HProgram, src_path: &str, options: EmitOptions,
         }
     }
     // Every unit emits the same nominal definitions; reject unsupported fields.
-    if prog.types.iter().any(|t| t.variants.iter().any(|v|
+    if prog.types.iter().filter(|t| !t.template).any(|t| t.variants.iter().any(|v|
         v.fields.iter().any(|(_, ty)| !supported(ty)))) {
         return None;
     }
