@@ -1,0 +1,167 @@
+# ADR 0052 — `fastc test`
+
+- **Status:** Accepted 2026-12-12.
+- **Date:** 2026-12-12
+- **Builds on:** ADR 0041 (modules), ADR 0051 (packages), the Helix
+  lessons in `docs/helix-lessons.md` §2 and §3.
+
+## Context
+
+fastc tests itself with goldens: a program and the output it must print.
+That works for the compiler and is awkward for a program's own code: a
+check needs a `main`, a print and an expected file, and one failure stops
+the rest. Packages (ADR 0051) make this urgent: a library is trusted by
+its tests.
+
+Helix had a test runner and three of its bugs were in the runner itself
+(`docs/helix-lessons.md`): it ran only the first file, counted a linked
+file 41 times, and skipped tests nothing called. A runner that can pass
+while running nothing is worse than none.
+
+## Decision
+
+### 1. Tests sit beside the code
+
+```fastc
+fn parse_price(s: str) -> int fails BadPrice { … }
+
+test "reads whole euros" {
+    assert parse_price("12") == 1200
+}
+
+test "reads cents" {
+    price = parse_price("12.50")
+    assert price == 1250, "cents are kept"
+}
+
+test "rejects two dots" {
+    e = parse_price("1.2.3") catch e => e
+    assert e == BadPrice
+}
+
+test "reading past the end panics" panics "out of bounds" {
+    xs = [1, 2, 3]
+    print(xs[xs.count()])
+}
+```
+
+- `test "name" { … }` is a top-level declaration in any `.fc` file. It
+  sees the module's private definitions, so a function is tested without
+  exporting it. Names are unique within a file.
+- `panics "text"` after the name expects the test to panic with a message
+  containing `text`; finishing normally then fails it.
+- **Tests are never part of a program.** `run` and `build` leave them
+  out, so they cost nothing at run time. `check` checks them.
+- A file of only tests needs no `main`.
+
+### 2. `assert` shows the values
+
+- `assert cond` and `assert cond, "message"` are statements. When `cond`
+  is false, the failure shows the source text and, for a comparison
+  (`==`, `!=`, `<`, `<=`, `>`, `>=`), both sides' values, printed the way
+  `print` prints them:
+
+```
+FAIL prices.fc:4 reads whole euros
+  assert parse_price("12") == 1200
+  left:  120
+  right: 1200
+```
+
+- `assert` works outside tests too, as a check that panics with the same
+  report. It is never compiled out: fastc keeps its checks in release
+  builds, and a check that vanishes in release is a different program.
+
+### 3. The runner
+
+```
+fastc test                  every test in the project (or this folder)
+fastc test prices.fc        one file and the modules it imports
+fastc test --filter cents   tests whose name contains "cents"
+fastc test --release        optimized, without the sanitizers
+fastc test --json           results for tools and agents
+```
+
+```
+fastc test
+FAIL prices.fc:4 reads whole euros
+  …
+14 passed, 1 failed, in 3 files (0.21 s)
+```
+
+- **Every test runs in its own process,** forked from one built binary.
+  A panic, a crash or an infinite loop (stopped after
+  `--timeout`, default 10 s) fails that test and no other, and each test
+  starts from the same state.
+- **Tests run in debug mode by default:** AddressSanitizer, UBSan and the
+  leak tracker. A test that leaks or reads past an array fails, with the
+  report. `--release` runs them optimized.
+- Tests run in parallel, one process per core; the report is in file and
+  line order, the same every run.
+- Exit code 0 when all pass, 1 when any fails, 2 for a usage error.
+
+### 4. The runner can't pass by running nothing
+
+- `fastc test` finds every `.fc` file under the project folder, skipping
+  `.git` and packages' folders. Files are identified by canonical path,
+  so a link to a file is one file, and a link leading out of the project
+  is an error.
+- **No tests found is a failure,** not a pass: `error: no tests in …`.
+  So is a `--filter` that matches nothing.
+- The count printed is the count run. `--json` lists each test with its
+  file, line, name, result and time.
+- Package tests aren't run: a package is trusted by its hash, and its
+  own repository runs its tests.
+
+### 5. Syntax and names
+
+- `test` is a keyword only at the start of a top-level declaration
+  followed by a string; elsewhere it stays a name, so `test = 1` still
+  works. `assert` becomes a keyword. No program in the repository uses
+  either as a name.
+- Tooling: the formatter formats both, `fastc symbols --json` lists
+  tests, the language server reports errors in them, and `fastc agent`
+  documents them.
+
+## Consequences
+
+- A library is tested where it is written, with no `main` and no
+  expected-output files. Goldens stay for the compiler.
+- Every test checks for leaks and undefined behavior unless asked not to,
+  which no test runner of npm, Cargo or Go does by default.
+- Forking per test is Unix-only; Windows would need a process per test,
+  started rather than forked, when fastc supports it.
+
+Exit checks:
+
+- goldens for `assert` output (each comparison, a message, records and
+  arrays as values) and for errors: duplicate names, `assert` on a
+  non-bool, a test called like a function;
+- runner tests: a passing and failing file, a panic, a `panics` test that
+  doesn't panic, a crash (segfault through C), a leak, an infinite loop
+  under `--timeout`, `--filter`, `--json`, a linked file counted once, no
+  tests found, a filter matching nothing;
+- `run` and `build` output is byte-identical with and without tests in
+  the file;
+- `examples/` gains a tested module, checked by `examples/check.sh`.
+
+## Not decided here
+
+- **Benchmarks** (`bench "name" { … }`), with the measuring rules
+  `bench/` already follows.
+- **Snapshot tests**, comparing output with a file, like the goldens.
+- **Property tests** (generated inputs).
+- **Test fixtures** shared between tests; a plain function does it now.
+
+## Rejected alternatives
+
+- **Tests in separate `_test.fc` files only,** as Go. They can't see
+  private definitions without exporting them, and the code and its
+  tests drift apart. A separate file still works: it's a module that
+  imports what it tests.
+- **`assert_eq(a, b)` and friends,** as Rust. Showing both sides of any
+  comparison makes one `assert` enough.
+- **Running tests in threads of one process.** One crash, leak or global
+  takes every test with it, and output interleaves.
+- **Release mode by default.** Faster, but the sanitizers are what turn
+  a silent bug into a failing test.
