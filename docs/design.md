@@ -191,7 +191,7 @@ fn price(base: float) -> float = base * (1.0 + rate)
     where rate = 0.2                         # `where` on expression bodies (Helix ADR 0035)
 
 fn greet(name: str, greeting: str = "hello") { print("{greeting}, {name}") }
-greet("Ada", greeting: "hi")                 # named arguments work everywhere: fns, methods, builtins, across modules
+greet("Ada", greeting: "hi")                 # named arguments: any `fn`, as a method or across modules (ADR 0055); builtins and C take position
 
 evens = xs.filter(it % 2 == 0)               # `it`: exactly one implicit parameter
 totals = xs.reduce(0, (acc, x) => acc + x)   # two or more parameters are always named (Helix ADR 0005 §2)
@@ -202,7 +202,10 @@ learned this the hard way in ADR 0045. `x.f(a)` resolves in this fixed order:
 
 1. a method of `x`'s type;
 2. a function-valued field of `x`;
-3. a free function `f(x, a)`.
+3. an exported function of the module declaring `x`'s type, or a type inside it (`[Route]`,
+   `Route?`), imported or not;
+4. a free function `f(x, a)` visible here. Steps 3 and 4 finding different functions is an error
+   (ADR 0055, implemented).
 
 UFCS *is* the pipe, so there's no `|>`. A dot always means a real module or a real method (Helix ADR 0017).
 
@@ -280,7 +283,7 @@ port = read_port("app.conf") catch 8080
 port = read_port("app.conf") catch e => match e {
     NotFound => 8080
     Denied => 8081
-    ParseError(line) => 8000 + line
+    ParseError(line:) => 8000 + line
 }
 ```
 

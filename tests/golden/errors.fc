@@ -80,7 +80,7 @@ fn main() {
         n = load(p) catch e => match e {
             NotFound => -1
             Denied => -2
-            ParseError(line) => -10 - line
+            ParseError(line:) => -10 - line
             TooBig => -3
         }
         print(n)

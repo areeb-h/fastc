@@ -1,0 +1,2 @@
+error: `b` has no default, so it can't come after `a`, which has one
+help: move `b` before the parameters with defaults

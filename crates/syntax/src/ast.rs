@@ -151,6 +151,9 @@ pub struct Param {
     pub name: String,
     pub span: Span,
     pub ty: TypeExpr,
+    /// `name: T = value` (ADR 0055): evaluated by the hidden function
+    /// `default_function(owner, index)` when the argument is left out.
+    pub default: Option<Expr>,
 }
 
 #[derive(Clone, Debug)]
@@ -242,11 +245,14 @@ pub enum ExprKind {
     Binary(BinOp, Box<Expr>, Box<Expr>),
     Range { start: Box<Expr>, end: Box<Expr>, inclusive: bool },
     Call { name: String, name_span: Span, args: Vec<Arg> },
-    Method { recv: Box<Expr>, name: String, name_span: Span, args: Vec<Expr> },
+    /// `named` holds `label: value` arguments, after the positional ones.
+    Method { recv: Box<Expr>, name: String, name_span: Span, args: Vec<Expr>, named: Box<[(String, Span, Expr)]> },
     Index(Box<Expr>, Box<Expr>),
     /// `s[a..b]`, `s[a..]` or `s[..b]`.
     Slice { base: Box<Expr>, start: Option<Box<Expr>>, end: Option<Box<Expr>> },
     Field { base: Box<Expr>, name: String, name_span: Span },
+    /// `base with (field: value, …)`: a copy with fields changed (ADR 0055).
+    With { base: Box<Expr>, fields: Vec<(String, Span, Expr)> },
     IfElse(Box<Expr>, Box<Expr>, Box<Expr>),
     Match { scrut: Box<Expr>, arms: Vec<Arm> },
     None,
@@ -308,9 +314,11 @@ pub enum PatKind {
     Tuple(Vec<Pat>),
 }
 
-/// `name` (binds the field to the same name) or `name: pattern`.
+/// `name: pattern`, `name:` (binds the field to its own name), or a
+/// pattern by position, with an empty name (ADR 0055).
 #[derive(Clone, Debug)]
 pub struct FieldPat {
+    /// Empty for an entry matched by position (`Int(0)`, `Pair(_, x)`).
     pub name: String,
     pub span: Span,
     pub pat: Option<Pat>,

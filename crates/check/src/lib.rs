@@ -29,6 +29,7 @@ mod module_indices;
 pub use module_indices::{nominal_identities, NominalIdentity};
 mod module_check;
 pub use module_check::{validate_modules, check_modules, scalar_exports, execution_exports, ExecutionExport, function_exports, FunctionExport, ModuleDiagnostic, ScalarExport};
+mod args;
 mod call;
 pub mod defunc;
 pub use call::{methods_of, simple_method_result, mutation_signature};
@@ -93,6 +94,10 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         type_sum: Vec::new(),
         types: Vec::new(),
         map_keys: Vec::new(),
+        param_defaults: HashMap::new(),
+        field_defaults: HashMap::new(),
+        type_methods: HashMap::new(),
+        handle_methods: HashMap::new(),
         diags: Vec::new(),
     };
     let (prelude, _) = fastc_syntax::parse(PRELUDE);
@@ -101,6 +106,11 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
     c.collect_types(&ast::Program { fns: Vec::new(), types, externs: Vec::new(), tests: Vec::new() });
     c.collect(prog);
     c.collect_externs(prog, 0);
+    let index = c.fn_index.clone();
+    let type_ids = c.type_ids.clone();
+    c.link_defaults(prog.fns.iter().enumerate().map(|(i, f)| (i, f, 0)),
+        prog.types.iter().filter_map(|t| type_ids.get(&t.name).map(|&id| (id, t, 0))),
+        |_, name| index.get(name).copied());
     // A function declared `-> T fails` fails with whatever its body passes up.
     // Checking a body can grow its set, which callers then pass up too, so
     // all bodies are checked again until no set grows; only the last
@@ -223,6 +233,14 @@ struct Checker<'a> {
     types: Vec<HType>,
     /// Map key types met before every type was declared (see `map_key`).
     map_keys: Vec<(Ty, Span, usize)>,
+    /// (function, parameter) and (type, variant, field) to the hidden
+    /// function giving the default (ADR 0055).
+    param_defaults: HashMap<(usize, usize), usize>,
+    field_defaults: HashMap<(usize, usize, usize), usize>,
+    /// The exported functions of the module declaring each type and each
+    /// handle: methods of values of those types, imported or not (ADR 0055).
+    type_methods: HashMap<usize, HashMap<String, usize>>,
+    handle_methods: HashMap<usize, HashMap<String, usize>>,
     diags: Vec<Diagnostic>,
 }
 

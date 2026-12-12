@@ -27,7 +27,7 @@ extern "time.h" {
 
 export type Request(method: str, path: str, query: str, headers: [(str, str)], body: [byte])
 
-export type Response(status: int, headers: [(str, str)], body: [byte])
+export type Response(status: int, headers: [(str, str)] = [], body: [byte] = [])
 
 # One request read from the front of the input, how many bytes it used;
 # more input needed; or the status to answer a broken request with.

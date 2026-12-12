@@ -1,0 +1,10 @@
+Todo(id: 1, title: "milk", done: false) Todo(id: 2, title: "eggs", done: true)
+Circle(r: 1.0) 6.0 12.0
+hello, ada!
+hello, ada! hello, ada!
+hi, ada!
+evaluated to
+evaluated from
+6
+7: milk a b
+false true rye

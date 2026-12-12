@@ -29,14 +29,19 @@ impl Checker<'_> {
                 self.err(span, "cannot mix positional fields with named fields or spread", "use all positional fields or all named fields");
                 return err;
             }
-            if args.len() != var.fields.len() {
+            // Trailing fields left out take their defaults (ADR 0055).
+            let defaulted = (args.len()..var.fields.len()).all(|fi| self.field_defaults.contains_key(&(id, tag, fi)));
+            if args.len() > var.fields.len() || !defaulted {
                 self.err(span, format!("{name} expects {} fields, found {}", var.fields.len(), args.len()), "supply every field in declaration order");
                 return err;
             }
-            let fields = args.iter().zip(&var.fields).enumerate().map(|(i, (a, (label, fty)))| {
+            let mut fields: Vec<(usize, HExpr)> = args.iter().zip(&var.fields).enumerate().map(|(i, (a, (label, fty)))| {
                 let v = self.expr(cx, &a.value, Some(fty));
                 (i, self.fit(v, fty, a.value.span, || format!("field `{label}` of {name}")))
             }).collect();
+            for (fi, (_, fty)) in var.fields.iter().enumerate().skip(args.len()) {
+                fields.push((fi, self.field_default(id, tag, fi, fty).expect("checked above")));
+            }
             return if sum {
                 (HExprKind::Variant { tag, fields }, ty)
             } else {
@@ -94,6 +99,14 @@ impl Checker<'_> {
             given[fi] = true;
             fields.push((fi, v));
         }
+        if spread.is_none() {
+            for (fi, (_, fty)) in var.fields.iter().enumerate() {
+                if let Some(d) = self.field_default(id, tag, fi, fty).filter(|_| !given[fi]) {
+                    given[fi] = true;
+                    fields.push((fi, d));
+                }
+            }
+        }
         let missing: Vec<&str> = var.fields.iter().zip(&given).filter(|(_, &g)| !g).map(|((n, _), _)| n.as_str()).collect();
         if spread.is_none() && !missing.is_empty() && ok {
             let s = if missing.len() == 1 { "" } else { "s" };
@@ -110,6 +123,52 @@ impl Checker<'_> {
         } else {
             (HExprKind::Record { spread, fields }, ty)
         }
+    }
+
+    /// `value with (field: v, …)`: a copy of a record with fields changed,
+    /// built like `Name(...value, field: v)` (ADR 0055).
+    pub(crate) fn with_fields(&mut self, cx: &mut FnCx, base: &Expr, fields: &[(String, Span, Expr)], expected: Option<&Ty>) -> (HExprKind, Ty) {
+        let err = (HExprKind::Int(0), Ty::Error);
+        let b = self.expr(cx, base, expected);
+        let id = match &b.ty {
+            Ty::Record(r) => r.id,
+            other => {
+                if !other.has_error() {
+                    let help = if matches!(other, Ty::Sum(_)) { "build the variant you want, inside the `match` arm that found it" } else { "" };
+                    self.err(base.span, format!("`with` changes a record's fields, but this is {}", other.name()), help);
+                }
+                for (_, _, v) in fields {
+                    self.expr(cx, v, None);
+                }
+                return err;
+            }
+        };
+        let var = self.types[id].variants[0].clone();
+        let mut out: Vec<(usize, HExpr)> = Vec::new();
+        let mut ok = true;
+        for (label, lspan, value) in fields {
+            let Some(fi) = var.fields.iter().position(|(n, _)| n == label) else {
+                self.expr(cx, value, None);
+                let help = near_match(label, var.fields.iter().map(|(n, _)| n.as_str()))
+                    .map(|m| format!("did you mean `{m}`?"))
+                    .unwrap_or_else(|| format!("{} has {}", var.name, self.field_list(id, 0)));
+                self.err(*lspan, format!("{} has no field `{label}`", var.name), help);
+                ok = false;
+                continue;
+            };
+            if out.iter().any(|(i, _)| *i == fi) {
+                self.err(*lspan, format!("field `{label}` is given twice"), "remove one of them");
+                ok = false;
+            }
+            let fty = var.fields[fi].1.clone();
+            let v = self.expr(cx, value, Some(&fty));
+            out.push((fi, self.fit(v, &fty, value.span, || format!("field `{label}` of {}", var.name))));
+        }
+        if !ok {
+            return err;
+        }
+        let ty = b.ty.clone();
+        (HExprKind::Record { spread: Some(Box::new(b)), fields: out }, ty)
     }
 
     /// A constructor named without parentheses: a variant with no fields,

@@ -1,6 +1,6 @@
 # ADR 0058 — Generics and interfaces
 
-- **Status:** Proposed 2026-12-12.
+- **Status:** Accepted 2026-12-12.
 - **Date:** 2026-12-12
 - **Builds on:** ADR 0007 and 0008 (lambdas, function values; functions
   are already specialized per function argument), ADR 0054 (failing
@@ -102,11 +102,13 @@ fn name(c: Circle) -> str = "circle"
 
 ### 5. What it replaces
 
-- ADR 0056's internal marker becomes `fn decode[T: Data](text: str) -> T
-  fails JsonError` and `fn one[T: Data](db: Db, sql: str, params:
-  Data...) -> T fails SqlError`, user-writable.
-- ADR 0057's `Router[S, E]` is an ordinary generic type; only its route
-  checking stays in the compiler.
+- ADR 0056's functions are declared with it from the start (`fn
+  decode[T: Data](text: str) -> T fails JsonError`), since this ADR is
+  implemented first; no temporary form is needed.
+- ADR 0057's `Route[S, E]`, `mount`, `through` and `serve` are ordinary
+  generic code; only the checking of each route and its adapter stay in
+  the compiler. ADR 0057 also needs a set of error types as a type
+  argument, settled when this ADR is implemented.
 
 ### 6. Left out on purpose
 

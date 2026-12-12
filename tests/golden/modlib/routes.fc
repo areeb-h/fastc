@@ -1,0 +1,18 @@
+# Functions that work as methods of Route values, even where this module
+# isn't imported: `Route`, `[Route]`, `Route?` and tuples holding one.
+export type Route(path: str, guard: str = "")
+
+export fn get(path: str) -> Route = Route(path)
+
+export fn through(routes: [Route], guard: str) -> [Route] = routes.map(r => r with (guard: guard))
+
+export fn describe(r: Route) -> str = if r.guard == "" then r.path else "{r.path} ({r.guard})"
+
+export fn path_or(r: Route?, fallback: str = "/") -> str {
+    if let v = r {
+        return v.path
+    }
+    fallback
+}
+
+export fn weight(p: (Route, int)) -> int = p.1 * 10

@@ -53,6 +53,39 @@ fn main() {
 ```
 Expected output: 24
 
+### Defaults, named arguments, `with` and patterns (experimental)
+```fastc
+type Todo(id: int, title: str, done: bool = false)
+type Cell = Num(v: int) | Text(s: str)
+
+fn greet(name: str, greeting: str = "hello") -> str = "{greeting}, {name}"
+
+fn main() {
+    t = Todo(1, "milk")                # `done` takes its default
+    print(greet("ada", greeting: "hi"), (t with (done: true)).done)
+    print(match (Num(7), Text("x")) {
+        (Num(id), Text(title)) => "{id} {title}"   # bare names match by position
+        _ => "?"
+    })
+}
+```
+Expected output:
+hi, ada true
+7 x
+
+- A parameter or field may have `= value`; those come last. A default can't
+  read other parameters.
+- Functions declared with `fn` take arguments by name after the positional
+  ones, evaluated in the order written. Builtins, C functions and function
+  values take them by position only.
+- In a pattern, bare entries match by position and must list every field
+  (`_` to ignore one). `Name(field: pat)` or `Name(field:)` matches by name
+  and may list some fields. The two don't mix.
+- `x.f(a)` calls `f(x, a)` when `f`'s first parameter is `x`'s type. That
+  covers functions visible here, plus the exported functions of the module
+  declaring `x`'s type, or a type inside it (`[Route]`, `Route?`), without
+  importing them. Builtin methods come first; two candidates are an error.
+
 ### Function values (experimental)
 ```fastc
 type Route(path: str, handler: fn(str) -> str)

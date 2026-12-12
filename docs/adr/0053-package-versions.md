@@ -120,6 +120,12 @@ fastc publish          # in the package's repository, at tag v1.5.0
   shape of a supply-chain attack.
 - `fastc.lock` lists each package's capabilities, so a review of the
   lock's diff shows them.
+- **Capabilities are a review signal, not a sandbox.** Nothing stops
+  code at run time. `c` in particular means anything: C called through
+  an `extern` block can open sockets or files without importing a `std`
+  module, so a package that gains `c` is the change to read most
+  carefully. Isolating packages at run time is a separate problem, not
+  decided here.
 
 ### 7. Unchanged from ADR 0051
 

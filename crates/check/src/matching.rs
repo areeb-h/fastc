@@ -200,6 +200,10 @@ impl Checker<'_> {
             return HPat::Wild;
         }
         let var = self.types[id].variants[tag].clone();
+        // An entry without a field name makes the pattern positional (ADR 0055).
+        if fields.iter().any(|f| f.name.is_empty()) {
+            return self.positional_pattern(cx, p, name, tag, &var.fields, fields);
+        }
         let mut out: Vec<(usize, HPat)> = Vec::new();
         for f in fields {
             let Some(fi) = var.fields.iter().position(|(n, _)| *n == f.name) else {
@@ -222,6 +226,39 @@ impl Checker<'_> {
                 cx.locals[id].field = Some(f.name.clone());
             }
             out.push((fi, sub));
+        }
+        HPat::Variant { tag, fields: out }
+    }
+
+    /// `Int(id)`, `Pair(_, Some(x))`: each entry matches the field in its place.
+    fn positional_pattern(&mut self, cx: &mut FnCx, p: &Pat, name: &str, tag: usize, vfields: &[(String, Ty)], fields: &[ast::FieldPat]) -> HPat {
+        if let Some(f) = fields.iter().find(|f| !f.name.is_empty()) {
+            self.err(f.span, "fields by name and by position can't be mixed", format!("name every field, or none: `{name}(…)`"));
+            self.declare_as_error(cx, p);
+            return HPat::Wild;
+        }
+        if fields.len() != vfields.len() {
+            let has = match vfields.len() {
+                1 => "1 field".to_string(),
+                n => format!("{n} fields"),
+            };
+            let example = vfields.first().map_or(String::new(), |(f, _)| format!(": `{name}({f}:)`"));
+            self.err(p.span, format!("`{name}` has {has}, and a pattern by position lists each one"),
+                format!("write `_` for a field you ignore, or name the ones you want{example}"));
+            self.declare_as_error(cx, p);
+            return HPat::Wild;
+        }
+        let mut out = Vec::new();
+        for (i, (f, (_, fty))) in fields.iter().zip(vfields).enumerate() {
+            let Some(sp) = &f.pat else { continue };
+            // A name that is another field's would read as that field.
+            if let PatKind::Bind(n) = &sp.kind {
+                if let Some(j) = vfields.iter().position(|(v, _)| v == n).filter(|&j| j != i) {
+                    self.err(sp.span, format!("`{n}` is `{name}`'s {} field, not its {}", ordinal(j), ordinal(i)),
+                        format!("name the fields you want: `{name}({n}:)`"));
+                }
+            }
+            out.push((i, self.pattern(cx, sp, fty)));
         }
         HPat::Variant { tag, fields: out }
     }
@@ -476,4 +513,10 @@ fn binds_name(p: &Pat) -> Option<Span> {
         }),
         _ => None,
     }
+}
+
+/// "first", "second", …, for field positions in messages.
+fn ordinal(i: usize) -> String {
+    const WORDS: [&str; 8] = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"];
+    WORDS.get(i).map_or_else(|| format!("{}th", i + 1), |w| w.to_string())
 }

@@ -1,0 +1,13 @@
+# A value's methods include the exported functions of the module that
+# declares its type, or a type inside it, whether or not they're imported.
+import modlib.routes.{get, Route}
+
+fn main() {
+    api = [get("/tasks"), get("/users")].through("auth")
+    for r in api {
+        print(r.describe())
+    }
+    found: Route? = none
+    print(found.path_or(), found.path_or(fallback: "/home"))
+    print((get("/x"), 4).weight())
+}

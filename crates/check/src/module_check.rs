@@ -56,6 +56,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         externs: Vec::new(), extern_index: HashMap::new(), handles: Vec::new(), links: Vec::new(), type_ids: HashMap::new(),
         ctors: HashMap::new(), type_names: Vec::new(), type_c: Vec::new(), type_drop: Vec::new(),
         type_sum: Vec::new(), types: Vec::new(), map_keys: Vec::new(), diags: Vec::new(),
+        param_defaults: HashMap::new(), field_defaults: HashMap::new(), type_methods: HashMap::new(), handle_methods: HashMap::new(),
     };
     let mut type_scopes = Vec::new();
     let mut ctor_scopes = Vec::new();
@@ -109,6 +110,21 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
             }
         }
     }
+    let exported = |module: usize| -> HashMap<String, usize> {
+        tables[module].exports.iter().filter(|(_, d)| d.kind == DefinitionKind::Function)
+            .filter_map(|(name, d)| indices.index(*d).map(|i| (name.clone(), i))).collect()
+    };
+    let prelude_types = prelude.types.len();
+    for (id, &(module, _)) in types.iter().enumerate().skip(prelude_types) {
+        c.type_methods.insert(id, exported(module));
+    }
+    let handle_modules: Vec<usize> = c.handles.iter().map(|h| h.module).collect();
+    for (id, module) in handle_modules.into_iter().enumerate() {
+        c.handle_methods.insert(id, exported(module));
+    }
+    c.link_defaults(declarations.iter().enumerate().map(|(i, &(module, f))| (i, f, module)),
+        types.iter().enumerate().map(|(id, &(module, t))| (id, t, module)),
+        |module, name| scopes[module].get(name).copied());
     // Each module's C functions are its own: never exported (ADR 0042).
     let mut extern_scopes = Vec::new();
     for (module, m) in graph.modules.iter().enumerate() {

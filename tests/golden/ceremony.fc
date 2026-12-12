@@ -1,0 +1,44 @@
+# Positional patterns, defaults, named arguments and `with` (ADR 0055).
+type Todo(id: int, title: str, done: bool = false)
+type Shape = Circle(r: float = 1.0) | Rect(w: float, h: float)
+type Cell = Num(v: int) | Text(s: str)
+
+fn greet(name: str, greeting: str = "hello", times: int = 1) -> str {
+    mut out: [str] = []
+    for _ in 0..times {
+        out.push("{greeting}, {name}!")
+    }
+    out.join(" ")
+}
+
+fn noisy(label: str, v: int) -> int {
+    print("evaluated {label}")
+    v
+}
+
+fn span(from: int, to: int) -> int = to - from
+
+fn row(cells: (Cell, Cell)) -> str = match cells {
+    (Num(id), Text(title)) => "{id}: {title}"
+    (Text(a), Text(b)) => "{a} {b}"
+    _ => "?"
+}
+
+fn area(s: Shape) -> float = match s {
+    Circle(r) => 3.0 * r * r
+    Rect(w:, h: height) => w * height
+}
+
+fn main() {
+    print(Todo(1, "milk"), Todo(id: 2, title: "eggs", done: true))
+    print(Circle(), area(Rect(w: 2.0, h: 3.0)), area(Circle(r: 2.0)))
+    print(greet("ada"))
+    print(greet("ada", times: 2))
+    print("ada".greet(greeting: "hi"))
+    # Named arguments are evaluated in the order written.
+    print(span(to: noisy("to", 10), from: noisy("from", 4)))
+    print(row((Num(7), Text("milk"))), row((Text("a"), Text("b"))))
+    t = Todo(3, "bread")
+    finished = t with (done: true)
+    print(t.done, finished.done, (finished with (title: "rye")).title)
+}

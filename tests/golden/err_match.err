@@ -32,6 +32,6 @@ error: `5..1` matches nothing
 help: a range goes from low to high; `a..b` stops before `b`
 error: a string can't match int
 error: `r` is never used
-help: leave `r` out of the pattern: fields left out aren't checked
+help: write `_` in its place
 error: `v` is never used
 help: write `_` in its place

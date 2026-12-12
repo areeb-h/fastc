@@ -1,6 +1,6 @@
 # ADR 0054 — Failing function values
 
-- **Status:** Proposed 2026-12-12.
+- **Status:** Accepted 2026-12-12.
 - **Date:** 2026-12-12
 - **Builds on:** ADR 0008 (function values, point 7 deferred this),
   ADR 0040 (explicit `fail`), ADR 0046 (`std.http`).

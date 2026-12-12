@@ -270,6 +270,7 @@ impl Parser {
                 }
             }
         }
+        fns.extend(crate::defaults::functions(&fns, &types));
         (Program { fns, types, externs, tests }, modules)
     }
 
@@ -362,7 +363,14 @@ impl Parser {
             }
             self.bump();
             let ty = self.type_expr()?;
-            params.push(Param { name: pname, span: pspan, ty });
+            let default = if self.eat_sym(Sym::Eq) { Some(self.expr()?) } else { None };
+            if default.is_none() {
+                if let Some(d) = params.iter().find(|p: &&Param| p.default.is_some()) {
+                    return self.error(pspan, format!("`{pname}` has no default, so it can't come after `{}`, which has one", d.name),
+                        format!("move `{pname}` before the {what}s with defaults"));
+                }
+            }
+            params.push(Param { name: pname, span: pspan, ty, default });
             if !self.eat_sym(Sym::Comma) {
                 break;
             }

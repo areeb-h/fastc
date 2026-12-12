@@ -1,0 +1,26 @@
+type Rect(w: int, h: int)
+type Shape = Box(w: int, h: int) | Dot
+
+fn span(from: int, to: int = 10) -> int = to - from
+
+fn main() {
+    print(span(1, from: 2))
+    print(span(form: 2))
+    print(span(to: 3))
+    print(span(to: 3, 4))
+    s: Shape = Dot
+    print(match s {
+        Box(h, w) => h - w
+        _ => 0
+    })
+    print(match s {
+        Box(w) => w
+        _ => 0
+    })
+    print(match s {
+        Box(w, h: 2) => w
+        _ => 0
+    })
+    print(s with (w: 1))
+    print(Rect(w: 1, h: 2) with (d: 3))
+}

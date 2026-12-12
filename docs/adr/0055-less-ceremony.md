@@ -1,6 +1,6 @@
 # ADR 0055 — Positional patterns, defaults, named arguments, methods and `with`
 
-- **Status:** Proposed 2026-12-12.
+- **Status:** Accepted 2026-12-12.
 - **Date:** 2026-12-12
 - **Builds on:** ADR 0040 (record shorthand), ADR 0041 (modules),
   `docs/design.md` §4 (methods, named arguments).
@@ -31,16 +31,23 @@ match row {
 }
 ```
 
-- In a variant pattern, a bare name that is one of the variant's field
-  names binds that field, as today (`Rect(h, w)` binds `h` to `h`). When
-  any bare name is not a field name, the pattern is **positional**: its
-  names bind the fields in order, and it lists every field, with `_` for
-  one it ignores.
-- A positional name that is the name of another field is an error, so a
-  swap is never silent: ``error: `w` is `Rect`'s first field, not its
-  second; write `Rect(w: …, h: …)` ``.
-- Named entries (`w: width`) can't be mixed with positional ones, as in
-  constructors.
+One rule, amended 2026-12-12 after review (the first version bound a
+bare name by field name when it was one, and by position otherwise):
+
+- **A bare entry matches by position.** `Int(id)`, `Rect(w, h)`,
+  `Pair(_, Some(x))`: each entry matches the field in its place, and a
+  positional pattern lists every field, with `_` for one it ignores.
+- **Naming a field always uses a colon**: `Rect(w: width)` matches `w`
+  against `width`, and `Rect(w:)` binds `w` to its own name. A pattern by
+  name may list only some fields, as before.
+- The two can't be mixed, as in constructors.
+- Code written for the old rule never changes meaning silently. A
+  pattern listing every field in order (`Circle(r)`, `Rect(w, h)`) means
+  the same. A reordered one (`Rect(h, w)`) is an error, since a
+  positional name that is another field's name is refused: ``error: `h`
+  is `Rect`'s second field, not its first``. A partial one (`Pen(width)`)
+  is an error asking for all fields or `Pen(width:)`. The repository had
+  three such patterns, all in goldens, now written with colons.
 
 ### 2. Defaults for fields and parameters
 
@@ -84,16 +91,23 @@ serve(app, workers: 4)
 
 1. a builtin method of `x`'s type (`xs.count()`);
 2. a function-valued field of `x` (`r.handler(x)`);
-3. an exported function `f` of the module that defines `x`'s type,
-   whose first parameter takes that type, **whether or not it is
-   imported**;
+3. an exported function `f` of a module that defines `x`'s type, or a
+   type named inside it, whose first parameter takes exactly `x`'s type,
+   **whether or not it is imported**. `[Route]`, `Route?`, `{str: Route}`
+   and `(Route, int)` all reach `Route`'s module, so
+   `[get(…), post(…)].through(guard)` works with only `get` and `post`
+   imported (widened 2026-12-12, during implementation);
 4. a function `f` visible here, called as `f(x, a)`, as today.
 
 - So `import std.sqlite.{open}` is enough for `db.query(…)`, `db.run(…)`
   and `db.last_id()`.
 - When steps 3 and 4 both find a function, it's an error naming both,
   rather than one silently winning: call it as `f(x, a)` or `m.f(x, a)`.
-  No program in the repository has such a clash.
+  No program in the repository has such a clash. Two modules both
+  offering `f` for one type (`(A, B)` with `A` and `B` from different
+  modules) is an error too.
+- Error messages suggest these functions alongside builtin methods: `Db
+  has: .exec(), .last_id(), .query(), .run()`.
 
 ### 5. `with`: a copy with fields changed
 
@@ -135,10 +149,31 @@ Exit checks:
   unknown variant, `with` naming a missing field;
 - `std.http`'s `Response` gets defaults; `todo_server.fc` uses all five.
 
+## Implementation status
+
+Implemented 2026-12-12, experimental (`docs/capabilities-v1.json`):
+
+- Positional patterns with the one rule of section 1; field defaults in
+  named and positional construction; parameter defaults; named arguments
+  for functions declared with `fn`, by direct call, through a module
+  (`m.f(x: 1)`) and as methods; `with`; methods from a type's module as
+  widened in section 4.
+- Each default is compiled as a hidden function of no arguments in the
+  declaring module (`__default_{owner}__{index}`), so it is resolved
+  there and can't read other parameters. Tooling hides these functions.
+- Reordered named arguments are bound in written order before the call,
+  except function-typed ones, which have no effects and are passed in
+  place so the call is still specialized.
+- Goldens: `ceremony`, `methods_from_module`, `err_ceremony`,
+  `err_default_order`; `err_match` now expects `write `_` in its place`
+  for an unused positional binding.
+
 ## Rejected alternatives
 
-- **Always positional patterns.** Breaks `Rect(h, w)`, which binds by
-  name today, and silently swaps fields in existing code.
+- **A bare name binding by name when it is a field name** (this ADR's
+  first version). Two readings of the same syntax, chosen by spelling;
+  the review that rejected it was right that one rule is easier to read
+  and to teach.
 - **Methods only when imported by name.** The type already says which
   module it belongs to; requiring imports for each method is the
   ceremony this ADR removes.

@@ -107,7 +107,7 @@ impl Parser {
             let span = lhs.span.to(rhs.span);
             lhs = if membership {
                 // Like receiver.contains(needle), evaluate the receiver first.
-                let contains = Expr { kind: ExprKind::Method { recv: Box::new(rhs), name: "contains".into(), name_span: op_span, args: vec![lhs] }, span };
+                let contains = Expr { kind: ExprKind::Method { recv: Box::new(rhs), name: "contains".into(), name_span: op_span, args: vec![lhs], named: Box::new([]) }, span };
                 if negated { Expr { kind: ExprKind::Unary(UnOp::Not, Box::new(contains)), span } } else { contains }
             } else {
                 Expr { kind: ExprKind::Binary(op, Box::new(lhs), Box::new(rhs)), span }
@@ -196,7 +196,23 @@ impl Parser {
                 return self.error(self.span(), "postfix chain budget exceeded", "split the chain into bindings");
             }
             chain += 1;
-            if self.is_sym(Sym::Question) {
+            if matches!(self.peek(), Tok::Ident(w) if w == "with") && *self.peek_at(1) == Tok::Sym(Sym::LParen) {
+                // `value with (field: v, …)` (ADR 0055).
+                self.bump();
+                let mut fields = Vec::new();
+                for a in self.call_args()? {
+                    match a.label {
+                        Some((label, span)) if !a.spread => fields.push((label, span, a.value)),
+                        _ => return self.error(a.value.span, "`with` takes the fields to change, by name", "like `p with (x: 1)`"),
+                    }
+                }
+                if fields.is_empty() {
+                    let span = self.prev_span();
+                    return self.error(span, "`with` needs a field to change", "like `p with (x: 1)`");
+                }
+                let span = e.span.to(self.prev_span());
+                e = Expr { kind: ExprKind::With { base: Box::new(e), fields }, span };
+            } else if self.is_sym(Sym::Question) {
                 let q = self.bump().span;
                 let span = e.span.to(q);
                 e = Expr { kind: ExprKind::Try(Box::new(e)), span };
@@ -215,9 +231,19 @@ impl Parser {
                     let span = e.span.to(self.prev_span());
                     e = Expr { kind: ExprKind::Call { name, name_span, args }, span };
                 } else if self.is_sym(Sym::LParen) {
-                    let args = self.args()?;
+                    let mut args = Vec::new();
+                    let mut named = Vec::new();
+                    for a in self.call_args()? {
+                        match a.label {
+                            _ if a.spread => return self.error(a.value.span, "`...` is for building records", "pass the arguments one by one"),
+                            Some((label, span)) => named.push((label, span, a.value)),
+                            None if !named.is_empty() => return self.error(a.value.span, "an argument by position can't follow a named one",
+                                "put the arguments by position first"),
+                            None => args.push(a.value),
+                        }
+                    }
                     let span = e.span.to(self.prev_span());
-                    e = Expr { kind: ExprKind::Method { recv: Box::new(e), name, name_span, args }, span };
+                    e = Expr { kind: ExprKind::Method { recv: Box::new(e), name, name_span, args, named: named.into_boxed_slice() }, span };
                 } else {
                     let span = e.span.to(name_span);
                     e = Expr { kind: ExprKind::Field { base: Box::new(e), name, name_span }, span };
@@ -253,19 +279,6 @@ impl Parser {
                 else { self.expr()? }
             } else { self.expr()? };
             args.push(Arg { label, spread, value });
-            if !self.eat_sym(Sym::Comma) {
-                break;
-            }
-        }
-        self.expect_sym(Sym::RParen, "to close the argument list")?;
-        Ok(args)
-    }
-
-    pub(super) fn args(&mut self) -> PResult<Vec<Expr>> {
-        self.expect_sym(Sym::LParen, "")?;
-        let mut args = Vec::new();
-        while !self.is_sym(Sym::RParen) {
-            args.push(self.expr()?);
             if !self.eat_sym(Sym::Comma) {
                 break;
             }

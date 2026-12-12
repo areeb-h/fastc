@@ -27,7 +27,9 @@ fn split(source: &str) -> Option<(String, String)> {
     if !declarations.imports.is_empty() || !program.externs.is_empty() {
         return None;
     }
+    // Defaults' hidden functions are generated inside their owner's span.
     let mut items: Vec<(usize, usize, String, bool)> = program.fns.iter()
+        .filter(|f| !fastc_syntax::defaults::is_default_function(&f.name))
         .map(|f| (f.span.start as usize, f.span.end as usize, f.name.clone(), f.name == "main"))
         .chain(program.types.iter().map(|t| (t.span.start as usize, t.span.end as usize, t.name.clone(), false)))
         .collect();

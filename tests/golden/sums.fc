@@ -40,7 +40,7 @@ fn describe(t: Token) -> str = match t {
     Word(text: "") => "empty word"
     Word(text) => "word {text}"
     Pair(left: Red, right: Red) => "two reds"
-    Pair(left, right: Red) => "{name(left)} then red"
+    Pair(left:, right: Red) => "{name(left)} then red"
     Pair(left, right) => "{name(left)} and {name(right)}"
 }
 
@@ -103,7 +103,7 @@ fn main() {
     print(pen)
     match pen {
         Pen(color: Red) => print("red pen")
-        Pen(width) => print("pen of width {width}")
+        Pen(width:) => print("pen of width {width}")
     }
 
     # Bools: both cases listed, so no `_` is needed.

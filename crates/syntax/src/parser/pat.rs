@@ -99,9 +99,18 @@ impl Parser {
                 let mut fields = Vec::new();
                 if self.eat_sym(Sym::LParen) {
                     while !self.is_sym(Sym::RParen) {
-                        let (name, span) = self.ident("a field name")?;
-                        let pat = if self.eat_sym(Sym::Colon) { Some(self.pattern()?) } else { None };
-                        fields.push(FieldPat { name, span, pat });
+                        // By name: `field: pattern`, or `field:` to bind it to its own
+                        // name. Anything else is a pattern matched by position.
+                        let named = matches!((self.peek(), self.peek_at(1)), (Tok::Ident(_), Tok::Sym(Sym::Colon)));
+                        if named {
+                            let (name, span) = self.ident("a field name")?;
+                            self.bump(); // :
+                            let pat = if matches!(self.peek(), Tok::Sym(Sym::Comma | Sym::RParen)) { None } else { Some(self.pattern()?) };
+                            fields.push(FieldPat { name, span, pat });
+                        } else {
+                            let pat = self.pattern()?;
+                            fields.push(FieldPat { name: String::new(), span: pat.span, pat: Some(pat) });
+                        }
                         if !self.eat_sym(Sym::Comma) {
                             break;
                         }

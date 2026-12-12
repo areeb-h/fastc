@@ -7,7 +7,7 @@
 # One worker process per core serves it (ADR 0048), each with its own
 # database connection.
 import std.http.{Request, Response, text, json, serve_workers}
-import std.sqlite.{Db, Value, SqlError, open, exec, run, query, last_id}
+import std.sqlite.{Db, Value, SqlError, open}
 
 extern "stdlib.h" {
     fn getenv(name: cstr) -> cstr?
@@ -31,12 +31,12 @@ fn quote(s: str) -> str {
 }
 
 fn todo_json(row: [Value]) -> str = match (row[0], row[1], row[2]) {
-    (Int(v: id), Text(v: title), Int(v: done)) => "{{\"id\": {id}, \"title\": {quote(title)}, \"done\": {done != 0}}}"
+    (Int(id), Text(title), Int(done)) => "{{\"id\": {id}, \"title\": {quote(title)}, \"done\": {done != 0}}}"
     _ => "null"
 }
 
 fn list(db: Db) -> Response fails SqlError {
-    rows = query(db, "SELECT id, title, done FROM todos ORDER BY id", [])?
+    rows = db.query("SELECT id, title, done FROM todos ORDER BY id", [])?
     json(200, "[{rows.map(todo_json(it)).join(", ")}]")
 }
 
@@ -45,19 +45,19 @@ fn create(db: Db, body: [byte]) -> Response fails SqlError {
     if title == "" {
         return text(400, "send the title as the request body")
     }
-    run(db, "INSERT INTO todos (title) VALUES (?)", [Text(v: title)])?
-    json(201, "{{\"id\": {last_id(db)}}}")
+    db.run("INSERT INTO todos (title) VALUES (?)", [Text(title)])?
+    json(201, "{{\"id\": {db.last_id()}}}")
 }
 
 fn show(db: Db, id: int) -> Response fails SqlError {
-    rows = query(db, "SELECT id, title, done FROM todos WHERE id = ?", [Int(v: id)])?
+    rows = db.query("SELECT id, title, done FROM todos WHERE id = ?", [Int(id)])?
     if rows.count() == 0 then text(404, "no todo {id}") else json(200, todo_json(rows[0]))
 }
 
 # Runs `sql` on the todo `id`: 204 when it changed a row, 404 otherwise.
 fn change(db: Db, sql: str, id: int) -> Response fails SqlError {
-    n = run(db, sql, [Int(v: id)])?
-    if n == 0 then text(404, "no todo {id}") else Response(status: 204, headers: [], body: [])
+    n = db.run(sql, [Int(id)])?
+    if n == 0 then text(404, "no todo {id}") else Response(status: 204)
 }
 
 # Every database error becomes a response here, once.
@@ -97,8 +97,8 @@ fn route(db: Db, r: Request) -> Response fails SqlError {
 # no worker inherits it.
 fn create_schema() {
     db = open("todos.db") catch e => panic("open: {e}")
-    exec(db, "PRAGMA journal_mode=WAL") catch e => panic("WAL: {e}")
-    exec(db, "CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY KEY, title TEXT NOT NULL UNIQUE, done INTEGER NOT NULL DEFAULT 0)") catch e => panic("schema: {e}")
+    db.exec("PRAGMA journal_mode=WAL") catch e => panic("WAL: {e}")
+    db.exec("CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY KEY, title TEXT NOT NULL UNIQUE, done INTEGER NOT NULL DEFAULT 0)") catch e => panic("schema: {e}")
 }
 
 fn worker() -> fn(Request) -> Response {

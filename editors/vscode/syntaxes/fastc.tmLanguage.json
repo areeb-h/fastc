@@ -93,6 +93,11 @@
           "match": "\\b(if|else|then|do|while|for|in|break|continue|return|fail|fails|match|catch|let|assert)\\b"
         },
         {
+          "comment": "`value with (field: v)` (ADR 0055): `with` is a keyword only before `(`.",
+          "name": "keyword.operator.with.fastc",
+          "match": "\\bwith(?=\\s*\\()"
+        },
+        {
           "comment": "Tests (ADR 0052): `test` and `panics` are keywords only in a test declaration.",
           "match": "^(test)\\s+(?=\")|(?<=\")\\s+(panics)\\s+(?=\")",
           "captures": {

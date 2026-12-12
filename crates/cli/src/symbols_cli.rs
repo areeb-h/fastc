@@ -24,7 +24,7 @@ fn fields<'a>(items: impl Iterator<Item = (&'a str, &'a Ty)>) -> String {
 }
 
 fn projection(p: &HProgram, include_locals: bool, tests: &str) -> String {
-    let functions = p.fns.iter().filter(|f| f.instance == 0 && !fastc_syntax::testing::is_test_function(&f.name)).map(|f| {
+    let functions = p.fns.iter().filter(|f| f.instance == 0 && !fastc_syntax::testing::is_test_function(&f.name) && !fastc_syntax::defaults::is_default_function(&f.name)).map(|f| {
         let params = fields(f.params.iter().map(|&i| (f.locals[i].name.as_str(), &f.locals[i].ty)));
         let errors = f.errs.as_ref().map_or_else(|| "null".into(), |es| format!("[{}]", es.iter().map(|e| quote(&e.name())).collect::<Vec<_>>().join(",")));
         let locals = if include_locals {

@@ -1,6 +1,7 @@
 //! Function calls, methods and UFCS.
 
 use super::*;
+use crate::args::{Args, Named};
 
 impl Checker<'_> {
     pub(crate) fn call(&mut self, cx: &mut FnCx, name: &str, name_span: Span, args: &[ast::Arg], span: Span) -> (HExprKind, Ty) {
@@ -18,32 +19,59 @@ impl Checker<'_> {
             self.err(name_span, format!("`{name}` is not in scope here"), help);
             return err;
         }
+        // Functions declared with `fn` take arguments by name too (ADR 0055).
+        let named_ok = self.lookup(cx, name).is_none() && !self.extern_index.contains_key(name) && self.fn_index.contains_key(name);
         let mut by_position = true;
-        for a in args.iter().filter(|a| a.spread || a.label.is_some()) {
-            let at = a.label.as_ref().map(|(_, s)| *s).unwrap_or(a.value.span);
-            self.err(at, format!("`{name}` takes its arguments by position"), "names and `...` are for building records");
-            by_position = false;
+        let mut named = Vec::new();
+        let mut positional = Vec::new();
+        for a in args {
+            match &a.label {
+                Some((label, at)) if named_ok && !a.spread => named.push(Named { label, span: *at, value: &a.value }),
+                None if !a.spread && named.is_empty() => positional.push(&a.value),
+                None if !a.spread => {
+                    self.err(a.value.span, "an argument by position can't follow a named one", "put the arguments by position first");
+                    by_position = false;
+                }
+                _ => {
+                    let at = a.label.as_ref().map(|(_, s)| *s).unwrap_or(a.value.span);
+                    let why = if a.spread {
+                        "`...` is for building records"
+                    } else if self.lookup(cx, name).is_some() {
+                        "a function value takes its arguments by position"
+                    } else if self.extern_index.contains_key(name) {
+                        "a C function takes its arguments by position"
+                    } else {
+                        "built-in functions take their arguments by position"
+                    };
+                    self.err(at, format!("`{name}` takes its arguments by position"), why);
+                    by_position = false;
+                }
+            }
         }
-        let args: Vec<&Expr> = args.iter().map(|a| &a.value).collect();
+        let given = Args { positional, named };
+        let (args, named) = (&given.positional, &given.named);
         if !by_position {
-            for a in &args {
+            for a in args {
                 self.expr(cx, a, None);
+            }
+            for a in named {
+                self.expr(cx, a.value, None);
             }
             return err;
         }
         if let Some(f) = self.lookup(cx, name).filter(|&id| matches!(cx.locals[id].ty, Ty::Fn(..))) {
             if self.specialized_param(cx, f) {
-                return self.call_param(cx, f, &args, span);
+                return self.call_param(cx, f, args, span);
             }
             cx.locals[f].used = true;
             let ty = cx.locals[f].ty.clone();
-            return self.call_value(cx, HExpr { kind: HExprKind::Local(f), ty }, &format!("`{name}`"), &args, span);
+            return self.call_value(cx, HExpr { kind: HExprKind::Local(f), ty }, &format!("`{name}`"), args, span);
         }
         if let Some(&idx) = self.extern_index.get(name) {
-            return self.extern_call(cx, idx, &args, span);
+            return self.extern_call(cx, idx, args, span);
         }
         if let Some(&idx) = self.fn_index.get(name) {
-            return self.call_resolved(cx, idx, name, &args, span);
+            return self.call_resolved(cx, idx, name, None, &given, span);
         }
         if name == "panic" {
             if args.len() != 1 {
@@ -86,34 +114,38 @@ impl Checker<'_> {
         err
     }
 
-    fn call_resolved(&mut self, cx: &mut FnCx, idx: usize, name: &str, args: &[&Expr], span: Span) -> (HExprKind, Ty) {
-        let err = (HExprKind::Int(0), Ty::Error);
-            let params: Vec<Ty> = self.sigs[idx].params.iter().map(|(_, t)| t.clone()).collect();
-            if args.len() != params.len() {
-                let s = if params.len() == 1 { "" } else { "s" };
-                self.err(span, format!("`{name}` takes {} argument{s}, but {} {} given", params.len(), args.len(), if args.len() == 1 { "was" } else { "were" }), "");
-                for a in args {
-                    self.expr(cx, a, None);
-                }
-                return err;
+    /// The exported functions of every module that declares a type named in
+    /// `ty`: `[Route]` and `Route?` reach `Route`'s module.
+    fn owning_modules(&self, ty: &Ty) -> Vec<&HashMap<String, usize>> {
+        let mut out = Vec::new();
+        let mut stack = vec![ty];
+        while let Some(t) = stack.pop() {
+            match t {
+                Ty::Record(r) | Ty::Sum(r) => out.extend(self.type_methods.get(&r.id)),
+                Ty::Handle(h) => out.extend(self.handle_methods.get(&h.id)),
+                Ty::Array(e) | Ty::Opt(e) => stack.push(e),
+                Ty::Map(k, v) => stack.extend([&**k, &**v]),
+                Ty::Tuple(ts) => stack.extend(ts),
+                _ => {}
             }
-            let mut hargs = Vec::new();
-            for (i, (a, p)) in args.iter().zip(&params).enumerate() {
-                hargs.push(self.arg_for(cx, a, p, || format!("argument {} of `{name}`", i + 1)));
-            }
-            (HExprKind::Call(idx, hargs), self.call_ty(idx))
+        }
+        out
     }
 
     /// `recv.name(args…)`; `method` is the name and its span.
-    pub(crate) fn method(&mut self, cx: &mut FnCx, recv: &Expr, method: (&str, Span), args: &[Expr], span: Span, expected: Option<&Ty>) -> (HExprKind, Ty) {
+    /// `args` holds the arguments by position and by name.
+    pub(crate) fn method(&mut self, cx: &mut FnCx, recv: &Expr, method: (&str, Span), args: (&[Expr], &[(String, Span, Expr)]),
+        span: Span, expected: Option<&Ty>) -> (HExprKind, Ty) {
         let (name, name_span) = method;
+        let (args, named) = args;
         let err = (HExprKind::Int(0), Ty::Error);
+        let named: Vec<Named> = named.iter().map(|(label, span, value)| Named { label, span: *span, value }).collect();
         if let ExprKind::Name(alias) = &recv.kind {
             if self.lookup(cx, alias).is_none() {
                 if let Some(scope) = self.modules.get(alias) {
                     if let Some(&idx) = scope.fns.get(name) {
-                        let args: Vec<_> = args.iter().collect();
-                        return self.call_resolved(cx, idx, &format!("{alias}.{name}"), &args, span);
+                        let given = Args { positional: args.iter().collect(), named };
+                        return self.call_resolved(cx, idx, &format!("{alias}.{name}"), None, &given, span);
                     }
                     let help = self.not_exported_help(alias, name);
                     self.err(name_span, format!("module `{alias}` has no exported function `{name}`"), help);
@@ -145,6 +177,36 @@ impl Checker<'_> {
             return err;
         }
         let rty = r.ty.clone();
+        let takes = |c: &Self, i: usize| c.sigs[i].params.first().map(|(_, t)| t) == Some(&rty);
+        let visible = self.fn_index.get(name).copied().filter(|&i| takes(self, i));
+        let mut owned: Vec<usize> = self.owning_modules(&rty).iter().filter_map(|m| m.get(name).copied())
+            .filter(|&i| takes(self, i)).collect();
+        owned.sort_unstable();
+        owned.dedup();
+        if owned.len() > 1 {
+            self.err(name_span, format!("`.{name}()` is defined for {} by more than one module", rty.name()),
+                format!("call the one you mean through its module: `module.{name}(x, …)`"));
+            return err;
+        }
+        let ufcs = match (owned.first().copied(), visible) {
+            (Some(a), Some(b)) if a != b => {
+                self.err(name_span, format!("`.{name}()` could be {}'s own `{name}` or the `{name}` visible here", rty.name()),
+                    format!("call the one you mean as a function: `{name}(x, …)`, or through its module"));
+                return err;
+            }
+            (Some(a), _) => Some(a),
+            (None, b) => b,
+        };
+        if let Some(n) = named.first().filter(|_| ufcs.is_none()) {
+            self.err(n.span, format!("`.{name}()` takes its arguments by position"), "names are for functions declared with `fn`");
+            for a in args {
+                self.expr(cx, a, None);
+            }
+            for a in &named {
+                self.expr(cx, a.value, None);
+            }
+            return err;
+        }
         if rty.is_integer() && matches!(name, "to" | "wrap") {
             return self.int_convert(r, name, args, span);
         }
@@ -199,24 +261,22 @@ impl Checker<'_> {
             }
         }
         // UFCS: `x.f(a)` calls a free function `f(x, a)` whose first parameter is x's type.
-        if let Some(&idx) = self.fn_index.get(name) {
-            let params: Vec<Ty> = self.sigs[idx].params.iter().map(|(_, t)| t.clone()).collect();
-            if params.first() == Some(&rty) {
-                if args.len() + 1 != params.len() {
-                    self.err(span, format!("`{name}` takes {} argument(s) after the receiver, but {} were given", params.len() - 1, args.len()), "");
-                    return err;
-                }
-                let mut hargs = vec![r];
-                for (i, (a, p)) in args.iter().zip(&params[1..]).enumerate() {
-                    hargs.push(self.arg_for(cx, a, p, || format!("argument {} of `{name}`", i + 2)));
-                }
-                return (HExprKind::Call(idx, hargs), self.call_ty(idx));
-            }
+        if let Some(idx) = ufcs {
+            let given = Args { positional: args.iter().collect(), named };
+            return self.call_resolved(cx, idx, name, Some(r), &given, span);
         }
         for a in args {
             self.expr(cx, a, None);
         }
-        let methods = methods_of(&rty);
+        let mut methods: Vec<&str> = methods_of(&rty).to_vec();
+        // Functions that work as methods: the type's module's, and those visible here.
+        let own: Vec<_> = self.owning_modules(&rty).into_iter().flat_map(|m| m.iter()).collect();
+        let mut extra: Vec<&str> = own.into_iter().chain(self.fn_index.iter())
+            .filter(|(n, &i)| !fastc_syntax::defaults::is_default_function(n) && takes(self, i))
+            .map(|(n, _)| n.as_str()).collect();
+        extra.sort_unstable();
+        extra.dedup();
+        methods.extend(extra);
         let help = match name {
             _ if matches!(rty, Ty::Map(..)) && map::map_help(name).is_some() => map::map_help(name).unwrap().to_string(),
             "len" | "length" | "size" => "use `.count()`".to_string(),

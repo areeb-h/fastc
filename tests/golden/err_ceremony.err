@@ -1,0 +1,19 @@
+error: `from` is given twice
+help: give each argument once
+error: `span` has no parameter `form`
+help: its parameters are `from`, `to`
+error: `span` needs `from`
+help: add `from: …`
+error: an argument by position can't follow a named one
+help: put the arguments by position first
+error: `h` is `Box`'s second field, not its first
+help: name the fields you want: `Box(h:)`
+error: `w` is `Box`'s first field, not its second
+error: `Box` has 2 fields, and a pattern by position lists each one
+help: write `_` for a field you ignore, or name the ones you want: `Box(w:)`
+error: fields by name and by position can't be mixed
+help: name every field, or none: `Box(…)`
+error: `with` changes a record's fields, but this is Shape
+help: build the variant you want, inside the `match` arm that found it
+error: Rect has no field `d`
+help: Rect has `w`, `h`

@@ -1,6 +1,6 @@
 # ADR 0056 — Typed conversions: rows, JSON and text into records
 
-- **Status:** Proposed 2026-12-12.
+- **Status:** Accepted 2026-12-12.
 - **Date:** 2026-12-12
 - **Builds on:** ADR 0045 (`std.sqlite`), ADR 0046 (`std.http`),
   ADR 0055 (defaults, positional patterns). ADR 0058 later gives these
@@ -89,9 +89,11 @@ input: NewTodo = json.decode(r.body)?      # fails JsonError
   base64 string. Integers out of range, a non-integral number for an
   `int`, a bad escape or invalid UTF-8 fail with
   `JsonError(at: int, message: str)`, `at` being the byte offset.
-- A `float` that is NaN or infinite has no JSON form: `encode` writes
-  `null`, which `decode` reads back only into an optional. The guide
-  says so.
+- A `float` that is NaN or infinite has no JSON form, so `encode`
+  fails with `JsonError` rather than writing something that doesn't read
+  back. It can fail only for a type that contains a `float`: encoding a
+  type without one needs no `?` (amended 2026-12-12 after review; the
+  first version wrote `null`).
 - Output is compact, keys in field order, numbers printed as `print`
   prints them, so it is byte-identical across runs.
 
@@ -112,14 +114,20 @@ input: NewTodo = r.json()?           # the body, decoded; fails JsonError
   `bool` (`"true"` / `"false"`), failing with the existing parse errors.
   ADR 0057 uses it for path parameters.
 
-### 7. How std declares them, until generics
+### 7. Signatures
 
-`decode`, `one`, `all`, `maybe` and the plain-value parameters are
-declared in std with a compiler-internal marker user code can't write,
-because fastc has no way yet to say "a function returning any data
-type". ADR 0058 replaces the marker with ordinary signatures
-(`fn decode[T: Data](text: str) -> T fails JsonError`) and lets user code
-write its own.
+These are ordinary generic functions with a `Data` constraint (ADR
+0058), which is implemented first, so no temporary compiler-only form is
+needed (amended 2026-12-12; the first version planned one):
+
+```fastc
+export fn decode[T: Data](text: str) -> T fails JsonError
+export fn encode[T: Data](value: T) -> str fails JsonError   # fails only when T holds a float
+export fn one[T: Data](db: Db, sql: str, params: Data...) -> T fails SqlError
+```
+
+`params: Data...` takes any number of data values; how a variadic
+parameter is written is settled with ADR 0058's implementation.
 
 ## Consequences
 
@@ -155,6 +163,7 @@ Exit checks:
   settled, as a follow-up.
 - **An ORM** (`db.todos.find(id)`): hides the SQL that the program then
   has to tune anyway. Typed SQL results give most of the benefit.
-- **Explicit type arguments only** (`decode[Todo](s)`): available after
-  ADR 0058, but the type is usually already written where the result
-  goes.
+- **Explicit type arguments only** (`decode[Todo](s)`): allowed, but the
+  type is usually already written where the result goes.
+- **Writing NaN as `null`** (the first version): the value doesn't come
+  back, and nothing says it was lost.

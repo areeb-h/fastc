@@ -15,7 +15,7 @@ help: ints, floats, strs and tuples of them can be compared with `<`
 error: `p` is immutable
 help: declare it with `mut p = …` to change it
 error: `print` takes its arguments by position
-help: names and `...` are for building records
+help: built-in functions take their arguments by position
 error: `Empty` has no fields
 help: a record needs at least one field
 error: field `a` appears twice

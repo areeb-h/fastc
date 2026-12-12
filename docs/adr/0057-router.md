@@ -1,73 +1,109 @@
-# ADR 0057 — A router in `std.http`
+# ADR 0057 — Routes as values in `std.http`
 
-- **Status:** Proposed 2026-12-12.
+- **Status:** Revised and proposed again 2026-12-12. The first version,
+  accepted earlier that day, registered routes on a mutable `Router`. A
+  review argued that this, and any route-block syntax, makes fastc look
+  like a configuration language. This version keeps its compile-time
+  checks and makes routes ordinary immutable values.
 - **Date:** 2026-12-12
 - **Builds on:** ADR 0046 and 0048 (`std.http`, workers), ADR 0054
-  (failing function values), ADR 0055 (methods, defaults), ADR 0056
-  (typed conversions), ADR 0058 (generic types).
+  (failing function values), ADR 0055 (methods from a type's module,
+  defaults, named arguments), ADR 0056 (typed conversions), ADR 0058
+  (generics).
 
 ## Context
 
 `examples/applications/todo_server.fc` routes by splitting the path,
 counting segments, parsing the id, and matching the method in nested
 `if`s and `match`es. Every service repeats this, and it's where the 404
-versus 405 mistakes live. With failing function values, conversions and
-generic types, the routing can be a library that the compiler checks.
+versus 405 mistakes live.
+
+The first version of this ADR added `Router[S, E]` with `app.get(…)`
+calls that mutate it. That works, but a route table built by mutation
+can't be returned from a module, combined with another or wrapped in a
+check without more router-specific API. The same problem returns for
+events, queues and command-line tools, each wanting its own registry.
+
+The principle here: **no syntax and no mutable registry for web code.**
+A route is a value, and a table is an array of them. Combining tables
+uses functions on arrays, which ADR 0055 lets you call as methods.
 
 ## Decision
 
 ### 1. Writing an app
 
+`tasks.fc`, the domain module:
+
 ```fastc
-import std.http.{Router, Response, status, serve_router}
-import std.sqlite.{Db, SqlError, open}
+import std.sqlite.{Db, SqlError}
 
-type Todo(id: int, title: str, done: bool = false)
-type NewTodo(title: str)
+export type Task(id: int, title: str, done: bool = false)
+export type Input(title: str)
 
-fn list(db: Db) -> [Todo] fails SqlError = db.all("SELECT id, title, done FROM todos ORDER BY id")?
-fn show(db: Db, id: int) -> Todo fails SqlError = db.one("SELECT id, title, done FROM todos WHERE id = ?", id)?
-
-fn create(db: Db, input: NewTodo) -> Response fails SqlError {
-    db.run("INSERT INTO todos (title) VALUES (?)", input.title)?
-    status(201, Todo(db.last_id(), input.title))
+export fn list(db: Db) -> [Task] fails SqlError = db.all("SELECT * FROM tasks ORDER BY id")?
+export fn show(db: Db, id: int) -> Task fails SqlError = db.one("SELECT * FROM tasks WHERE id = ?", id)?
+export fn create(db: Db, input: Input) -> Task fails SqlError =
+    db.one("INSERT INTO tasks (title) VALUES (?) RETURNING *", input.title)?
+export fn finish(db: Db, id: int) -> Task fails SqlError =
+    db.one("UPDATE tasks SET done = 1 WHERE id = ? RETURNING *", id)?
+export fn remove(db: Db, id: int) fails SqlError {
+    db.run("DELETE FROM tasks WHERE id = ?", id)?
 }
+```
 
-# 204 when a row changed, 404 otherwise.
-fn change(db: Db, sql: str, id: int) -> Response fails SqlError {
-    n = db.run(sql, id)?
-    if n == 0 then status(404, "no todo {id}") else status(204)
-}
+`api.fc`, its routes: a value, exported like any other.
 
-fn finish(db: Db, id: int) -> Response fails SqlError = change(db, "UPDATE todos SET done = 1 WHERE id = ?", id)?
-fn remove(db: Db, id: int) -> Response fails SqlError = change(db, "DELETE FROM todos WHERE id = ?", id)?
+```fastc
+import std.http.{get, post, put, delete, Route}
+import std.sqlite.{Db, SqlError}
+import tasks
+
+export fn routes() -> [Route[Db, SqlError]] = [
+    get("/", tasks.list),
+    get("/{id}", tasks.show),
+    post("/", tasks.create),
+    put("/{id}/done", tasks.finish),
+    delete("/{id}", tasks.remove),
+]
+```
+
+`main.fc`:
+
+```fastc
+import std.http.{serve, status, Response}
+import std.sqlite.{SqlError, open}
+import api
+import auth
 
 fn respond(e: SqlError) -> Response = match e {
-    NoRow => status(404, "no such todo")
+    NoRow => status(404, "no such task")
     Constraint(message) => status(409, message)
     _ => status(500, "{e}")
 }
 
-# Each worker process opens its own connection and builds its own router.
-fn routes() -> Router[Db, SqlError] fails SqlError {
-    app = Router(open("todos.db")?, errors: respond)
-    app.get("/todos", list)
-    app.get("/todos/{id}", show)
-    app.post("/todos", create)
-    app.put("/todos/{id}/done", finish)
-    app.delete("/todos/{id}", remove)
-    app
-}
-
 fn main() fails {
-    serve_router(routes, port: 8080)?
+    serve(
+        routes: [
+            auth.routes().mount("/auth"),
+            api.routes().mount("/tasks").through(auth.required),
+        ].flatten(),
+        state: () => open("app.db"),
+        errors: respond,
+        port: 8080,
+    )?
 }
 ```
 
-### 2. Routes are checked when compiled
+Nothing above is new syntax. `get` is a generic function, `.mount` and
+`.through` are `std.http` functions on `[Route[S, E]]` found by ADR
+0055's method rule without importing them, and `serve` takes named
+arguments with defaults.
 
-- `Router[S, E]` holds the state `S` given to every handler and the
-  function turning any handler's error `E` into a response.
+### 2. A route is checked where it is made
+
+- `Route[S, E]` is a method, a path pattern and an adapter: a function
+  value of type `fn(S, Request, [str]) -> Response fails E`. It is
+  immutable, and its fields are private to `std.http`.
 - `get`, `post`, `put`, `patch` and `delete` take a pattern and a
   handler. The pattern is a string literal: segments, and `{name}` for a
   parameter taking one whole segment.
@@ -78,20 +114,60 @@ fn main() fails {
   3. optionally, last: a `Request` for the raw request, or a data type
      decoded from a JSON body.
 - It returns a `Response`, a data value (sent as 200 JSON), or nothing
-  (204). It may fail with `E` or fewer errors.
+  (204). It may fail with `E`.
 - `status(code)` is an empty response; `status(code, text)` with a `str`
   is plain text; `status(code, value)` with any other data value is JSON.
-- Each mismatch is a compile error on that route: ``error: `/todos/{id}`
-  has a parameter `id`, but `show`'s second parameter is `todo_id` ``;
-  a pattern that isn't a literal; a duplicate route; two patterns that
-  match the same paths.
+- Each mismatch is a compile error at that call: ``error: `/{id}` has a
+  parameter `id`, but `show`'s second parameter is `task_id` ``, or a
+  pattern that isn't a literal.
 
-The compiler checks each registration and generates its adapter: the
-code that converts the parameters and the body, calls the handler and
-turns its result into a response. That's the one part a library can't
-write in fastc; the rest of the router is ordinary `std.http` code.
+The compiler checks each `get(…)` call and generates its adapter, which
+converts the parameters and the body, calls the handler and turns its
+result into a response. That is the one part a library can't write in
+fastc. The rest is ordinary `std.http` code over arrays.
 
-### 3. Matching
+### 3. Composition is functions on arrays
+
+```fastc
+export fn mount[S, E](routes: [Route[S, E]], prefix: str) -> [Route[S, E]]
+export fn through[S, T, E](routes: [Route[T, E]], guard: fn(S, Request) -> T fails E) -> [Route[S, E]]
+```
+
+- `mount` prefixes every pattern. The prefix is a literal path without
+  parameters.
+- `through` is middleware with a type. A guard turns the outer state into
+  what the routes need, or fails:
+
+  ```fastc
+  export type Authed(db: Db, user: User)
+
+  export fn required(db: Db, r: Request) -> Authed fails SqlError, AuthError {
+      token = r.header("authorization") catch none => fail Unauthorized
+      Authed(db, db.one("SELECT * FROM users WHERE token = ?", token)?)
+  }
+  ```
+
+  Handlers that need a user take `Authed` as their state, so they can't
+  be served without the guard: it's a type error, not a forgotten line.
+  A guard that only checks returns its state unchanged.
+- One route takes the same: `[post("/", tasks.create)].through(auth.admin)`.
+- `[[Route[S, E]]].flatten()` joins tables, as with any array of arrays.
+
+- **Open question:** a guard usually adds an error (`AuthError`) that
+  the routes don't have. Then `E` is a set of error types, so generics
+  need to accept one (`Route[Db, SqlError | AuthError]`) and let a
+  handler failing with fewer errors fit. ADR 0058's implementation
+  settles how. This ADR isn't implemented before that.
+
+### 4. The table is checked before serving
+
+Tables are built by ordinary code, so checks across routes happen when
+`serve` starts, before it accepts a connection. It fails with
+`RouteError` naming both routes when two are duplicates or match the same
+paths (`/tasks/{id}` and `/tasks/{task}`). Checks of a single route stay
+compile-time (section 2).
+
+### 5. Matching
 
 - Routes match on the method and the whole path, segment by segment,
   literal segments before parameters. Percent-escapes in a segment are
@@ -99,43 +175,68 @@ write in fastc; the rest of the router is ordinary `std.http` code.
 - No route matches the path: `404`. Routes match the path but not the
   method: `405` with an `Allow` header. `HEAD` answers like `GET`
   without a body.
-- A parameter that doesn't convert (`/todos/abc` for an `int`): `404`,
+- A parameter that doesn't convert (`/tasks/abc` for an `int`): `404`,
   since no route for that path exists. A body that doesn't decode:
   `400` with the `JsonError` message.
-- `/todos/` and `/todos` are different paths; neither redirects.
+- `/tasks/` and `/tasks` are different paths; neither redirects.
 
-### 4. Serving
+### 6. Serving
 
-- `serve_router(setup, port: int = 8080, workers: int = 0)` serves on
-  every core (ADR 0048): each worker calls `setup` once and serves its
-  router. `serve` and `serve_workers` with plain handlers stay.
+```fastc
+export fn serve[S, E](routes: [Route[S, E]], state: fn() -> S fails E,
+    errors: fn(E) -> Response, port: int = 8080, workers: int = 0) fails
+```
+
+- It serves on every core (ADR 0048). Each worker calls `state` once,
+  for example to open its own database connection, and keeps it.
+- `serve` and `serve_workers` with a plain `fn(Request) -> Response`
+  stay as they are. A table is one more way to make such a function,
+  not a replacement.
 
 ## Consequences
 
-- An app is its handlers, its error mapping and a list of routes. The
-  todo server goes from about 140 lines to about 40.
-- The compiler gains route checking and adapter generation, scoped to
-  `std.http`'s `Router` methods and not available to user code. If
-  another library needs it, generics (ADR 0058) and a later ADR decide
-  how to open it up.
-- Agents get errors naming the route and the parameter, instead of a
-  404 at run time.
+- An app is its domain functions, a table per domain, its guards, and
+  one `serve`. The todo server goes from about 140 lines to about 50.
+- Route tables are exported, tested and combined like other values. A
+  test can call `routes()` and check it without opening a socket.
+- The compiler gains route checking and adapter generation for
+  `std.http`'s five route functions. User code can't define its own yet.
+  If events, queues or command-line tools want the same shape (a table
+  of typed handlers over shared state), a later ADR generalizes the
+  adapter, so all of them use generics, function values and typed
+  failures instead of each having its own registry.
+- Duplicate routes are now found at startup rather than at compile time.
+  That's the cost of building tables with ordinary code. `fastc test`
+  catches them, since a test that builds the table fails the same way.
 
 Exit checks:
 
 - goldens: each method, path parameters of `str`, `int` and a sized
   integer, a JSON body, a `Request` parameter, each return form, a
-  handler error through `errors`, 404, 405 with `Allow`, `HEAD`,
-  percent-escapes, a parameter that doesn't convert;
-- error goldens: each mismatch in section 2;
-- the HTTP fuzzing (ADR 0046) runs through a router;
-- `bench/http` measures the router against today's hand-written
-  routing; it must stay within 5% on one core.
+  handler error through `errors`, `mount`, `through` changing the state
+  type, a guard that fails, 404, 405 with `Allow`, `HEAD`,
+  percent-escapes, a parameter that doesn't convert, a duplicate route
+  failing `serve`;
+- error goldens: each mismatch in section 2, and routes needing `Authed`
+  served without the guard;
+- the HTTP fuzzing (ADR 0046) runs through a table;
+- `bench/http` measures a table against today's hand-written routing,
+  and it must stay within 5% on one core.
 
 ## Rejected alternatives
 
-- **Routes as annotations** on handlers (`@get("/todos/{id}")`): spreads
-  the route table across files and needs annotations fastc doesn't have.
+- **A mutable `Router` with `app.get(…)`** (this ADR's first version):
+  tables can't be returned, combined or wrapped without more router API,
+  and every other kind of handler table would need its own.
+- **Route blocks** (`routes { GET "/x" => f }`, `group`, `resource`,
+  `use`): grammar used only for web code.
+- **`resource("/tasks", tasks)`, with a module as the argument:** the
+  shortest form, but it needs modules as values checked against a
+  contract, which no ADR provides. Five lines of `get`/`post` say the
+  same thing. It's worth revisiting after ADR 0058's interfaces, if
+  modules can satisfy one.
+- **Routes as annotations** on handlers (`@get("/tasks/{id}")`): spreads
+  the table across files and needs annotations fastc doesn't have.
 - **Run-time route parsing** with untyped parameters (`r.param("id")`):
   every handler converts its own parameters again, and a typo is a 404
   in production.

@@ -1,6 +1,7 @@
 //! fastc syntax: diagnostics, lexer, parser and formatter.
 
 pub mod ast;
+pub mod defaults;
 pub mod diag;
 pub mod fmt;
 pub mod lexer;

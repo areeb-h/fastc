@@ -33,7 +33,7 @@ can't stop other connections.
 ```
 export type Request(method: str, path: str, query: str,
                     headers: [(str, str)], body: [byte])
-export type Response(status: int, headers: [(str, str)], body: [byte])
+export type Response(status: int, headers: [(str, str)] = [], body: [byte] = [])   # defaults since ADR 0055
 
 export type Parsed = Complete(request: Request, used: int) | Incomplete
                    | Invalid(status: int)
