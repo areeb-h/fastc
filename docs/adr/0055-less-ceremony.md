@@ -99,6 +99,10 @@ serve(app, workers: 4)
    imported (widened 2026-12-12, during implementation);
 4. a function `f` visible here, called as `f(x, a)`, as today.
 
+Since ADR 0058 section 4a, one module can declare several functions
+named `f` for different first-parameter types; steps 3 and 4 then take
+the one whose first parameter takes `x`.
+
 - So `import std.sqlite.{open}` is enough for `db.query(…)`, `db.run(…)`
   and `db.last_id()`.
 - When steps 3 and 4 both find a function, it's an error naming both,

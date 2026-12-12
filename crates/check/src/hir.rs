@@ -52,6 +52,8 @@ pub struct TyParam {
     pub index: usize,
     pub name: String,
     pub bounds: u8,
+    /// The interfaces it requires, by type number.
+    pub ifaces: Vec<usize>,
 }
 
 /// The builtin interfaces a type parameter can require (ADR 0058).

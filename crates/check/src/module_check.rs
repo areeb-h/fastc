@@ -57,7 +57,8 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         ctors: HashMap::new(), type_names: Vec::new(), type_c: Vec::new(), type_drop: Vec::new(),
         type_sum: Vec::new(), types: Vec::new(), map_keys: Vec::new(), diags: Vec::new(),
         param_defaults: HashMap::new(), field_defaults: HashMap::new(), type_methods: HashMap::new(), handle_methods: HashMap::new(),
-        type_params: Vec::new(), instances: Default::default(), type_generics: Vec::new(),
+        type_params: Vec::new(), instances: Default::default(), type_generics: Vec::new(), overloads: HashMap::new(), type_iface: Vec::new(), type_modules: Vec::new(), ifaces: HashMap::new(),
+        impls: HashMap::new(), module_fns: Vec::new(), pending_conformance: Vec::new(),
     };
     let mut type_scopes = Vec::new();
     let mut ctor_scopes = Vec::new();
@@ -78,6 +79,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
             let variants: Vec<_> = match &t.body {
                 ast::TypeBody::Record(_) => vec![name.clone()],
                 ast::TypeBody::Sum(vs) => vs.iter().map(|v| v.name.clone()).collect(),
+                ast::TypeBody::Interface(_) => Vec::new(),
             };
             for (tag, variant) in variants.into_iter().enumerate() {
                 if !variant.starts_with(|ch: char| ch.is_ascii_uppercase())
@@ -111,6 +113,17 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
             }
         }
     }
+    for table in &tables {
+        for members in table.overloads.values() {
+            let members: Vec<usize> = members.iter().filter_map(|d| indices.index(*d)).collect();
+            c.overloads.insert(members[0], members);
+        }
+    }
+    let groups: Vec<Vec<usize>> = c.overloads.values().cloned().collect();
+    for group in groups {
+        let spans: Vec<(usize, Span)> = group.iter().map(|&i| (declarations[i].0, declarations[i].1.name_span)).collect();
+        c.check_overloads(&group, &declarations[group[0]].1.name, &spans);
+    }
     let exported = |module: usize| -> HashMap<String, usize> {
         tables[module].exports.iter().filter(|(_, d)| d.kind == DefinitionKind::Function)
             .filter_map(|(name, d)| indices.index(*d).map(|i| (name.clone(), i))).collect()
@@ -123,6 +136,9 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
     for (id, module) in handle_modules.into_iter().enumerate() {
         c.handle_methods.insert(id, exported(module));
     }
+    c.module_fns = tables.iter().map(|t| t.local.iter().filter(|(_, d)| d.kind == DefinitionKind::Function)
+        .filter_map(|(name, d)| indices.index(*d).map(|i| (name.clone(), i))).collect()).collect();
+    c.check_pending_conformance();
     c.link_defaults(declarations.iter().enumerate().map(|(i, &(module, f))| (i, f, module)),
         types.iter().enumerate().map(|(id, &(module, t))| (id, t, module)),
         |module, name| scopes[module].get(name).copied());
@@ -178,6 +194,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
             0
         }
     };
+    c.name_overloads(&mut fns);
     if c.diags.is_empty() {
         // Unique internal names for native emission; call indices remain unchanged.
         for (i, f) in fns.iter_mut().enumerate() {
@@ -197,7 +214,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
             }
         }
         let templates: Vec<bool> = c.sigs.iter().map(|s| !s.generics.is_empty()).collect();
-        let fns = match generic::instantiate(fns, &templates, std::mem::take(&mut c.instances)) {
+        let fns = match generic::instantiate(fns, &templates, std::mem::take(&mut c.instances), &c.impls) {
             Ok(mut fns) => {
                 generic::concrete_types(&mut fns, &mut c.types);
                 fns
@@ -270,6 +287,7 @@ fn module_scopes(graph: &LoadedGraph, tables: &[module_symbols::ModuleSymbols], 
                             ast::TypeBody::Sum(vs) => for (tag, v) in vs.iter().enumerate() {
                                 scope.ctors.insert(v.name.clone(), (idx, tag));
                             },
+                            ast::TypeBody::Interface(_) => {}
                         }
                     }
                 }

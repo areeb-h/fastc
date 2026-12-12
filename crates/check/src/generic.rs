@@ -85,18 +85,32 @@ pub(crate) fn subst(t: &Ty, binding: &[Option<Ty>]) -> Ty {
     }
 }
 
-/// The reserved functions: generic function `template` with these type
-/// arguments, numbered from `base`, the number of declared functions.
+/// What a reserved function number stands for: a generic function, or in
+/// a generic body an interface's function, called on a value whose type
+/// is a type parameter. Each copy replaces the second by the function its
+/// type satisfies the interface with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Target {
+    Fn(usize),
+    Method { iface: usize, method: usize },
+}
+
+/// The function each type satisfies each interface function with:
+/// (interface, its function, the type) to the function.
+pub(crate) type Impls = HashMap<(usize, usize, Ty), usize>;
+
+/// The reserved functions: a target with these type arguments, numbered
+/// from `base`, the number of declared functions.
 #[derive(Default)]
 pub(crate) struct Instances {
-    pub keys: Vec<(usize, Vec<Ty>)>,
-    pub ids: HashMap<(usize, Vec<Ty>), usize>,
+    pub keys: Vec<(Target, Vec<Ty>)>,
+    pub ids: HashMap<(Target, Vec<Ty>), usize>,
 }
 
 impl Instances {
-    /// The function number for `template` with `args`, reserved if new.
-    pub(crate) fn id(&mut self, base: usize, template: usize, args: Vec<Ty>) -> usize {
-        let key = (template, args);
+    /// The function number for `target` with `args`, reserved if new.
+    pub(crate) fn id(&mut self, base: usize, target: Target, args: Vec<Ty>) -> usize {
+        let key = (target, args);
         if let Some(&id) = self.ids.get(&key) {
             return id;
         }
@@ -113,7 +127,7 @@ impl Instances {
 /// ones. Templates, and reserved ones nothing compiled calls, become empty
 /// functions that nothing calls. `Err` names a template whose copies
 /// never end.
-pub(crate) fn instantiate(mut fns: Vec<HFn>, templates: &[bool], mut instances: Instances) -> Result<Vec<HFn>, usize> {
+pub(crate) fn instantiate(mut fns: Vec<HFn>, templates: &[bool], mut instances: Instances, impls: &Impls) -> Result<Vec<HFn>, usize> {
     let base = fns.len();
     let stub = |name: &str| HFn { name: name.to_string(), instance: 0, params: vec![], ret: Ty::Unit, errs: None, locals: vec![], body: HBlock::default(), line: 0 };
     let mut built: Vec<bool> = Vec::new();
@@ -137,13 +151,14 @@ pub(crate) fn instantiate(mut fns: Vec<HFn>, templates: &[bool], mut instances: 
                 continue;
             }
             built[k] = true;
-            let (template, args) = instances.keys[k].clone();
+            // Interface functions are only called from templates, never compiled.
+            let (Target::Fn(template), args) = instances.keys[k].clone() else { continue };
             let n = copies.entry(template).or_insert(0);
             *n += 1;
             if instances.keys.len() > COPY_BUDGET {
                 return Err(template);
             }
-            let copy = copy_of(&fns[template], &args, *n, base, &mut instances);
+            let copy = copy_of(&fns[template], &args, *n, base, &mut instances, impls);
             while fns.len() <= id {
                 fns.push(stub(""));
             }
@@ -170,7 +185,7 @@ pub(crate) fn instantiate(mut fns: Vec<HFn>, templates: &[bool], mut instances: 
 /// Copy `n` of `template` with type arguments `args`. Calls in it to other
 /// reserved functions are remapped to those functions with `args`
 /// substituted, reserving them as needed.
-fn copy_of(template: &HFn, args: &[Ty], n: usize, base: usize, instances: &mut Instances) -> HFn {
+fn copy_of(template: &HFn, args: &[Ty], n: usize, base: usize, instances: &mut Instances, impls: &Impls) -> HFn {
     let binding: Vec<Option<Ty>> = args.iter().cloned().map(Some).collect();
     let mut f = template.clone();
     f.name = format!("{}__t{n}", template.name);
@@ -185,8 +200,12 @@ fn copy_of(template: &HFn, args: &[Ty], n: usize, base: usize, instances: &mut I
         if let HExprKind::Call(idx, _) = &mut e.kind {
             if *idx >= base {
                 let (inner, inner_args) = instances.keys[*idx - base].clone();
-                let concrete = inner_args.iter().map(|t| subst(t, &binding)).collect();
-                *idx = instances.id(base, inner, concrete);
+                let concrete: Vec<Ty> = inner_args.iter().map(|t| subst(t, &binding)).collect();
+                *idx = match inner {
+                    Target::Fn(_) => instances.id(base, inner, concrete),
+                    // The type's conformance was checked where it was bound.
+                    Target::Method { iface, method } => impls[&(iface, method, concrete[0].clone())],
+                };
             }
         }
     });

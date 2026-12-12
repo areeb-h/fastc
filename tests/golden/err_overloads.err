@@ -1,0 +1,14 @@
+error: `area` is declared twice
+help: functions can share a name when their first parameters have different types, and two of these take Circle
+error: `size` is declared twice
+help: functions can share a name when each takes a different type first, like `area(c: Circle)` and `area(s: Square)`
+error: `none_first` is declared twice
+help: functions can share a name when each takes a different type first, like `area(c: Circle)` and `area(s: Square)`
+error: no `twice` takes float
+help: there's one for int or str
+error: `twice` is a function for each of int and str, so it can't be one function value
+help: wrap it in a lambda, which chooses by the argument: `x => twice(x)`
+error: `twice` is a function for each of int and str, so it can't be one function value
+help: wrap it in a lambda, which chooses by the argument: `x => twice(x)`
+error: `twice` needs its first argument by position, to choose which `twice`
+help: there's one for int or str

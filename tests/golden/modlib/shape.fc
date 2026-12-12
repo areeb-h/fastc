@@ -1,0 +1,7 @@
+export interface Shape {
+    fn area(self) -> float
+}
+
+export fn total[T: Shape](xs: [T]) -> float = xs.map(s => s.area()).sum()
+
+fn area(n: int) -> float = n.to_float()

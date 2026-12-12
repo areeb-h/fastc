@@ -18,6 +18,9 @@ pub(super) fn verify(program: &Program) -> Result<(), Span> {
         match &t.body {
             TypeBody::Record(ps) => for p in ps { work.push((Node::Ty(&p.ty), 1)); },
             TypeBody::Sum(vs) => for v in vs { for p in &v.fields { work.push((Node::Ty(&p.ty), 1)); } },
+            TypeBody::Interface(fs) => for f in fs {
+                for t in f.params.iter().map(|p| &p.ty).chain(&f.ret).chain(f.fails.iter().flat_map(|x| &x.errs)) { work.push((Node::Ty(t), 1)); }
+            },
         }
     }
     let mut count = 0;

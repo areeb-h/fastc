@@ -1,0 +1,24 @@
+# Interfaces across modules: a type satisfies one with its own module's
+# exported functions, a builtin type with the interface module's, and an
+# entry module's type with its exported function.
+import modlib.shape.{Shape, total}
+import modlib.circle.{Circle, Ring}
+
+type Tile(n: int)
+
+export fn area(t: Tile) -> float = t.n.to_float()
+
+fn biggest[T: Shape](xs: [T]) -> float {
+    mut best = 0.0
+    for x in xs {
+        if x.area() > best {
+            best = x.area()
+        }
+    }
+    best
+}
+
+fn main() {
+    print(total([Circle(r: 1.0), Circle(r: 2.0)]), total([2, 3]), biggest([Tile(n: 4), Tile(n: 9)]))
+    print(Ring(outer: 2.0, inner: 1.0).area(), Circle(r: 1.0).area())
+}

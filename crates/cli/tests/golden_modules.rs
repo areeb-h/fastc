@@ -47,7 +47,10 @@ fn split(source: &str) -> Option<(String, String)> {
             moved.push_str("export ");
             moved.push_str(&source[start..end]);
             moved.push_str("\n\n");
-            names.push(name);
+            // Functions sharing a name are imported once (ADR 0058).
+            if !names.contains(&name) {
+                names.push(name);
+            }
         }
         at = end;
     }

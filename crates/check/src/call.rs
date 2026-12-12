@@ -71,6 +71,9 @@ impl Checker<'_> {
             return self.extern_call(cx, idx, args, span);
         }
         if let Some(&idx) = self.fn_index.get(name) {
+            if self.overloads.contains_key(&idx) {
+                return self.call_overloaded(cx, idx, name, given, span);
+            }
             return self.call_resolved(cx, idx, name, None, &given, span);
         }
         if name == "panic" {
@@ -145,6 +148,9 @@ impl Checker<'_> {
                 if let Some(scope) = self.modules.get(alias) {
                     if let Some(&idx) = scope.fns.get(name) {
                         let given = Args { positional: args.iter().collect(), named, expected: expected.cloned() };
+                        if self.overloads.contains_key(&idx) {
+                            return self.call_overloaded(cx, idx, &format!("{alias}.{name}"), given, span);
+                        }
                         return self.call_resolved(cx, idx, &format!("{alias}.{name}"), None, &given, span);
                     }
                     let help = self.not_exported_help(alias, name);
@@ -177,12 +183,16 @@ impl Checker<'_> {
             return err;
         }
         let rty = r.ty.clone();
+        if let Some(target) = match &rty { Ty::Param(p) => self.iface_method(p, name), _ => None } {
+            return self.call_iface(cx, r, target, name, (args, &named), span);
+        }
         // A generic function's first parameter takes the receiver when it unifies.
         let takes = |c: &Self, i: usize| c.sigs[i].params.first().is_some_and(|(_, t)|
             generic::unify(t, &rty, &mut vec![None; c.sigs[i].generics.len()]) && !matches!(t, Ty::Opt(_)) == !matches!(rty, Ty::Opt(_)));
-        let visible = self.fn_index.get(name).copied().filter(|&i| takes(self, i));
-        let mut owned: Vec<usize> = self.owning_modules(&rty).iter().filter_map(|m| m.get(name).copied())
-            .filter(|&i| takes(self, i)).collect();
+        // A name several functions share stands for each of them (ADR 0058).
+        let visible = self.fn_index.get(name).map(|&i| self.members(i)).unwrap_or_default().into_iter().find(|&i| takes(self, i));
+        let found: Vec<usize> = self.owning_modules(&rty).iter().filter_map(|m| m.get(name).copied()).collect();
+        let mut owned: Vec<usize> = found.into_iter().flat_map(|i| self.members(i)).filter(|&i| takes(self, i)).collect();
         owned.sort_unstable();
         owned.dedup();
         if owned.len() > 1 {
@@ -270,11 +280,22 @@ impl Checker<'_> {
         for a in args {
             self.expr(cx, a, None);
         }
+        if let Ty::Param(p) = &rty {
+            let hint = self.ifaces.iter().filter(|(_, i)| i.fns.iter().any(|f| f.name == name)).min_by_key(|(id, _)| **id).map(|(_, i)| i.name.clone());
+            let help = match hint {
+                Some(i) => format!("a type parameter has only what its constraints give: `[{}: {i}]` gives `.{name}()`", p.name),
+                None => "a type parameter has only what its constraints give".to_string(),
+            };
+            self.err(name_span, format!("{} has no method `{name}`", p.name), help);
+            return err;
+        }
         let mut methods: Vec<&str> = methods_of(&rty).to_vec();
-        // Functions that work as methods: the type's module's, and those visible here.
+        // Functions that work as methods: the type's module's, and those visible
+        // here; not generic ones that take any type first.
+        let any_first = |c: &Self, i: usize| matches!(c.sigs[i].params.first(), Some((_, Ty::Param(_))));
         let own: Vec<_> = self.owning_modules(&rty).into_iter().flat_map(|m| m.iter()).collect();
         let mut extra: Vec<&str> = own.into_iter().chain(self.fn_index.iter())
-            .filter(|(n, &i)| !fastc_syntax::defaults::is_default_function(n) && takes(self, i))
+            .filter(|(n, &i)| !fastc_syntax::defaults::is_default_function(n) && takes(self, i) && !any_first(self, i))
             .map(|(n, _)| n.as_str()).collect();
         extra.sort_unstable();
         extra.dedup();

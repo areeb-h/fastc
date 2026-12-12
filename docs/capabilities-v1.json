@@ -109,6 +109,8 @@
     "failing_function_values": "experimental",
     "generic_functions": "experimental",
     "generic_types": "experimental",
+    "interfaces": "experimental",
+    "shared_function_names": "experimental",
     "array_slices": "supported",
     "local_modules": "supported",
     "c_interop": "in_progress",

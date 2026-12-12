@@ -245,7 +245,7 @@ editor_checks() {
     node --check editors/vscode/extension.js
     node --check editors/vscode/diagnostics.js
     node --check editors/vscode/compiler.js
-    node --test editors/vscode/tests/*.test.js
+    node --test editors/vscode/tests/*.test.js editors/vscode/test/*.test.js
     python3 scripts/test-lsp.py target/release/fastc
     FASTC_BIN=target/release/fastc bash examples/check.sh
 }

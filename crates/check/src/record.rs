@@ -199,6 +199,10 @@ impl Checker<'_> {
                     crate::args::bound_help(missing));
                 return None;
             }
+            let owner = self.type_names[id].clone();
+            if !self.satisfies_all(t, p, &owner, span) {
+                return None;
+            }
             args.push(t.clone());
         }
         Some((self.user_ty_with(id, args.clone()), args))

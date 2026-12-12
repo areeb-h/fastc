@@ -112,6 +112,19 @@ pub struct TypeDecl {
 pub enum TypeBody {
     Record(Vec<Param>),
     Sum(Vec<Variant>),
+    /// `interface Shape { fn area(self) -> float }` (ADR 0058): a
+    /// constraint, sharing the names of types.
+    Interface(Vec<InterfaceFn>),
+}
+
+/// One function an interface lists: its parameters after `self`.
+#[derive(Clone, Debug)]
+pub struct InterfaceFn {
+    pub name: String,
+    pub span: Span,
+    pub params: Vec<Param>,
+    pub ret: Option<TypeExpr>,
+    pub fails: Option<Fails>,
 }
 
 /// One alternative of a sum type: `Circle(r: float)`, or `Empty` with no fields.
@@ -164,7 +177,7 @@ pub struct Param {
     pub span: Span,
     pub ty: TypeExpr,
     /// `name: T = value` (ADR 0055): evaluated by the hidden function
-    /// `default_function(owner, index)` when the argument is left out.
+    /// `default_function(owner, nth, index)` when the argument is left out.
     pub default: Option<Expr>,
 }
 

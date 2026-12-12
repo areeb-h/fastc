@@ -139,6 +139,32 @@ Type arguments are inferred when a value is built; write them in a type (`Page[i
 else says, as for `Leaf` or `Page()`. Each type parameter must appear in a field. A type can't hold
 itself directly: put recursive parts in an array.
 
+### Interfaces and shared function names (experimental)
+```fastc
+interface Shape {
+    fn area(self) -> float
+}
+
+type Circle(r: float)
+type Square(side: float)
+
+fn area(c: Circle) -> float = 3.0 * c.r * c.r
+fn area(s: Square) -> float = s.side * s.side
+
+fn total[T: Shape](xs: [T]) -> float = xs.map(s => s.area()).sum()
+
+fn main() {
+    print(total([Circle(r: 1.0)]), total([Square(side: 2.0), Square(side: 3.0)]))
+}
+```
+Expected output: 3.0 13.0
+
+Functions in one module can share a name when their first parameters have different types; calls
+choose by the first argument. A type satisfies an interface when functions with its names take the
+type first, in the type's module (exported) or the interface's module; there is no `impl`. An
+interface is only a constraint: `x: Shape` is an error, so use a sum type for a mix of shapes. A
+shared name isn't a function value: wrap it, `s => area(s)`.
+
 ### Function values (experimental)
 ```fastc
 type Route(path: str, handler: fn(str) -> str)

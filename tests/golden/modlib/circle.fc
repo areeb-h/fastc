@@ -1,0 +1,6 @@
+export type Circle(r: float)
+export type Ring(outer: float, inner: float)
+
+export fn area(c: Circle) -> float = 3.0 * c.r * c.r
+
+export fn area(r: Ring) -> float = 3.0 * (r.outer * r.outer - r.inner * r.inner)

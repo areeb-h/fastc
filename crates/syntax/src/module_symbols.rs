@@ -20,6 +20,10 @@ pub enum Binding {
 #[derive(Debug, Default)]
 pub struct ModuleSymbols {
     pub local: BTreeMap<String, DefinitionId>,
+    /// Functions sharing a name, every one of them, the first being the
+    /// one in `local`. The checker requires different first-parameter
+    /// types (ADR 0058, section 4a).
+    pub overloads: BTreeMap<String, Vec<DefinitionId>>,
     pub exports: BTreeMap<String, DefinitionId>,
     pub imports: BTreeMap<String, Binding>,
 }
@@ -46,17 +50,39 @@ pub fn resolve(graph: &LoadedGraph) -> Result<Vec<ModuleSymbols>, ResolveError> 
             .chain(m.program.types.iter().enumerate()
                 .map(|(index, t)| (&t.name, t.name_span, DefinitionKind::Type, index)));
         for (name, span, kind, index) in definitions {
-            if table.local.insert(name.clone(), DefinitionId { module, kind, index }).is_some() {
-                return Err(ResolveError { help: Some("rename one of them".into()),
-                    ..err(span, format!("`{name}` is defined twice")) });
+            let id = DefinitionId { module, kind, index };
+            match table.local.get(name) {
+                None => {
+                    table.local.insert(name.clone(), id);
+                }
+                Some(&first) if first.kind == DefinitionKind::Function && kind == DefinitionKind::Function => {
+                    table.overloads.entry(name.clone()).or_insert_with(|| vec![first]).push(id);
+                }
+                Some(_) => {
+                    return Err(ResolveError { help: Some("rename one of them".into()),
+                        ..err(span, format!("`{name}` is defined twice")) });
+                }
             }
         }
+        let mut exported: BTreeMap<&str, usize> = BTreeMap::new();
         for export in &m.declarations.exports {
             let Some(&id) = table.local.get(&export.name) else {
                 return Err(err(export.span, format!("`{}` is exported but not defined", export.name)));
             };
-            if id.kind != export.kind || table.exports.insert(export.name.clone(), id).is_some() {
+            let count = exported.entry(export.name.as_str()).or_insert(0);
+            *count += 1;
+            let shared = table.overloads.get(&export.name).map_or(1, Vec::len);
+            if id.kind != export.kind || *count > shared {
                 return Err(err(export.span, format!("`{}` is exported twice", export.name)));
+            }
+            table.exports.insert(export.name.clone(), id);
+        }
+        for (name, members) in &table.overloads {
+            let count = exported.get(name.as_str()).copied().unwrap_or(0);
+            if count != 0 && count != members.len() {
+                let span = m.declarations.exports.iter().find(|e| e.name == *name).map(|e| e.span).unwrap_or_default();
+                return Err(ResolveError { help: Some(format!("functions sharing a name are exported together: export every `{name}`, or none")),
+                    ..err(span, format!("only some of the functions named `{name}` are exported")) });
             }
         }
         tables.push(table);

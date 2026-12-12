@@ -234,6 +234,14 @@ impl Parser {
                             }
                             Err(()) => self.synchronize_top(),
                         },
+                        _ if self.at_interface_decl() => match self.interface_decl() {
+                            Ok(t) => {
+                                modules.exports.push(ExportDecl { kind: DefinitionKind::Type,
+                                    name: t.name.clone(), span: start.to(t.span) });
+                                types.push(t);
+                            }
+                            Err(()) => self.synchronize_top(),
+                        },
                         Tok::Ident(n) if n == "extern" => {
                             let _: PResult<()> = self.error(start.to(self.span()), "nothing in an extern block can be exported",
                                 "export a fastc function that calls the C one");
@@ -250,6 +258,10 @@ impl Parser {
                     Err(()) => self.synchronize_top(),
                 },
                 Tok::Kw(Kw::Type) => match self.type_decl() {
+                    Ok(t) => types.push(t),
+                    Err(()) => self.synchronize_top(),
+                },
+                _ if self.at_interface_decl() => match self.interface_decl() {
                     Ok(t) => types.push(t),
                     Err(()) => self.synchronize_top(),
                 },
@@ -278,12 +290,61 @@ impl Parser {
         loop {
             match self.peek() {
                 Tok::Eof => return,
-                _ if (self.at_function_decl() || self.is_kw(Kw::Type) || self.at_test_decl()) && (self.toks[self.pos.saturating_sub(1)].tok == Tok::Newline || self.pos == 0) => return,
+                _ if (self.at_function_decl() || self.is_kw(Kw::Type) || self.at_test_decl() || self.at_interface_decl()) && (self.toks[self.pos.saturating_sub(1)].tok == Tok::Newline || self.pos == 0) => return,
                 _ => {
                     self.bump();
                 }
             }
         }
+    }
+
+    /// `interface` is a word only where a declaration starts, followed
+    /// by the interface's name.
+    fn at_interface_decl(&self) -> bool {
+        matches!(self.peek(), Tok::Ident(n) if n == "interface") && matches!(self.peek_at(1), Tok::Ident(_))
+    }
+
+    /// `interface Shape { fn area(self) -> float … }`: the functions a type
+    /// needs, each taking `self` first.
+    fn interface_decl(&mut self) -> PResult<TypeDecl> {
+        let start = self.bump().span; // interface
+        let (name, name_span) = self.ident("an interface name")?;
+        if self.is_sym(Sym::LBracket) {
+            let span = self.span();
+            return self.error(span, "an interface can't take type parameters yet", "list functions of `self` and of concrete types");
+        }
+        self.expect_sym(Sym::LBrace, "to start the interface's functions")?;
+        let mut fns = Vec::new();
+        loop {
+            self.skip_newlines();
+            if self.is_sym(Sym::RBrace) {
+                break;
+            }
+            if !self.is_kw(Kw::Fn) {
+                let span = self.span();
+                return self.error(span, "an interface lists functions", "write `fn area(self) -> float`");
+            }
+            let fstart = self.bump().span;
+            let (fname, _) = self.ident("a function name")?;
+            self.expect_sym(Sym::LParen, "after the function name")?;
+            self.skip_newlines();
+            let at = self.span();
+            if !matches!(self.peek(), Tok::Ident(n) if n == "self") {
+                return self.error(at, format!("`{fname}` must take `self` first"), format!("write `fn {fname}(self, …)`: `self` is the type that has it"));
+            }
+            self.bump();
+            let params = if self.eat_sym(Sym::Comma) { self.params("parameter")? } else { Vec::new() };
+            self.expect_sym(Sym::RParen, "to close the parameter list")?;
+            let ret = if self.eat_sym(Sym::Arrow) { Some(self.type_expr()?) } else { None };
+            let fails = if matches!(self.peek(), Tok::Ident(n) if n == "fails") { Some(self.fails()?) } else { None };
+            if self.is_sym(Sym::Eq) || self.is_sym(Sym::LBrace) {
+                let span = self.span();
+                return self.error(span, "an interface's functions have no bodies", "write the function for each type, outside the interface");
+            }
+            fns.push(InterfaceFn { name: fname, span: fstart.to(self.prev_span()), params, ret, fails });
+        }
+        let end = self.expect_sym(Sym::RBrace, "to close the interface")?;
+        Ok(TypeDecl { name, name_span, generics: Vec::new(), body: TypeBody::Interface(fns), span: start.to(end) })
     }
 
     fn at_function_decl(&self) -> bool {

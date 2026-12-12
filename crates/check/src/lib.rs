@@ -35,6 +35,8 @@ pub mod defunc;
 pub use call::{methods_of, simple_method_result, mutation_signature};
 mod expr;
 mod generic;
+mod overload;
+mod interface;
 mod fail;
 mod lambda;
 pub use lambda::each_signature;
@@ -101,6 +103,13 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         type_params: Vec::new(),
         instances: generic::Instances::default(),
         type_generics: Vec::new(),
+        overloads: HashMap::new(),
+        type_iface: Vec::new(),
+        type_modules: Vec::new(),
+        ifaces: HashMap::new(),
+        impls: HashMap::new(),
+        module_fns: Vec::new(),
+        pending_conformance: Vec::new(),
         handle_methods: HashMap::new(),
         diags: Vec::new(),
     };
@@ -112,6 +121,8 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
     c.collect_externs(prog, 0);
     let index = c.fn_index.clone();
     let type_ids = c.type_ids.clone();
+    c.module_fns = vec![c.fn_index.clone()];
+    c.check_pending_conformance();
     c.link_defaults(prog.fns.iter().enumerate().map(|(i, f)| (i, f, 0)),
         prog.types.iter().filter_map(|t| type_ids.get(&t.name).map(|&id| (id, t, 0))),
         |_, name| index.get(name).copied());
@@ -127,7 +138,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         c.diagnostic_files.truncate(baseline);
         let mut fns = Vec::new();
         for (i, f) in prog.fns.iter().enumerate() {
-            if c.fn_index.get(&f.name) == Some(&i) {
+            if c.fn_index.get(&f.name) == Some(&i) || c.overload_ok(i) {
                 fns.push(c.function(f, i));
             } else {
                 // duplicate: already reported; keep indices aligned
@@ -164,9 +175,11 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
             0
         }
     };
+    let mut fns = fns;
+    c.name_overloads(&mut fns);
     let fns = if c.diags.is_empty() {
         let templates: Vec<bool> = c.sigs.iter().map(|s| !s.generics.is_empty()).collect();
-        match generic::instantiate(fns, &templates, std::mem::take(&mut c.instances)) {
+        match generic::instantiate(fns, &templates, std::mem::take(&mut c.instances), &c.impls) {
             Ok(mut fns) => {
                 generic::concrete_types(&mut fns, &mut c.types);
                 fns
@@ -269,6 +282,22 @@ struct Checker<'a> {
     instances: generic::Instances,
     /// Each type's type parameters; none for a type that isn't generic.
     type_generics: Vec<Vec<TyParam>>,
+    /// Functions of one module sharing a name, by the one the name finds:
+    /// all of them, each for a different first-parameter type (ADR 0058).
+    overloads: HashMap<usize, Vec<usize>>,
+    /// Which types are interfaces, known before any type is resolved.
+    type_iface: Vec<bool>,
+    /// The module declaring each type.
+    type_modules: Vec<usize>,
+    /// Each interface's functions, by its type number.
+    ifaces: HashMap<usize, interface::Iface>,
+    /// The functions types satisfy interfaces with.
+    impls: generic::Impls,
+    /// Each module's own functions, where an interface's are looked for.
+    module_fns: Vec<HashMap<String, usize>>,
+    /// Types named in declarations that must satisfy interfaces, checked
+    /// once every function is known: (type, parameter, owner, where, module).
+    pending_conformance: Vec<(Ty, TyParam, String, Span, usize)>,
     handle_methods: HashMap<usize, HashMap<String, usize>>,
     diags: Vec<Diagnostic>,
 }
@@ -342,10 +371,11 @@ impl<'a> Checker<'a> {
     fn collect(&mut self, prog: &ast::Program) {
         for (i, f) in prog.fns.iter().enumerate() {
             self.collect_signature(f);
-            if self.fn_index.contains_key(&f.name) {
-                self.err(f.name_span, format!("`{}` is declared twice", f.name), "rename one of them");
-            } else {
-                self.fn_index.insert(f.name.clone(), i);
+            match self.fn_index.get(&f.name) {
+                Some(&first) => self.overloads.entry(first).or_insert_with(|| vec![first]).push(i),
+                None => {
+                    self.fn_index.insert(f.name.clone(), i);
+                }
             }
             let mut seen = Vec::new();
             for p in &f.params {
@@ -354,6 +384,11 @@ impl<'a> Checker<'a> {
                 }
                 seen.push(p.name.clone());
             }
+        }
+        let groups: Vec<Vec<usize>> = self.overloads.values().cloned().collect();
+        for group in groups {
+            let spans: Vec<(usize, Span)> = group.iter().map(|&i| (0, prog.fns[i].name_span)).collect();
+            self.check_overloads(&group, &prog.fns[group[0]].name, &spans);
         }
     }
 
@@ -495,17 +530,29 @@ impl<'a> Checker<'a> {
     fn type_param_list(&mut self, params: &[ast::TypeParam]) -> Vec<TyParam> {
         params.iter().enumerate().map(|(index, p)| {
             let mut bounds = 0;
+            let mut ifaces: Vec<usize> = Vec::new();
             for (name, span) in &p.bounds {
-                match bound::named(name) {
-                    Some(b) => bounds |= b,
-                    None => self.err(*span, format!("unknown constraint `{name}`"), "the constraints are `Eq`, `Ordered`, `Hash` and `Show`"),
+                let iface = self.type_id_of(name).filter(|&id| self.type_iface.get(id).copied().unwrap_or(false));
+                match (bound::named(name), iface) {
+                    (Some(b), _) => bounds |= b,
+                    (None, Some(id)) => {
+                        let clash = ifaces.iter().find_map(|&other| {
+                            let theirs = self.ifaces.get(&other)?;
+                            self.ifaces.get(&id)?.fns.iter().find(|f| theirs.fns.iter().any(|g| g.name == f.name)).map(|f| (f.name.clone(), theirs.name.clone()))
+                        });
+                        if let Some((f, other)) = clash {
+                            self.err(*span, format!("`{name}` and `{other}` both have `{f}`, so `{}.{f}()` would be unclear", p.name), "constrain it by one of them");
+                        }
+                        ifaces.push(id);
+                    }
+                    (None, None) => self.err(*span, format!("unknown constraint `{name}`"), "the constraints are `Eq`, `Ordered`, `Hash`, `Show` and the interfaces you declare"),
                 }
             }
             // An order or a hash comes with equality.
             if bounds & (bound::ORDERED | bound::HASH) != 0 {
                 bounds |= bound::EQ;
             }
-            TyParam { index, name: p.name.clone(), bounds }
+            TyParam { index, name: p.name.clone(), bounds, ifaces }
         }).collect()
     }
 

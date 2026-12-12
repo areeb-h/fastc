@@ -1,0 +1,24 @@
+type Circle(r: float)
+
+fn area(c: Circle) -> float = c.r
+
+fn area(c: Circle) -> float = c.r * 2.0
+
+fn size(n: int) -> int = n
+
+fn size[T](x: T) -> int = 0
+
+fn none_first() -> int = 1
+
+fn none_first(n: int) -> int = n
+
+fn twice(n: int) -> int = n * 2
+
+fn twice(s: str) -> str = "{s}{s}"
+
+fn main() {
+    print(twice(1.5))
+    f = twice
+    print([1].map(twice))
+    print(twice())
+}

@@ -1,0 +1,79 @@
+# Interfaces (ADR 0058, sections 4a and 4b): satisfied by functions of
+# the interface's names, several types sharing one name in a module;
+# called in generic bodies and generic types; an interface function that
+# can fail; a builtin type satisfying one from the interface's module.
+type Missing(key: str)
+
+interface Shape {
+    fn area(self) -> float
+    fn label(self) -> str
+}
+
+interface Keyed {
+    fn key(self) -> str
+}
+
+interface Source {
+    fn read(self, key: str) -> str fails Missing
+}
+
+type Circle(r: float)
+type Square(side: float)
+type User(id: int, email: str)
+type Env(vars: {str: str})
+
+fn area(c: Circle) -> float = 3.0 * c.r * c.r
+fn label(c: Circle) -> str = "circle {c.r}"
+fn area(s: Square) -> float = s.side * s.side
+fn label(s: Square) -> str = "square {s.side}"
+
+fn key(u: User) -> str = u.email
+fn key(n: int) -> str = "n{n}"
+
+fn read(e: Env, key: str) -> str fails Missing {
+    if not e.vars.contains(key) {
+        fail Missing(key)
+    }
+    e.vars[key]
+}
+
+fn describe(n: int, prefix: str = "#") -> str = "{prefix}{n}"
+fn describe(s: str, prefix: str = "@") -> str = "{prefix}{s}"
+
+fn biggest[T: Shape](shapes: [T]) -> str {
+    mut best = shapes[0]
+    for s in shapes {
+        if s.area() > best.area() {
+            best = s
+        }
+    }
+    best.label()
+}
+
+fn total[T: Shape](shapes: [T]) -> float = shapes.map(s => s.area()).sum()
+
+fn report[T: Shape](shapes: [T]) -> str = "{biggest(shapes)} of {total(shapes)}"
+
+type Store[T: Keyed](rows: {str: T} = {})
+
+fn put[T: Keyed](s: Store[T], row: T) -> Store[T] {
+    mut rows = s.rows
+    rows[row.key()] = row
+    Store(rows: rows)
+}
+
+fn find[T: Keyed](s: Store[T], k: str) -> T? = s.rows.get(k)
+
+fn both[T: Source](src: T, a: str, b: str) -> str fails Missing = "{src.read(a)?}+{src.read(b)?}"
+
+fn main() {
+    print(biggest([Circle(r: 1.0), Circle(r: 2.0)]), total([Square(side: 2.0), Square(side: 3.0)]))
+    print(report([Square(side: 1.0)]), Circle(r: 2.0).area(), area(Square(side: 4.0)))
+    users: Store[User] = Store()
+    print(users.put(User(id: 1, email: "a@x.io")).find("a@x.io"))
+    nums: Store[int] = Store()
+    print(nums.put(7).put(9).rows.count(), nums.put(7).find("n7") catch 0)
+    env = Env(vars: {"HOME": "/home", "USER": "ada"})
+    print(both(env, "HOME", "USER") catch "-", both(env, "HOME", "PATH") catch e => "missing {e.key}")
+    print(describe(5), describe("x", prefix: "!"), 3.describe())
+}

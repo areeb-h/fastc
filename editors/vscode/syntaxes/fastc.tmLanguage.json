@@ -78,6 +78,17 @@
           }
         },
         {
+          "match": "\\b(interface)\\s+([A-Z][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.interface.fastc"
+            },
+            "2": {
+              "name": "entity.name.type.fastc"
+            }
+          }
+        },
+        {
           "match": "\\b(type)\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": {

@@ -1,6 +1,6 @@
 # ADR 0058 — Generics and interfaces
 
-- **Status:** Accepted 2026-12-12.
+- **Status:** Accepted 2026-12-12; sections 4a and 4b amended and accepted 2026-12-12.
 - **Date:** 2026-12-12
 - **Builds on:** ADR 0007 and 0008 (lambdas, function values; functions
   are already specialized per function argument), ADR 0054 (failing
@@ -100,6 +100,59 @@ fn name(c: Circle) -> str = "circle"
   dispatch; sum types cover most of that today, and a later ADR decides
   it.
 
+### 4a. One name for several types (amended 2026-12-12)
+
+```fastc
+type Circle(r: float)
+type Square(side: float)
+
+fn area(c: Circle) -> float = 3.14159 * c.r * c.r
+fn area(s: Square) -> float = s.side * s.side
+```
+
+Interfaces are satisfied by functions with the interface's names, so two
+types in one module need two functions with one name. Before this
+amendment that was an error, which made an interface usable only by types
+that each have their own module.
+
+- In one module, functions may share a name when their first parameters
+  have different **heads**: a user type (a generic type by its
+  declaration, so `Page[int]` and `Page[str]` share one), a handle, a
+  builtin scalar (`int`, `float`, `bool`, `str`, each fixed-width
+  integer), or one of the builtin shapes: array, map, tuple, optional,
+  function. Two functions whose first parameters share a head are still
+  "declared twice".
+- A function with no parameters, or whose first parameter is a type
+  parameter, can't share its name.
+- `x.f(…)` and `f(x, …)` check the first argument first, then call the
+  function whose head matches its type. None matching is an error that
+  lists the types the name takes.
+- Functions sharing a name are all exported or none are; importing the
+  name brings them all, and `m.f(x)` chooses the same way.
+- A shared name isn't a function value: wrap it, `s => area(s)`.
+
+Nothing is chosen by any parameter but the first, by return types, or by
+conversions, so a call always has one answer that the first argument's
+type alone decides.
+
+### 4b. Satisfying an interface
+
+- An interface lists functions whose first parameter is `self`, written
+  without a type. A type `X` satisfies it when, for each one, a function
+  of that name exists whose first parameter is `X` and whose other
+  parameters, result and errors are the interface's (it may fail with
+  fewer errors).
+- The functions are looked for in `X`'s module (its exported functions,
+  as for methods, section 4 of ADR 0055) and in the interface's module
+  (all its functions). Both finding one is an error.
+- A satisfying function can't be generic yet.
+- In a body with `T: Shape`, `t.area()` calls `Shape`'s function; each
+  copy calls the function its type satisfied the interface with.
+- A type parameter's constraints can't name two interfaces with a
+  function of the same name.
+- An interface isn't a type: `x: Shape` and `[Shape]` are errors
+  (section 4).
+
 ### 5. What it replaces
 
 - ADR 0056's functions are declared with it from the start (`fn
@@ -161,8 +214,30 @@ Slice 2, implemented 2026-12-12, experimental (`generic_types`):
 - Goldens `generic_types`, `err_generic_types`, `generic_module` (with
   `tests/golden/modlib/stack.fc`).
 
-Not yet: declared interfaces, explicit type arguments (`f[int](…)`,
-`Page[int](…)`), type parameters standing for error sets, and `Data`.
+Slice 3, implemented 2026-12-12, experimental (`interfaces`,
+`shared_function_names`):
+
+- Sections 4a and 4b as amended. Functions of one module share a name
+  when their first parameters' types differ in kind; calls choose by the
+  first argument, through a module and as methods. Overloads after the
+  first get `__o{n}` C names; hidden defaults get the overload's
+  ordinal in their names.
+- `interface Name { fn f(self, …) -> R fails E }` shares the names of
+  types, so imports, exports and `module.Name` work unchanged; it's
+  refused wherever a type is needed. A constraint names it; a body calls
+  its functions as methods through a reserved function number that each
+  copy replaces with the function its type satisfied the interface
+  with. Conformance is checked where type arguments are bound, and for
+  types named in declarations once every function is known.
+- A type parameter's arguments can also be decided by what a lambda
+  argument returns (`group(xs, x => x.tag)`).
+- Goldens `interfaces`, `interface_module` (with `modlib/shape.fc` and
+  `modlib/circle.fc`), `err_interfaces`, `err_overloads`,
+  `err_overload_export` (with `modlib/partial.fc`).
+
+Not yet: explicit type arguments (`f[int](…)`, `Page[int](…)`), type
+parameters standing for error sets, generic functions satisfying an
+interface, and `Data`.
 
 ## Consequences
 
@@ -198,5 +273,12 @@ Exit checks:
   methods. Functions in the type's module are already its methods.
 - **Structural satisfaction anywhere** (Go: any visible function counts):
   then whether a type satisfies an interface depends on imports.
+- **Receiver-qualified declarations** (`fn Circle.area(self)`, as in
+  Kotlin or Go's `func (c Circle) area()`), considered for section 4a:
+  a second way to declare a function, when functions are already
+  methods.
+- **Overloading on every parameter** (C++, Java): resolution by several
+  arguments, conversions and return types has ambiguous cases and
+  hard-to-read errors. Section 4a decides by the first argument alone.
 - **Erased generics with boxing** (Java): slower and allocates, against
   fastc's C-speed goal; copying is what the compiler already does.

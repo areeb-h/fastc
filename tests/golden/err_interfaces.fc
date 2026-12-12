@@ -1,0 +1,29 @@
+interface Shape {
+    fn area(self) -> float
+}
+
+interface Named {
+    fn area(self) -> float
+}
+
+interface Loader {
+    fn load(self) -> str fails
+}
+
+type Circle(r: float)
+fn area(c: Circle) -> int = 1
+
+fn total[T: Shape](xs: [T]) -> float = xs.map(s => s.area()).sum()
+
+fn bad[T](x: T) -> float = x.area()
+
+fn both[T: Shape + Named](x: T) -> int = 0
+
+fn sneaky[T](xs: [T]) -> float = total(xs)
+
+fn as_type(s: Shape) -> int = 0
+
+fn main() {
+    print(total([Circle(r: 1.0)]))
+    print(total([1, 2]))
+}

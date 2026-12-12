@@ -1,0 +1,2 @@
+error: only some of the functions named `draw` are exported
+help: functions sharing a name are exported together: export every `draw`, or none

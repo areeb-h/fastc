@@ -220,10 +220,13 @@ impl Checker<'_> {
                     bound_help(missing));
                 return None;
             }
+            if !self.satisfies_all(t, p, name, span) {
+                return None;
+            }
             args.push(t.clone());
         }
         let base = self.sigs.len();
-        Some(self.instances.id(base, idx, args))
+        Some(self.instances.id(base, generic::Target::Fn(idx), args))
     }
 
     /// The constraints in `bits` that type `t` doesn't meet, if any.
@@ -253,7 +256,7 @@ impl Checker<'_> {
             d
         } else {
             let base = self.sigs.len();
-            self.instances.id(base, d, args.to_vec())
+            self.instances.id(base, generic::Target::Fn(d), args.to_vec())
         };
         Some(HExpr { kind: HExprKind::Call(target, Vec::new()), ty: ty.clone() })
     }
@@ -263,9 +266,13 @@ impl Checker<'_> {
     pub(crate) fn link_defaults<'a>(&mut self, fns: impl Iterator<Item = (usize, &'a ast::FnDecl, usize)>,
         types: impl Iterator<Item = (usize, &'a ast::TypeDecl, usize)>, lookup: impl Fn(usize, &str) -> Option<usize>) {
         use fastc_syntax::defaults::default_function;
+        let mut nth: HashMap<(usize, &str), usize> = HashMap::new();
         for (idx, f, module) in fns {
+            let k = nth.entry((module, f.name.as_str())).or_insert(0);
+            let n = *k;
+            *k += 1;
             for (j, _) in f.params.iter().enumerate().filter(|(_, p)| p.default.is_some()) {
-                if let Some(d) = lookup(module, &default_function(&f.name, j)) {
+                if let Some(d) = lookup(module, &default_function(&f.name, n, j)) {
                     self.param_defaults.insert((idx, j), d);
                 }
             }
@@ -274,10 +281,11 @@ impl Checker<'_> {
             let variants: Vec<(&str, &[ast::Param])> = match &t.body {
                 ast::TypeBody::Record(fields) => vec![(t.name.as_str(), fields.as_slice())],
                 ast::TypeBody::Sum(vs) => vs.iter().map(|v| (v.name.as_str(), v.fields.as_slice())).collect(),
+                ast::TypeBody::Interface(_) => Vec::new(),
             };
             for (tag, (owner, fields)) in variants.into_iter().enumerate() {
                 for (fi, _) in fields.iter().enumerate().filter(|(_, p)| p.default.is_some()) {
-                    if let Some(d) = lookup(module, &default_function(owner, fi)) {
+                    if let Some(d) = lookup(module, &default_function(owner, 0, fi)) {
                         self.field_defaults.insert((id, tag, fi), d);
                     }
                 }

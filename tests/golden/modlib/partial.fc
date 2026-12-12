@@ -1,0 +1,6 @@
+export type Dot(x: int)
+export type Dash(n: int)
+
+export fn draw(d: Dot) -> str = "."
+
+fn draw(d: Dash) -> str = "-"

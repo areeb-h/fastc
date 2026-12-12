@@ -1,7 +1,7 @@
 //! `fastc docs std.name --json`: a std module's exports (ADR 0043,
 //! section 8), read from the source the compiler ships.
 use crate::symbols_cli::quote;
-use fastc_syntax::ast::FnBody;
+use fastc_syntax::ast::{FnBody, TypeBody};
 use fastc_syntax::module_decl::DefinitionKind;
 use fastc_syntax::std_library::STD_SOURCES;
 
@@ -21,7 +21,8 @@ pub fn module_docs(module: &str) -> Option<String> {
             }
             DefinitionKind::Type => {
                 let t = prog.types.iter().find(|t| t.name == e.name)?;
-                ("type", text(t.span.start, t.span.end))
+                let kind = if matches!(t.body, TypeBody::Interface(_)) { "interface" } else { "type" };
+                (kind, text(t.span.start, t.span.end))
             }
         };
         Some(format!("{{\"kind\":\"{kind}\",\"name\":{},\"signature\":{}}}", quote(&e.name), quote(&signature)))

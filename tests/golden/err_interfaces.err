@@ -1,0 +1,14 @@
+error: `load` must list the errors it can fail with
+help: an interface's errors can't be inferred: write `fails NotFound | Invalid`
+error: T has no method `area`
+help: a type parameter has only what its constraints give: `[T: Shape]` gives `.area()`
+error: `Named` and `Shape` both have `area`, so `T.area()` would be unclear
+help: constrain it by one of them
+error: `total` needs `T` to be Shape, and `T` isn't constrained to be
+help: add the constraint: `[T: Shape]`
+error: `Shape` is an interface, so it can't be a value's type yet
+help: take a type parameter instead: `fn f[T: Shape](x: T)`, or use a sum type for a mix of types
+error: `total` needs `T` to be Shape, and Circle isn't: there's no `fn area(Circle) -> float`
+help: its `area` is `fn area(Circle) -> int`, which isn't `fn area(Circle) -> float`
+error: `total` needs `T` to be Shape, and int isn't: there's no `fn area(int) -> float`
+help: write it in the module that declares `Shape`

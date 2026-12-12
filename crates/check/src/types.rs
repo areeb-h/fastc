@@ -29,6 +29,7 @@ impl Checker<'_> {
                         }
                     }
                 }
+                ast::TypeBody::Interface(_) => {}
             }
         }
 
@@ -48,6 +49,8 @@ impl Checker<'_> {
             }
         }
         self.type_drop = drop;
+        self.type_iface = decls.iter().map(|t| matches!(t.body, ast::TypeBody::Interface(_))).collect();
+        self.type_modules = vec![0; decls.len()];
         self.declare_type_params(decls.iter().copied());
         self.type_names = decls.iter().map(|t| t.name.clone()).collect();
         self.type_c = self.type_names.clone();
@@ -76,7 +79,10 @@ impl Checker<'_> {
             self.type_params.clear();
             self.unused_type_params(t, &variants);
             self.types.push(HType { name: t.name.clone(), c: t.name.clone(), sum: self.type_sum[id], variants, drop: self.type_drop[id], opaque: false,
-                template: !t.generics.is_empty() });
+                template: !t.generics.is_empty() || self.type_iface[id] });
+            if let ast::TypeBody::Interface(fs) = &t.body {
+                self.declare_interface(id, &t.name, fs, 0);
+            }
         }
 
         self.check_map_keys();
@@ -186,6 +192,9 @@ impl Checker<'_> {
     /// A user type written without type arguments, which a generic type
     /// needs.
     pub(crate) fn bare_user_ty(&mut self, id: usize, span: Span) -> Ty {
+        if self.refuse_interface(id, span) {
+            return Ty::Error;
+        }
         let generics = self.type_generics.get(id).cloned().unwrap_or_default();
         if generics.is_empty() {
             return self.user_ty(id);
@@ -207,6 +216,9 @@ impl Checker<'_> {
             }
             return Ty::Error;
         };
+        if self.refuse_interface(id, span) {
+            return Ty::Error;
+        }
         let generics = self.type_generics.get(id).cloned().unwrap_or_default();
         let tys: Vec<Ty> = args.iter().map(|a| self.resolve_type(a)).collect();
         if generics.len() != tys.len() {
@@ -223,8 +235,24 @@ impl Checker<'_> {
                     crate::args::bound_help(missing));
                 return Ty::Error;
             }
+            // Functions may be declared after the type is named.
+            if !p.ifaces.is_empty() {
+                self.pending_conformance.push((t.clone(), p.clone(), name.to_string(), a.span(), self.current_module));
+            }
         }
         self.user_ty_with(id, tys)
+    }
+
+    /// An interface where a type is needed: values can't have one as their
+    /// type yet (ADR 0058, section 4).
+    fn refuse_interface(&mut self, id: usize, span: Span) -> bool {
+        if !self.type_iface.get(id).copied().unwrap_or(false) {
+            return false;
+        }
+        let name = self.type_names[id].clone();
+        self.err(span, format!("`{name}` is an interface, so it can't be a value's type yet"),
+            format!("take a type parameter instead: `fn f[T: {name}](x: T)`, or use a sum type for a mix of types"));
+        true
     }
 
     /// "`x`, `y`": the fields of variant `tag` of type `id`, for help text.
@@ -243,6 +271,7 @@ fn variants_of(t: &ast::TypeDecl) -> Vec<(String, Span, &[ast::Param])> {
     match &t.body {
         ast::TypeBody::Record(fields) => vec![(t.name.clone(), t.name_span, fields.as_slice())],
         ast::TypeBody::Sum(vs) => vs.iter().map(|v| (v.name.clone(), v.span, v.fields.as_slice())).collect(),
+        ast::TypeBody::Interface(_) => Vec::new(),
     }
 }
 
@@ -285,6 +314,8 @@ impl Checker<'_> {
             if !changed { break; }
         }
         self.type_drop = drop;
+        self.type_iface = decls.iter().map(|(_, t)| matches!(t.body, ast::TypeBody::Interface(_))).collect();
+        self.type_modules = decls.iter().map(|(module, _)| *module).collect();
         self.declare_type_params(decls.iter().map(|(_, t)| *t));
         for (id, &(module, t)) in decls.iter().enumerate() {
             self.current_module = module;
@@ -308,7 +339,10 @@ impl Checker<'_> {
             self.type_params.clear();
             self.unused_type_params(t, &variants);
             self.types.push(HType { name: self.type_names[id].clone(), c: self.type_c[id].clone(),
-                sum: self.type_sum[id], variants, drop: self.type_drop[id], opaque: false, template: !t.generics.is_empty() });
+                sum: self.type_sum[id], variants, drop: self.type_drop[id], opaque: false, template: !t.generics.is_empty() || self.type_iface[id] });
+            if let ast::TypeBody::Interface(fs) = &t.body {
+                self.declare_interface(id, &t.name, fs, module);
+            }
         }
         for (i, &(module, t)) in decls.iter().enumerate() {
             self.current_module = module;

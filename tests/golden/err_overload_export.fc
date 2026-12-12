@@ -1,0 +1,5 @@
+import modlib.partial.{Dot, draw}
+
+fn main() {
+    print(draw(Dot(x: 1)))
+}

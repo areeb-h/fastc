@@ -168,10 +168,6 @@ impl Checker<'_> {
             ExprKind::Name(name) => match self.lookup(cx, name) {
                 Some(id) if self.specialized_param(cx, id) => self.fn_arg(cx, e, params, Some(ret), &what),
                 Some(_) => return None,
-                None if self.fn_index.contains_key(name) && !self.sigs[self.fn_index[name]].generics.is_empty() => {
-                    self.err(e.span, format!("`{name}` is generic, so it can't be a function value yet"), format!("wrap it in a lambda, which fixes its types: `x => {name}(x)`"));
-                    None
-                }
                 None if self.fn_index.contains_key(name) => self.named_fn(cx, name, e.span, params, Some(ret), &what),
                 None => return None,
             },
@@ -186,8 +182,27 @@ impl Checker<'_> {
         })
     }
 
+    /// A generic function, or a name several functions share, isn't a
+    /// function value: reports that, and says so.
+    fn refuse_fn_value(&mut self, name: &str, span: Span) -> bool {
+        let idx = self.fn_index[name];
+        if self.overloads.contains_key(&idx) {
+            self.err(span, format!("`{name}` is a function for each of {}, so it can't be one function value", self.overload_types(idx, "and")),
+                format!("wrap it in a lambda, which chooses by the argument: `x => {name}(x)`"));
+            return true;
+        }
+        if !self.sigs[idx].generics.is_empty() {
+            self.err(span, format!("`{name}` is generic, so it can't be a function value yet"), format!("wrap it in a lambda, which fixes its types: `x => {name}(x)`"));
+            return true;
+        }
+        false
+    }
+
     /// A named function used as a value with no expected type: `f = double`.
     pub(crate) fn named_fn_value(&mut self, cx: &mut FnCx, name: &str, span: Span) -> HExpr {
+        if self.refuse_fn_value(name, span) {
+            return HExpr { kind: HExprKind::Int(0), ty: Ty::Error };
+        }
         let idx = self.fn_index[name];
         let params: Vec<Ty> = self.sigs[idx].params.iter().map(|(_, t)| t.clone()).collect();
         // A function that can fail gives a failing function type (ADR 0054).
@@ -198,6 +213,9 @@ impl Checker<'_> {
 
     /// A named function passed as an argument: `p => f(p)`.
     fn named_fn(&mut self, cx: &mut FnCx, name: &str, span: Span, params: &[Ty], ret: Option<&Ty>, what: &str) -> Option<FnArg> {
+        if self.refuse_fn_value(name, span) {
+            return None;
+        }
         let idx = self.fn_index[name];
         let sig = &self.sigs[idx];
         let ps: Vec<Ty> = sig.params.iter().map(|(_, t)| t.clone()).collect();
