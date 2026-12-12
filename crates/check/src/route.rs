@@ -79,6 +79,10 @@ impl Checker<'_> {
         let returns = match &self.sigs[h].ret.clone() {
             Ty::Unit => Returns::Nothing,
             t if self.http_type(t, "Response") => Returns::Response,
+            t if self.unencodable(t).is_some() => {
+                self.check_conversion(t, false, handler.span);
+                return err;
+            }
             t if self.missing_bounds(t, bound::DATA).is_none() => Returns::Data,
             t => {
                 self.err(handler.span, format!("`{hname}` returns {}, and a handler returns a `Response`, a data value or nothing", t.name()),
@@ -86,6 +90,9 @@ impl Checker<'_> {
                 return err;
             }
         };
+        if returns == Returns::Data && !self.check_conversion(&self.sigs[h].ret.clone(), false, handler.span) {
+            return err;
+        }
         if returns == Returns::Data {
             let state = self.sigs[h].params[0].1.clone();
             if let Some(r) = self.ruled_fields(&self.sigs[h].ret.clone()).into_iter().find(|r| r.viewer != state) {
@@ -302,9 +309,13 @@ impl Checker<'_> {
                 Source::RawBody
             } else if matches!(inner, Ty::Str | Ty::Int | Ty::Float | Ty::Bool) || matches!(pty, Ty::Array(t) if matches!(**t, Ty::Str | Ty::Int)) {
                 Source::Query
+            } else if self.unencodable(pty).is_some() {
+                ok &= self.check_conversion(pty, true, span);
+                Source::Body
             } else if self.missing_bounds(pty, bound::DATA).is_none() {
                 self.body_allowed(method, hname, pname, k == last, span, &mut ok);
                 ok &= self.check_body_rules(hname, pname, pty, &params[0].1, span);
+                ok &= self.check_conversion(pty, true, span);
                 Source::Body
             } else {
                 self.err(span, format!("`{hname}`'s parameter `{pname}` is {}, which a request doesn't carry", pty.name()),

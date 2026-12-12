@@ -1,0 +1,40 @@
+import modlib.money.{Money, MoneyError, Key, Pass, money, plus, key, length, admit, who, money_json, key_json}
+import std.json.{encode, decode, JsonError}
+
+type Order(item: str, price: Money)
+
+fn found[T](x: T?) -> bool {
+    if let _ = x {
+        return true
+    }
+    false
+}
+
+fn reason(text: str) -> str {
+    o: Order = decode(text) catch e => return "{e.at}: {e.message}"
+    o.item
+}
+
+fn main() fails MoneyError {
+    a = money(250, "MVR")?
+    b = plus(a, money(100, "MVR")?)
+    print(b.minor, b.currency)
+    match b {
+        Money(minor:, currency:) => print("matched", minor, currency)
+    }
+    print(encode(Order(item: "tea", price: b)))
+    o: Order = decode("""{"item": "cake", "price": {"minor": 75, "currency": "MVR"}}""") catch return
+    print(o.item, o.price.minor)
+    bad: Order? = decode("""{"item": "cake", "price": {"minor": -5, "currency": "MVR"}}""") catch none
+    print(found(bad))
+    print(reason("""{"item": "pie", "price": {"minor": -9, "currency": "MVR"}}"""))
+    print(found(money_json("""{"minor": -1, "currency": "MVR"}""")), found(money_json("""{"minor": 3, "currency": "MVR"}""")))
+    k = key("hunter2")
+    print(length(k), k)
+    print(key_json(k))
+    if let p = admit("ada") {
+        print(who(p), p)
+    }
+    print(found(admit("eve")))
+    print(a == money(250, "MVR")?)
+}

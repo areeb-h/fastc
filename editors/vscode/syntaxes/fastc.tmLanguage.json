@@ -109,6 +109,14 @@
           "match": "\\bwith(?=\\s*\\()"
         },
         {
+          "comment": "`sealed` and `opaque` (ADR 0062) are keywords only after a record's fields, or starting the next line.",
+          "match": "(?:(?<=\\))\\s*|^\\s+)(sealed|opaque)\\b(?:\\s+(sealed|opaque)\\b)?",
+          "captures": {
+            "1": { "name": "storage.modifier.fastc" },
+            "2": { "name": "storage.modifier.fastc" }
+          }
+        },
+        {
           "comment": "Tests (ADR 0052): `test` and `panics` are keywords only in a test declaration.",
           "match": "^(test)\\s+(?=\")|(?<=\")\\s+(panics)\\s+(?=\")",
           "captures": {

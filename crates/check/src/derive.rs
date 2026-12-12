@@ -373,7 +373,12 @@ impl Writer<'_> {
             Ty::Record(r) => {
                 let (id, fields) = self.object(&node, r, 0);
                 let values = self.field_values(r, 0, id, &fields.ty, &node);
-                inline(id, fields, HExpr { kind: HExprKind::Record { spread: None, fields: values }, ty })
+                let value = inline(id, fields, HExpr { kind: HExprKind::Record { spread: None, fields: values }, ty: ty.clone() });
+                let Some(check) = self.d.shapes.get(&r.id).and_then(|s| s.check) else { return value };
+                let v = self.local("checked", &ty);
+                let reason = HExpr { kind: HExprKind::Call(check, vec![local(v, &ty)]), ty: Ty::Opt(Box::new(Ty::Str)) };
+                let checked = self.helper("node_checked", vec![local(v, &ty), reason, node], vec![ty.clone()]);
+                inline(v, value, checked)
             }
             Ty::Sum(r) => {
                 let tag = self.helper("node_tag", vec![node.clone()], vec![]);

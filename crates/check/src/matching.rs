@@ -199,6 +199,10 @@ impl Checker<'_> {
             self.declare_as_error(cx, p);
             return HPat::Wild;
         }
+        if !fields.is_empty() && self.refuse_look(id, "its fields are matched", p.span) {
+            self.declare_as_error(cx, p);
+            return HPat::Wild;
+        }
         let mut var = self.types[id].variants[tag].clone();
         if let Ty::Record(r) | Ty::Sum(r) = ty {
             var.fields = self.fields_at(r, tag);

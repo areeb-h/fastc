@@ -5,7 +5,7 @@ help: rename it: `rename: [field: "key"]`
 error: `shouting` isn't a case
 help: the cases are `snake`, `camel`, `pascal` and `kebab`
 error: `verbose` isn't a JSON option
-help: the options are `case: camel`, `omit_none`, `deny_unknown`, `skip: [field]`, `rename: [field: "key"]`, `visible: [field: rule]` and `writable: [field: rule]`
+help: the options are `case: camel`, `omit_none`, `deny_unknown`, `skip: [field]`, `rename: [field: "key"]`, `visible: [field: rule]`, `writable: [field: rule]` and `check: f`
 error: C has no field `nope`
 help: C has `id`
 error: `type_name`'s JSON key `type` is a variant's `"type"`

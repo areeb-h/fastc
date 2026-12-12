@@ -28,6 +28,7 @@ Initial inventory from README, principles, recent measurements and observed test
 | std.auth: tokens, signed values, Argon2id passwords, `Secret[T]` (experimental, ADR 0061 slice 1); purposes, key rotation, bounded verification, hashlib differential tests (hardening) | O | auth.fc, std_auth_fuzz.fc; err_auth; scripts/test-crypto-diff.py |
 | Guards checked like handlers, `Bearer`, `AuthError` answered 401/403, `allow`, OpenAPI security (experimental, ADR 0061 slice 2) | O | guards.fc; err_guards |
 | Field rules: `visible:` with `viewer:`, `only:` hiding refused fields, data handlers sending with their state, OpenAPI `x-visible` (experimental, ADR 0061 slice 3) | O | visible.fc; err_visible |
+| `sealed` and `opaque` types, `json(check:)` for decoding a sealed one, std.auth's `Secret` made `opaque` (experimental, ADR 0062 slice 1) | O | sealed.fc; err_sealed; err_auth |
 | `writable:` refused with 403, `decode` with `viewer:`, `no-store` and `Vary` on guarded answers, `serve` refusing cookie-guarded unsafe routes outside `same_origin()` (experimental, ADR 0061 slice 4) | O | writable.fc; err_writable; std_http.rs |
 | RC/COW and ownership transfer | D/R | aliasing, nested mutation, leaks, failure cleanup |
 | Scalar print specialization | O | integer extremes, evaluation once, output/failure ordering |

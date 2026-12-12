@@ -55,6 +55,7 @@ impl Checker<'_> {
         self.type_names = decls.iter().map(|t| t.name.clone()).collect();
         self.type_c = self.type_names.clone();
         self.type_sum = decls.iter().map(|t| matches!(t.body, ast::TypeBody::Sum(_))).collect();
+        self.type_access = decls.iter().map(|t| t.access.clone()).collect();
 
         for t in &decls {
             if let ast::TypeBody::Record(fields) = &t.body {
@@ -78,7 +79,7 @@ impl Checker<'_> {
             }
             self.type_params.clear();
             self.unused_type_params(t, &variants);
-            self.types.push(HType { name: t.name.clone(), c: t.name.clone(), sum: self.type_sum[id], variants, drop: self.type_drop[id], opaque: false,
+            self.types.push(HType { name: t.name.clone(), c: t.name.clone(), sum: self.type_sum[id], variants, drop: self.type_drop[id], opaque: t.access.opaque.is_some(),
                 template: !t.generics.is_empty() || self.type_iface[id] });
             if let ast::TypeBody::Interface(fs) = &t.body {
                 self.declare_interface(id, &t.name, fs, 0);
@@ -232,7 +233,7 @@ impl Checker<'_> {
         for ((p, t), a) in generics.iter().zip(&tys).zip(args) {
             if let Some(missing) = self.missing_bounds(t, p.bounds) {
                 self.err(a.span(), format!("`{name}` needs `{}` to be {}, and {} isn't", p.name, bound::names(missing).join(" and "), t.name()),
-                    crate::args::bound_help(missing));
+                    self.missing_help(t, missing));
                 return Ty::Error;
             }
             // Functions may be declared after the type is named.
@@ -298,6 +299,7 @@ impl Checker<'_> {
         self.type_c = decls.iter().enumerate().map(|(id, (module, t))|
             if id == 0 { t.name.clone() } else { format!("FCModuleType{}_{}", module_keys[*module], t.name) }).collect();
         self.type_sum = decls.iter().map(|(_, t)| matches!(t.body, ast::TypeBody::Sum(_))).collect();
+        self.type_access = decls.iter().map(|(_, t)| t.access.clone()).collect();
         let mut drop = vec![false; decls.len()];
         loop {
             let mut changed = false;
@@ -339,7 +341,7 @@ impl Checker<'_> {
             self.type_params.clear();
             self.unused_type_params(t, &variants);
             self.types.push(HType { name: self.type_names[id].clone(), c: self.type_c[id].clone(),
-                sum: self.type_sum[id], variants, drop: self.type_drop[id], opaque: false, template: !t.generics.is_empty() || self.type_iface[id] });
+                sum: self.type_sum[id], variants, drop: self.type_drop[id], opaque: t.access.opaque.is_some(), template: !t.generics.is_empty() || self.type_iface[id] });
             if let ast::TypeBody::Interface(fs) = &t.body {
                 self.declare_interface(id, &t.name, fs, module);
             }

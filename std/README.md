@@ -18,4 +18,4 @@ for the UTF-8 check `to_str` uses).
 | `std.http` | [0046](../docs/adr/0046-std-http.md) | experimental; routes (0057), guards, `Bearer`, `AuthError`, `allow`, `writable:` bodies, `no-store` guarded answers and `serve`'s cookie check (0061) |
 | `std.json` | [0056](../docs/adr/0056-typed-conversions.md) | experimental |
 | `std.crypto` | [0061](../docs/adr/0061-authorization.md) | experimental; random bytes, constant-time comparison, SHA-256, HMAC-SHA256, BLAKE2b, Argon2id; written from the specifications, tested against published vectors and against Python's hashlib, not yet independently reviewed |
-| `std.auth` | [0061](../docs/adr/0061-authorization.md) | experimental; tokens, values signed for a purpose with rotating keys, Argon2id passwords with bounded verification, `Secret` |
+| `std.auth` | [0061](../docs/adr/0061-authorization.md) | experimental; tokens, values signed for a purpose with rotating keys, Argon2id passwords with bounded verification, `Secret` (an `opaque` type, ADR 0062) |

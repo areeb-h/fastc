@@ -15,6 +15,9 @@ pub(crate) struct JsonShape {
     pub visible: Vec<Vec<Option<Rule>>>,
     /// Each variant's fields' rules, `writable:` (ADR 0061 section 5).
     pub writable: Vec<Vec<Option<Rule>>>,
+    /// `check: f`, called on each decoded value, refusing it with the
+    /// reason it gives (ADR 0062 section 1).
+    pub check: Option<usize>,
 }
 
 /// A function deciding whether a viewer is sent a field, or may set it.
@@ -27,7 +30,7 @@ pub(crate) struct Rule {
     pub viewer: Ty,
 }
 
-const OPTIONS: &str = "`case: camel`, `omit_none`, `deny_unknown`, `skip: [field]`, `rename: [field: \"key\"]`, `visible: [field: rule]` and `writable: [field: rule]`";
+const OPTIONS: &str = "`case: camel`, `omit_none`, `deny_unknown`, `skip: [field]`, `rename: [field: \"key\"]`, `visible: [field: rule]`, `writable: [field: rule]` and `check: f`";
 
 impl Checker<'_> {
     /// Type `id`'s shape from declaration `t` in `module`, after its fields'
@@ -59,12 +62,14 @@ impl Checker<'_> {
                         self.err(*span, format!("`{w}` isn't a case"), "the cases are `snake`, `camel`, `pascal` and `kebab`");
                     }
                 }
+                ("check", ast::JsonValue::Word(w, span)) => shape.check = self.json_check(id, t, module, w, *span, lookup),
                 ("skip", ast::JsonValue::Names(names)) => skip.extend(names.iter().cloned()),
                 ("rename", ast::JsonValue::Renames(pairs)) => rename.extend(pairs.iter().cloned()),
                 ("visible", ast::JsonValue::Rules(rules)) => visible.extend(rules.iter().cloned()),
                 ("writable", ast::JsonValue::Rules(rules)) => writable.extend(rules.iter().cloned()),
                 ("omit_none" | "deny_unknown", _) => self.err(o.span, format!("`{}` takes no value", o.name), format!("write `{}` alone", o.name)),
                 ("case", _) => self.err(o.span, "`case` takes a word", "like `case: camel`"),
+                ("check", _) => self.err(o.span, "`check` takes the function checking a decoded value", "like `check: valid`"),
                 ("skip", _) => self.err(o.span, "`skip` takes field names", "like `skip: [password_hash]`"),
                 ("rename", _) => self.err(o.span, "`rename` takes fields and their keys", "like `rename: [title: \"name\"]`"),
                 ("visible", _) => self.err(o.span, "`visible` takes fields and the functions deciding who sees them", "like `visible: [email: owner_or_admin]`"),
@@ -107,6 +112,29 @@ impl Checker<'_> {
         shape.writable = per_field(&set);
         self.json_shapes.insert(id, shape);
         self.current_module = saved;
+    }
+}
+
+impl Checker<'_> {
+    /// `check: name`: a function of the type's module taking one and
+    /// giving the reason it's refused, or `none`.
+    fn json_check(&mut self, id: usize, t: &ast::TypeDecl, module: usize, name: &str, span: Span, lookup: &dyn Fn(usize, &str) -> Option<usize>) -> Option<usize> {
+        let shape = format!("write `fn {name}(value: {}) -> str?`, giving the reason a decoded one is refused", t.name);
+        if !t.generics.is_empty() || matches!(t.body, ast::TypeBody::Sum(_)) {
+            self.err(span, "`check` is for records without type parameters", "check the fields' own types instead");
+            return None;
+        }
+        let Some(func) = lookup(module, name).filter(|f| !self.overloads.contains_key(f) && self.sigs[*f].generics.is_empty()) else {
+            self.err(span, format!("`{name}` isn't a function here"), shape);
+            return None;
+        };
+        let sig = &self.sigs[func];
+        let takes = matches!(sig.params.as_slice(), [(_, Ty::Record(r))] if r.id == id);
+        if !takes || sig.ret != Ty::Opt(Box::new(Ty::Str)) || sig.errs.is_some() {
+            self.err(span, format!("`{name}` doesn't check a decoded {}", t.name), shape);
+            return None;
+        }
+        Some(func)
     }
 }
 

@@ -107,7 +107,17 @@ pub struct TypeDecl {
     pub body: TypeBody,
     /// `json(case: camel, omit_none, …)` after the fields (ADR 0060).
     pub json: Vec<JsonOption>,
+    /// `sealed` and `opaque` after a record's fields (ADR 0062).
+    pub access: Access,
     pub span: Span,
+}
+
+/// Who may build a type and who may look inside it, outside the module
+/// declaring it (ADR 0062 section 1): the words' spans when written.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Access {
+    pub sealed: Option<Span>,
+    pub opaque: Option<Span>,
 }
 
 /// One option of a type's `json(…)` clause (ADR 0060), checked by the

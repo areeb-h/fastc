@@ -293,10 +293,10 @@ Accepted 2026-12-12, after two reviews of slices 1 and 2:
 Recorded, not done here:
 
 - **A viewer type anyone can construct.** A handler taking `Viewer`
-  proves a guard ran only if nothing else makes a `Viewer`. Fastc has no
-  private constructors yet; until it does, keep identity types in a
-  module whose only exported way to make one is the guard.
-  [ADR 0062](0062-foundations.md) (proposed) section 1 closes this.
+  proves a guard ran only if nothing else makes a `Viewer`. Since
+  [ADR 0062](0062-foundations.md) slice 1, declare it
+  `type Viewer(…) sealed` in the guard's module and no other module can
+  build, rebuild or decode one.
 - **Memory.** `Secret[T]` stops accidental sending, printing and `==`;
   it doesn't zero memory, prevent copies or survive a memory dump, and
   a revealed value is ordinary data. A `SecureBytes` with zeroing is a

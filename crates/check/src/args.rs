@@ -279,7 +279,7 @@ impl Checker<'_> {
             }
             if let Some(missing) = self.missing_bounds(t, p.bounds) {
                 self.err(span, format!("`{name}` needs `{}` to be {}, and {} isn't", p.name, bound::names(missing).join(" and "), t.name()),
-                    bound_help(missing));
+                    self.missing_help(t, missing));
                 return None;
             }
             if !self.satisfies_all(t, p, name, span) {

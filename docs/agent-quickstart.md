@@ -244,7 +244,7 @@ import std.http.{Request, Response, Route, Bearer, AuthError, get, handle, probl
 
 type Db(name: str)
 type NotFound(id: int)
-type Viewer(db: Db, name: str)
+type Viewer(db: Db, name: str) sealed
 
 fn signed_in(db: Db, token: Bearer) -> Viewer fails AuthError {
     if token.token != "t1" {
@@ -275,7 +275,8 @@ from the request (`token: Bearer` reads `Authorization: Bearer …`, `session: C
 query), and a missing one is 401. It returns the state its routes take. `AuthError` (`Unauthorized`,
 `Forbidden(reason: …)`, std.http) from a guard or handler is answered where it's raised, 401 with
 `WWW-Authenticate` or 403, so tables and `errors` don't list it. `routes.allow(v => v.admin)` answers
-403 when the rule fails. `openapi` lists each guarded route's `security` and scheme. Guarded answers get
+403 when the rule fails. `sealed` after a type's fields (ADR 0062) lets only its own module build
+one, so a handler taking a `Viewer` knows this module's guard made it. `openapi` lists each guarded route's `security` and scheme. Guarded answers get
 `Cache-Control: no-store` and `Vary` unless the handler set them, and `serve` refuses to start if a
 cookie-guarded `POST`, `PUT`, `PATCH` or `DELETE` route isn't under `same_origin()`.
 
@@ -357,7 +358,12 @@ on a body's type answers 403 when the body sets `role` (even to `null`) and the 
 bool`, refuses the handler's state; outside a route, `decode(text, viewer: v)` fails with std.json's
 `NotWritable(field)`. `json(200, view, only: fields)` with a
 handler parameter `fields: [str] = []` sends only the keys a client names (`?fields=id,title`); a
-name outside the view is a 400, and `encode_only(value, names)` does the same without HTTP. Beside std.http, import
+name outside the view is a 400, and `encode_only(value, names)` does the same without HTTP.
+Experimentally (ADR 0062), `sealed` and `opaque` go after a type's fields, before `json(…)`:
+outside its module a `sealed` type isn't built, spread into, changed with `with` or field by field,
+or decoded, unless `json(check: valid)` names its module's `fn valid(m: Money) -> str?`, whose
+reason refuses a decoded one (a 400 for a body); an `opaque` type isn't read, matched on its fields,
+spread from or converted to or from JSON, and prints as `T(…)`. std.auth's `Secret` is `opaque`. Beside std.http, import
 `std.json.{encode, decode}`: the module name `json` would clash with std.http's `json`.
 
 ### Function values (experimental)

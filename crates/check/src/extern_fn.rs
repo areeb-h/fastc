@@ -263,10 +263,11 @@ impl Checker<'_> {
         self.holds(t, &|t| matches!(t, Ty::Handle(_)), &mut Vec::new())
     }
 
-    /// Holds what isn't data (ADR 0056): a function value, a handle, or a
-    /// map whose keys aren't `str`.
+    /// Holds what isn't data (ADR 0056): a function value, a handle, a map
+    /// whose keys aren't `str`, or an opaque type outside its module.
     pub(crate) fn holds_non_data(&self, t: &Ty) -> bool {
-        let non_data = |t: &Ty| matches!(t, Ty::Fn(..) | Ty::Handle(_) | Ty::Unit) || matches!(t, Ty::Map(k, _) if **k != Ty::Str) || self.is_secret(t);
+        let non_data = |t: &Ty| matches!(t, Ty::Fn(..) | Ty::Handle(_) | Ty::Unit) || matches!(t, Ty::Map(k, _) if **k != Ty::Str) || self.is_secret(t)
+            || matches!(t, Ty::Record(r) if self.opaque_here(r.id));
         self.holds(t, &non_data, &mut Vec::new())
     }
 
@@ -296,7 +297,7 @@ impl Checker<'_> {
     }
 
     /// Whether `t` is, or holds somewhere inside, a type `is` picks.
-    fn holds(&self, t: &Ty, is: &dyn Fn(&Ty) -> bool, seen: &mut Vec<usize>) -> bool {
+    pub(crate) fn holds(&self, t: &Ty, is: &dyn Fn(&Ty) -> bool, seen: &mut Vec<usize>) -> bool {
         if is(t) {
             return true;
         }

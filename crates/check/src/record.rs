@@ -22,6 +22,12 @@ impl Checker<'_> {
             self.err(span, format!("`{name}` has no fields"), format!("write `{name}` without parentheses"));
             return err;
         }
+        if self.refuse_build(id, &format!("`{name}(…)` is written"), span) {
+            for a in args {
+                self.expr(cx, &a.value, None);
+            }
+            return err;
+        }
         let mut binding = self.expected_args(id, expected);
         // Positional construction uses declaration order and the same typed HIR
         // as named construction. Mixing modes would obscure field identity.
@@ -81,8 +87,7 @@ impl Checker<'_> {
                     ok = false;
                 }
                 if let Ty::Record(other) = &v.ty {
-                    if self.is_secret_type(other.id) && !self.is_secret_type(id) {
-                        self.err(a.value.span, "a secret can't be spread into another record", "read it with `.reveal()` where it's needed");
+                    if self.refuse_look(other.id, "spreading one reads its fields, which is done", a.value.span) {
                         ok = false;
                         continue;
                     }
@@ -251,7 +256,7 @@ impl Checker<'_> {
             }
             if let Some(missing) = self.missing_bounds(t, p.bounds) {
                 self.err(span, format!("`{}` needs `{}` to be {}, and {} isn't", self.type_names[id], p.name, bound::names(missing).join(" and "), t.name()),
-                    crate::args::bound_help(missing));
+                    self.missing_help(t, missing));
                 return None;
             }
             let owner = self.type_names[id].clone();
@@ -281,6 +286,12 @@ impl Checker<'_> {
                 return err;
             }
         };
+        if self.refuse_build(id, "`with` makes one", base.span) || self.refuse_look(id, "`with` reads its fields, which is done", base.span) {
+            for (_, _, v) in fields {
+                self.expr(cx, v, None);
+            }
+            return err;
+        }
         let mut var = self.types[id].variants[0].clone();
         if let Ty::Record(r) = &b.ty {
             var.fields = self.fields_at(r, 0);
@@ -357,8 +368,7 @@ impl Checker<'_> {
             Ty::Error => None,
             Ty::Record(r) => {
                 let fields = self.fields_at(r, 0);
-                if self.is_secret_type(r.id) && Some(self.current_module) != self.auth_module {
-                    self.err(span, "a secret's value is read with `.reveal()`", "so each use of it shows in the code");
+                if self.refuse_look(r.id, "its fields are read", span) {
                     return None;
                 }
                 if let Some(i) = fields.iter().position(|(n, _)| n == name) {
@@ -410,6 +420,9 @@ impl Checker<'_> {
             },
             ExprKind::Field { base, name, name_span } => {
                 let (mut p, t) = self.place(cx, base)?;
+                if matches!(&t, Ty::Record(r) if self.refuse_build(r.id, "its fields are changed", *name_span)) {
+                    return None;
+                }
                 let (i, ty) = self.field_of(&t, name, *name_span)?;
                 p.path.push(Step::Field(i));
                 Some((p, ty))

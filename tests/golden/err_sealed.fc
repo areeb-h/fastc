@@ -1,0 +1,40 @@
+import modlib.money.{Money, Key, Pass, Ticket, money, key, ticket}
+import std.json.{encode, decode, JsonError}
+import std.http.{Request, Response, Route, post, text}
+
+type Raw(bytes: [byte])
+type Checked(n: int) json(check: absent)
+type Wrong(n: int) json(check: wrong)
+
+fn wrong(n: int) -> bool = n > 0
+
+fn parse[T: Data](s: str) -> T? = decode(s) catch none
+
+fn take(_s: int, body: Ticket) -> Response = text(200, "")
+fn give(_s: int) -> Key = key("k")
+fn keyed(_s: int, body: Key) -> Response = text(200, "")
+fn routes() -> [Route[int, JsonError]] = [post("/t", take), post("/k", give), post("/b", keyed)]
+
+fn main() fails JsonError {
+    m = money(5, "MVR") catch return
+    k = key("hunter2")
+    _a = Money(minor: -1, currency: "MVR")
+    _b = Money(-1, "MVR")
+    _c = Money(...m, minor: -1)
+    _d = m with (minor: -1)
+    mut n = m
+    n.minor = -1
+    print(n.currency)
+    _e = k.bytes
+    match k {
+        Key(bytes:) => print(bytes)
+    }
+    _f = Raw(...k)
+    _g = encode(k)
+    _h: Key = decode("{{}}")?
+    _i: Pass = decode("{{}}")?
+    _j: Ticket = decode("{{}}")?
+    _k: [Ticket] = decode("[]")?
+    _n: Key? = parse("{{}}")
+    _m = ticket(1) with (seat: 2)
+}

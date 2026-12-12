@@ -1,0 +1,50 @@
+import std.json.{decode, encode}
+
+# An amount in minor units, never negative: only `money` and `plus` make one.
+export type Money(minor: int, currency: str) sealed json(check: valid)
+
+# A seat number made only here, with no check for decoding one.
+export type Ticket(seat: int) sealed
+
+export fn ticket(seat: int) -> Ticket = Ticket(seat:)
+
+# A key whose bytes only this module reads.
+export type Key(bytes: [byte]) opaque
+
+# Proof that `admit` ran: read anywhere, made only here.
+export type Pass(name: str) sealed opaque
+
+export type MoneyError = Negative(minor: int) | Overflow
+
+fn valid(m: Money) -> str? {
+    if m.minor < 0 {
+        return "an amount is never negative"
+    }
+    none
+}
+
+export fn money(minor: int, currency: str) -> Money fails MoneyError {
+    if minor < 0 {
+        fail Negative(minor:)
+    }
+    Money(minor:, currency:)
+}
+
+export fn plus(a: Money, b: Money) -> Money = a with (minor: a.minor + b.minor)
+
+export fn key(text: str) -> Key = Key(bytes: text.bytes())
+
+export fn length(k: Key) -> int = k.bytes.count()
+
+export fn admit(name: str) -> Pass? {
+    if name == "ada" {
+        return Pass(name:)
+    }
+    none
+}
+
+export fn who(p: Pass) -> str = p.name
+
+export fn money_json(text: str) -> Money? = decode(text) catch return none
+
+export fn key_json(k: Key) -> str = encode(k)

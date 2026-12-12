@@ -344,7 +344,7 @@ impl Parser {
             fns.push(InterfaceFn { name: fname, span: fstart.to(self.prev_span()), params, ret, fails });
         }
         let end = self.expect_sym(Sym::RBrace, "to close the interface")?;
-        Ok(TypeDecl { name, name_span, generics: Vec::new(), body: TypeBody::Interface(fns), json: Vec::new(), span: start.to(end) })
+        Ok(TypeDecl { name, name_span, generics: Vec::new(), body: TypeBody::Interface(fns), json: Vec::new(), access: Access::default(), span: start.to(end) })
     }
 
     fn at_function_decl(&self) -> bool {
@@ -492,8 +492,33 @@ impl Parser {
         self.expect_sym(Sym::LParen, "after the type name")?;
         let fields = self.params("field")?;
         self.expect_sym(Sym::RParen, "to close the field list")?;
+        let access = self.access()?;
         let json = self.json_clause()?;
-        Ok(TypeDecl { name, name_span, generics, body: TypeBody::Record(fields), json, span: start.to(self.prev_span()) })
+        Ok(TypeDecl { name, name_span, generics, body: TypeBody::Record(fields), json, access, span: start.to(self.prev_span()) })
+    }
+
+    /// `sealed`, `opaque` or both after a record's fields (ADR 0062); they
+    /// are names anywhere else.
+    fn access(&mut self) -> PResult<Access> {
+        let mut access = Access::default();
+        let word = |t: &Tok| matches!(t, Tok::Ident(w) if w == "sealed" || w == "opaque");
+        if *self.peek() == Tok::Newline && word(self.peek_at(1)) {
+            self.bump();
+        }
+        while let Tok::Ident(w) = self.peek() {
+            let slot = match w.as_str() {
+                "sealed" => &mut access.sealed,
+                "opaque" => &mut access.opaque,
+                _ => break,
+            };
+            let span = self.span();
+            if slot.is_some() {
+                return self.error(span, format!("`{w}` is written once"), "remove the second one");
+            }
+            *slot = Some(span);
+            self.bump();
+        }
+        Ok(access)
     }
 
     /// `json(case: camel, omit_none, skip: [a], rename: [b: "c"])` after a
@@ -592,7 +617,7 @@ impl Parser {
             }
         }
         let json = self.json_clause()?;
-        Ok(TypeDecl { name, name_span, generics, body: TypeBody::Sum(variants), json, span: start.to(self.prev_span()) })
+        Ok(TypeDecl { name, name_span, generics, body: TypeBody::Sum(variants), json, access: Access::default(), span: start.to(self.prev_span()) })
     }
 
     /// A type, or a set of errors as one: `SqlError | AuthError`, where a
@@ -756,4 +781,15 @@ fn execution_declarations_survive_formatting() {
     assert!(!program.fns[1].asynchronous);
     let (_, _, errors) = parse_module("export async fn work() {}\n");
     assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
+fn sealed_and_opaque_follow_a_records_fields() {
+    let (program, errors) = parse("type Key(bytes: [byte]) sealed opaque json(case: camel)\ntype Money(minor: int)\n    sealed\ntype Plain(sealed: bool)\n");
+    assert!(errors.is_empty(), "{errors:?}");
+    let access: Vec<(bool, bool)> = program.types.iter().map(|t| (t.access.sealed.is_some(), t.access.opaque.is_some())).collect();
+    assert_eq!(access, [(true, true), (true, false), (false, false)]);
+    assert_eq!(program.types[0].json.len(), 1);
+    let (_, errors) = parse("type Key(bytes: [byte]) sealed sealed\n");
+    assert_eq!(errors[0].message, "`sealed` is written once");
 }

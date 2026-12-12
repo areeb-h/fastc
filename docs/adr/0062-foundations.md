@@ -1,6 +1,7 @@
 # ADR 0062: Foundations before libraries
 
-- **Status:** Proposed 2026-12-13, revised the same day after review.
+- **Status:** Accepted 2026-12-13, after review. Slice 1 implemented
+  (experimental).
 - **Date:** 2026-12-13
 
 ## Context
@@ -58,6 +59,7 @@ it". Neither costs anything at run time: they are checks.
 | `T(...other)`, a spread into `T` | refused | allowed |
 | `t with (field: …)` | refused | refused |
 | decoding a `T` (`decode`, a body, later a row) | refused unless `json(check: f)` | refused |
+| encoding a `T` (`encode`, a result) | allowed | refused |
 | `t.field`, `T(field:)` patterns, spreading from `t` | allowed | refused |
 | passing, returning, storing, `==` if `Eq` | allowed | allowed |
 | `print(t)`, `"{t}"` | its fields | `T(…)` |
@@ -68,12 +70,18 @@ it". Neither costs anything at run time: they are checks.
   (`fn plus(a: Money, b: Money) -> Money fails MoneyError`).
 - A sealed type can still come from JSON when its clause names a
   function of its module that checks a decoded value:
-  `json(check: valid)` with `fn valid(m: Money) -> Money fails MoneyError`.
-  Decoding calls it, and its error is the decoder's 400.
-- `opaque` hides the representation: fields, patterns and printing.
+  `json(check: valid)` with `fn valid(m: Money) -> str?`, giving the
+  reason one is refused. Decoding calls it on every value, nested ones
+  too, and its reason is the decoder's `JsonError`, so a body's 400.
+- `opaque` hides the representation: fields, patterns, printing, and
+  JSON both ways: outside its module an opaque type isn't data, so a
+  generic `[T: Data]` function refuses it too.
   `Secret` is opaque but not sealed: anyone may make one, only std.auth
   reads it, through `reveal`.
-- Generic code obeys the same rules for the type it's copied with.
+- Generic code obeys the same rules for the type it's copied with, with
+  one gap until slice 2: a generic `[T: Data]` function of another
+  module can decode a sealed type without a check, since `Data` also
+  means encoding, which sealed types allow. `Decode` closes it.
 - A sealed `Viewer` proves the value came from a guard's module, not
   that it belongs to this request; keeping it from outliving the request
   is section 6's.
@@ -168,6 +176,22 @@ analysis this ADR doesn't decide. It is recorded as a prerequisite:
 no database transactions, tenant-scoped connections or secret memory
 before an ADR on scoped values, which should infer scopes where it can
 rather than ask for lifetime annotations.
+
+## Slice 1 as implemented
+
+- `sealed` and `opaque` follow a record's fields, in either order, on
+  the line or starting the next; elsewhere they are names. A sum type
+  takes neither yet: its variants are its construction.
+- Every row of section 1's table is refused with its own message, in
+  `tests/golden/err_sealed.fc` against `modlib/money.fc`, and
+  `sealed.fc` runs the allowed side: reading fields, matching, encoding,
+  `json(check:)` refusing a negative amount with its position.
+- Printing an opaque value shows `T(…)` in its own module too: the
+  printer has no module.
+- `Secret` is `opaque` in std.auth; its field and spreading refusals,
+  and the name lookup marking it opaque, are gone. Its `==` refusal and
+  its not being data in std.auth itself stay on `is_secret_type` until
+  slice 2.
 
 ## Order of implementation
 

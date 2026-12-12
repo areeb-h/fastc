@@ -52,6 +52,7 @@ mod qualified;
 pub use map::map_signature;
 mod matching;
 mod record;
+mod sealed;
 mod specialize;
 mod stmt;
 mod text;
@@ -102,6 +103,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         type_c: Vec::new(),
         type_drop: Vec::new(),
         type_sum: Vec::new(),
+        type_access: Vec::new(),
         types: Vec::new(),
         map_keys: Vec::new(),
         param_defaults: HashMap::new(),
@@ -277,6 +279,8 @@ struct Checker<'a> {
     type_c: Vec<String>,
     type_drop: Vec<bool>,
     type_sum: Vec<bool>,
+    /// Each type's `sealed` and `opaque` (ADR 0062).
+    type_access: Vec<ast::Access>,
     types: Vec<HType>,
     /// Map key types met before every type was declared (see `map_key`).
     map_keys: Vec<(Ty, Span, usize)>,

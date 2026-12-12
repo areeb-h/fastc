@@ -763,6 +763,13 @@ fn node_tag(n: Node) -> str fails JsonError {
     fail JsonError(at: n.at, message: "expected a variant's name, or an object with `\"type\"`")
 }
 
+fn node_checked[T](value: T, reason: str?, n: Node) -> T fails JsonError {
+    if let why = reason {
+        fail JsonError(at: n.at, message: why)
+    }
+    value
+}
+
 fn node_variant[T: Data](n: Node, name: str) -> T fails JsonError {
     fail JsonError(at: n.at, message: "no variant `{name}`")
 }
