@@ -30,78 +30,64 @@ fn quote(s: str) -> str {
     out
 }
 
-fn todo_json(row: [Value]) -> str {
-    id = match row[0] {
-        Int(v) => v
-        _ => 0
-    }
-    title = match row[1] {
-        Text(v) => v
-        _ => ""
-    }
-    done = match row[2] {
-        Int(v) => v != 0
-        _ => false
-    }
-    "{{\"id\": {id}, \"title\": {quote(title)}, \"done\": {done}}}"
+fn todo_json(row: [Value]) -> str = match (row[0], row[1], row[2]) {
+    (Int(v: id), Text(v: title), Int(v: done)) => "{{\"id\": {id}, \"title\": {quote(title)}, \"done\": {done != 0}}}"
+    _ => "null"
 }
 
-fn failed(e: SqlError) -> Response = match e {
-    Constraint(message) => text(409, message)
-    _ => text(500, "{e}")
+fn list(db: Db) -> Response fails SqlError {
+    rows = query(db, "SELECT id, title, done FROM todos ORDER BY id", [])?
+    json(200, "[{rows.map(todo_json(it)).join(", ")}]")
 }
 
-fn list(db: Db) -> Response {
-    rows = query(db, "SELECT id, title, done FROM todos ORDER BY id", []) catch e => return failed(e)
-    items = rows.map(todo_json(it))
-    json(200, "[{items.reduce("", (acc, t) => if acc == "" then t else "{acc}, {t}")}]")
-}
-
-fn create(db: Db, body: [byte]) -> Response {
+fn create(db: Db, body: [byte]) -> Response fails SqlError {
     title = (body.to_str() catch "").trim()
     if title == "" {
         return text(400, "send the title as the request body")
     }
-    run(db, "INSERT INTO todos (title) VALUES (?)", [Text(v: title)]) catch e => return failed(e)
+    run(db, "INSERT INTO todos (title) VALUES (?)", [Text(v: title)])?
     json(201, "{{\"id\": {last_id(db)}}}")
 }
 
-fn show(db: Db, id: int) -> Response {
-    rows = query(db, "SELECT id, title, done FROM todos WHERE id = ?", [Int(v: id)]) catch e => return failed(e)
-    if rows.count() == 0 {
-        return text(404, "no todo {id}")
-    }
-    json(200, todo_json(rows[0]))
+fn show(db: Db, id: int) -> Response fails SqlError {
+    rows = query(db, "SELECT id, title, done FROM todos WHERE id = ?", [Int(v: id)])?
+    if rows.count() == 0 then text(404, "no todo {id}") else json(200, todo_json(rows[0]))
 }
 
 # Runs `sql` on the todo `id`: 204 when it changed a row, 404 otherwise.
-fn change(db: Db, sql: str, id: int) -> Response {
-    n = run(db, sql, [Int(v: id)]) catch e => return failed(e)
+fn change(db: Db, sql: str, id: int) -> Response fails SqlError {
+    n = run(db, sql, [Int(v: id)])?
     if n == 0 then text(404, "no todo {id}") else Response(status: 204, headers: [], body: [])
 }
 
-fn app(db: Db, r: Request) -> Response {
+# Every database error becomes a response here, once.
+fn app(db: Db, r: Request) -> Response = route(db, r) catch e => match e {
+    Constraint(message) => text(409, message)
+    _ => text(500, "{e}")
+}
+
+fn route(db: Db, r: Request) -> Response fails SqlError {
     parts = r.path.split("/")
     if parts.count() < 2 or parts[1] != "todos" {
         return text(404, "try /todos")
     }
     if parts.count() == 2 {
         return match r.method {
-            "GET" => list(db)
-            "POST" => create(db, r.body)
+            "GET" => list(db)?
+            "POST" => create(db, r.body)?
             _ => text(405, "use GET or POST")
         }
     }
     id = parts[2].to_int() catch return text(404, "no todo {parts[2]}")
     if parts.count() == 4 and parts[3] == "done" and r.method == "PUT" {
-        return change(db, "UPDATE todos SET done = 1 WHERE id = ?", id)
+        return change(db, "UPDATE todos SET done = 1 WHERE id = ?", id)?
     }
     if parts.count() != 3 {
         return text(404, "try /todos/{id}")
     }
     match r.method {
-        "GET" => show(db, id)
-        "DELETE" => change(db, "DELETE FROM todos WHERE id = ?", id)
+        "GET" => show(db, id)?
+        "DELETE" => change(db, "DELETE FROM todos WHERE id = ?", id)?
         _ => text(405, "use GET or DELETE")
     }
 }

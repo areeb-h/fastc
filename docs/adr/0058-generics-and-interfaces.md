@@ -1,0 +1,152 @@
+# ADR 0058 — Generics and interfaces
+
+- **Status:** Proposed 2026-12-12.
+- **Date:** 2026-12-12
+- **Builds on:** ADR 0007 and 0008 (lambdas, function values; functions
+  are already specialized per function argument), ADR 0054 (failing
+  function types), ADR 0055 (methods from a type's module), ADR 0056
+  (data types).
+
+## Context
+
+Builtin collections are generic (`[T]`, `{K: V}`, `T?`) and the compiler
+already copies a function for each lambda passed to it. User code can't
+write a generic function or type: no `first(xs)` for any array, no
+`Page[T]`, no library like a JSON or a cache package written in fastc.
+ADRs 0056 and 0057 had to declare std functions with a marker user code
+can't write. Packages (ADR 0051) need libraries, and libraries need this.
+
+## Decision
+
+### 1. Type parameters
+
+```fastc
+fn first[T](xs: [T]) -> T? = if xs.count() == 0 then none else xs[0]
+
+type Page[T](items: [T], next: int? = none)
+
+type Tree[T] = Leaf | Node(left: Tree[T], value: T, right: Tree[T])
+
+fn retry[T, E](times: int, attempt: fn() -> T fails E) -> T fails E { … }
+```
+
+- Functions and types take type parameters in brackets after their
+  name. A parameter is an uppercase name, scoped to the declaration.
+- Type parameters can stand for error sets: `fails E`, `fails E |
+  NetError`.
+- Brackets don't collide with arrays: `[int]` starts with `[`, a generic
+  use `Page[int]` starts with a name.
+
+### 2. Inference, and explicit arguments when needed
+
+```fastc
+x = first([1, 2, 3])                  # T = int
+page = Page(items: ["a"])             # Page[str]
+todo: Todo = json.decode(text)?       # T = Todo, from the expected type
+n = json.decode[int]("42")?           # explicit, when nothing else says
+```
+
+- Type arguments are inferred from the arguments and the expected type,
+  in one pass, without guessing: when they can't be decided, it's an
+  error asking for them.
+- `name[T](…)` gives them explicitly. Calls through function values
+  can't, so the ambiguity with indexing never arises (ADR 0008 already
+  requires binding `xs[i]` before calling it).
+
+### 3. Compiled by copying
+
+- Each generic function and type is compiled once per set of type
+  arguments it's used with, as lambda arguments already are: no boxing,
+  no run-time type information, no dispatch. The existing
+  specialization budget limits the copies, with an error naming the
+  function when it's exceeded.
+- Errors in a generic body are reported once, against the declaration,
+  not once per copy. The body is checked against its parameters'
+  constraints only (section 4), so a copy can't fail where the generic
+  passed.
+
+### 4. Interfaces
+
+```fastc
+interface Shape {
+    fn area(self) -> float
+    fn name(self) -> str
+}
+
+fn largest[T: Shape](shapes: [T]) -> T? = first(shapes.sort_by(s => -s.area()))
+
+type Circle(r: float)
+fn area(c: Circle) -> float = 3.14159 * c.r * c.r
+fn name(c: Circle) -> str = "circle"
+```
+
+- `interface Name { fn f(self, …) -> R … }` lists functions. A
+  constraint `T: Shape` (or `T: Shape + Eq`) lets a generic body call
+  them as methods.
+- **A type satisfies an interface when functions with those signatures
+  exist**, `self` being the type: no `impl` block. They're found where
+  methods are found (ADR 0055): the type's own module, or the
+  interface's module for types it doesn't own (`int`, another
+  package's). Both providing one is an error, so the answer never
+  depends on imports.
+- Builtin interfaces, satisfied by the compiler's rules:
+  - `Eq` (`==`), `Ordered` (`<` and friends, `sort`), `Hash` (map
+    keys), `Show` (`print` and interpolation): every type the language
+    already compares, orders, hashes or prints;
+  - `Data` (ADR 0056): data types only; it can't be satisfied by
+    writing functions.
+- Interfaces are constraints only in this ADR. A value whose type is an
+  interface (`[Shape]` holding circles and squares) needs dynamic
+  dispatch; sum types cover most of that today, and a later ADR decides
+  it.
+
+### 5. What it replaces
+
+- ADR 0056's internal marker becomes `fn decode[T: Data](text: str) -> T
+  fails JsonError` and `fn one[T: Data](db: Db, sql: str, params:
+  Data...) -> T fails SqlError`, user-writable.
+- ADR 0057's `Router[S, E]` is an ordinary generic type; only its route
+  checking stays in the compiler.
+
+### 6. Left out on purpose
+
+No associated types, no higher-kinded types, no specialization, no
+default methods in interfaces, no variance rules (values don't alias,
+so there is nothing to vary), no const generics.
+
+## Consequences
+
+- Libraries can be written in fastc: collections, caches, JSON-shaped
+  APIs, test helpers. Packages become useful.
+- The checker gains type parameters, inference, constraint checking and
+  interface lookup; the specializer copies types, not only functions.
+  Every tool that shows signatures learns brackets and constraints:
+  `fastc symbols`, `fastc docs`, hovers, the VS Code grammar, the agent
+  guide, ADR 0053's API comparison.
+- Compile time grows with the number of copies. The benchmark below
+  bounds it.
+
+Exit checks:
+
+- goldens: generic functions over arrays, maps and optionals; a generic
+  record and a generic recursive sum; error-set parameters through
+  `retry`; inference from arguments and from the expected type; explicit
+  arguments; each builtin interface as a constraint; a user interface
+  satisfied in the type's module and in the interface's module;
+- error goldens: undecidable inference; a missing interface function, a
+  wrong signature, two providers; a constraint not met at a call, named
+  with the type and the function missing; a generic body using a method
+  its constraints don't give; the copy budget exceeded;
+- compile time of a program with 200 instantiations measured against the
+  same program written out by hand.
+
+## Rejected alternatives
+
+- **Angle brackets** (`first<T>`): `a < b > c` is ambiguous to parse;
+  Go chose brackets for the same reason.
+- **`impl Shape for Circle` blocks** (Rust): a second place to look for
+  methods. Functions in the type's module are already its methods.
+- **Structural satisfaction anywhere** (Go: any visible function counts):
+  then whether a type satisfies an interface depends on imports.
+- **Erased generics with boxing** (Java): slower and allocates, against
+  fastc's C-speed goal; copying is what the compiler already does.

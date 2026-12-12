@@ -1,0 +1,160 @@
+# ADR 0056 — Typed conversions: rows, JSON and text into records
+
+- **Status:** Proposed 2026-12-12.
+- **Date:** 2026-12-12
+- **Builds on:** ADR 0045 (`std.sqlite`), ADR 0046 (`std.http`),
+  ADR 0055 (defaults, positional patterns). ADR 0058 later gives these
+  functions ordinary generic signatures.
+
+## Context
+
+The compiler knows every record's fields and types; `print(p)` already
+uses that. Programs don't get the same help moving data in and out:
+`examples/applications/todo_server.fc` decodes each row with a `match` per
+column, writes its own JSON string quoting, wraps every SQL parameter in
+`Value` (`[Int(v: id)]`), and parses path segments by hand. That's most
+of a CRUD program, and each copy is a place to get it wrong.
+
+## Decision
+
+### 1. Data types
+
+A type is **data** when it is `int`, a sized integer, `float`, `bool`,
+`str`, `[byte]`, or an array, optional, tuple, map with `str` keys, record
+or sum type built only from data types. Function values and C handles
+aren't data. The compiler decides this; no annotation declares it.
+
+### 2. The expected type chooses the conversion
+
+```fastc
+todo: Todo = db.one("SELECT id, title, done FROM todos WHERE id = ?", id)?
+fn list(db: Db) -> [Todo] fails SqlError = db.all("SELECT id, title, done FROM todos")?
+input: NewTodo = json.decode(r.body)?
+```
+
+- A conversion into a data type takes its target from where the result
+  goes: an annotated binding, a return type, a parameter, a field. With
+  no target it's an error that says how to give one:
+  ``error: say what `decode` produces: `todo: Todo = json.decode(text)?` ``.
+- Each conversion is generated at compile time for each type it's used
+  with: straight-line C that reads or writes the fields, no reflection
+  and no run-time type descriptions. A type used with no conversion
+  costs nothing.
+
+### 3. Rows: `std.sqlite`
+
+```fastc
+todo: Todo = db.one("SELECT id, title, done FROM todos WHERE id = ?", id)?
+todos: [Todo] = db.all("SELECT id, title, done FROM todos ORDER BY id")?
+found: Todo? = db.maybe("SELECT … WHERE title = ?", title)?
+count: int = db.one("SELECT count(*) FROM todos")?
+changed = db.run("UPDATE todos SET done = ? WHERE id = ?", true, id)?
+```
+
+- `one` gives exactly one row (none fails with the new `NoRow`, more than
+  one with `TooManyRows`); `maybe` gives an optional; `all` an array.
+- A record's fields are matched to result columns **by name**, so the
+  column order doesn't matter; a missing column or one of the wrong type
+  fails with `Column(name: str, message: str)` naming it. A field with a
+  default (ADR 0055) may be missing. A one-column result can decode into
+  a scalar.
+- `bool` is stored as `0` or `1`; `float` reads `INTEGER` columns too.
+  `NULL` decodes only into an optional.
+- **Parameters are plain values.** `run`, `one`, `maybe` and `all` take
+  any number of data values after the SQL, each bound as an SQLite
+  parameter (`int`, `float`, `bool`, `str`, `[byte]`, an optional of one,
+  `none` as `NULL`). The `[Value]` forms stay for code that builds
+  parameters at run time.
+- `Value` and `query` stay for queries whose shape is only known at run
+  time.
+
+### 4. JSON: `std.json`
+
+```fastc
+import std.json
+
+text = json.encode(todos)                 # [{"id":1,"title":"buy milk","done":false}]
+input: NewTodo = json.decode(r.body)?      # fails JsonError
+```
+
+- `encode(value) -> str` for any data value; `decode(text) -> T fails
+  JsonError` for any data type `T`, from `str` or `[byte]`.
+- Records are objects keyed by field name. Optionals are `null` or
+  absent; a missing non-optional field fails unless it has a default.
+  Fields the type doesn't name are ignored.
+- Sum types: a variant without fields is its name as a string
+  (`"Pending"`); one with fields is an object with a `"type"` key and its
+  fields (`{"type": "Circle", "r": 1.5}`).
+- Maps with `str` keys are objects; tuples are arrays; `[byte]` is a
+  base64 string. Integers out of range, a non-integral number for an
+  `int`, a bad escape or invalid UTF-8 fail with
+  `JsonError(at: int, message: str)`, `at` being the byte offset.
+- A `float` that is NaN or infinite has no JSON form: `encode` writes
+  `null`, which `decode` reads back only into an optional. The guide
+  says so.
+- Output is compact, keys in field order, numbers printed as `print`
+  prints them, so it is byte-identical across runs.
+
+### 5. HTTP: `std.http`
+
+```fastc
+json(200, todos)                     # any data value, encoded
+input: NewTodo = r.json()?           # the body, decoded; fails JsonError
+```
+
+- `json(status, value)` takes any data value instead of a string. A
+  string argument still means JSON text already written, so existing
+  callers keep working.
+
+### 6. Text: scalars from strings
+
+- `str.to(T)` converts text to `int`, a sized integer, `float` or
+  `bool` (`"true"` / `"false"`), failing with the existing parse errors.
+  ADR 0057 uses it for path parameters.
+
+### 7. How std declares them, until generics
+
+`decode`, `one`, `all`, `maybe` and the plain-value parameters are
+declared in std with a compiler-internal marker user code can't write,
+because fastc has no way yet to say "a function returning any data
+type". ADR 0058 replaces the marker with ordinary signatures
+(`fn decode[T: Data](text: str) -> T fails JsonError`) and lets user code
+write its own.
+
+## Consequences
+
+- With ADR 0055, the todo server's `show` is one line, and it has no
+  `quote()`, no `todo_json`, no `Value` wrapping.
+- The compiler gains a generator for encoders and decoders per type and a
+  `Data` check; `std` gains `json.fc` and C for number formatting and
+  base64; `std.sqlite` gains column-name lookup.
+- `capabilities-v1.json` lists `std.json` as experimental; `fastc docs`
+  and the agent guide show the conversions.
+
+Exit checks:
+
+- goldens: each data type round-tripped through JSON, including nested
+  records, sums, optionals, maps, `[byte]`, sized integers at their
+  limits and floats printed as `print` prints them; rows decoded by name
+  in any column order, into records, scalars and optionals; plain-value
+  parameters of each type;
+- error goldens: a conversion without a target type; a function value or
+  handle in a data type; each `JsonError` and `SqlError` added here,
+  located;
+- the JSON decoder is fuzzed like the HTTP parser (ADR 0046), under the
+  sanitizers;
+- a benchmark: encoding and decoding 100k records against hand-written C
+  and against `serde_json`, outputs byte-identical.
+
+## Rejected alternatives
+
+- **Run-time reflection** (Go's `encoding/json`): slower, and errors
+  found at run time that the compiler can find now.
+- **Attributes on fields** (`#[serde(rename)]`) in this ADR. Renaming and
+  skipping fields are real needs; they come after the defaults are
+  settled, as a follow-up.
+- **An ORM** (`db.todos.find(id)`): hides the SQL that the program then
+  has to tune anyway. Typed SQL results give most of the benefit.
+- **Explicit type arguments only** (`decode[Todo](s)`): available after
+  ADR 0058, but the type is usually already written where the result
+  goes.
