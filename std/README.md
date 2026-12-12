@@ -13,7 +13,7 @@ for the UTF-8 check `to_str` uses).
 
 | Module | ADR | Status |
 |---|---|---|
-| `std.sqlite` | [0045](../docs/adr/0045-std-sqlite.md) | experimental |
+| `std.sqlite` | [0045](../docs/adr/0045-std-sqlite.md) | experimental; SQL is `Sql`, a `literal` type (ADR 0062), or `trusted(text, reason:)` |
 | `std.net` | [0044](../docs/adr/0044-std-net.md) | experimental; tested on Linux only |
 | `std.http` | [0046](../docs/adr/0046-std-http.md) | experimental; routes (0057), guards, `Bearer`, `AuthError`, `allow`, `writable:` bodies, `no-store` guarded answers and `serve`'s cookie check (0061) |
 | `std.json` | [0056](../docs/adr/0056-typed-conversions.md) | experimental |

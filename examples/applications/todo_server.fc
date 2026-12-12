@@ -7,7 +7,7 @@
 # One worker process per core serves it (ADR 0048), each with its own
 # database connection.
 import std.http.{Request, Response, text, json, serve_workers}
-import std.sqlite.{Db, Value, SqlError, open}
+import std.sqlite.{Db, Value, SqlError, Sql, open}
 
 extern "stdlib.h" {
     fn getenv(name: cstr) -> cstr?
@@ -55,7 +55,7 @@ fn show(db: Db, id: int) -> Response fails SqlError {
 }
 
 # Runs `sql` on the todo `id`: 204 when it changed a row, 404 otherwise.
-fn change(db: Db, sql: str, id: int) -> Response fails SqlError {
+fn change(db: Db, sql: Sql, id: int) -> Response fails SqlError {
     n = db.run(sql, [Int(id)])?
     if n == 0 then text(404, "no todo {id}") else Response(status: 204)
 }

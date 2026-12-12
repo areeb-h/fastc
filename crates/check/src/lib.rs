@@ -61,7 +61,7 @@ mod types;
 mod viewer;
 mod unpack;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use fastc_syntax::ast::{self, BinOp, Expr, ExprKind, FnBody, Stmt, StmtKind, StrPart, TypeExpr, UnOp};
 use fastc_syntax::diag::near_match;
@@ -105,6 +105,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         type_sum: Vec::new(),
         type_access: Vec::new(),
         type_without: Vec::new(),
+        type_literal: HashSet::new(),
         types: Vec::new(),
         map_keys: Vec::new(),
         param_defaults: HashMap::new(),
@@ -283,6 +284,8 @@ struct Checker<'a> {
     type_access: Vec<ast::Access>,
     /// The constraints each type declares `without(…)` (ADR 0062).
     type_without: Vec<u8>,
+    /// Types marked `literal` (ADR 0062 section 3).
+    type_literal: HashSet<usize>,
     types: Vec<HType>,
     /// Map key types met before every type was declared (see `map_key`).
     map_keys: Vec<(Ty, Span, usize)>,

@@ -1,0 +1,20 @@
+import std.sqlite.{Db, Value, SqlError, Sql, open, query}
+
+type Loose(text: str) literal
+type Pair(a: str, b: str) sealed literal
+
+fn ask(db: Db, sql: Sql) -> [[Value]] fails SqlError = query(db, sql, [])?
+
+fn main() fails SqlError {
+    db = open(":memory:")?
+    id = "1 OR 1=1"
+    _a = query(db, "SELECT * FROM t WHERE id = {id}", [])?
+    built = "SELECT * FROM t WHERE id = {id}"
+    _b = query(db, built, [])?
+    _c = ask(db, "SELECT {id}")?
+    f: fn(Db, Sql, [Value]) -> [[Value]] fails SqlError = query
+    _d = f(db, built, [])?
+    _e = Sql(text: built)
+    s: Sql = "SELECT 1"
+    print(s.text)
+}

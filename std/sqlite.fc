@@ -44,6 +44,16 @@ extern "sqlite3.h" link "sqlite3" {
 # A connection, closed when dropped.
 export type Db(conn: Conn)
 
+# SQL text written in the source (ADR 0062): a string literal without
+# `{…}` holes is one wherever an `Sql` is expected, so values reach a
+# statement only as `?` parameters. Text built at run time becomes one
+# only through `trusted`, which says why, and a search finds every use.
+export type Sql(text: str) sealed opaque literal
+
+# Text built at run time, trusted as SQL for the reason given: never
+# with a value from a request in it.
+export fn trusted(text: str, reason: str) -> Sql = Sql(text:)
+
 export type Value = Null | Int(v: int) | Float(v: float) | Text(v: str) | Blob(v: [byte])
 
 export type SqlError =
@@ -83,8 +93,8 @@ export fn open(path: str) -> Db fails SqlError {
 }
 
 # Runs SQL without parameters, which may hold several statements.
-export fn exec(db: Db, sql: str) fails SqlError {
-    code = fastc_sqlite_exec(db.conn, sql)
+export fn exec(db: Db, sql: Sql) fails SqlError {
+    code = fastc_sqlite_exec(db.conn, sql.text)
     if code != SQLITE_OK {
         fail error(db.conn, code)
     }
@@ -92,8 +102,8 @@ export fn exec(db: Db, sql: str) fails SqlError {
 
 # One statement with its `?` parameters bound, borrowed from the
 # connection's cache of prepared statements until it is dropped.
-fn prepare(db: Db, sql: str, params: [Value]) -> Stmt fails SqlError {
-    (code, stmt) = fastc_sqlite_prepare_cached(db.conn, sql)
+fn prepare(db: Db, sql: Sql, params: [Value]) -> Stmt fails SqlError {
+    (code, stmt) = fastc_sqlite_prepare_cached(db.conn, sql.text)
     if code == -1 {
         fail Other(code: SQLITE_MISUSE.to(int), message: "run and query take one statement; use exec for several")
     }
@@ -122,7 +132,7 @@ fn prepare(db: Db, sql: str, params: [Value]) -> Stmt fails SqlError {
 }
 
 # Runs one statement and gives how many rows it changed.
-export fn run(db: Db, sql: str, params: [Value]) -> int fails SqlError {
+export fn run(db: Db, sql: Sql, params: [Value]) -> int fails SqlError {
     s = prepare(db, sql, params)?
     code = sqlite3_step(s)
     if code != SQLITE_DONE and code != SQLITE_ROW {
@@ -132,7 +142,7 @@ export fn run(db: Db, sql: str, params: [Value]) -> int fails SqlError {
 }
 
 # Runs one statement and gives every row, each a list of its columns.
-export fn query(db: Db, sql: str, params: [Value]) -> [[Value]] fails SqlError {
+export fn query(db: Db, sql: Sql, params: [Value]) -> [[Value]] fails SqlError {
     s = prepare(db, sql, params)?
     columns = sqlite3_column_count(s).to(int)
     mut rows: [[Value]] = []

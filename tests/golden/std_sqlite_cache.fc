@@ -2,7 +2,7 @@
 # statements than it holds, reuse after a failure, two connections, and
 # connections closed with statements still cached (the leak tracker
 # checks they are finalized).
-import std.sqlite.{Db, Value, SqlError, open, exec, run, query}
+import std.sqlite.{Db, Value, SqlError, open, exec, run, query, trusted}
 
 fn count(db: Db) -> int {
     rows = query(db, "SELECT count(*) FROM t", []) catch e => panic("{e}")
@@ -30,7 +30,8 @@ fn main() {
     # 200 distinct statements: more than the cache holds.
     mut total = 0
     for i in 0..200 {
-        rows = query(db, "SELECT id + {i} FROM t WHERE id = ?", [Int(v: 1)]) catch e => panic("{e}")
+        sql = trusted("SELECT id + {i} FROM t WHERE id = ?", reason: "a loop counter makes each statement distinct")
+        rows = query(db, sql, [Int(v: 1)]) catch e => panic("{e}")
         total += match rows[0][0] {
             Int(v) => v
             _ => 0

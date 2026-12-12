@@ -1,5 +1,5 @@
 # std.sqlite: CRUD on an in-memory database, with each failure typed.
-import std.sqlite.{Db, Value, SqlError, open, exec, run, query, last_id}
+import std.sqlite.{Db, Value, SqlError, Sql, open, exec, run, query, last_id}
 
 type Todo(id: int, title: str, done: bool)
 
@@ -32,7 +32,7 @@ fn add(db: Db, title: str) -> str {
     return "201 {last_id(db)}"
 }
 
-fn show(db: Db, sql: str, params: [Value]) -> str {
+fn show(db: Db, sql: Sql, params: [Value]) -> str {
     rows = query(db, sql, params) catch e => return "{e}"
     return "{rows}"
 }

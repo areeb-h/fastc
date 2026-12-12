@@ -114,11 +114,14 @@ pub struct TypeDecl {
 
 /// Who may build a type and who may look inside it, outside the module
 /// declaring it (ADR 0062 section 1): the words' spans when written; and
-/// the constraints it gives up, `without(Encode, Eq)` (section 2).
+/// the constraints it gives up, `without(Encode, Eq)` (section 2); and
+/// `literal`, taking text written in the source (section 3).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Access {
     pub sealed: Option<Span>,
     pub opaque: Option<Span>,
+    /// Accepts a string literal without holes (section 3).
+    pub literal: Option<Span>,
     pub without: Option<(Vec<(String, Span)>, Span)>,
 }
 

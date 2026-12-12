@@ -434,6 +434,9 @@ redefining print or panic are compile errors. The run-modules and check-modules 
 `import std.name` is reserved for standard library modules shipped inside the compiler; a project's own
 std folder can't be imported. Shipped (experimental): std.sqlite: `open(path) -> Db`, `exec(db, sql)`,
 `run(db, sql, [Value]) -> int` (rows changed), `query(db, sql, [Value]) -> [[Value]]`, `last_id(db)`;
+`sql` is an `Sql`: write a string literal without `{…}` holes, `query(db, "SELECT * FROM t WHERE id =
+?", [Int(v: id)])`, and a helper takes `sql: Sql`; text built at run time is refused unless passed
+through `trusted(text, reason: "why")` (ADR 0062: a `sealed literal` type takes source text);
 `Value = Null | Int(v) | Float(v) | Text(v) | Blob(v)`; all fail with `SqlError` (CantOpen, Busy,
 Constraint, ReadOnly, NotText, Other). std.net: `listen(addr, port) -> Listener`, `port(l)`,
 `accept(l) -> Conn?` (none: nothing waiting), `connect(addr, port) -> Conn`, `read(c, max) -> [byte]?`

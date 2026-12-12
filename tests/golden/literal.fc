@@ -1,0 +1,25 @@
+import std.sqlite.{Db, Value, SqlError, Sql, open, exec, run, query, trusted}
+
+fn count(db: Db, sql: Sql) -> int fails SqlError {
+    rows = query(db, sql, [])?
+    match rows[0][0] {
+        Int(v) => v
+        _ => -1
+    }
+}
+
+fn order(newest: bool) -> Sql = if newest then "SELECT name FROM t ORDER BY id DESC" else "SELECT name FROM t ORDER BY id"
+
+fn main() fails SqlError {
+    db = open(":memory:")?
+    exec(db, """CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)""")?
+    name = "x'); DROP TABLE t; --"
+    run(db, "INSERT INTO t (name) VALUES (?)", [Text(v: name)])?
+    run(db, "INSERT INTO t (name) VALUES (?)", [Text(v: "ada")])?
+    print(count(db, "SELECT count(*) FROM t")?)
+    ask: fn(Db, Sql, [Value]) -> [[Value]] fails SqlError = query
+    print(ask(db, order(true), [])?)
+    print(ask(db, order(false), [])?)
+    table = "t"
+    print(count(db, trusted("SELECT count(*) FROM {table}", reason: "the table name is a constant of this program"))?)
+}

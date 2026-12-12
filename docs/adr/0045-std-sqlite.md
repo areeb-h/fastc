@@ -154,3 +154,9 @@ release), `a_destructor_that_does_not_close_fails_the_leak_check` in
 `crates/cli/tests/extern_blocks.rs` (the deliberate mistake: a destructor
 that doesn't close leaks SQLite's memory and the debug run fails), and
 `examples/applications/todos.fc`.
+
+Amended 2026-12-13 by [ADR 0062](0062-foundations.md) slice 3: `exec`,
+`run` and `query` take `sql: Sql`, a `literal` type: a string literal
+without `{…}` holes is one where an `Sql` is expected, and text built at
+run time becomes one only through `trusted(text, reason:)`. The
+signatures above are the original ones.

@@ -81,6 +81,54 @@ impl Checker<'_> {
         found.get()
     }
 
+    /// A string where `expected` is a `literal` type (section 3): one
+    /// without holes becomes a value of it, anywhere; one with holes is
+    /// refused. `None` when `expected` isn't such a type.
+    pub(crate) fn literal_text(&mut self, cx: &mut FnCx, parts: &[ast::StrPart], expected: Option<&Ty>, span: Span) -> Option<(HExprKind, Ty)> {
+        let Some(Ty::Record(r)) = expected else { return None };
+        if !self.type_literal.contains(&r.id) {
+            return None;
+        }
+        let mut text = String::new();
+        for p in parts {
+            match p {
+                ast::StrPart::Lit(s) => text.push_str(s),
+                ast::StrPart::Hole(..) => {
+                    for p in parts {
+                        if let ast::StrPart::Hole(h, _) = p {
+                            self.expr(cx, h, None);
+                        }
+                    }
+                    let name = self.type_names[r.id].clone();
+                    self.err(span, format!("{name} is text written in the source, and this string has `{{…}}` holes"),
+                        format!("pass the values separately, or use {}", self.makers(r.id)));
+                    return Some((HExprKind::Int(0), Ty::Error));
+                }
+            }
+        }
+        let field = HExpr { kind: HExprKind::Str(text), ty: Ty::Str };
+        Some((HExprKind::Record { spread: None, fields: vec![(0, field)] }, expected.cloned().unwrap_or(Ty::Error)))
+    }
+
+    /// Help for a `str` where literal type `id` is expected.
+    pub(crate) fn literal_help(&self, found: &Ty, expected: &Ty) -> Option<String> {
+        let Ty::Record(r) = expected else { return None };
+        (*found == Ty::Str && self.type_literal.contains(&r.id)).then(|| {
+            format!("{} is text written in the source: write it here as a string literal, or use {}", self.type_names[r.id], self.makers(r.id))
+        })
+    }
+
+    /// The functions of type `id`'s module that make one from a `str`,
+    /// like std.sqlite's `trusted`, for messages.
+    fn makers(&self, id: usize) -> String {
+        let module = self.type_modules.get(id).copied();
+        let mut names: Vec<String> = self.module_fns.get(module.unwrap_or(usize::MAX)).into_iter().flatten()
+            .filter(|(_, &f)| matches!(&self.sigs[f].ret, Ty::Record(r) if r.id == id) && self.sigs[f].params.first().is_some_and(|p| p.1 == Ty::Str))
+            .map(|(n, _)| format!("`{n}(…)`")).collect();
+        names.sort();
+        if names.is_empty() { "a function of its module".to_string() } else { format!("its module's {}, which says why the text is trusted", names.join(", ")) }
+    }
+
     /// How `t` could meet the constraints in `missing`, naming the type it
     /// holds that gives them up, and why.
     pub(crate) fn missing_help(&self, t: &Ty, missing: u8) -> String {
@@ -116,6 +164,14 @@ impl Checker<'_> {
         }
         if let Some(slot) = self.type_without.get_mut(id) {
             *slot = bits;
+        }
+        if let Some(span) = t.access.literal {
+            let one_str = matches!(self.types[id].variants.as_slice(), [v] if matches!(v.fields.as_slice(), [(_, Ty::Str)]));
+            if t.access.sealed.is_none() || !one_str || !t.generics.is_empty() {
+                self.err(span, "a `literal` type is sealed, with one `str` field", format!("write `type {}(text: str) sealed literal`, so only its module makes one from text built at run time", t.name));
+            } else {
+                self.type_literal.insert(id);
+            }
         }
         self.current_module = saved;
     }

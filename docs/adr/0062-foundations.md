@@ -1,6 +1,6 @@
 # ADR 0062: Foundations before libraries
 
-- **Status:** Accepted 2026-12-13, after review. Slices 1 and 2
+- **Status:** Accepted 2026-12-13, after review. Slices 1 to 3
   implemented (experimental).
 - **Date:** 2026-12-13
 
@@ -113,7 +113,7 @@ literal without holes where it's expected, from any module:
 ```fastc
 rows = db.query("SELECT id FROM users WHERE email = ?", [Text(v: email)])?   # a literal: an Sql
 rows = db.query("SELECT id FROM users WHERE email = '{email}'", [])?          # refused: it has a hole
-sql = if newest then "… ORDER BY id DESC" else "… ORDER BY id"                # both literals: an Sql
+sql: Sql = if newest then "… ORDER BY id DESC" else "… ORDER BY id"           # both literals: an Sql
 fn find(db: Db, sql: Sql) -> [[Value]] fails SqlError = db.query(sql, [])?    # helpers just take an Sql
 ```
 
@@ -211,6 +211,26 @@ rather than ask for lifetime annotations.
   the general one; the timing reason moved to its declaration's comment.
 - The slice 1 call-site JSON checks are replaced by the constraints.
 - `Store` waits for rows (ADR 0056 section 3).
+
+## Slice 3 as implemented
+
+- `literal` joins `sealed`, `opaque` and `without(…)`; a literal type
+  must be sealed, with one `str` field and no type parameters.
+- Where one is expected (an argument, a declared local, a result, both
+  branches of an `if`), a string literal without holes becomes one, in
+  any module; a string with holes is refused, naming the module's
+  functions making one from a `str`, and so is a `str` value.
+- std.sqlite: `export type Sql(text: str) sealed opaque literal`, and
+  `exec`, `run` and `query` take it. `trusted(text: str, reason: str)`
+  is the one door; its reason isn't checked, only written where a
+  search finds it. Every literal call site compiles unchanged; the two
+  that built SQL at run time moved, one to a helper taking `Sql`, the
+  statement-cache test to `trusted`.
+- Function values and helpers keep the guarantee because it is a type:
+  `fn(Db, Sql, [Value])` refuses a `str` (`tests/golden/err_literal.fc`,
+  `literal.fc`). The set-aside analysis is not revived.
+- An `Sql` is a one-field record: the generated C passes a struct where
+  it passed a string, with no extra work at run time.
 
 ## Order of implementation
 

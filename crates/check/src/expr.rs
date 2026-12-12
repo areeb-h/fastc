@@ -7,7 +7,7 @@ impl Checker<'_> {
         if found == expected || found.has_error() || expected.has_error() {
             return;
         }
-        let help = conversion_help(found, expected);
+        let help = self.literal_help(found, expected).unwrap_or_else(|| conversion_help(found, expected));
         self.err(span, format!("expected {}, found {} ({})", expected.name(), found.name(), ctx()), help);
     }
 
@@ -86,7 +86,9 @@ impl Checker<'_> {
             }
             ExprKind::Catch { value, bind, handler } => self.catch_expr(cx, value, bind, handler, expected),
             ExprKind::Str(parts) => {
-                if let [StrPart::Lit(s)] = parts.as_slice() {
+                if let Some(literal) = self.literal_text(cx, parts, expected, e.span) {
+                    literal
+                } else if let [StrPart::Lit(s)] = parts.as_slice() {
                     (HExprKind::Str(s.clone()), Ty::Str)
                 } else {
                     let mut pieces = Vec::new();

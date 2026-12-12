@@ -497,11 +497,11 @@ impl Parser {
         Ok(TypeDecl { name, name_span, generics, body: TypeBody::Record(fields), json, access, span: start.to(self.prev_span()) })
     }
 
-    /// `sealed`, `opaque` and `without(…)` after a type's fields or
+    /// `sealed`, `opaque`, `literal` and `without(…)` after a type's fields or
     /// variants (ADR 0062); they are names anywhere else.
     fn access(&mut self) -> PResult<Access> {
         let mut access = Access::default();
-        let word = |t: &Tok| matches!(t, Tok::Ident(w) if w == "sealed" || w == "opaque" || w == "without");
+        let word = |t: &Tok| matches!(t, Tok::Ident(w) if ["sealed", "opaque", "literal", "without"].contains(&w.as_str()));
         if *self.peek() == Tok::Newline && word(self.peek_at(1)) {
             self.bump();
         }
@@ -527,6 +527,7 @@ impl Parser {
             let slot = match w.as_str() {
                 "sealed" => &mut access.sealed,
                 "opaque" => &mut access.opaque,
+                "literal" => &mut access.literal,
                 _ => break,
             };
             if slot.is_some() {
@@ -810,6 +811,8 @@ fn sealed_and_opaque_follow_a_records_fields() {
     assert_eq!(program.types[0].json.len(), 1);
     let (_, errors) = parse("type Key(bytes: [byte]) sealed sealed\n");
     assert_eq!(errors[0].message, "`sealed` is written once");
+    let (program, errors) = parse("type Sql(text: str) sealed opaque literal\n");
+    assert!(errors.is_empty() && program.types[0].access.literal.is_some(), "{errors:?}");
     let (program, errors) = parse("type Secret[T](value: T) opaque without(Encode, Eq) json(case: camel)\ntype Shape = Dot | Box(w: int) without(Hash)\n");
     assert!(errors.is_empty(), "{errors:?}");
     let names = |i: usize| program.types[i].access.without.as_ref().map(|(n, _)| n.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>());

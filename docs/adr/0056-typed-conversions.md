@@ -126,6 +126,9 @@ export fn encode[T: Data](value: T) -> str fails JsonError   # fails only when T
 export fn one[T: Data](db: Db, sql: str, params: Data...) -> T fails SqlError
 ```
 
+(ADR 0062 since: `Data` is `Encode` and `Decode`, and std.sqlite's SQL
+parameters are `Sql`, so `one` would take `[T: Decode]` and `sql: Sql`.)
+
 `params: Data...` takes any number of data values; how a variadic
 parameter is written is settled with ADR 0058's implementation.
 

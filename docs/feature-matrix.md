@@ -29,6 +29,7 @@ Initial inventory from README, principles, recent measurements and observed test
 | Guards checked like handlers, `Bearer`, `AuthError` answered 401/403, `allow`, OpenAPI security (experimental, ADR 0061 slice 2) | O | guards.fc; err_guards |
 | Field rules: `visible:` with `viewer:`, `only:` hiding refused fields, data handlers sending with their state, OpenAPI `x-visible` (experimental, ADR 0061 slice 3) | O | visible.fc; err_visible |
 | `sealed` and `opaque` types, `json(check:)` for decoding a sealed one, std.auth's `Secret` made `opaque` (experimental, ADR 0062 slice 1) | O | sealed.fc; err_sealed; err_auth |
+| `literal` types: std.sqlite's `Sql` from string literals without holes, `trusted(text, reason:)` (experimental, ADR 0062 slice 3) | O | literal.fc; err_literal; std_sqlite_cache |
 | `without(…)`, `Encode` and `Decode` constraints given up outward, `Secret` declared with them and its compiler rules removed (experimental, ADR 0062 slice 2) | O | without.fc; err_without; err_auth |
 | `writable:` refused with 403, `decode` with `viewer:`, `no-store` and `Vary` on guarded answers, `serve` refusing cookie-guarded unsafe routes outside `same_origin()` (experimental, ADR 0061 slice 4) | O | writable.fc; err_writable; std_http.rs |
 | RC/COW and ownership transfer | D/R | aliasing, nested mutation, leaks, failure cleanup |
