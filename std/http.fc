@@ -426,6 +426,38 @@ export fn files[S, E](prefix: str, dir: str, run: fn(S, Request, [str]) -> Respo
 export fn route_value[S, E](run: fn(S, Request, [str]) -> Response fails E, method: str, pattern: str, specs: str) -> Route[S, E] =
     Route(method: method, segments: segments_of(pattern), specs: specs, run: run)
 
+# A request body read for a handler (ADR 0057 section 2b), or the
+# response refusing it.
+type Body[T] = Good(value: T) | Bad(response: Response)
+
+# The JSON body as the handler's type: 415 for another content type,
+# naming the one accepted in `Accept-Post` (or `-Patch`, `-Query`), and
+# 400 with the decoder's message when it doesn't decode.
+fn route_body[T: Data](r: Request, method: str) -> Body[T] {
+    kind = (r.header("content-type") catch "").split(";")[0].trim().lower()
+    if kind != "application/json" {
+        accept = if method == "PATCH" then "accept-patch" else if method == "QUERY" then "accept-query" else "accept-post"
+        refused = problem(415, "Unsupported Media Type", detail: "send application/json").header(accept, "application/json")
+        return Bad(response: refused)
+    }
+    value: T = json(r) catch e => return Bad(response: problem(400, "Bad Request", detail: "at {e.at}: {e.message}"))
+    Good(value: value)
+}
+
+# The raw body as text, for a `body: str` parameter.
+fn route_text(r: Request) -> Body[str] {
+    text = r.body.to_str() catch return Bad(response: problem(400, "Bad Request", detail: "the body isn't UTF-8"))
+    Good(value: text)
+}
+
+fn route_bytes(r: Request) -> [byte] = r.body
+
+# A handler's data value sent as JSON; a float with no JSON form is the
+# server's fault.
+fn route_json[T: Data](value: T) -> Response = json(200, value) catch e => problem(500, "Internal Server Error", detail: e.message)
+
+fn route_done() -> Response = Response(status: 204)
+
 # A handler that returns nothing answers 204.
 export fn route_unit[S, E](run: fn(S, Request, [str]) fails E, method: str, pattern: str, specs: str) -> Route[S, E] =
     Route(method: method, segments: segments_of(pattern), specs: specs, run: (s, r, ps) => no_content(run, s, r, ps)?)
@@ -656,24 +688,14 @@ fn kind_text(kind: str) -> str = match kind {
     _ => "true or false"
 }
 
-fn is_int(v: str) -> bool = match v.to_int() {
-    none => false
-    _ => true
-}
-
-fn is_float(v: str) -> bool = match v.to_float() {
-    none => false
-    _ => true
-}
-
-fn present(v: str?) -> bool = match v {
+fn present[T](v: T?) -> bool = match v {
     none => false
     _ => true
 }
 
 fn fits(v: str, kind: str) -> bool = match kind {
-    "int" => is_int(v)
-    "float" => is_float(v)
+    "int" => present(v.to_int())
+    "float" => present(v.to_float())
     "bool" => v == "true" or v == "false"
     _ => true
 }
@@ -691,25 +713,19 @@ fn route_query(r: Request, name: str) -> str? {
     values[0]
 }
 
-fn route_query_int(r: Request, name: str) -> int? {
-    if let v = route_query(r, name) {
-        return v.to_int()
-    }
-    none
+fn route_query_int(r: Request, name: str) -> int? = match route_query(r, name) {
+    none => none
+    v => v.to_int()
 }
 
-fn route_query_float(r: Request, name: str) -> float? {
-    if let v = route_query(r, name) {
-        return v.to_float()
-    }
-    none
+fn route_query_float(r: Request, name: str) -> float? = match route_query(r, name) {
+    none => none
+    v => v.to_float()
 }
 
-fn route_query_bool(r: Request, name: str) -> bool? {
-    if let v = route_query(r, name) {
-        return v == "true"
-    }
-    none
+fn route_query_bool(r: Request, name: str) -> bool? = match route_query(r, name) {
+    none => none
+    v => v == "true"
 }
 
 # Every value of query parameter `name`, decoded: `tag=a&tag=b`.
@@ -727,18 +743,14 @@ fn route_queries(r: Request, name: str) -> [str] {
 
 fn route_query_ints(r: Request, name: str) -> [int] = route_queries(r, name).map(v => v.to_int() catch 0)
 
-fn route_header(r: Request, name: str) -> Header? {
-    if let v = r.header(name) {
-        return Header(value: v)
-    }
-    none
+fn route_header(r: Request, name: str) -> Header? = match r.header(name) {
+    none => none
+    v => Header(value: v)
 }
 
-fn route_cookie(r: Request, name: str) -> Cookie? {
-    if let v = cookie_of(r, name) {
-        return Cookie(value: v)
-    }
-    none
+fn route_cookie(r: Request, name: str) -> Cookie? = match cookie_of(r, name) {
+    none => none
+    v => Cookie(value: v)
 }
 
 fn route_no_header() -> Header = Header(value: "")
@@ -957,24 +969,11 @@ fn preflight(r: Request, rule: str, allow: str) -> Response {
 }
 
 # RFC 9457 problem details.
-export fn problem(status: int, title: str, detail: str = "") -> Response {
-    mut fields = [
-        ("type", encode("about:blank")),
-        ("title", encode(title)),
-        ("status", encode(status))
-    ]
-    if detail != "" {
-        fields.push(("detail", encode(detail)))
-    }
-    Response(status: status, headers: [("content-type", "application/problem+json")], body: json_object(fields).bytes())
-}
+type Problem(kind: str, title: str, status: int, detail: str?) json(omit_none, rename: [kind: "type"])
 
-# A JSON object from names and values already written as JSON: problem
-# details have a `type` member, which no record field can be named.
-fn json_object(fields: [(str, str)]) -> str {
-    members = fields.map(f => "{encode(f.0)}:{f.1}").reduce("", (all, m) => if all == "" then m else "{all},{m}")
-    # `{{` and `}}` are literal braces around the interpolated members.
-    "{{{members}}}"
+export fn problem(status: int, title: str, detail: str = "") -> Response {
+    p = Problem(kind: "about:blank", title: title, status: status, detail: if detail == "" then none else detail)
+    Response(status: status, headers: [("content-type", "application/problem+json")], body: encode(p).bytes())
 }
 
 # 303 See Other to `location`, unless `status` says otherwise.

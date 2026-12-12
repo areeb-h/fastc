@@ -1,6 +1,6 @@
 # ADR 0060 — Views: the shape of what an API sends and takes
 
-- **Status:** Accepted 2026-12-12. Steps 1 and 2 implemented, experimental.
+- **Status:** Accepted 2026-12-12. Steps 1, 2 and 4 implemented, experimental.
 - **Date:** 2026-12-12
 - **Builds on:** ADR 0055 (defaults, `with`, spreading), ADR 0056 (data
   types, `std.json`), ADR 0057 (routes, responses), ADR 0058 (generic
@@ -185,8 +185,12 @@ Steps 1 and 2, implemented 2026-12-12, experimental (`views` in
   both ways, a sum type) and `err_views`.
 - `deny_unknown` reports the offset of the unknown member's value.
 
-Not yet: `only:` (section 7), body parameters (section 6, with ADR
-0057's data responses) and `fastc docs --openapi` (section 8).
+Step 4, implemented 2026-12-12: a data-typed last parameter of a
+`post`, `put`, `patch` or `query` handler is its JSON body, decoded with
+its type's options, and a handler may return a data value, sent as 200
+JSON (ADR 0057's implementation section, golden `bodies`).
+
+Not yet: `only:` (section 7) and `fastc docs --openapi` (section 8).
 
 ## Consequences
 

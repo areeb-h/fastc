@@ -18,6 +18,28 @@ enum Source {
     Header(String),
     Cookie,
     Raw,
+    /// The JSON body, decoded as the parameter's type (section 2b).
+    Body,
+    /// The body as it came: `body: str` or `body: [byte]`.
+    RawBody,
+}
+
+/// What a route's adapter is made from: the handler, its method, where
+/// each parameter comes from and what it returns.
+struct Handler<'a> {
+    idx: usize,
+    method: &'a str,
+    sources: Vec<Source>,
+    returns: Returns,
+}
+
+/// What a handler gives back: a `Response`, nothing (204), or a data
+/// value (200 JSON).
+#[derive(PartialEq)]
+enum Returns {
+    Response,
+    Nothing,
+    Data,
 }
 
 impl Checker<'_> {
@@ -46,19 +68,23 @@ impl Checker<'_> {
         }
         let Some((pattern, params)) = self.route_pattern(pat) else { return err };
         let Some((h, hname)) = self.route_handler(handler) else { return err };
-        let Some(sources) = self.route_sources(h, &hname, &pattern, &params, handler.span) else { return err };
-        let unit = match &self.sigs[h].ret.clone() {
-            Ty::Unit => true,
-            t if self.http_type(t, "Response") => false,
+        let Some(sources) = self.route_sources(h, &hname, method, &pattern, &params, handler.span) else { return err };
+        let returns = match &self.sigs[h].ret.clone() {
+            Ty::Unit => Returns::Nothing,
+            t if self.http_type(t, "Response") => Returns::Response,
+            t if self.missing_bounds(t, bound::DATA).is_none() => Returns::Data,
             t => {
-                self.err(handler.span, format!("`{hname}` returns {}, and a handler returns a `Response` or nothing", t.name()),
-                    "data values sent as JSON come with typed conversions (ADR 0056)");
+                self.err(handler.span, format!("`{hname}` returns {}, and a handler returns a `Response`, a data value or nothing", t.name()),
+                    "data is sent as JSON: numbers, `bool`, `str`, and arrays, optionals, records and sum types of those");
                 return err;
             }
         };
+        let body = sources.iter().any(|s| matches!(s, Source::Body | Source::RawBody));
+        let unit = returns == Returns::Nothing && !body;
+        let plan = Handler { idx: h, method, sources, returns };
         let Some(errs) = self.route_errors(h, &hname, given.expected.as_ref(), handler.span) else { return err };
-        let specs = self.route_specs(h, &sources);
-        let adapter = self.route_adapter(cx, h, &sources, errs, span);
+        let specs = self.route_specs(h, &plan.sources);
+        let adapter = self.route_adapter(cx, &plan, errs, span);
         let lit = |s: &str| Expr { kind: ExprKind::Str(vec![StrPart::Lit(s.to_string())]), span };
         let (m, p, sp) = (lit(method), lit(&pattern), lit(&specs));
         let make = if unit { "route_unit" } else { "route_value" };
@@ -220,7 +246,7 @@ impl Checker<'_> {
 
     /// Where each of handler `h`'s parameters comes from (ADR 0057, section
     /// 2a), or None after reporting why one can't.
-    fn route_sources(&mut self, h: usize, hname: &str, pattern: &str, names: &[String], span: Span) -> Option<Vec<Source>> {
+    fn route_sources(&mut self, h: usize, hname: &str, method: &str, pattern: &str, names: &[String], span: Span) -> Option<Vec<Source>> {
         let params = self.sigs[h].params.clone();
         if params.is_empty() {
             self.err(span, format!("`{hname}` takes nothing, and a handler takes the state first"), format!("like `fn {}(db: Db, …)`", hname.rsplit('.').next().unwrap_or(hname)));
@@ -229,7 +255,8 @@ impl Checker<'_> {
         let mut sources = vec![Source::State];
         let mut headers: Vec<String> = Vec::new();
         let mut ok = true;
-        for (pname, pty) in &params[1..] {
+        let last = params.len() - 1;
+        for (k, (pname, pty)) in params.iter().enumerate().skip(1) {
             let inner = match pty { Ty::Opt(t) => &**t, t => t };
             let source = if let Some(i) = names.iter().position(|n| n == pname) {
                 if !matches!(pty, Ty::Str | Ty::Int) {
@@ -249,11 +276,17 @@ impl Checker<'_> {
                 Source::Cookie
             } else if self.http_type(pty, "Request") {
                 Source::Raw
+            } else if pname == "body" && (*pty == Ty::Str || *pty == Ty::Array(Box::new(Ty::Fixed(Fixed::Byte)))) {
+                self.body_allowed(method, hname, pname, k == last, span, &mut ok);
+                Source::RawBody
             } else if matches!(inner, Ty::Str | Ty::Int | Ty::Float | Ty::Bool) || matches!(pty, Ty::Array(t) if matches!(**t, Ty::Str | Ty::Int)) {
                 Source::Query
+            } else if self.missing_bounds(pty, bound::DATA).is_none() {
+                self.body_allowed(method, hname, pname, k == last, span, &mut ok);
+                Source::Body
             } else {
                 self.err(span, format!("`{hname}`'s parameter `{pname}` is {}, which a request doesn't carry", pty.name()),
-                    "a parameter comes from the path, the query (str, int, float, bool, optional or array), a `Header`, a `Cookie` or the `Request`; record bodies come with ADR 0056");
+                    "a parameter comes from the path, the query (str, int, float, bool, optional or array), a `Header`, a `Cookie`, the `Request`, or the body (a data type, last)");
                 ok = false;
                 Source::Query
             };
@@ -268,6 +301,19 @@ impl Checker<'_> {
             }
         }
         ok.then_some(sources)
+    }
+
+    /// A body is read by `post`, `put`, `patch` and `query`, into the last
+    /// parameter.
+    fn body_allowed(&mut self, method: &str, hname: &str, pname: &str, last: bool, span: Span, ok: &mut bool) {
+        if !["POST", "PUT", "PATCH", "QUERY"].contains(&method) {
+            self.err(span, format!("`{hname}`'s parameter `{pname}` is the request's body, and {method} requests have none"),
+                "read a body in `post`, `put`, `patch` or `query` routes");
+            *ok = false;
+        } else if !last {
+            self.err(span, format!("`{pname}` is `{hname}`'s body, so it comes last"), "move it to the end of the parameters");
+            *ok = false;
+        }
     }
 
     /// The errors a route's adapter fails with: its table's, when the
@@ -319,7 +365,9 @@ impl Checker<'_> {
 
     /// `(state, request, params) => handler(…)?`: reads each parameter
     /// from where `sources` says, and fails with `errs`.
-    fn route_adapter(&mut self, cx: &mut FnCx, h: usize, sources: &[Source], errs: Vec<Ty>, span: Span) -> HExpr {
+    fn route_adapter(&mut self, cx: &mut FnCx, plan: &Handler, errs: Vec<Ty>, span: Span) -> HExpr {
+        let Handler { idx: h, method, sources, returns } = plan;
+        let h = *h;
         let params = self.sigs[h].params.clone();
         let request = self.request_ty(span);
         let words = Ty::Array(Box::new(Ty::Str));
@@ -334,12 +382,29 @@ impl Checker<'_> {
         let ps = own(self, cx, "route_params", words.clone());
         let local = |id: LocalId, ty: &Ty| HExpr { kind: HExprKind::Local(id), ty: ty.clone() };
         let mut args = Vec::new();
+        // The body, read before the handler runs: what it's read with, and
+        // the local the decoded value is bound to.
+        let mut body: Option<(HExpr, LocalId)> = None;
         for (j, source) in sources.iter().enumerate() {
             let (pname, pty) = &params[j];
             let text = |t: &str| HExpr { kind: HExprKind::Str(t.to_string()), ty: Ty::Str };
             let arg = match source {
                 Source::State => local(s, &params[0].1),
                 Source::Raw => local(r, &request),
+                Source::RawBody if *pty != Ty::Str => self.http_call("route_bytes", vec![local(r, &request)], pty.clone()),
+                Source::Body | Source::RawBody => {
+                    let read_ty = self.body_ty(pty);
+                    let read = if matches!(source, Source::RawBody) {
+                        self.http_call("route_text", vec![local(r, &request)], read_ty)
+                    } else {
+                        let idx = self.http_fn("route_body").copied().unwrap_or(0);
+                        let target = self.instances.id(self.sigs.len(), generic::Target::Fn(idx), vec![pty.clone()]);
+                        HExpr { kind: HExprKind::Call(target, vec![local(r, &request), text(method)]), ty: read_ty }
+                    };
+                    let v = own(self, cx, "route_body", pty.clone());
+                    body = Some((read, v));
+                    local(v, pty)
+                }
                 Source::Path(i) => {
                     let helper = if *pty == Ty::Int { "route_path_int" } else { "route_path" };
                     self.http_call(helper, vec![local(ps, &words), HExpr { kind: HExprKind::Int(*i as i64), ty: Ty::Int }], pty.clone())
@@ -377,13 +442,54 @@ impl Checker<'_> {
             };
             args.push(arg);
         }
-        let call = HExpr { kind: HExprKind::Call(h, args), ty: self.call_ty(h) };
-        let body = crate::lambda::passed_on(call);
+        let call = crate::lambda::passed_on(HExpr { kind: HExprKind::Call(h, args), ty: self.call_ty(h) });
+        let response = self.http_type_named("Response").unwrap_or(Ty::Error);
+        let answer = match returns {
+            Returns::Response => call,
+            Returns::Data => {
+                let idx = self.http_fn("route_json").copied().unwrap_or(0);
+                let target = self.instances.id(self.sigs.len(), generic::Target::Fn(idx), vec![call.ty.clone()]);
+                HExpr { kind: HExprKind::Call(target, vec![call]), ty: response.clone() }
+            }
+            // With a body, refusing it is a response, so nothing is 204 here.
+            Returns::Nothing if body.is_some() => {
+                let done = own(self, cx, "route_done", Ty::Unit);
+                let finish = self.http_call("route_done", vec![], response.clone());
+                HExpr { kind: HExprKind::Inline { binds: vec![(done, call)], body: Box::new(finish) }, ty: response.clone() }
+            }
+            Returns::Nothing => call,
+        };
+        let body = match body {
+            None => answer,
+            Some((read, v)) => {
+                let read_ty = read.ty.clone();
+                let held = own(self, cx, "route_read", read_ty.clone());
+                let refused = own(self, cx, "route_refused", response.clone());
+                let arms = vec![
+                    HArm { pat: HPat::Variant { tag: 0, fields: vec![(0, HPat::Bind(v))] }, guard: None, body: HArmBody::Expr(answer) },
+                    HArm { pat: HPat::Variant { tag: 1, fields: vec![(0, HPat::Bind(refused))] }, guard: None, body: HArmBody::Expr(local(refused, &response)) },
+                ];
+                let pick = HExpr { kind: HExprKind::Match { scrut: Box::new(local(held, &read_ty)), arms }, ty: response.clone() };
+                HExpr { kind: HExprKind::Inline { binds: vec![(held, read)], body: Box::new(pick) }, ty: response.clone() }
+            }
+        };
         self.pop_scope(cx);
         let ret = if errs.is_empty() { body.ty.clone() } else { Ty::Fail(Box::new(body.ty.clone()), errs) };
         let ty = Ty::Fn(vec![params[0].1.clone(), request, words], Box::new(ret));
         let l = HLambda { params: vec![s, r, ps], body };
         HExpr { kind: HExprKind::MakeFn(Box::new(l), FnSite { span, module: self.current_module }), ty }
+    }
+
+    /// `std.http`'s `Body[T]`, what a body is read into.
+    fn body_ty(&self, t: &Ty) -> Ty {
+        let id = self.http_module.and_then(|m| (0..self.type_names.len()).find(|&id| self.type_names[id] == "Body" && self.type_modules[id] == m));
+        id.map(|id| self.user_ty_with(id, vec![t.clone()])).unwrap_or(Ty::Error)
+    }
+
+    /// `std.http`'s type `name`, without type arguments.
+    fn http_type_named(&self, name: &str) -> Option<Ty> {
+        let m = self.http_module?;
+        (0..self.type_names.len()).find(|&id| self.type_names[id] == name && self.type_modules[id] == m).map(|id| self.user_ty(id))
     }
 
     fn http_call(&self, name: &str, args: Vec<HExpr>, ty: Ty) -> HExpr {

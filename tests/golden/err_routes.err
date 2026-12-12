@@ -1,9 +1,13 @@
 error: `/tasks/{id}` has a parameter `id`, but `show` has no parameter `id`
 help: name one of its parameters `id`: they're `task_id`
 error: `odd`'s parameter `when` is Other, which a request doesn't carry
-help: a parameter comes from the path, the query (str, int, float, bool, optional or array), a `Header`, a `Cookie` or the `Request`; record bodies come with ADR 0056
-error: `data` returns int, and a handler returns a `Response` or nothing
-help: data values sent as JSON come with typed conversions (ADR 0056)
+help: a parameter comes from the path, the query (str, int, float, bool, optional or array), a `Header`, a `Cookie`, the `Request`, or the body (a data type, last)
+error: `data` returns Other, and a handler returns a `Response`, a data value or nothing
+help: data is sent as JSON: numbers, `bool`, `str`, and arrays, optionals, records and sum types of those
+error: `sent`'s parameter `input` is the request's body, and GET requests have none
+help: read a body in `post`, `put`, `patch` or `query` routes
+error: `input` is `early`'s body, so it comes last
+help: move it to the end of the parameters
 error: `fails_more` can fail with Gone, which this table's routes don't
 help: add it to the table's type: `Route[Db, Missing | Gone]`
 error: `other_state` takes int first, and this table's state is Db

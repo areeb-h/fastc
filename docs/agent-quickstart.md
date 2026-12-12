@@ -220,7 +220,10 @@ Expected output: 200, 404, 200, one per line
 
 A handler takes the state first; each other parameter comes from the path (named in the pattern:
 `str` or `int`), the query (`str`, `int`, `float`, `bool`, optional, default or array), a `Header`,
-a `Cookie` or the `Request`, each checked when compiled. It returns a `Response`, or nothing (204).
+a `Cookie`, the `Request`, or, last in a `post`, `put`, `patch` or `query` route, the body: a data
+type decoded from JSON (415 for another content type, 400 when it doesn't decode), or `body: str` /
+`body: [byte]` raw; each checked when compiled. It returns a `Response`, a data value (200 JSON), or
+nothing (204), e.g. `fn create(db: Db, input: NewTask) -> TaskView fails SqlError`.
 A table's type lists every error its routes can fail with. Serve with `serve(routes: …, state: () =>
 open_db()?, errors: respond, port: 8080)`; `.mount("/p")`, `.through(guard)` and `[a, b].flatten()`
 combine tables; a method and path routed twice, or two patterns matching the same paths, is an error

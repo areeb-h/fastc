@@ -1,0 +1,82 @@
+import std.http.{get, post, put, patch, query, handle, problem, Request, Response, Route}
+
+type Db(name: str)
+
+type Missing(id: int)
+
+type NewTask(title: str, due: str?, tags: [str] = []) json(deny_unknown)
+
+type TaskView(id: int, title: str, due: str?, tags: [str]) json(omit_none)
+
+type Search(words: [str], limit: int = 10)
+
+fn show(db: Db, id: int) -> TaskView fails Missing {
+    if id > 10 {
+        fail Missing(id: id)
+    }
+    TaskView(id: id, title: "from {db.name}", due: none, tags: [])
+}
+
+fn create(_db: Db, input: NewTask) -> TaskView = TaskView(...input, id: 1)
+
+fn replace(_db: Db, id: int, input: NewTask) -> Response fails Missing {
+    if id > 10 {
+        fail Missing(id: id)
+    }
+    problem(409, "Conflict", detail: "`{input.title}` is taken")
+}
+
+fn note(_db: Db, id: int, body: str) {
+    print("note {id}: {body}")
+}
+
+fn upload(_db: Db, body: [byte]) -> int = body.count()
+
+fn find(_db: Db, s: Search) -> [str] = s.words.map(w => w.upper())
+
+fn counts(_db: Db) -> {str: int} = {"a": 1}
+
+fn app() -> [Route[Db, Missing]] = [
+    get("/tasks/{id}", show),
+    post("/tasks", create),
+    put("/tasks/{id}", replace),
+    patch("/tasks/{id}/note", note),
+    post("/uploads", upload),
+    query("/search", find),
+    get("/counts", counts)
+]
+
+fn respond(e: Missing) -> Response = problem(404, "Not Found", detail: "no task {e.id}")
+
+fn ask(method: str, path: str, body: str = "", kind: str = "application/json") {
+    r = Request(method: method, path: path, query: "", headers: [("content-type", kind)], body: body.bytes())
+    res = handle(app(), Db(name: "main"), respond, r)
+    mut accept = ""
+    for (n, v) in res.headers {
+        if n.starts_with("accept-") {
+            accept = " {n}: {v}"
+        }
+    }
+    text = res.body.to_str() catch "?"
+    print(method, path, res.status, "{text}{accept}")
+}
+
+fn main() {
+    ask("GET", "/tasks/3")
+    ask("GET", "/tasks/30")
+    ask("POST", "/tasks", body: "{{\"title\": \"milk\", \"tags\": [\"home\"]}}")
+    ask("POST", "/tasks", body: "{{\"title\": \"milk\", \"due\": \"mon\"}}", kind: "application/json; charset=utf-8")
+    ask("POST", "/tasks", body: "{{\"title\": \"milk\", \"owner\": 1}}")
+    ask("POST", "/tasks", body: "{{\"due\": \"mon\"}}")
+    ask("POST", "/tasks", body: "{{bad")
+    ask("POST", "/tasks", body: "title=milk", kind: "application/x-www-form-urlencoded")
+    ask("PUT", "/tasks/4", body: "{{\"title\": \"eggs\"}}")
+    ask("PUT", "/tasks/40", body: "{{\"title\": \"eggs\"}}")
+    ask("PUT", "/tasks/4", body: "x", kind: "text/plain")
+    ask("PATCH", "/tasks/4/note", body: "buy oat milk", kind: "text/plain")
+    ask("PATCH", "/tasks/4/note", body: "", kind: "")
+    ask("POST", "/uploads", body: "12345", kind: "application/octet-stream")
+    ask("QUERY", "/search", body: "{{\"words\": [\"a\", \"b\"]}}")
+    ask("QUERY", "/search", body: "{{}}", kind: "text/csv")
+    ask("GET", "/counts")
+}

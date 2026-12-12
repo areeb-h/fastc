@@ -9,6 +9,10 @@ impl Gen<'_> {
     pub(crate) fn inline(&mut self, binds: &[(LocalId, HExpr)], body: &HExpr) -> V {
         for (id, x) in binds {
             let v = self.expr(x);
+            // Nothing to hold: evaluating it has done what it does.
+            if x.ty == Ty::Unit {
+                continue;
+            }
             let n = self.names[*id].clone();
             self.line(format!("{} {n} = {}; (void){n};", self.ctype(&x.ty), v.c));
         }

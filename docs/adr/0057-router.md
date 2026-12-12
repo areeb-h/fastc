@@ -412,9 +412,26 @@ Slice 3, implemented 2026-12-12: responses (2c), browser protections
   error, which refuses tables built by loops and `push`.
 - Goldens `http_responses` (with `static/`) and `err_http_responses`.
 
-Not yet: bodies (2b) and data responses, so `status(201, task)` and
-`created(location, task)`; sized integer path parameters; the HTTP
-fuzzing through a table and the `bench/http` comparison.
+R2 in part, implemented 2026-12-12 with ADR 0060 section 6,
+experimental:
+
+- A data-typed last parameter of a `post`, `put`, `patch` or `query`
+  handler is the body, decoded from `application/json` (parameters after
+  `;` ignored) with the type's `json(…)` options. Another content type
+  is `415` with `Accept-Post` (`Accept-Patch`, `Accept-Query`) naming
+  `application/json`; a body that doesn't decode, or isn't UTF-8, is
+  `400` with the decoder's offset and message. `body: str` and
+  `body: [byte]` take the raw body. A body in a `get` or `delete` route,
+  or not last, is an error when compiled.
+- A handler returning a data value sends it as 200 JSON; a float with
+  no JSON form is a 500. A handler returning nothing with a body still
+  answers 204.
+- Golden `bodies`; `err_routes` gains the refusals.
+
+Not yet: `application/x-www-form-urlencoded` bodies (2b answers them
+415 for now); `status(code, value)`, `created(location, value)` with
+data values; sized integer path parameters; the HTTP fuzzing through a
+table and the `bench/http` comparison.
 
 ## Consequences
 

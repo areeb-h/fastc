@@ -1,0 +1,19 @@
+GET /tasks/3 200 {"id":3,"title":"from main","tags":[]}
+GET /tasks/30 404 {"type":"about:blank","title":"Not Found","status":404,"detail":"no task 30"}
+POST /tasks 200 {"id":1,"title":"milk","tags":["home"]}
+POST /tasks 200 {"id":1,"title":"milk","due":"mon","tags":[]}
+POST /tasks 400 {"type":"about:blank","title":"Bad Request","status":400,"detail":"at 27: unknown key `owner`"}
+POST /tasks 400 {"type":"about:blank","title":"Bad Request","status":400,"detail":"at 0: missing `title`"}
+POST /tasks 400 {"type":"about:blank","title":"Bad Request","status":400,"detail":"at 1: expected a key"}
+POST /tasks 415 {"type":"about:blank","title":"Unsupported Media Type","status":415,"detail":"send application/json"} accept-post: application/json
+PUT /tasks/4 409 {"type":"about:blank","title":"Conflict","status":409,"detail":"`eggs` is taken"}
+PUT /tasks/40 404 {"type":"about:blank","title":"Not Found","status":404,"detail":"no task 40"}
+PUT /tasks/4 415 {"type":"about:blank","title":"Unsupported Media Type","status":415,"detail":"send application/json"} accept-post: application/json
+note 4: buy oat milk
+PATCH /tasks/4/note 204 
+note 4: 
+PATCH /tasks/4/note 204 
+POST /uploads 200 5
+QUERY /search 200 ["A","B"]
+QUERY /search 415 {"type":"about:blank","title":"Unsupported Media Type","status":415,"detail":"send application/json"} accept-query: application/json
+GET /counts 200 {"a":1}

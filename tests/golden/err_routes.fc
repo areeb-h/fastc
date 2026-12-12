@@ -1,13 +1,15 @@
-import std.http.{get, text, Response, Route}
+import std.http.{get, post, text, Response, Route}
 
 type Missing(id: int)
 type Gone(why: str)
 type Db(name: str)
-type Other(n: int)
+type Other(run: fn() -> int)
 
 fn show(db: Db, task_id: int) -> Response fails Missing = text(200, "")
 fn odd(db: Db, when: Other) -> Response = text(200, "")
-fn data(db: Db) -> int = 1
+fn data(db: Db) -> Other = Other(run: () => 1)
+fn sent(db: Db, input: Gone) -> Response = text(200, input.why)
+fn early(db: Db, input: Gone, page: int) -> Response = text(page, input.why)
 fn fails_more(db: Db) -> Response fails Gone = text(200, "")
 fn other_state(n: int) -> Response = text(200, "")
 fn nothing() -> Response = text(200, "")
@@ -17,6 +19,8 @@ fn routes(p: str) -> [Route[Db, Missing]] = [
     get("/tasks/{id}", show),
     get("/odd", odd),
     get("/data", data),
+    get("/sent", sent),
+    post("/early", early),
     get("/more", fails_more),
     get("/n", other_state),
     get("/nothing", nothing),
