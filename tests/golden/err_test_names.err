@@ -1,0 +1,5 @@
+error: there is already a test named "same" in this file
+help: give each test its own name
+error: a test needs a name
+error: expected `{` to start the test
+help: test "name" { … } or test "name" panics "text" { … }

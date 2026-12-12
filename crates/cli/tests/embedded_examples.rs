@@ -16,6 +16,7 @@ fn embedded_examples_execute() {
         ("word-frequency", "code 2\nfast 2\nsafe 1\n"),
         ("ownership", "1 2\n"),
         ("validation", "42\n-1\n"),
+        ("tests", "1250\n"),
         ("request-line", "GET /health\n"),
         ("rounding", "3 -3\n2 -3\n3 -2\n2 -2\n"),
         ("bytes", "hi\n15\n"),

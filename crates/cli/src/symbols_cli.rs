@@ -23,8 +23,8 @@ fn fields<'a>(items: impl Iterator<Item = (&'a str, &'a Ty)>) -> String {
         .collect::<Vec<_>>().join(",")
 }
 
-fn projection(p: &HProgram, include_locals: bool) -> String {
-    let functions = p.fns.iter().filter(|f| f.instance == 0).map(|f| {
+fn projection(p: &HProgram, include_locals: bool, tests: &str) -> String {
+    let functions = p.fns.iter().filter(|f| f.instance == 0 && !fastc_syntax::testing::is_test_function(&f.name)).map(|f| {
         let params = fields(f.params.iter().map(|&i| (f.locals[i].name.as_str(), &f.locals[i].ty)));
         let errors = f.errs.as_ref().map_or_else(|| "null".into(), |es| format!("[{}]", es.iter().map(|e| quote(&e.name())).collect::<Vec<_>>().join(",")));
         let locals = if include_locals {
@@ -46,7 +46,7 @@ fn projection(p: &HProgram, include_locals: bool) -> String {
         let variants = t.variants.iter().map(|v| format!("{{\"name\":{},\"fields\":[{}]}}", quote(&v.name), fields(v.fields.iter().map(|(n,t)| (n.as_str(),t))))).collect::<Vec<_>>().join(",");
         format!("{{\"name\":{},\"sum\":{},\"variants\":[{}]}}", quote(&t.name), t.sum, variants)
     }).collect::<Vec<_>>().join(",");
-    format!("{{\"schema\":\"fastc.symbols.v1\",\"functions\":[{functions}],\"types\":[{types}]}}")
+    format!("{{\"schema\":\"fastc.symbols.v1\",\"functions\":[{functions}],\"types\":[{types}],\"tests\":[{tests}]}}")
 }
 
 // A portable change detector, not a cryptographic identity or authorization token.
@@ -75,14 +75,18 @@ pub fn run(args: &[String]) -> i32 {
         Err(_) => { failure("io_error", "FC_SOURCE_READ_FAILED"); return 3; }
     };
     let rev = revision(&src);
-    let parsed = fastc_syntax::parser::parse_module(&src);
+    let mut parsed = fastc_syntax::parser::parse_module(&src);
+    let tests = parsed.0.tests.iter().map(|t| format!("{{\"name\":{},\"line\":{},\"panics\":{}}}",
+        quote(&t.name), 1 + src[..t.name_span.start as usize].matches('\n').count(),
+        t.panics.as_deref().map_or_else(|| "null".into(), quote))).collect::<Vec<_>>().join(",");
+    fastc_syntax::testing::include(&mut parsed.0);
     if super::has_modules(&parsed) {
         failure("invocation_error", "FC_SYMBOLS_MODULES_UNSUPPORTED"); return 2;
     }
     let sf = fastc_syntax::SourceFile::new(path, src);
     match super::check_parsed(&sf, parsed) {
         Ok(p) => {
-            let body = projection(&p, include_locals);
+            let body = projection(&p, include_locals, &tests);
             println!("{{\"status\":\"ok\",\"revision\":{},{}", quote(&rev), &body[1..]);
             0
         }
@@ -106,7 +110,7 @@ fn symbols_project_checked_types() {
     let src = "type Expense(amount: int)\nfn twice(x: int) -> int = x * 2\nfn main() { print(twice(2)) }\n";
     let sf = fastc_syntax::SourceFile::new("test.fc", src);
     let p = super::check_parsed(&sf, fastc_syntax::parser::parse_module(src)).unwrap_or_else(|_| panic!("fixture must check"));
-    let out = projection(&p, false);
+    let out = projection(&p, false, "");
     assert!(out.contains("\"name\":\"twice\""));
     assert!(out.contains("\"parameters\":[{\"name\":\"x\",\"type\":\"int\"}]"));
     assert!(out.contains("\"name\":\"Expense\""));
@@ -118,8 +122,8 @@ fn symbols_include_inferred_locals_only_when_requested() {
     let src = "fn main() {\n values = [1, 2]\n mut total = 0\n for x in values { total = total + x }\n print(total)\n}\n";
     let sf = fastc_syntax::SourceFile::new("test.fc", src);
     let p = super::check_parsed(&sf, fastc_syntax::parser::parse_module(src)).unwrap_or_else(|_| panic!("fixture must check"));
-    assert!(!projection(&p, false).contains("\"locals\""));
-    let out = projection(&p, true);
+    assert!(!projection(&p, false, "").contains("\"locals\""));
+    let out = projection(&p, true, "");
     assert!(out.contains("\"name\":\"values\",\"type\":\"[int]\",\"kind\":\"variable\",\"mutable\":false"));
     assert!(out.contains("\"name\":\"total\",\"type\":\"int\",\"kind\":\"variable\",\"mutable\":true"));
     assert!(out.contains("\"name\":\"x\",\"type\":\"int\",\"kind\":\"loop\""));

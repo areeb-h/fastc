@@ -1,0 +1,4 @@
+panic_assert.fc:7: sorted puts 3 numbers in order
+  assert sorted(xs) == [1, 2, 3]
+  left:  [3, 1, 2]
+  right: [1, 2, 3]

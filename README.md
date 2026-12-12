@@ -301,6 +301,42 @@ extern "sqlite3.h" link "sqlite3" {
 (code, conn) = sqlite3_open(":memory:")
 ```
 
+## Testing your code
+
+Experimental ([ADR 0052](docs/adr/0052-tests.md)). Tests sit beside the
+code they test, and can call its private functions:
+
+```fastc
+fn add(a: int, b: int) -> int = a + b
+
+test "adds" {
+    assert add(2, 3) == 5
+}
+
+test "past the end panics" panics "out of bounds" {
+    xs = [1, 2]
+    print(xs[xs.count()])
+}
+```
+
+```
+$ fastc test
+FAIL prices.fc:10 reads whole euros
+  panic at prices.fc:11: assert parse_price("12")? == 1200
+    left:  120
+    right: 1200
+3 passed, 1 failed, in 2 files (0.21 s)
+```
+
+- `fastc test` runs every `.fc` file under the folder, or the files and
+  folders named; `--filter text`, `--release`, `--timeout seconds` and
+  `--json`. `run` and `build` leave tests out; `check` checks them.
+- Each test runs in its own process, so a panic, crash or hang fails only
+  that test, and in debug mode by default: a leak or an out-of-bounds read
+  under AddressSanitizer fails it too.
+- `assert` shows both sides of a comparison; `?` works in a test, and an
+  error fails it. Finding no tests is a failure, not a pass.
+
 ## Packages
 
 Experimental ([ADR 0051](docs/adr/0051-packages.md)). A project is a folder
@@ -331,7 +367,8 @@ shared = { path = "../shared" }
   local module is an error. Nothing in a package runs on `add` or `sync`.
 - Git sources are fetched with the system `git` into the build cache
   (`FASTC_CACHE`), keyed by hash, so a fetched commit works offline.
-- No registry yet, no version ranges, and no C shims in packages.
+- No registry yet, no version ranges, and no C shims in packages. Names,
+  versions and an index are proposed in [ADR 0053](docs/adr/0053-package-versions.md).
 
 ## What a mistake looks like
 

@@ -10,6 +10,7 @@ Start with a standalone .fc file. No network or package installation is needed f
 4. Run fastc fmt app.fc.
 5. Run fastc run app.fc and verify expected output.
 6. Use fastc build app.fc -o app for a native executable.
+7. Run fastc test (every .fc file under the folder) or fastc test app.fc; exit 0 means every test passed.
 Debug execution: fastc run --debug app.fc (option before filename).
 Read-only formatting: fastc fmt app.fc --stdout.
 Check JSON v1: exit 0 ok, 1 source_error, 2 invocation_error, 3 io_error.
@@ -75,6 +76,33 @@ Lambdas read the variables around them. Call a value through a name or a field: 
 bind anything else first. Function values print as their type and can't be compared or used as map
 keys. Refused for now: functions that can fail, a module's function as a value (`x => m.f(x)` instead),
 and a function holding another of its own type, like `x => f(x) + 1` with `f: fn(int) -> int`.
+
+### Tests (experimental)
+```fastc
+fn add(a: int, b: int) -> int = a + b
+
+fn main() {
+    print(add(2, 3))
+}
+
+test "adds" {
+    assert add(2, 3) == 5
+    assert add(-1, 1) == 0, "zero in the middle"
+}
+
+test "past the end panics" panics "out of bounds" {
+    xs = [1, 2]
+    print(xs[xs.count()])
+}
+```
+Expected output of fastc run: 5. fastc test app.fc prints `2 passed, 0 failed, in 1 file (…)`.
+
+`test "name" { … }` sits at the top level of any file and sees its private functions; `run` and
+`build` leave tests out, `check` checks the file's tests. `assert cond` or `assert cond, message`
+panics when false; for `==`, `!=`, `<`, `<=`, `>`, `>=` the report shows both sides' values. `?`
+works in a test: an error fails it. Each test runs in its own process, in debug mode (sanitizers
+and leak tracker) unless `--release`; `--filter text`, `--timeout seconds` (default 10) and `--json`.
+Finding no tests is a failure. `assert` is a keyword; `test` and `panics` are not.
 
 ## Boundaries
 Local modules are supported by run, check and build: `import geo.shapes` loads geo/shapes.fc

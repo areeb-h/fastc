@@ -79,6 +79,7 @@ impl Parser {
                 StmtKind::Let { name, name_span, mutable: false, ty, value }
             }
             Tok::Kw(Kw::If) => return self.if_stmt(),
+            Tok::Kw(Kw::Assert) => return self.assert_stmt(),
             Tok::Kw(Kw::While) => {
                 self.bump();
                 let cond = self.expr()?;

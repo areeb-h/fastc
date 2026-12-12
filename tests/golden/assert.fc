@@ -1,0 +1,22 @@
+type Point(x: int, y: int)
+
+fn half(n: int) -> int = n // 2
+
+fn main() {
+    assert half(10) == 5
+    p = Point(x: 1, y: 2)
+    assert p.x < p.y, "x comes first"
+    assert p == Point(x: 1, y: 2)
+    names = ["a", "b"]
+    assert names.count() >= 2
+    assert names[1] == "b"
+    print("every assert held")
+}
+
+test "half rounds down" {
+    assert half(7) == 3
+}
+
+test "a test is never part of the program" {
+    print("not printed")
+}

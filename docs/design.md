@@ -462,7 +462,7 @@ extern "sqlite3.h" link "sqlite3" {
 | `fastc build -o app` | Native binary. `--debug` links `Tracker` and adds ASan/UBSan. |
 | `fastc check [--json]` | The fast front-end loop. JSON from day one, for editors and agents. |
 | `fastc fmt` | **Token-based**: re-emits the source bytes and changes only whitespace. No options, no `fmt: off`. Formats files that don't parse. Property test: `lex(fmt(s)) == lex(s)` (Helix `src/fmt.rs`). |
-| `fastc test` | Runs `*_test.fc`, `fn test_*` and `##` `>>>` doctests. A test file that asserts nothing fails. |
+| `fastc test` | Runs `test "name" { … }` blocks written beside the code, each in its own process, under the sanitizers by default. `assert` shows both sides of a comparison. Finding no tests fails. Experimental ([ADR 0052](adr/0052-tests.md)); doctests are not planned yet. |
 | `fastc doc`, `describe`, `search` | Every public name has a signature, one sentence, a CI-executed example, and `notes` for surprises. `search` matches what a function *does* ("repeated header" finds `get_all`). A guard test fails if any builtin lacks an entry. |
 | `fastc effects` | §8. |
 | `fastc new/add/sync/verify` | §10. |

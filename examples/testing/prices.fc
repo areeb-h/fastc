@@ -1,0 +1,35 @@
+type BadPrice(text: str)
+
+# "12" is 1200 cents, "12.5" and "12.50" are 1250.
+fn cents(s: str) -> int fails BadPrice {
+    (whole, part) = s.split_once(".") catch (s, "")
+    euros = whole.to_int() catch fail BadPrice(text: s)
+    if part.count() > 2 {
+        fail BadPrice(text: s)
+    }
+    digits = "{part}00"[..2]
+    return euros * 100 + (digits.to_int() catch fail BadPrice(text: s))
+}
+
+fn main() {
+    print(cents("12.5") catch -1)
+}
+
+test "whole euros" {
+    assert cents("12")? == 1200
+}
+
+test "cents are kept" {
+    assert cents("12.50")? == 1250
+    assert cents("12.5")? == 1250, "one digit means tens of cents"
+}
+
+test "too many digits is an error" {
+    bad = cents("1.234") catch -1
+    assert bad == -1
+}
+
+test "slicing past the end panics" panics "out of bounds" {
+    xs = [1, 2, 3]
+    print(xs[xs.count()])
+}

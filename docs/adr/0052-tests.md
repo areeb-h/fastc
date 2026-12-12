@@ -1,6 +1,7 @@
 # ADR 0052 — `fastc test`
 
-- **Status:** Accepted 2026-12-12.
+- **Status:** Accepted 2026-12-12. Implemented 2026-12-12 (experimental); see
+  Implementation status.
 - **Date:** 2026-12-12
 - **Builds on:** ADR 0041 (modules), ADR 0051 (packages), the Helix
   lessons in `docs/helix-lessons.md` §2 and §3.
@@ -51,7 +52,7 @@ test "reading past the end panics" panics "out of bounds" {
 - `panics "text"` after the name expects the test to panic with a message
   containing `text`; finishing normally then fails it.
 - **Tests are never part of a program.** `run` and `build` leave them
-  out, so they cost nothing at run time. `check` checks them.
+  out, so they cost nothing at run time. `check` checks the file's tests.
 - A file of only tests needs no `main`.
 
 ### 2. `assert` shows the values
@@ -89,8 +90,8 @@ FAIL prices.fc:4 reads whole euros
 14 passed, 1 failed, in 3 files (0.21 s)
 ```
 
-- **Every test runs in its own process,** forked from one built binary.
-  A panic, a crash or an infinite loop (stopped after
+- **Every test runs in its own process,** started from one built binary
+  per file. A panic, a crash or an infinite loop (stopped after
   `--timeout`, default 10 s) fails that test and no other, and each test
   starts from the same state.
 - **Tests run in debug mode by default:** AddressSanitizer, UBSan and the
@@ -129,8 +130,8 @@ FAIL prices.fc:4 reads whole euros
   expected-output files. Goldens stay for the compiler.
 - Every test checks for leaks and undefined behavior unless asked not to,
   which no test runner of npm, Cargo or Go does by default.
-- Forking per test is Unix-only; Windows would need a process per test,
-  started rather than forked, when fastc supports it.
+- Starting a process per test costs about a millisecond each; it works the
+  same on any system with processes, unlike forking.
 
 Exit checks:
 
@@ -144,6 +145,38 @@ Exit checks:
 - `run` and `build` output is byte-identical with and without tests in
   the file;
 - `examples/` gains a tested module, checked by `examples/check.sh`.
+
+## Implementation status
+
+Implemented 2026-12-12, experimental:
+
+- The parser reads `test "name" [panics "text"] { … }` at the top level
+  (`test` and `panics` stay ordinary names elsewhere) and `assert`, now a
+  keyword. `assert` becomes `if cond {} else { panic(report) }`; a side of
+  a comparison with a call in it is bound once to `_assert_left` or
+  `_assert_right` in a scope of its own, and a side without one is used
+  directly, so literals keep their types. The message may be any value
+  `print` prints.
+- `fastc_syntax::testing::include` adds a file's tests as functions no
+  source can name, with inferred `fails`, and an empty `main` to a file of
+  only tests; a test has no name a program can write, so it can't be
+  called. `test` and `check` (and the language server, for the open
+  file) include them; `run` and `build` don't. With `tests` set, the
+  emitter's `main` runs the test its argument names.
+- `fastc test` (`crates/cli/src/test_cli.rs`) builds each file's binary
+  in parallel and runs each test as `binary <index>`. Exit 0 passes, 101
+  is a panic (passing a `panics` test whose text it contains), 70 or
+  LeakSanitizer is a leak, AddressSanitizer and UBSan reports are named,
+  a signal is a crash. Only the failures are printed, then the counts.
+- Tests found: `crates/cli/tests/testing.rs` (5 tests), goldens `assert`,
+  `panic_assert`, `err_assert` and `err_test_names`, and
+  `examples/testing/prices.fc` checked by `examples/check.sh`.
+
+Exit checks not met: no test produces a leak or an AddressSanitizer report
+on purpose. Leaks the tracker reports are compiler bugs that no fastc
+program can cause, and an out-of-bounds C write would need a test that
+corrupts memory on purpose. `fastc check` checks the entry file's tests,
+not those of the modules it imports; `fastc test` checks those.
 
 ## Not decided here
 

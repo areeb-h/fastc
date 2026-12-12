@@ -116,6 +116,12 @@ pub(super) struct ModuleProgram {
     paths: std::collections::HashMap<String, String>,
 }
 
+/// The C of a test binary (ADR 0052).
+pub(super) fn emit_tests(prog: &ModuleProgram) -> String {
+    let options = fastc_emit_c::EmitOptions { tests: true, ..super::emit_options() };
+    fastc_emit_c::emit_with_function_paths(&prog.hir, "<module graph>", options, &prog.paths)
+}
+
 fn emit(prog: &ModuleProgram) -> String {
     fastc_emit_c::emit_with_function_paths(&prog.hir, "<module graph>", super::emit_options(), &prog.paths)
 }

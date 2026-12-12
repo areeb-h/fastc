@@ -13,6 +13,7 @@ mod pat;
 mod stmt;
 mod structure;
 mod extern_decl;
+mod test_decl;
 
 pub fn parse(src: &str) -> (Program, Vec<Diagnostic>) {
     let (prog, modules, mut diags) = parse_module(src);
@@ -28,7 +29,7 @@ pub fn parse(src: &str) -> (Program, Vec<Diagnostic>) {
 /// Parse module metadata without resolving or loading dependencies.
 pub fn parse_module(src: &str) -> (Program, ModuleDeclarations, Vec<Diagnostic>) {
     let (toks, mut diags) = lex(src, 0);
-    let mut p = Parser { toks, pos: 0, diags: Vec::new(), depth: 0, interpolation_bytes: 0 };
+    let mut p = Parser { toks, src: src.into(), pos: 0, diags: Vec::new(), depth: 0, interpolation_bytes: 0 };
     let (prog, modules) = p.program();
     diags.extend(p.diags.into_iter().take(129usize.saturating_sub(diags.len())));
     if diags.is_empty() {
@@ -42,6 +43,8 @@ pub fn parse_module(src: &str) -> (Program, ModuleDeclarations, Vec<Diagnostic>)
 
 struct Parser {
     toks: Vec<Token>,
+    /// The whole file, for the text an `assert` failure shows.
+    src: std::rc::Rc<str>,
     pos: usize,
     depth: usize,
     interpolation_bytes: usize,
@@ -185,6 +188,7 @@ impl Parser {
         let mut fns = Vec::new();
         let mut types = Vec::new();
         let mut externs = Vec::new();
+        let mut tests: Vec<TestDecl> = Vec::new();
         loop {
             self.skip_newlines();
             match self.peek() {
@@ -192,6 +196,16 @@ impl Parser {
                 Tok::Ident(n) if n == "extern" && matches!(self.peek_at(1), Tok::Str(_)) => {
                     match self.extern_block() {
                         Ok(b) => externs.push(b),
+                        Err(()) => self.synchronize_top(),
+                    }
+                }
+                Tok::Ident(n) if n == "test" && matches!(self.peek_at(1), Tok::Str(_)) => {
+                    match self.test_decl() {
+                        Ok(t) if tests.iter().any(|u| u.name == t.name) => {
+                            let _: PResult<()> = self.error(t.name_span, format!("there is already a test named \"{}\" in this file", t.name),
+                                "give each test its own name");
+                        }
+                        Ok(t) => tests.push(t),
                         Err(()) => self.synchronize_top(),
                     }
                 }
@@ -249,21 +263,21 @@ impl Parser {
                     let span = self.span();
                     let _: PResult<()> = self.error(
                         span,
-                        "only `fn` and `type` declarations are allowed at the top level",
+                        "only `fn`, `type` and `test` declarations are allowed at the top level",
                         "put statements inside `fn main() { … }`",
                     );
                     self.synchronize_top();
                 }
             }
         }
-        (Program { fns, types, externs }, modules)
+        (Program { fns, types, externs, tests }, modules)
     }
 
     fn synchronize_top(&mut self) {
         loop {
             match self.peek() {
                 Tok::Eof => return,
-                _ if (self.at_function_decl() || self.is_kw(Kw::Type)) && (self.toks[self.pos.saturating_sub(1)].tok == Tok::Newline || self.pos == 0) => return,
+                _ if (self.at_function_decl() || self.is_kw(Kw::Type) || self.at_test_decl()) && (self.toks[self.pos.saturating_sub(1)].tok == Tok::Newline || self.pos == 0) => return,
                 _ => {
                     self.bump();
                 }

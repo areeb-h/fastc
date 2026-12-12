@@ -456,7 +456,7 @@ impl Parser {
                     self.diags.extend(diags.into_iter().take(128usize.saturating_sub(self.diags.len())));
                     if lexical_failure { return Err(()); }
                     toks.retain(|t| t.tok != Tok::Newline);
-                    let mut sub = Parser { toks, pos: 0, diags: Vec::new(), depth: self.depth, interpolation_bytes: self.interpolation_bytes };
+                    let mut sub = Parser { toks, src: self.src.clone(), pos: 0, diags: Vec::new(), depth: self.depth, interpolation_bytes: self.interpolation_bytes };
                     let e = sub.expr();
                     if e.is_ok() && *sub.peek() != Tok::Eof {
                         let span = sub.span();

@@ -43,6 +43,7 @@ mod package_cli;
 mod package_fetch;
 mod project;
 mod sha256;
+mod test_cli;
 use cache_paths::{prepare_cache, validate_path};
 
 // Opt-in timing records go to a separate file, never program output.
@@ -77,6 +78,7 @@ usage:
   fastc run [--debug] [file] [args…]   compile (cached) and run; no file: the project's main.fc
   fastc build [file] [-o out] [--debug] compile to a native binary
   fastc check [file] [--json|--json-v1]           type-check without compiling
+  fastc test [file|dir]… [--filter text] [--release] [--json]  run the tests
   fastc new <name>                     start a project: fastc.toml and main.fc
   fastc add <name> --git <url> [--rev <commit>] | --path <dir>   add a dependency
   fastc sync                           fetch what fastc.lock pins; lock new dependencies
@@ -125,7 +127,7 @@ fn main() {
         let _ = emit_options();
         let _ = cflags(Mode::Release);
     }
-    if matches!(cmd.as_str(), "run" | "build" | "run-modules" | "build-modules") {
+    if matches!(cmd.as_str(), "run" | "build" | "test" | "run-modules" | "build-modules") {
         if let Err(e) = prepare_cache() {
             eprintln!("error: unsafe or unavailable build cache: {e}");
             exit(1);
@@ -135,6 +137,7 @@ fn main() {
         "run" => cmd_run(rest),
         "build" => cmd_build(rest),
         "check" => cmd_check(rest),
+        "test" => test_cli::run(rest),
         "check-buffer" => editor_cli::run(rest),
         "lsp" => lsp_cli::run(rest),
         "run-modules" => module_cli::run(rest),
@@ -338,7 +341,8 @@ fn cmd_check(args: &[String]) -> i32 {
             return code;
         }
     };
-    let parsed = fastc_syntax::parser::parse_module(&src);
+    let mut parsed = fastc_syntax::parser::parse_module(&src);
+    fastc_syntax::testing::include(&mut parsed.0);
     if has_modules(&parsed) {
         return if json == CheckOutput::Human {
             module_cli::automatic_frontend(&path, &src, parsed).expect("module entry").map_or_else(|code| code, |_| 0)
@@ -694,6 +698,7 @@ fn emit_options() -> fastc_emit_c::EmitOptions {
         pipeline_layout: optimization_flag("FASTC_PIPELINE_LAYOUT", true),
         ownership_transfer: optimization_flag("FASTC_OWNERSHIP_TRANSFER", true),
         string_match: optimization_flag("FASTC_STRING_MATCH", true),
+        tests: false,
     }
 }
 
@@ -821,11 +826,13 @@ mod security_tests {
         let victim = dir.path.join("victim");
         fs::write(&victim, b"original").unwrap();
         let target = dir.path.join("target");
-        let tmp = target.with_extension(format!("tmp{}", std::process::id()));
-        symlink(&victim, &tmp).unwrap();
-        assert!(write_atomic(&target, b"replacement").is_err());
-        assert_eq!(fs::read(victim).unwrap(), b"original");
-        assert!(!target.exists());
+        // Links at the staging names this process could use next.
+        for n in 0..64 {
+            symlink(&victim, target.with_extension(format!("tmp{}-{n}", std::process::id()))).unwrap();
+        }
+        let _ = write_atomic(&target, b"replacement");
+        assert_eq!(fs::read(&victim).unwrap(), b"original");
+        assert!(!fs::symlink_metadata(&target).is_ok_and(|m| m.file_type().is_symlink()));
     }
 }
 
@@ -840,7 +847,10 @@ fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     // Exclusive creation prevents following a pre-existing temporary symlink.
     // A stale or hostile staging name fails closed rather than being overwritten.
-    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    // Unique per call, too: threads of one process may write the same file.
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_extension(format!("tmp{}-{n}", std::process::id()));
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]

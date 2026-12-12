@@ -1,0 +1,4 @@
+error: a condition must be a bool, found int
+help: compare explicitly, like `x != 0`
+error: can't compare int with str
+error: `missing` is not a known function

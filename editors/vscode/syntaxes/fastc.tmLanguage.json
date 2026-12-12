@@ -90,7 +90,15 @@
         },
         {
           "name": "keyword.control.fastc",
-          "match": "\\b(if|else|then|do|while|for|in|break|continue|return|fail|fails|match|catch|let)\\b"
+          "match": "\\b(if|else|then|do|while|for|in|break|continue|return|fail|fails|match|catch|let|assert)\\b"
+        },
+        {
+          "comment": "Tests (ADR 0052): `test` and `panics` are keywords only in a test declaration.",
+          "match": "^(test)\\s+(?=\")|(?<=\")\\s+(panics)\\s+(?=\")",
+          "captures": {
+            "1": { "name": "storage.modifier.fastc" },
+            "2": { "name": "keyword.control.fastc" }
+          }
         },
         {
           "name": "storage.modifier.fastc",

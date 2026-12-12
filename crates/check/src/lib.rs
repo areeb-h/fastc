@@ -98,7 +98,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
     let (prelude, _) = fastc_syntax::parse(PRELUDE);
     let types = prelude.types.into_iter().chain(prog.types.iter().cloned()).collect();
     c.collect_handles(prog, 0);
-    c.collect_types(&ast::Program { fns: Vec::new(), types, externs: Vec::new() });
+    c.collect_types(&ast::Program { fns: Vec::new(), types, externs: Vec::new(), tests: Vec::new() });
     c.collect(prog);
     c.collect_externs(prog, 0);
     // A function declared `-> T fails` fails with whatever its body passes up.
@@ -126,7 +126,8 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
     };
     for (i, f) in prog.fns.iter().enumerate() {
         let sig = &c.sigs[i];
-        if sig.infer && sig.errs.as_ref().is_some_and(|e| e.is_empty()) && c.fn_index.get(&f.name) == Some(&i) {
+        if sig.infer && sig.errs.as_ref().is_some_and(|e| e.is_empty())
+            && !fastc_syntax::testing::is_test_function(&f.name) && c.fn_index.get(&f.name) == Some(&i) {
             let span = f.fails.as_ref().map(|x| x.span).unwrap_or(f.name_span);
             c.err(span, format!("`{}` never fails", f.name), "remove the `fails` contract");
         }

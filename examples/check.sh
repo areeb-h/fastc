@@ -40,4 +40,10 @@ check "$base/applications/echo.fc" 'hello world'
 "$compiler" check "$base/applications/todo_server.fc"
 check "$base/applications/todos.fc" $'201 1\n201 2\n409 UNIQUE constraint failed: todos.title\nTodo(id: 1, title: "buy milk", done: true)'
 check "$base/collections/membership.fc" $'true true\ntrue'
+check "$base/testing/prices.fc" '1250'
+tested=$("$compiler" test "$base/testing/prices.fc")
+if [[ "$tested" != "4 passed, 0 failed, in 1 file ("* ]]; then
+    printf 'Mismatch: fastc test %s\nActual: %s\n' "$base/testing/prices.fc" "$tested" >&2
+    exit 1
+fi
 echo 'Example checks passed'

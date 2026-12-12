@@ -65,8 +65,12 @@ impl SemanticWorkspace {
 
     pub fn capture(&self, entry: &Path, overlays: &BTreeMap<PathBuf, String>)
         -> Result<SemanticRevision, CaptureError> {
-        let graph = module_loader::load_overlays(&self.root, entry, self.limits, overlays, &self.packages)
+        let mut graph = module_loader::load_overlays(&self.root, entry, self.limits, overlays, &self.packages)
             .map_err(CaptureError::Load)?;
+        // The open file's tests are checked too (ADR 0052).
+        if let Some(first) = graph.modules.first_mut() {
+            fastc_syntax::testing::include(&mut first.program);
+        }
         let entry = &graph.modules.first().ok_or(CaptureError::Identity)?.path;
         let identity = module_loader::encode_compilation_identity(
             &graph, &self.root, entry, &self.environment).ok_or(CaptureError::Identity)?;

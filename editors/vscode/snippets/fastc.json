@@ -115,5 +115,23 @@
       "for (${1:key}, ${2:value}) in ${3:entries} do ${0:print(key, value)}"
     ],
     "description": "Iterate map entries"
+  },
+  "Test": {
+    "prefix": "test",
+    "body": [
+      "test \"${1:what it checks}\" {",
+      "    assert ${0:actual == expected}",
+      "}"
+    ],
+    "description": "Test block, run by fastc test (experimental)"
+  },
+  "Test that panics": {
+    "prefix": "testpanics",
+    "body": [
+      "test \"${1:what it checks}\" panics \"${2:message text}\" {",
+      "    $0",
+      "}"
+    ],
+    "description": "Test that must panic with a message containing the text (experimental)"
   }
 }

@@ -121,7 +121,7 @@ impl Parser {
     }
 
     /// A string literal with no interpolation.
-    fn plain_string(&mut self, what: &str) -> PResult<(String, Span)> {
+    pub(super) fn plain_string(&mut self, what: &str) -> PResult<(String, Span)> {
         match self.peek().clone() {
             Tok::Str(pieces) => {
                 let span = self.bump().span;

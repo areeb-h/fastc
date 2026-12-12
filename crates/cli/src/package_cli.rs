@@ -7,7 +7,7 @@ use fastc_syntax::packages::{Package, Packages};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const MANIFEST: &str = "fastc.toml";
+pub(super) const MANIFEST: &str = "fastc.toml";
 const LOCK: &str = "fastc.lock";
 
 /// An error and the help under it.

@@ -1,0 +1,9 @@
+fn main() {
+    n = 5
+    assert n
+    assert n == "five"
+}
+
+test "checked by fastc check" {
+    assert missing() == 1
+}

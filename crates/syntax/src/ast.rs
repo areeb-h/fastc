@@ -7,6 +7,20 @@ pub struct Program {
     pub fns: Vec<FnDecl>,
     pub types: Vec<TypeDecl>,
     pub externs: Vec<ExternBlock>,
+    /// `test "name" { … }`: left out of programs; `fastc test` and
+    /// `fastc check` turn them into functions (ADR 0052).
+    pub tests: Vec<TestDecl>,
+}
+
+/// `test "name" { … }` or `test "name" panics "text" { … }`.
+#[derive(Clone, Debug)]
+pub struct TestDecl {
+    pub name: String,
+    pub name_span: Span,
+    /// The text the panic's message must contain.
+    pub panics: Option<String>,
+    pub body: Block,
+    pub span: Span,
 }
 
 /// `extern "math.h" link "m" { fn cbrt(x: c_double) -> c_double }`: C

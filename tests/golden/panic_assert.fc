@@ -1,0 +1,9 @@
+fn sorted(xs: [int]) -> [int] = xs
+
+fn main() {
+    xs = [3, 1, 2]
+    assert xs.count() == 3
+    print("count checked")
+    assert sorted(xs) == [1, 2, 3], "sorted puts {xs.count()} numbers in order"
+    print("not reached")
+}

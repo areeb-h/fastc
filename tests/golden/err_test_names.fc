@@ -1,0 +1,15 @@
+fn main() {}
+
+test "same" {
+    assert true
+}
+
+test "same" {
+    assert true
+}
+
+test "" {
+    assert true
+}
+
+test "needs a block" assert true

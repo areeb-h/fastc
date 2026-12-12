@@ -13,6 +13,7 @@ bash examples/check.sh
 | Types and ownership | types/ownership.fc, types/shapes.fc |
 | Function values (experimental) | types/handlers.fc (a route table of stored handlers, ADR 0008) |
 | Typed errors | errors/validation.fc |
+| Tests | testing/prices.fc (`test` blocks and `assert` beside the code; `fastc test examples/testing/prices.fc`) |
 | Text parsing | text/request_line.fc |
 | Numeric and bytes | numeric/bytes.fc |
 | Modules | modules/catalog/main.fc, modules/specialization/main.fc, modules/shapes/main.fc |

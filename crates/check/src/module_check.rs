@@ -140,7 +140,8 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
     for (i, &(module, f)) in declarations.iter().enumerate() {
         c.current_module = module;
         let sig = &c.sigs[i];
-        if sig.infer && sig.errs.as_ref().is_some_and(|e| e.is_empty()) {
+        if sig.infer && sig.errs.as_ref().is_some_and(|e| e.is_empty())
+            && !fastc_syntax::testing::is_test_function(&f.name) {
             c.err(f.fails.as_ref().map(|x| x.span).unwrap_or(f.name_span),
                 format!("`{}` never fails", f.name), "remove the `!`");
         }

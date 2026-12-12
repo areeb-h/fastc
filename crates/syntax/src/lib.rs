@@ -12,6 +12,7 @@ pub mod module_symbols;
 pub mod packages;
 pub mod parser;
 pub mod std_library;
+pub mod testing;
 
 pub use diag::{Diagnostic, SourceFile, Span};
 pub use parser::parse;

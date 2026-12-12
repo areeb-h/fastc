@@ -8,6 +8,17 @@
       ],
       "status": "supported"
     },
+    "test": {
+      "args": [
+        "file or folder (optional, repeatable)",
+        "--filter text (optional)",
+        "--release (optional)",
+        "--timeout seconds (optional)",
+        "--json (optional)"
+      ],
+      "status": "experimental",
+      "scope": "test blocks of the files named, or of every .fc file under the folder"
+    },
     "fmt": {
       "args": [
         "file",
@@ -99,6 +110,7 @@
     "local_modules": "supported",
     "c_interop": "in_progress",
     "packages": "experimental",
+    "tests_and_assert": "experimental",
     "package_registry": "not_available",
     "stable_concurrency_api": "not_available",
     "explicit_typed_fail": "supported",

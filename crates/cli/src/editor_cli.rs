@@ -19,7 +19,8 @@ pub(super) fn run(args: &[String]) -> i32 {
         println!(r#"{{"schema_version":1,"status":"io_error","diagnostics":[],"error_code":"FC_SOURCE_READ_FAILED"}}"#);
         return 3;
     };
-    let parsed = fastc_syntax::parser::parse_module(&source);
+    let mut parsed = fastc_syntax::parser::parse_module(&source);
+    fastc_syntax::testing::include(&mut parsed.0);
     if super::has_modules(&parsed) {
         return super::module_cli::diagnostic_json(path, &source, true, parsed, false).unwrap_or(2);
     }
