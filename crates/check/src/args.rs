@@ -188,7 +188,7 @@ impl Checker<'_> {
         }
         let ty = generic::subst(&self.call_ty(idx), &binding);
         if binds.is_empty() {
-            return (HExprKind::Call(target, hargs), ty);
+            return self.only_floats_fail(idx, &binding, HExprKind::Call(target, hargs), ty);
         }
         let call = HExpr { kind: HExprKind::Call(target, hargs), ty: ty.clone() };
         (HExprKind::Inline { binds, body: Box::new(call) }, ty)
@@ -221,9 +221,14 @@ impl Checker<'_> {
     }
 
     /// Binds the type parameters of function `idx`'s result that are still
-    /// unbound, from the type its call is expected to have.
+    /// unbound, from the type its call is expected to have. A call that can
+    /// fail is handled by `?` or `catch`, and `catch` expects `T?`, since
+    /// it handles optionals too: the call itself gives T.
     fn bind_expected(&self, idx: usize, expected: Option<&Ty>, binding: &mut [Option<Ty>]) {
-        let Some(expected) = expected else { return };
+        let Some(mut expected) = expected else { return };
+        if let (Some(_), Ty::Opt(inner)) = (&self.sigs[idx].errs, expected) {
+            expected = inner;
+        }
         let mut tried = binding.to_vec();
         if generic::unify(&self.sigs[idx].ret, expected, &mut tried) {
             binding.clone_from_slice(&tried);
@@ -241,8 +246,13 @@ impl Checker<'_> {
         let mut args = Vec::new();
         for (p, b) in generics.iter().zip(binding) {
             let Some(t) = b else {
-                self.err(span, format!("can't tell what `{}` is in this call to `{name}`", p.name),
-                    "give the argument a type first, like `xs: [int] = []`");
+                if self.sigs[idx].params.iter().any(|(_, t)| generic::mentions(t, p.index)) {
+                    self.err(span, format!("can't tell what `{}` is in this call to `{name}`", p.name),
+                        "give the argument a type first, like `xs: [int] = []`");
+                } else {
+                    self.err(span, format!("say what `{name}` produces"),
+                        format!("give the result a type where it goes, like `todo: Todo = {name}(…)?`"));
+                }
                 return None;
             };
             if t.has_error() {
@@ -281,6 +291,9 @@ impl Checker<'_> {
         }
         if bits & bound::SHOW != 0 && (*t == Ty::Unit || lacks(t, bound::SHOW)) {
             missing |= bound::SHOW;
+        }
+        if bits & bound::DATA != 0 && (*t == Ty::Unit || self.holds_non_data(t) || lacks(t, bound::DATA)) {
+            missing |= bound::DATA;
         }
         (missing != 0).then_some(missing)
     }
@@ -362,6 +375,8 @@ pub(crate) fn bound_help(missing: u8) -> &'static str {
         "keys are integers, `str`, `bool`, and tuples and records of those"
     } else if missing & bound::EQ != 0 {
         "functions and handles can't be compared"
+    } else if missing & bound::DATA != 0 {
+        "data is numbers, `bool`, `str`, and arrays, optionals, tuples, records, sum types and maps with `str` keys of those; not functions or handles"
     } else {
         "`nothing` can't be shown"
     }

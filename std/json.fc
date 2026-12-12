@@ -1,0 +1,619 @@
+# JSON text to and from data values (ADR 0056). `encode`, `json_text` and
+# `from_node` are written by the compiler for each type they're used with; the rest
+# is the parser and the pieces those use.
+
+# Where the text stops being JSON the type can take: `at` is a byte offset.
+export type JsonError(at: int, message: str)
+
+# A value parsed from JSON text, and where it starts.
+type Node(at: int, value: Json)
+
+type Json = Null | Truth(yes: bool) | Number(text: str) | Text(s: str) | List(items: [Node]) | Object(fields: [(str, Node)])
+
+# `value` as compact JSON text: records are objects keyed by field name,
+# in field order. It fails only for a float that is NaN or infinite, so
+# for a type without a float it needs no `?`.
+export fn encode[T: Data](value: T) -> str fails JsonError {
+    fail JsonError(at: 0, message: "encode is written by the compiler")
+}
+
+# `value` as JSON text, except a `str`, which is JSON text already
+# written: what std.http's `json` sends.
+export fn json_text[T: Data](value: T) -> str fails JsonError {
+    fail JsonError(at: 0, message: "json_text is written by the compiler")
+}
+
+# The value of type `T` that `text` holds, `T` being where it goes:
+# `todo: Todo = json.decode(text)?`.
+export fn decode[T: Data](text: str) -> T fails JsonError = from_node(parse(text)?)?
+
+# `T` read from a parsed value, written by the compiler for each type.
+fn from_node[T: Data](n: Node) -> T fails JsonError {
+    fail JsonError(at: n.at, message: "from_node is written by the compiler")
+}
+
+fn parse(text: str) -> Node fails JsonError {
+    (n, end) = value(text, space(text, 0), 0)?
+    rest = space(text, end)
+    if rest < text.byte_count() {
+        fail JsonError(at: rest, message: "unexpected text after the value")
+    }
+    n
+}
+
+fn space(s: str, at: int) -> int {
+    mut i = at
+    while i < s.byte_count() {
+        c = s.byte_at(i).to(int)
+        if c != 32 and c != 9 and c != 10 and c != 13 {
+            return i
+        }
+        i += 1
+    }
+    i
+}
+
+fn value(s: str, at: int, depth: int) -> (Node, int) fails JsonError {
+    # Values nest at most 512 deep, so text can't exhaust the stack.
+    if depth > 512 {
+        fail JsonError(at: at, message: "nested more than 512 deep")
+    }
+    if at >= s.byte_count() {
+        fail JsonError(at: at, message: "expected a value")
+    }
+    c = s.byte_at(at).to(int)
+    if c == 123 {
+        return object(s, at, depth)?
+    }
+    if c == 91 {
+        return list(s, at, depth)?
+    }
+    if c == 34 {
+        (text, end) = string(s, at)?
+        return (Node(at: at, value: Text(s: text)), end)
+    }
+    if c == 45 or (c >= 48 and c <= 57) {
+        end = number(s, at)?
+        return (Node(at: at, value: Number(text: s[at..end])), end)
+    }
+    for (word, v) in [("true", Truth(yes: true)), ("false", Truth(yes: false)), ("null", Null)] {
+        if s[at..].starts_with(word) {
+            return (Node(at: at, value: v), at + word.byte_count())
+        }
+    }
+    fail JsonError(at: at, message: "expected a value")
+}
+
+fn object(s: str, at: int, depth: int) -> (Node, int) fails JsonError {
+    mut fields: [(str, Node)] = []
+    mut seen: {str: bool} = {}
+    mut i = space(s, at + 1)
+    if i < s.byte_count() and s.byte_at(i).to(int) == 125 {
+        return (Node(at: at, value: Object(fields: fields)), i + 1)
+    }
+    while true {
+        if i >= s.byte_count() or s.byte_at(i).to(int) != 34 {
+            fail JsonError(at: i, message: "expected a key")
+        }
+        (key, after) = string(s, i)?
+        if seen.contains(key) {
+            fail JsonError(at: i, message: "`{key}` appears twice")
+        }
+        seen[key] = true
+        colon = space(s, after)
+        if colon >= s.byte_count() or s.byte_at(colon).to(int) != 58 {
+            fail JsonError(at: colon, message: "expected `:`")
+        }
+        (v, end) = value(s, space(s, colon + 1), depth + 1)?
+        fields.push((key, v))
+        i = space(s, end)
+        if i < s.byte_count() and s.byte_at(i).to(int) == 44 {
+            i = space(s, i + 1)
+        } else if i < s.byte_count() and s.byte_at(i).to(int) == 125 {
+            return (Node(at: at, value: Object(fields: fields)), i + 1)
+        } else {
+            fail JsonError(at: i, message: "expected `,` or `}}`")
+        }
+    }
+    fail JsonError(at: i, message: "expected `}}`")
+}
+
+fn list(s: str, at: int, depth: int) -> (Node, int) fails JsonError {
+    mut items: [Node] = []
+    mut i = space(s, at + 1)
+    if i < s.byte_count() and s.byte_at(i).to(int) == 93 {
+        return (Node(at: at, value: List(items: items)), i + 1)
+    }
+    while true {
+        (v, end) = value(s, i, depth + 1)?
+        items.push(v)
+        i = space(s, end)
+        if i < s.byte_count() and s.byte_at(i).to(int) == 44 {
+            i = space(s, i + 1)
+        } else if i < s.byte_count() and s.byte_at(i).to(int) == 93 {
+            return (Node(at: at, value: List(items: items)), i + 1)
+        } else {
+            fail JsonError(at: i, message: "expected `,` or `]`")
+        }
+    }
+    fail JsonError(at: i, message: "expected `]`")
+}
+
+# The end of the number at `at`: `-`, digits without a leading zero, then
+# maybe a fraction and an exponent.
+fn number(s: str, at: int) -> int fails JsonError {
+    mut i = at
+    if s.byte_at(i).to(int) == 45 {
+        i += 1
+    }
+    first = digits(s, i)
+    if first == i or (s.byte_at(i).to(int) == 48 and first > i + 1) {
+        fail JsonError(at: at, message: "malformed number")
+    }
+    i = first
+    if i < s.byte_count() and s.byte_at(i).to(int) == 46 {
+        i = digits(s, i + 1)
+        if s.byte_at(i - 1).to(int) == 46 {
+            fail JsonError(at: at, message: "malformed number")
+        }
+    }
+    if i < s.byte_count() and (s.byte_at(i).to(int) == 101 or s.byte_at(i).to(int) == 69) {
+        i += 1
+        if i < s.byte_count() and (s.byte_at(i).to(int) == 43 or s.byte_at(i).to(int) == 45) {
+            i += 1
+        }
+        end = digits(s, i)
+        if end == i {
+            fail JsonError(at: at, message: "malformed number")
+        }
+        i = end
+    }
+    i
+}
+
+fn digits(s: str, at: int) -> int {
+    mut i = at
+    while i < s.byte_count() and s.byte_at(i).to(int) >= 48 and s.byte_at(i).to(int) <= 57 {
+        i += 1
+    }
+    i
+}
+
+# The string starting with the quote at `at`, unescaped, and the offset
+# after its closing quote.
+fn string(s: str, at: int) -> (str, int) fails JsonError {
+    mut out: [byte] = []
+    mut i = at + 1
+    mut run = i
+    while i < s.byte_count() {
+        c = s.byte_at(i).to(int)
+        if c == 34 {
+            out.append(s[run..i].bytes())
+            text = out.to_str() catch fail JsonError(at: at, message: "the string isn't valid UTF-8")
+            return (text, i + 1)
+        }
+        if c < 32 {
+            fail JsonError(at: i, message: "a control character must be escaped")
+        }
+        if c == 92 {
+            out.append(s[run..i].bytes())
+            if i + 1 >= s.byte_count() {
+                break
+            }
+            e = s.byte_at(i + 1).to(int)
+            i += 2
+            if e == 117 {
+                (code, next) = unicode(s, i - 2)?
+                out.append(utf8(code))
+                i = next
+            } else {
+                b = escaped(e)
+                if b < 0 {
+                    fail JsonError(at: i - 2, message: "unknown escape")
+                }
+                out.push(b.to(byte))
+            }
+            run = i
+        } else {
+            i += 1
+        }
+    }
+    fail JsonError(at: at, message: "the string isn't closed")
+}
+
+# The byte `\e` stands for, for `e` after the backslash, or -1.
+fn escaped(e: int) -> int = match e {
+    34 => 34
+    92 => 92
+    47 => 47
+    98 => 8
+    102 => 12
+    110 => 10
+    114 => 13
+    116 => 9
+    _ => -1
+}
+
+# The code point of `\uXXXX` at `at`, joining a surrogate pair, and the
+# offset after it.
+fn unicode(s: str, at: int) -> (int, int) fails JsonError {
+    high = hex4(s, at + 2)
+    if high < 0 {
+        fail JsonError(at: at, message: "`\\u` needs four hex digits")
+    }
+    if high >= 56320 and high <= 57343 {
+        fail JsonError(at: at, message: "a lone low surrogate")
+    }
+    if high < 55296 or high > 56319 {
+        return (high, at + 6)
+    }
+    if not s[at + 6..].starts_with("\\u") {
+        fail JsonError(at: at, message: "a high surrogate without its low half")
+    }
+    low = hex4(s, at + 8)
+    if low < 56320 or low > 57343 {
+        fail JsonError(at: at + 6, message: "a high surrogate without its low half")
+    }
+    (65536 + (high - 55296) * 1024 + (low - 56320), at + 12)
+}
+
+# The four hex digits at `at`, or -1.
+fn hex4(s: str, at: int) -> int {
+    if at + 4 > s.byte_count() {
+        return -1
+    }
+    mut v = 0
+    for i in at..at + 4 {
+        c = s.byte_at(i).to(int)
+        d = if c >= 48 and c <= 57 then c - 48 else if c >= 97 and c <= 102 then c - 87 else if c >= 65 and c <= 70 then c - 55 else -1
+        if d < 0 {
+            return -1
+        }
+        v = v * 16 + d
+    }
+    v
+}
+
+fn utf8(code: int) -> [byte] {
+    if code < 128 {
+        return [code.to(byte)]
+    }
+    if code < 2048 {
+        return [(192 + code // 64).to(byte), (128 + code % 64).to(byte)]
+    }
+    if code < 65536 {
+        return [
+            (224 + code // 4096).to(byte),
+            (128 + code // 64 % 64).to(byte),
+            (128 + code % 64).to(byte)
+        ]
+    }
+    [
+        (240 + code // 262144).to(byte),
+        (128 + code // 4096 % 64).to(byte),
+        (128 + code // 64 % 64).to(byte),
+        (128 + code % 64).to(byte)
+    ]
+}
+
+# Pieces `encode` is written with.
+
+fn float_json(v: float) -> str fails JsonError {
+    if v != v or v - v != 0.0 {
+        fail JsonError(at: 0, message: "{v} has no JSON form")
+    }
+    "{v}"
+}
+
+fn quote(s: str) -> str {
+    mut out = "\""
+    mut run = 0
+    for i in 0..s.byte_count() {
+        c = s.byte_at(i).to(int)
+        if c == 34 or c == 92 or c < 32 {
+            out.push(s[run..i])
+            out.push(match c {
+                34 => "\\\""
+                92 => "\\\\"
+                10 => "\\n"
+                13 => "\\r"
+                9 => "\\t"
+                _ => "\\u00{hex_digit(c // 16)}{hex_digit(c % 16)}"
+            })
+            run = i + 1
+        }
+    }
+    out.push(s[run..])
+    out.push("\"")
+    out
+}
+
+fn hex_digit(d: int) -> str = "0123456789abcdef"[d..d + 1]
+
+fn bytes_json(b: [byte]) -> str {
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    mut out = "\""
+    mut i = 0
+    while i < b.count() {
+        n = b.count() - i
+        x = b[i].to(int) * 65536 + (if n > 1 then b[i + 1].to(int) * 256 else 0) + (if n > 2 then b[i + 2].to(int) else 0)
+        for k in 0..4 {
+            d = x // [262144, 4096, 64, 1][k] % 64
+            out.push(if k <= n then alphabet[d..d + 1] else "=")
+        }
+        i += 3
+    }
+    out.push("\"")
+    out
+}
+
+fn array_json[T: Data](xs: [T]) -> str fails JsonError {
+    mut out = "["
+    for (i, x) in xs.enumerate() {
+        if i > 0 {
+            out.push(",")
+        }
+        out.push(encode(x)?)
+    }
+    out.push("]")
+    out
+}
+
+fn optional_json[T: Data](x: T?) -> str fails JsonError {
+    if let v = x {
+        return encode(v)?
+    }
+    "null"
+}
+
+fn map_json[T: Data](m: {str: T}) -> str fails JsonError {
+    mut fields: [(str, str)] = []
+    for (k, v) in m {
+        fields.push((k, encode(v)?))
+    }
+    members_json(fields)
+}
+
+# An object from its keys and their values' JSON text.
+fn members_json(fields: [(str, str)]) -> str {
+    mut out = "{{"
+    for (i, f) in fields.enumerate() {
+        if i > 0 {
+            out.push(",")
+        }
+        out.push("{quote(f.0)}:{f.1}")
+    }
+    out.push("}}")
+    out
+}
+
+# An array from its items' JSON text.
+fn items_json(items: [str]) -> str = "[{items.join(",")}]"
+
+# Pieces `from_node` is written with.
+
+fn node_int(n: Node) -> int fails JsonError {
+    text = node_number(n, "an integer")?
+    if text.contains(".") or text.contains("e") or text.contains("E") {
+        fail JsonError(at: n.at, message: "expected an integer, found {text}")
+    }
+    text.to_int() catch fail JsonError(at: n.at, message: "{text} is out of range")
+}
+
+fn node_ranged(n: Node, low: int, high: int) -> int fails JsonError {
+    v = node_int(n)?
+    if v < low or v > high {
+        fail JsonError(at: n.at, message: "{v} is out of range")
+    }
+    v
+}
+
+fn node_i8(n: Node) -> i8 fails JsonError = node_ranged(n, -128, 127)?.to(i8)
+
+fn node_i16(n: Node) -> i16 fails JsonError = node_ranged(n, -32768, 32767)?.to(i16)
+
+fn node_i32(n: Node) -> i32 fails JsonError = node_ranged(n, -2147483648, 2147483647)?.to(i32)
+
+fn node_byte(n: Node) -> byte fails JsonError = node_ranged(n, 0, 255)?.to(byte)
+
+fn node_u16(n: Node) -> u16 fails JsonError = node_ranged(n, 0, 65535)?.to(u16)
+
+fn node_u32(n: Node) -> u32 fails JsonError = node_ranged(n, 0, 4294967295)?.to(u32)
+
+# Above `int`'s range, so read digit by digit.
+fn node_u64(n: Node) -> u64 fails JsonError {
+    text = node_number(n, "an integer")?
+    if text.starts_with("-") or text.contains(".") or text.contains("e") or text.contains("E") {
+        fail JsonError(at: n.at, message: "expected an integer from 0, found {text}")
+    }
+    mut v = (0).to(u64)
+    for i in 0..text.byte_count() {
+        d = (text.byte_at(i).to(int) - 48).to(u64)
+        if v > (1844674407370955161).to(u64) or (v == (1844674407370955161).to(u64) and d > (5).to(u64)) {
+            fail JsonError(at: n.at, message: "{text} is out of range")
+        }
+        v = v * (10).to(u64) + d
+    }
+    v
+}
+
+fn node_number(n: Node, what: str) -> str fails JsonError {
+    match n.value {
+        Number(text) => {
+            return text
+        }
+        _ => {}
+    }
+    fail JsonError(at: n.at, message: "expected {what}")
+}
+
+fn node_float(n: Node) -> float fails JsonError {
+    text = node_number(n, "a number")?
+    text.to_float() catch fail JsonError(at: n.at, message: "{text} is out of range")
+}
+
+fn node_bool(n: Node) -> bool fails JsonError {
+    match n.value {
+        Truth(yes) => {
+            return yes
+        }
+        _ => {}
+    }
+    fail JsonError(at: n.at, message: "expected `true` or `false`")
+}
+
+fn node_str(n: Node) -> str fails JsonError {
+    match n.value {
+        Text(s) => {
+            return s
+        }
+        _ => {}
+    }
+    fail JsonError(at: n.at, message: "expected a string")
+}
+
+# `[byte]` is a base64 string, with its `=` padding.
+fn node_bytes(n: Node) -> [byte] fails JsonError {
+    text = node_str(n)?
+    size = text.byte_count()
+    pad = if text.ends_with("==") then 2 else if text.ends_with("=") then 1 else 0
+    if size % 4 != 0 {
+        fail JsonError(at: n.at, message: "expected base64")
+    }
+    mut out: [byte] = []
+    mut i = 0
+    while i < size {
+        mut x = 0
+        for k in i..i + 4 {
+            d = if k >= size - pad then 0 else sextet(text.byte_at(k).to(int))
+            if d < 0 {
+                fail JsonError(at: n.at, message: "expected base64")
+            }
+            x = x * 64 + d
+        }
+        out.push((x // 65536).to(byte))
+        if i + 4 < size or pad < 2 {
+            out.push((x // 256 % 256).to(byte))
+        }
+        if i + 4 < size or pad < 1 {
+            out.push((x % 256).to(byte))
+        }
+        i += 4
+    }
+    out
+}
+
+# The value of a base64 digit, or -1.
+fn sextet(c: int) -> int {
+    if c >= 65 and c <= 90 {
+        return c - 65
+    }
+    if c >= 97 and c <= 122 {
+        return c - 71
+    }
+    if c >= 48 and c <= 57 {
+        return c + 4
+    }
+    if c == 43 {
+        return 62
+    }
+    if c == 47 {
+        return 63
+    }
+    -1
+}
+
+fn node_array[T: Data](n: Node) -> [T] fails JsonError {
+    mut out: [T] = []
+    for item in node_list(n, "an array")? {
+        out.push(from_node(item)?)
+    }
+    out
+}
+
+fn node_optional[T: Data](n: Node) -> T? fails JsonError {
+    match n.value {
+        Null => {
+            return none
+        }
+        _ => {}
+    }
+    v: T = from_node(n)?
+    v
+}
+
+fn node_map[T: Data](n: Node) -> {str: T} fails JsonError {
+    mut out: {str: T} = {}
+    for (k, v) in node_fields(n)? {
+        out[k] = from_node(v)?
+    }
+    out
+}
+
+fn node_list(n: Node, what: str) -> [Node] fails JsonError {
+    match n.value {
+        List(items) => {
+            return items
+        }
+        _ => {}
+    }
+    fail JsonError(at: n.at, message: "expected {what}")
+}
+
+# A tuple is an array of exactly its items.
+fn node_items(n: Node, count: int) -> [Node] fails JsonError {
+    items = node_list(n, "an array of {count}")?
+    if items.count() != count {
+        fail JsonError(at: n.at, message: "expected an array of {count}, found {items.count()}")
+    }
+    items
+}
+
+fn node_fields(n: Node) -> [(str, Node)] fails JsonError {
+    match n.value {
+        Object(fields) => {
+            return fields
+        }
+        _ => {}
+    }
+    fail JsonError(at: n.at, message: "expected an object")
+}
+
+fn node_field(fields: [(str, Node)], name: str, n: Node) -> Node fails JsonError {
+    for f in fields {
+        if f.0 == name {
+            return f.1
+        }
+    }
+    fail JsonError(at: n.at, message: "missing `{name}`")
+}
+
+fn node_has(fields: [(str, Node)], name: str) -> bool = fields.any(f => f.0 == name)
+
+# An optional field may be absent, which reads as `null`.
+fn node_field_or_null(fields: [(str, Node)], name: str, n: Node) -> Node {
+    for f in fields {
+        if f.0 == name {
+            return f.1
+        }
+    }
+    Node(at: n.at, value: Null)
+}
+
+# A sum type's variant: its name, alone or as an object's `"type"`.
+fn node_tag(n: Node) -> str fails JsonError {
+    match n.value {
+        Text(s) => {
+            return s
+        }
+        Object(fields) => {
+            return node_str(node_field(fields, "type", n)?)?
+        }
+        _ => {}
+    }
+    fail JsonError(at: n.at, message: "expected a variant's name, or an object with `\"type\"`")
+}
+
+fn node_variant[T: Data](n: Node, name: str) -> T fails JsonError {
+    fail JsonError(at: n.at, message: "no variant `{name}`")
+}

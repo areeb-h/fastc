@@ -183,7 +183,7 @@ impl Checker<'_> {
     /// A type parameter no field uses could never be inferred.
     fn unused_type_params(&mut self, t: &ast::TypeDecl, variants: &[HVariant]) {
         for (index, p) in t.generics.iter().enumerate() {
-            if !variants.iter().flat_map(|v| &v.fields).any(|(_, ty)| mentions(ty, index)) {
+            if !variants.iter().flat_map(|v| &v.fields).any(|(_, ty)| generic::mentions(ty, index)) {
                 self.err(p.span, format!("`{}` isn't used by `{}`'s fields", p.name, t.name), "remove it, or give a field its type");
             }
         }

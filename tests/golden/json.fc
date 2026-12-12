@@ -1,0 +1,76 @@
+import std.json.{encode, decode, JsonError}
+
+type Shape = Dot | Circle(r: float) | Box(w: int, h: int)
+
+type Todo(id: int, title: str, note: str?, done: bool = false, tags: [str] = [], shape: Shape = Dot)
+
+type Tree(name: str, kids: [Tree])
+
+type Limits(a: i8, b: i16, c: i32, d: byte, e: u16, f: u32, g: u64, h: int)
+
+type Point(x: float, y: float)
+
+fn saved[T: Data](x: T) -> str fails JsonError = "saved {encode(x)?}"
+
+fn todo(text: str) -> str {
+    t: Todo = decode(text) catch e => return "error at {e.at}: {e.message}"
+    "{t}"
+}
+
+fn small(text: str) -> str {
+    v: i8 = decode(text) catch e => return "error at {e.at}: {e.message}"
+    "{v}"
+}
+
+fn big(text: str) -> str {
+    v: u64 = decode(text) catch e => return "error at {e.at}: {e.message}"
+    "{v}"
+}
+
+fn floats(text: str) -> str {
+    v: [float] = decode(text) catch e => return "error at {e.at}: {e.message}"
+    "{v}"
+}
+
+fn main() fails JsonError {
+    tags = ["a", "b"]
+    t = Todo(id: 1, title: "buy \"milk\"\n", done: true, tags: tags, note: none, shape: Box(w: 2, h: 3))
+    print(encode(t)?)
+    back: Todo = decode(encode(t)?)?
+    print(back == t)
+    print(encode([Dot, Circle(r: 1.5)])?)
+    print(todo("{{\"id\": 2, \"title\": \"x\", \"note\": \"n\", \"extra\": [1, {{}}]}}"))
+    print(todo("{{\"id\": 3, \"title\": \"y\", \"shape\": {{\"type\": \"Circle\", \"r\": 2}}}}"))
+    tree = Tree(name: "a", kids: [
+        Tree(name: "b", kids: []),
+        Tree(name: "c", kids: [Tree(name: "d", kids: [])])
+    ])
+    print(encode(tree))
+    again: Tree = decode(encode(tree))?
+    print(again == tree)
+    m = {"x": (1, "one"), "y": (2, "two")}
+    print(encode(m))
+    pairs: {str: (int, str)} = decode(encode(m))?
+    print(pairs == m)
+    bytes: [byte] = "hi!?".bytes()
+    print(encode(bytes))
+    raw: [byte] = decode(encode(bytes))?
+    print(raw == bytes)
+    top = Limits(a: (-128).to(i8), b: (32767).to(i16), c: (-2147483648).to(i32), d: (255).to(byte), e: (65535).to(u16),
+        f: (4294967295).to(u32), g: (9223372036854775807).to(u64) * (2).to(u64) + (1).to(u64), h: -9223372036854775807 - 1)
+    print(encode(top))
+    limits: Limits = decode(encode(top))?
+    print(limits == top)
+    print(saved([1.5, 2.0])?)
+    print(floats("[1.0, 2, -0.5, 1e3, 2.5E-3]"))
+    print(encode(Point(x: 1.0, y: 0.0 / 0.0)) catch e => "error: {e.message}")
+    for text in ["128", "-129", "1.5", "1e2", "\"1\"", "99999999999999999999"] {
+        print(small(text))
+    }
+    print(big("18446744073709551615"))
+    print(big("18446744073709551616"))
+    for text in ["{{\"title\": \"x\"}}", "{{\"id\": 1, \"title\": 5}}", "{{\"id\": 1, \"title\": \"x\", \"shape\": \"Square\"}}",
+        "{{\"id\": 1, \"id\": 2}}", "[1, 2", "{{\"id\": 1}} x", "\"\\ud800\"", "nul", "{{\"a\" 1}}"] {
+        print(todo(text))
+    }
+}

@@ -1,0 +1,33 @@
+{"id":1,"title":"buy \"milk\"\n","note":null,"done":true,"tags":["a","b"],"shape":{"type":"Box","w":2,"h":3}}
+true
+["Dot",{"type":"Circle","r":1.5}]
+Todo(id: 2, title: "x", note: "n", done: false, tags: [], shape: Dot)
+Todo(id: 3, title: "y", note: none, done: false, tags: [], shape: Circle(r: 2.0))
+{"name":"a","kids":[{"name":"b","kids":[]},{"name":"c","kids":[{"name":"d","kids":[]}]}]}
+true
+{"x":[1,"one"],"y":[2,"two"]}
+true
+"aGkhPw=="
+true
+{"a":-128,"b":32767,"c":-2147483648,"d":255,"e":65535,"f":4294967295,"g":18446744073709551615,"h":-9223372036854775808}
+true
+saved [1.5,2.0]
+[1.0, 2.0, -0.5, 1000.0, 0.0025]
+error: nan has no JSON form
+error at 0: 128 is out of range
+error at 0: -129 is out of range
+error at 0: expected an integer, found 1.5
+error at 0: expected an integer, found 1e2
+error at 0: expected an integer
+error at 0: 99999999999999999999 is out of range
+18446744073709551615
+error at 0: 18446744073709551616 is out of range
+error at 0: missing `id`
+error at 19: expected a string
+error at 33: no variant `Square`
+error at 10: `id` appears twice
+error at 5: expected `,` or `]`
+error at 10: unexpected text after the value
+error at 1: a high surrogate without its low half
+error at 0: expected a value
+error at 5: expected `:`

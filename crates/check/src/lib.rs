@@ -39,6 +39,7 @@ mod overload;
 mod interface;
 mod route;
 mod route_clash;
+mod derive;
 mod fail;
 mod lambda;
 pub use lambda::each_signature;
@@ -109,6 +110,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         type_iface: Vec::new(),
         type_modules: Vec::new(),
         http_module: None,
+        json_module: None,
         ifaces: HashMap::new(),
         impls: HashMap::new(),
         module_fns: Vec::new(),
@@ -183,7 +185,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
     c.name_overloads(&mut fns);
     let fns = if c.diags.is_empty() {
         let templates: Vec<bool> = c.sigs.iter().map(|s| !s.generics.is_empty()).collect();
-        match generic::instantiate(fns, &templates, std::mem::take(&mut c.instances), &c.impls) {
+        match generic::instantiate(fns, &templates, std::mem::take(&mut c.instances), &c.impls, None) {
             Ok(mut fns) => {
                 generic::concrete_types(&mut fns, &mut c.types);
                 fns
@@ -296,6 +298,9 @@ struct Checker<'a> {
     /// `std.http`, when the program imports it: its route functions are
     /// checked against their handlers (ADR 0057).
     http_module: Option<usize>,
+    /// `std.json`, when the program imports it, directly or through
+    /// `std.http`: the compiler writes its conversions (ADR 0056).
+    json_module: Option<usize>,
     /// Each interface's functions, by its type number.
     ifaces: HashMap<usize, interface::Iface>,
     /// The functions types satisfy interfaces with.
@@ -428,10 +433,11 @@ impl<'a> Checker<'a> {
             if (p.bounds != 0 || !p.ifaces.is_empty()) && (params.iter().any(|(_, t)| errs_of(t)) || errs.iter().flatten().any(errs_of)) {
                 self.err(decl.span, format!("`{}` stands for errors, so it can't have constraints", p.name), format!("write `{}` alone", p.name));
             }
-            // A generic type's default is given its type's arguments.
-            if !params.iter().any(|(_, t)| mentions(t, p.index)) && !fastc_syntax::defaults::is_default_function(&f.name) {
-                self.err(decl.span, format!("`{}` isn't used by `{}`'s parameters", p.name, f.name),
-                    "a type parameter is found from the arguments, so one of them must use it");
+            // A generic type's default is given its type's arguments. One
+            // used only by the result is found from where the result goes.
+            if !params.iter().any(|(_, t)| generic::mentions(t, p.index)) && !generic::mentions(&ret, p.index) && !fastc_syntax::defaults::is_default_function(&f.name) {
+                self.err(decl.span, format!("`{}` isn't used by `{}`'s parameters or result", p.name, f.name),
+                    "a type parameter is found from the arguments or from where the result goes, so one of them must use it");
             }
         }
         self.sigs.push(Sig { params, ret, errs, infer, generics });
@@ -570,7 +576,7 @@ impl<'a> Checker<'a> {
                         }
                         ifaces.push(id);
                     }
-                    (None, None) => self.err(*span, format!("unknown constraint `{name}`"), "the constraints are `Eq`, `Ordered`, `Hash`, `Show` and the interfaces you declare"),
+                    (None, None) => self.err(*span, format!("unknown constraint `{name}`"), "the constraints are `Eq`, `Ordered`, `Hash`, `Show`, `Data` and the interfaces you declare"),
                 }
             }
             // An order or a hash comes with equality.
@@ -696,15 +702,3 @@ fn in_errors(t: &Ty, index: usize) -> bool {
     }
 }
 
-fn mentions(t: &Ty, index: usize) -> bool {
-    match t {
-        Ty::Param(p) => p.index == index,
-        Ty::Array(x) | Ty::Opt(x) => mentions(x, index),
-        Ty::Map(k, v) => mentions(k, index) || mentions(v, index),
-        Ty::Tuple(ts) | Ty::Errs(ts) => ts.iter().any(|t| mentions(t, index)),
-        Ty::Fn(ps, r) => ps.iter().any(|t| mentions(t, index)) || mentions(r, index),
-        Ty::Fail(ok, es) => mentions(ok, index) || es.iter().any(|t| mentions(t, index)),
-        Ty::Record(r) | Ty::Sum(r) => r.args.iter().any(|t| mentions(t, index)),
-        _ => false,
-    }
-}

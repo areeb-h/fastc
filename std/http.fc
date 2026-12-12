@@ -1,5 +1,6 @@
 # std.http (ADR 0046): an HTTP/1.1 server on std.net. Experimental until
 # the first release (ADR 0043).
+import std.json.{encode, decode, json_text, JsonError}
 import std.net.{Conn, Listener, Poller, NetError, Event, accept, listen, read, write, poller, watch, watch_listener, wait}
 
 extern "time.h" {
@@ -56,8 +57,19 @@ export fn header(r: Request, name: str) -> str? {
 
 export fn text(status: int, body: str) -> Response = Response(status: status, headers: [("content-type", "text/plain; charset=utf-8")], body: body.bytes())
 
-# A response whose body is already JSON text.
-export fn json(status: int, body: str) -> Response = Response(status: status, headers: [("content-type", "application/json")], body: body.bytes())
+# A JSON response: `value` encoded (ADR 0056), or a `str` taken as JSON
+# text already written. It fails only for a float with no JSON form, so
+# for a type without one it needs no `?`.
+export fn json[T: Data](status: int, value: T) -> Response fails JsonError {
+    body = json_text(value)?
+    Response(status: status, headers: [("content-type", "application/json")], body: body.bytes())
+}
+
+# The body as JSON, decoded as the type it goes to: `input: NewTodo = r.json()?`.
+export fn json[T: Data](r: Request) -> T fails JsonError {
+    text = r.body.to_str() catch fail JsonError(at: 0, message: "the body isn't UTF-8")
+    decode(text)?
+}
 
 # `a` followed by `b`, without a copy when `a` is empty.
 fn joined(a: [byte], b: [byte]) -> [byte] {
@@ -134,7 +146,7 @@ fn reason(status: int) -> str = match status {
 }
 
 # The bytes of `res`, the body left out for HEAD.
-fn encode(res: Response, head_only: bool, close: bool) -> [byte] {
+fn wire_bytes(res: Response, head_only: bool, close: bool) -> [byte] {
     if res.status < 100 or res.status > 999 {
         panic("an HTTP status is 100 to 999, not {res.status}")
     }
@@ -333,7 +345,7 @@ fn pump(p: Poller, token: int, client: Client, readable: bool, budget: int, now:
         match parsed {
             Complete(request, used) => {
                 res = handler(request)
-                c.output = joined(c.output, encode(res, request.method == "HEAD", close))
+                c.output = joined(c.output, wire_bytes(res, request.method == "HEAD", close))
                 c.input = c.input[used..]
                 served += 1
                 if close {
@@ -346,7 +358,7 @@ fn pump(p: Poller, token: int, client: Client, readable: bool, budget: int, now:
                 parsing = false
             }
             Invalid(status) => {
-                c.output = joined(c.output, encode(text(status, "{status} {reason(status)}\n"), false, true))
+                c.output = joined(c.output, wire_bytes(text(status, "{status} {reason(status)}\n"), false, true))
                 served += 1
                 c.closing = true
                 c.input = []
@@ -782,12 +794,6 @@ fn hex(b: int) -> int {
     -1
 }
 
-# `s` as a JSON string, quotes included.
-fn json_string(s: str) -> str {
-    escaped = s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
-    "\"{escaped}\""
-}
-
 # 201 Created, with where the new resource is.
 export fn created(location: str) -> Response = Response(status: 201, headers: [("location", location)])
 
@@ -953,20 +959,20 @@ fn preflight(r: Request, rule: str, allow: str) -> Response {
 # RFC 9457 problem details.
 export fn problem(status: int, title: str, detail: str = "") -> Response {
     mut fields = [
-        ("type", json_string("about:blank")),
-        ("title", json_string(title)),
-        ("status", "{status}")
+        ("type", encode("about:blank")),
+        ("title", encode(title)),
+        ("status", encode(status))
     ]
     if detail != "" {
-        fields.push(("detail", json_string(detail)))
+        fields.push(("detail", encode(detail)))
     }
     Response(status: status, headers: [("content-type", "application/problem+json")], body: json_object(fields).bytes())
 }
 
-# A JSON object from names and values already written as JSON. Until
-# `std.json` (ADR 0056), JSON is built as text here.
+# A JSON object from names and values already written as JSON: problem
+# details have a `type` member, which no record field can be named.
 fn json_object(fields: [(str, str)]) -> str {
-    members = fields.map(f => "{json_string(f.0)}:{f.1}").reduce("", (all, m) => if all == "" then m else "{all},{m}")
+    members = fields.map(f => "{encode(f.0)}:{f.1}").reduce("", (all, m) => if all == "" then m else "{all},{m}")
     # `{{` and `}}` are literal braces around the interpolated members.
     "{{{members}}}"
 }

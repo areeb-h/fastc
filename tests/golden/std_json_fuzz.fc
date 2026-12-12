@@ -1,0 +1,86 @@
+# std.json's decoder fed mutated documents (ADR 0056, like ADR 0046's
+# parser fuzz). A crash, a panic or a read past the input fails the run,
+# and so does an "unstable" or "bad offset" line in the output.
+import std.json.{encode, decode, JsonError}
+
+type Item = Empty | Tagged(name: str, n: int)
+
+type Doc(id: int, title: str, tags: [str], items: [Item], scores: {str: float}?, raw: [byte] = [], small: i8 = 0)
+
+fn next(x: int) -> int = (x * 1103515245 + 12345) % 2147483648
+
+# One random edit of `data`, chosen by `r`.
+fn mutate(data: [byte], r: int) -> [byte] {
+    n = data.count()
+    at = (r // 8) % (n + 1)
+    # Bytes JSON gives a meaning to, then a random one and a zero.
+    picks = [34, 92, 123, 125, 91, 93, 44, 58, 48, 45, 101, 117, 110, 32, (r // 65536) % 256, 0]
+    pick = picks[(r // 4096) % 16]
+    kind = r % 8
+    if kind == 0 and n > 0 {
+        return data[..at]
+    }
+    mut out: [byte] = []
+    for (i, b) in data.enumerate() {
+        if i == at {
+            if kind == 1 or kind == 2 {
+                out.push(pick.to(byte))
+            } else if kind == 3 {
+                out.push(b)
+                out.push(b)
+            }
+        }
+        if not (i == at and (kind == 4 or kind == 5)) {
+            out.push(b)
+        }
+    }
+    if kind == 6 {
+        out.append(data[..at])
+    }
+    if kind == 7 and at < n {
+        out[at] = pick.to(byte)
+    }
+    out
+}
+
+# What happened to one document: "decoded", "unstable", "bad offset", or
+# the first two words of the decoder's error. A decoded document must survive
+# encoding: its text, decoded again, gives the same document and text.
+fn outcome(data: [byte]) -> str {
+    text = data.to_str() catch return "not-UTF-8"
+    doc: Doc = decode(text) catch e => return if e.at < 0 or e.at > text.byte_count() then "bad offset" else e.message.split(" ").take(2).join(" ")
+    if stable(doc) catch false {
+        return "decoded"
+    }
+    print("not stable: {text}")
+    "unstable"
+}
+
+fn stable(doc: Doc) -> bool fails JsonError {
+    text = encode(doc)?
+    again: Doc = decode(text)?
+    again == doc and encode(again)? == text
+}
+
+fn main() {
+    seeds = [
+        "{{\"id\": 1, \"title\": \"milk\", \"tags\": [\"a\", \"b\\u00e9\"], \"items\": [\"Empty\", {{\"type\": \"Tagged\", \"name\": \"x\", \"n\": -3}}], \"scores\": {{\"a\": 1.5, \"b\": -2e3}}}}",
+        "{{\"id\": 0, \"title\": \"\\\"q\\\"\\n\", \"tags\": [], \"items\": [], \"scores\": null, \"raw\": \"aGkhPw==\", \"small\": -128}}",
+        "{{\"title\": \"\\ud83d\\ude00\", \"id\": 9223372036854775807, \"items\": [\"Empty\"], \"tags\": [\"\"], \"extra\": {{\"deep\": [[[1]]]}}}}"
+    ]
+    mut r = 11
+    mut seen: {str: int} = {}
+    for round in 0..3000 {
+        r = next(r)
+        mut data = seeds[round % seeds.count()].bytes()
+        for _ in 0..1 + r % 4 {
+            r = next(r)
+            data = mutate(data, r)
+        }
+        kind = outcome(data)
+        seen[kind] = (seen.get(kind) catch 0) + 1
+    }
+    for (kind, n) in seen.pairs().sort_by(it.0) {
+        print(kind, n)
+    }
+}

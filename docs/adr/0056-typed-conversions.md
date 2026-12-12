@@ -1,6 +1,6 @@
 # ADR 0056 — Typed conversions: rows, JSON and text into records
 
-- **Status:** Accepted 2026-12-12.
+- **Status:** Accepted 2026-12-12. Slice 1 (JSON) implemented, experimental.
 - **Date:** 2026-12-12
 - **Builds on:** ADR 0045 (`std.sqlite`), ADR 0046 (`std.http`),
   ADR 0055 (defaults, positional patterns). ADR 0058 later gives these
@@ -153,6 +153,40 @@ Exit checks:
   sanitizers;
 - a benchmark: encoding and decoding 100k records against hand-written C
   and against `serde_json`, outputs byte-identical.
+
+## Implementation
+
+Slice 1, implemented 2026-12-12, experimental: JSON (sections 1, 2, 4,
+5 and 7). `std_modules.json` in `capabilities-v1.json`.
+
+- `Data` is a builtin constraint: no function value, handle or nothing
+  inside, and map keys are `str`. A type parameter used only by the
+  result is found from where the result goes, through `?` and `catch`;
+  with nowhere to go, the call is an error saying what to write.
+- `std/json.fc` has `encode`, `decode`, `json_text` and `JsonError`.
+  Text is parsed into a tree (`Node`, with each value's offset), then
+  read by `from_node[T]`; `encode[T]` and `from_node[T]` are written by
+  the compiler (`crates/check/src/derive.rs`) when it copies generic
+  functions, from the type's fields, calling the copies for each part
+  and std.json's pieces for scalars, arrays, optionals and maps. The
+  parser refuses duplicate keys and nesting past 512.
+- `encode` can fail only for a type holding a float: elsewhere the call
+  needs no `?`. Each copy can fail; the compiler handles that at such a
+  call with a panic that can't happen.
+- `json(status, value)` in std.http encodes any data value, a `str`
+  still being JSON text (`json_text`); `r.json()` decodes the body.
+  `problem` quotes with std.json.
+- Records whose later field fails after an earlier one was made no
+  longer leak the earlier ones (a code generation bug this exposed).
+- Goldens `json`, `err_json`, `std_json_fuzz` (3,000 mutated documents
+  under the sanitizers: none crashes, each that decodes survives encoding
+  again) and `failing_field`.
+
+Differs from the decision: decoding builds a tree before reading it,
+not straight-line code over the text; the benchmark decides whether
+that changes. Not yet: rows (section 3), `str.to(T)` (section 6),
+`params: Data...`, and the benchmark against hand-written C and
+`serde_json`.
 
 ## Rejected alternatives
 

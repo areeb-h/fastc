@@ -1,0 +1,17 @@
+import std.json.{encode, decode, JsonError}
+
+type Point(x: float, y: float)
+
+type Line(a: Point, b: Point)
+
+type Job(name: str, run: fn(int) -> int)
+
+fn twice(x: int) -> int = x * 2
+
+fn main() fails JsonError {
+    print(encode(Line(a: Point(x: 1.0, y: 2.0), b: Point(x: 3.0, y: 4.0))))
+    print(decode("1")?)
+    print(encode(Job(name: "x", run: twice))?)
+    ids: {int: str} = {1: "a"}
+    print(encode(ids)?)
+}

@@ -263,6 +263,17 @@ impl Checker<'_> {
         self.holds(t, &|t| matches!(t, Ty::Handle(_)), &mut Vec::new())
     }
 
+    /// Holds what isn't data (ADR 0056): a function value, a handle, or a
+    /// map whose keys aren't `str`.
+    pub(crate) fn holds_non_data(&self, t: &Ty) -> bool {
+        self.holds(t, &|t| matches!(t, Ty::Fn(..) | Ty::Handle(_) | Ty::Unit) || matches!(t, Ty::Map(k, _) if **k != Ty::Str), &mut Vec::new())
+    }
+
+    /// Holds a float, or a type parameter that might be one.
+    pub(crate) fn holds_float(&self, t: &Ty) -> bool {
+        self.holds(t, &|t| matches!(t, Ty::Float | Ty::Param(_)), &mut Vec::new())
+    }
+
     /// Holds a function value, which has no equality (ADR 0008).
     pub(crate) fn holds_fn(&self, t: &Ty) -> bool {
         self.holds(t, &|t| matches!(t, Ty::Fn(..)), &mut Vec::new())

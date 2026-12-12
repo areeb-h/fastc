@@ -88,15 +88,24 @@ impl Gen<'_> {
     }
 
     /// Field values, evaluated in source order into owned temporaries and
-    /// placed by field index.
+    /// placed by field index. Each stays pending until all are made, so a
+    /// later field leaving with an error releases the earlier ones.
     fn field_temps(&mut self, n: usize, fields: &[(usize, HExpr)]) -> Vec<Option<String>> {
         let mut vals: Vec<Option<String>> = vec![None; n];
+        let mut made = Vec::new();
         for (fi, x) in fields {
             let v = self.expr(x);
             let o = self.take(v, &x.ty);
             let t = self.tmp();
             self.line(format!("{} {t} = {o};", self.ctype(&x.ty)));
+            if x.ty.needs_drop() {
+                self.pend(&t, &x.ty);
+                made.push((t.clone(), x.ty.clone()));
+            }
             vals[*fi] = Some(t);
+        }
+        for (t, ty) in made {
+            self.take(V { c: t, owned: true }, &ty);
         }
         vals
     }

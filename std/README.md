@@ -16,3 +16,4 @@ for the UTF-8 check `to_str` uses).
 | `std.sqlite` | [0045](../docs/adr/0045-std-sqlite.md) | experimental |
 | `std.net` | [0044](../docs/adr/0044-std-net.md) | experimental; tested on Linux only |
 | `std.http` | [0046](../docs/adr/0046-std-http.md) | experimental |
+| `std.json` | [0056](../docs/adr/0056-typed-conversions.md) | experimental |

@@ -125,8 +125,11 @@ impl Checker<'_> {
     }
 
     /// `x?`
-    pub(crate) fn try_expr(&mut self, cx: &mut FnCx, inner: &Expr, span: Span) -> (HExprKind, Ty) {
-        let v = self.expr_any(cx, inner, None);
+    /// `inner?`. A call is told the type expected of its ok value, which
+    /// can give a type parameter used only by its result.
+    pub(crate) fn try_expr(&mut self, cx: &mut FnCx, inner: &Expr, span: Span, expected: Option<&Ty>) -> (HExprKind, Ty) {
+        let hint = expected.filter(|_| matches!(inner.kind, ExprKind::Call { .. } | ExprKind::Method { .. }));
+        let v = self.expr_any(cx, inner, hint);
         let fname = self.fn_names[cx.index].clone();
         let ty = match &v.ty {
             Ty::Error => return (HExprKind::Int(0), Ty::Error),

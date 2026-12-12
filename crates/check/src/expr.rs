@@ -73,7 +73,7 @@ impl Checker<'_> {
                 self.err(e.span, "`?` can't leave a lambda", "handle it inside with `catch`, or give the lambda a failing function type: `fn(int) -> int fails E`");
                 (HExprKind::Int(0), Ty::Error)
             }
-            ExprKind::Try(inner) => self.try_expr(cx, inner, e.span),
+            ExprKind::Try(inner) => self.try_expr(cx, inner, e.span, expected),
             ExprKind::Lambda { .. } => {
                 match expected {
                     // `make_fn` already reported what was wrong with it.

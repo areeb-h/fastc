@@ -1,0 +1,8 @@
+error: this can fail, so its result must be handled
+help: add `?` to pass the error up, or `catch` to handle it here
+error: say what `decode` produces
+help: give the result a type where it goes, like `todo: Todo = decode(…)?`
+error: `encode` needs `T` to be Data, and Job isn't
+help: data is numbers, `bool`, `str`, and arrays, optionals, tuples, records, sum types and maps with `str` keys of those; not functions or handles
+error: `encode` needs `T` to be Data, and {int: str} isn't
+help: data is numbers, `bool`, `str`, and arrays, optionals, tuples, records, sum types and maps with `str` keys of those; not functions or handles

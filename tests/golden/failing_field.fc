@@ -1,0 +1,30 @@
+# A field that fails after earlier fields were made releases them: the
+# debug build's leak check fails the run otherwise.
+type Bad(n: int)
+
+type P(a: str, b: int)
+
+type Shape = Dot | Named(name: str, size: int)
+
+fn name(x: int) -> str = "name {x}"
+
+fn check(x: int) -> int fails Bad {
+    if x > 1 {
+        fail Bad(n: x)
+    }
+    x
+}
+
+fn record(x: int) -> P fails Bad = P(a: name(x), b: check(x)?)
+
+fn variant(x: int) -> Shape fails Bad = Named(name: name(x), size: check(x)?)
+
+fn tuple(x: int) -> (str, int) fails Bad = (name(x), check(x)?)
+
+fn main() {
+    for x in [1, 5] {
+        print(record(x) catch e => P(a: "bad", b: e.n))
+        print(variant(x) catch Dot)
+        print(tuple(x) catch e => ("bad", e.n))
+    }
+}

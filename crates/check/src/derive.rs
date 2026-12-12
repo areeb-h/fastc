@@ -1,0 +1,282 @@
+//! The conversions ADR 0056 has the compiler write: std.json's `encode[T]`,
+//! `json_text[T]` and `from_node[T]` for each data type they're used with. Each copy is
+//! straight-line code over the type's parts, calling the copies for those
+//! parts and std.json's pieces for arrays, optionals, maps and scalars.
+use crate::generic::{subst, Instances, Target};
+use crate::hir::*;
+use std::collections::HashMap;
+
+/// What writing the conversions needs from the checker.
+pub(crate) struct Derive {
+    /// std.json's functions by name.
+    pub fns: HashMap<String, usize>,
+    /// Each of those functions' result type and errors.
+    pub sigs: HashMap<usize, (Ty, Option<Vec<Ty>>)>,
+    pub types: Vec<HType>,
+    /// A field's default, as a function: (type, variant, field).
+    pub defaults: HashMap<(usize, usize, usize), usize>,
+    /// Which default functions are generic, called as a copy.
+    pub generic_defaults: Vec<usize>,
+    /// The number of declared functions: copies are numbered after them.
+    pub base: usize,
+}
+
+impl crate::Checker<'_> {
+    /// A call to a function that fails only for a float it can't write,
+    /// std.json's `encode` and std.http's `json`: with a type holding no
+    /// float it can't fail, so it is called without `?`. It still fails as
+    /// a copy, so the call handles that with a panic that never happens.
+    pub(crate) fn only_floats_fail(&self, idx: usize, binding: &[Option<Ty>], kind: HExprKind, ty: Ty) -> (HExprKind, Ty) {
+        let named = |module: Option<usize>, name: &str| {
+            let Some(&found) = module.and_then(|m| self.module_fns.get(m)).and_then(|fns| fns.get(name)) else { return false };
+            found == idx || self.overloads.get(&found).is_some_and(|all| all.contains(&idx))
+        };
+        let Ty::Fail(ok, _) = &ty else { return (kind, ty) };
+        // `json(status, value)`, not `r.json()`, which reads.
+        let response = named(self.http_module, "json") && self.sigs[idx].params.first().is_some_and(|p| p.1 == Ty::Int);
+        let writes = named(self.json_module, "encode") || response;
+        if !writes || binding.first().cloned().flatten().is_none_or(|t| self.holds_float(&t)) {
+            return (kind, ty);
+        }
+        let never = HStmt { kind: HStmtKind::Expr(HExpr { kind: HExprKind::Builtin(Builtin::Panic, vec![HExpr { kind: HExprKind::Str("a value without a float failed to encode".into()), ty: Ty::Str }]), ty: Ty::Unit }), line: 0 };
+        let call = HExpr { kind, ty: ty.clone() };
+        (HExprKind::Catch { value: Box::new(call), bind: None, handler: Box::new(HHandler::Jump(Box::new(never))) }, (**ok).clone())
+    }
+
+    /// What writing std.json's conversions needs, when it's imported.
+    pub(crate) fn derive(&self) -> Option<Derive> {
+        let fns = self.module_fns.get(self.json_module?)?.clone();
+        let sigs = fns.values().map(|&i| (i, (self.sigs[i].ret.clone(), self.sigs[i].errs.clone()))).collect();
+        let generic_defaults = self.field_defaults.values().copied().filter(|&d| !self.sigs[d].generics.is_empty()).collect();
+        Some(Derive { fns, sigs, types: self.types.clone(), defaults: self.field_defaults.clone(), generic_defaults, base: self.sigs.len() })
+    }
+}
+
+impl Derive {
+    /// The body of `template`'s copy for `args`, if the compiler writes it.
+    pub(crate) fn body(&self, template: usize, args: &[Ty], f: &mut HFn, instances: &mut Instances) -> Option<HBlock> {
+        let t = args.first()?;
+        let param = HExpr { kind: HExprKind::Local(*f.params.first()?), ty: f.locals[f.params[0]].ty.clone() };
+        let mut w = Writer { d: self, locals: &mut f.locals, instances };
+        let value = if Some(&template) == self.fns.get("encode") {
+            w.encode(t, param)
+        } else if Some(&template) == self.fns.get("json_text") {
+            if *t == Ty::Str { param } else { w.helper("encode", vec![param], vec![t.clone()]) }
+        } else if Some(&template) == self.fns.get("from_node") {
+            w.decode(t, param)
+        } else {
+            return None;
+        };
+        Some(HBlock { stmts: vec![HStmt { kind: HStmtKind::Return(Some(value)), line: f.line }], end_line: f.line })
+    }
+}
+
+struct Writer<'a> {
+    d: &'a Derive,
+    locals: &'a mut Vec<Local>,
+    instances: &'a mut Instances,
+}
+
+impl Writer<'_> {
+    /// `value` as JSON text.
+    fn encode(&mut self, t: &Ty, value: HExpr) -> HExpr {
+        match t {
+            Ty::Int | Ty::Fixed(_) | Ty::Bool => HExpr { kind: HExprKind::Interp(vec![HPiece::Hole(value, None)]), ty: Ty::Str },
+            Ty::Float => self.helper("float_json", vec![value], vec![]),
+            Ty::Str => self.helper("quote", vec![value], vec![]),
+            Ty::Array(x) if **x == Ty::Fixed(Fixed::Byte) => self.helper("bytes_json", vec![value], vec![]),
+            Ty::Array(x) => self.helper("array_json", vec![value], vec![(**x).clone()]),
+            Ty::Opt(x) => self.helper("optional_json", vec![value], vec![(**x).clone()]),
+            Ty::Map(_, x) => self.helper("map_json", vec![value], vec![(**x).clone()]),
+            Ty::Tuple(ts) => {
+                let items = ts.iter().enumerate().map(|(i, ti)| self.part(ti, field(&value, i, ti))).collect();
+                self.helper("items_json", vec![HExpr { kind: HExprKind::Array(items), ty: Ty::Array(Box::new(Ty::Str)) }], vec![])
+            }
+            Ty::Record(r) => {
+                let fields = self.fields(r, 0);
+                let members = fields.iter().enumerate().map(|(i, (name, ft))| (name.clone(), self.part(ft, field(&value, i, ft)))).collect();
+                self.members(members)
+            }
+            Ty::Sum(r) => {
+                let arms = (0..self.d.types[r.id].variants.len()).map(|tag| {
+                    let name = self.d.types[r.id].variants[tag].name.clone();
+                    let fields = self.fields(r, tag);
+                    if fields.is_empty() {
+                        return arm(HPat::Variant { tag, fields: vec![] }, text(&format!("\"{name}\"")));
+                    }
+                    let bound: Vec<(usize, LocalId)> = fields.iter().enumerate().map(|(i, (n, ft))| (i, self.local(n, ft))).collect();
+                    let mut members = vec![("type".to_string(), text(&format!("\"{name}\"")))];
+                    for ((n, ft), (_, id)) in fields.iter().zip(&bound) {
+                        let v = HExpr { kind: HExprKind::Local(*id), ty: ft.clone() };
+                        members.push((n.clone(), self.part(ft, v)));
+                    }
+                    let pat = HPat::Variant { tag, fields: bound.iter().map(|&(i, id)| (i, HPat::Bind(id))).collect() };
+                    arm(pat, self.members(members))
+                }).collect();
+                HExpr { kind: HExprKind::Match { scrut: Box::new(value), arms }, ty: Ty::Str }
+            }
+            _ => text("null"),
+        }
+    }
+
+    /// The JSON text of a part of type `t`: its own copy of `encode`.
+    fn part(&mut self, t: &Ty, value: HExpr) -> HExpr {
+        self.helper("encode", vec![value], vec![t.clone()])
+    }
+
+    fn members(&mut self, members: Vec<(String, HExpr)>) -> HExpr {
+        let pair = Ty::Tuple(vec![Ty::Str, Ty::Str]);
+        let items = members.into_iter().map(|(n, v)| HExpr { kind: HExprKind::Tuple(vec![text(&n), v]), ty: pair.clone() }).collect();
+        self.helper("members_json", vec![HExpr { kind: HExprKind::Array(items), ty: Ty::Array(Box::new(pair)) }], vec![])
+    }
+
+    /// The `t` that parsed value `node` holds.
+    fn decode(&mut self, t: &Ty, node: HExpr) -> HExpr {
+        let ty = t.clone();
+        match t {
+            Ty::Int => self.helper("node_int", vec![node], vec![]),
+            Ty::Fixed(f) => self.helper(&format!("node_{}", f.name()), vec![node], vec![]),
+            Ty::Float => self.helper("node_float", vec![node], vec![]),
+            Ty::Bool => self.helper("node_bool", vec![node], vec![]),
+            Ty::Str => self.helper("node_str", vec![node], vec![]),
+            Ty::Array(x) if **x == Ty::Fixed(Fixed::Byte) => self.helper("node_bytes", vec![node], vec![]),
+            Ty::Array(x) => self.helper("node_array", vec![node], vec![(**x).clone()]),
+            Ty::Opt(x) => self.helper("node_optional", vec![node], vec![(**x).clone()]),
+            Ty::Map(_, x) => self.helper("node_map", vec![node], vec![(**x).clone()]),
+            Ty::Tuple(ts) => {
+                let items = self.helper("node_items", vec![node, int(ts.len())], vec![]);
+                let id = self.local("items", &items.ty);
+                let parts = ts.iter().enumerate().map(|(i, ti)| {
+                    let at = HExpr { kind: HExprKind::Index { arr: Box::new(local(id, &items.ty)), index: Box::new(int(i)), from_end: false }, ty: node_ty(&items.ty) };
+                    self.read(ti, at)
+                }).collect();
+                inline(id, items, HExpr { kind: HExprKind::Tuple(parts), ty })
+            }
+            Ty::Record(r) => {
+                let (id, fields) = self.object(&node);
+                let values = self.field_values(r, 0, id, &fields.ty, &node);
+                inline(id, fields, HExpr { kind: HExprKind::Record { spread: None, fields: values }, ty })
+            }
+            Ty::Sum(r) => {
+                let tag = self.helper("node_tag", vec![node.clone()], vec![]);
+                let tag_id = self.local("tag", &Ty::Str);
+                let mut arms: Vec<HArm> = (0..self.d.types[r.id].variants.len()).map(|v| {
+                    let name = self.d.types[r.id].variants[v].name.clone();
+                    let value = if self.fields(r, v).is_empty() {
+                        HExpr { kind: HExprKind::Variant { tag: v, fields: vec![] }, ty: ty.clone() }
+                    } else {
+                        let (id, fields) = self.object(&node);
+                        let values = self.field_values(r, v, id, &fields.ty, &node);
+                        inline(id, fields, HExpr { kind: HExprKind::Variant { tag: v, fields: values }, ty: ty.clone() })
+                    };
+                    arm(HPat::Str(name), value)
+                }).collect();
+                let unknown = self.helper("node_variant", vec![node, local(tag_id, &Ty::Str)], vec![ty.clone()]);
+                arms.push(arm(HPat::Wild, unknown));
+                inline(tag_id, tag, HExpr { kind: HExprKind::Match { scrut: Box::new(local(tag_id, &Ty::Str)), arms }, ty })
+            }
+            _ => self.helper("node_variant", vec![node, text("")], vec![ty]),
+        }
+    }
+
+    /// A part of type `t` read from `node`: its own copy of `from_node`.
+    fn read(&mut self, t: &Ty, node: HExpr) -> HExpr {
+        self.helper("from_node", vec![node], vec![t.clone()])
+    }
+
+    /// The fields of the object `node`, bound to a new local.
+    fn object(&mut self, node: &HExpr) -> (LocalId, HExpr) {
+        let fields = self.helper("node_fields", vec![node.clone()], vec![]);
+        (self.local("fields", &fields.ty), fields)
+    }
+
+    /// Each field of variant `tag` read from the object's `fields`: an
+    /// optional one may be absent, and one with a default is that default
+    /// when absent.
+    fn field_values(&mut self, r: &TyRef, tag: usize, fields: LocalId, fields_ty: &Ty, node: &HExpr) -> Vec<(usize, HExpr)> {
+        self.fields(r, tag).into_iter().enumerate().map(|(i, (name, ft))| {
+            let all = local(fields, fields_ty);
+            let value = if matches!(ft, Ty::Opt(_)) {
+                let found = self.helper("node_field_or_null", vec![all, text(&name), node.clone()], vec![]);
+                self.read(&ft, found)
+            } else {
+                let found = self.helper("node_field", vec![all.clone(), text(&name), node.clone()], vec![]);
+                let read = self.read(&ft, found);
+                match self.default(r, tag, i, &ft) {
+                    Some(d) => {
+                        let has = self.helper("node_has", vec![all, text(&name)], vec![]);
+                        HExpr { kind: HExprKind::IfElse(Box::new(has), Box::new(read), Box::new(d)), ty: ft.clone() }
+                    }
+                    None => read,
+                }
+            };
+            (i, value)
+        }).collect()
+    }
+
+    fn default(&mut self, r: &TyRef, tag: usize, fi: usize, ty: &Ty) -> Option<HExpr> {
+        let &d = self.d.defaults.get(&(r.id, tag, fi))?;
+        let target = if self.d.generic_defaults.contains(&d) { self.instances.id(self.d.base, Target::Fn(d), r.args.clone()) } else { d };
+        Some(HExpr { kind: HExprKind::Call(target, vec![]), ty: ty.clone() })
+    }
+
+    /// Variant `tag`'s fields, with the type's arguments in place.
+    fn fields(&self, r: &TyRef, tag: usize) -> Vec<(String, Ty)> {
+        let binding: Vec<Option<Ty>> = r.args.iter().cloned().map(Some).collect();
+        self.d.types[r.id].variants[tag].fields.iter().map(|(n, t)| (n.clone(), subst(t, &binding))).collect()
+    }
+
+    fn local(&mut self, name: &str, ty: &Ty) -> LocalId {
+        self.locals.push(Local { name: format!("json_{name}"), ty: ty.clone(), kind: LocalKind::Var, mutable: false });
+        self.locals.len() - 1
+    }
+
+    /// A call to std.json's `name`, a copy for `targs` when generic, its
+    /// errors passed up.
+    fn helper(&mut self, name: &str, args: Vec<HExpr>, targs: Vec<Ty>) -> HExpr {
+        let idx = self.d.fns[name];
+        let (ret, errs) = &self.d.sigs[&idx];
+        let binding: Vec<Option<Ty>> = targs.iter().cloned().map(Some).collect();
+        let ret = subst(ret, &binding);
+        let target = if targs.is_empty() { idx } else { self.instances.id(self.d.base, Target::Fn(idx), targs) };
+        match errs {
+            Some(errs) => {
+                let call = HExpr { kind: HExprKind::Call(target, args), ty: Ty::Fail(Box::new(ret.clone()), errs.clone()) };
+                HExpr { kind: HExprKind::Try(Box::new(call)), ty: ret }
+            }
+            None => HExpr { kind: HExprKind::Call(target, args), ty: ret },
+        }
+    }
+}
+
+fn text(s: &str) -> HExpr {
+    HExpr { kind: HExprKind::Str(s.to_string()), ty: Ty::Str }
+}
+
+fn int(n: usize) -> HExpr {
+    HExpr { kind: HExprKind::Int(n as i64), ty: Ty::Int }
+}
+
+fn local(id: LocalId, ty: &Ty) -> HExpr {
+    HExpr { kind: HExprKind::Local(id), ty: ty.clone() }
+}
+
+fn field(value: &HExpr, i: usize, ty: &Ty) -> HExpr {
+    HExpr { kind: HExprKind::Field(Box::new(value.clone()), i), ty: ty.clone() }
+}
+
+fn node_ty(items: &Ty) -> Ty {
+    match items {
+        Ty::Array(x) => (**x).clone(),
+        _ => Ty::Error,
+    }
+}
+
+fn inline(id: LocalId, value: HExpr, body: HExpr) -> HExpr {
+    let ty = body.ty.clone();
+    HExpr { kind: HExprKind::Inline { binds: vec![(id, value)], body: Box::new(body) }, ty }
+}
+
+fn arm(pat: HPat, value: HExpr) -> HArm {
+    HArm { pat, guard: None, body: HArmBody::Expr(value) }
+}

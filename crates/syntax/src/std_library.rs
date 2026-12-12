@@ -10,6 +10,7 @@ pub type StdSource = (&'static str, &'static str);
 /// `std/` directory. Each is added with its own ADR.
 pub const STD_SOURCES: &[StdSource] = &[
     ("http", include_str!("../../../std/http.fc")),
+    ("json", include_str!("../../../std/json.fc")),
     ("net", include_str!("../../../std/net.fc")),
     ("sqlite", include_str!("../../../std/sqlite.fc")),
 ];

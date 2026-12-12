@@ -130,6 +130,7 @@
   },
   "std_modules": {
     "http": "experimental",
+    "json": "experimental",
     "net": "experimental",
     "sqlite": "experimental"
   },

@@ -62,6 +62,8 @@ pub mod bound {
     pub const ORDERED: u8 = 2;
     pub const HASH: u8 = 4;
     pub const SHOW: u8 = 8;
+    /// Converts to and from JSON and rows (ADR 0056).
+    pub const DATA: u8 = 16;
 
     /// The builtin interface named `name`.
     pub fn named(name: &str) -> Option<u8> {
@@ -70,13 +72,14 @@ pub mod bound {
             "Ordered" => ORDERED,
             "Hash" => HASH,
             "Show" => SHOW,
+            "Data" => DATA,
             _ => return None,
         })
     }
 
     /// The names of the interfaces in `bits`, for messages.
     pub fn names(bits: u8) -> Vec<&'static str> {
-        [(EQ, "Eq"), (ORDERED, "Ordered"), (HASH, "Hash"), (SHOW, "Show")].into_iter()
+        [(EQ, "Eq"), (ORDERED, "Ordered"), (HASH, "Hash"), (SHOW, "Show"), (DATA, "Data")].into_iter()
             .filter(|(b, _)| bits & b != 0).map(|(_, n)| n).collect()
     }
 }

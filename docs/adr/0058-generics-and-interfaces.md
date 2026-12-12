@@ -178,8 +178,10 @@ Slice 1, implemented 2026-12-12, experimental (`generic_functions` in
   `Hash` and `Show`; `Ordered` and `Hash` imply `Eq`. Type arguments
   are inferred from the arguments in order, including what a lambda
   argument returns (`group(xs, x => x.tag)` decides `K` in `key: fn(T)
-  -> K`), then from the expected result type; a parameter no argument uses is refused at the
-  declaration.
+  -> K`), then from the expected result type; a parameter used by
+  neither the parameters nor the result is refused at the declaration.
+  One used only by the result (`decode[T](text: str) -> T`, ADR 0056)
+  comes from where the result goes, through `?` and `catch`.
 - The body is checked once, with each type parameter an opaque type
   that allows only what its constraints do. Errors are reported against
   the declaration. A call checks the type arguments against the

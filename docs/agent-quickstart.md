@@ -232,6 +232,31 @@ named arguments say otherwise) and `.etag("v1")` (304 when `If-None-Match` lists
 from other sites with 403; `routes.cors(origins: ["https://app.example"], credentials: true)` answers
 preflights. Not yet: JSON bodies and data responses (ADR 0056).
 
+### JSON (experimental)
+```fastc
+import std.json.{encode, decode, JsonError}
+
+type Shape = Dot | Box(w: int, h: int)
+type Todo(id: int, title: str, note: str?, done: bool = false, shape: Shape = Dot)
+
+fn main() fails JsonError {
+    text = encode(Todo(id: 1, title: "milk", note: none, shape: Box(w: 2, h: 3)))
+    print(text)
+    back: Todo = decode("{{\"id\": 2, \"title\": \"eggs\"}}")?
+    print(back.title, back.done, back.shape)
+}
+```
+Expected output: `{"id":1,"title":"milk","note":null,"done":false,"shape":{"type":"Box","w":2,"h":3}}`, then `eggs false Dot`
+
+`encode` and `decode` work for any data type: numbers, `bool`, `str`, `[byte]` (base64), and arrays,
+optionals, tuples, records, sum types and `{str: T}` maps of those. `decode` takes its type from where
+the result goes (`back: Todo = …`); without one it's an error. Records are objects by field name;
+absent optional fields are `none` and absent fields with defaults take them; unknown keys are ignored.
+A variant without fields is its name; one with fields is an object with `"type"`. `encode` needs `?`
+only for a type holding a float (NaN has no JSON form). Errors are `JsonError(at, message)`, `at` a
+byte offset. Generic functions take `[T: Data]`. In std.http, `json(201, todo)` encodes and
+`input: NewTodo = r.json()?` decodes the body.
+
 ### Function values (experimental)
 ```fastc
 type Route(path: str, handler: fn(str) -> str)
@@ -309,7 +334,7 @@ core); `setup: fn() -> fn(Request) -> Response` runs in each worker, so open dat
 Workers share nothing: in-memory state is per worker. SIGTERM or SIGINT stops them and it returns. `handler: fn(Request) -> Response`, usually a lambda reading your state:
 `serve(l, r => app(db, r))`. `Request(method, path, query, headers: [(str, str)], body: [byte])`, header
 names lowercase, `header(r, name) -> str?`; `Response(status, headers, body)`, or `text(status, s)` /
-`json(status, s)`. Route with a table of `get(…)`, `post(…)` and the rest (see Routes, experimental), or
+`json(status, value)` (any data value encoded; a `str` is JSON text). Route with a table of `get(…)`, `post(…)` and the rest (see Routes, experimental), or
 by matching `r.method` and `r.path.split("/")` in a plain handler, which can't fail: map errors to
 statuses. There is no JSON library yet. See examples/applications/todo_server.fc.
 C functions are declared in `extern "header.h" link "lib" { fn name(x: c_int) -> c_int }` blocks

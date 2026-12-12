@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 
+use crate::derive::Derive;
 use crate::hir::*;
 use crate::visit::by_mut::{walk_block, NodeMut};
 
@@ -199,8 +200,8 @@ impl Instances {
 /// result numbers them as the checker did: declared ones, then reserved
 /// ones. Templates, and reserved ones nothing compiled calls, become empty
 /// functions that nothing calls. `Err` names a template whose copies
-/// never end.
-pub(crate) fn instantiate(mut fns: Vec<HFn>, templates: &[bool], mut instances: Instances, impls: &Impls) -> Result<Vec<HFn>, usize> {
+/// never end. `derive` writes the bodies of std.json's conversions.
+pub(crate) fn instantiate(mut fns: Vec<HFn>, templates: &[bool], mut instances: Instances, impls: &Impls, derive: Option<&Derive>) -> Result<Vec<HFn>, usize> {
     let base = fns.len();
     let stub = |name: &str| HFn { name: name.to_string(), instance: 0, params: vec![], ret: Ty::Unit, errs: None, locals: vec![], body: HBlock::default(), line: 0 };
     let mut built: Vec<bool> = Vec::new();
@@ -231,7 +232,10 @@ pub(crate) fn instantiate(mut fns: Vec<HFn>, templates: &[bool], mut instances: 
             if instances.keys.len() > COPY_BUDGET {
                 return Err(template);
             }
-            let copy = copy_of(&fns[template], &args, *n, base, &mut instances, impls);
+            let mut copy = copy_of(&fns[template], &args, *n, base, &mut instances, impls);
+            if let Some(body) = derive.and_then(|d| d.body(template, &args, &mut copy, &mut instances)) {
+                copy.body = body;
+            }
             while fns.len() <= id {
                 fns.push(stub(""));
             }
@@ -369,5 +373,19 @@ impl Concrete<'_> {
         }).collect();
         self.types[id].variants = variants;
         id
+    }
+}
+
+/// Whether `t` uses type parameter `index`.
+pub(crate) fn mentions(t: &Ty, index: usize) -> bool {
+    match t {
+        Ty::Param(p) => p.index == index,
+        Ty::Array(x) | Ty::Opt(x) => mentions(x, index),
+        Ty::Map(k, v) => mentions(k, index) || mentions(v, index),
+        Ty::Tuple(ts) | Ty::Errs(ts) => ts.iter().any(|t| mentions(t, index)),
+        Ty::Fn(ps, r) => ps.iter().any(|t| mentions(t, index)) || mentions(r, index),
+        Ty::Fail(ok, es) => mentions(ok, index) || es.iter().any(|t| mentions(t, index)),
+        Ty::Record(r) | Ty::Sum(r) => r.args.iter().any(|t| mentions(t, index)),
+        _ => false,
     }
 }
