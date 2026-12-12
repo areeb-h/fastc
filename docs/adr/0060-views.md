@@ -158,7 +158,8 @@ then check that every role named exists and that a route's guard
 provides the identity a view needs. Nothing here depends on that ADR:
 it adds an option to the clause, not a new kind of type.
 
-That ADR should also weigh, as proposals rather than decisions:
+[ADR 0061](0061-authorization.md) is that ADR (proposed). It was to
+weigh, as proposals rather than decisions:
 permissions rather than roles alone (`visible: [risk_score:
 can(ReadRisk)]`), so ownership, tenant and attribute rules are ordinary
 functions of the identity and the value; the same for input views
