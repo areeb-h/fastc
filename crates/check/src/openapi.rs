@@ -3,6 +3,7 @@
 //! types it takes and sends, with their `json(…)` options. std.http's
 //! `openapi` puts them under the paths the table serves them at.
 use super::*;
+use crate::builtins::KnownType;
 use crate::generic::subst;
 use crate::route::{Returns, Source};
 
@@ -71,7 +72,7 @@ impl Checker<'_> {
         if checked {
             responses.insert(responses.len().min(1), problem("400", "Bad Request"));
         }
-        let auth = self.http_type_named("AuthError");
+        let auth = self.known_ty(KnownType::AuthError);
         if self.sigs[h].errs.iter().flatten().any(|e| Some(e) == auth.as_ref()) {
             responses.extend([problem("401", "Unauthorized"), problem("403", "Forbidden")]);
         } else if refuses_fields {

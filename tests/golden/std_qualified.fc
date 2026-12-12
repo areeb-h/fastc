@@ -1,0 +1,23 @@
+# std reached through its module names: a route made with `http.get` is
+# checked against its handler, and a function of this module named like a
+# std one is an ordinary function (ADR 0062 section 4).
+import std.http
+import std.json
+
+type Todo(id: int, title: str)
+
+fn show(_s: int, id: int) -> Todo = Todo(id:, title: "t{id}")
+
+fn routes() -> [http.Route[int, json.JsonError]] = [http.get("/todos/{id}", show)]
+
+fn get(path: str, n: int) -> int = path.byte_count() + n
+
+fn encode(n: int) -> int = n * 2
+
+fn main() {
+    res = http.handle(routes(), 1, e => http.problem(500, e.message), http.Request(method: "GET", path: "/todos/7", query: "", headers: [], body: []))
+    print(res.status, res.body.to_str() catch "?")
+    write: fn(Todo) -> str fails json.JsonError = t => json.encode(t)
+    print(write(Todo(id: 1, title: "a")) catch "?")
+    print(get("/x", 40), encode(21))
+}

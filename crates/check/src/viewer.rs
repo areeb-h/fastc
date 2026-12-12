@@ -6,6 +6,7 @@
 //! A type whose fields have `writable:` rules (section 5) is decoded the
 //! same way, `decode(text, viewer: v)`.
 use super::*;
+use crate::builtins::Known;
 use crate::args::Args;
 
 /// A field with a rule, found in a type being sent.
@@ -16,10 +17,11 @@ pub(crate) struct Ruled {
     pub viewer: Ty,
 }
 
-/// The functions writing and reading JSON, and the copies taking a viewer
-/// that `viewer:` calls instead: (module is std.http, name, copy).
-const WRITERS: [(bool, &str, &str); 5] = [(false, "encode", "encode_for"), (false, "encode_only", "encode_only_for"), (false, "json_keys", "json_keys_for"),
-    (true, "json", "json_for"), (false, "decode", "decode_for")];
+/// The functions writing JSON, and the copies taking a viewer that
+/// `viewer:` calls instead; then reading it.
+const WRITERS: [(Known, Known); 4] = [(Known::Encode, Known::EncodeFor), (Known::EncodeOnly, Known::EncodeOnlyFor), (Known::JsonKeys, Known::JsonKeysFor),
+    (Known::Json, Known::JsonFor)];
+const READER: (Known, Known) = (Known::Decode, Known::DecodeFor);
 
 /// Which of a type's rules a call asks.
 #[derive(Clone, Copy, PartialEq)]
@@ -29,29 +31,14 @@ enum Rules {
 }
 
 impl Checker<'_> {
-    fn writer_fn(&self, http: bool, name: &str) -> Option<usize> {
-        let module = if http { self.http_module } else { self.json_module }?;
-        self.module_fns.get(module)?.get(name).copied()
-    }
-
-    /// Whether `idx` is the module's function `name`, or shares its name.
-    fn is_writer(&self, idx: usize, http: bool, name: &str) -> bool {
-        let Some(found) = self.writer_fn(http, name) else { return false };
-        found == idx || self.overloads.get(&found).is_some_and(|all| all.contains(&idx))
-    }
-
     /// The copy taking a viewer that a call to `idx` naming `viewer:`
     /// goes to.
     pub(crate) fn viewer_copy(&self, idx: usize, given: &Args) -> Option<usize> {
         if !given.named.iter().any(|n| n.label == "viewer") {
             return None;
         }
-        let &(http, _, copy) = WRITERS.iter().find(|(http, name, _)| self.is_writer(idx, *http, name))?;
-        // std.http's `json(status, value)`, not `r.json()`, which reads.
-        if http && self.sigs[idx].params.first().is_none_or(|p| p.1 != Ty::Int) {
-            return None;
-        }
-        self.writer_fn(http, copy)
+        let &(_, copy) = WRITERS.iter().chain([&READER]).find(|(plain, _)| self.is_known(idx, *plain))?;
+        self.known(copy)
     }
 
     /// A call writing JSON for `binding`'s first type: refused when the
@@ -60,9 +47,8 @@ impl Checker<'_> {
     pub(crate) fn check_viewer(&mut self, idx: usize, binding: &[Option<Ty>], span: Span) {
         let Some(Some(t)) = binding.first() else { return };
         self.check_reader(idx, t, binding.get(1).cloned().flatten(), span);
-        let plain = ["encode", "json_text", "encode_only"].iter().any(|n| self.is_writer(idx, false, n))
-            || (self.is_writer(idx, true, "json") && self.sigs[idx].params.first().is_some_and(|p| p.1 == Ty::Int));
-        let seen = WRITERS[..4].iter().any(|(http, _, copy)| self.writer_fn(*http, copy) == Some(idx));
+        let plain = [Known::Encode, Known::JsonText, Known::EncodeOnly, Known::Json].iter().any(|&k| self.is_known(idx, k));
+        let seen = WRITERS.iter().any(|&(_, copy)| self.is_known(idx, copy));
         if !plain && !seen {
             return;
         }
@@ -88,8 +74,8 @@ impl Checker<'_> {
     /// a type it holds has them, since they are checked on a body's own
     /// fields.
     fn check_reader(&mut self, idx: usize, t: &Ty, viewer: Option<Ty>, span: Span) {
-        let plain = self.is_writer(idx, false, "decode") || (self.is_writer(idx, true, "json") && self.sigs[idx].params.first().is_some_and(|p| p.1 != Ty::Int));
-        let seen = self.writer_fn(false, "decode_for") == Some(idx);
+        let plain = self.is_known(idx, READER.0) || self.is_known(idx, Known::ReadJson);
+        let seen = self.is_known(idx, READER.1);
         if !plain && !seen {
             return;
         }

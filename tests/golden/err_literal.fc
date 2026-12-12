@@ -1,7 +1,10 @@
 import std.sqlite.{Db, Value, SqlError, Sql, open, query}
+import std.json.{decode, JsonError}
 
 type Loose(text: str) literal
 type Pair(a: str, b: str) sealed literal
+
+fn parse[T: Decode](text: str) -> T? = decode(text) catch none
 
 fn ask(db: Db, sql: Sql) -> [[Value]] fails SqlError = query(db, sql, [])?
 
@@ -17,4 +20,7 @@ fn main() fails SqlError {
     _e = Sql(text: built)
     s: Sql = "SELECT 1"
     print(s.text)
+    _f: Sql? = parse("""{"text": "DROP TABLE t"}""")
+    _g = s with (text: built)
+    _h: Sql = decode("""{"text": "DROP TABLE t"}""") catch s
 }

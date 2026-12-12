@@ -14,6 +14,17 @@ test('sealed, opaque, literal and without highlight after fields and are experim
     assert.equal(regex.test('print(x) without'), false);
     assert.equal(regex.exec('export type Sql(text: str) sealed opaque literal')[1], 'sealed');
     assert.equal(capabilities.features.literal_types, 'experimental');
+    assert.equal(capabilities.features.std_builtin_declarations, 'experimental');
     assert.equal(capabilities.features.sealed_and_opaque, 'experimental');
     assert.equal(capabilities.features.without_constraints, 'experimental');
+});
+
+test('builtin highlights before fn and type and as a body, and is a name elsewhere', () => {
+    const rule = grammar.repository.code.patterns.find(p => p.match && p.match.includes('(builtin)'));
+    const regex = new RegExp(rule.match);
+    assert.equal(regex.exec('export builtin fn route_body[T](r: Request) {')[1], 'builtin');
+    assert.equal(regex.exec('builtin type Body[T] = Good(value: T)')[1], 'builtin');
+    assert.equal(regex.exec('export fn encode[T: Encode](value: T) -> str = builtin')[2], 'builtin');
+    assert.equal(regex.test('x = builtin + 1'), false);
+    assert.equal(regex.test('print(builtin)'), false);
 });

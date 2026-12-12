@@ -218,6 +218,17 @@ impl Parser {
                 Tok::Ident(n) if n == "export" => {
                     let start = self.bump().span;
                     match self.peek() {
+                        _ if self.at_builtin_decl() => match self.builtin_decl() {
+                            Ok(Ok(f)) => {
+                                modules.exports.push(ExportDecl { kind: DefinitionKind::Function, name: f.name.clone(), span: start.to(f.span) });
+                                fns.push(f);
+                            }
+                            Ok(Err(t)) => {
+                                modules.exports.push(ExportDecl { kind: DefinitionKind::Type, name: t.name.clone(), span: start.to(t.span) });
+                                types.push(t);
+                            }
+                            Err(()) => self.synchronize_top(),
+                        },
                         _ if self.at_function_decl() => match self.fn_decl() {
                             Ok(f) => {
                                 modules.exports.push(ExportDecl { kind: DefinitionKind::Function,
@@ -253,6 +264,11 @@ impl Parser {
                         }
                     }
                 }
+                _ if self.at_builtin_decl() => match self.builtin_decl() {
+                    Ok(Ok(f)) => fns.push(f),
+                    Ok(Err(t)) => types.push(t),
+                    Err(()) => self.synchronize_top(),
+                },
                 _ if self.at_function_decl() => match self.fn_decl() {
                     Ok(f) => fns.push(f),
                     Err(()) => self.synchronize_top(),
@@ -344,7 +360,7 @@ impl Parser {
             fns.push(InterfaceFn { name: fname, span: fstart.to(self.prev_span()), params, ret, fails });
         }
         let end = self.expect_sym(Sym::RBrace, "to close the interface")?;
-        Ok(TypeDecl { name, name_span, generics: Vec::new(), body: TypeBody::Interface(fns), json: Vec::new(), access: Access::default(), span: start.to(end) })
+        Ok(TypeDecl { name, name_span, generics: Vec::new(), body: TypeBody::Interface(fns), json: Vec::new(), access: Access::default(), builtin: None, span: start.to(end) })
     }
 
     fn at_function_decl(&self) -> bool {
@@ -385,9 +401,16 @@ impl Parser {
             self.pos = saved;
             None
         };
+        let mut builtin = None;
         let body = if self.eat_sym(Sym::Eq) {
             self.skip_newlines();
-            FnBody::Expr(self.expr()?)
+            if matches!(self.peek(), Tok::Ident(w) if w == "builtin") && matches!(self.peek_at(1), Tok::Newline | Tok::Eof) {
+                let span = self.bump().span;
+                builtin = Some(BuiltinMark::Compiler(span));
+                FnBody::Builtin(span)
+            } else {
+                FnBody::Expr(self.expr()?)
+            }
         } else if self.is_sym(Sym::LBrace) {
             FnBody::Block(self.block()?)
         } else {
@@ -395,7 +418,30 @@ impl Parser {
             let found = Self::describe(self.peek());
             return self.error(span, format!("expected `{{` or `=` to start the body of `{name}`, found {found}"), "");
         };
-        Ok(FnDecl { synchronous, asynchronous, name, name_span, generics, params, ret, fails, body, span: start.to(self.prev_span()) })
+        Ok(FnDecl { synchronous, asynchronous, name, name_span, generics, params, ret, fails, body, builtin, span: start.to(self.prev_span()) })
+    }
+
+    /// Whether `builtin` starts a declaration here: `builtin fn` or
+    /// `builtin type` (ADR 0062 section 4); it's a name anywhere else.
+    fn at_builtin_decl(&self) -> bool {
+        matches!(self.peek(), Tok::Ident(w) if w == "builtin")
+            && (matches!(self.peek_at(1), Tok::Kw(Kw::Fn | Kw::Type)) || matches!(self.peek_at(1), Tok::Ident(n) if n == "sync" || n == "async"))
+    }
+
+    /// A declaration after `builtin`: the function or type it marks.
+    fn builtin_decl(&mut self) -> PResult<Result<FnDecl, TypeDecl>> {
+        let span = self.bump().span;
+        if self.is_kw(Kw::Type) {
+            let mut t = self.type_decl()?;
+            t.builtin = Some(span);
+            return Ok(Err(t));
+        }
+        let mut f = self.fn_decl()?;
+        if let Some(BuiltinMark::Compiler(at)) = f.builtin {
+            return self.error(at, "`builtin fn` has a body written in fastc", "write `fn f(…) = builtin` for one the compiler writes, without the prefix");
+        }
+        f.builtin = Some(BuiltinMark::Known(span));
+        Ok(Ok(f))
     }
 
     /// `[T, U: Ordered + Show]` after a declaration's name, or nothing.
@@ -494,7 +540,7 @@ impl Parser {
         self.expect_sym(Sym::RParen, "to close the field list")?;
         let access = self.access()?;
         let json = self.json_clause()?;
-        Ok(TypeDecl { name, name_span, generics, body: TypeBody::Record(fields), json, access, span: start.to(self.prev_span()) })
+        Ok(TypeDecl { name, name_span, generics, body: TypeBody::Record(fields), json, access, builtin: None, span: start.to(self.prev_span()) })
     }
 
     /// `sealed`, `opaque`, `literal` and `without(…)` after a type's fields or
@@ -636,7 +682,7 @@ impl Parser {
         }
         let access = self.access()?;
         let json = self.json_clause()?;
-        Ok(TypeDecl { name, name_span, generics, body: TypeBody::Sum(variants), json, access, span: start.to(self.prev_span()) })
+        Ok(TypeDecl { name, name_span, generics, body: TypeBody::Sum(variants), json, access, builtin: None, span: start.to(self.prev_span()) })
     }
 
     /// A type, or a set of errors as one: `SqlError | AuthError`, where a
@@ -819,4 +865,16 @@ fn sealed_and_opaque_follow_a_records_fields() {
     assert_eq!(names(0), Some(vec!["Encode".to_string(), "Eq".to_string()]));
     assert_eq!(names(1), Some(vec!["Hash".to_string()]));
     assert_eq!(program.types[0].json.len(), 1);
+}
+
+#[test]
+fn builtin_marks_a_function_or_type_and_is_a_name_elsewhere() {
+    let (program, _, errors) = parse_module("export builtin fn known(x: int) -> int = x\nexport fn written[T](v: T) -> str = builtin\nexport builtin type Known(x: int)\nfn f(builtin: int) -> int = builtin * 2\n");
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(matches!(program.fns[0].builtin, Some(BuiltinMark::Known(_))));
+    assert!(matches!(program.fns[1].builtin, Some(BuiltinMark::Compiler(_))) && matches!(program.fns[1].body, FnBody::Builtin(_)));
+    assert!(program.types[0].builtin.is_some());
+    assert!(program.fns[2].builtin.is_none() && matches!(program.fns[2].body, FnBody::Expr(_)));
+    let (_, errors) = parse("builtin fn twice() -> int = builtin\n");
+    assert_eq!(errors[0].message, "`builtin fn` has a body written in fastc");
 }

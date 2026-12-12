@@ -4,11 +4,8 @@
 //! rest of routing is ordinary `std.http` code.
 
 use super::*;
+use crate::builtins::{Known, KnownType};
 use crate::args::Args;
-
-/// `std.http`'s functions that make a route, and the method of each.
-const ROUTE_FUNCTIONS: [(&str, &str); 7] =
-    [("get", "GET"), ("post", "POST"), ("put", "PUT"), ("patch", "PATCH"), ("delete", "DELETE"), ("query", "QUERY"), ("files", "GET")];
 
 /// Where a handler's parameter comes from.
 pub(crate) enum Source {
@@ -52,17 +49,15 @@ pub(crate) enum Returns {
 impl Checker<'_> {
     /// The method `get`, `post`, … stand for, when function `idx` is
     /// `std.http`'s.
-    pub(crate) fn route_method(&self, idx: usize, name: &str) -> Option<&'static str> {
-        let http = self.module_fns.get(self.http_module?)?;
-        let &(_, method) = ROUTE_FUNCTIONS.iter().find(|(n, _)| *n == name)?;
-        (http.get(name) == Some(&idx)).then_some(method)
+    pub(crate) fn route_method(&self, idx: usize) -> Option<&'static str> {
+        self.known_as(idx).and_then(crate::builtins::method)
     }
 
     /// `get(pattern, handler)`: the handler checked against the pattern,
     /// and the route made by `std.http`'s `route_value` or `route_unit`.
-    pub(crate) fn route_call(&mut self, cx: &mut FnCx, method: &str, name: &str, given: &Args, span: Span) -> (HExprKind, Ty) {
+    pub(crate) fn route_call(&mut self, cx: &mut FnCx, idx: usize, method: &str, name: &str, given: &Args, span: Span) -> (HExprKind, Ty) {
         let err = (HExprKind::Int(0), Ty::Error);
-        if name == "files" {
+        if self.is_known(idx, Known::Files) {
             return self.files_call(cx, given, span);
         }
         let [pat, handler] = given.positional.as_slice() else {
@@ -78,7 +73,7 @@ impl Checker<'_> {
         let Some(sources) = self.route_sources(h, &hname, method, &pattern, &params, handler.span) else { return err };
         let returns = match &self.sigs[h].ret.clone() {
             Ty::Unit => Returns::Nothing,
-            t if self.http_type(t, "Response") => Returns::Response,
+            t if self.is_known_type(t, KnownType::Response) => Returns::Response,
             t if self.missing_bounds(t, bound::ENCODE).is_none() => Returns::Data,
             t if self.gives_up(t, bound::ENCODE).is_some() => {
                 self.err(handler.span, format!("`{hname}` returns {}, which isn't sent as JSON here", t.name()), self.missing_help(t, bound::ENCODE));
@@ -99,7 +94,7 @@ impl Checker<'_> {
             }
         }
         let body = sources.iter().any(|s| matches!(s, Source::Body | Source::RawBody));
-        let auth = self.http_type_named("AuthError");
+        let auth = self.known_ty(KnownType::AuthError);
         let refuses = self.sigs[h].errs.iter().flatten().any(|e| Some(e) == auth.as_ref());
         let unit = returns == Returns::Nothing && !body && !refuses;
         let (scheme, _) = self.scheme_of(h, &sources);
@@ -110,8 +105,8 @@ impl Checker<'_> {
         let lit = |s: &str| Expr { kind: ExprKind::Str(vec![StrPart::Lit(s.to_string())]), span };
         let op = self.operation(h, &hname, &plan.sources, &plan.returns);
         let (m, p, sp, doc, schemas) = (lit(method), lit(&pattern), lit(&specs), lit(&op.doc), lit(&op.schemas));
-        let make = if unit { "route_unit" } else { "route_value" };
-        let Some(&idx) = self.http_fn(make) else { return err };
+        let (make, known) = if unit { ("route_unit", Known::RouteUnit) } else { ("route_value", Known::RouteValue) };
+        let Some(idx) = self.known(known) else { return err };
         let args = Args { positional: vec![&m, &p, &sp, &doc, &schemas], named: Vec::new(), expected: given.expected.clone() };
         self.call_resolved(cx, idx, make, Some(adapter), &args, span)
     }
@@ -129,7 +124,7 @@ impl Checker<'_> {
             self.err(span, format!("`{prefix}` isn't a path for `files`"), "it starts with `/` and has no parameters, like `/static`");
             return err;
         }
-        let Some(Ty::Record(r)) = given.expected.as_ref().filter(|t| self.http_type(t, "Route")) else {
+        let Some(Ty::Record(r)) = given.expected.as_ref().filter(|t| self.is_known_type(t, KnownType::Route)) else {
             self.err(span, "the table holding `files` needs a type", "like `-> [Route[Db, SqlError]]`");
             return err;
         };
@@ -144,22 +139,21 @@ impl Checker<'_> {
                 id
             }).collect();
         let first = HExpr { kind: HExprKind::Int(0), ty: Ty::Int };
-        let rest = self.http_call("route_path", vec![HExpr { kind: HExprKind::Local(ids[2]), ty: words.clone() }, first], Ty::Str);
-        let response = self.sigs.get(*self.http_fn("file_under").unwrap_or(&0)).map(|s| s.ret.clone()).unwrap_or(Ty::Error);
-        let body = self.http_call("file_under", vec![HExpr { kind: HExprKind::Str(dir.clone()), ty: Ty::Str }, rest], response.clone());
+        let rest = self.known_call(Known::RoutePath, vec![HExpr { kind: HExprKind::Local(ids[2]), ty: words.clone() }, first], Ty::Str);
+        let response = self.known(Known::FileUnder).map(|i| self.sigs[i].ret.clone()).unwrap_or(Ty::Error);
+        let body = self.known_call(Known::FileUnder, vec![HExpr { kind: HExprKind::Str(dir.clone()), ty: Ty::Str }, rest], response.clone());
         self.pop_scope(cx);
         let ty = Ty::Fn(vec![state, request, words], Box::new(Ty::Fail(Box::new(response), errs)));
         let adapter = HExpr { kind: HExprKind::MakeFn(Box::new(HLambda { params: ids, body }), FnSite { span, module: self.current_module }), ty };
         let lit = |s: String| Expr { kind: ExprKind::Str(vec![StrPart::Lit(s)]), span };
         let (m, p, sp) = (lit("GET".into()), lit(format!("{}/*", prefix.trim_end_matches('/'))), lit(String::new()));
-        let Some(&idx) = self.http_fn("route_value") else { return err };
+        let Some(idx) = self.known(Known::RouteValue) else { return err };
         let args = Args { positional: vec![&m, &p, &sp], named: Vec::new(), expected: given.expected.clone() };
         self.call_resolved(cx, idx, "route_value", Some(adapter), &args, span)
     }
 
     pub(crate) fn request_ty(&mut self, span: Span) -> Ty {
-        self.http_module.and_then(|m| (0..self.type_names.len()).find(|&id| self.type_names[id] == "Request" && self.type_modules[id] == m))
-            .map(|id| self.bare_user_ty(id, span)).unwrap_or(Ty::Error)
+        self.known_type(KnownType::Request).map(|id| self.bare_user_ty(id, span)).unwrap_or(Ty::Error)
     }
 
     /// What browsers refuse, checked when written out: a `__Host-` cookie
@@ -168,7 +162,7 @@ impl Checker<'_> {
     pub(crate) fn check_http_literals(&mut self, idx: usize, given: &Args, span: Span) {
         let named = |label: &str| given.named.iter().find(|a| a.label == label).map(|a| a.value);
         let is = |e: Option<&Expr>, v: bool| matches!(e.map(|e| &e.kind), Some(ExprKind::Bool(b)) if *b == v);
-        if self.http_fn("cookie") == Some(&idx) {
+        if self.is_known(idx, Known::Cookie) {
             let name = given.positional.first().and_then(|e| literal(e)).unwrap_or_default();
             if name.starts_with("__Host-") {
                 let path = named("path").and_then(literal);
@@ -181,7 +175,7 @@ impl Checker<'_> {
                 self.err(span, "a partitioned cookie must be `secure`", "browsers ignore it otherwise: remove `secure: false`");
             }
         }
-        if self.http_fn("cors") == Some(&idx) {
+        if self.is_known(idx, Known::Cors) {
             let origins = named("origins").or(given.positional.first().copied());
             let Some(ExprKind::Array(items)) = origins.map(|e| &e.kind) else {
                 self.err(span, "`cors` origins are written out", "like `origins: [\"https://app.example\"]`");
@@ -200,15 +194,6 @@ impl Checker<'_> {
                 self.err(span, "browsers refuse `\"*\"` with credentials", "list the origins: `origins: [\"https://app.example\"]`");
             }
         }
-    }
-
-    pub(crate) fn http_fn(&self, name: &str) -> Option<&usize> {
-        self.module_fns.get(self.http_module?)?.get(name)
-    }
-
-    /// Whether `t` is `std.http`'s type `name`.
-    pub(crate) fn http_type(&self, t: &Ty, name: &str) -> bool {
-        matches!(t, Ty::Record(r) if self.type_names[r.id] == name && Some(self.type_modules[r.id]) == self.http_module)
     }
 
     /// A pattern written as a string, `"/tasks/{id}"`: its holes are the
@@ -287,9 +272,9 @@ impl Checker<'_> {
                     ok = false;
                 }
                 Source::Path(i)
-            } else if self.http_type(inner, "Bearer") {
+            } else if self.is_known_type(inner, KnownType::Bearer) {
                 Source::Bearer
-            } else if self.http_type(inner, "Header") {
+            } else if self.is_known_type(inner, KnownType::Header) {
                 let header = pname.replace('_', "-");
                 if headers.contains(&header) {
                     self.err(span, format!("two of `{hname}`'s parameters read the header `{header}`"), "read it once");
@@ -297,9 +282,9 @@ impl Checker<'_> {
                 }
                 headers.push(header.clone());
                 Source::Header(header)
-            } else if self.http_type(inner, "Cookie") {
+            } else if self.is_known_type(inner, KnownType::Cookie) {
                 Source::Cookie
-            } else if self.http_type(pty, "Request") {
+            } else if self.is_known_type(pty, KnownType::Request) {
                 Source::Raw
             } else if pname == "body" && (*pty == Ty::Str || *pty == Ty::Array(Box::new(Ty::Fixed(Fixed::Byte)))) {
                 self.body_allowed(method, hname, pname, k == last, span, &mut ok);
@@ -354,11 +339,11 @@ impl Checker<'_> {
     /// route's type is expected, which must include the handler's.
     fn route_errors(&mut self, h: usize, hname: &str, expected: Option<&Ty>, span: Span) -> Option<Vec<Ty>> {
         // An `AuthError` is answered where it's raised, so tables don't list it.
-        let auth = self.http_type_named("AuthError");
+        let auth = self.known_ty(KnownType::AuthError);
         let all = self.sigs[h].errs.clone().unwrap_or_default();
         let own: Vec<Ty> = all.iter().filter(|e| Some(*e) != auth.as_ref()).cloned().collect();
         let state = self.sigs[h].params[0].1.clone();
-        let Some(Ty::Record(r)) = expected.filter(|t| self.http_type(t, "Route")) else {
+        let Some(Ty::Record(r)) = expected.filter(|t| self.is_known_type(t, KnownType::Route)) else {
             if own.is_empty() {
                 let why = if all.is_empty() { "can't fail" } else { "fails only with `AuthError`, answered with 401 or 403" };
                 self.err(span, format!("`{hname}` {why}, so its route's errors aren't known"), "give the table a type, like `-> [Route[Db, SqlError]]`");
@@ -436,13 +421,13 @@ impl Checker<'_> {
             let arg = match source {
                 Source::State => local(s, &params[0].1),
                 Source::Raw => local(r, &request),
-                Source::RawBody if *pty != Ty::Str => self.http_call("route_bytes", vec![local(r, &request)], pty.clone()),
+                Source::RawBody if *pty != Ty::Str => self.known_call(Known::RouteBytes, vec![local(r, &request)], pty.clone()),
                 Source::Body | Source::RawBody => {
                     let read_ty = self.body_ty(pty);
                     let read = if matches!(source, Source::RawBody) {
-                        self.http_call("route_text", vec![local(r, &request)], read_ty)
+                        self.known_call(Known::RouteText, vec![local(r, &request)], read_ty)
                     } else {
-                        let idx = self.http_fn("route_body").copied().unwrap_or(0);
+                        let idx = self.known(Known::RouteBody).unwrap_or(0);
                         let state = params[0].1.clone();
                         let target = self.instances.id(self.sigs.len(), generic::Target::Fn(idx), vec![pty.clone(), state.clone()]);
                         HExpr { kind: HExprKind::Call(target, vec![local(r, &request), text(method), local(s, &state)]), ty: read_ty }
@@ -452,8 +437,8 @@ impl Checker<'_> {
                     local(v, pty)
                 }
                 Source::Path(i) => {
-                    let helper = if *pty == Ty::Int { "route_path_int" } else { "route_path" };
-                    self.http_call(helper, vec![local(ps, &words), HExpr { kind: HExprKind::Int(*i as i64), ty: Ty::Int }], pty.clone())
+                    let helper = if *pty == Ty::Int { Known::RoutePathInt } else { Known::RoutePath };
+                    self.known_call(helper, vec![local(ps, &words), HExpr { kind: HExprKind::Int(*i as i64), ty: Ty::Int }], pty.clone())
                 }
                 Source::Query | Source::Header(_) | Source::Cookie | Source::Bearer => {
                     let key = match source {
@@ -464,20 +449,20 @@ impl Checker<'_> {
                     let read = vec![local(r, &request), text(&key)];
                     let inner = match pty { Ty::Opt(t) => (**t).clone(), t => t.clone() };
                     let helper = match (source, &inner) {
-                        (Source::Header(_), _) => "route_header",
-                        (Source::Cookie, _) => "route_cookie",
-                        (Source::Bearer, _) => "route_bearer",
-                        (_, Ty::Array(t)) if **t == Ty::Int => "route_query_ints",
-                        (_, Ty::Array(_)) => "route_queries",
-                        (_, Ty::Int) => "route_query_int",
-                        (_, Ty::Float) => "route_query_float",
-                        (_, Ty::Bool) => "route_query_bool",
-                        _ => "route_query",
+                        (Source::Header(_), _) => Known::RouteHeader,
+                        (Source::Cookie, _) => Known::RouteCookie,
+                        (Source::Bearer, _) => Known::RouteBearer,
+                        (_, Ty::Array(t)) if **t == Ty::Int => Known::RouteQueryInts,
+                        (_, Ty::Array(_)) => Known::RouteQueries,
+                        (_, Ty::Int) => Known::RouteQueryInt,
+                        (_, Ty::Float) => Known::RouteQueryFloat,
+                        (_, Ty::Bool) => Known::RouteQueryBool,
+                        _ => Known::RouteQuery,
                     };
                     if matches!(inner, Ty::Array(_)) {
-                        self.http_call(helper, read, pty.clone())
+                        self.known_call(helper, read, pty.clone())
                     } else {
-                        let found = self.http_call(helper, read, Ty::Opt(Box::new(inner.clone())));
+                        let found = self.known_call(helper, read, Ty::Opt(Box::new(inner.clone())));
                         let fallback = match (pty, self.param_defaults.get(&(h, j))) {
                             (Ty::Opt(_), _) => None,
                             (_, Some(&d)) => Some(HExpr { kind: HExprKind::Call(d, Vec::new()), ty: pty.clone() }),
@@ -493,10 +478,10 @@ impl Checker<'_> {
             };
             args.push(arg);
         }
-        let auth = self.http_type_named("AuthError");
+        let auth = self.known_ty(KnownType::AuthError);
         let refuses = self.sigs[h].errs.iter().flatten().any(|e| Some(e) == auth.as_ref());
         let call = self.denial(cx, HExpr { kind: HExprKind::Call(h, args), ty: self.call_ty(h) }, scheme, span);
-        let response = self.http_type_named("Response").unwrap_or(Ty::Error);
+        let response = self.known_ty(KnownType::Response).unwrap_or(Ty::Error);
         let answer = match returns {
             Returns::Response => call,
             Returns::Itself => {
@@ -505,7 +490,7 @@ impl Checker<'_> {
                     Ty::Fn(ps, ret) => (ps[0].clone(), match &**ret { Ty::Fail(_, es) => generic::error_set(es.clone()), _ => Ty::Error }),
                     _ => (Ty::Error, Ty::Error),
                 };
-                let idx = self.http_fn("route_pass").copied().unwrap_or(0);
+                let idx = self.known(Known::RoutePass).unwrap_or(0);
                 let target = self.instances.id(self.sigs.len(), generic::Target::Fn(idx), vec![state, errs]);
                 let args = vec![local(n, &nty), local(rules, &rty), call, local(r, &request), local(ps, &words)];
                 let ty = match &nty { Ty::Fn(_, ret) => (**ret).clone(), _ => Ty::Error };
@@ -513,13 +498,13 @@ impl Checker<'_> {
             }
             // A view with field rules is sent with the state as its viewer.
             Returns::Data if !self.ruled_fields(&call.ty).is_empty() => {
-                let idx = self.http_fn("route_json_for").copied().unwrap_or(0);
+                let idx = self.known(Known::RouteJsonFor).unwrap_or(0);
                 let state = params[0].1.clone();
                 let target = self.instances.id(self.sigs.len(), generic::Target::Fn(idx), vec![call.ty.clone(), state.clone()]);
                 HExpr { kind: HExprKind::Call(target, vec![call, local(s, &state)]), ty: response.clone() }
             }
             Returns::Data => {
-                let idx = self.http_fn("route_json").copied().unwrap_or(0);
+                let idx = self.known(Known::RouteJson).unwrap_or(0);
                 let target = self.instances.id(self.sigs.len(), generic::Target::Fn(idx), vec![call.ty.clone()]);
                 HExpr { kind: HExprKind::Call(target, vec![call]), ty: response.clone() }
             }
@@ -527,7 +512,7 @@ impl Checker<'_> {
             // response, so nothing is 204 here.
             Returns::Nothing if body.is_some() || refuses => {
                 let done = own(self, cx, "route_done", Ty::Unit);
-                let finish = self.http_call("route_done", vec![], response.clone());
+                let finish = self.known_call(Known::RouteDone, vec![], response.clone());
                 HExpr { kind: HExprKind::Inline { binds: vec![(done, call)], body: Box::new(finish) }, ty: response.clone() }
             }
             Returns::Nothing => call,
@@ -561,27 +546,7 @@ impl Checker<'_> {
 
     /// `std.http`'s `Body[T]`, what a body is read into.
     fn body_ty(&self, t: &Ty) -> Ty {
-        let id = self.http_module.and_then(|m| (0..self.type_names.len()).find(|&id| self.type_names[id] == "Body" && self.type_modules[id] == m));
-        id.map(|id| self.user_ty_with(id, vec![t.clone()])).unwrap_or(Ty::Error)
-    }
-
-    /// `std.http`'s type `name`, without type arguments.
-    pub(crate) fn http_type_named(&self, name: &str) -> Option<Ty> {
-        let m = self.http_module?;
-        (0..self.type_names.len()).find(|&id| self.type_names[id] == name && self.type_modules[id] == m).map(|id| self.user_ty(id))
-    }
-
-    /// `std.http`'s generic type `name` with `args`.
-    pub(crate) fn http_ty_with(&self, name: &str, args: Vec<Ty>) -> Option<Ty> {
-        let m = self.http_module?;
-        (0..self.type_names.len()).find(|&id| self.type_names[id] == name && self.type_modules[id] == m).map(|id| self.user_ty_with(id, args))
-    }
-
-    pub(crate) fn http_call(&self, name: &str, args: Vec<HExpr>, ty: Ty) -> HExpr {
-        match self.http_fn(name) {
-            Some(&i) => HExpr { kind: HExprKind::Call(i, args), ty },
-            None => HExpr { kind: HExprKind::Int(0), ty: Ty::Error },
-        }
+        self.known_type(KnownType::Body).map(|id| self.user_ty_with(id, vec![t.clone()])).unwrap_or(Ty::Error)
     }
 
     /// A value of `t` standing in for one `route_check` made sure of.
@@ -591,9 +556,9 @@ impl Checker<'_> {
             Ty::Float => HExprKind::Float(0.0),
             Ty::Bool => HExprKind::Bool(false),
             Ty::Str => HExprKind::Str(String::new()),
-            t if self.http_type(t, "Cookie") => return self.http_call("route_no_cookie", Vec::new(), t.clone()),
-            t if self.http_type(t, "Bearer") => return self.http_call("route_no_bearer", Vec::new(), t.clone()),
-            t => return self.http_call("route_no_header", Vec::new(), t.clone()),
+            t if self.is_known_type(t, KnownType::Cookie) => return self.known_call(Known::RouteNoCookie, Vec::new(), t.clone()),
+            t if self.is_known_type(t, KnownType::Bearer) => return self.known_call(Known::RouteNoBearer, Vec::new(), t.clone()),
+            t => return self.known_call(Known::RouteNoHeader, Vec::new(), t.clone()),
         };
         HExpr { kind, ty: t.clone() }
     }

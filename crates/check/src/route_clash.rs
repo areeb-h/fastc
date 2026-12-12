@@ -6,6 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::*;
+use crate::builtins::{Known, KnownType};
 
 /// A route as a table holds it: its method and segments, and the call
 /// that made it.
@@ -17,16 +18,16 @@ struct Entry {
 }
 
 /// Each function's body as a table, when it is one.
-type Known = HashMap<usize, Option<Vec<Entry>>>;
+type Tables = HashMap<usize, Option<Vec<Entry>>>;
 
 impl Checker<'_> {
     /// Checks every table the program makes, each clash reported once
     /// however many tables hold it.
     pub(crate) fn check_route_tables(&mut self, fns: &[HFn]) {
-        if self.http_module.is_none() {
+        if self.known_type(KnownType::Route).is_none() {
             return;
         }
-        let mut known = Known::new();
+        let mut known = Tables::new();
         let mut reported = HashSet::new();
         for f in fns {
             let lets = lets_of(&f.body);
@@ -51,7 +52,7 @@ impl Checker<'_> {
     }
 
     fn route_ty(&self, t: &Ty) -> bool {
-        matches!(t, Ty::Record(r) if self.type_names[r.id] == "Route" && Some(self.type_modules[r.id]) == self.http_module)
+        self.is_known_type(t, KnownType::Route)
     }
 
     /// The function a call runs: a generic function's copy is its template.
@@ -62,13 +63,9 @@ impl Checker<'_> {
         }
     }
 
-    fn http_named(&self, idx: usize, name: &str) -> bool {
-        self.http_module.and_then(|m| self.module_fns.get(m)).and_then(|fs| fs.get(name)) == Some(&idx)
-    }
-
     /// The routes table expression `e` holds, its locals bound by `lets`. None when
     /// it isn't one.
-    fn table_of(&self, fns: &[HFn], lets: &HashMap<LocalId, HExpr>, e: &HExpr, known: &mut Known) -> Option<Vec<Entry>> {
+    fn table_of(&self, fns: &[HFn], lets: &HashMap<LocalId, HExpr>, e: &HExpr, known: &mut Tables) -> Option<Vec<Entry>> {
         match &e.kind {
             HExprKind::Array(items) => {
                 let mut all = Vec::new();
@@ -81,12 +78,12 @@ impl Checker<'_> {
             HExprKind::Inline { body, .. } => self.table_of(fns, lets, body, known),
             HExprKind::Call(idx, args) => {
                 let target = self.callee(*idx);
-                if self.http_named(target, "route_value") || self.http_named(target, "route_unit") {
+                if self.is_known(target, Known::RouteValue) || self.is_known(target, Known::RouteUnit) {
                     let (HExprKind::MakeFn(_, site), HExprKind::Str(method), HExprKind::Str(pattern)) =
                         (&args.first()?.kind, &args.get(1)?.kind, &args.get(2)?.kind) else { return None };
                     return Some(vec![Entry { method: method.clone(), segments: segments(pattern), site: *site }]);
                 }
-                if self.http_named(target, "mount") {
+                if self.is_known(target, Known::Mount) {
                     let HExprKind::Str(prefix) = &args.get(1)?.kind else { return None };
                     let mut entries = self.table_of(fns, lets, args.first()?, known)?;
                     for entry in &mut entries {
@@ -96,7 +93,7 @@ impl Checker<'_> {
                     }
                     return Some(entries);
                 }
-                if self.http_named(target, "through") || self.http_named(target, "flatten") {
+                if self.is_known(target, Known::Through) || self.is_known(target, Known::Flatten) {
                     return self.table_of(fns, lets, args.first()?, known);
                 }
                 self.function_table(fns, target, known)
@@ -106,7 +103,7 @@ impl Checker<'_> {
     }
 
     /// Function `g`'s body as a table: one returning a table expression.
-    fn function_table(&self, fns: &[HFn], g: usize, known: &mut Known) -> Option<Vec<Entry>> {
+    fn function_table(&self, fns: &[HFn], g: usize, known: &mut Tables) -> Option<Vec<Entry>> {
         if let Some(found) = known.get(&g) {
             return found.clone();
         }

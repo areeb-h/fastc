@@ -11,6 +11,14 @@ but nothing calls. Shims come before the runtime header in the generated
 C; one that needs the runtime includes `"fastc/rt.h"` itself (`http.c`,
 for the UTF-8 check `to_str` uses).
 
+A declaration the compiler knows is marked `builtin fn` or `builtin type`
+(written here, recognised there), or has the body `= builtin` (written
+by the compiler for each type), and is listed once in
+`crates/check/src/builtins.rs` with its parameter count ([ADR
+0062](../docs/adr/0062-foundations.md) section 4). Renaming, adding or
+removing a parameter of one changes the registry too; the unit test
+`the_registry_and_std_agree` fails until both agree.
+
 | Module | ADR | Status |
 |---|---|---|
 | `std.sqlite` | [0045](../docs/adr/0045-std-sqlite.md) | experimental; SQL is `Sql`, a `literal` type (ADR 0062), or `trusted(text, reason:)` |

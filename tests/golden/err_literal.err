@@ -8,3 +8,7 @@ help: Sql is text written in the source: write it here as a string literal, or u
 error: expected Sql, found str (argument 2 of `f`)
 error: Sql is sealed, so `Sql(…)` is written only in its own module
 error: Sql is opaque, so its fields are read only in its own module
+error: `parse` needs `T` to be Decode, and Sql isn't
+help: Sql is opaque, so only its own module converts it to or from JSON
+error: Sql is sealed, so `with` makes one only in its own module
+error: `decode` needs `T` to be Decode, and Sql isn't

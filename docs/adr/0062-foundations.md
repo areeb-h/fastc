@@ -1,6 +1,6 @@
 # ADR 0062: Foundations before libraries
 
-- **Status:** Accepted 2026-12-13, after review. Slices 1 to 3
+- **Status:** Accepted 2026-12-13, after review. Slices 1 to 4
   implemented (experimental).
 - **Date:** 2026-12-13
 
@@ -135,16 +135,39 @@ fn find(db: Db, sql: Sql) -> [[Value]] fails SqlError = db.query(sql, [])?    # 
 
 ### 4. Built-ins declared in std, and an API model the compiler builds
 
-- **Built-ins.** A std function the compiler writes or treats specially
-  is declared with the body `= builtin`, allowed only in std modules:
-  `export fn encode[T: Encode](value: T) -> str fails JsonError = builtin`.
-  One table in the compiler (`crates/check/src/builtins.rs`) maps each
-  to its operation by the declaration it resolved to, not by a name
-  compared at the call. A `builtin` the table lacks, or a table entry
-  without its `builtin`, fails the compiler's own tests. `WRITERS`,
-  `http_fn("…")`, the "written by the compiler" templates and the
-  name comparisons in `derive.rs` move to it; packages can't declare
-  built-ins.
+- **Built-ins** (amended 2026-12-13, before slice 4). Two forms, both
+  allowed only in std modules:
+
+  | Declaration | Implementation | The compiler |
+  |---|---|---|
+  | `fn f(…) { … }` | fastc | treats it as any function |
+  | `builtin fn f(…) { … }` | fastc | knows it: calls it from code it writes, or checks calls to it |
+  | `fn f(…) = builtin` | the compiler | writes it, per type |
+  | `extern … { fn f(…) }` | C | calls it |
+
+  ```fastc
+  export fn encode[T: Encode](value: T) -> str fails JsonError = builtin
+  builtin fn route_body[T: Data, V](r: Request, method: str, viewer: V) -> Body[T] { … }
+  export builtin type Response(status: int, headers: [(str, str)] = [], body: [byte] = [])
+  ```
+
+  The amendment: most of what the compiler recognises are std.http and
+  std.json helpers with real bodies that generated code calls, which
+  `= builtin` couldn't mark; and std.http's types (`Response`,
+  `Request`, `Route`, …) are recognised too, so `builtin` also prefixes
+  a type. A `builtin fn` compiles exactly as without the word.
+- **The registry.** `crates/check/src/builtins.rs` lists each known
+  declaration once: a typed identity (`Known::RouteBody`,
+  `KnownType::Response`), its std module and name, its parameter
+  count, and whether std or the compiler implements it. The checker
+  resolves marked declarations to identities once, after modules are
+  loaded, and checking, lowering, route analysis and the API model use
+  the identities. Refused: `builtin` outside std (a package can't
+  claim one, and a user function named `encode` is just a function), a
+  marked declaration the registry lacks, the wrong form or parameter
+  count, and a registry entry whose std module is loaded without it.
+  A unit test reads the embedded std and checks the registry against
+  it both ways. The registry exists only in the compiler.
 - **The API model.** From route tables it can follow (built from
   function calls and constant expressions, as `route_clash.rs` already
   reads them), the checker builds one model: routes, parameters and
@@ -231,6 +254,43 @@ rather than ask for lifetime annotations.
   `literal.fc`). The set-aside analysis is not revived.
 - An `Sql` is a one-field record: the generated C passes a struct where
   it passed a string, with no extra work at run time.
+
+## Slice 4 as implemented
+
+- The parser takes `builtin fn`, `builtin type` (after `export` when
+  exported) and `= builtin` alone as a body; `builtin` is a name
+  anywhere else, and `= builtin` alone on its line is always the mark.
+- `crates/check/src/builtins.rs`: `Known` (97 functions: std.json's
+  compiler-written conversions and the pieces they call, std.http's
+  route functions, readers, adapters and `json`), `KnownType` (std.http's
+  eight types), each entry's module, name, parameter count and
+  implementation. Overloads are told apart by parameter count:
+  std.http's `json(status, value, only)` is `Known::Json` and `r.json()`
+  is `Known::ReadJson`.
+- Resolution runs once, after modules are loaded. The checker's
+  `http_module` and `json_module`, `http_fn`, `http_type`,
+  `http_type_named`, `http_ty_with`, `http_call`, `route_clash`'s
+  `http_named`, `viewer.rs`'s name-keyed `WRITERS` and `is_writer`,
+  `ROUTE_FUNCTIONS`, and derive's name-keyed helper table are deleted;
+  no checker code finds a std declaration by name.
+- Found by the change: `http.get(…)` through the module name wasn't a
+  checked route, since the name test ran only on unqualified calls; the
+  identity is tested on both paths now (`tests/golden/std_qualified.fc`).
+- std.json's nine compiler-written functions are `= builtin`; their
+  placeholder bodies, which failed with "written by the compiler", are
+  gone, and a copy the compiler doesn't write panics saying so.
+- The generated C of the HTTP and JSON goldens is byte-identical to the
+  previous compiler's apart from source line numbers, which moved with
+  the shorter std.json.
+- Refused, with tests: `builtin` in a program or a local module
+  (`tests/golden/err_builtin.fc`, `modlib/claims.fc` claiming `encode`
+  and `Response`), `builtin fn … = builtin` (a parser test), and in
+  std a mark the registry lacks, the wrong form or count, or an entry
+  left unmarked, the last checked by `the_registry_and_std_agree`
+  against the embedded std. Executable caches are keyed by the
+  compiler's bytes, which hold std and the registry.
+- Not done: a generic function as a value (`write = json.encode`)
+  stays refused, as before; wrap it in a lambda.
 
 ## Order of implementation
 

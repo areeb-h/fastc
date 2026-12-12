@@ -34,9 +34,9 @@ extern "time.h" {
     fn fastc_http_content_type(path: cstr) -> cstr
 }
 
-export type Request(method: str, path: str, query: str, headers: [(str, str)], body: [byte])
+export builtin type Request(method: str, path: str, query: str, headers: [(str, str)], body: [byte])
 
-export type Response(status: int, headers: [(str, str)] = [], body: [byte] = [])
+export builtin type Response(status: int, headers: [(str, str)] = [], body: [byte] = [])
 
 # One request read from the front of the input, how many bytes it used;
 # more input needed; or the status to answer a broken request with.
@@ -56,7 +56,7 @@ export fn text(status: int, body: str) -> Response = Response(status: status, he
 # text already written. It fails only for a float with no JSON form, so
 # for a type without one it needs no `?`. `only` keeps the members it
 # names, each a key of the value's type or 400 (ADR 0060 section 7).
-export fn json[T: Encode](status: int, value: T, only: [str] = []) -> Response fails JsonError {
+export builtin fn json[T: Encode](status: int, value: T, only: [str] = []) -> Response fails JsonError {
     names = chosen(only)
     if let refused = unknown_key(names, json_keys(value)) {
         return refused
@@ -67,7 +67,7 @@ export fn json[T: Encode](status: int, value: T, only: [str] = []) -> Response f
 # `json(status, value, viewer: v)`: `value` as `viewer` may see it, for a
 # type whose fields have `visible:` rules (ADR 0061 section 4). A field
 # it can't see is one `only` can't name.
-fn json_for[T: Data, V](status: int, value: T, viewer: V, only: [str] = []) -> Response fails JsonError {
+builtin fn json_for[T: Data, V](status: int, value: T, viewer: V, only: [str] = []) -> Response fails JsonError {
     names = chosen(only)
     if let refused = unknown_key(names, json_keys(value, viewer: viewer)) {
         return refused
@@ -83,7 +83,7 @@ fn unknown_key(names: [str], keys: [str]) -> Response? =
 fn json_body(status: int, body: str) -> Response = Response(status: status, headers: [("content-type", "application/json")], body: body.bytes())
 
 # The body as JSON, decoded as the type it goes to: `input: NewTodo = r.json()?`.
-export fn json[T: Decode](r: Request) -> T fails JsonError {
+export builtin fn json[T: Decode](r: Request) -> T fails JsonError {
     text = r.body.to_str() catch fail JsonError(at: 0, message: "the body isn't UTF-8")
     decode(text)?
 }
@@ -366,55 +366,55 @@ fn pump(p: Poller, token: int, client: Client, readable: bool, budget: int, now:
 # against its handler and makes the route with `route_value`: a method,
 # the pattern's segments, what the handler reads from the request
 # (`specs`, checked before it runs), and an adapter calling it.
-export type Route[S, E](method: str, segments: [str], specs: str, run: fn(S, Request, [str]) -> Response fails E, doc: str = "", schemas: str = "",
+export builtin type Route[S, E](method: str, segments: [str], specs: str, run: fn(S, Request, [str]) -> Response fails E, doc: str = "", schemas: str = "",
     security: str = "", rules: [fn(S) -> bool] = [])
 
 # A header a handler reads by naming a parameter: `user_agent: Header`.
-export type Header(value: str)
+export builtin type Header(value: str)
 
 # A cookie a handler reads by naming a parameter: `session: Cookie`.
-export type Cookie(value: str)
+export builtin type Cookie(value: str)
 
 # The token of `Authorization: Bearer …`, read by naming a parameter
 # `token: Bearer`. Missing, it's answered with 401.
-export type Bearer(token: str)
+export builtin type Bearer(token: str)
 
 # Why a guard or handler refuses a request: answered with 401 and
 # `WWW-Authenticate`, or 403, where it's raised (ADR 0061).
-export type AuthError = Unauthorized | Forbidden(reason: str)
+export builtin type AuthError = Unauthorized | Forbidden(reason: str)
 
 # A route for each method: `get("/tasks/{id}", show)`. The compiler
 # checks the pattern against the handler's parameters and makes the route
 # with an adapter reading each from the request (ADR 0057, section 2a).
 # Called without the compiler's check, as from a function value, the
 # handler is the adapter itself.
-export fn get[S, E](pattern: str, handler: fn(S, Request, [str]) -> Response fails E) -> Route[S, E] = route_value(handler, "GET", pattern, "")
-export fn post[S, E](pattern: str, handler: fn(S, Request, [str]) -> Response fails E) -> Route[S, E] = route_value(handler, "POST", pattern, "")
-export fn put[S, E](pattern: str, handler: fn(S, Request, [str]) -> Response fails E) -> Route[S, E] = route_value(handler, "PUT", pattern, "")
-export fn patch[S, E](pattern: str, handler: fn(S, Request, [str]) -> Response fails E) -> Route[S, E] = route_value(handler, "PATCH", pattern, "")
-export fn delete[S, E](pattern: str, handler: fn(S, Request, [str]) -> Response fails E) -> Route[S, E] = route_value(handler, "DELETE", pattern, "")
-export fn query[S, E](pattern: str, handler: fn(S, Request, [str]) -> Response fails E) -> Route[S, E] = route_value(handler, "QUERY", pattern, "")
+export builtin fn get[S, E](pattern: str, handler: fn(S, Request, [str]) -> Response fails E) -> Route[S, E] = route_value(handler, "GET", pattern, "")
+export builtin fn post[S, E](pattern: str, handler: fn(S, Request, [str]) -> Response fails E) -> Route[S, E] = route_value(handler, "POST", pattern, "")
+export builtin fn put[S, E](pattern: str, handler: fn(S, Request, [str]) -> Response fails E) -> Route[S, E] = route_value(handler, "PUT", pattern, "")
+export builtin fn patch[S, E](pattern: str, handler: fn(S, Request, [str]) -> Response fails E) -> Route[S, E] = route_value(handler, "PATCH", pattern, "")
+export builtin fn delete[S, E](pattern: str, handler: fn(S, Request, [str]) -> Response fails E) -> Route[S, E] = route_value(handler, "DELETE", pattern, "")
+export builtin fn query[S, E](pattern: str, handler: fn(S, Request, [str]) -> Response fails E) -> Route[S, E] = route_value(handler, "QUERY", pattern, "")
 
 # `GET prefix/…` answered with the file under `dir`, written
 # `files("/static", "public")`: the compiler supplies `run`, which serves
 # it. A path climbing out of `dir` or naming a hidden file is 404.
-export fn files[S, E](prefix: str, dir: str, run: fn(S, Request, [str]) -> Response fails E) -> Route[S, E] =
+export builtin fn files[S, E](prefix: str, dir: str, run: fn(S, Request, [str]) -> Response fails E) -> Route[S, E] =
     route_value(run, "GET", "{prefix}/*", "")
 
 # `doc` is the route's OpenAPI operation and `schemas` the schemas it
 # uses, a line each with the name and the schema split by a tab.
-export fn route_value[S, E](run: fn(S, Request, [str]) -> Response fails E, method: str, pattern: str, specs: str, doc: str = "",
+export builtin fn route_value[S, E](run: fn(S, Request, [str]) -> Response fails E, method: str, pattern: str, specs: str, doc: str = "",
     schemas: str = "") -> Route[S, E] = Route(method: method, segments: segments_of(pattern), specs: specs, run: run, doc: doc, schemas: schemas)
 
 # A request body read for a handler (ADR 0057 section 2b), or the
 # response refusing it.
-type Body[T] = Good(value: T) | Bad(response: Response)
+builtin type Body[T] = Good(value: T) | Bad(response: Response)
 
 # The JSON body as the handler's type: 415 for another content type,
 # naming the one accepted in `Accept-Post` (or `-Patch`, `-Query`), 400
 # with the decoder's message when it doesn't decode, and 403 naming a key
 # a `writable:` rule (ADR 0061 section 5) refuses the handler's state.
-fn route_body[T: Data, V](r: Request, method: str, viewer: V) -> Body[T] {
+builtin fn route_body[T: Data, V](r: Request, method: str, viewer: V) -> Body[T] {
     kind = (r.header("content-type") catch "").split(";")[0].trim().lower()
     if kind != "application/json" {
         accept = if method == "PATCH" then "accept-patch" else if method == "QUERY" then "accept-query" else "accept-post"
@@ -430,17 +430,17 @@ fn route_body[T: Data, V](r: Request, method: str, viewer: V) -> Body[T] {
 }
 
 # The raw body as text, for a `body: str` parameter.
-fn route_text(r: Request) -> Body[str] {
+builtin fn route_text(r: Request) -> Body[str] {
     text = r.body.to_str() catch return Bad(response: problem(400, "Bad Request", detail: "the body isn't UTF-8"))
     Good(value: text)
 }
 
-fn route_bytes(r: Request) -> [byte] = r.body
+builtin fn route_bytes(r: Request) -> [byte] = r.body
 
 # A handler's data value sent as JSON; a float with no JSON form is the
 # server's fault.
-fn route_json[T: Encode](value: T) -> Response = json(200, value) catch e => problem(500, "Internal Server Error", detail: e.message)
-fn route_json_for[T: Data, V](value: T, viewer: V) -> Response = no_store(json_for(200, value, viewer) catch e => problem(500, "Internal Server Error", detail: e.message), "")
+builtin fn route_json[T: Encode](value: T) -> Response = json(200, value) catch e => problem(500, "Internal Server Error", detail: e.message)
+builtin fn route_json_for[T: Data, V](value: T, viewer: V) -> Response = no_store(json_for(200, value, viewer) catch e => problem(500, "Internal Server Error", detail: e.message), "")
 
 # An answer that depends on who asks (ADR 0061 section 6): kept by no
 # cache, and varying on the credential `scheme` reads, unless the handler
@@ -451,10 +451,10 @@ fn no_store(res: Response, scheme: str) -> Response {
     if vary == "" or kept.headers.any(it.0.lower() == "vary") then kept else kept.header("vary", vary)
 }
 
-fn route_done() -> Response = Response(status: 204)
+builtin fn route_done() -> Response = Response(status: 204)
 
 # A handler that returns nothing answers 204.
-export fn route_unit[S, E](run: fn(S, Request, [str]) fails E, method: str, pattern: str, specs: str, doc: str = "", schemas: str = "") -> Route[S, E] =
+export builtin fn route_unit[S, E](run: fn(S, Request, [str]) fails E, method: str, pattern: str, specs: str, doc: str = "", schemas: str = "") -> Route[S, E] =
     Route(method: method, segments: segments_of(pattern), specs: specs, run: (s, r, ps) => no_content(run, s, r, ps)?, doc: doc, schemas: schemas)
 
 fn no_content[S, E](run: fn(S, Request, [str]) fails E, s: S, r: Request, ps: [str]) -> Response fails E {
@@ -466,7 +466,7 @@ fn no_content[S, E](run: fn(S, Request, [str]) fails E, s: S, r: Request, ps: [s
 fn segments_of(path: str) -> [str] = path.split("/").filter(it != "")
 
 # Every pattern prefixed with `prefix`, a path without parameters.
-export fn mount[S, E](routes: [Route[S, E]], prefix: str) -> [Route[S, E]] =
+export builtin fn mount[S, E](routes: [Route[S, E]], prefix: str) -> [Route[S, E]] =
     routes.map(r => r with (segments: joined_all(segments_of(prefix), r.segments)))
 
 # `a` followed by `b`, without a copy when `a` is empty.
@@ -481,7 +481,7 @@ fn joined_all[T](a: [T], b: [T]) -> [T] {
 
 # Routes needing state `T`, served from state `S` through `guard`, which
 # makes one from the request or fails.
-export fn through[S, T, E, F](routes: [Route[T, E]], guard: fn(S, Request) -> T fails F) -> [Route[S, E | F]] =
+export builtin fn through[S, T, E, F](routes: [Route[T, E]], guard: fn(S, Request) -> T fails F) -> [Route[S, E | F]] =
     routes.map(r => guarded(r, guard))
 
 fn guarded[S, T, E, F](r: Route[T, E], guard: fn(S, Request) -> T fails F) -> Route[S, E | F] =
@@ -493,7 +493,7 @@ fn guarded[S, T, E, F](r: Route[T, E], guard: fn(S, Request) -> T fails F) -> Ro
 # with `route_pass`.
 # `specs` are what it reads, `scheme` what a 401 asks for and `security`
 # the OpenAPI schemes.
-fn route_through[S, T, E, F](routes: [Route[T, E]], guard: fn(S, Request, [str], fn(T, Request, [str]) -> Response fails E, [fn(T) -> bool]) -> Response fails F,
+builtin fn route_through[S, T, E, F](routes: [Route[T, E]], guard: fn(S, Request, [str], fn(T, Request, [str]) -> Response fails E, [fn(T) -> bool]) -> Response fails F,
     specs: str, scheme: str, security: str) -> [Route[S, F]] = routes.map(r => passing(r, guard, specs, scheme, security))
 
 fn passing[S, T, E, F](r: Route[T, E], guard: fn(S, Request, [str], fn(T, Request, [str]) -> Response fails E, [fn(T) -> bool]) -> Response fails F, specs: str,
@@ -518,7 +518,7 @@ fn passed[S, T, E, F](r: Route[T, E], guard: fn(S, Request, [str], fn(T, Request
 
 # The route run with the state a guard made, or 403 when the state fails
 # one of its `allow` rules.
-fn route_pass[T, E](run: fn(T, Request, [str]) -> Response fails E, rules: [fn(T) -> bool], v: T, q: Request, ps: [str]) -> Response fails E =
+builtin fn route_pass[T, E](run: fn(T, Request, [str]) -> Response fails E, rules: [fn(T) -> bool], v: T, q: Request, ps: [str]) -> Response fails E =
     if rules.all(rule => rule(v)) then run(v, q, ps)? else denied(Forbidden(reason: "not allowed"), "")
 
 # Routes refusing with 403 the requests whose state fails `rule`, like
@@ -526,7 +526,7 @@ fn route_pass[T, E](run: fn(T, Request, [str]) -> Response fails E, rules: [fn(T
 export fn allow[S, E](routes: [Route[S, E]], rule: fn(S) -> bool) -> [Route[S, E]] = routes.map(r => r with (rules: joined_all(r.rules, [rule])))
 
 # The answer to an `AuthError`: 401 asking for `scheme`, or 403.
-fn denied(e: AuthError, scheme: str) -> Response = match e {
+builtin fn denied(e: AuthError, scheme: str) -> Response = match e {
     Unauthorized => problem(401, "Unauthorized").header("www-authenticate", scheme)
     Forbidden(why) => problem(403, "Forbidden", detail: why)
 }
@@ -792,15 +792,15 @@ fn fits(v: str, kind: str) -> bool = match kind {
 }
 
 # The handler's parameters, read after `route_check` accepted them.
-fn route_path(ps: [str], i: int) -> str = ps[i]
-fn route_path_int(ps: [str], i: int) -> int = ps[i].to_int() catch 0
-fn route_query(r: Request, name: str) -> str? = route_queries(r, name).find(_ => true)
-fn route_query_int(r: Request, name: str) -> int? = (route_query(r, name) catch return none).to_int()
-fn route_query_float(r: Request, name: str) -> float? = (route_query(r, name) catch return none).to_float()
-fn route_query_bool(r: Request, name: str) -> bool? = (route_query(r, name) catch return none) == "true"
+builtin fn route_path(ps: [str], i: int) -> str = ps[i]
+builtin fn route_path_int(ps: [str], i: int) -> int = ps[i].to_int() catch 0
+builtin fn route_query(r: Request, name: str) -> str? = route_queries(r, name).find(_ => true)
+builtin fn route_query_int(r: Request, name: str) -> int? = (route_query(r, name) catch return none).to_int()
+builtin fn route_query_float(r: Request, name: str) -> float? = (route_query(r, name) catch return none).to_float()
+builtin fn route_query_bool(r: Request, name: str) -> bool? = (route_query(r, name) catch return none) == "true"
 
 # Every value of query parameter `name`, decoded: `tag=a&tag=b`.
-fn route_queries(r: Request, name: str) -> [str] {
+builtin fn route_queries(r: Request, name: str) -> [str] {
     mut values: [str] = []
     for pair in r.query.split("&") {
         if let kv = pair.split_once("=") {
@@ -812,20 +812,20 @@ fn route_queries(r: Request, name: str) -> [str] {
     values
 }
 
-fn route_query_ints(r: Request, name: str) -> [int] = route_queries(r, name).map(v => v.to_int() catch 0)
+builtin fn route_query_ints(r: Request, name: str) -> [int] = route_queries(r, name).map(v => v.to_int() catch 0)
 
-fn route_header(r: Request, name: str) -> Header? = Header(value: r.header(name) catch return none)
-fn route_cookie(r: Request, name: str) -> Cookie? = Cookie(value: cookie_of(r, name) catch return none)
+builtin fn route_header(r: Request, name: str) -> Header? = Header(value: r.header(name) catch return none)
+builtin fn route_cookie(r: Request, name: str) -> Cookie? = Cookie(value: cookie_of(r, name) catch return none)
 
 # The token of `Authorization: Bearer …`, the scheme in any case.
-fn route_bearer(r: Request, name: str) -> Bearer? {
+builtin fn route_bearer(r: Request, name: str) -> Bearer? {
     pair = (r.header(name) catch "").trim().split_once(" ") catch return none
     if pair.0.lower() == "bearer" and pair.1.trim() != "" then Bearer(token: pair.1.trim()) else none
 }
 
-fn route_no_bearer() -> Bearer = Bearer(token: "")
-fn route_no_header() -> Header = Header(value: "")
-fn route_no_cookie() -> Cookie = Cookie(value: "")
+builtin fn route_no_bearer() -> Bearer = Bearer(token: "")
+builtin fn route_no_header() -> Header = Header(value: "")
+builtin fn route_no_cookie() -> Cookie = Cookie(value: "")
 
 # The cookie `name` from the `Cookie` header.
 fn cookie_of(r: Request, name: str) -> str? =
@@ -851,7 +851,7 @@ export fn created(location: str) -> Response = Response(status: 201, headers: [(
 # `max_age` of 0 deletes it; -1 keeps it until the browser closes. A
 # name starting `__Host-` needs `secure`, path `/` and no `domain`, and
 # `partitioned` needs `secure`: these are checked when compiled.
-export fn cookie(res: Response, name: str, value: str, max_age: int = -1, path: str = "/", domain: str = "",
+export builtin fn cookie(res: Response, name: str, value: str, max_age: int = -1, path: str = "/", domain: str = "",
     secure: bool = true, http_only: bool = true, same_site: str = "Lax", partitioned: bool = false) -> Response {
     c = "{name}={value}; Path={path}; SameSite={same_site}{flag(max_age >= 0, "; Max-Age={max_age}")}{flag(domain != "", "; Domain={domain}")}"
     res.header("set-cookie", "{c}{flag(secure, "; Secure")}{flag(http_only, "; HttpOnly")}{flag(partitioned, "; Partitioned")}")
@@ -889,7 +889,7 @@ export fn file(path: str) -> Response {
 
 # `rest`, the path after a `files` route's prefix, under `dir`; 404 for a
 # path climbing out of it or naming a hidden file.
-fn file_under(dir: str, rest: str) -> Response {
+builtin fn file_under(dir: str, rest: str) -> Response {
     if rest.split("/").any(seg => seg == "" or seg.starts_with(".") or seg.contains("\\")) {
         return problem(404, "Not Found", detail: "no such file")
     }
@@ -907,7 +907,7 @@ export fn same_origin[S, E](routes: [Route[S, E]]) -> [Route[S, E]] = routes.map
 # Routes other sites' pages may call from `origins`: preflight `OPTIONS`
 # requests are answered, and responses say which origin may read them.
 # `"*"` allows any site, but not with `credentials`.
-export fn cors[S, E](routes: [Route[S, E]], origins: [str], credentials: bool = false) -> [Route[S, E]] {
+export builtin fn cors[S, E](routes: [Route[S, E]], origins: [str], credentials: bool = false) -> [Route[S, E]] {
     rule = "x:{if credentials then 1 else 0}:{origins.reduce("", (all, o) => if all == "" then o else "{all} {o}")}"
     routes.map(r => r with (specs: spec_added(r.specs, rule)))
 }
@@ -991,7 +991,7 @@ export fn header(res: Response, name: str, value: str) -> Response {
 }
 
 # Tables joined into one: `[auth.routes(), api.routes()].flatten()`.
-export fn flatten[S, E](tables: [[Route[S, E]]]) -> [Route[S, E]] {
+export builtin fn flatten[S, E](tables: [[Route[S, E]]]) -> [Route[S, E]] {
     mut all: [Route[S, E]] = []
     for t in tables {
         all.append(t)

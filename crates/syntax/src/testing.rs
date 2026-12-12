@@ -45,6 +45,7 @@ pub fn include(prog: &mut Program) {
             ret: None,
             fails: Some(Fails { errs: Vec::new(), span: t.name_span }),
             body: FnBody::Block(t.body.clone()),
+            builtin: None,
             span: t.span,
         });
     }
@@ -60,6 +61,7 @@ pub fn include(prog: &mut Program) {
             ret: None,
             fails: None,
             body: FnBody::Block(Block { stmts: Vec::new(), span }),
+            builtin: None,
             span,
         });
     }

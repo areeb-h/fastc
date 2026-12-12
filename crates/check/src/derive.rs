@@ -2,14 +2,15 @@
 //! `json_text[T]` and `from_node[T]` for each data type they're used with. Each copy is
 //! straight-line code over the type's parts, calling the copies for those
 //! parts and std.json's pieces for arrays, optionals, maps and scalars.
+use crate::builtins::Known;
 use crate::generic::{subst, Instances, Target};
 use crate::hir::*;
 use std::collections::HashMap;
 
 /// What writing the conversions needs from the checker.
 pub(crate) struct Derive {
-    /// std.json's functions by name.
-    pub fns: HashMap<String, usize>,
+    /// std's known functions (ADR 0062 section 4).
+    pub fns: HashMap<Known, usize>,
     /// Each of those functions' result type and errors.
     pub sigs: HashMap<usize, (Ty, Option<Vec<Ty>>)>,
     pub types: Vec<HType>,
@@ -29,15 +30,8 @@ impl crate::Checker<'_> {
     /// float it can't fail, so it is called without `?`. It still fails as
     /// a copy, so the call handles that with a panic that never happens.
     pub(crate) fn only_floats_fail(&self, idx: usize, binding: &[Option<Ty>], kind: HExprKind, ty: Ty) -> (HExprKind, Ty) {
-        let named = |module: Option<usize>, name: &str| {
-            let Some(&found) = module.and_then(|m| self.module_fns.get(m)).and_then(|fns| fns.get(name)) else { return false };
-            found == idx || self.overloads.get(&found).is_some_and(|all| all.contains(&idx))
-        };
         let Ty::Fail(ok, _) = &ty else { return (kind, ty) };
-        // `json(status, value)`, not `r.json()`, which reads.
-        let response = named(self.http_module, "json") && self.sigs[idx].params.first().is_some_and(|p| p.1 == Ty::Int);
-        let seen = named(self.json_module, "encode_for") || named(self.json_module, "encode_only_for") || named(self.http_module, "json_for");
-        let writes = named(self.json_module, "encode") || named(self.json_module, "encode_only") || response || seen;
+        let writes = [Known::Encode, Known::EncodeOnly, Known::Json, Known::EncodeFor, Known::EncodeOnlyFor, Known::JsonFor].iter().any(|&k| self.is_known(idx, k));
         if !writes || binding.first().cloned().flatten().is_none_or(|t| self.holds_float(&t)) {
             return (kind, ty);
         }
@@ -48,7 +42,8 @@ impl crate::Checker<'_> {
 
     /// What writing std.json's conversions needs, when it's imported.
     pub(crate) fn derive(&self) -> Option<Derive> {
-        let fns = self.module_fns.get(self.json_module?)?.clone();
+        self.known(Known::FromNode)?;
+        let fns = self.known_idx.clone();
         let sigs = fns.values().map(|&i| (i, (self.sigs[i].ret.clone(), self.sigs[i].errs.clone()))).collect();
         let generic_defaults = self.field_defaults.values().copied().filter(|&d| !self.sigs[d].generics.is_empty()).collect();
         Some(Derive { fns, sigs, types: self.types.clone(), defaults: self.field_defaults.clone(), generic_defaults, base: self.sigs.len(), shapes: self.json_shapes.clone() })
@@ -61,26 +56,26 @@ impl Derive {
         let t = args.first()?;
         let param = HExpr { kind: HExprKind::Local(*f.params.first()?), ty: f.locals[f.params[0]].ty.clone() };
         let only = f.params.get(1).map(|&id| HExpr { kind: HExprKind::Local(id), ty: Ty::Array(Box::new(Ty::Str)) });
-        let is = |name: &str| Some(&template) == self.fns.get(name);
+        let is = |k: Known| Some(&template) == self.fns.get(&k);
         // The copies taking a viewer have it last.
-        let viewer = (is("encode_for") || is("encode_only_for") || is("json_keys_for") || is("refused_keys")).then(|| {
+        let viewer = (is(Known::EncodeFor) || is(Known::EncodeOnlyFor) || is(Known::JsonKeysFor) || is(Known::RefusedKeys)).then(|| {
             let &id = f.params.last().expect("a viewer");
             HExpr { kind: HExprKind::Local(id), ty: f.locals[id].ty.clone() }
         });
         let mut w = Writer { d: self, locals: &mut f.locals, instances, viewer };
-        let value = if is("encode") || is("encode_for") {
+        let value = if is(Known::Encode) || is(Known::EncodeFor) {
             w.encode(t, param)
-        } else if Some(&template) == self.fns.get("json_text") {
-            if *t == Ty::Str { param } else { w.helper("encode", vec![param], vec![t.clone()]) }
-        } else if Some(&template) == self.fns.get("from_node") {
+        } else if is(Known::JsonText) {
+            if *t == Ty::Str { param } else { w.helper(Known::Encode, vec![param], vec![t.clone()]) }
+        } else if is(Known::FromNode) {
             w.decode(t, param)
-        } else if is("encode_only") || is("encode_only_for") {
+        } else if is(Known::EncodeOnly) || is(Known::EncodeOnlyFor) {
             w.encode_only(t, param, only?)
-        } else if is("json_keys_for") {
+        } else if is(Known::JsonKeysFor) {
             w.keys_for(t)
-        } else if is("refused_keys") {
+        } else if is(Known::RefusedKeys) {
             w.refused(t)
-        } else if Some(&template) == self.fns.get("json_keys") {
+        } else if is(Known::JsonKeys) {
             let keys = w.keys(t).iter().map(|k| text(k)).collect();
             HExpr { kind: HExprKind::Array(keys), ty: Ty::Array(Box::new(Ty::Str)) }
         } else {
@@ -126,15 +121,15 @@ impl Writer<'_> {
     fn encode(&mut self, t: &Ty, value: HExpr) -> HExpr {
         match t {
             Ty::Int | Ty::Fixed(_) | Ty::Bool => HExpr { kind: HExprKind::Interp(vec![HPiece::Hole(value, None)]), ty: Ty::Str },
-            Ty::Float => self.helper("float_json", vec![value], vec![]),
-            Ty::Str => self.helper("quote", vec![value], vec![]),
-            Ty::Array(x) if **x == Ty::Fixed(Fixed::Byte) => self.helper("bytes_json", vec![value], vec![]),
-            Ty::Array(x) => self.container("array_json", value, x),
-            Ty::Opt(x) => self.container("optional_json", value, x),
-            Ty::Map(_, x) => self.container("map_json", value, x),
+            Ty::Float => self.helper(Known::FloatJson, vec![value], vec![]),
+            Ty::Str => self.helper(Known::Quote, vec![value], vec![]),
+            Ty::Array(x) if **x == Ty::Fixed(Fixed::Byte) => self.helper(Known::BytesJson, vec![value], vec![]),
+            Ty::Array(x) => self.container((Known::ArrayJson, Known::ArrayJsonFor), value, x),
+            Ty::Opt(x) => self.container((Known::OptionalJson, Known::OptionalJsonFor), value, x),
+            Ty::Map(_, x) => self.container((Known::MapJson, Known::MapJsonFor), value, x),
             Ty::Tuple(ts) => {
                 let items = ts.iter().enumerate().map(|(i, ti)| self.part(ti, field(&value, i, ti))).collect();
-                self.helper("items_json", vec![HExpr { kind: HExprKind::Array(items), ty: Ty::Array(Box::new(Ty::Str)) }], vec![])
+                self.helper(Known::ItemsJson, vec![HExpr { kind: HExprKind::Array(items), ty: Ty::Array(Box::new(Ty::Str)) }], vec![])
             }
             Ty::Record(r) => {
                 let values = self.fields(r, 0).iter().enumerate().map(|(i, (_, ft))| (field(&value, i, ft), ft.clone())).collect();
@@ -175,14 +170,14 @@ impl Writer<'_> {
                         Member::Always(v) => HExpr { kind: HExprKind::Some(Box::new(v)), ty: some_str.clone() },
                         Member::Maybe(v) => v,
                     };
-                    let wanted = self.helper("wanted", vec![only.clone(), text(&key)], vec![]);
+                    let wanted = self.helper(Known::Wanted, vec![only.clone(), text(&key)], vec![]);
                     let none = HExpr { kind: HExprKind::None, ty: some_str.clone() };
                     (key, Member::Maybe(HExpr { kind: HExprKind::IfElse(Box::new(wanted), Box::new(v), Box::new(none)), ty: some_str.clone() }))
                 }).collect();
                 self.members(members, true)
             }
-            Ty::Array(x) if **x != Ty::Fixed(Fixed::Byte) => self.container_only("array_only_json", value, only, x),
-            Ty::Opt(x) => self.container_only("optional_only_json", value, only, x),
+            Ty::Array(x) if **x != Ty::Fixed(Fixed::Byte) => self.container_only((Known::ArrayOnlyJson, Known::ArrayOnlyJsonFor), value, only, x),
+            Ty::Opt(x) => self.container_only((Known::OptionalOnlyJson, Known::OptionalOnlyJsonFor), value, only, x),
             _ => self.part(t, value),
         }
     }
@@ -216,7 +211,7 @@ impl Writer<'_> {
                     };
                     HExpr { kind: HExprKind::Tuple(vec![text(&key), shown]), ty: pair.clone() }
                 }).collect();
-                self.helper("shown_keys", vec![HExpr { kind: HExprKind::Array(keys), ty: Ty::Array(Box::new(pair)) }], vec![])
+                self.helper(Known::ShownKeys, vec![HExpr { kind: HExprKind::Array(keys), ty: Ty::Array(Box::new(pair)) }], vec![])
             }
             Ty::Array(x) | Ty::Opt(x) if **x != Ty::Fixed(Fixed::Byte) => self.keys_for(x),
             _ => HExpr { kind: HExprKind::Array(Vec::new()), ty: strs },
@@ -241,7 +236,7 @@ impl Writer<'_> {
                 }
             }
         }
-        self.helper("shown_keys", vec![HExpr { kind: HExprKind::Array(keys), ty: Ty::Array(Box::new(pair)) }], vec![])
+        self.helper(Known::ShownKeys, vec![HExpr { kind: HExprKind::Array(keys), ty: Ty::Array(Box::new(pair)) }], vec![])
     }
 
     /// The viewer, when parts of `t` have rules for it to be asked.
@@ -255,31 +250,33 @@ impl Writer<'_> {
         match self.viewer_for(t) {
             Some(v) => {
                 let vt = v.ty.clone();
-                self.helper("encode_for", vec![value, v], vec![t.clone(), vt])
+                self.helper(Known::EncodeFor, vec![value, v], vec![t.clone(), vt])
             }
-            None => self.helper("encode", vec![value], vec![t.clone()]),
+            None => self.helper(Known::Encode, vec![value], vec![t.clone()]),
         }
     }
 
     /// std.json's piece `name` for a container of `x`, or its `_for`
     /// version taking the viewer when `x` holds rules.
-    fn container(&mut self, name: &str, value: HExpr, x: &Ty) -> HExpr {
+    /// `(plain, with_viewer)`: std.json's writer of a container of `x`,
+    /// and its copy taking a viewer.
+    fn container(&mut self, (plain, with_viewer): (Known, Known), value: HExpr, x: &Ty) -> HExpr {
         match self.viewer_for(x) {
             Some(v) => {
                 let vt = v.ty.clone();
-                self.helper(&format!("{name}_for"), vec![value, v], vec![x.clone(), vt])
+                self.helper(with_viewer, vec![value, v], vec![x.clone(), vt])
             }
-            None => self.helper(name, vec![value], vec![x.clone()]),
+            None => self.helper(plain, vec![value], vec![x.clone()]),
         }
     }
 
-    fn container_only(&mut self, name: &str, value: HExpr, only: HExpr, x: &Ty) -> HExpr {
+    fn container_only(&mut self, (plain, with_viewer): (Known, Known), value: HExpr, only: HExpr, x: &Ty) -> HExpr {
         match self.viewer_for(x) {
             Some(v) => {
                 let vt = v.ty.clone();
-                self.helper(&format!("{name}_for"), vec![value, only, v], vec![x.clone(), vt])
+                self.helper(with_viewer, vec![value, only, v], vec![x.clone(), vt])
             }
-            None => self.helper(name, vec![value, only], vec![x.clone()]),
+            None => self.helper(plain, vec![value, only], vec![x.clone()]),
         }
     }
 
@@ -302,7 +299,7 @@ impl Writer<'_> {
                 None => name.clone(),
             };
             let member = match &ft {
-                Ty::Opt(inner) if shape.as_ref().is_some_and(|s| s.omit_none) => Member::Maybe(self.container("present_json", v, inner)),
+                Ty::Opt(inner) if shape.as_ref().is_some_and(|s| s.omit_none) => Member::Maybe(self.container((Known::PresentJson, Known::PresentJsonFor), v, inner)),
                 _ => Member::Always(self.part(&ft, v)),
             };
             let rule = shape.as_ref().and_then(|s| s.visible.get(tag)).and_then(|fs| fs[i].clone());
@@ -344,25 +341,25 @@ impl Writer<'_> {
             };
             HExpr { kind: HExprKind::Tuple(vec![text(&n), v]), ty: pair.clone() }
         }).collect();
-        let name = if omit_none { "present_members_json" } else { "members_json" };
-        self.helper(name, vec![HExpr { kind: HExprKind::Array(items), ty: Ty::Array(Box::new(pair)) }], vec![])
+        let members = if omit_none { Known::PresentMembersJson } else { Known::MembersJson };
+        self.helper(members, vec![HExpr { kind: HExprKind::Array(items), ty: Ty::Array(Box::new(pair)) }], vec![])
     }
 
     /// The `t` that parsed value `node` holds.
     fn decode(&mut self, t: &Ty, node: HExpr) -> HExpr {
         let ty = t.clone();
         match t {
-            Ty::Int => self.helper("node_int", vec![node], vec![]),
-            Ty::Fixed(f) => self.helper(&format!("node_{}", f.name()), vec![node], vec![]),
-            Ty::Float => self.helper("node_float", vec![node], vec![]),
-            Ty::Bool => self.helper("node_bool", vec![node], vec![]),
-            Ty::Str => self.helper("node_str", vec![node], vec![]),
-            Ty::Array(x) if **x == Ty::Fixed(Fixed::Byte) => self.helper("node_bytes", vec![node], vec![]),
-            Ty::Array(x) => self.helper("node_array", vec![node], vec![(**x).clone()]),
-            Ty::Opt(x) => self.helper("node_optional", vec![node], vec![(**x).clone()]),
-            Ty::Map(_, x) => self.helper("node_map", vec![node], vec![(**x).clone()]),
+            Ty::Int => self.helper(Known::NodeInt, vec![node], vec![]),
+            Ty::Fixed(f) => self.helper(crate::builtins::node_fixed(*f), vec![node], vec![]),
+            Ty::Float => self.helper(Known::NodeFloat, vec![node], vec![]),
+            Ty::Bool => self.helper(Known::NodeBool, vec![node], vec![]),
+            Ty::Str => self.helper(Known::NodeStr, vec![node], vec![]),
+            Ty::Array(x) if **x == Ty::Fixed(Fixed::Byte) => self.helper(Known::NodeBytes, vec![node], vec![]),
+            Ty::Array(x) => self.helper(Known::NodeArray, vec![node], vec![(**x).clone()]),
+            Ty::Opt(x) => self.helper(Known::NodeOptional, vec![node], vec![(**x).clone()]),
+            Ty::Map(_, x) => self.helper(Known::NodeMap, vec![node], vec![(**x).clone()]),
             Ty::Tuple(ts) => {
-                let items = self.helper("node_items", vec![node, int(ts.len())], vec![]);
+                let items = self.helper(Known::NodeItems, vec![node, int(ts.len())], vec![]);
                 let id = self.local("items", &items.ty);
                 let parts = ts.iter().enumerate().map(|(i, ti)| {
                     let at = HExpr { kind: HExprKind::Index { arr: Box::new(local(id, &items.ty)), index: Box::new(int(i)), from_end: false }, ty: node_ty(&items.ty) };
@@ -377,11 +374,11 @@ impl Writer<'_> {
                 let Some(check) = self.d.shapes.get(&r.id).and_then(|s| s.check) else { return value };
                 let v = self.local("checked", &ty);
                 let reason = HExpr { kind: HExprKind::Call(check, vec![local(v, &ty)]), ty: Ty::Opt(Box::new(Ty::Str)) };
-                let checked = self.helper("node_checked", vec![local(v, &ty), reason, node], vec![ty.clone()]);
+                let checked = self.helper(Known::NodeChecked, vec![local(v, &ty), reason, node], vec![ty.clone()]);
                 inline(v, value, checked)
             }
             Ty::Sum(r) => {
-                let tag = self.helper("node_tag", vec![node.clone()], vec![]);
+                let tag = self.helper(Known::NodeTag, vec![node.clone()], vec![]);
                 let tag_id = self.local("tag", &Ty::Str);
                 let mut arms: Vec<HArm> = (0..self.d.types[r.id].variants.len()).map(|v| {
                     let name = self.d.types[r.id].variants[v].name.clone();
@@ -394,17 +391,17 @@ impl Writer<'_> {
                     };
                     arm(HPat::Str(name), value)
                 }).collect();
-                let unknown = self.helper("node_variant", vec![node, local(tag_id, &Ty::Str)], vec![ty.clone()]);
+                let unknown = self.helper(Known::NodeVariant, vec![node, local(tag_id, &Ty::Str)], vec![ty.clone()]);
                 arms.push(arm(HPat::Wild, unknown));
                 inline(tag_id, tag, HExpr { kind: HExprKind::Match { scrut: Box::new(local(tag_id, &Ty::Str)), arms }, ty })
             }
-            _ => self.helper("node_variant", vec![node, text("")], vec![ty]),
+            _ => self.helper(Known::NodeVariant, vec![node, text("")], vec![ty]),
         }
     }
 
     /// A part of type `t` read from `node`: its own copy of `from_node`.
     fn read(&mut self, t: &Ty, node: HExpr) -> HExpr {
-        self.helper("from_node", vec![node], vec![t.clone()])
+        self.helper(Known::FromNode, vec![node], vec![t.clone()])
     }
 
     /// The fields of the object `node`, bound to a new local. With
@@ -415,9 +412,9 @@ impl Writer<'_> {
                 let sum = self.d.types[r.id].sum;
                 let keys = s.keys[tag].iter().flatten().map(|k| text(k)).chain(sum.then(|| text("type"))).collect();
                 let allowed = HExpr { kind: HExprKind::Array(keys), ty: Ty::Array(Box::new(Ty::Str)) };
-                self.helper("node_known_fields", vec![node.clone(), allowed], vec![])
+                self.helper(Known::NodeKnownFields, vec![node.clone(), allowed], vec![])
             }
-            None => self.helper("node_fields", vec![node.clone()], vec![]),
+            None => self.helper(Known::NodeFields, vec![node.clone()], vec![]),
         };
         (self.local("fields", &fields.ty), fields)
     }
@@ -438,14 +435,14 @@ impl Writer<'_> {
             };
             let all = local(fields, fields_ty);
             let value = if matches!(ft, Ty::Opt(_)) {
-                let found = self.helper("node_field_or_null", vec![all, text(&name), node.clone()], vec![]);
+                let found = self.helper(Known::NodeFieldOrNull, vec![all, text(&name), node.clone()], vec![]);
                 self.read(&ft, found)
             } else {
-                let found = self.helper("node_field", vec![all.clone(), text(&name), node.clone()], vec![]);
+                let found = self.helper(Known::NodeField, vec![all.clone(), text(&name), node.clone()], vec![]);
                 let read = self.read(&ft, found);
                 match self.default(r, tag, i, &ft) {
                     Some(d) => {
-                        let has = self.helper("node_has", vec![all, text(&name)], vec![]);
+                        let has = self.helper(Known::NodeHas, vec![all, text(&name)], vec![]);
                         HExpr { kind: HExprKind::IfElse(Box::new(has), Box::new(read), Box::new(d)), ty: ft.clone() }
                     }
                     None => read,
@@ -474,8 +471,8 @@ impl Writer<'_> {
 
     /// A call to std.json's `name`, a copy for `targs` when generic, its
     /// errors passed up.
-    fn helper(&mut self, name: &str, args: Vec<HExpr>, targs: Vec<Ty>) -> HExpr {
-        let idx = self.d.fns[name];
+    fn helper(&mut self, k: Known, args: Vec<HExpr>, targs: Vec<Ty>) -> HExpr {
+        let idx = self.d.fns[&k];
         let (ret, errs) = &self.d.sigs[&idx];
         let binding: Vec<Option<Ty>> = targs.iter().cloned().map(Some).collect();
         let ret = subst(ret, &binding);

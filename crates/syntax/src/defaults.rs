@@ -58,6 +58,7 @@ fn add(out: &mut Vec<FnDecl>, owner: &str, nth: usize, params: &[Param], generic
             ret: Some(p.ty.clone()),
             fails: None,
             body: FnBody::Expr(value.clone()),
+            builtin: None,
             span: value.span,
         });
     }

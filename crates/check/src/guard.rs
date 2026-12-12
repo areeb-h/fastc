@@ -6,6 +6,7 @@
 //! or 403.
 
 use super::*;
+use crate::builtins::{Known, KnownType};
 use crate::args::Args;
 use crate::route::{Handler, Returns, Source};
 
@@ -30,7 +31,7 @@ impl Checker<'_> {
             (None, None) => return None,
         };
         let (inner, outer_errs) = match &routes.ty {
-            Ty::Array(elem) if self.http_type(elem, "Route") => match &**elem {
+            Ty::Array(elem) if self.is_known_type(elem, KnownType::Route) => match &**elem {
                 Ty::Record(r) if r.args.len() == 2 => (r.args[0].clone(), r.args[1].clone()),
                 _ => return Some(err),
             },
@@ -59,11 +60,11 @@ impl Checker<'_> {
             Some(s) => s,
             None => return Some(err),
         };
-        let auth = self.http_type_named("AuthError");
+        let auth = self.known_ty(KnownType::AuthError);
         let inner_errs = generic::members(&outer_errs);
         let errs = generic::members(&generic::error_set(inner_errs.iter().chain(own.iter().filter(|e| Some(*e) != auth.as_ref())).cloned().collect()));
         let request = self.request_ty(span);
-        let response = self.http_type_named("Response").unwrap_or(Ty::Error);
+        let response = self.known_ty(KnownType::Response).unwrap_or(Ty::Error);
         let words = Ty::Array(Box::new(Ty::Str));
         let next = Ty::Fn(vec![inner.clone(), request, words], Box::new(Ty::Fail(Box::new(response), inner_errs)));
         let specs = self.route_specs(h, &sources);
@@ -72,9 +73,9 @@ impl Checker<'_> {
         let adapter = self.route_adapter(cx, &plan, errs.clone(), span);
         let state = params[0].1.clone();
         let errs_ty = generic::error_set(errs);
-        let idx = *self.http_fn("route_through")?;
+        let idx = self.known(Known::RouteThrough)?;
         let target = self.instances.id(self.sigs.len(), generic::Target::Fn(idx), vec![state.clone(), inner, outer_errs, errs_ty.clone()]);
-        let route = self.http_ty_with("Route", vec![state, errs_ty])?;
+        let route = self.known_ty_with(KnownType::Route, vec![state, errs_ty])?;
         let text = |t: String| HExpr { kind: HExprKind::Str(t), ty: Ty::Str };
         let args = vec![routes, adapter, text(specs), text(scheme), text(security)];
         Some((HExprKind::Call(target, args), Ty::Array(Box::new(route))))
@@ -84,10 +85,10 @@ impl Checker<'_> {
     /// guard: refused when it fails with `AuthError`, which only a guard
     /// passed by name has answered with 401 or 403.
     pub(crate) fn check_value_guard(&mut self, idx: usize, binding: &[Option<Ty>], span: Span) {
-        if self.http_fn("through") != Some(&idx) {
+        if !self.is_known(idx, Known::Through) {
             return;
         }
-        let auth = self.http_type_named("AuthError");
+        let auth = self.known_ty(KnownType::AuthError);
         if binding.get(3).cloned().flatten().is_some_and(|f| generic::members(&f).iter().any(|e| Some(e) == auth.as_ref())) {
             self.err(span, "a guard failing with `AuthError` is passed by name", "write it as a function and pass its name, `.through(signed_in)`, so its 401 and 403 are answered");
         }
@@ -143,11 +144,11 @@ impl Checker<'_> {
             Ty::Fail(ok, errs) => ((**ok).clone(), errs.clone()),
             _ => return call,
         };
-        let auth = self.http_type_named("AuthError");
+        let auth = self.known_ty(KnownType::AuthError);
         if !errs.iter().any(|e| Some(e) == auth.as_ref()) {
             return crate::lambda::passed_on(call);
         }
-        let response = self.http_type_named("Response").unwrap_or(Ty::Error);
+        let response = self.known_ty(KnownType::Response).unwrap_or(Ty::Error);
         let line = self.line(span);
         let own = |c: &mut Self, cx: &mut FnCx, name: &str, ty: Ty| {
             let id = c.declare(cx, name, span, ty, LocalKind::Param, false);
@@ -157,7 +158,7 @@ impl Checker<'_> {
         let caught = own(self, cx, "route_error", error_of(&errs));
         let deny = |c: &Self, id: LocalId, ty: &Ty| {
             let scheme = HExpr { kind: HExprKind::Str(scheme.to_string()), ty: Ty::Str };
-            let answer = c.http_call("denied", vec![HExpr { kind: HExprKind::Local(id), ty: ty.clone() }, scheme], response.clone());
+            let answer = c.known_call(Known::Denied, vec![HExpr { kind: HExprKind::Local(id), ty: ty.clone() }, scheme], response.clone());
             HStmt { kind: HStmtKind::Return(Some(answer)), line }
         };
         let stmt = if errs.len() == 1 {

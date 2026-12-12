@@ -1,6 +1,7 @@
 //! Arguments by position and by name, and defaults (ADR 0055).
 
 use super::*;
+use crate::builtins::{Known, KnownType};
 use crate::lambda::FnArg;
 
 /// `label: value` in a call.
@@ -28,14 +29,12 @@ impl Checker<'_> {
         if let Some(copy) = self.viewer_copy(idx, given) {
             return self.call_resolved(cx, copy, name, recv, given, span);
         }
-        if self.http_module.is_some() {
-            if self.http_fn("through") == Some(&idx) {
-                if let Some(checked) = self.through_call(cx, recv.as_ref(), given, span) {
-                    return checked;
-                }
+        if self.is_known(idx, Known::Through) {
+            if let Some(checked) = self.through_call(cx, recv.as_ref(), given, span) {
+                return checked;
             }
-            self.check_http_literals(idx, given, span);
         }
+        self.check_http_literals(idx, given, span);
         let params = self.sigs[idx].params.clone();
         let generics = self.sigs[idx].generics.clone();
         let mut binding: Vec<Option<Ty>> = vec![None; generics.len()];
@@ -195,10 +194,8 @@ impl Checker<'_> {
             });
         }
         let ty = generic::subst(&self.call_ty(idx), &binding);
-        if self.json_module.is_some() {
-            self.check_viewer(idx, &binding, span);
-        }
-        if self.http_module.is_some() {
+        self.check_viewer(idx, &binding, span);
+        if self.known_type(KnownType::AuthError).is_some() {
             self.check_value_guard(idx, &binding, span);
         }
         if binds.is_empty() {

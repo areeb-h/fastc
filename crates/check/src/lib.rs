@@ -51,6 +51,7 @@ mod extern_fn;
 mod qualified;
 pub use map::map_signature;
 mod matching;
+mod builtins;
 mod record;
 mod sealed;
 mod specialize;
@@ -106,6 +107,9 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         type_access: Vec::new(),
         type_without: Vec::new(),
         type_literal: HashSet::new(),
+        known_fns: HashMap::new(),
+        known_idx: HashMap::new(),
+        known_types: HashMap::new(),
         types: Vec::new(),
         map_keys: Vec::new(),
         param_defaults: HashMap::new(),
@@ -117,8 +121,6 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         overloads: HashMap::new(),
         type_iface: Vec::new(),
         type_modules: Vec::new(),
-        http_module: None,
-        json_module: None,
         json_shapes: HashMap::new(),
         ifaces: HashMap::new(),
         impls: HashMap::new(),
@@ -137,6 +139,9 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
     let type_ids = c.type_ids.clone();
     c.module_fns = vec![c.fn_index.clone()];
     c.check_pending_conformance();
+    let marked = builtins::Declared { module: 0, std: None, fns: prog.fns.iter().enumerate().collect(),
+        types: prog.types.iter().filter_map(|t| type_ids.get(&t.name).map(|&id| (id, t))).collect() };
+    c.resolve_builtins(&[marked]);
     c.link_defaults(prog.fns.iter().enumerate().map(|(i, f)| (i, f, 0)),
         prog.types.iter().filter_map(|t| type_ids.get(&t.name).map(|&id| (id, t, 0))),
         |_, name| index.get(name).copied());
@@ -286,6 +291,10 @@ struct Checker<'a> {
     type_without: Vec<u8>,
     /// Types marked `literal` (ADR 0062 section 3).
     type_literal: HashSet<usize>,
+    /// std's marked declarations by identity (ADR 0062 section 4).
+    known_fns: HashMap<usize, builtins::Known>,
+    known_idx: HashMap<builtins::Known, usize>,
+    known_types: HashMap<builtins::KnownType, usize>,
     types: Vec<HType>,
     /// Map key types met before every type was declared (see `map_key`).
     map_keys: Vec<(Ty, Span, usize)>,
@@ -310,12 +319,6 @@ struct Checker<'a> {
     type_iface: Vec<bool>,
     /// The module declaring each type.
     type_modules: Vec<usize>,
-    /// `std.http`, when the program imports it: its route functions are
-    /// checked against their handlers (ADR 0057).
-    http_module: Option<usize>,
-    /// `std.json`, when the program imports it, directly or through
-    /// `std.http`: the compiler writes its conversions (ADR 0056).
-    json_module: Option<usize>,
     /// Types with a `json(…)` clause: their keys and options (ADR 0060).
     json_shapes: HashMap<usize, json_options::JsonShape>,
     /// Each interface's functions, by its type number.
@@ -614,6 +617,14 @@ impl<'a> Checker<'a> {
             params.push(id);
         }
         let body = match &f.body {
+            // Each copy's body is written by the compiler (derive.rs); a
+            // copy it doesn't write is never called.
+            FnBody::Builtin(span) => {
+                let line = self.line(*span);
+                let why = HExpr { kind: HExprKind::Str(format!("`{}` is written by the compiler", f.name)), ty: Ty::Str };
+                let stop = HExpr { kind: HExprKind::Builtin(Builtin::Panic, vec![why]), ty: Ty::Unit };
+                HBlock { stmts: vec![HStmt { kind: HStmtKind::Expr(stop), line }], end_line: line }
+            }
             // The last line's value is returned, as if by `return`.
             FnBody::Expr(e) => {
                 let line = self.line(e.span);
@@ -658,7 +669,7 @@ impl<'a> Checker<'a> {
     }
 
     fn declare(&mut self, cx: &mut FnCx, name: &str, span: Span, ty: Ty, kind: LocalKind, mutable: bool) -> LocalId {
-        if mutable && self.http_module.is_some_and(|m| m != self.current_module) && self.is_table(&ty) {
+        if mutable && self.known_type(builtins::KnownType::Route).is_some() && !self.declares(builtins::KnownType::Route) && self.is_table(&ty) {
             self.err(span, format!("`{name}` is a route table that can change, so its routes can't be checked when compiled"),
                 "build it from `get(…)`, `[…]`, `.mount`, `.through` and `.flatten()` (ADR 0057)");
         }

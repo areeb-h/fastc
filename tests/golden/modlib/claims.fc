@@ -1,0 +1,5 @@
+# A module claiming one of std's identities: refused, since only std
+# declares builtins, and its `encode` stays its own.
+export builtin fn encode[T](_value: T) -> str = "claimed"
+
+export builtin type Response(status: int)

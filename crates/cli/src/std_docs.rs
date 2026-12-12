@@ -16,7 +16,7 @@ pub fn module_docs(module: &str) -> Option<String> {
         let (kind, signature) = match e.kind {
             DefinitionKind::Function => {
                 let f = prog.fns.iter().find(|f| f.name == e.name)?;
-                let body = match &f.body { FnBody::Block(b) => b.span.start, FnBody::Expr(x) => x.span.start };
+                let body = match &f.body { FnBody::Block(b) => b.span.start, FnBody::Expr(x) => x.span.start, FnBody::Builtin(s) => s.start };
                 ("fn", text(f.span.start, body).trim_end_matches(['{', '=', ' ']).to_string())
             }
             DefinitionKind::Type => {

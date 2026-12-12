@@ -1,0 +1,11 @@
+import modlib.claims.{encode, Response}
+
+builtin fn mine() -> int = 1
+
+fn written() -> int = builtin
+
+builtin type Mine(x: int)
+
+fn main() {
+    print(mine(), written(), Mine(x: 1), encode(1), Response(status: 200))
+}

@@ -12,7 +12,11 @@ pub(super) fn verify(program: &Program) -> Result<(), Span> {
         for p in &f.params { work.push((Node::Ty(&p.ty), 1)); }
         if let Some(t) = &f.ret { work.push((Node::Ty(t), 1)); }
         if let Some(e) = &f.fails { for t in &e.errs { work.push((Node::Ty(t), 1)); } }
-        work.push((match &f.body { FnBody::Expr(e) => Node::Expr(e), FnBody::Block(b) => Node::Block(b) }, 1));
+        match &f.body {
+            FnBody::Expr(e) => work.push((Node::Expr(e), 1)),
+            FnBody::Block(b) => work.push((Node::Block(b), 1)),
+            FnBody::Builtin(_) => {}
+        }
     }
     for t in &program.types {
         match &t.body {

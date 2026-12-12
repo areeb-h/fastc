@@ -1,0 +1,6 @@
+error: only the standard library declares `builtin` functions
+help: remove `builtin`: this is an ordinary function
+error: only the standard library declares `builtin` types
+help: remove `builtin`: this is an ordinary type
+modlib/claims.fc:3:8
+modlib/claims.fc:5:8

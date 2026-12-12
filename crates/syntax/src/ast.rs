@@ -109,6 +109,8 @@ pub struct TypeDecl {
     pub json: Vec<JsonOption>,
     /// `sealed` and `opaque` after a record's fields (ADR 0062).
     pub access: Access,
+    /// `builtin type`: known to the compiler (ADR 0062 section 4).
+    pub builtin: Option<Span>,
     pub span: Span,
 }
 
@@ -189,7 +191,26 @@ pub struct FnDecl {
     /// `-> T fails E | F`: error types; an empty set means inferred `fails`.
     pub fails: Option<Fails>,
     pub body: FnBody,
+    /// `builtin fn` or `= builtin` (ADR 0062 section 4).
+    pub builtin: Option<BuiltinMark>,
     pub span: Span,
+}
+
+/// How a std declaration is known to the compiler (ADR 0062 section 4).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BuiltinMark {
+    /// `builtin fn f(…) { … }`: written in fastc, known to the compiler.
+    Known(Span),
+    /// `fn f(…) = builtin`: written by the compiler.
+    Compiler(Span),
+}
+
+impl BuiltinMark {
+    pub fn span(self) -> Span {
+        match self {
+            BuiltinMark::Known(s) | BuiltinMark::Compiler(s) => s,
+        }
+    }
 }
 
 /// `T`, or `T: Ordered + Show`: a type parameter and its constraints.
@@ -210,6 +231,8 @@ pub struct Fails {
 pub enum FnBody {
     Block(Block),
     Expr(Expr),
+    /// `= builtin`: the compiler writes it.
+    Builtin(Span),
 }
 
 #[derive(Clone, Debug)]

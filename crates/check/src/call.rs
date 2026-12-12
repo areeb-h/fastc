@@ -71,8 +71,8 @@ impl Checker<'_> {
             return self.extern_call(cx, idx, args, span);
         }
         if let Some(&idx) = self.fn_index.get(name) {
-            if let Some(method) = self.route_method(idx, name) {
-                return self.route_call(cx, method, name, &given, span);
+            if let Some(method) = self.route_method(idx) {
+                return self.route_call(cx, idx, method, name, &given, span);
             }
             if self.overloads.contains_key(&idx) {
                 return self.call_overloaded(cx, idx, name, given, span);
@@ -151,6 +151,9 @@ impl Checker<'_> {
                 if let Some(scope) = self.modules.get(alias) {
                     if let Some(&idx) = scope.fns.get(name) {
                         let given = Args { positional: args.iter().collect(), named, expected: expected.cloned() };
+                        if let Some(method) = self.route_method(idx) {
+                            return self.route_call(cx, idx, method, &format!("{alias}.{name}"), &given, span);
+                        }
                         if self.overloads.contains_key(&idx) {
                             return self.call_overloaded(cx, idx, &format!("{alias}.{name}"), given, span);
                         }
