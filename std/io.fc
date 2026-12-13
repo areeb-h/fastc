@@ -1,0 +1,29 @@
+# Bounded standard-input operations. Experimental; blocking, single reader.
+extern "stdio.h" {
+    fn getchar() -> c_int
+}
+export type InputError = InvalidLimit | InputTooLarge | InvalidUtf8
+
+# Read to EOF, rejecting rather than truncating an oversized input.
+export fn read_stdin(max: int) -> [byte] fails InputError {
+    if max < 0 or max > 1048576 {
+        fail InvalidLimit
+    }
+    mut data: [byte] = []
+    while true {
+        c = getchar()
+        if c < 0 {
+            return data
+        }
+        if data.count() == max {
+            fail InputTooLarge
+        }
+        data.push(c.to(byte))
+    }
+    data
+}
+
+export fn read_stdin_text(max: int) -> str fails InputError {
+    data = read_stdin(max)?
+    data.to_str() catch fail InvalidUtf8
+}
