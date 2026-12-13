@@ -1,0 +1,27 @@
+import std.http.{Request, Response, Route, Bearer, AuthError, get, handle, problem, text}
+
+type Db(name: str)
+type NotFound(id: int)
+type Viewer(db: Db, name: str) sealed
+
+fn signed_in(db: Db, token: Bearer) -> Viewer fails AuthError {
+    if token.token.reveal() != "t1" {
+        fail Unauthorized
+    }
+    Viewer(db: db, name: "ada")
+}
+
+fn me(v: Viewer) -> Response = text(200, v.name)
+
+fn private() -> [Route[Viewer, NotFound]] = [get("/me", me)]
+
+fn routes() -> [Route[Db, NotFound]] = private().through(signed_in)
+
+fn respond(e: NotFound) -> Response = problem(404, "No {e.id}")
+
+fn main() {
+    for token in ["", "Bearer t2", "Bearer t1"] {
+        res = handle(routes(), Db(name: "app"), respond, Request(method: "GET", path: "/me", query: "", headers: [("authorization", token)], body: []))
+        print(res.status)
+    }
+}
