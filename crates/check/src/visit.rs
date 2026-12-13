@@ -66,6 +66,7 @@ macro_rules! walker {
                         walk_stmt(s, f);
                     }
                 }
+                HStmtKind::Region { body, .. } => walk_block(body, f),
                 HStmtKind::Return(None) | HStmtKind::Break | HStmtKind::Continue => {}
             }
             f($node::Stmt(s));

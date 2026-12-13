@@ -50,9 +50,10 @@ pub(super) fn validate_under(root: &Path, path: &Path, directory: bool, #[cfg(un
     // this walk is under way: a component turning up below a missing one.
     // Walk again, so everything that exists is still checked. Each race
     // means the first missing component now exists, so there can't be
-    // more races than components.
+    // more races than components. A file another process replaces during
+    // the walk is a race too; a few more walks allow for those.
     let components = path.strip_prefix(root).map_or(0, |p| p.components().count());
-    for _ in 0..=components {
+    for _ in 0..=components + 8 {
         match walk(root, path, directory, #[cfg(unix)] owner)? {
             Walk::Present(present) => return Ok(present),
             Walk::Raced => continue,
@@ -63,7 +64,8 @@ pub(super) fn validate_under(root: &Path, path: &Path, directory: bool, #[cfg(un
 
 enum Walk {
     Present(bool),
-    /// A component exists below one that was missing.
+    /// A component exists below one that was missing, or a file was
+    /// replaced while it was looked up.
     Raced,
 }
 
@@ -79,6 +81,12 @@ fn walk(root: &Path, path: &Path, directory: bool, #[cfg(unix)] owner: u32) -> i
             Ok(m) => {
                 if if is_dir { !m.is_dir() } else { !m.is_file() } {
                     return Err(unsafe_path(&current));
+                }
+                // No links left: another fastc process renamed its copy over
+                // this file during the lookup. The path names the new one.
+                #[cfg(unix)]
+                if !is_dir && m.nlink() == 0 {
+                    return Ok(Walk::Raced);
                 }
                 #[cfg(unix)]
                 if m.uid() != owner || m.mode() & 0o022 != 0 || (!is_dir && m.nlink() != 1) {

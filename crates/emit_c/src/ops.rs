@@ -35,6 +35,12 @@ pub enum OpKind {
     /// is unshared (ADR 0067, O4): `operand` is the source, `call` the
     /// array built only when it is shared or a view.
     Reuse,
+    /// Entering a region (ADR 0067, O5): `operand` is its C variable.
+    /// Values made until it is left come from its chunks.
+    Region,
+    /// A `.copy()` (ADR 0067, O5): a deep copy, made outside the regions
+    /// the binding it is stored in is older than.
+    Copy,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,7 +64,7 @@ pub struct Op {
 /// `every_runtime_constructor_is_classified`.
 const CREATES: &[&str] = &[
     "fc_arr_new", "fc_arr_repeat", "fc_arr_slice", "fc_arr_slice_from", "fc_arr_sort_by", "fc_arr_take",
-    "fc_buf_finish", "fc_cstr_bytes", "fc_map_keys", "fc_map_new", "fc_map_pairs", "fc_map_values",
+    "fc_buf_finish", "fc_cstr_bytes", "fc_map_copy", "fc_map_keys", "fc_map_new", "fc_map_pairs", "fc_map_values",
     "fc_str_bytes", "fc_str_chars", "fc_str_join", "fc_str_lines", "fc_str_lower", "fc_str_new",
     "fc_str_repeat", "fc_str_replace", "fc_str_slice", "fc_str_slice_from", "fc_str_split", "fc_str_trim",
     "fc_str_trim_end", "fc_str_trim_start", "fc_str_upper", "fc_str_words",
@@ -71,6 +77,10 @@ fn classify(name: &str) -> Option<OpKind> {
         Some(OpKind::Release)
     } else if name == "FC_MOVE" || (name.starts_with("fc_") && name.ends_with("_moved")) {
         Some(OpKind::Move)
+    } else if name == "fc_region_enter" {
+        Some(OpKind::Region)
+    } else if name == "fc_val_copy" {
+        Some(OpKind::Copy)
     } else if name == "fc_arr_unique" || name == "fc_map_unique" {
         Some(OpKind::CopyIfShared)
     } else if CREATES.contains(&name) {
@@ -149,6 +159,8 @@ fn calls(text: &str, function: usize, line: usize, out: &mut Vec<Op>) {
         let rest = &text[open + 1..];
         let operand = if kind == OpKind::Move {
             later_arguments(rest).first().copied().unwrap_or_default()
+        } else if kind == OpKind::Copy {
+            later_arguments(rest).get(2).copied().unwrap_or_default()
         } else {
             first_argument(rest)
         };

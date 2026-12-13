@@ -1,0 +1,14 @@
+error: `label` is older than region `scratch` and is changed at line 22: its new value would be freed with the region
+error: `names` is older than region `scratch` and is changed at line 23: its new storage would be freed with the region
+error: `counts` is older than region `scratch` and is changed at line 24: its new storage would be freed with the region
+error: `box` is older than region `scratch` and is changed at line 25: its new storage would be freed with the region
+help: build the value inside the region and assign a copy: `x = value.copy()`
+error: the value returned at line 33 would be freed with region `scratch`
+help: return a copy, `value.copy()`, or a value that needs no freeing
+error: the error raised at line 41 would be freed with region `scratch`
+error: the error `?` passes on at line 49 would be freed with region `scratch`
+help: catch the error inside the region: `f() catch …`
+error: a value passed to C at line 58 may outlive region `scratch`: C may keep it
+help: call C outside the region
+error: a value passed at line 65 to `stash`, which keeps it, may outlive region `scratch`
+error: `list` is older than region `inner` and is changed at line 74: its new storage would be freed with the region

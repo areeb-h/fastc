@@ -138,6 +138,7 @@ impl Scan<'_> {
                 blocks.push(body);
             }
             HStmtKind::Seq(ss) => ss.iter().for_each(|s| self.stmt(s)),
+            HStmtKind::Region { body, .. } => blocks.push(body),
             HStmtKind::Return(None) | HStmtKind::Break | HStmtKind::Continue => {}
         }
         for e in own {

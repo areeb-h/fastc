@@ -291,3 +291,164 @@ bool fc_tracker_report(const FcTracker *t) {
             t->live_count, t->live_bytes, t->total_allocs, t->peak_bytes);
     return t->live_count == 0;
 }
+
+/* ---------------------------------------------------------------- regions
+ *
+ * Chunks start at 4 KiB, header included, and double up to 1 MiB; a
+ * request larger than a quarter of that is a block of its own. Chunks
+ * and such blocks come from the root allocator (the heap, or the
+ * tracker), never from an enclosing region, which may be left first.
+ * Freeing a block of the region does nothing; everything goes when the
+ * region is left. A block the region didn't allocate goes to the parent.
+ * One first chunk is kept for the next region entered, so a region in a
+ * loop allocates once.
+ */
+
+struct FcChunk {
+    FcChunk *next;
+    usize size, used; /* bytes after the header */
+    max_align_t data[];
+};
+
+struct FcTaken {
+    void *ptr; /* NULL: empty; GONE: removed */
+    usize size;
+};
+
+#define CHUNK_FIRST ((usize)4096)
+#define CHUNK_MAX ((usize)1 << 20)
+#define ALIGN (_Alignof(max_align_t))
+#define GONE ((void *)1)
+
+static FcChunk *spare;
+
+static void spare_free(void) {
+    if (spare) fc_heap.fn(fc_heap.ctx, spare, CHUNK_FIRST, 0);
+    spare = NULL;
+}
+
+static usize slot_of(const FcRegion *r, const void *p) {
+    return (usize)(((uintptr_t)p >> 4) * 0x9E3779B97F4A7C15ull) & (r->taken_cap - 1);
+}
+
+static FcTaken *taken_find(const FcRegion *r, const void *p) {
+    if (!r->taken_cap) return NULL;
+    for (usize i = slot_of(r, p);; i = (i + 1) & (r->taken_cap - 1)) {
+        if (r->taken[i].ptr == p) return &r->taken[i];
+        if (!r->taken[i].ptr) return NULL;
+    }
+}
+
+static void taken_put(FcRegion *r, void *p, usize size) {
+    if ((r->taken_used + 1) * 2 > r->taken_cap) {
+        FcTaken *old = r->taken;
+        usize cap = r->taken_cap;
+        r->taken_cap = cap ? cap * 2 : 64;
+        r->taken = r->root.fn(r->root.ctx, NULL, 0, r->taken_cap * sizeof(FcTaken));
+        if (!r->taken) fc_panic(FC_LOC, "out of memory growing a region");
+        memset(r->taken, 0, r->taken_cap * sizeof(FcTaken));
+        r->taken_used = 0;
+        for (usize i = 0; i < cap; i++)
+            if (old[i].ptr && old[i].ptr != GONE) taken_put(r, old[i].ptr, old[i].size);
+        if (old) r->root.fn(r->root.ctx, old, cap * sizeof(FcTaken), 0);
+    }
+    usize i = slot_of(r, p);
+    while (r->taken[i].ptr && r->taken[i].ptr != GONE) i = (i + 1) & (r->taken_cap - 1);
+    if (!r->taken[i].ptr) r->taken_used++;
+    r->taken[i] = (FcTaken){ p, size };
+}
+
+static bool in_chunks(const FcRegion *r, const void *p) {
+    for (const FcChunk *c = r->chunks; c; c = c->next)
+        if ((const unsigned char *)p >= (const unsigned char *)c->data &&
+            (const unsigned char *)p < (const unsigned char *)c->data + c->size) return true;
+    return false;
+}
+
+static void *bump(FcRegion *r, usize size) {
+    usize need = (size + ALIGN - 1) & ~(ALIGN - 1);
+    FcChunk *c = r->chunks;
+    if (!c || c->size - c->used < need) {
+        usize total = r->next;
+        while (total - sizeof(FcChunk) < need) total *= 2;
+        if (total == CHUNK_FIRST && spare) {
+            c = spare;
+            spare = NULL;
+        } else {
+            c = r->root.fn(r->root.ctx, NULL, 0, total);
+            if (!c) return NULL;
+        }
+        c->size = total - sizeof(FcChunk);
+        c->used = 0;
+        c->next = r->chunks;
+        r->chunks = c;
+        r->chunk_count++;
+        if (r->next < CHUNK_MAX) r->next *= 2;
+    }
+    void *p = (unsigned char *)c->data + c->used;
+    c->used += need;
+    return p;
+}
+
+/* A block of its own from the root, replacing old (the region's) if any. */
+static void *own_block(FcRegion *r, void *old, usize old_size, usize new_size) {
+    FcTaken *t = old ? taken_find(r, old) : NULL;
+    void *p;
+    if (t) {
+        p = r->root.fn(r->root.ctx, old, old_size, new_size);
+        if (p) t->ptr = GONE;
+    } else {
+        p = r->root.fn(r->root.ctx, NULL, 0, new_size);
+        if (p && old) memcpy(p, old, old_size < new_size ? old_size : new_size);
+    }
+    if (p) taken_put(r, p, new_size);
+    return p;
+}
+
+static void *region_fn(void *ctx, void *old, usize old_size, usize new_size) {
+    FcRegion *r = ctx;
+    bool taken = old && taken_find(r, old);
+    if (old && !taken && !in_chunks(r, old)) return r->parent.fn(r->parent.ctx, old, old_size, new_size);
+    if (new_size == 0) return NULL;
+    if (r->each || taken || new_size > CHUNK_MAX / 4) return own_block(r, old, old_size, new_size);
+    if (old && new_size <= old_size) return old;
+    FcChunk *c = r->chunks;
+    usize old_need = (old_size + ALIGN - 1) & ~(ALIGN - 1);
+    usize need = (new_size + ALIGN - 1) & ~(ALIGN - 1);
+    if (old && (unsigned char *)old + old_need == (unsigned char *)c->data + c->used &&
+        c->size - c->used >= need - old_need) {
+        c->used += need - old_need;
+        return old;
+    }
+    void *p = bump(r, new_size);
+    if (p && old) memcpy(p, old, old_size);
+    return p;
+}
+
+FcAlloc fc_region_alloc(FcRegion *r, FcAlloc parent) {
+    bool nested = parent.fn == region_fn;
+    const FcRegion *outer = parent.ctx;
+    FcAlloc root = nested ? outer->root : parent;
+    *r = (FcRegion){ .parent = parent, .root = root, .next = CHUNK_FIRST,
+                     .each = nested ? outer->each : root.fn == tracker_fn };
+    return (FcAlloc){ region_fn, r };
+}
+
+void fc_region_free(FcRegion *r) {
+    for (usize i = 0; i < r->taken_cap; i++)
+        if (r->taken[i].ptr && r->taken[i].ptr != GONE) r->root.fn(r->root.ctx, r->taken[i].ptr, r->taken[i].size, 0);
+    if (r->taken) r->root.fn(r->root.ctx, r->taken, r->taken_cap * sizeof(FcTaken), 0);
+    static bool registered;
+    for (FcChunk *c = r->chunks, *next; c; c = next) {
+        next = c->next;
+        usize total = c->size + sizeof(FcChunk);
+        if (total == CHUNK_FIRST && !spare && r->root.fn == fc_heap.fn) {
+            if (!registered && atexit(spare_free) != 0) abort();
+            registered = true;
+            spare = c;
+        } else {
+            r->root.fn(r->root.ctx, c, total, 0);
+        }
+    }
+    *r = (FcRegion){ 0 };
+}

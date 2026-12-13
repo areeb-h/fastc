@@ -29,6 +29,7 @@ fn projection(p: &HProgram, include_locals: bool, tests: &str) -> String {
             quote(&f.locals[i].name), quote(&f.locals[i].ty.name()), f.locals[i].borrow.is_some())).collect::<Vec<_>>().join(",");
         let errors = f.errs.as_ref().map_or_else(|| "null".into(), |es| format!("[{}]", es.iter().map(|e| quote(&e.name())).collect::<Vec<_>>().join(",")));
         let locals = if include_locals {
+            let regions = region_of_locals(f);
             let entries = f.locals.iter().enumerate().map(|(id, l)| {
                 let kind = match l.kind {
                     fastc_check::hir::LocalKind::Param => "parameter",
@@ -37,7 +38,8 @@ fn projection(p: &HProgram, include_locals: bool, tests: &str) -> String {
                     fastc_check::hir::LocalKind::Pattern => "pattern",
                     fastc_check::hir::LocalKind::Caught => "caught",
                 };
-                format!("{{\"id\":{id},\"name\":{},\"type\":{},\"kind\":{},\"mutable\":{}}}", quote(&l.name), quote(&l.ty.name()), quote(kind), l.mutable)
+                let region = regions.get(&id).map_or_else(|| "null".to_string(), |r| quote(r));
+                format!("{{\"id\":{id},\"name\":{},\"type\":{},\"kind\":{},\"mutable\":{},\"region\":{region}}}", quote(&l.name), quote(&l.ty.name()), quote(kind), l.mutable)
             }).collect::<Vec<_>>().join(",");
             format!(",\"locals\":[{entries}]")
         } else { String::new() };
@@ -116,6 +118,36 @@ fn symbols_project_checked_types() {
     assert!(out.contains("\"parameters\":[{\"name\":\"x\",\"type\":\"int\",\"borrow\":false}]"));
     assert!(out.contains("\"name\":\"Expense\""));
     assert!(out.contains("\"name\":\"amount\",\"type\":\"int\""));
+}
+
+/// The innermost region each local is declared in (ADR 0067 O5). The walk
+/// reaches inner regions first.
+fn region_of_locals(f: &fastc_check::hir::HFn) -> std::collections::HashMap<usize, String> {
+    use fastc_check::hir::{HStmt, HStmtKind};
+    use fastc_check::visit::by_ref::{walk_block, Node};
+    let mut out = std::collections::HashMap::new();
+    walk_block(&f.body, &mut |n| {
+        let Node::Stmt(HStmt { kind: HStmtKind::Region { name, body, .. }, .. }) = n else { return };
+        walk_block(body, &mut |n| match n {
+            Node::Stmt(HStmt { kind: HStmtKind::Let { local, .. } | HStmtKind::IfLet { local, .. }, .. })
+            | Node::Stmt(HStmt { kind: HStmtKind::ForRange { var: Some(local), .. } | HStmtKind::ForArray { var: Some(local), .. }, .. }) => {
+                out.entry(*local).or_insert_with(|| name.clone());
+            }
+            _ => {}
+        });
+    });
+    out
+}
+
+#[test]
+fn symbols_mark_locals_declared_in_a_region() {
+    let src = "fn main() {\n    mut n = 0\n    region outer {\n        a = [1]\n        region inner {\n            b = [2]\n            n = a.count() + b.count()\n        }\n    }\n    print(n)\n}\n";
+    let sf = fastc_syntax::SourceFile::new("test.fc", src);
+    let p = super::check_parsed(&sf, fastc_syntax::parser::parse_module(src)).unwrap_or_else(|_| panic!("fixture must check"));
+    let out = projection(&p, true, "");
+    assert!(out.contains("\"name\":\"n\",\"type\":\"int\",\"kind\":\"variable\",\"mutable\":true,\"region\":null"), "{out}");
+    assert!(out.contains("\"name\":\"a\",\"type\":\"[int]\",\"kind\":\"variable\",\"mutable\":false,\"region\":\"outer\""), "{out}");
+    assert!(out.contains("\"name\":\"b\",\"type\":\"[int]\",\"kind\":\"variable\",\"mutable\":false,\"region\":\"inner\""), "{out}");
 }
 
 #[test]

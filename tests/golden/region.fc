@@ -1,0 +1,66 @@
+# ADR 0067 O5: regions the checker accepts. Every value made in a region,
+# in it or in what it calls, is freed when it ends by any path; `.copy()`
+# is the one way out, and values needing no freeing leave freely.
+type Missing(name: str)
+
+type Order(id: int, items: [str], notes: {str: str})
+
+fn words(n: int) -> [str] {
+    return ["w{n}", "x{n}", "y{n}"]
+}
+
+fn lookup(n: int) -> int fails Missing {
+    if n % 2 == 1 {
+        fail Missing("odd {n}")
+    }
+    return n * 10
+}
+
+fn first_long(limit: int) -> int {
+    for i in 0..10 {
+        region probe {
+            ws = words(i)
+            if ws[0].count() > limit {
+                return i
+            }
+        }
+    }
+    return -1
+}
+
+fn main() {
+    mut total = 0
+    mut kept: [str] = []
+    for i in 0..6 {
+        region step {
+            ws = words(i)
+            if i == 1 {
+                continue
+            }
+            total += ws.count()
+            failed = lookup(i) catch 0
+            total += failed
+            if i == 4 {
+                kept = ws.copy()
+                break
+            }
+        }
+    }
+    print(total, kept)
+    shared = "outer"
+    mut order = Order(id: 0, items: [], notes: {})
+    region outer {
+        mut count = 0
+        region inner {
+            o = Order(id: 7, items: words(7), notes: {"by": "{shared}-{count}"})
+            count = o.items.count()
+            order = o.copy()
+        }
+        print(count, shared)
+    }
+    print(order, first_long(1), first_long(99))
+    copied = order.copy()
+    print(copied.items == order.items, copied.notes)
+    empty: [int] = []
+    print(empty.copy(), "plain".copy(), 5.copy())
+}

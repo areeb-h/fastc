@@ -20,6 +20,7 @@ fn embedded_examples_execute() {
         ("chains", "38 2 2 100\n"),
         ("reuse", "[7.5, 15.0, 30.0] [3, 4, 5]\n[1, 2, 3] [10, 20, 30]\n"),
         ("borrow", "20 900\n"),
+        ("region", "17 [\"a\", \"b\", \"c\"]\n"),
         ("validation", "42\n-1\n"),
         ("tests", "1250\n"),
         ("request-line", "GET /health\n"),

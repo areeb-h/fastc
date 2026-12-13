@@ -133,6 +133,7 @@ impl<'a> Flow<'a> {
                     self.stmt(s);
                 }
             }
+            HStmtKind::Region { body, .. } => self.block(body),
             HStmtKind::Return(None) | HStmtKind::Break | HStmtKind::Continue => {}
         }
         self.line = saved;

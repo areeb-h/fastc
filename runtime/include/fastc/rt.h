@@ -120,6 +120,15 @@ typedef struct FcArr {
 
 extern FcAlloc fc_rt_al;
 
+/* `region name { … }` (ADR 0067 O5): what the block allocates comes from
+ * r until it is left, on every path out, after the block's own values
+ * are released. */
+static inline void fc_region_enter(FcRegion *r) { fc_rt_al = fc_region_alloc(r, fc_rt_al); }
+static inline void fc_region_leave(FcRegion *r) {
+    fc_rt_al = r->parent;
+    fc_region_free(r);
+}
+
 void fc_rt_init_release(void);
 int fc_rt_finish_release(int code);
 void fc_rt_init(bool debug); /* debug: all memory goes through a leak tracker */
@@ -605,6 +614,12 @@ bool   fc_map_eq(const FcMap *a, const FcMap *b);
 /* Generic operations on a value stored at `slot`. */
 void  fc_val_retain(const FcType *t, const void *slot);
 void  fc_val_release(const FcType *t, const void *slot);
+/* `.copy()` (ADR 0067 O5): writes into dst a value equal to src that
+ * shares no storage with it, allocated from al. */
+void  fc_val_copy(const FcType *t, void *dst, const void *src, FcAlloc al);
+/* The same, from the current allocator. */
+void  fc_val_copy_here(const FcType *t, void *dst, const void *src);
+FcMap *fc_map_copy(const FcMap *m);
 bool  fc_val_eq(const FcType *t, const void *a, const void *b);
 bool  fc_type_drops(const FcType *t);
 usize fc_type_size(const FcType *t);

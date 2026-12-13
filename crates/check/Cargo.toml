@@ -5,3 +5,7 @@ edition.workspace = true
 
 [dependencies]
 fastc_syntax = { path = "../syntax" }
+
+[features]
+# Lets research builds switch checks off to show what they catch.
+research-controls = []

@@ -33,6 +33,7 @@ mod reuse;
 pub mod ops;
 mod place;
 mod record;
+mod region;
 mod stmt;
 mod string_match;
 mod text;
@@ -376,6 +377,11 @@ struct Gen<'a> {
     /// Debug registrations of arrays loops read without a snapshot, with
     /// the scope depth whose exit ends each.
     borrows: Vec<(usize, String)>,
+    /// Regions entered and not yet left, outermost first (ADR 0067 O5).
+    regions: Vec<region::ActiveRegion>,
+    regions_entered: usize,
+    /// The allocator for the `.copy()` the statement is about to emit.
+    copy_into: Option<String>,
     ret: Ty,
     /// The current function's errors, if it can fail.
     errs: Option<Vec<Ty>>,
@@ -422,6 +428,9 @@ impl<'a> Gen<'a> {
             frames: Vec::new(),
             loops: Vec::new(),
             borrows: Vec::new(),
+            regions: Vec::new(),
+            regions_entered: 0,
+            copy_into: None,
             ret: Ty::Unit,
             errs: None,
         }

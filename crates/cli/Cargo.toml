@@ -9,7 +9,7 @@ path = "src/main.rs"
 
 [features]
 default = ["research-controls"]
-research-controls = []
+research-controls = ["fastc_check/research-controls"]
 
 [dependencies]
 fastc_syntax = { path = "../syntax" }

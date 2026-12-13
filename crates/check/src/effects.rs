@@ -93,7 +93,7 @@ impl Effects {
                 crate::hir::Builtin::Ceil | crate::hir::Builtin::Floor |
                 crate::hir::Builtin::Round | crate::hir::Builtin::IntTo |
                 crate::hir::Builtin::Panic => self.may_fail = true,
-                crate::hir::Builtin::Enumerate | crate::hir::Builtin::Take | crate::hir::Builtin::ArrayRepeat |
+                crate::hir::Builtin::Enumerate | crate::hir::Builtin::Take | crate::hir::Builtin::ArrayRepeat | crate::hir::Builtin::Copy |
                 crate::hir::Builtin::ArraySlice | crate::hir::Builtin::ArraySliceFrom |
                 crate::hir::Builtin::Map(_) | crate::hir::Builtin::Text(_) => {
                     self.may_allocate = true;
@@ -128,7 +128,7 @@ impl Effects {
                 self.may_fail = true;
             }
             PlaceSet { place, .. } | PlaceCompound { place, .. } => self.place(place),
-            Expr(_) | Seq(_) | If { .. } => {}
+            Expr(_) | Seq(_) | If { .. } | Region { .. } => {}
             IfLet { local, .. } => { self.defines.insert(*local); }
             ForRange { var, .. } | ForArray { var, .. } => {
                 self.defines.extend(var.iter().copied());

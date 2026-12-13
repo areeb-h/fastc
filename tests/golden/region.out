@@ -1,0 +1,5 @@
+72 ["w4", "x4", "y4"]
+3 outer
+Order(id: 7, items: ["w7", "x7", "y7"], notes: {"by": "outer-0"}) 0 -1
+true {"by": "outer-0"}
+[] plain 5

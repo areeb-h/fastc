@@ -110,6 +110,7 @@ fn map_signature_examples_check() {
         ("values", "m.values()", "[int]"),
         ("pairs", "m.pairs()", "[(str, int)]"),
         ("remove", "m.remove(\"a\")", "int?"),
+        ("copy", "m.copy()", "{str: int}"),
     ] {
         let src = format!("fn main() {{\n mut m: {{str: int}} = {{\"a\": 1}}\n result: {expected} = {expression}\n print(result)\n}}\n");
         let sf = fastc_syntax::SourceFile::new("test.fc", src.as_str());
@@ -128,6 +129,9 @@ fn map_signature_registry_is_complete() {
 
 fn simple_signatures(ty: &Ty) -> String {
     fastc_check::methods_of(ty).iter().filter_map(|name| {
+        if *name == "copy" {
+            return Some(format!(r#"{{"name":"copy","parameters":"","returns":"{}","mutable":false,"example":"x.copy()"}}"#, ty.name()));
+        }
         if let Ty::Array(elem) = ty {
             if *name == "take" {
                 return Some(format!(r#"{{"name":"take","parameters":"count: int","returns":"{}","mutable":false,"example":"x.take(1)"}}"#, ty.name()));
@@ -186,7 +190,7 @@ fn simple_signatures_follow_checker() {
 #[test]
 fn text_signature_examples_check() {
     for name in fastc_check::methods_of(&Ty::Str) {
-        if name == "push" { continue; }
+        if matches!(name, "push" | "copy") { continue; }
         let (_, params, result) = fastc_check::text_signature(&Ty::Str, name).expect(name);
         let args = params.iter().map(|t| if *t == Ty::Str { "\"a\"" } else { "1" }).collect::<Vec<_>>().join(", ");
         let src = format!("fn main() {{\n x = \"abc\"\n result: {} = x.{name}({args})\n print(result)\n}}\n", result.name());

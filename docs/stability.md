@@ -78,6 +78,7 @@ requirements, none of which the entry has been audited against yet.
 | `without_constraints` | Experimental | Preview checklist (ADR 0062, 0063) |
 | `literal_types` | Experimental | Preview checklist (ADR 0062) |
 | `borrow_parameters` | Experimental | Preview checklist (ADR 0067 O2b) |
+| `regions` | Experimental | Preview checklist (ADR 0067 O5) |
 | `std_builtin_declarations` | Experimental | Preview checklist (ADR 0062) |
 | `static_api_model` | Experimental | Preview checklist (ADR 0062) |
 | `checked_logging` | Experimental | Preview checklist (ADR 0063); the access log's cost measured on a controlled machine |

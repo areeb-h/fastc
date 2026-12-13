@@ -510,6 +510,9 @@ impl Gen<'_> {
             }
             HStmtKind::Assign { local, value } => {
                 self.begin_frame();
+                if matches!(value.kind, HExprKind::Builtin(Builtin::Copy, _)) {
+                    self.copy_into = Some(self.copy_allocator(Some(*local)));
+                }
                 let v = self.expr(value);
                 let o = self.take(v, &value.ty);
                 let name = self.names[*local].clone();
@@ -841,6 +844,9 @@ impl Gen<'_> {
                 self.begin_frame();
                 match value {
                     Some(v) => {
+                        if matches!(v.kind, HExprKind::Builtin(Builtin::Copy, _)) {
+                            self.copy_into = Some(self.copy_allocator(None));
+                        }
                         let val = self.expr(v);
                         let o = self.take(val, &v.ty);
                         let r = self.tmp();
@@ -866,6 +872,7 @@ impl Gen<'_> {
                     self.stmt(s);
                 }
             }
+            HStmtKind::Region { name, body, .. } => self.region(name, body),
             HStmtKind::Break | HStmtKind::Continue => {
                 // A `catch` handler can break out in the middle of a statement.
                 let (depth, frames) = *self.loops.last().expect("checker rejects break outside loops");

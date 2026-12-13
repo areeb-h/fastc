@@ -1,9 +1,10 @@
-//! `fastc explain resources` (ADR 0067, slices O1 to O3, experimental): every
+//! `fastc explain resources` (ADR 0067, slices O1 to O5, experimental): every
 //! retain, release, copy and new managed value in the generated C, with
 //! the reason the ownership facts give for it. Observational only: the C
 //! explained is the C `fastc build` would compile.
 use crate::symbols_cli::quote;
-use fastc_check::hir::{HFn, HProgram, Ty};
+use fastc_check::hir::{HFn, HProgram, HStmt, HStmtKind, LocalId, Ty};
+use fastc_check::visit::by_ref::{walk_block, Node};
 use fastc_check::ownership::{self, dump, Analysis, FnFacts};
 use fastc_emit_c::ops::{binding_of, Op, OpKind};
 use std::collections::HashMap;
@@ -127,20 +128,62 @@ fn explain<'a>(prog: &HProgram, facts: &'a ownership::Facts, ops: &[Op], own: &[
         }
         let mut temps: HashMap<&str, (String, usize)> = HashMap::new();
         let mut entries = Vec::new();
+        let regions = regions(f);
         for (i, op) in fops.iter().enumerate() {
-            let subject = binding_of(f, &op.operand).map(|id| f.locals[id].name.clone());
-            let (reason, removable) = reason(f, ff, &fops, i, &stages, &mut temps);
+            let subject = match op.kind {
+                OpKind::Region => Some(region_name(&op.operand).to_string()),
+                OpKind::Copy => None,
+                _ => binding_of(f, &op.operand).map(|id| f.locals[id].name.clone()),
+            };
+            let (mut reason, removable) = reason(f, ff, &fops, i, &stages, &mut temps);
             let mut op = (*op).clone();
             // A temporary belongs to the statement that made it, even when
             // its release follows a loop's body.
             if let (OpKind::Release, Some((_, line))) = (op.kind, temps.get(op.operand.as_str())) {
                 op.line = *line;
             }
+            if op.kind == OpKind::Release {
+                let binding = binding_of(f, &op.operand);
+                if let Some(r) = regions.iter().find(|r| r.lines.contains(&op.line) && binding.is_none_or(|b| r.inner.contains(&b))) {
+                    if let Some(rest) = reason.strip_prefix("frees ") {
+                        reason = format!("releases {rest}");
+                    }
+                    let _ = write!(reason, "; its memory goes back when region `{}` ends", r.name);
+                }
+            }
             entries.push(Entry { op, subject, reason, removable });
         }
         reports.push(FnReport { index, facts: ff, entries });
     }
     reports
+}
+
+/// A region in a function: its lines and the locals its body declares.
+struct RegionSpan {
+    name: String,
+    lines: std::ops::RangeInclusive<usize>,
+    inner: Vec<LocalId>,
+}
+
+/// The function's regions, innermost first, so a release is credited to
+/// the region that frees it.
+fn regions(f: &HFn) -> Vec<RegionSpan> {
+    let mut out = Vec::new();
+    walk_block(&f.body, &mut |n| {
+        let Node::Stmt(HStmt { kind: HStmtKind::Region { name, body, .. }, line, .. }) = n else { return };
+        let (mut last, mut inner) = (*line, Vec::new());
+        walk_block(body, &mut |n| {
+            let Node::Stmt(s) = n else { return };
+            last = last.max(s.line);
+            match &s.kind {
+                HStmtKind::Let { local, .. } | HStmtKind::IfLet { local, .. } => inner.push(*local),
+                HStmtKind::ForRange { var: Some(v), .. } | HStmtKind::ForArray { var: Some(v), .. } => inner.push(*v),
+                _ => {}
+            }
+        });
+        out.push(RegionSpan { name: name.clone(), lines: *line..=last, inner });
+    });
+    out
 }
 
 /// Why a chain's stage built its array.
@@ -288,6 +331,11 @@ fn reason<'o>(f: &HFn, ff: &FnFacts, ops: &[&'o Op], i: usize, stages: &HashMap<
             Some(id) => (format!("copies `{}` before changing it if anything shares it", f.locals[id].name), None),
             None => ("copies the value before changing it if anything shares it".into(), None),
         },
+        OpKind::Region => ("values made until the region ends come from its chunks, all freed together when it ends".into(), None),
+        OpKind::Copy => match op.operand.as_str() {
+            "fc_rt_al" => ("a deep copy, made where values outside any region are".into(), None),
+            parent => (format!("a deep copy, made outside region `{}`", region_name(parent)), None),
+        },
     }
 }
 
@@ -302,7 +350,15 @@ fn kind(k: OpKind) -> &'static str {
         OpKind::Fused => "fused",
         OpKind::Reuse => "reuse",
         OpKind::Stage => "stage",
+        OpKind::Region => "region",
+        OpKind::Copy => "copy",
     }
+}
+
+/// `region_scratch_1.parent` or `&region_scratch_1` names region `scratch`.
+fn region_name(c: &str) -> &str {
+    let var = c.trim_start_matches('&').trim_end_matches(".parent").trim_start_matches("region_");
+    var.rsplit_once('_').map_or(var, |(name, _)| name)
 }
 
 fn removable(r: Removable) -> &'static str {
@@ -324,7 +380,7 @@ fn param_lines(f: &HFn, ff: &FnFacts) -> Vec<(String, String)> {
 
 fn text(path: &str, prog: &HProgram, reports: &[FnReport<'_>]) -> String {
     let mut out = format!("resources of {path} (experimental, ADR 0067)\n");
-    let mut totals = [0usize; 8];
+    let mut totals = [0usize; 10];
     let (mut o2, mut o3, mut ri1, mut o4) = (0, 0, 0, 0);
     for r in reports {
         let f = &prog.fns[r.index];
@@ -345,6 +401,8 @@ fn text(path: &str, prog: &HProgram, reports: &[FnReport<'_>]) -> String {
                 OpKind::Move => 5,
                 OpKind::Fused => 6,
                 OpKind::Reuse => 7,
+                OpKind::Region => 8,
+                OpKind::Copy => 9,
                 OpKind::Stage => continue,
             }] += 1;
             let subject = e.subject.as_deref().map_or("temporary".to_string(), |s| format!("`{s}`"));
@@ -361,8 +419,8 @@ fn text(path: &str, prog: &HProgram, reports: &[FnReport<'_>]) -> String {
             let _ = writeln!(out, "{}", line.trim_end());
         }
     }
-    let _ = writeln!(out, "\n{} retains, {} releases, {} new values, {} copy-if-shared checks; loops without a snapshot: {}; moves: {}; fused chains: {}; reused in place: {}",
-        totals[0], totals[1], totals[2], totals[3], totals[4], totals[5], totals[6], totals[7]);
+    let _ = writeln!(out, "\n{} retains, {} releases, {} new values, {} copy-if-shared checks; loops without a snapshot: {}; moves: {}; fused chains: {}; reused in place: {}; regions: {}; copies: {}",
+        totals[0], totals[1], totals[2], totals[3], totals[4], totals[5], totals[6], totals[7], totals[8], totals[9]);
     let _ = writeln!(out, "removable: {o2} snapshots by O2, {o3} retains by O3, {ri1} arrays by RI1, {o4} arrays by O4");
     out
 }

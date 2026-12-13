@@ -311,6 +311,9 @@ pub enum StmtKind {
     IfLet { name: String, name_span: Span, value: Expr, then: Block, els: Option<Block> },
     Break,
     Continue,
+    /// `region name { … }` (ADR 0067 O5): what the block allocates is
+    /// freed together when it ends.
+    Region { name: String, name_span: Span, body: Block },
 }
 
 #[derive(Clone, Debug)]

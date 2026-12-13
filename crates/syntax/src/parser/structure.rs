@@ -61,6 +61,7 @@ pub(super) fn verify(program: &Program) -> Result<(), Span> {
                 StmtKind::Return(e) => if let Some(e)=e { push(Node::Expr(e)); },
                 StmtKind::IfLet { value,then,els,.. } => { push(Node::Expr(value)); push(Node::Block(then)); if let Some(b)=els { push(Node::Block(b)); } },
                 StmtKind::Break | StmtKind::Continue => {},
+                StmtKind::Region { body, .. } => push(Node::Block(body)),
             },
             Node::Expr(e) => match &e.kind {
                 ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Name(_) | ExprKind::None | ExprKind::Error => {},

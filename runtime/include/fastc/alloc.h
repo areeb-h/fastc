@@ -58,6 +58,29 @@ typedef struct {
 /* t must not move while the allocator is in use. */
 FcAlloc fc_tracker_alloc(FcTracker *t);
 
+/* A region (ADR 0067 O5): what is allocated while it is installed comes
+ * from its chunks and is freed together when it is left. A block it
+ * didn't allocate goes back to the parent. Under the leak tracker, each
+ * block is the parent's own instead, freed when the region is left, so
+ * AddressSanitizer reports any later access. */
+typedef struct FcChunk FcChunk;
+typedef struct FcTaken FcTaken;
+
+typedef struct {
+    FcAlloc parent;   /* gets the blocks the region didn't allocate */
+    FcAlloc root;     /* the heap or the tracker, under any nesting */
+    FcChunk *chunks;  /* newest first */
+    usize chunk_count;
+    usize next;       /* the size of the next chunk */
+    FcTaken *taken;   /* blocks of their own from the root: large ones, or
+                       * every one under the tracker; open addressing */
+    usize taken_cap, taken_used;
+    bool each;
+} FcRegion;
+
+FcAlloc fc_region_alloc(FcRegion *r, FcAlloc parent);
+void fc_region_free(FcRegion *r);
+
 /* Checks every live block for overruns and prints leaks and totals to stderr.
  * Returns true when nothing leaked. */
 bool fc_tracker_report(const FcTracker *t);
