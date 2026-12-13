@@ -557,3 +557,10 @@ Exact capability lookup: `fastc agent query commands check` or `fastc agent quer
 length. The length excludes the printed Markdown heading prefix and final
 newline; it is not a model token count. Use it to select relevant sections
 before retrieval. The catalog is derived from the same embedded guide.
+
+For bounded offline reference retrieval, `fastc agent context 8192 workflow resources`
+returns `fastc.agent.context.v1` JSON with complete selected guide sections in
+request order. Budget is 128–262144 UTF-8 bytes including the final newline and
+JSON escaping. Unknown or duplicate topics, empty requests and insufficient
+budgets exit 2 without partial stdout. This experimental branch feature awaits
+validation; it does not inspect project source or estimate model tokens.
