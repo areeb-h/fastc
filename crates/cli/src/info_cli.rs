@@ -1,6 +1,10 @@
 //! `fastc agent` and `fastc capabilities`: references for tools and agents.
 
 const RECIPES: &[(&str, &str)] = &[
+    ("memory_values", include_str!("../../../examples/recipes/memory_values.fc")),
+    ("memory_slices", include_str!("../../../examples/recipes/memory_slices.fc")),
+    ("byte_buffer", include_str!("../../../examples/recipes/byte_buffer.fc")),
+    ("resource_scan", include_str!("../../../examples/recipes/resource_scan.fc")),
     ("typed_routes", include_str!("../../../examples/recipes/typed_routes.fc")),
     ("authorization", include_str!("../../../examples/recipes/authorization.fc")),
     ("credentials", include_str!("../../../examples/recipes/credentials.fc")),
