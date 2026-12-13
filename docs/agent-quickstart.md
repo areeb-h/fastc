@@ -537,3 +537,13 @@ lowering; O2 removes proven-safe array snapshots, not arbitrary allocations.
 Explicit borrow annotations, regions and manual blocks remain future work.
 
 Selective reference (experimental, pending validation): `fastc agent topics` lists topic IDs; `fastc agent topic resources` retrieves only the resource inspection section. Other topics include syntax, boundaries, examples, symbols, apis, errors, workflow and offline. Unknown IDs fail with exit 2; no filesystem lookup or execution occurs. O3 remains proposed, not available.
+
+### Selective checked symbols (experimental, pending validation)
+
+`fastc symbols app.fc --json --name reconcile` selects exact checked function
+and type names. Add `--locals` before `--name` to include inferred locals.
+The entire standalone file is checked; only the output is filtered. A missing
+name yields empty functions and types, not a source error. Multiple matches
+are preserved; tests are omitted in selected output. This is not lexical
+scope resolution, project-wide navigation, or a bound on compiler memory.
+The source revision remains the revision of the whole file.
