@@ -518,3 +518,6 @@ constructor means `name: name`; the local must exist and have the field type.
 These lower to the existing typed HIR and native ownership machinery. Legacy
 `!` and implicit error returns remain accepted only while SC1 source migration
 is in progress. Other SC1 syntax proposals are not implied by this checkpoint.
+
+## Editor and resource analysis (experimental)
+Use `fastc lsp` for versioned unsaved-document diagnostics and lexical keyword completion on admitted open documents. Completion is not semantic API discovery. Use `fastc capabilities --json`, `fastc docs <receiver> --json --signatures` and `fastc symbols app.fc --json --locals` for compiler-backed discovery. Use `fastc explain resources app.fc --json` and `--facts` for ownership observations on saved source. O1 observations are not optimization guarantees; verify actual resource changes with RI0. Never infer availability of planned distributed packages from the roadmap.
