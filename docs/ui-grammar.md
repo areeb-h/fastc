@@ -193,7 +193,12 @@ strings, identical float formatting.
 - State can't be passed to child views, and child views can't take
   handlers or bindings.
 - Views used as components must be in the same file.
-- No server actions, `Draft[T]`, `load`/`Async` or routing yet (UI6–UI7).
+- Server actions are ordinary POST routes using std.http's `form`,
+  std.action and std.sqlite's `transaction` and `claim` (ADR 0068 section
+  6). In a view, a `form(action: url, method: "post")` holding the
+  token's field (`action.field`, passed in as a parameter) posts natively.
+  The enhancement script doesn't submit actions in place yet.
+- No `Draft[T]`, `load`/`Async` or routing yet (UI6–UI7).
 - No dev server or hot reload.
 - The purity of `derive` expressions is not verified, and facts report it
   under `unknown`. Handlers can't call pure C functions until `extern`

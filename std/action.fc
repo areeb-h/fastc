@@ -1,0 +1,78 @@
+# std.action (ADR 0068 section 6): server actions as ordinary routes. An
+# action is a POST route that reads a form with `read`, changes stored
+# data, and answers with `http.redirect` (303), so reloading or going back
+# never repeats it. It works without JavaScript: the browser posts the
+# form and follows the redirect. This module adds what a form posted with
+# the visitor's cookies needs on top of std.http's `form`:
+#
+# - a form from another site is refused (`Sec-Fetch-Site`, else `Origin`),
+#   as `http.same_origin` refuses it for a route;
+# - a token in the form (`token`, placed with `field`) is checked, bound
+#   to the visitor's session and signed with the application's key, so a
+#   browser without those headers is protected too;
+# - authorization stays in the route: `http.through` guards and `allow`
+#   rules run before the handler, and visibility in a page never decides
+#   what an action may do.
+#
+# std.sqlite's `transaction` and `claim` make an action's writes all or
+# nothing, and once only. Experimental until the first release (ADR 0043).
+import std.http.{Request, FormError, form, form_for, form_field, from_other_site}
+import std.html.{Html, hidden_field}
+import std.auth.{sign, unsign}
+import std.crypto.{hmac_sha256, same, hex}
+import std.secret.{Secret, reveal}
+
+# The form field holding the token. std.http's `form` doesn't read fields
+# starting `fc-`.
+export fn token_name() -> str = "fc-token"
+
+# How long a token lasts unless `token` is told otherwise: two hours.
+fn default_lasts() -> int = 7200
+
+# A token for forms shown to the visitor whose session is `session`, for
+# `lasts` seconds. It holds no session id: only a MAC of it with `key`, so
+# the page never shows the session. Put it in each action's form with
+# `field`. A visitor without a session can't be the victim of a forged
+# request (it carries nothing to use); for them pass an empty session, and
+# the site check does the work.
+export fn token(key: Secret[[byte]], session: Secret[str], lasts: int = default_lasts()) -> str =
+    sign(key, bound(key, session), "fastc.action", lasts)
+
+# The hidden form field holding `token`.
+export fn field(token: str) -> Html = hidden_field(token_name(), token)
+
+# The form `r` posted, read as the type it goes to, once it is known to come
+# from this site's own page for `session`: refused when it came from
+# another site, and when its token is missing, expired, signed with
+# another key or for another session. The visitor sees why beside the form
+# (`field` is `fc-token`, or "" for another site), sent back with a new
+# token, and nothing has changed.
+export builtin fn read[T: Decode](r: Request, key: Secret[[byte]], session: Secret[str]) -> T fails FormError {
+    allowed(r, key, session)?
+    value: T = form(r)?
+    value
+}
+
+# `read`, refusing a field whose `writable:` rule refuses `viewer`.
+export builtin fn read_for[T: Data, V](r: Request, key: Secret[[byte]], session: Secret[str], viewer: V) -> T fails FormError {
+    allowed(r, key, session)?
+    value: T = form_for(r, viewer)?
+    value
+}
+
+# Whether `r` may run an action for `session`: the checks `read` makes,
+# for an action that reads no fields.
+export fn allowed(r: Request, key: Secret[[byte]], session: Secret[str]) fails FormError {
+    if from_other_site(r) {
+        fail FormError(field: "", message: "a form from another site can't do this")
+    }
+    sent = form_field(r, token_name()) catch fail FormError(field: token_name(), message: "this form has no token: reload the page and send it again")
+    signed = unsign(key, sent, "fastc.action") catch fail FormError(field: token_name(), message: "this form has expired, or is not from this site: send it again")
+    if not same(signed, bound(key, session)) {
+        fail FormError(field: token_name(), message: "this form was made for another session: send it again")
+    }
+}
+
+# What a token binds: a MAC of the session, so it names no session.
+fn bound(key: Secret[[byte]], session: Secret[str]) -> str =
+    hex(hmac_sha256(key.reveal(), "fastc.action.session:{session.reveal()}".bytes()))

@@ -21,7 +21,8 @@ pub(crate) enum Known {
     Mount, Flatten, RoutePathInt, RouteHeader, RouteCookie, RouteBearer, RouteQueryInts,
     RouteQueries, RouteQueryInt, RouteQueryFloat, RouteQueryBool, RouteQuery, Get, Post, Put, Patch,
     Delete, Query, Files, OpenApi, Serve, LogDebug, LogInfo, LogWarn, LogError,
-    LogEnabled, LogSkip, Reveal,
+    LogEnabled, LogSkip, Reveal, DecodeForm, DecodeFormFor, ReadForm, ReadFormFor, ActionRead,
+    ActionReadFor,
 }
 
 /// A std type the compiler knows.
@@ -45,7 +46,7 @@ struct Entry(Known, &'static str, &'static str, usize, Implementation);
 
 use Implementation::{Compiler, Std};
 
-const FUNCTIONS: [Entry; 105] = [
+const FUNCTIONS: [Entry; 111] = [
     Entry(Known::Encode, "json", "encode", 1, Compiler),
     Entry(Known::EncodeFor, "json", "encode_for", 2, Compiler),
     Entry(Known::EncodeOnly, "json", "encode_only", 2, Compiler),
@@ -57,6 +58,8 @@ const FUNCTIONS: [Entry; 105] = [
     Entry(Known::FromNode, "json", "from_node", 1, Compiler),
     Entry(Known::Decode, "json", "decode", 1, Std),
     Entry(Known::DecodeFor, "json", "decode_for", 2, Std),
+    Entry(Known::DecodeForm, "json", "decode_form", 1, Std),
+    Entry(Known::DecodeFormFor, "json", "decode_form_for", 2, Std),
     Entry(Known::FloatJson, "json", "float_json", 1, Std),
     Entry(Known::Quote, "json", "quote", 1, Std),
     Entry(Known::BytesJson, "json", "bytes_json", 1, Std),
@@ -103,6 +106,10 @@ const FUNCTIONS: [Entry; 105] = [
     Entry(Known::NodeU64, "json", "node_u64", 1, Std),
     Entry(Known::Json, "http", "json", 3, Std),
     Entry(Known::ReadJson, "http", "json", 1, Std),
+    Entry(Known::ReadForm, "http", "form", 1, Std),
+    Entry(Known::ReadFormFor, "http", "form_for", 2, Std),
+    Entry(Known::ActionRead, "action", "read", 3, Std),
+    Entry(Known::ActionReadFor, "action", "read_for", 4, Std),
     Entry(Known::JsonFor, "http", "json_for", 4, Std),
     Entry(Known::Through, "http", "through", 2, Std),
     Entry(Known::RouteThrough, "http", "route_through", 5, Std),

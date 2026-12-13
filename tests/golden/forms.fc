@@ -1,0 +1,84 @@
+# HTML forms read as typed values (ADR 0068 section 6): std.http's `form`
+# and `form_for` over std.json's `decode_form`, through `handle` for a
+# POST route and directly. Type checks, `writable:` rules, checkboxes,
+# repeated fields, selects and the limits apply as for JSON.
+import std.http.{Request, Response, Route, FormError, post, handle, text, problem, form, form_for, form_fields, redirect}
+import std.json.{decode_form, JsonError}
+
+type Priority = Low | High
+
+type NewTodo(title: str, qty: int, done: bool, tags: [str], note: str?, priority: Priority, rate: float = 1.5) sealed json(check: valid)
+
+fn valid(t: NewTodo) -> str? = if t.qty < 1 then "qty must be at least 1" else if t.title.trim() == "" then "a title can't be blank" else none
+
+type Role = Member | Admin
+type Viewer(id: int, role: Role)
+
+type Profile(name: str, role: str? = none) json(writable: [role: admin])
+
+fn admin(v: Viewer) -> bool = match v.role {
+    Admin => true
+    Member => false
+}
+
+type Missing(id: int)
+
+# An action: read the form, answer 303 on success, or show the form again
+# with what's wrong (here, as text).
+fn add(_db: str, r: Request) -> Response {
+    input: NewTodo = form(r) catch e => return text(422, "{e.field}: {e.message}")
+    print("added {input.title} x{input.qty} {input.done} {input.tags} {input.note catch "-"} {input.priority} {input.rate}")
+    redirect("/todos")
+}
+
+fn routes() -> [Route[str, Missing]] = [post("/todos", add)]
+
+fn respond(e: Missing) -> Response = problem(404, "no {e.id}")
+
+fn post_form(body: str, kind: str = "application/x-www-form-urlencoded") {
+    r = Request(method: "POST", path: "/todos", query: "", headers: [("content-type", kind)], body: body.bytes())
+    res = handle(routes(), "db", respond, r)
+    location = (res.headers.find(it.0 == "location") catch ("", "")).1
+    print(res.status, location, res.body.to_str() catch "?")
+}
+
+fn profile(body: str, v: Viewer) -> str {
+    r = Request(method: "POST", path: "/me", query: "", headers: [("content-type", "application/x-www-form-urlencoded")], body: body.bytes())
+    p: Profile = form_for(r, v) catch e => return "refused {e.field}: {e.message}"
+    "{p.name} {p.role catch "-"}"
+}
+
+fn decoded(fields: [(str, str)]) -> str {
+    t: NewTodo = decode_form(fields) catch e => return "error {e.field} at {e.at}: {e.message}"
+    "ok {t.title} {t.qty} {t.done} {t.tags} {t.note catch "-"} {t.rate}"
+}
+
+fn main() {
+    post_form("title=Milk&qty=2&done=on&tags=a&tags=b&priority=High")
+    post_form("title=Oat+milk%21&qty=1&priority=Low&note=&rate=2.25")
+    post_form("title=Caf%C3%A9&qty=3&priority=Low&fc-token=ignored")
+    post_form("title=Milk&qty=x&priority=Low")
+    post_form("title=Milk&qty=1e2&priority=Low")
+    post_form("title=Milk&qty=%2B2&priority=Low")
+    post_form("qty=2&priority=Low")
+    post_form("title=a&title=b&qty=2&priority=Low")
+    post_form("title=a&qty=0&priority=Low")
+    post_form("title=+&qty=1&priority=Low")
+    post_form("title=a&qty=2&priority=Mid")
+    post_form("title=a&qty=2&priority=Low&done=yes")
+    post_form("title=a&qty=2&priority=Low&rate=nan")
+    post_form("title=%FF&qty=2&priority=Low")
+    post_form("""{"title":"a"}""", kind: "application/json")
+    post_form("title=a&qty=2&priority=Low", kind: "application/x-www-form-urlencoded; charset=UTF-8")
+    print(profile("name=ada", Viewer(id: 1, role: Member)))
+    print(profile("name=ada&role=admin", Viewer(id: 1, role: Member)))
+    print(profile("name=ada&role=admin", Viewer(id: 2, role: Admin)))
+    print(decoded([("title", "a"), ("qty", "2"), ("priority", "High"), ("note", "hi"), ("extra", "kept out")]))
+    mut many: [(str, str)] = []
+    for i in 0..1001 {
+        many.push(("f{i}", "x"))
+    }
+    print(decoded(many))
+    r = Request(method: "POST", path: "/", query: "", headers: [("content-type", "application/x-www-form-urlencoded")], body: "a=1&&b&c=%20x+y&fc-once=k".bytes())
+    print(form_fields(r) catch e => [("error", e.message)])
+}

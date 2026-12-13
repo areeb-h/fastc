@@ -23,6 +23,16 @@ const WRITERS: [(Known, Known); 4] = [(Known::Encode, Known::EncodeFor), (Known:
     (Known::Json, Known::JsonFor)];
 const READER: (Known, Known) = (Known::Decode, Known::DecodeFor);
 
+/// Every function reading a type from outside, the copy taking its viewer,
+/// and what to write instead when a viewer is needed: JSON, then HTML
+/// forms (ADR 0068 section 6).
+const READERS: [(Known, Known, &str); 4] = [
+    (Known::Decode, Known::DecodeFor, "decode(text, viewer: v)"),
+    (Known::DecodeForm, Known::DecodeFormFor, "decode_form_for(fields, v)"),
+    (Known::ReadForm, Known::ReadFormFor, "form_for(r, v)"),
+    (Known::ActionRead, Known::ActionReadFor, "action.read_for(r, key, session, v)"),
+];
+
 /// Which of a type's rules a call asks.
 #[derive(Clone, Copy, PartialEq)]
 enum Rules {
@@ -74,8 +84,9 @@ impl Checker<'_> {
     /// a type it holds has them, since they are checked on a body's own
     /// fields.
     fn check_reader(&mut self, idx: usize, t: &Ty, viewer: Option<Ty>, span: Span) {
-        let plain = self.is_known(idx, READER.0) || self.is_known(idx, Known::ReadJson);
-        let seen = self.is_known(idx, READER.1);
+        let plain = READERS.iter().any(|r| self.is_known(idx, r.0)) || self.is_known(idx, Known::ReadJson);
+        let seen = READERS.iter().any(|r| self.is_known(idx, r.1));
+        let instead = READERS.iter().find(|r| self.is_known(idx, r.0)).map_or(READERS[0].2, |r| r.2);
         if !plain && !seen {
             return;
         }
@@ -89,7 +100,7 @@ impl Checker<'_> {
         let Some(first) = own.first() else { return };
         if plain {
             self.err(span, format!("{} can't be decoded without its viewer: `{}.{}` is set only by `{}`", t.name(), first.owner, first.field, first.rule),
-                format!("pass the {} who sends it: `decode(text, viewer: v)`", first.viewer.name()));
+                format!("pass the {} who sends it: `{instead}`", first.viewer.name()));
             return;
         }
         if let Some(viewer) = viewer.filter(|v| !matches!(v, Ty::Param(_) | Ty::Error) && *v != first.viewer) {

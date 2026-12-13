@@ -1,6 +1,6 @@
 # std.http (ADR 0046): an HTTP/1.1 server on std.net. Experimental until
 # the first release (ADR 0043).
-import std.json.{encode, encode_only, decode, json_keys, json_text, JsonError, NotWritable}
+import std.json.{encode, encode_only, decode, decode_form, decode_form_for, json_keys, json_text, JsonError, NotWritable}
 import std.secret.{Secret}
 import std.log
 import std.net.{Conn, Listener, Poller, NetError, Event, accept, listen, read, write, poller, watch, watch_listener, wait}
@@ -93,6 +93,88 @@ export builtin fn json[T: Decode](r: Request) -> T fails JsonError {
     text = r.body.to_str() catch fail JsonError(at: 0, message: "the body isn't UTF-8")
     decode(text)?
 }
+
+# What is wrong with a submitted form: the field it is about, or "" for
+# the form as a whole, and why, to show beside the field.
+export type FormError(field: str, message: str)
+
+# The body as an HTML form (`application/x-www-form-urlencoded`), read as
+# the type it goes to, as std.json's `decode_form` reads fields:
+# `input: NewTodo = r.form()?`. A form posted with JavaScript turned off
+# arrives this way. Fields std.action writes (`fc-token`) aren't read.
+export builtin fn form[T: Decode](r: Request) -> T fails FormError {
+    fields = form_fields(r)?
+    value: T = decode_form(fields) catch e => fail FormError(field: e.field, message: e.message)
+    value
+}
+
+# `form`, refusing a field whose `writable:` rule (ADR 0061 section 5)
+# refuses `viewer`.
+export builtin fn form_for[T: Data, V](r: Request, viewer: V) -> T fails FormError {
+    fields = form_fields(r)?
+    value: T = decode_form_for(fields, viewer) catch e => fail match e {
+        NotWritable(field:) => FormError(field: field, message: "you can't set `{field}`")
+        JsonError(field:, message:) => FormError(field: field, message: message)
+    }
+    value
+}
+
+# The fields of a form body, each a name and its text in the order sent,
+# decoded, without std.action's fields. The body's size is already
+# bounded (`FASTC_HTTP_BODY_LIMIT`); std.json bounds the number of fields.
+export fn form_fields(r: Request) -> [(str, str)] fails FormError {
+    kind = (r.header("content-type") catch "").split(";")[0].trim().lower()
+    if kind != "application/x-www-form-urlencoded" {
+        fail FormError(field: "", message: "send an HTML form (application/x-www-form-urlencoded)")
+    }
+    text = r.body.to_str() catch fail FormError(field: "", message: "the form isn't UTF-8")
+    mut out: [(str, str)] = []
+    for pair in text.split("&") {
+        if pair != "" {
+            (k, v) = pair.split_once("=") catch (pair, "")
+            name = form_decoded(k) catch fail FormError(field: "", message: "a field's name isn't UTF-8")
+            value = form_decoded(v) catch fail FormError(field: name, message: "the text isn't UTF-8")
+            if not name.starts_with("fc-") {
+                out.push((name, value))
+            }
+        }
+    }
+    out
+}
+
+# The text of form field `name`, decoded, when the body is a form holding
+# it: what std.action reads its own fields with.
+export fn form_field(r: Request, name: str) -> str? {
+    kind = (r.header("content-type") catch "").split(";")[0].trim().lower()
+    if kind != "application/x-www-form-urlencoded" {
+        return none
+    }
+    text = r.body.to_str() catch return none
+    for pair in text.split("&") {
+        (k, v) = pair.split_once("=") catch (pair, "")
+        if (form_decoded(k) catch "") == name {
+            return form_decoded(v)
+        }
+    }
+    none
+}
+
+# Form text decoded: `+` is a space and `%XX` a byte, the bytes UTF-8.
+fn form_decoded(s: str) -> str? {
+    if not s.contains("%") and not s.contains("+") {
+        return s
+    }
+    mut out: [byte] = [0].repeat(s.byte_count())
+    n = fastc_http_percent_decode(s.bytes(), true, out).to(int)
+    text = out[..n].to_str() catch return none
+    text
+}
+
+# Whether `r` came from a page of another site: what `same_origin`
+# refuses for unsafe methods, and std.action for every form it reads.
+# `Sec-Fetch-Site` decides, else `Origin`; a request with neither, as
+# from a client that isn't a browser, isn't from another site.
+export fn from_other_site(r: Request) -> bool = cross_site(r)
 
 # Reads one request from the front of `data`.
 export fn parse(data: [byte]) -> Parsed = read_request(data).0

@@ -3,7 +3,9 @@
 # is the parser and the pieces those use.
 
 # Where the text stops being JSON the type can take: `at` is a byte offset.
-export type JsonError(at: int, message: str)
+# Decoding a form (`decode_form`), `at` is the field's position and `field`
+# its name, or "" when the form as a whole is wrong.
+export type JsonError(at: int, message: str, field: str = "")
 
 # A key the body set that a `writable:` rule (ADR 0061 section 5) refuses
 # its viewer: std.http answers it with 403.
@@ -12,7 +14,10 @@ export type NotWritable(field: str)
 # A value parsed from JSON text, and where it starts.
 type Node(at: int, value: Json)
 
+# `Form`, `Field` and `Absent` are an HTML form's fields (`decode_form`):
+# text the type reads as it needs, and a field the form didn't send.
 type Json = Null | Truth(yes: bool) | Number(text: str) | Text(s: str) | List(items: [Node]) | Object(fields: [(str, Node)])
+    | Form(fields: [(str, Node)]) | Field(name: str, text: str) | Absent(name: str)
 
 # `value` as compact JSON text: records are objects keyed by field name,
 # in field order. It fails only for a float that is NaN or infinite, so
@@ -64,6 +69,85 @@ builtin fn decode_for[T: Data, V](text: str, viewer: V) -> T fails JsonError | N
         _ => {}
     }
     value
+}
+
+# The value of type `T` that an HTML form's `fields` hold, each a name
+# and its text in the order sent: what std.http's `form` reads from an
+# `application/x-www-form-urlencoded` body. The type reads each field as
+# it needs, and its `check`s and `writable:` rules apply as for JSON:
+#
+# - a number is written as JSON writes it, and an empty optional field,
+#   or one not sent, is none;
+# - a `bool` is `on` or `true`, `off` or `false`, and false when not
+#   sent, as an unchecked box isn't;
+# - a name sent more than once is an array, and an array not sent is
+#   empty; any other field sent twice is wrong;
+# - a variant without fields is its name, as a `<select>` sends it.
+#
+# A record's fields are a form's fields: a nested record has no form.
+# An error names the field it is about in `field`.
+export builtin fn decode_form[T: Decode](fields: [(str, str)]) -> T fails JsonError = from_node(form_node(fields)?)?
+
+# `decode_form` refusing a field whose `writable:` rule refuses `viewer`,
+# like `decode(text, viewer: v)`.
+export builtin fn decode_form_for[T: Data, V](fields: [(str, str)], viewer: V) -> T fails JsonError | NotWritable {
+    n = form_node(fields)?
+    value: T = from_node(n)?
+    refused = refused_keys(value, viewer)
+    if let set = fields.find(f => refused.any(it == f.0)) {
+        fail NotWritable(field: set.0)
+    }
+    value
+}
+
+# At most this many fields, so a form can't make decoding slow.
+fn form_limit() -> int = 1000
+
+# A form as a node: its fields in the order first sent, each `Field` or,
+# sent more than once, a `List` of them.
+fn form_node(fields: [(str, str)]) -> Node fails JsonError {
+    if fields.count() > form_limit() {
+        fail JsonError(at: form_limit(), message: "a form has at most {form_limit()} fields")
+    }
+    mut times: {str: int} = {}
+    mut first: {str: int} = {}
+    mut order: [str] = []
+    for (i, f) in fields.enumerate() {
+        if times.contains(f.0) {
+            times[f.0] = times[f.0] + 1
+        } else {
+            times[f.0] = 1
+            first[f.0] = i
+            order.push(f.0)
+        }
+    }
+    mut out: [(str, Node)] = []
+    for name in order {
+        at = first[name]
+        if times[name] == 1 {
+            out.push((name, Node(at: at, value: Field(name: name, text: fields[at].1))))
+        } else {
+            mut items: [Node] = []
+            for i in at..fields.count() {
+                if fields[i].0 == name {
+                    items.push(Node(at: i, value: Field(name: name, text: fields[i].1)))
+                }
+            }
+            out.push((name, Node(at: at, value: List(items: items))))
+        }
+    }
+    Node(at: 0, value: Form(fields: out))
+}
+
+# The error at `n`: naming the field when it is a form's.
+fn bad(n: Node, message: str) -> JsonError = match n.value {
+    Field(name:) => JsonError(at: n.at, message: message, field: name)
+    Absent(name:) => JsonError(at: n.at, message: "missing `{name}`", field: name)
+    List(items) => match (items.find(_ => true) catch n).value {
+        Field(name:) => JsonError(at: n.at, message: "`{name}` is sent more than once", field: name)
+        _ => JsonError(at: n.at, message: message)
+    }
+    _ => JsonError(at: n.at, message: message)
 }
 
 # The keys of `T` whose `writable:` rules refuse `viewer`, written by the
@@ -521,15 +605,15 @@ builtin fn shown_keys(keys: [(str, bool)]) -> [str] = keys.filter(it.1).map(it.0
 builtin fn node_int(n: Node) -> int fails JsonError {
     text = node_number(n, "an integer")?
     if text.contains(".") or text.contains("e") or text.contains("E") {
-        fail JsonError(at: n.at, message: "expected an integer, found {text}")
+        fail bad(n, "expected an integer, found {text}")
     }
-    text.to_int() catch fail JsonError(at: n.at, message: "{text} is out of range")
+    text.to_int() catch fail bad(n, "{text} is out of range")
 }
 
 fn node_ranged(n: Node, low: int, high: int) -> int fails JsonError {
     v = node_int(n)?
     if v < low or v > high {
-        fail JsonError(at: n.at, message: "{v} is out of range")
+        fail bad(n, "{v} is out of range")
     }
     v
 }
@@ -550,13 +634,13 @@ builtin fn node_u32(n: Node) -> u32 fails JsonError = node_ranged(n, 0, 42949672
 builtin fn node_u64(n: Node) -> u64 fails JsonError {
     text = node_number(n, "an integer")?
     if text.starts_with("-") or text.contains(".") or text.contains("e") or text.contains("E") {
-        fail JsonError(at: n.at, message: "expected an integer from 0, found {text}")
+        fail bad(n, "expected an integer from 0, found {text}")
     }
     mut v = (0).to(u64)
     for i in 0..text.byte_count() {
         d = (text.byte_at(i).to(int) - 48).to(u64)
         if v > (1844674407370955161).to(u64) or (v == (1844674407370955161).to(u64) and d > (5).to(u64)) {
-            fail JsonError(at: n.at, message: "{text} is out of range")
+            fail bad(n, "{text} is out of range")
         }
         v = v * (10).to(u64) + d
     }
@@ -568,14 +652,22 @@ fn node_number(n: Node, what: str) -> str fails JsonError {
         Number(text) => {
             return text
         }
+        # A form's number is JSON's: no `+`, `inf`, `nan` or spaces.
+        Field(text:) => {
+            end = number(text, 0) catch 0
+            if text != "" and end == text.byte_count() {
+                return text
+            }
+            fail bad(n, "expected {what}, found `{text}`")
+        }
         _ => {}
     }
-    fail JsonError(at: n.at, message: "expected {what}")
+    fail bad(n, "expected {what}")
 }
 
 builtin fn node_float(n: Node) -> float fails JsonError {
     text = node_number(n, "a number")?
-    text.to_float() catch fail JsonError(at: n.at, message: "{text} is out of range")
+    text.to_float() catch fail bad(n, "{text} is out of range")
 }
 
 builtin fn node_bool(n: Node) -> bool fails JsonError {
@@ -583,9 +675,23 @@ builtin fn node_bool(n: Node) -> bool fails JsonError {
         Truth(yes) => {
             return yes
         }
+        # A checkbox sends `on`, or its `value`, when checked, and nothing
+        # when it isn't.
+        Field(text:) => {
+            if text == "on" or text == "true" {
+                return true
+            }
+            if text == "off" or text == "false" {
+                return false
+            }
+            fail bad(n, "expected `on`, `off`, `true` or `false`, found `{text}`")
+        }
+        Absent => {
+            return false
+        }
         _ => {}
     }
-    fail JsonError(at: n.at, message: "expected `true` or `false`")
+    fail bad(n, "expected `true` or `false`")
 }
 
 builtin fn node_str(n: Node) -> str fails JsonError {
@@ -593,9 +699,12 @@ builtin fn node_str(n: Node) -> str fails JsonError {
         Text(s) => {
             return s
         }
+        Field(text:) => {
+            return text
+        }
         _ => {}
     }
-    fail JsonError(at: n.at, message: "expected a string")
+    fail bad(n, "expected a string")
 }
 
 # `[byte]` is a base64 string, with its `=` padding.
@@ -604,7 +713,7 @@ builtin fn node_bytes(n: Node) -> [byte] fails JsonError {
     size = text.byte_count()
     pad = if text.ends_with("==") then 2 else if text.ends_with("=") then 1 else 0
     if size % 4 != 0 {
-        fail JsonError(at: n.at, message: "expected base64")
+        fail bad(n, "expected base64")
     }
     mut out: [byte] = []
     mut i = 0
@@ -613,7 +722,7 @@ builtin fn node_bytes(n: Node) -> [byte] fails JsonError {
         for k in i..i + 4 {
             d = if k >= size - pad then 0 else sextet(text.byte_at(k).to(int))
             if d < 0 {
-                fail JsonError(at: n.at, message: "expected base64")
+                fail bad(n, "expected base64")
             }
             x = x * 64 + d
         }
@@ -662,6 +771,15 @@ builtin fn node_optional[T: Decode](n: Node) -> T? fails JsonError {
         Null => {
             return none
         }
+        # An empty form field is no value.
+        Field(text:) => {
+            if text == "" {
+                return none
+            }
+        }
+        Absent => {
+            return none
+        }
         _ => {}
     }
     v: T = from_node(n)?
@@ -681,16 +799,23 @@ fn node_list(n: Node, what: str) -> [Node] fails JsonError {
         List(items) => {
             return items
         }
+        # A form field sent once is a list of one; not sent, of none.
+        Field => {
+            return [n]
+        }
+        Absent => {
+            return []
+        }
         _ => {}
     }
-    fail JsonError(at: n.at, message: "expected {what}")
+    fail bad(n, "expected {what}")
 }
 
 # A tuple is an array of exactly its items.
 builtin fn node_items(n: Node, count: int) -> [Node] fails JsonError {
     items = node_list(n, "an array of {count}")?
     if items.count() != count {
-        fail JsonError(at: n.at, message: "expected an array of {count}, found {items.count()}")
+        fail bad(n, "expected an array of {count}, found {items.count()}")
     }
     items
 }
@@ -700,9 +825,12 @@ builtin fn node_fields(n: Node) -> [(str, Node)] fails JsonError {
         Object(fields) => {
             return fields
         }
+        Form(fields) => {
+            return fields
+        }
         _ => {}
     }
-    fail JsonError(at: n.at, message: "expected an object")
+    fail bad(n, "expected an object")
 }
 
 # The object's fields, each key one of `allowed` (`deny_unknown`).
@@ -722,7 +850,15 @@ builtin fn node_field(fields: [(str, Node)], name: str, n: Node) -> Node fails J
             return f.1
         }
     }
-    fail JsonError(at: n.at, message: "missing `{name}`")
+    # A form leaves out an unchecked box or an empty list, so the type
+    # says whether a field it didn't send is wrong.
+    match n.value {
+        Form => {
+            return Node(at: n.at, value: Absent(name: name))
+        }
+        _ => {}
+    }
+    fail bad(n, "missing `{name}`")
 }
 
 builtin fn node_has(fields: [(str, Node)], name: str) -> bool = fields.any(f => f.0 == name)
@@ -743,21 +879,24 @@ builtin fn node_tag(n: Node) -> str fails JsonError {
         Text(s) => {
             return s
         }
+        Field(text:) => {
+            return text
+        }
         Object(fields) => {
             return node_str(node_field(fields, "type", n)?)?
         }
         _ => {}
     }
-    fail JsonError(at: n.at, message: "expected a variant's name, or an object with `\"type\"`")
+    fail bad(n, "expected a variant's name, or an object with `\"type\"`")
 }
 
 builtin fn node_checked[T](value: T, reason: str?, n: Node) -> T fails JsonError {
     if let why = reason {
-        fail JsonError(at: n.at, message: why)
+        fail bad(n, why)
     }
     value
 }
 
 builtin fn node_variant[T: Decode](n: Node, name: str) -> T fails JsonError {
-    fail JsonError(at: n.at, message: "no variant `{name}`")
+    fail bad(n, "no variant `{name}`")
 }

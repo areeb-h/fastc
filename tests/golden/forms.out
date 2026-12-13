@@ -1,0 +1,26 @@
+added Milk x2 true ["a", "b"] - High 1.5
+303 /todos 
+added Oat milk! x1 false [] - Low 2.25
+303 /todos 
+added Café x3 false [] - Low 1.5
+303 /todos 
+422  qty: expected an integer, found `x`
+422  qty: expected an integer, found 1e2
+422  qty: expected an integer, found `+2`
+422  title: missing `title`
+422  title: `title` is sent more than once
+422  : qty must be at least 1
+422  : a title can't be blank
+422  priority: no variant `Mid`
+422  done: expected `on`, `off`, `true` or `false`, found `yes`
+422  rate: expected a number, found `nan`
+422  title: the text isn't UTF-8
+422  : send an HTML form (application/x-www-form-urlencoded)
+added a x2 false [] - Low 1.5
+303 /todos 
+ada -
+refused role: you can't set `role`
+ada admin
+ok a 2 false [] hi 1.5
+error  at 1000: a form has at most 1000 fields
+[("a", "1"), ("b", ""), ("c", " x y")]

@@ -28,6 +28,17 @@ export fn fragment(children: [Html]) -> Html {
     Html(markup: out.to_str() catch panic("HTML encoding invariant"))
 }
 
+# A hidden form field: `name` must be a field name of the ordinary kind
+# (letters, digits, `-` and `_`), and `value` is escaped.
+export fn hidden_field(name: str, value: str) -> Html {
+    if name == "" or name.byte_count() > 64 or name.bytes().any(c => not field_byte(c.to(int))) {
+        panic("a hidden field's name is letters, digits, `-` and `_`")
+    }
+    Html(markup: "<input type=\"hidden\" name=\"{name}\" value=\"{text(value).markup}\">")
+}
+
+fn field_byte(c: int) -> bool = (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or (c >= 48 and c <= 57) or c == 45 or c == 95
+
 # Only fixed, ordinary HTML tags; no script, style or raw-text contexts.
 fn wrap(tag: str, children: [Html]) -> Html {
     body = fragment(children)

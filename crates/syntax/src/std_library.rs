@@ -9,6 +9,7 @@ pub type StdSource = (&'static str, &'static str);
 /// The std modules this compiler ships, embedded from the repository's
 /// `std/` directory. Each is added with its own ADR.
 pub const STD_SOURCES: &[StdSource] = &[
+    ("action", include_str!("../../../std/action.fc")),
     ("auth", include_str!("../../../std/auth.fc")),
     ("crypto", include_str!("../../../std/crypto.fc")),
     ("html", include_str!("../../../std/html.fc")),

@@ -3,9 +3,11 @@
 - **Status:** Sections 1–3 accepted and implemented 2026-12-14. Section 4
   (browser-local execution) and the scalar subset of section 5 accepted
   and implemented 2026-12-14, replacing the earlier plan to restore a
-  Fastc-to-JavaScript generator. Sections 6–9 are accepted as direction
-  only: each is accepted in its own revision of this ADR, with
-  measurements where it says so, before its code.
+  Fastc-to-JavaScript generator. Section 6 (server actions) accepted and
+  implemented 2026-12-14 as standard-library functions rather than new
+  syntax. Sections 7–9 are accepted as direction only: each is accepted
+  in its own revision of this ADR, with measurements where it says so,
+  before its code.
 - **Date:** 2026-12-14
 - **Builds on:** [ui-design.md](../ui-design.md) (UI0–UI7),
   [ui-grammar.md](../ui-grammar.md), the conservative transitive effects of
@@ -149,15 +151,45 @@ Direction: records of scalars, not `Secret`, not marked by a visibility
 rule and not `Money` without an explicit format, serialized as typed JSON
 and checked again by facts; identity by the view's path plus loop keys.
 
-### 6. Server actions (UI6, direction)
+### 6. Server actions (implemented in the standard library)
 
-`action Name(input: T) -> R fails E` declares a POST endpoint: typed
-JSON or form input, validated before the body runs; CSRF tokens bound to
-the session; explicit authorization through std.http's route guards
-(a `Viewer` value), never UI visibility; idempotency keys for operations
-that must not repeat; structured errors; one database transaction per
-action where it touches one; request size and time limits. Actions are
-the only UI path to stored data.
+The earlier direction was a new declaration, `action Name(input: T) -> R
+fails E`. Fastc doesn't add it. Typed routes, guards, `allow` rules,
+`writable:` rules and typed errors already cover most of an action; the
+missing pieces are small, independent library functions that any route
+can use. A developer gets them by importing std.http, std.action and
+std.sqlite, and the compiler gains no syntax. An action is an ordinary
+POST route:
+
+```fastc
+type Transfer(to: str, amount: int, once: str) sealed json(check: valid)
+
+fn send(app: App, r: Request, session: Cookie) -> Response {
+    input: Transfer = action.read(r, app.key, session.value) catch e => return form_again(e)
+    transaction(app.db, d => apply(d, input)?) catch e => return form_again(failed(e))
+    redirect("/accounts")
+}
+```
+
+| Concern | Where | How |
+|---|---|---|
+| Typed input | std.json `decode_form`, std.http `form`, `form_for`, `form_fields` | An `application/x-www-form-urlencoded` body is read as the type it goes to, by the same compiler-written decoders JSON uses. `check` functions and `writable:` rules apply. Numbers use JSON's grammar (no `+`, `inf`, `nan`). An unchecked box is `false`, a repeated name is an array, and an empty optional is none. A nested record can't be read from a form. A form holds at most 1000 fields, and each error names its field (`FormError(field, message)`). |
+| Mass assignment | the checker's existing viewer check | `form`, `decode_form` and `action.read` refuse a type with `writable:` rules unless they are given the viewer (`form_for`, `decode_form_for`, `action.read_for`). This is the rule `decode` already follows, extended to the new readers through the same registry of known std functions (`crates/check/src/builtins.rs`, `viewer.rs`). A type holding a `Secret` can't be read from a form at all. |
+| Forged requests | std.action `read`, `allowed`, `token`, `field` | A form from another site is refused (`Sec-Fetch-Site`, else `Origin`), as `same_origin` refuses one. The form must also carry `fc-token`: std.auth `sign` over a MAC of the session, made with the application's key, for a limited time (two hours by default). The page never shows the session id. A missing, expired, forged or other-session token is a `FormError` on `fc-token`: nothing changes, and the form is shown again with a fresh token. |
+| Authorization | std.http `through`, `allow` | Unchanged. Guards and rules run before the handler. Whether a page shows something never decides what an action may do. |
+| All or nothing | std.sqlite `transaction` | `BEGIN IMMEDIATE`, then the body, then `COMMIT`. A failure passed up with `?` drops a guard value whose drop rolls back, so no path leaves a transaction open, and the body's typed errors pass through unchanged. |
+| Once only | std.sqlite `claim` | A key the form carries (std.auth `token`) is recorded in `fastc_claims` inside the same transaction. A repeat (a double click, a reload, a retry after a timeout) finds it and does nothing. A failed action records nothing. |
+| Errors | std.http `problem`, `FormError` | A JSON client gets RFC 9457 problems; a browser gets the form again with each field's message. |
+| No repeats on reload | std.http `redirect` (303) | After success the browser loads the result with GET. |
+| Limits | std.http | Body and header sizes and per-request time are bounded by the server; forms by their field count. |
+
+Actions work with JavaScript turned off: the browser posts the form and
+follows the redirect. The enhancement script intercepts only the page's
+state form, so an action's form is never sent as an event.
+
+Not done yet: actions submitted in place by the enhancement script,
+session storage (state tier 3), and signing-key rotation for action
+tokens (`auth.unsign` already takes several keys).
 
 ### 7. State tiers (direction)
 

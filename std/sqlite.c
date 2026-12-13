@@ -12,6 +12,20 @@ static inline __attribute__((unused)) int fastc_sqlite_exec(sqlite3 *db, const c
     return sqlite3_exec(db, sql, NULL, NULL, NULL);
 }
 
+/* A transaction `transaction` has begun on db, as a value: dropping it,
+ * however the function holding it ends, rolls back what is still open, so
+ * a failure passed up with `?` never leaves a transaction behind. After
+ * COMMIT the connection is back in autocommit and the drop does nothing.
+ * It borrows the connection, which outlives it. */
+static inline __attribute__((unused)) int fastc_sqlite_begun(sqlite3 *db, sqlite3 **open) {
+    *open = db;
+    return SQLITE_OK;
+}
+
+static inline __attribute__((unused)) void fastc_sqlite_settle(sqlite3 *db) {
+    if (db && !sqlite3_get_autocommit(db)) sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL);
+}
+
 /* Prepares exactly one statement: -1 when SQL other than whitespace and
  * semicolons follows it. *stmt stays NULL for SQL with no statement. */
 static inline __attribute__((unused)) int fastc_sqlite_prepare(sqlite3 *db, const char *sql, sqlite3_stmt **stmt) {

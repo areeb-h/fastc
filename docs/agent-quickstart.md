@@ -287,6 +287,17 @@ one, so a handler taking a `Viewer` knows this module's guard made it. `openapi`
 `Cache-Control: no-store` and `Vary` unless the handler set them, and `serve` refuses to start if a
 cookie-guarded `POST`, `PUT`, `PATCH` or `DELETE` route isn't under `same_origin()`.
 
+HTML forms and server actions (experimental, ADR 0068 section 6) are library functions, not
+syntax. `input: NewTodo = r.form()?` (std.http) reads an `application/x-www-form-urlencoded`
+body as the type, with the decoders JSON uses: `check`s and `writable:` rules apply (`form_for(r, v)`
+gives the viewer; `form` refuses a type with rules at compile time), numbers use JSON's grammar,
+an unchecked box is `false`, a repeated name is an array, an empty optional is none, and errors are
+`FormError(field:, message:)`. `import std.action`: put `action.field(action.token(key, session.value))`
+in the form, then `action.read(r, key, session.value)` refuses another site's form and a missing,
+expired or other-session token before reading it. std.sqlite's `transaction(db, d => apply(d, input)?)`
+keeps all of an action's writes or none, and `claim(db, key)` inside it makes the action run once per
+key. Answer success with `redirect(path)` (303) and failure by showing the form again.
+
 ### Passwords, tokens and secrets (experimental)
 ```fastc
 import std.secret.{Secret}

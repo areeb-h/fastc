@@ -1,0 +1,55 @@
+# Forms and actions are held to the rules JSON bodies are (ADR 0061
+# section 5, ADR 0068 section 6): a type with `writable:` rules is read
+# only with its viewer, a secret is never read from a form, and std.action
+# takes its key and the session as secrets.
+import std.http.{Request, FormError, form, form_for}
+import std.json.{decode_form}
+import std.action
+import std.secret.{Secret}
+
+type Viewer(id: int)
+type Other(id: int)
+type UpdateUser(name: str? = none, role: str? = none) json(writable: [role: admin])
+type Holder(user: UpdateUser)
+type Login(name: str, password: Secret[str])
+
+fn admin(v: Viewer) -> bool = v.id == 0
+
+fn plain(r: Request) -> str fails FormError {
+    u: UpdateUser = form(r)?
+    "{u}"
+}
+
+fn fields(f: [(str, str)]) -> str {
+    u: UpdateUser = decode_form(f) catch return ""
+    "{u}"
+}
+
+fn acted(r: Request, key: Secret[[byte]], session: Secret[str]) -> str fails FormError {
+    u: UpdateUser = action.read(r, key, session)?
+    "{u}"
+}
+
+fn wrong_viewer(r: Request) -> str fails FormError {
+    u: UpdateUser = form_for(r, Other(id: 1))?
+    "{u}"
+}
+
+fn nested(r: Request, v: Viewer) -> str fails FormError {
+    h: Holder = form_for(r, v)?
+    "{h}"
+}
+
+fn secret(r: Request) -> str fails FormError {
+    l: Login = form(r)?
+    l.name
+}
+
+fn bare_session(r: Request, key: Secret[[byte]]) -> str fails FormError {
+    v: Viewer = action.read(r, key, "s-1")?
+    "{v.id}"
+}
+
+fn bare_key(session: Secret[str]) -> str = action.token("key", session)
+
+fn main() {}

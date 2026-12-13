@@ -1,0 +1,21 @@
+false true
+<input type="hidden" name="note" value="&quot;&gt;&lt;b&gt;">
+balance 70
+303 /accounts 
+balance 70
+303 /accounts 
+422  amount: that would leave -430
+balance 20
+303 /accounts 
+422  : a form from another site can't do this
+422  : a form from another site can't do this
+422  fc-token: this form has no token: reload the page and send it again
+422  fc-token: this form was made for another session: send it again
+422  fc-token: this form has expired, or is not from this site: send it again
+422  fc-token: this form has expired, or is not from this site: send it again
+422  fc-token: this form has expired, or is not from this site: send it again
+422  : send at least 1
+422  amount: expected an integer, found `lots`
+20
+[[Text(v: "ada"), Int(v: 30)], [Text(v: "bob"), Int(v: 50)]]
+Other(code: 25, message: "a claim key is 1 to 200 bytes") false true

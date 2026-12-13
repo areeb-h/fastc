@@ -1,0 +1,99 @@
+# Server actions as library code (ADR 0068 section 6): std.action refuses
+# forms from other sites and checks a token bound to the session; the
+# handler reads typed input, writes in one std.sqlite `transaction`,
+# `claim`s its once-only key there, and answers 303.
+import std.http.{Request, Response, Route, Cookie, FormError, post, handle, text, problem, redirect}
+import std.action
+import std.html
+import std.auth.{key_of}
+import std.secret.{Secret}
+import std.sqlite.{Db, Value, SqlError, open, exec, run, query, transaction, claim}
+
+type App(db: Db, key: Secret[[byte]])
+
+type Transfer(to: str, amount: int, once: str) sealed json(check: valid)
+
+fn valid(t: Transfer) -> str? = if t.amount < 1 then "send at least 1" else if t.once == "" then "this form has no once key" else none
+
+type Overdrawn(balance: int)
+
+type Missing(id: int)
+
+fn balance(db: Db) -> int fails SqlError = match query(db, "SELECT balance FROM accounts WHERE id = 1", [])?[0][0] {
+    Int(v) => v
+    _ => -1
+}
+
+# The writes: all kept, or none.
+fn apply(db: Db, t: Transfer) -> int fails Overdrawn | SqlError {
+    if not claim(db, t.once)? {
+        return balance(db)?
+    }
+    run(db, "UPDATE accounts SET balance = balance - ? WHERE id = 1", [Int(v: t.amount)])?
+    run(db, "INSERT INTO sent (payee, amount) VALUES (?, ?)", [Text(v: t.to), Int(v: t.amount)])?
+    left = balance(db)?
+    if left < 0 {
+        fail Overdrawn(balance: left)
+    }
+    left
+}
+
+fn send(app: App, r: Request, session: Cookie) -> Response {
+    input: Transfer = action.read(r, app.key, session.value) catch e => return text(422, "{e.field}: {e.message}")
+    left = transaction(app.db, d => apply(d, input)?) catch e => return match e {
+        Overdrawn(balance:) => text(422, "amount: that would leave {balance}")
+        _ => problem(500, "Internal Server Error")
+    }
+    print("balance {left}")
+    redirect("/accounts")
+}
+
+fn routes() -> [Route[App, Missing]] = [post("/transfers", send)]
+
+fn respond(e: Missing) -> Response = problem(404, "no {e.id}")
+
+fn submit(app: App, session: str, body: str, site: str = "same-origin") {
+    headers = [("content-type", "application/x-www-form-urlencoded"), ("cookie", "session={session}"), ("sec-fetch-site", site)]
+    res = handle(routes(), app, respond, Request(method: "POST", path: "/transfers", query: "", headers: headers, body: body.bytes()))
+    location = (res.headers.find(it.0 == "location") catch ("", "")).1
+    print(res.status, location, res.body.to_str() catch "?")
+}
+
+fn claimed(db: Db, key: str) -> str {
+    first = claim(db, key) catch e => return "{e}"
+    "{first}"
+}
+
+fn main() {
+    key = key_of("MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY") catch panic("key")
+    other = key_of("ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA") catch panic("key")
+    db = open(":memory:") catch panic("open")
+    exec(db, "CREATE TABLE accounts (id INTEGER PRIMARY KEY, balance INTEGER NOT NULL); INSERT INTO accounts VALUES (1, 100); CREATE TABLE sent (payee TEXT, amount INTEGER)") catch panic("setup")
+    app = App(db: db, key: key)
+    token = action.token(key, Secret(value: "s-41"))
+    # The token names no session, and the field escapes what it holds.
+    print(token.contains("s-41"), html.render(action.field(token)).starts_with("<input type=\"hidden\" name=\"fc-token\" value=\""))
+    print(html.render(html.hidden_field("note", "\"><b>")))
+    good = "to=ada&amount=30&once=k1&fc-token={token}"
+    submit(app, "s-41", good)
+    # Sent again (a reload, a double click): the claim keeps it once.
+    submit(app, "s-41", good)
+    # Too much: undone, so the once key is still free.
+    submit(app, "s-41", "to=bob&amount=500&once=k2&fc-token={token}")
+    submit(app, "s-41", "to=bob&amount=50&once=k2&fc-token={token}")
+    # Refused before any input is read.
+    submit(app, "s-41", good, site: "cross-site")
+    submit(app, "s-41", good, site: "same-site")
+    submit(app, "s-41", "to=ada&amount=30&once=k3")
+    submit(app, "s-99", "to=ada&amount=30&once=k3&fc-token={token}")
+    submit(app, "s-41", "to=ada&amount=30&once=k3&fc-token={action.token(other, Secret(value: "s-41"))}")
+    submit(app, "s-41", "to=ada&amount=30&once=k3&fc-token={action.token(key, Secret(value: "s-41"), lasts: 0)}")
+    submit(app, "s-41", "to=ada&amount=30&once=k3&fc-token=x{token}")
+    # Allowed, then refused as input.
+    submit(app, "s-41", "to=ada&amount=0&once=k3&fc-token={token}")
+    submit(app, "s-41", "to=ada&amount=lots&once=k3&fc-token={token}")
+    print(balance(db) catch -1)
+    rows = query(db, "SELECT payee, amount FROM sent ORDER BY rowid", []) catch []
+    print(rows)
+    print(claimed(db, ""), claimed(db, "k1"), claimed(db, "k9"))
+}

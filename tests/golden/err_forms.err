@@ -1,0 +1,9 @@
+UpdateUser can't be decoded without its viewer: `UpdateUser.role` is set only by `admin`
+help: pass the Viewer who sends it: `form_for(r, v)`
+help: pass the Viewer who sends it: `decode_form_for(fields, v)`
+help: pass the Viewer who sends it: `action.read_for(r, key, session, v)`
+`UpdateUser.role`'s rule `admin` takes Viewer, and the viewer here is Other
+`UpdateUser.role`'s `writable:` rule is checked where UpdateUser is the body, and here it's inside Holder
+`form` needs `T` to be Decode, and Login isn't
+expected Secret[str], found str (argument 3 of `action.read`)
+expected Secret[[byte]], found str (argument 1 of `action.token`)

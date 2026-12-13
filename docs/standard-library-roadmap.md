@@ -100,6 +100,29 @@ SQLite ships as `std.sqlite` ([ADR 0043](adr/0043-std-modules.md)),
 linked only when imported. PostgreSQL, image processing and AI integrations
 belong in packages, not mandatory core runtime dependencies.
 
+### Web libraries: audit and order (2026-12-14)
+
+Goal: an application gets Fastc's optimizations by importing composable,
+independently tested std modules, not a framework or new syntax. Before
+anything was added, the proposed modules were checked against what std
+already has:
+
+| Proposed | Already in std | Decision |
+|---|---|---|
+| std.http | typed routes checked by the compiler, guards, `allow`, `same_origin`, CORS, RFC 9457 `problem`, cookies with safe defaults, ranges, OpenAPI, pre-forked workers | extend: HTML forms (`form`, `form_for`, `FormError`) done |
+| std.json | compiler-written `encode`/`decode` per type, `encode_only`, viewer rules, a 512-deep nesting limit | extend: `decode_form` reuses the typed decoders for forms (done); measure the encoder and parser before tuning them |
+| std.validate | `sealed json(check: valid)` runs on every decode; `writable:` rules | none needed: forms use the same checks |
+| std.auth / std.session | `token`, `sign`/`unsign` with purposes and key rotation, Argon2id passwords, `Secret` | extend: std.action tokens are built on `sign` (done); a session store waits for state tier 3 (ADR 0068 section 7) |
+| std.db | std.sqlite: `Sql` literals (no injection by construction), prepared-statement cache | extend: `transaction`, `claim` (done); PostgreSQL stays a package |
+| std.html | escaped builder, view runtime, `LocalUrl` | extend: `hidden_field` (done); region-backed rendering next, measured |
+| std.router | std.http's route table | none: routing is std.http's |
+| std.cache, std.stream, std.ws, std.assets, std.compress, std.image | none (`fastc ui assets` hashes and lists assets) | later, each with its own ADR and measurements; image processing stays a package |
+
+Order from here: measure std.http and std.json against the current
+benchmarks (performance claims only with measurements); region-backed
+std.html rendering; a session store; then cache, streaming and
+compression.
+
 ## Agent-native contract (cross-cutting, SL0–SL12)
 
 Every API should expose its receiver, parameter/return types, typed failures,
