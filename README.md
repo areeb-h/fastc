@@ -44,6 +44,11 @@ The [certified main baseline](docs/performance/main-baseline-2026-12-09.md) reco
 
 ## Use it
 
+Most of the language and every std module is experimental: each
+command's, feature's and module's level (Experimental, Preview, Stable)
+is in [docs/stability.md](docs/stability.md), per
+[ADR 0065](docs/adr/0065-stability-contract.md).
+
 ```sh
 cargo build --release
 ./target/release/fastc run hello.fc           # compile and run
@@ -162,7 +167,7 @@ total = xs.reduce(0, (acc, x) => acc + x)
   names it. A slice is a value; one of 64 bytes or more, like a long
   piece from `trim`, `split`, `lines` or `words`, shares its source's
   bytes instead of copying them, and keeps that source alive
-  ([ADR 0050](docs/adr/0050-string-views.md)).
+  (experimental, [ADR 0050](docs/adr/0050-string-views.md)).
 - `s.push(x)` builds a `mut` string in place, in a local, a record field
   or an array element alike, so a loop of pushes is linear.
 - Raw data is `[byte]`: `s.bytes()` copies a string's bytes, and
@@ -213,7 +218,7 @@ Maps, as [ADR 0013](docs/adr/0013-map-operations.md) lists them:
   a value: changing it never changes the array it came from. One of 64
   bytes or more shares its source's elements instead of copying them, and
   keeps that source alive. `out.append(xs)` adds every element of `xs` to
-  a `mut` array, in place ([ADR 0049](docs/adr/0049-array-slices.md)).
+  a `mut` array, in place (experimental, [ADR 0049](docs/adr/0049-array-slices.md)).
 
 ```
 mut counts: {str: int} = {}

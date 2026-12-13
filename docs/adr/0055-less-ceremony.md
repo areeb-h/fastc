@@ -155,7 +155,12 @@ Exit checks:
 
 ## Implementation status
 
-Implemented 2026-12-12, experimental (`docs/capabilities-v1.json`):
+Implemented 2026-12-12, experimental (`docs/capabilities-v1.json`).
+The exit check "`todo_server.fc` uses all five" is not met: it uses
+methods from a type's module and named construction with defaults, but
+no `with`, named function arguments or positional record patterns.
+Graduation to Preview (ADR 0065) waits on it.
+
 
 - Positional patterns with the one rule of section 1; field defaults in
   named and positional construction; parameter defaults; named arguments

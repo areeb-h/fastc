@@ -514,6 +514,10 @@ Where it differs from, or adds to, the decision above:
   of 4 s: median 78 915 req/s on, 82 669 off, a cost of 4.5%, but the
   rounds of one setting spread 6.4%, so the verdict is inconclusive.
   Before batching and the changes above the cost was about 12%.
+  Later gate runs: medians of 5.4% and 6.2%, inconclusive; then, on
+  2026-12-13 (the ADR 0065 batch), 5.6% with a 4.6% spread, a measured
+  verdict over the 5% target. The cost is open, to be measured on a
+  controlled machine; the target is unchanged.
 - Not done, and moved: `fastc.toml`'s `[log]` table went to slice 4,
   with the other build-time settings. Records are still written as their
   printed text, not as JSON objects; per-call encoders aren't

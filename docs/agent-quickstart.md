@@ -20,7 +20,7 @@ Never interpret a failed check as permission to remove validation or change requ
 Bindings are inferred; use mut for reassignment. Comments start with #.
 Functions use fn, types use type, blocks use braces.
 Strings use double quotes. Arrays use [T], maps use {K: V}.
-Strings and arrays slice by offset: `xs[a..b]`, `xs[a..]`, `xs[..b]`; bounds are never negative literals,
+Strings and arrays slice by offset (experimental): `xs[a..b]`, `xs[a..]`, `xs[..b]`; bounds are never negative literals,
 and out of range panics. A slice is a value; one of 64 bytes or more shares its source and keeps all of it alive. `out.append(xs)` adds an array to a `mut` array; `push` adds one element.
 Use named or positional record constructors. Do not mix them.
 Use catch for fallback from failed lookup.
@@ -446,7 +446,7 @@ and leak tracker) unless `--release`; `--filter text`, `--timeout seconds` (defa
 Finding no tests is a failure. `assert` is a keyword; `test` and `panics` are not.
 
 ## Boundaries
-Local modules are supported by run, check and build: `import geo.shapes` loads geo/shapes.fc
+Local modules work with run, check and build (experimental, ADR 0065): `import geo.shapes` loads geo/shapes.fc
 from the entry file's folder. Definitions are private unless written `export fn` or `export type`.
 Reach exports through the last segment: `shapes.area(s)`, `x: shapes.Shape`, `shapes.Circle(r: 1.0)`.
 `import geo.shapes.{Shape, area}` binds names directly; importing a type brings its variants.

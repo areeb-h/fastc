@@ -1,6 +1,7 @@
 # ADR 0049 — Array slices and `append`
 
-- **Status:** Accepted 2026-12-12.
+- **Status:** Accepted 2026-12-12. Implemented, experimental (ADR
+  0065): it was listed as supported without a recorded validation.
 - **Date:** 2026-12-12
 
 ## Context

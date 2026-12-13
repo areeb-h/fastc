@@ -3,8 +3,8 @@
   "commands": {
     "check": {
       "args": [
-        "file",
-        "--json-v1"
+        "file (optional: the project's main.fc)",
+        "--json or --json-v1 (optional)"
       ],
       "status": "supported"
     },
@@ -21,14 +21,16 @@
     },
     "fmt": {
       "args": [
-        "file",
-        "--stdout"
+        "file (repeatable)",
+        "--check or --stdout (optional)"
       ],
       "status": "supported"
     },
     "run": {
       "args": [
-        "file"
+        "file (optional: the project's main.fc)",
+        "--debug (optional)",
+        "program arguments (optional)"
       ],
       "status": "supported"
     },
@@ -100,10 +102,71 @@
     "verify": {
       "args": [],
       "status": "experimental"
+    },
+    "run-modules": {
+      "args": [
+        "root",
+        "entry",
+        "--debug (optional)",
+        "-- program arguments (optional)"
+      ],
+      "status": "experimental"
+    },
+    "explain-modules": {
+      "args": [
+        "root",
+        "entry"
+      ],
+      "status": "experimental"
+    },
+    "build-modules": {
+      "args": [
+        "root",
+        "entry",
+        "-o",
+        "output",
+        "--debug (optional)"
+      ],
+      "status": "experimental"
+    },
+    "explain-c": {
+      "args": [
+        "file"
+      ],
+      "status": "experimental",
+      "scope": "the generated C, which no compatibility promise covers (ADR 0065)"
+    },
+    "export-classifier": {
+      "args": [
+        "file",
+        "name"
+      ],
+      "status": "experimental"
+    },
+    "check-buffer": {
+      "args": [
+        "file"
+      ],
+      "status": "experimental",
+      "scope": "source on stdin, checked as `file`; json-v1 results"
+    },
+    "lsp": {
+      "args": [],
+      "status": "experimental"
+    },
+    "capabilities": {
+      "args": [
+        "--json"
+      ],
+      "status": "experimental"
+    },
+    "version": {
+      "args": [],
+      "status": "experimental"
     }
   },
   "features": {
-    "positional_records": "supported",
+    "positional_records": "experimental",
     "named_records": "supported",
     "collection_pipelines": "supported",
     "function_values": "experimental",
@@ -123,8 +186,9 @@
     "std_builtin_declarations": "experimental",
     "static_api_model": "experimental",
     "checked_logging": "experimental",
-    "array_slices": "supported",
-    "local_modules": "supported",
+    "array_slices": "experimental",
+    "string_views": "experimental",
+    "local_modules": "experimental",
     "c_interop": "in_progress",
     "packages": "experimental",
     "tests_and_assert": "experimental",
@@ -166,6 +230,14 @@
     "password_hashes": { "version": "PHC string, argon2id v=19", "files": ["std/auth.fc", "std/crypto.c"] },
     "log": { "version": "fastc.log/1", "files": ["std/log.fc", "std/log.c", "crates/check/src/log.rs"] },
     "log_catalog": { "version": "fastc.log-catalog/1", "files": ["crates/cli/src/docs_logs.rs"] }
+  },
+  "status_levels": {
+    "experimental": "Experimental (ADR 0065): implemented and tested; may change or be removed in any commit",
+    "supported": "Preview (ADR 0065): validated; changes only through an ADR revision with migration notes",
+    "stable": "Stable (ADR 0065): supported across releases; nothing is stable before the first release",
+    "in_progress": "partly implemented, not shipped as a whole",
+    "not_available": "proposed or specified, not implemented",
+    "source": "this file is the authority for each entry's level; docs/stability.md lists them"
   },
   "reference_command": [
     "fastc",

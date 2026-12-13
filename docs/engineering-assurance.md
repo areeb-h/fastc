@@ -42,7 +42,7 @@ No item is complete solely because this document exists. Keep research and produ
 
 - 0380490: workspace check, 180 unit tests (2 ignored), 77 golden fixtures and embedded examples passed in user-supplied local logs.
 - 7d157d9: strict development gate passed in 9 seconds, 181 unit tests passed, 2 ignored. Clippy fixes preserve mutation lookup and documentation coverage labels.
-- Full certification remains pending. Local working tree reported six untracked entries; evidence is not a clean-checkout certification.
+- Full certification remained pending at this checkpoint (2026-12-10): the working tree had six untracked entries. Superseded: full gates from clean checkouts are recorded in the roadmap (`9597bc6`, 2026-12-13), and ADR 0065 defines what they certify.
 
 ## API compatibility checkpoint
 

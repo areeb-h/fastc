@@ -26,7 +26,9 @@ existing semantics require an explicit ADR and migration evidence.
 Every syntax change needs a grammar delta, precise semantics and evaluation
 order, alternatives using existing constructs, security and resource effects,
 compatibility and migration, positive and negative tests, and a formatter test.
-Use proposed, specified, implemented, validated and stable as distinct states.
+Use proposed, specified, implemented, validated and stable as distinct states;
+ADR 0065 maps them onto `capabilities-v1.json` and the levels Experimental,
+Preview and Stable.
 Do not silently stabilize experimental examples. A failed validation blocks
 graduation, not further explicitly provisional development.
 

@@ -99,7 +99,9 @@ Exit checks:
 ## Implementation status
 
 Implemented 2026-12-12, experimental (`failing_function_values` in
-`docs/capabilities-v1.json`):
+`docs/capabilities-v1.json`). It builds on function values, whose exit
+benchmark (ADR 0008) still has no script, so neither can graduate
+(ADR 0065) before it has one.
 
 - `fn(A) -> R fails E | F` parses, on one line, after the result. The
   errors are written out; a bare `fails` in a function type is an error.

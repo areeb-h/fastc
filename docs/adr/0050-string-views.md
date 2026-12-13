@@ -1,6 +1,7 @@
 # ADR 0050 — String views
 
-- **Status:** Accepted 2026-12-12.
+- **Status:** Accepted 2026-12-12. Implemented, experimental
+  (`string_views` in `capabilities-v1.json`, ADR 0065).
 - **Date:** 2026-12-12
 
 ## Context

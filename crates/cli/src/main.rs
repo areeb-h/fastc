@@ -80,28 +80,28 @@ usage:
   fastc run [--debug] [file] [args…]   compile (cached) and run; no file: the project's main.fc
   fastc build [file] [-o out] [--debug] [--log level]  compile to a native binary; --log warn leaves debug and info logging out
   fastc check [file] [--json|--json-v1]           type-check without compiling
-  fastc test [file|dir]… [--filter text] [--release] [--json]  run the tests
-  fastc new <name>                     start a project: fastc.toml and main.fc
-  fastc add <name> --git <url> [--rev <commit>] | --path <dir>   add a dependency
-  fastc sync                           fetch what fastc.lock pins; lock new dependencies
-  fastc verify                         check packages against fastc.lock
+  fastc test [file|dir]… [--filter text] [--release] [--timeout s] [--json]  run the tests (experimental)
+  fastc new <name>                     start a project: fastc.toml and main.fc (experimental)
+  fastc add <name> --git <url> [--rev <commit>] | --path <dir>   add a dependency (experimental)
+  fastc sync                           fetch what fastc.lock pins; lock new dependencies (experimental)
+  fastc verify                         check packages against fastc.lock (experimental)
   fastc run-modules <root> <entry> [--debug] [-- args…] experimental cached run
   fastc check-modules <root> <entry>    experimental local module check
   fastc explain-modules <root> <entry>  experimental module graph C output
   fastc build-modules <root> <entry> -o <out> [--debug]  experimental native build
   fastc fmt <file>… [--check|--stdout]  format in place, check, or print
-  fastc explain-c <file>                print the generated C
+  fastc explain-c <file>                print the generated C (experimental)
   fastc export-classifier <file> <name> experimental native C export
-  fastc capabilities --json            machine-readable feature discovery
-  fastc docs <receiver> --json [--signatures] discover builtin APIs
+  fastc capabilities --json            machine-readable feature discovery (experimental)
+  fastc docs <receiver> --json [--signatures] discover builtin APIs (experimental)
   fastc docs --openapi [3.1] app.fc    OpenAPI for the routes app.fc serves, without running it (experimental)
   fastc docs --logs [--check-index] app.fc  every log event app.fc writes, without running it (experimental)
-  fastc check-buffer <file>           check UTF-8 stdin as entry source (JSON v1)\n  fastc symbols <file> --json [--locals] inspect checked standalone declarations
+  fastc check-buffer <file>           check UTF-8 stdin as entry source (JSON v1) (experimental)\n  fastc symbols <file> --json [--locals] inspect checked standalone declarations (experimental)
   fastc examples [name]              list or print embedded source examples
-  fastc lsp                          native stdio protocol foundation
+  fastc lsp                          native stdio protocol foundation (experimental)
   fastc agent                        offline coding reference for AI agents
   fastc doctor                       inspect toolchain configuration
-  fastc version
+  fastc version (experimental)
 
 --debug builds with AddressSanitizer, UBSan and the leak tracker.
 Environment: CC (C compiler, default `cc`), FASTC_CACHE (cache directory),

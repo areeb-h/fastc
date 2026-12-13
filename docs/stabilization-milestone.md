@@ -2,6 +2,8 @@
 
 Status: candidate stabilization; eleven controls enabled on research branch, mixed precision disabled. Merge certification outstanding.
 
+Scope: optimization switches only. Language features, commands and std modules are promoted by [ADR 0065](adr/0065-stability-contract.md), with their levels in [stability.md](stability.md).
+
 ## Exit sequence
 
 1. Pin research and main revisions; restore full gate with GCC, Clang, sanitizers and generated oracle. Quick gate is diagnostic only.

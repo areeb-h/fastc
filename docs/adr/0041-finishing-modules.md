@@ -1,6 +1,7 @@
 # ADR 0041 — Finishing modules
 
-Status: implemented 2026-12-11. Builds on design §10 and roadmap phase 3,
+Status: implemented 2026-12-11; experimental since ADR 0065 (see
+Consequences). Builds on design §10 and roadmap phase 3,
 which settle the file mapping (`import a.b` is `a/b.fc`), private by default,
 `export` to expose, definitions only, and refused cycles.
 
@@ -60,8 +61,10 @@ them on 2026-12-11 found:
   variants, constructors out of scope, and builtin redefinition.
 - Packages (`fastc.toml`) and `std` modules stay out of scope until after
   the web service, as the roadmap says.
-- `local_modules` in `docs/capabilities-v1.json` moves from experimental
-  to supported for `fastc run`, `check` and `build`. The explicit
+- `local_modules` in `docs/capabilities-v1.json` moved from experimental
+  to supported for `fastc run`, `check` and `build`, and back to
+  experimental under ADR 0065: the module contract audit the language
+  spec requires hasn't been done. The explicit
   `run-modules`, `check-modules`, `explain-modules` and `build-modules`
   commands and per-module compilation stay experimental.
 - Formatting, the VS Code grammar (`import`/`export` were already

@@ -1,6 +1,6 @@
 # Permanent capability inventory
 
-Initial inventory from README, principles, recent measurements and observed tests. D = documented, O = directly observed in supplied logs, R = research or audit required. These are evidence labels, not release certification. Never remove a row silently; record retirement and migration in an ADR.
+Initial inventory from README, principles, recent measurements and observed tests. D = documented, O = directly observed in supplied logs, R = research or audit required. These are evidence labels, not levels: each feature's level (Experimental, Preview, Stable) is in `docs/capabilities-v1.json` and [stability.md](stability.md), per ADR 0065. Never remove a row silently; record retirement and migration in an ADR.
 
 | Capability | Evidence | Required regression coverage |
 |---|---|---|
@@ -8,7 +8,7 @@ Initial inventory from README, principles, recent measurements and observed test
 | Checked integers, conversions, shifts | D | boundaries, overflow and failure order |
 | Float arithmetic and rounding | D/O | NaN, infinities, signed zero, ties, conversion bounds |
 | Records, named construction, spreading | D/O | equality, mutation isolation, field rejection |
-| Positional record construction | O | record_constructor_contract.fc; arity/type rejection pending |
+| Positional record construction (experimental, ADR 0065: rejection audit pending) | O | record_constructor_contract.fc; positional_records.rs; arity/type rejection pending |
 | Sum types and exhaustive matching | D | exhaustiveness, unreachable arms, guards |
 | Optionals and typed errors | D | propagation, catch, source trace |
 | Arrays and tuples | D | bounds, destructuring, alias isolation |
@@ -43,6 +43,17 @@ Initial inventory from README, principles, recent measurements and observed test
 | Semantic optimization and SIMD | R | independent oracle, portable fallback, failure equivalence |
 | Managed frames and concurrency | R | races, cancellation, join, cleanup, bounded resources |
 | Modules, interop, packaging | R | audit implementation and public contracts |
+| Local modules for `run`, `check` and `build` (experimental, ADR 0041; module contract audit pending) | O | modules_qualified.fc, modlib/; golden_modules.rs, module_run.rs |
+| Array slices and `append` (experimental, ADR 0049) | O | array_slices.fc, err_array_slices.fc, panic_slice.fc |
+| String views (experimental, ADR 0050) | O | string_views.fc; runtime test_string_views |
+| Function values (experimental, ADR 0008; exit benchmark has no script) | O | fn_values.fc, err_fn_values.fc, err_fn_self.fc |
+| Failing function values (experimental, ADR 0054) | O | failing_fn_values.fc, err_failing_fn_values.fc, err_failing_fn_type.fc |
+| Defaults, named arguments, `with`, positional patterns, methods from a type's module (experimental, ADR 0055; exit check unmet) | O | ceremony.fc, err_ceremony.fc, methods_from_module.fc |
+| Tests and `assert`, `fastc test` (experimental, ADR 0052) | O | assert.fc, err_assert.fc, err_test_names.fc; testing.rs |
+| Packages: `new`, `add`, `sync`, `verify` (experimental, ADR 0051) | O | packages.rs |
+| std.sqlite (experimental, ADR 0045) | O | std_sqlite.fc, std_sqlite_cache.fc |
+| std.net (experimental, ADR 0044) | O | std_net.rs |
+| std.http's server and workers (experimental, ADRs 0046, 0048) | O | std_http.rs, std_http_workers.rs |
 | CLI, formatter, JSON diagnostics | D | token preservation, diagnostics, invocation |
 | Native runtime and sanitizer modes | D | GCC/Clang, ASan/UBSan, tracker |
 | Production/research isolation | D | production_policy integration tests |

@@ -1,0 +1,104 @@
+# Stability
+
+The level of every command, language feature and std module, as
+[ADR 0065](adr/0065-stability-contract.md) defines them:
+
+- **Experimental:** implemented and tested; may change or be removed
+  in any commit.
+- **Preview:** validated; changes only through an ADR revision, with
+  migration notes.
+- **Stable:** supported across releases. Nothing is Stable before the
+  first release.
+
+`docs/capabilities-v1.json` is the authority (`experimental`,
+`supported` for Preview, `stable`, `in_progress`, `not_available`);
+`scripts/check-status.py` fails the gate when this page or
+`fastc --help` disagrees with it. A level changes in one batch with its
+evidence (ADR 0065 section 5).
+
+The last full gate from a clean checkout is recorded in
+[the roadmap](roadmap.md) (`9597bc6`, 2026-12-13). Preview entries were
+covered by it; "Preview checklist" below means ADR 0065 section 1's
+requirements, none of which the entry has been audited against yet.
+
+## Commands
+
+| Command | Level | Blocks the next level |
+|---|---|---|
+| `check` | Preview | Stable: a release, a second target |
+| `fmt` | Preview | Stable: a release, a second target |
+| `run` | Preview | Stable: a release, a second target |
+| `build` | Preview | Stable: a release, a second target; `--log` is experimental (ADR 0063) |
+| `agent` | Preview | Stable: a release |
+| `doctor` | Preview | Stable: a release, a second target |
+| `examples` | Preview | Stable: a release |
+| `test` | Experimental | Preview checklist (ADR 0052) |
+| `check-modules` | Experimental | the module contract audit (language spec, Compatibility) |
+| `run-modules` | Experimental | the module contract audit |
+| `explain-modules` | Experimental | the module contract audit |
+| `build-modules` | Experimental | the module contract audit |
+| `symbols` | Experimental | Preview checklist; covers standalone files only |
+| `docs` | Experimental | Preview checklist; signatures cover part of the builtins |
+| `new` | Experimental | packages (ADR 0051, 0053) |
+| `add` | Experimental | packages (ADR 0051, 0053) |
+| `sync` | Experimental | packages (ADR 0051, 0053) |
+| `verify` | Experimental | packages (ADR 0051, 0053) |
+| `explain-c` | Experimental | none planned: the generated C has no compatibility promise |
+| `export-classifier` | Experimental | Preview checklist (research export) |
+| `check-buffer` | Experimental | Preview checklist (editor protocol) |
+| `lsp` | Experimental | Preview checklist: a protocol foundation, not a full server |
+| `capabilities` | Experimental | Preview checklist |
+| `version` | Experimental | Preview checklist |
+
+## Language features
+
+| Feature | Level | Blocks the next level |
+|---|---|---|
+| `named_records` | Preview | Stable: a release |
+| `collection_pipelines` | Preview | Stable: a release |
+| `explicit_typed_fail` | Preview | Stable: a release |
+| `named_record_argument_shorthand` | Preview | Stable: a release |
+| `positional_records` | Experimental | the arity and type rejection audit (feature matrix) |
+| `array_slices` | Experimental | Preview checklist (ADR 0049) |
+| `string_views` | Experimental | Preview checklist (ADR 0050) |
+| `local_modules` | Experimental | the module contract audit |
+| `function_values` | Experimental | ADR 0008's exit benchmark, which has no script |
+| `failing_function_values` | Experimental | function values first (ADR 0054) |
+| `generic_functions` | Experimental | Preview checklist (ADR 0058) |
+| `generic_types` | Experimental | Preview checklist (ADR 0058) |
+| `interfaces` | Experimental | Preview checklist (ADR 0058) |
+| `shared_function_names` | Experimental | Preview checklist (ADR 0058) |
+| `error_set_parameters` | Experimental | Preview checklist (ADR 0058) |
+| `routes` | Experimental | ADR 0057's remaining slices and its `bench/http` comparison |
+| `views` | Experimental | Preview checklist (ADR 0060) |
+| `guards` | Experimental | Preview checklist (ADR 0061) |
+| `field_rules` | Experimental | Preview checklist (ADR 0061) |
+| `sealed_and_opaque` | Experimental | Preview checklist (ADR 0062) |
+| `without_constraints` | Experimental | Preview checklist (ADR 0062, 0063) |
+| `literal_types` | Experimental | Preview checklist (ADR 0062) |
+| `std_builtin_declarations` | Experimental | Preview checklist (ADR 0062) |
+| `static_api_model` | Experimental | Preview checklist (ADR 0062) |
+| `checked_logging` | Experimental | Preview checklist (ADR 0063); the access log's cost measured on a controlled machine |
+| `packages` | Experimental | ADR 0053 (proposed) changes `fastc.lock` |
+| `tests_and_assert` | Experimental | Preview checklist (ADR 0052) |
+| `defaults_and_named_arguments` | Experimental | ADR 0055's exit check: `todo_server.fc` doesn't use all five |
+| `record_with` | Experimental | ADR 0055's exit check |
+| `positional_patterns` | Experimental | ADR 0055's exit check |
+| `methods_from_type_module` | Experimental | ADR 0055's exit check |
+| `c_interop` | In progress | ADR 0042's remaining sections |
+| `sc1_syntax_migration` | In progress | the migration's remaining steps |
+| `package_registry` | Not available | ADR 0053 |
+| `stable_concurrency_api` | Not available | the concurrency contract |
+
+## Std modules
+
+| Module | Level | Blocks the next level |
+|---|---|---|
+| `auth` | Experimental | Preview checklist (ADR 0061); a second target |
+| `crypto` | Experimental | Preview checklist (ADR 0061); a second target |
+| `http` | Experimental | Preview checklist (ADR 0046, 0048, 0057); a second target |
+| `json` | Experimental | Preview checklist (ADR 0056) |
+| `log` | Experimental | Preview checklist (ADR 0063); a second target |
+| `net` | Experimental | Preview checklist (ADR 0044); a second target |
+| `secret` | Experimental | Preview checklist (ADR 0063) |
+| `sqlite` | Experimental | Preview checklist (ADR 0045); a second target |

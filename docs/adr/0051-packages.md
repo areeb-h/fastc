@@ -1,6 +1,8 @@
 # ADR 0051 — Packages
 
-- **Status:** Accepted 2026-12-12.
+- **Status:** Accepted 2026-12-12. Implemented, experimental. ADR 0053
+  (proposed) would add versions, an index and capabilities to
+  `fastc.lock`.
 - **Date:** 2026-12-12
 - **Builds on:** design §10, ADR 0041 (modules), ADR 0043 (`std` names),
   Helix ADR 0013 (manifest, lockfile, resolution).

@@ -198,7 +198,8 @@ stored or captured by a function run later. That needs ownership
 analysis this ADR doesn't decide. It is recorded as a prerequisite:
 no database transactions, tenant-scoped connections or secret memory
 before an ADR on scoped values, which should infer scopes where it can
-rather than ask for lifetime annotations.
+rather than ask for lifetime annotations. ADR 0066 (direction accepted) would meet
+this with the shared ownership analysis and regions.
 
 ## Slice 1 as implemented
 

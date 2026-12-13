@@ -183,6 +183,9 @@ hygiene() {
     # The compiler depends on nothing but std. Adding a crate is a design change.
     ext=$(grep '^name = ' Cargo.lock | grep -v '"fastc' || true)
     [ -z "$ext" ] || { printf 'external crates in Cargo.lock:\n%s\n' "$ext"; exit 1; }
+    # Each entry's level agrees across capabilities, docs/stability.md and help (ADR 0065).
+    cargo build --quiet -p fastc
+    python3 scripts/check-status.py target/debug/fastc
     # Public environment variables belong in help; internal optimization controls in the inventory.
     help=$(cargo run --quiet -p fastc -- help)
     for v in $(grep -rhoE 'env::var(_os)?\("[A-Z_]+"\)' crates | grep -oE '"[A-Z_]+"' | tr -d '"' | sort -u); do

@@ -21,6 +21,9 @@ change batch. This is a definition of done, not a later cleanup milestone.
 - Explicitly record any unaffected surface as not applicable with a reason.
   Do not invent support or silently defer affected tooling. Experimental work
   must remain labeled experimental across all surfaces.
+- Keep each entry's level in `docs/capabilities-v1.json` and
+  `docs/stability.md`; promote or demote only as ADR 0065 describes.
+  `scripts/check-status.py` checks they agree with `fastc --help`.
 
 A feature is not complete until these obligations are satisfied. Internal
 refactors with no observable change may record why public surfaces are
