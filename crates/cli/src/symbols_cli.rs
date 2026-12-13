@@ -103,6 +103,147 @@ fn projection(p: &HProgram, include_locals: bool, tests: &str) -> String {
     projection_selected(p, include_locals, tests, None, false)
 }
 
+
+#[derive(Default)]
+struct Calls {
+    direct: BTreeSet<usize>,
+    foreign: BTreeSet<usize>,
+    indirect: bool,
+}
+impl Calls {
+    fn block(&mut self, b: &fastc_check::hir::HBlock) {
+        for s in &b.stmts { self.stmt(s); }
+    }
+    fn place(&mut self, p: &fastc_check::hir::Place) {
+        use fastc_check::hir::Step;
+        for step in &p.path {
+            match step {
+                Step::Field(_) => {},
+                Step::Index { index, .. } | Step::Key(index) => self.expr(index),
+            }
+        }
+    }
+    fn stmt(&mut self, s: &fastc_check::hir::HStmt) {
+        use fastc_check::hir::HStmtKind::*;
+        match &s.kind {
+            Let { value, .. } | Assign { value, .. } | Compound { value, .. }
+            | Expr(value) | Raise(value) => self.expr(value),
+            PlaceSet { place, value } | PlaceCompound { place, value, .. } => {
+                self.place(place); self.expr(value);
+            }
+            If { cond, then, els } | IfLet { value: cond, then, els, .. } => {
+                self.expr(cond); self.block(then);
+                if let Some(b) = els { self.block(b); }
+            }
+            While { cond, body } | ForArray { arr: cond, body, .. } => {
+                self.expr(cond); self.block(body);
+            }
+            ForRange { start, end, body, .. } => {
+                self.expr(start); self.expr(end); self.block(body);
+            }
+            Return(value) => { if let Some(v) = value { self.expr(v); } }
+            Seq(stmts) => { for s in stmts { self.stmt(s); } }
+            Break | Continue => {},
+        }
+    }
+    fn pieces(&mut self, pieces: &[fastc_check::hir::HPiece]) {
+        for piece in pieces {
+            if let fastc_check::hir::HPiece::Hole(e, _) = piece { self.expr(e); }
+        }
+    }
+    fn expr(&mut self, e: &fastc_check::hir::HExpr) {
+        use fastc_check::hir::{HArmBody, HHandler};
+        use fastc_check::hir::HExprKind::*;
+        match &e.kind {
+            Int(_) | Float(_) | Bool(_) | Str(_) | ApiDoc(_) | Local(_) | None => {},
+            Interp(p) => self.pieces(p),
+            LogWrite(log) => {
+                self.pieces(&log.message);
+                for (_, v) in &log.fields { self.expr(v); }
+            }
+            Array(xs) | Tuple(xs) | Builtin(_, xs) => {
+                for x in xs { self.expr(x); }
+            }
+            Map(xs) => { for (k,v) in xs { self.expr(k); self.expr(v); } }
+            IntNeg(x) | FloatNeg(x) | BitNot(x) | Not(x) | Some(x)
+            | Try(x) | Field(x, _) => self.expr(x),
+            Arith(_, a,b) | Cmp(_,a,b) | And(a,b) | Or(a,b)
+            | Index { arr:a, index:b, .. } | Key { map:a, key:b } => {
+                self.expr(a); self.expr(b);
+            }
+            Call(id, args) => {
+                self.direct.insert(*id);
+                for a in args { self.expr(a); }
+            }
+            ExternCall(id, args) => {
+                self.foreign.insert(*id);
+                for a in args { self.expr(a); }
+            }
+            CallParam(_, args) => {
+                self.indirect = true;
+                for a in args { self.expr(a); }
+            }
+            CallFn(f, args) => {
+                self.indirect = true; self.expr(f);
+                for a in args { self.expr(a); }
+            }
+            Lambda(l) | MakeFn(l, _) => self.expr(&l.body),
+            Inline { binds, body } => {
+                for (_, v) in binds { self.expr(v); }
+                self.expr(body);
+            }
+            Each { arr, init, lambda, .. } => {
+                self.expr(arr);
+                if let std::option::Option::Some(v) = init { self.expr(v); }
+                self.expr(&lambda.body);
+            }
+            Push(p,v) | Append(p,v) | Remove(p,v) => { self.place(p); self.expr(v); }
+            Pop(p) => self.place(p),
+            Record { spread, fields } => {
+                if let std::option::Option::Some(v) = spread { self.expr(v); }
+                for (_,v) in fields { self.expr(v); }
+            }
+            Variant { fields, .. } => { for (_,v) in fields { self.expr(v); } }
+            Match { scrut, arms } => {
+                self.expr(scrut);
+                for arm in arms {
+                    if let std::option::Option::Some(g) = &arm.guard { self.expr(g); }
+                    match &arm.body {
+                        HArmBody::Expr(v) => self.expr(v),
+                        HArmBody::Block(b) => self.block(b),
+                    }
+                }
+            }
+            Catch { value, handler, .. } => {
+                self.expr(value);
+                match handler.as_ref() {
+                    HHandler::Value(v) => self.expr(v),
+                    HHandler::Jump(s) => self.stmt(s),
+                }
+            }
+            IfElse(a,b,c) => { self.expr(a); self.expr(b); self.expr(c); }
+        }
+    }
+}
+fn call_projection(p: &HProgram, name: &str) -> String {
+    let mut pending: Vec<usize> = p.fns.iter().enumerate()
+        .filter(|(_, f)| f.name == name && f.instance == 0).map(|(i,_)| i).collect();
+    let mut visited = BTreeSet::new();
+    let mut rows = Vec::new();
+    while let Some(id) = pending.pop() {
+        if !visited.insert(id) { continue; }
+        let f = &p.fns[id];
+        let mut calls = Calls::default();
+        calls.block(&f.body);
+        pending.extend(calls.direct.iter().copied());
+        let direct = calls.direct.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
+        let foreign = calls.foreign.iter().map(|i| quote(&p.externs[*i].name)).collect::<Vec<_>>().join(",");
+        rows.push((id, format!("{{\"id\":{id},\"name\":{},\"instance\":{},\"direct\":[{direct}],\"foreign\":[{foreign}],\"indirect\":{}}}", quote(&f.name), f.instance, calls.indirect)));
+    }
+    rows.sort_by_key(|(id,_)| *id);
+    format!("[{}]", rows.into_iter().map(|(_,row)| row).collect::<Vec<_>>().join(","))
+}
+
 // A portable change detector, not a cryptographic identity or authorization token.
 fn revision(src: &str) -> String {
     let hash = src.bytes().fold(0xcbf29ce484222325u64, |h, b| {
@@ -116,6 +257,9 @@ fn failure(status: &str, code: &str) {
 }
 
 pub fn run(args: &[String]) -> i32 {
+    let (args, calls) = if args.last().is_some_and(|a| a == "--calls") {
+        (&args[..args.len()-1], true)
+    } else { (args, false) };
     let (file, flag, include_locals, selected, related) = match args {
         [file, flag] => (file, flag, false, None, false),
         [file, flag, locals] if locals == "--locals" => (file, flag, true, None, false),
@@ -125,7 +269,7 @@ pub fn run(args: &[String]) -> i32 {
         [file, flag, locals, select, name, rel] if locals == "--locals" && select == "--name" && !name.is_empty() && rel == "--related-types" => (file, flag, true, Some(name.as_str()), true),
         _ => { failure("invocation_error", "FC_INVALID_SYMBOLS_ARGUMENTS"); return 2; }
     };
-    if flag != "--json" || file.starts_with('-') {
+    if flag != "--json" || file.starts_with('-') || (calls && selected.is_none()) {
         failure("invocation_error", "FC_INVALID_SYMBOLS_ARGUMENTS"); return 2;
     }
     let (path, src) = match super::read_source(file) {
@@ -145,7 +289,12 @@ pub fn run(args: &[String]) -> i32 {
     match super::check_parsed(&sf, parsed) {
         Ok(p) => {
             let body = projection_selected(&p, include_locals, if selected.is_some() { "" } else { &tests }, selected, related);
-            println!("{{\"status\":\"ok\",\"revision\":{},{}", quote(&rev), &body[1..]);
+            if calls {
+                let graph = call_projection(&p, selected.unwrap());
+                println!("{{\"status\":\"ok\",\"revision\":{},{},\"calls\":{graph}}}", quote(&rev), &body[1..body.len()-1]);
+            } else {
+                println!("{{\"status\":\"ok\",\"revision\":{},{}", quote(&rev), &body[1..]);
+            }
             0
         }
         Err(d) => {
@@ -210,4 +359,16 @@ fn related_projection_follows_nested_checked_types() {
     assert!(out.contains("\"name\":\"Item\""));
     assert!(!out.contains("\"name\":\"Unrelated\""));
     assert!(!out.contains("\"name\":\"main\""));
+}
+
+#[test]
+fn call_projection_follows_transitive_calls() {
+    let src = "fn leaf(x: int) -> int = x + 1\nfn middle(x: int) -> int = leaf(x)\nfn main() { print(middle(2)) }\n";
+    let sf = fastc_syntax::SourceFile::new("test.fc", src);
+    let p = super::check_parsed(&sf, fastc_syntax::parser::parse_module(src)).unwrap_or_else(|_| panic!("fixture must check"));
+    let out = call_projection(&p, "middle");
+    assert!(out.contains("\"name\":\"middle\""));
+    assert!(out.contains("\"name\":\"leaf\""));
+    assert!(!out.contains("\"name\":\"main\""));
+    assert_eq!(call_projection(&p, "missing"), "[]");
 }
