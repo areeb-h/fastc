@@ -391,9 +391,20 @@ Validation, as run on 2026-12-13:
   `tests/growth`. `explain resources` runs without error on all 145
   programs of that set that existed before O1, each in under 50 ms on a
   debug build.
+- Scaling, after review: reachability first rescanned every flow edge
+  for each node it visited, so 3,000 aliased locals took 42.5 s on a
+  debug build. It now walks per-node edge lists: 1.43 s, most of it
+  writing 3,000 alias lists of 2,999 names each. The call graph is
+  walked with an explicit stack; a 3,000-function chain analysed on a
+  128 KiB thread overflowed with the recursive walk and passes now. The
+  facts are unchanged for 154 programs, the stress programs among them.
+  The token budget limits a source file to about 13,800 functions; a
+  chain of 13,000 is analysed in 0.44 s.
 - Full gate: 15 of 16 stages passed. The access log cost stage (ADR
   0063) failed at 8.9% with a 7.3% spread; rerun alone, it was
-  inconclusive (5.1%, 5.7% spread). O1 changes no generated C.
+  inconclusive (5.1%, 5.7% spread). O1 changes no generated C. After
+  the scaling changes the full gate passed, 16 of 16, with the access
+  log cost inconclusive (6.6%, 7.1% spread), which that stage allows.
 
 ## Not decided here
 

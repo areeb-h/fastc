@@ -205,7 +205,8 @@ fn function(prog: &HProgram, f: &HFn, summaries: &[Vec<ParamSummary>], budget: &
     let mut flow = flow::Flow::new(prog, f, summaries);
     flow.block(&f.body);
     let invalidates = flow.unknown_calls || flow.invalidating_call;
-    let reach = |start: LocalId| reached(&flow, start);
+    let successors = successors(&flow);
+    let reach = |start: LocalId| reached(&successors, flow.sinks.len(), start);
     let mut bindings = Vec::new();
     let mut params = Vec::new();
     let components = alias_components(&flow.edges, flow.nodes());
@@ -248,30 +249,40 @@ fn function(prog: &HProgram, f: &HFn, summaries: &[Vec<ParamSummary>], budget: &
 }
 
 /// The flow nodes and sinks reachable from `start` along value edges.
-fn reached(flow: &flow::Flow<'_>, start: LocalId) -> (Vec<usize>, Vec<usize>) {
-    let mut seen = vec![false; flow.nodes()];
+fn reached(successors: &[Vec<flow::Dest>], sink_count: usize, start: LocalId) -> (Vec<usize>, Vec<usize>) {
+    let mut seen = vec![false; successors.len()];
+    let mut seen_sink = vec![false; sink_count];
     let mut sinks = Vec::new();
     let mut stack = vec![start];
     seen[start] = true;
     let mut found = vec![start];
     while let Some(l) = stack.pop() {
-        for &(from, to) in &flow.edges {
-            if from != l {
-                continue;
-            }
+        for &to in &successors[l] {
             match to {
                 flow::Dest::Local(t) if !seen[t] => {
                     seen[t] = true;
                     found.push(t);
                     stack.push(t);
                 }
-                flow::Dest::Sink(s) if !sinks.contains(&s) => sinks.push(s),
+                flow::Dest::Sink(s) if !seen_sink[s] => {
+                    seen_sink[s] = true;
+                    sinks.push(s);
+                }
                 _ => {}
             }
         }
     }
     sinks.sort_unstable();
     (found, sinks)
+}
+
+/// Each flow node's outgoing edges, so a walk visits each edge once.
+fn successors(flow: &flow::Flow<'_>) -> Vec<Vec<flow::Dest>> {
+    let mut out = vec![Vec::new(); flow.nodes()];
+    for &(from, to) in &flow.edges {
+        out[from].push(to);
+    }
+    out
 }
 
 /// A component number per flow node: nodes joined by any value edge, in
@@ -308,54 +319,62 @@ fn components(prog: &HProgram, emitted: &[bool]) -> Vec<Vec<usize>> {
         out.dedup();
         out
     }).collect();
-    struct Tarjan<'a> {
-        calls: &'a [Vec<usize>],
-        index: Vec<Option<usize>>,
-        low: Vec<usize>,
-        on_stack: Vec<bool>,
-        stack: Vec<usize>,
-        next: usize,
-        out: Vec<Vec<usize>>,
-    }
-    impl Tarjan<'_> {
-        fn visit(&mut self, v: usize) {
-            self.index[v] = Some(self.next);
-            self.low[v] = self.next;
-            self.next += 1;
-            self.stack.push(v);
-            self.on_stack[v] = true;
-            for &w in &self.calls[v] {
-                match self.index[w] {
+    // Tarjan's algorithm with an explicit stack, so a long call chain
+    // can't overflow the thread's stack.
+    let n = prog.fns.len();
+    let mut index: Vec<Option<usize>> = vec![None; n];
+    let mut low = vec![0; n];
+    let mut on_stack = vec![false; n];
+    let mut stack = Vec::new();
+    let mut next = 0;
+    let mut out = Vec::new();
+    for root in 0..n {
+        if index[root].is_some() {
+            continue;
+        }
+        // Each frame: a function and how many of its callees it has visited.
+        let mut frames = vec![(root, 0usize)];
+        index[root] = Some(next);
+        low[root] = next;
+        next += 1;
+        stack.push(root);
+        on_stack[root] = true;
+        while let Some(&mut (v, ref mut i)) = frames.last_mut() {
+            if let Some(&w) = calls[v].get(*i) {
+                *i += 1;
+                match index[w] {
                     None => {
-                        self.visit(w);
-                        self.low[v] = self.low[v].min(self.low[w]);
+                        index[w] = Some(next);
+                        low[w] = next;
+                        next += 1;
+                        stack.push(w);
+                        on_stack[w] = true;
+                        frames.push((w, 0));
                     }
-                    Some(i) if self.on_stack[w] => self.low[v] = self.low[v].min(i),
+                    Some(iw) if on_stack[w] => low[v] = low[v].min(iw),
                     Some(_) => {}
                 }
+                continue;
             }
-            if Some(self.low[v]) == self.index[v] {
+            frames.pop();
+            if let Some(&(parent, _)) = frames.last() {
+                low[parent] = low[parent].min(low[v]);
+            }
+            if Some(low[v]) == index[v] {
                 let mut scc = Vec::new();
-                while let Some(w) = self.stack.pop() {
-                    self.on_stack[w] = false;
+                while let Some(w) = stack.pop() {
+                    on_stack[w] = false;
                     scc.push(w);
                     if w == v {
                         break;
                     }
                 }
                 scc.sort_unstable();
-                self.out.push(scc);
+                out.push(scc);
             }
         }
     }
-    let n = prog.fns.len();
-    let mut t = Tarjan { calls: &calls, index: vec![None; n], low: vec![0; n], on_stack: vec![false; n], stack: Vec::new(), next: 0, out: Vec::new() };
-    for v in 0..n {
-        if t.index[v].is_none() {
-            t.visit(v);
-        }
-    }
-    t.out.into_iter().map(|scc| scc.into_iter().filter(|&i| emitted[i]).collect::<Vec<_>>())
+    out.into_iter().map(|scc| scc.into_iter().filter(|&i| emitted[i]).collect::<Vec<_>>())
         .filter(|scc| !scc.is_empty()).collect()
 }
 

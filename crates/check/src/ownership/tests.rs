@@ -165,3 +165,44 @@ fn facts_are_the_same_every_time() {
         assert_eq!(analyze_with(&prog, &b).fns, analyze_with(&prog, &b).fns);
     }
 }
+
+/// The call graph is walked without recursion: a chain of 3,000 calls is
+/// analysed on a thread whose stack a recursive walk would overflow.
+#[test]
+fn a_long_call_chain_needs_no_deep_stack() {
+    let n = 3000;
+    let mut src = String::new();
+    for i in 0..n - 1 {
+        src.push_str(&format!("fn f{i}(xs: [int]) -> [int] = f{}(xs)\n", i + 1));
+    }
+    src.push_str(&format!("fn f{}(xs: [int]) -> [int] = xs\nfn main() {{\n    print(f0([1].repeat(2)).count())\n}}\n", n - 1));
+    let prog = program(&src);
+    let facts = std::thread::Builder::new().stack_size(128 * 1024)
+        .spawn(move || {
+            let facts = analyze(&prog);
+            let returned = ParamSummary { returned: true, ..ParamSummary::default() };
+            prog.fns.iter().zip(&facts.fns).filter(|(f, _)| f.name.starts_with('f'))
+                .all(|(_, ff)| ff.as_ref().is_some_and(|ff| ff.analysis == Analysis::Complete && ff.params == vec![returned]))
+        })
+        .unwrap().join().unwrap();
+    assert!(facts, "every function in the chain returns its parameter");
+}
+
+/// Reachability visits each edge once per binding, so a chain of 2,000
+/// aliases is analysed completely, each binding aliasing all the others.
+#[test]
+fn a_long_alias_chain_is_analysed_completely() {
+    let n = 2000;
+    let mut src = String::from("fn main() {\n    a0 = [1].repeat(2)\n");
+    for i in 1..n {
+        src.push_str(&format!("    a{i} = a{}\n", i - 1));
+    }
+    src.push_str(&format!("    print(a{}.count())\n}}\n", n - 1));
+    let prog = program(&src);
+    let facts = analyze(&prog);
+    let main = facts_of(&facts, &prog, "main");
+    assert_eq!(main.analysis, Analysis::Complete);
+    assert_eq!(main.bindings.len(), n);
+    assert!(main.bindings.iter().all(|b| b.aliases.len() == n - 1 && b.escapes.is_empty() && !b.mutated));
+    assert!(main.uses.iter().all(|u| u.last), "each alias is read once, then never again");
+}
