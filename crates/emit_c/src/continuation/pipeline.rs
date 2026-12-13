@@ -99,7 +99,7 @@ fn reachable_direct_program(program: &HProgram, timer: usize) -> Result<HProgram
     if invalid { return Err("unmapped direct call target".into()); }
     Ok(HProgram { fns, types: program.types.clone(), main: mapping[program.main].ok_or("missing direct entry point")?,
         externs: program.externs.clone(), handles: program.handles.clone(), links: program.links.clone(),
-        shims: program.shims.clone(), served: program.served.clone() })
+        shims: program.shims.clone(), served: program.served.clone(), log_events: program.log_events.clone() })
 }
 
 struct FusionBudget { statements: usize, branches: usize }

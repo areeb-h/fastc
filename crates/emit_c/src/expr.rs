@@ -127,6 +127,7 @@ impl Gen<'_> {
                 self.line("}");
                 V::plain(t)
             }
+            HExprKind::IfElse(_, a, _) if matches!(&a.kind, HExprKind::LogWrite(w) if w.level < self.log_floor) => V::plain("/* nothing */"),
             HExprKind::IfElse(c, a, b) => self.if_else(&e.ty, c, a, b),
             HExprKind::Call(idx, args) => {
                 self.referenced_functions.insert(*idx);

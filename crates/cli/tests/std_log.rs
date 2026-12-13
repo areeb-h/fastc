@@ -265,6 +265,7 @@ fn logging_allocates_nothing_per_event() {
     let (off_many, lines) = allocator_calls(&dir, 1000, "off");
     assert_eq!(lines, 0);
     assert_eq!(off_few, off_many, "allocator calls grew with the number of calls skipped");
+    assert_eq!(off_few + 2, few, "a program writing no lines allocates no buffers: the queue and the formatter's are the only two");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

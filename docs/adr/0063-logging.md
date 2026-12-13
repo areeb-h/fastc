@@ -1,9 +1,9 @@
 # ADR 0063: Logging
 
 - **Status:** Accepted in principle 2026-12-13; revised after review the
-  same day (section "Revisions"). Slices 1, 2, 3 and 5 implemented,
+  same day (section "Revisions"). Slices 1 to 5 implemented,
   experimental (sections "Slice 1 as implemented" to "Slice 5 as
-  implemented"); slice 4 not implemented.
+  implemented").
 - **Date:** 2026-12-13
 
 ## Context
@@ -408,6 +408,58 @@ Where it differs from, or adds to, the decision above:
   trace, the request ID in a problem, `unmatched`, the panic event, the
   `std.http=warn` filter, and that no path or query reaches stderr.
 
+## Slice 4 as implemented
+
+- `fastc build --log level` leaves every std.log call below `level`
+  out of the generated C, std's included (`--log warn` removes the
+  access log). Each call is checked first, so a removed call holding a
+  `Secret` is still refused. `off` removes every call. The C differs,
+  so the build cache keeps the builds apart.
+- `fastc.toml`'s `[log]` table, read from the current folder by
+  `fastc build` and `fastc run`, each setting checked with its line:
+  `level` (`FASTC_LOG`'s syntax), `format` (`json`, `text`, `auto`),
+  `max_event`, `max_field`, `buffer` (whole numbers; the manifest
+  parser now reads them) and `remove_below`. Precedence, lowest first:
+  std/log.c's defaults, then `[log]`, compiled into the program as
+  `#define`s, then the environment when it runs. The build floor is
+  `--log`, else `remove_below`; nothing at run time brings back a call
+  it removed.
+- `fastc docs --logs app.fc` writes `fastc.log-catalog/1`: an entry per
+  call (event, module, level, site, template, each field's key, type
+  and JSON kind), then the two events std/log.c writes itself, `panic`
+  and `log.dropped`. `--check-index` lists each key written as two JSON
+  kinds (integer, float, boolean, string) with where, and exits 1. Both
+  only check the program.
+- A program that doesn't import std.log (directly or through std.http)
+  has none of it in its C. One that does allocates its two buffers at
+  the first line written, from the runtime's heap so allocation counts
+  include them; with every call below its level it allocates nothing
+  for logging (`logging_allocates_nothing_per_event` checks the
+  difference is exactly those two).
+- Several workers share stderr. To a pipe or socket a worker writes
+  whole lines, at most `PIPE_BUF` (4096) bytes at a time, which a pipe
+  writes without interleaving; a single line longer than that is
+  written alone and may be. A worker stopped by SIGTERM (as `serve`'s
+  supervisor stops them) writes its queue, from where an interrupted
+  flush got to, and its dropped count, then dies by the signal as
+  before; this is installed only when the program left SIGTERM at its
+  default. A forked process starts with an empty queue and count, which
+  its parent keeps. `log.dropped` lines now have the fixed keys, `ts`
+  to `at`, with the count in `fields`.
+- Tests: `crates/cli/tests/log_tooling.rs` (the floor, removed calls
+  still checked, `[log]` and its precedence, the catalogue and the
+  index check, no std.log in a program without it) and
+  `crates/cli/tests/std_log_workers.rs`: four workers under eight
+  clients pipelining requests, stopped by SIGTERM while busy; every
+  line whole, and for every request answered both its lines written
+  or counted. With the `PIPE_BUF` chunking or the SIGTERM write
+  disabled, that test fails.
+- Limits of what's guaranteed: a SIGTERM during the instant a flush
+  moves the queue loses what's queued; SIGKILL, and the supervisor's
+  SIGKILL five seconds after SIGTERM, lose it too. A count carried on a
+  line queued just as SIGTERM arrives can be written twice, never
+  lost.
+
 ## Slice 5 as implemented
 
 - An enabled call is `if enabled(level, module) then <write> else
@@ -462,9 +514,8 @@ Where it differs from, or adds to, the decision above:
   of 4 s: median 78 915 req/s on, 82 669 off, a cost of 4.5%, but the
   rounds of one setting spread 6.4%, so the verdict is inconclusive.
   Before batching and the changes above the cost was about 12%.
-- Not done, and moved: `fastc.toml`'s `[log]` table goes to slice 4,
-  with the other build-time settings; the environment variables are
-  the only way to set limits now. Records are still written as their
+- Not done, and moved: `fastc.toml`'s `[log]` table went to slice 4,
+  with the other build-time settings. Records are still written as their
   printed text, not as JSON objects; per-call encoders aren't
   scheduled.
 

@@ -289,6 +289,12 @@ pub(super) fn served(path: &str, source: &str, parsed: ParsedEntry) -> Option<Re
     Some(check_graph(automatic_graph(path, source, parsed)?).map(|p| p.hir.served))
 }
 
+/// Every std.log call `path`'s program makes, std's included, from
+/// checking it; `None` when it imports nothing.
+pub(super) fn logged(path: &str, source: &str, parsed: ParsedEntry) -> Option<Result<Vec<fastc_check::hir::LogEvent>, i32>> {
+    Some(check_graph(automatic_graph(path, source, parsed)?).map(|p| p.hir.log_events))
+}
+
 fn check_graph(result: Result<LoadedGraph, LoadError>) -> Result<ModuleProgram, i32> {
     let graph = match result {
         Ok(graph) => graph,

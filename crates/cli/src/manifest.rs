@@ -1,10 +1,13 @@
 //! `fastc.toml` and `fastc.lock` (ADR 0051): the subset of TOML they use,
-//! parsed here. Tables, strings, one-line lists of strings and one-line
-//! tables of strings; anything else is an error naming its line.
+//! parsed here. Tables, strings, whole numbers, one-line lists of strings
+//! and one-line tables of strings; anything else is an error naming its
+//! line.
 
 #[derive(Debug, PartialEq)]
 pub(super) enum Value {
     Str(String),
+    /// Digits, with `_` between them allowed: `65_536`.
+    Int(u64),
     List(Vec<String>),
     Table(Vec<(String, String)>),
 }
@@ -97,6 +100,13 @@ fn parse_value(text: &str) -> Result<Value, String> {
         }
         return Ok(Value::Table(fields));
     }
+    if text.starts_with(|c: char| c.is_ascii_digit()) {
+        let digits = text.replace('_', "");
+        if text.ends_with('_') || text.contains("__") || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(format!("expected a whole number, like `65536` or `65_536`, found `{text}`"));
+        }
+        return digits.parse().map(Value::Int).map_err(|_| format!("`{text}` is too large"));
+    }
     Ok(Value::Str(string(text)?))
 }
 
@@ -176,7 +186,9 @@ mod tests {
     fn errors_name_the_line() {
         let error = |text: &str| parse(text, "fastc.toml").err().unwrap();
         assert_eq!(error("name = \"x\"\n"), "fastc.toml:1: this goes under a `[table]`, like `[package]`");
-        assert_eq!(error("[package]\nname = 3\n"), "fastc.toml:2: expected a string in double quotes, found `3`");
+        assert_eq!(error("[package]\nname = x\n"), "fastc.toml:2: expected a string in double quotes, found `x`");
+        assert_eq!(error("[log]\nbuffer = 64__0\n"), "fastc.toml:2: expected a whole number, like `65536` or `65_536`, found `64__0`");
+        assert_eq!(parse("[log]\nbuffer = 65_536\n", "f").unwrap()[0].entries[0].value, Value::Int(65536));
         assert_eq!(error("[a]\nx = \"1\"\nx = \"2\"\n"), "fastc.toml:3: `x` is set twice");
         assert_eq!(error("[a]\nx = \"open\n"), "fastc.toml:2: this string has no closing quote");
         assert_eq!(error("[a]\nx = { y = 1 }\n"), "fastc.toml:2: expected a string in double quotes, found `1`");

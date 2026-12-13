@@ -292,7 +292,8 @@ is a todo API over SQLite, one worker per core: `fastc run` it, then
 types, and `std.auth` (ADR 0061) hashes passwords and signs session
 cookies on `std.crypto`'s SHA-256, HMAC, BLAKE2b and Argon2id; `std.log`
 (ADR 0063) writes structured lines whose fields the compiler checks, so a
-`without(Log)` value such as a `Secret` can't reach one (all experimental).
+`without(Log)` value such as a `Secret` can't reach one; `fastc build --log warn`
+leaves lower calls out and `fastc docs --logs` lists every event (all experimental).
 
 ```
 extern "sqlite3.h" link "sqlite3" {
@@ -371,6 +372,7 @@ shared = { path = "../shared" }
   local module is an error. Nothing in a package runs on `add` or `sync`.
 - Git sources are fetched with the system `git` into the build cache
   (`FASTC_CACHE`), keyed by hash, so a fetched commit works offline.
+- A `[log]` table sets std.log's defaults and `remove_below` (ADR 0063).
 - No registry yet, no version ranges, and no C shims in packages. Names,
   versions and an index are proposed in [ADR 0053](docs/adr/0053-package-versions.md).
 

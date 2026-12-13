@@ -115,6 +115,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         operations: HashMap::new(),
         api_docs: Vec::new(),
         log_events: HashMap::new(),
+        log_sites: Vec::new(),
         types: Vec::new(),
         map_keys: Vec::new(),
         param_defaults: HashMap::new(),
@@ -232,7 +233,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         fns
     };
     if c.diags.is_empty() {
-        let mut program = HProgram { fns, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links, shims: Vec::new(), served };
+        let mut program = HProgram { fns, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links, shims: Vec::new(), served, log_events: c.log_sites };
         if let Err(refused) = defunc::run(&mut program) {
             return Err(refused.into_iter().map(|r| Diagnostic::new(r.site.span, r.message).help(r.help)).collect());
         }
@@ -308,6 +309,7 @@ struct Checker<'a> {
     /// Each log event's fields, by module and name, with where it was
     /// first written (ADR 0063 section 4).
     log_events: HashMap<(String, String), log::Schema>,
+    log_sites: Vec<LogEvent>,
     types: Vec<HType>,
     /// Map key types met before every type was declared (see `map_key`).
     map_keys: Vec<(Ty, Span, usize)>,

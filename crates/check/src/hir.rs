@@ -298,6 +298,32 @@ pub struct HProgram {
     /// The API of each route table passed to std.http's `serve`, or why
     /// the compiler couldn't follow it (ADR 0062 section 4).
     pub served: Vec<Result<crate::api::Api, String>>,
+    /// Every std.log call, std's included, in the order checked (ADR 0063
+    /// section 4): what `fastc docs --logs` lists.
+    pub log_events: Vec<LogEvent>,
+}
+
+/// A std.log call as `fastc docs --logs` lists it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LogEvent {
+    pub event: String,
+    pub module: String,
+    /// 0 debug, 1 info, 2 warn, 3 error.
+    pub level: i64,
+    pub at: String,
+    /// The message with each hole as `{key}`.
+    pub template: String,
+    pub fields: Vec<LogField>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LogField {
+    pub key: String,
+    /// The type, as diagnostics name it.
+    pub ty: String,
+    /// What std/log.c writes it as in JSON: `integer`, `float` (a string
+    /// when not finite), `boolean` or `string`.
+    pub json: &'static str,
 }
 
 /// A C function or constant declared in an `extern` block. A function has

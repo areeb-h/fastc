@@ -39,6 +39,22 @@ pub(super) struct Dependency {
 
 pub(super) struct Manifest {
     pub dependencies: Vec<Dependency>,
+    pub log: LogTable,
+}
+
+/// `[log]` (ADR 0063, "Slice 4 as implemented"): std.log's defaults for
+/// the program, each overridden by its environment variable when it runs,
+/// and the level below which calls are left out when it's built.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct LogTable {
+    /// Like `FASTC_LOG`: `warn,billing=debug`.
+    pub level: Option<String>,
+    /// `json`, `text` or `auto` (text on a terminal).
+    pub format: Option<String>,
+    pub max_event: Option<u64>,
+    pub max_field: Option<u64>,
+    pub buffer: Option<u64>,
+    pub remove_below: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -62,6 +78,9 @@ fn strings<'a>(section: &'a Section, file: &str, keys: &[&str]) -> Result<Vec<Op
             return Err(format!("{file}:{}: `{}` isn't a setting of [{}]; the settings are {}",
                 e.line, e.key, section.name, keys.iter().map(|k| format!("`{k}`")).collect::<Vec<_>>().join(", ")));
         }
+        if let Value::Int(n) = e.value {
+            return Err(format!("{file}:{}: `{}` is a string: write `{} = \"{n}\"`", e.line, e.key, e.key));
+        }
     }
     Ok(keys.iter().map(|k| section.entries.iter().find(|e| e.key == *k).and_then(|e| match &e.value {
         Value::Str(s) => Some(s.as_str()),
@@ -71,6 +90,7 @@ fn strings<'a>(section: &'a Section, file: &str, keys: &[&str]) -> Result<Vec<Op
 
 pub(super) fn read_manifest(text: &str, file: &str) -> Result<Manifest, String> {
     let mut dependencies = Vec::new();
+    let mut log = LogTable::default();
     let mut named = false;
     for section in parse(text, file)? {
         match (section.name.as_str(), section.many) {
@@ -88,13 +108,70 @@ pub(super) fn read_manifest(text: &str, file: &str) -> Result<Manifest, String> 
                     dependencies.push(read_dependency(e, file)?);
                 }
             }
-            (other, _) => return Err(format!("{file}:{}: fastc.toml has [package] and [dependencies], not [{other}]", section.line)),
+            ("log", false) => log = read_log(&section, file)?,
+            (other, _) => return Err(format!("{file}:{}: fastc.toml has [package], [dependencies] and [log], not [{other}]", section.line)),
         }
     }
     if !named {
         return Err(format!("{file}: missing [package] with `name = \"…\"`"));
     }
-    Ok(Manifest { dependencies })
+    Ok(Manifest { dependencies, log })
+}
+
+const LOG_KEYS: [&str; 6] = ["level", "format", "max_event", "max_field", "buffer", "remove_below"];
+
+fn read_log(section: &Section, file: &str) -> Result<LogTable, String> {
+    let mut t = LogTable::default();
+    for e in &section.entries {
+        let at = |message: String| format!("{file}:{}: {message}", e.line);
+        let levels = super::log_build::LEVELS.join(", ");
+        match (e.key.as_str(), &e.value) {
+            ("level", Value::Str(s)) => t.level = Some(log_spec(s).map_err(at)?),
+            ("format", Value::Str(s)) if ["json", "text", "auto"].contains(&s.as_str()) => t.format = Some(s.clone()),
+            ("format", _) => return Err(at("`format` is \"json\", \"text\" or \"auto\" (text on a terminal)".into())),
+            ("remove_below", Value::Str(s)) => {
+                t.remove_below = Some(super::log_build::level_named(s).ok_or_else(|| at(format!("`remove_below` is a level: {levels}")))?);
+            }
+            ("max_event", Value::Int(n)) if (512..=8192).contains(n) => t.max_event = Some(*n),
+            ("max_event", _) => return Err(at("`max_event` is a number of bytes from 512 to 8192".into())),
+            ("max_field", Value::Int(n)) if *n >= 16 => t.max_field = Some(*n),
+            ("max_field", _) => return Err(at("`max_field` is a number of bytes, at least 16".into())),
+            ("buffer", Value::Int(n)) if *n <= 64 << 20 => t.buffer = Some(*n),
+            ("buffer", _) => return Err(at("`buffer` is a number of bytes, at most 67108864 (64 MiB)".into())),
+            ("level" | "remove_below", _) => return Err(at(format!("`{}` is a string, like \"warn\"", e.key))),
+            (key, _) => return Err(at(format!("`{key}` isn't a setting of [log]; the settings are {}",
+                LOG_KEYS.iter().map(|k| format!("`{k}`")).collect::<Vec<_>>().join(", ")))),
+        }
+    }
+    let event = t.max_event.unwrap_or(8192);
+    let line = |key: &str| section.entries.iter().find(|e| e.key == key).map_or(section.line, |e| e.line);
+    if t.max_field.is_some_and(|n| n > event) {
+        return Err(format!("{file}:{}: `max_field` can't be over the largest event, {event} bytes", line("max_field")));
+    }
+    if t.buffer.is_some_and(|n| n < event) {
+        return Err(format!("{file}:{}: `buffer` must hold the largest event, {event} bytes", line("buffer")));
+    }
+    Ok(t)
+}
+
+/// A `level` as `FASTC_LOG` reads it: a level, then `module=level` for
+/// each module named, joined by commas.
+fn log_spec(spec: &str) -> Result<String, String> {
+    let parts: Vec<&str> = spec.split(',').collect();
+    let help = "write a level, then `module=level` for each module, like \"warn,billing=debug\"";
+    if parts.len() > 33 {
+        return Err(format!("`level` names more than 32 modules; {help}"));
+    }
+    for part in &parts {
+        let (module, level) = part.split_once('=').map_or((None, *part), |(m, l)| (Some(m), l));
+        let module_ok = module.is_none_or(|m| !m.is_empty() && m.len() < 64
+            && m.split('.').all(|w| w.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
+                && w.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')));
+        if !module_ok || super::log_build::level_named(level).is_none() {
+            return Err(format!("`{part}` in `level`: {help}"));
+        }
+    }
+    Ok(spec.to_string())
 }
 
 fn read_dependency(e: &super::manifest::Entry, file: &str) -> Result<Dependency, String> {
@@ -244,6 +321,28 @@ mod tests {
         assert!(error("json = { git = \"u\", rev = \"main\" }").starts_with("fastc.toml:4: `rev` is a commit"));
         assert!(read_manifest("[package]\nname = \"app\"\nedition = \"1\"\n", "f").err().unwrap()
             .contains("`edition` isn't a setting of [package]"));
+        assert_eq!(read_manifest("[package]\nname = \"app\"\nversion = 1\n", "f").err().unwrap(), "f:3: `version` is a string: write `version = \"1\"`");
+    }
+
+    #[test]
+    fn the_log_table_is_checked_when_read() {
+        let log = |body: &str| read_manifest(&format!("[package]\nname = \"app\"\n[log]\n{body}\n"), "fastc.toml").map(|m| m.log);
+        let t = log("level = \"warn,billing.charge=debug\"\nformat = \"text\"\nmax_event = 4096\nmax_field = 1_024\nbuffer = 16384\nremove_below = \"info\"").unwrap();
+        assert_eq!(t, LogTable { level: Some("warn,billing.charge=debug".into()), format: Some("text".into()), max_event: Some(4096),
+            max_field: Some(1024), buffer: Some(16384), remove_below: Some(1) });
+        assert_eq!(log("").unwrap(), LogTable::default());
+        let error = |body: &str| log(body).err().unwrap();
+        assert!(error("level = \"loud\"").starts_with("fastc.toml:4: `loud` in `level`"));
+        assert!(error("level = \"warn,Billing=debug\"").contains("`Billing=debug` in `level`"));
+        assert!(error("level = \"warn,=debug\"").contains("`=debug` in `level`"));
+        assert_eq!(error("remove_below = \"verbose\""), "fastc.toml:4: `remove_below` is a level: debug, info, warn, error, off");
+        assert!(error("max_event = 100").contains("from 512 to 8192"));
+        assert!(error("max_event = \"4096\"").contains("from 512 to 8192"));
+        assert!(error("max_field = 9000").contains("can't be over the largest event, 8192 bytes"));
+        assert!(error("max_event = 1024\nbuffer = 1000").contains("must hold the largest event, 1024 bytes"));
+        assert!(error("format = \"xml\"").contains("\"json\", \"text\" or \"auto\""));
+        assert!(error("sink = \"file\"").contains("`sink` isn't a setting of [log]"));
+        assert!(error("max_event = 4_").contains("expected a whole number"));
     }
 
     #[test]

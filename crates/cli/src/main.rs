@@ -18,6 +18,7 @@ mod lsp_diagnostics;
 mod lsp_uri;
 mod lsp_documents;
 mod docs_cli;
+mod docs_logs;
 mod std_docs;
 mod executable_cache;
 #[cfg(test)]
@@ -38,6 +39,7 @@ mod cache_paths;
 mod build_lock;
 mod extern_build;
 mod info_cli;
+mod log_build;
 mod manifest;
 mod package_cli;
 mod package_fetch;
@@ -76,7 +78,7 @@ fastc — a readable language that compiles to C
 
 usage:
   fastc run [--debug] [file] [args…]   compile (cached) and run; no file: the project's main.fc
-  fastc build [file] [-o out] [--debug] compile to a native binary
+  fastc build [file] [-o out] [--debug] [--log level]  compile to a native binary; --log warn leaves debug and info logging out
   fastc check [file] [--json|--json-v1]           type-check without compiling
   fastc test [file|dir]… [--filter text] [--release] [--json]  run the tests
   fastc new <name>                     start a project: fastc.toml and main.fc
@@ -93,6 +95,7 @@ usage:
   fastc capabilities --json            machine-readable feature discovery
   fastc docs <receiver> --json [--signatures] discover builtin APIs
   fastc docs --openapi [3.1] app.fc    OpenAPI for the routes app.fc serves, without running it (experimental)
+  fastc docs --logs [--check-index] app.fc  every log event app.fc writes, without running it (experimental)
   fastc check-buffer <file>           check UTF-8 stdin as entry source (JSON v1)\n  fastc symbols <file> --json [--locals] inspect checked standalone declarations
   fastc examples [name]              list or print embedded source examples
   fastc lsp                          native stdio protocol foundation
@@ -243,6 +246,12 @@ fn cmd_build(args: &[String]) -> i32 {
         match a.as_str() {
             "--debug" => debug = true,
             "-o" => out = it.next().cloned(),
+            "--log" => {
+                if let Err(e) = log_build::set_flag(it.next().map_or("", String::as_str)) {
+                    eprintln!("error: {e}");
+                    return 2;
+                }
+            }
             _ if file.is_none() => file = Some(a.clone()),
             _ => {
                 eprintln!("error: unexpected argument `{a}`");
@@ -700,6 +709,8 @@ fn emit_options() -> fastc_emit_c::EmitOptions {
         ownership_transfer: optimization_flag("FASTC_OWNERSHIP_TRANSFER", true),
         string_match: optimization_flag("FASTC_STRING_MATCH", true),
         tests: false,
+        log_floor: log_build::floor(),
+        log_defaults: log_build::defaults(),
     }
 }
 

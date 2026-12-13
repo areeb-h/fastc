@@ -38,6 +38,8 @@ pub fn run(args: &[String]) -> i32 {
     match args {
         [flag, file] if flag == "--openapi" => return openapi(None, file),
         [flag, version, file] if flag == "--openapi" => return openapi(Some(version), file),
+        [flag, file] if flag == "--logs" => return crate::docs_logs::run(file, false),
+        [flag, check, file] if flag == "--logs" && check == "--check-index" => return crate::docs_logs::run(file, true),
         _ => {}
     }
     if matches!(args, [name, flag, detail] if name == "map" && flag == "--json" && detail == "--signatures") {

@@ -84,6 +84,11 @@ impl Checker<'_> {
             return err;
         };
         let at = self.site_text(site);
+        let listed = LogEvent { event: event.clone(), module: module.clone(), level, at: at.clone(), template,
+            fields: fields.iter().map(|(k, v)| LogField { key: k.clone(), ty: v.ty.name(), json: json_kind(&v.ty) }).collect() };
+        if !self.log_sites.contains(&listed) {
+            self.log_sites.push(listed);
+        }
         let args = vec![HExpr { kind: HExprKind::Int(level), ty: Ty::Int }, HExpr { kind: HExprKind::Str(module.clone()), ty: Ty::Str }];
         let cond = HExpr { kind: HExprKind::Call(enabled, args), ty: Ty::Bool };
         let write = LogWrite { level, event, module, at, message: pieces, fields };
@@ -175,6 +180,16 @@ impl Checker<'_> {
         let path = std::path::Path::new(&self.files[module].path);
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("main");
         if fastc_syntax::std_library::is_std(path) { format!("std.{stem}") } else { stem.to_string() }
+    }
+}
+
+/// How std/log.c writes a field of type `t`.
+fn json_kind(t: &Ty) -> &'static str {
+    match t {
+        Ty::Int | Ty::Fixed(_) => "integer",
+        Ty::Float => "float",
+        Ty::Bool => "boolean",
+        _ => "string",
     }
 }
 
