@@ -26,27 +26,28 @@ fn fields<'a>(items: impl Iterator<Item = (&'a str, &'a Ty)>) -> String {
 
 // Follow checked type identities, not names parsed from display strings.
 fn collect_type_ids(ty: &Ty, p: &HProgram, ids: &mut BTreeSet<usize>) {
-    match ty {
-        Ty::Record(r) | Ty::Sum(r) => {
-            if ids.insert(r.id) {
-                if let Some(t) = p.types.get(r.id) {
-                    for v in &t.variants {
-                        for (_, field) in &v.fields { collect_type_ids(field, p, ids); }
+    let mut pending = vec![ty];
+    while let Some(ty) = pending.pop() {
+        match ty {
+            Ty::Record(r) | Ty::Sum(r) => {
+                if ids.insert(r.id) {
+                    if let Some(t) = p.types.get(r.id) {
+                        for v in &t.variants {
+                            pending.extend(v.fields.iter().map(|(_, field)| field));
+                        }
                     }
                 }
+                pending.extend(r.args.iter());
             }
-            for arg in &r.args { collect_type_ids(arg, p, ids); }
+            Ty::Array(t) | Ty::Opt(t) => pending.push(t),
+            Ty::Map(k, v) => { pending.push(k); pending.push(v); }
+            Ty::Tuple(ts) | Ty::Errs(ts) => pending.extend(ts.iter()),
+            Ty::Fn(ts, ret) | Ty::Fail(ret, ts) => {
+                pending.extend(ts.iter());
+                pending.push(ret);
+            }
+            _ => {}
         }
-        Ty::Array(t) | Ty::Opt(t) => collect_type_ids(t, p, ids),
-        Ty::Map(k, v) => { collect_type_ids(k, p, ids); collect_type_ids(v, p, ids); }
-        Ty::Tuple(ts) | Ty::Errs(ts) => {
-            for t in ts { collect_type_ids(t, p, ids); }
-        }
-        Ty::Fn(ts, ret) | Ty::Fail(ret, ts) => {
-            for t in ts { collect_type_ids(t, p, ids); }
-            collect_type_ids(ret, p, ids);
-        }
-        _ => {}
     }
 }
 
@@ -241,7 +242,7 @@ fn call_context(p: &HProgram, name: &str) -> (String, BTreeSet<usize>) {
         let f = &p.fns[id];
         let mut calls = Calls::default();
         calls.block(&f.body);
-        pending.extend(calls.direct.iter().copied());
+        pending.extend(calls.direct.iter().copied().filter(|i| !visited.contains(i)));
         let direct = calls.direct.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
         let foreign = calls.foreign.iter().map(|i| quote(&p.externs[*i].name)).collect::<Vec<_>>().join(",");
         let params = fields(f.params.iter().map(|&i| (f.locals[i].name.as_str(), &f.locals[i].ty)));
@@ -444,4 +445,15 @@ fn downstream_signature_types_join_context() {
     let out = projection_context(&p, false, "", Some("middle"), true, ids);
     assert!(out.contains("\"name\":\"Item\""));
     assert!(!projection_selected(&p, false, "", Some("middle"), true).contains("\"name\":\"Item\""));
+}
+
+#[test]
+fn call_graph_terminates_on_recursive_functions() {
+    let src = "fn down(n: int) -> int {\n if n <= 0 then return 0\n down(n - 1)\n}\nfn main() { print(down(3)) }\n";
+    let sf = fastc_syntax::SourceFile::new("test.fc", src);
+    let p = super::check_parsed(&sf, fastc_syntax::parser::parse_module(src)).unwrap_or_else(|_| panic!("fixture must check"));
+    let (out, ids) = call_context(&p, "down");
+    assert_eq!(ids.len(), 1);
+    let id = ids.iter().next().unwrap();
+    assert!(out.contains(&format!("\"direct\":[{id}]")));
 }
