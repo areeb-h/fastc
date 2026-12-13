@@ -20,6 +20,82 @@ The five features it needs are strings, maps, C interop, modules and
 concurrency. Each phase settles its semantics in an ADR before code, names
 the Helix lesson it answers, and ends with checks that can fail.
 
+
+## Distributed infrastructure and native package roadmap (DI0–DI12)
+
+Owner-directed ecosystem expansion, 2026-12-13. **Proposed roadmap, not
+accepted language semantics or shipped packages.** Names below describe
+roles, not reserved module names. Existing ADRs and O1–O6 remain authoritative;
+RI1 follows O3. Each new public contract requires its own ADR and evidence.
+Build independently deployable packages over shared, small native primitives,
+not a mandatory monolithic runtime. Prefer Fastc implementations; audited
+native dependencies are permitted where justified (notably TLS and codecs).
+
+| Stage | Deliverable | Required exit evidence |
+|---|---|---|
+| DI0 | Package and platform contracts | ADR 0053 resolution, pinned content and native dependency provenance, reproducible builds, capability declarations with explicit OS enforcement limits, versioned wire/storage schemas, compatibility fixtures, Linux x86_64 and aarch64 qualification |
+| DI1 | Ownership and execution | ADR 0067 facts, RI1, ADR 0066 borrowing/regions/pools as needed; production continuations with general CFG, typed failures, cancellation and cleanup; direct calls pay no scheduler cost; bounded admission, timers, backpressure and safe multicore transfer; sanitizer and race tests |
+| DI2 | Systems I/O and security | Nonblocking TCP/UDP/Unix sockets, DNS, TLS with certificate validation, monotonic and wall clocks, entropy, scatter/gather I/O, bounded buffers, file sync and directory sync, atomic replacement, read-only mapping; platform-specific guarantees documented; fuzz parsers and test partial I/O |
+| DI3 | Shared storage package | Checksummed framed append log, segmented files, sparse indexes, bounded recovery, explicit durability levels, snapshots and compaction; crash injection at every persistence boundary, torn writes, disk-full and corruption tests |
+| DI4 | Pulse-like messaging package | Typed pub/sub, wildcard subjects, request/reply, queue groups, bounded fan-out, slow-consumer policies, authentication and subject ACLs; distinguish ephemeral delivery from durable acknowledgements; load and overload tests |
+| DI5 | Cluster package | Proven consensus protocol (evaluate Raft), durable term/vote/log, quorum commit, fencing, membership changes and snapshot installation; model-check safety and simulate partitions, clock skew, restarts and stale leaders; no acknowledged committed data loss within declared fault model |
+| DI6 | Stream-like event log package | Partitioned replicated log, per-partition ordering, offsets, consumer groups, rebalancing, retention, compaction, batching, idempotent producers; fencing and offset recovery tests; no global order claim |
+| DI7 | Flow-like durable workflow package | Versioned explicit state machines first, durable timers/signals, activity leases, retries, cancellation, compensation, idempotency keys and transactional outbox; crash/replay tests at every transition, deterministic time/random inputs, history and checkpoint migration |
+| DI8 | Compiler-aware durable execution | Separate ADR for deterministic workflow effects and resumable lowering; persist only proven live serializable values with stable schema and resume identities, never raw pointers/handles; replay oracle, deployment version routing and migration tests; ordinary functions remain unaffected |
+| DI9 | Cache and embedded data packages | Bounded TTL cache, eviction, packed indexes, collision-safe key comparison, typed values, optional persistence and RESP interoperability; embedded ordered KV and transactional storage only after crash-safe foundations; memory pressure and recovery tests |
+| DI10 | Integration packages | PostgreSQL client, HTTP client/server TLS, connection pools, scoped transactions, outbox/inbox, job queues, rate limiting, metrics/tracing and durable audit distinct from operational logs; protocol conformance and security tests |
+| DI11 | Compute and application packages | ADR 0064 tensors/frames/parallel kernels; image and signal processing, vector search, numerical solvers, ML inference and later AD/training, application framework, CLI and mobile bindings; each requires independent numerical/protocol oracles and resource budgets; GPU/quantization separate decisions |
+| DI12 | Qualification and operations | Mixed-workload soak, rolling upgrades, backup/restore, observability, quotas, tenant isolation, certificate/key rotation, dependency audit, disaster recovery, operator docs and reproducible matched competitor benchmarks |
+
+### Shared contracts and execution quality
+
+- Delivery semantics are explicit: ephemeral best effort, durable at-least-once,
+  or deduplicated processing within a named transactional boundary. Arbitrary
+  external effects are never promised exactly once. Acknowledgements distinguish
+  accepted, locally persisted and quorum committed. Workflow activities require
+  idempotency or reconciliation; compensation can itself fail.
+- Bounded queues, payloads, subscriptions, retries, decompression, connections,
+  disk use and per-tenant resources; cancellation and deadlines propagate.
+  Overload has a documented rejection/backpressure policy, never silent
+  unbounded growth. No mandatory GC, scheduler or broker in unrelated binaries.
+- Security by default: authenticated encrypted remote transport, least privilege,
+  tenant isolation, secret-safe logs, bounded parsing, signed/provenanced
+  releases where supported. Use reviewed cryptographic implementations, not
+  novel cryptography. Document trust and threat models.
+- Use ADR 0067 ownership facts and ADR 0066 resource contracts for hot paths;
+  prove lifetimes of borrowed network/storage buffers, preserve destruction
+  order, and measure copies, allocations, RSS, CPU, instructions and tail
+  latency via RI0 extensions. Unknown safety facts fail closed.
+- Separate portable APIs from OS-specific backends; evaluate readiness and
+  completion mechanisms on evidence. No blanket zero-copy or real-time claims.
+- Package tooling: typed API discovery, examples, LSP/agent metadata, protocol
+  schemas, migration notes and negative fixtures in the same batch under the
+  language change contract. Experimental/Preview/Stable per ADR 0065.
+- Compare messaging against NATS Core and JetStream separately, streaming
+  against Kafka, workflows against Temporal, cache against Redis/Valkey and
+  storage against appropriate embedded engines. Match payload, fan-out,
+  replication, fsync, acknowledgement, batching, security, hardware and load;
+  record p50/p95/p99/p99.9, throughput, CPU, peak RSS, disk amplification,
+  recovery time and correctness. Use repeated interleaved runs and report
+  inconclusive results; no superiority claims without evidence.
+- Fault harness: deterministic simulation, independent reference models,
+  property tests, fuzzing, ASan/UBSan and TSan where applicable, process kills,
+  network partitions, duplication/reordering, disk failures, clock changes,
+  upgrade compatibility and sustained overload. No production promotion with
+  unresolved safety or durability defects.
+
+### First vertical slice
+
+After the relevant DI1/DI2 prerequisites, deliver a single-node durable job
+queue backed by DI3: submit typed job, persist, lease, execute, acknowledge,
+retry and recover after kill. Demonstrate a payment-like workflow with a mock
+idempotent ledger and outbox, including crash between external effect and
+acknowledgement. Then add ephemeral messaging, replication, partitions and
+durable workflow orchestration in separate qualified slices. Independent
+packages may proceed in parallel once their own prerequisites are satisfied.
+Do not interrupt the current ownership implementation or claim completion of
+any dependency from this roadmap alone.
+
 ## Production tooling priority (2026-12-11)
 
 The [agent-native semantic engine](agent-native-semantic-engine.md) is the current
