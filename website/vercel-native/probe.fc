@@ -1,0 +1,1 @@
+fn main() { print("Fastc native execution") }
