@@ -45,3 +45,40 @@ export fn page(title: str, body: [Html]) -> Html {
     content = render(fragment(body))
     Html(markup: "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{t}</title></head><body>{content}</body></html>")
 }
+
+# Local URLs only: reject authority-relative paths, backslashes and controls.
+export type LocalUrl(value: str) opaque
+export type HtmlUrlError = HtmlInvalidLocalUrl
+
+export fn local_url(value: str) -> LocalUrl fails HtmlUrlError {
+    bs = value.bytes()
+    if bs.count() == 0 { fail HtmlInvalidLocalUrl }
+    if bs[0].to(int) != 47 { fail HtmlInvalidLocalUrl }
+    if bs.count() > 1 {
+        if bs[1].to(int) == 47 { fail HtmlInvalidLocalUrl }
+    }
+    for b in bs {
+        n = b.to(int)
+        if n <= 32 or n == 127 or n == 92 { fail HtmlInvalidLocalUrl }
+    }
+    LocalUrl(value: value)
+}
+
+export fn link(url: LocalUrl, label: str) -> Html {
+    href = render(text(url.value))
+    caption = render(text(label))
+    Html(markup: "<a href=\"{href}\">{caption}</a>")
+}
+
+export fn image(url: LocalUrl, alt: str) -> Html {
+    src = render(text(url.value))
+    description = render(text(alt))
+    Html(markup: "<img src=\"{src}\" alt=\"{description}\">")
+}
+
+export fn container(children: [Html], class: str = "", id: str = "") -> Html {
+    c = render(text(class))
+    i = render(text(id))
+    body = render(fragment(children))
+    Html(markup: "<div class=\"{c}\" id=\"{i}\">{body}</div>")
+}
