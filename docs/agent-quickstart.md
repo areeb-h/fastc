@@ -574,3 +574,15 @@ variable types. Traversal follows checked type identities, not text matching.
 This is standalone-file type context, not a call graph, handle inventory,
 resource proof or project-wide dependency graph. No output budget is imposed
 by this flag. The ordinary exact-name query remains unchanged.
+
+### Checked call dependencies (experimental, pending validation)
+
+`fastc symbols app.fc --json --name reconcile --related-types --calls`
+adds a `calls` array to the checked symbol response. Each row has a HIR
+function ID, name, specialization instance, direct target IDs, foreign
+function names and an indirect-call marker. Direct targets are followed
+transitively; recursive edges terminate through a visited set. IDs are
+local to this checked snapshot. Lambda bodies and conditional branches
+are included even if not executed. This is a static HIR dependency graph,
+not a runtime trace, complete indirect-target resolution or effect proof.
+Builtins are not graph nodes. Standalone files only; no output budget yet.
