@@ -1,6 +1,7 @@
 # Fastc agent quick reference (v1)
 
 Use the installed compiler as the authority. Do not assume Rust, Go or Python syntax.
+Run `fastc capabilities --json` first: `supported` means Preview, not Stable (ADR 0065); `experimental` can change; `in_progress` and `not_available` are not complete features. ADR 0064 and ADR 0066 are roadmaps, not implemented tensor or manual memory APIs.
 Start with a standalone .fc file. No network or package installation is needed for these examples.
 
 ## Workflow
@@ -109,11 +110,11 @@ Expected output: 9 pear
 Type parameters come in brackets after the name and are inferred from the arguments (what a lambda
 argument returns counts), or from the expected result type; each must appear in a parameter. Constraints: `Eq` (`==`), `Ordered` (`<`,
 implies `Eq`), `Hash` (map keys, implies `Eq`), `Show` (`print`, interpolation), `Encode` (written as
-JSON), `Decode` (read from JSON) and `Data` (both), joined with `+`. A type gives some up after its
+JSON), `Decode` (read from JSON) and `Data` (both), and `Log` (operational diagnostics, independently of Show), joined with `+`. A type gives some up after its
 fields: `type Hash(text: str) without(Encode, Eq)` can be decoded but not sent or compared, and a type
 holding one, `[Hash]` or a record with a `Hash` field, gives them up too (ADR 0062, experimental).
 A generic body may only do what its constraints allow; each call is compiled as a copy for its types.
-Not yet: interfaces you declare, explicit `f[int](…)`, and a generic function as a value (wrap it:
+Not yet: explicit `f[int](…)`, and a generic function as a value (wrap it:
 `x => first(x)`).
 
 ### Generic types (experimental)
