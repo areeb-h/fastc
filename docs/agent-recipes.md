@@ -48,3 +48,53 @@ not a listening socket. Credentials are demonstration values only.
 
 Use `fastc agent recipes --json` for names and source byte sizes, then
 `fastc agent recipe NAME` for source. The catalog does not certify execution.
+
+## Systems and memory recipes
+
+| Name | Expected behavior |
+|---|---|
+| memory_values | 10 99; copy isolation test |
+| memory_slices | 2 3; bounds panic test |
+| byte_buffer | 4096; zero initialization and checked mutation |
+| resource_scan | 10; sum test |
+
+Inspect with `fastc explain resources FILE --json` and `--facts`.
+These are observational reports on the current ownership foundation, not
+guarantees of zero allocations. Run debug tests to exercise the runtime tracker.
+Large slices can retain their entire backing allocation. Scalar records use
+compiler-selected layout; do not assume offsets or ABI.
+
+### Low-level capability boundaries (ADR 0042, 0066, 0067)
+
+Current: automatic RC/COW, checked byte arrays, sized integers, slices,
+compiler-selected scalar layout, debug tracking, resource observations.
+C interop is in progress: consult ADR 0042 and actual compiler capabilities
+before using extern declarations, destructor-backed handles, or mutable byte
+buffers. Do not invent raw-pointer operations or user C shim support.
+
+Future recipe admission checklist (not executable examples):
+
+| Capability | Required implementation | Required negative tests |
+|---|---|---|
+| Borrowed parameters | S2 / O2 | escape, invalidation, returned alias |
+| Explicit layouts and endian access | S3 | padding, alignment, overflow, bounds |
+| Read-only mapped files | S4 | empty file, bounds, mapping lifetime |
+| Regions | S5 / O5 | escape via return, capture, failure cleanup |
+| Generational pools | S6 | stale handle, reuse, exhaustion |
+| Linear heap blocks | S7 / O6 | double free, leak, use after free |
+| Resource contracts | S8 | hidden allocation, opaque foreign call |
+| Unsafe boundary | S9 | capability admission, effect propagation |
+
+Do not emit illustrative ADR syntax as compilable code. Add runnable recipes
+and rejection fixtures in the same change that implements each capability.
+
+## Coverage inventory
+
+Track recipes for scalar arithmetic and conversions, control flow, records,
+sum types, errors, generics, interfaces, collections, strings, byte encoding,
+parsing, modules, packages, testing, CLI, file and network I/O, SQLite,
+HTTP, authentication, authorization, JSON, logging, C interop, memory,
+concurrency, numerical kernels and distributed infrastructure. For each
+domain record implemented versus planned, exact source paths, required
+capabilities, expected outputs and failure tests. Future features stay
+unavailable until compiler-backed discovery and validation agree.
