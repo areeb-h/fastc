@@ -7,7 +7,8 @@
   specifies the foundation. It doesn't mean any slice's prerequisites
   are met: each slice is accepted in a revision of this ADR, with RI0's
   counts, before its code. O1 implemented 2026-12-13, experimental (see
-  "O1 as implemented").
+  "O1 as implemented"). O2 proposed 2026-12-13 (see "O2 as proposed"),
+  not yet accepted.
 - **Date:** 2026-12-13
 - **Builds on:** ADRs 0035–0037 (ownership in research continuations:
   final reads, live bits, borrowed inputs and owned results), ADR 0008
@@ -405,6 +406,91 @@ Validation, as run on 2026-12-13:
   inconclusive (5.1%, 5.7% spread). O1 changes no generated C. After
   the scaling changes the full gate passed, 16 of 16, with the access
   log cost inconclusive (6.6%, 7.1% spread), which that stage allows.
+
+## O2 as proposed
+
+Proposed 2026-12-13, for acceptance before its code.
+
+### What RI0 and `explain resources` show
+
+A read-only array parameter costs one retain and one release per call
+in exactly one place: the snapshot `for x in xs` takes before the loop
+(`take()` retains a borrowed array, and the loop releases it after).
+Callers already pass parameters without a retain, and pipelines over a
+parameter take none; their cost is intermediate arrays, which is RI1's.
+A loop over a field of a record parameter (`for x in b.items`) has the
+same snapshot.
+
+- **The benchmark suite has no O2 case.** `explain resources` marks no
+  O2 candidate in any RI0 workload. The large retain counts the
+  baseline records are needed: `errors`'s 1,000,000 are `parse` keeping
+  `s` in the `ParseError` it raises, and `map_field`'s 50,001 are the
+  map keeping each new key. O2 changes no existing RI0 count.
+- **The exit workload is new.** `bench/resources/param_sum.fc` calls a
+  function summing an 8-element array parameter 1,000,000 times. Its
+  metered build records 1 allocation, 1,000,000 retains and 1,000,001
+  releases, the retains all from the snapshot. O2's exit is 0 retains
+  and 1 release.
+- **Across the repository** `explain resources` marks 34 snapshots as
+  O2 candidates (golden tests, examples, benchmarks).
+
+### Decision
+
+1. **No snapshot over storage the loop can't invalidate.** For
+   `for x in e`, where `e` is a binding `b` or a field path from one
+   (a parameter or a local), the loop reads `e` without a retain and
+   without the release after, when nothing in the loop body writes
+   `b`: no assignment, compound assignment, place write, `push`,
+   `append`, `pop` or `remove` on `b`, and `b` isn't passed to C as a
+   `mut` buffer. That is enough. The loop's reference is `b`'s own,
+   which only a write to `b` can release or replace, and any other
+   holder that writes the storage finds the count above one and
+   copies it first. A callee can't write its caller's locals.
+2. **A fact, not an emitter rule.** The ownership analysis records each
+   `for` loop, identified by its statement's pre-order index (section
+   9), with its iterated binding and whether the body writes it. The
+   emitter reads that fact and doesn't keep its own check. Facts are
+   computed once per compile, from the `HProgram` the emitter is given,
+   so the emitter can't read facts about other HIR. This replaces
+   storing them in `HProgram` (section 1); there is still one copy.
+   Functions with no facts, because a budget stopped the analysis,
+   keep every snapshot.
+3. **Debug checks (section 7).** A `--debug` build checks, at the end
+   of each iteration and after the loop, that `e` still evaluates to
+   the block the loop is reading. A failure panics with "ownership fact
+   violated (compiler bug)". The leak tracker still checks every count.
+4. **Switch and profiles.** On by default; off under
+   `FASTC_OPT_PROFILE=canonical` and with `FASTC_OWNERSHIP_BORROW=0`
+   (research controls, like `FASTC_OWNERSHIP_TRANSFER`), so the
+   existing canonical-versus-optimized comparisons cover it. The
+   continuation emitter is unchanged.
+5. **`explain resources`** reports each loop without a snapshot, with
+   its reason ("nothing in the loop writes `xs`"), so the removed
+   retain stays visible.
+6. **`borrow` moves to its own slice, O2b.** ADR 0066's `borrow`
+   annotation changes no code; it asks the checker to refuse a
+   parameter that isn't read-only. It is a language change, with the
+   grammar, formatter, language server and documentation that brings,
+   and no effect on cost. It is accepted separately, on O2's facts.
+   Inferred borrowing above doesn't wait for it.
+
+### Exit checks
+
+- RI0: `param_sum` does 0 retains and 1 release, and is added to the
+  resource stage's workloads; no other workload's counts rise, and no
+  peak live bytes rise (section 8).
+- Adversarial fixtures, with hand-written expectations: a loop that
+  pushes to, appends to, assigns or removes from the array it
+  iterates; nested loops over the same array; a loop over a field
+  whose record is reassigned inside it; `break`, `continue`, `?` and
+  `fail` out of the loop; the array passed to a function and to C as
+  a `mut` buffer inside the loop. Each keeps its snapshot where it
+  must and runs clean under the sanitizers and the leak tracker.
+- The debug check fires: a test that forces the snapshot away from a
+  loop that grows its array panics with the message in a `--debug`
+  build.
+- Every golden program prints the same with the switch on and off, in
+  debug and release builds.
 
 ## Not decided here
 
