@@ -1,4 +1,4 @@
-import std.html.{page, h1, p, render}
+import std.html.{Html, styled_page, local_url, h1, h2, p, render, container, header, footer, main_content}
 import std.json.{encode, decode}
 
 type Input(method: str, path: str)
@@ -6,12 +6,33 @@ type Output(status: int, content_type: str, body: str)
 
 import std.io.{read_stdin_text}
 
+fn metric(label: str, value: str, detail: str) -> Html {
+    container(class: "metric", children: [p(label), h2(value), p(detail)])
+}
+
+fn dashboard() -> Html {
+    css = local_url("/dashboard.css") catch panic("invalid stylesheet")
+    styled_page("Fastc / Workspace", css, [
+        header([container(class: "brand", children: [p("FASTC / WORKSPACE"), p("Native UI lab")])]),
+        main_content([
+            container(class: "hero", children: [p("SYSTEM OVERVIEW"), h1("Rendered by Fastc"), p("A native, typed component composition demo.")]),
+            container(class: "grid", children: [
+                metric("Portfolio", "MVR 275,250", "Illustrative balance"),
+                metric("Accounts", "03", "Sample active accounts"),
+                metric("Browser JavaScript", "0 KB", "Static server-rendered UI")
+            ]),
+            container(class: "panel", children: [h2("Accounts"), metric("Personal savings", "MVR 24,500", "Active"), metric("Business account", "MVR 182,750", "Active"), metric("Investment account", "MVR 68,000", "Active")])
+        ]),
+        footer([p("Fastc native HTML • Experimental UI foundation")])
+    ])
+}
+
 fn dispatch(r: Input) -> Output {
     if r.method != "GET" {
         return Output(status: 405, content_type: "text/plain", body: "Method not allowed")
     }
     if r.path == "/api/app" {
-        return Output(status: 200, content_type: "text/html; charset=utf-8", body: render(page(title: "Fastc native", body: [h1("Rendered by Fastc"), p("Native application running on Vercel.")])))
+        return Output(status: 200, content_type: "text/html; charset=utf-8", body: render(dashboard()))
     }
     Output(status: 404, content_type: "text/plain", body: "Not found")
 }
