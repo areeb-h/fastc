@@ -2,12 +2,12 @@
 extern "stdio.h" {
     fn getchar() -> c_int
 }
-export type InputError = InputInvalidLimit | InputTooLarge | InputInvalidUtf8
+export type InputError = InputInputInvalidLimit | InputTooLarge | InputInputInvalidUtf8
 
 # Read to EOF, rejecting rather than truncating an oversized input.
 export fn read_stdin(max: int) -> [byte] fails InputError {
     if max < 0 or max > 1048576 {
-        fail InputInvalidLimit
+        fail InputInputInvalidLimit
     }
     mut data: [byte] = []
     while true {
@@ -25,5 +25,5 @@ export fn read_stdin(max: int) -> [byte] fails InputError {
 
 export fn read_stdin_text(max: int) -> str fails InputError {
     data = read_stdin(max)?
-    data.to_str() catch fail InputInvalidUtf8
+    data.to_str() catch fail InputInputInvalidUtf8
 }
