@@ -11,7 +11,8 @@
   review (see "O2 as accepted"), and implemented the same day (see "O2
   as implemented"). O3 accepted 2026-12-13, as amended after review
   (see "O3 as accepted"), and implemented the same day (see "O3 as
-  implemented").
+  implemented"). RI1 proposed 2026-12-13 (see "RI1 as proposed"), not
+  accepted.
 - **Date:** 2026-12-13
 - **Builds on:** ADRs 0035–0037 (ownership in research continuations:
   final reads, live bits, borrowed inputs and owned results), ADR 0008
@@ -1039,6 +1040,179 @@ Validation, 2026-12-13:
 
 O3's exit checks: met, with the `return_local` default-flags regression
 recorded above. The full gate's result is in the commit's report.
+
+## RI1 as proposed
+
+Proposed 2026-12-13, after O3's exit checks were met. Not accepted: no
+code until it is. RI1 is ADR 0059's fusion over record pipelines (its
+section 3), on this ADR's facts.
+
+### What RI0 and `explain resources` show
+
+- `record_pipeline` (RI0's workload for RI1) runs `txs.filter(t =>
+  t.approved).map(t => t.amount).sum()` over 100,000 records, 20
+  times. Each pass builds two temporary arrays: the filter's result,
+  grown push by push, and the map's, sized up front. Then
+  `fc_arr_sum_int` runs over the second. The canonical and auto
+  profiles are identical: nothing fuses it today.
+- `explain resources` shows the cost as two `create`s and two
+  `release`s at line 13, "built and freed in the same statement", with
+  no reason they are needed and no mark for a later slice.
+- The same program with the chain written by hand as a loop over
+  `txs` (scratch, not committed) prints the same total:
+
+  | | chain (today) | loop by hand |
+  |---|---|---|
+  | allocations | 82 | 2 |
+  | resizes | 315 | 15 |
+  | bytes allocated | 54,709,048 | 2,097,208 |
+  | peak live bytes | 4,727,800 | 2,097,208 |
+  | releases | 41 | 1 |
+  | instructions, GCC | 71.3M | 21.5M |
+  | time, GCC | 10.54 ms | 2.06 ms |
+  | instructions, Clang | 85.0M | 21.4M |
+  | time, Clang | 14.61 ms | 1.99 ms |
+
+  `perf stat -r 20`, WSL2; both programs include building `txs`.
+- ADR 0018's fusion handles only `[int]` chains ending in `reduce(0,
+  (acc, x) => acc + x)` over a local, under `FC_SYMBOLIC`, with
+  interval proofs for its narrow accumulators. Records never reach it.
+- In the repository's programs, the chains over non-integer elements
+  that end in a reduction are:
+  - `record_pipeline`'s `filter`, `map` and `sum` over records;
+  - `examples/tour/report.fc`'s `lines.map(l => l.ms).sum()`;
+  - `tests/golden/generics.fc`'s `xs.filter(y => y == x).count()`
+    over `T`;
+  - `std/http.fc`'s `allow_header`, a `map` and `reduce` over `[str]`.
+
+  `std/json.fc`'s `shown_keys` ends in an array, not a reduction.
+
+### Decision
+
+1. **What fuses.** A chain is a source array, one or more `filter` and
+   `map` stages with one parameter each, and a terminal: `sum`,
+   `count`, `reduce`, `any`, `all` or `find`. A fused chain is one loop
+   over the source. Each element passes through the stages in order,
+   and the terminal consumes what comes out. No temporary array is
+   built. ADR 0059 names records. The proof below doesn't depend on
+   the element type, so RI1 takes any element type. The exception is
+   a chain ADR 0018's integer fusion already takes, whose lowering
+   stays as it is.
+2. **What has to be proved.** The unfused chain runs stage by stage:
+   every filter over every element, then every map, then the terminal.
+   The fused loop runs element by element. The two are
+   indistinguishable when:
+   - **Stages are pure.** A filter or map lambda reads its parameter,
+     fields and tuple fields of it, captured immutable locals and
+     literals. It combines them only with comparisons (scalars and
+     strings), `and`, `or`, `not`, `if … then … else` and float
+     arithmetic. None of these can fail, panic, allocate, call
+     anything or change anything. A map's result is either a scalar
+     or borrowed from the element or a literal, so it needs no count
+     and lives only for the iteration.
+   - **At most one part of the chain can fail.** Integer arithmetic,
+     indexing, division, calls and allocation can fail or panic.
+     Purity keeps them out of the filter and map stages. The terminal
+     may fail: `sum` over `[int]` overflows, and a `reduce` lambda
+     may do anything. When only the terminal can fail, the first
+     failure is at the same element, with the same operation and line,
+     in either order: the stages before it are pure and the elements
+     arrive in the same order. A chain with a stage that can fail
+     isn't fused.
+   - **The terminal sees the same elements in the same order.** Each
+     terminal keeps its arithmetic and order: `sum` over `[int]` with
+     `fc_add` at the chain's line, `sum` over `[float]` with the
+     runtime's Neumaier summation in index order (so the result is
+     bit-identical), `count` as a counter, `reduce` with its lambda.
+     `any`, `all` and `find` stop at the first decisive element, which
+     the unfused chain reaches after running pure stages over more
+     elements, which nobody can observe. `find` retains the element
+     it returns, as it does today.
+   - **The source is evaluated once.** It is evaluated where the chain
+     starts and held as it is today: a temporary is owned and
+     released after the loop, and a binding or field is read in place.
+     No stage can write anything, so the source can't change during
+     the loop, the same argument as O2's.
+3. **One analysis.** The chain facts are part of the ownership facts:
+   `FnFacts.chains`, one per chain ending in a terminal over a filter
+   or map. Each has the terminal's `HExpr` address, its line, its
+   stages, and either fused or the reason it's kept: a stage that can
+   fail, at its line and the operation; a stage that allocates or
+   calls; or a chain ADR 0018 takes. The emitter fuses only at
+   addresses the facts mark, and computes nothing itself.
+4. **Switch.** `FASTC_PIPELINE_FUSION`: on by default, off in the
+   canonical profile. With research controls, `all` fuses every chain
+   of the right shape, proof or not. It is for the sabotage test
+   only. With the switch off, generated C is byte-identical to
+   before RI1.
+5. **Verification.** A fused chain's result can't be checked against
+   itself at run time. So RI1 is verified as ADR 0059 asks, by an
+   independent oracle, extending ADR 0032's. It is test-only Rust:
+   - Records have int, bool, str and float fields, from generated
+     inputs: empty, all rejected, all kept, lengths 0 to 33, and
+     values at the int64 limits.
+   - Chains of filters and maps end in each terminal. Expected
+     results and first failures are evaluated stage by stage, with
+     i128 sums and Neumaier float sums.
+   - It imports nothing from the compiler and never uses the
+     compiler's output as its expectation.
+   - Each case runs fused and unfused, in debug and release builds,
+     under GCC and Clang.
+   - It includes the counterexample that makes the one-failure rule
+     necessary: a map whose overflow comes at a later element than
+     the sum's.
+   - Sabotage: with `FASTC_PIPELINE_FUSION=all`, that counterexample
+     fuses, and the oracle reports the changed failure.
+6. **`explain resources`.** A fused chain is an operation (`fused`,
+   "filter, map and sum in one loop: no temporary arrays"). A kept
+   chain's temporaries give the reason ("kept: the map at line 9 can
+   overflow, and so can the sum"). With the switch off, the
+   temporaries of a chain the facts prove are marked `[removable:
+   RI1]`. `--facts` lists every chain, fused or kept, with the reason.
+   The agent quickstart and `fastc examples` show a record chain fused
+   and one kept, with the report. They say that RI1 adds no syntax
+   and changes no result or failure.
+
+### Not in RI1
+
+- Chains that end in an array (`filter(…).map(…)` materialized): one
+  output array instead of one per stage. They need the output's
+  ownership and growth decided, so they get a later revision.
+- Stages that allocate or can fail. They need either a per-element
+  release of what a stage builds, or a proof that two failures can't
+  both happen.
+- `sort_by`, `enumerate` and `take` in a chain.
+- Fusing across statements (`ys = xs.filter(…)` then `ys.sum()`), which
+  needs `ys`'s last use from O3's facts and its storage from O4.
+- Changes to ADR 0018's integer fusion.
+
+### Exit checks
+
+- RI0, counts written before the run, from the loop by hand:
+  `record_pipeline` 82 allocations to 2, 315 resizes to 15, bytes
+  allocated 54,709,048 to 2,097,208, peak live bytes 4,727,800 to
+  2,097,208, 41 releases to 1. No workload's counters rise against
+  canonical. Instructions, cycles, elapsed time and binary size are
+  recorded with the switch on and off, under GCC and Clang.
+- Engagement and rejection fixtures, expectations by hand:
+  - Fused: each terminal; records, strings and generics; a source
+    that is a temporary, a binding and a field; a map borrowing a
+    string field; a float sum bit-identical to the unfused one.
+  - Kept: a stage with integer arithmetic before an int `sum`; a stage
+    that calls a function, indexes, divides or allocates; a chain ADR
+    0018 takes.
+- The oracle and its sabotage, as in item 5.
+- Behaviour: a golden program covering:
+  - an overflow in `sum` at a known element, with its message;
+  - a failing `reduce` lambda;
+  - `any`, `all` and `find` stopping early;
+  - chains inside lambdas and loops;
+  - empty sources.
+
+  It prints the same with the switch on and off, in debug and release
+  builds, under the sanitizers and the leak tracker.
+- With the switch off, generated C is byte-identical to before RI1.
+- GCC and Clang, the sanitizers, the golden tests and the full gate.
 
 ## Not decided here
 
