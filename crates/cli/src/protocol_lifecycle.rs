@@ -67,6 +67,7 @@ impl State {
                     *self = Self::Running(Documents::new(256, 32 * 1024 * 1024), root, BTreeMap::new(), Default::default());
                     request.success(Json::Object(BTreeMap::from([
                         ("capabilities".into(), Json::Object(BTreeMap::from([
+                            ("completionProvider".into(), Json::Object(BTreeMap::new())),
                             ("textDocumentSync".into(), Json::Object(BTreeMap::from([
                                 ("openClose".into(), Json::Bool(true)),
                                 ("change".into(), Json::Number("2".into())),
@@ -145,6 +146,34 @@ impl State {
                     }
                 }
                 None
+            }
+            (Self::Running(docs, workspace, ..), "textDocument/completion") if request.id.is_some() => {
+                use super::{lsp_documents, lsp_uri, lsp_position::Lines};
+                let items = (|| {
+                    let params = request.params.as_ref()?;
+                    let path = lsp_uri::file_path(lsp_documents::document_uri(params)?)?;
+                    let path = match workspace.as_ref() {
+                        Some(w) => w.document_path(&path).ok()?,
+                        None => path,
+                    };
+                    let source = docs.sources().get(&path)?;
+                    let pos = lsp_documents::position(lsp_documents::object(params)?.get("position")?)?;
+                    let offset = Lines::new(source).offset(&pos)?;
+                    let prefix = source[..offset].rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_').next()?;
+                    Some(Json::Array(["fn", "type", "interface", "import", "export", "mut",
+                        "if", "else", "then", "do", "while", "for", "in", "match", "catch",
+                        "fail", "fails", "assert", "return", "break", "continue", "none",
+                        "true", "false", "and", "or", "not"]
+                        .into_iter().filter(|word| word.starts_with(prefix)).map(|word|
+                            Json::Object(BTreeMap::from([
+                                ("label".into(), Json::String(word.into())),
+                                ("kind".into(), Json::Number("14".into())),
+                            ]))).collect()))
+                })();
+                match items {
+                    Some(items) => request.success(items),
+                    None => request.failure(RpcError::InvalidParams),
+                }
             }
             (Self::Running(..), _) => request.failure(RpcError::MethodNotFound),
         };
