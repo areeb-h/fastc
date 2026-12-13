@@ -252,7 +252,7 @@ type NotFound(id: int)
 type Viewer(db: Db, name: str) sealed
 
 fn signed_in(db: Db, token: Bearer) -> Viewer fails AuthError {
-    if token.token != "t1" {
+    if token.token.reveal() != "t1" {
         fail Unauthorized
     }
     Viewer(db: db, name: "ada")
@@ -277,7 +277,9 @@ Expected output: 401, 401, 200, one per line
 
 A guard passed by name to `.through` is checked like a handler: after the state, its parameters come
 from the request (`token: Bearer` reads `Authorization: Bearer …`, `session: Cookie`, a `Header`, the
-query), and a missing one is 401. It returns the state its routes take. `AuthError` (`Unauthorized`,
+query), and a missing one is 401. A `Bearer`'s `token` and a `Cookie`'s `value` are `Secret[str]`
+(std.secret, ADR 0063): they can't be logged, sent or compared, print as `Secret(…)`, and
+`.reveal()` gives the text. It returns the state its routes take. `AuthError` (`Unauthorized`,
 `Forbidden(reason: …)`, std.http) from a guard or handler is answered where it's raised, 401 with
 `WWW-Authenticate` or 403, so tables and `errors` don't list it. `routes.allow(v => v.admin)` answers
 403 when the rule fails. `sealed` after a type's fields (ADR 0062) lets only its own module build
@@ -287,7 +289,8 @@ cookie-guarded `POST`, `PUT`, `PATCH` or `DELETE` route isn't under `same_origin
 
 ### Passwords, tokens and secrets (experimental)
 ```fastc
-import std.auth.{Secret, hash_password, verify_password, new_key, sign, unsign}
+import std.secret.{Secret}
+import std.auth.{hash_password, verify_password, new_key, sign, unsign}
 import std.crypto.{CryptoError}
 
 type User(id: int, password_hash: Secret[str])
@@ -368,7 +371,7 @@ Experimentally (ADR 0062), `sealed` and `opaque` go after a type's fields, befor
 outside its module a `sealed` type isn't built, spread into, changed with `with` or field by field,
 or decoded, unless `json(check: valid)` names its module's `fn valid(m: Money) -> str?`, whose
 reason refuses a decoded one (a 400 for a body); an `opaque` type isn't read, matched on its fields,
-spread from or converted to or from JSON, and prints as `T(…)`. std.auth's `Secret` is
+spread from or converted to or from JSON, and prints as `T(…)`. std.secret's `Secret` is
 `opaque without(Data, Eq, Hash, Log)`. Experimentally (ADR 0063), `import std.log`, then
 `log.info("charging {account.id} {amount}", event: "payment.charge")`: the message is a string
 written out, each hole a name or field path whose type is `Show` and `Log`, and no path may pass

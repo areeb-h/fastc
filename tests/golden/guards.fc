@@ -6,17 +6,17 @@ type Role = Member | Admin
 type Viewer(db: Db, name: str, role: Role)
 
 fn by_token(db: Db, token: Bearer) -> Viewer fails AuthError | Missing {
-    if token.token == "gone" {
+    if token.token.reveal() == "gone" {
         fail Missing(id: 7)
     }
-    if token.token != "ada" and token.token != "bob" {
+    if token.token.reveal() != "ada" and token.token.reveal() != "bob" {
         fail Unauthorized
     }
-    Viewer(db: db, name: token.token, role: if token.token == "ada" then Admin else Member)
+    Viewer(db: db, name: token.token.reveal(), role: if token.token.reveal() == "ada" then Admin else Member)
 }
 
 fn by_session(db: Db, session: Cookie) -> Viewer fails AuthError {
-    if session.value != "s1" {
+    if session.value.reveal() != "s1" {
         fail Forbidden(reason: "that session ended")
     }
     Viewer(db: db, name: "ada", role: Admin)

@@ -174,7 +174,7 @@ fn serve_refuses_cookie_guarded_unsafe_routes_from_other_sites() {
 type Viewer(id: int)
 type Oops(code: int)
 
-fn signed_in(db: str, session: Cookie) -> Viewer fails AuthError = Viewer(id: session.value.to_int() catch fail Unauthorized)
+fn signed_in(db: str, session: Cookie) -> Viewer fails AuthError = Viewer(id: session.value.reveal().to_int() catch fail Unauthorized)
 fn me(v: Viewer) -> Response = text(200, "me")
 fn send(v: Viewer) -> Response = text(200, "sent")
 fn routes() -> [Route[Viewer, Oops]] = [get("/me", me), post("/send", send)]
@@ -208,7 +208,7 @@ extern "stdlib.h" {
 type Viewer(id: int)
 type Oops(code: int)
 
-fn signed_in(db: str, session: Cookie) -> Viewer fails AuthError = Viewer(id: session.value.to_int() catch fail Unauthorized)
+fn signed_in(db: str, session: Cookie) -> Viewer fails AuthError = Viewer(id: session.value.reveal().to_int() catch fail Unauthorized)
 fn me(v: Viewer) -> Response = text(200, "user {v.id}")
 fn send(v: Viewer) -> Response = text(200, "sent")
 fn routes() -> [Route[Viewer, Oops]] = [get("/me", me), post("/send", send)]

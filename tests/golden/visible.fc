@@ -27,10 +27,10 @@ fn ada() -> UserView = UserView(id: 1, name: "ada", email: "ada@x", risk_score: 
 fn sent[T: Data](value: T) -> str fails JsonError = encode(value)?
 
 fn signed_in(db: str, token: Bearer) -> Viewer fails AuthError {
-    if token.token == "admin" {
+    if token.token.reveal() == "admin" {
         return Viewer(id: 9, role: Admin)
     }
-    Viewer(id: token.token.to_int() catch fail Unauthorized, role: Member)
+    Viewer(id: token.token.reveal().to_int() catch fail Unauthorized, role: Member)
 }
 
 fn show(v: Viewer, id: int) -> UserView fails Missing {

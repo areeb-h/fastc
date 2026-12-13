@@ -15,6 +15,7 @@ pub const STD_SOURCES: &[StdSource] = &[
     ("json", include_str!("../../../std/json.fc")),
     ("log", include_str!("../../../std/log.fc")),
     ("net", include_str!("../../../std/net.fc")),
+    ("secret", include_str!("../../../std/secret.fc")),
     ("sqlite", include_str!("../../../std/sqlite.fc")),
 ];
 

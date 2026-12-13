@@ -31,6 +31,12 @@ impl Checker<'_> {
         if let Some(level) = self.log_level(idx) {
             return self.log_call(cx, level, recv, given, span);
         }
+        let mut recv = recv;
+        if self.is_known(idx, Known::Reveal) {
+            if let Some(read) = self.reveal_call(cx, idx, name, &mut recv, given, span) {
+                return read;
+            }
+        }
         let (args, named) = (given.positional.as_slice(), given.named.as_slice());
         if let Some(copy) = self.viewer_copy(idx, given) {
             return self.call_resolved(cx, copy, name, recv, given, span);

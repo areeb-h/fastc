@@ -1,4 +1,5 @@
-import std.auth.{Secret, new_key}
+import std.secret.{Secret}
+import std.auth.{new_key}
 import std.json.{encode}
 
 type User(id: int, password_hash: Secret[str])

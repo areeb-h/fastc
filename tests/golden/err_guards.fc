@@ -5,9 +5,9 @@ type Viewer(name: str)
 type Other(name: str)
 type NewTask(title: str)
 
-fn makes_other(db: Db, token: Bearer) -> Other fails AuthError = Other(name: token.token)
+fn makes_other(db: Db, token: Bearer) -> Other fails AuthError = Other(name: token.token.reveal())
 
-fn never_refuses(db: Db, token: Bearer) -> Viewer = Viewer(name: token.token)
+fn never_refuses(db: Db, token: Bearer) -> Viewer = Viewer(name: token.token.reveal())
 
 fn reads_body(db: Db, input: NewTask) -> Viewer fails AuthError = Viewer(name: input.title)
 

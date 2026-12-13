@@ -21,13 +21,13 @@ pub(crate) enum Known {
     Mount, Flatten, RoutePathInt, RouteHeader, RouteCookie, RouteBearer, RouteQueryInts,
     RouteQueries, RouteQueryInt, RouteQueryFloat, RouteQueryBool, RouteQuery, Get, Post, Put, Patch,
     Delete, Query, Files, OpenApi, Serve, LogDebug, LogInfo, LogWarn, LogError,
-    LogEnabled, LogWrite, LogSkip,
+    LogEnabled, LogWrite, LogSkip, Reveal,
 }
 
 /// A std type the compiler knows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum KnownType {
-    Response, Request, Route, Cookie, Header, Bearer, AuthError, Body,
+    Response, Request, Route, Cookie, Header, Bearer, AuthError, Body, Secret,
 }
 
 /// Who writes a known function's body.
@@ -45,7 +45,7 @@ struct Entry(Known, &'static str, &'static str, usize, Implementation);
 
 use Implementation::{Compiler, Std};
 
-const FUNCTIONS: [Entry; 105] = [
+const FUNCTIONS: [Entry; 106] = [
     Entry(Known::Encode, "json", "encode", 1, Compiler),
     Entry(Known::EncodeFor, "json", "encode_for", 2, Compiler),
     Entry(Known::EncodeOnly, "json", "encode_only", 2, Compiler),
@@ -137,6 +137,7 @@ const FUNCTIONS: [Entry; 105] = [
     Entry(Known::RouteQuery, "http", "route_query", 2, Std),
     Entry(Known::OpenApi, "http", "openapi", 3, Compiler),
     Entry(Known::Serve, "http", "serve", 6, Std),
+    Entry(Known::Reveal, "secret", "reveal", 1, Std),
     Entry(Known::LogDebug, "log", "debug", 2, Compiler),
     Entry(Known::LogInfo, "log", "info", 2, Compiler),
     Entry(Known::LogWarn, "log", "warn", 2, Compiler),
@@ -153,13 +154,14 @@ const FUNCTIONS: [Entry; 105] = [
     Entry(Known::Files, "http", "files", 3, Std),
 ];
 
-const TYPES: [(KnownType, &str, &str); 8] = [
+const TYPES: [(KnownType, &str, &str); 9] = [
     (KnownType::Response, "http", "Response"),
     (KnownType::Request, "http", "Request"),
     (KnownType::Route, "http", "Route"),
     (KnownType::Cookie, "http", "Cookie"),
     (KnownType::Header, "http", "Header"),
     (KnownType::Bearer, "http", "Bearer"),
+    (KnownType::Secret, "secret", "Secret"),
     (KnownType::AuthError, "http", "AuthError"),
     (KnownType::Body, "http", "Body"),
 ];

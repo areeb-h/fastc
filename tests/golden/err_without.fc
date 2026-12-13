@@ -1,5 +1,5 @@
 import std.json.{encode, decode, JsonError}
-import std.auth.{Secret}
+import std.secret.{Secret}
 
 type Hash(text: str) without(Encode, Eq)
 type Login(name: str, hash: Hash)

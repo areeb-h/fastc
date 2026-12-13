@@ -103,6 +103,27 @@ impl Checker<'_> {
         (HExprKind::IfElse(Box::new(cond), Box::new(then), Box::new(els)), Ty::Unit)
     }
 
+    /// `s.reveal()` (and `reveal(s)`, checked here as that): the secret's
+    /// field, read in place and borrowed like any field read. `None` when
+    /// the call isn't one of those, to be checked as a call.
+    pub(crate) fn reveal_call(&mut self, cx: &mut FnCx, idx: usize, name: &str, recv: &mut Option<HExpr>, given: &Args, span: Span) -> Option<(HExprKind, Ty)> {
+        if recv.is_none() {
+            let [first] = given.positional.as_slice() else { return None };
+            if !given.named.is_empty() {
+                return None;
+            }
+            let v = self.expr(cx, first, None);
+            let alone = Args { positional: Vec::new(), named: Vec::new(), expected: given.expected.clone() };
+            return Some(self.call_resolved(cx, idx, name, Some(v), &alone, span));
+        }
+        let secret = recv.as_ref()?;
+        if !given.positional.is_empty() || !given.named.is_empty() || !self.is_known_type(&secret.ty, crate::builtins::KnownType::Secret) {
+            return None;
+        }
+        let (i, ty) = self.field_lookup(&secret.ty, "value")?;
+        Some((HExprKind::Field(Box::new(recv.take()?), i), ty))
+    }
+
     /// Whether hole `h`, checked as `v`, may be written in operational
     /// diagnostics: its type is `Log`, and so is every value its path
     /// passes through, so taking a value out of one is a named step.

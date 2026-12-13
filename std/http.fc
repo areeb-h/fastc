@@ -1,6 +1,7 @@
 # std.http (ADR 0046): an HTTP/1.1 server on std.net. Experimental until
 # the first release (ADR 0043).
 import std.json.{encode, encode_only, decode, json_keys, json_text, JsonError, NotWritable}
+import std.secret.{Secret}
 import std.net.{Conn, Listener, Poller, NetError, Event, accept, listen, read, write, poller, watch, watch_listener, wait}
 
 extern "time.h" {
@@ -371,12 +372,15 @@ export builtin type Route[S, E](method: str, segments: [str], specs: str, run: f
 # A header a handler reads by naming a parameter: `user_agent: Header`.
 export builtin type Header(value: str) without(Data, Log)
 
-# A cookie a handler reads by naming a parameter: `session: Cookie`.
-export builtin type Cookie(value: str) without(Data, Log)
+# A cookie a handler reads by naming a parameter: `session: Cookie`. Its
+# value is a credential from the moment it's read (ADR 0063 slice 2):
+# `session.value.reveal()` gives its text. Only std.http makes one.
+export builtin type Cookie(value: Secret[str]) sealed without(Data, Log)
 
 # The token of `Authorization: Bearer …`, read by naming a parameter
-# `token: Bearer`. Missing, it's answered with 401.
-export builtin type Bearer(token: str) without(Data, Log)
+# `token: Bearer`. Missing, it's answered with 401. `token.token.reveal()`
+# gives its text. Only std.http makes one.
+export builtin type Bearer(token: Secret[str]) sealed without(Data, Log)
 
 # Why a guard or handler refuses a request: answered with 401 and
 # `WWW-Authenticate`, or 403, where it's raised (ADR 0061).
@@ -761,17 +765,17 @@ builtin fn route_queries(r: Request, name: str) -> [str] {
 builtin fn route_query_ints(r: Request, name: str) -> [int] = route_queries(r, name).map(v => v.to_int() catch 0)
 
 builtin fn route_header(r: Request, name: str) -> Header? = Header(value: r.header(name) catch return none)
-builtin fn route_cookie(r: Request, name: str) -> Cookie? = Cookie(value: cookie_of(r, name) catch return none)
+builtin fn route_cookie(r: Request, name: str) -> Cookie? = Cookie(value: Secret(value: cookie_of(r, name) catch return none))
 
 # The token of `Authorization: Bearer …`, the scheme in any case.
 builtin fn route_bearer(r: Request, name: str) -> Bearer? {
     pair = (r.header(name) catch "").trim().split_once(" ") catch return none
-    if pair.0.lower() == "bearer" and pair.1.trim() != "" then Bearer(token: pair.1.trim()) else none
+    if pair.0.lower() == "bearer" and pair.1.trim() != "" then Bearer(token: Secret(value: pair.1.trim())) else none
 }
 
-builtin fn route_no_bearer() -> Bearer = Bearer(token: "")
+builtin fn route_no_bearer() -> Bearer = Bearer(token: Secret(value: ""))
 builtin fn route_no_header() -> Header = Header(value: "")
-builtin fn route_no_cookie() -> Cookie = Cookie(value: "")
+builtin fn route_no_cookie() -> Cookie = Cookie(value: Secret(value: ""))
 
 # The cookie `name` from the `Cookie` header.
 fn cookie_of(r: Request, name: str) -> str? =

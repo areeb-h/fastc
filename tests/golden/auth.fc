@@ -1,4 +1,5 @@
-import std.auth.{Secret, token, new_key, key_of, key_text, sign, unsign, hash_password, verify_password, needs_rehash}
+import std.secret.{Secret}
+import std.auth.{token, new_key, key_of, key_text, sign, unsign, hash_password, verify_password, needs_rehash}
 import std.crypto.{same, CryptoError}
 
 type User(id: int, email: str, password_hash: Secret[str])

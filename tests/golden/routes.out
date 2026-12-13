@@ -5,7 +5,7 @@ GET /tasks/search q=milk&page=2&tag=a&tag=b%20c 200 - q=milk page=2 done=none ta
 GET /tasks/search q=a+b&done=true 200 - q=a b page=1 done=true tags=[]
 GET /tasks/search page=2 400 - {"type":"about:blank","title":"Bad Request","status":400,"detail":"missing query parameter `q`"}
 GET /tasks/search q=x&page=two 400 - {"type":"about:blank","title":"Bad Request","status":400,"detail":"query parameter `page` must be an int"}
-GET /tasks/agent  200 - curl Cookie(value: "s3")
+GET /tasks/agent  200 - curl Cookie(value: Secret(…))
 GET /tasks/agent  400 - {"type":"about:blank","title":"Bad Request","status":400,"detail":"missing header `user-agent`"}
 POST /tasks/echo/b%2Fc  200 - POST b/c
 GET /tasks/me  401 - {"type":"about:blank","title":"Sign in","status":401,"detail":"no token"}

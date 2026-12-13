@@ -17,9 +17,9 @@ fn admin(v: Viewer) -> bool = match v.role {
     Member => false
 }
 
-fn by_token(db: str, token: Bearer) -> Viewer fails AuthError = if token.token == "admin" then Viewer(id: 9, role: Admin) else Viewer(id: 1, role: Member)
+fn by_token(db: str, token: Bearer) -> Viewer fails AuthError = if token.token.reveal() == "admin" then Viewer(id: 9, role: Admin) else Viewer(id: 1, role: Member)
 
-fn by_cookie(db: str, session: Cookie) -> Viewer fails AuthError = Viewer(id: session.value.to_int() catch fail Unauthorized, role: Member)
+fn by_cookie(db: str, session: Cookie) -> Viewer fails AuthError = Viewer(id: session.value.reveal().to_int() catch fail Unauthorized, role: Member)
 
 fn update(v: Viewer, id: int, input: UpdateUser) -> Response = text(200, "{v.id} set {input.name} {input.role} {input.limit}")
 

@@ -50,7 +50,8 @@ ordinary code.
 ### 1. `std.crypto` and `std.auth`: the primitives, done once and right
 
 ```fastc
-import std.auth.{token, hash_password, verify_password, sign, unsign, Secret}
+import std.auth.{token, hash_password, verify_password, sign, unsign}
+import std.secret.{Secret}  # std.auth's until ADR 0063 slice 2
 import std.crypto.{same, sha256, hmac_sha256, blake2b, argon2id, hex}
 
 t = token()                                   # 32 random bytes, base64url
@@ -99,7 +100,7 @@ type Role = Member | Officer | Compliance | Admin
 type Viewer(db: Db, user: User, role: Role)
 
 fn signed_in(db: Db, session: Cookie) -> Viewer fails AuthError | SqlError {
-    if let id = unsign(key(), session.value, purpose: "session") {
+    if let id = unsign(key(), session.value.reveal(), purpose: "session") {
         user = users.find(db, id.to_int() catch 0)?
         return Viewer(db: db, user: user, role: user.role)
     }

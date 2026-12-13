@@ -1,8 +1,9 @@
 # ADR 0063: Logging
 
 - **Status:** Accepted in principle 2026-12-13; revised after review the
-  same day (section "Revisions"). Slice 1 implemented, experimental
-  (section "Slice 1 as implemented"); slices 2 to 5 not implemented.
+  same day (section "Revisions"). Slices 1 and 2 implemented,
+  experimental (sections "Slice 1 as implemented" and "Slice 2 as
+  implemented"); slices 3 to 5 not implemented.
 - **Date:** 2026-12-13
 
 ## Context
@@ -343,6 +344,34 @@ Where it differs from, or adds to, the decision above:
   the constraint costs no allocation, copy or reference count.
 - A `panic` message written out has its holes checked against `Log`;
   a message built elsewhere is unchanged.
+
+## Slice 2 as implemented
+
+- `Bearer(token: Secret[str])` and `Cookie(value: Secret[str])`,
+  `sealed without(Data, Log)`: only std.http makes one, and the text
+  is `token.token.reveal()`. A comparison, log hole, encoding or
+  `Viewer(name: token.token)` without it is refused
+  (`tests/golden/err_credentials.fc`); printing one writes
+  `Cookie(value: Secret(…))` (`routes.out`).
+- `Secret` and `reveal` move from std.auth to a new module,
+  `std.secret`, with no C. std.http importing std.auth would have
+  pasted std.crypto's C into every HTTP program, measured at 1,739
+  more lines and 0.06 s to 0.14 s of C compilation for a minimal one.
+  `import std.secret.{Secret}` replaces `import std.auth.{Secret}`;
+  std.auth imports it for its keys.
+- `reveal` is compiler-known: `s.reveal()` and `reveal(s)` are the
+  field read in place, borrowed like `token.token` was. A guard
+  comparing a token compiles to the same C as before slice 2 except
+  for the member path, `((token).token_).value_`, the same address.
+  Making a credential adds two by-value moves of a one-pointer struct,
+  no allocation or reference count.
+- Differs from the decision: `Bearer` and `Cookie` are `sealed`, not
+  `sealed opaque`, since their one field is already an opaque `Secret`
+  and `opaque` would hide even that. std.auth's `unsign` still takes
+  a `str`: overloads are chosen by their first parameter, so
+  `unsign(key, session.value.reveal(), purpose: "session")` reveals
+  at the call, where a reviewer sees it.
+- `Header` stays `without(Data, Log)` with a `str` value.
 
 ## Not decided here
 

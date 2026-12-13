@@ -4,7 +4,7 @@ import std.http.{Request, Response, Route, Bearer, AuthError, get, text, handle,
 
 type Viewer(id: int)
 
-fn signed_in(_s: int, token: Bearer) -> Viewer fails AuthError = Viewer(id: token.token.byte_count())
+fn signed_in(_s: int, token: Bearer) -> Viewer fails AuthError = Viewer(id: token.token.reveal().byte_count())
 
 fn a(_v: Viewer) -> Response = text(200, "a")
 fn b(_v: Viewer) -> Response = text(200, "b")

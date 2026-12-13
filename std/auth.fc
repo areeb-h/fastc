@@ -2,21 +2,14 @@
 # secrets, built on std.crypto. Experimental until the first release
 # (ADR 0043).
 import std.crypto.{random_bytes, same, hmac_sha256, argon2id, CryptoError}
+import std.secret.{Secret, reveal}
 
 extern "time.h" {
     fn fastc_auth_now() -> i64
 }
 
-# A value that can't be sent, printed or compared with `==`, since `==`
-# takes longer the more bytes match: compare with `same(a.reveal(),
-# b.reveal())`. It prints as `Secret(…)`, and is read only with `.reveal()`.
-export type Secret[T](value: T) opaque without(Data, Eq, Hash, Log)
-
 # What a key's text can be wrong with.
 export type KeyError(message: str)
-
-# The value a secret holds, where it's used.
-export fn reveal[T](s: Secret[T]) -> T = s.value
 
 # A random token of `bytes` bytes, base64url: a session id, a reset link.
 export fn token(bytes: int = 32) -> str = base64(random_bytes(bytes), url: true)
@@ -37,7 +30,7 @@ export fn key_of(text: str) -> Secret[[byte]] fails KeyError {
 }
 
 # A key's base64url text, to store it.
-export fn key_text(key: Secret[[byte]]) -> str = base64(key.value, url: true)
+export fn key_text(key: Secret[[byte]]) -> str = base64(key.reveal(), url: true)
 
 # `value` signed with `key` for `purpose` and `lasts` seconds: `unsign`
 # gives it back for the same purpose until then, and refuses it if it was
@@ -81,10 +74,10 @@ export fn unsign(keys: [Secret[[byte]]], signed: str, purpose: str) -> str? {
 # The MAC of `body` for `purpose`, its length first, so no purpose and
 # body can be read as another.
 fn mac(key: Secret[[byte]], purpose: str, body: str) -> str {
-    if key.value.count() < 32 {
+    if key.reveal().count() < 32 {
         panic("a signing key has at least 32 bytes: make one with `new_key` or `key_of`")
     }
-    base64(hmac_sha256(key.value, "{purpose.byte_count()}:{purpose}.{body}".bytes()), url: true)
+    base64(hmac_sha256(key.reveal(), "{purpose.byte_count()}:{purpose}.{body}".bytes()), url: true)
 }
 
 fn now() -> int = fastc_auth_now()
