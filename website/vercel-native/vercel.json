@@ -1,0 +1,9 @@
+{
+  "buildCommand": "bash build.sh",
+  "outputDirectory": "public",
+  "functions": {
+    "api/native.js": {
+      "includeFiles": "native/**"
+    }
+  }
+}
