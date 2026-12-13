@@ -1,0 +1,84 @@
+# ADR 0067 O5: each way a value made in a region could outlive it is
+# refused when compiling, at the region's name, naming the line.
+extern "string.h" {
+    fn strlen(s: cstr) -> size_t
+}
+
+type Missing(name: str)
+
+type Box(label: str, count: int)
+
+fn stash(s: str) -> u64 {
+    return strlen(s)
+}
+
+fn changes() -> int {
+    mut names: [str] = []
+    mut label = "none"
+    mut counts: {str: int} = {}
+    mut box = Box(label: "b", count: 0)
+    region scratch {
+        word = "w{label.count()}"
+        label = word
+        names.push(word)
+        counts[word] = 1
+        box.label = word
+        box.count = 2
+    }
+    return names.count() + counts.count() + box.count
+}
+
+fn returned() -> str {
+    region scratch {
+        return "made {1 + 1}"
+    }
+    return ""
+}
+
+fn raised(n: int) -> int fails Missing {
+    region scratch {
+        if n > 0 {
+            fail Missing("n{n}")
+        }
+    }
+    return 0
+}
+
+fn passes(n: int) -> int fails Missing {
+    region scratch {
+        x = raised(n)?
+        return x
+    }
+    return 0
+}
+
+fn to_c() -> u64 {
+    region scratch {
+        s = "c{1}"
+        return strlen(s)
+    }
+    return 0
+}
+
+fn kept() -> u64 {
+    region scratch {
+        return stash("k{2}")
+    }
+    return 0
+}
+
+fn nested() -> int {
+    region outer {
+        mut list: [str] = []
+        region inner {
+            list.push("i{3}")
+        }
+        return list.count()
+    }
+    return 0
+}
+
+fn main() {
+    print(changes(), returned(), raised(0) catch 0, passes(0) catch 0)
+    print(to_c(), kept(), nested())
+}

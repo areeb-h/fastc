@@ -161,6 +161,7 @@ fn stmt(s: &HStmt, out: &mut Vec<ChainFact>) {
             }
         }
         HStmtKind::Seq(ss) => ss.iter().for_each(|s| stmt(s, out)),
+        HStmtKind::Region { body, .. } => block(body, out),
         HStmtKind::Return(None) | HStmtKind::Break | HStmtKind::Continue => {}
     }
 }

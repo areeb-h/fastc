@@ -1,0 +1,36 @@
+# ADR 0067 O6's workload: 20 rounds, each filling a 1 MiB scratch buffer
+# through a function that writes it and hands it back, reading it, then
+# doing the same with a second buffer. Today the arrays are cloned at each
+# hand-over; with owned blocks they would be written in place.
+fn checksum(buf: [byte]) -> int {
+    mut sum = 0
+    for b in buf {
+        sum += b.to(int)
+    }
+    return sum
+}
+
+fn stamp(buf: [byte], seed: int) -> [byte] {
+    mut out = buf
+    for i in 0..out.count() {
+        out[i] = ((i * seed) % 251).to(byte)
+    }
+    return out
+}
+
+fn work(r: int) -> int {
+    mut scratch = [0.to(byte)].repeat(1048576)
+    scratch = stamp(scratch, r)
+    first = checksum(scratch)
+    mut later = [1.to(byte)].repeat(1048576)
+    later = stamp(later, r + 1)
+    return first + checksum(later)
+}
+
+fn main() {
+    mut total = 0
+    for r in 0..20 {
+        total += work(r)
+    }
+    print(total)
+}

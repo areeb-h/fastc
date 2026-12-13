@@ -360,6 +360,9 @@ impl Gen<'_> {
             };
             return self.materialize(ty, call, true);
         }
+        if b == Builtin::Copy {
+            return self.copy_value(&args[0], ty);
+        }
         if let Builtin::Take | Builtin::ArrayRepeat = b {
             let a = self.expr(&args[0]);
             let n = self.expr(&args[1]);
@@ -399,7 +402,7 @@ impl Gen<'_> {
             Builtin::Floor => format!("floor({x})"),
             Builtin::Round => format!("round({x})"),
             Builtin::Print | Builtin::Enumerate | Builtin::Text(_) | Builtin::Map(_) | Builtin::Take | Builtin::ArrayRepeat
-            | Builtin::ArraySlice | Builtin::ArraySliceFrom => unreachable!(),
+            | Builtin::ArraySlice | Builtin::ArraySliceFrom | Builtin::Copy => unreachable!(),
         };
         V::plain(c)
     }

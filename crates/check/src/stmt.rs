@@ -83,6 +83,10 @@ impl Checker<'_> {
                 });
                 HStmtKind::If { cond: c, then: t, els: e }
             }
+            StmtKind::Region { name, name_span, body } => {
+                let site = FnSite { span: *name_span, module: self.current_module };
+                HStmtKind::Region { name: name.clone(), site, body: self.block(cx, body) }
+            }
             StmtKind::While { cond, body } => {
                 let c = self.cond(cx, cond);
                 cx.loops += 1;
@@ -230,6 +234,7 @@ fn root_span(e: &Expr) -> Span {
 pub(crate) fn block_returns(stmts: &[Stmt]) -> bool {
     match stmts.last().map(|s| &s.kind) {
         Some(StmtKind::Return(_) | StmtKind::Fail(_)) => true,
+        Some(StmtKind::Region { body, .. }) => block_returns(&body.stmts),
         Some(StmtKind::IfLet { then, els: Some(els), .. }) => block_returns(&then.stmts) && block_returns(&els.stmts),
         // Every arm returns; the checker makes sure the arms cover every value.
         Some(StmtKind::Expr(Expr { kind: ExprKind::Match { arms, .. }, .. })) => {

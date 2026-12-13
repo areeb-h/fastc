@@ -194,6 +194,7 @@ impl<'a> Lower<'a> {
                 seq(vec![value, Node::Branch(vec![then, els])])
             }
             HStmtKind::Seq(stmts) => seq(stmts.iter().map(|s| self.stmt(s)).collect()),
+            HStmtKind::Region { body, .. } => self.block(body),
             HStmtKind::Break => Node::Break,
             HStmtKind::Continue => Node::Continue,
         }

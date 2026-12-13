@@ -78,6 +78,12 @@ impl Parser {
                 let value = self.expr()?;
                 StmtKind::Let { name, name_span, mutable: false, ty, value }
             }
+            Tok::Ident(word) if word == "region" && matches!(self.peek_at(1), Tok::Ident(_)) && *self.peek_at(2) == Tok::Sym(Sym::LBrace) => {
+                self.bump();
+                let (name, name_span) = self.ident("the region's name")?;
+                let body = self.block()?;
+                StmtKind::Region { name, name_span, body }
+            }
             Tok::Kw(Kw::If) => return self.if_stmt(),
             Tok::Kw(Kw::Assert) => return self.assert_stmt(),
             Tok::Kw(Kw::While) => {

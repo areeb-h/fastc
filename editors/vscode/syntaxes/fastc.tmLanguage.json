@@ -132,6 +132,13 @@
           }
         },
         {
+          "comment": "`region` (ADR 0067 O5) is a keyword only starting a statement, with a name and `{` after it; it is a name elsewhere.",
+          "match": "^\\s*(region)\\s+(?=[a-z_][A-Za-z0-9_]*\\s*\\{)",
+          "captures": {
+            "1": { "name": "keyword.control.fastc" }
+          }
+        },
+        {
           "comment": "Tests (ADR 0052): `test` and `panics` are keywords only in a test declaration.",
           "match": "^(test)\\s+(?=\")|(?<=\")\\s+(panics)\\s+(?=\")",
           "captures": {

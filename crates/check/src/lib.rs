@@ -56,6 +56,7 @@ pub use map::map_signature;
 mod matching;
 mod builtins;
 mod record;
+mod region;
 mod sealed;
 mod specialize;
 mod stmt;
@@ -245,7 +246,8 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
                 ui_handler_diagnostic(&name, span, why)
             }).collect());
         }
-        let refused = ownership::borrow_refusals(&program);
+        let mut refused = ownership::borrow_refusals(&program);
+        refused.extend(region::refusals(&program));
         if !refused.is_empty() {
             return Err(refused.into_iter().map(|r| Diagnostic::new(r.site.span, r.message).help(r.help)).collect());
         }

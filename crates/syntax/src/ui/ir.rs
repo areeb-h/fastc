@@ -357,6 +357,9 @@ pub fn block_effects(b: &Block, reads_out: &mut BTreeSet<String>, writes: &mut B
                 reads(iter, reads_out);
                 block_effects(body, reads_out, writes);
             }
+            // A handler that assigns state inside a region is refused by the
+            // region check when the value escapes; the names still count.
+            StmtKind::Region { body, .. } => block_effects(body, reads_out, writes),
             StmtKind::Destructure { value, .. } => reads(value, reads_out),
             StmtKind::Return(v) => {
                 if let Some(v) = v {

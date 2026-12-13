@@ -9,5 +9,6 @@ _Noreturn void abort(void);
 _Noreturn void exit(int code);
 double strtod(const char *s, char **end);
 int atoi(const char *s);
+int atexit(void (*fn)(void));
 char *getenv(const char *name);
 #endif

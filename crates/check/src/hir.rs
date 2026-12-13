@@ -503,6 +503,9 @@ pub enum HStmtKind {
     Seq(Vec<HStmt>),
     Break,
     Continue,
+    /// `region name { … }` (ADR 0067 O5): what the body allocates comes
+    /// from the region, freed when the body is left by any path.
+    Region { name: String, site: FnSite, body: HBlock },
 }
 
 /// Something that can be changed: a local, then field and index steps.
@@ -588,6 +591,8 @@ pub enum Builtin {
     Enumerate,
     /// `xs.take(n)`: the first n elements, or all of them if fewer.
     Take,
+    /// `.copy()` (ADR 0067 O5): a deep copy sharing no storage.
+    Copy,
     /// `xs.repeat(n)`: xs's elements n times over, as for a buffer
     /// `[0].repeat(n)` that C fills (ADR 0042).
     ArrayRepeat,

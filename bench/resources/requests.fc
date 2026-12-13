@@ -1,0 +1,25 @@
+# ADR 0067 O5's workload: a thousand requests, each parsing a query string
+# into a map and building a reply from it in a region; only the reply's
+# length survives a request, so everything else is freed with the region.
+fn handle(n: int) -> int {
+    region request {
+        query = "id={n}&name=user{n}&tags=a,b,c,d&page={n % 7}"
+        mut fields: {str: str} = {}
+        for pair in query.split("&") {
+            parts = pair.split("=")
+            fields[parts[0]] = parts[1]
+        }
+        tags = (fields.get("tags") catch "").split(",").map(t => t.upper())
+        reply = "{fields.get("name") catch "?"}: {tags.join("+")} on page {fields.get("page") catch "0"}"
+        return reply.count()
+    }
+    return 0
+}
+
+fn main() {
+    mut total = 0
+    for n in 0..1000 {
+        total += handle(n)
+    }
+    print(total)
+}

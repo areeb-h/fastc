@@ -249,6 +249,24 @@ void fc_map_unique_slow(FcMap **slot) {
     FC_OWN_COUNT(map_clones);
 }
 
+FcMap *fc_map_copy(const FcMap *m) {
+    FcMap *c = fc_map_new(m->kt, m->vt);
+    if (!m->len) return c;
+    c->cap = m->len < 8 ? 8 : m->len;
+    c->entries = fc_grow(fc_rt_al, NULL, 0, fc_mul_size(c->cap, c->esize));
+    for (usize i = 0; i < m->used; i++) {
+        char *e = entry(m, i);
+        if (entry_hash(e) == DEAD) continue;
+        char *d = entry(c, c->used++);
+        memcpy(d, e, m->esize);
+        if (m->kdrop) fc_val_copy_here(m->kt, d + 8, e + 8);
+        if (m->vdrop) fc_val_copy_here(m->vt, d + m->voff, e + m->voff);
+    }
+    c->len = c->used;
+    reindex(c, false);
+    return c;
+}
+
 const void *fc_map_find(const FcMap *m, const void *key) {
     usize at = 0;
     usize i = lookup(m, key, m->nidx ? hash_key(m->kt, key) : 0, &at);

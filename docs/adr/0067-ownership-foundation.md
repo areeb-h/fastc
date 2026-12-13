@@ -16,8 +16,10 @@
   O4 accepted 2026-12-14 as proposed (see "O4 as accepted"), and
   implemented the same day (see "O4 as implemented"). O2b accepted
   2026-12-14 as proposed (see "O2b as accepted"), and implemented the
-  same day (see "O2b as implemented"). O5 proposed 2026-12-14 (see "O5
-  as proposed"), not accepted.
+  same day (see "O2b as implemented"). O5 accepted 2026-12-14 as
+  proposed (see "O5 as accepted"), and implemented the same day (see
+  "O5 as implemented"). O6 proposed 2026-12-14 (see "O6 as
+  proposed").
 - **Date:** 2026-12-13
 - **Builds on:** ADRs 0035–0037 (ownership in research continuations:
   final reads, live bits, borrowed inputs and owned results), ADR 0008
@@ -1903,9 +1905,9 @@ lambda that captures a parameter and is returned is reported as
   examples, benchmarks and the ownership fixtures) is byte-identical to
   `2f1b1db`'s.
 
-## O5 as proposed
+## O5 as accepted
 
-Proposed 2026-12-14, after O2b. Not accepted: no code until it is. O5
+Proposed 2026-12-14, after O2b, and accepted the same day as proposed. O5
 is ADR 0066's regions (S5), with escape as a checker rule. Scoped values
 (ADR 0062 section 6) need the same rule, but std has none of the types
 it names yet: transactions, cursors, tenant connections or revealed
@@ -2070,6 +2072,374 @@ its C is byte-identical to before.
 - A sabotage: with the check switched off for research, a value escaping
   a region is reported by ASan in debug builds.
 - RI0 as above. Byte identity for programs without regions. GCC and
+  Clang, the golden tests and the full gate.
+
+## O5 as implemented
+
+Implemented 2026-12-14, the same day it was accepted. Experimental
+(`regions` in capabilities and `stability.md`).
+
+- **Syntax.** `region name { … }`: `region` is the statement only when
+  followed by a name and `{` (`StmtKind::Region`, `HStmtKind::Region`
+  with its name and site). `fastc fmt` is token-based and needed no
+  change; the fixtures pass `fmt --check`. A function whose last
+  statement is a region that always returns ends there.
+- **Runtime.** `FcRegion` and `fc_region_alloc`/`fc_region_free` in
+  `alloc.c`; `fc_region_enter`/`fc_region_leave` in `rt.h` swap
+  `fc_rt_al`.
+  - Chunks start at 4 KiB and double up to 1 MiB. A request above a
+    quarter of the largest chunk gets its own block from the root
+    allocator, recorded and freed at leave.
+  - Freeing inside a region does nothing for its own blocks. Blocks
+    that aren't its own go back to the allocator outside it, told apart
+    by address (an open-addressing set of the blocks taken). The last
+    allocation grows in place.
+  - One spare first chunk outlives the region, for the next entry, and
+    is freed at exit. It is kept only over the heap allocator.
+  - A nested region allocates from the same root as its parent, so
+    leaving it returns its chunks without touching the parent's.
+  - Debug builds (the leak tracker as root) give every value its own
+    tracked block and free them all at leave.
+  - `runtime/tests/test_main.c` `test_regions` covers adjacency,
+    growth, big blocks, forwarding, nesting and debug mode.
+- **Emitter.** `emit_c/src/region.rs`. A region is a C block holding
+  its `FcRegion`. Every path out runs through `release_scopes_from`,
+  which now ends with the leave for each region at that depth, after
+  the scope's releases: the end of the block, `return`, `break`,
+  `continue` and a caught failure's jump.
+- **`.copy()`.** `Builtin::Copy`, checked before every other method
+  (`check/src/region.rs` `copy_method`).
+  - It is refused on handles, function values and opaque C types.
+  - A value needing no freeing is returned as it is.
+  - Anything else calls `fc_val_copy(desc, &dst, &src, allocator)`, a
+    deep copy driven by the type descriptor, with `fc_map_copy` for
+    maps.
+  - The allocator is the `parent` of the outermost active region that
+    doesn't declare the binding assigned. A copy that is returned uses
+    the outermost region's parent. Outside regions it is `fc_rt_al`.
+- **The check.** `check/src/region.rs` `refusals`. It runs after
+  defunctionalization, next to the `borrow` check, in `check_source` and
+  in module checking.
+  - Each error is at the region's name, names the line, and is reported
+    once, for the innermost region crossed. The rules are those of
+    "O5 as accepted".
+  - "Older" means declared outside the region's body and of a type that
+    needs dropping. A place change counts if its value needs dropping
+    or it goes through an index or a key, since either may grow
+    storage.
+- **Runtime audit.** Every runtime allocation through `fc_rt_al` is a
+  value's own storage or a temporary freed in the same call. State
+  that outlives a call already uses `fc_heap` or the C allocator:
+  std.log's queue, std.sqlite's statement cache and std.http's buffers.
+  No change was needed.
+
+### Deviations from "O5 as accepted"
+
+- **Suspension has no source test.** Effects come from
+  `execution_effects` with no seeds. After defunctionalization no
+  checked program has an unknown call, so no source program reaches "may
+  suspend" today. The rule is covered by a unit test with seeded
+  effects (`a_region_refuses_suspending_calls_and_suspending_functions`).
+  The check also refuses a region anywhere in a function that may
+  suspend, because the continuation emitter doesn't use the scope path
+  that leaves regions.
+- **Function values are seen.** Defunctionalization turns a call
+  through a function value into a direct call, whose facts the check
+  reads, so `h.run(word)` is accepted when the target only reads. The
+  "unseen function value" refusal applies only to calls
+  defunctionalization leaves. None was found in the programs tried, so
+  that error fixture is missing.
+- **Copying a scalar** gives the value itself, with no runtime call.
+- **Tooling beyond the list.**
+  - `fastc docs` lists `copy` on strings, arrays and maps, with its
+    signature.
+  - `symbols --locals` adds `"region"` (the innermost region a local is
+    declared in, or `null`) to every local, not just to locals inside a
+    region.
+  - The research switch `FASTC_REGION_CHECK=off` (research builds only)
+    exists for the sabotage test.
+
+### What `explain resources` shows
+
+- A `region` line where each region starts, and a `copy` line for each
+  `.copy()` saying where it is made.
+- Each release of a value declared in a region, or of a temporary
+  inside it, says its memory goes back when the region ends.
+- The summary counts regions and copies.
+- The JSON adds the kinds `region` and `copy`.
+
+### Checks
+
+- **RI0 exit.** `bench/resources/requests.fc` (25890), GCC:
+
+  | | canonical | auto | limit |
+  |---|---|---|---|
+  | allocations | 1 | 1 | ≤ 2 |
+  | frees | 1 | 1 | ≤ 2 |
+  | peak live bytes | 4,096 | 4,096 | ≤ 8,192 |
+  | retains | 16,000 | 15,000 | unchanged |
+  | releases | 46,000 | 45,000 | unchanged |
+
+  `crates/cli/tests/regions.rs` asserts the auto column against the
+  limits.
+- **Error fixture.** `tests/golden/err_region` has expectations written
+  by hand, one per path: an outer binding assigned, pushed to, and its
+  map and field set; `return`; `fail`; `?`; C; a keeping callee; and a
+  nested region reaching its parent.
+- **Accepted fixture.** `tests/golden/region` runs in debug (tracker,
+  ASan, UBSan, leak check) and release builds, with the same output. It
+  covers:
+  - values built in called functions;
+  - `.copy()` out of a loop's region and out of nested regions, of
+    records holding arrays and maps;
+  - scalars leaving;
+  - `continue`, `break`, and `return` of a scalar from a region in a
+    loop;
+  - a failure caught inside;
+  - outer values read and released inside.
+
+  Two expectations were wrong as first written and corrected with
+  reasons. The total is 72, not 69: `lookup(4)` succeeds and adds 40.
+  `first_long(1)` is 0, not 10: `"w0"` already has 2 characters.
+- **Scratch checks, not fixtures.** Deep copies of an optional, a tuple,
+  a sum and a map of arrays were run once in debug and release.
+- **Sabotage.** With `FASTC_REGION_CHECK=off`, a string escaping into
+  an outer binding is reported by ASan as heap-use-after-free in a
+  debug build (`regions.rs`).
+- **Byte identity.** 198 programs in the repository without regions
+  give identical C against `556060a`; 92 fail to compile on both
+  (modules and error fixtures).
+- **Time (informal, WSL2, `perf stat -r 5`).** `requests` at 100,000
+  requests, with and without the region:
+
+  | | GCC without | GCC with | Clang without | Clang with |
+  |---|---|---|---|---|
+  | instructions | 1.770 G | 1.338 G (−24.4%) | 1.822 G | 1.397 G (−23.3%) |
+  | cycles | 373.7 M | 302.3 M (−19.1%) | 412.1 M | 313.7 M (−23.9%) |
+  | task-clock | 72.0 ms | 58.0 ms | 78.7 ms | 60.2 ms |
+
+  The binary grows from 49,632 to 58,440 bytes with GCC, and from 40,216
+  to 44,768 with Clang.
+- **Other tests.**
+  - The runtime suite passes with and without ASan (1,022 and 1,020
+    checks).
+  - Unit tests, the `symbols` and `docs` tests, and the editor tests
+    (`region.test.js`) pass.
+  - `scripts/check-status.py` passes.
+  - The full gate passes, 16/16 stages in 581 s. Earlier runs found
+    three problems, now fixed:
+    - `fc_map_copy` was missing from the classified constructors.
+    - ADR 0042's extern count was stale: `err_region.fc` adds one block,
+      making 30.
+    - Two races outside O5 that its new runtime hash exposed. Parallel
+      resource tests rewrote a shared C-compiler script while another
+      test ran it; now each renames its own copy into place. Parallel
+      `fastc` processes unpacking the same runtime file could see the
+      copy another process had just replaced, with no links left, and
+      refuse it as unsafe. `cache_paths.rs` now walks the path again
+      instead: 0 failures in 60 runs, against about 3 in 85 before.
+  - One run failed only `log_cost`, std.log's throughput comparison:
+    9.2% with an 8.9% spread. The base commit `556060a` measured 6.5%
+    with an 11.3% spread on the same machine, also inconclusive, and the
+    benchmark's generated C is identical. The next run passed.
+
+## O6 as proposed
+
+Proposed 2026-12-14, after O5. O6 is ADR 0066's owned blocks (S7): the
+first linear type, with *live at exit* as a checker rule (section 11).
+It is the manual heap. A block is allocated and freed where the program
+says, has no count, and every misuse is refused when compiling.
+
+### What RI0 and the generated C show
+
+- **Inside one function, arrays are already close to manual code.** A
+  4 KiB `[byte]` buffer filled and summed in one function compiles to
+  the following, with nothing per element but the bounds check:
+  - one allocation, plus the one-element literal `repeat` copies;
+  - one copy-on-write check, hoisted out of the loop ("nothing in the
+    loop can share it");
+  - a loop reading in place (O2);
+  - one release.
+
+  A block would save almost nothing there.
+- **Handing a buffer to a function that changes it copies it.**
+  `bench/resources/buffers.fc` runs 20 rounds. Each fills a 1 MiB
+  buffer through `stamp(buf, seed) -> [byte]`, which writes every
+  element and returns it, reads it, then does the same with a second
+  buffer. Today (GCC, canonical then auto):
+
+  | | canonical | auto |
+  |---|---|---|
+  | allocations | 200 | 200 |
+  | frees | 200 | 200 |
+  | bytes allocated | 83,892,840 | 83,892,840 |
+  | peak live bytes | 3,145,896 | 3,145,896 |
+  | array clones | 40 | 40 |
+  | retains | 120 | 40 |
+  | releases | 240 | 160 |
+
+  Every call to `stamp` clones its megabyte. The caller moves the
+  buffer at its last use (O3), but parameters are borrowed: the caller
+  still owns the reference during the call and releases it after. So
+  `mut out = buf` in the callee takes a second reference, and the first
+  write finds the buffer shared. Half the bytes allocated are those
+  clones. The peak holds three buffers: the scratch buffer stays alive
+  until `work` ends, though it is last read halfway through.
+
+  Time, informal (WSL2, `perf stat -r 5`): GCC 1.428 G instructions,
+  302.1 M cycles, 70.3 ms; Clang 1.386 G, 294.3 M, 67.9 ms.
+- **Not only blocks could remove the clone.** A parameter the caller
+  moves at its last use could be passed *owned*, with no new syntax, as
+  an optimization on O3's facts. That would remove the 40 clones for
+  arrays. It wouldn't free the scratch buffer early, give a block's
+  guarantees, or let code state where memory is returned. It is
+  recorded here as a candidate optimization, separate from O6, to be
+  proposed with its own counts.
+- **The fact O6 needs doesn't exist yet.** O1 left *live at exit* to
+  O6. The facts know each use and each last use, but not whether a
+  value is still owned and unconsumed where a path leaves a function.
+
+### Decision
+
+1. **The type and functions.** `std.memory` declares, with ADR 0062
+   slice 4's `builtin` declarations:
+   - `Block[T]`, where `T` is a plain element: an integer of any width,
+     `byte`, `float` or `bool`. Blocks of strings, arrays, records or
+     handles wait for a rule about what freeing a block frees.
+   - `memory.alloc(T, n) -> Block[T]`. The type is an argument, as in
+     `x.to(i32)`, because explicit type arguments (ADR 0058) aren't
+     implemented. The memory is zeroed. `n` must not be negative, which
+     is checked like any length. Exhausting memory is fatal, as
+     everywhere else (the resource exhaustion contract). A failing
+     `alloc` waits for limits.
+   - `memory.free(b)`, which consumes `b`.
+   - `b[i]` and `b[i] = v`, bounds-checked like arrays; `b.count()`; and
+     `for x in b` and `for i, x in b.enumerate()`, reading in place.
+   - `memory.to_array(b) -> [T]`, a copy that leaves `b` owned.
+
+   No syntax changes: the parser, `fastc fmt` and the editor grammar see
+   ordinary names and calls.
+2. **Linearity.** Every path must consume a block exactly once, by
+   `memory.free(b)`, by `return b`, by assigning it (`c = b` moves it),
+   or by passing it to a `Block[T]` parameter, which then owns it and
+   must consume it in turn. Inside a function, each `Block` binding is
+   *owned*, *consumed* or *maybe consumed* at each point. These are
+   refused when compiling, naming the binding and both lines:
+   - a path leaving the function (end, `return`, `break` out of the
+     binding's scope, `fail`, `?`) with the block owned: a leak;
+   - a use, or a second consumption, where the block is consumed or
+     maybe consumed: use after free, double free;
+   - a block declared outside a loop and consumed inside it, unless the
+     same iteration gives it a new block before the loop repeats;
+   - assigning to an owned block binding (`b = memory.alloc(…)`) without
+     consuming it first.
+3. **Borrowing a block.** A `borrow Block[T]` parameter (O2b) doesn't
+   consume: the callee may read the block, and the caller still owns
+   it. Writing elements needs ownership, so a function that changes a
+   block takes it and returns it: `b = stamp(b, seed)`. That is a move
+   each way, with no copy.
+4. **What a block can't do.** It can't be:
+   - stored in a record, tuple, optional, array or map;
+   - captured by a function value;
+   - passed to C, or printed (`print(b)` is refused; print
+     `memory.to_array(b)`);
+   - passed to a generic function's type parameter. Generic code may
+     copy a value of its type parameter, so instantiating it with a
+     block is refused.
+
+   Each of these waits for its own rule, so the guarantee doesn't weaken
+   quietly.
+5. **Regions.** Blocks come from the heap, never from a region: `alloc`
+   uses `fc_heap` explicitly. A block made inside a region may leave it
+   (O5's check treats `Block` like a value that needs no freeing), and
+   freeing it inside a region frees it.
+6. **Runtime.** `FcBlock { void *ptr; usize len; }`, passed by value: 16
+   bytes, no header, no count. `fc_block_alloc` and `fc_block_free` call
+   the heap allocator, or the leak tracker in debug builds.
+7. **Verification (section 7: "every exit path consumed the block
+   exactly once").** In debug builds each block is a tracked allocation.
+   - The tracker reports a block never freed, at exit.
+   - Freeing a block twice, or freeing something that isn't a live
+     block, panics with "ownership fact violated (compiler bug)".
+   - AddressSanitizer reports a use after free.
+8. **Analysis failure (section 4: must-consume).** A function using
+   blocks whose analysis can't finish, within budget or because of an
+   unknown, is refused, naming the reason. No program without blocks
+   changes.
+9. **`explain resources`** shows each block's allocation, its moves and
+   where it is freed or returned. For each `Block` binding, `--facts`
+   shows its state at every exit.
+
+### RI0 exit check
+
+`buffers` with blocks. `stamp` takes and returns a `Block[byte]`,
+`checksum` borrows one, and `work` frees the scratch block once it is
+read, before allocating the second. Output unchanged (5111763922):
+
+| | arrays (auto) | blocks |
+|---|---|---|
+| allocations | 200 | 40 |
+| frees | 200 | 40 |
+| bytes allocated | 83,892,840 | 41,943,040 |
+| peak live bytes | 3,145,896 | ≤ 1,052,672 (one block and 4 KiB) |
+| array clones | 40 | 0 |
+| retains and releases | 40 / 160 | 0 / 0 |
+
+Time is reported against the figures above, not set as a threshold.
+With no block in a program, its C is byte-identical to before.
+
+### Tooling, same batch
+
+- **No change needed:** the parser, `fastc fmt` and the grammar, since
+  `Block` and `memory.…` are ordinary names. The editor test checks the
+  grammar has no special case.
+- `fastc docs Block --json` and `fastc docs memory` list the functions,
+  and `symbols` shows `Block[T]` types.
+- `explain resources`, its JSON and `--facts`, as above.
+- Capabilities and `stability.md`: `owned_blocks`, experimental.
+- The agent quickstart: an Owned blocks section with accepted and
+  refused examples, and the example `examples/memory/blocks.fc`
+  (`fastc examples blocks`).
+
+### Not in O6
+
+- Blocks of anything but plain elements, and blocks in collections or
+  records.
+- Blocks passed to C (`ptr`, ADR 0042), `resize`, slices of a block,
+  `alloc_uninit` and `unsafe` (S9).
+- Writing through a borrowed block.
+- Owned parameters for arrays (the candidate above).
+- Pools (S6) and resource contracts (S8). S8 reuses O6's live-at-exit
+  fact for handles that must be closed.
+
+### Exit checks
+
+- **Error fixtures**, expectations written by hand, one per path:
+  - a leak at the end, at `return`, at `break`, at `fail` and at `?`;
+  - a leak on one branch only;
+  - use after free, and use after a move into a call;
+  - a double free;
+  - a block consumed in a loop;
+  - assigning over an owned block;
+  - a block stored in a record, an array and an optional;
+  - a block captured, passed to C, printed, and given to a generic
+    function;
+  - writing through a borrowed block;
+  - a block of `str`.
+- **Accepted fixtures:**
+  - a block freed on every branch;
+  - returned, moved, and passed to a consuming function and returned;
+  - borrowed and read;
+  - reassigned after `free`;
+  - a block per loop iteration;
+  - a block crossing a region;
+  - `to_array`;
+  - `for` and `enumerate`.
+- The same output in debug (tracker, ASan, UBSan) and release builds.
+- **Sabotage:** with the linear check switched off for research, a leaked
+  block is reported by the tracker, a double free panics, and a use
+  after free is reported by ASan, all in debug builds.
+- RI0 as above. Byte identity for programs without blocks. GCC and
   Clang, the golden tests and the full gate.
 
 ## Not decided here

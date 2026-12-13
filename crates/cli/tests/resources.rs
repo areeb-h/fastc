@@ -20,9 +20,13 @@ fn run(dir: &Path, name: &str, src: &str, metered: bool) -> (String, String) {
 fn run_with(dir: &Path, name: &str, src: &str, metered: bool, vars: &[(&str, &str)]) -> (String, String) {
     let file = dir.join(format!("{name}.fc"));
     std::fs::write(&file, src).unwrap();
+    // Tests run in parallel and may be running the script: each writes its
+    // own copy and renames it into place, which replaces it atomically.
     let cc = dir.join("metered-cc");
-    std::fs::write(&cc, "#!/bin/sh\nexec cc -DFC_RESOURCE_METRICS \"$@\"\n").unwrap();
-    Command::new("chmod").arg("+x").arg(&cc).status().unwrap();
+    let fresh = dir.join(format!("metered-cc.{name}"));
+    std::fs::write(&fresh, "#!/bin/sh\nexec cc -DFC_RESOURCE_METRICS \"$@\"\n").unwrap();
+    Command::new("chmod").arg("+x").arg(&fresh).status().unwrap();
+    std::fs::rename(&fresh, &cc).unwrap();
     let bin = dir.join(format!("{name}-{metered}"));
     let mut build = Command::new(env!("CARGO_BIN_EXE_fastc"));
     build.env_remove("FASTC_STRICT").env("FASTC_CACHE", dir.join(format!("cache-{metered}")));

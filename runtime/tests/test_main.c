@@ -862,6 +862,55 @@ static void test_string_views(void) {
     CHECK(s.live == 0 && !s.overflow);
 }
 
+/* ADR 0067 O5: a region bump-allocates in chunks from the root, returns
+ * blocks it didn't allocate to the parent, takes large blocks whole, and
+ * under a tracker gives every block its own allocation, all freed when
+ * the region is left. */
+static void test_regions(void) {
+    FcAlloc saved = fc_rt_al;
+    fc_rt_al = fc_heap;
+    char *outer = fc_alloc(fc_rt_al, 32);
+    FcRegion r;
+    fc_region_enter(&r);
+    CHECK(!r.each && fc_rt_al.ctx == &r);
+    char *a = fc_alloc(fc_rt_al, 10), *b = fc_alloc(fc_rt_al, 10);
+    CHECK(b == a + 16 && r.chunk_count == 1);
+    char *grown = fc_realloc(fc_rt_al, b, 10, 40);
+    CHECK(grown == b && grown[39] == 0);
+    memcpy(a, "abcdefghij", 10);
+    char *moved = fc_realloc(fc_rt_al, a, 10, 60);
+    CHECK(moved != a && memcmp(moved, "abcdefghij", 10) == 0);
+    fc_free(fc_rt_al, moved, 60);
+    char *big = fc_alloc(fc_rt_al, (1 << 20) / 4 + 1);
+    CHECK(r.taken_used == 1 && r.chunk_count == 1);
+    big[(1 << 20) / 4] = 1;
+    for (int i = 0; i < 300; i++) CHECK(fc_alloc(fc_rt_al, 100) != NULL);
+    CHECK(r.chunk_count > 1);
+    fc_free(fc_rt_al, outer, 32);
+    FcRegion inner;
+    fc_region_enter(&inner);
+    CHECK(inner.root.fn == fc_heap.fn && inner.parent.ctx == &r);
+    char *in = fc_alloc(fc_rt_al, 8);
+    CHECK(in != NULL);
+    fc_region_leave(&inner);
+    CHECK(fc_rt_al.ctx == &r);
+    fc_region_leave(&r);
+    CHECK(fc_rt_al.fn == fc_heap.fn);
+    FcTracker t = { .parent = fc_heap };
+    fc_rt_al = fc_tracker_alloc(&t);
+    FcRegion each;
+    fc_region_enter(&each);
+    CHECK(each.each);
+    for (int i = 0; i < 100; i++) CHECK(fc_alloc(fc_rt_al, 24) != NULL);
+    void *p = fc_alloc(fc_rt_al, 16);
+    p = fc_realloc(fc_rt_al, p, 16, 48);
+    fc_free(fc_rt_al, p, 48);
+    CHECK(t.live_count > 100);
+    fc_region_leave(&each);
+    CHECK(t.live_count == 0 && fc_tracker_report(&t));
+    fc_rt_al = saved;
+}
+
 int main(void) {
     fc_rt_init(true);
     RUN(test_periodic_dot);
@@ -894,6 +943,7 @@ int main(void) {
     RUN(test_records);
     RUN(test_sums);
     RUN(test_optionals);
+    RUN(test_regions);
     printf("%d checks, %d failures\n", checks, failures);
     if (checks == 0) printf("no checks ran\n");
     return fc_rt_finish(failures || checks == 0 ? 1 : 0);

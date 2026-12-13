@@ -168,6 +168,61 @@ void fc_val_release(const FcType *t, const void *slot) {
     }
 }
 
+void fc_val_copy_here(const FcType *t, void *dst, const void *src) {
+    switch (t->kind) {
+    case FC_T_STR: {
+        const FcStr *s = *(FcStr *const *)src;
+        *(FcStr **)dst = s ? fc_str_new(s->ptr, s->len) : NULL;
+        break;
+    }
+    case FC_T_ARR: {
+        const FcArr *a = *(FcArr *const *)src;
+        if (!a) {
+            *(FcArr **)dst = NULL;
+            break;
+        }
+        FcArr *c = fc_arr_new(a->et, a->len);
+        usize size = fc_type_size(a->et);
+        bool deep = fc_type_drops(a->et);
+        for (usize i = 0; i < a->len; i++) {
+            const char *from = (const char *)a->data + i * size;
+            char *to = (char *)c->data + i * size;
+            if (deep) fc_val_copy_here(a->et, to, from);
+            else memcpy(to, from, size);
+        }
+        c->len = a->len;
+        *(FcArr **)dst = c;
+        break;
+    }
+    case FC_T_MAP: {
+        const FcMap *m = *(FcMap *const *)src;
+        *(FcMap **)dst = m ? fc_map_copy(m) : NULL;
+        break;
+    }
+    case FC_T_HANDLE:
+        fc_panic(FC_LOC, "a handle can't be copied (this is a compiler bug)");
+    case FC_T_REC:
+    case FC_T_SUM: {
+        memcpy(dst, src, fc_type_size(t));
+        if (!t->drop) break;
+        usize n;
+        const char *name;
+        const FcField *f = fc_fields_of(t, src, &n, &name);
+        for (usize i = 0; i < n; i++)
+            fc_val_copy_here(f[i].type, (char *)dst + f[i].offset, (const char *)src + f[i].offset);
+        break;
+    }
+    default: memcpy(dst, src, fc_type_size(t)); break;
+    }
+}
+
+void fc_val_copy(const FcType *t, void *dst, const void *src, FcAlloc al) {
+    FcAlloc saved = fc_rt_al;
+    fc_rt_al = al;
+    fc_val_copy_here(t, dst, src);
+    fc_rt_al = saved;
+}
+
 /* ---------------------------------------------------------------- strings */
 
 void fc_str_free(FcStr *s) {

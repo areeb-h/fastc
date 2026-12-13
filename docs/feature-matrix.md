@@ -39,6 +39,7 @@ Initial inventory from README, principles, recent measurements and observed test
 | `without(…)`, `Encode` and `Decode` constraints given up outward, `Secret` declared with them and its compiler rules removed (experimental, ADR 0062 slice 2) | O | without.fc; err_without; err_auth |
 | `writable:` refused with 403, `decode` with `viewer:`, `no-store` and `Vary` on guarded answers, `serve` refusing cookie-guarded unsafe routes outside `same_origin()` (experimental, ADR 0061 slice 4) | O | writable.fc; err_writable; std_http.rs |
 | RC/COW and ownership transfer | D/R | aliasing, nested mutation, leaks, failure cleanup |
+| Regions: `region name { … }` freeing every value made in it when it ends, escapes refused when compiling, `.copy()` (experimental, ADR 0067 O5) | O | region.fc; err_region; regions.rs; runtime test_regions |
 | Scalar print specialization | O | integer extremes, evaluation once, output/failure ordering |
 | Semantic optimization and SIMD | R | independent oracle, portable fallback, failure equivalence |
 | Managed frames and concurrency | R | races, cancellation, join, cleanup, bounded resources |

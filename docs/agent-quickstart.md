@@ -492,7 +492,7 @@ Generated programs can have side effects; inspect source before running.
 Run `fastc examples` to list names. Run `fastc examples expense-report` to print source, or redirect it into a new file and check it. Examples are embedded from the repository at build time.
 
 ## Semantic inspection (experimental)
-Use `fastc symbols app.fc --json` for checked declarations, or append `--locals` for inferred local types, mutability and binding kinds. Standalone valid files only. Local IDs are function-local HIR indices, not stable across edits; the output is not a lexical scope map and may include compiler-generated bindings. On failure use `fastc check app.fc --json-v1` for structured diagnostics.
+Use `fastc symbols app.fc --json` for checked declarations, or append `--locals` for inferred local types, mutability, binding kinds and `"region"`, the innermost region a local is declared in, or `null`. Standalone valid files only. Local IDs are function-local HIR indices, not stable across edits; the output is not a lexical scope map and may include compiler-generated bindings. On failure use `fastc check app.fc --json-v1` for structured diagnostics.
 
 Symbol responses now include a status and, for checked source, a revision of the exact UTF-8 bytes read. The revision uses FNV-1a 64 plus byte length, a non-cryptographic change detector only. Never use it as proof of identity or permission to apply edits. Source errors include structured diagnostics; invocation and I/O failures include error_code. Exit codes match check JSON v1.
 
@@ -529,6 +529,13 @@ Borrowed parameters (ADR 0067 O2b, experimental, `fastc examples borrow`):
 - Refused positions: a record field, a function type (`fn(borrow T)`), a C parameter, an interface's function, and a type that is copied (`borrow int`, a record of scalars).
 - `fastc symbols --json` gives each parameter `"borrow": true|false`; `fastc explain resources` and `--facts` print `param xs: read (borrow)`, and `--json` adds `"borrow"` to each parameter.
 
+Regions (ADR 0067 O5, experimental, `fastc examples region`):
+- `region name { … }` is a statement: every value made while it runs, in the block or in the functions it calls, comes from the region's memory and is freed at once when the block ends by any path (end, `return`, `break`, `continue`, a caught failure). Counts are still kept, because copy-on-write needs them; what goes away is the allocator call and the free for each value. `region` is a keyword only followed by a name and `{`; it stays an ordinary name elsewhere.
+- Values that need no freeing (`int`, `float`, `bool`, records of scalars) leave freely. `value.copy()` is the way to take anything else out: a deep copy, made outside the region the binding it is stored in is older than. `.copy()` works anywhere, and is refused on handles, function values and opaque C types (`a Db can't be copied: it holds a handle`).
+- Refused, at the region's name with the line: changing a binding declared before the region whose type needs freeing (`x = …`, `x += …`, `x.f = …`, `x[i] = …`, `x.push(…)`, `x.pop()` …) unless the value is exactly `….copy()`; `return v` of such a value (write `return v.copy()`); `fail`, or `?` passing on, an error that needs freeing; passing such a value to C, to a function value, or to a function that keeps it; and any call that may suspend. Example: `` `longest` is older than region `step` and is changed at line 20: its new value would be freed with the region ``.
+- Debug builds give each value in a region its own block, freed when the region ends, so AddressSanitizer reports a use after the region.
+- `fastc explain resources` prints a `region` line where each region starts and a `copy` line for each `.copy()`, saying where the copy is made; the summary counts both.
+
 ## Built-in API discovery (experimental)
 Use `fastc docs map --json` for method names and `fastc docs map --json --signatures` for concrete signatures on a `{str: int}` map. The latter derives types from the checker's shared map signature resolver and has checker regression fixtures. Other receivers have partial signature coverage.
 
@@ -558,7 +565,7 @@ Check each edited entry point with `fastc check FILE --json-v1` before running
 its tests. Do not fetch dependencies or execute side-effecting programs without
 permission. For memory-sensitive code compare resource reports with canonical
 lowering; O2 removes proven-safe array snapshots, O3 proven-safe retains at a last use, RI1 the temporary arrays of proven-safe pipelines ending in a reduction, and O4 the new array of a `map` or `filter` that replaces a dead, unshared array, not arbitrary allocations.
-`borrow` parameters are experimental (ADR 0067 O2b); regions and manual blocks remain future work.
+`borrow` parameters (ADR 0067 O2b) and `region` blocks (O5) are experimental; manual blocks remain future work.
 
 ## Experimental: declarative views
 

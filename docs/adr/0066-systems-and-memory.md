@@ -3,8 +3,11 @@
 - **Status:** Direction accepted 2026-12-13: the shared ownership
   analysis, the strategies of section 2 and the order of slices. S1
   (RI0) is implemented, ADR 0067's O1 gives the first, observational
-  `explain resources`, and S2's `borrow` is implemented as ADR 0067's
-  O2b (experimental); nothing else here is. Each slice's details and syntax are accepted in
+  `explain resources`, S2's `borrow` is implemented as ADR 0067's
+  O2b (experimental), and S5's regions as its O5 (experimental, with
+  reference counts kept: O5 revises section 5's "none of them is
+  reference-counted" and its exit check to "counts unchanged"); nothing
+  else here is. Each slice's details and syntax are accepted in
   its own revision of this ADR, with RI0's measurements (ADR 0059),
   before its code.
 - **Date:** 2026-12-13
@@ -253,7 +256,7 @@ that regions, pools, blocks and layouts can't express it.
 | S2 | Borrowing inferred, then `borrow` checked; `explain resources` (its first form, observational, landed with ADR 0067's O1 on 2026-12-13). Inferred borrowing for loops landed as ADR 0067's O2; `borrow` landed as O2b on 2026-12-14 (experimental) | S0, S1 |
 | S3 | `layout(c)`, `layout(packed)`, `align`, byte-order reads, `explain layout` | none: independent of S0 |
 | S4 | Read-only `memory.map` | ADR 0042 handles |
-| S5 | Regions | S0's escape facts |
+| S5 | Regions. Landed as ADR 0067's O5 on 2026-12-14 (experimental), counts kept, no `limit:` yet | S0's escape facts |
 | S6 | Pools | generics (ADR 0058) |
 | S7 | Linear owned blocks | S0; a checker change |
 | S8 | Resource contracts | S1, S2 and the facts S5 to S7 add |

@@ -25,6 +25,9 @@ O2's snapshot elimination, O3's moves at the last use, RI1's pipelines run
 as one loop and O4's reuse in place are automatic, not move, fusion or reuse
 annotations. The experimental `name: borrow T` parameter (O2b) only asks the
 checker to prove a function reads the parameter; it changes no code.
+The experimental `region name { … }` statement (O5) frees every value
+made inside it when it ends; the checker refuses values escaping it,
+and `.copy()` takes one out.
 Keep dependencies offline unless fetching is authorized. Inspect examples
 before executing them; validate behavior, not only successful parsing.
 For each public capability change, update the embedded guide and relevant

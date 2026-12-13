@@ -103,6 +103,7 @@ impl Gen<'_> {
             for (_, b) in self.borrows.iter().rev().filter(|(d, _)| *d == i) {
                 lines.extend(["#ifdef FC_DEBUG".to_string(), format!("fc_borrow_end(&{b});"), "#endif".to_string()]);
             }
+            lines.extend(self.leaves(i));
         }
         for l in lines {
             self.line(l);

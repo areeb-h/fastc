@@ -181,6 +181,9 @@ pub fn map_signature(name: &str, k: &Ty, v: &Ty) -> Option<(Option<Ty>, Ty, bool
     if name == "remove" {
         return Some((Some(k.clone()), Ty::Opt(Box::new(v.clone())), true));
     }
+    if name == "copy" {
+        return Some((None, Ty::Map(Box::new(k.clone()), Box::new(v.clone())), false));
+    }
     let (_, takes_key, result) = map_read_signature(name, k, v)?;
     Some((takes_key.then(|| k.clone()), result, false))
 }

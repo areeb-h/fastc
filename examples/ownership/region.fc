@@ -1,0 +1,32 @@
+# Regions (ADR 0067, O5; experimental). Every value made inside `region
+# name { … }`, there or in the functions it calls, comes from the region's
+# memory, all freed at once when the block ends. Only values that need no
+# freeing, like counts, leave it; `.copy()` takes a value out explicitly.
+fn summarize(line: str) -> int {
+    region parse {
+        fields = line.split(",").map(f => f.trim().upper())
+        return fields.join("|").count()
+    }
+}
+
+fn main() {
+    mut total = 0
+    mut longest: [str] = []
+    for line in ["a, b, c", "north, south", "x"] {
+        region step {
+            words = line.split(", ")
+            total += summarize(line)
+            if words.count() > longest.count() {
+                longest = words.copy()
+            }
+        }
+    }
+    print(total, longest)
+}
+
+# Refused: `longest` is older than the region, and the array assigned to it
+# would be freed with the region. Assign a copy instead.
+#
+#     region step {
+#         longest = line.split(", ")
+#     }

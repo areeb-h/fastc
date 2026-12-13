@@ -231,6 +231,9 @@ impl Checker<'_> {
         if rty.is_integer() && matches!(name, "to" | "wrap") {
             return self.int_convert(r, name, args, span);
         }
+        if name == "copy" && ufcs.is_none() {
+            return self.copy_method(cx, r, args, span);
+        }
         if let (Ty::Array(_), "push" | "pop" | "append") | (Ty::Str, "push") | (Ty::Map(..), "remove") = (&rty, name) {
             let what = match rty {
                 Ty::Str => "string",
@@ -412,7 +415,18 @@ impl Checker<'_> {
     }
 }
 
+/// The methods a receiver has. `copy` (ADR 0067 O5) is checked on its
+/// own, before the receiver's methods, so it is listed for discovery.
 pub fn methods_of(t: &Ty) -> Vec<&'static str> {
+    let mut methods = receiver_methods(t);
+    if matches!(t, Ty::Array(_) | Ty::Map(..) | Ty::Str) {
+        methods.push("copy");
+        methods.sort_unstable();
+    }
+    methods
+}
+
+fn receiver_methods(t: &Ty) -> Vec<&'static str> {
     match t {
         Ty::Array(e) if **e == Ty::Int || **e == Ty::Float => vec!["all", "any", "append", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "repeat", "sort_by", "sum", "take"],
         Ty::Array(e) if **e == Ty::Fixed(Fixed::Byte) => vec!["all", "any", "append", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "repeat", "sort_by", "take", "to_str"],

@@ -37,6 +37,7 @@ check "$base/ownership/moves.fc" $'[0, 10, 20]\nitem0 0\nitem1 1\n2 1\n["shared"
 check "$base/ownership/chains.fc" '38 2 2 100'
 check "$base/ownership/reuse.fc" $'[7.5, 15.0, 30.0] [3, 4, 5]\n[1, 2, 3] [10, 20, 30]'
 check "$base/ownership/borrow.fc" '20 900'
+check "$base/ownership/region.fc" '17 ["a", "b", "c"]'
 check "$base/applications/expense_report.fc" $'food 40\ntravel 40'
 check "$base/basics/tuples.fc" '2 8'
 check "$base/basics/control_flow.fc" 'ok'
