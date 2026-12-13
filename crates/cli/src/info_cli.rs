@@ -66,10 +66,37 @@ fn topic_catalog() -> Result<String, i32> {
     ])), 262144, 16384).map_err(|_| 3)
 }
 
+// A context packet is all-or-nothing: never silently truncate syntax examples.
+fn context_packet(budget: usize, names: &[String]) -> Result<String, i32> {
+    if !(128..=262144).contains(&budget) || names.is_empty() || names.len() > TOPICS.len() {
+        return Err(2);
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut sections = Vec::new();
+    for name in names {
+        if !seen.insert(name.as_str()) { return Err(2); }
+        let section = agent_topic(name).ok_or(2)?;
+        sections.push(Json::Object(BTreeMap::from([
+            ("id".into(), Json::String(name.clone())),
+            ("text".into(), Json::String(format!("## {section}"))),
+        ])));
+    }
+    encode(&Json::Object(BTreeMap::from([
+        ("schema".into(), Json::String("fastc.agent.context.v1".into())),
+        ("sections".into(), Json::Array(sections)),
+    ])), budget - 1, 16384).map_err(|_| 2)
+}
+
 pub(super) fn cmd_agent(args: &[String]) -> i32 {
     match args {
         [] => { print!("{AGENT_GUIDE}"); 0 }
-        [flag] if flag == "--help" => { println!("usage: fastc agent [topics [--json] | topic NAME | query SECTION [KEY]]"); 0 }
+        [flag] if flag == "--help" => { println!("usage: fastc agent [topics [--json] | topic NAME | query SECTION [KEY] | context BYTES TOPIC...]"); 0 }
+        [command, budget, names @ ..] if command == "context" => {
+            match budget.parse::<usize>().ok().and_then(|n| context_packet(n, names).ok()) {
+                Some(json) => { println!("{json}"); 0 }
+                None => { eprintln!("error: invalid context request or byte budget exceeded"); 2 }
+            }
+        },
         [command, name, key] if command == "query" => match capability_query(name, Some(key)) {
             Ok(json) => { println!("{json}"); 0 }
             Err(code) => { eprintln!("error: unavailable capability entry"); code }
@@ -90,7 +117,7 @@ pub(super) fn cmd_agent(args: &[String]) -> i32 {
             Some(section) => { println!("## {section}"); 0 }
             None => { eprintln!("error: unknown agent topic"); 2 }
         },
-        _ => { eprintln!("error: expected fastc agent [topics [--json] | topic NAME | query SECTION [KEY]]"); 2 }
+        _ => { eprintln!("error: expected fastc agent [topics [--json] | topic NAME | query SECTION [KEY] | context BYTES TOPIC...]"); 2 }
     }
 }
 
@@ -174,4 +201,21 @@ fn topic_catalog_matches_embedded_sections() {
         assert_eq!(entry.remove("section_bytes"), Some(Json::Number(agent_topic(id).unwrap().len().to_string())));
     }
     assert_eq!(output, topic_catalog().unwrap());
+}
+
+#[test]
+fn context_packet_is_exact_and_budgeted() {
+    let names = vec!["workflow".into(), "resources".into()];
+    let output = context_packet(262144, &names).unwrap();
+    assert_eq!(context_packet(output.len() + 1, &names).unwrap(), output);
+    assert_eq!(context_packet(output.len(), &names), Err(2));
+    assert_eq!(context_packet(262144, &["workflow".into(), "workflow".into()]), Err(2));
+    assert_eq!(context_packet(262144, &["../secret".into()]), Err(2));
+    assert_eq!(context_packet(262144, &[]), Err(2));
+    let Json::Object(mut response) = decode(&output, 262144, 16384).unwrap() else { panic!("packet object") };
+    let Json::Array(sections) = response.remove("sections").unwrap() else { panic!("sections array") };
+    for (section, name) in sections.into_iter().zip(names.iter()) {
+        let Json::Object(mut entry) = section else { panic!("section object") };
+        assert_eq!(entry.remove("text"), Some(Json::String(format!("## {}", agent_topic(name).unwrap()))));
+    }
 }
