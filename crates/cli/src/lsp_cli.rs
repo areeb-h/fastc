@@ -66,7 +66,7 @@ mod tests {
         assert_eq!(serve(&mut input.as_slice(), &mut output).unwrap(), 0);
         let mut output = output.as_slice();
         for expected in [
-            r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{"textDocumentSync":{"openClose":true,"change":2}}}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{"completionProvider":{},"textDocumentSync":{"openClose":true,"change":2}}}}"#,
             r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}"#,
             r#"{"jsonrpc":"2.0","id":2,"result":null}"#,
         ] {
