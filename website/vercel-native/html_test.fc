@@ -1,6 +1,13 @@
-import std.html.{text, render, fragment, h1, p, div, page, local_url, link, image, container}
+import std.html.{text, render, fragment, h1, p, div, page, local_url, link, image, container, Html, header, footer, nav, article, unordered_list}
+
+fn card(title: str, children: [Html]) -> Html {
+    article([h1(title), fragment(children)])
+}
 
 fn main() {
+    assert render(card("<title>", [p("Body")])) == "<article><h1>&lt;title&gt;</h1><p>Body</p></article>"
+    assert render(unordered_list([[text("a")], [text("<b>")]])) == "<ul><li>a</li><li>&lt;b&gt;</li></ul>"
+    assert render(fragment([header([nav([text("Home")])]), footer([text("Fastc")])])) == "<header><nav>Home</nav></header><footer>Fastc</footer>"
     assert render(text("<&>")) == "&lt;&amp;&gt;"
     assert render(text("\"'")) == "&quot;&#39;"
     assert render(text("é العربية")) == "é العربية"
