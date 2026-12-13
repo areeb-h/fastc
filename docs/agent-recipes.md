@@ -28,3 +28,23 @@ transactional isolation. Add validation before applying a movement in a real app
 For backend composition, consult the existing checked HTTP, SQLite, authorization
 and logging examples and query the compiler's API signatures. Do not invent
 transaction, TLS or distributed APIs from roadmap entries.
+
+## Advanced reference recipes
+
+These are extracted from the existing agent reference; the standalone copies
+still require local validation. HTTP examples use in-process request handling,
+not a listening socket. Credentials are demonstration values only.
+
+| Name | Expected behavior |
+|---|---|
+| typed_routes | Statuses 200, 404, 200 |
+| authorization | Statuses 401, 401, 200; demo token only |
+| credentials | Password verification true, signed value user:1 |
+| json_roundtrip | Typed record encoding and defaults on decode |
+| api_views | Only id, email and createdAt appear in JSON |
+| generic_interfaces | Areas 3.0 and 13.0 |
+| expense_report | food 40; travel 40 |
+| pipelines | 24 |
+
+Use `fastc agent recipes --json` for names and source byte sizes, then
+`fastc agent recipe NAME` for source. The catalog does not certify execution.
