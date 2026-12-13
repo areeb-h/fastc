@@ -1,0 +1,30 @@
+import std.json.{encode, decode}
+
+type Input(method: str, path: str)
+type Output(status: int, content_type: str, body: str)
+
+extern "stdio.h" {
+    fn getchar() -> c_int
+}
+
+fn dispatch(r: Input) -> Output {
+    if r.method != "GET" {
+        return Output(status: 405, content_type: "text/plain", body: "Method not allowed")
+    }
+    if r.path == "/api/app" {
+        return Output(status: 200, content_type: "text/html; charset=utf-8", body: "<!doctype html><html lang=\"en\"><title>Fastc native</title><h1>Rendered by Fastc</h1><p>Native application running on Vercel.</p></html>")
+    }
+    Output(status: 404, content_type: "text/plain", body: "Not found")
+}
+
+fn main() {
+    mut bytes: [byte] = []
+    while bytes.count() < 4096 {
+        c = getchar()
+        if c < 0 then break
+        bytes.push(c.to(byte))
+    }
+    raw = bytes.to_str() catch ""
+    r: Input = decode(raw) catch Input(method: "", path: "")
+    print(encode(dispatch(r)))
+}
