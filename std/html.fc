@@ -1,4 +1,6 @@
 # Experimental safe HTML fragments. No public raw markup constructor.
+import std.io.{read_stdin_text}
+
 export type Html(markup: str) opaque
 
 export fn text(value: str) -> Html {
@@ -460,6 +462,69 @@ export fn ui_state(b: UiBuilder, name: str, value: str, hidden: bool) -> UiBuild
     state.push((61).to(byte))
     state.append(ui_encode(value))
     UiBuilder(out: out, stack: b.stack, state: state)
+}
+
+# Opens a client view's root (ADR 0068): it names the view and carries,
+# as a query string, the parameters the browser renders it with. They are
+# written into the page in the open, so the compiler allows only plain
+# int, bool and str parameters there.
+export fn ui_local_open(b: UiBuilder, view: str, params: [str]) -> UiBuilder {
+    if not ui_view_name_allowed(view) { panic("UI view name rejected") }
+    if params.count() % 2 != 0 { panic("UI parameter list invariant") }
+    mut q: [byte] = []
+    mut i = 0
+    while i < params.count() {
+        if q.count() > 0 { q.push((38).to(byte)) }
+        q.append(ui_encode(params[i]))
+        q.push((61).to(byte))
+        q.append(ui_encode(params[i + 1]))
+        i += 2
+    }
+    query = q.to_str() catch panic("UI parameter encoding invariant")
+    attrs = [UiAttr(name: "data-fc-client", value: view, present: true), UiAttr(name: "data-fc-params", value: query, present: true)]
+    ui_open(b, "div", attrs)
+}
+
+# Records a client view's state variable in its root, unless a field that
+# is always rendered already holds it. It stays out of the page's state
+# form and URL: the browser reads it back when the view's next event runs.
+export fn ui_local_state(b: UiBuilder, name: str, value: str, hidden: bool) -> UiBuilder {
+    if not hidden { return b }
+    mut out = b.out
+    out.append("<input type=\"hidden\" data-fc-field=\"".bytes())
+    out.append(ui_escape(name).bytes())
+    out.append("\" value=\"".bytes())
+    out.append(ui_escape(value).bytes())
+    out.append("\">".bytes())
+    UiBuilder(out: out, stack: b.stack, state: b.state)
+}
+
+# The browser build's input: a client view's name, a newline, then the
+# view's local request (its parameters, state and event) as a query.
+export fn ui_client_input() -> str = read_stdin_text(65536) catch panic("the browser sent an invalid request")
+
+export fn ui_client_view(input: str) -> str = input.split("\n")[0]
+
+export fn ui_client_query(input: str) -> str {
+    parts = input.split("\n")
+    if parts.count() != 2 { panic("the browser sent an invalid request") }
+    parts[1]
+}
+
+# A client view's parameter, as its root wrote it. The browser sends it
+# back unchanged, so a missing or malformed value is an error.
+export fn ui_param_str(r: UiRequest, key: str) -> str {
+    i = ui_lookup(r, key)
+    if i < 0 { panic("a client view parameter is missing") }
+    r.values[i]
+}
+
+export fn ui_param_int(r: UiRequest, key: str) -> int = ui_param_str(r, key).to_int() catch panic("a client view parameter is not an int")
+
+export fn ui_param_bool(r: UiRequest, key: str) -> bool {
+    v = ui_param_str(r, key)
+    if v != "true" and v != "false" { panic("a client view parameter is not a bool") }
+    v == "true"
 }
 
 # The state of every interactive view in a rendering, as a query string.

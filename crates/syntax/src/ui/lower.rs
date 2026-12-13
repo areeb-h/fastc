@@ -7,6 +7,12 @@
 //! handler the request names, computes its derived values and renders,
 //! writing its state as hidden fields of the page's state form, which
 //! carries it to the next request.
+//!
+//! A client view is lowered the same way, except that its state and event
+//! come from its local request (empty on the server; in the browser, the
+//! fields its root holds) and its markup marks a local root: buttons name
+//! events without submitting anything, and fields stay out of the page's
+//! state form and URL.
 
 use std::collections::BTreeSet;
 
@@ -90,8 +96,12 @@ impl Lower {
                 let span = el.span;
                 let attr = |n: &str, value: Expr| html("ui_attr", vec![lit(n, span), value], span);
                 let mut attrs: Vec<Expr> = el.attrs.iter().map(attr_call).collect();
-                // Buttons and fields belong to the page's state form.
-                if let Some(h) = el.handler {
+                // Buttons and fields belong to the page's state form, or in
+                // a client view to the view's local root.
+                if let (Some(h), true) = (el.handler, v.client()) {
+                    attrs.push(attr("type", lit("button", span)));
+                    attrs.push(attr("data-fc-event", lit(&v.event_value(h), span)));
+                } else if let Some(h) = el.handler {
                     attrs.push(attr("type", lit("submit", span)));
                     attrs.push(attr("form", lit(STATE_FORM, span)));
                     attrs.push(attr("name", lit("fc-event", span)));
@@ -99,7 +109,11 @@ impl Lower {
                     attrs.push(html("ui_return_to", vec![lit(&v.name, span)], span));
                 }
                 let bind = el.bind.map(|i| &v.binds[i]);
-                if let Some(bd) = bind {
+                if let (Some(bd), true) = (bind, v.client()) {
+                    // The page reads a local field's live value (`checked`
+                    // for a checkbox) when the next event runs.
+                    attrs.push(attr("data-fc-field", lit(&v.field(&bd.state), span)));
+                } else if let Some(bd) = bind {
                     let field = v.field(&bd.state);
                     attrs.push(attr("form", lit(STATE_FORM, span)));
                     attrs.push(attr("name", lit(&field, span)));
@@ -232,7 +246,7 @@ fn handler_call(v: &ViewIr, h: &HandlerIr) -> Vec<Stmt> {
     let shape = handler_shape(v, h);
     let mut args: Vec<Arg> = shape.params.iter().map(|p| Arg { label: None, spread: false, value: name(&p.name, span) }).collect();
     args.extend(shape.states.iter().map(|s| Arg { label: None, spread: false, value: name(&s.name, span) }));
-    let call = expr(ExprKind::Call { name: handler_function(&v.name, h.id), name_span: span, args }, span);
+    let call = expr(ExprKind::Call { name: v.handler_function(h.id), name_span: span, args }, span);
     let assign = |target: &str, value: Expr| stmt(StmtKind::Assign { target: name(target, span), op: None, value }, span);
     match shape.written.as_slice() {
         [] => vec![stmt(StmtKind::Expr(call), span)],
@@ -287,7 +301,7 @@ pub fn lower_handlers(v: &ViewIr) -> Vec<FnDecl> {
             FnDecl {
                 synchronous: false,
                 asynchronous: false,
-                name: handler_function(&v.name, h.id),
+                name: v.handler_function(h.id),
                 name_span: h.span,
                 generics: Vec::new(),
                 params,
@@ -309,11 +323,30 @@ fn state_decoder(kind: Kind) -> &'static str {
     }
 }
 
-pub fn lower_view(v: &ViewIr) -> FnDecl {
+fn function(name: String, name_span: Span, params: Vec<Param>, body: Vec<Stmt>, span: Span) -> FnDecl {
+    FnDecl {
+        synchronous: false,
+        asynchronous: false,
+        name,
+        name_span,
+        generics: Vec::new(),
+        params,
+        ret: Some(TypeExpr::Name("html.View".into(), name_span)),
+        fails: None,
+        body: FnBody::Block(Block { stmts: body, span }),
+        builtin: None,
+        span,
+    }
+}
+
+/// The view's functions: one, or for a client view its body function and
+/// the function of the view's name that calls it with an empty local
+/// request, as the server's first rendering does.
+pub fn lower_view(v: &ViewIr) -> Vec<FnDecl> {
     let span = v.span;
     let mut l = Lower { next: 0 };
     let mut body = Vec::new();
-    let request = || name(REQUEST_PARAM, span);
+    let request = || name(v.request_param(), span);
     for s in &v.states {
         let ty = TypeExpr::Name(s.kind.name().into(), s.span);
         let value = html(state_decoder(s.kind), vec![request(), lit(&v.field(&s.name), s.span), s.init.clone()], s.span);
@@ -352,11 +385,18 @@ pub fn lower_view(v: &ViewIr) -> FnDecl {
     }
     let b = format!("{RESERVED_PREFIX}b");
     body.push(stmt(StmtKind::Let { name: b.clone(), name_span: span, mutable: true, ty: None, value: html("ui_builder", vec![], span) }, span));
-    if v.interactive() {
+    if v.client() {
+        // The root carries the parameters the browser renders it with.
+        let pairs = v.params.iter().flat_map(|p| [lit(&p.name, p.span), shown(name(&p.name, p.span))]).collect();
+        body.push(set(&b, html("ui_local_open", vec![name(&b, span), lit(&v.name, span), expr(ExprKind::Array(pairs), span)], span), span));
+    } else if v.interactive() {
         body.push(set(&b, html("ui_view_open", vec![name(&b, span), lit(&v.name, span)], span), span));
+    }
+    if v.interactive() {
+        let record = if v.client() { "ui_local_state" } else { "ui_state" };
         for s in &v.states {
             let hidden = expr(ExprKind::Bool(!s.always_rendered), s.span);
-            body.push(set(&b, html("ui_state", vec![name(&b, span), lit(&v.field(&s.name), s.span), shown(name(&s.name, s.span)), hidden], s.span), s.span));
+            body.push(set(&b, html(record, vec![name(&b, span), lit(&v.field(&s.name), s.span), shown(name(&s.name, s.span)), hidden], s.span), s.span));
         }
     }
     l.nodes(v, &v.body, &b, &mut body);
@@ -365,21 +405,23 @@ pub fn lower_view(v: &ViewIr) -> FnDecl {
     }
     body.push(stmt(StmtKind::Expr(html("ui_finish", vec![name(&b, span)], span)), span));
     let mut params: Vec<Param> = v.params.iter().map(|p| Param { name: p.name.clone(), span: p.span, ty: view_type(&p.ty), default: p.default.clone(), borrow: p.borrow }).collect();
+    let request_ty = TypeExpr::Name("html.UiRequest".into(), v.name_span);
+    let empty_request = html("ui_request", vec![lit("", v.name_span)], v.name_span);
     if v.request {
-        let default = html("ui_request", vec![lit("", v.name_span)], v.name_span);
-        params.push(Param { name: REQUEST_PARAM.into(), span: v.name_span, ty: TypeExpr::Name("html.UiRequest".into(), v.name_span), default: Some(default), borrow: None });
+        params.push(Param { name: REQUEST_PARAM.into(), span: v.name_span, ty: request_ty.clone(), default: Some(empty_request.clone()), borrow: None });
     }
-    FnDecl {
-        synchronous: false,
-        asynchronous: false,
-        name: v.name.clone(),
-        name_span: v.name_span,
-        generics: Vec::new(),
-        params,
-        ret: Some(TypeExpr::Name("html.View".into(), v.name_span)),
-        fails: None,
-        body: FnBody::Block(Block { stmts: body, span }),
-        builtin: None,
-        span,
+    if !v.client() {
+        return vec![function(v.name.clone(), v.name_span, params, body, span)];
     }
+    let inner = format!("{CLIENT_PREFIX}{}", v.name);
+    let mut inner_params: Vec<Param> = params.iter().map(|p| Param { default: None, ..p.clone() }).collect();
+    inner_params.push(Param { name: LOCAL_PARAM.into(), span: v.name_span, ty: request_ty.clone(), default: None, borrow: None });
+    let mut args: Vec<Arg> = params.iter().map(|p| Arg { label: None, spread: false, value: name(&p.name, v.name_span) }).collect();
+    args.push(Arg { label: None, spread: false, value: name(LOCAL_PARAM, v.name_span) });
+    let call = expr(ExprKind::Call { name: inner.clone(), name_span: v.name_span, args }, v.name_span);
+    params.push(Param { name: LOCAL_PARAM.into(), span: v.name_span, ty: request_ty, default: Some(empty_request), borrow: None });
+    vec![
+        function(inner, v.name_span, inner_params, body, span),
+        function(v.name.clone(), v.name_span, params, vec![stmt(StmtKind::Expr(call), span)], span),
+    ]
 }

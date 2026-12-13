@@ -21,7 +21,8 @@ use crate::module_path::ModulePath;
 pub fn analyze(prog: &Program, diags: &mut Vec<Diagnostic>) -> ir::Module {
     // Functions lowered from these views carry the view's span; they are
     // not clashes when a parsed program is analyzed again.
-    let lowered = |f: &crate::ast::FnDecl| f.name.starts_with(ir::HANDLER_PREFIX) || prog.views.iter().any(|v| v.name == f.name && v.span == f.span);
+    let generated = [ir::HANDLER_PREFIX, ir::CLIENT_PREFIX, ir::LOCAL_HANDLER_PREFIX];
+    let lowered = |f: &crate::ast::FnDecl| generated.iter().any(|p| f.name.starts_with(p)) || prog.views.iter().any(|v| v.name == f.name && v.span == f.span);
     let taken: BTreeSet<String> = prog.fns.iter().filter(|f| !lowered(f)).map(|f| f.name.clone()).chain(prog.types.iter().map(|t| t.name.clone())).collect();
     let module = ir::resolve(&prog.views, &taken, diags);
     module
@@ -41,7 +42,7 @@ pub(crate) fn expand(prog: &mut Program, modules: &mut ModuleDeclarations, diags
         return;
     }
     for v in &module.views {
-        prog.fns.push(lower::lower_view(v));
+        prog.fns.extend(lower::lower_view(v));
         prog.fns.extend(lower::lower_handlers(v));
     }
     let imported = modules.imports.iter().any(|i| i.path.qualified() == "std.html" && i.selection == ImportSelection::Module);

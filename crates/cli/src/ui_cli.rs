@@ -12,9 +12,15 @@ use fastc_syntax::SourceFile;
 
 const USAGE: &str = "usage:
   fastc ui facts FILE [--view NAME] [--select a,b,…]
-  fastc ui client FILE [-o OUT.js]
+  fastc ui client FILE [-o OUT.js] [--wasm-url /PATH.wasm]
+  fastc ui wasm FILE -o OUT.wasm
   fastc ui classes FILE [-o OUT.txt]
   fastc ui assets --out-dir DIR --url-prefix /PREFIX/ --module OUT.fc [--client FILE] [--css FILE]…
+
+`wasm` and `assets` build a file's client views for the browser with a C
+compiler and linker for wasm32: FASTC_WASM_CC (default `clang
+--target=wasm32`; a compiler named here must target wasm32 itself) and
+FASTC_WASM_LD (default `wasm-ld`).
 
 facts sections: params, state, derived, events, fields, dependencies, styles, effects, boundary";
 
@@ -22,6 +28,7 @@ pub(super) fn run(args: &[String]) -> i32 {
     match args.first().map(String::as_str) {
         Some("facts") => facts(&args[1..]),
         Some("client") => single_output(&args[1..], Output::Client),
+        Some("wasm") => wasm(&args[1..]),
         Some("classes") => single_output(&args[1..], Output::Classes),
         Some("assets") => assets(&args[1..]),
         Some("--help") | Some("help") => {
@@ -117,12 +124,17 @@ enum Output {
 fn single_output(args: &[String], what: Output) -> i32 {
     let mut file = None;
     let mut out = None;
+    let mut wasm_url = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "-o" => match it.next() {
                 Some(o) => out = Some(o.clone()),
                 None => return usage("-o needs a path"),
+            },
+            "--wasm-url" if matches!(what, Output::Client) => match it.next() {
+                Some(u) if valid_asset_url(u) => wasm_url = Some(u.clone()),
+                _ => return usage("--wasm-url needs a local path such as /assets/app.wasm"),
             },
             o if o.starts_with('-') => return usage(&format!("unknown option `{o}`")),
             f if file.is_none() => file = Some(f.to_owned()),
@@ -136,13 +148,19 @@ fn single_output(args: &[String], what: Output) -> i32 {
     };
     let text = match what {
         Output::Classes => ui::facts::class_inventory(&module),
-        Output::Client => match ui::client::javascript(&module) {
-            Some(js) => js,
-            None => {
-                eprintln!("note: no view is interactive; no enhancement script generated");
-                String::new()
+        Output::Client => {
+            if module.views.iter().any(|v| v.client()) && wasm_url.is_none() {
+                eprintln!("error: {file} has client views; give the URL their WebAssembly build is served at with --wasm-url");
+                return 1;
             }
-        },
+            match ui::client::javascript(&module, wasm_url.as_deref()) {
+                Some(js) => js,
+                None => {
+                    eprintln!("note: no view is interactive; no enhancement script generated");
+                    String::new()
+                }
+            }
+        }
     };
     write_or_print(out.as_deref(), text.as_bytes())
 }
@@ -188,6 +206,12 @@ fn valid_prefix(p: &str) -> bool {
     p.starts_with('/') && p.ends_with('/') && !p.starts_with("//") && p.len() <= 128
         && p.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.'))
         && !p.contains("..")
+}
+
+/// A local asset URL: `/` then safe path segments.
+fn valid_asset_url(u: &str) -> bool {
+    u.starts_with('/') && !u.starts_with("//") && u.len() <= 256 && !u.contains("..")
+        && u.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.'))
 }
 
 /// File stems used in asset names: ASCII letters, digits, `-` and `_`.
@@ -259,7 +283,21 @@ fn assets(args: &[String]) -> i32 {
             Ok(x) => x,
             Err(code) => return code,
         };
-        if let Some(js) = ui::client::javascript(&module) {
+        // Client views run in the browser from a WebAssembly build of the
+        // same program; the script loads it from its content-hashed URL.
+        let mut wasm_url = None;
+        if module.views.iter().any(|v| v.client()) {
+            let bytes = match build_wasm(file) {
+                Ok(b) => b,
+                Err(code) => return code,
+            };
+            let name = format!("fastc-ui.{}.wasm", content_hash(&bytes));
+            let url = format!("{prefix}{name}");
+            entries.push(("wasm".into(), file.clone(), url.clone()));
+            files.push((name, bytes));
+            wasm_url = Some(url);
+        }
+        if let Some(js) = ui::client::javascript(&module, wasm_url.as_deref()) {
             let bytes = js.into_bytes();
             let name = format!("fastc-ui.{}.js", content_hash(&bytes));
             entries.push(("script".into(), file.clone(), format!("{prefix}{name}")));
@@ -295,6 +333,171 @@ fn assets(args: &[String]) -> i32 {
         println!("{url}");
     }
     0
+}
+
+/// The freestanding C library the browser build links instead of a
+/// system libc (runtime/wasm, ADR 0068).
+const WASM_SHIM: &[(&str, &str)] = &[
+    ("include/stdio.h", include_str!("../../../runtime/wasm/include/stdio.h")),
+    ("include/stdlib.h", include_str!("../../../runtime/wasm/include/stdlib.h")),
+    ("include/string.h", include_str!("../../../runtime/wasm/include/string.h")),
+    ("include/unistd.h", include_str!("../../../runtime/wasm/include/unistd.h")),
+    ("include/math.h", include_str!("../../../runtime/wasm/include/math.h")),
+    ("include/sys/mman.h", include_str!("../../../runtime/wasm/include/sys/mman.h")),
+    ("include/sys/types.h", include_str!("../../../runtime/wasm/include/sys/types.h")),
+    ("libc.c", include_str!("../../../runtime/wasm/libc.c")),
+];
+
+const MAX_WASM_BYTES: u64 = 16 * 1024 * 1024;
+
+/// `fastc ui wasm`: the browser build of a file's client views.
+fn wasm(args: &[String]) -> i32 {
+    let mut file = None;
+    let mut out = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "-o" => match it.next() {
+                Some(o) => out = Some(o.clone()),
+                None => return usage("-o needs a path"),
+            },
+            o if o.starts_with('-') => return usage(&format!("unknown option `{o}`")),
+            f if file.is_none() => file = Some(f.to_owned()),
+            f => return usage(&format!("unexpected argument `{f}`")),
+        }
+    }
+    let (Some(file), Some(out)) = (file, out) else { return usage("fastc ui wasm needs a file and -o OUT.wasm") };
+    match build_wasm(&file) {
+        Ok(bytes) => write_or_print(Some(&out), &bytes),
+        Err(code) => code,
+    }
+}
+
+/// Compiles a file's client views to WebAssembly: the file's program, with
+/// a generated `main` that renders the client view the browser names, is
+/// emitted as C like any native build, then compiled for wasm32 with the
+/// runtime and its freestanding C library.
+fn build_wasm(file: &str) -> Result<Vec<u8>, i32> {
+    let (_, module) = checked_views(file)?;
+    let Some(entry) = ui::client::wasm_entry(&module) else {
+        eprintln!("error: {file} declares no client views");
+        return Err(1);
+    };
+    let (path, src) = super::read_source(file)?;
+    let mut parsed = fastc_syntax::parser::parse_module(&src);
+    let generated = fastc_syntax::parser::parse_module(&entry);
+    if !generated.2.is_empty() {
+        eprintln!("internal error: the generated browser entry does not parse");
+        return Err(1);
+    }
+    // The browser build's entry replaces the file's own `main`.
+    parsed.0.fns.retain(|f| f.name != "main");
+    parsed.0.fns.extend(generated.0.fns);
+    let c = match super::module_cli::automatic(&path, &src, parsed) {
+        Some(Ok(c)) => c,
+        Some(Err(code)) => return Err(code),
+        None => {
+            eprintln!("error: {path} needs module-aware compilation");
+            return Err(1);
+        }
+    };
+    // The build is a public asset: messages name the program's files
+    // relative to its directory, not by where it was built.
+    let c = match fs::canonicalize(&path).ok().and_then(|p| p.parent().map(|d| format!("{}/", d.display()))) {
+        Some(prefix) if prefix.len() > 1 => c.replace(&prefix, ""),
+        _ => c,
+    };
+    let dir = scratch_dir().map_err(|e| {
+        eprintln!("error: can't create a build directory: {e}");
+        1
+    })?;
+    let result = compile_wasm(&dir, &c);
+    let _ = fs::remove_dir_all(&dir);
+    result
+}
+
+fn scratch_dir() -> std::io::Result<PathBuf> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let base = std::env::temp_dir();
+    for _ in 0..64 {
+        let dir = base.join(format!("fastc-wasm-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        match fs::create_dir(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::other("no free build directory name"))
+}
+
+fn compile_wasm(dir: &Path, c: &str) -> Result<Vec<u8>, i32> {
+    let write = |rel: String, text: &str| -> Result<(), i32> {
+        let p = dir.join(rel);
+        if let Some(parent) = p.parent() {
+            fs::create_dir_all(parent).map_err(|e| { eprintln!("error: can't write {}: {e}", p.display()); 1 })?;
+        }
+        fs::write(&p, text).map_err(|e| { eprintln!("error: can't write {}: {e}", p.display()); 1 })
+    };
+    for (rel, text) in super::RUNTIME {
+        write(format!("rt/{rel}"), text)?;
+    }
+    for (rel, text) in WASM_SHIM {
+        write(format!("wasm/{rel}"), text)?;
+    }
+    write("app.c".into(), c)?;
+    let (cc, cc_args): (String, Vec<String>) = match std::env::var("FASTC_WASM_CC") {
+        Ok(cc) if !cc.is_empty() => (cc, Vec::new()),
+        _ => ("clang".into(), vec!["--target=wasm32".into()]),
+    };
+    let ld = std::env::var("FASTC_WASM_LD").ok().filter(|l| !l.is_empty()).unwrap_or_else(|| "wasm-ld".into());
+    // Paths are relative to the build directory, so the build doesn't
+    // depend on where it ran (`__FILE__` reaches the runtime's messages).
+    let mut sources: Vec<String> = super::RUNTIME.iter().filter(|(r, _)| r.ends_with(".c")).map(|(r, _)| format!("rt/{r}")).collect();
+    sources.push("wasm/libc.c".into());
+    sources.push("app.c".into());
+    let mut objects = Vec::new();
+    for (i, src) in sources.iter().enumerate() {
+        let obj = format!("{i}.o");
+        // Each float operation rounds on its own, as natively.
+        let mut args = cc_args.clone();
+        args.extend(["-std=gnu11", "-ffp-contract=off", "-O2", "-ffreestanding", "-ffunction-sections", "-fdata-sections", "-isystem", "wasm/include", "-I", "rt/include", "-c"].map(String::from));
+        args.extend([src.clone(), "-o".into(), obj.clone()]);
+        run_tool(dir, &cc, &args, "compile")?;
+        objects.push(obj);
+    }
+    let out = dir.join("app.wasm");
+    // The stack sits below the data, so overflowing it traps instead of
+    // overwriting memory.
+    let mut args: Vec<String> = ["--no-entry", "--gc-sections", "--stack-first", "-z", "stack-size=1048576", "--strip-all"].map(String::from).to_vec();
+    args.extend(objects);
+    args.extend(["-o".into(), "app.wasm".into()]);
+    run_tool(dir, &ld, &args, "link")?;
+    match fs::metadata(&out) {
+        Ok(m) if m.len() <= MAX_WASM_BYTES => fs::read(&out).map_err(|e| { eprintln!("error: can't read {}: {e}", out.display()); 1 }),
+        Ok(_) => {
+            eprintln!("error: the client views' WebAssembly exceeds {MAX_WASM_BYTES} bytes");
+            Err(1)
+        }
+        Err(e) => {
+            eprintln!("error: {ld} produced no WebAssembly: {e}");
+            Err(1)
+        }
+    }
+}
+
+fn run_tool(dir: &Path, program: &str, args: &[String], what: &str) -> Result<(), i32> {
+    match std::process::Command::new(program).args(args).current_dir(dir).status() {
+        Ok(s) if s.success() => Ok(()),
+        Ok(_) => {
+            eprintln!("error: {program} could not {what} the client views for wasm32");
+            Err(1)
+        }
+        Err(e) => {
+            eprintln!("error: can't run {program} ({e}); client views need a C compiler and linker for wasm32, such as clang and wasm-ld, or those FASTC_WASM_CC and FASTC_WASM_LD name");
+            Err(1)
+        }
+    }
 }
 
 #[cfg(test)]

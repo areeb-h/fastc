@@ -3,8 +3,9 @@
 #   1. the compiler, from this repository (locked dependencies);
 #   2. the class inventory of the views, then Tailwind (pinned in
 #      package-lock.json with integrity hashes) over exactly that inventory;
-#   3. content-hashed CSS and the compiler-generated enhancement script,
-#      plus the ui_assets module that gives the app their URLs;
+#   3. content-hashed CSS, the compiler-generated enhancement script and
+#      the WebAssembly build of the client view, plus the ui_assets module
+#      that gives the app their URLs;
 #   4. the native app, verified before it is published.
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -26,6 +27,20 @@ if [ ! -x node_modules/.bin/tailwindcss ]; then
  npm ci --ignore-scripts --no-audit --no-fund
 fi
 node_modules/.bin/tailwindcss -i app.css -o .fastc/tailwind.css --minify
+# Client views run in the browser as WebAssembly, built from the same C
+# with a wasm32 C compiler and linker: clang and wasm-ld when present,
+# else zig's (pinned by hash, from PyPI).
+wasm_probe="$(mktemp -d)"
+printf 'int fc_probe(void){return 1;}\n' > "$wasm_probe/p.c"
+if ! { clang --target=wasm32 -c "$wasm_probe/p.c" -o "$wasm_probe/p.o" && wasm-ld --no-entry --export=fc_probe "$wasm_probe/p.o" -o "$wasm_probe/p.wasm"; } 2>/dev/null; then
+ printf 'ziglang==0.13.0 --hash=sha256:3ce0c9f16547e5d61b32e0d226926e9a2552ef4b91fccf7ab5ea1a623a77824b\n' > .fastc/zig-requirements.txt
+ python3 -m pip install --quiet --disable-pip-version-check --no-deps --require-hashes --only-binary :all: --target .fastc/zig -r .fastc/zig-requirements.txt
+ printf '#!/usr/bin/env bash\nexec env PYTHONPATH="%s" python3 -m ziglang cc -target wasm32-freestanding "$@"\n' "$PWD/.fastc/zig" > .fastc/wasm-cc
+ printf '#!/usr/bin/env bash\nexec env PYTHONPATH="%s" python3 -m ziglang wasm-ld "$@"\n' "$PWD/.fastc/zig" > .fastc/wasm-ld
+ chmod +x .fastc/wasm-cc .fastc/wasm-ld
+ export FASTC_WASM_CC="$PWD/.fastc/wasm-cc" FASTC_WASM_LD="$PWD/.fastc/wasm-ld"
+fi
+rm -rf "$wasm_probe"
 "$fastc" ui assets --out-dir public/assets --url-prefix /assets/ --module ui_assets.fc \
  --client views.fc --css .fastc/tailwind.css --css dashboard.css
 "$fastc" ui facts views.fc > public/ui-facts.json
@@ -35,6 +50,8 @@ out="$(printf '%s' '{"method":"GET","path":"/api/app"}' | native/app)"
 grep -qF 'Rendered by Fastc' <<<"$out"
 grep -qF 'data-fc-view=\"SavingsPlanner\"' <<<"$out"
 grep -qF '/assets/fastc-ui.' <<<"$out"
+grep -qF 'data-fc-client=\"BillSplitter\"' <<<"$out"
+ls public/assets/fastc-ui.*.wasm >/dev/null
 # An interaction is answered natively: state from the query, the handler
 # run, then a redirect to the settled state without the event.
 out="$(printf '%s' '{"method":"GET","path":"/api/app","query":"SavingsPlanner.deposit=1500&SavingsPlanner.months=12&fc-event=SavingsPlanner.h1"}' | native/app)"

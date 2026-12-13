@@ -108,8 +108,12 @@ fn checker_rejects_ill_typed_views_after_lowering() {
         ("fn noisy(n: int) -> int {\n    print(n)\n    n + 1\n}\nview V {\n    state n = 0\n    button(on.click: { n = noisy(n) }) { n }\n}\nfn main() {\n    print(html.render_view(V()))\n}\n", "runs on a GET request, but it writes output"),
         // ...and no C calls (files, network, databases, processes).
         ("import std.crypto\nview V {\n    state same = false\n    button(on.click: { same = crypto.same(\"a\", \"b\") }) { \"x\" }\n}\nfn main() {\n    print(html.render_view(V()))\n}\n", "effects can't be established"),
-        // Browser-local execution is reserved, not silently served.
-        ("client view V {\n    state n = 0\n    button(on.click: { n += 1 }) { n }\n}\nfn main() {\n    print(html.render_view(V()))\n}\n", "not implemented yet"),
+        // A client view runs in the browser: none of it may write output...
+        ("fn noisy(n: int) -> int {\n    print(n)\n    n + 1\n}\nclient view V {\n    state n = 0\n    derive m = noisy(n)\n    p { m }\n}\nfn main() {\n    print(html.render_view(V()))\n}\n", "this client view runs in the browser, but it writes output"),
+        // ...its handlers included...
+        ("fn noisy(n: int) -> int {\n    print(n)\n    n + 1\n}\nclient view V {\n    state n = 0\n    button(on.click: { n = noisy(n) }) { n }\n}\nfn main() {\n    print(html.render_view(V()))\n}\n", "this client view runs in the browser, but it writes output"),
+        // ...or reach C (files, network, databases), which the browser lacks.
+        ("import std.crypto\nclient view V {\n    state n = 0\n    derive same = crypto.same(\"a\", \"b\")\n    p { \"{same}\" }\n}\nfn main() {\n    print(html.render_view(V()))\n}\n", "this client view runs in the browser, but it calls code whose effects can't be established"),
         // Guards are type checked too: `disabled` is a bool.
         ("view V {\n    state n = 0\n    button(disabled: n, on.click: { n += 1 }) { n }\n}\nfn main() {\n    print(html.render_view(V()))\n}\n", "needs a bool"),
     ] {
@@ -216,7 +220,7 @@ fn facts_script_and_assets_come_from_checked_views() {
     let facts = fastc(&root, &["ui", "facts", "app.fc", "--view", "Counter", "--select", "state,events,boundary"]);
     assert!(facts.status.success(), "{}", text(&facts.stderr));
     let f = text(&facts.stdout);
-    assert!(f.starts_with("{\"schema\":\"fastc-ui-facts-2\""), "{f}");
+    assert!(f.starts_with("{\"schema\":\"fastc-ui-facts-3\""), "{f}");
     assert!(f.contains("\"execution\":\"server\",\"interactive\":true,\"declared_execution\":null") && f.contains("\"function\":\"ui__handler_Counter_0\",\"allowed_effects\":\"view_state_only\"") && f.contains("\"writes\":[\"count\"]") && f.contains("\"query_field\":\"Counter.count\"") && f.contains("\"transport\":\"form_get\""), "{f}");
     assert_eq!(f, text(&fastc(&root, &["ui", "facts", "app.fc", "--view", "Counter", "--select", "state,events,boundary"]).stdout), "deterministic");
 
@@ -233,7 +237,7 @@ fn facts_script_and_assets_come_from_checked_views() {
     assert!(names.contains(&"manifest.json".to_string()));
     let js_name = names.iter().find(|n| n.ends_with(".js")).unwrap();
     let js = std::fs::read_to_string(root.join("public/assets").join(js_name)).unwrap();
-    assert!(js.contains("fastc-ui-enhance-1") && !js.contains("Counter") && !js.contains("eval(") && !js.contains("innerHTML"), "{js}");
+    assert!(js.contains("fastc-ui-enhance-2") && js.contains("W=null") && !js.contains("Counter") && !js.contains("eval(") && !js.contains("innerHTML"), "{js}");
 
     // The generated module is ordinary Fastc that the app imports.
     std::fs::write(root.join("page.fc"), "import ui_assets\n\nfn main() {\n    print(ui_assets.script_urls().count())\n}\n").unwrap();
@@ -243,4 +247,189 @@ fn facts_script_and_assets_come_from_checked_views() {
 
     let bad = fastc(&root, &["ui", "assets", "--out-dir", "x", "--url-prefix", "//evil/", "--module", "m.fc"]);
     assert_eq!(bad.status.code(), Some(2));
+}
+
+const CLIENT: &str = r#"client view Split(currency: str = "MVR", most: int = 6) {
+    state bill = 100
+    state people = 2
+    state note = ""
+    state round = false
+    derive count = if people < 1 then 1 else people
+    derive share = bill // count
+    derive exact = bill.to_float() / count.to_float()
+    div {
+        button(id: "add", disabled: people >= most, on.click: { people += 1 }) { "+" }
+        button(id: "more", on.click: { bill = bill * 3 + 7 }) { "bill" }
+        p(id: "share") { "{currency} {share} ({exact})" }
+        input(value: bind note)
+        input(type: "checkbox", checked: bind round)
+        if note != "" {
+            p { "For: {note}" }
+        }
+    }
+}
+
+view Page(step: int) {
+    state open = false
+    div {
+        Split(most: step)
+        Split(currency: "<USD>")
+    }
+}
+"#;
+
+const REQUESTS: [&str; 6] = [
+    "",
+    "Split.people=2&fc-event=Split.h0",
+    "Split.people=6&fc-event=Split.h0",
+    "Split.bill=100&Split.people=3&fc-event=Split.h1&Split.note=caf%C3%A9+%3Cb%3E",
+    "Split.bill=12345678901&Split.people=7&Split.round=false&Split.round=true",
+    "Split.bill=oops&Split.people=0&Split.note=x",
+];
+
+#[test]
+fn client_views_render_on_the_server_with_local_roots() {
+    let root = dir("client-ssr");
+    std::fs::write(root.join("app.fc"), format!("{CLIENT}\nfn main() {{\n    print(html.render_view(Page(step: 4)))\n    print(html.render(html.ui_document(\"t\", [], [], Page(step: 4))))\n}}\n")).unwrap();
+    let out = fastc(&root, &["run", "app.fc"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let s = text(&out.stdout);
+    let lines: Vec<&str> = s.lines().collect();
+    // Each root names its view and the parameters it was rendered with;
+    // buttons don't submit, fields are local, and nothing joins the URL.
+    assert!(lines[0].contains("<div data-fc-client=\"Split\" data-fc-params=\"currency=MVR&amp;most=4\"><input type=\"hidden\" data-fc-field=\"Split.bill\" value=\"100\">"), "{}", lines[0]);
+    assert!(lines[0].contains("data-fc-params=\"currency=%3CUSD%3E&amp;most=6\""), "{}", lines[0]);
+    assert!(lines[0].contains("<button id=\"add\" type=\"button\" data-fc-event=\"Split.h0\">+</button>"), "{}", lines[0]);
+    assert!(lines[0].contains("<input value data-fc-field=\"Split.note\">") && lines[0].contains("<input type=\"checkbox\" data-fc-field=\"Split.round\">"), "{}", lines[0]);
+    let local = &lines[0][lines[0].find("data-fc-client").unwrap()..];
+    assert!(!local.contains("form=\"fc-state\"") && !local.contains(" name="), "{local}");
+    assert!(lines[0].contains("<p id=\"share\">&lt;USD&gt; 50 (50.0)</p>"), "{}", lines[0]);
+    // Page's own state is the only state in the page's form.
+    assert!(lines[1].contains("<form id=\"fc-state\"") && lines[1].matches("form=\"fc-state\"").count() == 1, "{}", lines[1]);
+}
+
+/// clang and wasm-ld for wasm32 (or FASTC_WASM_CC and FASTC_WASM_LD), and
+/// node to run the result. Without them the browser build can't be tested
+/// here, and the test says so.
+fn wasm_tools(root: &Path) -> bool {
+    let probe = root.join("probe.c");
+    std::fs::write(&probe, "int fc_probe(void) { return 1; }\n").unwrap();
+    let cc = std::env::var("FASTC_WASM_CC").ok();
+    let mut c = Command::new(cc.as_deref().unwrap_or("clang"));
+    if cc.is_none() {
+        c.arg("--target=wasm32");
+    }
+    let compiled = c.args(["-c", "-o"]).arg(root.join("probe.o")).arg(&probe).output().is_ok_and(|o| o.status.success());
+    let ld = std::env::var("FASTC_WASM_LD").unwrap_or_else(|_| "wasm-ld".into());
+    let linked = compiled && Command::new(ld).args(["--no-entry", "--export=fc_probe", "-o"]).arg(root.join("probe.wasm")).arg(root.join("probe.o")).output().is_ok_and(|o| o.status.success());
+    let node = Command::new("node").arg("--version").output().is_ok_and(|o| o.status.success());
+    if !(linked && node) {
+        eprintln!("skipped: no wasm32 C toolchain or node on this machine");
+    }
+    linked && node
+}
+
+const RUN_WASM: &str = r#"const fs=require('fs');
+const mod=new WebAssembly.Module(fs.readFileSync(process.argv[2]));
+for(const line of fs.readFileSync(process.argv[3],'utf8').split('\n').filter(l=>l.length)){
+  const x=new WebAssembly.Instance(mod,{}).exports;
+  const input=Buffer.from(JSON.parse(line));
+  const at=x.fc_wasm_input(input.length);new Uint8Array(x.memory.buffer,at,input.length).set(input);
+  let code;try{code=x.fc_wasm_run()}catch(_){code=x.fc_wasm_status()}
+  const n=x.fc_wasm_out_len()>>>0;
+  process.stdout.write('['+code+']'+Buffer.from(new Uint8Array(x.memory.buffer,x.fc_wasm_out_ptr(),n)).toString());
+}
+"#;
+
+#[test]
+fn the_browser_build_renders_exactly_what_the_server_does() {
+    let root = dir("client-wasm");
+    if !wasm_tools(&root) {
+        return;
+    }
+    // Natively: the view rendered from each local request.
+    let mut native_main = String::from("\nfn main() {\n");
+    for q in REQUESTS {
+        native_main.push_str(&format!("    print(html.render_view(Split(most: 6, ui__local: html.ui_request({q:?}))))\n"));
+    }
+    native_main.push_str("}\n");
+    std::fs::write(root.join("native.fc"), format!("{CLIENT}{native_main}")).unwrap();
+    let native = fastc(&root, &["run", "native.fc"]);
+    assert!(native.status.success(), "{}", text(&native.stderr));
+    let native: Vec<String> = text(&native.stdout).lines().map(|l| format!("[0]{l}\n")).collect();
+
+    // In WebAssembly: the same file, built for the browser, given what the
+    // page would send (the root's parameters, then the local request).
+    std::fs::write(root.join("app.fc"), format!("{CLIENT}\nfn main() {{\n    print(html.render_view(Page(step: 6)))\n}}\n")).unwrap();
+    let built = fastc(&root, &["ui", "wasm", "app.fc", "-o", "app.wasm"]);
+    assert!(built.status.success(), "{}", text(&built.stderr));
+    let bytes = std::fs::read(root.join("app.wasm")).unwrap();
+    assert_eq!(&bytes[..4], b"\0asm");
+    let inputs: Vec<String> = REQUESTS.iter().map(|q| {
+        let sep = if q.is_empty() { "" } else { "&" };
+        format!("{:?}", format!("Split\ncurrency=MVR&most=6{sep}{q}"))
+    }).collect();
+    std::fs::write(root.join("inputs.txt"), inputs.join("\n")).unwrap();
+    std::fs::write(root.join("run.js"), RUN_WASM).unwrap();
+    let run = Command::new("node").args(["run.js", "app.wasm", "inputs.txt"]).current_dir(&root).output().unwrap();
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    assert_eq!(text(&run.stdout), native.concat());
+
+    // A request the page could not have sent fails; it doesn't render.
+    std::fs::write(root.join("bad.txt"), "\"Split\\nmost=6\"\n\"Other\\nx=1\"\n\"no newline\"\n").unwrap();
+    let bad = Command::new("node").args(["run.js", "app.wasm", "bad.txt"]).current_dir(&root).output().unwrap();
+    assert_eq!(text(&bad.stdout), "[101][101][101]");
+
+    // The build is reproducible, and the script embeds its hashed URL.
+    let again = fastc(&root, &["ui", "wasm", "app.fc", "-o", "again.wasm"]);
+    assert!(again.status.success());
+    assert_eq!(bytes, std::fs::read(root.join("again.wasm")).unwrap());
+    let assets = fastc(&root, &["ui", "assets", "--out-dir", "public/assets", "--url-prefix", "/assets/", "--module", "ui_assets.fc", "--client", "app.fc"]);
+    assert!(assets.status.success(), "{}", text(&assets.stderr));
+    let names: Vec<String> = std::fs::read_dir(root.join("public/assets")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    let wasm = names.iter().find(|n| n.ends_with(".wasm")).expect("a wasm asset");
+    let js = std::fs::read_to_string(root.join("public/assets").join(names.iter().find(|n| n.ends_with(".js")).unwrap())).unwrap();
+    assert!(js.contains(&format!("W=\"/assets/{wasm}\"")), "{js}");
+    let manifest = std::fs::read_to_string(root.join("public/assets/manifest.json")).unwrap();
+    assert!(manifest.contains("\"kind\":\"wasm\""), "{manifest}");
+    // Without a URL for the build, the script for client views is refused.
+    let refused = fastc(&root, &["ui", "client", "app.fc"]);
+    assert!(!refused.status.success() && text(&refused.stderr).contains("--wasm-url"));
+}
+
+#[test]
+fn the_browser_c_library_formats_like_the_system_one() {
+    let root = dir("client-libc");
+    if !wasm_tools(&root) {
+        return;
+    }
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let oracle = repo.join("runtime/wasm/tests/format_oracle.c");
+    let native = Command::new("cc").args(["-O2", "-o"]).arg(root.join("oracle")).arg(&oracle).output().unwrap();
+    assert!(native.status.success(), "{}", text(&native.stderr));
+    let expected = Command::new(root.join("oracle")).output().unwrap();
+    assert!(expected.status.success());
+    let cc = std::env::var("FASTC_WASM_CC").ok();
+    let ld = std::env::var("FASTC_WASM_LD").unwrap_or_else(|_| "wasm-ld".into());
+    for (src, obj) in [(oracle.clone(), "oracle.o"), (repo.join("runtime/wasm/libc.c"), "libc.o")] {
+        let mut c = Command::new(cc.as_deref().unwrap_or("clang"));
+        if cc.is_none() {
+            c.arg("--target=wasm32");
+        }
+        let o = c.args(["-O2", "-ffreestanding", "-isystem"]).arg(repo.join("runtime/wasm/include")).arg("-c").arg(&src).arg("-o").arg(root.join(obj)).output().unwrap();
+        assert!(o.status.success(), "{}", text(&o.stderr));
+    }
+    let link = Command::new(ld).args(["--no-entry", "--stack-first", "-z", "stack-size=1048576", "oracle.o", "libc.o", "-o", "oracle.wasm"]).current_dir(&root).output().unwrap();
+    assert!(link.status.success(), "{}", text(&link.stderr));
+    std::fs::write(root.join("inputs.txt"), "\"\"\n").unwrap();
+    std::fs::write(root.join("run.js"), RUN_WASM).unwrap();
+    let run = Command::new("node").args(["run.js", "oracle.wasm", "inputs.txt"]).current_dir(&root).output().unwrap();
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    let got = text(&run.stdout);
+    let want = format!("[0]{}", text(&expected.stdout));
+    assert!(got.len() > 100_000, "the oracle printed too little");
+    if got != want {
+        let line = got.lines().zip(want.lines()).position(|(a, b)| a != b);
+        panic!("the shim and the system libc differ at line {line:?}");
+    }
 }

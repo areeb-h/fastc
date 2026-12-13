@@ -6,13 +6,12 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use super::client::{js_str, RUNTIME_VERSION};
-use super::ir::handler_function;
 use super::ir::*;
 use super::schema::SCHEMA_VERSION;
 use crate::ast::TypeExpr;
 use crate::diag::Span;
 
-pub const FACTS_VERSION: &str = "fastc-ui-facts-2";
+pub const FACTS_VERSION: &str = "fastc-ui-facts-3";
 
 /// The sections `--select` may name.
 pub const SECTIONS: &[&str] = &["params", "state", "derived", "events", "fields", "dependencies", "styles", "effects", "boundary"];
@@ -76,26 +75,32 @@ fn view_facts(v: &ViewIr, src: &Src, select: &BTreeSet<&str>) -> String {
     if want("state") {
         let ss: Vec<String> = v.states.iter().map(|s| {
             let writers: Vec<String> = v.handlers.iter().filter(|h| h.writes.contains(&s.name)).map(|h| h.id.to_string()).collect();
-            format!("{{\"name\":{},\"type\":{},\"initial\":{},\"query_field\":{},\"bound\":{},\"written_by_events\":[{}],\"span\":{}}}",
-                js_str(&s.name), js_str(s.kind.name()), js_str(&src.snippet(s.init.span)), js_str(&v.field(&s.name)), s.bound, writers.join(","), src.span(s.span))
+            // A client view's state never enters the URL: it lives in
+            // fields of the view's root.
+            let (query, local) = if v.client() { ("null".to_string(), js_str(&v.field(&s.name))) } else { (js_str(&v.field(&s.name)), "null".to_string()) };
+            format!("{{\"name\":{},\"type\":{},\"initial\":{},\"query_field\":{query},\"local_field\":{local},\"bound\":{},\"written_by_events\":[{}],\"span\":{}}}",
+                js_str(&s.name), js_str(s.kind.name()), js_str(&src.snippet(s.init.span)), s.bound, writers.join(","), src.span(s.span))
         }).collect();
         f.push(format!("\"state\":[{}]", ss.join(",")));
     }
+    let where_ = if v.client() { "server_then_browser" } else { "server" };
     if want("derived") {
-        let ds: Vec<String> = v.derives.iter().map(|d| format!("{{\"name\":{},\"reads\":{},\"reactive\":{},\"computed\":\"server\",\"expression\":{}}}",
-            js_str(&d.name), strings(&d.reads), d.reactive, js_str(&src.snippet(d.value.span)))).collect();
+        let ds: Vec<String> = v.derives.iter().map(|d| format!("{{\"name\":{},\"reads\":{},\"reactive\":{},\"computed\":{},\"expression\":{}}}",
+            js_str(&d.name), strings(&d.reads), d.reactive, js_str(where_), js_str(&src.snippet(d.value.span)))).collect();
         f.push(format!("\"derived\":[{}]", ds.join(",")));
     }
     if want("events") {
         let es: Vec<String> = v.handlers.iter().map(|h| {
-            format!("{{\"id\":{},\"element\":{},\"event\":{},\"submits\":{},\"writes\":{},\"reads\":{},\"runs\":\"server\",\"function\":{},\"allowed_effects\":\"view_state_only\",\"runs_only_if\":{},\"source\":{},\"span\":{}}}",
-                h.id, js_str(&h.path), js_str(h.event), js_str(&format!("fc-event={}", v.event_value(h.id))), strings(&h.writes), strings(&h.reads), js_str(&handler_function(&v.name, h.id)),
+            format!("{{\"id\":{},\"element\":{},\"event\":{},\"submits\":{},\"writes\":{},\"reads\":{},\"runs\":{},\"function\":{},\"allowed_effects\":\"view_state_only\",\"runs_only_if\":{},\"source\":{},\"span\":{}}}",
+                h.id, js_str(&h.path), js_str(h.event), js_str(&format!("fc-event={}", v.event_value(h.id))), strings(&h.writes), strings(&h.reads),
+                js_str(if v.client() { "browser" } else { "server" }), js_str(&v.handler_function(h.id)),
                 strings(&h.guards.iter().map(|g| guard_text(g, src)).collect::<Vec<_>>()), js_str(&src.snippet(h.body.span)), src.span(h.span))
         }).collect();
         f.push(format!("\"events\":[{}]", es.join(",")));
     }
     if want("fields") {
-        let bs: Vec<String> = v.binds.iter().map(|b| format!("{{\"state\":{},\"element\":{},\"property\":{},\"query_field\":{}}}",
+        let key = if v.client() { "local_field" } else { "query_field" };
+        let bs: Vec<String> = v.binds.iter().map(|b| format!("{{\"state\":{},\"element\":{},\"property\":{},\"{key}\":{}}}",
             js_str(&b.state), js_str(&b.path), js_str(b.prop), js_str(&v.field(&b.state)))).collect();
         f.push(format!("\"bound_fields\":[{}]", bs.join(",")));
     }
@@ -110,13 +115,27 @@ fn view_facts(v: &ViewIr, src: &Src, select: &BTreeSet<&str>) -> String {
         // Handlers compile to functions the checker restricts to computing
         // view state: no output, C calls or calls it can't follow.
         let writes: BTreeSet<String> = v.handlers.iter().flat_map(|h| h.writes.iter().cloned()).collect();
-        f.push(format!("\"effects\":{{\"state_writes\":{},\"handler_effects\":\"checked_view_state_only\",\"browser_code\":\"none\",\"interaction\":{}}}",
-            strings(&writes), js_str(if v.interactive() { "same_origin_get" } else { "none" })));
+        // A client view's whole body also runs in the browser, so the
+        // checker refuses output and calls it can't follow in all of it.
+        let (code, interaction) = match (v.client(), v.interactive()) {
+            (true, _) => ("compiled_view_wasm", "local"),
+            (false, true) => ("none", "same_origin_get"),
+            (false, false) => ("none", "none"),
+        };
+        f.push(format!("\"effects\":{{\"state_writes\":{},\"handler_effects\":\"checked_view_state_only\",\"view_effects\":{},\"browser_code\":{},\"interaction\":{}}}",
+            strings(&writes), js_str(if v.client() { "checked_browser_safe" } else { "unchecked" }), js_str(code), js_str(interaction)));
     }
     if want("boundary") {
-        let items: Vec<String> = v.states.iter().map(|s| format!("{{\"name\":{},\"type\":{},\"query_field\":{}}}", js_str(&s.name), js_str(s.kind.name()), js_str(&v.field(&s.name)))).collect();
-        let transport = if v.interactive() { "\"form_get\"" } else if v.request { "\"passes_request\"" } else { "null" };
-        f.push(format!("\"boundary\":{{\"transport\":{transport},\"state_in_url\":[{}],\"untrusted_input\":{}}}", items.join(","), v.interactive()));
+        let in_url: Vec<String> = if v.client() { Vec::new() } else {
+            v.states.iter().map(|s| format!("{{\"name\":{},\"type\":{},\"query_field\":{}}}", js_str(&s.name), js_str(s.kind.name()), js_str(&v.field(&s.name)))).collect()
+        };
+        // A client view's parameters are written into its root for the
+        // browser: they cross the boundary in the open.
+        let in_page: Vec<String> = if v.client() {
+            v.params.iter().map(|p| p.name.clone()).chain(v.states.iter().map(|s| v.field(&s.name))).collect()
+        } else { Vec::new() };
+        let transport = if v.client() { "\"local_wasm\"" } else if v.interactive() { "\"form_get\"" } else if v.request { "\"passes_request\"" } else { "null" };
+        f.push(format!("\"boundary\":{{\"transport\":{transport},\"state_in_url\":[{}],\"public_in_page\":{},\"untrusted_input\":{}}}", in_url.join(","), strings(&in_page), v.interactive()));
     }
     let mut unknown = Vec::new();
     if !v.derives.is_empty() {

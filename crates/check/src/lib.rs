@@ -242,7 +242,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         if !handlers.is_empty() {
             return Err(handlers.into_iter().map(|(name, why)| {
                 let span = prog.fns.iter().find(|f| f.name == name).map_or(prog.fns[main].name_span, |f| f.name_span);
-                ui_handler_diagnostic(span, why)
+                ui_handler_diagnostic(&name, span, why)
             }).collect());
         }
         let refused = ownership::borrow_refusals(&program);
@@ -264,8 +264,13 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
     }
 }
 
-/// A view's event handler that may do more than compute new state.
-pub(crate) fn ui_handler_diagnostic(span: fastc_syntax::Span, why: &str) -> Diagnostic {
+/// A view's event handler, or a client view, that may do more than compute
+/// markup and new state.
+pub(crate) fn ui_handler_diagnostic(name: &str, span: fastc_syntax::Span, why: &str) -> Diagnostic {
+    if name.starts_with(effects::UI_CLIENT_PREFIX) {
+        return Diagnostic::new(span, format!("this client view runs in the browser, but {why}"))
+            .help("a client view may only compute its markup and state; render data from the server through a server view's parameters");
+    }
     Diagnostic::new(span, format!("this event handler runs on a GET request, but {why}"))
         .help("handlers may only compute new view state; perform changes to stored data in a server action")
 }

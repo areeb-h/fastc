@@ -563,6 +563,9 @@ fn synchronous_contract_rejects_transitive_suspension_not_blocking() {
 /// Prefix of the functions the view compiler generates for event handlers
 /// (fastc_syntax::ui::ir::HANDLER_PREFIX).
 pub const UI_HANDLER_PREFIX: &str = "ui__handler_";
+/// Prefix of the generated function holding a client view's body, which
+/// runs in the browser (ADR 0068).
+pub const UI_CLIENT_PREFIX: &str = "ui__client_";
 
 /// A function's declared name, without the module prefix (`fcmod_<hex>_`)
 /// module checking gives it for native emission.
@@ -575,18 +578,26 @@ fn declared_name(name: &str) -> &str {
 /// view state: transitively, no output and no call whose effects can't be
 /// established (C functions, which reach files, the network, databases and
 /// processes, or function values the analysis can't follow). Unknown
-/// effects are refused, never trusted. Returns each offending handler
-/// function's name with the reason.
+/// effects are refused, never trusted.
+///
+/// A client view's whole body (its handlers included) also runs in the
+/// browser, which has no files, network, database or process, and whose
+/// output is the view's markup alone: the same rule applies to all of it.
+///
+/// Returns each offending function's declared name with the reason.
 pub fn ui_handler_violations(program: &HProgram) -> Vec<(String, &'static str)> {
-    let handler = |f: &HFn| declared_name(&f.name).starts_with(UI_HANDLER_PREFIX);
-    if !program.fns.iter().any(handler) {
+    let checked = |f: &HFn| {
+        let n = declared_name(&f.name);
+        n.starts_with(UI_HANDLER_PREFIX) || n.starts_with(UI_CLIENT_PREFIX)
+    };
+    if !program.fns.iter().any(checked) {
         return Vec::new();
     }
     let facts = function_effects(program);
     let mut out = Vec::new();
     for (f, fact) in program.fns.iter().zip(&facts) {
         let name = declared_name(&f.name);
-        if !handler(f) || out.iter().any(|(n, _): &(String, &str)| n == name) {
+        if !checked(f) || out.iter().any(|(n, _): &(String, &str)| n == name) {
             continue;
         }
         if fact.unknown_call {

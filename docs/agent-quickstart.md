@@ -569,6 +569,11 @@ and children in a trailing block, one per line. Interactive views declare
 travels in the URL and every handler runs natively on the server, so pages
 work without JavaScript. Render pages with `html.ui_document`, pass
 `request: html.ui_request(query)` to the top view, and redirect to
-`html.ui_settled_url(…)` after an event. Use `fastc ui facts FILE --view
-NAME` for the compiler's facts about state, events, guards, bound fields and
-the URL boundary, rather than inferring them from the source.
+`html.ui_settled_url(…)` after an event. A `client view` (ADR 0068) instead
+runs in the browser after the server's first rendering: the same program
+built for WebAssembly (`fastc ui assets --client FILE`, needing clang and
+wasm-ld for wasm32), with local state that never enters the URL, `int`,
+`bool` or `str` parameters written into the page, no output or C calls, and
+`script-src 'wasm-unsafe-eval'` in the page's CSP. Use `fastc ui facts FILE
+--view NAME` for the compiler's facts about state, events, guards, bound
+fields and the boundary, rather than inferring them from the source.

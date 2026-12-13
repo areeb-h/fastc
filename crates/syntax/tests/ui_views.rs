@@ -197,8 +197,15 @@ fn misuse_gets_specific_diagnostics() {
         ("view V {\n    state n = 0\n    div(on.click: n)\n}\n", "takes a handler block"),
         ("view V(q: str) {\n    input(value: bind q)\n}\n", "needs a state variable"),
         ("view V {\n    state n = 0\n    input(value: bind n)\n}\n", "binds a str"),
-        ("client view V {\n    p { \"x\" }\n}\n", "browser-local execution, which is not implemented yet"),
-        ("client view V {\n    state n = 0\n    button(on.click: { n += 1 }) { n }\n}\n", "browser-local execution, which is not implemented yet"),
+        ("client view V {\n    p { \"x\" }\n}\n", "has no state, so nothing of it would run in the browser"),
+        ("type T(a: int)\nclient view V(t: T) {\n    state n = 0\n    p { n }\n}\n", "parameter `t` of client view `V` must be an int, bool or str"),
+        ("client view V(children: View) {\n    state n = 0\n    children\n}\n", "parameter `children` of client view `V` must be an int, bool or str"),
+        ("view S {\n    state n = 0\n    p { n }\n}\nclient view V {\n    state m = 0\n    S()\n}\n", "keeps state on the server"),
+        ("view S {\n    state n = 0\n    p { n }\n}\nview W {\n    S()\n}\nclient view V {\n    state m = 0\n    W()\n}\n", "keeps state on the server"),
+        ("client view A {\n    state n = 0\n    p { n }\n}\nclient view V {\n    state m = 0\n    A()\n}\n", "is a client view itself"),
+        ("client view V {\n    state q = \"\"\n    input(on.input: { q = \"x\" })\n}\n", "views handle `on.click` on buttons"),
+        ("client view V {\n    state n = 0\n    for i in [1, 2] by i {\n        button(on.click: { n += i }) { \"x\" }\n    }\n}\n", "inside `for` or `match`"),
+        ("client view V(ui__local: int) {\n    state n = 0\n    p { n }\n}\n", "reserved"),
         ("view V {\n    Missing()\n    Missing { \"x\" }\n}\n", "not a view in this file"),
         ("view C(t: str) {\n    p { t }\n}\nview V {\n    C()\n}\n", "needs parameter `t`"),
         ("view C(t: str) {\n    p { t }\n}\nview V {\n    C(t: \"a\", u: \"b\")\n}\n", "has no parameter `u`"),
@@ -322,8 +329,8 @@ fn outputs_are_deterministic() {
     let b = module(COUNTER);
     let none = BTreeSet::new();
     assert_eq!(ui::facts::facts(&a, COUNTER, None, &none), ui::facts::facts(&b, COUNTER, None, &none));
-    let js = ui::client::javascript(&a).unwrap();
-    assert_eq!(Some(js.clone()), ui::client::javascript(&b));
+    let js = ui::client::javascript(&a, None).unwrap();
+    assert_eq!(Some(js.clone()), ui::client::javascript(&b, None));
     assert!(js.contains(ui::client::RUNTIME_VERSION) && js.contains("fc-state"), "{js}");
     // The script is fixed: no view's code or data is compiled into it.
     assert!(!js.contains("Counter") && !js.contains("count"), "{js}");
@@ -360,10 +367,80 @@ fn server_views_need_no_script() {
     let m = module("view S(t: str) {\n    h1 { t }\n}\n");
     assert_eq!(m.views[0].execution, ui::ast::Execution::Server);
     assert!(!m.views[0].request);
-    assert_eq!(ui::client::javascript(&m), None);
+    assert_eq!(ui::client::javascript(&m, None), None);
 }
 
 #[test]
 fn javascript_strings_cannot_close_scripts() {
     assert_eq!(ui::client::js_str("</script>\u{2028}\"\\"), "\"\\u003c/script\\u003e\\u2028\\\"\\\\\"");
+}
+
+// ------------------------------------------------------------ client views
+
+const SPLIT: &str = "client view Split(currency: str = \"MVR\", most: int = 9, round: bool = false) {\n    state bill = 100\n    state people = 2\n    state note = \"\"\n    derive share = bill // people\n    div {\n        button(disabled: people >= most, on.click: { people += 1 }) { \"+\" }\n        p { \"{currency} {share}\" }\n        input(value: bind note)\n    }\n}\nview Page(n: int) {\n    state open = false\n    div {\n        Split(most: n)\n        Split(currency: \"USD\")\n    }\n}\n";
+
+#[test]
+fn client_views_run_in_the_browser_from_local_state() {
+    let m = module(SPLIT);
+    let split = m.views.iter().find(|v| v.name == "Split").unwrap();
+    assert_eq!(split.execution, ui::ast::Execution::Client);
+    assert_eq!(split.declared, Some(ui::ast::Execution::Client));
+    // Its state is local: it never takes the page request, and neither does
+    // a server view because of it.
+    assert!(split.client() && split.interactive() && !split.request);
+    assert_eq!(split.request_param(), "ui__local");
+    assert_eq!(split.handler_function(0), "ui__local_handler_Split_0");
+    let page = m.views.iter().find(|v| v.name == "Page").unwrap();
+    assert_eq!(page.execution, ui::ast::Execution::Server);
+    assert!(page.request, "Page holds server state");
+    // A client view may be rendered more than once: each root is separate.
+    assert_eq!(page.components.len(), 1);
+}
+
+#[test]
+fn client_views_lower_to_a_body_function_and_a_wrapper() {
+    let (prog, _, diags) = parse_module(SPLIT);
+    assert!(diags.is_empty(), "{diags:?}");
+    let f = |n: &str| prog.fns.iter().find(|f| f.name == n).unwrap_or_else(|| panic!("no function {n}"));
+    let body = f("ui__client_Split");
+    assert_eq!(body.params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["currency", "most", "round", "ui__local"]);
+    assert!(body.params.iter().all(|p| p.default.is_none()));
+    let wrapper = f("Split");
+    assert_eq!(wrapper.params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["currency", "most", "round", "ui__local"]);
+    assert!(wrapper.params.iter().all(|p| p.default.is_some()), "the server renders with an empty local request");
+    let _ = f("ui__local_handler_Split_0");
+    assert!(prog.fns.iter().all(|f| !f.name.starts_with("ui__handler_Split")));
+}
+
+#[test]
+fn client_view_facts_keep_state_out_of_the_url() {
+    let m = module(SPLIT);
+    let json = ui::facts::facts(&m, SPLIT, Some("Split"), &Default::default()).unwrap();
+    for needle in [
+        "\"execution\":\"client\"",
+        "\"takes_request\":false",
+        "\"query_field\":null,\"local_field\":\"Split.bill\"",
+        "\"runs\":\"browser\",\"function\":\"ui__local_handler_Split_0\"",
+        "\"runs_only_if\":[\"not (people \\u003e= most)\"]",
+        "\"computed\":\"server_then_browser\"",
+        "\"view_effects\":\"checked_browser_safe\",\"browser_code\":\"compiled_view_wasm\",\"interaction\":\"local\"",
+        "\"transport\":\"local_wasm\",\"state_in_url\":[],\"public_in_page\":[\"currency\",\"most\",\"round\",\"Split.bill\",\"Split.people\",\"Split.note\"]",
+    ] {
+        assert!(json.contains(needle), "{needle} not in {json}");
+    }
+}
+
+#[test]
+fn the_browser_entry_decodes_each_parameter_by_type() {
+    let m = module(SPLIT);
+    let entry = ui::client::wasm_entry(&m).unwrap();
+    assert!(entry.starts_with("fn main() {\n    ui__input = html.ui_client_input()\n"), "{entry}");
+    assert!(entry.contains("if ui__view == \"Split\" {\n        print(html.render_view(Split(currency: html.ui_param_str(ui__r, \"currency\"), most: html.ui_param_int(ui__r, \"most\"), round: html.ui_param_bool(ui__r, \"round\"), ui__local: ui__r)))\n    } else {\n        panic("), "{entry}");
+    let (_, _, diags) = parse_module(&format!("{SPLIT}{entry}"));
+    assert!(diags.is_empty(), "{diags:?}");
+    assert_eq!(ui::client::wasm_entry(&module(COUNTER)), None);
+    // The script names the build it loads; without client views it loads none.
+    let js = ui::client::javascript(&m, Some("/assets/a.wasm")).unwrap();
+    assert!(js.contains("W=\"/assets/a.wasm\"") && js.starts_with("/* fastc-ui-enhance-2"), "{}", &js[..200]);
+    assert!(ui::client::javascript(&module(COUNTER), None).unwrap().contains("W=null"));
 }

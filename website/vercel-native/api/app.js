@@ -6,7 +6,7 @@ module.exports=(req,res)=>{
  res.setHeader('X-Content-Type-Options','nosniff');
  // Views emit no inline script or style: everything is a same-origin asset.
  // The only script is the optional, compiler-generated enhancement.
- res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+ res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
  res.setHeader('Referrer-Policy','no-referrer');
  const binary=[path.join(__dirname,'../native/app'),path.join(process.cwd(),'native/app')].find(p=>fs.existsSync(p));
  if(!binary)return res.status(503).end();

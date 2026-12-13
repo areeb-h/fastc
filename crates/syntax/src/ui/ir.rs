@@ -3,10 +3,13 @@
 //! (lower.rs), agent facts (facts.rs) and the page enhancement script
 //! (client.rs) are all derived from this one representation.
 //!
-//! Every view renders natively on the server. A view with `state` is
-//! interactive: its state travels in the page's URL query, each event is a
-//! form submission naming a handler, and the server decodes the state,
-//! runs the handler and renders again (docs/ui-grammar.md).
+//! A `view` (or `server view`) renders natively on the server. One with
+//! `state` is interactive: its state travels in the page's URL query, each
+//! event is a form submission naming a handler, and the server decodes the
+//! state, runs the handler and renders again. A `client view` is rendered
+//! by the server first and then runs in the browser: the same compiled code,
+//! built for WebAssembly, renders it again after each event from state the
+//! page keeps locally (docs/ui-grammar.md, ADR 0068).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -51,6 +54,15 @@ pub const MAX_INTERACTIVE_NAME: usize = 64;
 pub const REQUEST_PARAM: &str = "request";
 /// Names a reserved prefix keeps free for generated code.
 pub const RESERVED_PREFIX: &str = "ui__";
+/// The hidden parameter through which a client view receives its local
+/// state and event: empty on the server, the page's copy in the browser.
+pub const LOCAL_PARAM: &str = "ui__local";
+/// Prefix of the generated function holding a client view's body. The
+/// checker requires these to need nothing the browser lacks
+/// (fastc_check::effects::ui_client_violations).
+pub const CLIENT_PREFIX: &str = "ui__client_";
+/// Prefix of a client view's generated handler functions.
+pub const LOCAL_HANDLER_PREFIX: &str = "ui__local_handler_";
 
 #[derive(Clone, Debug)]
 pub struct Module {
@@ -64,8 +76,9 @@ pub struct ViewIr {
     pub span: Span,
     pub params: Vec<Param>,
     pub declared: Option<Execution>,
-    /// Where the view's code runs. Every view currently runs on the server;
-    /// `Client` (browser-local execution) is reserved.
+    /// Where the view's code runs after the first rendering: `Server` for
+    /// `view` and `server view`, `Client` for `client view`. It is never
+    /// inferred.
     pub execution: Execution,
     pub states: Vec<StateIr>,
     pub derives: Vec<DeriveIr>,
@@ -90,6 +103,17 @@ impl ViewIr {
     /// The value a handler's submit button sends as `fc-event`.
     pub fn event_value(&self, handler: usize) -> String {
         format!("{}.h{handler}", self.name)
+    }
+    pub fn client(&self) -> bool {
+        self.execution == Execution::Client
+    }
+    /// The generated function that runs one of this view's handlers.
+    pub fn handler_function(&self, id: usize) -> String {
+        if self.client() { format!("{LOCAL_HANDLER_PREFIX}{}_{id}", self.name) } else { handler_function(&self.name, id) }
+    }
+    /// The parameter the view's state and event are decoded from.
+    pub fn request_param(&self) -> &'static str {
+        if self.client() { LOCAL_PARAM } else { REQUEST_PARAM }
     }
 }
 
@@ -403,6 +427,8 @@ struct Sig<'a> {
     params: &'a [Param],
     /// Takes the page request.
     request: bool,
+    /// Declared `client view`.
+    client: bool,
 }
 
 /// Names of views and elements a block uses, at any depth.
@@ -439,6 +465,10 @@ fn uses(b: &UiBlock, out: &mut BTreeSet<String>) {
 
 fn holds_state(v: &ViewDecl) -> bool {
     v.body.items.iter().any(|i| matches!(i, UiItem::State { .. }))
+}
+
+fn is_client(v: &ViewDecl) -> bool {
+    matches!(v.declared, Some((Execution::Client, _)))
 }
 
 struct Cx<'a> {
@@ -597,6 +627,14 @@ impl Cx<'_> {
         let mut given: Vec<(String, Span, Expr)> = Vec::new();
         let mut position = 0usize;
         let mut ok = true;
+        if self.view.client() && (request || self.sigs[&n.name].client) {
+            // The browser renders a client view from its local state alone:
+            // it has neither the page request nor another view's state.
+            let what = if self.sigs[&n.name].client { "is a client view itself" } else { "keeps state on the server (directly or in a view it uses)" };
+            self.err(n.name_span, format!("client view `{}` can't render view `{}`, which {what}", self.view.name, n.name),
+                "render the two views side by side in a server view");
+            return None;
+        }
         if request {
             // Each interactive view owns one set of query fields named
             // after it.
@@ -748,8 +786,13 @@ impl Cx<'_> {
             match (prop, &a.value) {
                 (Property::Event(ev), UiValue::Handler(b)) => {
                     if ev != "click" || el.tag != "button" {
-                        self.err(path_span, format!("`{}.on.{ev}` would need code running in the browser", el.tag),
-                            "interactive views handle `on.click` on buttons on the server; use `bind` to keep a field's value in state");
+                        if self.view.client() {
+                            self.err(path_span, format!("`{}.on.{ev}` is not supported: views handle `on.click` on buttons", el.tag),
+                                "use `bind` to keep a field's value in state");
+                        } else {
+                            self.err(path_span, format!("`{}.on.{ev}` would need code running in the browser", el.tag),
+                                "interactive views handle `on.click` on buttons on the server; use `bind` to keep a field's value in state");
+                        }
                         continue;
                     }
                     if self.local_depth > 0 {
@@ -929,15 +972,17 @@ pub fn resolve(views: &[ViewDecl], taken: &BTreeSet<String>, diags: &mut Vec<Dia
             (v.name.as_str(), u)
         })
         .collect();
-    let mut request: BTreeSet<&str> = ok_views.iter().filter(|v| holds_state(v)).map(|v| v.name.as_str()).collect();
+    // A client view keeps its state in the page, never in the request.
+    let client: BTreeSet<&str> = ok_views.iter().filter(|v| is_client(v)).map(|v| v.name.as_str()).collect();
+    let mut request: BTreeSet<&str> = ok_views.iter().filter(|v| holds_state(v) && !is_client(v)).map(|v| v.name.as_str()).collect();
     loop {
-        let more: Vec<&str> = ok_views.iter().map(|v| v.name.as_str()).filter(|n| !request.contains(n) && used[n].iter().any(|u| request.contains(u.as_str()))).collect();
+        let more: Vec<&str> = ok_views.iter().map(|v| v.name.as_str()).filter(|n| !request.contains(n) && !client.contains(n) && used[n].iter().any(|u| request.contains(u.as_str()))).collect();
         if more.is_empty() {
             break;
         }
         request.extend(more);
     }
-    let sigs: BTreeMap<String, Sig> = ok_views.iter().map(|v| (v.name.clone(), Sig { params: &v.params, request: request.contains(v.name.as_str()) })).collect();
+    let sigs: BTreeMap<String, Sig> = ok_views.iter().map(|v| (v.name.clone(), Sig { params: &v.params, request: request.contains(v.name.as_str()), client: client.contains(v.name.as_str()) })).collect();
     let mut out = Vec::new();
     for v in ok_views {
         if let Some(ir) = resolve_view(v, &sigs, diags) {
@@ -954,7 +999,7 @@ fn resolve_view(v: &ViewDecl, sigs: &BTreeMap<String, Sig>, diags: &mut Vec<Diag
         span: v.span,
         params: v.params.clone(),
         declared: v.declared.map(|(e, _)| e),
-        execution: Execution::Server,
+        execution: if is_client(v) { Execution::Client } else { Execution::Server },
         states: Vec::new(),
         derives: Vec::new(),
         body: Vec::new(),
@@ -973,6 +1018,12 @@ fn resolve_view(v: &ViewDecl, sigs: &BTreeMap<String, Sig>, diags: &mut Vec<Diag
         }
         if p.name == REQUEST_PARAM && cx.view.request {
             cx.err(p.span, format!("`{REQUEST_PARAM}` names the page request that view `{}` receives for its state", v.name), "rename the parameter");
+        }
+        // The server writes a client view's parameters into the page, where
+        // the browser reads them back: plain values only, and public.
+        if cx.view.client() && !type_kind(&p.ty).scalar() {
+            cx.err(p.ty.span(), format!("parameter `{}` of client view `{}` must be an int, bool or str", p.name, v.name),
+                "a client view's parameters are written into the page for the browser to read back, so they are plain public values");
         }
         cx.view_names.insert(p.name.clone());
         cx.kinds.insert(p.name.clone(), type_kind(&p.ty));
@@ -1059,11 +1110,9 @@ fn resolve_view(v: &ViewDecl, sigs: &BTreeMap<String, Sig>, diags: &mut Vec<Diag
         s.bound = bound.contains(&s.name);
         s.always_rendered = always.contains(&s.name);
     }
-    // `client view` is reserved for browser-local execution: a view never
-    // changes where it runs without saying so.
-    if let Some((Execution::Client, span)) = v.declared {
-        cx.err(span, format!("`client view {}` asks for browser-local execution, which is not implemented yet", v.name),
-            "remove `client`: a view with `state` runs its handlers natively on the server, and works without JavaScript");
+    if let (Some((Execution::Client, span)), false) = (v.declared, interactive) {
+        cx.err(span, format!("`client view {}` has no state, so nothing of it would run in the browser", v.name),
+            "remove `client`, or declare the state the browser keeps");
     }
     if !interactive && !cx.view.handlers.is_empty() {
         let span = cx.view.handlers[0].span;

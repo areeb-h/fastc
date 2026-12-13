@@ -73,12 +73,11 @@ plays no part. A view may not hide an element name.
 
 ## Interactive views (implemented)
 
-A view with `state` is interactive. Every view, interactive or not, renders
-natively on the server, and no JavaScript is needed in the browser.
-Execution boundaries are explicit (ADR 0068): `view` and `server view` run
-on the server; `client view` is reserved for browser-local execution and
-rejected until it exists. A view never moves across the boundary
-implicitly.
+A view with `state` is interactive. Every view renders natively on the
+server first. Execution boundaries are explicit (ADR 0068): `view` and
+`server view` run on the server, and need no JavaScript in the browser;
+a `client view` then runs in the browser (see "Client views" below). A view
+never moves across the boundary implicitly.
 
 - **State in the URL.** Each state variable is the query field
   `View.name`. On each request the view decodes its state from the page
@@ -121,7 +120,7 @@ implicitly.
   without the event, so the app can answer with a 303 redirect. Reloading or
   going back then never repeats the event.
 - **Enhancement (optional).** `fastc ui client` (and `fastc ui assets
-  --client`) emits a fixed, versioned script (`fastc-ui-enhance-1`). It
+  --client`) emits a fixed, versioned script (`fastc-ui-enhance-2`). It
   performs the same GET in the background and updates the page in place
   from the server's HTML, keeping element identity, focus and the caret.
   Clicks are queued, so each event applies to the state the previous one
@@ -129,7 +128,53 @@ implicitly.
   or data is compiled into the script: the server's response is the only
   source of truth, and any failure falls back to ordinary navigation. The
   script never uses `innerHTML` or `eval`, and works under
-  `script-src 'self'`.
+  `script-src 'self'` (plus `'wasm-unsafe-eval'` when the page has client
+  views).
+
+## Client views (implemented)
+
+```
+client view BillSplitter(currency: str = "MVR", max_people: int = 12) {
+    state people = 3
+    derive count = if people < 1 then 1 else if people > max_people then max_people else people
+    button(disabled: count >= max_people, on.click: { people = count + 1 }) { "+" }
+    p { "{count} people" }
+}
+```
+
+A `client view` is rendered by the server, then runs in the browser: the
+compiler builds the program's own C for wasm32 (`fastc ui wasm`, or
+`fastc ui assets --client`, which names the module by its content hash and
+gives its URL to the script). Each event runs the view's compiled code
+locally, from the view's parameters and local state, and updates its root
+in place. The same language semantics apply as on the server, because it
+is the same code: 64-bit integers with checked overflow, the runtime's
+strings, identical float formatting.
+
+- **Local state.** State starts at its initial values in the server's
+  rendering and then lives in the page, in fields of the view's root; it
+  never enters the URL or the page's state form. It is still user input:
+  validate it as with URL state.
+- **Events and bindings.** As in server views: `on.click` on buttons (no
+  form submission; guards are re-checked), `bind` on inputs and textareas,
+  which re-render the view on each keystroke without a request.
+- **Parameters** must be `int`, `bool` or `str`. They are written into the
+  page in the open (`data-fc-params`), so never pass anything secret.
+- **Effects.** The whole view, handlers included, may not write output or
+  call C or unresolved function values, transitively: the browser has no
+  files, network, database or process.
+- **Composition.** A server view may render client views, any number of
+  times. When the server renders the page again, client views keep their
+  local state; if their parameters changed they render again locally with
+  the new ones. A client view can't render a view that keeps server state,
+  or another client view, and must have state.
+- **Failure.** A panic or trap in the browser changes nothing on the page
+  and is reported in the console. Without JavaScript a client view shows
+  its first rendering and does not react.
+- **Build.** A C compiler and linker for wasm32 are needed:
+  `clang --target=wasm32` and `wasm-ld` by default, or absolute paths in
+  `FASTC_WASM_CC` (which must target wasm32 itself) and `FASTC_WASM_LD`.
+  The page's Content Security Policy needs `script-src 'wasm-unsafe-eval'`.
 
 ## Current limitations
 
@@ -139,8 +184,11 @@ implicitly.
 - A view with state (or one that renders one) is used at most once per
   page and not inside `for`/`match`, since its fields are named after it.
 - `select` can't be bound yet. Event handlers are on buttons only.
-- Each interaction is a server round trip. Fast pointer interactions, such
-  as dragging, would need browser code and are not supported.
+- Each interaction with a server view is a server round trip. Client
+  views answer locally, but handle only clicks and bindings: pointer
+  interactions such as dragging are not supported.
+- A client view's request (parameters and state) is at most 16 KiB, and
+  the module is instantiated afresh for each event.
 - The page's other query parameters are not carried across interactions.
 - State can't be passed to child views, and child views can't take
   handlers or bindings.
@@ -156,11 +204,15 @@ implicitly.
 ```bash
 fastc ui facts views.fc --view SavingsPlanner --select state,events,fields,boundary
 fastc ui client views.fc -o fastc-ui.js     # optional enhancement script
+fastc ui wasm views.fc -o views.wasm       # browser build of client views
 fastc ui classes views.fc -o classes.txt   # complete class inventory
 fastc ui assets --out-dir public/assets --url-prefix /assets/ --module ui_assets.fc \
   --client views.fc --css tailwind.css --css site.css
 ```
 
-Facts use the schema `fastc-ui-facts-2` and are deterministic.
+Facts use the schema `fastc-ui-facts-3` and are deterministic. A client
+view reports `execution: "client"`, `local_field` instead of `query_field`,
+`runs: "browser"` for events, and a `boundary` with transport `local_wasm`,
+an empty `state_in_url` and the values it exposes under `public_in_page`.
 `website/vercel-native/build.sh` is a complete pipeline that uses pinned
 Tailwind 4.3.5.
