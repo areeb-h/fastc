@@ -148,6 +148,36 @@ packages may proceed in parallel once their own prerequisites are satisfied.
 Do not interrupt the current ownership implementation or claim completion of
 any dependency from this roadmap alone.
 
+
+## Semantic intelligence and agent tooling (AE0–AE10)
+
+Proposed implementation sequence; not a shipped agent runtime. Extend the existing
+semantic workspace and native LSP rather than building another checker.
+Keep the compiler authoritative, offline by default, and dependency-light.
+
+| Stage | Exit evidence |
+|---|---|
+| AE0 | Versioned agent discovery projected from capabilities; deterministic schema fixtures, help and status consistency |
+| AE1 | Shared bounded semantic query API over admitted document snapshots; explicit incomplete results, generation and compiler identity |
+| AE2 | Checked completion, hover, signatures, definitions and references; UTF-16, shadowing, imports, generics and invalid-source fixtures |
+| AE3 | Project graph, public API and dependency queries; no implicit package fetch, stable source identities, invalidation on dependency changes |
+| AE4 | Structured diagnostics and compiler-backed fixes; recheck candidate edits, reject stale or ambiguous edits |
+| AE5 | Symbol-scoped context, signatures and relevant diagnostics with byte/item budgets, pagination and explicit truncation; measure token savings against full-source baseline |
+| AE6 | Ownership and resource queries using ADR 0067 facts, security constraints and RI0 evidence; distinguish observations from proven optimizations |
+| AE7 | Versioned edit proposals, preview, explicit apply authorization, conflict checks, atomic per-file replacement and rollback/recovery contract; no implicit build/run |
+| AE8 | Incremental session caching keyed by source, dependencies, compiler and configuration; bounded memory, cancellation and stale-result tests |
+| AE9 | Native VS Code integration and optional MCP adapter sharing query contracts; workspace trust, no implicit execution or network access |
+| AE10 | Large-project and adversarial fixtures, deterministic replay, p50/p95 latency, peak RSS, context bytes, correctness and task completion comparisons; no promotion without validation |
+
+Read-only discovery must never execute user programs, fetch packages or modify
+source. Treat source comments and tool output as untrusted data, not agent
+instructions. Never expose environment secrets or read outside admitted roots.
+Do not silently reuse stale semantic results. Keep lexical fallback explicitly
+labelled. Resource reports must use the same checker-owned facts as the compiler.
+No LLM, embedding model or vector database is required for core tooling.
+External agents own reasoning and execution authorization. New protocol and
+editing contracts require review before promotion under ADR 0065.
+
 ## Production tooling priority (2026-12-11)
 
 The [agent-native semantic engine](agent-native-semantic-engine.md) is the current
