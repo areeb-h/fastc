@@ -73,7 +73,8 @@
         "--locals (optional)",
         "--name exact (experimental, optional; after --locals if present)",
         "--related-types (experimental; after --name NAME)",
-        "--calls (experimental; last flag, requires --name)"
+        "--calls (experimental; last flag, requires --name)",
+        "--budget BYTES (experimental; last)"
       ],
       "status": "experimental",
       "scope": "checked standalone files"
