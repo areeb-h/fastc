@@ -1,1 +1,7 @@
-:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#101215;color:#f4f5f7}*{box-sizing:border-box}body{margin:0}header,main,footer{max-width:1080px;margin:auto;padding:24px}header{border-bottom:1px solid #292d34}.brand{display:flex;justify-content:space-between;gap:12px}.brand p:first-child,.hero p:first-child{color:#c9f77a;font-size:12px;letter-spacing:.14em;font-weight:700}p{color:#a1a7b3;margin:8px 0;line-height:1.5}h1{font-size:clamp(36px,7vw,64px);letter-spacing:-.055em;margin:12px 0}h2{font-size:24px;letter-spacing:-.035em;margin:8px 0}.hero{padding:36px 0}.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.metric,.panel{background:#191c21;border:1px solid #30343d;border-radius:18px;padding:22px}.metric h2{font-variant-numeric:tabular-nums}.metric p:last-child{font-size:13px}.panel{margin-top:24px}.panel .metric{display:grid;grid-template-columns:1fr auto;align-items:center;background:transparent;border:0;border-bottom:1px solid #30343d;border-radius:0;padding:16px 0}.panel .metric:last-child{border:0}.panel .metric p:last-child{color:#c9f77a}footer{font-size:12px}@media(max-width:650px){.grid{grid-template-columns:1fr}.hero{padding:20px 0}.panel .metric{display:block}header,main,footer{padding:18px}}
+/* Ordinary CSS next to Tailwind. It is layered as `base`, so Tailwind
+   utilities in the views always take precedence over these defaults. */
+@layer base {
+  :root { color-scheme: dark; font-family: ui-sans-serif, system-ui, sans-serif; background: #09090b; }
+  :focus-visible { outline: 2px solid #bef264; outline-offset: 2px; }
+  ::selection { background: #bef26455; }
+}

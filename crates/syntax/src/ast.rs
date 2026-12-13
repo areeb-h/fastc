@@ -10,6 +10,9 @@ pub struct Program {
     /// `test "name" { … }`: left out of programs; `fastc test` and
     /// `fastc check` turn them into functions (ADR 0052).
     pub tests: Vec<TestDecl>,
+    /// `view Name(…) { … }` (docs/ui-design.md): kept for UI facts and
+    /// browser code; the parser also lowers each into a function in `fns`.
+    pub views: Vec<crate::ui::ast::ViewDecl>,
 }
 
 /// `test "name" { … }` or `test "name" panics "text" { … }`.

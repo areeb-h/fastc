@@ -106,3 +106,175 @@ export fn styled_page(title: str, stylesheet: LocalUrl, body: [Html]) -> Html {
     content = render(fragment(body))
     Html(markup: "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{t}</title><link rel=\"stylesheet\" href=\"{css}\"></head><body>{content}</body></html>")
 }
+
+# Declarative UI support (docs/ui-design.md, docs/ui-grammar.md).
+# Compiler-generated `view` functions build markup through this balanced,
+# schema-checked builder. Tags and attribute names are validated again at
+# run time, so no caller can emit an unlisted tag, an event attribute or an
+# unbalanced fragment; every text and attribute value is escaped.
+export type View(markup: str) opaque
+export type UiAttr(name: str, value: str, present: bool) opaque
+export type UiBuilder(out: [byte], stack: [str]) opaque
+
+export fn view_html(value: View) -> Html = Html(markup: value.markup)
+export fn render_view(value: View) -> str = value.markup
+
+fn ui_tag_allowed(tag: str) -> bool {
+    match tag {
+        "div" | "span" | "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "a" | "button" | "label" | "form" | "section" | "article" | "header" | "footer" | "nav" | "main" | "aside" | "ul" | "ol" | "li" | "strong" | "em" | "small" | "code" | "pre" | "table" | "thead" | "tbody" | "tr" | "th" | "td" | "textarea" | "select" | "option" | "figure" | "figcaption" | "blockquote" | "time" | "dl" | "dt" | "dd" | "fieldset" | "legend" | "output" | "progress" | "meter" => true
+        _ => false
+    }
+}
+
+fn ui_void_allowed(tag: str) -> bool {
+    match tag {
+        "img" | "input" | "br" | "hr" => true
+        _ => false
+    }
+}
+
+# Lowercase ASCII words joined by single hyphens; never an event handler,
+# inline style or a URL-bearing attribute (those use ui_url).
+fn ui_name_allowed(name: str) -> bool {
+    bs = name.bytes()
+    if bs.count() == 0 or bs.count() > 64 { return false }
+    first = bs[0].to(int)
+    if first < 97 or first > 122 { return false }
+    mut previous_hyphen = false
+    for b in bs {
+        n = b.to(int)
+        hyphen = n == 45
+        if hyphen and previous_hyphen { return false }
+        if not ((n >= 97 and n <= 122) or (n >= 48 and n <= 57) or hyphen) { return false }
+        previous_hyphen = hyphen
+    }
+    if previous_hyphen { return false }
+    if bs.count() >= 2 and first == 111 and bs[1].to(int) == 110 { return false }
+    match name {
+        "style" | "srcdoc" | "href" | "src" | "action" | "formaction" | "srcset" | "poster" | "background" | "xmlns" => false
+        _ => true
+    }
+}
+
+fn ui_escape(value: str) -> str = text(value).markup
+
+export fn ui_builder() -> UiBuilder = UiBuilder(out: [], stack: [])
+
+export fn ui_attr(name: str, value: str) -> UiAttr {
+    if not ui_name_allowed(name) { panic("UI attribute name rejected") }
+    UiAttr(name: name, value: value, present: true)
+}
+
+export fn ui_flag(name: str, on: bool) -> UiAttr {
+    if not ui_name_allowed(name) { panic("UI attribute name rejected") }
+    UiAttr(name: name, value: "", present: on)
+}
+
+export fn ui_int(name: str, value: int) -> UiAttr {
+    if not ui_name_allowed(name) { panic("UI attribute name rejected") }
+    UiAttr(name: name, value: "{value}", present: true)
+}
+
+export fn ui_url(name: str, value: LocalUrl) -> UiAttr {
+    match name {
+        "href" | "src" | "action" => {}
+        _ => panic("UI URL attribute name rejected")
+    }
+    UiAttr(name: name, value: value.value, present: true)
+}
+
+fn ui_write_attrs(out: [byte], attrs: [UiAttr]) -> [byte] {
+    mut o = out
+    for a in attrs {
+        if a.present {
+            o.append(" ".bytes())
+            o.append(a.name.bytes())
+            if a.value != "" {
+                o.append("=\"".bytes())
+                o.append(ui_escape(a.value).bytes())
+                o.append("\"".bytes())
+            }
+        }
+    }
+    o
+}
+
+export fn ui_open(b: UiBuilder, tag: str, attrs: [UiAttr]) -> UiBuilder {
+    if not ui_tag_allowed(tag) { panic("UI element rejected") }
+    if b.stack.count() >= 256 { panic("UI nesting budget exceeded") }
+    mut out = b.out
+    out.append("<".bytes())
+    out.append(tag.bytes())
+    out = ui_write_attrs(out, attrs)
+    out.append(">".bytes())
+    mut stack = b.stack
+    stack.push(tag)
+    UiBuilder(out: out, stack: stack)
+}
+
+export fn ui_void(b: UiBuilder, tag: str, attrs: [UiAttr]) -> UiBuilder {
+    if not ui_void_allowed(tag) { panic("UI void element rejected") }
+    mut out = b.out
+    out.append("<".bytes())
+    out.append(tag.bytes())
+    out = ui_write_attrs(out, attrs)
+    out.append(">".bytes())
+    UiBuilder(out: out, stack: b.stack)
+}
+
+export fn ui_close(b: UiBuilder) -> UiBuilder {
+    if b.stack.count() == 0 { panic("UI close without open element") }
+    mut stack = b.stack
+    tag = stack.pop()
+    mut out = b.out
+    out.append("</".bytes())
+    out.append(tag.bytes())
+    out.append(">".bytes())
+    UiBuilder(out: out, stack: stack)
+}
+
+# Children are placed by type; types without an overload, such as records
+# or money amounts, are not implicitly displayed.
+export fn ui_put(value: str, b: UiBuilder) -> UiBuilder {
+    mut out = b.out
+    out.append(ui_escape(value).bytes())
+    UiBuilder(out: out, stack: b.stack)
+}
+
+export fn ui_put(value: int, b: UiBuilder) -> UiBuilder = ui_put("{value}", b)
+
+export fn ui_put(value: View, b: UiBuilder) -> UiBuilder {
+    mut out = b.out
+    out.append(value.markup.bytes())
+    UiBuilder(out: out, stack: b.stack)
+}
+
+export fn ui_put(value: Html, b: UiBuilder) -> UiBuilder {
+    mut out = b.out
+    out.append(value.markup.bytes())
+    UiBuilder(out: out, stack: b.stack)
+}
+
+export fn ui_finish(b: UiBuilder) -> View {
+    if b.stack.count() != 0 { panic("UI element left open") }
+    View(markup: b.out.to_str() catch panic("HTML encoding invariant"))
+}
+
+# A complete document for a view: local stylesheets, deferred local
+# scripts (generated client code) and the rendered body.
+export fn ui_document(title: str, stylesheets: [LocalUrl], scripts: [LocalUrl], body: View) -> Html {
+    t = render(text(title))
+    mut head: [byte] = []
+    for s in stylesheets {
+        head.append("<link rel=\"stylesheet\" href=\"".bytes())
+        head.append(ui_escape(s.value).bytes())
+        head.append("\">".bytes())
+    }
+    for s in scripts {
+        head.append("<script defer src=\"".bytes())
+        head.append(ui_escape(s.value).bytes())
+        head.append("\"></script>".bytes())
+    }
+    links = head.to_str() catch panic("HTML encoding invariant")
+    Html(markup: "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{t}</title>{links}</head><body>{body.markup}</body></html>")
+}

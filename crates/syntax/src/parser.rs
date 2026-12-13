@@ -14,10 +14,13 @@ mod stmt;
 mod structure;
 mod extern_decl;
 mod test_decl;
+mod view;
 
 pub fn parse(src: &str) -> (Program, Vec<Diagnostic>) {
     let (prog, modules, mut diags) = parse_module(src);
-    for span in modules.imports.iter().map(|d| d.span)
+    // Imports generated for views have empty spans and are reported by
+    // the views' own need for module-aware compilation below.
+    for span in modules.imports.iter().map(|d| d.span).filter(|s| s.start != s.end)
         .chain(modules.exports.iter().map(|d| d.span))
     {
         diags.push(Diagnostic::new(span, "module declarations require module-aware compilation"));
@@ -189,6 +192,7 @@ impl Parser {
         let mut types = Vec::new();
         let mut externs = Vec::new();
         let mut tests: Vec<TestDecl> = Vec::new();
+        let mut views: Vec<crate::ui::ast::ViewDecl> = Vec::new();
         loop {
             self.skip_newlines();
             match self.peek() {
@@ -226,6 +230,13 @@ impl Parser {
                             Ok(Err(t)) => {
                                 modules.exports.push(ExportDecl { kind: DefinitionKind::Type, name: t.name.clone(), span: start.to(t.span) });
                                 types.push(t);
+                            }
+                            Err(()) => self.synchronize_top(),
+                        },
+                        _ if self.at_view_decl() => match self.view_decl() {
+                            Ok(v) => {
+                                modules.exports.push(ExportDecl { kind: DefinitionKind::Function, name: v.name.clone(), span: start.to(v.span) });
+                                views.push(v);
                             }
                             Err(()) => self.synchronize_top(),
                         },
@@ -269,6 +280,10 @@ impl Parser {
                     Ok(Err(t)) => types.push(t),
                     Err(()) => self.synchronize_top(),
                 },
+                _ if self.at_view_decl() => match self.view_decl() {
+                    Ok(v) => views.push(v),
+                    Err(()) => self.synchronize_top(),
+                },
                 _ if self.at_function_decl() => match self.fn_decl() {
                     Ok(f) => fns.push(f),
                     Err(()) => self.synchronize_top(),
@@ -291,22 +306,25 @@ impl Parser {
                     let span = self.span();
                     let _: PResult<()> = self.error(
                         span,
-                        "only `fn`, `type` and `test` declarations are allowed at the top level",
+                        "only `fn`, `type`, `view` and `test` declarations are allowed at the top level",
                         "put statements inside `fn main() { … }`",
                     );
                     self.synchronize_top();
                 }
             }
         }
-        fns.extend(crate::defaults::functions(&fns, &types));
-        (Program { fns, types, externs, tests }, modules)
+        let mut prog = Program { fns, types, externs, tests, views };
+        crate::ui::expand(&mut prog, &mut modules, &mut self.diags);
+        let defaults = crate::defaults::functions(&prog.fns, &prog.types);
+        prog.fns.extend(defaults);
+        (prog, modules)
     }
 
     fn synchronize_top(&mut self) {
         loop {
             match self.peek() {
                 Tok::Eof => return,
-                _ if (self.at_function_decl() || self.is_kw(Kw::Type) || self.at_test_decl() || self.at_interface_decl()) && (self.toks[self.pos.saturating_sub(1)].tok == Tok::Newline || self.pos == 0) => return,
+                _ if (self.at_function_decl() || self.is_kw(Kw::Type) || self.at_test_decl() || self.at_interface_decl() || self.at_view_decl()) && (self.toks[self.pos.saturating_sub(1)].tok == Tok::Newline || self.pos == 0) => return,
                 _ => {
                     self.bump();
                 }

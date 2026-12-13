@@ -139,7 +139,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
     let (prelude, _) = fastc_syntax::parse(PRELUDE);
     let types = prelude.types.into_iter().chain(prog.types.iter().cloned()).collect();
     c.collect_handles(prog, 0);
-    c.collect_types(&ast::Program { fns: Vec::new(), types, externs: Vec::new(), tests: Vec::new() });
+    c.collect_types(&ast::Program { fns: Vec::new(), types, externs: Vec::new(), tests: Vec::new(), views: Vec::new() });
     c.collect(prog);
     c.collect_externs(prog, 0);
     let index = c.fn_index.clone();

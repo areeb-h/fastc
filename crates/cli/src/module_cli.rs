@@ -330,20 +330,42 @@ fn check_loaded_graph(graph: &LoadedGraph) -> Result<ModuleProgram, i32> {
             Ok(ModuleProgram { hir: prog, paths })
         },
         Err(diagnostics) => {
-            for d in diagnostics.iter().take(30) {
-                if let Some(m) = graph.modules.get(d.module) {
-                    let sf = SourceFile::new(m.path.to_string_lossy().into_owned(), m.source.clone());
-                    eprintln!("{}", sf.render(&d.diagnostic));
-                } else {
-                    eprintln!("error: {}", d.diagnostic.message);
-                }
-            }
-            if diagnostics.len() > 30 {
-                eprintln!("… and {} more errors", diagnostics.len() - 30);
-            }
+            report_module_diagnostics(graph, &diagnostics);
             Err(1)
         }
     }
+}
+
+fn report_module_diagnostics(graph: &LoadedGraph, diagnostics: &[fastc_check::ModuleDiagnostic]) {
+    for d in diagnostics.iter().take(30) {
+        if let Some(m) = graph.modules.get(d.module) {
+            let sf = SourceFile::new(m.path.to_string_lossy().into_owned(), m.source.clone());
+            eprintln!("{}", sf.render(&d.diagnostic));
+        } else {
+            eprintln!("error: {}", d.diagnostic.message);
+        }
+    }
+    if diagnostics.len() > 30 {
+        eprintln!("… and {} more errors", diagnostics.len() - 30);
+    }
+}
+
+/// Check a whole module graph from an entry file that may be a library:
+/// `main` is required only when the entry declares one.
+pub(super) fn automatic_validate(path: &str, source: &str, parsed: ParsedEntry) -> Option<Result<(), i32>> {
+    let has_main = parsed.0.fns.iter().any(|f| f.name == "main");
+    let graph = match automatic_graph(path, source, parsed)? {
+        Ok(graph) => graph,
+        Err(error) => {
+            report_load(&error);
+            return Some(Err(1));
+        }
+    };
+    let result = if has_main { fastc_check::check_modules(&graph).map(|_| ()) } else { fastc_check::validate_modules(&graph) };
+    Some(result.map_err(|diagnostics| {
+        report_module_diagnostics(&graph, &diagnostics);
+        1
+    }))
 }
 
 fn report_load(error: &LoadError) {

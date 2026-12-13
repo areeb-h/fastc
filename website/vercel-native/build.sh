@@ -1,4 +1,11 @@
 #!/usr/bin/env bash
+# Builds the Fastc native UI lab for Vercel:
+#   1. the compiler, from this repository (locked dependencies);
+#   2. the class inventory of the views, then Tailwind (pinned in
+#      package-lock.json with integrity hashes) over exactly that inventory;
+#   3. content-hashed CSS and compiler-generated browser code, plus the
+#      ui_assets module that gives the app their URLs;
+#   4. the native app, verified before it is published.
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
 if ! command -v cargo >/dev/null; then
@@ -6,13 +13,28 @@ if ! command -v cargo >/dev/null; then
 fi
 root="$(cd ../.. && pwd)"
 cargo build --manifest-path "$root/Cargo.toml" --release --locked
-mkdir -p native public
-"$root/target/release/fastc" build probe.fc -o native/probe
+fastc="$root/target/release/fastc"
+rm -rf native public .fastc
+mkdir -p native public .fastc
+"$fastc" build probe.fc -o native/probe
 test "$(native/probe)" = "Fastc native execution"
 cp ../index.html public/index.html
-cp dashboard.css public/dashboard.css
-"$root/target/release/fastc" build app.fc -o native/app
-printf '%s' '{"method":"GET","path":"/api/app"}' | native/app | grep -F 'Rendered by Fastc'
-"$root/target/release/fastc" build html_test.fc -o native/html_test
+
+# Styles: views -> class inventory -> Tailwind; ordinary CSS stays separate.
+"$fastc" ui classes views.fc -o .fastc/classes.txt
+if [ ! -x node_modules/.bin/tailwindcss ]; then
+ npm ci --ignore-scripts --no-audit --no-fund
+fi
+node_modules/.bin/tailwindcss -i app.css -o .fastc/tailwind.css --minify
+"$fastc" ui assets --out-dir public/assets --url-prefix /assets/ --module ui_assets.fc \
+ --client views.fc --css .fastc/tailwind.css --css dashboard.css
+"$fastc" ui facts views.fc > public/ui-facts.json
+
+"$fastc" build app.fc -o native/app
+out="$(printf '%s' '{"method":"GET","path":"/api/app"}' | native/app)"
+grep -qF 'Rendered by Fastc' <<<"$out"
+grep -qF 'data-fc-view=\"SavingsPlanner\"' <<<"$out"
+grep -qF '/assets/fastc-ui.' <<<"$out"
+"$fastc" build html_test.fc -o native/html_test
 test "$(native/html_test)" = "HTML H1 checks passed"
 rm native/html_test

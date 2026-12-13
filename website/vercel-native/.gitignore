@@ -1,0 +1,5 @@
+node_modules/
+.fastc/
+native/
+public/
+ui_assets.fc

@@ -1,6 +1,6 @@
 # Fastc UI design v0.1
 
-Status: experimental design contract. Only the existing std.html helpers are implemented; new syntax below is not yet accepted by the compiler.
+Status: experimental design contract. Implemented so far: the view grammar and ambiguity corpus (UI0), the typed UI IR and facts (UI1), static SSR with slots, components and escaping (UI2), client state with direct DOM updates (UI3, partial), the typed web schema `fastc-html-1` (UI4, partial) and the CSS and Tailwind asset pipeline (UI5). See [ui-grammar.md](ui-grammar.md) for the accepted grammar, its semantics and its limitations. Server actions, Draft, routing and later phases are not implemented.
 
 ## Principles
 One language, ordinary Fastc types and expressions, server-first rendering, explicit security boundaries, open web standards, compiler-derived facts. No mandatory JS framework or Tailwind dependency. Optimize only with measured evidence.
@@ -65,7 +65,7 @@ Emit versioned facts from checked IR from day one: resolved symbols, types, sour
 
 Each phase requires docs, discoverability, positive and negative tests, GCC/Clang where native, sanitizer checks, and explicit limitations. Measure build time, RSS, bundle bytes, rendering/update latency, AI tokens, invented APIs and task correctness. No performance claim before measurement. Keep experimental branch separate from main until full gate passes.
 
-## Ambiguity acceptance corpus (design fixtures, not executable yet)
+## Ambiguity acceptance corpus (executable: crates/syntax/tests/ui_views.rs, crates/cli/tests/ui_views.rs)
 - label alone is a value; label { "Name" } is an element.
 - if ready { p { "Ready" } } parses as conditional, not ready node.
 - button(disabled: flag) { label } separates properties and children.

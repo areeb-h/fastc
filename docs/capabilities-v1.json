@@ -47,6 +47,16 @@
       "args": [],
       "status": "supported"
     },
+    "ui": {
+      "args": [
+        "facts FILE [--view NAME] [--select sections]",
+        "client FILE [-o OUT.js]",
+        "classes FILE [-o OUT.txt]",
+        "assets --out-dir DIR --url-prefix /PREFIX/ --module OUT.fc [--client FILE] [--css FILE]..."
+      ],
+      "status": "experimental",
+      "scope": "views of one file and the modules it imports; every command checks the program first"
+    },
     "doctor": {
       "args": [],
       "status": "supported"

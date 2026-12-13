@@ -14,6 +14,7 @@ pub mod packages;
 pub mod parser;
 pub mod std_library;
 pub mod testing;
+pub mod ui;
 #[cfg(test)]
 mod ui_surface;
 

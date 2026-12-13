@@ -1,0 +1,9 @@
+{
+  "name": "fastc-native-lab",
+  "private": true,
+  "description": "Build-time CSS tooling for the Fastc native UI lab; the runtime has no npm dependencies.",
+  "devDependencies": {
+    "@tailwindcss/cli": "4.3.5",
+    "tailwindcss": "4.3.5"
+  }
+}

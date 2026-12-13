@@ -1,5 +1,6 @@
 {
   "buildCommand": "bash build.sh",
+  "installCommand": "npm ci --ignore-scripts --no-audit --no-fund",
   "outputDirectory": "public",
   "functions": {
     "api/native.js": {
@@ -8,5 +9,14 @@
     "api/app.js": {
       "includeFiles": "native/**"
     }
-  }
+  },
+  "headers": [
+    {
+      "source": "/assets/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" },
+        { "key": "X-Content-Type-Options", "value": "nosniff" }
+      ]
+    }
+  ]
 }

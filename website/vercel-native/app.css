@@ -1,0 +1,5 @@
+/* Tailwind input. Fastc writes the complete class inventory of the views
+   (`fastc ui classes views.fc`) to .fastc/classes.txt; Tailwind scans only
+   that file, so the stylesheet holds exactly the classes views can render. */
+@import "tailwindcss" source(none);
+@source "./.fastc/classes.txt";

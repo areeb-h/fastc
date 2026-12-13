@@ -48,6 +48,7 @@ mod package_fetch;
 mod project;
 mod sha256;
 mod test_cli;
+mod ui_cli;
 use cache_paths::{prepare_cache, validate_path};
 
 // Opt-in timing records go to a separate file, never program output.
@@ -103,6 +104,7 @@ usage:
   fastc examples [name]              list or print embedded source examples
   fastc lsp                          native stdio protocol foundation (experimental)
   fastc agent                        offline coding reference for AI agents
+  fastc ui facts|client|classes|assets  experimental view facts, browser code and assets
   fastc doctor                       inspect toolchain configuration
   fastc version (experimental)
 
@@ -154,6 +156,7 @@ fn main() {
         "fmt" => cmd_fmt(rest),
         "doctor" => doctor_cli::cmd_doctor(rest),
         "agent" => info_cli::cmd_agent(rest),
+        "ui" => ui_cli::run(rest),
         "examples" => example_cli::run(rest),
         "symbols" => symbols_cli::run(rest),
         "docs" => docs_cli::run(rest),

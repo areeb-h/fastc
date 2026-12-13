@@ -541,3 +541,12 @@ its tests. Do not fetch dependencies or execute side-effecting programs without
 permission. For memory-sensitive code compare resource reports with canonical
 lowering; O2 removes proven-safe array snapshots and O3 proven-safe retains at a last use, not arbitrary allocations.
 Explicit borrow annotations, regions and manual blocks remain future work.
+
+## Experimental: declarative views
+
+Views (`view Name(params) { … }`) are experimental; [ui-grammar.md](ui-grammar.md)
+describes the accepted grammar and its limits. Properties go in parentheses
+and children in a trailing block, one per line. Interactive views declare
+`state` and handle `on.click: { … }`. Use `fastc ui facts FILE --view NAME`
+for the compiler's facts about state, events, reactive targets and the
+browser boundary, rather than inferring them from the source.

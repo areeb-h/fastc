@@ -1,0 +1,54 @@
+//! Declarative views (docs/ui-design.md, docs/ui-grammar.md): syntax,
+//! the versioned web schema, the typed UI IR, lowering to ordinary Fastc,
+//! generated browser code and agent facts.
+
+pub mod ast;
+pub mod client;
+pub mod facts;
+pub mod ir;
+pub mod lower;
+pub mod schema;
+
+use std::collections::BTreeSet;
+
+use crate::ast::Program;
+use crate::diag::{Diagnostic, Span};
+use crate::module_decl::{ImportDecl, ImportSelection, ModuleDeclarations};
+use crate::module_path::ModulePath;
+
+/// Resolve a parsed file's views into the UI IR, reporting resolution and
+/// browser-translation diagnostics.
+pub fn analyze(prog: &Program, diags: &mut Vec<Diagnostic>) -> ir::Module {
+    // Functions lowered from these views carry the view's span; they are
+    // not clashes when a parsed program is analyzed again.
+    let lowered = |f: &crate::ast::FnDecl| prog.views.iter().any(|v| v.name == f.name && v.span == f.span);
+    let taken: BTreeSet<String> = prog.fns.iter().filter(|f| !lowered(f)).map(|f| f.name.clone()).chain(prog.types.iter().map(|t| t.name.clone())).collect();
+    let module = ir::resolve(&prog.views, &taken, diags);
+    client::check(&module, diags);
+    module
+}
+
+/// Lower views into functions and import std.html for them. Called by the
+/// parser, so every compilation path sees ordinary functions.
+pub(crate) fn expand(prog: &mut Program, modules: &mut ModuleDeclarations, diags: &mut Vec<Diagnostic>) {
+    if prog.views.is_empty() {
+        return;
+    }
+    let mut found = Vec::new();
+    let module = analyze(prog, &mut found);
+    let failed = !found.is_empty();
+    diags.extend(found);
+    if failed {
+        return;
+    }
+    for v in &module.views {
+        prog.fns.push(lower::lower_view(v));
+    }
+    let imported = modules.imports.iter().any(|i| i.path.qualified() == "std.html" && i.selection == ImportSelection::Module);
+    if !imported {
+        let at = prog.views[0].span.start as usize;
+        // An empty span marks the import as generated.
+        let path = ModulePath::parse("std.html").expect("valid std path");
+        modules.imports.push(ImportDecl { path, selection: ImportSelection::Module, span: Span::new(at, at) });
+    }
+}
