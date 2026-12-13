@@ -68,7 +68,8 @@
       "args": [
         "file",
         "--json",
-        "--locals (optional)"
+        "--locals (optional)",
+        "--name exact (experimental, optional; after --locals if present)"
       ],
       "status": "experimental",
       "scope": "checked standalone files"
