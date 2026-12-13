@@ -547,3 +547,5 @@ name yields empty functions and types, not a source error. Multiple matches
 are preserved; tests are omitted in selected output. This is not lexical
 scope resolution, project-wide navigation, or a bound on compiler memory.
 The source revision remains the revision of the whole file.
+
+Machine-readable discovery (experimental, pending validation): `fastc agent query commands`, `features`, `std_modules`, `formats`, `diagnostics` or `status_levels` returns the exact section of the embedded capability registry in schema `fastc.agent.query.v1`. No inference, execution, network or filesystem lookup. Unknown sections exit 2; malformed registry or budget failure exits 3. Treat registry status as authoritative; do not infer availability from proposals.
