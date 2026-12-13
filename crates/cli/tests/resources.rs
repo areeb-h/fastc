@@ -12,6 +12,12 @@ fn dir() -> PathBuf {
 
 /// Builds `src` with the counters (or without) and runs it: (stdout, stderr).
 fn run(dir: &Path, name: &str, src: &str, metered: bool) -> (String, String) {
+    run_with(dir, name, src, metered, &[])
+}
+
+/// `run`, with these environment variables set for the build, under the
+/// default profile.
+fn run_with(dir: &Path, name: &str, src: &str, metered: bool, vars: &[(&str, &str)]) -> (String, String) {
     let file = dir.join(format!("{name}.fc"));
     std::fs::write(&file, src).unwrap();
     let cc = dir.join("metered-cc");
@@ -22,6 +28,9 @@ fn run(dir: &Path, name: &str, src: &str, metered: bool) -> (String, String) {
     build.env_remove("FASTC_STRICT").env("FASTC_CACHE", dir.join(format!("cache-{metered}")));
     if metered {
         build.env("CC", &cc);
+    }
+    if !vars.is_empty() {
+        build.env_remove("FASTC_OPT_PROFILE").envs(vars.iter().copied());
     }
     let built = build.arg("build").arg(&file).arg("-o").arg(&bin).output().unwrap();
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
@@ -80,11 +89,13 @@ fn main() {
     assert_eq!(counter(&err, "allocations"), counter(&err, "frees"), "{err}");
 }
 
-/// ADR 0059's RI1 example builds temporaries on every pass until it is
-/// fused: each pass adds the same, non-zero number of allocations. RI1's
-/// exit check is that this number becomes zero.
+/// ADR 0059's RI1 example. Unfused, each pass builds two temporary arrays:
+/// the filter's, a header and then a data block at its first push, and the
+/// map's, sized up front with its few elements inline: three allocations a
+/// pass. Fused (ADR 0067, RI1), a pass allocates nothing, and only the
+/// source array remains, its three records inline.
 #[test]
-fn record_pipelines_allocate_per_pass_until_fused() {
+fn record_pipelines_allocate_nothing_per_pass_when_fused() {
     let d = dir();
     let program = |passes: usize| format!(r#"
 type Tx(amount: int, approved: bool)
@@ -98,14 +109,15 @@ fn main() {{
     print(total)
 }}
 "#);
-    let allocations: Vec<u64> = (1..=3).map(|p| {
-        let (out, err) = run(&d, &format!("pipeline{p}"), &program(p), true);
-        assert_eq!(out, format!("{}\n", 14 * p));
-        counter(&err, "allocations")
-    }).collect();
-    let per_pass = allocations[1] - allocations[0];
-    assert!(per_pass > 0, "{allocations:?}");
-    assert_eq!(allocations[2] - allocations[1], per_pass, "{allocations:?}");
+    let allocations = |fusion: &str| -> Vec<u64> {
+        (1..=3).map(|p| {
+            let (out, err) = run_with(&d, &format!("pipeline{p}-{fusion}"), &program(p), true, &[("FASTC_PIPELINE_FUSION", fusion)]);
+            assert_eq!(out, format!("{}\n", 14 * p));
+            counter(&err, "allocations")
+        }).collect()
+    };
+    assert_eq!(allocations("0"), [4, 7, 10]);
+    assert_eq!(allocations("1"), [1, 1, 1]);
 }
 
 /// ADR 0067 O2: a loop over a parameter reads it without taking a

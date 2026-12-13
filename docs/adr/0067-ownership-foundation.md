@@ -11,8 +11,8 @@
   review (see "O2 as accepted"), and implemented the same day (see "O2
   as implemented"). O3 accepted 2026-12-13, as amended after review
   (see "O3 as accepted"), and implemented the same day (see "O3 as
-  implemented"). RI1 proposed 2026-12-13 (see "RI1 as proposed"), not
-  accepted.
+  implemented"). RI1 accepted 2026-12-13 as proposed (see "RI1 as
+  accepted"), and implemented 2026-12-14 (see "RI1 as implemented").
 - **Date:** 2026-12-13
 - **Builds on:** ADRs 0035–0037 (ownership in research continuations:
   final reads, live bits, borrowed inputs and owned results), ADR 0008
@@ -1041,11 +1041,11 @@ Validation, 2026-12-13:
 O3's exit checks: met, with the `return_local` default-flags regression
 recorded above. The full gate's result is in the commit's report.
 
-## RI1 as proposed
+## RI1 as accepted
 
-Proposed 2026-12-13, after O3's exit checks were met. Not accepted: no
-code until it is. RI1 is ADR 0059's fusion over record pipelines (its
-section 3), on this ADR's facts.
+Proposed 2026-12-13, after O3's exit checks were met, and accepted the
+same day as proposed. RI1 is ADR 0059's fusion over record pipelines
+(its section 3), on this ADR's facts.
 
 ### What RI0 and `explain resources` show
 
@@ -1213,6 +1213,172 @@ section 3), on this ADR's facts.
   builds, under the sanitizers and the leak tracker.
 - With the switch off, generated C is byte-identical to before RI1.
 - GCC and Clang, the sanitizers, the golden tests and the full gate.
+
+## RI1 as implemented
+
+Implemented 2026-12-14, behind `FASTC_PIPELINE_FUSION` (on by default,
+off in the canonical profile, `all` only with research controls). No
+syntax, result, effect or failure changes.
+
+- **Facts.** `ownership/chains.rs`: `FnFacts.chains`, one `ChainFact`
+  per terminal (`sum`, `count`, `reduce`, `any`, `all`, `find`) over at
+  least one one-parameter `filter` or `map`. Each fact has the
+  terminal's and the stages' `HExpr` addresses, the statement's line,
+  and either fused or `Kept`. `Kept::Integer` is exactly when ADR
+  0018's `pipeline_reduce` takes the chain, the same test its lowering
+  makes. Otherwise the first stage that isn't pure gives the reason:
+  - `Fails(op)`: integer `+`, `-`, `*`, `/`, `//`, `%`, `<<`, `>>`,
+    negation, an index, a key lookup, `?`, a conversion or `panic`;
+  - `Calls`: a call of any kind, or a comparison that isn't of scalars
+    or strings;
+  - `Allocates`: a new value, a builtin or another loop;
+  - `Unproven`: a `match`, `catch` or optional;
+  - `Counted`: a map whose value needs its own count and isn't read
+    from a binding, a field of one, or a literal.
+- **Emitter.** `fuse.rs`: at an address the facts mark, one loop over
+  the source, evaluated once as the unfused chain evaluates it. Each
+  element passes through the stages in order, with `continue` for a
+  rejected one. The terminal keeps its arithmetic and its order:
+  - `sum` over ints is `fc_add` at the chain's line;
+  - `sum` over floats is `fc_sum_float_step`, the runtime's Neumaier
+    step, which `fc_arr_sum_float` now calls too, so the bits are the
+    same;
+  - `count` is a counter;
+  - `reduce`, `any`, `all` and `find` keep their lambdas, their early
+    stop and `find`'s retain of what it returns.
+- **Switch.** `FactUse` again: `Proven` fuses the chains the facts
+  prove. `Unproven` (`all`) adds those kept only for a stage that can
+  fail. Chains kept for a call, an allocation or a counted value aren't
+  fused even then: their values would need releasing per element. With
+  the switch off, the C for 196 programs (every `.fc` in the
+  repository but std and the error fixtures) is byte-identical to
+  `97a3a8d`'s. With it on, 5 of them fuse a chain: `record_pipeline`,
+  `examples/tour/report.fc`, and the golden programs `generics`,
+  `generic_types` and `lambdas`.
+- **Report.** A fused chain is an operation, `fused`. For the report
+  only, the emitter writes a `/* chain stage: t5 of chain 2 */` comment
+  after each stage's array (`EmitOptions.explain`, never set for a
+  build). `explain resources` reads those comments and doesn't list
+  them. It says why each array was built:
+  - "a stage's array, kept: …" with the reason;
+  - with the switch off, "not needed" and `[removable: RI1]`.
+
+  The totals line counts fused chains, and `removable:` counts arrays
+  by RI1. `--facts` prints `chain line N: fused|kept, reason`.
+
+### Deviations from "RI1 as accepted"
+
+- **The pure set is a little wider.** It adds `&`, `|`, `^` and `~` on
+  integers, which can't fail, and an array's `count()`.
+- **The reasons are by stage, not by line.** The report says "the map
+  (step 1) can fail at *", not "the map at line 9 can overflow, and so
+  can the sum". The facts have the statement's line, the first line of
+  a statement over several.
+- **`Unproven` and `Counted` are reasons of their own.** The proposal
+  named "a stage that allocates or calls". A `match` in a stage was
+  first reported as building a value, which isn't what it does.
+- **The fixtures are named for chains.** `tests/fusion/chains.fc` and
+  `chains.chains` hold the exact chain lines of `--facts`, not a
+  `.facts` file. The rest of a function's facts are already covered by
+  `tests/ownership`.
+- **`all` fuses less than "every chain of the right shape".** See
+  Switch above.
+- **GCC and Clang are the gate's two runs.** The oracle runs in both,
+  not as a matrix inside the test.
+- **The report first matched arrays to chains by line.** That
+  misattributed the arrays of an outer `map` and an array literal on a
+  line with a nested chain. The report test caught it, and the
+  comments replaced the line match.
+- **Retains are left unmarked.** An unfused `filter` over a record type
+  that needs dropping retains each element it keeps. Fusion removes
+  those retains too, but the report marks only arrays `[removable:
+  RI1]`.
+
+### Expectations corrected
+
+Every expectation was written by hand before the run. These were wrong,
+and each correction was reasoned from the source, not copied from the
+output:
+
+- `tests/fusion/chains.chains`, the two chains in `main`. I miscounted
+  their lines (46 and 48, really 49 and 51). And `t.amount > i * 10`
+  multiplies integers inside a stage, which can overflow, so keeping
+  that chain was right. The fixture now computes the limit before the
+  chain, so a fused chain in a loop stays covered. Splitting a long
+  `print` for `fastc fmt` later moved both lines to 50 and 52.
+- `resources.rs`'s 3-record test. I predicted 2 + 4p allocations
+  unfused and 2 fused, taking every array to be a header plus a data
+  block. But `fc_arr_new` stores elements inline when they fit in
+  `FC_ARR_INLINE_MAX`. So the 3-record source is one block, and each
+  pass makes three: the filter's header, its data block at the first
+  push, and the map's sized array, inline. That gives 1 + 3p unfused
+  and 1 fused.
+- `tests/golden/fusion.out` and `.stderr` were corrected before the
+  first run, on rereading. The loop gives `5 [3, 2]`: counts 3, 2 and
+  0 over limits 0, 6 and 12. The overflow is on line 35.
+
+### Results
+
+RI0 (`bench/resources.py --counts-only`), `record_pipeline`, canonical
+then auto, as predicted in "RI1 as accepted":
+
+| | canonical | auto |
+|---|---|---|
+| allocations | 82 | 2 |
+| resizes | 315 | 15 |
+| bytes allocated | 54,709,048 | 2,097,208 |
+| peak live bytes | 4,727,800 | 2,097,208 |
+| releases | 41 | 1 |
+| binary bytes (GCC) | 26,352 | 22,256 |
+
+No other workload's counts changed, and none rises against canonical.
+
+`record_pipeline` with the switch off then on (`perf stat -r 30`,
+WSL2, informal):
+
+| | GCC off | GCC on | Clang off | Clang on |
+|---|---|---|---|---|
+| instructions | 71.28M | 22.84M | 85.04M | 21.37M |
+| cycles | 22.94M | 6.62M | 44.23M | 5.11M |
+| time | 11.12 ms | 2.25 ms | 14.71 ms | 2.01 ms |
+| binary bytes | 26,352 | 22,256 | 21,800 | 21,760 |
+
+The loop written by hand ("RI1 as accepted") takes 21.50M instructions
+under GCC and 21.37M under Clang. The fused chain takes 6% more under
+GCC and the same under Clang.
+
+### Checks
+
+- `crates/cli/tests/pipeline_fusion.rs` (`research-controls`):
+  - the chain facts against `tests/fusion/chains.chains`;
+  - the fixture's output with the switch on and off, in debug and
+    release builds;
+  - the count of fused chains in the C: 13 by default, 0 off, 0 in
+    canonical, 16 with `all`;
+  - the report's fused, kept and `[removable: RI1]` lines.
+- The oracle, `crates/cli/tests/record_oracle`:
+  - 38 inputs: lengths 0 to 33, plus all rejected and all kept at 9
+    and 17, with the int64 limits in compared and maxed fields;
+  - 13 chains, one of them kept; 1,976 comparisons;
+  - three failing programs: the map failing after the sum would, a
+    `sum` overflowing at a known element, and a `reduce` below the
+    minimum.
+
+  Every case runs fused and unfused, in debug and release builds.
+- Sabotage: with `all`, the counterexample's failure changes from
+  `4611686018427387904 * 2` to `9223372036854775806 + 4`, and the test
+  sees it.
+- Golden tests, in debug builds (sanitizers and leak tracker) and
+  release builds:
+  - `fusion.fc`: an int, float and empty `sum`, an early stop in `any`,
+    `all` and `find` with effects in the terminal, a string `reduce`,
+    chains in a loop and in a lambda, and a `sum` overflowing at a
+    known element;
+  - `fusion_reduce.fc`: a `reduce` step failing partway.
+
+  Both give the same output with the switch on and off.
+- `resources.rs`: 1 + 3p allocations unfused and 1 fused.
+- The example `examples/ownership/chains.fc` (`fastc examples chains`).
 
 ## Not decided here
 

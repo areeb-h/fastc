@@ -34,6 +34,7 @@ check "$base/collections/slices.fc" $'[3, 4, 5] [9, 9]\n[1, 2, 3, 4, 5, 6, 7, 8,
 check "$base/ownership/nested_values.fc" '1 2'
 check "$base/ownership/loops.fc" $'35 4 3\n[5, 10, 20, 10, 20, 40]'
 check "$base/ownership/moves.fc" $'[0, 10, 20]\nitem0 0\nitem1 1\n2 1\n["shared"] shared'
+check "$base/ownership/chains.fc" '38 2 2 100'
 check "$base/applications/expense_report.fc" $'food 40\ntravel 40'
 check "$base/basics/tuples.fc" '2 8'
 check "$base/basics/control_flow.fc" 'ok'

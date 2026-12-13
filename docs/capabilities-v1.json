@@ -143,7 +143,7 @@
         "--json | --facts (optional)"
       ],
       "status": "experimental",
-      "scope": "ownership facts and the retains, releases, copies, moves and loops without a snapshot of the generated C, with reasons; JSON schema fastc.resources.v1 (ADR 0067 O1, O2, O3)"
+      "scope": "ownership facts and the retains, releases, copies, moves, loops without a snapshot and fused or kept pipelines of the generated C, with reasons; JSON schema fastc.resources.v1 (ADR 0067 O1, O2, O3, RI1)"
     },
     "export-classifier": {
       "args": [

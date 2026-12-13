@@ -24,6 +24,7 @@ mod expr;
 mod extern_call;
 mod fail;
 mod facts;
+mod fuse;
 mod interval;
 mod map;
 mod matching;
@@ -74,6 +75,8 @@ pub struct EmitOptions {
     pub ownership_borrow: FactUse,
     /// Moves at the last use instead of retains (O3).
     pub ownership_move: FactUse,
+    /// Pipelines ending in a reduction as one loop (RI1).
+    pub pipeline_fusion: FactUse,
     /// Restricted literal string classifiers and non-escaping substring views.
     pub string_match: bool,
     /// `main` runs the test function its first argument names (ADR 0052).
@@ -84,6 +87,9 @@ pub struct EmitOptions {
     /// `#define`s for std/log.c's defaults from the project's `[log]`
     /// table, written before the std shims.
     pub log_defaults: &'static str,
+    /// Comments only `fastc explain resources` reads: each array a chain's
+    /// stage builds. Never set for a build.
+    pub explain: bool,
 }
 
 /// The headers and std shims, after the project's std.log defaults when
@@ -113,14 +119,20 @@ struct Proofs {
     moves: HashSet<usize>,
     /// Per function, by its address, the locals with a proven move.
     moved_locals: HashMap<usize, Vec<LocalId>>,
+    /// Chains to fuse, by their terminal's address.
+    chains: HashSet<usize>,
+    /// For `explain`, every chain's stages, by their address: the chain's
+    /// index in its function's facts.
+    stages: HashMap<usize, usize>,
 }
 
 impl Proofs {
     fn of(prog: &HProgram, options: EmitOptions) -> Self {
         let borrow = options.ownership_borrow == FactUse::Proven;
         let moving = options.ownership_move == FactUse::Proven;
+        let fusing = options.pipeline_fusion;
         let mut out = Self::default();
-        if !borrow && !moving {
+        if !borrow && !moving && fusing == FactUse::Off && !options.explain {
             return out;
         }
         let facts = fastc_check::ownership::analyze(prog);
@@ -136,6 +148,15 @@ impl Proofs {
                 locals.sort_unstable();
                 locals.dedup();
                 out.moved_locals.insert(f as *const HFn as usize, locals);
+            }
+            let fuses = |c: &&fastc_check::ownership::ChainFact| match fusing {
+                FactUse::Off => false,
+                FactUse::Proven => c.kept.is_none(),
+                FactUse::Unproven => c.kept.is_none() || c.kept_only_for_failure(),
+            };
+            out.chains.extend(ff.chains.iter().filter(fuses).map(|c| c.address));
+            if options.explain {
+                out.stages.extend(ff.chains.iter().enumerate().flat_map(|(i, c)| c.stage_addresses.iter().map(move |&a| (a, i))));
             }
         }
         out

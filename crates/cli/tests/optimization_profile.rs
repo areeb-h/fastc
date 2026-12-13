@@ -10,7 +10,7 @@ fn canonical_profile_matches_explicit_disabled_flags() {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastc"));
         cmd.arg(command).arg(&path).env("FASTC_CACHE", dir.join("cache"));
         cmd.env("FASTC_OPT_PROFILE", if canonical { "canonical" } else { "auto" });
-        for flag in ["FASTC_STRING_MATCH", "FASTC_OWNERSHIP_MOVE", "FASTC_OWNERSHIP_BORROW", "FASTC_PIPELINE_LAYOUT", "FASTC_SYMBOLIC", "FASTC_PREDICATE", "FASTC_SIMD", "FASTC_SIMD_WIDE", "FASTC_SIMD_MAX", "FASTC_SIMD_MASK", "FASTC_SIMD_UNROLL", "FASTC_SIMD_NARROW", "FASTC_SIMD_DIRECT_TUNE"] {
+        for flag in ["FASTC_STRING_MATCH", "FASTC_OWNERSHIP_MOVE", "FASTC_PIPELINE_FUSION", "FASTC_OWNERSHIP_BORROW", "FASTC_PIPELINE_LAYOUT", "FASTC_SYMBOLIC", "FASTC_PREDICATE", "FASTC_SIMD", "FASTC_SIMD_WIDE", "FASTC_SIMD_MAX", "FASTC_SIMD_MASK", "FASTC_SIMD_UNROLL", "FASTC_SIMD_NARROW", "FASTC_SIMD_DIRECT_TUNE"] {
             if canonical { cmd.env_remove(flag); } else { cmd.env(flag, "0"); }
         }
         if conflict { cmd.env("FASTC_STRING_MATCH", "1"); }

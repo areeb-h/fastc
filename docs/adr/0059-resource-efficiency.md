@@ -1,6 +1,8 @@
 # ADR 0059 — Resource efficiency as a compiler objective
 
-- **Status:** Accepted 2026-12-12. RI0 implemented 2026-12-13.
+- **Status:** Accepted 2026-12-12. RI0 implemented 2026-12-13. RI1
+  implemented 2026-12-14 as ADR 0067's slice RI1 (experimental), over any
+  element type.
 - **Date:** 2026-12-12
 - **Builds on:** ADRs 0014–0032 (semantic optimization, fusion, vector
   pipelines, narrow layouts), ADR 0038 (reachable emission), ADR 0048
@@ -66,6 +68,13 @@ is reported at the same element. Exit check: the example in Context
 allocates no temporary array, verified by RI0's allocation counter and
 by an independent oracle, as ADR 0032 does for integers.
 
+Implemented 2026-12-14 as ADR 0067's slice RI1, on its facts, behind
+`FASTC_PIPELINE_FUSION` (see ADR 0067, "RI1 as implemented"):
+`record_pipeline` makes 2 allocations instead of 82. Lambdas may also
+compare strings and do float arithmetic, any element type fuses, and
+a chain whose stage can fail is kept, so the failure order is the
+language's.
+
 ### 4. RI2: `fastc explain resources`
 
 An experimental command reports, for each function, every remaining
@@ -77,8 +86,8 @@ timings.
 Its first form landed on 2026-12-13 as ADR 0067's slice O1
 (experimental): `fastc explain resources app.fc [--json | --facts]`
 lists every retain, release, copy-if-shared check and new managed value
-in the generated C, with the reason. Pipelines that weren't fused join
-the report with RI1.
+in the generated C, with the reason. Since RI1 (2026-12-14) it also
+lists each fused pipeline, and each kept one's arrays with the reason.
 
 ### 5. Later milestones, each its own ADR
 

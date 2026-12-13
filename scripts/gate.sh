@@ -246,7 +246,7 @@ stage hygiene "Repository hygiene" hygiene
 stage benchmarks "Strict benchmark builds" benchmarks
 stage growth_work "Collection allocation work / n vs 4n" env CC=gcc bash scripts/growth-work.sh
 stage resources "Resource counts / RI0, plain and optimized" python3 bench/resources.py --counts-only
-stage format "Fastc source formatting" cargo run --quiet -p fastc -- fmt --check tests/golden/*.fc tests/growth/*.fc tests/ownership/*.fc bench/*.fc bench/resources/*.fc
+stage format "Fastc source formatting" cargo run --quiet -p fastc -- fmt --check tests/golden/*.fc tests/growth/*.fc tests/ownership/*.fc tests/fusion/*.fc bench/*.fc bench/resources/*.fc
 editor_checks() {
     node --check editors/vscode/extension.js
     node --check editors/vscode/diagnostics.js

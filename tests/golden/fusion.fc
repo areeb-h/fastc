@@ -1,0 +1,37 @@
+# Fused pipelines (ADR 0067, RI1) give what running stage by stage gives:
+# the same results, the same order of effects in the terminal, and the
+# same first failure, at the same element.
+type Tx(amount: int, approved: bool, rate: float, name: str)
+
+fn loud(t: Tx) -> bool {
+    print("check {t.name}")
+    t.amount > 6
+}
+
+fn see(a: int) -> bool {
+    print("see {a}")
+    a < 6
+}
+
+fn main() {
+    txs = [Tx(amount: 5, approved: true, rate: 0.1, name: "a"), Tx(amount: 7, approved: false, rate: 0.2, name: "b"),
+        Tx(amount: 11, approved: true, rate: 0.3, name: "c")]
+    empty: [Tx] = []
+    print(txs.filter(t => t.approved).map(t => t.amount).sum(), txs.map(t => t.amount).filter(a => a > 6).count())
+    print(txs.map(t => t.rate).sum(), empty.map(t => t.rate).sum() == 0.0)
+    print(empty.filter(t => t.approved).map(t => t.amount).sum(), empty.filter(t => t.approved).count())
+    print(txs.filter(t => t.approved).any(t => loud(t)))
+    print(txs.map(t => t.amount).all(a => see(a)))
+    print((txs.filter(t => t.amount > 6).find(t => loud(t)) catch txs[0]).name)
+    print(txs.filter(t => t.approved).map(t => t.name).reduce("", (acc, n) => "{acc}{n}"))
+    mut seen = 0
+    for i in 0..3 {
+        limit = i * 6
+        seen += txs.filter(t => t.amount > limit).count()
+    }
+    print(seen, [4, 6].map(x => txs.filter(t => t.amount > x).count()))
+    bigs = [Tx(amount: 9223372036854775800, approved: true, rate: 0.0, name: "x"), Tx(amount: 9, approved: false, rate: 0.0, name: "y"),
+        Tx(amount: 10, approved: true, rate: 0.0, name: "z"), Tx(amount: 1, approved: true, rate: 0.0, name: "w")]
+    print(bigs.filter(t => t.approved).map(t => t.amount).sum())
+    print("not reached")
+}

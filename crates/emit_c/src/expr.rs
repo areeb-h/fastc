@@ -4,6 +4,9 @@ use super::*;
 
 impl Gen<'_> {
     pub(crate) fn expr(&mut self, e: &HExpr) -> V {
+        if self.proofs.chains.contains(&(e as *const HExpr as usize)) {
+            return self.fused_chain(e);
+        }
         match &e.kind {
             HExprKind::Int(v) => V::plain(int_lit(*v, &e.ty)),
             HExprKind::Float(v) => V::plain(c_float(*v)),
@@ -157,7 +160,13 @@ impl Gen<'_> {
             HExprKind::Builtin(Builtin::Enumerate, args) => self.enumerate(&args[0], &e.ty),
             HExprKind::Builtin(b, args) => self.builtin(*b, args, &e.ty),
             HExprKind::Inline { binds, body } => self.inline(binds, body),
-            HExprKind::Each { op, arr, init, lambda } => self.each(*op, arr, init.as_deref(), lambda, &e.ty),
+            HExprKind::Each { op, arr, init, lambda } => {
+                let v = self.each(*op, arr, init.as_deref(), lambda, &e.ty);
+                if let Some(chain) = self.proofs.stages.get(&(e as *const HExpr as usize)) {
+                    self.line(format!("/* chain stage: {} of chain {chain} */", v.c));
+                }
+                v
+            }
             HExprKind::Lambda(_) | HExprKind::CallParam(..) => unreachable!("specialized before code generation"),
             HExprKind::MakeFn(..) | HExprKind::CallFn(..) => unreachable!("lowered to sum types before code generation"),
             HExprKind::Push(place, x) => self.place_push(place, x),

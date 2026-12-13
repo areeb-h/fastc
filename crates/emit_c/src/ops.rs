@@ -24,6 +24,13 @@ pub enum OpKind {
     /// A local's reference handed over at its last use, the local cleared
     /// (ADR 0067, O3); no count changes.
     Move,
+    /// A pipeline run as one loop, building no temporary arrays (ADR
+    /// 0067, RI1); no runtime operation.
+    Fused,
+    /// The array a chain's stage built: `target` is it and `operand` the
+    /// chain's index in the function's facts. Only in C emitted for
+    /// `explain`; no runtime operation.
+    Stage,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -159,6 +166,27 @@ fn borrow(text: &str, function: usize, line: usize, out: &mut Vec<Op>) {
     });
 }
 
+/// A fused pipeline's source: `FcArr *t9 = txs_1; /* fused: … */`.
+fn fused(text: &str, function: usize, line: usize, out: &mut Vec<Op>) {
+    let Some(code) = text.split_once("/* fused:").map(|(code, _)| code.trim()) else { return };
+    let Some((left, right)) = code.split_once(" = ") else { return };
+    out.push(Op {
+        function, line, kind: OpKind::Fused, call: String::new(),
+        target: Some(ident_before(left, left.len()).to_string()),
+        operand: right.trim_end_matches(';').trim().to_string(), snapshot: false,
+    });
+}
+
+/// `/* chain stage: t5 of chain 2 */`, written for `explain` only.
+fn stage(text: &str, function: usize, line: usize, out: &mut Vec<Op>) {
+    let Some(rest) = text.trim().strip_prefix("/* chain stage: ").and_then(|r| r.strip_suffix(" */")) else { return };
+    let Some((target, chain)) = rest.split_once(" of chain ") else { return };
+    out.push(Op {
+        function, line, kind: OpKind::Stage, call: String::new(),
+        target: Some(target.to_string()), operand: chain.to_string(), snapshot: false,
+    });
+}
+
 /// The operations in the C `emit` produced for `prog`, in output order.
 pub fn scan(prog: &HProgram, c: &str) -> Vec<Op> {
     let names: HashMap<String, usize> = prog.fns.iter().enumerate()
@@ -183,6 +211,8 @@ pub fn scan(prog: &HProgram, c: &str) -> Vec<Op> {
         }
         if let Some(f) = current {
             borrow(text, f, line, &mut out);
+            fused(text, f, line, &mut out);
+            stage(text, f, line, &mut out);
             calls(text, f, line, &mut out);
         }
     }
@@ -232,6 +262,8 @@ mod tests {
         calls("    fc_arr_unique(&(xs_0));", 0, 8, &mut out);
         calls("    FcStr * t6 = FC_MOVE(fc_str_moved, name_3, name_3_mv, \"name\");", 0, 10, &mut out);
         borrow("    FcArr *t3 = (b_1).items_; /* borrowed: nothing in the loop writes `b` */", 0, 9, &mut out);
+        fused("    FcArr *t9 = txs_1; /* fused: no temporary arrays */", 0, 13, &mut out);
+        stage("    /* chain stage: t5 of chain 2 */", 0, 13, &mut out);
         let got: Vec<_> = out.iter().map(|o| (o.kind, o.call.as_str(), o.target.as_deref(), o.operand.as_str(), o.snapshot)).collect();
         assert_eq!(got, vec![
             (OpKind::Retain, "fc_arr_retain", Some("t1"), "xs_0", true),
@@ -241,6 +273,8 @@ mod tests {
             (OpKind::CopyIfShared, "fc_arr_unique", None, "&(xs_0)", false),
             (OpKind::Move, "FC_MOVE", Some("t6"), "name_3", false),
             (OpKind::Borrow, "", Some("t3"), "(b_1).items_", false),
+            (OpKind::Fused, "", Some("t9"), "txs_1", false),
+            (OpKind::Stage, "", Some("t5"), "2", false),
         ]);
     }
 }

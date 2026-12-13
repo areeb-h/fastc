@@ -562,6 +562,14 @@ static inline void fc_map_release(FcMap *m) {
 /* Moves (ADR 0067, O3): a local's count goes to its destination and the
  * local is cleared, so its release at the end of its scope does nothing.
  * Debug builds flag each moved local and check the flag on every read. */
+/* One step of Neumaier compensated summation: fc_arr_sum_float and a fused
+ * float sum (ADR 0067, RI1) share it, so both give the same bits. */
+static inline void fc_sum_float_step(f64 *s, f64 *c, f64 x) {
+    f64 t = *s + x;
+    if (fabs(*s) >= fabs(x)) *c += (*s - t) + x;
+    else *c += (x - t) + *s;
+    *s = t;
+}
 static inline FcStr *fc_str_moved(FcStr **v) { FcStr *p = *v; *v = NULL; return p; }
 static inline FcArr *fc_arr_moved(FcArr **v) { FcArr *p = *v; *v = NULL; return p; }
 static inline FcMap *fc_map_moved(FcMap **v) { FcMap *p = *v; *v = NULL; return p; }

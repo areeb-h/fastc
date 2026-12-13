@@ -10,12 +10,14 @@
 //!
 //! Uniqueness and exclusivity (section 2) are left to slice O4, the only
 //! consumer of them.
+mod chains;
 mod flow;
 mod live;
 mod loops;
 mod lower;
 mod moves;
 
+pub use chains::{chain, Chain, ChainFact, Impure, Kept, Terminal};
 pub use loops::{root_binding, Keep, LoopFact};
 pub use moves::{movable_type, MoveFact, NoMove};
 
@@ -132,6 +134,8 @@ pub struct FnFacts {
     pub loops: Vec<LoopFact>,
     /// Each last use of an owned value, proven a move or not, in use order.
     pub moves: Vec<MoveFact>,
+    /// Each pipeline ending in a reduction, fused or not, in program order.
+    pub chains: Vec<ChainFact>,
 }
 
 /// One entry per `HProgram::fns`; `None` for generic templates, which are
@@ -197,6 +201,7 @@ pub fn analyze_with(prog: &HProgram, budget: &Budget) -> Facts {
                     bindings: Vec::new(),
                     loops: Vec::new(),
                     moves: Vec::new(),
+                    chains: Vec::new(),
                 });
             }
         }
@@ -278,7 +283,8 @@ fn function(prog: &HProgram, f: &HFn, summaries: &Summaries, budget: &Budget) ->
     let params = f.params.iter().map(|p| params.iter().find(|(id, _)| id == p).map(|(_, s)| *s).unwrap_or_default()).collect();
     let loops = array_loops.into_iter().map(|(stmt, s)| loops::fact(prog, &summaries.invalidates, stmt, s)).collect();
     let moves = moves::facts(f, &uses, &definitions);
-    Ok(FnFacts { analysis: Analysis::Complete, invalidates, params, uses, bindings, loops, moves })
+    let chains = chains::facts(f);
+    Ok(FnFacts { analysis: Analysis::Complete, invalidates, params, uses, bindings, loops, moves, chains })
 }
 
 /// The flow nodes and sinks reachable from `start` along value edges.

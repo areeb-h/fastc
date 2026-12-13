@@ -497,7 +497,7 @@ Use `fastc symbols app.fc --json` for checked declarations, or append `--locals`
 Symbol responses now include a status and, for checked source, a revision of the exact UTF-8 bytes read. The revision uses FNV-1a 64 plus byte length, a non-cryptographic change detector only. Never use it as proof of identity or permission to apply edits. Source errors include structured diagnostics; invocation and I/O failures include error_code. Exit codes match check JSON v1.
 
 ## Resource inspection (experimental)
-Use `fastc explain resources app.fc` to list each retain, release, copy-if-shared check and new managed value in the generated C, by line, with its reason; `--json` gives schema `fastc.resources.v1`, and `--facts` the ownership facts (parameter modes, aliases, escapes, last uses, for each `for` over an array whether it needs a snapshot and why, and for each last use whether it moves and why not). It explains the C `fastc build` compiles and changes nothing.
+Use `fastc explain resources app.fc` to list each retain, release, copy-if-shared check and new managed value in the generated C, by line, with its reason; `--json` gives schema `fastc.resources.v1`, and `--facts` the ownership facts (parameter modes, aliases, escapes, last uses, for each `for` over an array whether it needs a snapshot and why, for each last use whether it moves and why not, and for each pipeline ending in a reduction whether it runs as one loop and why not). It explains the C `fastc build` compiles and changes nothing.
 
 Loops (ADR 0067 O2, `fastc examples loops`):
 - A loop that only reads its array, a parameter, local or field (`for x in order.lines`), reads it in place: no retain or release. The report shows `no snapshot` and the reason.
@@ -510,6 +510,11 @@ Moves (ADR 0067 O3, `fastc examples moves`):
 - Where a local string, array or map (holding only strings, scalars, arrays and maps) is stored, returned or used as a map key for the last time (`return xs`, `out.push(Item(name: name))`, `ys = xs`, `m[key] = v`), the compiler hands its value over instead of retaining it and releasing the local later. The report shows a `move` operation (`"kind":"move"` in `--json`), and `--facts` lists each last use as `proven` or `not moved` with the reason.
 - No move for a parameter (the caller owns it; arguments to calls are always borrowed), a record, tuple, sum, optional or anything holding a handle, a binding a loop iterates or a pattern binds into, a binding used twice in the statement, or a use inside a loop the binding isn't defined in. The report gives the reason on the retain (`not moved: …`).
 - To compare, run the report as is and with `FASTC_OWNERSHIP_MOVE=0`, which keeps every retain and marks those O3 removes `[removable: O3]`. `--debug` builds check every read of a binding that may be moved; a failure there is a compiler bug.
+
+Pipelines (ADR 0067 RI1, `fastc examples chains`):
+- Write ordinary chains; there is no new syntax, and results, effects and failures don't change. A chain of `filter` and `map` ending in `sum`, `count`, `reduce`, `any`, `all` or `find`, over an array of any element type, runs as one loop with no temporary array per stage when every `filter` and `map` lambda only reads its parameter, its fields, captured bindings and literals, and combines them with comparisons (numbers and strings), `and`, `or`, `not`, `if … then … else`, float arithmetic and `&`, `|`, `^`. A map may give a scalar or a string field it borrows.
+- Kept, stage by stage: a `filter` or `map` with integer `+`, `-`, `*`, `/`, `//`, `%` or shifts, an index or key lookup, `?`, a conversion, a call, a new value (string interpolation, an array, a record), a `match` or `catch`, or a map giving a new string or record; also integer chains ADR 0018 fuses its own way. In these, an element-by-element loop could fail in a different place, or run what a stage calls in a different order. The end of the chain may fail or call anything: `sum` overflows at the same element and line either way.
+- The report shows a `fused` operation (`"kind":"fused"` in `--json`), and the arrays of a kept chain as `a stage's array, kept: the map (step 1) can fail at *`. `--facts` lists each chain as `fused` or `kept` with the reason. Run with `FASTC_PIPELINE_FUSION=0` to build every stage's array; the report marks those RI1 removes `[removable: RI1]`. Chains ending in an array (`xs.filter(…).map(…)` kept as a value) still build each stage's array.
 
 ## Built-in API discovery (experimental)
 Use `fastc docs map --json` for method names and `fastc docs map --json --signatures` for concrete signatures on a `{str: int}` map. The latter derives types from the checker's shared map signature resolver and has checker regression fixtures. Other receivers have partial signature coverage.
@@ -539,5 +544,5 @@ as version-dependent; proposed ADR syntax is not an available API.
 Check each edited entry point with `fastc check FILE --json-v1` before running
 its tests. Do not fetch dependencies or execute side-effecting programs without
 permission. For memory-sensitive code compare resource reports with canonical
-lowering; O2 removes proven-safe array snapshots and O3 proven-safe retains at a last use, not arbitrary allocations.
+lowering; O2 removes proven-safe array snapshots, O3 proven-safe retains at a last use, and RI1 the temporary arrays of proven-safe pipelines ending in a reduction, not arbitrary allocations.
 Explicit borrow annotations, regions and manual blocks remain future work.
