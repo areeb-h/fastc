@@ -202,6 +202,15 @@ maintenance of existing code. Use deterministic scripted discovery tests in CI
 and separate model-based evaluations; do not claim universal agent success.
 Require the offline evaluation before promoting agent tooling beyond Preview.
 
+### Recipe coverage contract
+
+Every new language or standard-library capability must include a discoverable
+offline recipe or a documented reason it needs no standalone recipe. Systems
+slices S2–S9 and ownership slices O2–O6 require positive and rejection examples
+with resource evidence where applicable. Never embed proposed syntax as
+runnable source. Track coverage against the compiler capability registry;
+qualify recipes with check, behavioral tests and relevant debug/resource gates.
+
 ## Production tooling priority (2026-12-11)
 
 The [agent-native semantic engine](agent-native-semantic-engine.md) is the current
