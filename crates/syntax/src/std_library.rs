@@ -12,6 +12,7 @@ pub const STD_SOURCES: &[StdSource] = &[
     ("auth", include_str!("../../../std/auth.fc")),
     ("crypto", include_str!("../../../std/crypto.fc")),
     ("http", include_str!("../../../std/http.fc")),
+    ("io", include_str!("../../../std/io.fc")),
     ("json", include_str!("../../../std/json.fc")),
     ("log", include_str!("../../../std/log.fc")),
     ("net", include_str!("../../../std/net.fc")),
