@@ -12,3 +12,6 @@ test "$(native/probe)" = "Fastc native execution"
 cp ../index.html public/index.html
 "$root/target/release/fastc" build app.fc -o native/app
 printf '%s' '{"method":"GET","path":"/api/app"}' | native/app | grep -F 'Rendered by Fastc'
+"$root/target/release/fastc" build html_test.fc -o native/html_test
+test "$(native/html_test)" = "HTML H1 checks passed"
+rm native/html_test
