@@ -1,0 +1,27 @@
+# Experimental safe HTML fragments. No public raw markup constructor.
+export type Html(markup: str) opaque
+
+export fn text(value: str) -> Html {
+    mut out: [byte] = []
+    for b in value.bytes() {
+        match b.to(int) {
+            38 => out.append("&amp;".bytes())
+            60 => out.append("&lt;".bytes())
+            62 => out.append("&gt;".bytes())
+            34 => out.append("&quot;".bytes())
+            39 => out.append("&#39;".bytes())
+            _ => out.push(b)
+        }
+    }
+    Html(markup: out.to_str() catch panic("HTML encoding invariant"))
+}
+
+export fn render(value: Html) -> str = value.markup
+
+export fn fragment(children: [Html]) -> Html {
+    mut out: [byte] = []
+    for child in children {
+        out.append(child.markup.bytes())
+    }
+    Html(markup: out.to_str() catch panic("HTML encoding invariant"))
+}
