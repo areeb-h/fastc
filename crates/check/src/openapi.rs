@@ -1,169 +1,183 @@
-//! What OpenAPI says about a route (ADR 0060, section 8), written where
-//! the route is checked: its operation object, and the schemas of the
-//! types it takes and sends, with their `json(…)` options. std.http's
-//! `openapi` puts them under the paths the table serves them at.
-use super::*;
-use crate::builtins::KnownType;
-use crate::generic::subst;
-use crate::route::{Returns, Source};
+//! OpenAPI written from the compiler's model of an API (`api.rs`), one
+//! writer per version (ADR 0062 section 5). Adding a version adds a
+//! variant, its writer and a golden.
+use crate::api::{Api, Operation, Reply, Schema};
 
-/// A route's operation object, and the schemas it refers to: one per
-/// line, the name and the schema separated by a tab.
-pub(crate) struct Operation {
-    pub doc: String,
-    pub schemas: String,
+/// The OpenAPI versions fastc writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenApiVersion {
+    V3_1,
 }
 
-impl Checker<'_> {
-    pub(crate) fn operation(&self, h: usize, hname: &str, sources: &[Source], returns: &Returns) -> Operation {
-        let params = &self.sigs[h].params;
-        let mut schemas: Vec<(String, String)> = Vec::new();
-        let mut parameters = Vec::new();
-        let mut body = None;
-        let mut checked = false;
-        let mut refuses_fields = false;
-        for (j, source) in sources.iter().enumerate() {
-            let (pname, pty) = &params[j];
-            let optional = matches!(pty, Ty::Opt(_) | Ty::Array(_)) || self.param_defaults.contains_key(&(h, j));
-            let inner = match pty { Ty::Opt(t) => &**t, t => t };
-            let (name, place, schema) = match source {
-                Source::Path(_) => (pname.clone(), "path", self.schema(pty, &mut schemas)),
-                Source::Query => (pname.clone(), "query", self.schema(inner, &mut schemas)),
-                Source::Header(header) => (header.clone(), "header", r#"{"type":"string"}"#.to_string()),
-                Source::Cookie => (pname.clone(), "cookie", r#"{"type":"string"}"#.to_string()),
-                Source::Bearer => ("Authorization".to_string(), "header", r#"{"type":"string","pattern":"^Bearer "}"#.to_string()),
-                Source::Body => {
-                    refuses_fields = self.sets_by_rule(pty);
-                    body = Some(("application/json", self.schema(pty, &mut schemas)));
-                    continue;
-                }
-                Source::RawBody if *pty == Ty::Str => {
-                    body = Some(("text/plain", r#"{"type":"string"}"#.to_string()));
-                    continue;
-                }
-                Source::RawBody => {
-                    body = Some(("application/octet-stream", r#"{"type":"string","format":"binary"}"#.to_string()));
-                    continue;
-                }
-                Source::State | Source::Raw => continue,
-            };
-            // A path parameter that doesn't fit is 404; the others are 400.
-            checked |= place != "path" && (!optional || place == "query");
-            let required = place == "path" || !optional;
-            parameters.push(format!(r#"{{"name":{},"in":"{place}","required":{required},"schema":{schema}}}"#, quote(&name)));
+impl OpenApiVersion {
+    /// Every version, the default first.
+    pub const ALL: [OpenApiVersion; 1] = [OpenApiVersion::V3_1];
+
+    /// `3.1` or `3.1.0`.
+    pub fn parse(text: &str) -> Option<OpenApiVersion> {
+        OpenApiVersion::ALL.into_iter().find(|v| text == v.name() || text == v.full())
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            OpenApiVersion::V3_1 => "3.1",
         }
-        let mut doc = format!(r#"{{"operationId":{}"#, quote(&hname.replace('.', "_")));
-        if !parameters.is_empty() {
-            doc.push_str(&format!(r#","parameters":[{}]"#, parameters.join(",")));
+    }
+
+    /// What the document's `openapi` field says.
+    pub fn full(self) -> &'static str {
+        match self {
+            OpenApiVersion::V3_1 => "3.1.0",
         }
-        let mut responses = vec![match returns {
-            Returns::Data => format!(r#""200":{{"description":"OK","content":{{"application/json":{{"schema":{}}}}}}}"#, self.schema(&self.sigs[h].ret, &mut schemas)),
-            Returns::Nothing => r#""204":{"description":"No Content"}"#.to_string(),
-            Returns::Response | Returns::Itself => r#""default":{"description":"The handler's response"}"#.to_string(),
-        }];
-        let problem = |code: &str, why: &str| format!(r#""{code}":{{"description":"{why}","content":{{"application/problem+json":{{}}}}}}"#);
-        if let Some((kind, schema)) = body {
-            doc.push_str(&format!(r#","requestBody":{{"required":true,"content":{{"{kind}":{{"schema":{schema}}}}}}}"#));
-            checked |= kind != "application/octet-stream";
-            if kind == "application/json" {
-                responses.push(problem("415", "Unsupported Media Type"));
+    }
+}
+
+/// The document describing `api`.
+pub fn write(api: &Api, version: OpenApiVersion, title: &str, api_version: &str) -> String {
+    match version {
+        OpenApiVersion::V3_1 => write_3_1(api, title, api_version),
+    }
+}
+
+fn write_3_1(api: &Api, title: &str, api_version: &str) -> String {
+    let mut paths: Vec<(String, Vec<String>)> = Vec::new();
+    let mut schemas: Vec<(&str, &Schema)> = Vec::new();
+    let mut schemes: Vec<&str> = Vec::new();
+    for route in &api.routes {
+        for s in &route.security {
+            if !schemes.contains(&s.as_str()) {
+                schemes.push(s);
             }
         }
-        if checked {
-            responses.insert(responses.len().min(1), problem("400", "Bad Request"));
+        let path = format!("/{}", route.segments.join("/"));
+        // OpenAPI 3.1 has no `query` operation: it's an extension there.
+        let method = if route.method == "QUERY" { "x-query".to_string() } else { route.method.to_lowercase() };
+        let op = format!("{}:{}", quote(&method), operation(&route.operation, &route.security));
+        match paths.iter_mut().find(|(p, _)| *p == path) {
+            Some((_, ops)) => ops.push(op),
+            None => paths.push((path, vec![op])),
         }
-        let auth = self.known_ty(KnownType::AuthError);
-        if self.sigs[h].errs.iter().flatten().any(|e| Some(e) == auth.as_ref()) {
-            responses.extend([problem("401", "Unauthorized"), problem("403", "Forbidden")]);
-        } else if refuses_fields {
+        for (name, schema) in &route.operation.schemas {
+            if !schemas.iter().any(|(n, _)| n == name) {
+                schemas.push((name, schema));
+            }
+        }
+    }
+    let paths: Vec<String> = paths.iter().map(|(p, ops)| format!("{}:{{{}}}", quote(p), ops.join(","))).collect();
+    let defs: Vec<String> = schemas.iter().map(|(n, s)| format!("{}:{}", quote(n), schema(s))).collect();
+    let security = if schemes.is_empty() {
+        String::new()
+    } else {
+        let docs: Vec<String> = schemes.iter().map(|s| format!("{}:{}", quote(s), scheme(s))).collect();
+        format!(r#","securitySchemes":{{{}}}"#, docs.join(","))
+    };
+    format!(
+        r#"{{"openapi":"3.1.0","info":{{"title":{},"version":{}}},"paths":{{{}}},"components":{{"schemas":{{{}}}{security}}}}}"#,
+        quote(title), quote(api_version), paths.join(","), defs.join(",")
+    )
+}
+
+/// An operation object. One that needs `security` lists its schemes,
+/// and the 401 and 403 a request without them gets.
+fn operation(op: &Operation, security: &[String]) -> String {
+    let mut out = format!(r#"{{"operationId":{}"#, quote(&op.id));
+    if !op.params.is_empty() {
+        let params: Vec<String> = op.params.iter().map(|p| {
+            format!(r#"{{"name":{},"in":"{}","required":{},"schema":{}}}"#, quote(&p.name), p.place, p.required, schema(&p.schema))
+        }).collect();
+        out.push_str(&format!(r#","parameters":[{}]"#, params.join(",")));
+    }
+    if let Some((kind, s)) = &op.body {
+        out.push_str(&format!(r#","requestBody":{{"required":true,"content":{{{}:{{"schema":{}}}}}}}"#, quote(kind), schema(s)));
+    }
+    let has = |code: &str| op.responses.iter().any(|r| r.code == code);
+    let problem = |code: &str, description: &str| Reply {
+        code: code.into(), description: description.into(), content: Some(("application/problem+json".into(), None)),
+    };
+    let mut responses: Vec<Reply> = Vec::new();
+    if !security.is_empty() && !has("401") {
+        responses.push(problem("401", "Unauthorized"));
+        if !has("403") {
             responses.push(problem("403", "Forbidden"));
         }
-        doc.push_str(&format!(r#","responses":{{{}}}}}"#, responses.join(",")));
-        let schemas = schemas.into_iter().map(|(n, s)| format!("{n}\t{s}")).collect::<Vec<_>>().join("\n");
-        Operation { doc, schemas }
     }
+    responses.extend(op.responses.iter().cloned());
+    let replies: Vec<String> = responses.iter().map(reply).collect();
+    out.push_str(&format!(r#","responses":{{{}}}"#, replies.join(",")));
+    if !security.is_empty() {
+        let needed: Vec<String> = security.iter().map(|s| format!("{}:[]", quote(s))).collect();
+        out.push_str(&format!(r#","security":[{{{}}}]"#, needed.join(",")));
+    }
+    out.push('}');
+    out
+}
 
-    /// The JSON Schema of `t`, adding a record's or sum type's to
-    /// `schemas` under its name and referring to it.
-    fn schema(&self, t: &Ty, schemas: &mut Vec<(String, String)>) -> String {
-        match t {
-            Ty::Int => r#"{"type":"integer"}"#.into(),
-            Ty::Fixed(f) => {
-                let bits = f.bits();
-                let (lo, hi) = if f.signed() { (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1) } else { (0, (1i128 << bits) - 1) };
-                format!(r#"{{"type":"integer","minimum":{lo},"maximum":{hi}}}"#)
-            }
-            Ty::Float => r#"{"type":"number"}"#.into(),
-            Ty::Bool => r#"{"type":"boolean"}"#.into(),
-            Ty::Str => r#"{"type":"string"}"#.into(),
-            Ty::Array(x) if **x == Ty::Fixed(Fixed::Byte) => r#"{"type":"string","contentEncoding":"base64"}"#.into(),
-            Ty::Array(x) => format!(r#"{{"type":"array","items":{}}}"#, self.schema(x, schemas)),
-            Ty::Opt(x) => format!(r#"{{"anyOf":[{},{{"type":"null"}}]}}"#, self.schema(x, schemas)),
-            Ty::Map(_, x) => format!(r#"{{"type":"object","additionalProperties":{}}}"#, self.schema(x, schemas)),
-            Ty::Tuple(ts) => {
-                let items: Vec<String> = ts.iter().map(|x| self.schema(x, schemas)).collect();
-                format!(r#"{{"type":"array","prefixItems":[{}],"minItems":{n},"maxItems":{n}}}"#, items.join(","), n = ts.len())
-            }
-            Ty::Record(r) | Ty::Sum(r) => {
-                let name: String = t.name().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
-                let name = name.trim_end_matches('_').to_string();
-                if !schemas.iter().any(|(n, _)| *n == name) {
-                    schemas.push((name.clone(), String::new()));
-                    let s = self.type_schema(r, matches!(t, Ty::Sum(_)), schemas);
-                    if let Some(entry) = schemas.iter_mut().find(|(n, _)| *n == name) {
-                        entry.1 = s;
-                    }
-                }
-                format!(r##"{{"$ref":"#/components/schemas/{name}"}}"##)
-            }
-            _ => "{}".into(),
+fn reply(r: &Reply) -> String {
+    let content = match &r.content {
+        None => String::new(),
+        Some((kind, None)) => format!(r#","content":{{{}:{{}}}}"#, quote(kind)),
+        Some((kind, Some(s))) => format!(r#","content":{{{}:{{"schema":{}}}}}"#, quote(kind), schema(s)),
+    };
+    format!(r#"{}:{{"description":{}{content}}}"#, quote(&r.code), quote(&r.description))
+}
+
+/// `bearer`, `cookie.session` or `header.x-api-key` as a security scheme.
+fn scheme(s: &str) -> String {
+    match s.split_once('.') {
+        None => r#"{"type":"http","scheme":"bearer"}"#.to_string(),
+        Some((place, name)) => format!(r#"{{"type":"apiKey","in":{},"name":{}}}"#, quote(place), quote(name)),
+    }
+}
+
+/// A JSON Schema, in OpenAPI 3.1's dialect (JSON Schema 2020-12).
+fn schema(s: &Schema) -> String {
+    format!("{{{}}}", members(s))
+}
+
+/// A schema's members, without the braces around them.
+fn members(s: &Schema) -> String {
+    match s {
+        Schema::Any => String::new(),
+        Schema::Integer(None) => r#""type":"integer""#.into(),
+        Schema::Integer(Some((lo, hi))) => format!(r#""type":"integer","minimum":{lo},"maximum":{hi}"#),
+        Schema::Number => r#""type":"number""#.into(),
+        Schema::Boolean => r#""type":"boolean""#.into(),
+        Schema::String => r#""type":"string""#.into(),
+        Schema::Pattern(p) => format!(r#""type":"string","pattern":{}"#, quote(p)),
+        Schema::Base64 => r#""type":"string","contentEncoding":"base64""#.into(),
+        Schema::Binary => r#""type":"string","format":"binary""#.into(),
+        Schema::Array(x) => format!(r#""type":"array","items":{}"#, schema(x)),
+        Schema::Nullable(x) => format!(r#""anyOf":[{},{{"type":"null"}}]"#, schema(x)),
+        Schema::Map(x) => format!(r#""type":"object","additionalProperties":{}"#, schema(x)),
+        Schema::Tuple(xs) => {
+            let items: Vec<String> = xs.iter().map(schema).collect();
+            format!(r#""type":"array","prefixItems":[{}],"minItems":{n},"maxItems":{n}"#, items.join(","), n = xs.len())
         }
-    }
-
-    /// A record's object, or a sum type's choice of its variants: each an
-    /// object with its `"type"`, or the variant's name alone.
-    fn type_schema(&self, r: &TyRef, sum: bool, schemas: &mut Vec<(String, String)>) -> String {
-        let binding: Vec<Option<Ty>> = r.args.iter().cloned().map(Some).collect();
-        let shape = self.json_shapes.get(&r.id);
-        let variants = self.types[r.id].variants.clone();
-        let objects: Vec<String> = variants.iter().enumerate().map(|(tag, v)| {
-            if sum && v.fields.is_empty() {
-                return format!(r#"{{"const":{}}}"#, quote(&v.name));
-            }
-            let mut props = Vec::new();
-            let mut required = Vec::new();
-            if sum {
-                props.push(format!(r#""type":{{"const":{}}}"#, quote(&v.name)));
-                required.push(quote("type"));
-            }
-            for (i, (fname, fty)) in v.fields.iter().enumerate() {
-                let key = match shape {
-                    Some(s) => match &s.keys[tag][i] {
-                        Some(k) => k.clone(),
-                        None => continue,
-                    },
-                    None => fname.clone(),
-                };
-                let fty = subst(fty, &binding);
-                // A field with a rule is sent to some viewers only (ADR 0061).
-                let rule = shape.and_then(|s| s.visible[tag][i].as_ref());
-                if !matches!(fty, Ty::Opt(_)) && !self.field_defaults.contains_key(&(r.id, tag, i)) && rule.is_none() {
-                    required.push(quote(&key));
+        Schema::Ref(name) => format!(r##""$ref":"#/components/schemas/{name}""##),
+        Schema::Object { props, required, closed } => {
+            let props: Vec<String> = props.iter().map(|p| {
+                let mut parts = Vec::new();
+                if let Some(rule) = &p.writable {
+                    parts.push(format!(r#""x-writable":{}"#, quote(rule)));
                 }
-                let mut schema = self.schema(&fty, schemas);
-                if let Some(rule) = rule {
-                    schema = format!(r#"{{"x-visible":{},{}"#, quote(&rule.name), &schema[1..]);
+                if let Some(rule) = &p.visible {
+                    parts.push(format!(r#""x-visible":{}"#, quote(rule)));
                 }
-                // A field only some viewers may set: others get 403.
-                if let Some(rule) = shape.and_then(|s| s.writable[tag][i].as_ref()) {
-                    schema = format!(r#"{{"x-writable":{},{}"#, quote(&rule.name), &schema[1..]);
+                let inner = members(&p.schema);
+                if !inner.is_empty() {
+                    parts.push(inner);
                 }
-                props.push(format!("{}:{}", quote(&key), schema));
-            }
-            let closed = if shape.is_some_and(|s| s.deny_unknown) { r#","additionalProperties":false"# } else { "" };
-            format!(r#"{{"type":"object","properties":{{{}}},"required":[{}]{closed}}}"#, props.join(","), required.join(","))
-        }).collect();
-        if sum { format!(r#"{{"oneOf":[{}]}}"#, objects.join(",")) } else { objects.into_iter().next().unwrap_or_default() }
+                format!("{}:{{{}}}", quote(&p.key), parts.join(","))
+            }).collect();
+            let required: Vec<String> = required.iter().map(|k| quote(k)).collect();
+            let closed = if *closed { r#","additionalProperties":false"# } else { "" };
+            format!(r#""type":"object","properties":{{{}}},"required":[{}]{closed}"#, props.join(","), required.join(","))
+        }
+        Schema::OneOf(xs) => {
+            let items: Vec<String> = xs.iter().map(schema).collect();
+            format!(r#""oneOf":[{}]"#, items.join(","))
+        }
+        Schema::Const(c) => format!(r#""const":{}"#, quote(c)),
     }
 }
 
@@ -180,4 +194,32 @@ fn quote(s: &str) -> String {
     }
     out.push('"');
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::OpenApiVersion;
+
+    /// `capabilities-v1.json` lists the versions there are writers for,
+    /// the default first, and every file it names exists.
+    #[test]
+    fn capabilities_list_the_writers_and_real_files() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+        let caps = std::fs::read_to_string(format!("{root}/docs/capabilities-v1.json")).unwrap();
+        let versions: Vec<String> = OpenApiVersion::ALL.iter().map(|v| format!("\"{}\"", v.full())).collect();
+        let openapi = format!(r#""openapi": {{ "version": {}, "versions": [{}]"#, versions[0], versions.join(", "));
+        assert!(caps.contains(&openapi), "{openapi}");
+        let formats = &caps[caps.find("\"formats\"").unwrap()..];
+        let formats = &formats[..formats.find("\n  },").unwrap()];
+        let mut named = 0;
+        for line in formats.lines() {
+            let Some(files) = line.split("\"files\": [").nth(1) else { continue };
+            for file in files.split(']').next().unwrap().split(", ") {
+                let file = file.trim_matches('"');
+                assert!(std::path::Path::new(&format!("{root}/{file}")).is_file(), "{file}");
+                named += 1;
+            }
+        }
+        assert!(named >= 6);
+    }
 }

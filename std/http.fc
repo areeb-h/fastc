@@ -29,7 +29,6 @@ extern "time.h" {
     fn fastc_http_date_of(when: i64, buf: mut [byte])
     fn fastc_http_read_file(path: cstr, buf: mut [byte]) -> bool
     fn fastc_http_reason(status: c_int) -> cstr
-    fn fastc_http_describe() -> bool
     fn fastc_http_percent_decode(s: [byte], plus: bool, out: mut [byte]) -> i64
     fn fastc_http_content_type(path: cstr) -> cstr
 }
@@ -366,7 +365,7 @@ fn pump(p: Poller, token: int, client: Client, readable: bool, budget: int, now:
 # against its handler and makes the route with `route_value`: a method,
 # the pattern's segments, what the handler reads from the request
 # (`specs`, checked before it runs), and an adapter calling it.
-export builtin type Route[S, E](method: str, segments: [str], specs: str, run: fn(S, Request, [str]) -> Response fails E, doc: str = "", schemas: str = "",
+export builtin type Route[S, E](method: str, segments: [str], specs: str, run: fn(S, Request, [str]) -> Response fails E,
     security: str = "", rules: [fn(S) -> bool] = [])
 
 # A header a handler reads by naming a parameter: `user_agent: Header`.
@@ -403,8 +402,8 @@ export builtin fn files[S, E](prefix: str, dir: str, run: fn(S, Request, [str]) 
 
 # `doc` is the route's OpenAPI operation and `schemas` the schemas it
 # uses, a line each with the name and the schema split by a tab.
-export builtin fn route_value[S, E](run: fn(S, Request, [str]) -> Response fails E, method: str, pattern: str, specs: str, doc: str = "",
-    schemas: str = "") -> Route[S, E] = Route(method: method, segments: segments_of(pattern), specs: specs, run: run, doc: doc, schemas: schemas)
+export builtin fn route_value[S, E](run: fn(S, Request, [str]) -> Response fails E, method: str, pattern: str, specs: str) -> Route[S, E] =
+    Route(method: method, segments: segments_of(pattern), specs: specs, run: run)
 
 # A request body read for a handler (ADR 0057 section 2b), or the
 # response refusing it.
@@ -454,8 +453,8 @@ fn no_store(res: Response, scheme: str) -> Response {
 builtin fn route_done() -> Response = Response(status: 204)
 
 # A handler that returns nothing answers 204.
-export builtin fn route_unit[S, E](run: fn(S, Request, [str]) fails E, method: str, pattern: str, specs: str, doc: str = "", schemas: str = "") -> Route[S, E] =
-    Route(method: method, segments: segments_of(pattern), specs: specs, run: (s, r, ps) => no_content(run, s, r, ps)?, doc: doc, schemas: schemas)
+export builtin fn route_unit[S, E](run: fn(S, Request, [str]) fails E, method: str, pattern: str, specs: str) -> Route[S, E] =
+    Route(method: method, segments: segments_of(pattern), specs: specs, run: (s, r, ps) => no_content(run, s, r, ps)?)
 
 fn no_content[S, E](run: fn(S, Request, [str]) fails E, s: S, r: Request, ps: [str]) -> Response fails E {
     run(s, r, ps)?
@@ -485,8 +484,8 @@ export builtin fn through[S, T, E, F](routes: [Route[T, E]], guard: fn(S, Reques
     routes.map(r => guarded(r, guard))
 
 fn guarded[S, T, E, F](r: Route[T, E], guard: fn(S, Request) -> T fails F) -> Route[S, E | F] =
-    Route(method: r.method, segments: r.segments, specs: r.specs, run: (s, q, ps) => no_store(route_pass(r.run, r.rules, guard(s, q)?, q, ps)?, ""), doc: r.doc,
-    schemas: r.schemas, security: r.security)
+    Route(method: r.method, segments: r.segments, specs: r.specs, run: (s, q, ps) => no_store(route_pass(r.run, r.rules, guard(s, q)?, q, ps)?, ""),
+    security: r.security)
 
 # `through(guard)` as the compiler checks it: `guard` is the adapter
 # reading the guard's parameters and passing what it makes to the route
@@ -498,7 +497,7 @@ builtin fn route_through[S, T, E, F](routes: [Route[T, E]], guard: fn(S, Request
 
 fn passing[S, T, E, F](r: Route[T, E], guard: fn(S, Request, [str], fn(T, Request, [str]) -> Response fails E, [fn(T) -> bool]) -> Response fails F, specs: str,
     scheme: str, security: str) -> Route[S, F] = Route(method: r.method, segments: r.segments, specs: r.specs,
-    run: (s, q, ps) => no_store(passed(r, guard, specs, scheme, s, q, ps)?, scheme), doc: r.doc, schemas: r.schemas, security: both(security, r.security))
+    run: (s, q, ps) => no_store(passed(r, guard, specs, scheme, s, q, ps)?, scheme), security: both(security, r.security))
 
 # Two lists separated by commas, either empty.
 fn both(a: str, b: str) -> str = if a == "" or b == "" then "{a}{b}" else "{a},{b}"
@@ -623,59 +622,10 @@ fn ranged(res: Response, range: str) -> Response {
 
 fn response_header(res: Response, name: str) -> str? = (res.headers.find(it.0 == name) catch return none).1
 
-# An OpenAPI 3.1 description of `routes` as served, mounts included
-# (ADR 0060 section 8): each route's operation, written by the compiler
-# from its handler, under its path and method.
-export fn openapi[S, E](routes: [Route[S, E]], title: str = "API", version: str = "0.1.0") -> str {
-    mut paths: [(str, str)] = []
-    mut schemas: [(str, str)] = []
-    mut schemes: [str] = []
-    for r in routes.filter(it.doc != "") {
-        schemes.append(r.security.split(",").filter(s => s != "" and not schemes.any(it == s)))
-        path = r.segments.reduce("", (all, seg) => "{all}/{seg}")
-        # OpenAPI 3.1 has no `query` operation: it's an extension there.
-        method = if r.method == "QUERY" then "x-query" else r.method.lower()
-        op = "{encode(method)}:{secured(r.doc, r.security)}"
-        if let i = paths.enumerate().find(it.1.0 == path) {
-            paths[i.0] = (path, "{paths[i.0].1},{op}")
-        } else {
-            paths.push((path, op))
-        }
-        for line in r.schemas.lines() {
-            if let entry = line.split_once("\t") {
-                if not schemas.any(it.0 == entry.0) {
-                    schemas.push(entry)
-                }
-            }
-        }
-    }
-    info = "\"info\":{{\"title\":{encode(title)},\"version\":{encode(version)}}}"
-    ops = listed(paths.map(p => "{encode(p.0)}:{{{p.1}}}"))
-    defs = listed(schemas.map(p => "{encode(p.0)}:{p.1}"))
-    security = if schemes.count() == 0 then "" else ",\"securitySchemes\":{{{listed(schemes.map(s => "{encode(s)}:{scheme_doc(s)}"))}}}"
-    "{{\"openapi\":\"3.1.0\",{info},\"paths\":{{{ops}}},\"components\":{{\"schemas\":{{{defs}}}{security}}}}}"
-}
-
-# An operation requiring each of `security`'s schemes, which a request
-# without them is refused.
-fn secured(doc: str, security: str) -> str {
-    if security == "" {
-        return doc
-    }
-    needed = listed(security.split(",").map(s => "{encode(s)}:[]"))
-    problem = "\"content\":{{\"application/problem+json\":{{}}}}"
-    # A handler refusing fields by `writable:` rules lists 403 already.
-    forbidden = if doc.contains("\"403\":") then "" else "\"403\":{{\"description\":\"Forbidden\",{problem}}},"
-    refused = "\"responses\":{{\"401\":{{\"description\":\"Unauthorized\",{problem}}},{forbidden}"
-    answered = if doc.contains("\"401\":") then doc else doc.replace("\"responses\":{{", refused)
-    "{answered[..answered.byte_count() - 1]},\"security\":[{{{needed}}}]}}"
-}
-
-# `bearer`, `cookie.session` or `header.x-api-key` as an OpenAPI scheme.
-fn scheme_doc(s: str) -> str = match s.split_once(".") {
-    none => "{{\"type\":\"http\",\"scheme\":\"bearer\"}}"
-    p => "{{\"type\":\"apiKey\",\"in\":{encode(p.0)},\"name\":{encode(p.1)}}}"
-}
+# The OpenAPI 3.1 description of `routes` as served, mounts and guards
+# included (ADR 0060 section 8): written by the compiler, which follows
+# the table when compiling (ADR 0062 section 4), so it's a constant.
+export fn openapi[S, E](routes: [Route[S, E]], title: str = "API", version: str = "0.1.0") -> str = builtin
 
 # `items` separated by commas.
 fn listed(items: [str]) -> str = items.reduce("", (all, i) => if all == "" then i else "{all},{i}")
@@ -683,12 +633,8 @@ fn listed(items: [str]) -> str = items.reduce("", (all, i) => if all == "" then 
 # Serves `routes` from `workers` processes, or one per core (ADR 0048).
 # Each worker makes its own state with `state`, for example opening its
 # own database, and answers a handler's error with `errors`.
-export fn serve[S, E](routes: [Route[S, E]], state: fn() -> S fails E, errors: fn(E) -> Response, port: int = 8080,
+export builtin fn serve[S, E](routes: [Route[S, E]], state: fn() -> S fails E, errors: fn(E) -> Response, port: int = 8080,
     workers: int = 0, address: str = "0.0.0.0") fails NetError {
-    if fastc_http_describe() {
-        print(openapi(routes))
-        return
-    }
     # Browsers send cookies with other sites' requests (ADR 0061 section 6).
     exposed = routes.filter(r => not safe_method(r.method) and r.security.split(",").any(it.starts_with("cookie.")) and not r.specs.split(";").any(it == "o"))
     if exposed.count() > 0 {

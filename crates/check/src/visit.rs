@@ -73,7 +73,7 @@ macro_rules! walker {
 
         pub fn walk_expr(e: & $($m)? HExpr, f: &mut dyn FnMut($node<'_>)) {
             match & $($m)? e.kind {
-                HExprKind::Int(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_) | HExprKind::Local(_) | HExprKind::None => {}
+                HExprKind::Int(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_) | HExprKind::ApiDoc(_) | HExprKind::Local(_) | HExprKind::None => {}
                 HExprKind::Interp(pieces) => {
                     for p in pieces {
                         if let HPiece::Hole(h, _) = p {

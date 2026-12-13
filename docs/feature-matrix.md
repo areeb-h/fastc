@@ -23,7 +23,7 @@ Initial inventory from README, principles, recent measurements and observed test
 | Routes checked against handlers, responses and browser protections (experimental, ADR 0057, slices 1 to 3) | O | routes.fc, http_responses.fc; err_routes, err_route_clash, err_http_responses |
 | Typed JSON body parameters and data-returning handlers (experimental, ADR 0057 R2, ADR 0060 step 4) | O | bodies.fc; err_routes |
 | Sparse fieldsets, `json(status, value, only: fields)` (experimental, ADR 0060 step 3) | O | sparse_fields.fc |
-| OpenAPI 3.1 from served routes, `openapi(routes)` and `fastc docs --openapi` (experimental, ADR 0060 step 5) | O | openapi.fc |
+| OpenAPI 3.1 from served routes, `openapi(routes)` and `fastc docs --openapi`, written when compiled from the compiler's API model without running the program; formats and versions in `capabilities-v1.json` (experimental, ADR 0060 step 5, ADR 0062 slice 5) | O | openapi.fc; err_openapi; std_http docs_openapi test; openapi.rs capabilities test |
 | std.crypto: SHA-256, HMAC-SHA256, BLAKE2b, Argon2id, random bytes, constant-time comparison (experimental, ADR 0061 slice 1) | O | crypto.fc |
 | std.auth: tokens, signed values, Argon2id passwords, `Secret[T]` (experimental, ADR 0061 slice 1); purposes, key rotation, bounded verification, hashlib differential tests (hardening) | O | auth.fc, std_auth_fuzz.fc; err_auth; scripts/test-crypto-diff.py |
 | Guards checked like handlers, `Bearer`, `AuthError` answered 401/403, `allow`, OpenAPI security (experimental, ADR 0061 slice 2) | O | guards.fc; err_guards |

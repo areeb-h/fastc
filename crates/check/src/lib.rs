@@ -38,7 +38,8 @@ mod generic;
 mod guard;
 mod overload;
 mod interface;
-mod openapi;
+pub mod api;
+pub mod openapi;
 mod route;
 mod route_clash;
 mod derive;
@@ -110,6 +111,8 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         known_fns: HashMap::new(),
         known_idx: HashMap::new(),
         known_types: HashMap::new(),
+        operations: HashMap::new(),
+        api_docs: Vec::new(),
         types: Vec::new(),
         map_keys: Vec::new(),
         param_defaults: HashMap::new(),
@@ -196,6 +199,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
     };
     let mut fns = fns;
     c.check_route_tables(&fns);
+    let served = c.write_api(&mut fns);
     c.name_overloads(&mut fns);
     let fns = if c.diags.is_empty() {
         let templates: Vec<bool> = c.sigs.iter().map(|s| !s.generics.is_empty()).collect();
@@ -226,7 +230,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         fns
     };
     if c.diags.is_empty() {
-        let mut program = HProgram { fns, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links, shims: Vec::new() };
+        let mut program = HProgram { fns, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links, shims: Vec::new(), served };
         if let Err(refused) = defunc::run(&mut program) {
             return Err(refused.into_iter().map(|r| Diagnostic::new(r.site.span, r.message).help(r.help)).collect());
         }
@@ -295,6 +299,10 @@ struct Checker<'a> {
     known_fns: HashMap<usize, builtins::Known>,
     known_idx: HashMap<builtins::Known, usize>,
     known_types: HashMap<builtins::KnownType, usize>,
+    /// Each checked route's operation, by the site of the call making it.
+    operations: HashMap<(usize, u32, u32), api::Operation>,
+    /// The documents `openapi(…)` asks for, written once tables are known.
+    api_docs: Vec<api::Wanted>,
     types: Vec<HType>,
     /// Map key types met before every type was declared (see `map_key`).
     map_keys: Vec<(Ty, Span, usize)>,

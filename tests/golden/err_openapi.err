@@ -1,0 +1,6 @@
+error: `openapi` can't follow these routes when compiling
+help: build it from route calls, `mount`, `through` and functions returning a table: one filtered or built in a loop is known only when the program runs
+err_openapi.fc:11:11
+error: `title` is written into the document when compiled, so it's a string written out
+help: like `title: "Tasks"`
+error: `openapi` describes a route table, not int

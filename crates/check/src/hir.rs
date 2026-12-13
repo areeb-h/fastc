@@ -292,6 +292,9 @@ pub struct HProgram {
     /// The C shims of the std modules the program imports (ADR 0042,
     /// section 8), pasted in after the headers.
     pub shims: Vec<&'static str>,
+    /// The API of each route table passed to std.http's `serve`, or why
+    /// the compiler couldn't follow it (ADR 0062 section 4).
+    pub served: Vec<Result<crate::api::Api, String>>,
 }
 
 /// A C function or constant declared in an `extern` block. A function has
@@ -606,6 +609,9 @@ pub enum HExprKind {
     Float(f64),
     Bool(bool),
     Str(String),
+    /// An OpenAPI document `openapi(…)` asks for, numbered in the order
+    /// checked: replaced by its text once every route table is known.
+    ApiDoc(usize),
     Interp(Vec<HPiece>),
     Local(LocalId),
     Array(Vec<HExpr>),

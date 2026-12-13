@@ -8,17 +8,18 @@ use std::collections::{HashMap, HashSet};
 use super::*;
 use crate::builtins::{Known, KnownType};
 
-/// A route as a table holds it: its method and segments, and the call
-/// that made it.
+/// A route as a table holds it: its method and segments, the call that
+/// made it, and the security schemes guards in front of it ask for.
 #[derive(Clone)]
-struct Entry {
-    method: String,
-    segments: Vec<String>,
-    site: FnSite,
+pub(crate) struct Entry {
+    pub method: String,
+    pub segments: Vec<String>,
+    pub site: FnSite,
+    pub security: Vec<String>,
 }
 
 /// Each function's body as a table, when it is one.
-type Tables = HashMap<usize, Option<Vec<Entry>>>;
+pub(crate) type Tables = HashMap<usize, Option<Vec<Entry>>>;
 
 impl Checker<'_> {
     /// Checks every table the program makes, each clash reported once
@@ -56,7 +57,7 @@ impl Checker<'_> {
     }
 
     /// The function a call runs: a generic function's copy is its template.
-    fn callee(&self, idx: usize) -> usize {
+    pub(crate) fn callee(&self, idx: usize) -> usize {
         match self.instances.keys.get(idx.wrapping_sub(self.sigs.len())) {
             Some((generic::Target::Fn(t), _)) => *t,
             _ => idx,
@@ -65,7 +66,7 @@ impl Checker<'_> {
 
     /// The routes table expression `e` holds, its locals bound by `lets`. None when
     /// it isn't one.
-    fn table_of(&self, fns: &[HFn], lets: &HashMap<LocalId, HExpr>, e: &HExpr, known: &mut Tables) -> Option<Vec<Entry>> {
+    pub(crate) fn table_of(&self, fns: &[HFn], lets: &HashMap<LocalId, HExpr>, e: &HExpr, known: &mut Tables) -> Option<Vec<Entry>> {
         match &e.kind {
             HExprKind::Array(items) => {
                 let mut all = Vec::new();
@@ -81,7 +82,7 @@ impl Checker<'_> {
                 if self.is_known(target, Known::RouteValue) || self.is_known(target, Known::RouteUnit) {
                     let (HExprKind::MakeFn(_, site), HExprKind::Str(method), HExprKind::Str(pattern)) =
                         (&args.first()?.kind, &args.get(1)?.kind, &args.get(2)?.kind) else { return None };
-                    return Some(vec![Entry { method: method.clone(), segments: segments(pattern), site: *site }]);
+                    return Some(vec![Entry { method: method.clone(), segments: segments(pattern), site: *site, security: Vec::new() }]);
                 }
                 if self.is_known(target, Known::Mount) {
                     let HExprKind::Str(prefix) = &args.get(1)?.kind else { return None };
@@ -90,6 +91,18 @@ impl Checker<'_> {
                         let mut segs = segments(prefix);
                         segs.append(&mut entry.segments);
                         entry.segments = segs;
+                    }
+                    return Some(entries);
+                }
+                // A guard checked where it's used: the schemes it reads are
+                // its fifth argument, written by the compiler.
+                if self.is_known(target, Known::RouteThrough) {
+                    let HExprKind::Str(security) = &args.get(4)?.kind else { return None };
+                    let mut entries = self.table_of(fns, lets, args.first()?, known)?;
+                    for entry in &mut entries {
+                        let mut both: Vec<String> = security.split(',').filter(|s| !s.is_empty()).map(str::to_string).collect();
+                        both.append(&mut entry.security);
+                        entry.security = both;
                     }
                     return Some(entries);
                 }
@@ -174,7 +187,7 @@ fn same_paths(a: &[String], b: &[String]) -> bool {
 
 /// Each local's value where a `let` binds it, for following a table
 /// through a name.
-fn lets_of(body: &HBlock) -> HashMap<LocalId, HExpr> {
+pub(crate) fn lets_of(body: &HBlock) -> HashMap<LocalId, HExpr> {
     body.stmts.iter().filter_map(|s| match &s.kind {
         HStmtKind::Let { local, value } => Some((*local, value.clone())),
         _ => None,

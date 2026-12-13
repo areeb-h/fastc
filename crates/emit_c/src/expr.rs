@@ -8,6 +8,7 @@ impl Gen<'_> {
             HExprKind::Int(v) => V::plain(int_lit(*v, &e.ty)),
             HExprKind::Float(v) => V::plain(c_float(*v)),
             HExprKind::Bool(b) => V::plain(if *b { "true" } else { "false" }),
+            HExprKind::ApiDoc(_) => unreachable!("the checker writes every OpenAPI document before emission"),
             HExprKind::Str(s) => {
                 let l = self.str_lit(s);
                 V::plain(l)

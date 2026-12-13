@@ -47,7 +47,7 @@ impl Effects {
         use HExprKind::*;
         match &e.kind {
             Local(id) => { self.reads.insert(*id); }
-            Int(_) | Float(_) | Bool(_) | Str(_) | None | Tuple(_) |
+            Int(_) | Float(_) | Bool(_) | Str(_) | ApiDoc(_) | None | Tuple(_) |
             Record { .. } | Variant { .. } | Some(_) | Field(..) |
             BitNot(_) | Not(_) | And(..) | Or(..) | IfElse(..) => {}
             Array(_) | Map(_) | Interp(_) => {

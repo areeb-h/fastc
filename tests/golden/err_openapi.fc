@@ -1,0 +1,14 @@
+# `openapi(…)` is written when compiled: the table must be one the
+# compiler can follow, and the title and version strings written out.
+import std.http.{get, openapi, text, Response, Route}
+
+fn hi(_s: int) -> Response = text(200, "hi")
+
+fn app() -> [Route[int, str]] = [get("/hi", hi)]
+
+fn main() {
+    named = "Tasks"
+    print(openapi(app().filter(r => r.method == "GET")))
+    print(openapi(app(), title: named))
+    print(openapi(3))
+}

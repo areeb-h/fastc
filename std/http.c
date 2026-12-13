@@ -436,12 +436,6 @@ static inline __attribute__((unused)) const char *fastc_http_reason(int status) 
     }
 }
 
-/* Whether `fastc docs --openapi` started the program: `serve` then prints
-   the routes' description instead of serving them. */
-static inline __attribute__((unused)) bool fastc_http_describe(void) {
-    return getenv("FASTC_OPENAPI") != NULL;
-}
-
 static inline __attribute__((unused)) int fastc_http_cores(void) {
 #ifdef __linux__
     unsigned long mask[16] = { 0 };

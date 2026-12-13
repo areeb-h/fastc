@@ -20,7 +20,7 @@ pub(crate) enum Known {
     RoutePass, RouteJson, RouteJsonFor, RouteDone, RouteNoCookie, RouteNoBearer, RouteNoHeader,
     Mount, Flatten, RoutePathInt, RouteHeader, RouteCookie, RouteBearer, RouteQueryInts,
     RouteQueries, RouteQueryInt, RouteQueryFloat, RouteQueryBool, RouteQuery, Get, Post, Put, Patch,
-    Delete, Query, Files,
+    Delete, Query, Files, OpenApi, Serve,
 }
 
 /// A std type the compiler knows.
@@ -44,7 +44,7 @@ struct Entry(Known, &'static str, &'static str, usize, Implementation);
 
 use Implementation::{Compiler, Std};
 
-const FUNCTIONS: [Entry; 96] = [
+const FUNCTIONS: [Entry; 98] = [
     Entry(Known::Encode, "json", "encode", 1, Compiler),
     Entry(Known::EncodeFor, "json", "encode_for", 2, Compiler),
     Entry(Known::EncodeOnly, "json", "encode_only", 2, Compiler),
@@ -105,8 +105,8 @@ const FUNCTIONS: [Entry; 96] = [
     Entry(Known::JsonFor, "http", "json_for", 4, Std),
     Entry(Known::Through, "http", "through", 2, Std),
     Entry(Known::RouteThrough, "http", "route_through", 5, Std),
-    Entry(Known::RouteValue, "http", "route_value", 6, Std),
-    Entry(Known::RouteUnit, "http", "route_unit", 6, Std),
+    Entry(Known::RouteValue, "http", "route_value", 4, Std),
+    Entry(Known::RouteUnit, "http", "route_unit", 4, Std),
     Entry(Known::Cookie, "http", "cookie", 10, Std),
     Entry(Known::Cors, "http", "cors", 3, Std),
     Entry(Known::Denied, "http", "denied", 2, Std),
@@ -134,6 +134,8 @@ const FUNCTIONS: [Entry; 96] = [
     Entry(Known::RouteQueryFloat, "http", "route_query_float", 2, Std),
     Entry(Known::RouteQueryBool, "http", "route_query_bool", 2, Std),
     Entry(Known::RouteQuery, "http", "route_query", 2, Std),
+    Entry(Known::OpenApi, "http", "openapi", 3, Compiler),
+    Entry(Known::Serve, "http", "serve", 6, Std),
     Entry(Known::Get, "http", "get", 2, Std),
     Entry(Known::Post, "http", "post", 2, Std),
     Entry(Known::Put, "http", "put", 2, Std),

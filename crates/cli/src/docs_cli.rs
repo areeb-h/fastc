@@ -35,10 +35,10 @@ fn signature_coverage_preserves_receiver_contract() {
 }
 
 pub fn run(args: &[String]) -> i32 {
-    if let [flag, file] = args {
-        if flag == "--openapi" {
-            return openapi(file);
-        }
+    match args {
+        [flag, file] if flag == "--openapi" => return openapi(None, file),
+        [flag, version, file] if flag == "--openapi" => return openapi(Some(version), file),
+        _ => {}
     }
     if matches!(args, [name, flag, detail] if name == "map" && flag == "--json" && detail == "--signatures") {
         println!("{}", map_signatures());
@@ -256,27 +256,50 @@ fn array_signature_inventory_covers_registry() {
     }
 }
 
-/// `fastc docs --openapi app.fc`: the app run with `FASTC_OPENAPI` set, so
-/// std.http's `serve` prints the OpenAPI description of the routes it was
-/// given and returns instead of serving them (ADR 0060, section 8).
-fn openapi(file: &str) -> i32 {
+/// `fastc docs --openapi [version] app.fc`: the OpenAPI description of
+/// the routes app.fc passes to `serve`, from checking it (ADR 0062
+/// sections 4 and 5). Nothing is built or run, so no database is opened
+/// and no secret read.
+fn openapi(version: Option<&str>, file: &str) -> i32 {
+    use fastc_check::openapi::{write, OpenApiVersion};
+    let version = match version.map(OpenApiVersion::parse) {
+        None => OpenApiVersion::ALL[0],
+        Some(Some(v)) => v,
+        Some(None) => {
+            let known: Vec<&str> = OpenApiVersion::ALL.iter().map(|v| v.name()).collect();
+            eprintln!("error: fastc writes OpenAPI {}, not {}", known.join(", "), version.unwrap_or_default());
+            return 2;
+        }
+    };
     let (path, src) = match crate::read_source(file) {
         Ok(x) => x,
         Err(code) => return code,
     };
     let parsed = fastc_syntax::parser::parse_module(&src);
-    let Some(result) = crate::module_cli::automatic_cached(&path, &src, parsed) else {
-        eprintln!("error: `{file}` imports nothing, so it serves no routes\nhelp: describe a program that serves routes with std.http's `serve`");
-        return 1;
+    let none = "help: describe a program that passes its routes to std.http's `serve`";
+    let tables = match crate::module_cli::served(&path, &src, parsed) {
+        None => {
+            eprintln!("error: `{file}` imports nothing, so it serves no routes\n{none}");
+            return 1;
+        }
+        Some(Err(code)) => return code,
+        Some(Ok(tables)) => tables,
     };
-    let bin = match result.and_then(|c| crate::executable_cache::get_or_build(&c, crate::Mode::Release)) {
-        Ok(bin) => bin,
-        Err(code) => return code,
-    };
-    match std::process::Command::new(&bin).env("FASTC_OPENAPI", "1").status() {
-        Ok(status) => status.code().unwrap_or(1),
-        Err(e) => {
-            eprintln!("error: couldn't run {}: {e}", bin.display());
+    match tables.as_slice() {
+        [] => {
+            eprintln!("error: `{file}` doesn't pass routes to `serve`\n{none}");
+            1
+        }
+        [Ok(api)] => {
+            println!("{}", write(api, version, "API", "0.1.0"));
+            0
+        }
+        [Err(why)] => {
+            eprintln!("error: {why}");
+            1
+        }
+        more => {
+            eprintln!("error: `{file}` calls `serve` {} times\nhelp: describe each table with `openapi(routes, title: …)` instead", more.len());
             1
         }
     }

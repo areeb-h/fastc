@@ -1,0 +1,22 @@
+# A route behind a guard clashing with one in another table: refused when
+# compiled, since the compiler follows `through` (ADR 0062 slice 5).
+import std.http.{Request, Response, Route, Bearer, AuthError, get, text, handle, problem}
+
+type Viewer(id: int)
+
+fn signed_in(_s: int, token: Bearer) -> Viewer fails AuthError = Viewer(id: token.token.byte_count())
+
+fn a(_v: Viewer) -> Response = text(200, "a")
+fn b(_v: Viewer) -> Response = text(200, "b")
+
+fn inner() -> [Route[Viewer, AuthError]] = [get("/x", a)]
+
+fn open() -> [Route[int, AuthError]] = [get("/x", c)]
+
+fn c(_s: int) -> Response = text(200, "c")
+
+fn app() -> [Route[int, AuthError]] = [inner().through(signed_in), open()].flatten()
+
+fn main() {
+    print(handle(app(), 1, _ => problem(500, "e"), Request(method: "GET", path: "/x", query: "", headers: [], body: [])).status)
+}

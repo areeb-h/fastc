@@ -262,9 +262,9 @@ type User(id: int, email: str, password_hash: Secret[str], role: Role)
 
 A route behind a guard carries the guard's scheme into its OpenAPI
 operation (ADR 0060 section 8): `Bearer` as an HTTP bearer scheme, a
-cookie or header as an API key there, with 401 and 403 responses. `through`
-adds them at run time, so `openapi(routes)` describes the table as
-served, as it does for `mount`. A handler failing with `AuthError` lists
+cookie or header as an API key there, with 401 and 403 responses. The compiler
+follows `through` and `mount` when it writes `openapi(routes)` (ADR
+0062 slice 5), so the description is of the table as served. A handler failing with `AuthError` lists
 401 and 403 itself.
 
 ### Hardening

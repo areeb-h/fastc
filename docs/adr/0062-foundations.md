@@ -1,6 +1,6 @@
 # ADR 0062: Foundations before libraries
 
-- **Status:** Accepted 2026-12-13, after review. Slices 1 to 4
+- **Status:** Accepted 2026-12-13, after review. Slices 1 to 5
   implemented (experimental).
 - **Date:** 2026-12-13
 
@@ -291,6 +291,33 @@ rather than ask for lifetime annotations.
   compiler's bytes, which hold std and the registry.
 - Not done: a generic function as a value (`write = json.encode`)
   stays refused, as before; wrap it in a lambda.
+
+## Slice 5 as implemented
+
+- `crates/check/src/api.rs`: the model, values not JSON (routes,
+  parameters, bodies, responses, schemas, security), each route's
+  operation recorded where it's checked, keyed by the call making it.
+- `crates/check/src/openapi.rs`: one writer per version
+  (`OpenApiVersion::V3_1`); the output of the four OpenAPI goldens is
+  byte-identical to the run-time writer it replaces.
+- `openapi(routes, title:, version:)` is `= builtin`: the checker
+  follows the table with `route_clash.rs`'s reader, now also through
+  `through`'s checked form (`route_through`, whose schemes it reads),
+  and puts the document in the program as a constant. Refused: a table
+  it can't follow, and a title or version that isn't written out
+  (`tests/golden/err_openapi.fc`).
+- `fastc docs --openapi [3.1] app.fc` checks the program and writes the
+  model of the table passed to `serve`; nothing is built or run. std's
+  `fastc_http_describe`, `FASTC_OPENAPI` and `serve`'s describing branch
+  are gone, and `Route` no longer carries `doc` and `schemas`.
+- The table reader now follows guarded tables, so duplicate routes
+  behind `through` are refused when compiled too.
+- `capabilities-v1.json` lists `formats` with their versions and files;
+  a unit test checks the OpenAPI versions against the writers and that
+  every file named exists. fastc's own contracts (diagnostics JSON,
+  the lock, the capabilities file) keep their existing versions.
+- A root route is written as `/`; the run-time writer wrote it as an
+  empty path.
 
 ## Order of implementation
 

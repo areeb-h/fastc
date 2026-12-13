@@ -104,10 +104,11 @@ impl Checker<'_> {
         let adapter = self.route_adapter(cx, &plan, errs, span);
         let lit = |s: &str| Expr { kind: ExprKind::Str(vec![StrPart::Lit(s.to_string())]), span };
         let op = self.operation(h, &hname, &plan.sources, &plan.returns);
-        let (m, p, sp, doc, schemas) = (lit(method), lit(&pattern), lit(&specs), lit(&op.doc), lit(&op.schemas));
+        self.operations.insert((self.current_module, span.start, span.end), op);
+        let (m, p, sp) = (lit(method), lit(&pattern), lit(&specs));
         let (make, known) = if unit { ("route_unit", Known::RouteUnit) } else { ("route_value", Known::RouteValue) };
         let Some(idx) = self.known(known) else { return err };
-        let args = Args { positional: vec![&m, &p, &sp, &doc, &schemas], named: Vec::new(), expected: given.expected.clone() };
+        let args = Args { positional: vec![&m, &p, &sp], named: Vec::new(), expected: given.expected.clone() };
         self.call_resolved(cx, idx, make, Some(adapter), &args, span)
     }
 
@@ -565,7 +566,7 @@ impl Checker<'_> {
 }
 
 /// A string written out without holes.
-fn literal(e: &Expr) -> Option<String> {
+pub(crate) fn literal(e: &Expr) -> Option<String> {
     match &e.kind {
         ExprKind::Str(parts) => parts.iter().map(|p| match p {
             StrPart::Lit(t) => Some(t.as_str()),

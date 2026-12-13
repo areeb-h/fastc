@@ -283,6 +283,12 @@ fn frontend(root: &str, entry: &str) -> Result<ModuleProgram, i32> {
     check_graph(load(Path::new(root), Path::new(entry), LIMITS))
 }
 
+/// The API of each table the program passes to `serve`, from checking
+/// it: nothing is built or run. None when it imports nothing.
+pub(super) fn served(path: &str, source: &str, parsed: ParsedEntry) -> Option<Result<Vec<Result<fastc_check::api::Api, String>>, i32>> {
+    Some(check_graph(automatic_graph(path, source, parsed)?).map(|p| p.hir.served))
+}
+
 fn check_graph(result: Result<LoadedGraph, LoadError>) -> Result<ModuleProgram, i32> {
     let graph = match result {
         Ok(graph) => graph,

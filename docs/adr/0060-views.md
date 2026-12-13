@@ -227,6 +227,13 @@ and `serve` prints `openapi(routes)` instead of serving; code before
 as `default`; the errors a table's `errors` function turns into
 responses aren't described. Golden `openapi`.
 
+Amended 2026-12-13 by [ADR 0062](0062-foundations.md) slice 5: the
+compiler follows the table and writes the document when compiling.
+`openapi(routes, title:, version:)` is a constant, and a table it can't
+follow (filtered, built in a loop) is refused. `fastc docs --openapi
+[3.1] app.fc` checks the program and nothing runs, not even what comes
+before `serve`. Routes no longer carry `doc` and `schemas` at run time.
+
 ## Consequences
 
 - An API's contract is its view types: reviewed in one place, checked at

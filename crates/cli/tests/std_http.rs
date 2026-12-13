@@ -226,3 +226,38 @@ fn main() {
     assert!(answer.contains("cache-control: no-store\r\n") && answer.contains("vary: cookie\r\n"), "{answer}");
     assert!(answer.ends_with("user 4"), "{answer}");
 }
+
+/// `fastc docs --openapi` checks the program and writes what it serves:
+/// nothing runs, so `open`, which would print, is never called (ADR 0062
+/// sections 4 and 5).
+#[test]
+fn docs_openapi_describes_the_served_table_without_running_it() {
+    let golden = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden");
+    let program = std::fs::read_to_string(golden.join("openapi.fc")).unwrap();
+    let served = program.replace(
+        "fn main() {\n    print(openapi(app().mount(\"/v1\"), title: \"Tasks\", version: \"1.0.0\"))\n}",
+        "fn open() -> Db fails Missing {\n    print(\"opened the database\")\n    Db(name: \"app\")\n}\n\nfn refuse(e: Missing) -> Response = problem(500, \"no {e.id}\")\n\n\
+         fn main() {\n    serve(app().mount(\"/v1\"), open, refuse, port: 18080) catch _ => print(\"net\")\n}",
+    ).replace("import std.http.{", "import std.http.{serve, ");
+    assert!(served.contains("serve(app()"));
+    let expected = std::fs::read_to_string(golden.join("openapi.out")).unwrap()
+        .replace(r#""info":{"title":"Tasks","version":"1.0.0"}"#, r#""info":{"title":"API","version":"0.1.0"}"#);
+    let dir = std::env::temp_dir().join(format!("fastc-docs-openapi-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("app.fc");
+    std::fs::write(&src, &served).unwrap();
+    let docs = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_fastc")).env_remove("FASTC_STRICT").args(args).arg(&src).output().unwrap();
+    for args in [&["docs", "--openapi"][..], &["docs", "--openapi", "3.1"], &["docs", "--openapi", "3.1.0"]] {
+        let out = docs(args);
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stdout), expected, "{args:?}");
+    }
+    let newer = docs(&["docs", "--openapi", "3.2"]);
+    assert_eq!(newer.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&newer.stderr).contains("fastc writes OpenAPI 3.1, not 3.2"));
+    std::fs::write(&src, served.replace("serve(app().mount(\"/v1\")", "serve(app().filter(r => r.method == \"GET\")")).unwrap();
+    let filtered = docs(&["docs", "--openapi"]);
+    assert!(!filtered.status.success());
+    assert!(String::from_utf8_lossy(&filtered.stderr).contains("the routes `main` passes to `serve` can't be followed when compiling"), "{}", String::from_utf8_lossy(&filtered.stderr));
+    let _ = std::fs::remove_dir_all(&dir);
+}

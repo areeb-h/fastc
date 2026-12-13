@@ -25,6 +25,9 @@ impl Checker<'_> {
     /// order written; a parameter left out takes its default.
     pub(crate) fn call_resolved(&mut self, cx: &mut FnCx, idx: usize, name: &str, recv: Option<HExpr>,
         given: &Args, span: Span) -> (HExprKind, Ty) {
+        if self.is_known(idx, Known::OpenApi) {
+            return self.openapi_call(cx, recv, given, span);
+        }
         let (args, named) = (given.positional.as_slice(), given.named.as_slice());
         if let Some(copy) = self.viewer_copy(idx, given) {
             return self.call_resolved(cx, copy, name, recv, given, span);
