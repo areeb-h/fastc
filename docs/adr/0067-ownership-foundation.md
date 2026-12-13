@@ -18,7 +18,8 @@
   2026-12-14 as proposed (see "O2b as accepted"), and implemented the
   same day (see "O2b as implemented"). O5 accepted 2026-12-14 as
   proposed (see "O5 as accepted"), and implemented the same day (see
-  "O5 as implemented").
+  "O5 as implemented"). O6 proposed 2026-12-14 (see "O6 as
+  proposed").
 - **Date:** 2026-12-13
 - **Builds on:** ADRs 0035–0037 (ownership in research continuations:
   final reads, live bits, borrowed inputs and owned results), ADR 0008
@@ -2241,6 +2242,205 @@ Implemented 2026-12-14, the same day it was accepted. Experimental
     9.2% with an 8.9% spread. The base commit `556060a` measured 6.5%
     with an 11.3% spread on the same machine, also inconclusive, and the
     benchmark's generated C is identical. The next run passed.
+
+## O6 as proposed
+
+Proposed 2026-12-14, after O5. O6 is ADR 0066's owned blocks (S7): the
+first linear type, with *live at exit* as a checker rule (section 11).
+It is the manual heap. A block is allocated and freed where the program
+says, has no count, and every misuse is refused when compiling.
+
+### What RI0 and the generated C show
+
+- **Inside one function, arrays are already close to manual code.** A
+  4 KiB `[byte]` buffer filled and summed in one function compiles to
+  the following, with nothing per element but the bounds check:
+  - one allocation, plus the one-element literal `repeat` copies;
+  - one copy-on-write check, hoisted out of the loop ("nothing in the
+    loop can share it");
+  - a loop reading in place (O2);
+  - one release.
+
+  A block would save almost nothing there.
+- **Handing a buffer to a function that changes it copies it.**
+  `bench/resources/buffers.fc` runs 20 rounds. Each fills a 1 MiB
+  buffer through `stamp(buf, seed) -> [byte]`, which writes every
+  element and returns it, reads it, then does the same with a second
+  buffer. Today (GCC, canonical then auto):
+
+  | | canonical | auto |
+  |---|---|---|
+  | allocations | 200 | 200 |
+  | frees | 200 | 200 |
+  | bytes allocated | 83,892,840 | 83,892,840 |
+  | peak live bytes | 3,145,896 | 3,145,896 |
+  | array clones | 40 | 40 |
+  | retains | 120 | 40 |
+  | releases | 240 | 160 |
+
+  Every call to `stamp` clones its megabyte. The caller moves the
+  buffer at its last use (O3), but parameters are borrowed: the caller
+  still owns the reference during the call and releases it after. So
+  `mut out = buf` in the callee takes a second reference, and the first
+  write finds the buffer shared. Half the bytes allocated are those
+  clones. The peak holds three buffers: the scratch buffer stays alive
+  until `work` ends, though it is last read halfway through.
+
+  Time, informal (WSL2, `perf stat -r 5`): GCC 1.428 G instructions,
+  302.1 M cycles, 70.3 ms; Clang 1.386 G, 294.3 M, 67.9 ms.
+- **Not only blocks could remove the clone.** A parameter the caller
+  moves at its last use could be passed *owned*, with no new syntax, as
+  an optimization on O3's facts. That would remove the 40 clones for
+  arrays. It wouldn't free the scratch buffer early, give a block's
+  guarantees, or let code state where memory is returned. It is
+  recorded here as a candidate optimization, separate from O6, to be
+  proposed with its own counts.
+- **The fact O6 needs doesn't exist yet.** O1 left *live at exit* to
+  O6. The facts know each use and each last use, but not whether a
+  value is still owned and unconsumed where a path leaves a function.
+
+### Decision
+
+1. **The type and functions.** `std.memory` declares, with ADR 0062
+   slice 4's `builtin` declarations:
+   - `Block[T]`, where `T` is a plain element: an integer of any width,
+     `byte`, `float` or `bool`. Blocks of strings, arrays, records or
+     handles wait for a rule about what freeing a block frees.
+   - `memory.alloc(T, n) -> Block[T]`. The type is an argument, as in
+     `x.to(i32)`, because explicit type arguments (ADR 0058) aren't
+     implemented. The memory is zeroed. `n` must not be negative, which
+     is checked like any length. Exhausting memory is fatal, as
+     everywhere else (the resource exhaustion contract). A failing
+     `alloc` waits for limits.
+   - `memory.free(b)`, which consumes `b`.
+   - `b[i]` and `b[i] = v`, bounds-checked like arrays; `b.count()`; and
+     `for x in b` and `for i, x in b.enumerate()`, reading in place.
+   - `memory.to_array(b) -> [T]`, a copy that leaves `b` owned.
+
+   No syntax changes: the parser, `fastc fmt` and the editor grammar see
+   ordinary names and calls.
+2. **Linearity.** Every path must consume a block exactly once, by
+   `memory.free(b)`, by `return b`, by assigning it (`c = b` moves it),
+   or by passing it to a `Block[T]` parameter, which then owns it and
+   must consume it in turn. Inside a function, each `Block` binding is
+   *owned*, *consumed* or *maybe consumed* at each point. These are
+   refused when compiling, naming the binding and both lines:
+   - a path leaving the function (end, `return`, `break` out of the
+     binding's scope, `fail`, `?`) with the block owned: a leak;
+   - a use, or a second consumption, where the block is consumed or
+     maybe consumed: use after free, double free;
+   - a block declared outside a loop and consumed inside it, unless the
+     same iteration gives it a new block before the loop repeats;
+   - assigning to an owned block binding (`b = memory.alloc(…)`) without
+     consuming it first.
+3. **Borrowing a block.** A `borrow Block[T]` parameter (O2b) doesn't
+   consume: the callee may read the block, and the caller still owns
+   it. Writing elements needs ownership, so a function that changes a
+   block takes it and returns it: `b = stamp(b, seed)`. That is a move
+   each way, with no copy.
+4. **What a block can't do.** It can't be:
+   - stored in a record, tuple, optional, array or map;
+   - captured by a function value;
+   - passed to C, or printed (`print(b)` is refused; print
+     `memory.to_array(b)`);
+   - passed to a generic function's type parameter. Generic code may
+     copy a value of its type parameter, so instantiating it with a
+     block is refused.
+
+   Each of these waits for its own rule, so the guarantee doesn't weaken
+   quietly.
+5. **Regions.** Blocks come from the heap, never from a region: `alloc`
+   uses `fc_heap` explicitly. A block made inside a region may leave it
+   (O5's check treats `Block` like a value that needs no freeing), and
+   freeing it inside a region frees it.
+6. **Runtime.** `FcBlock { void *ptr; usize len; }`, passed by value: 16
+   bytes, no header, no count. `fc_block_alloc` and `fc_block_free` call
+   the heap allocator, or the leak tracker in debug builds.
+7. **Verification (section 7: "every exit path consumed the block
+   exactly once").** In debug builds each block is a tracked allocation.
+   - The tracker reports a block never freed, at exit.
+   - Freeing a block twice, or freeing something that isn't a live
+     block, panics with "ownership fact violated (compiler bug)".
+   - AddressSanitizer reports a use after free.
+8. **Analysis failure (section 4: must-consume).** A function using
+   blocks whose analysis can't finish, within budget or because of an
+   unknown, is refused, naming the reason. No program without blocks
+   changes.
+9. **`explain resources`** shows each block's allocation, its moves and
+   where it is freed or returned. For each `Block` binding, `--facts`
+   shows its state at every exit.
+
+### RI0 exit check
+
+`buffers` with blocks. `stamp` takes and returns a `Block[byte]`,
+`checksum` borrows one, and `work` frees the scratch block once it is
+read, before allocating the second. Output unchanged (5111763922):
+
+| | arrays (auto) | blocks |
+|---|---|---|
+| allocations | 200 | 40 |
+| frees | 200 | 40 |
+| bytes allocated | 83,892,840 | 41,943,040 |
+| peak live bytes | 3,145,896 | ≤ 1,052,672 (one block and 4 KiB) |
+| array clones | 40 | 0 |
+| retains and releases | 40 / 160 | 0 / 0 |
+
+Time is reported against the figures above, not set as a threshold.
+With no block in a program, its C is byte-identical to before.
+
+### Tooling, same batch
+
+- **No change needed:** the parser, `fastc fmt` and the grammar, since
+  `Block` and `memory.…` are ordinary names. The editor test checks the
+  grammar has no special case.
+- `fastc docs Block --json` and `fastc docs memory` list the functions,
+  and `symbols` shows `Block[T]` types.
+- `explain resources`, its JSON and `--facts`, as above.
+- Capabilities and `stability.md`: `owned_blocks`, experimental.
+- The agent quickstart: an Owned blocks section with accepted and
+  refused examples, and the example `examples/memory/blocks.fc`
+  (`fastc examples blocks`).
+
+### Not in O6
+
+- Blocks of anything but plain elements, and blocks in collections or
+  records.
+- Blocks passed to C (`ptr`, ADR 0042), `resize`, slices of a block,
+  `alloc_uninit` and `unsafe` (S9).
+- Writing through a borrowed block.
+- Owned parameters for arrays (the candidate above).
+- Pools (S6) and resource contracts (S8). S8 reuses O6's live-at-exit
+  fact for handles that must be closed.
+
+### Exit checks
+
+- **Error fixtures**, expectations written by hand, one per path:
+  - a leak at the end, at `return`, at `break`, at `fail` and at `?`;
+  - a leak on one branch only;
+  - use after free, and use after a move into a call;
+  - a double free;
+  - a block consumed in a loop;
+  - assigning over an owned block;
+  - a block stored in a record, an array and an optional;
+  - a block captured, passed to C, printed, and given to a generic
+    function;
+  - writing through a borrowed block;
+  - a block of `str`.
+- **Accepted fixtures:**
+  - a block freed on every branch;
+  - returned, moved, and passed to a consuming function and returned;
+  - borrowed and read;
+  - reassigned after `free`;
+  - a block per loop iteration;
+  - a block crossing a region;
+  - `to_array`;
+  - `for` and `enumerate`.
+- The same output in debug (tracker, ASan, UBSan) and release builds.
+- **Sabotage:** with the linear check switched off for research, a leaked
+  block is reported by the tracker, a double free panics, and a use
+  after free is reported by ASan, all in debug builds.
+- RI0 as above. Byte identity for programs without blocks. GCC and
+  Clang, the golden tests and the full gate.
 
 ## Not decided here
 
