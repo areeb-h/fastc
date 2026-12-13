@@ -44,7 +44,7 @@
       "status": "supported"
     },
     "agent": {
-      "args": ["topics | topic NAME | query SECTION (experimental, optional)"],
+      "args": ["topics | topic NAME | query SECTION [KEY] (experimental, optional)"],
       "status": "supported"
     },
     "doctor": {
