@@ -3,9 +3,7 @@ import std.json.{encode, decode}
 type Input(method: str, path: str)
 type Output(status: int, content_type: str, body: str)
 
-extern "stdio.h" {
-    fn getchar() -> c_int
-}
+import std.io.{read_stdin_text}
 
 fn dispatch(r: Input) -> Output {
     if r.method != "GET" {
@@ -18,13 +16,7 @@ fn dispatch(r: Input) -> Output {
 }
 
 fn main() {
-    mut bytes: [byte] = []
-    while bytes.count() < 4096 {
-        c = getchar()
-        if c < 0 then break
-        bytes.push(c.to(byte))
-    }
-    raw = bytes.to_str() catch ""
+    raw = read_stdin_text(4095) catch ""
     r: Input = decode(raw) catch Input(method: "", path: "")
     print(encode(dispatch(r)))
 }
