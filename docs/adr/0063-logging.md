@@ -1,9 +1,9 @@
 # ADR 0063: Logging
 
 - **Status:** Accepted in principle 2026-12-13; revised after review the
-  same day (section "Revisions"). Slices 1 to 3 implemented,
-  experimental (sections "Slice 1 as implemented" to "Slice 3 as
-  implemented"); slices 4 and 5 not implemented.
+  same day (section "Revisions"). Slices 1, 2, 3 and 5 implemented,
+  experimental (sections "Slice 1 as implemented" to "Slice 5 as
+  implemented"); slice 4 not implemented.
 - **Date:** 2026-12-13
 
 ## Context
@@ -298,7 +298,8 @@ default.
    line, the access log, request IDs in problem responses, panic
    events.
 4. `fastc build --log`, `fastc docs --logs` and `--check-index`,
-   `fastc.log/1` in capabilities.
+   `fastc.log/1` in capabilities, and `fastc.toml`'s `[log]` table
+   (moved from slice 5).
 5. Limits, the buffer, sink handling, drop counting, the allocation
    test and the benchmark stage.
 
@@ -326,14 +327,15 @@ Where it differs from, or adds to, the decision above:
   text. A record field is the string `Order(id: 42, total: 19.5)`, not
   a JSON object, and a field whose type is a type parameter is a string
   whichever type it takes. Per-call encoders writing records as objects
-  come with slice 5's allocation-free writer.
+  were to come with slice 5's allocation-free writer; they didn't (see
+  "Slice 5 as implemented").
 - Without `event:`, the event is the template with its holes, like
   `"note {note}"`; the schema check pairs it with the module.
 - Limits are the defaults of section 11, fixed: a string (the message
   or a field) is cut at 2048 bytes on a UTF-8 boundary, and a line over
   8 KiB keeps its fixed keys and writes `"fields":{}`; both mark the
-  event `"truncated":true`. `fastc.toml` and the environment variables
-  come in slice 5.
+  event `"truncated":true`. The environment variables came in slice
+  5; `fastc.toml` moved to slice 4.
 - A call below its level evaluates nothing but the `enabled` check, a
   lookup with no allocation. One that is written allocates its message,
   its fields' text and three arrays; slice 5 removes those.
@@ -405,6 +407,66 @@ Where it differs from, or adds to, the decision above:
   context on handler and access lines, a `traceparent` joining its
   trace, the request ID in a problem, `unmatched`, the panic event, the
   `std.http=warn` filter, and that no path or query reaches stderr.
+
+## Slice 5 as implemented
+
+- An enabled call is `if enabled(level, module) then <write> else
+  skip()`, the write a compiler node (`LogWrite`) instead of a call.
+  The emitted C formats the message, then each field, with the
+  runtime's formatter into one fixed buffer of std/log.c, which
+  escapes, cuts and appends it to the line. The runtime's `FcBuf` has
+  a fixed mode for this: it never grows, and text that doesn't fit is
+  cut and marked. Every kind of value formats in place, so an enabled
+  event allocates nothing, whatever its holes' types; evaluating a
+  hole is the program's own work (`{a + b}` on strings allocates).
+- The formatter no longer allocates for a width, `{x:>10}`: the value
+  is written in place and the padding moved in front of it. An `int`
+  hole without a spec is written directly (`fc_buf_int`), in every
+  string template.
+- Limits are read from the environment once, each clamped:
+  `FASTC_LOG_MAX_EVENT` 8 KiB (512 B to 8 KiB), `FASTC_LOG_MAX_FIELD`
+  2 KiB (16 B to the largest event), `FASTC_LOG_BUFFER` 64 KiB (the
+  largest event to 64 MiB). The buffer and the formatter's buffer are
+  allocated once, at the first logging call; a worker forked after
+  that has its own copy.
+- Outside a request a line is written at once. Under `serve(routes,
+  …)` lines are queued, and the queue is written when the worker
+  finds nothing ready and is about to wait, when it fills, at an
+  `error` event, at a panic and at exit. This differs from section
+  11's "when a request is answered": a busy worker writes many
+  requests' lines with one `write`, 0.006 writes per request under
+  load in the measurement below, and an idle worker writes before it
+  sleeps, so a line waits no longer than the worker is busy.
+- Sinks are told apart with `fstat` at the first call. A pipe, socket
+  or terminal is polled with a zero timeout before each write; at exit
+  and at a panic, the last chance to write, it waits up to a second
+  for a reader. Lines are dropped whole and counted; the next line
+  written ends with `"dropped":n` (text: `dropped=n`), and a count no
+  line carried is written at exit as
+  `{"level":"warn","event":"log.dropped","dropped":n}`.
+- The route's label, `GET /orders/{id}`, is made once with the table
+  (`Route` gains `label`) instead of on every request, and the
+  timestamp's date and time are formatted once a second.
+- Tests (`crates/cli/tests/std_log.rs`): the allocator's calls are the
+  same for 100 events as for 1000, with logging on and off, counted by
+  the runtime's allocation instrumentation (`FC_RESEARCH_ALLOC_WORK`);
+  20000 lines into a pipe nobody reads finish in time with whole lines
+  only, and a file takes all 20000; after a reader comes late, the
+  lines written plus the `dropped` count on the last are exactly
+  20000.
+- The benchmark stage is `bench/http/log_overhead.sh`, run by the gate
+  as `log_cost` (skipped without `oha`): `bench/http/fastc/logged.fc`,
+  one `serve` route, with the access log to `/dev/null` and off,
+  alternating, one worker on one CPU. It fails only on a clear "over"
+  verdict. On the development machine (Ryzen 7 7700X, WSL2), 7 rounds
+  of 4 s: median 78 915 req/s on, 82 669 off, a cost of 4.5%, but the
+  rounds of one setting spread 6.4%, so the verdict is inconclusive.
+  Before batching and the changes above the cost was about 12%.
+- Not done, and moved: `fastc.toml`'s `[log]` table goes to slice 4,
+  with the other build-time settings; the environment variables are
+  the only way to set limits now. Records are still written as their
+  printed text, not as JSON objects; per-call encoders aren't
+  scheduled.
 
 ## Not decided here
 

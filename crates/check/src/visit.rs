@@ -81,6 +81,16 @@ macro_rules! walker {
                         }
                     }
                 }
+                HExprKind::LogWrite(w) => {
+                    for p in & $($m)? w.message {
+                        if let HPiece::Hole(h, _) = p {
+                            walk_expr(h, f);
+                        }
+                    }
+                    for (_, x) in & $($m)? w.fields {
+                        walk_expr(x, f);
+                    }
+                }
                 HExprKind::Array(xs) | HExprKind::Tuple(xs) | HExprKind::Call(_, xs) | HExprKind::ExternCall(_, xs) | HExprKind::CallParam(_, xs) | HExprKind::Builtin(_, xs) => {
                     for x in xs {
                         walk_expr(x, f);

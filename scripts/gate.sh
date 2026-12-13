@@ -66,7 +66,7 @@ logs=$(mktemp -d target/gate/run.XXXXXXXX)
     if command -v clang >/dev/null 2>&1; then clang --version; fi
 } > "$logs/provenance.log"
 start=$SECONDS
-total=14
+total=15
 done_count=0
 passed=0
 skipped=()
@@ -252,6 +252,12 @@ editor_checks() {
 }
 stage editor "Editor tooling and runnable examples" editor_checks
 stage growth "Collection latency / n vs 4n" env CC=gcc FASTC=target/release/fastc bash scripts/growth.sh
+# Statistical: an inconclusive verdict on a noisy machine doesn't fail.
+if command -v oha >/dev/null 2>&1 && command -v taskset >/dev/null 2>&1; then
+    stage log_cost "Access log cost / on vs off" bash bench/http/log_overhead.sh 5 3
+else
+    skip "Access log cost (needs oha and taskset)"
+fi
 
 printf '\n'
 if (( ${#skipped[@]} )); then

@@ -30,7 +30,7 @@ Names below are candidates, not accepted syntax or promises of implementation.
 | SL6 | Files, paths, I/O, environment and process | Typed OS errors, partial I/O, cleanup, path and descriptor security |
 | SL7 | Time, dates and randomness | Monotonic/wall clock distinction, timezone/DST tests, deterministic seeded RNG |
 | SL8 | Networking, HTTP, TLS and crypto | Protocol conformance, timeouts, cancellation, backpressure, audited dependencies |
-| SL9 | Testing, logging, CLI and observability | Test discovery, structured output, deterministic fixtures, secret redaction; `std.log` slices 1 to 3 implemented (experimental) per [ADR 0063](adr/0063-logging.md); build and docs commands and bounded sinks pending |
+| SL9 | Testing, logging, CLI and observability | Test discovery, structured output, deterministic fixtures, secret redaction; `std.log` slices 1, 2, 3 and 5 implemented (experimental) per [ADR 0063](adr/0063-logging.md); build and docs commands and `fastc.toml`'s `[log]` table pending (slice 4) |
 | SL10 | Decimal, statistics, compression | Exact decimal rounding/overflow, numerical oracles, decompression limits |
 | SL11 | Official integrations and application | SQLite/PostgreSQL, package provenance, real HTTP JSON SQLite service |
 | SL12 | Agent and ecosystem acceptance | Verified examples, semantic queries, repair safety and matched agent benchmarks |

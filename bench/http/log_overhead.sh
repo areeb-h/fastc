@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# The access log's cost (ADR 0063 section 12): /plaintext throughput of
+# fastc/logged.fc, a `serve` route table, with std.http's access log
+# written to /dev/null and with it turned off, in alternating rounds so
+# drift hits both alike.
+# The target is a median within 5%. When the rounds of one setting
+# spread more than the difference between them, the machine can't tell
+# and the verdict is "inconclusive", never a pass. Exits 1 only when
+# the log is clearly over the target.
+# Usage: bash bench/http/log_overhead.sh [rounds] [seconds]
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+root="$(cd "$here/../.." && pwd)"
+rounds="${1:-7}"
+secs="${2:-4}"
+conns="${CONNS:-50}"
+port=18080
+server_cpus="${SERVER_CPUS:-2}"
+oha_cpus="${OHA_CPUS:-4-5}"
+
+cd "$here"
+mkdir -p build
+cargo build -q --release --manifest-path "$root/Cargo.toml" -p fastc
+"$root/target/release/fastc" build fastc/logged.fc -o build/fastc-logged
+
+server_pid=""
+stop() {
+    if [[ -n "$server_pid" ]]; then
+        kill "$server_pid" 2>/dev/null || true
+        wait "$server_pid" 2>/dev/null || true
+        server_pid=""
+    fi
+}
+trap stop EXIT
+
+rps() { # settings… -> requests per second
+    env "$@" PORT=$port WORKERS=1 taskset -c "$server_cpus" build/fastc-logged >/dev/null 2>/dev/null &
+    server_pid=$!
+    for _ in $(seq 100); do
+        curl -fs "http://127.0.0.1:$port/plaintext" >/dev/null 2>&1 && break
+        sleep 0.05
+    done
+    taskset -c "$oha_cpus" oha --no-tui -z 1s -c "$conns" "http://127.0.0.1:$port/plaintext" >/dev/null
+    taskset -c "$oha_cpus" oha --no-tui --output-format json -z "${secs}s" -c "$conns" "http://127.0.0.1:$port/plaintext" |
+        python3 -c "import json, sys; print(round(json.load(sys.stdin)['summary']['requestsPerSec']))"
+    stop
+}
+
+on=() off=()
+for i in $(seq "$rounds"); do
+    on+=("$(rps FASTC_LOG_FORMAT=json)")
+    off+=("$(rps FASTC_LOG=std.http=warn)")
+    echo "round $i: log on ${on[-1]} req/s, off ${off[-1]} req/s"
+done
+
+python3 - "${on[*]}" "${off[*]}" <<'EOF'
+import statistics, sys
+on = [int(x) for x in sys.argv[1].split()]
+off = [int(x) for x in sys.argv[2].split()]
+m_on, m_off = statistics.median(on), statistics.median(off)
+cost = (m_off - m_on) / m_off * 100
+spread = max((max(xs) - min(xs)) / statistics.median(xs) * 100 for xs in (on, off))
+print(f"median: log on {m_on:.0f} req/s, off {m_off:.0f} req/s; cost {cost:.1f}%; spread within a setting {spread:.1f}%")
+if spread > max(cost, 5.0):
+    print("verdict: inconclusive, the rounds of one setting differ more than the settings do")
+elif cost <= 5.0:
+    print("verdict: within the 5% target")
+else:
+    print("verdict: over the 5% target")
+    sys.exit(1)
+EOF

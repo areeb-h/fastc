@@ -1,0 +1,30 @@
+# /plaintext through `serve`, the route table std.http writes the access
+# log for: bench/http/log_overhead.sh times it with the log on and off.
+import std.http.{Response, Route, get, text, serve}
+import std.net.{NetError}
+
+extern "stdlib.h" {
+    fn getenv(name: cstr) -> cstr?
+}
+
+type App(name: str)
+type Never(id: int)
+
+fn plaintext(app: App) -> Response = text(200, "Hello, World!")
+
+fn routes() -> [Route[App, Never]] = [get("/plaintext", plaintext)]
+
+fn open() -> App = App(name: "bench")
+
+fn never(e: Never) -> Response = text(500, "")
+
+fn env_int(name: str, default: int) -> int {
+    if let raw = getenv(name) {
+        return (raw.to_str() catch "").to_int() catch default
+    }
+    default
+}
+
+fn main() fails NetError {
+    serve(routes(), open, never, port: env_int("PORT", 8080), workers: env_int("WORKERS", 1))?
+}

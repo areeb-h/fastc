@@ -565,14 +565,18 @@ typedef struct {
 
 /* A growable byte buffer for building strings: `FcBuf b = {0};`. Short
  * text stays in `small`, so building one allocates only the result. An
- * FcBuf is never copied: ptr may point into it. */
+ * FcBuf is never copied: ptr may point into it. A `fixed` one writes into
+ * memory its owner gave it and never grows: text past `cap` is dropped
+ * and `cut` set (std.log's buffer, ADR 0063). */
 typedef struct {
     char *ptr;
     usize len, cap;
+    bool fixed, cut;
     char small[48];
 } FcBuf;
 
 void   fc_buf_add(FcBuf *b, const char *s, usize n);
+void   fc_buf_int(FcBuf *b, i64 v); /* `{v}` for an int, without a spec */
 /* Appends val (of type t), laid out by spec (NULL for none). */
 void   fc_fmt(FcBuf *b, const FcType *t, const void *val, const FcSpec *spec);
 void   fc_fmt_repr(FcBuf *b, const FcType *t, const void *val); /* strings quoted */

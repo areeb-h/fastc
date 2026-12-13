@@ -14,6 +14,7 @@ extern "time.h" {
     fn fastc_log_request_route(route: cstr)
     fn fastc_log_request_id() -> cstr
     fn fastc_log_request_end()
+    fn fastc_log_idle()
     fn fastc_http_scan(data: [byte]) -> i64
     fn fastc_http_headers() -> c_int
     fn fastc_http_head_text(data: [byte]) -> cstr
@@ -263,6 +264,9 @@ fn next_events(p: Poller) -> [Event] fails NetError {
     if events.count() > 0 {
         return events
     }
+    # Nothing to do now: the log lines of the requests answered are
+    # written before the worker waits (ADR 0063 section 11).
+    fastc_log_idle()
     until = fastc_http_now_us() + spin_us()
     while events.count() == 0 and fastc_http_now_us() < until {
         events = wait(p, 0)?
@@ -372,7 +376,7 @@ fn pump(p: Poller, token: int, client: Client, readable: bool, budget: int, now:
 # the pattern's segments, what the handler reads from the request
 # (`specs`, checked before it runs), and an adapter calling it.
 export builtin type Route[S, E](method: str, segments: [str], specs: str, run: fn(S, Request, [str]) -> Response fails E,
-    security: str = "", rules: [fn(S) -> bool] = [])
+    security: str = "", rules: [fn(S) -> bool] = [], label: str = "")
 
 # A header a handler reads by naming a parameter: `user_agent: Header`.
 export builtin type Header(value: str) without(Data, Log)
@@ -412,7 +416,11 @@ export builtin fn files[S, E](prefix: str, dir: str, run: fn(S, Request, [str]) 
 # `doc` is the route's OpenAPI operation and `schemas` the schemas it
 # uses, a line each with the name and the schema split by a tab.
 export builtin fn route_value[S, E](run: fn(S, Request, [str]) -> Response fails E, method: str, pattern: str, specs: str) -> Route[S, E] =
-    Route(method: method, segments: segments_of(pattern), specs: specs, run: run)
+    Route(method: method, segments: segments_of(pattern), specs: specs, run: run, label: label_of(method, segments_of(pattern)))
+
+# How log lines name a route (ADR 0063 section 7): its method and
+# pattern, made once with the table so a request only points at it.
+fn label_of(method: str, segments: [str]) -> str = "{method} /{segments.join("/")}"
 
 # A request body read for a handler (ADR 0057 section 2b), or the
 # response refusing it.
@@ -463,7 +471,8 @@ builtin fn route_done() -> Response = Response(status: 204)
 
 # A handler that returns nothing answers 204.
 export builtin fn route_unit[S, E](run: fn(S, Request, [str]) fails E, method: str, pattern: str, specs: str) -> Route[S, E] =
-    Route(method: method, segments: segments_of(pattern), specs: specs, run: (s, r, ps) => no_content(run, s, r, ps)?)
+    Route(method: method, segments: segments_of(pattern), specs: specs, run: (s, r, ps) => no_content(run, s, r, ps)?,
+        label: label_of(method, segments_of(pattern)))
 
 fn no_content[S, E](run: fn(S, Request, [str]) fails E, s: S, r: Request, ps: [str]) -> Response fails E {
     run(s, r, ps)?
@@ -475,7 +484,7 @@ fn segments_of(path: str) -> [str] = path.split("/").filter(it != "")
 
 # Every pattern prefixed with `prefix`, a path without parameters.
 export builtin fn mount[S, E](routes: [Route[S, E]], prefix: str) -> [Route[S, E]] =
-    routes.map(r => r with (segments: joined_all(segments_of(prefix), r.segments)))
+    routes.map(r => r with (segments: joined_all(segments_of(prefix), r.segments), label: label_of(r.method, joined_all(segments_of(prefix), r.segments))))
 
 # `a` followed by `b`, without a copy when `a` is empty.
 fn joined_all[T](a: [T], b: [T]) -> [T] {
@@ -494,7 +503,7 @@ export builtin fn through[S, T, E, F](routes: [Route[T, E]], guard: fn(S, Reques
 
 fn guarded[S, T, E, F](r: Route[T, E], guard: fn(S, Request) -> T fails F) -> Route[S, E | F] =
     Route(method: r.method, segments: r.segments, specs: r.specs, run: (s, q, ps) => no_store(route_pass(r.run, r.rules, guard(s, q)?, q, ps)?, ""),
-    security: r.security)
+    security: r.security, label: r.label)
 
 # `through(guard)` as the compiler checks it: `guard` is the adapter
 # reading the guard's parameters and passing what it makes to the route
@@ -506,7 +515,7 @@ builtin fn route_through[S, T, E, F](routes: [Route[T, E]], guard: fn(S, Request
 
 fn passing[S, T, E, F](r: Route[T, E], guard: fn(S, Request, [str], fn(T, Request, [str]) -> Response fails E, [fn(T) -> bool]) -> Response fails F, specs: str,
     scheme: str, security: str) -> Route[S, F] = Route(method: r.method, segments: r.segments, specs: r.specs,
-    run: (s, q, ps) => no_store(passed(r, guard, specs, scheme, s, q, ps)?, scheme), security: both(security, r.security))
+    run: (s, q, ps) => no_store(passed(r, guard, specs, scheme, s, q, ps)?, scheme), security: both(security, r.security), label: r.label)
 
 # Two lists separated by commas, either empty.
 fn both(a: str, b: str) -> str = if a == "" or b == "" then "{a}{b}" else "{a},{b}"
@@ -578,7 +587,7 @@ export fn handle[S, E](routes: [Route[S, E]], state: S, errors: fn(E) -> Respons
         return problem(405, "Method Not Allowed", detail: "{r.method} isn't allowed on {r.path}").header("allow", allow_header(allowed))
     }
     route = routes[best]
-    fastc_log_request_route("{route.method} /{route.segments.join("/")}")
+    fastc_log_request_route(route.label)
     ps = params_of(route.segments, parts)
     if let p = route_check(r, ps, route.specs) {
         return p

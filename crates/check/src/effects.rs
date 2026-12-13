@@ -54,6 +54,7 @@ impl Effects {
                 self.may_allocate = true;
                 self.may_fail = true;
             }
+            LogWrite(_) => self.may_output = true,
             IntNeg(_) | FloatNeg(_) | Arith(..) | Cmp(..) | Index { .. } | Key { .. } => {
                 self.may_fail = true;
             }

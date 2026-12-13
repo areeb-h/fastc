@@ -28,6 +28,10 @@ impl Gen<'_> {
                 }
                 self.materialize(&Ty::Str, format!("fc_buf_finish(&{b})"), true)
             }
+            HExprKind::LogWrite(w) => {
+                self.log_write(w);
+                V::plain("/* nothing */")
+            }
             HExprKind::Array(items) => {
                 let elem = match &e.ty {
                     Ty::Array(t) => (**t).clone(),
@@ -256,6 +260,10 @@ impl Gen<'_> {
 
     pub(crate) fn fmt_into(&mut self, buf: &str, h: &HExpr, spec: Option<&FmtSpec>) {
         let v = self.expr(h);
+        if spec.is_none() && h.ty == Ty::Int {
+            self.line(format!("fc_buf_int(&{buf}, {});", v.c));
+            return;
+        }
         let d = self.desc(&h.ty);
         let t = self.tmp();
         let spec = match spec {
@@ -268,6 +276,30 @@ impl Gen<'_> {
             ),
         };
         self.line(format!("{{ {} {t} = {}; fc_fmt(&{buf}, {d}, &{t}, {spec}); }}", self.ctype(&h.ty), v.c));
+    }
+
+    /// An enabled std.log event (ADR 0063 section 12): the message, then
+    /// each field, formatted with the runtime's formatter into std.log's
+    /// fixed buffer and handed to std/log.c, which escapes, cuts and
+    /// queues the line. Nothing is allocated.
+    fn log_write(&mut self, w: &LogWrite) {
+        let b = self.tmp();
+        self.line(format!("FcBuf *{b} = fastc_log_text();"));
+        for p in &w.message {
+            match p {
+                HPiece::Lit(s) => self.line(format!("fc_buf_add({b}, {}, {});", c_str(s), s.len())),
+                HPiece::Hole(h, spec) => self.fmt_into(&format!("(*{b})"), h, spec.as_ref()),
+            }
+        }
+        self.line(format!("fastc_log_begin({}, {}, {}, {}, {b});", w.level, c_str(&w.event), c_str(&w.module), c_str(&w.at)));
+        for (i, (key, v)) in w.fields.iter().enumerate() {
+            let f = self.tmp();
+            self.line(format!("FcBuf *{f} = fastc_log_text();"));
+            self.fmt_into(&format!("(*{f})"), v, None);
+            let d = self.desc(&v.ty);
+            self.line(format!("fastc_log_field({}, {}, {d}, {f});", i32::from(i == 0), c_str(key)));
+        }
+        self.line("fastc_log_end();");
     }
 
     pub(crate) fn builtin(&mut self, b: Builtin, args: &[HExpr], ty: &Ty) -> V {

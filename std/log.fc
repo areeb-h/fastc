@@ -4,17 +4,16 @@
 # `log.info("charging {account.id} {amount}", event: "payment.charge")`:
 # the message is a string written out, and its holes, names or field
 # paths whose types are `Log`, are the event's fields. The compiler
-# checks each call and writes it as `enabled` and then `write`, so a call
-# below its module's level evaluates nothing. Each event is one line on
-# stderr: JSON (`fastc.log/1`), or text when stderr is a terminal.
+# checks each call and writes it as `enabled` and then the event, so a
+# call below its module's level evaluates nothing, and one above it
+# formats its message and fields into the worker's buffer, allocating
+# nothing (std/log.c). Each event is one line on stderr: JSON
+# (`fastc.log/1`), or text when stderr is a terminal.
 # FASTC_LOG=warn,billing=debug chooses the levels; FASTC_LOG_FORMAT=json
 # or text the format.
 
 extern "time.h" {
     fn fastc_log_enabled(level: c_int, module: cstr) -> bool
-    fn fastc_log_begin(level: c_int, event: cstr, module: cstr, at: cstr, message: cstr)
-    fn fastc_log_field(first: c_int, key: cstr, kind: c_int, text: cstr)
-    fn fastc_log_end()
 }
 
 export fn debug(message: str, event: str = "") = builtin
@@ -27,16 +26,6 @@ export fn error(message: str, event: str = "") = builtin
 
 # Whether events at `level` (0 debug to 3 error) are written for `module`.
 builtin fn enabled(level: int, module: str) -> bool = fastc_log_enabled(level.to(i32), module)
-
-# One event: `kinds` says how each field's text is written, 0 as it is
-# (a number or boolean), 1 as a string, 2 as a float.
-builtin fn write(level: int, event: str, module: str, at: str, message: str, keys: [str], kinds: [int], texts: [str]) {
-    fastc_log_begin(level.to(i32), event, module, at, message)
-    for i in 0..keys.count() {
-        fastc_log_field(if i == 0 then 1 else 0, keys[i], kinds[i].to(i32), texts[i])
-    }
-    fastc_log_end()
-}
 
 # What a call below its level does: nothing.
 builtin fn skip() {}

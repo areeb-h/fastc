@@ -381,7 +381,9 @@ through a type that isn't `Log` (write `id = card.id`, then `{id}`). Opaque type
 Under `serve(routes, …)` each line also carries `request_id`, `trace_id` (from `traceparent` when
 valid), `span_id` and `route` (the pattern, never the path); each request writes an `http.request`
 access line (`FASTC_LOG=std.http=warn` turns it off), problems include `request_id`, and a panic is an
-`error` event named `panic`. std marks what the compiler knows `builtin fn`, `builtin type` or
+`error` event named `panic`. An enabled call allocates nothing; a pipe that can't keep up loses whole
+lines, counted as `"dropped"` on the next; `FASTC_LOG_MAX_FIELD` (2048), `FASTC_LOG_MAX_EVENT` (8192)
+and `FASTC_LOG_BUFFER` (65536) set the limits in bytes. std marks what the compiler knows `builtin fn`, `builtin type` or
 `= builtin`; programs and packages can't, so don't write `builtin`. Beside std.http, import
 `std.json.{encode, decode}`: the module name `json` would clash with std.http's `json`.
 

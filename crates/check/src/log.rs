@@ -80,25 +80,14 @@ impl Checker<'_> {
         let event = event.unwrap_or_else(|| template.clone());
         let site = FnSite { span, module: self.current_module };
         self.check_schema(&module, &event, &fields, site);
-        let (Some(enabled), Some(write), Some(skip)) = (self.known(Known::LogEnabled), self.known(Known::LogWrite), self.known(Known::LogSkip)) else {
+        let (Some(enabled), Some(skip)) = (self.known(Known::LogEnabled), self.known(Known::LogSkip)) else {
             return err;
         };
-        let text = |s: String| HExpr { kind: HExprKind::Str(s), ty: Ty::Str };
-        let strs = |items: Vec<HExpr>| HExpr { kind: HExprKind::Array(items), ty: Ty::Array(Box::new(Ty::Str)) };
-        let int = |n: i64| HExpr { kind: HExprKind::Int(n), ty: Ty::Int };
-        let kinds = fields.iter().map(|(_, v)| int(match v.ty {
-            Ty::Int | Ty::Fixed(_) | Ty::Bool => 0,
-            Ty::Float => 2,
-            _ => 1,
-        })).collect();
-        let keys = fields.iter().map(|(k, _)| text(k.clone())).collect();
-        let texts = fields.into_iter().map(|(_, v)| HExpr { kind: HExprKind::Interp(vec![HPiece::Hole(v, None)]), ty: Ty::Str }).collect();
         let at = self.site_text(site);
-        let message = HExpr { kind: HExprKind::Interp(pieces), ty: Ty::Str };
-        let args = vec![int(level), text(event), text(module.clone()), text(at), message, strs(keys),
-            HExpr { kind: HExprKind::Array(kinds), ty: Ty::Array(Box::new(Ty::Int)) }, strs(texts)];
-        let cond = HExpr { kind: HExprKind::Call(enabled, vec![int(level), text(module)]), ty: Ty::Bool };
-        let then = HExpr { kind: HExprKind::Call(write, args), ty: Ty::Unit };
+        let args = vec![HExpr { kind: HExprKind::Int(level), ty: Ty::Int }, HExpr { kind: HExprKind::Str(module.clone()), ty: Ty::Str }];
+        let cond = HExpr { kind: HExprKind::Call(enabled, args), ty: Ty::Bool };
+        let write = LogWrite { level, event, module, at, message: pieces, fields };
+        let then = HExpr { kind: HExprKind::LogWrite(Box::new(write)), ty: Ty::Unit };
         let els = HExpr { kind: HExprKind::Call(skip, Vec::new()), ty: Ty::Unit };
         (HExprKind::IfElse(Box::new(cond), Box::new(then), Box::new(els)), Ty::Unit)
     }

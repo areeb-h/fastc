@@ -212,3 +212,119 @@ fn requests_carry_their_context_and_are_logged_without_paths() {
     assert!(quiet.iter().any(|l| l.contains("order.shown")));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+const COUNTED: &str = r#"import std.log
+
+type Order(id: int, total: float, owner: str)
+
+fn main() {
+    o = Order(id: 42, total: 19.5, owner: "ann \"a\"")
+    name = ["an", "n"].join("")
+    paid = true
+    for i in 0..N {
+        log.info("order {o.id} {o.total} for {name} {paid} {i} {o}", event: "order.placed")
+        log.debug("skipped {i} {o}")
+    }
+    print("done")
+}
+"#;
+
+/// The runtime's allocator calls running COUNTED with `n` iterations,
+/// and the event lines it wrote.
+fn allocator_calls(dir: &Path, n: usize, log: &str) -> (usize, usize) {
+    let src = dir.join(format!("counted{n}.fc"));
+    std::fs::write(&src, COUNTED.replace("0..N", &format!("0..{n}"))).unwrap();
+    let cc = dir.join("work-cc");
+    std::fs::write(&cc, "#!/bin/sh\nexec cc -DFC_RESEARCH_ALLOC_WORK \"$@\"\n").unwrap();
+    std::process::Command::new("chmod").arg("+x").arg(&cc).status().unwrap();
+    let bin = dir.join(format!("counted{n}"));
+    let built = Command::new(env!("CARGO_BIN_EXE_fastc")).env_remove("FASTC_STRICT").env("CC", &cc)
+        .arg("build").arg(&src).arg("-o").arg(&bin).output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let out = Command::new(&bin).env("FASTC_LOG", log).env("FASTC_LOG_FORMAT", "json").output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let calls = stderr.lines().find_map(|l| l.strip_prefix("alloc_work calls=")).map(|r| r.split(' ').next().unwrap().parse().unwrap())
+        .expect("the runtime reports its allocator calls");
+    assert!(calls > 0, "the program's own `join` allocates, so the count is live");
+    (calls, stderr.lines().filter(|l| l.contains("order.placed")).count())
+}
+
+/// Section 12: an enabled call allocates nothing beyond the worker's
+/// buffer, and a disabled one nothing, so the allocator is called as
+/// often for 100 events as for 1000. The program's one `join` keeps the
+/// count above zero, so a broken counter can't pass.
+#[test]
+fn logging_allocates_nothing_per_event() {
+    let dir = std::env::temp_dir().join(format!("fastc-std-log-alloc-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (few, few_lines) = allocator_calls(&dir, 100, "info");
+    let (many, many_lines) = allocator_calls(&dir, 1000, "info");
+    assert_eq!((few_lines, many_lines), (100, 1000), "every event is written");
+    assert_eq!(few, many, "allocator calls grew with the number of events written");
+    let (off_few, _) = allocator_calls(&dir, 100, "off");
+    let (off_many, lines) = allocator_calls(&dir, 1000, "off");
+    assert_eq!(lines, 0);
+    assert_eq!(off_few, off_many, "allocator calls grew with the number of calls skipped");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Section 11: a pipe nobody reads can't stall the program; lines that
+/// don't fit are dropped whole. A file takes every line.
+#[test]
+fn a_full_pipe_drops_whole_lines_and_a_file_takes_all() {
+    use std::process::Stdio;
+    let dir = std::env::temp_dir().join(format!("fastc-std-log-sink-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("flood.fc");
+    std::fs::write(&src, "import std.log\n\nfn main() {\n    for i in 0..20000 {\n        log.warn(\"flooding the sink with event number {i} of twenty thousand, padded so lines are long\")\n    }\n    print(\"done\")\n}\n").unwrap();
+    let bin = dir.join("flood");
+    let built = Command::new(env!("CARGO_BIN_EXE_fastc")).env_remove("FASTC_STRICT").arg("build").arg(&src).arg("-o").arg(&bin).output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+
+    let mut child = Command::new(&bin).env("FASTC_LOG_FORMAT", "json").stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while child.try_wait().unwrap().is_none() {
+        assert!(std::time::Instant::now() < deadline, "a full pipe stalled the program");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "done\n");
+    let got = String::from_utf8_lossy(&out.stderr);
+    let lines: Vec<&str> = got.lines().collect();
+    assert!(!lines.is_empty() && lines.len() < 20000, "{} lines came through a pipe nobody read", lines.len());
+    assert!(lines.iter().all(|l| l.starts_with('{') && l.ends_with('}')), "a line was cut");
+
+    let file = std::fs::File::create(dir.join("log.txt")).unwrap();
+    let out = Command::new(&bin).env("FASTC_LOG_FORMAT", "json").stderr(file).output().unwrap();
+    assert!(out.status.success());
+    let all = std::fs::read_to_string(dir.join("log.txt")).unwrap();
+    assert_eq!(all.lines().count(), 20000);
+    assert!(all.lines().last().unwrap().contains("number 19999 "));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Section 11: lines dropped while nobody read are counted on the next
+/// line that gets through, so every line is either written or counted.
+#[test]
+fn dropped_lines_are_counted_on_the_next_one_written() {
+    use std::io::Read;
+    use std::process::Stdio;
+    let dir = std::env::temp_dir().join(format!("fastc-std-log-dropped-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("late.fc");
+    std::fs::write(&src, "import std.log\n\nfn main() {\n    for i in 0..20000 {\n        log.warn(\"flooding the sink with event number {i}, padded so the lines are long\")\n    }\n    mut x = 0\n    for i in 0..400000000 {\n        x = (x + i) % 1000003\n    }\n    log.warn(\"finished with {x}\", event: \"late\")\n}\n").unwrap();
+    let bin = dir.join("late");
+    let built = Command::new(env!("CARGO_BIN_EXE_fastc")).env_remove("FASTC_STRICT").arg("build").arg(&src).arg("-o").arg(&bin).output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let mut child = Command::new(&bin).env("FASTC_LOG_FORMAT", "json").stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let mut got = String::new();
+    child.stderr.take().unwrap().read_to_string(&mut got).unwrap();
+    assert!(child.wait().unwrap().success());
+    let lines: Vec<&str> = got.lines().collect();
+    let late = lines.last().expect("lines");
+    assert!(late.contains(r#""event":"late""#), "the last line is written at exit: {late}");
+    let dropped: usize = late.split(r#""dropped":"#).nth(1).map_or(0, |r| r.trim_end_matches('}').parse().unwrap());
+    assert_eq!(lines.len() - 1 + dropped, 20000, "each line is written or counted");
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -616,6 +616,9 @@ pub enum HExprKind {
     /// checked: replaced by its text once every route table is known.
     ApiDoc(usize),
     Interp(Vec<HPiece>),
+    /// An enabled std.log call (ADR 0063): its message and fields, each
+    /// formatted into the worker's buffer, allocating nothing.
+    LogWrite(Box<LogWrite>),
     Local(LocalId),
     Array(Vec<HExpr>),
     /// `{k: v, …}`: entries in source order.
@@ -717,6 +720,20 @@ pub enum HPat {
     Some(Box<HPat>),
     /// Matches an error union holding member `k`, matched by the inner pattern.
     Member(usize, Box<HPat>),
+}
+
+/// One std.log event, its strings fixed when compiled.
+#[derive(Clone, Debug)]
+pub struct LogWrite {
+    /// 0 debug to 3 error.
+    pub level: i64,
+    pub event: String,
+    pub module: String,
+    /// The call site, `billing.fc:31`.
+    pub at: String,
+    pub message: Vec<HPiece>,
+    /// Each field's key and value, in the order written.
+    pub fields: Vec<(String, HExpr)>,
 }
 
 #[derive(Clone, Debug)]

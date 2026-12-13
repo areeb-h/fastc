@@ -7,6 +7,13 @@
 void fc_buf_add(FcBuf *b, const char *s, usize n) {
     usize need;
     if (__builtin_add_overflow(b->len, n, &need)) fc_panic(FC_LOC, "string too large");
+    if (need > b->cap && b->fixed) {
+        usize room = b->cap - b->len;
+        if (room) memcpy(b->ptr + b->len, s, room);
+        b->len = b->cap;
+        b->cut = true;
+        return;
+    }
     if (need > b->cap) {
         if (!b->cap && need <= sizeof b->small) {
             b->ptr = b->small;
@@ -128,6 +135,8 @@ static void fmt_int(FcBuf *b, bool negative, u64 bits) {
     fc_buf_add(b, p, (usize)(tmp + sizeof tmp - p));
 }
 
+void fc_buf_int(FcBuf *b, i64 v) { fmt_int(b, v < 0, (u64)v); }
+
 /* repr = true quotes strings (used for elements inside arrays). */
 static void fmt_plain(FcBuf *b, const FcType *t, const void *val, int prec, bool repr) {
     switch (t->kind) {
@@ -222,17 +231,21 @@ void fc_fmt(FcBuf *b, const FcType *t, const void *val, const FcSpec *spec) {
         fmt_plain(b, t, val, spec ? spec->prec : -1, false);
         return;
     }
-    FcBuf tmp = { 0 };
-    fmt_plain(&tmp, t, val, spec->prec, false);
+    /* The value goes in place, then the padding, then the left padding
+     * is moved in front of it: nothing is allocated. */
+    usize start = b->len;
+    fmt_plain(b, t, val, spec->prec, false);
+    usize n = b->len - start;
     /* Width counts characters, not bytes. */
     usize chars = 0;
-    for (usize i = 0; i < tmp.len; i++)
-        if (((unsigned char)tmp.ptr[i] & 0xC0) != 0x80) chars++;
+    for (usize i = start; i < b->len; i++)
+        if (((unsigned char)b->ptr[i] & 0xC0) != 0x80) chars++;
     usize pad = (usize)spec->width > chars ? (usize)spec->width - chars : 0;
     char align = spec->align ? spec->align : (t->kind == FC_T_INT || t->kind == FC_T_FIXED || t->kind == FC_T_FLOAT ? '>' : '<');
     usize left = align == '>' ? pad : align == '^' ? pad / 2 : 0;
-    for (usize i = 0; i < left; i++) add_char(b, ' ');
-    fc_buf_add(b, tmp.ptr, tmp.len);
-    for (usize i = left; i < pad; i++) add_char(b, ' ');
-    fc_buf_drop(&tmp);
+    for (usize i = 0; i < pad; i++) add_char(b, ' ');
+    if (left && !b->cut) {
+        memmove(b->ptr + start + left, b->ptr + start, n);
+        memset(b->ptr + start, ' ', left);
+    }
 }
