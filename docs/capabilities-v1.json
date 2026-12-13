@@ -72,7 +72,8 @@
         "--json",
         "--locals (optional)",
         "--name exact (experimental, optional; after --locals if present)",
-        "--related-types (experimental; after --name NAME)"
+        "--related-types (experimental; after --name NAME)",
+        "--calls (experimental; last flag, requires --name)"
       ],
       "status": "experimental",
       "scope": "checked standalone files"
