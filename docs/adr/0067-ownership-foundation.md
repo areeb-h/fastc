@@ -14,7 +14,8 @@
   implemented"). RI1 accepted 2026-12-13 as proposed (see "RI1 as
   accepted"), and implemented 2026-12-14 (see "RI1 as implemented").
   O4 accepted 2026-12-14 as proposed (see "O4 as accepted"), and
-  implemented the same day (see "O4 as implemented").
+  implemented the same day (see "O4 as implemented"). O2b proposed
+  2026-12-14 (see "O2b as proposed"), not accepted.
 - **Date:** 2026-12-13
 - **Builds on:** ADRs 0035–0037 (ownership in research continuations:
   final reads, live bits, borrowed inputs and owned results), ADR 0008
@@ -1667,6 +1668,118 @@ Against the loop written by hand ("O4 as accepted"):
   - setting every element makes 3 allocations at 1,000 and at
     1,000,000 elements.
 - The example `examples/ownership/reuse.fc` (`fastc examples reuse`).
+
+## O2b as proposed
+
+Proposed 2026-12-14, after O4. Not accepted: no code until it is. O2b
+is ADR 0066's S2 annotation, `borrow`, checked on O2's facts. It is the
+first slice that changes the language: a new annotation, and an error
+for a parameter that doesn't keep its promise. It changes no generated
+code and no RI0 count.
+
+### What the facts show
+
+- O2 already infers which parameters are borrowed. A function that
+  only reads a parameter neither retains nor releases it (RI0's
+  `param_sum`: 0 retains for 1,000,000 calls). `explain resources`
+  says so (`param xs: read`), but nothing lets a program state it and
+  have it kept. An edit that stores the parameter in a record or
+  returns it silently brings the retains back.
+- `ParamSummary` has everything the check needs: `kept`, `returned`,
+  `mutated` and `invalidated`, each the union over the function, with
+  callees' summaries. Escapes have a kind and a line (`kept (stored at
+  line 12)`). A change to the parameter (`flow.place`) and an
+  invalidating call are known, but their lines aren't recorded yet.
+- The language already marks a parameter's mode the same way, after
+  the colon: C interop's `out Db` (ADR 0042) is a contextual word, not
+  a keyword. `borrow` appears in no program in the repository, but
+  making it a keyword would break any program using it as a name.
+
+### Decision
+
+1. **Syntax.** `name: borrow T`, on a parameter of a function or a
+   method (a function in a type's module), generic or not.
+   - `borrow` is contextual. It is the annotation only when it starts
+     a parameter's type and a type follows it; elsewhere it is an
+     ordinary name.
+   - It isn't allowed on a lambda's parameter, a function type
+     (`fn(borrow T)`), a record field, an extern parameter or a test.
+     Each of these is a parse error with a help line.
+   - On a concrete type that needs no dropping (`borrow int`), it is
+     an error: "an `int` is copied, so there is nothing to borrow".
+     On a type parameter (`borrow T`) it is allowed, since `T` may
+     need dropping.
+2. **Meaning.** None. `borrow` asks the checker to prove what O2
+   already infers. Removing it from a correct program changes neither
+   behaviour nor generated C. No lifetime annotations.
+3. **The check.** For each specialization of the function, the
+   parameter's summary must be read only, as section 3 defines a
+   borrowable parameter. Otherwise the annotation is an error naming
+   the first reason, by its line:
+   - `returned` or raised: "`cache` is returned at line 9, so the
+     caller's value outlives the call through the result";
+   - `kept`: "`cache` is stored at line 12" (or captured, or passed to
+     a function that keeps it), with the escape's kind;
+   - `mutated`: "`cache` is changed at line 7: a change copies it, so
+     it isn't only read";
+   - `invalidated`: "the call at line 15 may release or replace what
+     `cache` depends on (a C call or a function value)".
+
+   The help line says to remove `borrow`, or to keep it and change the
+   function. Where the facts are pessimistic (budget exhausted, or a
+   cycle not resolved), the error names that, as section 4 requires:
+   the annotation is never accepted without proof. A generic function
+   is checked in each specialization the program uses. An unused one
+   is checked when it is used.
+4. **Facts.** The flow analysis records the line of a parameter's first
+   change and of the first call that invalidates it, beside the escape
+   lines it has. Nothing else in the facts changes. `explain resources
+   --facts` prints `param xs: read (borrow)` for an annotated
+   parameter.
+5. **Tooling, same batch:**
+   - `fastc fmt` keeps `borrow` where it is written;
+   - the editor grammar highlights `borrow` only in a parameter's type,
+     with a test like `sealed.test.js`'s;
+   - `fastc symbols --json` gives each parameter `"borrow": true|false`;
+   - `fastc docs` shows `borrow` in signatures;
+   - `--json-v1` diagnostics need no new fields;
+   - capabilities and `stability.md` list `borrow_parameters` as
+     experimental, checked by `scripts/check-status.py`.
+
+   The agent quickstart gets a Borrowing section with an accepted and a
+   refused example, and `fastc examples borrow` shows both.
+
+### Not in O2b
+
+- Contracts (`resources(heap: 0, …)`, ADR 0066 S8), which state more
+  than one parameter's mode.
+- `borrow` on results, fields or locals, and lifetimes. A value that
+  must outlive a call is retained, as today.
+- Using `borrow` in std's own signatures. That is a separate change to
+  std's API, after this one is out of experimental.
+
+### Exit checks
+
+- Error fixtures, expected messages by hand, one for each reason:
+  - returned and raised;
+  - stored in a record, captured, pushed, and passed to a function that
+    keeps it;
+  - changed;
+  - an invalidating C call and function-value call;
+  - pessimistic facts;
+  - `borrow int`;
+  - each refused position (lambda, function type, field, extern, test);
+  - a generic function refused in one specialization.
+- Accepted fixtures: read-only parameters of every kind that needs
+  dropping (strings, arrays, maps, records, sums, optionals, handles),
+  passed on to another borrowing function, used in a loop O2 reads
+  without a snapshot, and a generic one. `borrow` as an ordinary name
+  still works: a local, a field, a function.
+- The generated C of every accepted fixture is byte-identical with
+  `borrow` removed. RI0's counts are unchanged.
+- `fastc fmt` round-trips; the grammar test; `symbols`, `docs` and
+  capabilities show it; `check-status.py` agrees.
+- GCC and Clang, the golden tests and the full gate.
 
 ## Not decided here
 
