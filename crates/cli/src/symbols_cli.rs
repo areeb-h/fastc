@@ -1,5 +1,6 @@
 //! Read-only semantic projection from checked HIR, not source heuristics.
 use fastc_check::hir::{HProgram, Ty};
+use std::collections::BTreeSet;
 
 pub(crate) fn quote(s: &str) -> String {
     let mut out = String::from("\"");
@@ -23,7 +24,55 @@ fn fields<'a>(items: impl Iterator<Item = (&'a str, &'a Ty)>) -> String {
         .collect::<Vec<_>>().join(",")
 }
 
-fn projection_selected(p: &HProgram, include_locals: bool, tests: &str, selected: Option<&str>) -> String {
+// Follow checked type identities, not names parsed from display strings.
+fn collect_type_ids(ty: &Ty, p: &HProgram, ids: &mut BTreeSet<usize>) {
+    match ty {
+        Ty::Record(r) | Ty::Sum(r) => {
+            if ids.insert(r.id) {
+                if let Some(t) = p.types.get(r.id) {
+                    for v in &t.variants {
+                        for (_, field) in &v.fields { collect_type_ids(field, p, ids); }
+                    }
+                }
+            }
+            for arg in &r.args { collect_type_ids(arg, p, ids); }
+        }
+        Ty::Array(t) | Ty::Opt(t) => collect_type_ids(t, p, ids),
+        Ty::Map(k, v) => { collect_type_ids(k, p, ids); collect_type_ids(v, p, ids); }
+        Ty::Tuple(ts) | Ty::Errs(ts) => {
+            for t in ts { collect_type_ids(t, p, ids); }
+        }
+        Ty::Fn(ts, ret) | Ty::Fail(ret, ts) => {
+            for t in ts { collect_type_ids(t, p, ids); }
+            collect_type_ids(ret, p, ids);
+        }
+        _ => {}
+    }
+}
+
+fn related_types(p: &HProgram, name: &str, locals: bool) -> BTreeSet<usize> {
+    let mut ids = BTreeSet::new();
+    for f in p.fns.iter().filter(|f| f.name == name && f.instance == 0) {
+        for &i in &f.params { collect_type_ids(&f.locals[i].ty, p, &mut ids); }
+        collect_type_ids(&f.ret, p, &mut ids);
+        if let Some(errors) = &f.errs {
+            for ty in errors { collect_type_ids(ty, p, &mut ids); }
+        }
+        if locals {
+            for local in &f.locals { collect_type_ids(&local.ty, p, &mut ids); }
+        }
+    }
+    for (i, t) in p.types.iter().enumerate().filter(|(_, t)| t.name == name) {
+        ids.insert(i);
+        for v in &t.variants {
+            for (_, field) in &v.fields { collect_type_ids(field, p, &mut ids); }
+        }
+    }
+    ids
+}
+
+fn projection_selected(p: &HProgram, include_locals: bool, tests: &str, selected: Option<&str>, related: bool) -> String {
+    let ids = if related { selected.map(|name| related_types(p, name, include_locals)).unwrap_or_default() } else { BTreeSet::new() };
     let functions = p.fns.iter().filter(|f| selected.map_or(true, |name| f.name == name)).filter(|f| f.instance == 0 && !fastc_syntax::testing::is_test_function(&f.name) && !fastc_syntax::defaults::is_default_function(&f.name)).map(|f| {
         let params = fields(f.params.iter().map(|&i| (f.locals[i].name.as_str(), &f.locals[i].ty)));
         let errors = f.errs.as_ref().map_or_else(|| "null".into(), |es| format!("[{}]", es.iter().map(|e| quote(&e.name())).collect::<Vec<_>>().join(",")));
@@ -42,7 +91,7 @@ fn projection_selected(p: &HProgram, include_locals: bool, tests: &str, selected
         } else { String::new() };
         format!("{{\"name\":{},\"line\":{},\"parameters\":[{}],\"return\":{},\"errors\":{}{locals}}}", quote(&f.name), f.line, params, quote(&f.ret.name()), errors)
     }).collect::<Vec<_>>().join(",");
-    let types = p.types.iter().filter(|t| selected.map_or(true, |name| t.name == name)).map(|t| {
+    let types = p.types.iter().enumerate().filter(|(i, t)| ids.contains(i) || selected.map_or(true, |name| t.name == name)).map(|(_, t)| {
         let variants = t.variants.iter().map(|v| format!("{{\"name\":{},\"fields\":[{}]}}", quote(&v.name), fields(v.fields.iter().map(|(n,t)| (n.as_str(),t))))).collect::<Vec<_>>().join(",");
         format!("{{\"name\":{},\"sum\":{},\"variants\":[{}]}}", quote(&t.name), t.sum, variants)
     }).collect::<Vec<_>>().join(",");
@@ -51,7 +100,7 @@ fn projection_selected(p: &HProgram, include_locals: bool, tests: &str, selected
 
 #[cfg(test)]
 fn projection(p: &HProgram, include_locals: bool, tests: &str) -> String {
-    projection_selected(p, include_locals, tests, None)
+    projection_selected(p, include_locals, tests, None, false)
 }
 
 // A portable change detector, not a cryptographic identity or authorization token.
@@ -67,11 +116,13 @@ fn failure(status: &str, code: &str) {
 }
 
 pub fn run(args: &[String]) -> i32 {
-    let (file, flag, include_locals, selected) = match args {
-        [file, flag] => (file, flag, false, None),
-        [file, flag, locals] if locals == "--locals" => (file, flag, true, None),
-        [file, flag, select, name] if select == "--name" && !name.is_empty() => (file, flag, false, Some(name.as_str())),
-        [file, flag, locals, select, name] if locals == "--locals" && select == "--name" && !name.is_empty() => (file, flag, true, Some(name.as_str())),
+    let (file, flag, include_locals, selected, related) = match args {
+        [file, flag] => (file, flag, false, None, false),
+        [file, flag, locals] if locals == "--locals" => (file, flag, true, None, false),
+        [file, flag, select, name] if select == "--name" && !name.is_empty() => (file, flag, false, Some(name.as_str()), false),
+        [file, flag, locals, select, name] if locals == "--locals" && select == "--name" && !name.is_empty() => (file, flag, true, Some(name.as_str()), false),
+        [file, flag, select, name, rel] if select == "--name" && !name.is_empty() && rel == "--related-types" => (file, flag, false, Some(name.as_str()), true),
+        [file, flag, locals, select, name, rel] if locals == "--locals" && select == "--name" && !name.is_empty() && rel == "--related-types" => (file, flag, true, Some(name.as_str()), true),
         _ => { failure("invocation_error", "FC_INVALID_SYMBOLS_ARGUMENTS"); return 2; }
     };
     if flag != "--json" || file.starts_with('-') {
@@ -93,7 +144,7 @@ pub fn run(args: &[String]) -> i32 {
     let sf = fastc_syntax::SourceFile::new(path, src);
     match super::check_parsed(&sf, parsed) {
         Ok(p) => {
-            let body = projection_selected(&p, include_locals, if selected.is_some() { "" } else { &tests }, selected);
+            let body = projection_selected(&p, include_locals, if selected.is_some() { "" } else { &tests }, selected, related);
             println!("{{\"status\":\"ok\",\"revision\":{},{}", quote(&rev), &body[1..]);
             0
         }
@@ -141,10 +192,22 @@ fn selected_projection_uses_checked_names() {
     let src = "type Expense(amount: int)\nfn twice(x: int) -> int = x * 2\nfn main() { print(twice(2)) }\n";
     let sf = fastc_syntax::SourceFile::new("test.fc", src);
     let p = super::check_parsed(&sf, fastc_syntax::parser::parse_module(src)).unwrap_or_else(|_| panic!("fixture must check"));
-    let out = projection_selected(&p, true, "", Some("twice"));
+    let out = projection_selected(&p, true, "", Some("twice"), false);
     assert!(out.contains("\"name\":\"twice\""));
     assert!(!out.contains("\"name\":\"main\""));
     assert!(!out.contains("\"name\":\"Expense\""));
-    let missing = projection_selected(&p, false, "", Some("missing"));
+    let missing = projection_selected(&p, false, "", Some("missing"), false);
     assert!(missing.contains("\"functions\":[],\"types\":[]"));
+}
+
+#[test]
+fn related_projection_follows_nested_checked_types() {
+    let src = "type Item(amount: int)\ntype Order(items: [Item])\ntype Unrelated(value: int)\nfn total(order: Order) -> int = order.items.count()\nfn main() { print(total(Order(items: [Item(amount: 1)]))) }\n";
+    let sf = fastc_syntax::SourceFile::new("test.fc", src);
+    let p = super::check_parsed(&sf, fastc_syntax::parser::parse_module(src)).unwrap_or_else(|_| panic!("fixture must check"));
+    let out = projection_selected(&p, false, "", Some("total"), true);
+    assert!(out.contains("\"name\":\"Order\""));
+    assert!(out.contains("\"name\":\"Item\""));
+    assert!(!out.contains("\"name\":\"Unrelated\""));
+    assert!(!out.contains("\"name\":\"main\""));
 }
