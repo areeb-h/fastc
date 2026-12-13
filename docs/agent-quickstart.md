@@ -497,7 +497,13 @@ Use `fastc symbols app.fc --json` for checked declarations, or append `--locals`
 Symbol responses now include a status and, for checked source, a revision of the exact UTF-8 bytes read. The revision uses FNV-1a 64 plus byte length, a non-cryptographic change detector only. Never use it as proof of identity or permission to apply edits. Source errors include structured diagnostics; invocation and I/O failures include error_code. Exit codes match check JSON v1.
 
 ## Resource inspection (experimental)
-Use `fastc explain resources app.fc` to list each retain, release, copy-if-shared check and new managed value in the generated C, by line, with its reason; `--json` gives schema `fastc.resources.v1`, and `--facts` the ownership facts (parameter modes, aliases, escapes, last uses). It changes no code: entries marked `[removable: O2]` or `[removable: O3]` show what later slices of ADR 0067 could remove, not what they do now.
+Use `fastc explain resources app.fc` to list each retain, release, copy-if-shared check and new managed value in the generated C, by line, with its reason; `--json` gives schema `fastc.resources.v1`, and `--facts` the ownership facts (parameter modes, aliases, escapes, last uses, and for each `for` over an array whether it needs a snapshot and why). It explains the C `fastc build` compiles and changes nothing. `[removable: O3]` marks a retain a later slice of ADR 0067 could remove.
+
+Loops (ADR 0067 O2, `fastc examples loops`):
+- A loop that only reads its array, a parameter, local or field (`for x in order.lines`), reads it in place: no retain or release. The report shows `no snapshot` and the reason.
+- A loop that changes the array it walks (push, append, pop, assignment, writing the record it comes from) walks a snapshot: it sees the array as it was when it began. So does a loop that calls C or a function that may, and a loop over a temporary.
+- Aliases share storage; changing one copies first (copy-on-write), so the other keeps its value. Writing an alias inside the loop doesn't change the array being read.
+- To compare, run the report as is and with `FASTC_OWNERSHIP_BORROW=0`, which keeps every snapshot and marks those O2 removes `[removable: O2]`. `--debug` builds check that a loop without a snapshot never sees its array freed or changed in place; a failure there is a compiler bug.
 
 ## Built-in API discovery (experimental)
 Use `fastc docs map --json` for method names and `fastc docs map --json --signatures` for concrete signatures on a `{str: int}` map. The latter derives types from the checker's shared map signature resolver and has checker regression fixtures. Other receivers have partial signature coverage.

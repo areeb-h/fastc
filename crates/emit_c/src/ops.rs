@@ -18,6 +18,9 @@ pub enum OpKind {
     Create,
     /// Copies the value first if anything else shares it.
     CopyIfShared,
+    /// A loop reads the array without a snapshot (ADR 0067, O2); no
+    /// runtime operation.
+    Borrow,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,6 +112,17 @@ fn calls(text: &str, function: usize, line: usize, out: &mut Vec<Op>) {
     }
 }
 
+/// A loop reading its array without a snapshot: `FcArr *t1 = xs_0; /* borrowed: … */`.
+fn borrow(text: &str, function: usize, line: usize, out: &mut Vec<Op>) {
+    let Some(code) = text.split_once("/* borrowed:").map(|(code, _)| code.trim()) else { return };
+    let Some((left, right)) = code.split_once(" = ") else { return };
+    out.push(Op {
+        function, line, kind: OpKind::Borrow, call: String::new(),
+        target: Some(ident_before(left, left.len()).to_string()),
+        operand: right.trim_end_matches(';').trim().to_string(), snapshot: false,
+    });
+}
+
 /// The operations in the C `emit` produced for `prog`, in output order.
 pub fn scan(prog: &HProgram, c: &str) -> Vec<Op> {
     let names: HashMap<String, usize> = prog.fns.iter().enumerate()
@@ -132,6 +146,7 @@ pub fn scan(prog: &HProgram, c: &str) -> Vec<Op> {
             continue;
         }
         if let Some(f) = current {
+            borrow(text, f, line, &mut out);
             calls(text, f, line, &mut out);
         }
     }
@@ -178,6 +193,7 @@ mod tests {
         calls("    Bag_rel(b_2);", 0, 21, &mut out);
         calls("    if (a == fc_str_new(x, 1)) {", 0, 7, &mut out);
         calls("    fc_arr_unique(&(xs_0));", 0, 8, &mut out);
+        borrow("    FcArr *t3 = (b_1).items_; /* borrowed: nothing in the loop writes `b` */", 0, 9, &mut out);
         let got: Vec<_> = out.iter().map(|o| (o.kind, o.call.as_str(), o.target.as_deref(), o.operand.as_str(), o.snapshot)).collect();
         assert_eq!(got, vec![
             (OpKind::Retain, "fc_arr_retain", Some("t1"), "xs_0", true),
@@ -185,6 +201,7 @@ mod tests {
             (OpKind::Release, "Bag_rel", None, "b_2", false),
             (OpKind::Create, "fc_str_new", None, "x", false),
             (OpKind::CopyIfShared, "fc_arr_unique", None, "&(xs_0)", false),
+            (OpKind::Borrow, "", Some("t3"), "(b_1).items_", false),
         ]);
     }
 }

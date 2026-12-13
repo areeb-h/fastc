@@ -1,0 +1,40 @@
+fn sum
+  param xs: read
+  xs: param; uses 10 last
+  loop line 10 over xs: no snapshot needed, nothing in the loop writes `xs`
+fn field_sum
+  param b: read
+  b: param; uses 18 last
+  loop line 18 over b: no snapshot needed, nothing in the loop writes `b`
+fn grow
+  param xs: read, mutated
+  xs: param; aliases ys; mutated; uses 25 last
+  ys: owned; aliases xs; mutated; uses 26, 27, 29 last
+  loop line 26 over ys: snapshot kept, the loop writes `ys` at line 27
+fn replace
+  param xs: read
+  xs: param; aliases ys; uses 33 last
+  ys: owned; aliases xs; uses 34, 37 last
+  loop line 34 over ys: snapshot kept, the loop writes `ys` at line 35
+fn refill
+  param b: read, mutated
+  b: param; aliases c; mutated; uses 41 last
+  c: owned; aliases b; mutated; uses 42, 43, 45 last
+  loop line 42 over c: snapshot kept, the loop writes `c` at line 43
+fn nested
+  param xs: read
+  xs: param; uses 50, 51, 52
+  loop line 50 over xs: no snapshot needed, nothing in the loop writes `xs`
+  loop line 51 over xs: no snapshot needed, nothing in the loop writes `xs`
+fn in_c
+  param xs: read, invalidated
+  xs: param; uses 60 last
+  loop line 60 over xs: snapshot kept, the loop calls C at line 61
+fn via_c
+  param xs: read, invalidated
+  xs: param; uses 70, 71
+  loop line 70 over xs: snapshot kept, the loop calls `in_c` at line 71, which may invalidate storage
+fn main
+  xs: owned; aliases b; uses 78, 83, 83, 83 last
+  b: owned; aliases xs; uses 83 last
+  loop line 80: snapshot kept, it reads a value that isn't a binding or a field of one

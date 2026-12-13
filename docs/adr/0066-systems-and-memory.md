@@ -249,7 +249,7 @@ that regions, pools, blocks and layouts can't express it.
 | --- | --- | --- |
 | S0 | The ownership foundation ADR (section 1): [ADR 0067](0067-ownership-foundation.md), accepted | ADR 0064 section 4 and ADR 0062 section 6 agree on its facts |
 | S1 | RI0: allocations, counts, copies, CPU time, peak memory, page faults (ADR 0059 section 2). Implemented 2026-12-13 | none |
-| S2 | Borrowing inferred, then `borrow` checked; `explain resources` (its first form, observational, landed with ADR 0067's O1 on 2026-12-13) | S0, S1 |
+| S2 | Borrowing inferred, then `borrow` checked; `explain resources` (its first form, observational, landed with ADR 0067's O1 on 2026-12-13). Inferred borrowing for loops landed as ADR 0067's O2; `borrow` is O2b | S0, S1 |
 | S3 | `layout(c)`, `layout(packed)`, `align`, byte-order reads, `explain layout` | none: independent of S0 |
 | S4 | Read-only `memory.map` | ADR 0042 handles |
 | S5 | Regions | S0's escape facts |

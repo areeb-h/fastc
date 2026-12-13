@@ -38,7 +38,7 @@ mod text;
 mod vector;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use fastc_check::hir::*;
@@ -64,10 +64,24 @@ pub fn emit_with_storage(
     })
 }
 
+/// Loops that read their array without a snapshot (ADR 0067, O2).
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum Borrowing {
+    /// Every loop takes its snapshot: canonical lowering.
+    #[default]
+    Off,
+    /// Loops the ownership facts prove can't invalidate their array.
+    Proven,
+    /// Every loop over a binding or a field path, with no proof. Unsound:
+    /// only for the tests showing that debug builds catch a wrong fact.
+    Unproven,
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct EmitOptions {
     pub pipeline_layout: bool,
     pub ownership_transfer: bool,
+    pub ownership_borrow: Borrowing,
     /// Restricted literal string classifiers and non-escaping substring views.
     pub string_match: bool,
     /// `main` runs the test function its first argument names (ADR 0052).
@@ -94,7 +108,17 @@ pub fn emit_with_options(prog: &HProgram, src_path: &str, options: EmitOptions) 
 /// Function declaration paths, keyed by HIR name (including specialized copies).
 pub fn emit_with_function_paths(prog: &HProgram, src_path: &str, options: EmitOptions, paths: &HashMap<String, String>) -> String {
     let views = if options.string_match { string_match::read_only_decisions(prog) } else { Vec::new() };
-    emit_partition(prog, src_path, options, paths, None, &views)
+    emit_partition(prog, src_path, options, paths, None, &views, &borrowable_loops(prog, options))
+}
+
+/// The addresses of the loops in `prog` that need no snapshot, from the
+/// ownership facts computed for this program, once per emission.
+fn borrowable_loops(prog: &HProgram, options: EmitOptions) -> HashSet<usize> {
+    if options.ownership_borrow != Borrowing::Proven {
+        return HashSet::new();
+    }
+    fastc_check::ownership::analyze(prog).fns.iter().flatten()
+        .flat_map(|f| &f.loops).filter(|l| !l.needs_snapshot()).map(|l| l.address).collect()
 }
 
 /// Experimental independent translation units. Each unit declares its own functions and
@@ -135,14 +159,16 @@ pub fn emit_partitions(prog: &HProgram, src_path: &str, options: EmitOptions,
         return None;
     }
     let views = if options.string_match { string_match::read_only_decisions(prog) } else { Vec::new() };
+    let borrowable = borrowable_loops(prog, options);
     Some((0..count).map(|unit| emit_partition(prog, src_path, options, paths,
-        Some((owners, unit)), &views)).collect())
+        Some((owners, unit)), &views, &borrowable)).collect())
 }
 
 fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
     paths: &HashMap<String, String>, partition: Option<(&[usize], usize)>,
-    views: &[string_match::ViewDecision]) -> String {
+    views: &[string_match::ViewDecision], borrowable: &HashSet<usize>) -> String {
     let mut g = Gen::new(prog, src_path, options, partition.is_some(), views);
+    g.borrowable = borrowable.clone();
     let mut protos = String::new();
     if partition.is_none() {
         for f in prog.fns.iter().filter(|f| !f.is_generic()) {
@@ -238,6 +264,9 @@ struct Gen<'a> {
     prog: &'a HProgram,
     pipeline_layout: bool,
     ownership_transfer: bool,
+    ownership_borrow: Borrowing,
+    /// Loops proved to need no snapshot, by statement address in `prog`.
+    borrowable: HashSet<usize>,
     string_match: bool,
     log_floor: i64,
     /// Per-emission summaries; never reused across different HIR programs.
@@ -282,6 +311,9 @@ struct Gen<'a> {
     frames: Vec<Vec<(String, Ty)>>,
     /// Scope depth and frame depth at which each enclosing loop body starts.
     loops: Vec<(usize, usize)>,
+    /// Debug registrations of arrays loops read without a snapshot, with
+    /// the scope depth whose exit ends each.
+    borrows: Vec<(usize, String)>,
     ret: Ty,
     /// The current function's errors, if it can fail.
     errs: Option<Vec<Ty>>,
@@ -293,6 +325,8 @@ impl<'a> Gen<'a> {
         Self {
             pipeline_layout: options.pipeline_layout,
             ownership_transfer: options.ownership_transfer,
+            ownership_borrow: options.ownership_borrow,
+            borrowable: HashSet::new(),
             string_match: options.string_match,
             log_floor: options.log_floor,
             read_only_views: views.to_vec(),
@@ -324,6 +358,7 @@ impl<'a> Gen<'a> {
             scopes: Vec::new(),
             frames: Vec::new(),
             loops: Vec::new(),
+            borrows: Vec::new(),
             ret: Ty::Unit,
             errs: None,
         }

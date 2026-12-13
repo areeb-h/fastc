@@ -243,7 +243,34 @@ static void arr_resize(FcArr *a, usize cap) {
     a->cap = cap;
 }
 
+#ifdef FC_DEBUG
+static _Thread_local FcBorrow *borrows;
+
+void fc_borrow_begin(FcBorrow *b, const FcArr *a) {
+    *b = (FcBorrow){ .a = a, .outer = borrows };
+    borrows = b;
+}
+
+void fc_borrow_end(FcBorrow *b) {
+    if (borrows != b)
+        fc_panic(FC_LOC, "ownership fact violated (compiler bug): borrows ended out of order");
+    borrows = b->outer;
+}
+
+bool fc_borrowed(const FcArr *a) {
+    for (const FcBorrow *b = borrows; b; b = b->outer)
+        if (b->a == a) return true;
+    return false;
+}
+
+void fc_borrow_violated(const FcArr *a, const char *what) {
+    fc_panic(FC_LOC, "ownership fact violated (compiler bug): an array a loop reads without a snapshot was %s (%zu elements)",
+             what, a->len);
+}
+#endif
+
 void fc_arr_free(FcArr *a) {
+    FC_BORROW_CHECK(a, "freed");
     if (a->owner) {
         /* A view: the elements are its root's. */
         FcArr *root = a->owner;
@@ -340,6 +367,7 @@ void fc_arr_reserve_range(FcArr **slot, i64 start, i64 end, bool inclusive) {
     FcArr *a = *slot;
     usize es = fc_type_size(a->et);
     if (a->h.rc != 1 || a->owner || n > SIZE_MAX - a->len) return;
+    FC_BORROW_CHECK(a, "changed in place");
     usize cap = a->len + (usize)n;
     if (cap <= a->cap || cap > SIZE_MAX / es || cap > (usize)134217728 / es) return;
     arr_resize(a, cap);

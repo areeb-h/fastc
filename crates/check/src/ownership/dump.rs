@@ -1,7 +1,7 @@
 //! The facts as text, one line per parameter and binding: what
 //! `fastc explain resources --facts` prints and the golden fixtures in
 //! `tests/ownership/` are written against.
-use super::{Analysis, Binding, Escape, EscapeFact, Facts, FnFacts, ParamSummary};
+use super::{Analysis, Binding, Escape, EscapeFact, Facts, FnFacts, Keep, LoopFact, ParamSummary};
 use crate::hir::{HFn, HProgram};
 use std::fmt::Write;
 
@@ -67,6 +67,24 @@ fn binding(f: &HFn, facts: &FnFacts, b: &Binding) -> String {
     format!("  {}: {}", name(b.local), parts.join("; "))
 }
 
+/// Why a loop keeps its snapshot, or that it needs none.
+pub fn loop_reason(f: &HFn, l: &LoopFact) -> String {
+    let name = l.binding.map_or(String::new(), |b| format!("`{}`", f.locals[b].name));
+    match &l.keep {
+        None => format!("nothing in the loop writes {name}"),
+        Some(Keep::NotABinding) => "it reads a value that isn't a binding or a field of one".into(),
+        Some(Keep::Written(line)) => format!("the loop writes {name} at line {line}"),
+        Some(Keep::CallsC(line)) => format!("the loop calls C at line {line}"),
+        Some(Keep::MayInvalidate(g, line)) => format!("the loop calls `{g}` at line {line}, which may invalidate storage"),
+    }
+}
+
+fn loop_line(f: &HFn, l: &LoopFact) -> String {
+    let over = l.binding.map_or(String::new(), |b| format!(" over {}", f.locals[b].name));
+    let verdict = if l.needs_snapshot() { "snapshot kept" } else { "no snapshot needed" };
+    format!("  loop line {}{over}: {verdict}, {}", l.line, loop_reason(f, l))
+}
+
 /// Every analysed function's facts, in program order, for the functions
 /// `include` accepts by index.
 pub fn facts(prog: &HProgram, facts: &Facts, include: &dyn Fn(usize) -> bool) -> String {
@@ -89,6 +107,9 @@ pub fn facts(prog: &HProgram, facts: &Facts, include: &dyn Fn(usize) -> bool) ->
         }
         for b in &ff.bindings {
             let _ = writeln!(out, "{}", binding(f, ff, b));
+        }
+        for l in &ff.loops {
+            let _ = writeln!(out, "{}", loop_line(f, l));
         }
     }
     out

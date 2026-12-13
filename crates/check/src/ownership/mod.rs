@@ -12,7 +12,10 @@
 //! consumer of them.
 mod flow;
 mod live;
+mod loops;
 mod lower;
+
+pub use loops::{root_binding, Keep, LoopFact};
 
 pub mod dump;
 
@@ -117,6 +120,8 @@ pub struct FnFacts {
     pub params: Vec<ParamSummary>,
     pub uses: Vec<Use>,
     pub bindings: Vec<Binding>,
+    /// Each `for` over an array, in program order.
+    pub loops: Vec<LoopFact>,
 }
 
 /// One entry per `HProgram::fns`; `None` for generic templates, which are
@@ -134,9 +139,12 @@ pub fn analyze_with(prog: &HProgram, budget: &Budget) -> Facts {
     let emitted: Vec<bool> = prog.fns.iter().map(|f| !f.is_generic()).collect();
     // Analysed functions start from the optimistic summary and only move
     // towards the pessimistic one; a template is never analysed, so a call
-    // to one keeps everything.
-    let mut summaries: Vec<Vec<ParamSummary>> = prog.fns.iter().zip(&emitted)
-        .map(|(f, &e)| vec![if e { ParamSummary::default() } else { ParamSummary::PESSIMISTIC }; f.params.len()]).collect();
+    // to one keeps and invalidates everything.
+    let mut summaries = Summaries {
+        params: prog.fns.iter().zip(&emitted)
+            .map(|(f, &e)| vec![if e { ParamSummary::default() } else { ParamSummary::PESSIMISTIC }; f.params.len()]).collect(),
+        invalidates: emitted.iter().map(|&e| !e).collect(),
+    };
     let mut facts: Vec<Option<FnFacts>> = vec![None; n];
     for scc in components(prog, &emitted) {
         let mut failure = None;
@@ -146,8 +154,9 @@ pub fn analyze_with(prog: &HProgram, budget: &Budget) -> Facts {
             for &i in &scc {
                 match function(prog, &prog.fns[i], &summaries, budget) {
                     Ok(f) => {
-                        if f.params != summaries[i] {
-                            summaries[i] = f.params.clone();
+                        if f.params != summaries.params[i] || f.invalidates != summaries.invalidates[i] {
+                            summaries.params[i] = f.params.clone();
+                            summaries.invalidates[i] = f.invalidates;
                             changed = true;
                         }
                         facts[i] = Some(f);
@@ -168,13 +177,15 @@ pub fn analyze_with(prog: &HProgram, budget: &Budget) -> Facts {
         }
         if let Some(why) = failure {
             for &i in &scc {
-                summaries[i] = vec![ParamSummary::PESSIMISTIC; prog.fns[i].params.len()];
+                summaries.params[i] = vec![ParamSummary::PESSIMISTIC; prog.fns[i].params.len()];
+                summaries.invalidates[i] = true;
                 facts[i] = Some(FnFacts {
                     analysis: Analysis::Pessimistic(why.clone()),
                     invalidates: true,
-                    params: summaries[i].clone(),
+                    params: summaries.params[i].clone(),
                     uses: Vec::new(),
                     bindings: Vec::new(),
+                    loops: Vec::new(),
                 });
             }
         }
@@ -182,8 +193,15 @@ pub fn analyze_with(prog: &HProgram, budget: &Budget) -> Facts {
     Facts { fns: facts }
 }
 
+/// What callers see of each function while the facts are computed.
+pub(super) struct Summaries {
+    pub params: Vec<Vec<ParamSummary>>,
+    /// The function may release or replace storage it can reach.
+    pub invalidates: Vec<bool>,
+}
+
 /// The facts for one function, given its callees' summaries.
-fn function(prog: &HProgram, f: &HFn, summaries: &[Vec<ParamSummary>], budget: &Budget) -> Result<FnFacts, String> {
+fn function(prog: &HProgram, f: &HFn, summaries: &Summaries, budget: &Budget) -> Result<FnFacts, String> {
     if f.locals.len() > budget.locals {
         return Err(format!("more than {} locals", budget.locals));
     }
@@ -193,6 +211,7 @@ fn function(prog: &HProgram, f: &HFn, summaries: &[Vec<ParamSummary>], budget: &
         return Err(why);
     }
     let mut uses = lower.uses;
+    let array_loops = lower.array_loops;
     // A lambda's own locals stay in the table after defunctionalization
     // moves its body out; only parameters and locals the body writes are
     // this function's.
@@ -245,7 +264,8 @@ fn function(prog: &HProgram, f: &HFn, summaries: &[Vec<ParamSummary>], budget: &
         }
     }
     let params = f.params.iter().map(|p| params.iter().find(|(id, _)| id == p).map(|(_, s)| *s).unwrap_or_default()).collect();
-    Ok(FnFacts { analysis: Analysis::Complete, invalidates, params, uses, bindings })
+    let loops = array_loops.into_iter().map(|(stmt, s)| loops::fact(prog, &summaries.invalidates, stmt, s)).collect();
+    Ok(FnFacts { analysis: Analysis::Complete, invalidates, params, uses, bindings, loops })
 }
 
 /// The flow nodes and sinks reachable from `start` along value edges.

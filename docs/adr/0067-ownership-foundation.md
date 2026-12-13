@@ -7,8 +7,9 @@
   specifies the foundation. It doesn't mean any slice's prerequisites
   are met: each slice is accepted in a revision of this ADR, with RI0's
   counts, before its code. O1 implemented 2026-12-13, experimental (see
-  "O1 as implemented"). O2 proposed 2026-12-13 (see "O2 as proposed"),
-  not yet accepted.
+  "O1 as implemented"). O2 accepted 2026-12-13, as amended after
+  review (see "O2 as accepted"), and implemented the same day (see "O2
+  as implemented").
 - **Date:** 2026-12-13
 - **Builds on:** ADRs 0035–0037 (ownership in research continuations:
   final reads, live bits, borrowed inputs and owned results), ADR 0008
@@ -407,9 +408,14 @@ Validation, as run on 2026-12-13:
   the scaling changes the full gate passed, 16 of 16, with the access
   log cost inconclusive (6.6%, 7.1% spread), which that stage allows.
 
-## O2 as proposed
+## O2 as accepted
 
-Proposed 2026-12-13, for acceptance before its code.
+Proposed 2026-12-13; accepted the same day after review, with the
+amendments below: snapshot removal rests on a positive proof that the
+storage the loop reads stays live and unchanged, debug builds catch an
+invalidation at the operation that causes it, and ADR 0066's `borrow`
+moves to its own slice, O2b. O2b, O3 and RI1 wait until O2's exit
+checks are met.
 
 ### What RI0 and `explain resources` show
 
@@ -436,61 +442,196 @@ same snapshot.
 
 ### Decision
 
-1. **No snapshot over storage the loop can't invalidate.** For
-   `for x in e`, where `e` is a binding `b` or a field path from one
-   (a parameter or a local), the loop reads `e` without a retain and
-   without the release after, when nothing in the loop body writes
-   `b`: no assignment, compound assignment, place write, `push`,
-   `append`, `pop` or `remove` on `b`, and `b` isn't passed to C as a
-   `mut` buffer. That is enough. The loop's reference is `b`'s own,
-   which only a write to `b` can release or replace, and any other
-   holder that writes the storage finds the count above one and
-   copies it first. A callee can't write its caller's locals.
-2. **A fact, not an emitter rule.** The ownership analysis records each
-   `for` loop, identified by its statement's pre-order index (section
-   9), with its iterated binding and whether the body writes it. The
-   emitter reads that fact and doesn't keep its own check. Facts are
-   computed once per compile, from the `HProgram` the emitter is given,
-   so the emitter can't read facts about other HIR. This replaces
-   storing them in `HProgram` (section 1); there is still one copy.
-   Functions with no facts, because a budget stopped the analysis,
-   keep every snapshot.
-3. **Debug checks (section 7).** A `--debug` build checks, at the end
-   of each iteration and after the loop, that `e` still evaluates to
-   the block the loop is reading. A failure panics with "ownership fact
-   violated (compiler bug)". The leak tracker still checks every count.
-4. **Switch and profiles.** On by default; off under
+1. **A positive proof of stability.** For `for x in e`, where `e` is a
+   binding `b` or a field path from one (`b.items`, `b.inner.items`),
+   the loop reads the array without a retain, and without the release
+   after, only when the facts prove that the block it reads stays live
+   and unchanged for the whole loop:
+   - *Live.* `b` holds a counted reference to the block: an owned local
+     holds its own, and a parameter's caller holds one for the whole
+     call. Only a write to `b` can drop that reference: an assignment,
+     a compound assignment, a place write to `b` or any field or element
+     under it, `push`, `append`, `pop`, `remove`, or passing `b` to C as
+     a `mut` buffer. The loop body contains none. Replacing a parent
+     record or a nested field is a write to `b`.
+   - *Unchanged.* The runtime changes an array in place only when its
+     count is one (`fc_arr_unique` and the push fast path). Any binding
+     other than `b` that shares the block holds a count of its own, so
+     it copies before writing; a view has an owner and always copies.
+     The only writer that could change the block in place is `b`,
+     excluded above.
+   - *Nothing unknown.* The loop body calls no C function, and no
+     function whose summary may invalidate (it calls C, directly or
+     through others, or has no facts). Function values are
+     defunctionalized, so a callback is a known call with a summary;
+     a recursive call uses its component's summary.
+   - *Complete facts.* The function's analysis finished within its
+     budgets. Otherwise every snapshot stays, as it does when anything
+     above is uncertain.
+   An element the loop reads, managed or not, is borrowed from the block
+   as it is today, so its lifetime follows the block's.
+2. **Destruction order and failure unchanged.** When `b` isn't written,
+   the snapshot's release was never the last reference, since `b` still
+   held one. Removing it frees nothing earlier or later, so destructors,
+   including those of handles inside collections, run where they did.
+   `break`, `continue`, `return`, `fail` and `?` leave the loop as
+   before; release builds have nothing to undo.
+3. **Facts for the exact HIR.** The emitter computes the facts once per
+   compile, from the `HProgram` it is emitting, and looks each loop up
+   by the address of its statement in that same, unchanged program.
+   Statements it copies, and HIR it didn't analyse, find no fact and
+   keep their snapshot. Facts also carry the loop's statement index
+   (section 9), which `explain` reports. This replaces storing facts in
+   `HProgram` (section 1); there is still one copy, and one model.
+4. **Debug verification at the point of invalidation.** A `--debug`
+   build registers each array a loop reads without a snapshot, for the
+   loop's duration, ending the registration on every exit (`break`,
+   `continue`, `return`, `fail`, `?`). Freeing a registered block, or
+   changing one in place (the count-one paths of `fc_arr_unique`, the
+   push fast path, range reservation), panics with "ownership fact
+   violated (compiler bug)" before the block is reused or read. So an
+   address reused after a free can't fool the check: the free itself
+   panics. The sanitizers and the leak tracker still run.
+5. **Switches and canonical lowering.** On by default; off under
    `FASTC_OPT_PROFILE=canonical` and with `FASTC_OWNERSHIP_BORROW=0`
-   (research controls, like `FASTC_OWNERSHIP_TRANSFER`), so the
-   existing canonical-versus-optimized comparisons cover it. The
-   continuation emitter is unchanged.
-5. **`explain resources`** reports each loop without a snapshot, with
-   its reason ("nothing in the loop writes `xs`"), so the removed
-   retain stays visible.
-6. **`borrow` moves to its own slice, O2b.** ADR 0066's `borrow`
-   annotation changes no code; it asks the checker to refuse a
-   parameter that isn't read-only. It is a language change, with the
-   grammar, formatter, language server and documentation that brings,
-   and no effect on cost. It is accepted separately, on O2's facts.
-   Inferred borrowing above doesn't wait for it.
+   (research controls). `FASTC_OWNERSHIP_BORROW=all` removes every
+   eligible-looking snapshot with no proof, for the sabotage tests
+   only: it is unsound by design and exists only with research
+   controls. The continuation emitter is unchanged.
+6. **`explain resources`** reports each loop without a snapshot, with
+   its reason, so the removed retain stays visible. The embedded
+   examples and the agent quickstart show read-only iteration without
+   a snapshot, a loop that changes its array keeping it, aliasing and
+   copy-on-write, and inspecting both with the switch on and off.
+7. **`borrow` is O2b.** ADR 0066's annotation changes no code; it asks
+   the checker to refuse a parameter that isn't read-only. It is a
+   language change with its own tooling, accepted separately on O2's
+   facts.
 
 ### Exit checks
 
-- RI0: `param_sum` does 0 retains and 1 release, and is added to the
-  resource stage's workloads; no other workload's counts rise, and no
-  peak live bytes rise (section 8).
-- Adversarial fixtures, with hand-written expectations: a loop that
-  pushes to, appends to, assigns or removes from the array it
-  iterates; nested loops over the same array; a loop over a field
-  whose record is reassigned inside it; `break`, `continue`, `?` and
-  `fail` out of the loop; the array passed to a function and to C as
-  a `mut` buffer inside the loop. Each keeps its snapshot where it
-  must and runs clean under the sanitizers and the leak tracker.
-- The debug check fires: a test that forces the snapshot away from a
-  loop that grows its array panics with the message in a `--debug`
-  build.
-- Every golden program prints the same with the switch on and off, in
-  debug and release builds.
+- RI0: `param_sum` does 0 retains and 1 release. It joins the resource
+  stage's workloads with `field_sum` (a loop over a record parameter's
+  field) and `alias_sum` (aliases and copy-on-write around read-only
+  loops). No workload's counts or peak live bytes rise (section 8).
+  Elapsed time, instructions, cycles and binary size are recorded with
+  the switch on and off.
+- Engagement and rejection: fixtures, with hand-written expectations,
+  show the snapshot removed for read-only loops over parameters, locals
+  and fields, and kept for a loop that pushes to, appends to, assigns,
+  pops or removes from its array, writes a field of the record it
+  iterates, nests over the same array while changing it, calls C, or
+  lives in a function without facts.
+- Behaviour: a golden program covering those cases, with early exits
+  and managed elements, prints the same in debug and release builds,
+  under the sanitizers and the leak tracker, with the switch on and
+  off.
+- Sabotage: with `FASTC_OWNERSHIP_BORROW=all`, a `--debug` build of a
+  loop that pushes to its array, and of one that replaces it, panics
+  with the message before any invalid access.
+- GCC and Clang, the sanitizers, the golden tests and the full gate
+  pass.
+
+## O2 as implemented
+
+Implemented 2026-12-13, as an optimization behind
+`FASTC_OWNERSHIP_BORROW` (on by default, off in the canonical profile,
+`0` to switch off).
+
+- **Facts.** `ownership::loops` adds a `LoopFact` per `for` over an
+  array to each function's facts: its statement index, line, address,
+  the binding it reads from and, when it keeps its snapshot, why
+  (`Keep::NotABinding`, `Written(line)`, `CallsC(line)`,
+  `MayInvalidate(function, line)`). The scan covers assignments,
+  compound assignments, place writes, `push`, `append`, `pop`, `remove`,
+  bindings made by `if let`, `catch` and inlined calls, nested loops,
+  and statements nested in expressions. The fixpoint over recursive
+  components now carries each function's `invalidates` with its
+  parameter summaries, so a caller sees it directly. A function without
+  complete facts has no loop facts, so every loop in it keeps its
+  snapshot.
+- **Emitter.** `borrowable_loops` computes the facts once per emission,
+  for single and partitioned output, and keeps the addresses of the
+  loops proven safe. The `ForArray` arm looks its statement up there.
+  A loop found there reads the array in place (`/* borrowed: nothing in
+  the loop writes `xs` */`) when its value is borrowed, not a
+  temporary; any other loop keeps the snapshot as before. Debug
+  registrations are a side list ended by `release_scopes_from`, so
+  `break`, `continue`, `return`, `fail` and `?` end them innermost
+  first. The executable caches key on the new option.
+- **Runtime.** Under `FC_DEBUG` only: `FcBorrow`, a thread-local list,
+  `fc_borrow_begin`, `fc_borrow_end` (which panics if ended out of
+  order), `fc_borrowed` and `fc_borrow_violated`. `fc_arr_free`,
+  `fc_arr_unique`'s count-one path, `FC_ARR_PUSH`'s fast path (which
+  bypasses `fc_arr_unique`) and `fc_arr_reserve_range` check it. Release
+  builds compile none of it.
+- **`explain resources`**: a new operation, `no snapshot`, with the
+  loop fact's reason. Kept snapshots give theirs ("the loop writes `ys`
+  at line 27"). With the switch off, a snapshot O2 would remove is
+  marked `[removable: O2]`. `--facts` adds a line per loop.
+- **Surfaces.** The optimization inventory has the switch.
+  `fastc examples loops` (`examples/ownership/loops.fc`) and the agent
+  quickstart give the recipes: read-only iteration, changing the
+  iterated array, aliases and copy-on-write, and comparing reports with
+  the switch on and off. Capabilities, stability, the roadmap and ADR
+  0066's S2 row are updated. The language, formatter, editor grammars,
+  LSP and diagnostics are unaffected: O2 adds no syntax and no error.
+
+### Validation
+
+- `tests/ownership/borrow.fc`, facts written by hand and matched on the
+  first run: loops without a snapshot over a parameter, a record field
+  and both levels of a nested loop; kept for push, assignment, writing
+  the record iterated, a C call, a call to a function that calls C, and
+  a temporary. `explain.fc`'s expectations moved to the new report.
+- `crates/cli/tests/ownership_borrow.rs` (4 tests):
+  - `tests/golden/borrow_loops.fc` (early `return`, `break`,
+    `continue`, `fail` from a loop, string and nested-array elements)
+    and `borrow.fc` print the same with the switch unset, `1` and `0`,
+    in debug builds (sanitizers, leak tracker) and release builds;
+  - the switch changes exactly the four proven loops, canonical equals
+    `0`, and an invalid value exits 2;
+  - the report with the switch on and off;
+  - sabotage: with `all`, debug builds of a loop that pushes to its
+    array, one that replaces it and one that replaces the record it
+    walks panic with "ownership fact violated (compiler bug)", "changed
+    in place" or "freed", with no sanitizer report before. With the
+    facts, each runs.
+- With the switch off, the generated C is byte-identical to the previous commit's for all 177 programs in `tests/golden`, `tests/ownership`, `examples`, `bench` and `tests/growth`: canonical lowering is unchanged. With it on, 127 loops in 49 of those programs read their array without a snapshot (O1 had marked 34 candidates by its simpler test, which required a binding that isn't `mut` and a function that invalidates nothing).
+- `tests/golden/borrow_loops.fc` also runs in the golden suite. The
+  profile, policy and layout tests list the new switch.
+- RI0, three new workloads, metered (`auto` against `canonical`):
+  `param_sum` 1,000,000 retains to 0, 1,000,001 releases to 1;
+  `field_sum` 1,000,001 to 1 retain; `alias_sum` 700,000 to 100,000.
+  Allocations, clones and peak live bytes are unchanged. The other 22
+  workloads' counts are identical to the previous run's.
+- Instructions, switch on against off, `perf stat -r 40`: `param_sum`
+  85.2M to 77.2M, `field_sum` 59.2M to 51.2M, `alias_sum` 108.4M to
+  105.5M, under GCC; 82.2M to 72.2M, 58.2M to 48.2M and 103.8M to
+  98.2M under Clang.
+- Cycles: Clang 16.8M to 10.3M, 7.9M to 6.5M and 21.9M to 19.3M. GCC
+  is inconclusive. With default alignment, `param_sum` rose from 12.3M
+  to 16.3M (±0.2%) and `field_sum` fell 8.3M to 7.4M. With
+  `-falign-loops=32`, `param_sum` fell 12.3M to 10.4M and `field_sum`
+  rose 8.4M to 9.3M. The inner loop is the same instructions in both
+  builds, inlined into `main`, so the cycles follow code placement, not
+  the change. Wall times (2–4 ms runs, 7 each) are within their
+  spreads. Binary sizes are unchanged.
+- The access log cost stage (ADR 0063): O2 removes four snapshot retains
+  in std.log's field loops in `bench/http/fastc/logged.fc`. One gate run
+  failed that stage at 8.9% (8.0% spread), and two runs alone gave 9.1%
+  and 10.5%. Run alternately with the switch on and off, three pairs
+  gave 5.2% against 6.7%, 6.4% against 7.3% and 3.1% against 4.0%,
+  spreads 4.0–10.5%, with logged throughput higher with O2 on in each
+  pair. No regression from O2; the stage stays noisy on WSL2.
+- Full gate: passed 16 of 16 on the fifth run, the access log cost
+  inconclusive (2.4%, 6.3% spread), which that stage allows. The four
+  runs before failed once each on that stage, on a std.log test that
+  lost log lines under load (its C is identical with O2 on and off; it
+  passes alone), on ADR 0042's extern count (the new fixture adds one;
+  corrected), and on an intermittent "unsafe cache path" from parallel
+  runtime extraction into one cache (passes 12 of 12 alone; left to its
+  own fix).
 
 ## Not decided here
 

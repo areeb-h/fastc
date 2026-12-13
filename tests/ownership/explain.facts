@@ -1,6 +1,7 @@
 fn total
   param xs: read
   xs: param; uses 6 last
+  loop line 6 over xs: no snapshot needed, nothing in the loop writes `xs`
 fn wrap
   param xs: returned
   xs: param; escapes: returned at line 13; uses 13 last

@@ -1,0 +1,34 @@
+# Loops and ownership (ADR 0067, O2). A loop that only reads its array
+# reads it in place; a loop that changes the array it walks sees the
+# array as it was when the loop began. See both with
+# `fastc explain resources loops.fc`.
+type Order(id: int, lines: [int])
+
+# Read-only: nothing in the loop writes `order`, so no snapshot is taken.
+fn total(order: Order) -> int {
+    mut sum = 0
+    for amount in order.lines {
+        sum += amount
+    }
+    sum
+}
+
+# Changes while iterating: the loop walks a snapshot, so it sees the
+# three lines it started with, not the ones it adds.
+fn doubled(lines: [int]) -> [int] {
+    mut out = lines
+    for amount in out {
+        out.push(amount * 2)
+    }
+    out
+}
+
+fn main() {
+    order = Order(id: 7, lines: [5, 10, 20])
+    # An alias shares the array; changing it copies first, so `order`
+    # keeps its lines.
+    mut copy = order.lines
+    copy.push(1)
+    print(total(order), copy.count(), order.lines.count())
+    print(doubled(order.lines))
+}

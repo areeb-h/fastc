@@ -27,6 +27,7 @@ impl Gen<'_> {
         self.scopes = vec![Vec::new()];
         self.frames.clear();
         self.loops.clear();
+        self.borrows.clear();
         self.src_line(f.line);
         let proven = self.recurrence_worker(f);
         let sig = self.signature(f);
@@ -767,13 +768,27 @@ impl Gen<'_> {
                 self.for_entries(*var, *op, &args[0], elem, body);
             }
             HStmtKind::ForArray { var, arr, body } => {
+                let borrowed = self.borrows_array(s, arr);
                 self.begin_frame();
                 let a = self.expr(arr);
-                let o = self.take(a, &arr.ty);
                 let ta = self.tmp();
-                self.line(format!("FcArr *{ta} = {o}; /* snapshot: the loop sees the array as it was */"));
-                self.end_frame();
-                self.scopes.push(vec![(ta.clone(), arr.ty.clone())]);
+                match borrowed {
+                    Some(name) if !a.owned => {
+                        self.line(format!("FcArr *{ta} = {}; /* borrowed: nothing in the loop writes `{name}` */", a.c));
+                        self.line("#ifdef FC_DEBUG");
+                        self.line(format!("FcBorrow {ta}_b; fc_borrow_begin(&{ta}_b, {ta});"));
+                        self.line("#endif");
+                        self.end_frame();
+                        self.scopes.push(Vec::new());
+                        self.borrows.push((self.scopes.len() - 1, format!("{ta}_b")));
+                    }
+                    _ => {
+                        let o = self.take(a, &arr.ty);
+                        self.line(format!("FcArr *{ta} = {o}; /* snapshot: the loop sees the array as it was */"));
+                        self.end_frame();
+                        self.scopes.push(vec![(ta.clone(), arr.ty.clone())]);
+                    }
+                }
                 let ti = self.tmp();
                 self.line(format!("for (size_t {ti} = 0; {ti} < {ta}->len; {ti}++) {{"));
                 if let Some(id) = var {
@@ -790,6 +805,7 @@ impl Gen<'_> {
                 let depth = self.scopes.len() - 1;
                 self.release_scopes_from(depth);
                 self.scopes.pop();
+                self.borrows.retain(|(d, _)| *d < depth);
             }
             HStmtKind::Return(value) => {
                 self.begin_frame();

@@ -15,6 +15,7 @@ fn embedded_examples_execute() {
         ("pipelines", "24\n"),
         ("word-frequency", "code 2\nfast 2\nsafe 1\n"),
         ("ownership", "1 2\n"),
+        ("loops", "35 4 3\n[5, 10, 20, 10, 20, 40]\n"),
         ("validation", "42\n-1\n"),
         ("tests", "1250\n"),
         ("request-line", "GET /health\n"),

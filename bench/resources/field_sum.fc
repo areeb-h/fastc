@@ -1,0 +1,20 @@
+# ADR 0067 O2: a loop over a field of a record parameter, called
+# 1,000,000 times.
+type Basket(name: str, prices: [int])
+
+fn total(b: Basket) -> int {
+    mut s = 0
+    for p in b.prices {
+        s += p
+    }
+    s
+}
+
+fn main() {
+    b = Basket(name: "weekly", prices: [3, 5, 7, 9])
+    mut sum = 0
+    for i in 0..1000000 {
+        sum += total(b) + i % 3
+    }
+    print(sum)
+}

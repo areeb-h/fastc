@@ -29,7 +29,7 @@ pub(super) struct Sink {
 
 pub(super) struct Flow<'a> {
     prog: &'a HProgram,
-    summaries: &'a [Vec<ParamSummary>],
+    summaries: &'a super::Summaries,
     line: usize,
     pub edges: Vec<(usize, Dest)>,
     pub sinks: Vec<Sink>,
@@ -41,7 +41,7 @@ pub(super) struct Flow<'a> {
 }
 
 impl<'a> Flow<'a> {
-    pub fn new(prog: &'a HProgram, f: &HFn, summaries: &'a [Vec<ParamSummary>]) -> Self {
+    pub fn new(prog: &'a HProgram, f: &HFn, summaries: &'a super::Summaries) -> Self {
         Self {
             prog, summaries, line: f.line, edges: Vec::new(), sinks: Vec::new(),
             mutated: vec![false; f.locals.len()], unknown_calls: false, invalidating_call: false,
@@ -352,8 +352,8 @@ impl<'a> Flow<'a> {
     /// call's result.
     fn call(&mut self, g: usize, args: &[HExpr], kept: Dest) {
         let callee = &self.prog.fns[g];
-        let summary = self.summaries.get(g).cloned().unwrap_or_default();
-        if summary.iter().any(|p| p.invalidated) {
+        let summary = self.summaries.params.get(g).cloned().unwrap_or_default();
+        if self.summaries.invalidates.get(g).copied().unwrap_or(true) {
             self.invalidating_call = true;
         }
         for (i, a) in args.iter().enumerate() {

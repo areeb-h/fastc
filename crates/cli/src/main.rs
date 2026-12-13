@@ -42,6 +42,7 @@ mod info_cli;
 mod log_build;
 mod explain_resources;
 mod manifest;
+mod ownership_borrow;
 mod package_cli;
 mod package_fetch;
 mod project;
@@ -710,6 +711,7 @@ fn emit_options() -> fastc_emit_c::EmitOptions {
     fastc_emit_c::EmitOptions {
         pipeline_layout: optimization_flag("FASTC_PIPELINE_LAYOUT", true),
         ownership_transfer: optimization_flag("FASTC_OWNERSHIP_TRANSFER", true),
+        ownership_borrow: ownership_borrow::mode(),
         string_match: optimization_flag("FASTC_STRING_MATCH", true),
         tests: false,
         log_floor: log_build::floor(),

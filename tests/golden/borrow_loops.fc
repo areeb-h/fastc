@@ -1,0 +1,72 @@
+# ADR 0067 O2: loops that read their array without a snapshot behave as
+# they did with one, through early exits, failures and managed elements.
+type Row(name: str, tags: [str])
+type TooShort(at: str)
+
+fn first_long(rows: [Row]) -> str {
+    for r in rows {
+        if r.name.count() > 3 {
+            return r.name
+        }
+    }
+    return "none"
+}
+
+fn tag_count(rows: [Row]) -> int {
+    mut n = 0
+    for r in rows {
+        for t in r.tags {
+            if t == "skip" {
+                continue
+            }
+            if t == "stop" {
+                break
+            }
+            n += 1
+        }
+    }
+    return n
+}
+
+fn all_long(rows: [Row]) -> int fails TooShort {
+    mut n = 0
+    for r in rows {
+        if r.name.count() < 3 {
+            fail TooShort(r.name)
+        }
+        n += 1
+    }
+    return n
+}
+
+fn names(rows: [Row]) -> [str] {
+    mut out: [str] = []
+    for r in rows {
+        out.push(r.name)
+    }
+    return out
+}
+
+fn grow(xs: [int]) -> int {
+    mut ys = xs
+    for y in ys {
+        ys.push(y * 10)
+    }
+    return ys.count()
+}
+
+fn main() {
+    rows = [Row(name: "ab", tags: ["x", "skip", "y"]), Row(name: "carol", tags: ["z", "stop", "w"])]
+    print(first_long(rows), tag_count(rows))
+    print(all_long(rows) catch e => e.at.count())
+    print(all_long([rows[1]]) catch e => e.at.count())
+    print(names(rows), grow([1, 2, 3]))
+    mut grid: [[int]] = [[1, 2], [3]]
+    mut total = 0
+    for row in grid {
+        for v in row {
+            total += v
+        }
+    }
+    print(total, grid.count())
+}

@@ -1,4 +1,4 @@
-# ADR 0067's O1 example: the loop snapshot, the retain at `ys = xs` and the freed literal.
+# ADR 0067's O1 example: a loop over a parameter, the retain at `ys = xs` and the freed literal.
 type Bag(items: [int])
 
 fn total(xs: [int]) -> int {

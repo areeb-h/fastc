@@ -10,7 +10,7 @@ fn canonical_profile_matches_explicit_disabled_flags() {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastc"));
         cmd.arg(command).arg(&path).env("FASTC_CACHE", dir.join("cache"));
         cmd.env("FASTC_OPT_PROFILE", if canonical { "canonical" } else { "auto" });
-        for flag in ["FASTC_STRING_MATCH", "FASTC_OWNERSHIP_TRANSFER", "FASTC_PIPELINE_LAYOUT", "FASTC_SYMBOLIC", "FASTC_PREDICATE", "FASTC_SIMD", "FASTC_SIMD_WIDE", "FASTC_SIMD_MAX", "FASTC_SIMD_MASK", "FASTC_SIMD_UNROLL", "FASTC_SIMD_NARROW", "FASTC_SIMD_DIRECT_TUNE"] {
+        for flag in ["FASTC_STRING_MATCH", "FASTC_OWNERSHIP_TRANSFER", "FASTC_OWNERSHIP_BORROW", "FASTC_PIPELINE_LAYOUT", "FASTC_SYMBOLIC", "FASTC_PREDICATE", "FASTC_SIMD", "FASTC_SIMD_WIDE", "FASTC_SIMD_MAX", "FASTC_SIMD_MASK", "FASTC_SIMD_UNROLL", "FASTC_SIMD_NARROW", "FASTC_SIMD_DIRECT_TUNE"] {
             if canonical { cmd.env_remove(flag); } else { cmd.env(flag, "0"); }
         }
         if conflict { cmd.env("FASTC_STRING_MATCH", "1"); }
@@ -64,7 +64,7 @@ fn main() {
             cmd.arg("run");
             if debug { cmd.arg("--debug"); }
             cmd.arg(&path);
-            for flag in ["STRING_MATCH", "OWNERSHIP_TRANSFER", "PIPELINE_LAYOUT", "SYMBOLIC", "PREDICATE", "SIMD", "SIMD_WIDE", "SIMD_MAX", "SIMD_MASK", "SIMD_UNROLL", "SIMD_NARROW", "SIMD_DIRECT_TUNE"] {
+            for flag in ["STRING_MATCH", "OWNERSHIP_TRANSFER", "OWNERSHIP_BORROW", "PIPELINE_LAYOUT", "SYMBOLIC", "PREDICATE", "SIMD", "SIMD_WIDE", "SIMD_MAX", "SIMD_MASK", "SIMD_UNROLL", "SIMD_NARROW", "SIMD_DIRECT_TUNE"] {
                 cmd.env_remove(format!("FASTC_{flag}"));
             }
             let out = cmd.env("FASTC_OPT_PROFILE", profile)

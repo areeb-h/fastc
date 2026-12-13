@@ -455,8 +455,25 @@ static inline void fc_str_release(FcStr *s) {
 FcArr *fc_arr_new(const FcType *et, usize cap);
 void   fc_arr_free(FcArr *a);
 void   fc_arr_unique_slow(FcArr **slot);
+#ifdef FC_DEBUG
+/* Debug builds register each array a loop reads without a snapshot (ADR
+ * 0067, O2) for the loop's duration. Freeing a registered array, or
+ * changing one in place, means an ownership fact was wrong: it panics
+ * there, before the array is reused or read. */
+typedef struct FcBorrow { const FcArr *a; struct FcBorrow *outer; } FcBorrow;
+void fc_borrow_begin(FcBorrow *b, const FcArr *a);
+void fc_borrow_end(FcBorrow *b);
+bool fc_borrowed(const FcArr *a);
+__attribute__((noreturn, cold)) void fc_borrow_violated(const FcArr *a, const char *what);
+#define FC_BORROWED(a) fc_borrowed(a)
+#define FC_BORROW_CHECK(a, what) do { if (fc_borrowed(a)) fc_borrow_violated(a, what); } while (0)
+#else
+#define FC_BORROWED(a) false
+#define FC_BORROW_CHECK(a, what) ((void)0)
+#endif
 static inline void fc_arr_unique(FcArr **slot) {       /* copy-on-write */
     if ((*slot)->h.rc != 1 || (*slot)->owner) fc_arr_unique_slow(slot);
+    else FC_BORROW_CHECK(*slot, "changed in place");
 }
 __attribute__((noreturn, cold)) void fc_bounds_panic(const FcArr *a, i64 index, const char *f, int l);
 /* Resolves a (possibly from-end) index to a checked position. */
@@ -473,7 +490,7 @@ void   fc_arr_append_false(FcArr **slot, i64 start, i64 end, bool inclusive);
 /* Push with an inline fast path when the array is unshared and has room. */
 #define FC_ARR_PUSH(slot, T, v) do { \
     FcArr *fc_a_ = *(slot); \
-    if (fc_a_->h.rc == 1 && fc_a_->len < fc_a_->cap) ((T *)fc_a_->data)[fc_a_->len++] = (v); \
+    if (fc_a_->h.rc == 1 && fc_a_->len < fc_a_->cap && !FC_BORROWED(fc_a_)) ((T *)fc_a_->data)[fc_a_->len++] = (v); \
     else { T fc_t_ = (v); fc_arr_push((slot), &fc_t_); } \
 } while (0)
 void   fc_arr_pop(FcArr **slot, void *out, const char *f, int l);

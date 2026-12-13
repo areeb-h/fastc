@@ -11,7 +11,7 @@ fn pipeline_layout_default_matches_explicit_modes() {
         cmd.arg(command);
         if debug { cmd.arg("--debug"); }
         cmd.arg(&path);
-        for flag in ["FASTC_SYMBOLIC", "FASTC_OWNERSHIP_TRANSFER", "FASTC_STRING_MATCH", "FASTC_PREDICATE", "FASTC_SIMD", "FASTC_SIMD_WIDE", "FASTC_SIMD_MAX", "FASTC_SIMD_MASK", "FASTC_SIMD_UNROLL", "FASTC_SIMD_NARROW", "FASTC_SIMD_DIRECT_TUNE"] {
+        for flag in ["FASTC_SYMBOLIC", "FASTC_OWNERSHIP_TRANSFER", "FASTC_OWNERSHIP_BORROW", "FASTC_STRING_MATCH", "FASTC_PREDICATE", "FASTC_SIMD", "FASTC_SIMD_WIDE", "FASTC_SIMD_MAX", "FASTC_SIMD_MASK", "FASTC_SIMD_UNROLL", "FASTC_SIMD_NARROW", "FASTC_SIMD_DIRECT_TUNE"] {
             cmd.env(flag, "0");
         }
         if let Some(mode) = mode { cmd.env("FASTC_PIPELINE_LAYOUT", mode); }

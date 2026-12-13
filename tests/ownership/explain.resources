@@ -2,8 +2,7 @@ resources of tests/ownership/explain.fc (experimental, ADR 0067)
 
 fn total (line 4)
   param xs: read
-  line 6    retain         `xs`         loop snapshot: nothing in the loop can change `xs`, so it isn't needed [removable: O2]
-  line 6    release        temporary    frees the loop snapshot
+  line 6    no snapshot    `xs`         the loop reads the array without a snapshot: nothing in the loop writes `xs`
 
 fn wrap (line 12)
   param xs: returned
@@ -18,5 +17,5 @@ fn main (line 16)
   line 22   release        `b`          end of `b`'s scope; last used at line 21
   line 22   release        `xs`         end of `xs`'s scope; last used at line 20
 
-3 retains, 5 releases, 2 new values, 0 copy-if-shared checks
-removable once proved: 1 by O2 (read-only borrows), 1 by O3 (moves at last use)
+2 retains, 4 releases, 2 new values, 0 copy-if-shared checks; loops without a snapshot: 1
+removable: 0 snapshots by O2, 1 retains by O3 (moves at last use, not yet implemented)

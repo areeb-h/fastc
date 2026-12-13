@@ -1,0 +1,24 @@
+# ADR 0067 O2: aliases and copy-on-write around read-only loops. Each
+# round shares the array, changes the alias, which copies it, and reads
+# both in loops that need no snapshot.
+fn total(xs: [int]) -> int {
+    mut s = 0
+    for x in xs {
+        s += x
+    }
+    s
+}
+
+fn main() {
+    base = [1, 2, 3, 4]
+    mut sum = 0
+    for i in 0..100000 {
+        mut copy = base
+        sum += total(copy)
+        copy.push(i % 10)
+        for x in base {
+            sum += x * total(copy)
+        }
+    }
+    print(sum)
+}

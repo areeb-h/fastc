@@ -107,3 +107,14 @@ fn main() {{
     assert!(per_pass > 0, "{allocations:?}");
     assert_eq!(allocations[2] - allocations[1], per_pass, "{allocations:?}");
 }
+
+/// ADR 0067 O2: a loop over a parameter reads it without taking a
+/// reference, so a million calls retain nothing.
+#[test]
+fn loops_over_parameters_take_no_reference() {
+    let d = dir();
+    let (out, err) = run(&d, "param_sum", include_str!("../../../bench/resources/param_sum.fc"), true);
+    assert_eq!(out, "36500000\n");
+    assert_eq!(counter(&err, "retains"), 0, "{err}");
+    assert_eq!(counter(&err, "releases"), 1, "{err}");
+}

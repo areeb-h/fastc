@@ -32,4 +32,4 @@ validate this collection.
 
 Start with `basics/control_flow.fc` for concise loops and conditionals, then `collections/membership.fc` for map and string membership. `applications/ledger.fc` demonstrates integer minor-unit accounting aggregation (not a complete transactional ledger).
 
-Additional examples: `basics/tuples.fc`, `collections/inventory.fc`, `ownership/nested_values.fc`, and `applications/expense_report.fc`.
+Additional examples: `basics/tuples.fc`, `collections/inventory.fc`, `ownership/nested_values.fc`, `ownership/loops.fc` (which loops read their array in place and which keep a snapshot), and `applications/expense_report.fc`.

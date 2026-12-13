@@ -56,6 +56,8 @@ fn nothing() -> Node {
 pub(super) struct Lower<'a> {
     budget: &'a Budget,
     pub uses: Vec<Use>,
+    /// Each `for` over an array, with its statement's pre-order index.
+    pub array_loops: Vec<(usize, &'a HStmt)>,
     stmt: usize,
     next_stmt: usize,
     occurrence: usize,
@@ -67,7 +69,7 @@ pub(super) struct Lower<'a> {
 
 impl<'a> Lower<'a> {
     pub fn new(f: &'a HFn, budget: &'a Budget) -> Self {
-        Self { budget, uses: Vec::new(), stmt: 0, next_stmt: 0, occurrence: 0, line: f.line, depth: 0, loops: 0, error: None }
+        Self { budget, uses: Vec::new(), array_loops: Vec::new(), stmt: 0, next_stmt: 0, occurrence: 0, line: f.line, depth: 0, loops: 0, error: None }
     }
 
     fn fail(&mut self, why: String) -> Node {
@@ -94,7 +96,7 @@ impl<'a> Lower<'a> {
         Node::Use(self.uses.len() - 1)
     }
 
-    pub fn block(&mut self, b: &HBlock) -> Node {
+    pub fn block(&mut self, b: &'a HBlock) -> Node {
         seq(b.stmts.iter().map(|s| self.stmt(s)).collect())
     }
 
@@ -105,7 +107,7 @@ impl<'a> Lower<'a> {
         n
     }
 
-    pub fn stmt(&mut self, s: &HStmt) -> Node {
+    pub fn stmt(&mut self, s: &'a HStmt) -> Node {
         if !self.enter() {
             return nothing();
         }
@@ -114,13 +116,16 @@ impl<'a> Lower<'a> {
         self.next_stmt += 1;
         self.occurrence = 0;
         self.line = s.line;
+        if matches!(s.kind, HStmtKind::ForArray { .. }) {
+            self.array_loops.push((self.stmt, s));
+        }
         let node = self.stmt_kind(&s.kind);
         (self.stmt, self.occurrence, self.line) = saved;
         self.depth -= 1;
         node
     }
 
-    fn stmt_kind(&mut self, kind: &HStmtKind) -> Node {
+    fn stmt_kind(&mut self, kind: &'a HStmtKind) -> Node {
         match kind {
             HStmtKind::Let { local, value } | HStmtKind::Assign { local, value } => {
                 seq(vec![self.expr(value), Node::Def(*local)])
@@ -173,7 +178,7 @@ impl<'a> Lower<'a> {
     }
 
     /// The place's index expressions, then the local it changes.
-    fn place(&mut self, p: &Place) -> Node {
+    fn place(&mut self, p: &'a Place) -> Node {
         let mut nodes = Vec::new();
         for step in &p.path {
             if let Step::Index { index, .. } | Step::Key(index) = step {
@@ -184,11 +189,11 @@ impl<'a> Lower<'a> {
         seq(nodes)
     }
 
-    fn exprs(&mut self, es: &[HExpr]) -> Vec<Node> {
+    fn exprs(&mut self, es: &'a [HExpr]) -> Vec<Node> {
         es.iter().map(|e| self.expr(e)).collect()
     }
 
-    fn pieces(&mut self, ps: &[HPiece]) -> Vec<Node> {
+    fn pieces(&mut self, ps: &'a [HPiece]) -> Vec<Node> {
         ps.iter().filter_map(|p| match p {
             HPiece::Hole(e, _) => Some(self.expr(e)),
             HPiece::Lit(_) => None,
@@ -196,14 +201,14 @@ impl<'a> Lower<'a> {
     }
 
     /// A lambda the callee runs any number of times.
-    fn repeated(&mut self, l: &HLambda) -> Node {
+    fn repeated(&mut self, l: &'a HLambda) -> Node {
         self.looped(|s| {
             let body = seq(l.params.iter().map(|&p| Node::Def(p)).chain([s.expr(&l.body)]).collect());
             Node::Repeat(Box::new(body))
         })
     }
 
-    pub fn expr(&mut self, e: &HExpr) -> Node {
+    pub fn expr(&mut self, e: &'a HExpr) -> Node {
         if !self.enter() {
             return nothing();
         }
@@ -212,7 +217,7 @@ impl<'a> Lower<'a> {
         node
     }
 
-    fn expr_kind(&mut self, kind: &HExprKind) -> Node {
+    fn expr_kind(&mut self, kind: &'a HExprKind) -> Node {
         match kind {
             HExprKind::Int(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_)
             | HExprKind::ApiDoc(_) | HExprKind::None => nothing(),

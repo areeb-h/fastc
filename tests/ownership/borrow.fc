@@ -1,0 +1,85 @@
+# ADR 0067 O2: loops that read their array without a snapshot, and loops that keep it.
+extern "math.h" link "m" {
+    fn fabs(x: c_double) -> c_double
+}
+
+type Bag(items: [int])
+
+fn sum(xs: [int]) -> int {
+    mut s = 0
+    for x in xs {
+        s += x
+    }
+    return s
+}
+
+fn field_sum(b: Bag) -> int {
+    mut s = 0
+    for x in b.items {
+        s += x
+    }
+    return s
+}
+
+fn grow(xs: [int]) -> int {
+    mut ys = xs
+    for y in ys {
+        ys.push(y)
+    }
+    return ys.count()
+}
+
+fn replace(xs: [int]) -> int {
+    mut ys = xs
+    for y in ys {
+        ys = [y]
+    }
+    return ys.count()
+}
+
+fn refill(b: Bag) -> int {
+    mut c = b
+    for x in c.items {
+        c.items = [x]
+    }
+    return c.items.count()
+}
+
+fn nested(xs: [int]) -> int {
+    mut s = 0
+    for x in xs {
+        for y in xs {
+            s += x * y + sum(xs)
+        }
+    }
+    return s
+}
+
+fn in_c(xs: [int]) -> int {
+    mut s = 0
+    for x in xs {
+        if fabs(-1.5) > 1.0 {
+            s += x
+        }
+    }
+    return s
+}
+
+fn via_c(xs: [int]) -> int {
+    mut s = 0
+    for x in xs {
+        s += in_c(xs) + x
+    }
+    return s
+}
+
+fn main() {
+    xs = [1, 2, 3].repeat(2)
+    b = Bag(items: xs)
+    mut s = 0
+    for x in [4, 5].repeat(2) {
+        s += x
+    }
+    print(sum(xs), field_sum(b), nested(xs), via_c(xs), s)
+    print(grow([1].repeat(2)), replace([2].repeat(2)), refill(Bag(items: [3].repeat(2))))
+}

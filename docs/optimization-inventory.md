@@ -15,6 +15,7 @@ Current CLI defaults inspected at 99d372e; empty overrides rejected at f90dca3. 
 | FASTC_SIMD_DIRECT_TUNE | on | Research candidate; timing distributions overlap; remeasure |
 | FASTC_PIPELINE_LAYOUT | on | Combined oracle and layout audit |
 | FASTC_OWNERSHIP_TRANSFER | on | Cleanup and aliasing audit |
+| FASTC_OWNERSHIP_BORROW | on | ADR 0067 O2: loops read their array without a snapshot where the ownership facts prove it safe; debug builds verify. `all` drops unproven snapshots too and exists only for the sabotage tests |
 | FASTC_STRING_MATCH | on | Lifetime and classifier audit |
 
 Canonical profile disables optional transformations and rejects explicit enables. Audit parent-disabled configurations against existing fallback contract before changing dependency behavior. Historical oracle configurations deliberately exercise disabled parents.

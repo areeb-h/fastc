@@ -1,4 +1,4 @@
-//! `fastc explain resources` (ADR 0067, slice O1, experimental): every
+//! `fastc explain resources` (ADR 0067, slices O1 and O2, experimental): every
 //! retain, release, copy and new managed value in the generated C, with
 //! the reason the ownership facts give for it. Observational only: the C
 //! explained is the C `fastc build` would compile.
@@ -154,15 +154,20 @@ fn reason<'o>(f: &HFn, ff: &FnFacts, ops: &[&'o Op], i: usize, temps: &mut HashM
             if let Some(t) = op.target.as_deref() {
                 temps.insert(t, ("the loop snapshot".into(), op.line));
             }
-            match binding {
-                Some(id) if complete && !ff.invalidates && !f.locals[id].mutable && !shared_mutated(ff, id) => (
-                    format!("loop snapshot: nothing in the loop can change `{}`, so it isn't needed", f.locals[id].name),
+            match ff.loops.iter().find(|l| l.line == op.line) {
+                Some(l) if !l.needs_snapshot() => (
+                    format!("loop snapshot, not needed: {} (O2 is switched off)", dump::loop_reason(f, l)),
                     Some(Removable::O2),
                 ),
-                Some(id) => (format!("loop snapshot: the loop may change `{}`, so it keeps the array as it was", f.locals[id].name), None),
-                None => ("loop snapshot of a temporary".into(), None),
+                Some(l) => (format!("loop snapshot, kept: {}", dump::loop_reason(f, l)), None),
+                None if complete => ("loop snapshot of a temporary".into(), None),
+                None => ("loop snapshot: the function has no facts".into(), None),
             }
         }
+        OpKind::Borrow => match ff.loops.iter().find(|l| l.line == op.line && !l.needs_snapshot()) {
+            Some(l) => (format!("the loop reads the array without a snapshot: {}", dump::loop_reason(f, l)), None),
+            None => ("the loop reads the array without a snapshot, with no proof (FASTC_OWNERSHIP_BORROW=all)".into(), None),
+        },
         OpKind::Retain => {
             let Some(id) = binding else { return ("shares a temporary".into(), None) };
             let name = &f.locals[id].name;
@@ -203,17 +208,13 @@ fn reason<'o>(f: &HFn, ff: &FnFacts, ops: &[&'o Op], i: usize, temps: &mut HashM
     }
 }
 
-/// Whether the binding, or anything that may share its storage, is changed.
-fn shared_mutated(ff: &FnFacts, id: usize) -> bool {
-    ff.bindings.iter().find(|b| b.local == id).is_none_or(|b| b.mutated)
-}
-
 fn kind(k: OpKind) -> &'static str {
     match k {
         OpKind::Retain => "retain",
         OpKind::Release => "release",
         OpKind::Create => "create",
         OpKind::CopyIfShared => "copy-if-shared",
+        OpKind::Borrow => "no snapshot",
     }
 }
 
@@ -233,7 +234,7 @@ fn param_lines(f: &HFn, ff: &FnFacts) -> Vec<(String, String)> {
 
 fn text(path: &str, prog: &HProgram, reports: &[FnReport<'_>]) -> String {
     let mut out = format!("resources of {path} (experimental, ADR 0067)\n");
-    let mut totals = [0usize; 4];
+    let mut totals = [0usize; 5];
     let (mut o2, mut o3) = (0, 0);
     for r in reports {
         let f = &prog.fns[r.index];
@@ -250,6 +251,7 @@ fn text(path: &str, prog: &HProgram, reports: &[FnReport<'_>]) -> String {
                 OpKind::Release => 1,
                 OpKind::Create => 2,
                 OpKind::CopyIfShared => 3,
+                OpKind::Borrow => 4,
             }] += 1;
             let subject = e.subject.as_deref().map_or("temporary".to_string(), |s| format!("`{s}`"));
             let mut line = format!("  line {:<4} {:<14} {:<12} {}", e.op.line, kind(e.op.kind), subject, e.reason);
@@ -263,8 +265,9 @@ fn text(path: &str, prog: &HProgram, reports: &[FnReport<'_>]) -> String {
             let _ = writeln!(out, "{}", line.trim_end());
         }
     }
-    let _ = writeln!(out, "\n{} retains, {} releases, {} new values, {} copy-if-shared checks", totals[0], totals[1], totals[2], totals[3]);
-    let _ = writeln!(out, "removable once proved: {o2} by O2 (read-only borrows), {o3} by O3 (moves at last use)");
+    let _ = writeln!(out, "\n{} retains, {} releases, {} new values, {} copy-if-shared checks; loops without a snapshot: {}",
+        totals[0], totals[1], totals[2], totals[3], totals[4]);
+    let _ = writeln!(out, "removable: {o2} snapshots by O2, {o3} retains by O3 (moves at last use, not yet implemented)");
     out
 }
 
