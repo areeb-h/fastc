@@ -26,3 +26,5 @@ Keep dependencies offline unless fetching is authorized. Inspect examples
 before executing them; validate behavior, not only successful parsing.
 For each public capability change, update the embedded guide and relevant
 recipes, including rejection cases and resource evidence where applicable.
+
+On the selective-reference tooling branch, `fastc agent topics` lists guide sections and `fastc agent topic NAME` retrieves one. Fall back to `fastc agent` on older compilers.
