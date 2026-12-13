@@ -1,0 +1,10 @@
+import std.html.{text, render, fragment}
+
+fn main() {
+    assert render(text("<&>")) == "&lt;&amp;&gt;"
+    assert render(text("\"'")) == "&quot;&#39;"
+    assert render(text("é العربية")) == "é العربية"
+    assert render(fragment([text("a"), text("<b>")])) == "a&lt;b&gt;"
+    assert render(fragment([])) == ""
+    print("HTML H1 checks passed")
+}
