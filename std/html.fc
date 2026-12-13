@@ -82,3 +82,19 @@ export fn container(children: [Html], class: str = "", id: str = "") -> Html {
     body = render(fragment(children))
     Html(markup: "<div class=\"{c}\" id=\"{i}\">{body}</div>")
 }
+
+# Semantic layout primitives accept only already-safe fragments.
+export fn header(children: [Html]) -> Html = wrap("header", children)
+export fn footer(children: [Html]) -> Html = wrap("footer", children)
+export fn nav(children: [Html]) -> Html = wrap("nav", children)
+export fn aside(children: [Html]) -> Html = wrap("aside", children)
+export fn article(children: [Html]) -> Html = wrap("article", children)
+export fn span(value: str) -> Html = wrap("span", [text(value)])
+export fn list_item(children: [Html]) -> Html = wrap("li", children)
+export fn unordered_list(items: [[Html]]) -> Html {
+    mut children: [Html] = []
+    for item in items {
+        children.push(list_item(item))
+    }
+    wrap("ul", children)
+}
