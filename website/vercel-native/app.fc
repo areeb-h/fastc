@@ -1,3 +1,4 @@
+import std.html.{page, h1, p, render}
 import std.json.{encode, decode}
 
 type Input(method: str, path: str)
@@ -10,7 +11,7 @@ fn dispatch(r: Input) -> Output {
         return Output(status: 405, content_type: "text/plain", body: "Method not allowed")
     }
     if r.path == "/api/app" {
-        return Output(status: 200, content_type: "text/html; charset=utf-8", body: "<!doctype html><html lang=\"en\"><title>Fastc native</title><h1>Rendered by Fastc</h1><p>Native application running on Vercel.</p></html>")
+        return Output(status: 200, content_type: "text/html; charset=utf-8", body: render(page(title: "Fastc native", body: [h1("Rendered by Fastc"), p("Native application running on Vercel.")])))
     }
     Output(status: 404, content_type: "text/plain", body: "Not found")
 }
