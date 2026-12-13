@@ -1,0 +1,76 @@
+# std.json benchmark (bench/json/README.md): N orders from the k5 xorshift
+# stream, encoded REPEAT times (BENCH_MODE=encode) or decoded REPEAT times
+# from one encoding (BENCH_MODE=decode); BENCH_MODE=gen only builds them,
+# and BENCH_MODE=dump prints the encoding, which must equal the Rust and Go
+# programs' byte for byte.
+import std.json.{encode, decode}
+
+extern "stdlib.h" {
+    fn getenv(name: cstr) -> cstr?
+}
+
+type Item(sku: str, qty: int, price_cents: int)
+
+type Order(id: int, customer: str, email: str, paid: bool, note: str?, tags: [str], items: [Item], total: float)
+
+fn orders(n: int) -> [Order] {
+    mut s: u64 = 88172645463325252
+    mut out: [Order] = []
+    for i in 0..n {
+        s ^= s << 13
+        s ^= s >> 7
+        s ^= s << 17
+        r = (s >> 11).to(int)
+        mut tags: [str] = []
+        for k in 0..i % 3 {
+            tags.push("t{(r >> (8 * k)) % 5}")
+        }
+        mut items: [Item] = []
+        for k in 0..1 + i % 4 {
+            x = r >> (5 * k)
+            items.push(Item(sku: "SKU-{x % 100000}", qty: 1 + x % 9, price_cents: x % 100000))
+        }
+        customer = if i % 7 == 0 then "José \"VIP\" {i}" else "Customer {i}"
+        note: str? = if i % 3 == 0 then "leave at door\nring twice" else none
+        out.push(Order(id: i, customer: customer, email: "user{i}@example.com", paid: r % 2 == 0, note: note, tags: tags, items: items,
+            total: (i % 1000).to_float() + 0.25))
+    }
+    out
+}
+
+fn env(name: str, default: str) -> str {
+    if let raw = getenv(name) {
+        return raw.to_str() catch default
+    }
+    default
+}
+
+fn main() {
+    n = env("BENCH_N", "20000").to_int() catch 20000
+    repeat = env("BENCH_REPEAT", "10").to_int() catch 10
+    mode = env("BENCH_MODE", "encode")
+    all = orders(n)
+    if mode == "gen" {
+        print(all.count())
+    } else if mode == "dump" {
+        print(encode(all) catch panic("encode"))
+    } else if mode == "encode" {
+        mut bytes = 0
+        for _ in 0..repeat {
+            bytes += (encode(all) catch panic("encode")).byte_count()
+        }
+        print(bytes)
+    } else {
+        text = encode(all) catch panic("encode")
+        mut qty = 0
+        for _ in 0..repeat {
+            back: [Order] = decode(text) catch e => panic("decode: {e.message}")
+            for o in back {
+                for it in o.items {
+                    qty += it.qty
+                }
+            }
+        }
+        print(qty)
+    }
+}

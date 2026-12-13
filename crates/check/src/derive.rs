@@ -332,6 +332,25 @@ impl Writer<'_> {
     /// An object of `members`. With `omit_none`, each is a `str?`, and the
     /// empty ones are left out.
     fn members(&mut self, members: Vec<(String, Member)>, omit_none: bool) -> HExpr {
+        // Every member is always written: one string built in one buffer,
+        // its keys quoted here rather than on every call.
+        if !omit_none {
+            let mut pieces = Vec::new();
+            let mut lit = String::from("{");
+            for (i, (n, m)) in members.into_iter().enumerate() {
+                let (Member::Always(v) | Member::Maybe(v)) = m;
+                if i > 0 {
+                    lit.push(',');
+                }
+                lit.push_str(&json_quote(&n));
+                lit.push(':');
+                pieces.push(HPiece::Lit(std::mem::take(&mut lit)));
+                pieces.push(HPiece::Hole(v, None));
+            }
+            lit.push('}');
+            pieces.push(HPiece::Lit(lit));
+            return HExpr { kind: HExprKind::Interp(pieces), ty: Ty::Str };
+        }
         let value_ty = if omit_none { Ty::Opt(Box::new(Ty::Str)) } else { Ty::Str };
         let pair = Ty::Tuple(vec![Ty::Str, value_ty.clone()]);
         let items = members.into_iter().map(|(n, m)| {
@@ -492,6 +511,24 @@ impl Writer<'_> {
 enum Member {
     Always(HExpr),
     Maybe(HExpr),
+}
+
+/// `s` as a JSON string, as std.json's `quote` writes it.
+fn json_quote(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 32 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 fn text(s: &str) -> HExpr {

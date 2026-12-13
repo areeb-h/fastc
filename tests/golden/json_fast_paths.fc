@@ -1,0 +1,66 @@
+# std.json's fast paths read exactly what the general ones do: integers
+# read without copying their text (up to 18 digits; longer, `-0` and
+# fractions take the general path), strings without escapes, duplicate
+# keys searched in small objects and mapped in large ones, and records
+# written in one buffer with their keys quoted at compile time.
+import std.json.{encode, decode, JsonError}
+
+type Ints(a: int, b: int, c: int)
+type Floats(x: float, y: float, z: float)
+type Big(n: u64)
+type Text(s: str, t: str)
+type Wide(k01: int = 0, k02: int = 0, k03: int = 0, k04: int = 0, k05: int = 0, k06: int = 0, k07: int = 0, k08: int = 0, k09: int = 0,
+    k10: int = 0, k11: int = 0, k12: int = 0, k13: int = 0, k14: int = 0, k15: int = 0, k16: int = 0, k17: int = 0, k18: int = 0)
+type Renamed(first_name: str, n: int) json(rename: [first_name: "first \"name\""])
+
+fn ints(text: str) -> str {
+    v: Ints = decode(text) catch e => return "error at {e.at}: {e.message}"
+    "{v.a} {v.b} {v.c}"
+}
+
+fn floats(text: str) -> str {
+    v: Floats = decode(text) catch e => return "error at {e.at}: {e.message}"
+    "{v.x} {v.y} {v.z} {1.0 / v.x}"
+}
+
+fn big(text: str) -> str {
+    v: Big = decode(text) catch e => return "error at {e.at}: {e.message}"
+    "{v.n}"
+}
+
+fn texts(text: str) -> str {
+    v: Text = decode(text) catch e => return "error at {e.at}: {e.message}"
+    "{v.s.byte_count()} {v.s} | {v.t}"
+}
+
+fn wide(text: str) -> str {
+    v: Wide = decode(text) catch e => return "error at {e.at}: {e.message}"
+    "{v.k01} {v.k17} {v.k18}"
+}
+
+fn main() {
+    print(ints("""{"a":0,"b":-7,"c":999999999999999999}"""))
+    print(ints("""{"a":1234567890123456789,"b":-9223372036854775808,"c":9223372036854775807}"""))
+    print(ints("""{"a":9223372036854775808,"b":0,"c":0}"""))
+    print(ints("""{"a":1.0,"b":0,"c":0}"""))
+    print(ints("""{"a":1e3,"b":0,"c":0}"""))
+    print(ints("""{"a":-0,"b":0,"c":0}"""))
+    print(ints("""{"a":01,"b":0,"c":0}"""))
+    print(floats("""{"x":-0,"y":9007199254740993,"z":2}"""))
+    print(floats("""{"x":0,"y":-0.0,"z":1.5}"""))
+    print(big("""{"n":18446744073709551615}"""))
+    print(big("""{"n":42}"""))
+    print(big("""{"n":-1}"""))
+    print(texts("""{"s":"plain José","t":"tab\there \"quoted\" \u00e9"}"""))
+    print(texts("""{"s":"","t":"\\\\"}"""))
+    print(texts("{{\"s\":\"no end"))
+    print(texts("""{"s":"a","s":"b","t":""}"""))
+    print(wide("""{"k01":1,"k17":17,"k18":18}"""))
+    print(wide("""{"k01":1,"k02":2,"k03":3,"k04":4,"k05":5,"k06":6,"k07":7,"k08":8,"k09":9,"k10":10,"k11":11,"k12":12,"k13":13,"k14":14,"k15":15,"k16":16,"k17":17,"k18":18}"""))
+    print(wide("""{"k01":1,"k02":2,"k03":3,"k04":4,"k05":5,"k06":6,"k07":7,"k08":8,"k09":9,"k10":10,"k11":11,"k12":12,"k13":13,"k14":14,"k15":15,"k16":16,"k17":17,"k02":0}"""))
+    print(wide("""{"k01":1,"k02":2,"k03":3,"k04":4,"k05":5,"k06":6,"k07":7,"k08":8,"k09":9,"k10":10,"k11":11,"k12":12,"k13":13,"k14":14,"k15":15,"k16":16,"k02":0}"""))
+    print(encode(Renamed(first_name: "a\"b", n: 1)))
+    back: Renamed = decode("""{"first \"name\"":"x","n":2}""") catch e => Renamed(first_name: e.message, n: -1)
+    print(back.first_name, back.n)
+    print(encode(Ints(a: -1, b: 0, c: 9223372036854775807)))
+}

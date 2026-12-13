@@ -12,6 +12,13 @@ port=18080
 # core, then one whole core with oha on the other two. With more server
 # threads oha itself became the limit for every server.
 layouts=("1 thread|0|1|4-5" "1 core, 2 threads|0-1|2|2-5")
+# LAYOUTS overrides them for another machine, separated by `;`, and OUT
+# names the results file (results.md).
+if [[ -n "${LAYOUTS:-}" ]]; then IFS=';' read -r -a layouts <<< "$LAYOUTS"; fi
+endpoints=(${ENDPOINTS:-plaintext json typed orders db})
+# The order POSTed to /orders, and the total each server must answer.
+order='{"id":7,"customer":"ada","items":[{"sku":"SKU-1","qty":2,"price_cents":1250},{"sku":"SKU-2","qty":1,"price_cents":399},{"sku":"SKU-3","qty":5,"price_cents":75}],"note":null}'
+total='{"id":7,"items":3,"total_cents":3274}'
 
 cd "$here"
 mkdir -p build
@@ -51,6 +58,10 @@ check_answers() {
     [[ "$got" == "Hello, World!" ]] || { echo "$name /plaintext: $got" >&2; return 1; }
     got=$(curl -fs "http://127.0.0.1:$port/json" | tr -d ' ')
     [[ "$got" == '{"message":"Hello,World!"}' ]] || { echo "$name /json: $got" >&2; return 1; }
+    got=$(curl -fs "http://127.0.0.1:$port/typed" | tr -d ' ')
+    [[ "$got" == '{"message":"Hello,World!"}' ]] || { echo "$name /typed: $got" >&2; return 1; }
+    got=$(curl -fs -H 'content-type: application/json' --data-raw "$order" "http://127.0.0.1:$port/orders" | tr -d ' ')
+    [[ "$got" == "$total" ]] || { echo "$name /orders: $got" >&2; return 1; }
     got=$(curl -fs "http://127.0.0.1:$port/db?id=42" | tr -d ' ')
     [[ "$got" == "$expected_db" ]] || { echo "$name /db: $got, expected $expected_db" >&2; return 1; }
 }
@@ -61,13 +72,14 @@ measure() { # endpoint oha-cpus -> "rps p50 p99 failures"
     case "$1" in
         # Dots are literal in oha's URL patterns; `?` still needs escaping.
         db) url="http://127.0.0.1:$port/db\\?id=[1-9][0-9]{0,3}" ; extra=(--rand-regex-url) ;;
+        orders) url="http://127.0.0.1:$port/orders" ; extra=(-m POST -T application/json -d "$order") ;;
         *) url="http://127.0.0.1:$port/$1" ; extra=() ;;
     esac
     taskset -c "$2" oha --no-tui -z 2s -c "$conns" "${extra[@]}" "$url" >/dev/null
     taskset -c "$2" oha --no-tui --output-format json -w -z "${secs}s" -c "$conns" "${extra[@]}" "$url" | python3 summarize.py
 }
 
-out="$here/results.md"
+out="$here/${OUT:-results.md}"
 {
     echo "# HTTP benchmark results"
     echo
@@ -85,7 +97,7 @@ out="$here/results.md"
 
 for layout in "${layouts[@]}"; do
     IFS='|' read -r label cpus n load <<< "$layout"
-    for endpoint in plaintext json db; do
+    for endpoint in "${endpoints[@]}"; do
         for name in fastc fiber axum; do
             start "$name" "$cpus" "$n"
             check_answers "$name"

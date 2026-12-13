@@ -1,0 +1,23 @@
+0 -7 999999999999999999
+1234567890123456789 -9223372036854775808 9223372036854775807
+error at 5: 9223372036854775808 is out of range
+error at 5: expected an integer, found 1.0
+error at 5: expected an integer, found 1e3
+0 0 0
+error at 5: malformed number
+-0.0 9007199254740992.0 2.0 -inf
+0.0 -0.0 1.5 inf
+18446744073709551615
+42
+error at 5: expected an integer from 0, found -1
+11 plain José | tab	here "quoted" é
+0  | \\
+error at 5: the string isn't closed
+error at 9: `s` appears twice
+1 17 18
+1 17 18
+error at 145: `k02` appears twice
+error at 136: `k02` appears twice
+{"first \"name\"":"a\"b","n":1}
+x 2
+{"a":-1,"b":0,"c":9223372036854775807}

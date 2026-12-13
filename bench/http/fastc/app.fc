@@ -1,11 +1,28 @@
-# The benchmark app: /plaintext, /json and /db?id=N (one row of `world`).
+# The benchmark app: /plaintext, /json, /db?id=N (one row of `world`),
+# /typed (/json's message written by std.json) and POST /orders (a JSON
+# order read by std.json, its total written by std.json).
 # Run from the database's folder; PORT overrides 8080, WORKERS sets the
 # worker processes (default 1; 0 for one per core).
 import std.http.{Request, Response, text, json, serve_workers}
+import std.json.{JsonError}
 import std.sqlite.{Db, Value, open, query}
 
 extern "stdlib.h" {
     fn getenv(name: cstr) -> cstr?
+}
+
+type Message(message: str)
+
+type Item(sku: str, qty: int, price_cents: int)
+type Order(id: int, customer: str, items: [Item], note: str?)
+type Total(id: int, items: int, total_cents: int)
+
+fn order(r: Request) -> Response {
+    if r.method != "POST" {
+        return text(405, "POST an order")
+    }
+    o: Order = json(r) catch e => return text(400, "at {e.at}: {e.message}")
+    json(200, Total(id: o.id, items: o.items.count(), total_cents: o.items.map(it.qty * it.price_cents).sum()))
 }
 
 fn row(db: Db, query_text: str) -> Response {
@@ -29,6 +46,8 @@ fn app(db: Db, r: Request) -> Response = match r.path {
     "/plaintext" => text(200, "Hello, World!")
     "/json" => json(200, "{{\"message\":\"Hello, World!\"}}")
     "/db" => row(db, r.query)
+    "/typed" => json(200, Message(message: "Hello, World!"))
+    "/orders" => order(r)
     _ => text(404, "not found")
 }
 

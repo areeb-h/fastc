@@ -3,6 +3,7 @@ package main
 
 import (
 	"database/sql"
+	"encoding/json"
 	"os"
 	"runtime"
 	"strconv"
@@ -13,6 +14,25 @@ import (
 
 type message struct {
 	Message string `json:"message"`
+}
+
+type item struct {
+	Sku        string `json:"sku"`
+	Qty        int    `json:"qty"`
+	PriceCents int    `json:"price_cents"`
+}
+
+type order struct {
+	ID       int     `json:"id"`
+	Customer string  `json:"customer"`
+	Items    []item  `json:"items"`
+	Note     *string `json:"note"`
+}
+
+type total struct {
+	ID         int `json:"id"`
+	Items      int `json:"items"`
+	TotalCents int `json:"total_cents"`
 }
 
 type world struct {
@@ -38,6 +58,20 @@ func main() {
 	})
 	app.Get("/json", func(c fiber.Ctx) error {
 		return c.JSON(message{Message: "Hello, World!"})
+	})
+	app.Get("/typed", func(c fiber.Ctx) error {
+		return c.JSON(message{Message: "Hello, World!"})
+	})
+	app.Post("/orders", func(c fiber.Ctx) error {
+		var o order
+		if err := json.Unmarshal(c.Body(), &o); err != nil {
+			return c.Status(400).SendString(err.Error())
+		}
+		t := total{ID: o.ID, Items: len(o.Items)}
+		for _, it := range o.Items {
+			t.TotalCents += it.Qty * it.PriceCents
+		}
+		return c.JSON(t)
 	})
 	app.Get("/db", func(c fiber.Ctx) error {
 		id, err := strconv.Atoi(c.Query("id"))

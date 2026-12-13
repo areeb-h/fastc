@@ -16,7 +16,9 @@ type Node(at: int, value: Json)
 
 # `Form`, `Field` and `Absent` are an HTML form's fields (`decode_form`):
 # text the type reads as it needs, and a field the form didn't send.
-type Json = Null | Truth(yes: bool) | Number(text: str) | Text(s: str) | List(items: [Node]) | Object(fields: [(str, Node)])
+# `Whole` is a number written without a fraction or exponent that fits
+# an `int`, read once; `Number` is any other.
+type Json = Null | Truth(yes: bool) | Whole(v: int) | Number(text: str) | Text(s: str) | List(items: [Node]) | Object(fields: [(str, Node)])
     | Form(fields: [(str, Node)]) | Field(name: str, text: str) | Absent(name: str)
 
 # `value` as compact JSON text: records are objects keyed by field name,
@@ -199,6 +201,9 @@ fn value(s: str, at: int, depth: int) -> (Node, int) fails JsonError {
     }
     if c == 45 or (c >= 48 and c <= 57) {
         end = number(s, at)?
+        if let v = whole(s, at, end) {
+            return (Node(at: at, value: Whole(v: v)), end)
+        }
         return (Node(at: at, value: Number(text: s[at..end])), end)
     }
     for (word, v) in [("true", Truth(yes: true)), ("false", Truth(yes: false)), ("null", Null)] {
@@ -221,10 +226,22 @@ fn object(s: str, at: int, depth: int) -> (Node, int) fails JsonError {
             fail JsonError(at: i, message: "expected a key")
         }
         (key, after) = string(s, i)?
-        if seen.contains(key) {
-            fail JsonError(at: i, message: "`{key}` appears twice")
+        # Small objects are searched; from 16 keys on, a map is kept.
+        if fields.count() < 16 {
+            if fields.any(f => f.0 == key) {
+                fail JsonError(at: i, message: "`{key}` appears twice")
+            }
+        } else {
+            if seen.count() == 0 {
+                for f in fields {
+                    seen[f.0] = true
+                }
+            }
+            if seen.contains(key) {
+                fail JsonError(at: i, message: "`{key}` appears twice")
+            }
+            seen[key] = true
         }
-        seen[key] = true
         colon = space(s, after)
         if colon >= s.byte_count() or s.byte_at(colon).to(int) != 58 {
             fail JsonError(at: colon, message: "expected `:`")
@@ -296,6 +313,31 @@ fn number(s: str, at: int) -> int fails JsonError {
     i
 }
 
+# The integer `s[at..end]` writes, read without copying it, or none when
+# it has a fraction or exponent or doesn't fit an `int`.
+fn whole(s: str, at: int, end: int) -> int? {
+    negative = s.byte_at(at).to(int) == 45
+    mut i = if negative then at + 1 else at
+    # 18 digits always fit; longer numbers take the general path.
+    if end - i > 18 {
+        return none
+    }
+    mut v = 0
+    while i < end {
+        d = s.byte_at(i).to(int) - 48
+        if d < 0 or d > 9 {
+            return none
+        }
+        v = v * 10 + d
+        i += 1
+    }
+    # `-0` keeps its sign as a float: the general path reads it.
+    if negative and v == 0 {
+        return none
+    }
+    if negative then -v else v
+}
+
 fn digits(s: str, at: int) -> int {
     mut i = at
     while i < s.byte_count() and s.byte_at(i).to(int) >= 48 and s.byte_at(i).to(int) <= 57 {
@@ -307,9 +349,21 @@ fn digits(s: str, at: int) -> int {
 # The string starting with the quote at `at`, unescaped, and the offset
 # after its closing quote.
 fn string(s: str, at: int) -> (str, int) fails JsonError {
-    mut out: [byte] = []
+    # Without escapes the string is its own text: one copy, and valid
+    # UTF-8 already, since `s` is and it is cut at ASCII quotes.
     mut i = at + 1
-    mut run = i
+    while i < s.byte_count() {
+        c = s.byte_at(i).to(int)
+        if c == 34 {
+            return (s[at + 1..i], i + 1)
+        }
+        if c == 92 or c < 32 {
+            break
+        }
+        i += 1
+    }
+    mut out: [byte] = []
+    mut run = at + 1
     while i < s.byte_count() {
         c = s.byte_at(i).to(int)
         if c == 34 {
@@ -431,9 +485,21 @@ builtin fn float_json(v: float) -> str fails JsonError {
 }
 
 builtin fn quote(s: str) -> str {
+    # Most text needs no escape: copied once, in one buffer.
+    mut first = 0
+    while first < s.byte_count() {
+        c = s.byte_at(first).to(int)
+        if c == 34 or c == 92 or c < 32 {
+            break
+        }
+        first += 1
+    }
+    if first == s.byte_count() {
+        return "\"{s}\""
+    }
     mut out = "\""
     mut run = 0
-    for i in 0..s.byte_count() {
+    for i in first..s.byte_count() {
         c = s.byte_at(i).to(int)
         if c == 34 or c == 92 or c < 32 {
             out.push(s[run..i])
@@ -603,6 +669,12 @@ builtin fn shown_keys(keys: [(str, bool)]) -> [str] = keys.filter(it.1).map(it.0
 # Pieces `from_node` is written with.
 
 builtin fn node_int(n: Node) -> int fails JsonError {
+    match n.value {
+        Whole(v) => {
+            return v
+        }
+        _ => {}
+    }
     text = node_number(n, "an integer")?
     if text.contains(".") or text.contains("e") or text.contains("E") {
         fail bad(n, "expected an integer, found {text}")
@@ -632,6 +704,15 @@ builtin fn node_u32(n: Node) -> u32 fails JsonError = node_ranged(n, 0, 42949672
 
 # Above `int`'s range, so read digit by digit.
 builtin fn node_u64(n: Node) -> u64 fails JsonError {
+    match n.value {
+        Whole(v) => {
+            if v < 0 {
+                fail bad(n, "expected an integer from 0, found {v}")
+            }
+            return v.to(u64)
+        }
+        _ => {}
+    }
     text = node_number(n, "an integer")?
     if text.starts_with("-") or text.contains(".") or text.contains("e") or text.contains("E") {
         fail bad(n, "expected an integer from 0, found {text}")
@@ -666,6 +747,13 @@ fn node_number(n: Node, what: str) -> str fails JsonError {
 }
 
 builtin fn node_float(n: Node) -> float fails JsonError {
+    # An int converts to the nearest float, as reading its text would.
+    match n.value {
+        Whole(v) => {
+            return v.to_float()
+        }
+        _ => {}
+    }
     text = node_number(n, "a number")?
     text.to_float() catch fail bad(n, "{text} is out of range")
 }

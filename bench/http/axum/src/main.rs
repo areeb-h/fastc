@@ -1,10 +1,39 @@
-//! The benchmark app in axum: /plaintext, /json and /db?id=N.
+//! The benchmark app in axum: /plaintext, /json, /db?id=N, /typed and POST /orders.
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use axum::{extract::Query, http::StatusCode, response::IntoResponse, routing::get, Json, Router};
+use axum::{extract::Query, http::StatusCode, response::IntoResponse, routing::{get, post}, Json, Router};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+
+#[derive(Deserialize)]
+struct Item {
+    #[allow(dead_code)]
+    sku: String,
+    qty: i64,
+    price_cents: i64,
+}
+
+#[derive(Deserialize)]
+struct Order {
+    id: i64,
+    #[allow(dead_code)]
+    customer: String,
+    items: Vec<Item>,
+    #[allow(dead_code)]
+    note: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Total {
+    id: i64,
+    items: usize,
+    total_cents: i64,
+}
+
+async fn orders(Json(o): Json<Order>) -> Json<Total> {
+    Json(Total { id: o.id, items: o.items.len(), total_cents: o.items.iter().map(|it| it.qty * it.price_cents).sum() })
+}
 
 #[derive(Serialize)]
 struct Message {
@@ -62,7 +91,9 @@ fn main() {
             let app = Router::new()
                 .route("/plaintext", get(plaintext))
                 .route("/json", get(json))
-                .route("/db", get(db));
+                .route("/db", get(db))
+                .route("/typed", get(json))
+                .route("/orders", post(orders));
             let listener = tokio::net::TcpListener::bind(format!("127.0.0.1:{port}")).await.expect("bind");
             axum::serve(listener, app).await.expect("serve");
         });
