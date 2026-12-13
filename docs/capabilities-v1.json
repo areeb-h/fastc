@@ -44,7 +44,7 @@
       "status": "supported"
     },
     "agent": {
-      "args": [],
+      "args": ["--json (experimental, fastc.agent.v1)"],
       "status": "supported"
     },
     "doctor": {
