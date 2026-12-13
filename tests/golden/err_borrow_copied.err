@@ -1,0 +1,4 @@
+error: a value of type `int` is copied, so there is nothing to borrow
+error: a value of type `Point` is copied, so there is nothing to borrow
+error: a value of type `bool` is copied, so there is nothing to borrow
+help: remove `borrow`

@@ -522,6 +522,13 @@ Reuse in place (ADR 0067 O4, `fastc examples reuse`):
 - Not reused: a parameter, strings, records or nested arrays, a different element type, a source that occurs again in the statement (`xs = xs.map(x => x + xs[0])`), a binding a loop or pattern defines, or a use that isn't the last. Chains ending in an array (`xs = xs.filter(p).map(f)`) aren't reused yet.
 - The report shows a `reuse` operation (`"kind":"reuse"` in `--json`), the array built only when the source is shared, and a rejected candidate's array as `a new array, not reused: …`. `--facts` lists each candidate as `reused` or `not reused` with the reason. Run with `FASTC_OWNERSHIP_REUSE=0` to build every new array; the report marks those O4 removes `[removable: O4]`. `--debug` builds check no loop is reading the array without a snapshot when it's reused; a failure there is a compiler bug.
 
+Borrowed parameters (ADR 0067 O2b, experimental, `fastc examples borrow`):
+- `fn total(items: borrow [Expense], category: borrow str) -> int` asks the checker to prove the function only reads the parameter, which the compiler already infers. `borrow` changes no meaning and no generated C: removing it from a program that compiles changes nothing. There are no lifetimes; a value that must outlive the call is retained, as without `borrow`.
+- `borrow` is a keyword only starting a parameter's type with a type after it; `borrow` stays an ordinary name elsewhere. It goes on a function's or a type module's function's parameter, generic or not.
+- Refused when the function may return it or part of it (including a value built by a built-in from it, such as `xs.map(f)`, `xs.join(s)` or an element), raise it, capture it in a returned function, pass it to C or to a function that keeps it, change storage it may share (`mut ys = xs` then `ys.push(…)`), or call C at all (C may release what it depends on). The error is at `borrow` and names the line: `` `xs` may be part of the result returned at line 16, so the caller's value outlives the call through it ``. A generic function is checked in each copy the program uses, so `borrow T` may pass for `int` and be refused for `str`.
+- Refused positions: a record field, a function type (`fn(borrow T)`), a C parameter, an interface's function, and a type that is copied (`borrow int`, a record of scalars).
+- `fastc symbols --json` gives each parameter `"borrow": true|false`; `fastc explain resources` and `--facts` print `param xs: read (borrow)`, and `--json` adds `"borrow"` to each parameter.
+
 ## Built-in API discovery (experimental)
 Use `fastc docs map --json` for method names and `fastc docs map --json --signatures` for concrete signatures on a `{str: int}` map. The latter derives types from the checker's shared map signature resolver and has checker regression fixtures. Other receivers have partial signature coverage.
 
@@ -551,4 +558,4 @@ Check each edited entry point with `fastc check FILE --json-v1` before running
 its tests. Do not fetch dependencies or execute side-effecting programs without
 permission. For memory-sensitive code compare resource reports with canonical
 lowering; O2 removes proven-safe array snapshots, O3 proven-safe retains at a last use, RI1 the temporary arrays of proven-safe pipelines ending in a reduction, and O4 the new array of a `map` or `filter` that replaces a dead, unshared array, not arbitrary allocations.
-Explicit borrow annotations, regions and manual blocks remain future work.
+`borrow` parameters are experimental (ADR 0067 O2b); regions and manual blocks remain future work.

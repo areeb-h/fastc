@@ -25,7 +25,8 @@ fn fields<'a>(items: impl Iterator<Item = (&'a str, &'a Ty)>) -> String {
 
 fn projection(p: &HProgram, include_locals: bool, tests: &str) -> String {
     let functions = p.fns.iter().filter(|f| f.instance == 0 && !fastc_syntax::testing::is_test_function(&f.name) && !fastc_syntax::defaults::is_default_function(&f.name)).map(|f| {
-        let params = fields(f.params.iter().map(|&i| (f.locals[i].name.as_str(), &f.locals[i].ty)));
+        let params = f.params.iter().map(|&i| format!("{{\"name\":{},\"type\":{},\"borrow\":{}}}",
+            quote(&f.locals[i].name), quote(&f.locals[i].ty.name()), f.locals[i].borrow.is_some())).collect::<Vec<_>>().join(",");
         let errors = f.errs.as_ref().map_or_else(|| "null".into(), |es| format!("[{}]", es.iter().map(|e| quote(&e.name())).collect::<Vec<_>>().join(",")));
         let locals = if include_locals {
             let entries = f.locals.iter().enumerate().map(|(id, l)| {
@@ -112,7 +113,7 @@ fn symbols_project_checked_types() {
     let p = super::check_parsed(&sf, fastc_syntax::parser::parse_module(src)).unwrap_or_else(|_| panic!("fixture must check"));
     let out = projection(&p, false, "");
     assert!(out.contains("\"name\":\"twice\""));
-    assert!(out.contains("\"parameters\":[{\"name\":\"x\",\"type\":\"int\"}]"));
+    assert!(out.contains("\"parameters\":[{\"name\":\"x\",\"type\":\"int\",\"borrow\":false}]"));
     assert!(out.contains("\"name\":\"Expense\""));
     assert!(out.contains("\"name\":\"amount\",\"type\":\"int\""));
 }

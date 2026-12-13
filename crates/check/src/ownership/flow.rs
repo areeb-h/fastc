@@ -33,18 +33,20 @@ pub(super) struct Flow<'a> {
     line: usize,
     pub edges: Vec<(usize, Dest)>,
     pub sinks: Vec<Sink>,
-    /// Per flow node.
-    pub mutated: Vec<bool>,
+    /// Per flow node: the first line that changes it.
+    pub mutated: Vec<Option<usize>>,
     pub unknown_calls: bool,
     /// A callee that may invalidate what it's given.
     pub invalidating_call: bool,
+    /// The line of the first call that may invalidate.
+    pub invalidated_at: Option<usize>,
 }
 
 impl<'a> Flow<'a> {
     pub fn new(prog: &'a HProgram, f: &HFn, summaries: &'a super::Summaries) -> Self {
         Self {
             prog, summaries, line: f.line, edges: Vec::new(), sinks: Vec::new(),
-            mutated: vec![false; f.locals.len()], unknown_calls: false, invalidating_call: false,
+            mutated: vec![None; f.locals.len()], unknown_calls: false, invalidating_call: false, invalidated_at: None,
         }
     }
 
@@ -55,7 +57,7 @@ impl<'a> Flow<'a> {
     /// A junction: what flows into it flows on to each of `to`.
     fn junction(&mut self, to: &[Dest]) -> Dest {
         let node = self.mutated.len();
-        self.mutated.push(false);
+        self.mutated.push(None);
         for &d in to {
             self.edge(node, d);
         }
@@ -69,6 +71,7 @@ impl<'a> Flow<'a> {
 
     fn unknown(&mut self, how: Escape) -> Dest {
         self.unknown_calls = true;
+        self.invalidated_at.get_or_insert(self.line);
         self.sink(how, true, true)
     }
 
@@ -137,7 +140,7 @@ impl<'a> Flow<'a> {
 
     /// A change to the place's local, and its index expressions.
     fn place(&mut self, p: &Place) {
-        self.mutated[p.local] = true;
+        self.mutated[p.local].get_or_insert(self.line);
         for step in &p.path {
             if let Step::Index { index, .. } | Step::Key(index) = step {
                 self.value(index, Dest::None);
@@ -355,6 +358,7 @@ impl<'a> Flow<'a> {
         let summary = self.summaries.params.get(g).cloned().unwrap_or_default();
         if self.summaries.invalidates.get(g).copied().unwrap_or(true) {
             self.invalidating_call = true;
+            self.invalidated_at.get_or_insert(self.line);
         }
         for (i, a) in args.iter().enumerate() {
             if let HExprKind::Lambda(l) = &a.kind {

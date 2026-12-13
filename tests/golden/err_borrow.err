@@ -1,0 +1,12 @@
+error: `xs` may be part of the result returned at line 16, so the caller's value outlives the call through it
+error: `name` may be part of the error raised at line 20, so the caller's value outlives the call through it
+error: `xs` may be part of the result returned at line 24
+error: `name` may be part of the result returned at line 30
+error: `xs` may be part of the result returned at line 34
+error: `name` is passed at line 42 to `length`, which keeps it
+error: `s` is passed to C at line 46, which may keep it
+error: `xs`, or storage it may share, is changed at line 51, so it isn't only read
+error: the call at line 57 may release or replace what `xs` depends on: it reaches C, a function value, or a function that may
+error: `x` may be part of the result returned at line 62
+help: remove `borrow`, or change the function so it only reads `xs`
+help: remove `borrow`, or change the function so it only reads `name`

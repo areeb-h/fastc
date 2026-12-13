@@ -95,7 +95,7 @@ fn the_json_report_is_versioned_and_marks_what_later_slices_remove() {
     assert_eq!(json.matches("\"kind\":\"move\"").count(), 1, "{json}");
     assert_eq!(json.matches("\"kind\":\"retain\"").count(), 1, "{json}");
     assert_eq!(json.matches("\"kind\":\"release\"").count(), 4, "{json}");
-    assert!(json.contains("{\"name\":\"xs\",\"mode\":\"read\",\"mutated\":false,\"invalidated\":false}"), "{json}");
+    assert!(json.contains("{\"name\":\"xs\",\"mode\":\"read\",\"mutated\":false,\"invalidated\":false,\"borrow\":false}"), "{json}");
 }
 
 

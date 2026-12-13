@@ -1,0 +1,7 @@
+error: a field can't be borrowed: a record holds its fields
+help: remove `borrow`; write it on a function's parameter to check the function only reads it
+error: C's parameters can't be borrowed: C only reads one during the call unless it's `mut` or `out`
+error: a function type's parameters can't be borrowed
+help: remove `borrow`; write it on the parameters of the function you pass, where it's checked
+error: an interface's functions have no bodies to check `borrow` against
+help: remove `borrow`; write it on each type's function instead

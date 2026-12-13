@@ -171,6 +171,18 @@ impl Ty {
             _ => false,
         }
     }
+    /// Names a type parameter anywhere inside: `T`, `[T]`, `Page[T]`.
+    pub fn mentions_type_param(&self) -> bool {
+        match self {
+            Ty::Param(_) => true,
+            Ty::Array(t) | Ty::Opt(t) => t.mentions_type_param(),
+            Ty::Map(k, v) => k.mentions_type_param() || v.mentions_type_param(),
+            Ty::Errs(ts) | Ty::Tuple(ts) => ts.iter().any(Ty::mentions_type_param),
+            Ty::Fn(ps, r) => ps.iter().any(Ty::mentions_type_param) || r.mentions_type_param(),
+            Ty::Record(r) | Ty::Sum(r) => r.args.iter().any(Ty::mentions_type_param),
+            _ => false,
+        }
+    }
     /// A function type whose arguments are specialized at each call (ADR
     /// 0007). A failing one is passed as a value instead, so a `?` in a
     /// lambda passed to it leaves the lambda, not the function called.
@@ -279,6 +291,9 @@ pub struct Local {
     pub ty: Ty,
     pub kind: LocalKind,
     pub mutable: bool,
+    /// A parameter written `name: borrow T` (ADR 0067 O2b): where, so the
+    /// check can name it.
+    pub borrow: Option<FnSite>,
 }
 
 #[derive(Clone, Debug)]

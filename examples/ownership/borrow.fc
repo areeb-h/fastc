@@ -1,0 +1,33 @@
+# Borrowed parameters (ADR 0067, O2b; experimental). The compiler already
+# passes a parameter without a retain when the function only reads it.
+# Writing `borrow` asks it to prove that, and keeps the proof as the code
+# changes: it changes neither the output nor the generated C.
+type Expense(category: str, amount: int)
+
+fn total(items: borrow [Expense], category: borrow str) -> int {
+    mut sum = 0
+    for e in items {
+        if e.category == category {
+            sum += e.amount
+        }
+    }
+    return sum
+}
+
+# Refused: the result may share `items`, so the caller's value outlives
+# the call through it.
+#
+#     fn first_of(items: borrow [Expense]) -> Expense {
+#         return items[0]
+#     }
+#
+# error: `items` may be part of the result returned at line 21, so the
+# caller's value outlives the call through it
+fn main() {
+    items = [
+        Expense(category: "food", amount: 12),
+        Expense(category: "rent", amount: 900),
+        Expense(category: "food", amount: 8)
+    ]
+    print(total(items, "food"), total(items, "rent"))
+}

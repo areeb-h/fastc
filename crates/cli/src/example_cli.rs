@@ -8,6 +8,7 @@ const EXAMPLES: &[(&str, &str)] = &[
     ("moves", include_str!("../../../examples/ownership/moves.fc")),
     ("chains", include_str!("../../../examples/ownership/chains.fc")),
     ("reuse", include_str!("../../../examples/ownership/reuse.fc")),
+    ("borrow", include_str!("../../../examples/ownership/borrow.fc")),
     ("validation", include_str!("../../../examples/errors/validation.fc")),
     ("tests", include_str!("../../../examples/testing/prices.fc")),
     ("request-line", include_str!("../../../examples/text/request_line.fc")),

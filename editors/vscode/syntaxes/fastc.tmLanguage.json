@@ -125,6 +125,13 @@
           }
         },
         {
+          "comment": "`borrow` (ADR 0067 O2b) is a keyword only starting a parameter's type, with a type after it; it is a name elsewhere.",
+          "match": "(?<=[(,]|^)\\s*[a-z_][A-Za-z0-9_]*\\s*:\\s*(borrow)(?=\\s+(?:[A-Za-z_\\[{(]))",
+          "captures": {
+            "1": { "name": "storage.modifier.fastc" }
+          }
+        },
+        {
           "comment": "Tests (ADR 0052): `test` and `panics` are keywords only in a test declaration.",
           "match": "^(test)\\s+(?=\")|(?<=\")\\s+(panics)\\s+(?=\")",
           "captures": {

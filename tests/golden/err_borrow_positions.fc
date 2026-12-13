@@ -1,0 +1,19 @@
+# ADR 0067 O2b: `borrow` belongs on a function's parameter, where the
+# function's body can be checked; it is refused everywhere else.
+extern "string.h" {
+    fn strlen(s: borrow cstr) -> size_t
+}
+
+type Pair(names: borrow [str])
+
+fn apply(f: fn(borrow [int]) -> int) -> int {
+    return f([1])
+}
+
+fn main() {
+    print(apply(xs => xs.count()))
+}
+
+interface Sized {
+    fn size(self, xs: borrow [int]) -> int
+}

@@ -243,6 +243,9 @@ pub struct Param {
     /// `name: T = value` (ADR 0055): evaluated by the hidden function
     /// `default_function(owner, nth, index)` when the argument is left out.
     pub default: Option<Expr>,
+    /// `name: borrow T` (ADR 0067 O2b): the word's span. The checker
+    /// proves the function only reads the parameter.
+    pub borrow: Option<Span>,
 }
 
 #[derive(Clone, Debug)]

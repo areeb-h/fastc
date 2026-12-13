@@ -246,6 +246,13 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
                         diagnostic: Diagnostic::new(r.site.span, r.message).help(r.help),
                     }).collect());
                 }
+                let refused = ownership::borrow_refusals(&program);
+                if !refused.is_empty() {
+                    return Err(refused.into_iter().map(|r| ModuleDiagnostic {
+                        module: r.site.module,
+                        diagnostic: Diagnostic::new(r.site.span, r.message).help(r.help),
+                    }).collect());
+                }
                 let mut sync = vec![false; program.fns.len()];
                 for (i, (_, f)) in declarations.iter().enumerate() { sync[i] = f.synchronous; }
                 if !sync.iter().any(|&contract| contract) { return Ok(program); }

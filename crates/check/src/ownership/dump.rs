@@ -195,7 +195,8 @@ pub fn facts(prog: &HProgram, facts: &Facts, include: &dyn Fn(usize) -> bool) ->
                 continue;
             }
             let e = ff.bindings.iter().find(|b| b.local == p).map_or(&[][..], |b| &b.escapes);
-            let _ = writeln!(out, "  param {}: {}", f.locals[p].name, param(s, e));
+            let borrow = if f.locals[p].borrow.is_some() { " (borrow)" } else { "" };
+            let _ = writeln!(out, "  param {}: {}{borrow}", f.locals[p].name, param(s, e));
         }
         for b in &ff.bindings {
             let _ = writeln!(out, "{}", binding(f, ff, b));

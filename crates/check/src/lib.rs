@@ -238,6 +238,10 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         if let Err(refused) = defunc::run(&mut program) {
             return Err(refused.into_iter().map(|r| Diagnostic::new(r.site.span, r.message).help(r.help)).collect());
         }
+        let refused = ownership::borrow_refusals(&program);
+        if !refused.is_empty() {
+            return Err(refused.into_iter().map(|r| Diagnostic::new(r.site.span, r.message).help(r.help)).collect());
+        }
         let mut sync = vec![false; program.fns.len()];
         for (i, f) in prog.fns.iter().enumerate() { sync[i] = f.synchronous; }
         if !sync.iter().any(|&contract| contract) { return Ok(program); }
@@ -628,7 +632,14 @@ impl<'a> Checker<'a> {
         let fails = self.sigs[index].errs.is_some();
         let mut cx = FnCx { locals: Vec::new(), scopes: vec![Vec::new()], index, ret: ret.clone(), loops: 0, lambdas: Vec::new(), lambda_errs: Vec::new(), hoisted: Vec::new() };
         let mut params = Vec::new();
+        let mut borrowed = Vec::new();
         for (p, (_, ty)) in f.params.iter().zip(self.sigs[index].params.clone()) {
+            if let Some(span) = p.borrow {
+                if !ty.needs_drop() && !ty.mentions_type_param() {
+                    self.err(span, format!("a value of type `{}` is copied, so there is nothing to borrow", ty.name()), "remove `borrow`");
+                }
+                borrowed.push((params.len(), FnSite { span, module: self.current_module }));
+            }
             let id = self.declare(&mut cx, &p.name, p.span, ty, LocalKind::Param, false);
             params.push(id);
         }
@@ -679,7 +690,10 @@ impl<'a> Checker<'a> {
             }
         };
         self.pop_scope(&mut cx);
-        let locals = cx.locals.into_iter().map(|l| Local { name: l.name, ty: l.ty, kind: l.kind, mutable: l.mutable }).collect();
+        let mut locals: Vec<Local> = cx.locals.into_iter().map(|l| Local { name: l.name, ty: l.ty, kind: l.kind, mutable: l.mutable, borrow: None }).collect();
+        for (nth, site) in borrowed {
+            locals[params[nth]].borrow = Some(site);
+        }
         let errs = self.sigs[index].errs.clone();
         HFn { name: f.name.clone(), instance: 0, params, ret, errs, locals, body, line: self.line(f.span) }
     }

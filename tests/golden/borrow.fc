@@ -1,0 +1,82 @@
+# ADR 0067 O2b: `borrow` parameters the checker proves are only read.
+# Removing every `borrow` changes neither the output nor the C.
+extern "stdio.h" {
+    type File = ptr FILE drop fclose
+    fn tmpfile() -> File?
+}
+
+type Expense(category: str, amount: int)
+
+type Cell = Num(v: int) | Text(s: str)
+
+type Note(borrow: str)
+
+fn total(xs: borrow [int]) -> int {
+    mut sum = 0
+    for x in xs {
+        sum += x
+    }
+    return sum
+}
+
+fn summary(xs: borrow [int]) -> int {
+    return total(xs) * 10 + xs.count()
+}
+
+fn greet(name: borrow str) -> str {
+    return "hi {name}"
+}
+
+fn lookup(m: borrow {str: int}, key: borrow str) -> int {
+    return m.get(key) catch 0
+}
+
+fn amount(e: borrow Expense) -> int {
+    return e.amount
+}
+
+fn width(c: borrow Cell) -> int {
+    return match c {
+        Num(v) => v
+        Text(s) => s.count()
+    }
+}
+
+fn present(n: borrow str?) -> bool {
+    if let s = n {
+        return s.count() > 0
+    }
+    return false
+}
+
+fn opened(f: borrow File) -> bool {
+    print(f)
+    return true
+}
+
+fn largest[T: Ordered](xs: borrow [T], start: T) -> T {
+    mut best = start
+    for x in xs {
+        if x > best {
+            best = x
+        }
+    }
+    return best
+}
+
+fn borrow(borrow: int) -> int {
+    return borrow + 1
+}
+
+fn main() {
+    xs = [1, 2, 3].repeat(2)
+    print(total(xs), summary(xs), xs)
+    print(greet("ada"), lookup({"a": 1, "b": 2}, "b"), lookup({"a": 1}, "z"))
+    print(amount(Expense(category: "food", amount: 12)), width(Num(4)), width(Text("abc")))
+    print(present("x"), present(none))
+    f = tmpfile() catch panic("no temporary file")
+    print(opened(f))
+    print(largest(xs, 0), largest([4, 9, 2], 0))
+    note = Note(borrow: "kept")
+    print(borrow(borrow(1)), note.borrow)
+}

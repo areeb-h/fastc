@@ -14,8 +14,9 @@
   implemented"). RI1 accepted 2026-12-13 as proposed (see "RI1 as
   accepted"), and implemented 2026-12-14 (see "RI1 as implemented").
   O4 accepted 2026-12-14 as proposed (see "O4 as accepted"), and
-  implemented the same day (see "O4 as implemented"). O2b proposed
-  2026-12-14 (see "O2b as proposed"), not accepted.
+  implemented the same day (see "O4 as implemented"). O2b accepted
+  2026-12-14 as proposed (see "O2b as accepted"), and implemented the
+  same day (see "O2b as implemented").
 - **Date:** 2026-12-13
 - **Builds on:** ADRs 0035–0037 (ownership in research continuations:
   final reads, live bits, borrowed inputs and owned results), ADR 0008
@@ -1669,9 +1670,9 @@ Against the loop written by hand ("O4 as accepted"):
     1,000,000 elements.
 - The example `examples/ownership/reuse.fc` (`fastc examples reuse`).
 
-## O2b as proposed
+## O2b as accepted
 
-Proposed 2026-12-14, after O4. Not accepted: no code until it is. O2b
+Proposed 2026-12-14, after O4, and accepted the same day as proposed. O2b
 is ADR 0066's S2 annotation, `borrow`, checked on O2's facts. It is the
 first slice that changes the language: a new annotation, and an error
 for a parameter that doesn't keep its promise. It changes no generated
@@ -1780,6 +1781,126 @@ code and no RI0 count.
 - `fastc fmt` round-trips; the grammar test; `symbols`, `docs` and
   capabilities show it; `check-status.py` agrees.
 - GCC and Clang, the golden tests and the full gate.
+
+## O2b as implemented
+
+Implemented 2026-12-14, experimental (`borrow_parameters` in
+capabilities and `stability.md`). It changes no generated code and no
+RI0 count.
+
+- **Syntax.**
+  - `Param.borrow` holds the word's span. `borrow` is the annotation only
+    when it starts a parameter's type and a type follows it.
+  - The parser refuses it, with a help line, on a record field, in a
+    function type, on a C parameter and on an interface's function.
+- **Checker.**
+  - `Local.borrow` keeps where it was written, so generic and
+    specialized copies, which clone their locals, carry it.
+  - A concrete type that needs no dropping is refused when the function
+    is checked: "a value of type `int` is copied, so there is nothing to
+    borrow".
+- **Facts.** `FnFacts.evidence` gives each parameter the lines behind
+  its summary:
+  - its escapes;
+  - the first change to it or to storage it may share (the flow now
+    records each node's first change);
+  - the first call that may invalidate.
+
+  No summary changes.
+- **The check.** `ownership/borrow.rs` runs after defunctionalization,
+  in single files and module graphs, and only when some parameter is
+  annotated. Each annotated parameter of every compiled copy must have
+  no escape, no change and no invalidation. Otherwise the annotation is
+  an error naming the reason and its line, and pessimistic facts are
+  refused with their reason. One error is reported per annotation,
+  however many copies fail.
+- **Tooling.**
+  - `fastc symbols --json` gives each parameter `"borrow"`.
+  - `explain resources` and `--facts` print `param xs: read (borrow)`,
+    and `--json` adds `"borrow"` to each parameter.
+  - The editor grammar highlights `borrow` only in a parameter's type
+    (`editors/vscode/test/borrow.test.js`).
+  - `fastc fmt` keeps the word as written, being token-based.
+  - `fastc docs std.NAME` prints signatures from std's source, so it
+    would show `borrow`, though std doesn't use it.
+  - `--json-v1` diagnostics need no new fields.
+
+### Deviations from "O2b as accepted"
+
+- **Two refused positions don't exist.** A lambda's parameters have no
+  types, and a test takes no parameters, so neither has a place for
+  `borrow`. An interface's function is refused as well, which the
+  proposal didn't list: it has no body to check.
+- **Reason order.** The error names an escape first, then a change, then
+  an invalidating call, each at its earliest line. It doesn't take the
+  earliest line of all: an array the parameter is pushed into is changed
+  at the `push`, before the `return` that is the real reason.
+- **A record of scalars counts as copied** (`borrow Point`), as any
+  concrete type that needs no dropping does.
+
+### What the facts refuse
+
+The check is exactly as precise as O2's facts, which are conservative in
+three ways that matter here:
+
+- A built-in whose result needs dropping may hold any of its arguments.
+  So a function returning `xs.map(f)`, `xs.join(", ")` or `xs[0]` from a
+  `borrow` parameter is refused, though those results share nothing with
+  `xs` that would need it retained.
+- A loop's element is treated as the array. So a generic `largest[T]`
+  returning an element passes for `int` and is refused for `str`.
+- Any call to C invalidates, and passing a value to C keeps it. So a
+  `borrow` parameter can't sit in a function that calls C at all.
+
+Making these precise changes O2's facts, and so possibly O2, O3 and O4's
+code. That is a separate change, measured with RI0, not part of O2b. A
+lambda that captures a parameter and is returned is reported as
+"returned", the escape the facts record first.
+
+### Checks
+
+- `tests/golden/err_borrow.fc`, with expectations written by hand, which
+  matched on the first run:
+  - returned;
+  - raised;
+  - stored in a returned record;
+  - pushed into a returned array;
+  - captured in a returned function;
+  - passed to a function that keeps it;
+  - passed to C;
+  - changed through an alias;
+  - an invalidating C call;
+  - a generic copy over `str`.
+- `err_borrow_positions.fc` (field, function type, C parameter,
+  interface) and `err_borrow_copied.fc` (`int`, a record of scalars,
+  `bool`).
+- A unit test: pessimistic facts are refused with their reason.
+- `tests/golden/borrow.fc`, in debug and release builds, accepted:
+  - arrays, passed on to another borrowing function and read in a loop
+    without a snapshot;
+  - a string and a map key;
+  - a map;
+  - a record with a string field;
+  - a sum;
+  - an optional;
+  - a handle;
+  - a generic over `int`;
+  - `borrow` as a function, parameter and field name.
+
+  One hand-written expectation was wrong and was corrected: `summary`
+  of six elements is 126, not 123.
+- `crates/cli/tests/borrow_parameters.rs`:
+  - the golden program's C is byte-identical with every `borrow`
+    removed;
+  - a method in a type's module is refused there, naming its file, and
+    runs once fixed;
+  - `symbols`, the report, its JSON and `--facts` mark the annotated
+    parameter.
+- The example `examples/ownership/borrow.fc` (`fastc examples borrow`),
+  with the error its refused variant gives.
+- The C of the other 181 programs in the repository (golden tests,
+  examples, benchmarks and the ownership fixtures) is byte-identical to
+  `2f1b1db`'s.
 
 ## Not decided here
 

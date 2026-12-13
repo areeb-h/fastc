@@ -50,6 +50,11 @@ impl Parser {
         while !self.is_sym(Sym::RParen) {
             let (pname, span) = self.ident("a parameter name")?;
             self.expect_sym(Sym::Colon, "between the parameter and its type")?;
+            if self.at_borrow() {
+                let at = self.span();
+                return self.error(at, "C's parameters can't be borrowed: C only reads one during the call unless it's `mut` or `out`",
+                    "remove `borrow`");
+            }
             let mode = if self.eat_kw(Kw::Mut) {
                 ParamMode::Mut
             } else if matches!(self.peek(), Tok::Ident(n) if n == "out") {
