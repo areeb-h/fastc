@@ -67,42 +67,90 @@ plays no part. A view may not hide an element name.
   to a void element, is an error.
 - **Loops.** `for … by key` evaluates the collection once and panics on a
   duplicate key. The optional `empty` block renders when there are no items.
-- **State.** `state` holds `int`, `bool` or `str` for each mounted instance.
-  `derive` reads only earlier declarations, so dependencies are acyclic.
-  A view with state is a client view: it needs exactly one root element. Its
-  state, and the scalar parameters its browser code reads, are serialized
-  onto that root as `data-fc-*` attributes.
-- **Browser code.** Generated from the IR, it covers state, integer
-  `+ - * // %` with Fastc's floor semantics and overflow checks (within
-  ±2^53−1), comparisons, `and`/`or`/`not`, `if … then … else …`, and
-  interpolation without format specs. Handlers assign state, bind
-  immutable locals and use `if`. Each update is a transaction: if anything
-  fails, nothing changes. Only targets whose read mask intersects the
-  changed state are updated, via `textContent`, attribute toggles or control
-  properties, never `innerHTML`.
+- **State.** `state` holds `int`, `bool` or `str`. `derive` reads only
+  earlier declarations, so dependencies are acyclic. A state's initial value
+  reads parameters and earlier state.
+
+## Interactive views (implemented)
+
+A view with `state` is interactive. Every view, interactive or not, renders
+natively on the server, and no JavaScript is needed in the browser.
+`client view` asserts that a view is interactive and `server view` that it
+is not; the compiler checks either annotation.
+
+- **State in the URL.** Each state variable is the query field
+  `View.name`. On each request the view decodes its state from the page
+  request (`html.ui_request(query)`, passed as the hidden `request`
+  parameter), falling back to the initial value when the field is missing
+  or invalid. The last value given for a field wins. Query input is
+  untrusted and bounded (16 KiB, 128 pairs, 4096-byte strings): handlers
+  and derived values must validate what they read.
+- **One state form per page.** `html.ui_document` puts an empty
+  `<form id="fc-state" method="get">` first in the body when the page has an
+  interactive view. Every interactive view writes its state as hidden fields
+  that belong to that form through the `form` attribute, after its own
+  handler has run, so every submission carries the current state of every
+  view. Interactive views may nest, and may sit inside any markup.
+- **Events.** `on.click` on a `button` becomes a submit button of the state
+  form sending `fc-event=View.hN`. The server runs that handler as ordinary
+  native code, then computes derived values and renders. A handler runs
+  only when its button would have been rendered and enabled: the
+  conditions of the enclosing `if` branches and `not disabled` guard it, so
+  a crafted URL can't press a hidden or disabled button. The state form's
+  first button does nothing, so Enter in a field submits the fields without
+  firing a handler. Other events (`on.input`, `on.change`, …) would need
+  browser code and are rejected; use `bind`.
+- **Bindings.** `bind state` names a field after its state, so submitting
+  sends the edited value: `value` of text-like inputs and textareas,
+  `checked` of `type: "checkbox"` inputs (a hidden `false` precedes the
+  box). A field that may not be submitted (inside `if`, a view's children,
+  or with `disabled:`) is backed by a hidden copy of the value.
+- **Structure over state.** `if`, `for` and `match` may read state and
+  derived values: the server renders them again on every interaction.
+- **Settled URLs.** After a request that fired an event,
+  `html.ui_settled_url(path, request, body)` gives the URL of the new state
+  without the event, so the app can answer with a 303 redirect. Reloading or
+  going back then never repeats the event.
+- **Enhancement (optional).** `fastc ui client` (and `fastc ui assets
+  --client`) emits a fixed, versioned script (`fastc-ui-enhance-1`). It
+  performs the same GET in the background and updates the page in place
+  from the server's HTML, keeping element identity, focus and the caret.
+  Clicks are queued, so each event applies to the state the previous one
+  produced, and text fields update 250 ms after typing stops. No view logic
+  or data is compiled into the script: the server's response is the only
+  source of truth, and any failure falls back to ordinary navigation. The
+  script never uses `innerHTML` or `eval`, and works under
+  `script-src 'self'`.
 
 ## Current limitations
 
-- `if`, `for` and `match` over client state are rejected. Use a reactive
-  `hidden:` property instead.
+- Handlers and bindings can't be inside `for` or `match` (the loop's or
+  arm's names don't exist when the next request runs the handler). Keep a
+  selection in state and act on it from outside the loop.
+- A view with state (or one that renders one) is used at most once per
+  page and not inside `for`/`match`, since its fields are named after it.
+- `select` can't be bound yet. Event handlers are on buttons only.
+- Each interaction is a server round trip. Fast pointer interactions, such
+  as dragging, would need browser code and are not supported.
+- The page's other query parameters are not carried across interactions.
 - State can't be passed to child views, and child views can't take
   handlers or bindings.
 - Views used as components must be in the same file.
 - No server actions, `Draft[T]`, `load`/`Async` or routing yet (UI6–UI7).
 - No dev server or hot reload.
-- The purity of server-side `derive` expressions is not verified, and facts
-  report it under `unknown`.
+- The purity of `derive` expressions and the effects of handler bodies are
+  not verified, and facts report them under `unknown`.
 
 ## Tools
 
 ```bash
-fastc ui facts views.fc --view SavingsPlanner --select state,events,targets,boundary
-fastc ui client views.fc -o fastc-ui.js     # generated browser module
+fastc ui facts views.fc --view SavingsPlanner --select state,events,fields,boundary
+fastc ui client views.fc -o fastc-ui.js     # optional enhancement script
 fastc ui classes views.fc -o classes.txt   # complete class inventory
 fastc ui assets --out-dir public/assets --url-prefix /assets/ --module ui_assets.fc \
   --client views.fc --css tailwind.css --css site.css
 ```
 
-Facts use the schema `fastc-ui-facts-1` and are deterministic.
+Facts use the schema `fastc-ui-facts-2` and are deterministic.
 `website/vercel-native/build.sh` is a complete pipeline that uses pinned
 Tailwind 4.3.5.

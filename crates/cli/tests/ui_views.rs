@@ -1,6 +1,7 @@
 //! Views end to end: lowering, type checking, native server-side
-//! rendering, browser code, facts and the asset pipeline, through the
-//! `fastc` binary. Negative cases pin the checker's rejections that only
+//! rendering, interactive round trips through the page request, the
+//! enhancement script, facts and the asset pipeline, through the `fastc`
+//! binary. Negative cases pin the checker's rejections that only
 //! appear after lowering (types of properties, children and slots).
 
 use std::path::{Path, PathBuf};
@@ -73,7 +74,7 @@ fn views_render_natively_with_escaping_and_slots() {
     let mut lines = html.lines();
     let first = lines.next().unwrap();
     assert!(first.starts_with("<main><article class=\"card\"><h2>Accounts</h2><p>&lt;/p&gt;&lt;script&gt;x&lt;/script&gt;: 10</p><p>Biz: 20</p></article>"), "{first}");
-    assert!(first.contains("<div class=\"counter\" data-fc-view=\"Counter\" data-fc-s0=\"0\" data-fc-c0=\"5\">"), "{first}");
+    assert!(first.contains("<div id=\"fc-Counter\" data-fc-view=\"Counter\"><input type=\"hidden\" form=\"fc-state\" name=\"Counter.count\" value=\"0\"><div class=\"counter\"><button aria-label=\"Decrease\" type=\"submit\" form=\"fc-state\" name=\"fc-event\" value=\"Counter.h0\" formaction=\"#fc-Counter\">-</button><span>0</span>"), "{first}");
     assert!(!first.contains("<script>"), "untrusted text stays escaped");
     assert!(lines.next().unwrap().contains("<p>No accounts</p>"));
 }
@@ -99,11 +100,12 @@ fn checker_rejects_ill_typed_views_after_lowering() {
         ("view V {\n    a(href: \"javascript:alert(1)\") { \"x\" }\n}\nfn main() {\n    print(html.render_view(V()))\n}\n", "LocalUrl"),
         // Without a block, `iframe()` is a call of an unknown function.
         ("view V {\n    div {\n        iframe()\n    }\n}\nfn main() {\n    print(html.render_view(V()))\n}\n", "iframe"),
-        // A secret never crosses into browser code: browser text that
-        // reads it would serialize it onto the page.
-        ("import std.secret.{Secret}\nview V(token: Secret[str]) {\n    state n = 0\n    p(on.click: { n += 1 }) { \"{n} {token}\" }\n}\nfn main() {\n}\n", "not int, bool or str"),
+        // State is decoded by type; its initial value must match.
+        ("view V {\n    state n: int = \"zero\"\n    p { n }\n}\nfn main() {\n    print(html.render_view(V()))\n}\n", "expected int, found str"),
         // A handler is type checked like any statement.
-        ("view V {\n    state n = 0\n    p(on.click: { n += \"one\" }) { n }\n}\nfn main() {\n    print(html.render_view(V()))\n}\n", "int state `n`"),
+        ("view V {\n    state n = 0\n    button(on.click: { n += \"one\" }) { n }\n}\nfn main() {\n    print(html.render_view(V()))\n}\n", "don't support `+`"),
+        // Guards are type checked too: `disabled` is a bool.
+        ("view V {\n    state n = 0\n    button(disabled: n, on.click: { n += 1 }) { n }\n}\nfn main() {\n    print(html.render_view(V()))\n}\n", "needs a bool"),
     ] {
         std::fs::write(root.join("bad.fc"), src).unwrap();
         let out = fastc(&root, &["check", "bad.fc"]);
@@ -113,15 +115,101 @@ fn checker_rejects_ill_typed_views_after_lowering() {
     }
 }
 
+const ROUND_TRIP: &str = r#"view Planner(step: int = 500) {
+    state deposit = 1500
+    state memo = ""
+    state open = false
+    derive amount = if deposit < 0 then 0 else deposit
+    section {
+        span(id: "deposit") { amount }
+        button(id: "down", disabled: amount <= 0, on.click: { deposit = amount - step }) { "-" }
+        button(id: "up", on.click: { deposit = amount + step }) { "+" }
+        input(type: "checkbox", checked: bind open)
+        if open {
+            input(value: bind memo)
+            button(id: "clear", on.click: { memo = "" }) { "clear" }
+        }
+        p(id: "memo") { memo }
+    }
+}
+
+view Search(names: [str]) {
+    state q = ""
+    derive shown = names.filter(n => n.contains(q))
+    input(type: "search", value: bind q)
+    ul {
+        for n in shown by n {
+            li { n }
+        } empty {
+            li { "none" }
+        }
+    }
+}
+
+view Page {
+    Search(names: ["alpha", "beta", "alphabet"])
+    Planner()
+}
+
+fn show(query: str) {
+    r = html.ui_request(query)
+    body = Page(request: r)
+    print(html.render_view(body))
+    path = html.local_url("/app") catch panic("path")
+    print(html.ui_settled_url(path, r, body) catch "-")
+}
+
+fn main() {
+    show("")
+    show("Planner.deposit=1500&fc-event=Planner.h1&Search.q=alpha")
+    show("Planner.deposit=0&fc-event=Planner.h0")
+    show("Planner.deposit=oops&Planner.memo=%3Cb%3E+x&Planner.open=false&Planner.open=true")
+    show("Planner.memo=keep&Planner.open=false&fc-event=Planner.h2")
+    show("Planner.memo=gone&Planner.open=true&fc-event=Planner.h2")
+    print(html.render(html.ui_document("t", [], [], Page())).contains("<body><form id=\"fc-state\""))
+    print(html.render(html.ui_document("t", [], [], Search(names: []))).contains("fc-state"))
+}
+"#;
+
 #[test]
-fn facts_client_code_and_assets_come_from_checked_views() {
+fn interactive_views_round_trip_through_the_request() {
+    let root = dir("round");
+    std::fs::write(root.join("app.fc"), ROUND_TRIP).unwrap();
+    let out = fastc(&root, &["run", "app.fc"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let o = text(&out.stdout);
+    let lines: Vec<&str> = o.lines().collect();
+    assert_eq!(lines.len(), 14, "{o}");
+    // Initial render: defaults, all three names, no event.
+    assert!(lines[0].contains("<span id=\"deposit\">1500</span>") && lines[0].contains("<li>alphabet</li>"), "{}", lines[0]);
+    assert!(lines[0].contains("<input type=\"hidden\" form=\"fc-state\" name=\"Planner.open\" value=\"false\"><input type=\"checkbox\" form=\"fc-state\" name=\"Planner.open\" value=\"true\">"), "{}", lines[0]);
+    assert!(!lines[0].contains("name=\"Search.q\" value=\"\"><input type=\"search\""), "an always-rendered field needs no hidden copy: {}", lines[0]);
+    assert_eq!(lines[1], "-");
+    // `+` ran natively; the other view's state is kept and filters the loop.
+    assert!(lines[2].contains("<span id=\"deposit\">2000</span>") && lines[2].contains("<li>alpha</li><li>alphabet</li>") && !lines[2].contains("<li>beta</li>"), "{}", lines[2]);
+    assert_eq!(lines[3], "/app?Search.q=alpha&Planner.deposit=2000&Planner.memo=&Planner.open=false#fc-Planner");
+    // A disabled button's event is ignored, whatever the URL says.
+    assert!(lines[4].contains("<span id=\"deposit\">0</span>") && lines[4].contains("id=\"down\" disabled"), "{}", lines[4]);
+    assert!(lines[5].contains("Planner.deposit=0&"), "{}", lines[5]);
+    // Invalid input falls back to the initial value; the last value wins;
+    // text is escaped.
+    assert!(lines[6].contains("<span id=\"deposit\">1500</span>") && lines[6].contains("<p id=\"memo\">&lt;b&gt; x</p>") && lines[6].contains("value=\"&lt;b&gt; x\""), "{}", lines[6]);
+    // `clear` is inside `if open`: with the box unchecked it can't fire.
+    assert!(lines[8].contains("<p id=\"memo\">keep</p>") && !lines[8].contains("id=\"clear\""), "{}", lines[8]);
+    assert!(lines[10].contains("<p id=\"memo\"></p>"), "{}", lines[10]);
+    assert_eq!(lines[12], "true", "the state form comes first when the page is interactive");
+    assert_eq!(lines[13], "true");
+}
+
+#[test]
+fn facts_script_and_assets_come_from_checked_views() {
     let root = dir("tools");
     std::fs::write(root.join("app.fc"), APP).unwrap();
     let facts = fastc(&root, &["ui", "facts", "app.fc", "--view", "Counter", "--select", "state,events,boundary"]);
     assert!(facts.status.success(), "{}", text(&facts.stderr));
     let f = text(&facts.stdout);
-    assert!(f.starts_with("{\"schema\":\"fastc-ui-facts-1\""), "{f}");
-    assert!(f.contains("\"execution\":\"client\"") && f.contains("\"writes\":[\"count\"]") && f.contains("\"source\":\"param\""), "{f}");
+    assert!(f.starts_with("{\"schema\":\"fastc-ui-facts-2\""), "{f}");
+    assert!(f.contains("\"execution\":\"interactive\"") && f.contains("\"writes\":[\"count\"]") && f.contains("\"query_field\":\"Counter.count\"") && f.contains("\"transport\":\"form_get\""), "{f}");
     assert_eq!(f, text(&fastc(&root, &["ui", "facts", "app.fc", "--view", "Counter", "--select", "state,events,boundary"]).stdout), "deterministic");
 
     let classes = fastc(&root, &["ui", "classes", "app.fc"]);
@@ -137,7 +225,7 @@ fn facts_client_code_and_assets_come_from_checked_views() {
     assert!(names.contains(&"manifest.json".to_string()));
     let js_name = names.iter().find(|n| n.ends_with(".js")).unwrap();
     let js = std::fs::read_to_string(root.join("public/assets").join(js_name)).unwrap();
-    assert!(js.contains("\"Counter\":{s:[\"int\"]") && !js.contains("eval(") && !js.contains("innerHTML"), "{js}");
+    assert!(js.contains("fastc-ui-enhance-1") && !js.contains("Counter") && !js.contains("eval(") && !js.contains("innerHTML"), "{js}");
 
     // The generated module is ordinary Fastc that the app imports.
     std::fs::write(root.join("page.fc"), "import ui_assets\n\nfn main() {\n    print(ui_assets.script_urls().count())\n}\n").unwrap();

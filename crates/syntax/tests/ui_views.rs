@@ -197,11 +197,8 @@ fn misuse_gets_specific_diagnostics() {
         ("view V {\n    state n = 0\n    div(on.click: n)\n}\n", "takes a handler block"),
         ("view V(q: str) {\n    input(value: bind q)\n}\n", "needs a state variable"),
         ("view V {\n    state n = 0\n    input(value: bind n)\n}\n", "binds a str"),
-        ("view V {\n    state on = false\n    div {\n        if on { p { \"x\" } }\n    }\n}\n", "not supported yet"),
-        ("view V {\n    state n = 0\n    p { \"a\" }\n    p { \"b\" }\n}\n", "exactly one root element"),
         ("server view V {\n    state n = 0\n    p { n }\n}\n", "declares state"),
         ("client view V {\n    p { \"x\" }\n}\n", "has no state"),
-        ("view V {\n    p(on.click: { print(1) }) { \"x\" }\n}\n", "need state to change"),
         ("view V {\n    Missing()\n    Missing { \"x\" }\n}\n", "not a view in this file"),
         ("view C(t: str) {\n    p { t }\n}\nview V {\n    C()\n}\n", "needs parameter `t`"),
         ("view C(t: str) {\n    p { t }\n}\nview V {\n    C(t: \"a\", u: \"b\")\n}\n", "has no parameter `u`"),
@@ -209,12 +206,29 @@ fn misuse_gets_specific_diagnostics() {
         ("view div {\n    p { \"x\" }\n}\n", "hide the HTML element"),
         ("fn V() -> int = 1\nview V {\n    p { \"x\" }\n}\n", "as a view and as a function"),
         ("view V {\n    state ui__x = 0\n    p { ui__x }\n}\n", "reserved"),
-        ("view V {\n    state n = 0\n    p(on.click: { n = n / 2 }) { \"x\" }\n}\n", "not supported in browser code"),
-        ("view V {\n    state n = 0\n    p(on.click: { print(n) }) { \"x\" }\n}\n", "not supported in a browser handler"),
         ("type T(a: int)\nview V {\n    state t = T(a: 1)\n    p { \"x\" }\n}\n", "must be an int, bool or str"),
         ("view V {\n    mut x = 1\n}\n", "can't be a view child"),
         ("view V {\n    state n = 0\n    p(on.click: { n += 1 }) { \"x\" }\n    state m = 1\n}\n", "top of a view"),
         ("view V {\n    input(type: \"bogus\")\n}\n", "not a valid `type`"),
+        ("view V {\n    button(on.click: { print(1) }) { \"x\" }\n}\n", "need state to change"),
+        ("view V {\n    state n = 0\n    p(on.click: { n += 1 }) { \"x\" }\n}\n", "would need code running in the browser"),
+        ("view V {\n    state q = \"\"\n    input(on.input: { q = \"x\" })\n}\n", "would need code running in the browser"),
+        ("view V(xs: [int]) {\n    state n = 0\n    for x in xs by x {\n        button(on.click: { n = x }) { \"pick\" }\n    }\n}\n", "inside `for` or `match`"),
+        ("view V(xs: [int]) {\n    state q = \"\"\n    for x in xs by x {\n        input(value: bind q)\n    }\n}\n", "every copy the same field"),
+        ("view C {\n    state n = 0\n    p { n }\n}\nview V(xs: [int]) {\n    for x in xs by x {\n        C()\n    }\n}\n", "share the same state fields"),
+        ("view C {\n    state n = 0\n    p { n }\n}\nview V {\n    C()\n    C()\n}\n", "already used in this view"),
+        ("view C {\n    state n = 0\n    p { n }\n}\nview W {\n    C()\n}\nview V {\n    div {\n        W()\n        W()\n    }\n}\n", "already used in this view"),
+        ("view C {\n    state n = 0\n    p { n }\n}\nview V(request: int) {\n    C()\n}\n", "names the page request"),
+        ("view C {\n    state n = 0\n    p { n }\n}\nview V {\n    C(request: 1)\n}\n", "no parameter `request`"),
+        ("view V {\n    state n = 0\n    button(type: \"button\", on.click: { n += 1 }) { \"x\" }\n}\n", "the compiler uses it"),
+        ("view V {\n    state q = \"\"\n    input(name: \"q\", value: bind q)\n}\n", "names it after the state"),
+        ("view V {\n    state on = false\n    input(checked: bind on)\n}\n", "needs `type: \"checkbox\"`"),
+        ("view V {\n    state on = false\n    input(type: \"checkbox\", value: \"y\", checked: bind on)\n}\n", "can't also set `value`"),
+        ("view V {\n    state q = \"\"\n    input(type: \"checkbox\", value: bind q)\n}\n", "can't bind `value`"),
+        ("view V {\n    state q = \"\"\n    select(value: bind q) { option(value: \"a\") { \"A\" } }\n}\n", "binding a `select`"),
+        ("view V {\n    state q = \"\"\n    textarea(value: bind q) { \"x\" }\n}\n", "can't have children"),
+        ("view V {\n    state q = \"\"\n    input(value: bind q)\n    textarea(value: bind q)\n}\n", "already bound"),
+        ("view V {\n    state n = 0\n    derive d = n + 1\n    state m = d\n    p { m }\n}\n", "can't read derived value `d`"),
         ("view V(cls: str) {\n    state n = 0\n    p(on.click: { n += 1 }) { \"{cls}\" }\n}\n", ""),
     ] {
         if needle.is_empty() {
@@ -241,20 +255,63 @@ fn nesting_respects_the_parser_budget() {
 
 // ------------------------------------------------------------ IR and outputs
 
-const COUNTER: &str = "view Counter(step: int = 1) {\n    state count = 0\n    derive doubled = count * 2\n    div(class: \"flex gap-4\") {\n        button(on.click: { count -= step }, aria.label: \"Decrease\") { \"-\" }\n        span { count }\n        p { \"{doubled}\" }\n        button(on.click: { count += step }, aria.label: \"Increase\") { \"+\" }\n    }\n}\n";
+const COUNTER: &str = "view Counter(step: int = 1) {\n    state count = 0\n    derive doubled = count * 2\n    div(class: \"flex gap-4\") {\n        button(on.click: { count -= step }, aria.label: \"Decrease\", disabled: doubled <= 0) { \"-\" }\n        span { count }\n        p { \"{doubled}\" }\n        button(on.click: { count += step }, aria.label: \"Increase\") { \"+\" }\n    }\n}\n";
 
 #[test]
-fn counter_ir_records_state_events_and_targets() {
+fn counter_ir_records_state_events_and_guards() {
     let m = module(COUNTER);
     let v = &m.views[0];
     assert_eq!(v.execution, ui::ast::Execution::Client);
+    assert!(v.interactive() && v.request);
     assert_eq!(v.states.len(), 1);
-    assert!(v.states[0].written);
+    assert!(v.states[0].written && !v.states[0].always_rendered);
     assert_eq!(v.handlers.len(), 2);
     assert!(v.handlers.iter().all(|h| h.writes.contains("count")));
-    assert_eq!(v.targets.len(), 2, "span text and derived paragraph");
-    assert_eq!(v.consts.len(), 1, "step is read by browser code");
+    // A disabled button's handler only runs while the button is enabled,
+    // and the guard's derived value is computed for the handler.
+    assert_eq!(v.handlers[0].guards.len(), 1);
+    assert!(v.handlers[0].reads.contains("doubled"));
+    assert_eq!(ir::handler_derives(v, &v.handlers[0]).iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["doubled"]);
+    assert!(v.handlers[1].guards.is_empty());
+    assert_eq!(v.event_value(1), "Counter.h1");
+    assert_eq!(v.field("count"), "Counter.count");
     assert_eq!(v.classes, ["flex", "gap-4"].iter().map(|s| s.to_string()).collect::<BTreeSet<_>>());
+}
+
+#[test]
+fn structure_over_state_is_rendered_by_the_server() {
+    let src = "type A(id: int, name: str)\nview Search(items: [A]) {\n    state query = \"\"\n    state open = false\n    derive shown = items.filter(a => a.name.contains(query))\n    input(type: \"search\", value: bind query)\n    input(type: \"checkbox\", checked: bind open)\n    if open {\n        for a in shown by a.id {\n            p { a.name }\n        } empty {\n            p { \"none\" }\n        }\n        button(on.click: { query = \"\" }) { \"Clear\" }\n    }\n}\n";
+    let m = module(src);
+    let v = &m.views[0];
+    assert!(v.states.iter().all(|s| s.bound && s.always_rendered));
+    assert_eq!(v.binds.len(), 2);
+    assert!(v.binds.iter().all(|b| !b.conditional));
+    // The handler sits in `if open`, which becomes its guard.
+    assert_eq!(v.handlers[0].guards.len(), 1);
+    assert!(v.derives[0].reactive);
+}
+
+#[test]
+fn conditional_fields_keep_a_hidden_copy() {
+    let m = module("view V {\n    state on = false\n    state q = \"\"\n    if on {\n        input(value: bind q)\n    }\n    input(type: \"checkbox\", checked: bind on)\n}\n");
+    let v = &m.views[0];
+    assert!(v.binds.iter().find(|b| b.state == "q").unwrap().conditional);
+    assert!(!v.states.iter().find(|s| s.name == "q").unwrap().always_rendered);
+    assert!(v.states.iter().find(|s| s.name == "on").unwrap().always_rendered);
+}
+
+#[test]
+fn the_request_reaches_every_view_with_state() {
+    let src = "view Inner {\n    state n = 0\n    button(on.click: { n += 1 }) { \"{n}\" }\n}\nview Outer {\n    state m = 0\n    Inner()\n    p { m }\n}\nview Frame(children: View) {\n    div { children }\n}\nview Page {\n    Frame {\n        Outer()\n    }\n}\nview Plain {\n    p { \"x\" }\n}\n";
+    let m = module(src);
+    let by = |n: &str| m.views.iter().find(|v| v.name == n).unwrap();
+    // Interactive views may nest: all fields belong to one page form.
+    assert!(by("Inner").request && by("Outer").request && by("Page").request);
+    assert!(!by("Frame").request && !by("Plain").request);
+    let ir::Node::Component(frame) = &by("Page").body[0] else { panic!() };
+    assert!(!frame.request);
+    let ir::Node::Component(outer) = &frame.children.as_ref().unwrap()[0] else { panic!() };
+    assert!(outer.request);
 }
 
 #[test]
@@ -263,20 +320,24 @@ fn outputs_are_deterministic() {
     let b = module(COUNTER);
     let none = BTreeSet::new();
     assert_eq!(ui::facts::facts(&a, COUNTER, None, &none), ui::facts::facts(&b, COUNTER, None, &none));
-    let js = ui::client::javascript(&a).unwrap().unwrap();
-    assert_eq!(Some(js.clone()), ui::client::javascript(&b).unwrap());
-    assert!(js.contains("s[0]=$.i(s[0]-c[0])"), "{js}");
+    let js = ui::client::javascript(&a).unwrap();
+    assert_eq!(Some(js.clone()), ui::client::javascript(&b));
+    assert!(js.contains(ui::client::RUNTIME_VERSION) && js.contains("fc-state"), "{js}");
+    // The script is fixed: no view's code or data is compiled into it.
+    assert!(!js.contains("Counter") && !js.contains("count"), "{js}");
     let facts = ui::facts::facts(&a, COUNTER, Some("Counter"), &["events"].into_iter().collect()).unwrap();
     assert!(facts.contains("\"event\":\"click\"") && facts.contains("\"writes\":[\"count\"]"), "{facts}");
+    assert!(facts.contains("\"submits\":\"fc-event=Counter.h0\"") && facts.contains("\"runs_only_if\":[\"not (doubled \\u003c= 0)\"]"), "{facts}");
     assert!(!facts.contains("\"state\":"), "selection omits other sections");
     assert!(ui::facts::facts(&a, COUNTER, Some("Nope"), &none).is_err());
 }
 
 #[test]
-fn server_views_generate_no_browser_code() {
+fn server_views_need_no_script() {
     let m = module("view S(t: str) {\n    h1 { t }\n}\n");
     assert_eq!(m.views[0].execution, ui::ast::Execution::Server);
-    assert_eq!(ui::client::javascript(&m).unwrap(), None);
+    assert!(!m.views[0].request);
+    assert_eq!(ui::client::javascript(&m), None);
 }
 
 #[test]

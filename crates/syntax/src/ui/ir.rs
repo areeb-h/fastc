@@ -1,7 +1,12 @@
 //! Typed UI intermediate representation: views after name resolution
 //! against the file's views and the versioned web schema. Rendering
-//! (lower.rs), browser code (client.rs) and agent facts (facts.rs) are all
-//! derived from this one representation.
+//! (lower.rs), agent facts (facts.rs) and the page enhancement script
+//! (client.rs) are all derived from this one representation.
+//!
+//! Every view renders natively on the server. A view with `state` is
+//! interactive: its state travels in the page's URL query, each event is a
+//! form submission naming a handler, and the server decodes the state,
+//! runs the handler and renders again (docs/ui-grammar.md).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -11,8 +16,7 @@ use crate::ast::*;
 use crate::diag::{Diagnostic, Span};
 
 /// What the compiler knows about a value's type before checking. Values of
-/// `Other` kinds are still fully type checked once lowered; they just can't
-/// cross into generated browser code.
+/// `Other` kinds are still fully type checked once lowered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Int,
@@ -37,8 +41,16 @@ impl Kind {
     }
 }
 
-/// Most state variables one view may hold: change sets are bit masks.
-pub const MAX_STATES: usize = 30;
+/// Most state variables one view may hold: each is a URL query field.
+pub const MAX_STATES: usize = 64;
+/// Most event handlers one view may hold.
+pub const MAX_HANDLERS: usize = 256;
+/// Longest name of an interactive view: it names the view's form fields.
+pub const MAX_INTERACTIVE_NAME: usize = 64;
+/// The hidden parameter through which views receive the page request.
+pub const REQUEST_PARAM: &str = "request";
+/// Names a reserved prefix keeps free for generated code.
+pub const RESERVED_PREFIX: &str = "ui__";
 
 #[derive(Clone, Debug)]
 pub struct Module {
@@ -52,20 +64,32 @@ pub struct ViewIr {
     pub span: Span,
     pub params: Vec<Param>,
     pub declared: Option<Execution>,
+    /// `Client` (shown as "interactive") when the view holds state.
     pub execution: Execution,
     pub states: Vec<StateIr>,
     pub derives: Vec<DeriveIr>,
-    /// Parameters and server-computed derived values that browser code
-    /// reads; their values are serialized on the view's root element.
-    pub consts: Vec<ConstIr>,
     pub body: Vec<Node>,
     pub handlers: Vec<HandlerIr>,
-    pub targets: Vec<Target>,
+    pub binds: Vec<BindIr>,
     pub classes: BTreeSet<String>,
     pub elements: BTreeSet<String>,
     pub components: BTreeSet<String>,
-    /// Number of element markers allocated for browser updates.
-    pub markers: usize,
+    /// Takes the page request: holds state, or renders a view that does.
+    pub request: bool,
+}
+
+impl ViewIr {
+    pub fn interactive(&self) -> bool {
+        !self.states.is_empty()
+    }
+    /// The query field that carries a state variable.
+    pub fn field(&self, state: &str) -> String {
+        format!("{}.{state}", self.name)
+    }
+    /// The value a handler's submit button sends as `fc-event`.
+    pub fn event_value(&self, handler: usize) -> String {
+        format!("{}.h{handler}", self.name)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -73,7 +97,13 @@ pub struct StateIr {
     pub name: String,
     pub kind: Kind,
     pub init: Expr,
+    /// Assigned by a handler.
     pub written: bool,
+    /// Edited directly by a bound form field.
+    pub bound: bool,
+    /// Its bound field is rendered whenever the view is, so no hidden
+    /// copy of the value is needed.
+    pub always_rendered: bool,
     pub span: Span,
 }
 
@@ -81,17 +111,11 @@ pub struct StateIr {
 pub struct DeriveIr {
     pub name: String,
     pub value: Expr,
+    /// View-level names it reads: parameters, state and derived values.
     pub reads: BTreeSet<String>,
     /// Reads state, directly or through another derived value.
     pub reactive: bool,
-    pub kind: Kind,
     pub span: Span,
-}
-
-#[derive(Clone, Debug)]
-pub struct ConstIr {
-    pub name: String,
-    pub kind: Kind,
 }
 
 #[derive(Clone, Debug)]
@@ -99,50 +123,38 @@ pub struct HandlerIr {
     pub id: usize,
     pub path: String,
     pub event: &'static str,
-    pub body: HandlerBody,
+    pub body: Block,
+    /// State variables it assigns.
     pub writes: BTreeSet<String>,
+    /// Names the body and the guards read.
     pub reads: BTreeSet<String>,
-    pub marker: usize,
+    /// Conditions under which the button is rendered and enabled: the
+    /// enclosing `if` conditions and `not disabled`. A request naming the
+    /// handler runs it only when they all hold, so a crafted URL can't
+    /// fire a button the user could not press.
+    pub guards: Vec<Expr>,
     pub span: Span,
 }
 
+/// `bind state` on a form field: the field is named after the state, so
+/// submitting the form sends the edited value.
 #[derive(Clone, Debug)]
-pub enum HandlerBody {
-    Stmts(Block),
-    /// A `bind`: copy the element's `value` or `checked` into the state.
-    Bind { state: String, prop: &'static str },
-}
-
-#[derive(Clone, Debug)]
-pub struct Target {
-    pub id: usize,
-    pub marker: usize,
+pub struct BindIr {
+    pub state: String,
+    /// `value` or `checked`.
+    pub prop: &'static str,
     pub path: String,
-    pub action: TargetAction,
-    pub reads: BTreeSet<String>,
+    /// Inside an `if` or a view's children, or possibly disabled, so it may
+    /// not be submitted.
+    pub conditional: bool,
     pub span: Span,
-}
-
-#[derive(Clone, Debug)]
-pub enum TargetAction {
-    /// Replace the element's text with these pieces.
-    Text(Vec<TextPiece>),
-    Attr { name: String, kind: AttrKind, value: Expr },
-    /// Keep a bound control's `value` or `checked` property in step.
-    Bind { prop: &'static str, state: String },
-}
-
-#[derive(Clone, Debug)]
-pub enum TextPiece {
-    Lit(String),
-    Expr(Expr),
 }
 
 #[derive(Clone, Debug)]
 pub enum Node {
     Element(ElementIr),
     Component(ComponentIr),
-    Value { expr: Expr, reactive: bool, marker: Option<usize>, span: Span },
+    Value { expr: Expr, span: Span },
     If { cond: Expr, then: Vec<Node>, els: Option<Vec<Node>>, span: Span },
     For { name: String, iter: Expr, key: Expr, body: Vec<Node>, empty: Option<Vec<Node>>, span: Span },
     Match { scrut: Expr, arms: Vec<(Pat, Option<Expr>, Vec<Node>)>, span: Span },
@@ -154,10 +166,10 @@ pub struct ElementIr {
     pub void: bool,
     pub path: String,
     pub attrs: Vec<AttrIr>,
-    pub events: Vec<usize>,
-    pub marker: Option<usize>,
-    /// The mounted root of a client view.
-    pub root: bool,
+    /// The handler this submit button fires.
+    pub handler: Option<usize>,
+    /// The bind this form field carries.
+    pub bind: Option<usize>,
     pub children: Vec<Node>,
     pub span: Span,
 }
@@ -167,7 +179,6 @@ pub struct AttrIr {
     pub name: String,
     pub kind: AttrKind,
     pub value: Expr,
-    pub reactive: bool,
     pub span: Span,
 }
 
@@ -177,11 +188,10 @@ pub struct ComponentIr {
     pub path: String,
     pub args: Vec<(String, Span, Expr)>,
     pub children: Option<Vec<Node>>,
+    /// The used view takes the page request, so it is passed on.
+    pub request: bool,
     pub span: Span,
 }
-
-/// Names a reserved prefix keeps free for generated code.
-pub const RESERVED_PREFIX: &str = "ui__";
 
 pub fn type_kind(t: &TypeExpr) -> Kind {
     match t {
@@ -357,23 +367,95 @@ pub fn finite_classes(e: &Expr, out: &mut BTreeSet<String>) -> bool {
     }
 }
 
+
+/// Literal and operator kinds, without checking: enough to infer a state's
+/// type; the checker validates the same expression independently.
+pub fn expr_kind(e: &Expr, kinds: &BTreeMap<String, Kind>) -> Kind {
+    match &e.kind {
+        ExprKind::Int(_) => Kind::Int,
+        ExprKind::Bool(_) => Kind::Bool,
+        ExprKind::Str(_) => Kind::Str,
+        ExprKind::Name(n) => kinds.get(n).copied().unwrap_or(Kind::Other),
+        ExprKind::Unary(UnOp::Not, _) => Kind::Bool,
+        ExprKind::Unary(UnOp::Neg, x) => match expr_kind(x, kinds) {
+            Kind::Int => Kind::Int,
+            _ => Kind::Other,
+        },
+        ExprKind::Binary(op, a, b) => {
+            use BinOp::*;
+            match op {
+                Eq | Ne | Lt | Le | Gt | Ge | And | Or => Kind::Bool,
+                Add | Sub | Mul | IntDiv | Mod if expr_kind(a, kinds) == Kind::Int && expr_kind(b, kinds) == Kind::Int => Kind::Int,
+                _ => Kind::Other,
+            }
+        }
+        ExprKind::IfElse(_, a, b) => {
+            let (x, y) = (expr_kind(a, kinds), expr_kind(b, kinds));
+            if x == y { x } else { Kind::Other }
+        }
+        _ => Kind::Other,
+    }
+}
+
 /// A view's signature, for resolving uses of it.
 struct Sig<'a> {
     params: &'a [Param],
+    /// Takes the page request.
+    request: bool,
+}
+
+/// Names of views and elements a block uses, at any depth.
+fn uses(b: &UiBlock, out: &mut BTreeSet<String>) {
+    for item in &b.items {
+        match item {
+            UiItem::Node(n) => {
+                out.insert(n.name.clone());
+                if let Some(b) = &n.block {
+                    uses(b, out);
+                }
+            }
+            UiItem::If { then, els, .. } => {
+                uses(then, out);
+                if let Some(b) = els {
+                    uses(b, out);
+                }
+            }
+            UiItem::For { body, empty, .. } => {
+                uses(body, out);
+                if let Some(b) = empty {
+                    uses(b, out);
+                }
+            }
+            UiItem::Match { arms, .. } => {
+                for a in arms {
+                    uses(&a.body, out);
+                }
+            }
+            UiItem::State { .. } | UiItem::Derive { .. } | UiItem::Expr(_) => {}
+        }
+    }
+}
+
+fn holds_state(v: &ViewDecl) -> bool {
+    v.body.items.iter().any(|i| matches!(i, UiItem::State { .. }))
 }
 
 struct Cx<'a> {
     sigs: &'a BTreeMap<String, Sig<'a>>,
     diags: &'a mut Vec<Diagnostic>,
     view: ViewIr,
-    /// Names whose values change in the browser: state and reactive derives.
-    reactive: BTreeSet<String>,
     /// Every view-level name: parameters, state and derived values.
     view_names: BTreeSet<String>,
     kinds: BTreeMap<String, Kind>,
-    /// Inside a component's children, a loop or a conditional: browser
-    /// updates can't reach here.
-    static_depth: usize,
+    /// Inside `for` or `match`, whose local names don't exist when the
+    /// next request runs a handler.
+    local_depth: usize,
+    /// Request-taking views used so far.
+    request_views: BTreeSet<String>,
+    /// Conditions of the enclosing `if` branches.
+    guards: Vec<Expr>,
+    /// Inside a used view's children, which it may not render.
+    children_depth: usize,
 }
 
 impl Cx<'_> {
@@ -385,16 +467,8 @@ impl Cx<'_> {
         }
     }
 
-    fn reads_reactive(&self, e: &Expr) -> BTreeSet<String> {
-        let mut r = BTreeSet::new();
-        reads(e, &mut r);
-        r.retain(|n| self.reactive.contains(n));
-        r
-    }
-
-    fn marker(&mut self) -> usize {
-        self.view.markers += 1;
-        self.view.markers - 1
+    fn interactive(&self) -> bool {
+        !self.view.states.is_empty()
     }
 
     fn bind_local(&mut self, name: &str, span: Span) {
@@ -447,63 +521,42 @@ impl Cx<'_> {
         out
     }
 
+    /// Conditionals and loops may read state: the server renders them
+    /// again on every interaction.
     fn item(&mut self, item: &UiItem, path: &str) -> Option<Node> {
         match item {
             UiItem::State { .. } | UiItem::Derive { .. } => None,
-            UiItem::Expr(e) => Some(self.value(e.clone())),
+            UiItem::Expr(e) => Some(Node::Value { expr: e.clone(), span: e.span }),
             UiItem::Node(n) => self.node(n, path),
             UiItem::If { cond, then, els, span } => {
-                self.structural(cond, "`if`");
-                self.static_depth += 1;
+                self.guards.push(cond.clone());
                 let then = self.block(then, &format!("{path}.then"));
+                self.guards.pop();
+                let not = Expr { kind: ExprKind::Unary(UnOp::Not, Box::new(cond.clone())), span: cond.span };
+                self.guards.push(not);
                 let els = els.as_ref().map(|b| self.block(b, &format!("{path}.else")));
-                self.static_depth -= 1;
+                self.guards.pop();
                 Some(Node::If { cond: cond.clone(), then, els, span: *span })
             }
             UiItem::For { name, name_span, iter, key, body, empty, span } => {
-                self.structural(iter, "`for`");
                 self.bind_local(name, *name_span);
-                self.static_depth += 1;
+                self.local_depth += 1;
                 let body = self.block(body, &format!("{path}.each"));
+                self.local_depth -= 1;
                 let empty = empty.as_ref().map(|b| self.block(b, &format!("{path}.empty")));
-                self.static_depth -= 1;
                 Some(Node::For { name: name.clone(), iter: iter.clone(), key: key.clone(), body, empty, span: *span })
             }
             UiItem::Match { scrut, arms, span } => {
-                self.structural(scrut, "`match`");
-                self.static_depth += 1;
+                self.local_depth += 1;
                 let mut out = Vec::new();
                 for (i, a) in arms.iter().enumerate() {
                     self.pat_binds(&a.pat);
-                    if let Some(g) = &a.guard {
-                        self.structural(g, "`match` guard");
-                    }
                     out.push((a.pat.clone(), a.guard.clone(), self.block(&a.body, &format!("{path}.arm{i}"))));
                 }
-                self.static_depth -= 1;
+                self.local_depth -= 1;
                 Some(Node::Match { scrut: scrut.clone(), arms: out, span: *span })
             }
         }
-    }
-
-    /// Structure (conditionals, loops) is rendered once on the server.
-    fn structural(&mut self, e: &Expr, what: &str) {
-        let r = self.reads_reactive(e);
-        if let Some(n) = r.iter().next() {
-            self.err(e.span, format!("{what} over state `{n}` would need browser re-rendering, which is not supported yet"),
-                "render both branches and toggle one with a reactive `hidden:` property");
-        }
-    }
-
-    fn value(&mut self, e: Expr) -> Node {
-        let reactive = !self.reads_reactive(&e).is_empty();
-        if reactive && self.static_depth > 0 {
-            let n = self.reads_reactive(&e).into_iter().next().unwrap_or_default();
-            self.err(e.span, format!("state `{n}` can't be displayed inside a conditional, loop or view's children yet"),
-                "move the value to an element directly inside the view");
-        }
-        let span = e.span;
-        Node::Value { expr: e, reactive, marker: None, span }
     }
 
     fn node(&mut self, n: &UiNode, path: &str) -> Option<Node> {
@@ -530,7 +583,7 @@ impl Cx<'_> {
                 }
             }
             let e = Expr { kind: ExprKind::Call { name: n.name.clone(), name_span: n.name_span, args: call_args }, span: n.span };
-            return Some(self.value(e));
+            return Some(Node::Value { span: e.span, expr: e });
         }
         self.err(n.name_span, format!("`{}` is not a view in this file or an element of {}", n.name, schema::SCHEMA_VERSION),
             "declare `view` with that name, or use a listed HTML element such as `div` or `section`");
@@ -539,13 +592,30 @@ impl Cx<'_> {
 
     fn component(&mut self, n: &UiNode, path: &str) -> Option<Node> {
         let params = self.sigs[&n.name].params;
+        let request = self.sigs[&n.name].request;
         let mut given: Vec<(String, Span, Expr)> = Vec::new();
         let mut position = 0usize;
         let mut ok = true;
+        if request {
+            // Each interactive view owns one set of query fields named
+            // after it.
+            let why = if self.local_depth > 0 {
+                Some("inside `for` or `match` every copy would share the same state fields".to_string())
+            } else if !self.request_views.insert(n.name.clone()) {
+                Some("it is already used in this view, and both copies would share the same state fields".to_string())
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                self.err(n.name_span, format!("view `{}` keeps state (directly or in a view it uses): {why}", n.name),
+                    "render each view with state at most once per page, outside loops");
+                ok = false;
+            }
+        }
         for a in n.args.iter().flatten() {
             let (name, value) = match (&a.path, &a.value) {
                 (_, UiValue::Handler(b)) => {
-                    self.err(b.span, "handler properties on views are not supported yet", "put the handler on an element inside the view");
+                    self.err(b.span, "handler properties on views are not supported yet", "put the handler on a button inside the view");
                     ok = false;
                     continue;
                 }
@@ -562,8 +632,14 @@ impl Cx<'_> {
                     }
                     if !params.iter().any(|q| q.name == p[0].0) {
                         let names: Vec<_> = params.iter().map(|q| q.name.as_str()).collect();
-                        self.err(p[0].1, format!("view `{}` has no parameter `{}`", n.name, p[0].0),
-                            if names.is_empty() { "it takes no parameters".to_string() } else { format!("it takes: {}", names.join(", ")) });
+                        let help = if p[0].0 == REQUEST_PARAM && request {
+                            "the page request is passed on automatically".to_string()
+                        } else if names.is_empty() {
+                            "it takes no parameters".to_string()
+                        } else {
+                            format!("it takes: {}", names.join(", "))
+                        };
+                        self.err(p[0].1, format!("view `{}` has no parameter `{}`", n.name, p[0].0), help);
                         ok = false;
                         continue;
                     }
@@ -601,10 +677,6 @@ impl Cx<'_> {
                 ok = false;
                 continue;
             }
-            if !self.reads_reactive(&value).is_empty() {
-                self.err(value.span, "state can't be passed to a view yet: views render once on the server", "display the state in an element of this view");
-                ok = false;
-            }
             given.push((name, a.span, value));
         }
         let mut children = None;
@@ -623,9 +695,9 @@ impl Cx<'_> {
                     ok = false;
                 }
                 Some(_) => {
-                    self.static_depth += 1;
+                    self.children_depth += 1;
                     children = Some(self.block(b, &format!("{path}.children")));
-                    self.static_depth -= 1;
+                    self.children_depth -= 1;
                 }
             }
         }
@@ -640,17 +712,15 @@ impl Cx<'_> {
             return None;
         }
         self.view.components.insert(n.name.clone());
-        Some(Node::Component(ComponentIr { view: n.name.clone(), path: path.into(), args: given, children, span: n.span }))
+        Some(Node::Component(ComponentIr { view: n.name.clone(), path: path.into(), args: given, children, request, span: n.span }))
     }
 
     fn element(&mut self, el: &'static schema::Element, n: &UiNode, path: &str) -> Option<Node> {
         self.view.elements.insert(el.tag.into());
         let mut attrs: Vec<AttrIr> = Vec::new();
-        let mut events: Vec<usize> = Vec::new();
         let mut seen: BTreeSet<String> = BTreeSet::new();
-        let mut marker: Option<usize> = None;
-        let mut pending_targets: Vec<(TargetAction, BTreeSet<String>, Span)> = Vec::new();
-        let mut pending_handlers: Vec<(&'static str, HandlerBody, BTreeSet<String>, BTreeSet<String>, Span)> = Vec::new();
+        let mut handler: Option<(Block, BTreeSet<String>, BTreeSet<String>, Span)> = None;
+        let mut bind: Option<(String, &'static str, Span)> = None;
         for a in n.args.iter().flatten() {
             let (path_words, path_span): (Vec<String>, Span) = match &a.path {
                 Some(p) => (p.iter().map(|(w, _)| w.clone()).collect(), p[0].1.to(p[p.len() - 1].1)),
@@ -676,15 +746,21 @@ impl Cx<'_> {
             }
             match (prop, &a.value) {
                 (Property::Event(ev), UiValue::Handler(b)) => {
+                    if ev != "click" || el.tag != "button" {
+                        self.err(path_span, format!("`{}.on.{ev}` would need code running in the browser", el.tag),
+                            "interactive views handle `on.click` on buttons on the server; use `bind` to keep a field's value in state");
+                        continue;
+                    }
+                    if self.local_depth > 0 {
+                        self.err(b.span, "a handler inside `for` or `match` can't be run by the next request: the loop's or arm's names won't exist then",
+                            "move the button out of the loop, or keep the selection in state and act on it from a handler outside");
+                        continue;
+                    }
                     let mut r = BTreeSet::new();
                     let mut w = BTreeSet::new();
                     block_effects(b, &mut r, &mut w);
                     w.retain(|n| self.view.states.iter().any(|s| &s.name == n));
-                    if self.static_depth > 0 {
-                        self.err(b.span, "handlers can't be inside a conditional, loop or view's children yet", "move the element directly into the view");
-                        continue;
-                    }
-                    pending_handlers.push((ev, HandlerBody::Stmts(b.clone()), r, w, b.span));
+                    handler = Some((b.clone(), r, w, b.span));
                 }
                 (Property::Event(ev), _) => {
                     self.err(a.span, format!("`on.{ev}` takes a handler block"), format!("write `on.{ev}: {{ … }}`"));
@@ -694,9 +770,13 @@ impl Cx<'_> {
                 }
                 (Property::Attr(name, kind), UiValue::Bind(state, s)) => {
                     let Some(needed) = schema::bindable(el.tag, &name) else {
-                        self.err(*s, format!("`{}.{name}` can't be bound", el.tag), "bind `value` of input, textarea or select, or `checked` of input");
+                        self.err(*s, format!("`{}.{name}` can't be bound", el.tag), "bind `value` of input or textarea, or `checked` of a checkbox input");
                         continue;
                     };
+                    if el.tag == "select" {
+                        self.err(*s, "binding a `select` is not supported yet: its options would have to mark the selected one", "bind an `input` instead, or give each `option` its own `selected:`");
+                        continue;
+                    }
                     let Some(st) = self.view.states.iter().find(|x| &x.name == state) else {
                         self.err(*s, format!("`bind` needs a state variable; `{state}` is not one"), format!("declare `state {state} = …`"));
                         continue;
@@ -705,20 +785,20 @@ impl Cx<'_> {
                         self.err(*s, format!("`{}.{name}` binds a {needed}, but state `{state}` is {}", el.tag, st.kind.name()), "");
                         continue;
                     }
-                    if self.static_depth > 0 {
-                        self.err(*s, "bindings can't be inside a conditional, loop or view's children yet", "");
+                    if self.local_depth > 0 {
+                        self.err(*s, "a binding inside `for` or `match` would give every copy the same field", "bind a field outside the loop");
+                        continue;
+                    }
+                    if self.view.binds.iter().any(|b| &b.state == state) {
+                        self.err(*s, format!("state `{state}` is already bound to another field"), "bind each state variable to one field");
                         continue;
                     }
                     let prop: &'static str = if name == "checked" { "checked" } else { "value" };
-                    let value = Expr { kind: ExprKind::Name(state.clone()), span: *s };
-                    attrs.push(AttrIr { name: name.clone(), kind, value, reactive: true, span: a.span });
-                    let event: &'static str = if prop == "checked" { "change" } else { "input" };
-                    let mut w = BTreeSet::new();
-                    w.insert(state.clone());
-                    pending_handlers.push((event, HandlerBody::Bind { state: state.clone(), prop }, BTreeSet::new(), w, *s));
-                    let mut r = BTreeSet::new();
-                    r.insert(state.clone());
-                    pending_targets.push((TargetAction::Bind { prop, state: state.clone() }, r, *s));
+                    if el.tag != "textarea" {
+                        let value = Expr { kind: ExprKind::Name(state.clone()), span: *s };
+                        attrs.push(AttrIr { name: name.clone(), kind, value, span: a.span });
+                    }
+                    bind = Some((state.clone(), prop, *s));
                 }
                 (Property::Attr(name, kind), UiValue::Expr(e)) => {
                     if let AttrKind::Enum(options) = kind {
@@ -747,17 +827,41 @@ impl Cx<'_> {
                             "use a string literal or `if cond then \"a b\" else \"c\"`, so the class inventory is complete");
                         continue;
                     }
-                    let r = self.reads_reactive(e);
-                    let reactive = !r.is_empty();
-                    if reactive && self.static_depth > 0 {
-                        self.err(e.span, "state can't drive a property inside a conditional, loop or view's children yet", "");
-                        continue;
-                    }
-                    if reactive {
-                        pending_targets.push((TargetAction::Attr { name: name.clone(), kind, value: e.clone() }, r, e.span));
-                    }
-                    attrs.push(AttrIr { name, kind, value: e.clone(), reactive, span: a.span });
+                    attrs.push(AttrIr { name, kind, value: e.clone(), span: a.span });
                 }
+            }
+        }
+        let literal = |a: &AttrIr| match &a.value.kind {
+            ExprKind::Str(parts) => match parts.as_slice() {
+                [StrPart::Lit(s)] => Some(s.clone()),
+                _ => None,
+            },
+            _ => None,
+        };
+        if handler.is_some() {
+            // The compiler sets these to make the button submit its event.
+            if let Some(a) = attrs.iter().find(|a| matches!(a.name.as_str(), "type" | "name" | "value")) {
+                self.err(a.span, format!("a button with `on.click` can't set `{}`: the compiler uses it to submit the event", a.name), "remove it");
+                return None;
+            }
+        }
+        if let Some((state, prop, span)) = &bind {
+            if attrs.iter().any(|a| a.name == "name") {
+                self.err(*span, "a bound field can't also set `name`: the compiler names it after the state", "remove `name:`");
+                return None;
+            }
+            let ty = attrs.iter().find(|a| a.name == "type").and_then(literal);
+            if *prop == "checked" && ty.as_deref() != Some("checkbox") {
+                self.err(*span, format!("`bind {state}` on `checked` needs `type: \"checkbox\"`"), "radio buttons and other inputs bind `value`");
+                return None;
+            }
+            if *prop == "checked" && attrs.iter().any(|a| a.name == "value") {
+                self.err(*span, "a bound checkbox can't also set `value`: the compiler sends `true` when it is checked", "remove `value:`");
+                return None;
+            }
+            if *prop == "value" && matches!(ty.as_deref(), Some("checkbox" | "radio" | "submit" | "button" | "reset" | "hidden")) {
+                self.err(*span, format!("an input of type `{}` can't bind `value`", ty.unwrap_or_default()), "bind a text-like input, or `checked` of a checkbox");
+                return None;
             }
         }
         let children = match &n.block {
@@ -765,92 +869,40 @@ impl Cx<'_> {
                 self.err(b.span, format!("`{}` is a void element and can't have children", el.tag), format!("write `{}(…)` without a block", el.tag));
                 return None;
             }
+            Some(b) if bind.is_some() && el.tag == "textarea" => {
+                self.err(b.span, "a bound `textarea` shows its state, so it can't have children", "remove the block");
+                return None;
+            }
             Some(b) => self.block(b, path),
             None => Vec::new(),
         };
-        let mut children = children;
-        // Browser text updates: an element holding only text replaces its
-        // whole text; otherwise each changing value gets its own span.
-        let text_only = children.iter().all(|c| matches!(c, Node::Value { .. }));
-        let any_reactive = children.iter().any(|c| matches!(c, Node::Value { reactive: true, .. }));
-        if any_reactive && self.static_depth == 0 {
-            if text_only {
-                let mut pieces = Vec::new();
-                let mut r = BTreeSet::new();
-                for c in &children {
-                    if let Node::Value { expr, .. } = c {
-                        r.extend(self.reads_reactive(expr));
-                        pieces.push(match &expr.kind {
-                            ExprKind::Str(parts) if parts.iter().all(|p| matches!(p, StrPart::Lit(_))) => TextPiece::Lit(
-                                parts.iter().map(|p| if let StrPart::Lit(s) = p { s.as_str() } else { "" }).collect(),
-                            ),
-                            _ => TextPiece::Expr(expr.clone()),
-                        });
-                    }
-                }
-                pending_targets.push((TargetAction::Text(pieces), r, n.span));
-            } else {
-                for c in children.iter_mut() {
-                    if let Node::Value { expr, reactive: true, marker: m, .. } = c {
-                        let id = self.marker();
-                        *m = Some(id);
-                        let r = self.reads_reactive(expr);
-                        let t = Target { id: self.view.targets.len(), marker: id, path: format!("{path}#text"), action: TargetAction::Text(vec![TextPiece::Expr(expr.clone())]), reads: r, span: expr.span };
-                        self.view.targets.push(t);
-                    }
-                }
+        let handler = handler.map(|(body, mut reads, writes, span)| {
+            let mut guards = self.guards.clone();
+            if let Some(d) = attrs.iter().find(|a| a.name == "disabled") {
+                guards.push(Expr { kind: ExprKind::Unary(UnOp::Not, Box::new(d.value.clone())), span: d.value.span });
             }
-        }
-        if !pending_targets.is_empty() || !pending_handlers.is_empty() {
-            let id = self.marker();
-            marker = Some(id);
-            for (action, reads, span) in pending_targets {
-                let t = Target { id: self.view.targets.len(), marker: id, path: path.into(), action, reads, span };
-                self.view.targets.push(t);
+            for g in &guards {
+                super::ir::reads(g, &mut reads);
             }
-            for (event, body, reads, writes, span) in pending_handlers {
-                let hid = self.view.handlers.len();
-                self.view.handlers.push(HandlerIr { id: hid, path: path.into(), event, body, writes, reads, marker: id, span });
-                events.push(hid);
-            }
-        }
-        Some(Node::Element(ElementIr { tag: el.tag, void: el.void, path: path.into(), attrs, events, marker, root: false, children, span: n.span }))
-    }
-}
-
-/// Literal and operator kinds, without checking: enough to pick browser
-/// operations; the checker validates the same expression independently.
-pub fn expr_kind(e: &Expr, kinds: &BTreeMap<String, Kind>) -> Kind {
-    match &e.kind {
-        ExprKind::Int(_) => Kind::Int,
-        ExprKind::Bool(_) => Kind::Bool,
-        ExprKind::Str(_) => Kind::Str,
-        ExprKind::Name(n) => kinds.get(n).copied().unwrap_or(Kind::Other),
-        ExprKind::Unary(UnOp::Not, _) => Kind::Bool,
-        ExprKind::Unary(UnOp::Neg, x) => match expr_kind(x, kinds) {
-            Kind::Int => Kind::Int,
-            _ => Kind::Other,
-        },
-        ExprKind::Binary(op, a, b) => {
-            use BinOp::*;
-            match op {
-                Eq | Ne | Lt | Le | Gt | Ge | And | Or => Kind::Bool,
-                Add | Sub | Mul | IntDiv | Mod if expr_kind(a, kinds) == Kind::Int && expr_kind(b, kinds) == Kind::Int => Kind::Int,
-                _ => Kind::Other,
-            }
-        }
-        ExprKind::IfElse(_, a, b) => {
-            let (x, y) = (expr_kind(a, kinds), expr_kind(b, kinds));
-            if x == y { x } else { Kind::Other }
-        }
-        _ => Kind::Other,
+            let id = self.view.handlers.len();
+            self.view.handlers.push(HandlerIr { id, path: path.into(), event: "click", body, writes, reads, guards, span });
+            id
+        });
+        let bind = bind.map(|(state, prop, span)| {
+            // A disabled field is not submitted.
+            let conditional = !self.guards.is_empty() || self.children_depth > 0 || attrs.iter().any(|a| a.name == "disabled");
+            self.view.binds.push(BindIr { state, prop, path: path.into(), conditional, span });
+            self.view.binds.len() - 1
+        });
+        Some(Node::Element(ElementIr { tag: el.tag, void: el.void, path: path.into(), attrs, handler, bind, children, span: n.span }))
     }
 }
 
 /// Resolve every view of a file. `taken` holds the file's function and
 /// type names, which views can't reuse.
 pub fn resolve(views: &[ViewDecl], taken: &BTreeSet<String>, diags: &mut Vec<Diagnostic>) -> Module {
-    let mut sigs: BTreeMap<String, Sig> = BTreeMap::new();
+    let mut names: BTreeSet<&str> = BTreeSet::new();
+    let mut ok_views: Vec<&ViewDecl> = Vec::new();
     for v in views {
         if taken.contains(&v.name) {
             diags.push(Diagnostic::new(v.name_span, format!("`{}` is declared as a view and as a function or type", v.name)).help("rename one of them"));
@@ -860,12 +912,33 @@ pub fn resolve(views: &[ViewDecl], taken: &BTreeSet<String>, diags: &mut Vec<Dia
             diags.push(Diagnostic::new(v.name_span, format!("view `{}` would hide the HTML element of that name", v.name)).help("pick another name, such as a capitalized one"));
             continue;
         }
-        if sigs.insert(v.name.clone(), Sig { params: &v.params }).is_some() {
+        if !names.insert(&v.name) {
             diags.push(Diagnostic::new(v.name_span, format!("there is already a view named `{}`", v.name)).help("give each view its own name"));
+            continue;
         }
+        ok_views.push(v);
     }
+    // Views that take the page request: those holding state, and those
+    // rendering such a view, to any depth.
+    let used: BTreeMap<&str, BTreeSet<String>> = ok_views
+        .iter()
+        .map(|v| {
+            let mut u = BTreeSet::new();
+            uses(&v.body, &mut u);
+            (v.name.as_str(), u)
+        })
+        .collect();
+    let mut request: BTreeSet<&str> = ok_views.iter().filter(|v| holds_state(v)).map(|v| v.name.as_str()).collect();
+    loop {
+        let more: Vec<&str> = ok_views.iter().map(|v| v.name.as_str()).filter(|n| !request.contains(n) && used[n].iter().any(|u| request.contains(u.as_str()))).collect();
+        if more.is_empty() {
+            break;
+        }
+        request.extend(more);
+    }
+    let sigs: BTreeMap<String, Sig> = ok_views.iter().map(|v| (v.name.clone(), Sig { params: &v.params, request: request.contains(v.name.as_str()) })).collect();
     let mut out = Vec::new();
-    for v in views {
+    for v in ok_views {
         if let Some(ir) = resolve_view(v, &sigs, diags) {
             out.push(ir);
         }
@@ -883,20 +956,22 @@ fn resolve_view(v: &ViewDecl, sigs: &BTreeMap<String, Sig>, diags: &mut Vec<Diag
         execution: Execution::Server,
         states: Vec::new(),
         derives: Vec::new(),
-        consts: Vec::new(),
         body: Vec::new(),
         handlers: Vec::new(),
-        targets: Vec::new(),
+        binds: Vec::new(),
         classes: BTreeSet::new(),
         elements: BTreeSet::new(),
         components: BTreeSet::new(),
-        markers: 0,
+        request: sigs[&v.name].request,
     };
     let start = diags.len();
-    let mut cx = Cx { sigs, diags, view, reactive: BTreeSet::new(), view_names: BTreeSet::new(), kinds: BTreeMap::new(), static_depth: 0 };
+    let mut cx = Cx { sigs, diags, view, view_names: BTreeSet::new(), kinds: BTreeMap::new(), local_depth: 0, request_views: BTreeSet::new(), guards: Vec::new(), children_depth: 0 };
     for p in &v.params {
         if p.name.starts_with(RESERVED_PREFIX) {
             cx.err(p.span, format!("names starting with `{RESERVED_PREFIX}` are reserved for generated code"), "pick another name");
+        }
+        if p.name == REQUEST_PARAM && cx.view.request {
+            cx.err(p.span, format!("`{REQUEST_PARAM}` names the page request that view `{}` receives for its state", v.name), "rename the parameter");
         }
         cx.view_names.insert(p.name.clone());
         cx.kinds.insert(p.name.clone(), type_kind(&p.ty));
@@ -917,19 +992,18 @@ fn resolve_view(v: &ViewDecl, sigs: &BTreeMap<String, Sig>, diags: &mut Vec<Diag
                     None => expr_kind(init, &cx.kinds),
                 };
                 if !kind.scalar() {
-                    cx.err(*name_span, format!("state `{name}` must be an int, bool or str"), "browser state holds scalar values; write `state n: int = 0`");
+                    cx.err(*name_span, format!("state `{name}` must be an int, bool or str"), "state travels in the page's URL; write `state n: int = 0`");
                     continue;
                 }
+                // The initial value applies when the request doesn't carry
+                // the state, so it reads only parameters and earlier state.
                 let mut r = BTreeSet::new();
                 reads(init, &mut r);
-                if let Some(n) = r.iter().find(|n| cx.view_names.contains(*n) && *n != name) {
-                    if cx.reactive.contains(n) {
-                        cx.err(init.span, format!("the initial value of `{name}` can't read state `{n}`"), "initial values are computed once on the server from parameters");
-                    }
+                if let Some(n) = r.iter().find(|n| cx.view.derives.iter().any(|d| &d.name == *n)) {
+                    cx.err(init.span, format!("the initial value of `{name}` can't read derived value `{n}`"), "initial values read parameters and earlier state");
                 }
                 cx.kinds.insert(name.clone(), kind);
-                cx.reactive.insert(name.clone());
-                cx.view.states.push(StateIr { name: name.clone(), kind, init: init.clone(), written: false, span: *span });
+                cx.view.states.push(StateIr { name: name.clone(), kind, init: init.clone(), written: false, bound: false, always_rendered: false, span: *span });
             }
             UiItem::Derive { name, name_span, value, span } => {
                 if seen_child {
@@ -947,14 +1021,10 @@ fn resolve_view(v: &ViewDecl, sigs: &BTreeMap<String, Sig>, diags: &mut Vec<Diag
                     cx.err(value.span, format!("`{name}` can't depend on itself"), "derived values form an acyclic graph");
                     continue;
                 }
-                let reactive = r.iter().any(|n| cx.reactive.contains(n));
-                let kind = expr_kind(value, &cx.kinds);
-                cx.kinds.insert(name.clone(), kind);
-                if reactive {
-                    cx.reactive.insert(name.clone());
-                }
+                let reactive = r.iter().any(|n| cx.view.states.iter().any(|s| &s.name == n) || cx.view.derives.iter().any(|d| &d.name == n && d.reactive));
+                cx.kinds.insert(name.clone(), expr_kind(value, &cx.kinds));
                 r.retain(|n| cx.view_names.contains(n));
-                cx.view.derives.push(DeriveIr { name: name.clone(), value: value.clone(), reads: r, reactive, kind, span: *span });
+                cx.view.derives.push(DeriveIr { name: name.clone(), value: value.clone(), reads: r, reactive, span: *span });
             }
             _ => seen_child = true,
         }
@@ -963,78 +1033,58 @@ fn resolve_view(v: &ViewDecl, sigs: &BTreeMap<String, Sig>, diags: &mut Vec<Diag
         let span = cx.view.states[MAX_STATES].span;
         cx.err(span, format!("a view holds at most {MAX_STATES} state variables"), "split the view");
     }
+    let interactive = cx.interactive();
+    if interactive && v.name.len() > MAX_INTERACTIVE_NAME {
+        cx.err(v.name_span, format!("an interactive view's name is at most {MAX_INTERACTIVE_NAME} characters: it names the view's form fields"), "shorten it");
+    }
+    cx.view.execution = if interactive { Execution::Client } else { Execution::Server };
     let children: Vec<&UiItem> = v.body.items.iter().filter(|i| !matches!(i, UiItem::State { .. } | UiItem::Derive { .. })).collect();
-    let client = !cx.view.states.is_empty();
-    cx.view.execution = if client { Execution::Client } else { Execution::Server };
-    let root_path = v.name.clone();
     let mut body = Vec::new();
     for (i, item) in children.iter().enumerate() {
-        if let Some(n) = cx.item(item, &format!("{root_path}/{i}")) {
+        if let Some(n) = cx.item(item, &format!("{}/{i}", v.name)) {
             body.push(n);
         }
     }
-    // State is written only by handlers; record which.
+    if cx.view.handlers.len() > MAX_HANDLERS {
+        let span = cx.view.handlers[MAX_HANDLERS].span;
+        cx.err(span, format!("a view holds at most {MAX_HANDLERS} event handlers"), "split the view");
+    }
     let written: BTreeSet<String> = cx.view.handlers.iter().flat_map(|h| h.writes.iter().cloned()).collect();
+    let bound: BTreeSet<String> = cx.view.binds.iter().map(|b| b.state.clone()).collect();
+    // A field that is always rendered and enabled always sends its value
+    // (a checkbox's hidden `false` is rendered with it).
+    let always: BTreeSet<String> = cx.view.binds.iter().filter(|b| !b.conditional).map(|b| b.state.clone()).collect();
     for s in cx.view.states.iter_mut() {
         s.written = written.contains(&s.name);
+        s.bound = bound.contains(&s.name);
+        s.always_rendered = always.contains(&s.name);
     }
-    match (v.declared, client) {
-        (Some((Execution::Server, span)), true) => cx.err(span, format!("server view `{}` declares state, which lives in the browser", v.name), "remove the state, or remove `server`"),
-        (Some((Execution::Client, span)), false) => cx.err(span, format!("client view `{}` has no state, so nothing runs in the browser", v.name), "remove `client`; views render on the server by default"),
+    match (v.declared, interactive) {
+        (Some((Execution::Server, span)), true) => cx.err(span, format!("server view `{}` declares state, which makes it interactive", v.name), "remove the state, or remove `server`"),
+        (Some((Execution::Client, span)), false) => cx.err(span, format!("client view `{}` has no state, so it is not interactive", v.name), "remove `client`; views without state render on the server only"),
         _ => {}
     }
-    if !client && !cx.view.handlers.is_empty() {
+    if !interactive && !cx.view.handlers.is_empty() {
         let span = cx.view.handlers[0].span;
         cx.err(span, "event handlers need state to change", "declare `state` in this view");
-    }
-    if client {
-        match body.as_mut_slice() {
-            [Node::Element(root)] => {
-                root.root = true;
-            }
-            _ => cx.err(v.name_span, format!("client view `{}` needs exactly one root element", v.name), "wrap its children in one element, such as `div { … }`"),
-        }
-        // Constants read by browser code: parameters and server derives.
-        let mut needed = BTreeSet::new();
-        for t in &cx.view.targets {
-            match &t.action {
-                TargetAction::Text(ps) => {
-                    for p in ps {
-                        if let TextPiece::Expr(e) = p {
-                            reads(e, &mut needed);
-                        }
-                    }
-                }
-                TargetAction::Attr { value, .. } => reads(value, &mut needed),
-                TargetAction::Bind { .. } => {}
-            }
-        }
-        for h in &cx.view.handlers {
-            needed.extend(h.reads.iter().cloned());
-        }
-        for d in cx.view.derives.iter().filter(|d| d.reactive) {
-            needed.extend(d.reads.iter().cloned());
-        }
-        let mut consts = Vec::new();
-        for p in &v.params {
-            if needed.contains(&p.name) {
-                consts.push(ConstIr { name: p.name.clone(), kind: type_kind(&p.ty) });
-            }
-        }
-        for d in cx.view.derives.iter().filter(|d| !d.reactive) {
-            if needed.contains(&d.name) {
-                consts.push(ConstIr { name: d.name.clone(), kind: d.kind });
-            }
-        }
-        for c in &consts {
-            if !c.kind.scalar() {
-                cx.err(v.name_span, format!("browser code in `{}` reads `{}`, whose type is not int, bool or str", v.name, c.name),
-                    "only scalar parameters and derived values can be sent to the browser");
-            }
-        }
-        cx.view.consts = consts;
     }
     cx.view.body = body;
     let failed = cx.diags.len() > start;
     if failed { None } else { Some(cx.view) }
+}
+
+/// The derived values a handler reads, with the derived values those read,
+/// in declaration order: the handler sees them computed from the state
+/// before the event.
+pub fn handler_derives<'a>(v: &'a ViewIr, h: &HandlerIr) -> Vec<&'a DeriveIr> {
+    let mut need: BTreeSet<&str> = h.reads.iter().map(String::as_str).collect();
+    let mut out = Vec::new();
+    for d in v.derives.iter().rev() {
+        if need.contains(d.name.as_str()) {
+            need.extend(d.reads.iter().map(String::as_str));
+            out.push(d);
+        }
+    }
+    out.reverse();
+    out
 }

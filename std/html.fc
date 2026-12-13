@@ -112,9 +112,9 @@ export fn styled_page(title: str, stylesheet: LocalUrl, body: [Html]) -> Html {
 # schema-checked builder. Tags and attribute names are validated again at
 # run time, so no caller can emit an unlisted tag, an event attribute or an
 # unbalanced fragment; every text and attribute value is escaped.
-export type View(markup: str) opaque
+export type View(markup: str, state: str) opaque
 export type UiAttr(name: str, value: str, present: bool) opaque
-export type UiBuilder(out: [byte], stack: [str]) opaque
+export type UiBuilder(out: [byte], stack: [str], state: [byte]) opaque
 
 export fn view_html(value: View) -> Html = Html(markup: value.markup)
 export fn render_view(value: View) -> str = value.markup
@@ -158,7 +158,7 @@ fn ui_name_allowed(name: str) -> bool {
 
 fn ui_escape(value: str) -> str = text(value).markup
 
-export fn ui_builder() -> UiBuilder = UiBuilder(out: [], stack: [])
+export fn ui_builder() -> UiBuilder = UiBuilder(out: [], stack: [], state: [])
 
 export fn ui_attr(name: str, value: str) -> UiAttr {
     if not ui_name_allowed(name) { panic("UI attribute name rejected") }
@@ -209,7 +209,7 @@ export fn ui_open(b: UiBuilder, tag: str, attrs: [UiAttr]) -> UiBuilder {
     out.append(">".bytes())
     mut stack = b.stack
     stack.push(tag)
-    UiBuilder(out: out, stack: stack)
+    UiBuilder(out: out, stack: stack, state: b.state)
 }
 
 export fn ui_void(b: UiBuilder, tag: str, attrs: [UiAttr]) -> UiBuilder {
@@ -219,7 +219,7 @@ export fn ui_void(b: UiBuilder, tag: str, attrs: [UiAttr]) -> UiBuilder {
     out.append(tag.bytes())
     out = ui_write_attrs(out, attrs)
     out.append(">".bytes())
-    UiBuilder(out: out, stack: b.stack)
+    UiBuilder(out: out, stack: b.stack, state: b.state)
 }
 
 export fn ui_close(b: UiBuilder) -> UiBuilder {
@@ -230,7 +230,7 @@ export fn ui_close(b: UiBuilder) -> UiBuilder {
     out.append("</".bytes())
     out.append(tag.bytes())
     out.append(">".bytes())
-    UiBuilder(out: out, stack: stack)
+    UiBuilder(out: out, stack: stack, state: b.state)
 }
 
 # Children are placed by type; types without an overload, such as records
@@ -238,7 +238,7 @@ export fn ui_close(b: UiBuilder) -> UiBuilder {
 export fn ui_put(value: str, b: UiBuilder) -> UiBuilder {
     mut out = b.out
     out.append(ui_escape(value).bytes())
-    UiBuilder(out: out, stack: b.stack)
+    UiBuilder(out: out, stack: b.stack, state: b.state)
 }
 
 export fn ui_put(value: int, b: UiBuilder) -> UiBuilder = ui_put("{value}", b)
@@ -246,22 +246,241 @@ export fn ui_put(value: int, b: UiBuilder) -> UiBuilder = ui_put("{value}", b)
 export fn ui_put(value: View, b: UiBuilder) -> UiBuilder {
     mut out = b.out
     out.append(value.markup.bytes())
-    UiBuilder(out: out, stack: b.stack)
+    UiBuilder(out: out, stack: b.stack, state: ui_join_state(b.state, value.state))
 }
 
 export fn ui_put(value: Html, b: UiBuilder) -> UiBuilder {
     mut out = b.out
     out.append(value.markup.bytes())
-    UiBuilder(out: out, stack: b.stack)
+    UiBuilder(out: out, stack: b.stack, state: b.state)
 }
 
 export fn ui_finish(b: UiBuilder) -> View {
     if b.stack.count() != 0 { panic("UI element left open") }
-    View(markup: b.out.to_str() catch panic("HTML encoding invariant"))
+    View(markup: b.out.to_str() catch panic("HTML encoding invariant"), state: b.state.to_str() catch panic("UI state encoding invariant"))
+}
+
+# Interactive views (docs/ui-grammar.md, "Interactive views"). State
+# lives in the page's URL query: every interaction submits the page's state
+# form with GET to the native server, which decodes the state, runs the
+# event's handler and renders again. No browser code is needed; the optional
+# compiler-generated enhancement script only avoids the full reload.
+#
+# Query values come from the browser and are untrusted: decoding is
+# bounded, invalid input falls back to the state's initial value, and a
+# handler must still validate what it reads.
+export type UiRequest(keys: [str], values: [str]) opaque
+
+fn ui_hex(c: int) -> int = match c {
+    48..=57 => c - 48
+    97..=102 => c - 87
+    65..=70 => c - 55
+    _ => -1
+}
+
+# Percent-decoding of one form-urlencoded component; none when malformed
+# or not UTF-8.
+fn ui_decode(bs: [byte]) -> str? {
+    mut out: [byte] = []
+    mut i = 0
+    n = bs.count()
+    while i < n {
+        c = bs[i].to(int)
+        if c == 43 {
+            out.push((32).to(byte))
+            i += 1
+        } else if c == 37 {
+            if i + 2 >= n { return none }
+            hi = ui_hex(bs[i + 1].to(int))
+            lo = ui_hex(bs[i + 2].to(int))
+            if hi < 0 or lo < 0 { return none }
+            out.push((hi * 16 + lo).to(byte))
+            i += 3
+        } else {
+            out.push(bs[i])
+            i += 1
+        }
+    }
+    out.to_str() catch return none
+}
+
+# At most 16 KiB of query and 128 pairs are read; the rest is ignored.
+export fn ui_request(query: str) -> UiRequest {
+    mut keys: [str] = []
+    mut values: [str] = []
+    bs = query.bytes()
+    if bs.count() > 16384 { return UiRequest(keys: keys, values: values) }
+    mut start = 0
+    mut i = 0
+    n = bs.count()
+    while i <= n and keys.count() < 128 {
+        if i == n or bs[i].to(int) == 38 {
+            if i > start {
+                part = bs[start..i]
+                mut eq = -1
+                mut j = 0
+                while j < part.count() and eq < 0 {
+                    if part[j].to(int) == 61 { eq = j }
+                    j += 1
+                }
+                raw_key = if eq < 0 then part else part[0..eq]
+                raw_value: [byte] = if eq < 0 then [] else part[eq + 1..part.count()]
+                key = ui_decode(raw_key) catch ""
+                if let value = ui_decode(raw_value) {
+                    if key != "" {
+                        keys.push(key)
+                        values.push(value)
+                    }
+                }
+            }
+            start = i + 1
+        }
+        i += 1
+    }
+    UiRequest(keys: keys, values: values)
+}
+
+# The last value given for a key: a checkbox's field follows its hidden
+# `false` fallback, and a bound field follows the state's hidden copy.
+fn ui_lookup(r: UiRequest, key: str) -> int {
+    mut found = -1
+    mut i = 0
+    while i < r.keys.count() {
+        if r.keys[i] == key { found = i }
+        i += 1
+    }
+    found
+}
+
+export fn ui_str_state(r: UiRequest, key: str, initial: str) -> str {
+    i = ui_lookup(r, key)
+    if i < 0 or r.values[i].bytes().count() > 4096 { return initial }
+    r.values[i]
+}
+
+export fn ui_int_state(r: UiRequest, key: str, initial: int) -> int {
+    i = ui_lookup(r, key)
+    if i < 0 { return initial }
+    r.values[i].to_int() catch initial
+}
+
+export fn ui_bool_state(r: UiRequest, key: str, initial: bool) -> bool {
+    i = ui_lookup(r, key)
+    if i < 0 { return initial }
+    match r.values[i] {
+        "true" => true
+        "false" => false
+        _ => initial
+    }
+}
+
+# The event a submit button named, such as `Counter.h0`; empty when the
+# form was submitted another way (Enter in a field, or a plain load).
+export fn ui_event(r: UiRequest) -> str {
+    i = ui_lookup(r, "fc-event")
+    if i < 0 { return "" }
+    r.values[i]
+}
+
+fn ui_view_name_allowed(view: str) -> bool {
+    bs = view.bytes()
+    if bs.count() == 0 or bs.count() > 64 { return false }
+    for b in bs {
+        n = b.to(int)
+        if not ((n >= 97 and n <= 122) or (n >= 65 and n <= 90) or (n >= 48 and n <= 57) or n == 95) { return false }
+    }
+    true
+}
+
+# Every interactive view's fields and buttons belong to this one form
+# through their `form` attribute, wherever they are on the page, so each
+# submission carries the current state of every view: each view writes
+# its state after its own handler has run. The form's first submit button
+# does nothing, so pressing Enter in a field submits the state without
+# firing an event handler.
+export fn ui_state_form() -> Html = Html(markup: "<form id=\"fc-state\" method=\"get\" action=\"\"><button type=\"submit\" hidden tabindex=\"-1\" aria-hidden=\"true\"></button></form>")
+
+# Opens an interactive view's root element, which the enhancement script
+# replaces with the server's rendering after each interaction.
+export fn ui_view_open(b: UiBuilder, view: str) -> UiBuilder {
+    if not ui_view_name_allowed(view) { panic("UI view name rejected") }
+    attrs = [UiAttr(name: "id", value: "fc-{view}", present: true), UiAttr(name: "data-fc-view", value: view, present: true)]
+    ui_open(b, "div", attrs)
+}
+
+# Returns a no-JavaScript submission to the view that fired the event.
+export fn ui_return_to(view: str) -> UiAttr {
+    if not ui_view_name_allowed(view) { panic("UI view name rejected") }
+    UiAttr(name: "formaction", value: "#fc-{view}", present: true)
+}
+
+# Form-urlencoding of one query component.
+fn ui_encode(value: str) -> [byte] {
+    digits = "0123456789ABCDEF".bytes()
+    mut out: [byte] = []
+    for b in value.bytes() {
+        n = b.to(int)
+        if (n >= 97 and n <= 122) or (n >= 65 and n <= 90) or (n >= 48 and n <= 57) or n == 45 or n == 95 or n == 46 or n == 42 {
+            out.push(b)
+        } else if n == 32 {
+            out.push((43).to(byte))
+        } else {
+            out.push((37).to(byte))
+            out.push(digits[n // 16])
+            out.push(digits[n % 16])
+        }
+    }
+    out
+}
+
+fn ui_join_state(a: [byte], b: str) -> [byte] {
+    mut out = a
+    if b != "" {
+        if out.count() > 0 { out.push((38).to(byte)) }
+        out.append(b.bytes())
+    }
+    out
+}
+
+# Records a state variable's value after the view's handler ran: in the
+# page's settled state query and, unless a field that is always rendered
+# already carries it, as a hidden field of the state form.
+export fn ui_state(b: UiBuilder, name: str, value: str, hidden: bool) -> UiBuilder {
+    mut out = b.out
+    if hidden {
+        out.append("<input type=\"hidden\" form=\"fc-state\" name=\"".bytes())
+        out.append(ui_escape(name).bytes())
+        out.append("\" value=\"".bytes())
+        out.append(ui_escape(value).bytes())
+        out.append("\">".bytes())
+    }
+    mut state = b.state
+    if state.count() > 0 { state.push((38).to(byte)) }
+    state.append(ui_encode(name))
+    state.push((61).to(byte))
+    state.append(ui_encode(value))
+    UiBuilder(out: out, stack: b.stack, state: state)
+}
+
+# The state of every interactive view in a rendering, as a query string.
+export fn ui_state_query(value: View) -> str = value.state
+
+# After a request that fired an event, the URL of the settled state,
+# without the event: redirecting there (303) means reloading the page or
+# going back never fires the event again. None when no event was fired.
+export fn ui_settled_url(path: LocalUrl, r: UiRequest, body: View) -> str? {
+    event = ui_event(r)
+    if event == "" { return none }
+    view = event.split(".")[0]
+    fragment = if ui_view_name_allowed(view) then "#fc-{view}" else ""
+    base = path.value.split("?")[0].split("#")[0]
+    query = if body.state == "" then "" else "?{body.state}"
+    "{base}{query}{fragment}"
 }
 
 # A complete document for a view: local stylesheets, deferred local
-# scripts (generated client code) and the rendered body.
+# scripts (the generated enhancement script) and the rendered body, with
+# the state form first when the body holds an interactive view.
 export fn ui_document(title: str, stylesheets: [LocalUrl], scripts: [LocalUrl], body: View) -> Html {
     t = render(text(title))
     mut head: [byte] = []
@@ -276,5 +495,6 @@ export fn ui_document(title: str, stylesheets: [LocalUrl], scripts: [LocalUrl], 
         head.append("\"></script>".bytes())
     }
     links = head.to_str() catch panic("HTML encoding invariant")
-    Html(markup: "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{t}</title>{links}</head><body>{body.markup}</body></html>")
+    state = if body.state != "" then ui_state_form().markup else ""
+    Html(markup: "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{t}</title>{links}</head><body>{state}{body.markup}</body></html>")
 }

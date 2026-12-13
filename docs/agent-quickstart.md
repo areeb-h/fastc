@@ -547,6 +547,10 @@ Explicit borrow annotations, regions and manual blocks remain future work.
 Views (`view Name(params) { … }`) are experimental; [ui-grammar.md](ui-grammar.md)
 describes the accepted grammar and its limits. Properties go in parentheses
 and children in a trailing block, one per line. Interactive views declare
-`state` and handle `on.click: { … }`. Use `fastc ui facts FILE --view NAME`
-for the compiler's facts about state, events, reactive targets and the
-browser boundary, rather than inferring them from the source.
+`state`, handle `on.click: { … }` on buttons and `bind` fields; their state
+travels in the URL and every handler runs natively on the server, so pages
+work without JavaScript. Render pages with `html.ui_document`, pass
+`request: html.ui_request(query)` to the top view, and redirect to
+`html.ui_settled_url(…)` after an event. Use `fastc ui facts FILE --view
+NAME` for the compiler's facts about state, events, guards, bound fields and
+the URL boundary, rather than inferring them from the source.

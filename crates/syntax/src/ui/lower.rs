@@ -2,12 +2,19 @@
 //! `html.View`, built through std.html's balanced UI builder. The existing
 //! checker then type checks every property value, child and handler, and
 //! the existing backend renders it natively on the server.
+//!
+//! An interactive view decodes its state from the page request, runs the
+//! handler the request names, computes its derived values and renders,
+//! writing its state as hidden fields of the page's state form, which
+//! carries it to the next request.
 
-use super::ast::Execution;
 use super::ir::*;
 use super::schema::AttrKind;
 use crate::ast::*;
 use crate::diag::Span;
+
+/// The id of the page's state form (std.html `ui_state_form`).
+const STATE_FORM: &str = "fc-state";
 
 struct Lower {
     next: usize,
@@ -79,41 +86,49 @@ impl Lower {
         match n {
             Node::Element(el) => {
                 let span = el.span;
+                let attr = |n: &str, value: Expr| html("ui_attr", vec![lit(n, span), value], span);
                 let mut attrs: Vec<Expr> = el.attrs.iter().map(attr_call).collect();
-                if el.root && v.execution == Execution::Client {
-                    attrs.push(html("ui_attr", vec![lit("data-fc-view", span), lit(&v.name, span)], span));
-                    for (i, s) in v.states.iter().enumerate() {
-                        attrs.push(html("ui_attr", vec![lit(&format!("data-fc-s{i}"), span), shown(name(&s.name, s.span))], span));
-                    }
-                    for (i, c) in v.consts.iter().enumerate() {
-                        attrs.push(html("ui_attr", vec![lit(&format!("data-fc-c{i}"), span), shown(name(&c.name, span))], span));
-                    }
+                // Buttons and fields belong to the page's state form.
+                if let Some(h) = el.handler {
+                    attrs.push(attr("type", lit("submit", span)));
+                    attrs.push(attr("form", lit(STATE_FORM, span)));
+                    attrs.push(attr("name", lit("fc-event", span)));
+                    attrs.push(attr("value", lit(&v.event_value(h), span)));
+                    attrs.push(html("ui_return_to", vec![lit(&v.name, span)], span));
                 }
-                if let Some(m) = el.marker {
-                    attrs.push(html("ui_attr", vec![lit("data-fc-x", span), lit(&m.to_string(), span)], span));
+                let bind = el.bind.map(|i| &v.binds[i]);
+                if let Some(bd) = bind {
+                    let field = v.field(&bd.state);
+                    attrs.push(attr("form", lit(STATE_FORM, span)));
+                    attrs.push(attr("name", lit(&field, span)));
+                    if bd.prop == "checked" {
+                        // An unchecked box sends nothing; this hidden `false`
+                        // precedes it, and the last value given wins.
+                        let hidden = expr(ExprKind::Array(vec![attr("type", lit("hidden", span)), attr("form", lit(STATE_FORM, span)), attr("name", lit(&field, span)), attr("value", lit("false", span))]), span);
+                        out.push(set(b, html("ui_void", vec![name(b, span), lit("input", span), hidden], span), span));
+                        attrs.push(attr("value", lit("true", span)));
+                    }
                 }
                 let list = expr(ExprKind::Array(attrs), span);
                 let open = if el.void { "ui_void" } else { "ui_open" };
                 out.push(set(b, html(open, vec![name(b, span), lit(el.tag, span), list], span), span));
                 if !el.void {
+                    if let (Some(bd), "textarea") = (bind, el.tag) {
+                        out.push(set(b, html("ui_put", vec![name(&bd.state, bd.span), name(b, span)], span), span));
+                    }
                     self.nodes(v, &el.children, b, out);
                     out.push(set(b, html("ui_close", vec![name(b, span)], span), span));
                 }
             }
-            Node::Value { expr: e, marker, span, .. } => {
-                let span = *span;
-                if let Some(m) = marker {
-                    let attrs = expr(ExprKind::Array(vec![html("ui_attr", vec![lit("data-fc-x", span), lit(&m.to_string(), span)], span)]), span);
-                    out.push(set(b, html("ui_open", vec![name(b, span), lit("span", span), attrs], span), span));
-                    out.push(set(b, html("ui_put", vec![e.clone(), name(b, span)], span), span));
-                    out.push(set(b, html("ui_close", vec![name(b, span)], span), span));
-                } else {
-                    out.push(set(b, html("ui_put", vec![e.clone(), name(b, span)], span), span));
-                }
+            Node::Value { expr: e, span } => {
+                out.push(set(b, html("ui_put", vec![e.clone(), name(b, *span)], *span), *span));
             }
             Node::Component(c) => {
                 let span = c.span;
                 let mut args: Vec<Arg> = c.args.iter().map(|(n, s, e)| Arg { label: Some((n.clone(), *s)), spread: false, value: e.clone() }).collect();
+                if c.request {
+                    args.push(Arg { label: Some((REQUEST_PARAM.into(), span)), spread: false, value: name(REQUEST_PARAM, span) });
+                }
                 if let Some(children) = &c.children {
                     let cb = self.fresh("c");
                     out.push(stmt(StmtKind::Let { name: cb.clone(), name_span: span, mutable: true, ty: None, value: html("ui_builder", vec![], span) }, span));
@@ -179,29 +194,68 @@ impl Lower {
     }
 }
 
+fn state_decoder(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Int => "ui_int_state",
+        Kind::Bool => "ui_bool_state",
+        _ => "ui_str_state",
+    }
+}
+
 pub fn lower_view(v: &ViewIr) -> FnDecl {
     let span = v.span;
     let mut l = Lower { next: 0 };
     let mut body = Vec::new();
+    let request = || name(REQUEST_PARAM, span);
     for s in &v.states {
         let ty = TypeExpr::Name(s.kind.name().into(), s.span);
-        body.push(stmt(StmtKind::Let { name: s.name.clone(), name_span: s.span, mutable: s.written, ty: Some(ty), value: s.init.clone() }, s.span));
+        let value = html(state_decoder(s.kind), vec![request(), lit(&v.field(&s.name), s.span), s.init.clone()], s.span);
+        body.push(stmt(StmtKind::Let { name: s.name.clone(), name_span: s.span, mutable: s.written, ty: Some(ty), value }, s.span));
+    }
+    // The request names at most one handler; it runs on the state the
+    // request carried, before derived values are computed for rendering.
+    if !v.handlers.is_empty() {
+        let event = format!("{RESERVED_PREFIX}event");
+        body.push(set(&event, html("ui_event", vec![request()], span), span));
+        let mut chain: Option<Stmt> = None;
+        for h in v.handlers.iter().rev() {
+            let mut stmts: Vec<Stmt> = handler_derives(v, h).into_iter().map(|d| set(&d.name, d.value.clone(), d.span)).collect();
+            let guard = h.guards.iter().cloned().reduce(|a, g| {
+                let span = a.span.to(g.span);
+                expr(ExprKind::Binary(BinOp::And, Box::new(a), Box::new(g)), span)
+            });
+            match guard {
+                Some(cond) => stmts.push(stmt(StmtKind::If { cond, then: h.body.clone(), els: None }, h.span)),
+                None => stmts.extend(h.body.stmts.iter().cloned()),
+            }
+            let cond = expr(ExprKind::Binary(BinOp::Eq, Box::new(name(&event, h.span)), Box::new(lit(&v.event_value(h.id), h.span))), h.span);
+            let els = chain.take().map(|s| Box::new(Else::If(s)));
+            chain = Some(stmt(StmtKind::If { cond, then: Block { stmts, span: h.body.span }, els }, h.span));
+        }
+        body.extend(chain);
     }
     for d in &v.derives {
         body.push(set(&d.name, d.value.clone(), d.span));
     }
     let b = format!("{RESERVED_PREFIX}b");
     body.push(stmt(StmtKind::Let { name: b.clone(), name_span: span, mutable: true, ty: None, value: html("ui_builder", vec![], span) }, span));
-    l.nodes(v, &v.body, &b, &mut body);
-    // Handlers run in the browser; their statements are type checked here,
-    // in code the C compiler removes.
-    for h in &v.handlers {
-        if let HandlerBody::Stmts(block) = &h.body {
-            body.push(stmt(StmtKind::If { cond: expr(ExprKind::Bool(false), h.span), then: block.clone(), els: None }, h.span));
+    if v.interactive() {
+        body.push(set(&b, html("ui_view_open", vec![name(&b, span), lit(&v.name, span)], span), span));
+        for s in &v.states {
+            let hidden = expr(ExprKind::Bool(!s.always_rendered), s.span);
+            body.push(set(&b, html("ui_state", vec![name(&b, span), lit(&v.field(&s.name), s.span), shown(name(&s.name, s.span)), hidden], s.span), s.span));
         }
     }
+    l.nodes(v, &v.body, &b, &mut body);
+    if v.interactive() {
+        body.push(set(&b, html("ui_close", vec![name(&b, span)], span), span));
+    }
     body.push(stmt(StmtKind::Expr(html("ui_finish", vec![name(&b, span)], span)), span));
-    let params = v.params.iter().map(|p| Param { name: p.name.clone(), span: p.span, ty: view_type(&p.ty), default: p.default.clone() }).collect();
+    let mut params: Vec<Param> = v.params.iter().map(|p| Param { name: p.name.clone(), span: p.span, ty: view_type(&p.ty), default: p.default.clone() }).collect();
+    if v.request {
+        let default = html("ui_request", vec![lit("", v.name_span)], v.name_span);
+        params.push(Param { name: REQUEST_PARAM.into(), span: v.name_span, ty: TypeExpr::Name("html.UiRequest".into(), v.name_span), default: Some(default) });
+    }
     FnDecl {
         synchronous: false,
         asynchronous: false,

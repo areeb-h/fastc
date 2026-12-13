@@ -4,8 +4,8 @@ import std.io.{read_stdin_text}
 import views.{Account, Dashboard}
 import ui_assets
 
-type Input(method: str, path: str)
-type Output(status: int, content_type: str, body: str)
+type Input(method: str, path: str, query: str = "")
+type Output(status: int, content_type: str, body: str, location: str = "")
 
 fn accounts() -> [Account] {
     [
@@ -24,9 +24,18 @@ fn local_urls(values: [str]) -> [html.LocalUrl] {
     out
 }
 
-fn dashboard() -> str {
-    page = html.ui_document("Fastc / Workspace", local_urls(ui_assets.stylesheet_urls()), local_urls(ui_assets.script_urls()), Dashboard(accounts()))
-    html.render(page)
+# The request query carries the interactive views' state. A request that
+# fired an event is answered with a redirect to the settled state, so
+# reloading or going back never repeats the event.
+fn dashboard(r: Input) -> Output {
+    request = html.ui_request(r.query)
+    body = Dashboard(accounts(), request: request)
+    path = html.local_url(r.path) catch panic("invalid request path")
+    if let to = html.ui_settled_url(path, request, body) {
+        return Output(status: 303, content_type: "text/plain", body: "", location: to)
+    }
+    page = html.ui_document("Fastc / Workspace", local_urls(ui_assets.stylesheet_urls()), local_urls(ui_assets.script_urls()), body)
+    Output(status: 200, content_type: "text/html; charset=utf-8", body: html.render(page))
 }
 
 fn dispatch(r: Input) -> Output {
@@ -34,13 +43,13 @@ fn dispatch(r: Input) -> Output {
         return Output(status: 405, content_type: "text/plain", body: "Method not allowed")
     }
     if r.path == "/api/app" {
-        return Output(status: 200, content_type: "text/html; charset=utf-8", body: dashboard())
+        return dashboard(r)
     }
     Output(status: 404, content_type: "text/plain", body: "Not found")
 }
 
 fn main() {
-    raw = read_stdin_text(4095) catch ""
-    r: Input = decode(raw) catch Input(method: "", path: "")
+    raw = read_stdin_text(20479) catch ""
+    r: Input = decode(raw) catch Input(method: "", path: "", query: "")
     print(encode(dispatch(r)))
 }

@@ -1,5 +1,5 @@
 //! `fastc ui`: compiler outputs for declarative views (docs/ui-design.md):
-//! agent facts, generated browser code, the class inventory and a
+//! agent facts, the page enhancement script, the class inventory and a
 //! content-hashed asset pipeline. Every command checks the whole program
 //! first, so its output describes code that compiles.
 
@@ -16,7 +16,7 @@ const USAGE: &str = "usage:
   fastc ui classes FILE [-o OUT.txt]
   fastc ui assets --out-dir DIR --url-prefix /PREFIX/ --module OUT.fc [--client FILE] [--css FILE]…
 
-facts sections: params, state, derived, events, targets, dependencies, styles, effects, boundary";
+facts sections: params, state, derived, events, fields, dependencies, styles, effects, boundary";
 
 pub(super) fn run(args: &[String]) -> i32 {
     match args.first().map(String::as_str) {
@@ -137,14 +137,10 @@ fn single_output(args: &[String], what: Output) -> i32 {
     let text = match what {
         Output::Classes => ui::facts::class_inventory(&module),
         Output::Client => match ui::client::javascript(&module) {
-            Ok(Some(js)) => js,
-            Ok(None) => {
-                eprintln!("note: no view runs in the browser; no client code generated");
+            Some(js) => js,
+            None => {
+                eprintln!("note: no view is interactive; no enhancement script generated");
                 String::new()
-            }
-            Err(_) => {
-                eprintln!("error: browser code generation failed");
-                return 1;
             }
         },
     };
@@ -263,18 +259,11 @@ fn assets(args: &[String]) -> i32 {
             Ok(x) => x,
             Err(code) => return code,
         };
-        match ui::client::javascript(&module) {
-            Ok(Some(js)) => {
-                let bytes = js.into_bytes();
-                let name = format!("fastc-ui.{}.js", content_hash(&bytes));
-                entries.push(("script".into(), file.clone(), format!("{prefix}{name}")));
-                files.push((name, bytes));
-            }
-            Ok(None) => {}
-            Err(_) => {
-                eprintln!("error: browser code generation failed");
-                return 1;
-            }
+        if let Some(js) = ui::client::javascript(&module) {
+            let bytes = js.into_bytes();
+            let name = format!("fastc-ui.{}.js", content_hash(&bytes));
+            entries.push(("script".into(), file.clone(), format!("{prefix}{name}")));
+            files.push((name, bytes));
         }
     }
     for (name, bytes) in &files {
