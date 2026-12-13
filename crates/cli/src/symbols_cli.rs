@@ -71,8 +71,9 @@ fn related_types(p: &HProgram, name: &str, locals: bool) -> BTreeSet<usize> {
     ids
 }
 
-fn projection_selected(p: &HProgram, include_locals: bool, tests: &str, selected: Option<&str>, related: bool) -> String {
-    let ids = if related { selected.map(|name| related_types(p, name, include_locals)).unwrap_or_default() } else { BTreeSet::new() };
+fn projection_context(p: &HProgram, include_locals: bool, tests: &str, selected: Option<&str>, related: bool, extra: BTreeSet<usize>) -> String {
+    let mut ids = if related { selected.map(|name| related_types(p, name, include_locals)).unwrap_or_default() } else { BTreeSet::new() };
+    ids.extend(extra);
     let functions = p.fns.iter().filter(|f| selected.map_or(true, |name| f.name == name)).filter(|f| f.instance == 0 && !fastc_syntax::testing::is_test_function(&f.name) && !fastc_syntax::defaults::is_default_function(&f.name)).map(|f| {
         let params = fields(f.params.iter().map(|&i| (f.locals[i].name.as_str(), &f.locals[i].ty)));
         let errors = f.errs.as_ref().map_or_else(|| "null".into(), |es| format!("[{}]", es.iter().map(|e| quote(&e.name())).collect::<Vec<_>>().join(",")));
@@ -96,6 +97,11 @@ fn projection_selected(p: &HProgram, include_locals: bool, tests: &str, selected
         format!("{{\"name\":{},\"sum\":{},\"variants\":[{}]}}", quote(&t.name), t.sum, variants)
     }).collect::<Vec<_>>().join(",");
     format!("{{\"schema\":\"fastc.symbols.v1\",\"functions\":[{functions}],\"types\":[{types}],\"tests\":[{tests}]}}")
+}
+
+#[cfg(test)]
+fn projection_selected(p: &HProgram, include_locals: bool, tests: &str, selected: Option<&str>, related: bool) -> String {
+    projection_context(p, include_locals, tests, selected, related, BTreeSet::new())
 }
 
 #[cfg(test)]
@@ -225,7 +231,7 @@ impl Calls {
         }
     }
 }
-fn call_projection(p: &HProgram, name: &str) -> String {
+fn call_context(p: &HProgram, name: &str) -> (String, BTreeSet<usize>) {
     let mut pending: Vec<usize> = p.fns.iter().enumerate()
         .filter(|(_, f)| f.name == name && f.instance == 0).map(|(i,_)| i).collect();
     let mut visited = BTreeSet::new();
@@ -243,7 +249,28 @@ fn call_projection(p: &HProgram, name: &str) -> String {
         rows.push((id, format!("{{\"id\":{id},\"name\":{},\"instance\":{},\"parameters\":[{params}],\"return\":{},\"errors\":{errors},\"direct\":[{direct}],\"foreign\":[{foreign}],\"indirect\":{}}}", quote(&f.name), f.instance, quote(&f.ret.name()), calls.indirect)));
     }
     rows.sort_by_key(|(id,_)| *id);
-    format!("[{}]", rows.into_iter().map(|(_,row)| row).collect::<Vec<_>>().join(","))
+    (format!("[{}]", rows.into_iter().map(|(_,row)| row).collect::<Vec<_>>().join(",")), visited)
+}
+
+#[cfg(test)]
+fn call_projection(p: &HProgram, name: &str) -> String {
+    call_context(p, name).0
+}
+
+fn call_type_ids(p: &HProgram, functions: &BTreeSet<usize>, locals: bool) -> BTreeSet<usize> {
+    let mut ids = BTreeSet::new();
+    for &id in functions {
+        let f = &p.fns[id];
+        for &i in &f.params { collect_type_ids(&f.locals[i].ty, p, &mut ids); }
+        collect_type_ids(&f.ret, p, &mut ids);
+        if let Some(errors) = &f.errs {
+            for ty in errors { collect_type_ids(ty, p, &mut ids); }
+        }
+        if locals {
+            for local in &f.locals { collect_type_ids(&local.ty, p, &mut ids); }
+        }
+    }
+    ids
 }
 
 // A portable change detector, not a cryptographic identity or authorization token.
@@ -301,9 +328,10 @@ pub fn run(args: &[String]) -> i32 {
     let sf = fastc_syntax::SourceFile::new(path, src);
     match super::check_parsed(&sf, parsed) {
         Ok(p) => {
-            let body = projection_selected(&p, include_locals, if selected.is_some() { "" } else { &tests }, selected, related);
-            let response = if calls {
-                let graph = call_projection(&p, selected.unwrap());
+            let graph = if calls { Some(call_context(&p, selected.unwrap())) } else { None };
+            let extra = if related { graph.as_ref().map(|(_, ids)| call_type_ids(&p, ids, include_locals)).unwrap_or_default() } else { BTreeSet::new() };
+            let body = projection_context(&p, include_locals, if selected.is_some() { "" } else { &tests }, selected, related, extra);
+            let response = if let Some((graph, _)) = graph {
                 format!("{{\"status\":\"ok\",\"revision\":{},{},\"calls\":{graph}}}", quote(&rev), &body[1..body.len()-1])
             } else {
                 format!("{{\"status\":\"ok\",\"revision\":{},{}", quote(&rev), &body[1..])
@@ -404,4 +432,16 @@ fn semantic_budget_counts_utf8_and_newline() {
     assert!(fits_budget("é", Some(3)));
     assert!(!fits_budget("é", Some(2)));
     assert!(fits_budget("é", None));
+}
+
+#[test]
+fn downstream_signature_types_join_context() {
+    let src = "type Item(amount: int)\nfn leaf(x: Item) -> int = x.amount\nfn middle(x: int) -> int = leaf(Item(amount: x))\nfn main() { print(middle(2)) }\n";
+    let sf = fastc_syntax::SourceFile::new("test.fc", src);
+    let p = super::check_parsed(&sf, fastc_syntax::parser::parse_module(src)).unwrap_or_else(|_| panic!("fixture must check"));
+    let (_, functions) = call_context(&p, "middle");
+    let ids = call_type_ids(&p, &functions, false);
+    let out = projection_context(&p, false, "", Some("middle"), true, ids);
+    assert!(out.contains("\"name\":\"Item\""));
+    assert!(!projection_selected(&p, false, "", Some("middle"), true).contains("\"name\":\"Item\""));
 }
