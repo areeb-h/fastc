@@ -25,26 +25,39 @@ fn agent_topic(name: &str) -> Option<&'static str> {
 }
 
 // Project the embedded registry rather than maintaining a second API inventory.
-fn capability_section(name: &str) -> Result<String, i32> {
+fn capability_query(name: &str, key: Option<&str>) -> Result<String, i32> {
     if !["commands", "features", "std_modules", "formats", "diagnostics", "status_levels"].contains(&name) {
         return Err(2);
     }
     let Json::Object(mut registry) = decode(CAPABILITIES, 262144, 16384).map_err(|_| 3)? else {
         return Err(3);
     };
-    let data = registry.remove(name).ok_or(3)?;
-    let response = Json::Object(BTreeMap::from([
+    let mut data = registry.remove(name).ok_or(3)?;
+    if let Some(key) = key {
+        let Json::Object(mut entries) = data else { return Err(3); };
+        data = entries.remove(key).ok_or(2)?;
+    }
+    let mut response = BTreeMap::from([
         ("schema".into(), Json::String("fastc.agent.query.v1".into())),
         ("section".into(), Json::String(name.into())),
         ("data".into(), data),
-    ]));
-    encode(&response, 262144, 16384).map_err(|_| 3)
+    ]);
+    if let Some(key) = key { response.insert("key".into(), Json::String(key.into())); }
+    encode(&Json::Object(response), 262144, 16384).map_err(|_| 3)
+}
+
+fn capability_section(name: &str) -> Result<String, i32> {
+    capability_query(name, None)
 }
 
 pub(super) fn cmd_agent(args: &[String]) -> i32 {
     match args {
         [] => { print!("{AGENT_GUIDE}"); 0 }
-        [flag] if flag == "--help" => { println!("usage: fastc agent [topics | topic NAME | query SECTION]"); 0 }
+        [flag] if flag == "--help" => { println!("usage: fastc agent [topics | topic NAME | query SECTION [KEY]]"); 0 }
+        [command, name, key] if command == "query" => match capability_query(name, Some(key)) {
+            Ok(json) => { println!("{json}"); 0 }
+            Err(code) => { eprintln!("error: unavailable capability entry"); code }
+        },
         [command, name] if command == "query" => match capability_section(name) {
             Ok(json) => { println!("{json}"); 0 }
             Err(code) => { eprintln!("error: unavailable capability section"); code }
@@ -57,7 +70,7 @@ pub(super) fn cmd_agent(args: &[String]) -> i32 {
             Some(section) => { println!("## {section}"); 0 }
             None => { eprintln!("error: unknown agent topic"); 2 }
         },
-        _ => { eprintln!("error: expected fastc agent [topics | topic NAME | query SECTION]"); 2 }
+        _ => { eprintln!("error: expected fastc agent [topics | topic NAME | query SECTION [KEY]]"); 2 }
     }
 }
 
@@ -114,4 +127,16 @@ fn agent_query_matches_authoritative_registry() {
         assert_eq!(output, capability_section(name).unwrap());
     }
     assert_eq!(capability_section("../secret"), Err(2));
+}
+
+#[test]
+fn agent_query_exact_entry() {
+    let Json::Object(mut registry) = decode(CAPABILITIES, 262144, 16384).unwrap() else { panic!("registry object") };
+    let Json::Object(mut commands) = registry.remove("commands").unwrap() else { panic!("commands object") };
+    let output = capability_query("commands", Some("check")).unwrap();
+    let Json::Object(mut response) = decode(&output, 262144, 16384).unwrap() else { panic!("response object") };
+    assert_eq!(response.remove("data"), commands.remove("check"));
+    assert_eq!(response.remove("key"), Some(Json::String("check".into())));
+    assert_eq!(capability_query("commands", Some("../secret")), Err(2));
+    assert_eq!(capability_query("features", Some("missing")), Err(2));
 }
