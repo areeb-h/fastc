@@ -28,3 +28,6 @@ Consolidated syntax: `then` and `do` are highlighted; typed failure keywords `fa
 Named constructor shorthand `name:` uses the existing punctuation/name grammar;
 compiler-backed formatting and diagnostics handle it without an editor parser.
 This is not a claim of a complete SC1 migration or a language server.
+
+### Native server development
+The experimental native `fastc lsp` server supports admitted-document diagnostics and prefix-filtered keyword completion using UTF-16 positions. The extension does not yet connect to this server; semantic completion, hover and navigation remain future work. Agents can use `fastc capabilities --json` and `fastc explain resources app.fc --json` separately on saved source.
