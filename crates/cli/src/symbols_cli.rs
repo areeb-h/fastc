@@ -256,7 +256,18 @@ fn failure(status: &str, code: &str) {
     println!("{{\"schema\":\"fastc.symbols.v1\",\"status\":{},\"error_code\":{}}}", quote(status), quote(code));
 }
 
+// Budget includes the newline and the complete encoded response.
+fn fits_budget(response: &str, budget: Option<usize>) -> bool {
+    budget.map_or(true, |n| response.len() < n)
+}
+
 pub fn run(args: &[String]) -> i32 {
+    let (args, budget) = if args.len() >= 2 && args[args.len()-2] == "--budget" {
+        match args[args.len()-1].parse::<usize>() {
+            Ok(n) if (128..=262144).contains(&n) => (&args[..args.len()-2], Some(n)),
+            _ => { failure("invocation_error", "FC_INVALID_SYMBOLS_ARGUMENTS"); return 2; }
+        }
+    } else { (args, None) };
     let (args, calls) = if args.last().is_some_and(|a| a == "--calls") {
         (&args[..args.len()-1], true)
     } else { (args, false) };
@@ -289,16 +300,26 @@ pub fn run(args: &[String]) -> i32 {
     match super::check_parsed(&sf, parsed) {
         Ok(p) => {
             let body = projection_selected(&p, include_locals, if selected.is_some() { "" } else { &tests }, selected, related);
-            if calls {
+            let response = if calls {
                 let graph = call_projection(&p, selected.unwrap());
-                println!("{{\"status\":\"ok\",\"revision\":{},{},\"calls\":{graph}}}", quote(&rev), &body[1..body.len()-1]);
+                format!("{{\"status\":\"ok\",\"revision\":{},{},\"calls\":{graph}}}", quote(&rev), &body[1..body.len()-1])
             } else {
-                println!("{{\"status\":\"ok\",\"revision\":{},{}", quote(&rev), &body[1..]);
+                format!("{{\"status\":\"ok\",\"revision\":{},{}", quote(&rev), &body[1..])
+            };
+            if !fits_budget(&response, budget) {
+                eprintln!("error: semantic context exceeds byte budget");
+                return 2;
             }
+            println!("{response}");
             0
         }
         Err(d) => {
-            println!("{{\"schema\":\"fastc.symbols.v1\",\"status\":\"source_error\",\"revision\":{},\"diagnostics\":{}}}", quote(&rev), sf.to_json(&d));
+            let response = format!("{{\"schema\":\"fastc.symbols.v1\",\"status\":\"source_error\",\"revision\":{},\"diagnostics\":{}}}", quote(&rev), sf.to_json(&d));
+            if !fits_budget(&response, budget) {
+                eprintln!("error: diagnostics exceed byte budget");
+                return 2;
+            }
+            println!("{response}");
             1
         }
     }
@@ -371,4 +392,11 @@ fn call_projection_follows_transitive_calls() {
     assert!(out.contains("\"name\":\"leaf\""));
     assert!(!out.contains("\"name\":\"main\""));
     assert_eq!(call_projection(&p, "missing"), "[]");
+}
+
+#[test]
+fn semantic_budget_counts_utf8_and_newline() {
+    assert!(fits_budget("é", Some(3)));
+    assert!(!fits_budget("é", Some(2)));
+    assert!(fits_budget("é", None));
 }
