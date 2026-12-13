@@ -98,3 +98,11 @@ export fn unordered_list(items: [[Html]]) -> Html {
     }
     wrap("ul", children)
 }
+
+# A stylesheet URL is validated by the same local URL contract as links.
+export fn styled_page(title: str, stylesheet: LocalUrl, body: [Html]) -> Html {
+    t = render(text(title))
+    css = render(text(stylesheet.value))
+    content = render(fragment(body))
+    Html(markup: "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{t}</title><link rel=\"stylesheet\" href=\"{css}\"></head><body>{content}</body></html>")
+}
