@@ -605,3 +605,13 @@ failure, not freedom from panics or foreign effects. IDs are local to the
 checked program revision. Indirect calls remain unresolved; this is a static
 HIR dependency graph, not a runtime execution trace. Use `--budget` last to
 bound the serialized response, not the cost of checking or traversal.
+
+When `--related-types` and `--calls` are combined, related record and sum
+definitions also cover signatures of transitively reached checked functions.
+With `--locals`, their local types are included as well (not their local
+symbol listings). Indirect and foreign calls remain explicit boundaries;
+this is not a complete runtime call graph or an effects proof. Example:
+
+```sh
+fastc symbols app.fc --json --locals --name reconcile --related-types --calls --budget 16384
+```
