@@ -121,6 +121,7 @@
     "literal_types": "experimental",
     "std_builtin_declarations": "experimental",
     "static_api_model": "experimental",
+    "checked_logging": "experimental",
     "array_slices": "supported",
     "local_modules": "supported",
     "c_interop": "in_progress",
@@ -141,6 +142,7 @@
     "crypto": "experimental",
     "http": "experimental",
     "json": "experimental",
+    "log": "experimental",
     "net": "experimental",
     "sqlite": "experimental"
   },
@@ -159,7 +161,8 @@
     "http": { "version": "HTTP/1.1, RFC 9110 and RFC 9112", "files": ["std/http.fc", "std/http.c"] },
     "problem_details": { "version": "RFC 9457", "files": ["std/http.fc"] },
     "cookies": { "version": "RFC 6265", "files": ["std/http.fc"] },
-    "password_hashes": { "version": "PHC string, argon2id v=19", "files": ["std/auth.fc", "std/crypto.c"] }
+    "password_hashes": { "version": "PHC string, argon2id v=19", "files": ["std/auth.fc", "std/crypto.c"] },
+    "log": { "version": "fastc.log/1", "files": ["std/log.fc", "std/log.c", "crates/check/src/log.rs"] }
   },
   "reference_command": [
     "fastc",

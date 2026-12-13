@@ -1,7 +1,8 @@
 # ADR 0063: Logging
 
 - **Status:** Accepted in principle 2026-12-13; revised after review the
-  same day (section "Revisions"). Not implemented.
+  same day (section "Revisions"). Slice 1 implemented, experimental
+  (section "Slice 1 as implemented"); slices 2 to 5 not implemented.
 - **Date:** 2026-12-13
 
 ## Context
@@ -303,6 +304,45 @@ default.
 Each slice updates the agent quickstart, language spec, feature matrix,
 roadmap, std README, editor grammar where syntax is touched, and
 capabilities, per the language change contract.
+
+## Slice 1 as implemented
+
+`import std.log`, then `log.debug`, `log.info`, `log.warn` and
+`log.error`; `crates/check/src/log.rs` checks each call and writes it as
+`if enabled(level, module) then write(…) else skip()`, and `std/log.c`
+reads `FASTC_LOG` and `FASTC_LOG_FORMAT` once and writes each line with
+one `write(2)` call. Tests: `crates/cli/tests/std_log.rs` (JSON and text
+lines, the filter, escaping, a cut string and an event over its limit)
+and `tests/golden/err_log.fc` (each refusal), with `err_without.fc`
+now accepting `without(Show)`.
+
+Where it differs from, or adds to, the decision above:
+
+- A hole needs `Show` as well as `Log`: the message is the holes'
+  printed text. A type parameter needs both, `[T: Show + Log]`.
+- Field values: numbers and `bool` are written as JSON values, a float
+  that isn't finite and every other type as a string of its printed
+  text. A record field is the string `Order(id: 42, total: 19.5)`, not
+  a JSON object, and a field whose type is a type parameter is a string
+  whichever type it takes. Per-call encoders writing records as objects
+  come with slice 5's allocation-free writer.
+- Without `event:`, the event is the template with its holes, like
+  `"note {note}"`; the schema check pairs it with the module.
+- Limits are the defaults of section 11, fixed: a string (the message
+  or a field) is cut at 2048 bytes on a UTF-8 boundary, and a line over
+  8 KiB keeps its fixed keys and writes `"fields":{}`; both mark the
+  event `"truncated":true`. `fastc.toml` and the environment variables
+  come in slice 5.
+- A call below its level evaluates nothing but the `enabled` check, a
+  lookup with no allocation. One that is written allocates its message,
+  its fields' text and three arrays; slice 5 removes those.
+- Opaque types outside their module and records with `visible:` rules
+  give up `Log`. `Secret`, `Request`, `Header`, `Cookie` and `Bearer`
+  are declared without it; the generated C of the 25 tests and examples
+  using them is byte-identical to the compiler's before slice 1, so
+  the constraint costs no allocation, copy or reference count.
+- A `panic` message written out has its holes checked against `Log`;
+  a message built elsewhere is unchanged.
 
 ## Not decided here
 

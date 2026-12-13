@@ -228,7 +228,7 @@ rather than ask for lifetime annotations.
   holding it through fields, variants, arrays, optionals, maps, tuples
   or type arguments lacks the same, and a message names the type held
   and why (`tests/golden/err_without.fc`, `without.fc`).
-- std.auth's `Secret` is `opaque without(Data, Eq, Hash)`;
+- std.auth's `Secret` is `opaque without(Data, Eq, Hash)` (ADR 0063 slice 1 adds `Log`);
   `is_secret_type`, `holds_secret` and the checker's std.auth module
   are deleted, and no compiler code names `Secret`. Its `==` message is
   the general one; the timing reason moved to its declaration's comment.

@@ -28,6 +28,9 @@ impl Checker<'_> {
         if self.is_known(idx, Known::OpenApi) {
             return self.openapi_call(cx, recv, given, span);
         }
+        if let Some(level) = self.log_level(idx) {
+            return self.log_call(cx, level, recv, given, span);
+        }
         let (args, named) = (given.positional.as_slice(), given.named.as_slice());
         if let Some(copy) = self.viewer_copy(idx, given) {
             return self.call_resolved(cx, copy, name, recv, given, span);
@@ -303,10 +306,10 @@ impl Checker<'_> {
         if bits & bound::HASH != 0 && self.key_problem(t).is_some() {
             missing |= bound::HASH;
         }
-        if bits & bound::SHOW != 0 && (*t == Ty::Unit || lacks(t, bound::SHOW)) {
+        if bits & bound::SHOW != 0 && (*t == Ty::Unit || lacks(t, bound::SHOW) || self.gives_up(t, bound::SHOW).is_some()) {
             missing |= bound::SHOW;
         }
-        for half in [bound::ENCODE, bound::DECODE] {
+        for half in [bound::ENCODE, bound::DECODE, bound::LOG] {
             if bits & half != 0 && (*t == Ty::Unit || self.holds_non_data(t) || lacks(t, half) || self.gives_up(t, half).is_some()) {
                 missing |= half;
             }
@@ -395,6 +398,8 @@ pub(crate) fn bound_help(missing: u8) -> &'static str {
         "functions and handles can't be compared"
     } else if missing & bound::DATA != 0 {
         "data is numbers, `bool`, `str`, and arrays, optionals, tuples, records, sum types and maps with `str` keys of those; not functions or handles"
+    } else if missing & bound::LOG != 0 {
+        "logs take numbers, `bool`, `str`, and arrays, optionals, tuples, records, sum types and maps of those; not functions or handles; a type parameter needs the constraint, like `[T: Show + Log]`"
     } else {
         "`nothing` can't be shown"
     }

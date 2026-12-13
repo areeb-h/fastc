@@ -369,7 +369,12 @@ outside its module a `sealed` type isn't built, spread into, changed with `with`
 or decoded, unless `json(check: valid)` names its module's `fn valid(m: Money) -> str?`, whose
 reason refuses a decoded one (a 400 for a body); an `opaque` type isn't read, matched on its fields,
 spread from or converted to or from JSON, and prints as `T(…)`. std.auth's `Secret` is
-`opaque without(Data, Eq, Hash)`. std marks what the compiler knows `builtin fn`, `builtin type` or
+`opaque without(Data, Eq, Hash, Log)`. Experimentally (ADR 0063), `import std.log`, then
+`log.info("charging {account.id} {amount}", event: "payment.charge")`: the message is a string
+written out, each hole a name or field path whose type is `Show` and `Log`, and no path may pass
+through a type that isn't `Log` (write `id = card.id`, then `{id}`). Opaque types, records with
+`visible:` rules and types declared `without(Log)` aren't `Log`; `without(Show)` stops printing too.
+`panic("…")` holes need `Log`. Lines go to stderr as JSON, or text on a terminal; `FASTC_LOG=warn,billing=debug`. std marks what the compiler knows `builtin fn`, `builtin type` or
 `= builtin`; programs and packages can't, so don't write `builtin`. Beside std.http, import
 `std.json.{encode, decode}`: the module name `json` would clash with std.http's `json`.
 

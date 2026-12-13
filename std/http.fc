@@ -33,7 +33,7 @@ extern "time.h" {
     fn fastc_http_content_type(path: cstr) -> cstr
 }
 
-export builtin type Request(method: str, path: str, query: str, headers: [(str, str)], body: [byte])
+export builtin type Request(method: str, path: str, query: str, headers: [(str, str)], body: [byte]) without(Data, Log)
 
 export builtin type Response(status: int, headers: [(str, str)] = [], body: [byte] = [])
 
@@ -369,14 +369,14 @@ export builtin type Route[S, E](method: str, segments: [str], specs: str, run: f
     security: str = "", rules: [fn(S) -> bool] = [])
 
 # A header a handler reads by naming a parameter: `user_agent: Header`.
-export builtin type Header(value: str)
+export builtin type Header(value: str) without(Data, Log)
 
 # A cookie a handler reads by naming a parameter: `session: Cookie`.
-export builtin type Cookie(value: str)
+export builtin type Cookie(value: str) without(Data, Log)
 
 # The token of `Authorization: Bearer …`, read by naming a parameter
 # `token: Bearer`. Missing, it's answered with 401.
-export builtin type Bearer(token: str)
+export builtin type Bearer(token: str) without(Data, Log)
 
 # Why a guard or handler refuses a request: answered with 401 and
 # `WWW-Authenticate`, or 403, where it's raised (ADR 0061).

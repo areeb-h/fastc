@@ -13,6 +13,7 @@ pub const STD_SOURCES: &[StdSource] = &[
     ("crypto", include_str!("../../../std/crypto.fc")),
     ("http", include_str!("../../../std/http.fc")),
     ("json", include_str!("../../../std/json.fc")),
+    ("log", include_str!("../../../std/log.fc")),
     ("net", include_str!("../../../std/net.fc")),
     ("sqlite", include_str!("../../../std/sqlite.fc")),
 ];
@@ -23,6 +24,7 @@ const STD_SHIMS: &[(&str, &str)] = &[
     ("auth", include_str!("../../../std/auth.c")),
     ("crypto", include_str!("../../../std/crypto.c")),
     ("http", include_str!("../../../std/http.c")),
+    ("log", include_str!("../../../std/log.c")),
     ("net", include_str!("../../../std/net.c")),
     ("sqlite", include_str!("../../../std/sqlite.c")),
 ];

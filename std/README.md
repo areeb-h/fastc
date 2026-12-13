@@ -25,5 +25,6 @@ removing a parameter of one changes the registry too; the unit test
 | `std.net` | [0044](../docs/adr/0044-std-net.md) | experimental; tested on Linux only |
 | `std.http` | [0046](../docs/adr/0046-std-http.md) | experimental; routes (0057), guards, `Bearer`, `AuthError`, `allow`, `writable:` bodies, `no-store` guarded answers and `serve`'s cookie check (0061) |
 | `std.json` | [0056](../docs/adr/0056-typed-conversions.md) | experimental |
+| `std.log` | [0063](../docs/adr/0063-logging.md) | experimental; slice 1: levels, checked templates, `event:` schemas, the `Log` constraint, JSON (`fastc.log/1`) and text lines on stderr, `FASTC_LOG`; no request context, sink handling or allocation guarantee yet |
 | `std.crypto` | [0061](../docs/adr/0061-authorization.md) | experimental; random bytes, constant-time comparison, SHA-256, HMAC-SHA256, BLAKE2b, Argon2id; written from the specifications, tested against published vectors and against Python's hashlib, not yet independently reviewed |
-| `std.auth` | [0061](../docs/adr/0061-authorization.md) | experimental; tokens, values signed for a purpose with rotating keys, Argon2id passwords with bounded verification, `Secret` (`opaque without(Data, Eq, Hash)`, ADR 0062) |
+| `std.auth` | [0061](../docs/adr/0061-authorization.md) | experimental; tokens, values signed for a purpose with rotating keys, Argon2id passwords with bounded verification, `Secret` (`opaque without(Data, Eq, Hash, Log)`, ADR 0062 and 0063) |

@@ -20,7 +20,8 @@ pub(crate) enum Known {
     RoutePass, RouteJson, RouteJsonFor, RouteDone, RouteNoCookie, RouteNoBearer, RouteNoHeader,
     Mount, Flatten, RoutePathInt, RouteHeader, RouteCookie, RouteBearer, RouteQueryInts,
     RouteQueries, RouteQueryInt, RouteQueryFloat, RouteQueryBool, RouteQuery, Get, Post, Put, Patch,
-    Delete, Query, Files, OpenApi, Serve,
+    Delete, Query, Files, OpenApi, Serve, LogDebug, LogInfo, LogWarn, LogError,
+    LogEnabled, LogWrite, LogSkip,
 }
 
 /// A std type the compiler knows.
@@ -44,7 +45,7 @@ struct Entry(Known, &'static str, &'static str, usize, Implementation);
 
 use Implementation::{Compiler, Std};
 
-const FUNCTIONS: [Entry; 98] = [
+const FUNCTIONS: [Entry; 105] = [
     Entry(Known::Encode, "json", "encode", 1, Compiler),
     Entry(Known::EncodeFor, "json", "encode_for", 2, Compiler),
     Entry(Known::EncodeOnly, "json", "encode_only", 2, Compiler),
@@ -136,6 +137,13 @@ const FUNCTIONS: [Entry; 98] = [
     Entry(Known::RouteQuery, "http", "route_query", 2, Std),
     Entry(Known::OpenApi, "http", "openapi", 3, Compiler),
     Entry(Known::Serve, "http", "serve", 6, Std),
+    Entry(Known::LogDebug, "log", "debug", 2, Compiler),
+    Entry(Known::LogInfo, "log", "info", 2, Compiler),
+    Entry(Known::LogWarn, "log", "warn", 2, Compiler),
+    Entry(Known::LogError, "log", "error", 2, Compiler),
+    Entry(Known::LogEnabled, "log", "enabled", 2, Std),
+    Entry(Known::LogWrite, "log", "write", 8, Std),
+    Entry(Known::LogSkip, "log", "skip", 0, Std),
     Entry(Known::Get, "http", "get", 2, Std),
     Entry(Known::Post, "http", "post", 2, Std),
     Entry(Known::Put, "http", "put", 2, Std),

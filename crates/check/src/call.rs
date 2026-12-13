@@ -89,6 +89,9 @@ impl Checker<'_> {
             }
             let v = self.expr(cx, args[0], Some(&Ty::Str));
             let v = self.fit(v, &Ty::Str, args[0].span, || "`panic` takes a message".into());
+            if !v.ty.has_error() {
+                self.check_panic_holes(cx, args[0]);
+            }
             return (HExprKind::Builtin(Builtin::Panic, vec![v]), Ty::Unit);
         }
         if name == "print" {

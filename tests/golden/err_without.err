@@ -1,5 +1,5 @@
-error: `Show` isn't something a type gives up
-help: a type can be `without(Encode, Decode, Data, Eq, Hash)`
+error: `Ordered` isn't something a type gives up
+help: a type can be `without(Encode, Decode, Data, Eq, Hash, Log, Show)`
 error: only a record is `sealed` or `opaque`
 error: `encode` needs `T` to be Encode, and Hash isn't
 help: Hash is declared `without(Encode)`: use the functions its module exports

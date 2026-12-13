@@ -1,0 +1,45 @@
+# What std.log refuses (ADR 0063): values that aren't `Log`, paths
+# through them, computed messages and holes, bad event names and labels,
+# and one event written with two schemas. Printing is `Show`, so a
+# `without(Log)` value still prints; `without(Show)` stops that too.
+import std.log
+import std.auth.{Secret, new_key}
+
+type Viewer(id: int)
+type Card(number: str, holder: str) without(Log)
+type Note(text: str) without(Show)
+type Wallet(card: Card, owner: str)
+type UserView(id: int, email: str) json(visible: [email: owner])
+
+fn owner(v: Viewer, u: UserView) -> bool = v.id == u.id
+
+fn holder_of(c: Card) -> str = c.holder
+
+fn main() {
+    c = Card(number: "4111", holder: "ann")
+    w = Wallet(card: c, owner: "ann")
+    n = Note(text: "hi")
+    u = UserView(id: 1, email: "a@b.c")
+    key: Secret[[byte]] = new_key()
+    m = "computed"
+    id = 3
+    holder = c.holder
+    owner = w.owner
+    log.info("allowed {id} {holder} {owner}")
+    log.info("card {c}")
+    log.info("wallet {w}")
+    log.info("holder {c.holder}")
+    log.info("deep {w.card.holder}")
+    log.info("user {u}")
+    log.info("key {key}")
+    log.info(m)
+    log.info("call {holder_of(c)}")
+    log.info("bad event {id}", event: "Payment-Charge")
+    log.info("bad label {id}", level: "x")
+    log.info("same {id}", event: "a.b")
+    log.info("same {m}", event: "a.b")
+    print("card {c}")
+    print(n)
+    print("note {n}")
+    panic("card {c.number}")
+}

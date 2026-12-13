@@ -68,6 +68,8 @@ pub mod bound {
     pub const DECODE: u8 = 32;
     /// Converts to and from JSON (ADR 0056): both.
     pub const DATA: u8 = ENCODE | DECODE;
+    /// Written in operational logs and panic messages (ADR 0063).
+    pub const LOG: u8 = 64;
 
     /// The builtin interface named `name`.
     pub fn named(name: &str) -> Option<u8> {
@@ -79,6 +81,7 @@ pub mod bound {
             "Encode" => ENCODE,
             "Decode" => DECODE,
             "Data" => DATA,
+            "Log" => LOG,
             _ => return None,
         })
     }
@@ -87,7 +90,7 @@ pub mod bound {
     /// both of its halves.
     pub fn names(bits: u8) -> Vec<&'static str> {
         let halves = if bits & DATA == DATA { DATA } else { 0 };
-        [(EQ, "Eq"), (ORDERED, "Ordered"), (HASH, "Hash"), (SHOW, "Show"), (DATA, "Data"), (ENCODE, "Encode"), (DECODE, "Decode")].into_iter()
+        [(EQ, "Eq"), (ORDERED, "Ordered"), (HASH, "Hash"), (SHOW, "Show"), (DATA, "Data"), (ENCODE, "Encode"), (DECODE, "Decode"), (LOG, "Log")].into_iter()
             .filter(|&(b, _)| if b == DATA { halves == DATA } else { bits & b != 0 && halves & b == 0 }).map(|(_, n)| n).collect()
     }
 }

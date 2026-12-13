@@ -59,7 +59,11 @@ impl Checker<'_> {
     pub(crate) fn given_up(&self, id: usize) -> u8 {
         let mut bits = self.type_without.get(id).copied().unwrap_or(0);
         if self.opaque_here(id) {
-            bits |= bound::DATA;
+            bits |= bound::DATA | bound::LOG;
+        }
+        // A log line can't show what a view would hide (ADR 0063).
+        if self.json_shapes.get(&id).is_some_and(|s| s.visible.iter().flatten().any(Option::is_some)) {
+            bits |= bound::LOG;
         }
         if self.sealed_here(id) && self.json_shapes.get(&id).is_none_or(|s| s.check.is_none()) {
             bits |= bound::DECODE;
@@ -138,8 +142,12 @@ impl Checker<'_> {
         let declared = self.type_without.get(id).copied().unwrap_or(0) & bits;
         let why = if declared != 0 {
             format!("{name} is declared `without({})`", bound::names(declared).join(", "))
-        } else if self.opaque_here(id) {
+        } else if self.opaque_here(id) && bits & bound::DATA != 0 {
             format!("{name} is opaque, so only its own module converts it to or from JSON")
+        } else if self.opaque_here(id) {
+            format!("{name} is opaque, so only its own module sees inside it")
+        } else if bits & bound::LOG != 0 {
+            return format!("{holder}{name} has field rules (`visible:`), so a log line can't show what its views hide: name a field it doesn't rule first, like `id = value.id`");
         } else {
             return format!("{holder}{name} is sealed, so decoding one needs its check: its module adds `json(check: f)`, with `fn f(value: {name}) -> str?` giving the reason a decoded one is refused");
         };
@@ -158,8 +166,8 @@ impl Checker<'_> {
         let mut bits = 0;
         for (name, span) in t.access.without.iter().flat_map(|(names, _)| names) {
             match bound::named(name) {
-                Some(b) if b & (bound::DATA | bound::EQ | bound::HASH) == b => bits |= b,
-                _ => self.err(*span, format!("`{name}` isn't something a type gives up"), "a type can be `without(Encode, Decode, Data, Eq, Hash)`"),
+                Some(b) if b & (bound::DATA | bound::EQ | bound::HASH | bound::LOG | bound::SHOW) == b => bits |= b,
+                _ => self.err(*span, format!("`{name}` isn't something a type gives up"), "a type can be `without(Encode, Decode, Data, Eq, Hash, Log, Show)`"),
             }
         }
         if let Some(slot) = self.type_without.get_mut(id) {

@@ -154,7 +154,7 @@ impl Checker<'_> {
 
     /// `api.fc:4`: where a route was made.
     /// The file is named from the entry module's folder.
-    fn site_text(&self, site: FnSite) -> String {
+    pub(crate) fn site_text(&self, site: FnSite) -> String {
         let file = &self.files[site.module];
         let path = std::path::Path::new(&file.path);
         let shown = std::path::Path::new(&self.files[0].path).parent()

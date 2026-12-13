@@ -290,7 +290,9 @@ is a todo API over SQLite, one worker per core: `fastc run` it, then
 `curl -d 'buy milk' localhost:8080/todos`. It writes its JSON by hand;
 `std.json` (ADR 0056) and typed routes (ADR 0057) now do that from the
 types, and `std.auth` (ADR 0061) hashes passwords and signs session
-cookies on `std.crypto`'s SHA-256, HMAC, BLAKE2b and Argon2id (all experimental).
+cookies on `std.crypto`'s SHA-256, HMAC, BLAKE2b and Argon2id; `std.log`
+(ADR 0063) writes structured lines whose fields the compiler checks, so a
+`without(Log)` value such as a `Secret` can't reach one (all experimental).
 
 ```
 extern "sqlite3.h" link "sqlite3" {

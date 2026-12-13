@@ -1,0 +1,189 @@
+//! std.log's calls (ADR 0063 sections 1, 2 and 4) and the holes of a
+//! `panic` message (section 9): what may be written in operational
+//! diagnostics, checked where it's written.
+use super::*;
+use crate::args::Args;
+use crate::builtins::Known;
+use crate::route::literal;
+
+/// An event's fields, by key, and where it was first written.
+pub(crate) type Schema = (Vec<(String, Ty)>, FnSite);
+
+/// The level of each std.log function, as std.log numbers them.
+const LEVELS: [(Known, i64); 4] = [(Known::LogDebug, 0), (Known::LogInfo, 1), (Known::LogWarn, 2), (Known::LogError, 3)];
+
+impl Checker<'_> {
+    /// The level of std.log's function `idx`, when it's one of them.
+    pub(crate) fn log_level(&self, idx: usize) -> Option<i64> {
+        let k = self.known_as(idx)?;
+        LEVELS.iter().find(|(l, _)| *l == k).map(|&(_, n)| n)
+    }
+
+    /// `log.info("charging {account.id} {amount}", event: "payment.charge")`:
+    /// written as `if enabled(1, module) then write(…) else skip()`, so a
+    /// call below its level evaluates nothing.
+    pub(crate) fn log_call(&mut self, cx: &mut FnCx, level: i64, recv: Option<HExpr>, given: &Args, span: Span) -> (HExprKind, Ty) {
+        let err = (HExprKind::Int(0), Ty::Error);
+        let usage = "like `log.info(\"charging {amount}\")`, or with a stable name, `log.info(\"charging {amount}\", event: \"payment.charge\")`";
+        let (Some(message), None, [_]) = (given.positional.first(), recv, given.positional.as_slice()) else {
+            self.err(span, "a log call takes its message, a string written out", usage);
+            return err;
+        };
+        let ExprKind::Str(parts) = &message.kind else {
+            self.expr(cx, message, None);
+            self.err(message.span, "a log message is a string written out: it names the event, so it's the same on every line", "put the values in its holes: `log.info(\"refused {reason}\")`");
+            return err;
+        };
+        let mut event = None;
+        for n in &given.named {
+            match (n.label, literal(n.value)) {
+                ("event", Some(name)) if is_event_name(&name) => event = Some(name),
+                ("event", _) => {
+                    self.err(n.span, "an event name is lowercase words joined by dots, written out", "like `event: \"payment.charge.started\"`");
+                    return err;
+                }
+                (label, _) => {
+                    self.err(n.span, format!("a log call takes its message and `event:`, not `{label}:`"), usage);
+                    return err;
+                }
+            }
+        }
+        let mut pieces = Vec::new();
+        let mut template = String::new();
+        let mut fields: Vec<(String, HExpr)> = Vec::new();
+        for p in parts {
+            match p {
+                StrPart::Lit(s) => {
+                    template.push_str(s);
+                    pieces.push(HPiece::Lit(s.clone()));
+                }
+                StrPart::Hole(h, spec) => {
+                    let Some(key) = hole_path(h) else {
+                        self.expr(cx, h, None);
+                        self.err(h.span, "a log field is a name or a field path", "name it first: `reason = e.message`, then `{reason}`: the name is the field's key");
+                        return err;
+                    };
+                    let v = self.expr(cx, h, None);
+                    self.printable(&v, h.span);
+                    if !self.loggable(cx, h, &v) {
+                        return err;
+                    }
+                    template.push_str(&format!("{{{key}}}"));
+                    pieces.push(HPiece::Hole(v.clone(), *spec));
+                    if !fields.iter().any(|(k, _)| *k == key) {
+                        fields.push((key, v));
+                    }
+                }
+            }
+        }
+        let module = self.module_name(self.current_module);
+        let event = event.unwrap_or_else(|| template.clone());
+        let site = FnSite { span, module: self.current_module };
+        self.check_schema(&module, &event, &fields, site);
+        let (Some(enabled), Some(write), Some(skip)) = (self.known(Known::LogEnabled), self.known(Known::LogWrite), self.known(Known::LogSkip)) else {
+            return err;
+        };
+        let text = |s: String| HExpr { kind: HExprKind::Str(s), ty: Ty::Str };
+        let strs = |items: Vec<HExpr>| HExpr { kind: HExprKind::Array(items), ty: Ty::Array(Box::new(Ty::Str)) };
+        let int = |n: i64| HExpr { kind: HExprKind::Int(n), ty: Ty::Int };
+        let kinds = fields.iter().map(|(_, v)| int(match v.ty {
+            Ty::Int | Ty::Fixed(_) | Ty::Bool => 0,
+            Ty::Float => 2,
+            _ => 1,
+        })).collect();
+        let keys = fields.iter().map(|(k, _)| text(k.clone())).collect();
+        let texts = fields.into_iter().map(|(_, v)| HExpr { kind: HExprKind::Interp(vec![HPiece::Hole(v, None)]), ty: Ty::Str }).collect();
+        let at = self.site_text(site);
+        let message = HExpr { kind: HExprKind::Interp(pieces), ty: Ty::Str };
+        let args = vec![int(level), text(event), text(module.clone()), text(at), message, strs(keys),
+            HExpr { kind: HExprKind::Array(kinds), ty: Ty::Array(Box::new(Ty::Int)) }, strs(texts)];
+        let cond = HExpr { kind: HExprKind::Call(enabled, vec![int(level), text(module)]), ty: Ty::Bool };
+        let then = HExpr { kind: HExprKind::Call(write, args), ty: Ty::Unit };
+        let els = HExpr { kind: HExprKind::Call(skip, Vec::new()), ty: Ty::Unit };
+        (HExprKind::IfElse(Box::new(cond), Box::new(then), Box::new(els)), Ty::Unit)
+    }
+
+    /// Whether hole `h`, checked as `v`, may be written in operational
+    /// diagnostics: its type is `Log`, and so is every value its path
+    /// passes through, so taking a value out of one is a named step.
+    pub(crate) fn loggable(&mut self, cx: &mut FnCx, h: &Expr, v: &HExpr) -> bool {
+        if v.ty.has_error() {
+            return true;
+        }
+        let mut through = Vec::new();
+        let mut at = h;
+        while let ExprKind::Field { base, .. } = &at.kind {
+            through.push(&**base);
+            at = base;
+        }
+        for base in through.into_iter().rev() {
+            let t = self.expr(cx, base, None).ty;
+            if self.missing_bounds(&t, bound::LOG).is_some() {
+                self.err(h.span, format!("`{}` is read out of {}, which isn't written in logs", show_path(h), t.name()),
+                    format!("{}; to log a part of it, name it first, like `id = value.id`", self.missing_help(&t, bound::LOG)));
+                return false;
+            }
+        }
+        if self.missing_bounds(&v.ty, bound::LOG).is_some() && v.ty != Ty::Unit {
+            self.err(h.span, format!("{} isn't written in logs", v.ty.name()), self.missing_help(&v.ty, bound::LOG));
+            return false;
+        }
+        true
+    }
+
+    /// A `panic` message written out, already checked: its holes go to
+    /// operational diagnostics, so each must be `Log` (section 9).
+    pub(crate) fn check_panic_holes(&mut self, cx: &mut FnCx, message: &Expr) {
+        let ExprKind::Str(parts) = &message.kind else { return };
+        for p in parts {
+            if let StrPart::Hole(h, _) = p {
+                let v = self.expr(cx, h, None);
+                self.loggable(cx, h, &v);
+            }
+        }
+    }
+
+    /// Calls naming the same event write the same fields (section 4).
+    fn check_schema(&mut self, module: &str, event: &str, fields: &[(String, HExpr)], site: FnSite) {
+        let schema: Vec<(String, Ty)> = fields.iter().map(|(k, v)| (k.clone(), v.ty.clone())).collect();
+        let key = (module.to_string(), event.to_string());
+        match self.log_events.get(&key) {
+            None => {
+                self.log_events.insert(key, (schema, site));
+            }
+            Some((first, at)) if *first != schema => {
+                let shown = |s: &[(String, Ty)]| s.iter().map(|(k, t)| format!("{k}: {}", t.name())).collect::<Vec<_>>().join(", ");
+                let msg = format!("event `{event}` is written with ({}) here and ({}) at {}", shown(&schema), shown(first), self.site_text(*at));
+                self.err(site.span, msg, "give the calls the same fields, or each its own `event:` name");
+            }
+            Some(_) => {}
+        }
+    }
+
+    /// `billing` for billing.fc, `std.http` for std's.
+    fn module_name(&self, module: usize) -> String {
+        let path = std::path::Path::new(&self.files[module].path);
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("main");
+        if fastc_syntax::std_library::is_std(path) { format!("std.{stem}") } else { stem.to_string() }
+    }
+}
+
+/// The key of a hole written as a name or a field path.
+fn hole_path(e: &Expr) -> Option<String> {
+    match &e.kind {
+        ExprKind::Name(n) => Some(n.clone()),
+        ExprKind::Field { base, name, .. } => Some(format!("{}.{name}", hole_path(base)?)),
+        _ => None,
+    }
+}
+
+fn show_path(e: &Expr) -> String {
+    hole_path(e).unwrap_or_else(|| "this".into())
+}
+
+/// `payment.charge.started`: lowercase words joined by dots.
+fn is_event_name(s: &str) -> bool {
+    !s.is_empty() && s.split('.').all(|w| {
+        w.chars().next().is_some_and(|c| c.is_ascii_lowercase()) && w.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    })
+}

@@ -39,6 +39,7 @@ mod guard;
 mod overload;
 mod interface;
 pub mod api;
+mod log;
 pub mod openapi;
 mod route;
 mod route_clash;
@@ -113,6 +114,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         known_types: HashMap::new(),
         operations: HashMap::new(),
         api_docs: Vec::new(),
+        log_events: HashMap::new(),
         types: Vec::new(),
         map_keys: Vec::new(),
         param_defaults: HashMap::new(),
@@ -303,6 +305,9 @@ struct Checker<'a> {
     operations: HashMap<(usize, u32, u32), api::Operation>,
     /// The documents `openapi(…)` asks for, written once tables are known.
     api_docs: Vec<api::Wanted>,
+    /// Each log event's fields, by module and name, with where it was
+    /// first written (ADR 0063 section 4).
+    log_events: HashMap<(String, String), log::Schema>,
     types: Vec<HType>,
     /// Map key types met before every type was declared (see `map_key`).
     map_keys: Vec<(Ty, Span, usize)>,

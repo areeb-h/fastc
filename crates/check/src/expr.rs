@@ -340,6 +340,8 @@ impl Checker<'_> {
             self.err(span, "this returns nothing, so there is nothing to show", "");
         } else if crate::args::lacks(&v.ty, bound::SHOW) {
             self.err(span, format!("{} can't be shown: a type parameter here has no `Show`", v.ty.name()), "add the constraint: `[T: Show]`");
+        } else if self.gives_up(&v.ty, bound::SHOW).is_some() {
+            self.err(span, format!("{} can't be shown", v.ty.name()), self.missing_help(&v.ty, bound::SHOW));
         }
     }
 

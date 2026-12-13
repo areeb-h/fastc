@@ -5,7 +5,7 @@ type Hash(text: str) without(Encode, Eq)
 type Login(name: str, hash: Hash)
 type Page[T](items: [T])
 type Token(text: str) without(Decode)
-type Shown(n: int) without(Show)
+type Shown(n: int) without(Ordered)
 type Keyed(n: int) without(Hash)
 type Shape = Dot | Box(w: int) sealed
 
