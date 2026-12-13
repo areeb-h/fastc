@@ -535,3 +535,5 @@ its tests. Do not fetch dependencies or execute side-effecting programs without
 permission. For memory-sensitive code compare resource reports with canonical
 lowering; O2 removes proven-safe array snapshots, not arbitrary allocations.
 Explicit borrow annotations, regions and manual blocks remain future work.
+
+Selective reference (experimental, pending validation): `fastc agent topics` lists topic IDs; `fastc agent topic resources` retrieves only the resource inspection section. Other topics include syntax, boundaries, examples, symbols, apis, errors, workflow and offline. Unknown IDs fail with exit 2; no filesystem lookup or execution occurs. O3 remains proposed, not available.
