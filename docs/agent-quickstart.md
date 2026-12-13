@@ -473,7 +473,7 @@ Workers share nothing: in-memory state is per worker. SIGTERM or SIGINT stops th
 names lowercase, `header(r, name) -> str?`; `Response(status, headers, body)`, or `text(status, s)` /
 `json(status, value, only: fields)` (any data value encoded; a `str` is JSON text; `only` keeps the named keys). Route with a table of `get(…)`, `post(…)` and the rest (see Routes, experimental), or
 by matching `r.method` and `r.path.split("/")` in a plain handler, which can't fail: map errors to
-statuses. There is no JSON library yet. See examples/applications/todo_server.fc.
+statuses. Use std.json for typed encoding and decoding; see the JSON examples above and discover signatures with `fastc docs std.json --json`. See examples/applications/todo_server.fc for a server example.
 C functions are declared in `extern "header.h" link "lib" { fn name(x: c_int) -> c_int }` blocks
 and called like fastc functions, by position. Boundary types: i8..u64, c_int, c_uint, c_long, c_ulong,
 size_t, ssize_t, c_double, bool, cstr (a str argument; a cstr result is [byte], cstr? gives none for NULL),
@@ -512,7 +512,7 @@ Non-map receivers also accept `--signatures`. Numeric and string queries retain 
 
 Text signature parameter names describe their roles (for example `needle`, `start`, `old`, `new`, `separator`); these are documentation labels, not named-call syntax.
 
-SL1.1 (implementation pending validation): float methods `round`, `floor`, `ceil`, `trunc` return float; round ties away from zero, floor toward negative infinity, ceil toward positive infinity, trunc toward zero. Native C math lowering; no new heap allocation. Discover with `fastc docs float --json --signatures`; runnable example `fastc examples rounding`. No syntax change, editor grammar and formatter unaffected. Repository-wide claim audit and performance validation pending.
+SL1.1 (consult the installed compiler and current validation records): float methods `round`, `floor`, `ceil`, `trunc` return float; round ties away from zero, floor toward negative infinity, ceil toward positive infinity, trunc toward zero. Native C math lowering; no new heap allocation. Discover with `fastc docs float --json --signatures`; runnable example `fastc examples rounding`. No syntax change, editor grammar and formatter unaffected. Repository-wide claim audit and performance validation pending.
 
 ## SC1 typed failure and named constructor shorthand
 
@@ -524,3 +524,14 @@ constructor means `name: name`; the local must exist and have the field type.
 These lower to the existing typed HIR and native ownership machinery. Legacy
 `!` and implicit error returns remain accepted only while SC1 source migration
 is in progress. Other SC1 syntax proposals are not implied by this checkpoint.
+
+## Offline agent workflow
+
+Start with `fastc capabilities --json`, `fastc --help` and `fastc examples`.
+Retrieve only relevant examples and API signatures. Treat experimental features
+as version-dependent; proposed ADR syntax is not an available API.
+Check each edited entry point with `fastc check FILE --json-v1` before running
+its tests. Do not fetch dependencies or execute side-effecting programs without
+permission. For memory-sensitive code compare resource reports with canonical
+lowering; O2 removes proven-safe array snapshots, not arbitrary allocations.
+Explicit borrow annotations, regions and manual blocks remain future work.
