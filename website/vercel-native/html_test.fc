@@ -1,4 +1,4 @@
-import std.html.{text, render, fragment, h1, p, div, page}
+import std.html.{text, render, fragment, h1, p, div, page, local_url, link, image, container}
 
 fn main() {
     assert render(text("<&>")) == "&lt;&amp;&gt;"
@@ -9,5 +9,13 @@ fn main() {
     assert render(h1("<script>")) == "<h1>&lt;script&gt;</h1>"
     assert render(div([p("a&b"), h1("Hello")])) == "<div><p>a&amp;b</p><h1>Hello</h1></div>"
     assert render(page("</title>", [p("ok")])).contains("<title>&lt;/title&gt;</title>")
+    url = local_url("/docs?a=1&b=2") catch panic("valid local URL rejected")
+    assert render(link(url, "<docs>")) == "<a href=\"/docs?a=1&amp;b=2\">&lt;docs&gt;</a>"
+    assert render(image(url, "\"")) == "<img src=\"/docs?a=1&amp;b=2\" alt=\"&quot;\">"
+    assert render(container([], class: "\" onclick=\"x")) == "<div class=\"&quot; onclick=&quot;x\" id=\"\"></div>"
+    for bad in ["", "javascript:alert(1)", "//evil.example", "/\\evil.example", "/\t/evil.example"] {
+        local_url(bad) catch _ => continue
+        panic("unsafe URL accepted")
+    }
     print("HTML H1 checks passed")
 }
