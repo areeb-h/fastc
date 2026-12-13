@@ -1,14 +1,5 @@
 # Roadmap: from kernels to a web service, then mobile
 
-## Standard library expansion (SL0–SL12)
-
-The [standard library and agent-native roadmap](standard-library-roadmap.md)
-tracks mathematics, text/Unicode, collections, JSON, encodings, system I/O,
-time, networking, security, developer tooling and official integrations with
-explicit acceptance gates. It runs alongside existing compiler and concurrency
-milestones; accepted ADRs remain authoritative.
-
-
 Development is governed by the [foundational principles](principles.md).
 
 The target is a real program, not a feature list: **a JSON API over HTTP/1.1
@@ -20,32 +11,93 @@ The five features it needs are strings, maps, C interop, modules and
 concurrency. Each phase settles its semantics in an ADR before code, names
 the Helix lesson it answers, and ends with checks that can fail.
 
+## Standard library expansion (SL0–SL12)
+
+The [standard library and agent-native roadmap](standard-library-roadmap.md)
+tracks mathematics, text/Unicode, collections, JSON, encodings, system I/O,
+time, networking, security, developer tooling and official integrations with
+explicit acceptance gates. It runs alongside existing compiler and concurrency
+milestones; accepted ADRs remain authoritative.
 
 ## Distributed infrastructure and native package roadmap (DI0–DI12)
 
 Owner-directed ecosystem expansion, 2026-12-13. **Proposed roadmap, not
 accepted language semantics or shipped packages.** Names below describe
-roles, not reserved module names. Existing ADRs and O1–O6 remain authoritative;
-RI1 follows O3. Each new public contract requires its own ADR and evidence.
-Build independently deployable packages over shared, small native primitives,
-not a mandatory monolithic runtime. Prefer Fastc implementations; audited
-native dependencies are permitted where justified (notably TLS and codecs).
+roles, not reserved module names. Existing ADRs and O1–O6 remain
+authoritative; RI1 follows O3. Each new public contract requires its own
+ADR and evidence. This roadmap doesn't widen the current implementation
+scope: O2–O6 and RI1 come first and aren't interrupted by it.
+
+### Architectural boundaries
+
+- **Libraries and packages, not language features.** Messaging, streams,
+  workflows, consensus, caches and storage engines are packages written in
+  Fastc. The compiler or language gains a feature only when it is general
+  purpose, useful well beyond one package (ownership facts, scoped values,
+  resumable functions), accepted in its own ADR, and shown by measurement
+  to be needed. The aim is a language in which a better workflow engine,
+  broker or event log can be written, not one with any of them built in.
+- **Independent deployment.** Each package can be used on its own. It
+  depends only on the shared primitives it uses (DI2's I/O, DI3's
+  storage), never on a broker, scheduler, cluster or collector it doesn't
+  use: a program using the cache package doesn't link the messaging one.
+- **Interoperability.** Where justified, packages speak established
+  protocols (RESP, NATS's or Kafka's client protocols, PostgreSQL's wire
+  protocol, OpenTelemetry), so applications written in other languages can
+  adopt one Fastc component at a time. Compatibility is claimed only for
+  the protocol versions a conformance suite tests.
+- **Dependencies.** Prefer Fastc implementations where practical, but
+  never give up security or correctness to remove a dependency: TLS and
+  codecs may use audited native libraries, under the native dependency ADR
+  below.
+
+### Prerequisites
+
+These are decisions, not work items. Each is required before the stages
+that name it.
+
+- **Scoped resources (ADR 0062 §6, ADR 0067 O5).** No database
+  transactions, tenant-scoped connections or secret memory until ADR 0062
+  §6's scoped-values ADR is accepted and ADR 0067's O5 enforces escape as a
+  checker rule. This gates DI9's transactional storage, DI10's scoped
+  transactions and pools, and DI12's tenant isolation. A connection pool
+  must enforce resource lifetimes: no connection, transaction or cursor
+  outlives its scope, and no connection returns to the pool holding another
+  tenant's open transaction, session settings, prepared statements or
+  credentials. Pooled state is reset or the connection discarded between
+  tenants, with tests for cross-tenant leakage.
+- **Native dependencies.** A separate accepted ADR governing native package
+  dependencies: C shims in packages (ADR 0051 leaves them undecided; ADR
+  0042 allows them only in std, in v1), ABI compatibility, reproducible
+  builds, provenance, licensing and security auditing. Until it exists,
+  packages reach C only through system libraries with `extern` and `link`
+  (ADR 0042). Required for DI0, and before any package bundles C code.
+- **Package management (ADR 0053, proposed).** ADR 0053 accepted,
+  implemented and validated before production-grade infrastructure
+  packages are distributed. Until then, experimental packages are used from
+  git commits, as ADR 0051 allows.
+- **One milestone per shared capability.** Sockets, DNS, TLS, the HTTP
+  client, files, clocks and entropy belong to SL6–SL8 of the
+  [standard library roadmap](standard-library-roadmap.md); the PostgreSQL
+  client and official integrations to SL11; read-only mapping to ADR
+  0066's S4. DI stages build on those milestones and are accepted against
+  their exits rather than repeating the work.
 
 | Stage | Deliverable | Required exit evidence |
 |---|---|---|
-| DI0 | Package and platform contracts | ADR 0053 resolution, pinned content and native dependency provenance, reproducible builds, capability declarations with explicit OS enforcement limits, versioned wire/storage schemas, compatibility fixtures, Linux x86_64 and aarch64 qualification |
-| DI1 | Ownership and execution | ADR 0067 facts, RI1, ADR 0066 borrowing/regions/pools as needed; production continuations with general CFG, typed failures, cancellation and cleanup; direct calls pay no scheduler cost; bounded admission, timers, backpressure and safe multicore transfer; sanitizer and race tests |
-| DI2 | Systems I/O and security | Nonblocking TCP/UDP/Unix sockets, DNS, TLS with certificate validation, monotonic and wall clocks, entropy, scatter/gather I/O, bounded buffers, file sync and directory sync, atomic replacement, read-only mapping; platform-specific guarantees documented; fuzz parsers and test partial I/O |
+| DI0 | Package and platform contracts | ADR 0053 accepted, implemented and validated; the native dependency ADR accepted; pinned content and native dependency provenance, reproducible builds, capability declarations with explicit OS enforcement limits, versioned wire/storage schemas, compatibility fixtures, Linux x86_64 and aarch64 qualification |
+| DI1 | Ownership and execution | ADR 0067 facts, RI1, ADR 0066 borrowing/regions/pools as needed; ADR 0062 §6 scoped values through O5 before any scoped resource; production continuations with general CFG, typed failures, cancellation and cleanup; direct calls pay no scheduler cost; bounded admission, timers, backpressure and safe multicore transfer; sanitizer and race tests |
+| DI2 | Systems I/O and security | Sockets (TCP/UDP/Unix, nonblocking), DNS, TLS with certificate validation, clocks and entropy accepted against SL6–SL8's exits, which own them; beyond those: scatter/gather I/O, bounded buffers, file sync and directory sync, atomic replacement, read-only mapping (ADR 0066 S4); platform-specific guarantees documented; fuzz parsers and test partial I/O |
 | DI3 | Shared storage package | Checksummed framed append log, segmented files, sparse indexes, bounded recovery, explicit durability levels, snapshots and compaction; crash injection at every persistence boundary, torn writes, disk-full and corruption tests |
-| DI4 | Pulse-like messaging package | Typed pub/sub, wildcard subjects, request/reply, queue groups, bounded fan-out, slow-consumer policies, authentication and subject ACLs; distinguish ephemeral delivery from durable acknowledgements; load and overload tests |
+| DI4 | Pulse-like messaging package | Typed pub/sub, wildcard subjects, request/reply, queue groups, bounded fan-out, slow-consumer policies, authentication and subject ACLs; client protocol compatibility (e.g. NATS) only where justified, with conformance tests; distinguish ephemeral delivery from durable acknowledgements; load and overload tests |
 | DI5 | Cluster package | Proven consensus protocol (evaluate Raft), durable term/vote/log, quorum commit, fencing, membership changes and snapshot installation; model-check safety and simulate partitions, clock skew, restarts and stale leaders; no acknowledged committed data loss within declared fault model |
-| DI6 | Stream-like event log package | Partitioned replicated log, per-partition ordering, offsets, consumer groups, rebalancing, retention, compaction, batching, idempotent producers; fencing and offset recovery tests; no global order claim |
+| DI6 | Stream-like event log package | Partitioned replicated log, per-partition ordering, offsets, consumer groups, rebalancing, retention, compaction, batching, idempotent producers; wire compatibility (e.g. Kafka) only where justified, with conformance tests; fencing and offset recovery tests; no global order claim |
 | DI7 | Flow-like durable workflow package | Versioned explicit state machines first, durable timers/signals, activity leases, retries, cancellation, compensation, idempotency keys and transactional outbox; crash/replay tests at every transition, deterministic time/random inputs, history and checkpoint migration |
-| DI8 | Compiler-aware durable execution | Separate ADR for deterministic workflow effects and resumable lowering; persist only proven live serializable values with stable schema and resume identities, never raw pointers/handles; replay oracle, deployment version routing and migration tests; ordinary functions remain unaffected |
-| DI9 | Cache and embedded data packages | Bounded TTL cache, eviction, packed indexes, collision-safe key comparison, typed values, optional persistence and RESP interoperability; embedded ordered KV and transactional storage only after crash-safe foundations; memory pressure and recovery tests |
-| DI10 | Integration packages | PostgreSQL client, HTTP client/server TLS, connection pools, scoped transactions, outbox/inbox, job queues, rate limiting, metrics/tracing and durable audit distinct from operational logs; protocol conformance and security tests |
+| DI8 | Compiler-aware durable execution | Only if DI7's library-level state machines show the need, and then as a general resumable-function capability, not a workflow feature: separate ADR for deterministic effects and resumable lowering; persist only proven live serializable values with stable schema and resume identities, never raw pointers/handles; replay oracle, deployment version routing and migration tests; ordinary functions remain unaffected |
+| DI9 | Cache and embedded data packages | Bounded TTL cache, eviction, packed indexes, collision-safe key comparison, typed values, optional persistence and RESP interoperability; embedded ordered KV, and transactional storage only after crash-safe foundations and the scoped-resources prerequisite; memory pressure and recovery tests |
+| DI10 | Integration packages | On SL8 and SL11, which own the HTTP client, TLS and the PostgreSQL client: connection pools that enforce resource lifetimes and leak no state across tenants, scoped transactions after ADR 0062 §6 and O5, outbox/inbox, job queues, rate limiting, metrics/tracing and durable audit distinct from operational logs; protocol conformance and security tests |
 | DI11 | Compute and application packages | ADR 0064 tensors/frames/parallel kernels; image and signal processing, vector search, numerical solvers, ML inference and later AD/training, application framework, CLI and mobile bindings; each requires independent numerical/protocol oracles and resource budgets; GPU/quantization separate decisions |
-| DI12 | Qualification and operations | Mixed-workload soak, rolling upgrades, backup/restore, observability, quotas, tenant isolation, certificate/key rotation, dependency audit, disaster recovery, operator docs and reproducible matched competitor benchmarks |
+| DI12 | Qualification and operations | Mixed-workload soak, rolling upgrades, backup/restore, observability, quotas, tenant isolation (after the scoped-resources prerequisite), certificate/key rotation, dependency audit, disaster recovery, operator docs and reproducible matched competitor benchmarks |
 
 ### Shared contracts and execution quality
 

@@ -35,6 +35,12 @@ Names below are candidates, not accepted syntax or promises of implementation.
 | SL11 | Official integrations and application | SQLite/PostgreSQL, package provenance, real HTTP JSON SQLite service |
 | SL12 | Agent and ecosystem acceptance | Verified examples, semantic queries, repair safety and matched agent benchmarks |
 
+SL6–SL8 (files, process, clocks, entropy, sockets, DNS, TLS, the HTTP client)
+and SL11 (PostgreSQL and the other official integrations) are the one
+milestone for those capabilities. The proposed distributed infrastructure
+stages DI2 and DI10 in [the roadmap](roadmap.md) build on them and are
+accepted against their exits, without repeating the work.
+
 ## Detailed backlog
 
 ### SL1 — Math
