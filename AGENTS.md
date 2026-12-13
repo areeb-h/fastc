@@ -28,3 +28,10 @@ For each public capability change, update the embedded guide and relevant
 recipes, including rejection cases and resource evidence where applicable.
 
 On the selective-reference tooling branch, `fastc agent topics` lists guide sections and `fastc agent topic NAME` retrieves one. Fall back to `fastc agent` on older compilers.
+
+For bounded offline reference retrieval, `fastc agent context 8192 workflow resources`
+returns `fastc.agent.context.v1` JSON with complete selected guide sections in
+request order. Budget is 128–262144 UTF-8 bytes including the final newline and
+JSON escaping. Unknown or duplicate topics, empty requests and insufficient
+budgets exit 2 without partial stdout. This experimental branch feature awaits
+validation; it does not inspect project source or estimate model tokens.
