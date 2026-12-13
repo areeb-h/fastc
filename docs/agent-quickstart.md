@@ -564,3 +564,13 @@ request order. Budget is 128–262144 UTF-8 bytes including the final newline an
 JSON escaping. Unknown or duplicate topics, empty requests and insufficient
 budgets exit 2 without partial stdout. This experimental branch feature awaits
 validation; it does not inspect project source or estimate model tokens.
+
+### Related checked types (experimental, pending validation)
+
+`fastc symbols app.fc --json --name reconcile --related-types` includes
+transitive record and sum definitions referenced by the selected signature,
+including typed failures. Add `--locals` before `--name` to include local
+variable types. Traversal follows checked type identities, not text matching.
+This is standalone-file type context, not a call graph, handle inventory,
+resource proof or project-wide dependency graph. No output budget is imposed
+by this flag. The ordinary exact-name query remains unchanged.
