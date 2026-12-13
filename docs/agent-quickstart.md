@@ -595,3 +595,13 @@ errors retain their existing small JSON responses. This limits output only,
 not checking time or peak memory. Call edges describe checked HIR references,
 not guaranteed runtime execution; indirect calls remain explicitly unknown.
 This branch feature is experimental and awaits validation.
+
+### Callee contracts (experimental, pending validation)
+
+The `--calls` projection includes checked parameter names and types, return
+types and typed failure contracts for each reachable direct HIR callee,
+including specialized instances. `errors: null` denotes no declared typed
+failure, not freedom from panics or foreign effects. IDs are local to the
+checked program revision. Indirect calls remain unresolved; this is a static
+HIR dependency graph, not a runtime execution trace. Use `--budget` last to
+bound the serialized response, not the cost of checking or traversal.
