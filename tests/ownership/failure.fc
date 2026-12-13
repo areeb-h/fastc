@@ -1,0 +1,22 @@
+# An error or a `?` leaves the function: nothing after it is live on that path.
+type Empty(why: str)
+
+fn first(xs: [int]) -> int fails Empty {
+    if xs.count() == 0 {
+        fail Empty(why: "no items")
+    }
+    return xs[0]
+}
+
+fn sum_first(xs: [int], ys: [int]) -> int fails Empty {
+    a = first(xs)?
+    b = first(ys)?
+    return a + b
+}
+
+fn main() {
+    xs = [1, 2].repeat(2)
+    ys: [int] = []
+    r = sum_first(xs, ys) catch _ => -1
+    print(r, xs.count())
+}

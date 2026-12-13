@@ -1,0 +1,10 @@
+# A value stored in a record and read back out is still the same storage.
+type Inner(xs: [int])
+type Outer(inner: Inner, name: str)
+
+fn main() {
+    xs = [1, 2].repeat(3)
+    o = Outer(inner: Inner(xs: xs), name: "a")
+    ys = o.inner.xs
+    print(ys.count(), xs.count(), o.name)
+}

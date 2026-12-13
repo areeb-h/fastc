@@ -1,0 +1,8 @@
+fn counter
+  param xs: returned
+  xs: param; escapes: returned at line 4; uses 4 last
+fn sizer
+fn main
+  xs: owned; aliases c; uses 11, 13, 14 last
+  c: owned; aliases xs; uses 14 last
+  s: owned; uses 13 last

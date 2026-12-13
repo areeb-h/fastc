@@ -1,0 +1,8 @@
+# A slice shares its source's storage (array and string slices are experimental).
+fn main() {
+    xs = [1, 2, 3, 4].repeat(20)
+    v = xs[2..10]
+    w = "hello, world".repeat(2)
+    s = w[0..5]
+    print(v.count(), xs.count(), s)
+}

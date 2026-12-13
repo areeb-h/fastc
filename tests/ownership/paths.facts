@@ -1,0 +1,4 @@
+fn main
+  xs: owned; aliases keep, v; mutated; uses 10, 13, 14, 15 last
+  keep: owned; aliases xs, v; mutated; uses 15 last
+  v: owned; aliases xs, keep; mutated; uses 15 last

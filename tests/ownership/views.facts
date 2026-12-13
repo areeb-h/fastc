@@ -1,0 +1,5 @@
+fn main
+  xs: owned; aliases v; uses 4, 7 last
+  v: owned; aliases xs; uses 7 last
+  w: owned; aliases s; uses 6 last
+  s: owned; aliases w; uses 7 last

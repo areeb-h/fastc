@@ -516,7 +516,9 @@ Where it differs from, or adds to, the decision above:
   Before batching and the changes above the cost was about 12%.
   Later gate runs: medians of 5.4% and 6.2%, inconclusive; then, on
   2026-12-13 (the ADR 0065 batch), 5.6% with a 4.6% spread, a measured
-  verdict over the 5% target. The cost is open, to be measured on a
+  verdict over the 5% target; at ADR 0067's O1, which changes no
+  generated C, 8.9% with a 7.3% spread (over), then 5.1% with a 5.7%
+  spread on a rerun (inconclusive). The cost is open, to be measured on a
   controlled machine; the target is unchanged.
 - Not done, and moved: `fastc.toml`'s `[log]` table went to slice 4,
   with the other build-time settings. Records are still written as their

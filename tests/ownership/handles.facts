@@ -1,0 +1,2 @@
+fn main
+  f: owned; escapes: given to C at line 11; mutated; uses 11 last

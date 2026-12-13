@@ -28,6 +28,7 @@ mod interval;
 mod map;
 mod matching;
 mod own;
+pub mod ops;
 mod place;
 mod record;
 mod stmt;

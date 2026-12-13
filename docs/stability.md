@@ -44,6 +44,7 @@ requirements, none of which the entry has been audited against yet.
 | `sync` | Experimental | packages (ADR 0051, 0053) |
 | `verify` | Experimental | packages (ADR 0051, 0053) |
 | `explain-c` | Experimental | none planned: the generated C has no compatibility promise |
+| `explain` | Experimental | ADR 0067's O2 and O3, which act on what `explain resources` reports |
 | `export-classifier` | Experimental | Preview checklist (research export) |
 | `check-buffer` | Experimental | Preview checklist (editor protocol) |
 | `lsp` | Experimental | Preview checklist: a protocol foundation, not a full server |

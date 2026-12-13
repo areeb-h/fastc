@@ -1,0 +1,16 @@
+# An alias made on one path only, `continue`, and a view of a value that is then changed.
+fn main() {
+    mut xs = [1, 2, 3].repeat(30)
+    mut keep: [int] = []
+    for i in 0..4 {
+        if i == 1 {
+            continue
+        }
+        if i == 2 {
+            keep = xs
+        }
+    }
+    v = xs[0..70]
+    xs.push(9)
+    print(keep.count(), v.count(), xs.count())
+}

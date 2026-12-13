@@ -1,0 +1,9 @@
+fn check
+  param xs: raised
+  xs: param; escapes: raised as an error at line 6; uses 5, 6 last
+fn relay
+  param xs: raised
+  xs: param; escapes: raised as an error at line 12; uses 12 last
+fn main
+  xs: owned; aliases e; uses 18, 19 last
+  e: owned; aliases xs; uses 18 last

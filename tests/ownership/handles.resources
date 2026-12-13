@@ -1,0 +1,2 @@
+fn main (line 9)
+`f` holds a handle, released where its scope ends

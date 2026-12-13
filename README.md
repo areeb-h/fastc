@@ -57,6 +57,7 @@ cargo build --release
 ./target/release/fastc check --json hello.fc  # diagnostics for editors and agents
 ./target/release/fastc fmt hello.fc           # formatter, no options
 ./target/release/fastc explain-c hello.fc     # show the generated C
+./target/release/fastc explain resources hello.fc  # retains, releases and copies, with reasons (experimental)
 ```
 
 You need a C compiler (`cc`, gcc or clang). Compiled runtime objects are

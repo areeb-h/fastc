@@ -1,0 +1,15 @@
+# Function values are defunctionalized before facts are computed: a capture
+# is a field of the value, and a call through one is a known call.
+fn counter(xs: [int]) -> fn(int) -> int {
+    return n => n + xs.count()
+}
+
+fn sizer() -> fn([int]) -> int = ys => ys.count()
+
+fn main() {
+    xs = [1, 2, 3].repeat(2)
+    c = counter(xs)
+    s = sizer()
+    k = s(xs)
+    print(k, c(1), xs.count())
+}

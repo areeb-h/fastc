@@ -1,0 +1,13 @@
+# C may keep, change or free what it's given, and a handle is released
+# where its scope ends, as before.
+extern "stdio.h" {
+    type File = ptr FILE drop fclose
+    fn tmpfile() -> File?
+    fn fileno(f: File) -> c_int
+}
+
+fn main() {
+    f = tmpfile() catch panic("no temporary file")
+    n = fileno(f)
+    print(n >= 0)
+}

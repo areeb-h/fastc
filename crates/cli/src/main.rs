@@ -40,6 +40,7 @@ mod build_lock;
 mod extern_build;
 mod info_cli;
 mod log_build;
+mod explain_resources;
 mod manifest;
 mod package_cli;
 mod package_fetch;
@@ -91,6 +92,7 @@ usage:
   fastc build-modules <root> <entry> -o <out> [--debug]  experimental native build
   fastc fmt <file>… [--check|--stdout]  format in place, check, or print
   fastc explain-c <file>                print the generated C (experimental)
+  fastc explain resources <file>        each retain, release and copy, and why (experimental)
   fastc export-classifier <file> <name> experimental native C export
   fastc capabilities --json            machine-readable feature discovery (experimental)
   fastc docs <receiver> --json [--signatures] discover builtin APIs (experimental)
@@ -127,7 +129,7 @@ fn main() {
     };
     let rest = &args[1..];
     // Validate the complete policy before compilation or cache side effects.
-    if matches!(cmd.as_str(), "run" | "build" | "run-modules" | "build-modules" | "explain-c" | "explain-modules") {
+    if matches!(cmd.as_str(), "run" | "build" | "run-modules" | "build-modules" | "explain-c" | "explain-modules" | "explain") {
         let _ = emit_options();
         let _ = cflags(Mode::Release);
     }
@@ -160,6 +162,7 @@ fn main() {
         "sync" => package_cli::sync(rest),
         "verify" => package_cli::verify(rest),
         "explain-c" => cmd_explain(rest),
+        "explain" => explain_resources::run(rest),
         "export-classifier" => export_cli::run(rest),
         "version" | "--version" | "-V" => {
             println!("fastc {VERSION}");

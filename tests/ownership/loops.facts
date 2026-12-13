@@ -1,0 +1,3 @@
+fn main
+  xs: owned; uses 9, 20 last
+  ys: owned; uses 16 last

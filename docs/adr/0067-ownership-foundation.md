@@ -6,7 +6,8 @@
   defined by the property claimed (sections 6 and 7). Accepting it
   specifies the foundation. It doesn't mean any slice's prerequisites
   are met: each slice is accepted in a revision of this ADR, with RI0's
-  counts, before its code.
+  counts, before its code. O1 implemented 2026-12-13, experimental (see
+  "O1 as implemented").
 - **Date:** 2026-12-13
 - **Builds on:** ADRs 0035–0037 (ownership in research continuations:
   final reads, live bits, borrowed inputs and owned results), ADR 0008
@@ -289,6 +290,110 @@ RI1 follows O3 rather than waiting for the rest, so the record pipeline
 improves early, on the shared facts rather than a second model. O1 to
 O4 and RI1 change only cost. O5 and O6 add errors to programs that use
 new constructs, never to existing programs.
+
+## O1 as implemented
+
+O1 landed on 2026-12-13 as decided, with no change to generated C and
+these deviations and limits.
+
+- **Computed on demand, not stored.** `fastc_check::ownership::analyze`
+  computes the facts from the checked `HProgram`, after specialization
+  and defunctionalization, each time it's called. They aren't stored in
+  `HProgram` yet (section 1), because in O1 only `explain resources`
+  reads them; storing them comes with O2, their first reader in the
+  emitter. Nothing caches them.
+- **The facts O1 computes:** liveness (each use site, and whether it is
+  the last on every path), aliasing, escape, mutation, and the parameter
+  summaries. Ownership, meaning where the current lowering releases each
+  reference, is read from the generated C by `explain`. Uniqueness and
+  exclusivity wait for O4, and live at exit for O6, the slices that
+  first use them.
+- **A third parameter mode.** Besides *read* and *kept*, a parameter may
+  be *returned*: part of the result, so the call's result aliases the
+  argument rather than the argument escaping. `fn wrap(xs) -> Bag`
+  makes `b = wrap(xs)` an alias of `xs` that escapes only if `b` does.
+  Kept now means outliving the call other than through the result. An
+  error counts as a result: a parameter raised, directly or through `?`,
+  is shown as *raised*, and a `catch` binding aliases what the failing
+  call was given.
+- **Coarse aggregates.** A value stored in a record, tuple, collection or
+  variant aliases the whole aggregate, not one field (section 2 asks for
+  field by field). This reports more aliases, never fewer. Field
+  precision comes with O4, which needs it.
+- **Flow-insensitive aliasing and escape.** Value flow is one graph per
+  function, joined both ways for aliasing. Liveness is path-sensitive:
+  it runs backward over the structured HIR, iterating loops to a fixed
+  point, with `break`, `continue`, `return`, `fail`, `?` and `panic`
+  as exits.
+- **Function values are known calls.** Defunctionalization runs before
+  the facts, so a capture is a field of a variant and a call through a
+  function value is a call to a generated dispatch function, summarized
+  like any other (section 3 treats these as unknowns). Only calls to C
+  remain unknown: they keep, change and invalidate their arguments.
+  Suspension points aren't modelled yet; the continuation emitter keeps
+  its own final-read logic until it moves onto the facts.
+- **Invalidation is per function:** a function invalidates if it calls
+  C, or a function that invalidates or has no facts.
+- **Budgets:** nesting depth 256, 4096 locals, 65,536 use sites, and 64
+  passes for one loop and for one recursive component. When a function
+  exceeds one, every function in its recursive component gets the
+  pessimistic summary (kept, returned, changed, invalidated) and no
+  facts, and callers analyse their calls with it. Under these defaults
+  no program in the repository is cut off.
+- **`explain` reads the C, not the emitter.** The operation list comes
+  from scanning the finished C (`fastc_emit_c::ops`) for retains,
+  releases, copy-if-shared checks and the runtime functions that make
+  new managed values. A unit test fails if `rt.h` gains a constructor
+  the scan doesn't classify. Explaining can't change the C it explains.
+- **Removable marks are candidates.** `[removable: O2]` marks a loop
+  snapshot over a binding that isn't `mut`, isn't changed through any
+  alias, in a function with no invalidating call. `[removable: O3]`
+  marks a retain of an owned binding at its only use on that line, the
+  last use on every path, outside loops. These are the cases O2 and O3
+  must prove before removing anything; O1 removes nothing.
+- **Known gaps in the report.** A release on an early-return path and
+  the same release on the normal path are listed separately, without
+  naming the path. A temporary's release is shown at the line of the
+  statement that made it. Only bindings of handle type are reported as
+  handles; a record holding a handle isn't yet.
+
+Surfaces (the language change contract): the new command is in
+`fastc --help`, `capabilities-v1.json` and `stability.md` as
+Experimental, in the agent quickstart that `fastc agent` prints, in the
+README, and its JSON carries a schema name and `"experimental":true`;
+usage errors exit 2. Not applicable: the language reference, the VS Code
+grammar, snippets and formatter, the language server, `fastc docs` and
+`fastc symbols`, because no syntax, type, diagnostic or API changes;
+examples, because no program's meaning or output changes.
+
+Validation, as run on 2026-12-13:
+- The fixtures in `tests/ownership/` have hand-written expectations
+  covering aliasing, nested records, mutual recursion, slices, failure
+  paths, loop exits with `break` and `continue`, function values,
+  handles, an alias made on one path only, and a parameter raised as an
+  error and caught. Of the first nine, eight matched first time;
+  `failure.facts` gained the binding of a `catch _` error, which is real
+  in the C (`Empty_t __2` is owned, never read and released). `paths.fc`
+  and `raised.fc`, written after that run, matched first time.
+- For the Context's example, `explain resources` names the loop
+  snapshot (removable by O2), the retain at `ys = xs` ("shares `xs` at
+  its last use: a move would do", removable by O3) and the literal
+  built and freed in the same statement.
+- `crates/cli/tests/ownership_facts.rs` (7 tests) checks the facts, the
+  reports, that the fixtures build and run, determinism of text, JSON
+  and facts output, the JSON schema, that explaining leaves `explain-c`
+  unchanged, and usage errors. `ownership::tests` (6 tests) covers each
+  budget, pessimistic propagation across a recursive component and into
+  its callers, a component that doesn't settle in its pass budget,
+  use-site identities and determinism.
+- Generated C is byte-identical to the previous commit's for all 152
+  programs in `tests/golden`, `tests/ownership`, `examples`, `bench` and
+  `tests/growth`. `explain resources` runs without error on all 145
+  programs of that set that existed before O1, each in under 50 ms on a
+  debug build.
+- Full gate: 15 of 16 stages passed. The access log cost stage (ADR
+  0063) failed at 8.9% with a 7.3% spread; rerun alone, it was
+  inconclusive (5.1%, 5.7% spread). O1 changes no generated C.
 
 ## Not decided here
 

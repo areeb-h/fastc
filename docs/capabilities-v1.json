@@ -136,6 +136,15 @@
       "status": "experimental",
       "scope": "the generated C, which no compatibility promise covers (ADR 0065)"
     },
+    "explain": {
+      "args": [
+        "resources",
+        "file",
+        "--json | --facts (optional)"
+      ],
+      "status": "experimental",
+      "scope": "ownership facts and the retains, releases and copies of the generated C, with reasons; JSON schema fastc.resources.v1 (ADR 0067 O1)"
+    },
     "export-classifier": {
       "args": [
         "file",

@@ -16,6 +16,7 @@ pub mod route_table;
 pub mod effects;
 pub mod continuation_plan;
 pub mod hir;
+pub mod ownership;
 pub mod symbolic;
 pub mod semantic;
 pub mod semantic_workspace;

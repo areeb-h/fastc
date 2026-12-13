@@ -1,0 +1,12 @@
+fn keep
+  param xs: returned
+  xs: param; escapes: returned at line 4, returned at line 6; uses 4 last, 6 last
+fn pass
+  param xs: returned
+  xs: param; escapes: returned at line 10; uses 10 last
+fn size
+  param xs: read
+  xs: param; uses 15 last, 17 last
+fn main
+  a: owned; aliases b; uses 22, 23 last
+  b: owned; aliases a; uses 23 last

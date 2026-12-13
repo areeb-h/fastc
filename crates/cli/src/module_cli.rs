@@ -89,6 +89,21 @@ pub(super) fn automatic_frontend(path: &str, source: &str, parsed: ParsedEntry) 
     Some(check_graph(automatic_graph(path, source, parsed)?))
 }
 
+/// A checked program, its C, and which of its functions the entry file
+/// defines.
+pub(super) type Explained = (fastc_check::hir::HProgram, String, Vec<bool>);
+
+/// A module program as `fastc explain resources` reads it.
+pub(super) fn automatic_explained(path: &str, source: &str, parsed: ParsedEntry) -> Option<Result<Explained, i32>> {
+    Some(automatic_frontend(path, source, parsed)?.map(|prog| {
+        let c = emit(&prog);
+        let entry = std::fs::canonicalize(path).ok();
+        let own = prog.hir.fns.iter().map(|f| prog.paths.get(&f.name)
+            .is_some_and(|p| std::fs::canonicalize(p).ok() == entry)).collect();
+        (prog.hir, c, own)
+    }))
+}
+
 pub(super) type ParsedEntry = (fastc_syntax::ast::Program, fastc_syntax::module_decl::ModuleDeclarations, Vec<fastc_syntax::Diagnostic>);
 
 fn automatic_graph(path: &str, source: &str, parsed: ParsedEntry) -> Option<Result<LoadedGraph, LoadError>> {

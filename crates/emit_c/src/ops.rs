@@ -1,0 +1,190 @@
+//! The ownership operations in generated C, for `fastc explain resources`
+//! (ADR 0067, slice O1). This reads the finished C text instead of hooking
+//! the emitter, so explaining a program can't change the code it explains.
+//! It relies on the emitter's conventions: each function definition starts
+//! at column 0 under a `#line` directive, each statement is preceded by
+//! one, and locals are named `name_id`.
+use crate::c::fn_name;
+use fastc_check::hir::{HFn, HProgram, LocalId};
+use std::collections::HashMap;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpKind {
+    /// Shares a value, adding a reference.
+    Retain,
+    /// Drops a reference, freeing the value with the last one.
+    Release,
+    /// Makes a new managed value.
+    Create,
+    /// Copies the value first if anything else shares it.
+    CopyIfShared,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Op {
+    /// The function's index in `HProgram::fns`.
+    pub function: usize,
+    /// The .fc line of the statement the C belongs to.
+    pub line: usize,
+    pub kind: OpKind,
+    /// The runtime function or generated helper called.
+    pub call: String,
+    /// The C variable the result is stored in, if any.
+    pub target: Option<String>,
+    /// The first argument, as written.
+    pub operand: String,
+    /// The emitter marked this as the loop snapshot.
+    pub snapshot: bool,
+}
+
+/// Runtime functions that return a new managed value. Kept complete by
+/// `every_runtime_constructor_is_classified`.
+const CREATES: &[&str] = &[
+    "fc_arr_new", "fc_arr_repeat", "fc_arr_slice", "fc_arr_slice_from", "fc_arr_sort_by", "fc_arr_take",
+    "fc_buf_finish", "fc_cstr_bytes", "fc_map_keys", "fc_map_new", "fc_map_pairs", "fc_map_values",
+    "fc_str_bytes", "fc_str_chars", "fc_str_join", "fc_str_lines", "fc_str_lower", "fc_str_new",
+    "fc_str_repeat", "fc_str_replace", "fc_str_slice", "fc_str_slice_from", "fc_str_split", "fc_str_trim",
+    "fc_str_trim_end", "fc_str_trim_start", "fc_str_upper", "fc_str_words",
+];
+
+fn classify(name: &str) -> Option<OpKind> {
+    if (name.starts_with("fc_") && name.ends_with("_retain")) || name.ends_with("_ret") {
+        Some(OpKind::Retain)
+    } else if (name.starts_with("fc_") && name.ends_with("_release")) || name.ends_with("_rel") {
+        Some(OpKind::Release)
+    } else if name == "fc_arr_unique" || name == "fc_map_unique" {
+        Some(OpKind::CopyIfShared)
+    } else if CREATES.contains(&name) {
+        Some(OpKind::Create)
+    } else {
+        None
+    }
+}
+
+fn ident_char(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || c == b'_'
+}
+
+/// The identifier ending just before byte `end`.
+fn ident_before(s: &str, end: usize) -> &str {
+    let b = s.as_bytes();
+    let mut start = end;
+    while start > 0 && ident_char(b[start - 1]) {
+        start -= 1;
+    }
+    &s[start..end]
+}
+
+/// The call's first argument: the text after `(` up to a top-level `,` or
+/// the closing `)`.
+fn first_argument(s: &str) -> &str {
+    let mut depth = 0usize;
+    for (i, c) in s.char_indices() {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' if depth == 0 => return s[..i].trim(),
+            ')' | ']' | '}' => depth -= 1,
+            ',' if depth == 0 => return s[..i].trim(),
+            _ => {}
+        }
+    }
+    s.trim()
+}
+
+/// Every classified call on one line of C.
+fn calls(text: &str, function: usize, line: usize, out: &mut Vec<Op>) {
+    let snapshot = text.contains("/* snapshot:");
+    for (open, _) in text.match_indices('(') {
+        let name = ident_before(text, open);
+        let Some(kind) = classify(name) else { continue };
+        let before = text[..open - name.len()].trim_end();
+        let target = before.strip_suffix('=').filter(|s| !s.ends_with(['=', '!', '<', '>']))
+            .map(|s| ident_before(s.trim_end(), s.trim_end().len()).to_string())
+            .filter(|t| !t.is_empty());
+        let rest = &text[open + 1..];
+        out.push(Op {
+            function, line, kind, call: name.to_string(), target,
+            operand: first_argument(rest).to_string(), snapshot: snapshot && kind == OpKind::Retain,
+        });
+    }
+}
+
+/// The operations in the C `emit` produced for `prog`, in output order.
+pub fn scan(prog: &HProgram, c: &str) -> Vec<Op> {
+    let names: HashMap<String, usize> = prog.fns.iter().enumerate()
+        .filter(|(_, f)| !f.is_generic()).map(|(i, f)| (fn_name(f), i)).collect();
+    let mut out = Vec::new();
+    let mut current: Option<usize> = None;
+    let mut line = 0;
+    for text in c.lines() {
+        if let Some(rest) = text.strip_prefix("#line ") {
+            line = rest.split(' ').next().and_then(|n| n.parse().ok()).unwrap_or(line);
+            continue;
+        }
+        if !text.starts_with([' ', '\t']) {
+            if text == "}" {
+                current = None;
+            } else if text.ends_with(") {") && !text.starts_with("static") {
+                if let Some(open) = text.find('(') {
+                    current = names.get(ident_before(text, open)).copied();
+                }
+            }
+            continue;
+        }
+        if let Some(f) = current {
+            calls(text, f, line, &mut out);
+        }
+    }
+    out
+}
+
+/// The binding a C expression starts with, if it names a local of `f`
+/// (`xs_0`, `(b_2).items_`, `&(xs_0)`).
+pub fn binding_of(f: &HFn, c: &str) -> Option<LocalId> {
+    let c = c.trim_start_matches(['&', '(', '*', ' ']);
+    let end = c.bytes().position(|b| !ident_char(b)).unwrap_or(c.len());
+    let (name, id) = c[..end].rsplit_once('_')?;
+    let id: LocalId = id.parse().ok()?;
+    (f.locals.get(id)?.name == name).then_some(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_runtime_constructor_is_classified() {
+        let header = include_str!("../../../runtime/include/fastc/rt.h");
+        for line in header.lines() {
+            let decl = line.trim_start_matches("static inline ");
+            let Some(rest) = ["FcArr", "FcStr", "FcMap"].iter().find_map(|t| decl.strip_prefix(t)) else { continue };
+            // A view returned by value isn't a managed value.
+            let Some(rest) = rest.trim_start().strip_prefix('*') else { continue };
+            let rest = rest.trim_start();
+            let Some(open) = rest.find('(') else { continue };
+            let name = &rest[..open];
+            if !name.bytes().all(ident_char) {
+                continue;
+            }
+            assert!(classify(name).is_some(), "`{name}` returns a managed value but isn't classified");
+        }
+    }
+
+    #[test]
+    fn calls_are_found_with_their_targets() {
+        let mut out = Vec::new();
+        calls("    FcArr *t1 = fc_arr_retain(xs_0); /* snapshot: the loop sees the array as it was */", 0, 5, &mut out);
+        calls("    fc_arr_release(t1);", 0, 6, &mut out);
+        calls("    Bag_rel(b_2);", 0, 21, &mut out);
+        calls("    if (a == fc_str_new(x, 1)) {", 0, 7, &mut out);
+        calls("    fc_arr_unique(&(xs_0));", 0, 8, &mut out);
+        let got: Vec<_> = out.iter().map(|o| (o.kind, o.call.as_str(), o.target.as_deref(), o.operand.as_str(), o.snapshot)).collect();
+        assert_eq!(got, vec![
+            (OpKind::Retain, "fc_arr_retain", Some("t1"), "xs_0", true),
+            (OpKind::Release, "fc_arr_release", None, "t1", false),
+            (OpKind::Release, "Bag_rel", None, "b_2", false),
+            (OpKind::Create, "fc_str_new", None, "x", false),
+            (OpKind::CopyIfShared, "fc_arr_unique", None, "&(xs_0)", false),
+        ]);
+    }
+}

@@ -74,6 +74,12 @@ allocation and every pipeline that wasn't fused, **with the reason**:
 fail`. It reports only what the compiler decided. It doesn't predict
 timings.
 
+Its first form landed on 2026-12-13 as ADR 0067's slice O1
+(experimental): `fastc explain resources app.fc [--json | --facts]`
+lists every retain, release, copy-if-shared check and new managed value
+in the generated C, with the reason. Pipelines that weren't fused join
+the report with RI1.
+
 ### 5. Later milestones, each its own ADR
 
 The proposal's remaining milestones are kept as a direction, in this

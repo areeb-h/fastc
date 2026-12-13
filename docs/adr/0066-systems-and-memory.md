@@ -1,8 +1,9 @@
 # ADR 0066: Systems and memory foundations
 
 - **Status:** Direction accepted 2026-12-13: the shared ownership
-  analysis, the strategies of section 2 and the order of slices. Nothing
-  here is implemented. Each slice's details and syntax are accepted in
+  analysis, the strategies of section 2 and the order of slices. S1
+  (RI0) is implemented, and ADR 0067's O1 gives the first, observational
+  `explain resources`; nothing else here is. Each slice's details and syntax are accepted in
   its own revision of this ADR, with RI0's measurements (ADR 0059),
   before its code.
 - **Date:** 2026-12-13
@@ -248,7 +249,7 @@ that regions, pools, blocks and layouts can't express it.
 | --- | --- | --- |
 | S0 | The ownership foundation ADR (section 1): [ADR 0067](0067-ownership-foundation.md), accepted | ADR 0064 section 4 and ADR 0062 section 6 agree on its facts |
 | S1 | RI0: allocations, counts, copies, CPU time, peak memory, page faults (ADR 0059 section 2). Implemented 2026-12-13 | none |
-| S2 | Borrowing inferred, then `borrow` checked; the first `explain resources` | S0, S1 |
+| S2 | Borrowing inferred, then `borrow` checked; `explain resources` (its first form, observational, landed with ADR 0067's O1 on 2026-12-13) | S0, S1 |
 | S3 | `layout(c)`, `layout(packed)`, `align`, byte-order reads, `explain layout` | none: independent of S0 |
 | S4 | Read-only `memory.map` | ADR 0042 handles |
 | S5 | Regions | S0's escape facts |

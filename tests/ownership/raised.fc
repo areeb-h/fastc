@@ -1,0 +1,20 @@
+# A value raised as an error reaches whoever catches it, as a result reaches its caller.
+type Bad(items: [int])
+
+fn check(xs: [int]) -> int fails Bad {
+    if xs.count() > 2 {
+        fail Bad(items: xs)
+    }
+    return 0
+}
+
+fn relay(xs: [int]) -> int fails Bad {
+    n = check(xs)?
+    return n + 1
+}
+
+fn main() {
+    xs = [1, 2, 3].repeat(2)
+    r = relay(xs) catch e => e.items.count()
+    print(r, xs.count())
+}

@@ -1,0 +1,22 @@
+# ADR 0067's O1 example: the loop snapshot, the retain at `ys = xs` and the freed literal.
+type Bag(items: [int])
+
+fn total(xs: [int]) -> int {
+    mut s = 0
+    for x in xs {
+        s += x
+    }
+    return s
+}
+
+fn wrap(xs: [int]) -> Bag {
+    return Bag(items: xs)
+}
+
+fn main() {
+    xs = [1, 2, 3].repeat(4)
+    t = total(xs)
+    b = wrap(xs)
+    ys = xs
+    print(t, b.items.count(), ys.count())
+}

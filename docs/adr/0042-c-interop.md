@@ -168,7 +168,7 @@ the runtime's flags. User code can't, in v1.
 
 ## Implementation status
 
-As of 2026-12-13. extern blocks in the repository: 22. `gate.sh` counts
+As of 2026-12-13. extern blocks in the repository: 23. `gate.sh` counts
 them and fails when this number is stale.
 
 - **Implemented:** everything in sections 1 to 4: parsing and the name

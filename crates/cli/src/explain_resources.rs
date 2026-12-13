@@ -1,0 +1,292 @@
+//! `fastc explain resources` (ADR 0067, slice O1, experimental): every
+//! retain, release, copy and new managed value in the generated C, with
+//! the reason the ownership facts give for it. Observational only: the C
+//! explained is the C `fastc build` would compile.
+use crate::symbols_cli::quote;
+use fastc_check::hir::{HFn, HProgram, Ty};
+use fastc_check::ownership::{self, dump, Analysis, FnFacts};
+use fastc_emit_c::ops::{binding_of, Op, OpKind};
+use std::collections::HashMap;
+use std::fmt::Write;
+
+const USAGE: &str = "usage: fastc explain resources <file.fc> [--json | --facts]";
+
+pub(crate) fn run(args: &[String]) -> i32 {
+    let (Some("resources"), Some(file)) = (args.first().map(String::as_str), args.get(1)) else {
+        eprintln!("{USAGE}");
+        return 2;
+    };
+    let format = match args.get(2).map(String::as_str) {
+        None => Format::Text,
+        Some("--json") => Format::Json,
+        Some("--facts") => Format::Facts,
+        Some(_) => {
+            eprintln!("{USAGE}");
+            return 2;
+        }
+    };
+    if args.len() > 3 {
+        eprintln!("{USAGE}");
+        return 2;
+    }
+    let (path, src) = match crate::read_source(file) {
+        Ok(x) => x,
+        Err(code) => return code,
+    };
+    let parsed = fastc_syntax::parser::parse_module(&src);
+    let (prog, c, own) = if crate::has_modules(&parsed) {
+        match crate::module_cli::automatic_explained(&path, &src, parsed).expect("module entry") {
+            Ok(x) => x,
+            Err(code) => return code,
+        }
+    } else {
+        let sf = fastc_syntax::SourceFile::new(path.clone(), src);
+        match crate::check_parsed(&sf, parsed) {
+            Ok(prog) => {
+                let c = fastc_emit_c::emit_with_options(&prog, &path, crate::emit_options());
+                let own = vec![true; prog.fns.len()];
+                (prog, c, own)
+            }
+            Err(d) => {
+                crate::report(&sf, &d);
+                return 1;
+            }
+        }
+    };
+    let facts = ownership::analyze(&prog);
+    let out = match format {
+        Format::Facts => dump::facts(&prog, &facts, &|i| shown(&prog, &own, i)),
+        _ => {
+            let ops = fastc_emit_c::ops::scan(&prog, &c);
+            let report = explain(&prog, &facts, &ops, &own);
+            if format == Format::Json { json(&path, &prog, &report) } else { text(&path, &prog, &report) }
+        }
+    };
+    print!("{out}");
+    0
+}
+
+/// The program's own functions: those of the entry file, without the
+/// dispatch functions defunctionalization adds (they have no line).
+fn shown(prog: &HProgram, own: &[bool], index: usize) -> bool {
+    own[index] && prog.fns[index].line > 0
+}
+
+#[derive(PartialEq, Eq)]
+enum Format {
+    Text,
+    Json,
+    Facts,
+}
+
+/// The slice of ADR 0067 that could remove an operation.
+#[derive(Clone, Copy)]
+enum Removable {
+    /// O2: a read-only borrow needs no reference.
+    O2,
+    /// O3: the last use can move instead of sharing.
+    O3,
+}
+
+struct Entry {
+    op: Op,
+    subject: Option<String>,
+    reason: String,
+    removable: Option<Removable>,
+}
+
+struct FnReport<'a> {
+    index: usize,
+    facts: &'a FnFacts,
+    entries: Vec<Entry>,
+}
+
+fn explain<'a>(prog: &HProgram, facts: &'a ownership::Facts, ops: &[Op], own: &[bool]) -> Vec<FnReport<'a>> {
+    let mut reports = Vec::new();
+    for (index, f) in prog.fns.iter().enumerate() {
+        let Some(ff) = &facts.fns[index] else { continue };
+        if !shown(prog, own, index) {
+            continue;
+        }
+        let fops: Vec<&Op> = ops.iter().filter(|o| o.function == index).collect();
+        let managed_params = f.params.iter().any(|&p| f.locals[p].ty.needs_drop());
+        if fops.is_empty() && !managed_params {
+            continue;
+        }
+        let mut temps: HashMap<&str, (String, usize)> = HashMap::new();
+        let mut entries = Vec::new();
+        for (i, op) in fops.iter().enumerate() {
+            let subject = binding_of(f, &op.operand).map(|id| f.locals[id].name.clone());
+            let (reason, removable) = reason(f, ff, &fops, i, &mut temps);
+            let mut op = (*op).clone();
+            // A temporary belongs to the statement that made it, even when
+            // its release follows a loop's body.
+            if let (OpKind::Release, Some((_, line))) = (op.kind, temps.get(op.operand.as_str())) {
+                op.line = *line;
+            }
+            entries.push(Entry { op, subject, reason, removable });
+        }
+        reports.push(FnReport { index, facts: ff, entries });
+    }
+    reports
+}
+
+/// Why the emitter wrote `ops[i]`, and which slice could remove it.
+fn reason<'o>(f: &HFn, ff: &FnFacts, ops: &[&'o Op], i: usize, temps: &mut HashMap<&'o str, (String, usize)>) -> (String, Option<Removable>) {
+    let op = ops[i];
+    let binding = binding_of(f, &op.operand);
+    let complete = ff.analysis == Analysis::Complete;
+    let uses = |id| ff.uses.iter().filter(move |u| u.local == id);
+    match op.kind {
+        OpKind::Create => {
+            let freed_here = op.target.as_deref().is_some_and(|t| ops[i + 1..].iter()
+                .any(|o| o.kind == OpKind::Release && o.operand == t && o.line == op.line));
+            if let Some(t) = op.target.as_deref().filter(|_| freed_here) {
+                temps.insert(t, ("the temporary built at this line".into(), op.line));
+                return ("built and freed in the same statement".into(), None);
+            }
+            match op.target.as_deref().and_then(|t| binding_of(f, t)) {
+                Some(id) => (format!("a new value for `{}`", f.locals[id].name), None),
+                None => ("a new value: the statement's result".into(), None),
+            }
+        }
+        OpKind::Retain if op.snapshot => {
+            if let Some(t) = op.target.as_deref() {
+                temps.insert(t, ("the loop snapshot".into(), op.line));
+            }
+            match binding {
+                Some(id) if complete && !ff.invalidates && !f.locals[id].mutable && !shared_mutated(ff, id) => (
+                    format!("loop snapshot: nothing in the loop can change `{}`, so it isn't needed", f.locals[id].name),
+                    Some(Removable::O2),
+                ),
+                Some(id) => (format!("loop snapshot: the loop may change `{}`, so it keeps the array as it was", f.locals[id].name), None),
+                None => ("loop snapshot of a temporary".into(), None),
+            }
+        }
+        OpKind::Retain => {
+            let Some(id) = binding else { return ("shares a temporary".into(), None) };
+            let name = &f.locals[id].name;
+            if f.params.contains(&id) {
+                return (format!("`{name}` is borrowed from the caller, so keeping it takes a reference of its own"), None);
+            }
+            if !complete {
+                return (format!("shares `{name}`"), None);
+            }
+            let here: Vec<_> = uses(id).filter(|u| u.line == op.line).collect();
+            if here.len() == 1 && here[0].last && !here[0].in_loop {
+                return (format!("shares `{name}` at its last use: a move would do"), Some(Removable::O3));
+            }
+            match uses(id).filter(|u| u.line > op.line).map(|u| u.line).min() {
+                Some(next) => (format!("shares `{name}`, which is used again at line {next}"), None),
+                None => (format!("shares `{name}`"), None),
+            }
+        }
+        OpKind::Release => {
+            if let Some((what, _)) = temps.get(op.operand.as_str()) {
+                return (format!("frees {what}"), None);
+            }
+            let Some(id) = binding else { return ("frees a temporary at the end of its statement".into(), None) };
+            let name = &f.locals[id].name;
+            if matches!(f.locals[id].ty, Ty::Handle(_)) {
+                return (format!("`{name}` holds a handle, released where its scope ends"), None);
+            }
+            match uses(id).map(|u| u.line).max() {
+                Some(last) if last < op.line => (format!("end of `{name}`'s scope; last used at line {last}"), None),
+                Some(_) => (format!("end of `{name}`'s scope"), None),
+                None => (format!("end of `{name}`'s scope; never read"), None),
+            }
+        }
+        OpKind::CopyIfShared => match binding {
+            Some(id) => (format!("copies `{}` before changing it if anything shares it", f.locals[id].name), None),
+            None => ("copies the value before changing it if anything shares it".into(), None),
+        },
+    }
+}
+
+/// Whether the binding, or anything that may share its storage, is changed.
+fn shared_mutated(ff: &FnFacts, id: usize) -> bool {
+    ff.bindings.iter().find(|b| b.local == id).is_none_or(|b| b.mutated)
+}
+
+fn kind(k: OpKind) -> &'static str {
+    match k {
+        OpKind::Retain => "retain",
+        OpKind::Release => "release",
+        OpKind::Create => "create",
+        OpKind::CopyIfShared => "copy-if-shared",
+    }
+}
+
+fn removable(r: Removable) -> &'static str {
+    match r {
+        Removable::O2 => "O2",
+        Removable::O3 => "O3",
+    }
+}
+
+fn param_lines(f: &HFn, ff: &FnFacts) -> Vec<(String, String)> {
+    f.params.iter().zip(&ff.params).filter(|(p, _)| f.locals[**p].ty.needs_drop()).map(|(&p, s)| {
+        let e = ff.bindings.iter().find(|b| b.local == p).map_or(&[][..], |b| &b.escapes);
+        (f.locals[p].name.clone(), dump::param(s, e))
+    }).collect()
+}
+
+fn text(path: &str, prog: &HProgram, reports: &[FnReport<'_>]) -> String {
+    let mut out = format!("resources of {path} (experimental, ADR 0067)\n");
+    let mut totals = [0usize; 4];
+    let (mut o2, mut o3) = (0, 0);
+    for r in reports {
+        let f = &prog.fns[r.index];
+        let _ = writeln!(out, "\nfn {} (line {})", dump::function_name(f), f.line);
+        if let Analysis::Pessimistic(why) = &r.facts.analysis {
+            let _ = writeln!(out, "  no facts, so nothing is marked removable: {why}");
+        }
+        for (name, mode) in param_lines(f, r.facts) {
+            let _ = writeln!(out, "  param {name}: {mode}");
+        }
+        for e in &r.entries {
+            totals[match e.op.kind {
+                OpKind::Retain => 0,
+                OpKind::Release => 1,
+                OpKind::Create => 2,
+                OpKind::CopyIfShared => 3,
+            }] += 1;
+            let subject = e.subject.as_deref().map_or("temporary".to_string(), |s| format!("`{s}`"));
+            let mut line = format!("  line {:<4} {:<14} {:<12} {}", e.op.line, kind(e.op.kind), subject, e.reason);
+            if let Some(slice) = e.removable {
+                match slice {
+                    Removable::O2 => o2 += 1,
+                    Removable::O3 => o3 += 1,
+                }
+                let _ = write!(line, " [removable: {}]", removable(slice));
+            }
+            let _ = writeln!(out, "{}", line.trim_end());
+        }
+    }
+    let _ = writeln!(out, "\n{} retains, {} releases, {} new values, {} copy-if-shared checks", totals[0], totals[1], totals[2], totals[3]);
+    let _ = writeln!(out, "removable once proved: {o2} by O2 (read-only borrows), {o3} by O3 (moves at last use)");
+    out
+}
+
+fn json(path: &str, prog: &HProgram, reports: &[FnReport<'_>]) -> String {
+    let mut fns = Vec::new();
+    for r in reports {
+        let f = &prog.fns[r.index];
+        let analysis = match &r.facts.analysis {
+            Analysis::Complete => "\"complete\"".to_string(),
+            Analysis::Pessimistic(why) => format!("{{\"pessimistic\":{}}}", quote(why)),
+        };
+        let params: Vec<String> = f.params.iter().zip(&r.facts.params).filter(|(p, _)| f.locals[**p].ty.needs_drop())
+            .map(|(&p, s)| format!("{{\"name\":{},\"mode\":\"{}\",\"mutated\":{},\"invalidated\":{}}}",
+                quote(&f.locals[p].name), if s.kept { "kept" } else { "read" }, s.mutated, s.invalidated)).collect();
+        let ops: Vec<String> = r.entries.iter().map(|e| {
+            let subject = e.subject.as_deref().map_or("null".to_string(), quote);
+            let slice = e.removable.map_or("null".to_string(), |s| format!("\"{}\"", removable(s)));
+            format!("{{\"line\":{},\"kind\":\"{}\",\"call\":{},\"binding\":{subject},\"reason\":{},\"removable\":{slice}}}",
+                e.op.line, kind(e.op.kind), quote(&e.op.call), quote(&e.reason))
+        }).collect();
+        fns.push(format!("{{\"name\":{},\"line\":{},\"analysis\":{analysis},\"params\":[{}],\"operations\":[{}]}}",
+            quote(&dump::function_name(f)), f.line, params.join(","), ops.join(",")));
+    }
+    format!("{{\"schema\":\"fastc.resources.v1\",\"experimental\":true,\"file\":{},\"functions\":[{}]}}\n", quote(path), fns.join(","))
+}

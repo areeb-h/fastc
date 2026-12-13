@@ -1,0 +1,12 @@
+fn first
+  param xs: read
+  xs: param; uses 5, 8 last
+fn sum_first
+  param xs: read
+  param ys: read
+  xs: param; uses 12 last
+  ys: param; uses 13 last
+fn main
+  xs: owned; uses 20, 21 last
+  ys: owned; uses 20 last
+  _: owned; unused

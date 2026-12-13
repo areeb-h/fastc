@@ -1,0 +1,24 @@
+# A recursive component settles on summaries its members agree on.
+fn keep(xs: [int], n: int) -> [int] {
+    if n == 0 {
+        return xs
+    }
+    return pass(xs, n - 1)
+}
+
+fn pass(xs: [int], n: int) -> [int] {
+    return keep(xs, n)
+}
+
+fn size(xs: [int], n: int) -> int {
+    if n == 0 {
+        return xs.count()
+    }
+    return size(xs, n - 1)
+}
+
+fn main() {
+    a = [1, 2, 3].repeat(2)
+    b = keep(a, 3)
+    print(size(b, 2), a.count())
+}

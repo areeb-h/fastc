@@ -1,0 +1,9 @@
+# Values that share storage alias each other both ways, and a change to one marks them all.
+fn main() {
+    xs = [1, 2, 3].repeat(2)
+    mut ys = xs
+    ys.push(4)
+    zs = xs
+    n = [5].repeat(2)
+    print(xs.count(), ys.count(), zs.count(), n.count())
+}

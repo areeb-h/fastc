@@ -1,0 +1,10 @@
+fn total
+  param xs: read
+  xs: param; uses 6 last
+fn wrap
+  param xs: returned
+  xs: param; escapes: returned at line 13; uses 13 last
+fn main
+  xs: owned; aliases b, ys; uses 18, 19, 20 last
+  b: owned; aliases xs, ys; uses 21 last
+  ys: owned; aliases xs, b; uses 21 last
