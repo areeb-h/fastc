@@ -13,6 +13,7 @@
   (see "O3 as accepted"), and implemented the same day (see "O3 as
   implemented"). RI1 accepted 2026-12-13 as proposed (see "RI1 as
   accepted"), and implemented 2026-12-14 (see "RI1 as implemented").
+  O4 proposed 2026-12-14 (see "O4 as proposed"), not accepted.
 - **Date:** 2026-12-13
 - **Builds on:** ADRs 0035–0037 (ownership in research continuations:
   final reads, live bits, borrowed inputs and owned results), ADR 0008
@@ -1379,6 +1380,170 @@ GCC and the same under Clang.
   Both give the same output with the switch on and off.
 - `resources.rs`: 1 + 3p allocations unfused and 1 fused.
 - The example `examples/ownership/chains.fc` (`fastc examples chains`).
+
+## O4 as proposed
+
+Proposed 2026-12-14, after RI1's exit checks were met. Not accepted:
+no code until it is. O4 is section 6's reuse in place, for arrays.
+
+### What RI0 and `explain resources` show
+
+- Section 6's exit is ADR 0064's: `t = t.map(f)` 1,000 times over 1M
+  floats makes one allocation. `std.tensor` doesn't exist yet, so O4
+  is stated for arrays, the storage tensors will use. Measured on the
+  same program over `[float]` (scratch, not committed; GCC unless
+  noted; `perf stat -r 5`, WSL2):
+
+  | | `xs = xs.map(x => x * 0.5 + 1.0)` | the same loop by hand, `xs[i] = …` |
+  |---|---|---|
+  | allocations | 2,003 | 3 |
+  | bytes allocated | 8,008,056,120 | 8,000,120 |
+  | peak live bytes | 16,000,112 | 8,000,120 |
+  | releases | 1,002 | 2 |
+  | instructions, GCC | 16.0G | 7.0G |
+  | time, GCC | 1,012 ms | 193 ms |
+  | instructions, Clang | 17.0G | 2.75G |
+  | time, Clang | 1,101 ms | 98 ms |
+
+  Each pass allocates a new 8 MB array, while the old one lives until
+  the assignment, so the peak is two arrays. `explain resources` shows
+  "a new value: the statement's result" at the `map`, and has no reason
+  why the old array's storage couldn't be used.
+- Some of the gap to the hand loop isn't allocation. The hand loop
+  writes in place and Clang vectorizes it, while the map pushes each
+  element (`FC_ARR_PUSH`, a capacity check each time). O4 writes by
+  index into storage of known length, which removes both.
+- ADR 0064's second exit, `t.set` constant in n, already holds for
+  arrays: `xs[i] = v` in a loop over `[0].repeat(n)` makes 3
+  allocations at n = 1,000 and at n = 1,000,000. Copy-on-write copies
+  only when the array is shared or a view (`fc_arr_unique`). O4 keeps
+  that as a check, not new work.
+- Exclusivity at run time already has a definition: `fc_arr_unique`
+  changes an array in place when its count is one and it isn't a view
+  (`owner` is NULL). A slice of 64 bytes or more is a view, pointing
+  into its root's buffer and holding a count on it. Debug builds keep
+  a registry of the arrays loops read without a snapshot (O2), and
+  `FC_BORROW_CHECK` panics if one is changed.
+
+### Decision
+
+1. **What is reused.** A `map` or `filter` over an array of plain
+   elements writes its result into its source's storage instead of a
+   new array, in two forms:
+   - **Reassignment:** `x = x.map(f)` or `x = x.filter(p)`, with `x` a
+     local that isn't a parameter. The statement overwrites `x`, so its
+     old value is dead after it, whatever comes later.
+   - **Last use:** `y = x.map(f)` or `y = x.filter(p)` (also as a `let`
+     or a returned value), where O3's facts prove this is `x`'s last
+     use (a proven move), and the result's element type is `x`'s.
+
+   Plain means elements that don't need dropping: ints of any width,
+   floats and bools. Strings, records and nested arrays are a later
+   revision. A new element there may borrow from the old one it
+   replaces, so the release order needs its own argument.
+2. **What has to be proved, statically.** Section 6's conditions, for
+   these forms:
+   - **Nothing else reads the source during the loop.** `x` occurs
+     once in the statement: not in the lambda, not in the other
+     operand. An element written at index `w` is never read again,
+     because a `map` writes at `w = i` after reading `i`, and a
+     `filter` at `w <= i`.
+   - **Same size and representation.** The element type is the same,
+     which reassignment guarantees, and the layout is the same. A local
+     ADR 0029 stores narrow (`narrow_local_arrays_with_pipelines`)
+     isn't reused.
+   - **Initialization and destruction agree.** Plain elements need no
+     drop. A `filter` sets the length to the number it kept, and
+     the capacity stays.
+   - **Same provenance.** The new value would come from the runtime's
+     allocator, which is where every array's storage comes from today.
+     ADR 0066's regions and pools don't exist yet.
+   - **A failure can't expose a half-written array.** The `map` or
+     `filter` is the whole right-hand side, not under `?` or `catch`.
+     So a lambda can only fail by panicking, which ends the program,
+     or, under `serve`, the request whose frame owns `x`. Nothing can
+     read `x` afterwards.
+3. **What is checked at run time.** Uniqueness and views can't be known
+   statically in general: an alias may hold a count, or a slice may
+   point in. So the reused path keeps today's test: the storage is
+   written in place only if `rc == 1 && !owner`, and otherwise a new
+   array is built as today. Both are one loop with a destination
+   pointer, so the lambda isn't emitted twice. Debug builds also call
+   `FC_BORROW_CHECK(x, "reused in place")`, which is section 7's check
+   that no loop is reading the array without a snapshot.
+4. **One analysis.** `FnFacts.reuses`, one per `map` or `filter` in
+   either form, has its `HExpr` address, its line, and either reused or
+   the reason it isn't:
+   - a parameter;
+   - elements that need dropping;
+   - a different element type;
+   - stored narrow;
+   - the source read again in the statement;
+   - not the source's last use (with O3's reason);
+   - under `?` or `catch`.
+
+   The emitter reuses only at addresses the facts mark.
+5. **Switch.** `FASTC_OWNERSHIP_REUSE`: on by default, off in the
+   canonical profile. With research controls, `all` reuses even when
+   the source is read again in the statement. It is for the sabotage
+   test only. With the switch off, generated C is byte-identical to
+   before O4.
+6. **`explain resources`.** A reused `map` or `filter` is an operation
+   (`reuse`, "writes into `xs`'s storage: no new array when `xs` isn't
+   shared"). A rejected one's new array gives the reason. With the
+   switch off, the arrays the facts prove are marked `[removable: O4]`.
+   `--facts` lists every candidate. The agent quickstart and `fastc
+   examples` show both forms, a rejection, and that a shared or sliced
+   array is still copied. They say that O4 adds no syntax and changes
+   no result.
+
+### Not in O4
+
+- Elements that need dropping (strings, records, nested arrays, maps).
+- Chains ending in an array (`x = x.filter(p).map(f)`). Element by
+  element in place, they need RI1's purity rule as well, and are the
+  next revision with RI1's deferred chains.
+- Reuse across statements: a dead block kept for a later allocation of
+  the same size (section 6's frame-limited reuse).
+- Maps and strings: `s = s.upper()`, `m = m.with(…)`.
+- `std.tensor`, which ADR 0064 adds on this.
+
+### Exit checks
+
+- RI0, with a new workload `bench/resources/remap.fc` (the program
+  above). Counts written before the run, from the loop by hand:
+  - allocations 2,003 to 3;
+  - bytes allocated 8,008,056,120 to 8,000,120;
+  - peak live bytes 16,000,112 to 8,000,120;
+  - releases 1,002 to 2.
+
+  No workload's counters rise against canonical, and peak live bytes
+  in particular don't. Instructions, cycles, elapsed time and binary
+  size are recorded with the switch on and off, under GCC and Clang.
+- `xs[i] = v` constant in n: a resources test at two sizes, written by
+  hand.
+- Engagement and rejection fixtures, expectations by hand:
+  - Reused: both forms, a `filter` keeping none, some and all, ints of
+    several widths, floats and bools.
+  - Rejected: each reason in item 4.
+  - Not reused at run time: an alias holding a count (`ys = xs` before
+    `xs = xs.map(f)`), a live view (`v = xs[0..20]`), and a loop over
+    `xs` with a snapshot. Each prints what canonical prints: the alias
+    and the view keep their old values.
+- Behaviour: a golden program covering:
+  - a `map` panicking partway, with its message;
+  - reuse in loops and lambdas;
+  - empty arrays;
+  - inline arrays (8 or fewer elements);
+  - the shared, view and snapshot cases.
+
+  It prints the same with the switch on and off, in debug and release
+  builds, under the sanitizers and the leak tracker.
+- Sabotage: with `all`, `xs = xs.map(v => v + xs[0])` is reused and
+  prints something else. The test sees the difference against
+  canonical.
+- With the switch off, generated C is byte-identical to before O4.
+- GCC and Clang, the sanitizers, the golden tests and the full gate.
 
 ## Not decided here
 
