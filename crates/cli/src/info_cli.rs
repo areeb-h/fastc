@@ -50,10 +50,26 @@ fn capability_section(name: &str) -> Result<String, i32> {
     capability_query(name, None)
 }
 
+fn topic_catalog() -> Result<String, i32> {
+    let mut topics = Vec::new();
+    for (id, heading) in TOPICS {
+        let section = agent_topic(id).ok_or(3)?;
+        topics.push(Json::Object(BTreeMap::from([
+            ("id".into(), Json::String((*id).into())),
+            ("heading".into(), Json::String((*heading).into())),
+            ("section_bytes".into(), Json::Number(section.len().to_string())),
+        ])));
+    }
+    encode(&Json::Object(BTreeMap::from([
+        ("schema".into(), Json::String("fastc.agent.topics.v1".into())),
+        ("topics".into(), Json::Array(topics)),
+    ])), 262144, 16384).map_err(|_| 3)
+}
+
 pub(super) fn cmd_agent(args: &[String]) -> i32 {
     match args {
         [] => { print!("{AGENT_GUIDE}"); 0 }
-        [flag] if flag == "--help" => { println!("usage: fastc agent [topics | topic NAME | query SECTION [KEY]]"); 0 }
+        [flag] if flag == "--help" => { println!("usage: fastc agent [topics [--json] | topic NAME | query SECTION [KEY]]"); 0 }
         [command, name, key] if command == "query" => match capability_query(name, Some(key)) {
             Ok(json) => { println!("{json}"); 0 }
             Err(code) => { eprintln!("error: unavailable capability entry"); code }
@@ -61,6 +77,10 @@ pub(super) fn cmd_agent(args: &[String]) -> i32 {
         [command, name] if command == "query" => match capability_section(name) {
             Ok(json) => { println!("{json}"); 0 }
             Err(code) => { eprintln!("error: unavailable capability section"); code }
+        },
+        [command, flag] if command == "topics" && flag == "--json" => match topic_catalog() {
+            Ok(json) => { println!("{json}"); 0 }
+            Err(code) => { eprintln!("error: invalid topic catalog"); code }
         },
         [command] if command == "topics" => {
             for (id, heading) in TOPICS { println!("{id}\t{heading}"); }
@@ -70,7 +90,7 @@ pub(super) fn cmd_agent(args: &[String]) -> i32 {
             Some(section) => { println!("## {section}"); 0 }
             None => { eprintln!("error: unknown agent topic"); 2 }
         },
-        _ => { eprintln!("error: expected fastc agent [topics | topic NAME | query SECTION [KEY]]"); 2 }
+        _ => { eprintln!("error: expected fastc agent [topics [--json] | topic NAME | query SECTION [KEY]]"); 2 }
     }
 }
 
@@ -139,4 +159,19 @@ fn agent_query_exact_entry() {
     assert_eq!(response.remove("key"), Some(Json::String("check".into())));
     assert_eq!(capability_query("commands", Some("../secret")), Err(2));
     assert_eq!(capability_query("features", Some("missing")), Err(2));
+}
+
+#[test]
+fn topic_catalog_matches_embedded_sections() {
+    let output = topic_catalog().unwrap();
+    let Json::Object(mut response) = decode(&output, 262144, 16384).unwrap() else { panic!("catalog object") };
+    let Json::Array(items) = response.remove("topics").unwrap() else { panic!("topics array") };
+    assert_eq!(items.len(), TOPICS.len());
+    for (item, (id, heading)) in items.into_iter().zip(TOPICS.iter()) {
+        let Json::Object(mut entry) = item else { panic!("topic object") };
+        assert_eq!(entry.remove("id"), Some(Json::String((*id).into())));
+        assert_eq!(entry.remove("heading"), Some(Json::String((*heading).into())));
+        assert_eq!(entry.remove("section_bytes"), Some(Json::Number(agent_topic(id).unwrap().len().to_string())));
+    }
+    assert_eq!(output, topic_catalog().unwrap());
 }
