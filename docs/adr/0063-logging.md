@@ -1,6 +1,7 @@
 # ADR 0063: Logging
 
-- **Status:** Proposed 2026-12-13.
+- **Status:** Accepted in principle 2026-12-13; revised after review the
+  same day (section "Revisions"). Not implemented.
 - **Date:** 2026-12-13
 
 ## Context
@@ -11,177 +12,277 @@ stack trace. There is no `std.log`: no levels, no structured output, no
 access log, no request IDs. The library roadmap lists `std.log` under
 SL9 with "secret redaction" and nothing more.
 
-Loggers elsewhere have each solved part of the problem, and each part
-they leave open is one fastc's compiler is placed to close:
+Each logger elsewhere covers part of the problem:
 
 | | Go `slog` | Rust `tracing` | .NET `ILogger` | Java SLF4J / Log4j 2 | Node `pino` | This ADR |
 |---|---|---|---|---|---|---|
 | Structured fields | yes | yes | yes | Log4j 2 | yes | yes |
-| Message template as event identity | no | no | yes | no | no | yes |
-| A secret refused before the program runs | no | no | no | no | no | yes |
-| Redaction | `LogValuer`, opt-in per type | none built in | classification attributes, replaced at run time when configured | none built in | path list, at run time | the type can't be logged |
-| Data never interpreted as format | yes | yes | yes | Log4Shell (CVE-2021-44228) | yes | yes, the template is constant |
-| Disabled call costs | a level check, arguments evaluated | a level check | a level check; source generation avoids allocation | a level check | a level check | a level check, nothing evaluated |
+| Stable event identity | no | by convention | event IDs | no | no | `event:`, or the template |
+| Restricted types refused by the compiler | no | no | no | no | no | yes |
+| Redaction | `LogValuer`, opt-in per type | none built in | classification attributes, applied at run time when configured | none built in | path list, at run time | the type can't reach a checked call |
+| Templates interpreted at run time | no | no | no | lookups, Log4Shell (CVE-2021-44228) | no | no |
+| Disabled call evaluates arguments | yes | no | no, with source generation | depends on the call | yes | no |
 | Calls removed at build time | no | `max_level_*` features | no | no | no | yes |
-| A field's type the same at every call site | no | no | no | no | no | checked |
-| List of every event the program can emit | no | no | partly, source generation | no | no | `fastc docs --logs` |
-| Request context on every line without code | no | with a subscriber layer | with scopes | MDC, by hand | child loggers, by hand | yes |
+| Each event's field types checked | no | no | no | no | no | yes |
+| Every event listed without running | no | no | partly, source generation | no | no | `fastc docs --logs` |
+| Request context without code | no | with a subscriber layer | with scopes | MDC, by hand | child loggers, by hand | yes |
 
-No single feature in the last column is new. Their combination is,
-because each rests on something the fastc compiler already knows:
-which types give up `Encode` (ADR 0062 slice 2), which strings are
-constant (slice 3), which declarations are std's (slice 4), and every
-route's pattern (ADR 0057, metadata in slice 5).
+None of these features is new on its own. The combination rests on
+what the compiler knows already: what each type gives up through
+`without(…)` (ADR 0062 slice 2), which strings are constant (slice 3),
+which declarations are std's (slice 4), and every route's pattern
+(ADR 0057, metadata in slice 5).
+
+Logging here is operational: best effort, removable, filterable. Audit
+records, which must not be lost, are a different thing (section 10).
 
 ## Decision
 
-### 1. `std.log`: four levels, one template each
+### 1. `std.log`: four levels and a template
 
 ```
 import std.log
 
 fn charge(account: Account, amount: int) fails PayError {
-    log.info("charging {account.id} {amount}")
+    log.info("charging {account.id} {amount}", event: "payment.charge.started")
     …
     log.warn("retrying {attempt} of {limit}")
-    …
-    log.error("payment refused {reason}")
 }
 ```
 
 - `debug`, `info`, `warn`, `error`. No `fatal`: that's `panic`.
-- The argument is a string literal. Its holes are the event's fields.
-  A `str` value, a computed string or a concatenation is refused: the
-  template is the event's identity, the same on every line it writes,
-  and nothing a user sends can become part of it.
-- A hole is a name or a field path (`{amount}`, `{account.id}`). The
-  path is the field's key. Any other expression is refused: "name it
-  first: `reason = e.message`, then `{reason}`; the name is the field's
-  key". Holes have no calls, so skipping them when the level is off
-  changes nothing the program does, unlike lazily evaluated arguments
-  elsewhere.
-- A hole's type must be `Encode`, the constraint JSON uses. `Secret`,
-  any record holding one, an opaque type outside its module and
-  anything `without(Encode)` are refused with the message JSON gives.
-  A password can't reach a log line by mistake, and no redaction list
-  needs maintaining.
+- The first argument is a string literal. Its holes are the event's
+  fields. A `str` value or a computed string is refused, so the
+  template is the same on every line its call writes, and text from a
+  request can't become part of it.
+- A hole is a name or a field path (`{amount}`, `{account.id}`), and
+  the path is the field's key. Any other expression is refused: "name
+  it first: `reason = e.message`, then `{reason}`". Holes contain no
+  calls, so skipping them when the level is off changes nothing the
+  program does.
 - `debug`, `info`, `warn` and `error` are `= builtin` (ADR 0062 section
-  4): the compiler writes each call site's encoder, with no reflection
-  and no format string read at run time.
+  4): the compiler writes each call's encoder. No format string is read
+  at run time.
 
-### 2. Credentials stop being encodable
+### 2. The `Log` constraint
 
-std.http's `Request`, `Header`, `Cookie` and `Bearer` can be encoded
-today, so `log.info("{token}")` would print a bearer token. They become
-`without(Encode)`. `Request` holds every header, `Authorization`
-included, and the body. Reading `token.token` as a `str` stays possible
-and is visible in review; making credentials `Secret` throughout waits
-for the secret providers ADR.
+Being allowed in a response doesn't make a value safe for operational
+logs: a customer record goes to its owner through an authorised route,
+and shouldn't go to a log collector. Logging gets its own constraint,
+`Log`, alongside `Encode` and `Decode` in ADR 0062's `without(…)`:
 
-### 3. Output
+```
+export type Customer(id: int, name: str, national_id: str, email: str) without(Log)
+
+log.info("customer loaded {customer.id}")   # allowed: an int
+log.info("customer loaded {customer}")      # refused
+```
+
+- A hole's type must be `Log`. A type is `Log` when its shape can be
+  written (the shapes `Encode` accepts: no functions or handles) and it
+  doesn't give `Log` up.
+- `Log` is given up by `without(Log)`, by an opaque type outside its
+  module, and by a record with field rules (`json(visible: …)`, ADR
+  0060), so a log line can't show what a view would hide. A path to a
+  field such a type doesn't rule (`{customer.id}`) is allowed; a path
+  to a ruled field is refused.
+- Like `Encode`, what a type gives up spreads outward through `holds`:
+  an array, optional, map, tuple, record or sum type holding a type
+  that isn't `Log` isn't `Log`, and a generic type argument decides
+  each instance.
+- `Log` is independent of `Encode`. A type may be sent and not logged,
+  or logged and never sent.
+- std.auth's `Secret` becomes `opaque without(Data, Eq, Hash, Log)`.
+- String interpolation writes a value that isn't `Log` as `Customer(…)`,
+  as `Secret` already prints. This is chosen when compiled and costs
+  nothing at run time. It covers `print`, panic messages and strings
+  built for any other purpose. Interpolating a field by name
+  (`"{customer.name}"`) writes it.
+
+### 3. Credentials restricted where they're read
+
+std.http's `Request`, `Header`, `Cookie` and `Bearer` can be encoded,
+printed and logged today: `log.info("{token}")` would write a bearer
+token.
+
+- In slice 1 they become `without(Data, Log)`. `Request` holds every
+  header, `Authorization` included, and the body.
+- In slice 2 a credential's value is a `Secret` from the moment it's
+  read: `Bearer(token: Secret[str])` and `Cookie(value: Secret[str])`,
+  `sealed opaque without(Data, Log)`. std.auth's functions that check
+  a token or session take the `Secret`. Reading the text takes
+  `.reveal()`, which a reviewer can find; nothing makes it a `str` by
+  accident.
+- `Header` stays a plain value for headers that aren't credentials
+  (`user_agent: Header`), `without(Log)` until read.
+
+The guarantee is that restricted types can't reach a checked logging
+call. A value revealed as a `str` is unrestricted, and the compiler
+can't follow it further.
+
+### 4. Event identity and schemas
+
+- `event:` gives an event a stable name: lowercase dotted words,
+  `[a-z][a-z0-9_]*(\.[a-z0-9_]+)*`, a string literal. Dashboards and
+  alerts key on it, so rewording the message doesn't break them.
+  Without `event:`, an event is named by its module and template.
+- Several calls may share an event name; their fields must then have
+  the same keys and types. That is the event's schema, and a mismatch
+  is refused.
+- Field types are checked per event, not across the program: `{id}` may
+  be an `int` in `account.loaded` and a `str` in `session.created`.
+- Collectors that map a key to one type across all events
+  (Elasticsearch, for one) can ask: `fastc docs --logs --check-index`
+  lists every key with two types, and exits non-zero if there is one.
+
+### 5. Output
 
 One JSON object per line on stderr, format `fastc.log/1`:
 
 ```
-{"ts":"2026-12-13T10:15:02.123456Z","level":"info","event":"charging {account.id} {amount}","msg":"charging 42 5000","module":"billing","at":"billing.fc:31","request":"4bf92f3577b34da6a3ce929d0e0e4736","route":"POST /accounts/{id}/charge","fields":{"account.id":42,"amount":5000}}
+{"ts":"2026-12-13T10:15:02.123456Z","level":"info","event":"payment.charge.started","msg":"charging 42 5000","module":"billing","at":"billing.fc:31","request_id":"9f1c…","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","span_id":"00f067aa0ba902b7","route":"POST /accounts/{id}/charge","fields":{"account.id":42,"amount":5000}}
 ```
 
-- The program's own fields sit under `fields`, so none can collide with
+- The program's fields sit under `fields`, so none can collide with
   the fixed keys.
-- `ts` is RFC 3339 in UTC with microseconds. `at` is the call site.
-- A string field is escaped as JSON. In the text format, below, control
-  characters are escaped too, so a value can't forge a second line.
-- When stderr is a terminal, the same event is written as text:
+- `ts` is RFC 3339 in UTC with microseconds; `at` is the call site.
+- Strings are escaped as JSON. The text format (below) escapes control
+  characters too, so a value can't start a second line.
+- When stderr is a terminal the event is written as text:
   `10:15:02.123 INFO  billing  charging 42 5000  account.id=42 amount=5000`.
   `FASTC_LOG_FORMAT=json` or `text` overrides the choice.
-- The version is written by slice 5's versioned writers and listed
-  with the other formats in `capabilities-v1.json`.
-- Rotation and shipping are left to what runs the program (systemd,
-  a container runtime, a collector reading stderr).
+- The format's version is written by ADR 0062 slice 5's versioned
+  writers and listed in `capabilities-v1.json`.
+- Rotation and shipping belong to what runs the program (systemd, a
+  container runtime, a collector reading stderr).
 
-### 4. Choosing what's written
+### 6. Choosing what's written
 
 - At run time: `FASTC_LOG=warn,billing=debug`. The default is `info`.
   A call below its module's level costs one comparison.
 - At build time: `fastc build --log warn` removes `debug` and `info`
-  calls from the generated C. They're still checked.
+  calls from the generated C. They are still checked.
 
-### 5. Request context, written by std.http
+### 7. Context, scoped to the execution
 
-- Each request gets an ID: the trace ID of a valid W3C `traceparent`
-  header, so the line joins the caller's trace, or 128 random bits.
-- While a handler runs, every line it writes carries `request` and
-  `route`, the route's pattern and not the path, so IDs and tokens in
-  URLs stay out of logs. A worker handles one request at a time, so
-  this is one slot per worker, set and cleared by std.http, and needs
-  no code in the program.
-- A problem response (`problem(…)`) carries the request ID, so a user
-  reporting an error can quote it.
-- Context the program adds itself (a tenant, a user ID) waits for the
-  scoped values ADR (ADR 0062 section 6).
+std.http gives every request three identifiers:
 
-### 6. The access log
+- `request_id`: 128 random bits made by the server. Never taken from
+  the request, so it is unique and can be trusted in this service's
+  records. Problem responses (`problem(…)`) carry it, so a user can
+  quote it.
+- `trace_id`: from a valid W3C `traceparent` header (version `00`, 32
+  lowercase hex digits, not all zero), so the line joins the caller's
+  distributed trace; otherwise made like `request_id`. It is a
+  correlation key, not an identity.
+- `span_id`: 64 random bits for this request's work; the caller's span
+  from `traceparent` is written as `parent_span_id`.
 
-`serve` writes one `info` event when each request is answered:
+While a handler runs, every line it writes carries these and `route`,
+the route's pattern rather than its path, so IDs and tokens in URLs
+stay out of logs.
 
-```
-{"ts":"…","level":"info","event":"http.request","module":"std.http","request":"…","route":"GET /accounts/{id}","fields":{"method":"GET","status":200,"duration_us":412,"bytes":187}}
-```
+The context belongs to the execution, not the worker. Today a worker
+handles one request at a time, so the context is held in one place per
+worker, set and cleared only inside std.http, and no program or
+library API reads it from there. When structured concurrency runs
+several requests in one worker (roadmap C6 to C11), the same context
+moves onto the scoped values mechanism (ADR 0062 section 6) and
+follows each task. Context a program adds (a tenant, a user's ID)
+waits for that ADR.
+
+### 8. The access log
+
+`serve` writes one `info` event, `http.request`, when each request is
+answered: method, route pattern, status, `duration_us` and bytes sent,
+with the request's context.
 
 - No path, query string, header, body or client address. A request no
   route matches has `route` "unmatched".
 - `FASTC_LOG=std.http=warn` turns it off.
 
-### 7. Panics
+### 9. Panics
 
-A panic writes an `error` event with its message, its stack trace (the
-runtime's existing trace) and the request's context, before the worker
-exits and is replaced.
+A panic writes an `error` event, `panic`, with the request's context,
+the call site, the runtime's stack trace (function names and source
+lines) and the message.
 
-### 8. The event catalogue
+- The message is the string `panic` was given. Values interpolated into
+  it that aren't `Log` appear as `Type(…)` (section 2).
+- Text the program read out of a value and passed as a `str` appears as
+  it is. That is a disclosure path this ADR can't close; the language
+  spec and quickstart say so next to `panic`.
+- Messages the runtime writes (an index out of range, an overflow)
+  hold only numbers, types and source positions.
 
-Every template is known at compile time, so the compiler lists them:
-`fastc docs --logs` prints each event's template, level, module, call
-site, and its fields' keys and types, without running the program.
-Log pipelines can be configured from it, and a change to it shows in
-review.
+### 10. Not an audit log
 
-A field key with two types in one program is refused: `{id}` an `int`
-in billing.fc and a `str` in auth.fc. Indexes such as Elasticsearch map
-a key to one type and reject or drop the lines that disagree. The fix
-is renaming one hole's local.
+Operational logging may drop lines, be turned off at run time and be
+compiled out. Financial and security audit records may not: they need
+durability, consistency with the transaction that caused them, and
+tamper evidence. They get their own ADR and library (`audit.record(…)`,
+returning a failure the program must handle), not a level of this one.
 
-### 9. Writing never fails or stalls the program
+### 11. Bounded resources
 
-- Lines go into a per-worker buffer, written when a request is
-  answered, when the buffer fills, at an `error` event, at a panic and
-  at exit.
-- If stderr can't take more (a full pipe), the line is dropped and
-  counted, and the next line written carries `"dropped": n`. A request
-  never waits on a slow log reader.
+Limits, each with a default, set in `fastc.toml`'s `[log]` table and
+overridden by the environment at run time:
 
-### 10. Cost, measured rather than promised
+| Limit | Default | Environment |
+|---|---|---|
+| buffer per worker | 64 KiB | `FASTC_LOG_BUFFER` |
+| largest event | 8 KiB | `FASTC_LOG_MAX_EVENT` |
+| largest string field | 2 KiB | `FASTC_LOG_MAX_FIELD` |
+
+Memory for buffers is workers × buffer: 1 MiB for 16 workers at the
+default.
+
+- A string field over its limit is cut at a UTF-8 boundary and the
+  event gets `"truncated": true`. An event still over its limit after
+  that keeps its fixed keys and drops `fields`, again marked.
+- The buffer is written when a request is answered, when it fills, at
+  an `error` event, at a panic and at exit.
+- A write that takes part of the buffer keeps the rest for the next
+  write. Lines are dropped only whole, never cut.
+- Sinks are handled by kind, found once at start:
+  - Pipes, sockets and terminals are tested with a zero-timeout
+    `poll` before each write. If one can't take more, the lines that
+    don't fit are dropped and counted. The program never sets
+    `O_NONBLOCK` on stderr, which other processes may share.
+  - Regular files and `/dev/null` are written directly. A slow disk
+    can make a write wait; the documentation says so.
+- The count of dropped lines is written as `"dropped": n` on the next
+  line that gets through, and at exit.
+
+### 12. Cost: what's checked and what's measured
 
 - A disabled call: one comparison, no allocation, holes not evaluated.
-- An enabled call: no heap allocation beyond the worker's buffer.
-- These two are checked deterministically, by counting allocations in
-  a test, so they can fail the gate on any machine.
+- An enabled call: no heap allocation beyond the worker's buffer, for
+  events within the limits of section 11.
+- Both are checked deterministically, by counting allocations in a
+  test, so they can fail the gate on any machine.
 - Plaintext HTTP throughput with the access log on, against off, is
-  reported by the benchmark stage. The target is within 5%. Its result
-  is statistical, and on an overloaded machine it reports inconclusive
-  rather than failing or passing.
+  measured by the benchmark stage, with a target of within 5%. The
+  result is statistical: on an overloaded machine it reports
+  inconclusive rather than passing or failing.
 
 ## Order of implementation
 
-1. `std.log`: levels, templates, holes, the `Encode` requirement, JSON
-   and text output, `FASTC_LOG`, per-call-site encoders. std.http's
-   `Request`, `Header`, `Cookie`, `Bearer` become `without(Encode)`.
-2. std.http: request IDs and `traceparent`, context on every line, the
-   access log, request IDs in problem responses, panic events.
-3. `fastc build --log`, `fastc docs --logs`, the field type check,
+1. `std.log`: levels, templates, holes, `event:`, per-event schemas,
+   the `Log` constraint and its spreading, `Secret` without `Log`,
+   interpolation writing `Type(…)`, JSON and text output, `FASTC_LOG`,
+   per-call encoders. `Request`, `Header`, `Cookie` and `Bearer`
+   become `without(Data, Log)`.
+2. Credentials as `Secret` from extraction: `Bearer` and `Cookie`
+   sealed and opaque, std.auth taking the `Secret`, examples and tests
+   migrated.
+3. std.http: `request_id`, `trace_id`, `span_id`, context on every
+   line, the access log, request IDs in problem responses, panic
+   events.
+4. `fastc build --log`, `fastc docs --logs` and `--check-index`,
    `fastc.log/1` in capabilities.
-4. The buffer, drop counting, the allocation test and the benchmark
-   stage.
+5. Limits, the buffer, sink handling, drop counting, the allocation
+   test and the benchmark stage.
 
 Each slice updates the agent quickstart, language spec, feature matrix,
 roadmap, std README, editor grammar where syntax is touched, and
@@ -189,18 +290,44 @@ capabilities, per the language change contract.
 
 ## Not decided here
 
-- Context the program adds (scoped values ADR).
-- Spans and `std.trace`.
+- Audit records (section 10).
+- Context a program adds, through scoped values.
+- Spans inside a request, and `std.trace`.
 - Export over OTLP, which needs std.http's client.
-- Sampling and collapsing repeated events.
-- Logging a client address, which is personal data in many
-  jurisdictions; it would be opt-in.
+- Sampling, and collapsing repeated events.
+- Logging a client address: personal data in many jurisdictions, and
+  opt-in if added.
 
 ## Consequences
 
-- A secret in a log line is a compile error, not an incident.
-- Programs that encode `Request`, `Header`, `Cookie` or `Bearer` today
-  stop compiling and must name the fields they mean.
-- `print(…)` stays for programs' output on stdout; logs go to stderr.
-- std.log is std-only machinery recognised through the registry: no
-  annotation system, no new syntax.
+- Restricted types can't reach a checked logging call, and a type that
+  shouldn't be logged says so once, where it's declared.
+- Programs that encode, print or log `Request`, `Header`, `Cookie` or
+  `Bearer` today stop compiling and must name the values they mean.
+  Code reading a token as a `str` changes in slice 2.
+- `print("{c}")` of a type that isn't `Log` writes `Type(…)`.
+- `print(…)` stays for program output on stdout; logs go to stderr.
+- No annotation system and no syntax beyond a named argument: std.log
+  is std machinery the compiler finds through its registry.
+
+## Revisions
+
+Revised 2026-12-13 after review of the first draft:
+
+- `Log` is its own constraint instead of reusing `Encode`, and records
+  with field rules give it up.
+- Credentials become `Secret` from extraction (slice 2), not only
+  unencodable.
+- `event:` gives a stable identity independent of the wording.
+- Field types are checked per event; the program-wide check is
+  `--check-index`, on request.
+- Audit records are kept out of this ADR.
+- Limits, truncation, partial writes and each kind of sink are
+  specified.
+- `request_id` is made locally; a client's `traceparent` gives
+  `trace_id` only; context is scoped to the execution.
+- Panic messages follow section 9's rules.
+- Claims are stated as what is enforced: restricted types can't reach
+  checked calls, templates are never interpreted, supported sinks don't
+  wait for readers, and enabled calls allocate nothing beyond the
+  buffer within the limits.
