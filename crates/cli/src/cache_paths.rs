@@ -48,8 +48,11 @@ pub(super) fn validate_path(path: &Path, directory: bool) -> io::Result<bool> {
 pub(super) fn validate_under(root: &Path, path: &Path, directory: bool, #[cfg(unix)] owner: u32) -> io::Result<bool> {
     // Another fastc process may create the missing part of the path while
     // this walk is under way: a component turning up below a missing one.
-    // Walk again, so everything that exists is still checked.
-    for _ in 0..3 {
+    // Walk again, so everything that exists is still checked. Each race
+    // means the first missing component now exists, so there can't be
+    // more races than components.
+    let components = path.strip_prefix(root).map_or(0, |p| p.components().count());
+    for _ in 0..=components {
         match walk(root, path, directory, #[cfg(unix)] owner)? {
             Walk::Present(present) => return Ok(present),
             Walk::Raced => continue,

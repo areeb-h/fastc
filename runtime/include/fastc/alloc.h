@@ -30,6 +30,16 @@ typedef struct {
 
 extern const FcAlloc fc_heap;
 
+/* FC_RESOURCE_METRICS (ADR 0059's RI0): what fc_heap was asked to do, for
+ * bench/resources.py. Single-threaded; counts saturate rather than wrap.
+ * Sizes are as requested, before malloc's own overhead. */
+#ifdef FC_RESOURCE_METRICS
+typedef struct {
+    u64 allocations, resizes, frees, bytes_allocated, live_bytes, peak_live_bytes;
+} FcAllocMetrics;
+extern FcAllocMetrics fc_alloc_metrics;
+#endif
+
 void *fc_alloc(FcAlloc a, usize size);
 void *fc_realloc(FcAlloc a, void *old, usize old_size, usize new_size);
 void  fc_free(FcAlloc a, void *ptr, usize size);

@@ -125,6 +125,32 @@ static void *work_heap(void *ctx, void *old, usize old_size, usize new_size) {
     return heap_fn(ctx, old, old_size, new_size);
 }
 const FcAlloc fc_heap = { work_heap, NULL };
+#elif defined(FC_RESOURCE_METRICS)
+FcAllocMetrics fc_alloc_metrics;
+static void count(u64 *c, u64 n) {
+    if (__builtin_add_overflow(*c, n, c)) *c = UINT64_MAX;
+}
+static void *metered_heap(void *ctx, void *old, usize old_size, usize new_size) {
+    FcAllocMetrics *m = &fc_alloc_metrics;
+    if (!old) old_size = 0;
+    if (!old && new_size) {
+        count(&m->allocations, 1);
+    } else if (old && !new_size) {
+        count(&m->frees, 1);
+    } else if (old) {
+        count(&m->resizes, 1);
+    }
+    if (new_size > old_size) {
+        count(&m->bytes_allocated, new_size - old_size);
+        count(&m->live_bytes, new_size - old_size);
+    } else {
+        u64 freed = old_size - new_size;
+        m->live_bytes = freed < m->live_bytes ? m->live_bytes - freed : 0;
+    }
+    if (m->live_bytes > m->peak_live_bytes) m->peak_live_bytes = m->live_bytes;
+    return heap_fn(ctx, old, old_size, new_size);
+}
+const FcAlloc fc_heap = { metered_heap, NULL };
 #else
 const FcAlloc fc_heap = { heap_fn, NULL };
 #endif

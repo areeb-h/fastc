@@ -48,7 +48,8 @@ What fastc has today (2026-12-13, read from the repository):
   `[int]` returned from a two-statement function (`FASTC_OWNERSHIP_TRANSFER`,
   `research/semantic-storage.md`). ADR 0059's RI0 measurement
   (`bench/resources.sh`, allocation counters) is accepted but not
-  implemented.
+  implemented. (Implemented since, 2026-12-13, as `bench/resources.py`:
+  see ADR 0059's "RI0 as implemented".)
 - Builds passed no `-ffp-contract` flag (`crates/cli/src/main.rs`,
   `cflags`). GCC's default for `-std=gnu11` is `-ffp-contract=fast`, so
   a multiply and an add became one fused instruction on targets with FMA:

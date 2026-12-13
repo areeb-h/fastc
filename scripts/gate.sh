@@ -66,7 +66,7 @@ logs=$(mktemp -d target/gate/run.XXXXXXXX)
     if command -v clang >/dev/null 2>&1; then clang --version; fi
 } > "$logs/provenance.log"
 start=$SECONDS
-total=15
+total=16
 done_count=0
 passed=0
 skipped=()
@@ -165,7 +165,7 @@ stage() {
     case "$key" in
         runtime|sanitizers) grep -E '^[0-9]+ checks,' "$log" | sed 's/^/    /' || true ;;
         gcc|clang|production) grep -E '^test result: ok\. [1-9][0-9]* passed' "$log" | sed 's/^/    /' || true ;;
-        growth|growth_work) sed 's/^/    /' "$log" ;;
+        growth|growth_work|resources) sed 's/^/    /' "$log" ;;
     esac
 }
 
@@ -209,6 +209,7 @@ benchmarks() {
 runtime_tests() {
     make -C runtime -s clean
     make -C runtime -s test
+    make -C runtime -s metrics
 }
 
 printf '\n%sFASTC / QUALITY GATE%s\n' "$bold" "$reset"
@@ -244,7 +245,8 @@ stage api "Standard library API compatibility" api_compatibility
 stage hygiene "Repository hygiene" hygiene
 stage benchmarks "Strict benchmark builds" benchmarks
 stage growth_work "Collection allocation work / n vs 4n" env CC=gcc bash scripts/growth-work.sh
-stage format "Fastc source formatting" cargo run --quiet -p fastc -- fmt --check tests/golden/*.fc tests/growth/*.fc bench/*.fc
+stage resources "Resource counts / RI0, plain and optimized" python3 bench/resources.py --counts-only
+stage format "Fastc source formatting" cargo run --quiet -p fastc -- fmt --check tests/golden/*.fc tests/growth/*.fc bench/*.fc bench/resources/*.fc
 editor_checks() {
     node --check editors/vscode/extension.js
     node --check editors/vscode/diagnostics.js

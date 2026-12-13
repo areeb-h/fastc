@@ -31,4 +31,4 @@ metrics: build/test-metrics
 	./build/test-metrics
 
 build/test-metrics: $(DEPS) | build
-	$(CC) -Iinclude $(WARN) -O2 -g -DFC_OWNERSHIP_METRICS tests/test_main.c $(SRC) -lm -o $@
+	$(CC) -Iinclude $(WARN) -O2 -g -DFC_RESOURCE_METRICS tests/test_main.c $(SRC) -lm -o $@

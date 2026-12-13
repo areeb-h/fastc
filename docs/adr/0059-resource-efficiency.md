@@ -1,6 +1,6 @@
 # ADR 0059 — Resource efficiency as a compiler objective
 
-- **Status:** Accepted 2026-12-12.
+- **Status:** Accepted 2026-12-12. RI0 implemented 2026-12-13.
 - **Date:** 2026-12-12
 - **Builds on:** ADRs 0014–0032 (semantic optimization, fusion, vector
   pipelines, narrow layouts), ADR 0038 (reachable emission), ADR 0048
@@ -95,6 +95,65 @@ accepted:
    must define it;
 7. profile-guided decisions, energy-aware execution, and comparisons
    with C, Rust and Go on the same benchmarks.
+
+## RI0 as implemented
+
+Implemented 2026-12-13. The first record is
+[the 2026-12-13 baseline](../performance/2026-12-13-resources-baseline.md).
+
+- **`bench/resources.py`**, not `bench/resources.sh`: it measures each
+  run's resource use itself, which a shell script can't do without
+  `/usr/bin/time`. For every workload (the `bench/*.fc` kernels, the
+  collection growth programs in `tests/growth/` and `bench/resources/`)
+  it builds the canonical (plain) and auto (optimized) profiles twice:
+  - **uninstrumented**, for wall time, user and system CPU, peak RSS,
+    minor and major page faults and context switches, over `--runs`
+    runs alternating the profiles, with the median and spread;
+  - **with `-DFC_RESOURCE_METRICS`**, run twice, for the counts. The two
+    runs must agree, and both profiles must print the same output, or
+    the script fails.
+  It also records the executable's size; instructions, cycles and cache
+  misses where `perf stat` is allowed; the time to start and exit an
+  empty program; and, with `oha`, std.http's requests per CPU-second at
+  a fixed 5,000 requests per second, with the access log on and off. It
+  writes `runs.jsonl` and `summary.json` under `target/resources/`.
+- **Counters** added beyond this ADR's allocation counts, as the
+  review asked: reference-count operations and copies. One build
+  switch, `FC_RESOURCE_METRICS`, wraps `fc_heap` to count allocations,
+  resizes, frees, bytes allocated and peak live bytes, and turns on the
+  runtime's retain, release and clone counters (`FC_OWNERSHIP_METRICS`,
+  which had existed only for one runtime unit test). The program writes
+  them as one `fastc_resources {…}` line on stderr at a normal exit. A
+  panic or a signal exits without it. A normal build has no counters
+  and no cost.
+- **Peak RSS is measured by a small C helper** that forks the program,
+  as `/usr/bin/time` does. Linux carries a process's peak RSS across
+  `exec`, and Python starts children with vfork, so measuring from
+  Python reported Python's own 15 MB for every program.
+- **The gate** runs `bench/resources.py --counts-only` (stage
+  `resources`, about 20 s). It checks that the counts are deterministic
+  and that the profiles agree. It doesn't compare against stored
+  numbers: a later ADR's exit check states its own expected counts.
+  The gate's runtime stage now also runs the runtime's metrics tests
+  (`make -C runtime metrics`). They had never run in the gate, and one
+  expectation was wrong: copy-on-write gives up the old array with a
+  counted release, so the test expects 3 releases, not 2.
+- **Tests:** `crates/cli/tests/resources.rs` checks that a program with
+  nothing on the heap reports zeros (and a normal build reports
+  nothing), that copy-on-write of a shared array and a shared map
+  counts one clone each with every allocation freed, and that the RI1
+  example adds the same non-zero number of allocations on every pass.
+  It was checked to fail with the clone counter disabled.
+- **Not counted:** memory that C libraries allocate themselves (SQLite);
+  short string slices, copied by design (ADR 0050); debug builds, whose
+  tracker adds its own headers. The counters are single-threaded, which
+  fits fastc's one thread per worker process.
+- **Not available here:** energy (no RAPL zones under WSL2). The
+  summary says so rather than estimating.
+- **Unaffected surfaces:** no language, CLI or std change, so the
+  capabilities file, `stability.md`, the agent guide and the editor are
+  unchanged. `FC_RESOURCE_METRICS` is a C define for benchmarking, not
+  an application setting.
 
 ## Consequences
 

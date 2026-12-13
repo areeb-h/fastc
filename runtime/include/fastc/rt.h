@@ -126,7 +126,14 @@ void fc_rt_init(bool debug); /* debug: all memory goes through a leak tracker */
 int  fc_rt_finish(int code); /* debug: any leak exits 70 */
 
 /* Optional single-threaded research counters. All translation units must
- * agree on FC_OWNERSHIP_METRICS. Counts saturate rather than wrap. */
+ * agree on FC_OWNERSHIP_METRICS. Counts saturate rather than wrap.
+ * FC_RESOURCE_METRICS includes them, and writes them with fc_heap's
+ * counters as one line on stderr at a normal exit:
+ *   fastc_resources {"allocations":…,"retains":…,…}
+ * A panic or a signal exits without it. */
+#if defined(FC_RESOURCE_METRICS) && !defined(FC_OWNERSHIP_METRICS)
+#define FC_OWNERSHIP_METRICS
+#endif
 #ifdef FC_OWNERSHIP_METRICS
 typedef struct {
     u64 retain_calls, release_calls, array_clones, map_clones;

@@ -710,7 +710,8 @@ static void test_ownership_metrics(void) {
     CHECK(fc_ownership_metrics.array_clones == 1);
     fc_arr_release(a);
     fc_arr_release(b);
-    CHECK(fc_ownership_metrics.release_calls == 2);
+    /* The clone gave up b's share of a with fc_arr_release, then two more. */
+    CHECK(fc_ownership_metrics.release_calls == 3);
     FcMap *m = fc_map_new(&fc_t_int, &fc_t_int);
     FcMap *n = fc_map_retain(m);
     fc_map_unique(&n);
@@ -721,6 +722,27 @@ static void test_ownership_metrics(void) {
     FcStr literal = { .h = { -1 }, .len = 1, .ptr = "x" };
     fc_str_retain(&literal);
     CHECK(fc_ownership_metrics.retain_calls == UINT64_MAX && literal.h.rc == -1);
+}
+#endif
+
+#ifdef FC_RESOURCE_METRICS
+/* fc_heap's counters: sizes as requested, live bytes falling on a shrink
+ * and a free, the peak kept. */
+static void test_resource_metrics(void) {
+    fc_alloc_metrics = (FcAllocMetrics){0};
+    void *p = fc_alloc(fc_heap, 100);
+    p = fc_realloc(fc_heap, p, 100, 300);
+    p = fc_realloc(fc_heap, p, 300, 50);
+    void *q = fc_alloc(fc_heap, 200);
+    CHECK(fc_alloc_metrics.live_bytes == 250 && fc_alloc_metrics.peak_live_bytes == 300);
+    fc_free(fc_heap, p, 50);
+    fc_free(fc_heap, q, 200);
+    CHECK(fc_alloc_metrics.allocations == 2 && fc_alloc_metrics.resizes == 2);
+    CHECK(fc_alloc_metrics.frees == 2 && fc_alloc_metrics.bytes_allocated == 500);
+    CHECK(fc_alloc_metrics.live_bytes == 0 && fc_alloc_metrics.peak_live_bytes == 300);
+    fc_alloc_metrics.allocations = UINT64_MAX;
+    fc_free(fc_heap, fc_alloc(fc_heap, 8), 8);
+    CHECK(fc_alloc_metrics.allocations == UINT64_MAX && fc_alloc_metrics.frees == 3);
 }
 #endif
 
@@ -855,6 +877,9 @@ int main(void) {
     RUN(test_array_growth_accounting);
 #ifdef FC_OWNERSHIP_METRICS
     RUN(test_ownership_metrics);
+#endif
+#ifdef FC_RESOURCE_METRICS
+    RUN(test_resource_metrics);
 #endif
     RUN(test_heap_big);
     RUN(test_fixed);

@@ -20,6 +20,25 @@ FcAlloc fc_rt_al;
 #ifdef FC_OWNERSHIP_METRICS
 FcOwnershipMetrics fc_ownership_metrics;
 #endif
+#ifdef FC_RESOURCE_METRICS
+static void resources_report(void) {
+    const FcAllocMetrics *a = &fc_alloc_metrics;
+    const FcOwnershipMetrics *o = &fc_ownership_metrics;
+    fflush(stdout);
+    fprintf(stderr, "fastc_resources {\"allocations\":%llu,\"resizes\":%llu,\"frees\":%llu,"
+            "\"bytes_allocated\":%llu,\"peak_live_bytes\":%llu,\"retains\":%llu,\"releases\":%llu,"
+            "\"array_clones\":%llu,\"map_clones\":%llu}\n",
+            (unsigned long long)a->allocations, (unsigned long long)a->resizes,
+            (unsigned long long)a->frees, (unsigned long long)a->bytes_allocated,
+            (unsigned long long)a->peak_live_bytes, (unsigned long long)o->retain_calls,
+            (unsigned long long)o->release_calls, (unsigned long long)o->array_clones,
+            (unsigned long long)o->map_clones);
+}
+/* A constructor, so a program that never allocates still reports. */
+__attribute__((constructor)) static void resources_start(void) {
+    if (atexit(resources_report) != 0) abort();
+}
+#endif
 static FcTracker tracker;
 static bool debug_mode;
 

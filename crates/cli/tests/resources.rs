@@ -1,0 +1,109 @@
+//! ADR 0059's RI0 counters: a build with `-DFC_RESOURCE_METRICS` writes
+//! one `fastc_resources` line at exit. These programs are small enough
+//! that what the counters must say is known before running them.
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn dir() -> PathBuf {
+    let d = std::env::temp_dir().join(format!("fastc-resources-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// Builds `src` with the counters (or without) and runs it: (stdout, stderr).
+fn run(dir: &Path, name: &str, src: &str, metered: bool) -> (String, String) {
+    let file = dir.join(format!("{name}.fc"));
+    std::fs::write(&file, src).unwrap();
+    let cc = dir.join("metered-cc");
+    std::fs::write(&cc, "#!/bin/sh\nexec cc -DFC_RESOURCE_METRICS \"$@\"\n").unwrap();
+    Command::new("chmod").arg("+x").arg(&cc).status().unwrap();
+    let bin = dir.join(format!("{name}-{metered}"));
+    let mut build = Command::new(env!("CARGO_BIN_EXE_fastc"));
+    build.env_remove("FASTC_STRICT").env("FASTC_CACHE", dir.join(format!("cache-{metered}")));
+    if metered {
+        build.env("CC", &cc);
+    }
+    let built = build.arg("build").arg(&file).arg("-o").arg(&bin).output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let out = Command::new(&bin).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    (String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
+}
+
+/// The counter named `key` in the program's report.
+fn counter(stderr: &str, key: &str) -> u64 {
+    let line = stderr.lines().rev().find_map(|l| l.strip_prefix("fastc_resources "))
+        .unwrap_or_else(|| panic!("no fastc_resources line in {stderr:?}"));
+    let at = line.find(&format!("\"{key}\":")).unwrap_or_else(|| panic!("no {key} in {line}")) + key.len() + 3;
+    line[at..].split([',', '}']).next().unwrap().parse().unwrap()
+}
+
+const KEYS: [&str; 9] = ["allocations", "resizes", "frees", "bytes_allocated", "peak_live_bytes",
+                         "retains", "releases", "array_clones", "map_clones"];
+
+/// A program that only prints reports every counter as zero, and a
+/// build without the define reports nothing.
+#[test]
+fn a_program_without_values_on_the_heap_counts_nothing() {
+    let d = dir();
+    let src = "fn main() {\n    print(1 + 2)\n}\n";
+    let (out, err) = run(&d, "nothing", src, true);
+    assert_eq!(out, "3\n");
+    for key in KEYS {
+        assert_eq!(counter(&err, key), 0, "{key} in {err}");
+    }
+    let (_, plain) = run(&d, "nothing", src, false);
+    assert!(!plain.contains("fastc_resources"), "{plain}");
+}
+
+/// Copy-on-write: pushing to an array another name still holds copies it
+/// once, and changing a shared map copies it once. Every block allocated
+/// is freed by the end.
+#[test]
+fn copies_on_write_are_counted_once() {
+    let d = dir();
+    let (out, err) = run(&d, "shared", r#"
+fn main() {
+    mut xs = [1, 2, 3].repeat(10)
+    ys = xs
+    xs.push(4)
+    mut m = {"a": 1}
+    n = m
+    m["b"] = 2
+    print(xs.count(), ys.count(), m.count(), n.count())
+}
+"#, true);
+    assert_eq!(out, "31 30 2 1\n");
+    assert_eq!(counter(&err, "array_clones"), 1, "{err}");
+    assert_eq!(counter(&err, "map_clones"), 1, "{err}");
+    assert!(counter(&err, "allocations") > 0);
+    assert_eq!(counter(&err, "allocations"), counter(&err, "frees"), "{err}");
+}
+
+/// ADR 0059's RI1 example builds temporaries on every pass until it is
+/// fused: each pass adds the same, non-zero number of allocations. RI1's
+/// exit check is that this number becomes zero.
+#[test]
+fn record_pipelines_allocate_per_pass_until_fused() {
+    let d = dir();
+    let program = |passes: usize| format!(r#"
+type Tx(amount: int, approved: bool)
+
+fn main() {{
+    txs = [Tx(amount: 5, approved: true), Tx(amount: 7, approved: false), Tx(amount: 9, approved: true)]
+    mut total = 0
+    for _pass in 0..{passes} {{
+        total += txs.filter(t => t.approved).map(t => t.amount).sum()
+    }}
+    print(total)
+}}
+"#);
+    let allocations: Vec<u64> = (1..=3).map(|p| {
+        let (out, err) = run(&d, &format!("pipeline{p}"), &program(p), true);
+        assert_eq!(out, format!("{}\n", 14 * p));
+        counter(&err, "allocations")
+    }).collect();
+    let per_pass = allocations[1] - allocations[0];
+    assert!(per_pass > 0, "{allocations:?}");
+    assert_eq!(allocations[2] - allocations[1], per_pass, "{allocations:?}");
+}

@@ -1,0 +1,16 @@
+# ADR 0059's RI1 example: filter, map and sum over records. Until RI1
+# fuses it, the chain builds two temporary arrays per pass.
+type Tx(amount: int, approved: bool)
+
+fn main() {
+    n = 100000
+    mut txs: [Tx] = []
+    for i in 0..n {
+        txs.push(Tx(amount: i % 1000, approved: i % 3 != 0))
+    }
+    mut total = 0
+    for pass in 0..20 {
+        total += txs.filter(t => t.approved).map(t => t.amount).sum() + pass
+    }
+    print(total)
+}
