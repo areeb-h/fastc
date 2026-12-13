@@ -1,0 +1,11 @@
+# ADR 0067 O4's example: a million floats remapped a thousand times. Each
+# `xs = xs.map(…)` builds a new 8 MB array while the old one lives, unless
+# the map writes into `xs`'s own storage, which it may while nothing else
+# holds it.
+fn main() {
+    mut xs = [1.0].repeat(1000000)
+    for _ in 0..1000 {
+        xs = xs.map(x => x * 0.5 + 1.0)
+    }
+    print(xs[0], xs.count())
+}

@@ -151,7 +151,7 @@ fn expand(program: &HProgram, id: usize, timer: usize, arguments: &[HExpr],
                 // alias transfer then moves it into the caller's binding.
                 if output.locals.len() >= 4096 { return Err("continuation local budget exceeded".into()); }
                 let local = output.locals.len();
-                output.locals.push(Local { name: "continuation_result".into(), ty: value.ty.clone(), kind: LocalKind::Var, mutable: false });
+                output.locals.push(Local { name: "continuation_result".into(), ty: value.ty.clone(), kind: LocalKind::Var, mutable: false, borrow: None });
                 returned = Some(HExpr { kind: HExprKind::Local(local), ty: value.ty.clone() });
                 push(output, HStmt { line: statement.line, kind: HStmtKind::Let { local, value } }, budget)?;
                 terminal = true;

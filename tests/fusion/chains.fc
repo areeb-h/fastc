@@ -1,0 +1,53 @@
+# Fusion over pipelines (ADR 0067, RI1): the chains that run as one loop,
+# and why the others are kept.
+type Tx(id: int, amount: int, approved: bool, rate: float, name: str)
+type Ledger(txs: [Tx])
+
+fn big(n: int) -> bool = n > 100
+
+fn approved_total(txs: [Tx]) -> int = txs.filter(t => t.approved).map(t => t.amount).sum()
+
+fn weighted(txs: [Tx]) -> float = txs.filter(t => t.approved).map(t => t.rate / 2.0).sum()
+
+fn named(txs: [Tx], who: str) -> int = txs.map(t => t.name).filter(n => n == who).count()
+
+fn largest(txs: [Tx]) -> int = txs.filter(t => t.approved).reduce(0, (m, t) => if t.amount > m then t.amount else m)
+
+fn over(txs: [Tx], limit: int) -> bool = txs.map(t => t.amount).any(a => a > limit)
+
+fn positive(txs: [Tx]) -> bool = txs.filter(t => t.approved).all(t => t.amount > 0)
+
+fn first_big(txs: [Tx]) -> Tx? = txs.filter(t => not t.approved).find(t => t.amount > 10)
+
+fn from_field(l: Ledger) -> int = l.txs.filter(t => t.approved and (t.id & 1) == 1).count()
+
+fn from_temporary(n: int) -> int = [1, 2, 3].repeat(n).filter(x => x > 1).count()
+
+fn count_equal[T: Eq](xs: [T], x: T) -> int = xs.filter(y => y == x).count()
+
+fn doubled(txs: [Tx]) -> int = txs.map(t => t.amount * 2).sum()
+
+fn called(txs: [Tx]) -> int = txs.filter(t => big(t.amount)).count()
+
+fn indexed(txs: [Tx], ks: [int]) -> int = txs.filter(t => ks[t.id] > 0).count()
+
+fn halved(txs: [Tx]) -> int = txs.map(t => t.amount // 2).sum()
+
+fn built(txs: [Tx]) -> int = txs.map(t => "{t.name}!").filter(s => s == "a!").count()
+
+fn integer(xs: [int]) -> int = xs.filter(x => x > 0).reduce(0, (acc, x) => acc + x)
+
+fn main() {
+    txs = [Tx(id: 1, amount: 5, approved: true, rate: 1.5, name: "a"), Tx(id: 2, amount: 50, approved: false, rate: 3.0, name: "b"),
+        Tx(id: 3, amount: 200, approved: true, rate: 0.5, name: "a")]
+    print(approved_total(txs), weighted(txs), named(txs, "a"), largest(txs), over(txs, 100), positive(txs))
+    print(first_big(txs), from_field(Ledger(txs: txs)), from_temporary(2))
+    print(count_equal(["x", "y", "x"], "x"), count_equal([1, 2], 3), doubled(txs), called(txs))
+    print(indexed(txs, [0, 1, 0, 1]), halved(txs), built(txs), integer([-1, 2, 3]))
+    mut seen = 0
+    for i in 0..3 {
+        limit = i * 10
+        seen += txs.filter(t => t.amount > limit).count()
+    }
+    print(seen, [1, 2, 3].map(x => txs.filter(t => t.id > x).count()))
+}

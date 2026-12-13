@@ -1,0 +1,10 @@
+  reuse line 3 of xs (map): not reused, `xs` is a parameter: the caller owns it
+  reuse line 7 of xs (map): reused, the statement overwrites `xs`
+  reuse line 8 of xs (filter): reused, the statement overwrites `xs`
+  reuse line 14 of xs (filter): reused, `xs` isn't used again
+  reuse line 15 of ys (map): reused, `ys` isn't used again
+  reuse line 20 of xs (map): not reused, `xs` occurs more than once in the statement
+  reuse line 21 of xs (map): not reused, not `xs`'s last use
+  reuse line 24 of names (map): not reused, `names`'s elements need dropping
+  reuse line 25 of xs (map): not reused, the result's elements aren't `xs`'s type
+  reuse line 33 of row (map): not reused, `row` gets a value other than by `let` or assignment

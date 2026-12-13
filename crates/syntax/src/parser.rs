@@ -368,6 +368,10 @@ impl Parser {
             }
             self.bump();
             let params = if self.eat_sym(Sym::Comma) { self.params("parameter")? } else { Vec::new() };
+            if let Some(at) = params.iter().find_map(|p| p.borrow) {
+                return self.error(at, "an interface's functions have no bodies to check `borrow` against",
+                    "remove `borrow`; write it on each type's function instead");
+            }
             self.expect_sym(Sym::RParen, "to close the parameter list")?;
             let ret = if self.eat_sym(Sym::Arrow) { Some(self.type_expr()?) } else { None };
             let fails = if matches!(self.peek(), Tok::Ident(n) if n == "fails") { Some(self.fails()?) } else { None };
@@ -513,6 +517,13 @@ impl Parser {
         Ok(Fails { errs, span: start.to(self.prev_span()) })
     }
 
+    /// `borrow` starting a parameter's type, with a type after it; it is
+    /// an ordinary name anywhere else (ADR 0067 O2b).
+    pub(crate) fn at_borrow(&self) -> bool {
+        matches!(self.peek(), Tok::Ident(n) if n == "borrow")
+            && matches!(self.peek_at(1), Tok::Ident(_) | Tok::Sym(Sym::LBracket | Sym::LBrace | Sym::LParen) | Tok::Kw(Kw::Fn))
+    }
+
     /// `name: T, …` up to (not including) the closing `)`.
     fn params(&mut self, what: &str) -> PResult<Vec<Param>> {
         let mut params = Vec::new();
@@ -524,6 +535,11 @@ impl Parser {
                 return self.error(span, format!("{what} `{pname}` needs a type"), format!("write `{pname}: int` (or str, float, bool, [T])"));
             }
             self.bump();
+            let borrow = if self.at_borrow() { Some(self.bump().span) } else { None };
+            if let (Some(at), "field") = (borrow, what) {
+                return self.error(at, "a field can't be borrowed: a record holds its fields",
+                    "remove `borrow`; write it on a function's parameter to check the function only reads it");
+            }
             let ty = self.type_or_union()?;
             let default = if self.eat_sym(Sym::Eq) { Some(self.expr()?) } else { None };
             if default.is_none() {
@@ -532,7 +548,7 @@ impl Parser {
                         format!("move `{pname}` before the {what}s with defaults"));
                 }
             }
-            params.push(Param { name: pname, span: pspan, ty, default });
+            params.push(Param { name: pname, span: pspan, ty, default, borrow });
             if !self.eat_sym(Sym::Comma) {
                 break;
             }
@@ -728,6 +744,11 @@ impl Parser {
             self.expect_sym(Sym::LParen, "to start the parameter types")?;
             let mut params = Vec::new();
             while !self.is_sym(Sym::RParen) {
+                if self.at_borrow() {
+                    let at = self.span();
+                    return self.error(at, "a function type's parameters can't be borrowed",
+                        "remove `borrow`; write it on the parameters of the function you pass, where it's checked");
+                }
                 params.push(self.type_expr()?);
                 if !self.eat_sym(Sym::Comma) {
                     break;

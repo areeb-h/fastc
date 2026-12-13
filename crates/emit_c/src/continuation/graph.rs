@@ -18,7 +18,7 @@ impl Graph {
             if let HStmtKind::If { cond, then, els } = &statement.kind {
                 if cond.ty != Ty::Bool || self.flat.locals.len() >= 4096 { return None; }
                 let local = self.flat.locals.len();
-                self.flat.locals.push(Local { name: "branch_condition".into(), ty: Ty::Bool, kind: LocalKind::Var, mutable: false });
+                self.flat.locals.push(Local { name: "branch_condition".into(), ty: Ty::Bool, kind: LocalKind::Var, mutable: false, borrow: None });
                 let evaluation = self.flat.body.stmts.len();
                 self.flat.body.stmts.push(HStmt { line: statement.line, kind: HStmtKind::Let { local, value: cond.clone() } });
                 let branch = self.nodes.len();
@@ -35,7 +35,7 @@ impl Graph {
             } else if let HStmtKind::While { cond, body } = &statement.kind {
                 if cond.ty != Ty::Bool || self.flat.locals.len() >= 4096 { return None; }
                 let local = self.flat.locals.len();
-                self.flat.locals.push(Local { name: "loop_condition".into(), ty: Ty::Bool, kind: LocalKind::Var, mutable: false });
+                self.flat.locals.push(Local { name: "loop_condition".into(), ty: Ty::Bool, kind: LocalKind::Var, mutable: false, borrow: None });
                 let evaluation = self.flat.body.stmts.len();
                 self.flat.body.stmts.push(HStmt { line: statement.line, kind: HStmtKind::Let { local, value: cond.clone() } });
                 let header = self.nodes.len();

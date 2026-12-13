@@ -1,0 +1,71 @@
+# ADR 0067 O2b: each way a `borrow` parameter stops being only read is
+# an error at the annotation, naming the line that breaks it.
+extern "string.h" {
+    fn strlen(s: cstr) -> size_t
+}
+
+extern "stdlib.h" {
+    fn abs(x: c_int) -> c_int
+}
+
+type Holder(names: [str])
+
+type Missing(name: str)
+
+fn returned(xs: borrow [str]) -> [str] {
+    return xs
+}
+
+fn raised(name: borrow str) -> int fails Missing {
+    fail Missing(name)
+}
+
+fn wrapped(xs: borrow [str]) -> Holder {
+    return Holder(names: xs)
+}
+
+fn pushed(name: borrow str) -> [str] {
+    mut out: [str] = []
+    out.push(name)
+    return out
+}
+
+fn captured(xs: borrow [str]) -> fn(int) -> int {
+    return n => n + xs.count()
+}
+
+fn length(s: str) -> u64 {
+    return strlen(s)
+}
+
+fn kept(name: borrow str) -> u64 {
+    return length(name)
+}
+
+fn measured(s: borrow str) -> u64 {
+    return strlen(s)
+}
+
+fn changed(xs: borrow [str]) -> int {
+    mut ys = xs
+    ys.push("z")
+    return ys.count()
+}
+
+fn invalidated(xs: borrow [str]) -> int {
+    n: i32 = 3
+    _k = abs(n)
+    return xs.count()
+}
+
+fn wrap[T](x: borrow T) -> [T] {
+    return [x]
+}
+
+fn main() {
+    print(returned(["a"]), raised("b") catch 0, wrapped(["c"]), pushed("d"))
+    print(kept("e"), measured("f"), changed(["g"]), invalidated(["h"]))
+    print(wrap(1), wrap("i"))
+    c = captured(["j"])
+    print(c(1))
+}

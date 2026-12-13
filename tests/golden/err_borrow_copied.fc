@@ -1,0 +1,10 @@
+# ADR 0067 O2b: a value that is copied has nothing to borrow.
+type Point(x: int, y: int)
+
+fn scale(n: borrow int, p: borrow Point, on: borrow bool) -> int {
+    return if on then n * p.x else p.y
+}
+
+fn main() {
+    print(scale(2, Point(x: 1, y: 2), true))
+}

@@ -1,7 +1,8 @@
 //! The facts as text, one line per parameter and binding: what
 //! `fastc explain resources --facts` prints and the golden fixtures in
 //! `tests/ownership/` are written against.
-use super::{Analysis, Binding, Escape, EscapeFact, Facts, FnFacts, Keep, LoopFact, MoveFact, NoMove, ParamSummary};
+use super::{Analysis, Binding, ChainFact, Form, NoReuse, ReuseFact, Escape, EscapeFact, Facts, FnFacts, Impure, Keep, Kept, LoopFact, MoveFact, NoMove, ParamSummary, Terminal};
+use crate::hir::Each;
 use crate::hir::{HFn, HProgram};
 use std::fmt::Write;
 
@@ -105,6 +106,77 @@ fn move_line(f: &HFn, m: &MoveFact) -> String {
     format!("  last use line {} of {}: {verdict}, {}", m.line, f.locals[m.local].name, no_move_reason(f, m))
 }
 
+fn op_name(op: Each) -> &'static str {
+    match op {
+        Each::Map => "map",
+        Each::Filter => "filter",
+        Each::Reduce => "reduce",
+        Each::Any => "any",
+        Each::All => "all",
+        Each::Find => "find",
+        Each::SortBy => "sort_by",
+    }
+}
+
+/// The chain's steps as written: `filter, map and sum`.
+pub fn chain_steps(c: &ChainFact) -> String {
+    let mut steps: Vec<&str> = c.stages.iter().map(|&op| op_name(op)).collect();
+    steps.push(match c.terminal {
+        Terminal::Sum => "sum",
+        Terminal::Count => "count",
+        Terminal::Each(op) => op_name(op),
+    });
+    let last = steps.pop().unwrap_or_default();
+    format!("{} and {last}", steps.join(", "))
+}
+
+/// Why a chain is fused, or why not.
+pub fn chain_reason(c: &ChainFact) -> String {
+    match &c.kept {
+        None => format!("{} in one loop: no temporary arrays", chain_steps(c)),
+        Some(Kept::Integer) => "ADR 0018's integer fusion takes it".into(),
+        Some(Kept::Stage { stage, why }) => {
+            let which = format!("the {} (step {})", op_name(c.stages[*stage]), stage + 1);
+            match why {
+                Impure::Fails(op) => format!("{which} can fail at {op}"),
+                Impure::Calls => format!("{which} calls a function"),
+                Impure::Allocates => format!("{which} builds a value or runs a loop"),
+                Impure::Unproven => format!("{which} has a form RI1 doesn't prove pure (a match, `catch` or optional)"),
+                Impure::Counted => format!("{which} makes a value that needs its own count"),
+            }
+        }
+    }
+}
+
+/// Why a `map` or `filter` writes into its source's storage, or why not.
+pub fn reuse_reason(f: &HFn, r: &ReuseFact) -> String {
+    let name = &f.locals[r.local].name;
+    match &r.rejected {
+        None if r.form == Form::Reassign => format!("the statement overwrites `{name}`"),
+        None => format!("`{name}` isn't used again"),
+        Some(NoReuse::Parameter) => format!("`{name}` is a parameter: the caller owns it"),
+        Some(NoReuse::Drops) => format!("`{name}`'s elements need dropping"),
+        Some(NoReuse::ElementType) => format!("the result's elements aren't `{name}`'s type"),
+        Some(NoReuse::Definition) => format!("`{name}` gets a value other than by `let` or assignment"),
+        Some(NoReuse::Occurrences) => format!("`{name}` occurs more than once in the statement"),
+        Some(NoReuse::NotLast(None)) => format!("not `{name}`'s last use"),
+        Some(NoReuse::NotLast(Some(why))) => {
+            let m = MoveFact { local: r.local, stmt: 0, occurrence: 0, line: r.line, address: 0, rejected: Some(why.clone()) };
+            format!("not `{name}`'s last use: {}", no_move_reason(f, &m))
+        }
+    }
+}
+
+fn reuse_line(f: &HFn, r: &ReuseFact) -> String {
+    let verdict = if r.rejected.is_none() { "reused" } else { "not reused" };
+    format!("  reuse line {} of {} ({}): {verdict}, {}", r.line, f.locals[r.local].name, op_name(r.op), reuse_reason(f, r))
+}
+
+fn chain_line(c: &ChainFact) -> String {
+    let verdict = if c.kept.is_none() { "fused" } else { "kept" };
+    format!("  chain line {}: {verdict}, {}", c.line, chain_reason(c))
+}
+
 /// Every analysed function's facts, in program order, for the functions
 /// `include` accepts by index.
 pub fn facts(prog: &HProgram, facts: &Facts, include: &dyn Fn(usize) -> bool) -> String {
@@ -123,7 +195,8 @@ pub fn facts(prog: &HProgram, facts: &Facts, include: &dyn Fn(usize) -> bool) ->
                 continue;
             }
             let e = ff.bindings.iter().find(|b| b.local == p).map_or(&[][..], |b| &b.escapes);
-            let _ = writeln!(out, "  param {}: {}", f.locals[p].name, param(s, e));
+            let borrow = if f.locals[p].borrow.is_some() { " (borrow)" } else { "" };
+            let _ = writeln!(out, "  param {}: {}{borrow}", f.locals[p].name, param(s, e));
         }
         for b in &ff.bindings {
             let _ = writeln!(out, "{}", binding(f, ff, b));
@@ -133,6 +206,12 @@ pub fn facts(prog: &HProgram, facts: &Facts, include: &dyn Fn(usize) -> bool) ->
         }
         for m in &ff.moves {
             let _ = writeln!(out, "{}", move_line(f, m));
+        }
+        for c in &ff.chains {
+            let _ = writeln!(out, "{}", chain_line(c));
+        }
+        for r in &ff.reuses {
+            let _ = writeln!(out, "{}", reuse_line(f, r));
         }
     }
     out

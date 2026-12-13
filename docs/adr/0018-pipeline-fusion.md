@@ -1,6 +1,8 @@
 # ADR 0018: Integer collection pipeline fusion
 
-Status: Proposed, experimental.
+Status: Proposed, experimental. ADR 0067's slice RI1 (2026-12-14) fuses
+chains over other element types and with other terminals; chains this
+ADR fuses are left to it.
 
 Start with an integer array followed by filter and reduce. Fuse only when
 the filter predicate is total, pure, and allocation-free, and the starting

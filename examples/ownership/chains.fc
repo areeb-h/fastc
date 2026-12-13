@@ -1,0 +1,28 @@
+# Pipelines as one loop (ADR 0067, RI1). Write ordinary chains: where each
+# `filter` and `map` only reads fields, compares and does float arithmetic,
+# and only the end (`sum`, `count`, `reduce`, `any`, `all`, `find`) can
+# fail, the compiler runs the chain as one loop and builds no temporary
+# arrays. Results and failures don't change. See which chains run as one
+# loop, and why the others don't, with `fastc explain resources chains.fc`.
+type Order(id: int, total: int, paid: bool, region: str)
+
+# One loop: the filter and the map only read fields; only `sum` can fail.
+fn paid_total(orders: [Order]) -> int = orders.filter(o => o.paid).map(o => o.total).sum()
+
+# One loop: a map can borrow a string field, and a filter compare it.
+fn in_region(orders: [Order], region: str) -> int = orders.map(o => o.region).filter(r => r == region).count()
+
+# One loop: `find` stops at the first match.
+fn first_unpaid(orders: [Order]) -> Order? = orders.filter(o => not o.paid).find(o => o.total > 0)
+
+# Kept: `o.total * 2` can overflow, and so can `sum`. One loop could fail
+# in the sum before the map failed, so the chain runs stage by stage, as
+# written, and the report says why.
+fn doubled(orders: [Order]) -> int = orders.map(o => o.total * 2).sum()
+
+fn main() {
+    orders = [Order(id: 1, total: 30, paid: true, region: "eu"), Order(id: 2, total: 12, paid: false, region: "us"),
+        Order(id: 3, total: 8, paid: true, region: "eu")]
+    unpaid = first_unpaid(orders) catch Order(id: -1, total: 0, paid: false, region: "")
+    print(paid_total(orders), in_region(orders, "eu"), unpaid.id, doubled(orders))
+}

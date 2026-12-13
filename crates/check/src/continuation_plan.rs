@@ -82,7 +82,7 @@ mod tests {
         HFn {
             name: "work".into(), instance: 0, params: vec![0], ret: Ty::Unit,
             errs: None, locals: vec![Local { name: "value".into(), ty: Ty::Str,
-                kind: LocalKind::Param, mutable: false }],
+                kind: LocalKind::Param, mutable: false, borrow: None }],
             body: HBlock { stmts: vec![HStmt { line: 1, kind: HStmtKind::Expr(
                 HExpr { kind: HExprKind::Call(1, vec![]), ty: Ty::Unit }) }], end_line: 2 },
             line: 1,
@@ -125,7 +125,7 @@ fn rejects_invalid_frame_local_ids() {
 fn rejects_uninitialized_and_mistyped_reads() {
     let mut f = HFn {
         name: "invalid".into(), instance: 0, params: vec![], ret: Ty::Unit,
-        errs: None, locals: vec![Local { name: "x".into(), ty: Ty::Int, kind: LocalKind::Var, mutable: false }],
+        errs: None, locals: vec![Local { name: "x".into(), ty: Ty::Int, kind: LocalKind::Var, mutable: false, borrow: None }],
         body: HBlock { end_line: 2, stmts: vec![HStmt { line: 1, kind: HStmtKind::Expr(HExpr { kind: HExprKind::Local(0), ty: Ty::Int }) }] }, line: 1,
     };
     assert!(plan(&f, |_| false).is_none());

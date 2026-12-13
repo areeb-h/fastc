@@ -1,0 +1,30 @@
+# Reuse in place (ADR 0067, O4). Write ordinary code: where a `map` or
+# `filter` over ints, floats or bools replaces the array it reads (`xs =
+# xs.map(f)`), or reads it for the last time (`ys = xs.filter(p)`), it
+# writes into that array's storage instead of a new one, while nothing
+# else holds it. Nothing in the language changes, only the counts. See
+# each with `fastc explain resources reuse.fc`.
+
+# `prices` is replaced: the map writes into its storage.
+fn discounted(n: int) -> [float] {
+    mut prices = [10.0, 20.0, 40.0].repeat(n)
+    prices = prices.map(p => p * 0.75)
+    return prices
+}
+
+# `xs` isn't used after the filter: its storage holds the result.
+fn positives(n: int) -> [int] {
+    xs = [3, -1, 4, -1, 5].repeat(n)
+    kept = xs.filter(x => x > 0)
+    return kept
+}
+
+fn main() {
+    print(discounted(1), positives(1))
+    # `before` still holds the array, so the map copies it, and `before`
+    # keeps its values.
+    mut xs = [1, 2, 3]
+    before = xs
+    xs = xs.map(x => x * 10)
+    print(before, xs)
+}

@@ -1,0 +1,41 @@
+# Reuse in place (ADR 0067, O4) changes no result: a shared array, a view
+# and a loop's snapshot keep their old values, and a map that panics
+# partway reports the same failure.
+fn evens(n: int) -> [int] {
+    mut xs = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].repeat(n)
+    xs = xs.filter(x => x % 2 == 0)
+    return xs
+}
+
+fn main() {
+    mut xs = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+    old = xs
+    xs = xs.map(x => x * 10)
+    print(old[0], xs[0])
+    v = xs[0..10]
+    xs = xs.map(x => x + 1)
+    print(v[9], xs[9])
+    for x in xs {
+        if x == 11 {
+            xs = xs.filter(y => y > 100)
+        }
+    }
+    print(xs)
+    mut small: [i8] = [1, 2, 3]
+    small = small.map(x => x * 2)
+    mut flags = [true, false, true]
+    flags = flags.filter(f => f)
+    mut empty: [float] = []
+    empty = empty.map(x => x * 2.0)
+    mut fl = [1.5, 2.5]
+    fl = fl.map(x => x * 2.0)
+    print(small, flags, empty, fl, evens(1), evens(0))
+    mut all = [1, 2, 3]
+    all = all.filter(x => x > 0)
+    mut gone = [1, 2, 3]
+    gone = gone.filter(x => x > 5)
+    print(all, gone, [3, 4].map(n => evens(n).count()))
+    mut big = [1, 2, 9223372036854775807, 4]
+    big = big.map(x => x + 1)
+    print("not reached")
+}

@@ -1,0 +1,14 @@
+# A reduce whose step fails, at the end of a fused chain, fails at the
+# same element as running stage by stage, after the same steps.
+type Tx(amount: int, approved: bool)
+
+fn step(acc: int, a: int) -> int {
+    print("step {acc} {a}")
+    acc // a
+}
+
+fn main() {
+    txs = [Tx(amount: 4, approved: true), Tx(amount: 0, approved: false), Tx(amount: 2, approved: true),
+        Tx(amount: 0, approved: true), Tx(amount: 5, approved: true)]
+    print(txs.filter(t => t.approved).map(t => t.amount).reduce(100, (acc, a) => step(acc, a)))
+}

@@ -8,7 +8,7 @@ fn invalid_optimization_policy_fails_before_source_lookup() {
         "FASTC_SYMBOLIC", "FASTC_PREDICATE", "FASTC_SIMD",
         "FASTC_SIMD_WIDE", "FASTC_SIMD_MAX", "FASTC_SIMD_MASK",
         "FASTC_SIMD_UNROLL", "FASTC_SIMD_NARROW", "FASTC_SIMD_DIRECT_TUNE",
-        "FASTC_PIPELINE_LAYOUT", "FASTC_OWNERSHIP_MOVE", "FASTC_OWNERSHIP_BORROW", "FASTC_STRING_MATCH",
+        "FASTC_PIPELINE_LAYOUT", "FASTC_OWNERSHIP_MOVE", "FASTC_PIPELINE_FUSION", "FASTC_OWNERSHIP_REUSE", "FASTC_OWNERSHIP_BORROW", "FASTC_STRING_MATCH",
     ];
     for flag in flags {
         for (profile, value) in [("auto", ""), ("auto", "invalid"), ("canonical", "1")] {

@@ -1,0 +1,41 @@
+# Reuse in place (ADR 0067, O4): which `map` and `filter` write into their
+# source's storage, and why the others don't.
+fn halve(xs: [float]) -> [float] = xs.map(x => x / 2.0)
+
+fn scaled(n: int) -> [int] {
+    mut xs = [1, 2, 3].repeat(n)
+    xs = xs.map(x => x * 3)
+    xs = xs.filter(x => x % 2 == 1)
+    return xs
+}
+
+fn last(n: int) -> [int] {
+    xs = [5, -5].repeat(n)
+    ys = xs.filter(x => x > 0)
+    return ys.map(y => y + 1)
+}
+
+fn rejected(n: int) -> [int] {
+    mut xs = [1].repeat(n)
+    xs = xs.map(x => x + xs.count())
+    ys = xs.map(x => x * 2)
+    print(xs.count())
+    names = ["a"].repeat(n)
+    words = names.map(s => "{s}!")
+    fs = xs.map(x => x.to_float())
+    print(words, fs)
+    return ys
+}
+
+fn bumped(rows: [[int]]) -> int {
+    mut total = 0
+    for row in rows {
+        more = row.map(x => x + 1)
+        total += more.count()
+    }
+    return total
+}
+
+fn main() {
+    print(halve([1.0, 3.0]), scaled(2), last(2), rejected(2), bumped([[1], [2, 3]]))
+}

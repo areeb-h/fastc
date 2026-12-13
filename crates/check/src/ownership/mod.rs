@@ -10,14 +10,20 @@
 //!
 //! Uniqueness and exclusivity (section 2) are left to slice O4, the only
 //! consumer of them.
+mod borrow;
+mod chains;
 mod flow;
 mod live;
 mod loops;
 mod lower;
 mod moves;
+mod reuse;
 
+pub use borrow::{refusals as borrow_refusals, refusals_with as borrow_refusals_with, Refusal};
+pub use chains::{chain, Chain, ChainFact, Impure, Kept, Terminal};
 pub use loops::{root_binding, Keep, LoopFact};
 pub use moves::{movable_type, MoveFact, NoMove};
+pub use reuse::{candidate, Form, NoReuse, ReuseFact};
 
 pub mod dump;
 
@@ -113,6 +119,18 @@ pub struct Binding {
     pub mutated: bool,
 }
 
+/// Where a parameter stops being only read, by line, for the `borrow`
+/// check (ADR 0067 O2b).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ParamEvidence {
+    /// Every way it may outlive the call, by line.
+    pub escapes: Vec<EscapeFact>,
+    /// The first change to it or to storage it may share.
+    pub changed: Option<usize>,
+    /// The first call that may release or replace what it depends on.
+    pub invalidated: Option<usize>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Analysis {
     Complete,
@@ -126,12 +144,19 @@ pub struct FnFacts {
     /// Something it calls may release or replace storage it can see.
     pub invalidates: bool,
     pub params: Vec<ParamSummary>,
+    /// Per parameter, the lines behind its summary.
+    pub evidence: Vec<ParamEvidence>,
     pub uses: Vec<Use>,
     pub bindings: Vec<Binding>,
     /// Each `for` over an array, in program order.
     pub loops: Vec<LoopFact>,
     /// Each last use of an owned value, proven a move or not, in use order.
     pub moves: Vec<MoveFact>,
+    /// Each pipeline ending in a reduction, fused or not, in program order.
+    pub chains: Vec<ChainFact>,
+    /// Each `map` or `filter` that could write into its source, in
+    /// statement order.
+    pub reuses: Vec<ReuseFact>,
 }
 
 /// One entry per `HProgram::fns`; `None` for generic templates, which are
@@ -193,10 +218,13 @@ pub fn analyze_with(prog: &HProgram, budget: &Budget) -> Facts {
                     analysis: Analysis::Pessimistic(why.clone()),
                     invalidates: true,
                     params: summaries.params[i].clone(),
+                    evidence: Vec::new(),
                     uses: Vec::new(),
                     bindings: Vec::new(),
                     loops: Vec::new(),
                     moves: Vec::new(),
+                    chains: Vec::new(),
+                    reuses: Vec::new(),
                 });
             }
         }
@@ -244,8 +272,8 @@ fn function(prog: &HProgram, f: &HFn, summaries: &Summaries, budget: &Budget) ->
     // A group of nodes that may share storage is changed if any of them
     // is, or reaches a callee that changes what it's given.
     let mut group_mutated = vec![false; flow.nodes()];
-    for (node, &m) in flow.mutated.iter().enumerate() {
-        group_mutated[components[node]] |= m;
+    for (node, m) in flow.mutated.iter().enumerate() {
+        group_mutated[components[node]] |= m.is_some();
     }
     for &(from, to) in &flow.edges {
         if let flow::Dest::Sink(s) = to {
@@ -262,7 +290,9 @@ fn function(prog: &HProgram, f: &HFn, summaries: &Summaries, budget: &Budget) ->
             .map(|s| EscapeFact { how: s.how.clone(), line: s.line }).collect();
         escapes.sort();
         escapes.dedup();
-        let mutated = locals.iter().any(|&l| flow.mutated[l]) || sinks.iter().any(|&s| flow.sinks[s].mutates);
+        let changed = locals.iter().filter_map(|&l| flow.mutated[l])
+            .chain(sinks.iter().map(|&s| &flow.sinks[s]).filter(|s| s.mutates).map(|s| s.line)).min();
+        let mutated = changed.is_some();
         if local.ty.needs_drop() {
             let aliases = (0..f.locals.len())
                 .filter(|&o| o != id && components[o] == components[id] && f.locals[o].ty.needs_drop()).collect();
@@ -272,13 +302,18 @@ fn function(prog: &HProgram, f: &HFn, summaries: &Summaries, budget: &Budget) ->
             let out = |e: &EscapeFact| matches!(e.how, Escape::Returned | Escape::Raised);
             let returned = escapes.iter().any(out);
             let kept = escapes.iter().any(|e| !out(e));
-            params.push((id, ParamSummary { kept, returned, mutated, invalidated: invalidates }));
+            let evidence = ParamEvidence { escapes, changed, invalidated: if invalidates { flow.invalidated_at } else { None } };
+            params.push((id, ParamSummary { kept, returned, mutated, invalidated: invalidates }, evidence));
         }
     }
-    let params = f.params.iter().map(|p| params.iter().find(|(id, _)| id == p).map(|(_, s)| *s).unwrap_or_default()).collect();
+    let of = |p: &LocalId| params.iter().find(|(id, ..)| id == p);
+    let evidence = f.params.iter().map(|p| of(p).map(|(.., e)| e.clone()).unwrap_or_default()).collect();
+    let params = f.params.iter().map(|p| of(p).map(|(_, s, _)| *s).unwrap_or_default()).collect();
     let loops = array_loops.into_iter().map(|(stmt, s)| loops::fact(prog, &summaries.invalidates, stmt, s)).collect();
     let moves = moves::facts(f, &uses, &definitions);
-    Ok(FnFacts { analysis: Analysis::Complete, invalidates, params, uses, bindings, loops, moves })
+    let chains = chains::facts(f);
+    let reuses = reuse::facts(f, &moves, &definitions);
+    Ok(FnFacts { analysis: Analysis::Complete, invalidates, params, evidence, uses, bindings, loops, moves, chains, reuses })
 }
 
 /// The flow nodes and sinks reachable from `start` along value edges.

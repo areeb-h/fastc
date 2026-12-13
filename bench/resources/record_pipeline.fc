@@ -1,5 +1,5 @@
-# ADR 0059's RI1 example: filter, map and sum over records. Until RI1
-# fuses it, the chain builds two temporary arrays per pass.
+# ADR 0059's RI1 example: filter, map and sum over records. Unfused, the
+# chain builds two temporary arrays per pass; fused (ADR 0067, RI1), none.
 type Tx(amount: int, approved: bool)
 
 fn main() {

@@ -24,10 +24,12 @@ mod expr;
 mod extern_call;
 mod fail;
 mod facts;
+mod fuse;
 mod interval;
 mod map;
 mod matching;
 mod own;
+mod reuse;
 pub mod ops;
 mod place;
 mod record;
@@ -74,6 +76,10 @@ pub struct EmitOptions {
     pub ownership_borrow: FactUse,
     /// Moves at the last use instead of retains (O3).
     pub ownership_move: FactUse,
+    /// Pipelines ending in a reduction as one loop (RI1).
+    pub pipeline_fusion: FactUse,
+    /// A `map` or `filter` writing into its dead source's storage (O4).
+    pub ownership_reuse: FactUse,
     /// Restricted literal string classifiers and non-escaping substring views.
     pub string_match: bool,
     /// `main` runs the test function its first argument names (ADR 0052).
@@ -84,6 +90,9 @@ pub struct EmitOptions {
     /// `#define`s for std/log.c's defaults from the project's `[log]`
     /// table, written before the std shims.
     pub log_defaults: &'static str,
+    /// Comments only `fastc explain resources` reads: each array a chain's
+    /// stage builds. Never set for a build.
+    pub explain: bool,
 }
 
 /// The headers and std shims, after the project's std.log defaults when
@@ -113,14 +122,26 @@ struct Proofs {
     moves: HashSet<usize>,
     /// Per function, by its address, the locals with a proven move.
     moved_locals: HashMap<usize, Vec<LocalId>>,
+    /// Chains to fuse, by their terminal's address.
+    chains: HashSet<usize>,
+    /// `map` and `filter` to reuse their source, by address.
+    reuses: HashMap<usize, fastc_check::ownership::Form>,
+    /// For `explain`, every chain's stages, by their address: the chain's
+    /// index in its function's facts.
+    stages: HashMap<usize, usize>,
+    /// For `explain`, every `map` and `filter` that could reuse its
+    /// source, by address: its index in its function's facts.
+    candidates: HashMap<usize, usize>,
 }
 
 impl Proofs {
     fn of(prog: &HProgram, options: EmitOptions) -> Self {
         let borrow = options.ownership_borrow == FactUse::Proven;
         let moving = options.ownership_move == FactUse::Proven;
+        let fusing = options.pipeline_fusion;
         let mut out = Self::default();
-        if !borrow && !moving {
+        let reusing = options.ownership_reuse;
+        if !borrow && !moving && fusing == FactUse::Off && reusing == FactUse::Off && !options.explain {
             return out;
         }
         let facts = fastc_check::ownership::analyze(prog);
@@ -136,6 +157,22 @@ impl Proofs {
                 locals.sort_unstable();
                 locals.dedup();
                 out.moved_locals.insert(f as *const HFn as usize, locals);
+            }
+            let fuses = |c: &&fastc_check::ownership::ChainFact| match fusing {
+                FactUse::Off => false,
+                FactUse::Proven => c.kept.is_none(),
+                FactUse::Unproven => c.kept.is_none() || c.kept_only_for_failure(),
+            };
+            out.chains.extend(ff.chains.iter().filter(fuses).map(|c| c.address));
+            let reuses = |r: &&fastc_check::ownership::ReuseFact| match reusing {
+                FactUse::Off => false,
+                FactUse::Proven => r.rejected.is_none(),
+                FactUse::Unproven => matches!(r.rejected, None | Some(fastc_check::ownership::NoReuse::Occurrences)),
+            };
+            out.reuses.extend(ff.reuses.iter().filter(reuses).map(|r| (r.address, r.form)));
+            if options.explain {
+                out.stages.extend(ff.chains.iter().enumerate().flat_map(|(i, c)| c.stage_addresses.iter().map(move |&a| (a, i))));
+                out.candidates.extend(ff.reuses.iter().enumerate().map(|(i, r)| (r.address, i)));
             }
         }
         out

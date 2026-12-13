@@ -259,12 +259,12 @@ pub fn lower_handlers(v: &ViewIr) -> Vec<FnDecl> {
         .map(|h| {
             let span = h.body.span;
             let shape = handler_shape(v, h);
-            let mut params: Vec<Param> = shape.params.iter().map(|p| Param { name: p.name.clone(), span: p.span, ty: view_type(&p.ty), default: None }).collect();
+            let mut params: Vec<Param> = shape.params.iter().map(|p| Param { name: p.name.clone(), span: p.span, ty: view_type(&p.ty), default: None, borrow: None }).collect();
             let mut body = Vec::new();
             for s in &shape.states {
                 let written = h.writes.contains(&s.name);
                 let ty = TypeExpr::Name(s.kind.name().into(), s.span);
-                params.push(Param { name: input_name(s, written), span: s.span, ty: ty.clone(), default: None });
+                params.push(Param { name: input_name(s, written), span: s.span, ty: ty.clone(), default: None, borrow: None });
                 if written {
                     body.push(stmt(StmtKind::Let { name: s.name.clone(), name_span: s.span, mutable: true, ty: Some(ty), value: name(&input_name(s, true), s.span) }, s.span));
                 }
@@ -364,10 +364,10 @@ pub fn lower_view(v: &ViewIr) -> FnDecl {
         body.push(set(&b, html("ui_close", vec![name(&b, span)], span), span));
     }
     body.push(stmt(StmtKind::Expr(html("ui_finish", vec![name(&b, span)], span)), span));
-    let mut params: Vec<Param> = v.params.iter().map(|p| Param { name: p.name.clone(), span: p.span, ty: view_type(&p.ty), default: p.default.clone() }).collect();
+    let mut params: Vec<Param> = v.params.iter().map(|p| Param { name: p.name.clone(), span: p.span, ty: view_type(&p.ty), default: p.default.clone(), borrow: p.borrow }).collect();
     if v.request {
         let default = html("ui_request", vec![lit("", v.name_span)], v.name_span);
-        params.push(Param { name: REQUEST_PARAM.into(), span: v.name_span, ty: TypeExpr::Name("html.UiRequest".into(), v.name_span), default: Some(default) });
+        params.push(Param { name: REQUEST_PARAM.into(), span: v.name_span, ty: TypeExpr::Name("html.UiRequest".into(), v.name_span), default: Some(default), borrow: None });
     }
     FnDecl {
         synchronous: false,

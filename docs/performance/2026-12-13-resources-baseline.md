@@ -92,7 +92,8 @@ log's 5% target, which `bench/http/log_overhead.sh` measures.
 - `record_pipeline` (ADR 0059's RI1 example) makes 82 allocations: two
   temporary arrays on each of 20 passes, plus the source array, each
   array a header and a data block. RI1's exit check is that the
-  temporaries go.
+  temporaries go. (Historical: since ADR 0067's RI1, 2026-12-14, the
+  auto profile makes 2.)
 - `k7_wordcount` makes 5,000,014 allocations, about one per word, and
   `errors` does 1,000,000 retains and makes 200,002 allocations for
   values that fail: the largest remaining per-element costs, and

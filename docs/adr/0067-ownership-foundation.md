@@ -11,7 +11,13 @@
   review (see "O2 as accepted"), and implemented the same day (see "O2
   as implemented"). O3 accepted 2026-12-13, as amended after review
   (see "O3 as accepted"), and implemented the same day (see "O3 as
-  implemented").
+  implemented"). RI1 accepted 2026-12-13 as proposed (see "RI1 as
+  accepted"), and implemented 2026-12-14 (see "RI1 as implemented").
+  O4 accepted 2026-12-14 as proposed (see "O4 as accepted"), and
+  implemented the same day (see "O4 as implemented"). O2b accepted
+  2026-12-14 as proposed (see "O2b as accepted"), and implemented the
+  same day (see "O2b as implemented"). O5 proposed 2026-12-14 (see "O5
+  as proposed"), not accepted.
 - **Date:** 2026-12-13
 - **Builds on:** ADRs 0035–0037 (ownership in research continuations:
   final reads, live bits, borrowed inputs and owned results), ADR 0008
@@ -1039,6 +1045,1032 @@ Validation, 2026-12-13:
 
 O3's exit checks: met, with the `return_local` default-flags regression
 recorded above. The full gate's result is in the commit's report.
+
+## RI1 as accepted
+
+Proposed 2026-12-13, after O3's exit checks were met, and accepted the
+same day as proposed. RI1 is ADR 0059's fusion over record pipelines
+(its section 3), on this ADR's facts.
+
+### What RI0 and `explain resources` show
+
+- `record_pipeline` (RI0's workload for RI1) runs `txs.filter(t =>
+  t.approved).map(t => t.amount).sum()` over 100,000 records, 20
+  times. Each pass builds two temporary arrays: the filter's result,
+  grown push by push, and the map's, sized up front. Then
+  `fc_arr_sum_int` runs over the second. The canonical and auto
+  profiles are identical: nothing fuses it today.
+- `explain resources` shows the cost as two `create`s and two
+  `release`s at line 13, "built and freed in the same statement", with
+  no reason they are needed and no mark for a later slice.
+- The same program with the chain written by hand as a loop over
+  `txs` (scratch, not committed) prints the same total:
+
+  | | chain (today) | loop by hand |
+  |---|---|---|
+  | allocations | 82 | 2 |
+  | resizes | 315 | 15 |
+  | bytes allocated | 54,709,048 | 2,097,208 |
+  | peak live bytes | 4,727,800 | 2,097,208 |
+  | releases | 41 | 1 |
+  | instructions, GCC | 71.3M | 21.5M |
+  | time, GCC | 10.54 ms | 2.06 ms |
+  | instructions, Clang | 85.0M | 21.4M |
+  | time, Clang | 14.61 ms | 1.99 ms |
+
+  `perf stat -r 20`, WSL2; both programs include building `txs`.
+- ADR 0018's fusion handles only `[int]` chains ending in `reduce(0,
+  (acc, x) => acc + x)` over a local, under `FC_SYMBOLIC`, with
+  interval proofs for its narrow accumulators. Records never reach it.
+- In the repository's programs, the chains over non-integer elements
+  that end in a reduction are:
+  - `record_pipeline`'s `filter`, `map` and `sum` over records;
+  - `examples/tour/report.fc`'s `lines.map(l => l.ms).sum()`;
+  - `tests/golden/generics.fc`'s `xs.filter(y => y == x).count()`
+    over `T`;
+  - `std/http.fc`'s `allow_header`, a `map` and `reduce` over `[str]`.
+
+  `std/json.fc`'s `shown_keys` ends in an array, not a reduction.
+
+### Decision
+
+1. **What fuses.** A chain is a source array, one or more `filter` and
+   `map` stages with one parameter each, and a terminal: `sum`,
+   `count`, `reduce`, `any`, `all` or `find`. A fused chain is one loop
+   over the source. Each element passes through the stages in order,
+   and the terminal consumes what comes out. No temporary array is
+   built. ADR 0059 names records. The proof below doesn't depend on
+   the element type, so RI1 takes any element type. The exception is
+   a chain ADR 0018's integer fusion already takes, whose lowering
+   stays as it is.
+2. **What has to be proved.** The unfused chain runs stage by stage:
+   every filter over every element, then every map, then the terminal.
+   The fused loop runs element by element. The two are
+   indistinguishable when:
+   - **Stages are pure.** A filter or map lambda reads its parameter,
+     fields and tuple fields of it, captured immutable locals and
+     literals. It combines them only with comparisons (scalars and
+     strings), `and`, `or`, `not`, `if … then … else` and float
+     arithmetic. None of these can fail, panic, allocate, call
+     anything or change anything. A map's result is either a scalar
+     or borrowed from the element or a literal, so it needs no count
+     and lives only for the iteration.
+   - **At most one part of the chain can fail.** Integer arithmetic,
+     indexing, division, calls and allocation can fail or panic.
+     Purity keeps them out of the filter and map stages. The terminal
+     may fail: `sum` over `[int]` overflows, and a `reduce` lambda
+     may do anything. When only the terminal can fail, the first
+     failure is at the same element, with the same operation and line,
+     in either order: the stages before it are pure and the elements
+     arrive in the same order. A chain with a stage that can fail
+     isn't fused.
+   - **The terminal sees the same elements in the same order.** Each
+     terminal keeps its arithmetic and order: `sum` over `[int]` with
+     `fc_add` at the chain's line, `sum` over `[float]` with the
+     runtime's Neumaier summation in index order (so the result is
+     bit-identical), `count` as a counter, `reduce` with its lambda.
+     `any`, `all` and `find` stop at the first decisive element, which
+     the unfused chain reaches after running pure stages over more
+     elements, which nobody can observe. `find` retains the element
+     it returns, as it does today.
+   - **The source is evaluated once.** It is evaluated where the chain
+     starts and held as it is today: a temporary is owned and
+     released after the loop, and a binding or field is read in place.
+     No stage can write anything, so the source can't change during
+     the loop, the same argument as O2's.
+3. **One analysis.** The chain facts are part of the ownership facts:
+   `FnFacts.chains`, one per chain ending in a terminal over a filter
+   or map. Each has the terminal's `HExpr` address, its line, its
+   stages, and either fused or the reason it's kept: a stage that can
+   fail, at its line and the operation; a stage that allocates or
+   calls; or a chain ADR 0018 takes. The emitter fuses only at
+   addresses the facts mark, and computes nothing itself.
+4. **Switch.** `FASTC_PIPELINE_FUSION`: on by default, off in the
+   canonical profile. With research controls, `all` fuses every chain
+   of the right shape, proof or not. It is for the sabotage test
+   only. With the switch off, generated C is byte-identical to
+   before RI1.
+5. **Verification.** A fused chain's result can't be checked against
+   itself at run time. So RI1 is verified as ADR 0059 asks, by an
+   independent oracle, extending ADR 0032's. It is test-only Rust:
+   - Records have int, bool, str and float fields, from generated
+     inputs: empty, all rejected, all kept, lengths 0 to 33, and
+     values at the int64 limits.
+   - Chains of filters and maps end in each terminal. Expected
+     results and first failures are evaluated stage by stage, with
+     i128 sums and Neumaier float sums.
+   - It imports nothing from the compiler and never uses the
+     compiler's output as its expectation.
+   - Each case runs fused and unfused, in debug and release builds,
+     under GCC and Clang.
+   - It includes the counterexample that makes the one-failure rule
+     necessary: a map whose overflow comes at a later element than
+     the sum's.
+   - Sabotage: with `FASTC_PIPELINE_FUSION=all`, that counterexample
+     fuses, and the oracle reports the changed failure.
+6. **`explain resources`.** A fused chain is an operation (`fused`,
+   "filter, map and sum in one loop: no temporary arrays"). A kept
+   chain's temporaries give the reason ("kept: the map at line 9 can
+   overflow, and so can the sum"). With the switch off, the
+   temporaries of a chain the facts prove are marked `[removable:
+   RI1]`. `--facts` lists every chain, fused or kept, with the reason.
+   The agent quickstart and `fastc examples` show a record chain fused
+   and one kept, with the report. They say that RI1 adds no syntax
+   and changes no result or failure.
+
+### Not in RI1
+
+- Chains that end in an array (`filter(…).map(…)` materialized): one
+  output array instead of one per stage. They need the output's
+  ownership and growth decided, so they get a later revision.
+- Stages that allocate or can fail. They need either a per-element
+  release of what a stage builds, or a proof that two failures can't
+  both happen.
+- `sort_by`, `enumerate` and `take` in a chain.
+- Fusing across statements (`ys = xs.filter(…)` then `ys.sum()`), which
+  needs `ys`'s last use from O3's facts and its storage from O4.
+- Changes to ADR 0018's integer fusion.
+
+### Exit checks
+
+- RI0, counts written before the run, from the loop by hand:
+  `record_pipeline` 82 allocations to 2, 315 resizes to 15, bytes
+  allocated 54,709,048 to 2,097,208, peak live bytes 4,727,800 to
+  2,097,208, 41 releases to 1. No workload's counters rise against
+  canonical. Instructions, cycles, elapsed time and binary size are
+  recorded with the switch on and off, under GCC and Clang.
+- Engagement and rejection fixtures, expectations by hand:
+  - Fused: each terminal; records, strings and generics; a source
+    that is a temporary, a binding and a field; a map borrowing a
+    string field; a float sum bit-identical to the unfused one.
+  - Kept: a stage with integer arithmetic before an int `sum`; a stage
+    that calls a function, indexes, divides or allocates; a chain ADR
+    0018 takes.
+- The oracle and its sabotage, as in item 5.
+- Behaviour: a golden program covering:
+  - an overflow in `sum` at a known element, with its message;
+  - a failing `reduce` lambda;
+  - `any`, `all` and `find` stopping early;
+  - chains inside lambdas and loops;
+  - empty sources.
+
+  It prints the same with the switch on and off, in debug and release
+  builds, under the sanitizers and the leak tracker.
+- With the switch off, generated C is byte-identical to before RI1.
+- GCC and Clang, the sanitizers, the golden tests and the full gate.
+
+## RI1 as implemented
+
+Implemented 2026-12-14, behind `FASTC_PIPELINE_FUSION` (on by default,
+off in the canonical profile, `all` only with research controls). No
+syntax, result, effect or failure changes.
+
+- **Facts.** `ownership/chains.rs`: `FnFacts.chains`, one `ChainFact`
+  per terminal (`sum`, `count`, `reduce`, `any`, `all`, `find`) over at
+  least one one-parameter `filter` or `map`. Each fact has the
+  terminal's and the stages' `HExpr` addresses, the statement's line,
+  and either fused or `Kept`. `Kept::Integer` is exactly when ADR
+  0018's `pipeline_reduce` takes the chain, the same test its lowering
+  makes. Otherwise the first stage that isn't pure gives the reason:
+  - `Fails(op)`: integer `+`, `-`, `*`, `/`, `//`, `%`, `<<`, `>>`,
+    negation, an index, a key lookup, `?`, a conversion or `panic`;
+  - `Calls`: a call of any kind, or a comparison that isn't of scalars
+    or strings;
+  - `Allocates`: a new value, a builtin or another loop;
+  - `Unproven`: a `match`, `catch` or optional;
+  - `Counted`: a map whose value needs its own count and isn't read
+    from a binding, a field of one, or a literal.
+- **Emitter.** `fuse.rs`: at an address the facts mark, one loop over
+  the source, evaluated once as the unfused chain evaluates it. Each
+  element passes through the stages in order, with `continue` for a
+  rejected one. The terminal keeps its arithmetic and its order:
+  - `sum` over ints is `fc_add` at the chain's line;
+  - `sum` over floats is `fc_sum_float_step`, the runtime's Neumaier
+    step, which `fc_arr_sum_float` now calls too, so the bits are the
+    same;
+  - `count` is a counter;
+  - `reduce`, `any`, `all` and `find` keep their lambdas, their early
+    stop and `find`'s retain of what it returns.
+- **Switch.** `FactUse` again: `Proven` fuses the chains the facts
+  prove. `Unproven` (`all`) adds those kept only for a stage that can
+  fail. Chains kept for a call, an allocation or a counted value aren't
+  fused even then: their values would need releasing per element. With
+  the switch off, the C for 196 programs (every `.fc` in the
+  repository but std and the error fixtures) is byte-identical to
+  `97a3a8d`'s. With it on, 5 of them fuse a chain: `record_pipeline`,
+  `examples/tour/report.fc`, and the golden programs `generics`,
+  `generic_types` and `lambdas`.
+- **Report.** A fused chain is an operation, `fused`. For the report
+  only, the emitter writes a `/* chain stage: t5 of chain 2 */` comment
+  after each stage's array (`EmitOptions.explain`, never set for a
+  build). `explain resources` reads those comments and doesn't list
+  them. It says why each array was built:
+  - "a stage's array, kept: …" with the reason;
+  - with the switch off, "not needed" and `[removable: RI1]`.
+
+  The totals line counts fused chains, and `removable:` counts arrays
+  by RI1. `--facts` prints `chain line N: fused|kept, reason`.
+
+### Deviations from "RI1 as accepted"
+
+- **The pure set is a little wider.** It adds `&`, `|`, `^` and `~` on
+  integers, which can't fail, and an array's `count()`.
+- **The reasons are by stage, not by line.** The report says "the map
+  (step 1) can fail at *", not "the map at line 9 can overflow, and so
+  can the sum". The facts have the statement's line, the first line of
+  a statement over several.
+- **`Unproven` and `Counted` are reasons of their own.** The proposal
+  named "a stage that allocates or calls". A `match` in a stage was
+  first reported as building a value, which isn't what it does.
+- **The fixtures are named for chains.** `tests/fusion/chains.fc` and
+  `chains.chains` hold the exact chain lines of `--facts`, not a
+  `.facts` file. The rest of a function's facts are already covered by
+  `tests/ownership`.
+- **`all` fuses less than "every chain of the right shape".** See
+  Switch above.
+- **GCC and Clang are the gate's two runs.** The oracle runs in both,
+  not as a matrix inside the test.
+- **The report first matched arrays to chains by line.** That
+  misattributed the arrays of an outer `map` and an array literal on a
+  line with a nested chain. The report test caught it, and the
+  comments replaced the line match.
+- **Retains are left unmarked.** An unfused `filter` over a record type
+  that needs dropping retains each element it keeps. Fusion removes
+  those retains too, but the report marks only arrays `[removable:
+  RI1]`.
+
+### Expectations corrected
+
+Every expectation was written by hand before the run. These were wrong,
+and each correction was reasoned from the source, not copied from the
+output:
+
+- `tests/fusion/chains.chains`, the two chains in `main`. I miscounted
+  their lines (46 and 48, really 49 and 51). And `t.amount > i * 10`
+  multiplies integers inside a stage, which can overflow, so keeping
+  that chain was right. The fixture now computes the limit before the
+  chain, so a fused chain in a loop stays covered. Splitting a long
+  `print` for `fastc fmt` later moved both lines to 50 and 52.
+- `resources.rs`'s 3-record test. I predicted 2 + 4p allocations
+  unfused and 2 fused, taking every array to be a header plus a data
+  block. But `fc_arr_new` stores elements inline when they fit in
+  `FC_ARR_INLINE_MAX`. So the 3-record source is one block, and each
+  pass makes three: the filter's header, its data block at the first
+  push, and the map's sized array, inline. That gives 1 + 3p unfused
+  and 1 fused.
+- `tests/golden/fusion.out` and `.stderr` were corrected before the
+  first run, on rereading. The loop gives `5 [3, 2]`: counts 3, 2 and
+  0 over limits 0, 6 and 12. The overflow is on line 35.
+
+### Results
+
+RI0 (`bench/resources.py --counts-only`), `record_pipeline`, canonical
+then auto, as predicted in "RI1 as accepted":
+
+| | canonical | auto |
+|---|---|---|
+| allocations | 82 | 2 |
+| resizes | 315 | 15 |
+| bytes allocated | 54,709,048 | 2,097,208 |
+| peak live bytes | 4,727,800 | 2,097,208 |
+| releases | 41 | 1 |
+| binary bytes (GCC) | 26,352 | 22,256 |
+
+No other workload's counts changed, and none rises against canonical.
+
+`record_pipeline` with the switch off then on (`perf stat -r 30`,
+WSL2, informal):
+
+| | GCC off | GCC on | Clang off | Clang on |
+|---|---|---|---|---|
+| instructions | 71.28M | 22.84M | 85.04M | 21.37M |
+| cycles | 22.94M | 6.62M | 44.23M | 5.11M |
+| time | 11.12 ms | 2.25 ms | 14.71 ms | 2.01 ms |
+| binary bytes | 26,352 | 22,256 | 21,800 | 21,760 |
+
+The loop written by hand ("RI1 as accepted") takes 21.50M instructions
+under GCC and 21.37M under Clang. The fused chain takes 6% more under
+GCC and the same under Clang.
+
+### Checks
+
+- `crates/cli/tests/pipeline_fusion.rs` (`research-controls`):
+  - the chain facts against `tests/fusion/chains.chains`;
+  - the fixture's output with the switch on and off, in debug and
+    release builds;
+  - the count of fused chains in the C: 13 by default, 0 off, 0 in
+    canonical, 16 with `all`;
+  - the report's fused, kept and `[removable: RI1]` lines.
+- The oracle, `crates/cli/tests/record_oracle`:
+  - 38 inputs: lengths 0 to 33, plus all rejected and all kept at 9
+    and 17, with the int64 limits in compared and maxed fields;
+  - 13 chains, one of them kept; 1,976 comparisons;
+  - three failing programs: the map failing after the sum would, a
+    `sum` overflowing at a known element, and a `reduce` below the
+    minimum.
+
+  Every case runs fused and unfused, in debug and release builds.
+- Sabotage: with `all`, the counterexample's failure changes from
+  `4611686018427387904 * 2` to `9223372036854775806 + 4`, and the test
+  sees it.
+- Golden tests, in debug builds (sanitizers and leak tracker) and
+  release builds:
+  - `fusion.fc`: an int, float and empty `sum`, an early stop in `any`,
+    `all` and `find` with effects in the terminal, a string `reduce`,
+    chains in a loop and in a lambda, and a `sum` overflowing at a
+    known element;
+  - `fusion_reduce.fc`: a `reduce` step failing partway.
+
+  Both give the same output with the switch on and off.
+- `resources.rs`: 1 + 3p allocations unfused and 1 fused.
+- The example `examples/ownership/chains.fc` (`fastc examples chains`).
+
+## O4 as accepted
+
+Proposed 2026-12-14, after RI1's exit checks were met, and accepted the
+same day as proposed. O4 is section 6's reuse in place, for arrays.
+
+### What RI0 and `explain resources` show
+
+- Section 6's exit is ADR 0064's: `t = t.map(f)` 1,000 times over 1M
+  floats makes one allocation. `std.tensor` doesn't exist yet, so O4
+  is stated for arrays, the storage tensors will use. Measured on the
+  same program over `[float]` (scratch, not committed; GCC unless
+  noted; `perf stat -r 5`, WSL2):
+
+  | | `xs = xs.map(x => x * 0.5 + 1.0)` | the same loop by hand, `xs[i] = …` |
+  |---|---|---|
+  | allocations | 2,003 | 3 |
+  | bytes allocated | 8,008,056,120 | 8,000,120 |
+  | peak live bytes | 16,000,112 | 8,000,120 |
+  | releases | 1,002 | 2 |
+  | instructions, GCC | 16.0G | 7.0G |
+  | time, GCC | 1,012 ms | 193 ms |
+  | instructions, Clang | 17.0G | 2.75G |
+  | time, Clang | 1,101 ms | 98 ms |
+
+  Each pass allocates a new 8 MB array, while the old one lives until
+  the assignment, so the peak is two arrays. `explain resources` shows
+  "a new value: the statement's result" at the `map`, and has no reason
+  why the old array's storage couldn't be used.
+- Some of the gap to the hand loop isn't allocation. The hand loop
+  writes in place and Clang vectorizes it, while the map pushes each
+  element (`FC_ARR_PUSH`, a capacity check each time). O4 writes by
+  index into storage of known length, which removes both.
+- ADR 0064's second exit, `t.set` constant in n, already holds for
+  arrays: `xs[i] = v` in a loop over `[0].repeat(n)` makes 3
+  allocations at n = 1,000 and at n = 1,000,000. Copy-on-write copies
+  only when the array is shared or a view (`fc_arr_unique`). O4 keeps
+  that as a check, not new work.
+- Exclusivity at run time already has a definition: `fc_arr_unique`
+  changes an array in place when its count is one and it isn't a view
+  (`owner` is NULL). A slice of 64 bytes or more is a view, pointing
+  into its root's buffer and holding a count on it. Debug builds keep
+  a registry of the arrays loops read without a snapshot (O2), and
+  `FC_BORROW_CHECK` panics if one is changed.
+
+### Decision
+
+1. **What is reused.** A `map` or `filter` over an array of plain
+   elements writes its result into its source's storage instead of a
+   new array, in two forms:
+   - **Reassignment:** `x = x.map(f)` or `x = x.filter(p)`, with `x` a
+     local that isn't a parameter. The statement overwrites `x`, so its
+     old value is dead after it, whatever comes later.
+   - **Last use:** `y = x.map(f)` or `y = x.filter(p)` (also as a `let`
+     or a returned value), where O3's facts prove this is `x`'s last
+     use (a proven move), and the result's element type is `x`'s.
+
+   Plain means elements that don't need dropping: ints of any width,
+   floats and bools. Strings, records and nested arrays are a later
+   revision. A new element there may borrow from the old one it
+   replaces, so the release order needs its own argument.
+2. **What has to be proved, statically.** Section 6's conditions, for
+   these forms:
+   - **Nothing else reads the source during the loop.** `x` occurs
+     once in the statement: not in the lambda, not in the other
+     operand. An element written at index `w` is never read again,
+     because a `map` writes at `w = i` after reading `i`, and a
+     `filter` at `w <= i`.
+   - **Same size and representation.** The element type is the same,
+     which reassignment guarantees, and the layout is the same. A local
+     ADR 0029 stores narrow (`narrow_local_arrays_with_pipelines`)
+     isn't reused.
+   - **Initialization and destruction agree.** Plain elements need no
+     drop. A `filter` sets the length to the number it kept, and
+     the capacity stays.
+   - **Same provenance.** The new value would come from the runtime's
+     allocator, which is where every array's storage comes from today.
+     ADR 0066's regions and pools don't exist yet.
+   - **A failure can't expose a half-written array.** The `map` or
+     `filter` is the whole right-hand side, not under `?` or `catch`.
+     So a lambda can only fail by panicking, which ends the program,
+     or, under `serve`, the request whose frame owns `x`. Nothing can
+     read `x` afterwards.
+3. **What is checked at run time.** Uniqueness and views can't be known
+   statically in general: an alias may hold a count, or a slice may
+   point in. So the reused path keeps today's test: the storage is
+   written in place only if `rc == 1 && !owner`, and otherwise a new
+   array is built as today. Both are one loop with a destination
+   pointer, so the lambda isn't emitted twice. Debug builds also call
+   `FC_BORROW_CHECK(x, "reused in place")`, which is section 7's check
+   that no loop is reading the array without a snapshot.
+4. **One analysis.** `FnFacts.reuses`, one per `map` or `filter` in
+   either form, has its `HExpr` address, its line, and either reused or
+   the reason it isn't:
+   - a parameter;
+   - elements that need dropping;
+   - a different element type;
+   - stored narrow;
+   - the source read again in the statement;
+   - not the source's last use (with O3's reason);
+   - under `?` or `catch`.
+
+   The emitter reuses only at addresses the facts mark.
+5. **Switch.** `FASTC_OWNERSHIP_REUSE`: on by default, off in the
+   canonical profile. With research controls, `all` reuses even when
+   the source is read again in the statement. It is for the sabotage
+   test only. With the switch off, generated C is byte-identical to
+   before O4.
+6. **`explain resources`.** A reused `map` or `filter` is an operation
+   (`reuse`, "writes into `xs`'s storage: no new array when `xs` isn't
+   shared"). A rejected one's new array gives the reason. With the
+   switch off, the arrays the facts prove are marked `[removable: O4]`.
+   `--facts` lists every candidate. The agent quickstart and `fastc
+   examples` show both forms, a rejection, and that a shared or sliced
+   array is still copied. They say that O4 adds no syntax and changes
+   no result.
+
+### Not in O4
+
+- Elements that need dropping (strings, records, nested arrays, maps).
+- Chains ending in an array (`x = x.filter(p).map(f)`). Element by
+  element in place, they need RI1's purity rule as well, and are the
+  next revision with RI1's deferred chains.
+- Reuse across statements: a dead block kept for a later allocation of
+  the same size (section 6's frame-limited reuse).
+- Maps and strings: `s = s.upper()`, `m = m.with(…)`.
+- `std.tensor`, which ADR 0064 adds on this.
+
+### Exit checks
+
+- RI0, with a new workload `bench/resources/remap.fc` (the program
+  above). Counts written before the run, from the loop by hand:
+  - allocations 2,003 to 3;
+  - bytes allocated 8,008,056,120 to 8,000,120;
+  - peak live bytes 16,000,112 to 8,000,120;
+  - releases 1,002 to 2.
+
+  No workload's counters rise against canonical, and peak live bytes
+  in particular don't. Instructions, cycles, elapsed time and binary
+  size are recorded with the switch on and off, under GCC and Clang.
+- `xs[i] = v` constant in n: a resources test at two sizes, written by
+  hand.
+- Engagement and rejection fixtures, expectations by hand:
+  - Reused: both forms, a `filter` keeping none, some and all, ints of
+    several widths, floats and bools.
+  - Rejected: each reason in item 4.
+  - Not reused at run time: an alias holding a count (`ys = xs` before
+    `xs = xs.map(f)`), a live view (`v = xs[0..20]`), and a loop over
+    `xs` with a snapshot. Each prints what canonical prints: the alias
+    and the view keep their old values.
+- Behaviour: a golden program covering:
+  - a `map` panicking partway, with its message;
+  - reuse in loops and lambdas;
+  - empty arrays;
+  - inline arrays (8 or fewer elements);
+  - the shared, view and snapshot cases.
+
+  It prints the same with the switch on and off, in debug and release
+  builds, under the sanitizers and the leak tracker.
+- Sabotage: with `all`, `xs = xs.map(v => v + xs[0])` is reused and
+  prints something else. The test sees the difference against
+  canonical.
+- With the switch off, generated C is byte-identical to before O4.
+- GCC and Clang, the sanitizers, the golden tests and the full gate.
+
+## O4 as implemented
+
+Implemented 2026-12-14, behind `FASTC_OWNERSHIP_REUSE` (on by default,
+off in the canonical profile, `all` only with research controls). No
+syntax or result changes.
+
+- **Facts.** `ownership/reuse.rs`: `FnFacts.reuses`, one `ReuseFact`
+  per `map` or `filter` over a local that is the whole value of an
+  assignment, a `let` or a `return`. It is either reused or rejected
+  with a reason:
+  - a parameter;
+  - elements that need dropping;
+  - a different element type;
+  - a definition other than `let` or assignment;
+  - the source occurring again in the statement;
+  - not the last use, with O3's reason.
+
+  A reassignment of the source is `Form::Reassign`. Anything else needs
+  O3's proven move at the source's read (`Form::LastUse`).
+- **Emitter.** `reuse.rs`: one loop, writing through a destination
+  pointer:
+  - `dst` is the source when `rc == 1 && !owner`, after
+    `FC_BORROW_CHECK(src, "reused in place")`, and otherwise a new array
+    as before;
+  - a `map` writes at `i`, and a `filter` at `w <= i` in place, or
+    pushes into the new array as before;
+  - for a reassignment, the old array is released only when it was
+    shared, and the assignment doesn't release what it stores;
+  - for a last use, the in-place path clears the local, as O3's moves
+    do, so its scope end releases NULL.
+
+  With the switch off, the C for 200 programs is byte-identical to
+  `97a3a8d`'s, both new switches off. No program in the repository
+  reuses: none reassigns an array to a `map` or `filter` of itself.
+- **Report.** A reused `map` or `filter` is an operation, `reuse`.
+  Its source line names the array built only when the source is shared,
+  and the report says so for that array and for the release of the
+  old one. For the report only, a candidate's new array is marked
+  (`/* reuse candidate: t5 of reuse 0 */`), as chain stages are. A
+  rejected candidate's array gives the reason; with the switch off, a
+  proven one is marked `[removable: O4]`. The totals count arrays
+  reused in place, and `--facts` prints `reuse line N of x (op):
+  reused|not reused, reason`.
+
+### Deviations from "O4 as accepted"
+
+- **Two reasons can't occur, and are left out.**
+  - "Stored narrow": ADR 0029's analysis narrows an array only when
+    every use is an index read or an ADR 0018 pipeline source, and a
+    reused `map` or `filter` is neither.
+  - "Under `?` or `catch`": a built-in `map` or `filter` lambda can't
+    fail (`?` can't leave a lambda), so the call never has a failing
+    type.
+
+  The reasoning in item 2 holds: a lambda can only panic.
+- **The source can be a binding a loop defines.** It is rejected as
+  "a definition other than `let` or assignment", the reason O3 uses.
+
+### Results
+
+RI0 (`bench/resources.py --counts-only`), `remap`, canonical then auto,
+as predicted in "O4 as accepted":
+
+| | canonical | auto |
+|---|---|---|
+| allocations | 2,003 | 3 |
+| bytes allocated | 8,008,056,120 | 8,000,120 |
+| peak live bytes | 16,000,112 | 8,000,120 |
+| releases | 1,002 | 2 |
+
+Peak live bytes rises on no workload. The only counters above
+canonical are O3's `null_releases`, as before.
+
+`remap` with the switch off then on (`perf stat -r 5`, WSL2, informal):
+
+| | GCC off | GCC on | Clang off | Clang on |
+|---|---|---|---|---|
+| instructions | 16.00G | 3.50G | 17.00G | 4.75G |
+| cycles | 4.58G | 0.81G | 5.14G | 1.01G |
+| time | 982 ms | 155 ms | 1,091 ms | 190 ms |
+| binary bytes | 35,064 | 35,064 | 30,392 | 30,392 |
+
+Against the loop written by hand ("O4 as accepted"):
+- **GCC:** the reused map takes half its instructions and is faster
+  (155 ms against 193 ms).
+- **Clang:** the hand loop is vectorized and still twice as fast (98
+  ms). The reused map isn't vectorized, so the remaining gap is code
+  generation, not allocation. It is unresolved.
+
+### Checks
+
+- `crates/cli/tests/ownership_reuse.rs` (`research-controls`):
+  - the reuse facts against `tests/reuse/reuse.reuses`, which matched
+    on the first run;
+  - the fixture's output with the switch on and off, in debug and
+    release builds;
+  - the count of reuses in the C: 4 by default, 0 off, 0 in canonical,
+    5 with `all`;
+  - the report's lines.
+- Sabotage:
+  - with `all`, `xs = xs.map(v => v + xs[0])` prints `[2, 4, 5, 6]`,
+    not `[2, 3, 4, 5]`;
+  - with O2's `all`, a loop reading `xs` without a snapshot while the
+    loop body reuses it panics in debug builds with "an array a loop
+    reads without a snapshot was reused in place".
+- The golden test `reuse.fc`, in debug builds (sanitizers and leak
+  tracker) and release builds:
+  - an alias, a view and a loop snapshot keeping their old values;
+  - `i8`, bool and float arrays;
+  - an empty array;
+  - a `filter` keeping all and none;
+  - reuse in a function called from a lambda;
+  - a `map` overflowing partway, with its message.
+
+  It gives the same output with the switch on and off.
+- `resources.rs`:
+  - 100,000 floats remapped 50 times make 3 allocations reused and 103
+    not;
+  - setting every element makes 3 allocations at 1,000 and at
+    1,000,000 elements.
+- The example `examples/ownership/reuse.fc` (`fastc examples reuse`).
+
+## O2b as accepted
+
+Proposed 2026-12-14, after O4, and accepted the same day as proposed. O2b
+is ADR 0066's S2 annotation, `borrow`, checked on O2's facts. It is the
+first slice that changes the language: a new annotation, and an error
+for a parameter that doesn't keep its promise. It changes no generated
+code and no RI0 count.
+
+### What the facts show
+
+- O2 already infers which parameters are borrowed. A function that
+  only reads a parameter neither retains nor releases it (RI0's
+  `param_sum`: 0 retains for 1,000,000 calls). `explain resources`
+  says so (`param xs: read`), but nothing lets a program state it and
+  have it kept. An edit that stores the parameter in a record or
+  returns it silently brings the retains back.
+- `ParamSummary` has everything the check needs: `kept`, `returned`,
+  `mutated` and `invalidated`, each the union over the function, with
+  callees' summaries. Escapes have a kind and a line (`kept (stored at
+  line 12)`). A change to the parameter (`flow.place`) and an
+  invalidating call are known, but their lines aren't recorded yet.
+- The language already marks a parameter's mode the same way, after
+  the colon: C interop's `out Db` (ADR 0042) is a contextual word, not
+  a keyword. `borrow` appears in no program in the repository, but
+  making it a keyword would break any program using it as a name.
+
+### Decision
+
+1. **Syntax.** `name: borrow T`, on a parameter of a function or a
+   method (a function in a type's module), generic or not.
+   - `borrow` is contextual. It is the annotation only when it starts
+     a parameter's type and a type follows it; elsewhere it is an
+     ordinary name.
+   - It isn't allowed on a lambda's parameter, a function type
+     (`fn(borrow T)`), a record field, an extern parameter or a test.
+     Each of these is a parse error with a help line.
+   - On a concrete type that needs no dropping (`borrow int`), it is
+     an error: "an `int` is copied, so there is nothing to borrow".
+     On a type parameter (`borrow T`) it is allowed, since `T` may
+     need dropping.
+2. **Meaning.** None. `borrow` asks the checker to prove what O2
+   already infers. Removing it from a correct program changes neither
+   behaviour nor generated C. No lifetime annotations.
+3. **The check.** For each specialization of the function, the
+   parameter's summary must be read only, as section 3 defines a
+   borrowable parameter. Otherwise the annotation is an error naming
+   the first reason, by its line:
+   - `returned` or raised: "`cache` is returned at line 9, so the
+     caller's value outlives the call through the result";
+   - `kept`: "`cache` is stored at line 12" (or captured, or passed to
+     a function that keeps it), with the escape's kind;
+   - `mutated`: "`cache` is changed at line 7: a change copies it, so
+     it isn't only read";
+   - `invalidated`: "the call at line 15 may release or replace what
+     `cache` depends on (a C call or a function value)".
+
+   The help line says to remove `borrow`, or to keep it and change the
+   function. Where the facts are pessimistic (budget exhausted, or a
+   cycle not resolved), the error names that, as section 4 requires:
+   the annotation is never accepted without proof. A generic function
+   is checked in each specialization the program uses. An unused one
+   is checked when it is used.
+4. **Facts.** The flow analysis records the line of a parameter's first
+   change and of the first call that invalidates it, beside the escape
+   lines it has. Nothing else in the facts changes. `explain resources
+   --facts` prints `param xs: read (borrow)` for an annotated
+   parameter.
+5. **Tooling, same batch:**
+   - `fastc fmt` keeps `borrow` where it is written;
+   - the editor grammar highlights `borrow` only in a parameter's type,
+     with a test like `sealed.test.js`'s;
+   - `fastc symbols --json` gives each parameter `"borrow": true|false`;
+   - `fastc docs` shows `borrow` in signatures;
+   - `--json-v1` diagnostics need no new fields;
+   - capabilities and `stability.md` list `borrow_parameters` as
+     experimental, checked by `scripts/check-status.py`.
+
+   The agent quickstart gets a Borrowing section with an accepted and a
+   refused example, and `fastc examples borrow` shows both.
+
+### Not in O2b
+
+- Contracts (`resources(heap: 0, …)`, ADR 0066 S8), which state more
+  than one parameter's mode.
+- `borrow` on results, fields or locals, and lifetimes. A value that
+  must outlive a call is retained, as today.
+- Using `borrow` in std's own signatures. That is a separate change to
+  std's API, after this one is out of experimental.
+
+### Exit checks
+
+- Error fixtures, expected messages by hand, one for each reason:
+  - returned and raised;
+  - stored in a record, captured, pushed, and passed to a function that
+    keeps it;
+  - changed;
+  - an invalidating C call and function-value call;
+  - pessimistic facts;
+  - `borrow int`;
+  - each refused position (lambda, function type, field, extern, test);
+  - a generic function refused in one specialization.
+- Accepted fixtures: read-only parameters of every kind that needs
+  dropping (strings, arrays, maps, records, sums, optionals, handles),
+  passed on to another borrowing function, used in a loop O2 reads
+  without a snapshot, and a generic one. `borrow` as an ordinary name
+  still works: a local, a field, a function.
+- The generated C of every accepted fixture is byte-identical with
+  `borrow` removed. RI0's counts are unchanged.
+- `fastc fmt` round-trips; the grammar test; `symbols`, `docs` and
+  capabilities show it; `check-status.py` agrees.
+- GCC and Clang, the golden tests and the full gate.
+
+## O2b as implemented
+
+Implemented 2026-12-14, experimental (`borrow_parameters` in
+capabilities and `stability.md`). It changes no generated code and no
+RI0 count.
+
+- **Syntax.**
+  - `Param.borrow` holds the word's span. `borrow` is the annotation only
+    when it starts a parameter's type and a type follows it.
+  - The parser refuses it, with a help line, on a record field, in a
+    function type, on a C parameter and on an interface's function.
+- **Checker.**
+  - `Local.borrow` keeps where it was written, so generic and
+    specialized copies, which clone their locals, carry it.
+  - A concrete type that needs no dropping is refused when the function
+    is checked: "a value of type `int` is copied, so there is nothing to
+    borrow".
+- **Facts.** `FnFacts.evidence` gives each parameter the lines behind
+  its summary:
+  - its escapes;
+  - the first change to it or to storage it may share (the flow now
+    records each node's first change);
+  - the first call that may invalidate.
+
+  No summary changes.
+- **The check.** `ownership/borrow.rs` runs after defunctionalization,
+  in single files and module graphs, and only when some parameter is
+  annotated. Each annotated parameter of every compiled copy must have
+  no escape, no change and no invalidation. Otherwise the annotation is
+  an error naming the reason and its line, and pessimistic facts are
+  refused with their reason. One error is reported per annotation,
+  however many copies fail.
+- **Tooling.**
+  - `fastc symbols --json` gives each parameter `"borrow"`.
+  - `explain resources` and `--facts` print `param xs: read (borrow)`,
+    and `--json` adds `"borrow"` to each parameter.
+  - The editor grammar highlights `borrow` only in a parameter's type
+    (`editors/vscode/test/borrow.test.js`).
+  - `fastc fmt` keeps the word as written, being token-based.
+  - `fastc docs std.NAME` prints signatures from std's source, so it
+    would show `borrow`, though std doesn't use it.
+  - `--json-v1` diagnostics need no new fields.
+
+### Deviations from "O2b as accepted"
+
+- **Two refused positions don't exist.** A lambda's parameters have no
+  types, and a test takes no parameters, so neither has a place for
+  `borrow`. An interface's function is refused as well, which the
+  proposal didn't list: it has no body to check.
+- **Reason order.** The error names an escape first, then a change, then
+  an invalidating call, each at its earliest line. It doesn't take the
+  earliest line of all: an array the parameter is pushed into is changed
+  at the `push`, before the `return` that is the real reason.
+- **A record of scalars counts as copied** (`borrow Point`), as any
+  concrete type that needs no dropping does.
+
+### What the facts refuse
+
+The check is exactly as precise as O2's facts, which are conservative in
+three ways that matter here:
+
+- A built-in whose result needs dropping may hold any of its arguments.
+  So a function returning `xs.map(f)`, `xs.join(", ")` or `xs[0]` from a
+  `borrow` parameter is refused, though those results share nothing with
+  `xs` that would need it retained.
+- A loop's element is treated as the array. So a generic `largest[T]`
+  returning an element passes for `int` and is refused for `str`.
+- Any call to C invalidates, and passing a value to C keeps it. So a
+  `borrow` parameter can't sit in a function that calls C at all.
+
+Making these precise changes O2's facts, and so possibly O2, O3 and O4's
+code. That is a separate change, measured with RI0, not part of O2b. A
+lambda that captures a parameter and is returned is reported as
+"returned", the escape the facts record first.
+
+### Checks
+
+- `tests/golden/err_borrow.fc`, with expectations written by hand, which
+  matched on the first run:
+  - returned;
+  - raised;
+  - stored in a returned record;
+  - pushed into a returned array;
+  - captured in a returned function;
+  - passed to a function that keeps it;
+  - passed to C;
+  - changed through an alias;
+  - an invalidating C call;
+  - a generic copy over `str`.
+- `err_borrow_positions.fc` (field, function type, C parameter,
+  interface) and `err_borrow_copied.fc` (`int`, a record of scalars,
+  `bool`).
+- A unit test: pessimistic facts are refused with their reason.
+- `tests/golden/borrow.fc`, in debug and release builds, accepted:
+  - arrays, passed on to another borrowing function and read in a loop
+    without a snapshot;
+  - a string and a map key;
+  - a map;
+  - a record with a string field;
+  - a sum;
+  - an optional;
+  - a handle;
+  - a generic over `int`;
+  - `borrow` as a function, parameter and field name.
+
+  One hand-written expectation was wrong and was corrected: `summary`
+  of six elements is 126, not 123.
+- `crates/cli/tests/borrow_parameters.rs`:
+  - the golden program's C is byte-identical with every `borrow`
+    removed;
+  - a method in a type's module is refused there, naming its file, and
+    runs once fixed;
+  - `symbols`, the report, its JSON and `--facts` mark the annotated
+    parameter.
+- The example `examples/ownership/borrow.fc` (`fastc examples borrow`),
+  with the error its refused variant gives.
+- The C of the other 181 programs in the repository (golden tests,
+  examples, benchmarks and the ownership fixtures) is byte-identical to
+  `2f1b1db`'s.
+
+## O5 as proposed
+
+Proposed 2026-12-14, after O2b. Not accepted: no code until it is. O5
+is ADR 0066's regions (S5), with escape as a checker rule. Scoped values
+(ADR 0062 section 6) need the same rule, but std has none of the types
+it names yet: transactions, cursors, tenant connections or revealed
+secrets. Each of those comes with its own ADR, reusing this rule, so O5
+doesn't decide them.
+
+### What RI0 and the runtime show
+
+- **A workload.** `requests`, a candidate RI0 workload, runs 1,000
+  requests. Each parses a query string into a map and builds a reply,
+  and only the reply's length survives the request. Today (GCC,
+  canonical then auto):
+
+  | | canonical | auto |
+  |---|---|---|
+  | allocations | 36,000 | 36,000 |
+  | frees | 36,000 | 36,000 |
+  | bytes allocated | 1,922,230 | 1,922,230 |
+  | peak live bytes | 1,256 | 1,176 |
+  | retains | 16,000 | 15,000 |
+  | releases | 46,000 | 45,000 |
+
+  That is 36 allocations and 36 frees per request for values none of
+  which outlive it.
+- **One allocator.** Every string, array and map is allocated through
+  one global allocator, `fc_rt_al`: the heap, or the leak tracker in
+  debug builds. So a region can serve everything made during its block,
+  including in the functions it calls, by installing its own allocator
+  for the block's extent.
+- **Counts can't simply stop.** ADR 0066 S5 says region values aren't
+  reference-counted. But copy-on-write decides from the count whether
+  an array may change in place (O4's test, `fc_arr_unique`). Treating
+  region values as immortal (`rc < 0`) would make every `push` to one
+  copy it. O5 keeps the counts. Removing them needs a uniqueness proof
+  for each change, which is later work, and this revises S5's exit check
+  (below).
+- **No `.copy()` yet.** Arrays, strings and maps have no deep copy.
+
+### Decision
+
+1. **Syntax.** `region name { … }` is a statement. `region` is
+   contextual: it's the construct only when it starts a statement
+   followed by a name and `{`, and an ordinary name elsewhere. The name
+   appears in diagnostics and `explain resources`. A region has no size
+   limit in O5: it grows by chunks, and exhausting memory is fatal, as
+   everywhere else. `limit:` and its exhaustion behaviour wait for their
+   own revision.
+2. **Meaning.** Strings, arrays, maps, records and closures made while
+   the block runs, in it or in any function it calls, come from the
+   region's chunks. When the block ends by any path (its end, `return`,
+   `break`, `continue`, a failure leaving it), they are all freed
+   together.
+   - Counts work as before, so copy-on-write and O4 behave the same.
+   - A release reaching zero frees nothing in the region, but still
+     releases what the value holds.
+   - A value from outside that is released inside the region goes back
+     to the allocator it came from. The region tells its own blocks apart
+     by address.
+3. **Escape is refused when compiling** (section 4's row: the construct
+   is refused). Inside a region, each of these is an error naming the
+   path, on the facts. Values whose type needs no dropping (numbers,
+   bools, records of them) are free to leave.
+   - A binding declared outside the block, whose type needs dropping,
+     can't be assigned or changed inside it: no `x = …`, `x.push(…)`,
+     `m[k] = …` or field change. Its new value, or its grown storage,
+     would come from the region.
+   - `return` of a value that needs dropping.
+   - An error that needs dropping leaving the block, by `fail` or `?`.
+     Catch it inside the region.
+   - A value passed to C, to a function value the facts can't see, or to
+     a function that keeps its parameter (O2's facts), as these may keep
+     it beyond the block.
+   - A call that may suspend (ADR 0035's effects, as `sync` checks):
+     another task would run, and allocate, inside the region.
+
+   The exception is `.copy()`. `x = value.copy()` assigns a deep copy,
+   made in the allocator outside the region, to an outer binding. It is
+   the only copy, and it is explicit (ADR 0066 S5).
+4. **`.copy()`.** A new method on strings, arrays and maps, and on
+   records, sums, tuples and optionals holding them. It gives a deep copy
+   whose storage shares nothing with the original. Outside a region, it
+   allocates as usual. Handles and function values can't be copied, so
+   `.copy()` of a value holding one is a type error.
+5. **Nesting.** A region inside a region is allowed. Its values can't
+   reach the outer region by the same rules: the outer region's bindings
+   are "outside" the inner block.
+6. **Runtime.**
+   - `fc_region_enter` saves `fc_rt_al` and installs a region allocator:
+     chunks starting at 4 KiB and doubling, with big blocks taken from
+     the parent and recorded. `fc_region_leave` frees them and restores
+     the parent.
+   - A region keeps its first chunk for its next entry, so a region in a
+     loop allocates once.
+   - Runtime state that outlives a call (buffers, logs, server state)
+     must allocate from `fc_heap` explicitly. The slice audits every
+     such allocation.
+7. **Verification (section 7).** Debug builds allocate each region value
+   separately through the leak tracker and free them at the region's
+   end. AddressSanitizer then reports any access after the region,
+   poisoning by freeing, and the tracker checks nothing from the region
+   was released after it.
+8. **`explain resources`** shows each region: its allocations, and that
+   they are freed together at its end. The report no longer calls those
+   allocations' releases frees.
+
+### RI0 exit check
+
+`requests` with `handle`'s body in a region:
+
+| | today (auto) | with a region |
+|---|---|---|
+| allocations | 36,000 | ≤ 2 (the first chunk, kept, and at most one more) |
+| frees | 36,000 | ≤ 2 |
+| peak live bytes | 1,176 | ≤ 8,192 |
+| retains and releases | 15,000 / 45,000 | unchanged |
+
+The peak is section 8's documented trade-off: a region holds its chunk.
+ADR 0066 S5's "zero reference-count operations on region values" is
+revised to "counts unchanged": they stay until a uniqueness proof can
+replace them. No other workload changes. With no region in a program,
+its C is byte-identical to before.
+
+### Tooling, same batch
+
+- `fastc fmt`, and the editor grammar (`region` as a keyword only before
+  a name and `{`, with a test).
+- `fastc symbols --locals` marks bindings inside a region.
+- `explain resources` and its JSON.
+- Capabilities and `stability.md`: `regions`, experimental.
+- The agent quickstart: a Regions section with an accepted and a refused
+  example, `fastc examples region`.
+
+### Not in O5
+
+- Region limits.
+- Scoped std types.
+- Removing counts for region values.
+- Regions across a suspension.
+- Sending region values to workers (there are no threads).
+- Pools (S6).
+
+### Exit checks
+
+- Error fixtures, expectations by hand, one per escape path:
+  - an outer binding assigned, pushed to, and its map and field set;
+  - `return`;
+  - an error by `fail` and by `?`;
+  - C;
+  - an unseen function value;
+  - a keeping callee;
+  - a suspending call;
+  - a nested region reaching its parent.
+- Accepted fixtures:
+  - values built in called functions;
+  - `.copy()` out of a region, nested and deep;
+  - scalars leaving;
+  - `break`, `continue` and `return` of a scalar;
+  - a failure caught inside;
+  - a region in a loop;
+  - outer values read and released inside.
+- The same output in debug (tracker, ASan) and release builds.
+- A sabotage: with the check switched off for research, a value escaping
+  a region is reported by ASan in debug builds.
+- RI0 as above. Byte identity for programs without regions. GCC and
+  Clang, the golden tests and the full gate.
 
 ## Not decided here
 

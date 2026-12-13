@@ -9,7 +9,7 @@ fn production_ignores_research_environment() {
         for name in ["FASTC_OPT_PROFILE", "FASTC_SYMBOLIC", "FASTC_PREDICATE",
             "FASTC_SIMD", "FASTC_SIMD_WIDE", "FASTC_SIMD_MAX", "FASTC_SIMD_MASK",
             "FASTC_SIMD_UNROLL", "FASTC_SIMD_NARROW", "FASTC_SIMD_DIRECT_TUNE",
-            "FASTC_PIPELINE_LAYOUT", "FASTC_OWNERSHIP_MOVE", "FASTC_OWNERSHIP_BORROW", "FASTC_STRING_MATCH"] {
+            "FASTC_PIPELINE_LAYOUT", "FASTC_OWNERSHIP_MOVE", "FASTC_PIPELINE_FUSION", "FASTC_OWNERSHIP_REUSE", "FASTC_OWNERSHIP_BORROW", "FASTC_STRING_MATCH"] {
             cmd.env_remove(name);
             if poison { cmd.env(name, "invalid"); }
         }
@@ -34,7 +34,7 @@ fn production_generated_code_is_independent_of_research_profile() {
         for name in ["FASTC_SYMBOLIC", "FASTC_PREDICATE", "FASTC_SIMD",
             "FASTC_SIMD_WIDE", "FASTC_SIMD_MAX", "FASTC_SIMD_MASK",
             "FASTC_SIMD_UNROLL", "FASTC_SIMD_NARROW", "FASTC_SIMD_DIRECT_TUNE",
-            "FASTC_PIPELINE_LAYOUT", "FASTC_OWNERSHIP_MOVE", "FASTC_OWNERSHIP_BORROW", "FASTC_STRING_MATCH"] {
+            "FASTC_PIPELINE_LAYOUT", "FASTC_OWNERSHIP_MOVE", "FASTC_PIPELINE_FUSION", "FASTC_OWNERSHIP_REUSE", "FASTC_OWNERSHIP_BORROW", "FASTC_STRING_MATCH"] {
             cmd.env(name, if canonical { "0" } else { "1" });
         }
         cmd.env("FASTC_OPT_PROFILE", if canonical { "canonical" } else { "auto" });
@@ -59,7 +59,7 @@ fn production_native_execution_ignores_research_profile() {
         for name in ["FASTC_SYMBOLIC", "FASTC_PREDICATE", "FASTC_SIMD",
             "FASTC_SIMD_WIDE", "FASTC_SIMD_MAX", "FASTC_SIMD_MASK",
             "FASTC_SIMD_UNROLL", "FASTC_SIMD_NARROW", "FASTC_SIMD_DIRECT_TUNE",
-            "FASTC_PIPELINE_LAYOUT", "FASTC_OWNERSHIP_MOVE", "FASTC_OWNERSHIP_BORROW", "FASTC_STRING_MATCH"] {
+            "FASTC_PIPELINE_LAYOUT", "FASTC_OWNERSHIP_MOVE", "FASTC_PIPELINE_FUSION", "FASTC_OWNERSHIP_REUSE", "FASTC_OWNERSHIP_BORROW", "FASTC_STRING_MATCH"] {
             cmd.env(name, if canonical { "0" } else { "1" });
         }
         let output = cmd.output().unwrap();

@@ -206,3 +206,16 @@ fn a_long_alias_chain_is_analysed_completely() {
     assert!(main.bindings.iter().all(|b| b.aliases.len() == n - 1 && b.escapes.is_empty() && !b.mutated));
     assert!(main.uses.iter().all(|u| u.last), "each alias is read once, then never again");
 }
+
+/// ADR 0067 O2b: where the facts can't be computed, `borrow` is refused,
+/// naming why, rather than accepted without proof.
+#[test]
+fn borrow_is_refused_when_the_facts_are_pessimistic() {
+    let src = NESTED.replace("fn deep(xs: [int]", "fn deep(xs: borrow [int]").replace("fn shallow(xs: [int])", "fn shallow(xs: borrow [int])");
+    let prog = program(&src);
+    assert!(borrow_refusals(&prog).is_empty());
+    let refused = borrow_refusals_with(&prog, &Budget { depth: 8, ..Budget::default() });
+    assert_eq!(refused.len(), 1);
+    assert!(refused[0].message.starts_with("`xs` can't be shown to be only read: the analysis stopped (deep: "), "{}", refused[0].message);
+    assert_eq!(refused[0].help, "remove `borrow`, or change the function so it only reads `xs`");
+}
