@@ -67,6 +67,7 @@ impl State {
                     *self = Self::Running(Documents::new(256, 32 * 1024 * 1024), root, BTreeMap::new(), Default::default());
                     request.success(Json::Object(BTreeMap::from([
                         ("capabilities".into(), Json::Object(BTreeMap::from([
+                            ("completionProvider".into(), Json::Object(BTreeMap::new())),
                             ("textDocumentSync".into(), Json::Object(BTreeMap::from([
                                 ("openClose".into(), Json::Bool(true)),
                                 ("change".into(), Json::Number("2".into())),
@@ -145,6 +146,17 @@ impl State {
                     }
                 }
                 None
+            }
+            (Self::Running(..), "textDocument/completion") if request.id.is_some() => {
+                // Static vocabulary only: do not claim receiver or scope resolution.
+                let items = ["fn", "type", "interface", "import", "export", "mut", "if",
+                    "else", "then", "do", "while", "for", "match", "catch", "fail",
+                    "fails", "assert", "return", "break", "continue", "none", "true", "false"]
+                    .iter().map(|word| Json::Object(BTreeMap::from([
+                        ("label".into(), Json::String((*word).into())),
+                        ("kind".into(), Json::Number("14".into())),
+                    ]))).collect();
+                request.success(Json::Array(items))
             }
             (Self::Running(..), _) => request.failure(RpcError::MethodNotFound),
         };
@@ -277,6 +289,16 @@ mod tests {
         assert!(!root.join("entry.fc").exists());
         assert!(!root.join("helper.fc").exists());
         std::fs::remove_dir(&root).unwrap();
+    }
+    #[test]
+    fn static_completion_is_available_after_initialize() {
+        let mut state = State::default();
+        send(&mut state, "initialize", true, ",\"params\":{}");
+        let Action::Continue(Some(Json::Object(reply))) =
+            send(&mut state, "textDocument/completion", true, "") else { panic!("missing completion") };
+        let Some(Json::Array(items)) = reply.get("result") else { panic!("missing items") };
+        assert!(items.iter().any(|item| matches!(item, Json::Object(fields)
+            if fields.get("label") == Some(&Json::String("fails".into())))));
     }
     #[test]
     fn malformed_messages_do_not_advance_state() {
