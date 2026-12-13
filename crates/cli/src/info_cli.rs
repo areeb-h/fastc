@@ -1,5 +1,8 @@
 //! `fastc agent` and `fastc capabilities`: references for tools and agents.
 
+use super::protocol_json::{Json, decode, encode};
+use std::collections::BTreeMap;
+
 const AGENT_GUIDE: &str = include_str!("../../../docs/agent-quickstart.md");
 
 const TOPICS: &[(&str, &str)] = &[
@@ -21,10 +24,31 @@ fn agent_topic(name: &str) -> Option<&'static str> {
     })
 }
 
+// Project the embedded registry rather than maintaining a second API inventory.
+fn capability_section(name: &str) -> Result<String, i32> {
+    if !["commands", "features", "std_modules", "formats", "diagnostics", "status_levels"].contains(&name) {
+        return Err(2);
+    }
+    let Json::Object(mut registry) = decode(CAPABILITIES, 262144, 16384).map_err(|_| 3)? else {
+        return Err(3);
+    };
+    let data = registry.remove(name).ok_or(3)?;
+    let response = Json::Object(BTreeMap::from([
+        ("schema".into(), Json::String("fastc.agent.query.v1".into())),
+        ("section".into(), Json::String(name.into())),
+        ("data".into(), data),
+    ]));
+    encode(&response, 262144, 16384).map_err(|_| 3)
+}
+
 pub(super) fn cmd_agent(args: &[String]) -> i32 {
     match args {
         [] => { print!("{AGENT_GUIDE}"); 0 }
-        [flag] if flag == "--help" => { println!("usage: fastc agent [topics | topic NAME]"); 0 }
+        [flag] if flag == "--help" => { println!("usage: fastc agent [topics | topic NAME | query SECTION]"); 0 }
+        [command, name] if command == "query" => match capability_section(name) {
+            Ok(json) => { println!("{json}"); 0 }
+            Err(code) => { eprintln!("error: unavailable capability section"); code }
+        },
         [command] if command == "topics" => {
             for (id, heading) in TOPICS { println!("{id}\t{heading}"); }
             0
@@ -33,7 +57,7 @@ pub(super) fn cmd_agent(args: &[String]) -> i32 {
             Some(section) => { println!("## {section}"); 0 }
             None => { eprintln!("error: unknown agent topic"); 2 }
         },
-        _ => { eprintln!("error: expected fastc agent [topics | topic NAME]"); 2 }
+        _ => { eprintln!("error: expected fastc agent [topics | topic NAME | query SECTION]"); 2 }
     }
 }
 
@@ -77,4 +101,17 @@ fn agent_topics_are_present_and_bounded() {
     }
     assert!(agent_topic("../secret").is_none());
     assert_eq!(cmd_agent(&["topic".into(), "unknown".into()]), 2);
+}
+
+#[test]
+fn agent_query_matches_authoritative_registry() {
+    let Json::Object(mut registry) = decode(CAPABILITIES, 262144, 16384).unwrap() else { panic!("registry object") };
+    for name in ["commands", "features", "std_modules", "formats", "diagnostics", "status_levels"] {
+        let output = capability_section(name).unwrap();
+        let Json::Object(mut response) = decode(&output, 262144, 16384).unwrap() else { panic!("response object") };
+        assert_eq!(response.remove("data"), registry.remove(name));
+        assert_eq!(response.remove("section"), Some(Json::String(name.into())));
+        assert_eq!(output, capability_section(name).unwrap());
+    }
+    assert_eq!(capability_section("../secret"), Err(2));
 }
