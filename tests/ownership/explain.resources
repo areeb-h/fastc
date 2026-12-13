@@ -12,10 +12,10 @@ fn main (line 16)
   line 17   create         temporary    built and freed in the same statement
   line 17   create         temporary    a new value: the statement's result
   line 17   release        temporary    frees the temporary built at this line
-  line 20   retain         `xs`         shares `xs` at its last use: a move would do [removable: O3]
+  line 20   move           `xs`         hands over `xs` at its last use: no count changes
   line 22   release        `ys`         end of `ys`'s scope; last used at line 21
   line 22   release        `b`          end of `b`'s scope; last used at line 21
-  line 22   release        `xs`         end of `xs`'s scope; last used at line 20
+  line 22   release        `xs`         end of `xs`'s scope; nothing to release on paths that moved it (line 20)
 
-2 retains, 4 releases, 2 new values, 0 copy-if-shared checks; loops without a snapshot: 1
-removable: 0 snapshots by O2, 1 retains by O3 (moves at last use, not yet implemented)
+1 retains, 4 releases, 2 new values, 0 copy-if-shared checks; loops without a snapshot: 1; moves: 1
+removable: 0 snapshots by O2, 0 retains by O3

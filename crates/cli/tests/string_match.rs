@@ -7,7 +7,7 @@ fn run(path: &Path, mode: &str, debug: bool, operation: &str) -> Output {
     cmd.arg(path);
     if mode == "default" { cmd.env_remove("FASTC_STRING_MATCH"); }
     else { cmd.env("FASTC_STRING_MATCH", mode); }
-    cmd.env("FASTC_OWNERSHIP_TRANSFER", "0")
+    cmd.env("FASTC_OWNERSHIP_MOVE", "0")
         .env("FASTC_PIPELINE_LAYOUT", "0").env("FASTC_SYMBOLIC", "0")
         .env("FASTC_STRICT", "1").env("FASTC_CACHE", path.parent().unwrap().join("cache"))
         .output().unwrap()

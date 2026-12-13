@@ -1,4 +1,4 @@
-//! `fastc explain resources` (ADR 0067, slices O1 and O2, experimental): every
+//! `fastc explain resources` (ADR 0067, slices O1 to O3, experimental): every
 //! retain, release, copy and new managed value in the generated C, with
 //! the reason the ownership facts give for it. Observational only: the C
 //! explained is the C `fastc build` would compile.
@@ -164,6 +164,15 @@ fn reason<'o>(f: &HFn, ff: &FnFacts, ops: &[&'o Op], i: usize, temps: &mut HashM
                 None => ("loop snapshot: the function has no facts".into(), None),
             }
         }
+        OpKind::Move => {
+            let Some(id) = binding else { return ("hands over a value".into(), None) };
+            let name = &f.locals[id].name;
+            if ff.moves.iter().any(|m| m.local == id && m.line == op.line && m.rejected.is_none()) {
+                (format!("hands over `{name}` at its last use: no count changes"), None)
+            } else {
+                (format!("hands over `{name}`, with no proof (FASTC_OWNERSHIP_MOVE=all)"), None)
+            }
+        }
         OpKind::Borrow => match ff.loops.iter().find(|l| l.line == op.line && !l.needs_snapshot()) {
             Some(l) => (format!("the loop reads the array without a snapshot: {}", dump::loop_reason(f, l)), None),
             None => ("the loop reads the array without a snapshot, with no proof (FASTC_OWNERSHIP_BORROW=all)".into(), None),
@@ -177,9 +186,12 @@ fn reason<'o>(f: &HFn, ff: &FnFacts, ops: &[&'o Op], i: usize, temps: &mut HashM
             if !complete {
                 return (format!("shares `{name}`"), None);
             }
-            let here: Vec<_> = uses(id).filter(|u| u.line == op.line).collect();
-            if here.len() == 1 && here[0].last && !here[0].in_loop {
-                return (format!("shares `{name}` at its last use: a move would do"), Some(Removable::O3));
+            let mut here = ff.moves.iter().filter(|m| m.local == id && m.line == op.line);
+            if let Some(m) = here.clone().find(|m| m.rejected.is_none()).or_else(|| here.next()) {
+                return match m.rejected {
+                    None => (format!("shares `{name}` at its last use: a move would do (O3 is switched off)"), Some(Removable::O3)),
+                    Some(_) => (format!("shares `{name}` at its last use, not moved: {}", dump::no_move_reason(f, m)), None),
+                };
             }
             match uses(id).filter(|u| u.line > op.line).map(|u| u.line).min() {
                 Some(next) => (format!("shares `{name}`, which is used again at line {next}"), None),
@@ -194,6 +206,11 @@ fn reason<'o>(f: &HFn, ff: &FnFacts, ops: &[&'o Op], i: usize, temps: &mut HashM
             let name = &f.locals[id].name;
             if matches!(f.locals[id].ty, Ty::Handle(_)) {
                 return (format!("`{name}` holds a handle, released where its scope ends"), None);
+            }
+            let moved: Vec<String> = ops.iter().filter(|o| o.kind == OpKind::Move && binding_of(f, &o.operand) == Some(id))
+                .map(|o| o.line.to_string()).collect();
+            if !moved.is_empty() {
+                return (format!("end of `{name}`'s scope; nothing to release on paths that moved it (line {})", moved.join(", ")), None);
             }
             match uses(id).map(|u| u.line).max() {
                 Some(last) if last < op.line => (format!("end of `{name}`'s scope; last used at line {last}"), None),
@@ -215,6 +232,7 @@ fn kind(k: OpKind) -> &'static str {
         OpKind::Create => "create",
         OpKind::CopyIfShared => "copy-if-shared",
         OpKind::Borrow => "no snapshot",
+        OpKind::Move => "move",
     }
 }
 
@@ -234,7 +252,7 @@ fn param_lines(f: &HFn, ff: &FnFacts) -> Vec<(String, String)> {
 
 fn text(path: &str, prog: &HProgram, reports: &[FnReport<'_>]) -> String {
     let mut out = format!("resources of {path} (experimental, ADR 0067)\n");
-    let mut totals = [0usize; 5];
+    let mut totals = [0usize; 6];
     let (mut o2, mut o3) = (0, 0);
     for r in reports {
         let f = &prog.fns[r.index];
@@ -252,6 +270,7 @@ fn text(path: &str, prog: &HProgram, reports: &[FnReport<'_>]) -> String {
                 OpKind::Create => 2,
                 OpKind::CopyIfShared => 3,
                 OpKind::Borrow => 4,
+                OpKind::Move => 5,
             }] += 1;
             let subject = e.subject.as_deref().map_or("temporary".to_string(), |s| format!("`{s}`"));
             let mut line = format!("  line {:<4} {:<14} {:<12} {}", e.op.line, kind(e.op.kind), subject, e.reason);
@@ -265,9 +284,9 @@ fn text(path: &str, prog: &HProgram, reports: &[FnReport<'_>]) -> String {
             let _ = writeln!(out, "{}", line.trim_end());
         }
     }
-    let _ = writeln!(out, "\n{} retains, {} releases, {} new values, {} copy-if-shared checks; loops without a snapshot: {}",
-        totals[0], totals[1], totals[2], totals[3], totals[4]);
-    let _ = writeln!(out, "removable: {o2} snapshots by O2, {o3} retains by O3 (moves at last use, not yet implemented)");
+    let _ = writeln!(out, "\n{} retains, {} releases, {} new values, {} copy-if-shared checks; loops without a snapshot: {}; moves: {}",
+        totals[0], totals[1], totals[2], totals[3], totals[4], totals[5]);
+    let _ = writeln!(out, "removable: {o2} snapshots by O2, {o3} retains by O3");
     out
 }
 

@@ -131,7 +131,13 @@ Implemented 2026-12-13. The first record is
   runtime's retain, release and clone counters (`FC_OWNERSHIP_METRICS`,
   which had existed only for one runtime unit test). The program writes
   them as one `fastc_resources {…}` line on stderr at a normal exit. A
-  panic or a signal exits without it. A normal build has no counters
+  panic or a signal exits without it. Since ADR 0067's O3
+  (2026-12-13), `releases` counts references released and
+  `null_releases` counts releases of NULL (such as a moved local's at
+  the end of its scope), which release nothing. Their sum is what
+  `releases` counted before. The canonical profile's `null_releases`
+  is 0 for every RI0 workload, so its `releases` compare directly with
+  earlier baselines. A normal build has no counters
   and no cost.
 - **Peak RSS is measured by a small C helper** that forks the program,
   as `/usr/bin/time` does. Linux carries a process's peak RSS across

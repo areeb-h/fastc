@@ -1,7 +1,7 @@
 //! The facts as text, one line per parameter and binding: what
 //! `fastc explain resources --facts` prints and the golden fixtures in
 //! `tests/ownership/` are written against.
-use super::{Analysis, Binding, Escape, EscapeFact, Facts, FnFacts, Keep, LoopFact, ParamSummary};
+use super::{Analysis, Binding, Escape, EscapeFact, Facts, FnFacts, Keep, LoopFact, MoveFact, NoMove, ParamSummary};
 use crate::hir::{HFn, HProgram};
 use std::fmt::Write;
 
@@ -85,6 +85,26 @@ fn loop_line(f: &HFn, l: &LoopFact) -> String {
     format!("  loop line {}{over}: {verdict}, {}", l.line, loop_reason(f, l))
 }
 
+/// Why a last use doesn't move.
+pub fn no_move_reason(f: &HFn, m: &MoveFact) -> String {
+    let name = &f.locals[m.local].name;
+    match m.rejected.as_ref() {
+        None => format!("`{name}` isn't used again"),
+        Some(NoMove::Parameter) => format!("`{name}` is a parameter: the caller owns it"),
+        Some(NoMove::Type) => format!("`{name}` isn't a string, array or map of plain values"),
+        Some(NoMove::Definition) => format!("`{name}` gets a value other than by `let` or assignment"),
+        Some(NoMove::Iterated(line)) => format!("the loop at line {line} iterates `{name}`"),
+        Some(NoMove::Bound(line)) => format!("line {line} binds a value read from `{name}`"),
+        Some(NoMove::Occurrences) => format!("`{name}` occurs more than once in the statement"),
+        Some(NoMove::Loop) => format!("the use is in a loop `{name}` isn't defined in"),
+    }
+}
+
+fn move_line(f: &HFn, m: &MoveFact) -> String {
+    let verdict = if m.rejected.is_none() { "proven" } else { "not moved" };
+    format!("  last use line {} of {}: {verdict}, {}", m.line, f.locals[m.local].name, no_move_reason(f, m))
+}
+
 /// Every analysed function's facts, in program order, for the functions
 /// `include` accepts by index.
 pub fn facts(prog: &HProgram, facts: &Facts, include: &dyn Fn(usize) -> bool) -> String {
@@ -110,6 +130,9 @@ pub fn facts(prog: &HProgram, facts: &Facts, include: &dyn Fn(usize) -> bool) ->
         }
         for l in &ff.loops {
             let _ = writeln!(out, "{}", loop_line(f, l));
+        }
+        for m in &ff.moves {
+            let _ = writeln!(out, "{}", move_line(f, m));
         }
     }
     out

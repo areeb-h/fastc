@@ -154,7 +154,11 @@ User-supplied disassembly at db1076d, target/direct-tune-bench/run.3utP8uJP: tun
 586515b specifies stage-major test semantics; 56f1007 implements separate i128 integer expression and collection model; 6ab9e4d generates 272 success cases (seven storage domains times 34 lengths plus 34 modulo cases), nine explicit execution configurations in debug/release, and six failure cases in three configurations in debug/release; c651f65 registers tests in existing GCC/Clang gate. Nominal 4896 success comparisons and 36 failing-process comparisons per C compiler. Independent stage materialization, deterministic PRNG, first failure operands/source line and preceding stdout sentinel. Generated artifacts retained on failure. No production compiler or defaults changed. Gate not executed here; verify runtime/compile time and diagnostic spelling locally. Coverage restricted to generated integer pipelines, no allocation-failure or general effects/ownership oracle yet. Next full gate, then proof rejection/engagement and sabotage evidence before graduation.
 
 
-### Restricted ownership-transfer lowering
+### Restricted ownership-transfer lowering (historical, retired)
+
+Retired by ADR 0067 O3 (2026-12-13): `FASTC_OWNERSHIP_TRANSFER` and its
+lowering are removed, and its case is a move under `FASTC_OWNERSHIP_MOVE`.
+The record below is kept as written.
 
 The cleanup ledger verifier now supports an opt-in generated-C lowering through
 `FASTC_OWNERSHIP_TRANSFER=1`. It accepts only an immutable literal `[int]` local

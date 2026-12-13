@@ -41,8 +41,8 @@ mod extern_build;
 mod info_cli;
 mod log_build;
 mod explain_resources;
+mod fact_use;
 mod manifest;
-mod ownership_borrow;
 mod package_cli;
 mod package_fetch;
 mod project;
@@ -710,8 +710,8 @@ fn optimization_policy_matrix() {
 fn emit_options() -> fastc_emit_c::EmitOptions {
     fastc_emit_c::EmitOptions {
         pipeline_layout: optimization_flag("FASTC_PIPELINE_LAYOUT", true),
-        ownership_transfer: optimization_flag("FASTC_OWNERSHIP_TRANSFER", true),
-        ownership_borrow: ownership_borrow::mode(),
+        ownership_borrow: fact_use::mode("FASTC_OWNERSHIP_BORROW"),
+        ownership_move: fact_use::mode("FASTC_OWNERSHIP_MOVE"),
         string_match: optimization_flag("FASTC_STRING_MATCH", true),
         tests: false,
         log_floor: log_build::floor(),
@@ -910,7 +910,7 @@ mod runtime_flag_tests {
         for (path, source) in RUNTIME {
             for flag in [
                 "FC_SYMBOLIC", "FC_PREDICATE", "FC_SIMD", "FC_PIPELINE_LAYOUT",
-                "FASTC_OWNERSHIP_TRANSFER", "FASTC_STRING_MATCH",
+                "FASTC_OWNERSHIP_MOVE", "FASTC_STRING_MATCH",
             ] {
                 assert!(!source.contains(flag),
                     "{path} depends on {flag}; revisit runtime cache isolation");

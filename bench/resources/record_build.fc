@@ -1,0 +1,20 @@
+# ADR 0067 O3: a loop storing a local string in a record, 100,000 times.
+# Without a move each record retains the string and the local's release
+# at the end of the iteration drops that count again. Canonical: 100,001
+# retains (one more for the second loop's snapshot), 200,002 releases.
+# With moves and O2: no retains, 100,001 releases (each string when the
+# array is freed, and the array).
+type Row(name: str, n: int)
+
+fn main() {
+    mut rows: [Row] = []
+    for i in 0..100000 {
+        name = "item{i}"
+        rows.push(Row(name: name, n: i))
+    }
+    mut total = 0
+    for r in rows {
+        total += r.name.count() + r.n
+    }
+    print(total)
+}

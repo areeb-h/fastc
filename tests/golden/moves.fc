@@ -1,0 +1,134 @@
+# ADR 0067 O3: moves at the last use behave as the retains they replace,
+# through failures, early exits, branches, reinitialization, maps and recursion.
+type Row(name: str, tags: [str])
+type Bad(why: str)
+
+fn build(n: int) -> [str] {
+    mut out: [str] = []
+    for i in 0..n {
+        if i == 1 {
+            continue
+        }
+        s = "r{i}"
+        if i == 4 {
+            break
+        }
+        out.push(s)
+    }
+    return out
+}
+
+fn check(n: int) -> int fails Bad {
+    msg = "big {n}"
+    if n > 2 {
+        fail Bad(why: msg)
+    }
+    return n + msg.count()
+}
+
+fn tags_for(n: int) -> [str] fails Bad {
+    if n > 2 {
+        fail Bad(why: "tags {n}")
+    }
+    return ["t"].repeat(n)
+}
+
+fn row(name: str, n: int) -> Row fails Bad {
+    label = "{name}!"
+    return Row(name: label, tags: tags_for(n)?)
+}
+
+fn pick(flag: bool) -> str {
+    a = "left".repeat(1)
+    mut out = "none"
+    if flag {
+        out = a
+    }
+    return out
+}
+
+fn reinit() -> [int] {
+    mut xs = [1].repeat(2)
+    ys = xs
+    xs = [2].repeat(3)
+    xs.push(ys.count())
+    return xs
+}
+
+fn grid(n: int) -> [[int]] {
+    mut g: [[int]] = []
+    for i in 0..n {
+        line = [i].repeat(i + 1)
+        g.push(line)
+    }
+    return g
+}
+
+fn chain(n: int, acc: [int]) -> [int] {
+    if n == 0 {
+        return acc
+    }
+    mut next = acc
+    next.push(n)
+    return chain(n - 1, next)
+}
+
+fn nest(n: int) -> [str] {
+    if n == 0 {
+        return []
+    }
+    mut inner = nest(n - 1)
+    inner.push("d{n}")
+    return inner
+}
+
+# The key's handler moves `y` and leaves; the value reads `y` only on
+# the path where the key was found, after the key in evaluation order.
+fn label(n: int) -> str fails Bad {
+    if n > 1 {
+        fail Bad(why: "label {n}")
+    }
+    return "l{n}"
+}
+
+fn keyed(n: int) -> int fails Bad {
+    mut m: {str: int} = {}
+    y = "y{n}"
+    m[label(n) catch _ => fail Bad(why: y)] = y.count()
+    return m.count()
+}
+
+fn main() {
+    print(build(6))
+    small = check(2) catch _ => -1
+    big = check(3) catch _ => -1
+    print(small, big)
+    good = row("a", 2) catch e => Row(name: e.why, tags: [])
+    bad = row("b", 5) catch e => Row(name: e.why, tags: [])
+    print(good.name, good.tags, bad.name, bad.tags)
+    print(pick(true), pick(false))
+    print(reinit())
+    print(grid(3))
+    mut counts: {str: int} = {}
+    for i in 0..6 {
+        k = "k{i % 2}"
+        counts[k] = i
+    }
+    for (k, n) in counts.pairs().sort_by(p => p.0) do print(k, n)
+    mut names: {str: str} = {}
+    for i in 0..4 {
+        k = "n{i % 2}"
+        v = "v{i}"
+        names[k] = v
+    }
+    for (k, v) in names.pairs().sort_by(p => p.0) do print(k, v)
+    snapshot = names
+    extra = "n9"
+    names[extra] = "x"
+    print(snapshot.count(), names.count())
+    print(chain(3, []))
+    print(nest(3))
+    one = keyed(1) catch e => e.why.count()
+    two = keyed(2) catch e => e.why.count()
+    print(one, two)
+}

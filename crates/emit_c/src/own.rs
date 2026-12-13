@@ -26,17 +26,61 @@ impl Gen<'_> {
     pub(crate) fn borrows_array(&self, s: &HStmt, arr: &HExpr) -> Option<String> {
         let root = fastc_check::ownership::root_binding(arr)?;
         let allowed = match self.ownership_borrow {
-            Borrowing::Off => false,
-            Borrowing::Proven => self.borrowable.contains(&(s as *const HStmt as usize)),
-            Borrowing::Unproven => true,
+            FactUse::Off => false,
+            FactUse::Proven => self.proofs.loops.contains(&(s as *const HStmt as usize)),
+            FactUse::Unproven => true,
         };
-        // C names are `name_id` (`local_name`).
-        allowed.then(|| self.names[root].rsplit_once('_').map_or(self.names[root].as_str(), |(n, _)| n).to_string())
+        allowed.then(|| self.source_name(root))
+    }
+
+    /// The local's name in the source: C names are `name_id` (`local_name`).
+    pub(crate) fn source_name(&self, id: LocalId) -> String {
+        self.names[id].rsplit_once('_').map_or(self.names[id].as_str(), |(n, _)| n).to_string()
+    }
+
+    /// A read of a local. A local that may be moved is checked first, in
+    /// debug builds, so a read after its move panics (ADR 0067, O3).
+    pub(crate) fn read_local(&self, id: LocalId) -> String {
+        let n = &self.names[id];
+        if self.moved.contains(&id) {
+            format!("FC_LIVE({n}, {n}_mv, \"{}\")", self.source_name(id))
+        } else {
+            n.clone()
+        }
+    }
+
+    /// Notes a read that is a move, for `take` to consume.
+    pub(crate) fn note_move(&mut self, e: &HExpr, id: LocalId, c: &str) {
+        let proven = match self.ownership_move {
+            FactUse::Off => false,
+            FactUse::Proven => self.proofs.moves.contains(&(e as *const HExpr as usize)),
+            FactUse::Unproven => self.moved.contains(&id),
+        };
+        if proven {
+            self.pending_moves.insert(c.to_string(), id);
+        }
+    }
+
+    /// The local's count, handed over, and the local cleared.
+    pub(crate) fn move_local(&self, id: LocalId, t: &Ty) -> String {
+        let take = match t {
+            Ty::Str => "fc_str_moved",
+            Ty::Array(_) => "fc_arr_moved",
+            Ty::Map(..) => "fc_map_moved",
+            _ => unreachable!("only strings, arrays and maps move"),
+        };
+        let n = &self.names[id];
+        format!("FC_MOVE({take}, {n}, {n}_mv, \"{}\")", self.source_name(id))
     }
 
     pub(crate) fn take(&mut self, v: V, t: &Ty) -> String {
         if !t.needs_drop() {
             return v.c;
+        }
+        if !v.owned {
+            if let Some(id) = self.pending_moves.remove(&v.c) {
+                return self.move_local(id, t);
+            }
         }
         if v.owned {
             for frame in self.frames.iter_mut().rev() {

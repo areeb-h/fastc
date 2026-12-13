@@ -1,0 +1,78 @@
+fn make
+  xs: owned; escapes: returned at line 10; uses 10 last
+  last use line 10 of xs: proven, `xs` isn't used again
+fn keep
+  param xs: returned
+  xs: param; escapes: returned at line 14; uses 14 last
+  last use line 14 of xs: not moved, `xs` is a parameter: the caller owns it
+fn depth
+  param xs: read
+  xs: param; uses 19 last, 21 last
+  last use line 19 of xs: not moved, `xs` is a parameter: the caller owns it
+  last use line 21 of xs: not moved, `xs` is a parameter: the caller owns it
+fn bags
+  out: owned; escapes: returned at line 30; aliases items; mutated; uses 28, 30 last
+  items: owned; escapes: returned at line 30; aliases out; mutated; uses 28 last
+  last use line 28 of items: proven, `items` isn't used again
+  last use line 30 of out: not moved, `out` isn't a string, array or map of plain values
+fn names
+  m: owned; escapes: returned at line 42; aliases v, same; mutated; uses 38, 41, 42 last
+  k: owned; uses 38 last
+  v: owned; escapes: returned at line 42; aliases m, same; mutated; uses 38 last
+  same: owned; escapes: returned at line 42; aliases m, v; mutated; uses 41, 41 last
+  last use line 38 of v: proven, `v` isn't used again
+  last use line 38 of k: proven, `k` isn't used again
+  last use line 41 of same: not moved, `same` occurs more than once in the statement
+  last use line 42 of m: proven, `m` isn't used again
+fn main
+  a: owned; aliases b, ys, kept, b1, b2; uses 47, 48 last
+  b: owned; aliases a, ys, kept, b1, b2; uses 52, 53 last, 55 last
+  ys: owned; aliases a, b, kept, b1, b2; uses 59, 80 last
+  zs: owned; uses 50 last, 62 last
+  kept: owned; aliases a, b, ys, b1, b2; uses 62 last
+  ws: owned; aliases other; uses 60, 62 last
+  other: owned; aliases ws; uses 62 last
+  acc: owned; uses 65 last, 84 last
+  vs: owned; aliases held; uses 68, 71 last
+  held: owned; aliases vs; uses 84 last
+  tag: owned; aliases tags; uses 73, 77 last
+  tags: owned; aliases tag; uses 84 last
+  w: owned; aliases pair; uses 79, 79 last
+  pair: owned; aliases w; uses 84 last
+  b1: owned; aliases a, b, ys, kept, b2; uses 81 last
+  b2: owned; aliases a, b, ys, kept, b1; uses 84 last
+  files: owned; aliases hold; mutated; uses 83 last
+  hold: owned; aliases files; mutated; uses 84 last
+  loop line 68 over vs: no snapshot needed, nothing in the loop writes `vs`
+  last use line 48 of a: proven, `a` isn't used again
+  last use line 50 of zs: proven, `zs` isn't used again
+  last use line 53 of b: proven, `b` isn't used again
+  last use line 55 of b: proven, `b` isn't used again
+  last use line 62 of ws: proven, `ws` isn't used again
+  last use line 62 of other: proven, `other` isn't used again
+  last use line 62 of kept: proven, `kept` isn't used again
+  last use line 62 of zs: proven, `zs` isn't used again
+  last use line 65 of acc: not moved, the use is in a loop `acc` isn't defined in
+  last use line 71 of vs: not moved, the loop at line 68 iterates `vs`
+  last use line 77 of tag: not moved, line 73 binds a value read from `tag`
+  last use line 79 of w: not moved, `w` occurs more than once in the statement
+  last use line 80 of ys: proven, `ys` isn't used again
+  last use line 81 of b1: not moved, `b1` isn't a string, array or map of plain values
+  last use line 83 of files: not moved, `files` isn't a string, array or map of plain values
+  last use line 84 of acc: proven, `acc` isn't used again
+  last use line 84 of held: proven, `held` isn't used again
+  last use line 84 of tags: proven, `tags` isn't used again
+  last use line 84 of pair: proven, `pair` isn't used again
+  last use line 84 of b2: not moved, `b2` isn't a string, array or map of plain values
+  last use line 84 of hold: not moved, `hold` isn't a string, array or map of plain values
+fn tail
+  param a: returned
+  a: param; escapes: returned at line 94; uses 94 last
+  b: owned; escapes: returned at line 94; uses 94 last
+  grow: owned; aliases kept; mutated; uses 90, 91, 93 last
+  kept: owned; aliases grow; mutated; uses 94 last
+  loop line 90 over grow: snapshot kept, the loop writes `grow` at line 91
+  last use line 93 of grow: not moved, the loop at line 90 iterates `grow`
+  last use line 94 of b: proven, `b` isn't used again
+  last use line 94 of a: not moved, `a` is a parameter: the caller owns it
+  last use line 94 of kept: proven, `kept` isn't used again

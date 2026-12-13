@@ -3,3 +3,7 @@ fn main
   v: owned; aliases xs; uses 7 last
   w: owned; aliases s; uses 6 last
   s: owned; aliases w; uses 7 last
+  last use line 6 of w: proven, `w` isn't used again
+  last use line 7 of v: proven, `v` isn't used again
+  last use line 7 of xs: proven, `xs` isn't used again
+  last use line 7 of s: proven, `s` isn't used again

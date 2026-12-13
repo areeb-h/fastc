@@ -46,7 +46,8 @@ What fastc has today (2026-12-13, read from the repository):
   kernel exists, and no k8.
 - Ownership transfer is a restricted research subset: one fresh literal
   `[int]` returned from a two-statement function (`FASTC_OWNERSHIP_TRANSFER`,
-  `research/semantic-storage.md`). ADR 0059's RI0 measurement
+  `research/semantic-storage.md`; retired by ADR 0067 O3, whose moves at
+  the last use replace it). ADR 0059's RI0 measurement
   (`bench/resources.sh`, allocation counters) is accepted but not
   implemented. (Implemented since, 2026-12-13, as `bench/resources.py`:
   see ADR 0059's "RI0 as implemented".)
@@ -246,10 +247,12 @@ before slices 5–8 measure anything:
   classifier is the starting point; it is not a proof yet, and this slice
   makes it one.
 - **Last-use transfer** beyond the straight-line literal subset that
-  `FASTC_OWNERSHIP_TRANSFER` covers, with branches handled
+  `FASTC_OWNERSHIP_TRANSFER` covered (since retired: ADR 0067 O3), with branches handled
   path-sensitively, reusing the final-read transfer and live-bit
   machinery ADR 0035 built for continuation frames rather than a second
-  ownership model.
+  ownership model. Implemented for strings, arrays and maps as ADR
+  0067's O3 (2026-12-13), on the shared ownership facts; records,
+  tuples, sums and optionals are left for a later revision.
 - **Fusion over tensors**, extending ADR 0059's RI1 from record arrays:
   chains of `map`, `zip_with` and one reduction over tensors of the same
   shape become one loop with no temporary.

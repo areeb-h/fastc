@@ -1,12 +1,19 @@
 fn keep
   param xs: returned
   xs: param; escapes: returned at line 4, returned at line 6; uses 4 last, 6 last
+  last use line 4 of xs: not moved, `xs` is a parameter: the caller owns it
+  last use line 6 of xs: not moved, `xs` is a parameter: the caller owns it
 fn pass
   param xs: returned
   xs: param; escapes: returned at line 10; uses 10 last
+  last use line 10 of xs: not moved, `xs` is a parameter: the caller owns it
 fn size
   param xs: read
   xs: param; uses 15 last, 17 last
+  last use line 15 of xs: not moved, `xs` is a parameter: the caller owns it
+  last use line 17 of xs: not moved, `xs` is a parameter: the caller owns it
 fn main
   a: owned; aliases b; uses 22, 23 last
   b: owned; aliases a; uses 23 last
+  last use line 23 of b: proven, `b` isn't used again
+  last use line 23 of a: proven, `a` isn't used again

@@ -7,7 +7,8 @@ For every workload, in the canonical (plain) and auto (optimized) profiles:
   CPU, peak RSS, minor and major page faults, context switches;
 - from a build with FC_RESOURCE_METRICS, run twice and required to agree:
   allocations, resizes, frees, bytes allocated, peak live bytes, retains,
-  releases and copy-on-write clones of arrays and maps;
+  releases (references released; releases of NULL, such as a moved
+  local's, are null_releases) and copy-on-write clones of arrays and maps;
 - the executable's size;
 - instructions, cycles and cache misses where `perf stat` is allowed, and
   energy where RAPL is readable. Otherwise the record says unavailable.
@@ -39,7 +40,7 @@ KERNELS = ["fib", "loop", "sieve", "errors", "k1_dot", "k2_mandelbrot", "k3_base
            "k4_allpairs", "k5_montecarlo", "k7_wordcount", "k9_matmul_naive"]
 PROFILES = ("canonical", "auto")
 COUNTERS = ("allocations", "resizes", "frees", "bytes_allocated", "peak_live_bytes",
-            "retains", "releases", "array_clones", "map_clones")
+            "retains", "releases", "null_releases", "array_clones", "map_clones")
 REPORT = "fastc_resources "
 HTTP_PORT = 18080
 # Linux keeps a process's peak RSS across exec, and Python starts children

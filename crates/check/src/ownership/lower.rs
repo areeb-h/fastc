@@ -53,9 +53,19 @@ fn nothing() -> Node {
     Node::Seq(Vec::new())
 }
 
+/// Where a local gets a value.
+#[derive(Clone, Copy)]
+pub(super) struct Definition {
+    pub local: LocalId,
+    /// A `let` or an assignment, which stores a counted reference.
+    pub plain: bool,
+    pub loop_id: Option<usize>,
+}
+
 pub(super) struct Lower<'a> {
     budget: &'a Budget,
     pub uses: Vec<Use>,
+    pub definitions: Vec<Definition>,
     /// Each `for` over an array, with its statement's pre-order index.
     pub array_loops: Vec<(usize, &'a HStmt)>,
     stmt: usize,
@@ -63,13 +73,17 @@ pub(super) struct Lower<'a> {
     occurrence: usize,
     line: usize,
     depth: usize,
-    loops: usize,
+    loops: Vec<usize>,
+    next_loop: usize,
     pub error: Option<String>,
 }
 
 impl<'a> Lower<'a> {
     pub fn new(f: &'a HFn, budget: &'a Budget) -> Self {
-        Self { budget, uses: Vec::new(), array_loops: Vec::new(), stmt: 0, next_stmt: 0, occurrence: 0, line: f.line, depth: 0, loops: 0, error: None }
+        Self {
+            budget, uses: Vec::new(), definitions: Vec::new(), array_loops: Vec::new(), stmt: 0, next_stmt: 0,
+            occurrence: 0, line: f.line, depth: 0, loops: Vec::new(), next_loop: 0, error: None,
+        }
     }
 
     fn fail(&mut self, why: String) -> Node {
@@ -86,11 +100,16 @@ impl<'a> Lower<'a> {
     }
 
     fn use_of(&mut self, local: LocalId) -> Node {
+        self.use_at(local, 0)
+    }
+
+    fn use_at(&mut self, local: LocalId, address: usize) -> Node {
         if self.uses.len() >= self.budget.uses {
             return self.fail(format!("more than {} uses of locals", self.budget.uses));
         }
         self.uses.push(Use {
-            local, stmt: self.stmt, occurrence: self.occurrence, line: self.line, last: false, in_loop: self.loops > 0,
+            local, stmt: self.stmt, occurrence: self.occurrence, line: self.line, last: false,
+            in_loop: !self.loops.is_empty(), loop_id: self.loops.last().copied(), address,
         });
         self.occurrence += 1;
         Node::Use(self.uses.len() - 1)
@@ -101,10 +120,16 @@ impl<'a> Lower<'a> {
     }
 
     fn looped(&mut self, f: impl FnOnce(&mut Self) -> Node) -> Node {
-        self.loops += 1;
+        self.loops.push(self.next_loop);
+        self.next_loop += 1;
         let n = f(self);
-        self.loops -= 1;
+        self.loops.pop();
         n
+    }
+
+    fn def(&mut self, local: LocalId, plain: bool) -> Node {
+        self.definitions.push(Definition { local, plain, loop_id: self.loops.last().copied() });
+        Node::Def(local)
     }
 
     pub fn stmt(&mut self, s: &'a HStmt) -> Node {
@@ -128,9 +153,14 @@ impl<'a> Lower<'a> {
     fn stmt_kind(&mut self, kind: &'a HStmtKind) -> Node {
         match kind {
             HStmtKind::Let { local, value } | HStmtKind::Assign { local, value } => {
-                seq(vec![self.expr(value), Node::Def(*local)])
+                let value = self.expr(value);
+                seq(vec![value, self.def(*local, true)])
             }
-            HStmtKind::Compound { local, value, .. } => seq(vec![self.expr(value), self.use_of(*local), Node::Def(*local)]),
+            HStmtKind::Compound { local, value, .. } => {
+                let value = self.expr(value);
+                let read = self.use_of(*local);
+                seq(vec![value, read, self.def(*local, false)])
+            }
             HStmtKind::PlaceSet { place, value } | HStmtKind::PlaceCompound { place, value, .. } => {
                 let value = self.expr(value);
                 seq(vec![value, self.place(place)])
@@ -149,19 +179,17 @@ impl<'a> Lower<'a> {
             }),
             HStmtKind::ForRange { var, start, end, body, .. } => {
                 let bounds = vec![self.expr(start), self.expr(end)];
-                let body = self.looped(|l| l.block(body));
                 self.for_loop(bounds, *var, body)
             }
             HStmtKind::ForArray { var, arr, body } => {
                 let arr = self.expr(arr);
-                let body = self.looped(|l| l.block(body));
                 self.for_loop(vec![arr], *var, body)
             }
             HStmtKind::Return(e) => seq(vec![e.as_ref().map_or_else(nothing, |e| self.expr(e)), Node::Exit]),
             HStmtKind::Raise(e) => seq(vec![self.expr(e), Node::Exit]),
             HStmtKind::IfLet { local, value, then, els } => {
                 let value = self.expr(value);
-                let then = seq(vec![Node::Def(*local), self.block(then)]);
+                let then = seq(vec![self.def(*local, false), self.block(then)]);
                 let els = els.as_ref().map_or_else(nothing, |b| self.block(b));
                 seq(vec![value, Node::Branch(vec![then, els])])
             }
@@ -171,8 +199,11 @@ impl<'a> Lower<'a> {
         }
     }
 
-    fn for_loop(&mut self, mut before: Vec<Node>, var: Option<LocalId>, body: Node) -> Node {
-        let iteration = seq(var.map(Node::Def).into_iter().chain([body]).collect());
+    fn for_loop(&mut self, mut before: Vec<Node>, var: Option<LocalId>, body: &'a HBlock) -> Node {
+        let iteration = self.looped(|l| {
+            let var = var.map(|v| l.def(v, false));
+            seq(var.into_iter().chain([l.block(body)]).collect())
+        });
         before.push(Node::Loop(Box::new(Node::Branch(vec![iteration, Node::Break]))));
         seq(before)
     }
@@ -203,7 +234,8 @@ impl<'a> Lower<'a> {
     /// A lambda the callee runs any number of times.
     fn repeated(&mut self, l: &'a HLambda) -> Node {
         self.looped(|s| {
-            let body = seq(l.params.iter().map(|&p| Node::Def(p)).chain([s.expr(&l.body)]).collect());
+            let params: Vec<Node> = l.params.iter().map(|&p| s.def(p, false)).collect();
+            let body = seq(params.into_iter().chain([s.expr(&l.body)]).collect());
             Node::Repeat(Box::new(body))
         })
     }
@@ -212,7 +244,10 @@ impl<'a> Lower<'a> {
         if !self.enter() {
             return nothing();
         }
-        let node = self.expr_kind(&e.kind);
+        let node = match &e.kind {
+            HExprKind::Local(id) => self.use_at(*id, e as *const HExpr as usize),
+            kind => self.expr_kind(kind),
+        };
         self.depth -= 1;
         node
     }
@@ -229,7 +264,7 @@ impl<'a> Lower<'a> {
                 }
                 seq(nodes)
             }
-            HExprKind::Local(id) => self.use_of(*id),
+            HExprKind::Local(_) => unreachable!("lowered by `expr`"),
             HExprKind::Array(es) | HExprKind::Tuple(es) | HExprKind::ExternCall(_, es) => seq(self.exprs(es)),
             HExprKind::Map(pairs) => seq(pairs.iter().flat_map(|(k, v)| [k, v]).map(|e| self.expr(e)).collect()),
             HExprKind::IntNeg(e) | HExprKind::FloatNeg(e) | HExprKind::BitNot(e) | HExprKind::Not(e)
@@ -273,7 +308,8 @@ impl<'a> Lower<'a> {
             }
             HExprKind::Inline { binds, body } => {
                 let mut nodes: Vec<Node> = binds.iter().map(|(_, e)| self.expr(e)).collect();
-                nodes.extend(binds.iter().map(|(id, _)| Node::Def(*id)));
+                let defs: Vec<Node> = binds.iter().map(|(id, _)| self.def(*id, false)).collect();
+                nodes.extend(defs);
                 nodes.push(self.expr(body));
                 seq(nodes)
             }
@@ -305,7 +341,7 @@ impl<'a> Lower<'a> {
             HExprKind::Match { scrut, arms } => {
                 let scrut = self.expr(scrut);
                 let arms = arms.iter().map(|a| {
-                    let mut pre: Vec<Node> = super::flow::pattern_binds(&a.pat).into_iter().map(Node::Def).collect();
+                    let mut pre: Vec<Node> = super::flow::pattern_binds(&a.pat).into_iter().map(|b| self.def(b, false)).collect();
                     if let Some(g) = &a.guard {
                         pre.push(self.expr(g));
                     }
@@ -320,7 +356,7 @@ impl<'a> Lower<'a> {
             HExprKind::Try(e) => seq(vec![self.expr(e), Node::Branch(vec![Node::Exit, nothing()])]),
             HExprKind::Catch { value, bind, handler } => {
                 let value = self.expr(value);
-                let mut caught: Vec<Node> = bind.iter().map(|&b| Node::Def(b)).collect();
+                let mut caught: Vec<Node> = bind.iter().map(|&b| self.def(b, false)).collect();
                 caught.push(match &**handler {
                     HHandler::Value(h) => self.expr(h),
                     HHandler::Jump(s) => self.stmt(s),

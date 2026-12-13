@@ -9,8 +9,9 @@
   counts, before its code. O1 implemented 2026-12-13, experimental (see
   "O1 as implemented"). O2 accepted 2026-12-13, as amended after
   review (see "O2 as accepted"), and implemented the same day (see "O2
-  as implemented"). O3 proposed 2026-12-13 (see "O3 as proposed"), not
-  yet accepted.
+  as implemented"). O3 accepted 2026-12-13, as amended after review
+  (see "O3 as accepted"), and implemented the same day (see "O3 as
+  implemented").
 - **Date:** 2026-12-13
 - **Builds on:** ADRs 0035–0037 (ownership in research continuations:
   final reads, live bits, borrowed inputs and owned results), ADR 0008
@@ -634,10 +635,17 @@ Implemented 2026-12-13, as an optimization behind
   runtime extraction into one cache (passes 12 of 12 alone; left to its
   own fix).
 
-## O3 as proposed
+## O3 as accepted
 
-Proposed 2026-12-13, not yet accepted. O2's exit checks are met (see
-"O2 as implemented").
+Proposed 2026-12-13 and accepted the same day after review, with the
+amendments below: a move is the transfer of an exact reference into a
+destination that already consumes one, not just a last use; NULL is a
+moved-from state only for types whose release accepts it; calls stay
+borrowed; and debug builds check every read of a moved binding. O2's
+exit checks are met (see "O2 as implemented"). RI1 and O4 wait until
+O3's exit checks are met. O3 is automatic. Fastc source gains no move
+syntax and no move semantics: a program means what it meant, and only
+its counts change.
 
 ### What RI0 and `explain resources` show
 
@@ -670,62 +678,122 @@ Proposed 2026-12-13, not yet accepted. O2's exit checks are met (see
 
 ### Decision
 
-1. **A move at the last use.** Where the canonical lowering retains a
-   local it owns, to store, return, assign or pass the reference, and
-   that use is the binding's last on every path from it (`Use.last`,
-   path-sensitive, with loops and redefinitions), the reference is
-   moved instead. No retain, and the source is cleared (`xs = NULL`).
-   Its release at the end of its scope is then a no-op, on every path,
-   so paths that didn't move still release it. No code differs by path.
-   The forms: `let` and assignment to another binding, a field of a
-   record, tuple or sum being built, an array element (`push`,
-   `append` and literals), a map key or value, `return`, `fail` and
-   raising, an argument to a parameter that keeps or returns it, and a
-   capture.
-2. **Map keys consumed.** `fc_map_set` gains an entry that owns its key:
-   a new key is stored without a retain, and an existing one is
-   released. The emitter uses it for a temporary key and for a key
-   moved by item 1.
-3. **Exclusions, which keep the canonical lowering:**
-   - parameters: the caller owns the reference;
-   - types that can hold a handle, directly, in an aggregate or in a
-     capture. A move can change when its destructor runs (section 5):
-     a receiver that dies sooner closes it sooner;
-   - a binding with more than one occurrence in the statement. The
-     order the C evaluates a statement's occurrences in isn't yet an
-     identity (section 9), so "last" can't be decided between them.
-     `k7_wordcount`'s `counts[w] = (counts.get(w) catch 0) + 1` is
-     such a statement, so its keys stay retained;
-   - functions without complete facts, and the continuation emitter.
-4. **Meaning, failure and destruction order.** A move transfers the
-   count. It neither adds nor drops one, so storage is freed when its
-   last holder releases it, never while it can be used. Plain memory
-   may be freed earlier than before: canonically, at the later of the
-   receiver's release and the end of the source's scope; with a move,
-   at the receiver's. Section 5 allows that. A statement that fails
-   after its move leaves the moved reference in a temporary the failure
-   path releases, and the source cleared. No leak, no double release.
-5. **Verification (section 7).** In a `--debug` build, each binding
-   with a move gets a flag the move sets. Every read of the binding in
-   the function checks it first and panics with "ownership fact
-   violated (compiler bug): `xs` read after it was moved". The leak
-   tracker checks the one release. With research controls,
-   `FASTC_OWNERSHIP_MOVE=all` moves at every retain of an owned local,
-   proven or not. It is for the sabotage tests only, which expect that
-   panic.
-6. **Switch, and the restricted transfer retired.**
+1. **What a move is.** The emitter already has one place where a
+   destination takes ownership of a count: `take`. A temporary is
+   handed over as is, and a borrowed value, such as a local, is
+   retained. Every store, `let`, assignment, return, `fail`, record,
+   tuple and sum field, array element and map key or value goes
+   through it, and nothing else does. A move changes one thing: where
+   `take` would retain an owned local, it moves it. The C expression
+   `fc_arr_retain(xs_0)` becomes `FC_MOVE(xs_0)`, which yields the
+   pointer and clears the variable. It is evaluated at exactly the
+   point the retain was. So evaluation order, partial construction and
+   failure paths are as before. Where the canonical lowering would
+   have held a retained count, on every path, success or failure, the
+   moved count is held instead, and the source's release at the end of
+   its scope sees NULL and does nothing. A path that never reaches the
+   move releases the source as before.
+2. **What has to be proved.** The facts mark a use site as a move only
+   when all of these hold, and the emitter moves only at sites the
+   facts mark:
+   - it is the binding's last use on every path from it (`Use.last`:
+     path-sensitive, through loops and redefinitions, `fail` and `?`);
+   - it is the binding's only occurrence in its statement. The order
+     the C evaluates a statement's occurrences in isn't an identity yet
+     (section 9);
+   - the binding is a local, not a parameter: it owns the reference it
+     holds. Every definition of it is a `let` or an assignment, each of
+     which stores a counted reference;
+   - its type is a string, or an array or map whose elements and keys
+     are, recursively, only scalars, strings, arrays and maps. These are
+     the types whose value is one counted pointer, whose release accepts
+     NULL, and whose freeing nobody can observe (section 5): no handle,
+     and no record, sum, optional, tuple or function value that might
+     hold one. Records, tuples, sums and optionals are stored by
+     value in C, so NULL isn't a moved-from state for them. They are
+     left for a later revision with a moved-from state of their own;
+   - nothing holds an uncounted reference into the binding's storage
+     that a move could outlive. A move never frees storage early
+     relative to the destination, but it can free it before the
+     source's scope would have ended. So the binding isn't moved at all
+     if a loop iterates it (an O2 borrow or a snapshot, and the
+     elements the loop variable borrows), if an `if let`, `match` or
+     `catch` binds into it, or if a read-only string view is taken of
+     it. A use inside a loop is moved only when the binding is defined
+     in that same loop body, so no loop over it can be active;
+   - the function's facts are complete, and the use site is one the
+     facts were computed for. The emitter looks the site up by the
+     address of its `HExpr` in the same program the facts describe.
+   Anything missing or uncertain keeps the retain.
+3. **Copy-on-write stays correct.** A move transfers a count: the total
+   doesn't change at the move, and a later release of the source is
+   removed. So a count of one after a move means one owner, as it does
+   elsewhere. The exceptions are the uncounted references that make
+   copy-on-write unsafe: an O2 borrow, a loop's element, a pattern
+   binding, a view. Item 2 excludes every binding that has one. The
+   debug registry of O2 still panics on any in-place change of a
+   borrowed array.
+4. **Calls stay borrowed.** An argument to a function is never taken.
+   The callee borrows it and retains it if it keeps it, whatever its
+   summary says. So O3 doesn't move into arguments, and "a parameter
+   that keeps or returns it" is dropped from the forms. Built-ins that
+   own their operand already take it, and are moved into like any other
+   take. The owned-parameter convention stays undecided (see "Not in
+   O3").
+5. **Map keys.** `fc_map_set_owned_key(slot, &key, &value)` owns both
+   its key and its value. It differs from `fc_map_set`, which borrows
+   the key, in one way. A new key is stored without a retain. An
+   existing key's entry keeps its stored key, its old value is
+   released and replaced, and the key passed in is released. The map
+   is made unique first (`fc_map_unique`), so a shared map is cloned,
+   its own keys retained, before the key arrives. Growth moves entries
+   bytewise and changes no count. A failed allocation panics, as
+   in `fc_map_set`, and the process ends: there's no failure path to
+   account for. Each transferred reference is thus stored once or
+   released once. The emitter uses it when the key is a temporary,
+   which it takes from its statement's frame, or a moved binding. A
+   key and value that are the same binding are two occurrences, so
+   neither moves.
+6. **Destruction, evaluation and failure order.** Values that can hold
+   a handle aren't moved (item 2), so every destructor runs where it
+   ran. Plain memory may be freed earlier, when the destination
+   releases it rather than when the source's scope ends, which section
+   5 allows. Evaluation and failure order are unchanged (item 1).
+7. **Debug verification.** In a `--debug` build, each binding with a
+   move site has a flag. The move sets it, and every `let` or
+   assignment to the binding clears it, including each pass through a
+   loop body that defines it again. Every read of the binding through
+   an expression or a place checks the flag first and panics with
+   "ownership fact violated (compiler bug): `xs` read after it was
+   moved". This happens before the cleared pointer is used. Cleanup
+   needs no flag: the release sees NULL. The leak tracker checks the
+   one release. With research controls, `FASTC_OWNERSHIP_MOVE=all`
+   moves at every take of an owned local of an eligible type, proven or
+   not. It is for the sabotage tests only.
+8. **One analysis.** The move facts are part of the ownership facts:
+   `FnFacts.moves`, one per last-use candidate of an owned local, with
+   its use site (statement, occurrence, line, address) and either
+   proven or the reason it's rejected. The emitter reads them and
+   computes nothing about ownership itself.
+9. **Switch, and the restricted transfer retired.**
    `FASTC_OWNERSHIP_MOVE`: on by default, off in the canonical profile.
    `FASTC_OWNERSHIP_TRANSFER`, its lowering, `storage_verify.rs`'s
    return proof and their tests are removed. Its case is a move under
-   item 1. Its integration test runs under the new switch.
-   `optimization-inventory.md` drops its row. The research notes that
-   describe it are labelled historical.
-7. **`explain resources`** reports each move (`move`, "last use of
-   `xs`"). With the switch off, a retain O3 would remove stays marked
-   `[removable: O3]`, now by `Use.last` rather than O1's narrower test,
-   so the two always agree. The agent quickstart and an example show a
-   local returned, built into a record in a loop and used as a map key,
-   with the report on and off.
+   item 2. Its integration test runs under the new switch.
+   `optimization-inventory.md` drops its row and adds the new one. The
+   research notes that describe it are labelled historical. The
+   canonical profile is the baseline: it had the old transfer off, so
+   its C is unchanged, and RI0 compares O3 against it.
+10. **`explain resources` reports decisions, not candidates.** Each
+    move is an operation (`move`, "last use of `xs`"). A retain at a
+    last use that the facts rejected gives the reason ("not moved:
+    `xs` is iterated by the loop at line 4"). With the switch off, a
+    retain at a proven site is marked `[removable: O3]`. Both come from
+    the same fact the emitter uses, so the report and the lowering
+    can't disagree. `--facts` lists every candidate as proven or
+    rejected. The agent quickstart and `fastc examples` show a local
+    returned, built into records in a loop and used as a map key, with
+    the report on and off, and say that O3 adds no move semantics.
 
 ### Not in O3
 
@@ -744,28 +812,233 @@ Proposed 2026-12-13, not yet accepted. O2's exit checks are met (see
 
 - `ys = xs` at its last use moves (the slice's row in section 11).
   `FASTC_OWNERSHIP_TRANSFER` and its lowering are gone.
-- RI0: `map_field` 50,001 retains to 1. New workloads, with their
-  counts written before the run: `return_local` (a function returning a
-  local array) and `record_build` (a loop storing a local string in a
-  record), each 100,000 retains to 0. No workload's counts or peak live
-  bytes rise (section 8). Instructions, cycles and time are recorded
-  with the switch on and off, under GCC and Clang.
+- RI0, counts written before the run: `map_field` 50,001 retains to 1;
+  new workloads `return_local` (a function building and returning a
+  local array, called 100,000 times) and `record_build` (a loop storing
+  a local string in a record, 100,000 times), each 100,000 retains to
+  at most 1. No workload's allocations, retains, releases, clones or
+  peak live bytes rise against canonical (section 8). Instructions,
+  cycles, elapsed time and binary size are recorded with the switch on
+  and off, under GCC and Clang.
 - Engagement and rejection fixtures, expectations by hand: moves for
-  each form in item 1, the loop-body binding among them; none for a
-  parameter, a handle or a record holding one, a binding used again on
-  some path, a use inside a loop of a binding defined outside it, or two
-  occurrences in one statement.
-- Behaviour: a golden program with moves on paths that fail (`?`,
-  `fail`, `catch`), `break` and `continue`, a move on one branch and
-  not the other, and managed elements prints the same in debug and
-  release builds, under the sanitizers and the leak tracker, with the
-  switch on and off.
-- Sabotage: with `FASTC_OWNERSHIP_MOVE=all`, a debug build of a program
-  that reads a binding after the use `all` moved panics with the
-  message, before any read through the cleared reference.
+  `let`, assignment, return, record fields, array elements, map keys
+  and values, a binding defined in a loop body, a conditional move and
+  self-assignment. No move for a parameter, an array of handles, a
+  binding used again on some path, a loop-carried binding, a binding a
+  loop iterates (O2 active or not) or a pattern binds into, two
+  occurrences in one statement, a record, or a recursive function's
+  parameter.
+- Behaviour: a golden program with moves on failing paths (`?`, `fail`,
+  `catch`, a record whose later field fails), `break` and `continue`,
+  a move on one branch only, reinitialization after a move, nested
+  arrays, duplicate map keys and recursion prints the same in debug
+  and release builds, under the sanitizers and the leak tracker, with
+  the switch on and off.
+- Sabotage: with `FASTC_OWNERSHIP_MOVE=all`, a debug build of a
+  program reading a binding after the use `all` moved panics with the
+  message, before any read through the cleared pointer.
 - With the switch off, generated C is byte-identical to before O3,
   except where `FASTC_OWNERSHIP_TRANSFER`'s case applied.
 - GCC and Clang, the sanitizers, the golden tests and the full gate.
+
+## O3 as implemented
+
+Implemented 2026-12-13, as an optimization behind
+`FASTC_OWNERSHIP_MOVE` (on by default, off in the canonical profile,
+`0` to switch off). `FASTC_OWNERSHIP_TRANSFER`, `emit_with_storage`
+and `storage_verify.rs` are removed.
+
+- **Facts.** `ownership::moves` adds a `MoveFact` per last use of a
+  local whose type needs dropping: its local, statement, occurrence,
+  line, the address of the `HExpr` read, and `rejected`, `None` when
+  proven or the reason (`NoMove::Parameter`, `Type`, `Definition`,
+  `Iterated(line)`, `Bound(line)`, `Occurrences`, `Loop`). Lowering
+  records each use's address and innermost loop, and each definition's
+  loop and whether it is a `let` or assignment. A `for` variable, a
+  compound assignment and a binding made by `if let`, `match`, `catch`,
+  a lambda or an inlined call are not, so a binding with any of them
+  isn't moved.
+- **Emitter.** One `Proofs` value, computed from the facts once per
+  emission for single and partitioned output, holds O2's loop addresses
+  and O3's move addresses, with the locals that have a proven move per
+  function. `FactUse { Off, Proven, Unproven }` replaces O2's
+  `Borrowing` and serves both switches. A read of a local whose address
+  is proven is noted by its C text, and `take` consumes the note: where
+  it would retain, it moves. A note no `take` consumes is dropped at
+  the next statement, so a missed note keeps the retain and never adds
+  a move. `m[k] = v` with a managed key, when moves are on, evaluates
+  the key; a temporary or moved key is held in the statement's frame,
+  so a failure before the map has it releases it, then goes to
+  `fc_map_set_owned_key` and leaves the frame. A borrowed key goes to
+  `fc_map_set` as before. Reads through expressions and places are
+  wrapped in `FC_LIVE` for locals with a flag. So are the reads the
+  loop optimizations make outside expressions: a hoisted
+  `fc_arr_unique`, the bounds and reserve guards, direct pushes,
+  `fc_arr_append_false`, the symbolic histogram, a `match` or `if let`
+  scrutinee used in place, and `fc_map_accumulate_int`'s map and key.
+  Captures are fields built by expressions, and `fail` values and
+  aggregate parts are expressions, so they are checked as reads.
+  Releases need no check: NULL is the moved-from state they expect. A
+  `let` or assignment clears the flag after storing, so a binding is
+  readable again once it has a new value. Compound assignment applies
+  only to scalars, which never move.
+- **Runtime.** `fc_str_moved`, `fc_arr_moved` and `fc_map_moved` yield
+  the pointer and clear the variable. `FC_MOVE` and `FC_LIVE` are those
+  alone in release builds; in debug builds they set and check the flag
+  and call `fc_moved_violated`. `fc_map_set_owned_key` shares
+  `fc_map_set`'s body with a flag. When the key is already present, it
+  releases the key handed over, directly for a string key (see
+  measurements). RI0's counters keep release attempts and reference
+  releases apart: `releases` counts references released, and the new
+  `null_releases` counts releases of NULL, such as a moved local's at
+  the end of its scope. Their sum is what `releases` counted before.
+  The canonical profile's `null_releases` is 0 for every workload, and
+  its counts are unchanged against the 2026-12-13 baseline, so the two
+  compare directly.
+- **`explain resources`.** It reports a `move` operation ("hands over
+  `xs` at its last use: no count changes"), a retain at a rejected
+  last use with the reason ("not moved: the loop at line 68 iterates
+  `vs`"), and the release at the end of a moved binding's scope
+  ("nothing to release on paths that moved it (line 20)"). With the
+  switch off, a retain at a proven site is `[removable: O3]` ("O3 is
+  switched off"). `--facts` lists every candidate as proven or not
+  moved, with the reason. The totals line counts moves. JSON keeps
+  schema `fastc.resources.v1` and adds the operation kind `move`.
+
+Deviations from "O3 as accepted":
+
+- **String views aren't a separate rejection.** The only read-only
+  string views are classifier slices (`fc_str_slice_view`). One lives
+  inside the statement that makes it, and is made from an occurrence
+  passed to a call, which is never taken. Any other occurrence of the
+  source in that statement rejects the move (`Occurrences`). So a view
+  can't coexist with a move of its source. Array and string slices
+  (`fc_arr_slice`, `fc_str_slice`) hold a count of their own.
+- **Flags.** A debug flag is declared for each local with a proven
+  fact, including those whose proven use isn't a take, such as
+  `xs.count()`. It costs nothing in release builds.
+- **Fact order.** Lowering visits a place assignment's value before
+  its key and indices, while the C evaluates the key and indices first.
+  This can't produce a wrong last use. Every use directly in the
+  statement has the statement's id, so a binding in both the key and
+  the value is two occurrences, and neither moves. A binding in only
+  one of them gets the same verdict in either order. The only
+  statements an expression can hold are a `match` arm's block, which
+  produces no value (the checker refuses one as a key or value), and a
+  `catch` handler that jumps (`fail`, `return`, `break`, `continue`),
+  which leaves the statement, so nothing after it in the expression
+  runs on that path. Lambda bodies count as loops, so a binding from
+  outside isn't moved in one. `tests/golden/moves.fc`'s `keyed` moves
+  `y` in a key's `fail` handler while the value reads `y`. The facts
+  mark only the handler's use as last, and the program prints the
+  same in every mode.
+- **The canonical profile also turns off O2 and string matching.** The
+  test of the switch checks that canonical C has no move, rather than
+  comparing it with C where only moves are switched off.
+
+Validation, 2026-12-13:
+
+- **Fixtures, expectations by hand.** `tests/ownership/moves.fc`:
+  - Moves: a return, `let`, assignment, self-assignment, a move in one
+    branch, a record field, an array element, a map key and value, and
+    a binding defined in a loop body.
+  - Not moved: a parameter (including a recursive function's), a
+    record, an array of handles, a loop-carried binding, a binding a
+    loop iterates (O2 borrowing and with a snapshot), one a `match`
+    binds into, and two occurrences in one statement.
+  - A binding used again on another path: its earlier use isn't a
+    candidate.
+
+  The facts of the other twelve fixtures gained their last-use lines;
+  those matched on the first run. In `moves.facts` four binding lines,
+  outside the move facts, were mispredicted and corrected after the
+  run, each for a stated reason: escapes are shared across an alias
+  class, map keys don't alias the map, an array of handles counts as
+  mutated, and lowering visits a place assignment's value before its
+  key. Every move verdict matched.
+- **Behaviour.** `tests/golden/moves.fc` prints the same with the
+  switch unset, `1` and `0`, in debug and release builds, under the
+  sanitizers and the leak tracker. It covers:
+  - a move into `fail`;
+  - a record whose later field fails after a move;
+  - `break` and `continue`;
+  - a move on one branch only;
+  - reinitialization after a move;
+  - nested arrays;
+  - duplicate map keys and values;
+  - an owned key put into a shared map;
+  - recursion;
+  - a move in a key's `fail` handler while the value reads the
+    binding.
+
+  So do the moves fixture and the retired transfer's program.
+- **Sabotage.** With `FASTC_OWNERSHIP_MOVE=all`, programs that
+  read a moved binding stop in debug builds with "`xs` read after it
+  was moved", before any sanitizer report. There are eight: the read
+  comes in the next statement, through a place, in the next pass of a
+  loop, as a key after the map took it, in a lambda, in an aggregate,
+  in a `fail` on a failure path, and in a loop's hoisted guard. The golden program stops the
+  same way at `names`; its release build crashes, as expected of an
+  unsound switch.
+- **Switch off.** The C of all 155 programs in `tests/`, `examples/`
+  and `bench/` with `FASTC_OWNERSHIP_MOVE=0` is byte-identical to that
+  of `4a17afe` with `FASTC_OWNERSHIP_TRANSFER=0`. The retired transfer
+  applied to none of them.
+- **RI0** (`bench/resources.py --counts-only`), counts predicted in
+  the workloads before the run:
+
+  | workload | retains canonical → auto | releases canonical → auto |
+  |---|---|---|
+  | `map_field` | 50,001 → 1 | 250,002 → 200,002 |
+  | `return_local` (new) | 100,000 → 0 | 200,000 → 100,000 |
+  | `record_build` (new) | 100,001 → 0 | 200,002 → 100,001 |
+
+  No workload's allocations, resizes, frees, bytes, peak live bytes,
+  retains, releases or clones rise against canonical. `errors`
+  (1,000,000, a parameter) and `k7_wordcount` (10,001, two occurrences)
+  are unchanged, as "Not in O3" says.
+- **Measurements**, switch off → on, `perf stat -r 30`, WSL2:
+
+  | workload | compiler | instructions | cycles | time (ms) | binary (bytes) |
+  |---|---|---|---|---|---|
+  | `return_local` | GCC | 67.78M → 67.48M | 12.99M → 13.79M | 2.86 → 3.02 | 22,192 → 22,192 |
+  | `return_local` | Clang | 66.41M → 66.21M | 13.50M → 13.89M | 2.90 → 2.97 | 21,656 → 21,656 |
+  | `record_build` | GCC | 93.37M → 92.37M | 21.23M → 21.18M | 7.35 → 7.18 | 30,704 → 30,704 |
+  | `record_build` | Clang | 86.83M → 85.63M | 20.71M → 20.07M | 7.03 → 6.78 | 26,072 → 26,040 |
+  | `map_field` | GCC | 196.97M → 195.26M | 52.92M → 52.85M | 12.01 → 11.96 | 43,952 → 43,960 |
+  | `map_field` | Clang | 193.78M → 191.94M | 54.36M → 54.00M | 12.34 → 12.19 | 35,128 → 35,144 |
+
+  - **`map_field`, first attempt.** Releasing a duplicate key through
+    the generic `fc_val_release` raised instructions under GCC
+    (196.97M to 197.96M). There are 150,000 writes to an existing key
+    and 50,000 new keys. The direct string release fixed it; the table
+    shows the result.
+  - **`return_local` cycles.** At default flags it takes more cycles
+    with moves, on 3 fewer instructions per call. At 1,000,000 calls
+    (`-r 15`):
+    - default flags: GCC 126.97M → 136.64M cycles (+7.6%), Clang
+      132.59M → 138.42M (+4.4%);
+    - `-falign-loops=32` alone: no change;
+    - `-falign-functions=64`: GCC 127.44M → 126.80M cycles (25.36 →
+      24.59 ms), Clang 128.98M → 126.42M (25.06 → 24.53 ms).
+
+    **This is a regression at default flags, recorded and not
+    resolved.** `return_local` is 4–8% slower in cycles and about 4%
+    in time with moves on, under both compilers. It is not shown to be
+    harmless:
+    - The evidence points to code layout. The loop differs only by
+      the folded retain and release. The extra cycles are in
+      `malloc`, `free` and `memmove`, which the change doesn't touch.
+      The runtime's functions sit 32 bytes apart between the two
+      builds, and aligning functions to 64 bytes reverses the result.
+    - It doesn't prove layout is the only cause. No global alignment
+      flag is added for this benchmark.
+    - The other two workloads are faster in time under both
+      compilers. `return_local` stays in RI0 and is remeasured with
+      each slice.
+
+O3's exit checks: met, with the `return_local` default-flags regression
+recorded above. The full gate's result is in the commit's report.
 
 ## Not decided here
 
@@ -773,7 +1046,7 @@ Proposed 2026-12-13, not yet accepted. O2's exit checks are met (see
   at its last use hands it over and the callee keeps it with no retain.
   It changes generated C signatures (not covered by any compatibility
   promise, ADR 0065). O3's revision decides against it until a workload
-  shows the case (see "O3 as proposed", "Not in O3").
+  shows the case (see "O3 as accepted", "Not in O3").
 - Facts across separately compiled modules.
 - Atomic reference counts. Counts stay non-atomic while fastc runs one
   thread per worker process. The concurrency contract decides what

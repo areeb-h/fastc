@@ -712,6 +712,10 @@ static void test_ownership_metrics(void) {
     fc_arr_release(b);
     /* The clone gave up b's share of a with fc_arr_release, then two more. */
     CHECK(fc_ownership_metrics.release_calls == 3);
+    /* A release of NULL releases no reference: it counts apart. */
+    fc_arr_release(NULL);
+    fc_str_release(NULL);
+    CHECK(fc_ownership_metrics.release_calls == 3 && fc_ownership_metrics.null_release_calls == 2);
     FcMap *m = fc_map_new(&fc_t_int, &fc_t_int);
     FcMap *n = fc_map_retain(m);
     fc_map_unique(&n);

@@ -65,7 +65,12 @@ the current head. No optimization is promoted by this document. Modules and
 self-hosting experiments may proceed independently.
 
 
-## Experimental fresh-array return transfer (2026-12-09)
+## Experimental fresh-array return transfer (2026-12-09, historical)
+
+Retired by ADR 0067 O3 (2026-12-13): `FASTC_OWNERSHIP_TRANSFER`,
+`emit_with_storage` and `storage_verify.rs` are removed, and moves at the
+last use (`FASTC_OWNERSHIP_MOVE`) cover this case. Kept as the record of
+what was measured.
 
 `FASTC_OWNERSHIP_TRANSFER=1` enables a restricted lowering; unset, empty and `0`
 keep the canonical path. Other values are errors. The emitter's existing public

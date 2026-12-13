@@ -497,13 +497,19 @@ Use `fastc symbols app.fc --json` for checked declarations, or append `--locals`
 Symbol responses now include a status and, for checked source, a revision of the exact UTF-8 bytes read. The revision uses FNV-1a 64 plus byte length, a non-cryptographic change detector only. Never use it as proof of identity or permission to apply edits. Source errors include structured diagnostics; invocation and I/O failures include error_code. Exit codes match check JSON v1.
 
 ## Resource inspection (experimental)
-Use `fastc explain resources app.fc` to list each retain, release, copy-if-shared check and new managed value in the generated C, by line, with its reason; `--json` gives schema `fastc.resources.v1`, and `--facts` the ownership facts (parameter modes, aliases, escapes, last uses, and for each `for` over an array whether it needs a snapshot and why). It explains the C `fastc build` compiles and changes nothing. `[removable: O3]` marks a retain a later slice of ADR 0067 could remove.
+Use `fastc explain resources app.fc` to list each retain, release, copy-if-shared check and new managed value in the generated C, by line, with its reason; `--json` gives schema `fastc.resources.v1`, and `--facts` the ownership facts (parameter modes, aliases, escapes, last uses, for each `for` over an array whether it needs a snapshot and why, and for each last use whether it moves and why not). It explains the C `fastc build` compiles and changes nothing.
 
 Loops (ADR 0067 O2, `fastc examples loops`):
 - A loop that only reads its array, a parameter, local or field (`for x in order.lines`), reads it in place: no retain or release. The report shows `no snapshot` and the reason.
 - A loop that changes the array it walks (push, append, pop, assignment, writing the record it comes from) walks a snapshot: it sees the array as it was when it began. So does a loop that calls C or a function that may, and a loop over a temporary.
 - Aliases share storage; changing one copies first (copy-on-write), so the other keeps its value. Writing an alias inside the loop doesn't change the array being read.
 - To compare, run the report as is and with `FASTC_OWNERSHIP_BORROW=0`, which keeps every snapshot and marks those O2 removes `[removable: O2]`. `--debug` builds check that a loop without a snapshot never sees its array freed or changed in place; a failure there is a compiler bug.
+
+Moves (ADR 0067 O3, `fastc examples moves`):
+- Write ordinary code; there is no move syntax and no move semantics. A program means what it meant, and every binding can still be read until its last use. Only the counts change.
+- Where a local string, array or map (holding only strings, scalars, arrays and maps) is stored, returned or used as a map key for the last time (`return xs`, `out.push(Item(name: name))`, `ys = xs`, `m[key] = v`), the compiler hands its value over instead of retaining it and releasing the local later. The report shows a `move` operation (`"kind":"move"` in `--json`), and `--facts` lists each last use as `proven` or `not moved` with the reason.
+- No move for a parameter (the caller owns it; arguments to calls are always borrowed), a record, tuple, sum, optional or anything holding a handle, a binding a loop iterates or a pattern binds into, a binding used twice in the statement, or a use inside a loop the binding isn't defined in. The report gives the reason on the retain (`not moved: …`).
+- To compare, run the report as is and with `FASTC_OWNERSHIP_MOVE=0`, which keeps every retain and marks those O3 removes `[removable: O3]`. `--debug` builds check every read of a binding that may be moved; a failure there is a compiler bug.
 
 ## Built-in API discovery (experimental)
 Use `fastc docs map --json` for method names and `fastc docs map --json --signatures` for concrete signatures on a `{str: int}` map. The latter derives types from the checker's shared map signature resolver and has checker regression fixtures. Other receivers have partial signature coverage.
@@ -533,5 +539,5 @@ as version-dependent; proposed ADR syntax is not an available API.
 Check each edited entry point with `fastc check FILE --json-v1` before running
 its tests. Do not fetch dependencies or execute side-effecting programs without
 permission. For memory-sensitive code compare resource reports with canonical
-lowering; O2 removes proven-safe array snapshots, not arbitrary allocations.
+lowering; O2 removes proven-safe array snapshots and O3 proven-safe retains at a last use, not arbitrary allocations.
 Explicit borrow annotations, regions and manual blocks remain future work.

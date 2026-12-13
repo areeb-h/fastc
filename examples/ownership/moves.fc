@@ -1,0 +1,49 @@
+# Moves at the last use (ADR 0067, O3). Write ordinary code: where a
+# local is stored, returned or used as a map key for the last time, the
+# compiler hands over its value instead of sharing it and releasing the
+# local later. Nothing in the language changes, only the counts. See
+# each move with `fastc explain resources moves.fc`.
+type Item(name: str, qty: int)
+
+# `xs` is returned at its last use: the caller gets it without a retain.
+fn sizes(n: int) -> [int] {
+    mut xs: [int] = []
+    for i in 0..n {
+        xs.push(i * 10)
+    }
+    return xs
+}
+
+# Each `name` is new in each pass and stored once: moved into its record.
+fn items(n: int) -> [Item] {
+    mut out: [Item] = []
+    for i in 0..n {
+        name = "item{i}"
+        out.push(Item(name: name, qty: i))
+    }
+    return out
+}
+
+# A key used for the last time goes into the map without a retain; a
+# key already present keeps its entry and the new value replaces the old.
+fn tally(words: [str]) -> {str: int} {
+    mut counts: {str: int} = {}
+    for w in words {
+        key = w.lower()
+        counts[key] = w.count()
+    }
+    return counts
+}
+
+fn main() {
+    print(sizes(3))
+    for item in items(2) {
+        print(item.name, item.qty)
+    }
+    t = tally(["a", "B", "b"])
+    print(t.count(), t["b"])
+    # `kept` is used again, so storing it shares it: no move.
+    kept = "shared".repeat(1)
+    both = [kept]
+    print(both, kept)
+}

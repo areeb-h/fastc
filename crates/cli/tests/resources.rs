@@ -38,8 +38,8 @@ fn counter(stderr: &str, key: &str) -> u64 {
     line[at..].split([',', '}']).next().unwrap().parse().unwrap()
 }
 
-const KEYS: [&str; 9] = ["allocations", "resizes", "frees", "bytes_allocated", "peak_live_bytes",
-                         "retains", "releases", "array_clones", "map_clones"];
+const KEYS: [&str; 10] = ["allocations", "resizes", "frees", "bytes_allocated", "peak_live_bytes",
+                          "retains", "releases", "null_releases", "array_clones", "map_clones"];
 
 /// A program that only prints reports every counter as zero, and a
 /// build without the define reports nothing.
@@ -117,4 +117,17 @@ fn loops_over_parameters_take_no_reference() {
     assert_eq!(out, "36500000\n");
     assert_eq!(counter(&err, "retains"), 0, "{err}");
     assert_eq!(counter(&err, "releases"), 1, "{err}");
+}
+
+/// ADR 0067 O3: a returned local is moved, so a hundred thousand calls
+/// retain nothing. Its release at the end of `make` sees NULL, which
+/// releases no reference and counts apart.
+#[test]
+fn a_returned_local_is_moved_not_retained() {
+    let d = dir();
+    let (out, err) = run(&d, "return_local", include_str!("../../../bench/resources/return_local.fc"), true);
+    assert_eq!(out, "100000\n");
+    assert_eq!(counter(&err, "retains"), 0, "{err}");
+    assert_eq!(counter(&err, "releases"), 100000, "{err}");
+    assert_eq!(counter(&err, "null_releases"), 100000, "{err}");
 }

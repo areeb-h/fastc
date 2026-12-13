@@ -14,8 +14,10 @@ mod flow;
 mod live;
 mod loops;
 mod lower;
+mod moves;
 
 pub use loops::{root_binding, Keep, LoopFact};
+pub use moves::{movable_type, MoveFact, NoMove};
 
 pub mod dump;
 
@@ -71,6 +73,12 @@ pub struct Use {
     /// No later use follows on any path.
     pub last: bool,
     pub in_loop: bool,
+    /// The innermost loop around the use, numbered in pre-order; a lambda
+    /// the callee may run many times counts as one.
+    pub loop_id: Option<usize>,
+    /// The address of the `HExpr` read, for a use that is a local read as
+    /// an expression; 0 for a place, a compound assignment or a capture.
+    pub address: usize,
 }
 
 /// How a value may outlive its function.
@@ -122,6 +130,8 @@ pub struct FnFacts {
     pub bindings: Vec<Binding>,
     /// Each `for` over an array, in program order.
     pub loops: Vec<LoopFact>,
+    /// Each last use of an owned value, proven a move or not, in use order.
+    pub moves: Vec<MoveFact>,
 }
 
 /// One entry per `HProgram::fns`; `None` for generic templates, which are
@@ -186,6 +196,7 @@ pub fn analyze_with(prog: &HProgram, budget: &Budget) -> Facts {
                     uses: Vec::new(),
                     bindings: Vec::new(),
                     loops: Vec::new(),
+                    moves: Vec::new(),
                 });
             }
         }
@@ -212,6 +223,7 @@ fn function(prog: &HProgram, f: &HFn, summaries: &Summaries, budget: &Budget) ->
     }
     let mut uses = lower.uses;
     let array_loops = lower.array_loops;
+    let definitions = lower.definitions;
     // A lambda's own locals stay in the table after defunctionalization
     // moves its body out; only parameters and locals the body writes are
     // this function's.
@@ -265,7 +277,8 @@ fn function(prog: &HProgram, f: &HFn, summaries: &Summaries, budget: &Budget) ->
     }
     let params = f.params.iter().map(|p| params.iter().find(|(id, _)| id == p).map(|(_, s)| *s).unwrap_or_default()).collect();
     let loops = array_loops.into_iter().map(|(stmt, s)| loops::fact(prog, &summaries.invalidates, stmt, s)).collect();
-    Ok(FnFacts { analysis: Analysis::Complete, invalidates, params, uses, bindings, loops })
+    let moves = moves::facts(f, &uses, &definitions);
+    Ok(FnFacts { analysis: Analysis::Complete, invalidates, params, uses, bindings, loops, moves })
 }
 
 /// The flow nodes and sinks reachable from `start` along value edges.

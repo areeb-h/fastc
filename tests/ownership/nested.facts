@@ -2,3 +2,6 @@ fn main
   xs: owned; aliases o, ys; uses 7, 9 last
   o: owned; aliases xs, ys; uses 8, 9 last
   ys: owned; aliases xs, o; uses 9 last
+  last use line 9 of ys: proven, `ys` isn't used again
+  last use line 9 of xs: proven, `xs` isn't used again
+  last use line 9 of o: not moved, `o` isn't a string, array or map of plain values

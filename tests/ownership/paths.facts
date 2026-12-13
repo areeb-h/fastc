@@ -2,3 +2,6 @@ fn main
   xs: owned; aliases keep, v; mutated; uses 10, 13, 14, 15 last
   keep: owned; aliases xs, v; mutated; uses 15 last
   v: owned; aliases xs, keep; mutated; uses 15 last
+  last use line 15 of keep: proven, `keep` isn't used again
+  last use line 15 of v: proven, `v` isn't used again
+  last use line 15 of xs: proven, `xs` isn't used again

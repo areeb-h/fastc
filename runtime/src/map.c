@@ -274,8 +274,9 @@ void *fc_map_at(FcMap **slot, const void *key, const char *f, int l) {
     return (void *)fc_map_find(*slot, key);
 }
 
-/* Insert a key already known absent; re-probe only after layout changes. */
-static void insert_absent(FcMap *m, const void *key, const void *owned_value, u64 h, usize at, const char *f, int l) {
+/* Insert a key already known absent; re-probe only after layout changes.
+ * The map takes a count of the key, unless the caller hands it one. */
+static void insert_absent(FcMap *m, const void *key, bool owned_key, const void *owned_value, u64 h, usize at, const char *f, int l) {
     if (!m->nidx && m->len == TINY_LIMIT) {
         /* Promote before inserting. Rebuild hashes for every live entry.
          * The explicit promotion flag forces index allocation. */
@@ -295,14 +296,14 @@ static void insert_absent(FcMap *m, const void *key, const void *owned_value, u6
     char *e = entry(m, m->used);
     *(u64 *)e = h;
     memcpy(e + 8, key, m->ksize);
-    if (m->kdrop) fc_val_retain(m->kt, e + 8);
+    if (m->kdrop && !owned_key) fc_val_retain(m->kt, e + 8);
     memcpy(e + m->voff, owned_value, m->vsize);
     if (m->nidx) m->index[at] = (uint32_t)(m->used + 1);
     m->used++;
     m->len++;
 }
 
-void fc_map_set(FcMap **slot, const void *key, const void *owned_value, const char *f, int l) {
+static void set(FcMap **slot, const void *key, bool owned_key, const void *owned_value, const char *f, int l) {
     fc_map_unique(slot);
     FcMap *m = *slot;
     u64 h = m->nidx ? hash_key(m->kt, key) : 0;
@@ -312,9 +313,21 @@ void fc_map_set(FcMap **slot, const void *key, const void *owned_value, const ch
         char *v = entry(m, i) + m->voff;
         if (m->vdrop) fc_val_release(m->vt, v);
         memcpy(v, owned_value, m->vsize);
+        /* The entry keeps the key it has; the one handed over is dropped.
+         * Keys are nearly always strings: release those without dispatch. */
+        if (owned_key && m->kt->kind == FC_T_STR) fc_str_release(*(FcStr *const *)key);
+        else if (owned_key && m->kdrop) fc_val_release(m->kt, key);
         return;
     }
-    insert_absent(m, key, owned_value, h, at, f, l);
+    insert_absent(m, key, owned_key, owned_value, h, at, f, l);
+}
+
+void fc_map_set(FcMap **slot, const void *key, const void *owned_value, const char *f, int l) {
+    set(slot, key, false, owned_value, f, l);
+}
+
+void fc_map_set_owned_key(FcMap **slot, const void *owned_key, const void *owned_value, const char *f, int l) {
+    set(slot, owned_key, true, owned_value, f, l);
 }
 
 /* Checked accumulation for maps with int values. Shared maps use the
@@ -335,7 +348,7 @@ void fc_map_accumulate_int(FcMap **slot, const void *key, i64 fallback, i64 delt
         *v = fc_add(*v, delta, f, l);
     } else {
         i64 value = fc_add(fallback, delta, f, l);
-        insert_absent(m, key, &value, h, at, f, l);
+        insert_absent(m, key, false, &value, h, at, f, l);
     }
 }
 

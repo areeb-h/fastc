@@ -16,6 +16,7 @@ fn embedded_examples_execute() {
         ("word-frequency", "code 2\nfast 2\nsafe 1\n"),
         ("ownership", "1 2\n"),
         ("loops", "35 4 3\n[5, 10, 20, 10, 20, 40]\n"),
+        ("moves", "[0, 10, 20]\nitem0 0\nitem1 1\n2 1\n[\"shared\"] shared\n"),
         ("validation", "42\n-1\n"),
         ("tests", "1250\n"),
         ("request-line", "GET /health\n"),

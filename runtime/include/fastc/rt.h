@@ -136,7 +136,9 @@ int  fc_rt_finish(int code); /* debug: any leak exits 70 */
 #endif
 #ifdef FC_OWNERSHIP_METRICS
 typedef struct {
-    u64 retain_calls, release_calls, array_clones, map_clones;
+    /* Releases count references released; a release of NULL, such as a
+     * local's after it was moved (ADR 0067, O3), counts as a null release. */
+    u64 retain_calls, release_calls, null_release_calls, array_clones, map_clones;
 } FcOwnershipMetrics;
 extern FcOwnershipMetrics fc_ownership_metrics;
 #define FC_OWN_COUNT(field) do { if (fc_ownership_metrics.field != UINT64_MAX) fc_ownership_metrics.field++; } while (0)
@@ -392,8 +394,9 @@ static inline FcHandle *fc_handle_retain(FcHandle *h) {
     return h;
 }
 static inline void fc_handle_release(FcHandle *h) {
+    if (!h) { FC_OWN_COUNT(null_release_calls); return; }
     FC_OWN_COUNT(release_calls);
-    if (h && --h->h.rc == 0) fc_handle_free(h);
+    if (--h->h.rc == 0) fc_handle_free(h);
 }
 
 /* A string borrowed for a C call: NUL-terminated,
@@ -446,8 +449,9 @@ static inline FcStr *fc_str_retain(FcStr *s) {
     return s;
 }
 static inline void fc_str_release(FcStr *s) {
+    if (!s) { FC_OWN_COUNT(null_release_calls); return; }
     FC_OWN_COUNT(release_calls);
-    if (s && s->h.rc > 0 && --s->h.rc == 0) fc_str_free(s);
+    if (s->h.rc > 0 && --s->h.rc == 0) fc_str_free(s);
 }
 
 /* ---------------------------------------------------------------- arrays */
@@ -517,8 +521,9 @@ static inline FcArr *fc_arr_retain(FcArr *a) {
     return a;
 }
 static inline void fc_arr_release(FcArr *a) {
+    if (!a) { FC_OWN_COUNT(null_release_calls); return; }
     FC_OWN_COUNT(release_calls);
-    if (a && --a->h.rc == 0) fc_arr_free(a);
+    if (--a->h.rc == 0) fc_arr_free(a);
 }
 
 /* ---------------------------------------------------------------- maps */
@@ -549,14 +554,34 @@ static inline FcMap *fc_map_retain(FcMap *m) {
     return m;
 }
 static inline void fc_map_release(FcMap *m) {
+    if (!m) { FC_OWN_COUNT(null_release_calls); return; }
     FC_OWN_COUNT(release_calls);
-    if (m && --m->h.rc == 0) fc_map_free(m);
+    if (--m->h.rc == 0) fc_map_free(m);
 }
+
+/* Moves (ADR 0067, O3): a local's count goes to its destination and the
+ * local is cleared, so its release at the end of its scope does nothing.
+ * Debug builds flag each moved local and check the flag on every read. */
+static inline FcStr *fc_str_moved(FcStr **v) { FcStr *p = *v; *v = NULL; return p; }
+static inline FcArr *fc_arr_moved(FcArr **v) { FcArr *p = *v; *v = NULL; return p; }
+static inline FcMap *fc_map_moved(FcMap **v) { FcMap *p = *v; *v = NULL; return p; }
+#ifdef FC_DEBUG
+__attribute__((noreturn, cold)) void fc_moved_violated(const char *name);
+#define FC_LIVE(var, moved, name) (*((moved) ? (fc_moved_violated(name), &(var)) : &(var)))
+#define FC_MOVE(take, var, moved, name) ((moved) ? (fc_moved_violated(name), take(&(var))) : ((moved) = true, take(&(var))))
+#else
+#define FC_LIVE(var, moved, name) (var)
+#define FC_MOVE(take, var, moved, name) take(&(var))
+#endif
 /* Keys are borrowed: the map retains its own copy when it inserts one. */
 const void *fc_map_find(const FcMap *m, const void *key); /* the value, or NULL */
 const void *fc_map_get_or_panic(const FcMap *m, const void *key, const char *f, int l);
 void  *fc_map_at(FcMap **slot, const void *key, const char *f, int l); /* m[k] as a place */
 void   fc_map_set(FcMap **slot, const void *key, const void *owned_value, const char *f, int l);
+/* Owns the key as well as the value (ADR 0067, O3): a new key is stored
+ * as it is; for a key already present the map keeps its own and releases
+ * the one handed over. */
+void   fc_map_set_owned_key(FcMap **slot, const void *owned_key, const void *owned_value, const char *f, int l);
 /* Only for maps whose value descriptor is int. */
 void   fc_map_accumulate_int(FcMap **slot, const void *key, i64 fallback, i64 delta, const char *f, int l);
 bool   fc_map_get(const FcMap *m, const void *key, void *out);       /* out: an owned copy */

@@ -9,7 +9,7 @@ pub(super) fn verify(rel: &str, expected: &str) {
             for flag in ["FASTC_SYMBOLIC", "FASTC_PREDICATE", "FASTC_SIMD",
                 "FASTC_SIMD_WIDE", "FASTC_SIMD_MAX", "FASTC_SIMD_MASK",
                 "FASTC_SIMD_UNROLL", "FASTC_SIMD_NARROW", "FASTC_SIMD_DIRECT_TUNE",
-                "FASTC_PIPELINE_LAYOUT", "FASTC_OWNERSHIP_TRANSFER", "FASTC_STRING_MATCH"] {
+                "FASTC_PIPELINE_LAYOUT", "FASTC_OWNERSHIP_MOVE", "FASTC_OWNERSHIP_BORROW", "FASTC_STRING_MATCH"] {
                 cmd.env_remove(flag);
             }
             let out = cmd.env("FASTC_OPT_PROFILE", profile)

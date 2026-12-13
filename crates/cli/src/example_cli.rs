@@ -5,6 +5,7 @@ const EXAMPLES: &[(&str, &str)] = &[
     ("word-frequency", include_str!("../../../examples/collections/word_frequency.fc")),
     ("ownership", include_str!("../../../examples/types/ownership.fc")),
     ("loops", include_str!("../../../examples/ownership/loops.fc")),
+    ("moves", include_str!("../../../examples/ownership/moves.fc")),
     ("validation", include_str!("../../../examples/errors/validation.fc")),
     ("tests", include_str!("../../../examples/testing/prices.fc")),
     ("request-line", include_str!("../../../examples/text/request_line.fc")),

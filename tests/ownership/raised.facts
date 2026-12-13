@@ -1,9 +1,13 @@
 fn check
   param xs: raised
   xs: param; escapes: raised as an error at line 6; uses 5, 6 last
+  last use line 6 of xs: not moved, `xs` is a parameter: the caller owns it
 fn relay
   param xs: raised
   xs: param; escapes: raised as an error at line 12; uses 12 last
+  last use line 12 of xs: not moved, `xs` is a parameter: the caller owns it
 fn main
   xs: owned; aliases e; uses 18, 19 last
   e: owned; aliases xs; uses 18 last
+  last use line 18 of e: not moved, `e` isn't a string, array or map of plain values
+  last use line 19 of xs: not moved, line 18 binds a value read from `xs`

@@ -1,0 +1,95 @@
+# Moves at the last use (ADR 0067, O3): which last uses move, and why the others don't.
+extern "stdio.h" {
+    type File = ptr FILE drop fclose
+    fn tmpfile() -> File?
+}
+type Bag(items: [int])
+
+fn make(n: int) -> [int] {
+    xs = [n, n + 1]
+    return xs
+}
+
+fn keep(xs: [int]) -> [int] {
+    return xs
+}
+
+fn depth(xs: [int], n: int) -> int {
+    if n == 0 {
+        return xs.count()
+    }
+    return depth(xs, n - 1)
+}
+
+fn bags(n: int) -> [Bag] {
+    mut out: [Bag] = []
+    for i in 0..n {
+        items = [i].repeat(2)
+        out.push(Bag(items: items))
+    }
+    return out
+}
+
+fn names(n: int) -> {str: str} {
+    mut m: {str: str} = {}
+    for i in 0..n {
+        k = "k{i % 2}"
+        v = "v{i}"
+        m[k] = v
+    }
+    same = "s".repeat(2)
+    m[same] = same
+    return m
+}
+
+fn main() {
+    a = make(1)
+    b = keep(a)
+    ys = a
+    mut zs = [9].repeat(2)
+    zs = zs
+    mut kept: [int] = []
+    if b.count() > 1 {
+        kept = b
+    } else {
+        print(b.count())
+    }
+    ws = [3].repeat(2)
+    mut other: [int] = []
+    if ys.count() > 5 {
+        other = ws
+    }
+    print(ws.count(), other.count(), kept.count(), depth(zs, 2))
+    mut acc = "a"
+    for _i in 0..3 {
+        acc = [acc, "b"].join("")
+    }
+    vs = [1, 2].repeat(2)
+    for v in vs {
+        print(v)
+    }
+    held = vs
+    tag = "t".repeat(2)
+    code = match tag {
+        "tt" => 1
+        _ => 0
+    }
+    tags = [tag]
+    w = "w".repeat(2)
+    pair = [w, w]
+    b1 = Bag(items: ys)
+    b2 = b1
+    files = [tmpfile() catch panic("no temporary file")]
+    hold = files
+    print(acc, held.count(), code, tags, pair, b2.items.count(), hold.count(), bags(2).count(), names(3).count())
+}
+
+fn tail(a: str) -> [str] {
+    b = "x".repeat(2)
+    mut grow = [1].repeat(2)
+    for g in grow {
+        grow.push(g)
+    }
+    kept = grow
+    return [b, a, "{kept.count()}"]
+}

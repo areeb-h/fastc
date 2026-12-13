@@ -114,7 +114,7 @@ impl Gen<'_> {
         if let HExprKind::Local(id) = value.kind {
             if !self.local_mut[id] {
                 self.scopes.push(Vec::new());
-                return self.names[id].clone();
+                return self.read_local(id);
             }
         }
         self.begin_frame();

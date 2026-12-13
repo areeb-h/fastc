@@ -1,12 +1,17 @@
 fn first
   param xs: read
   xs: param; uses 5, 8 last
+  last use line 8 of xs: not moved, `xs` is a parameter: the caller owns it
 fn sum_first
   param xs: read
   param ys: read
   xs: param; uses 12 last
   ys: param; uses 13 last
+  last use line 12 of xs: not moved, `xs` is a parameter: the caller owns it
+  last use line 13 of ys: not moved, `ys` is a parameter: the caller owns it
 fn main
   xs: owned; uses 20, 21 last
   ys: owned; uses 20 last
   _: owned; unused
+  last use line 20 of ys: not moved, line 20 binds a value read from `ys`
+  last use line 21 of xs: not moved, line 20 binds a value read from `xs`

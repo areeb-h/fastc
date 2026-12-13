@@ -2,10 +2,15 @@ fn total
   param xs: read
   xs: param; uses 6 last
   loop line 6 over xs: no snapshot needed, nothing in the loop writes `xs`
+  last use line 6 of xs: not moved, `xs` is a parameter: the caller owns it
 fn wrap
   param xs: returned
   xs: param; escapes: returned at line 13; uses 13 last
+  last use line 13 of xs: not moved, `xs` is a parameter: the caller owns it
 fn main
   xs: owned; aliases b, ys; uses 18, 19, 20 last
   b: owned; aliases xs, ys; uses 21 last
   ys: owned; aliases xs, b; uses 21 last
+  last use line 20 of xs: proven, `xs` isn't used again
+  last use line 21 of b: not moved, `b` isn't a string, array or map of plain values
+  last use line 21 of ys: proven, `ys` isn't used again

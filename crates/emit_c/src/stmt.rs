@@ -4,11 +4,13 @@ use super::*;
 
 impl Gen<'_> {
     pub(crate) fn function(&mut self, f: &HFn) {
-        self.return_transfer = if self.ownership_transfer {
-            storage_verify::fresh_array_return(f)
-        } else {
-            None
+        self.moved = match self.ownership_move {
+            FactUse::Off => HashSet::new(),
+            FactUse::Proven => self.proofs.moved_locals.get(&(f as *const HFn as usize)).into_iter().flatten().copied().collect(),
+            FactUse::Unproven => (0..f.locals.len())
+                .filter(|&l| !f.params.contains(&l) && fastc_check::ownership::movable_type(&f.locals[l].ty)).collect(),
         };
+        self.pending_moves.clear();
         self.names = (0..f.locals.len()).map(|i| local_name(f, i)).collect();
         self.local_tys = f.locals.iter().map(|l| l.ty.clone()).collect();
         self.local_mut = f.locals.iter().map(|l| l.mutable).collect();
@@ -36,6 +38,16 @@ impl Gen<'_> {
         for &p in &f.params {
             let n = self.names[p].clone();
             self.line(format!("(void){n};"));
+        }
+        let mut moved: Vec<LocalId> = self.moved.iter().copied().collect();
+        if !moved.is_empty() {
+            moved.sort_unstable();
+            self.line("#ifdef FC_DEBUG");
+            for l in moved {
+                let n = &self.names[l];
+                self.line(format!("bool {n}_mv = false; (void){n}_mv;"));
+            }
+            self.line("#endif");
         }
         if let Some((worker, bound)) = proven {
             let n = self.names[f.params[0]].clone();
@@ -412,7 +424,7 @@ impl Gen<'_> {
             _ => Vec::new(),
         };
         for &a in &hoisted {
-            let n = self.names[a].clone();
+            let n = self.read_local(a);
             self.line(format!("fc_arr_unique(&({n})); /* nothing in the loop can share it */"));
         }
         let mark = self.unique.len();
@@ -423,7 +435,7 @@ impl Gen<'_> {
             self.array_bounds.get(&id).copied()
         });
         if let Some((p, b)) = symbolic {
-            let a = &self.names[p.array];
+            let a = self.read_local(p.array);
             let n = &self.names[p.end];
             let total = &self.names[p.total];
             let guard = format!("if (!fc_pair_distance({a}, {n}, (int64_t)({}), (int64_t)({}), &{total})) {{", b.lo, b.hi);
@@ -431,7 +443,17 @@ impl Gen<'_> {
             self.line(guard);
             self.line("#endif");
         }
+        self.pending_moves.clear();
         self.stmt_kind(s);
+        if let HStmtKind::Let { local, .. } | HStmtKind::Assign { local, .. } = &s.kind {
+            if self.moved.contains(local) {
+                // A new value: the binding may be read, and moved, again.
+                let n = self.names[*local].clone();
+                self.line("#ifdef FC_DEBUG");
+                self.line(format!("{n}_mv = false;"));
+                self.line("#endif");
+            }
+        }
         if symbolic.is_some() {
             self.line("#ifdef FC_SYMBOLIC");
             self.line("}");
@@ -582,7 +604,7 @@ impl Gen<'_> {
                 if let [HStmt { kind: HStmtKind::Expr(HExpr { kind: HExprKind::Push(p, x), .. }), .. }] = body.stmts.as_slice() {
                     if p.path.is_empty() && matches!(&self.local_tys[p.local], Ty::Array(t) if **t == Ty::Bool)
                         && matches!(x.kind, HExprKind::Bool(false)) {
-                        let name = self.names[p.local].clone();
+                        let name = self.read_local(p.local);
                         self.line(format!("fc_arr_append_false(&{name}, {ts}, {te}, {inclusive});"));
                         return;
                     }
@@ -645,7 +667,7 @@ impl Gen<'_> {
                     let n = format!("((uint64_t){te} - (uint64_t){ts} + {}u)", u8::from(*inclusive));
                     let mut guards = vec![format!("{ts} >= 0"), format!("{te} >= {ts}")];
                     for p in &reserve {
-                        let a = &self.names[p.local];
+                        let a = self.read_local(p.local);
                         guards.push(format!("{a}->h.rc == 1 && {n} <= {a}->cap - {a}->len"));
                     }
                     self.line(format!("if ({}) {{", guards.join(" && ")));
@@ -654,7 +676,7 @@ impl Gen<'_> {
                     self.indent += 1;
                     for s in &body.stmts {
                         let HStmtKind::Expr(HExpr { kind: HExprKind::Push(p, x), .. }) = &s.kind else { unreachable!() };
-                        let a = self.names[p.local].clone();
+                        let a = self.read_local(p.local);
                         let ct = self.narrow_type(p.local).map(|(ct, _)| ct).unwrap_or("int64_t");
                         self.begin_frame();
                         let value = match &x.kind {
@@ -812,12 +834,7 @@ impl Gen<'_> {
                 match value {
                     Some(v) => {
                         let val = self.expr(v);
-                        // Only the whole-function straight-line proof may consume a
-                        // local obligation. Never apply this to branch-local returns.
-                        let transferred = matches!(&v.kind, HExprKind::Local(id)
-                            if Some(*id) == self.return_transfer)
-                            && storage_verify::transfer_cleanup(&mut self.scopes, &val.c, &v.ty);
-                        let o = if transferred { val.c } else { self.take(val, &v.ty) };
+                        let o = self.take(val, &v.ty);
                         let r = self.tmp();
                         self.line(format!("{} {r} = {o};", self.ctype(&v.ty)));
                         self.release_all_frames();

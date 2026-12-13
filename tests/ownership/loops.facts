@@ -1,3 +1,5 @@
 fn main
   xs: owned; uses 9, 20 last
   ys: owned; uses 16 last
+  last use line 16 of ys: not moved, the use is in a loop `ys` isn't defined in
+  last use line 20 of xs: proven, `xs` isn't used again

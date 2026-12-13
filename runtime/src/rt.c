@@ -27,11 +27,12 @@ static void resources_report(void) {
     fflush(stdout);
     fprintf(stderr, "fastc_resources {\"allocations\":%llu,\"resizes\":%llu,\"frees\":%llu,"
             "\"bytes_allocated\":%llu,\"peak_live_bytes\":%llu,\"retains\":%llu,\"releases\":%llu,"
-            "\"array_clones\":%llu,\"map_clones\":%llu}\n",
+            "\"null_releases\":%llu,\"array_clones\":%llu,\"map_clones\":%llu}\n",
             (unsigned long long)a->allocations, (unsigned long long)a->resizes,
             (unsigned long long)a->frees, (unsigned long long)a->bytes_allocated,
             (unsigned long long)a->peak_live_bytes, (unsigned long long)o->retain_calls,
-            (unsigned long long)o->release_calls, (unsigned long long)o->array_clones,
+            (unsigned long long)o->release_calls, (unsigned long long)o->null_release_calls,
+            (unsigned long long)o->array_clones,
             (unsigned long long)o->map_clones);
 }
 /* A constructor, so a program that never allocates still reports. */
@@ -261,6 +262,10 @@ bool fc_borrowed(const FcArr *a) {
     for (const FcBorrow *b = borrows; b; b = b->outer)
         if (b->a == a) return true;
     return false;
+}
+
+void fc_moved_violated(const char *name) {
+    fc_panic(FC_LOC, "ownership fact violated (compiler bug): `%s` read after it was moved", name);
 }
 
 void fc_borrow_violated(const FcArr *a, const char *what) {

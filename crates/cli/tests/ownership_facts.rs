@@ -90,12 +90,14 @@ fn the_json_report_is_versioned_and_marks_what_later_slices_remove() {
     assert!(json.starts_with("{\"schema\":\"fastc.resources.v1\",\"experimental\":true,"), "{json}");
     assert_eq!(json.lines().count(), 1);
     assert_eq!(json.matches("\"removable\":\"O2\"").count(), 0, "{json}");
-    assert_eq!(json.matches("\"removable\":\"O3\"").count(), 1, "{json}");
+    assert_eq!(json.matches("\"removable\":\"O3\"").count(), 0, "{json}");
     assert_eq!(json.matches("\"kind\":\"no snapshot\"").count(), 1, "{json}");
-    assert_eq!(json.matches("\"kind\":\"retain\"").count(), 2, "{json}");
+    assert_eq!(json.matches("\"kind\":\"move\"").count(), 1, "{json}");
+    assert_eq!(json.matches("\"kind\":\"retain\"").count(), 1, "{json}");
     assert_eq!(json.matches("\"kind\":\"release\"").count(), 4, "{json}");
     assert!(json.contains("{\"name\":\"xs\",\"mode\":\"read\",\"mutated\":false,\"invalidated\":false}"), "{json}");
 }
+
 
 /// Explaining changes nothing: the C is what `explain-c` prints, before and after.
 #[test]

@@ -14,8 +14,12 @@ impl Gen<'_> {
     /// Evaluates the place's index expressions and keys, in order, into
     /// temporaries.
     pub(crate) fn place_indices(&mut self, place: &Place) -> Vec<String> {
+        self.step_indices(&place.path)
+    }
+
+    fn step_indices(&mut self, path: &[Step]) -> Vec<String> {
         let mut out = Vec::new();
-        for step in &place.path {
+        for step in path {
             match step {
                 Step::Index { index, .. } | Step::Key(index) => {
                     let v = self.expr(index);
@@ -36,7 +40,7 @@ impl Gen<'_> {
 
     /// The walk through the first `n` steps of a place.
     fn walk_steps(&mut self, place: &Place, n: usize, indices: &[String]) -> (String, Ty) {
-        let mut lv = self.names[place.local].clone();
+        let mut lv = self.read_local(place.local);
         let mut ty = self.local_tys[place.local].clone();
         let mut next = indices.iter();
         let mut root = true;
@@ -74,11 +78,59 @@ impl Gen<'_> {
         (lv, ty)
     }
 
+    /// `m[k] = v` handing the map the key's count when the key is a
+    /// temporary or a moved local (ADR 0067, O3). The key stays in the
+    /// statement's frame until the map has it, so a failure before then
+    /// releases it; a borrowed key goes to `fc_map_set` as before. Same
+    /// order as `place_set`: indices, the key, the value, the walk.
+    fn map_set_owned_key(&mut self, place: &Place, key: &HExpr, value: &HExpr) {
+        let n = place.path.len() - 1;
+        let mut idx = self.step_indices(&place.path[..n]);
+        let kv = self.expr(key);
+        let owned = if kv.owned {
+            Some(kv.c.clone())
+        } else if let Some(id) = self.pending_moves.remove(&kv.c) {
+            let k = self.tmp();
+            let moved = self.move_local(id, &key.ty);
+            self.line(format!("{} {k} = {moved};", self.ctype(&key.ty)));
+            self.frames.last_mut().expect("the statement's frame").push((k.clone(), key.ty.clone()));
+            Some(k)
+        } else {
+            None
+        };
+        let k = self.tmp();
+        self.line(format!("{} {k} = {};", self.ctype(&key.ty), owned.as_deref().unwrap_or(&kv.c)));
+        idx.push(k.clone());
+        let v = self.expr(value);
+        let o = self.take(v, &value.ty);
+        let t = self.tmp();
+        self.line(format!("{} {t} = {o};", self.ctype(&value.ty)));
+        let (m, _) = self.walk_steps(place, n, &idx);
+        match owned {
+            Some(held) => {
+                self.line(format!("fc_map_set_owned_key(&({m}), &{k}, &{t}, FC_LOC);"));
+                for frame in self.frames.iter_mut().rev() {
+                    if let Some(i) = frame.iter().position(|(c, _)| *c == held) {
+                        frame.remove(i);
+                        break;
+                    }
+                }
+            }
+            None => self.line(format!("fc_map_set(&({m}), &{k}, &{t}, FC_LOC);")),
+        }
+        self.end_frame();
+    }
+
     pub(crate) fn place_set(&mut self, place: &Place, value: &HExpr) {
         if self.try_map_accumulate(place, value) {
             return;
         }
         self.begin_frame();
+        if let Some(Step::Key(key)) = place.path.last() {
+            if self.ownership_move != FactUse::Off && key.ty.needs_drop() {
+                return self.map_set_owned_key(place, key, value);
+            }
+        }
         let idx = self.place_indices(place);
         let v = self.expr(value);
         let o = self.take(v, &value.ty);
@@ -119,8 +171,8 @@ impl Gen<'_> {
         {
             return false;
         }
-        let m = self.names[place.local].clone();
-        let key = self.names[*k].clone();
+        let m = self.read_local(place.local);
+        let key = self.read_local(*k);
         let fallback = self.expr(fallback).c;
         let delta = self.expr(rhs).c;
         self.line(format!("fc_map_accumulate_int(&{m}, &{key}, {fallback}, {delta}, FC_LOC);"));

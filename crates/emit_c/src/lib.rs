@@ -32,7 +32,6 @@ pub mod ops;
 mod place;
 mod record;
 mod stmt;
-mod storage_verify;
 mod string_match;
 mod text;
 mod vector;
@@ -52,36 +51,29 @@ pub fn emit(prog: &HProgram, src_path: &str) -> String {
 }
 
 pub fn emit_with_layout(prog: &HProgram, src_path: &str, pipeline_layout: bool) -> String {
-    emit_with_storage(prog, src_path, pipeline_layout, false)
+    emit_with_options(prog, src_path, EmitOptions { pipeline_layout, ..EmitOptions::default() })
 }
 
-/// Experimental storage lowering; existing entry points remain canonical.
-pub fn emit_with_storage(
-    prog: &HProgram, src_path: &str, pipeline_layout: bool, ownership_transfer: bool,
-) -> String {
-    emit_with_options(prog, src_path, EmitOptions {
-        pipeline_layout, ownership_transfer, ..EmitOptions::default()
-    })
-}
-
-/// Loops that read their array without a snapshot (ADR 0067, O2).
+/// How the emitter uses one kind of ownership fact (ADR 0067).
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-pub enum Borrowing {
-    /// Every loop takes its snapshot: canonical lowering.
+pub enum FactUse {
+    /// Not at all: canonical lowering.
     #[default]
     Off,
-    /// Loops the ownership facts prove can't invalidate their array.
+    /// Where the facts prove it safe.
     Proven,
-    /// Every loop over a binding or a field path, with no proof. Unsound:
-    /// only for the tests showing that debug builds catch a wrong fact.
+    /// Wherever the form allows, with no proof. Unsound: only for the
+    /// tests showing that debug builds catch a wrong fact.
     Unproven,
 }
 
 #[derive(Clone, Copy, Default)]
 pub struct EmitOptions {
     pub pipeline_layout: bool,
-    pub ownership_transfer: bool,
-    pub ownership_borrow: Borrowing,
+    /// Loops that read their array without a snapshot (O2).
+    pub ownership_borrow: FactUse,
+    /// Moves at the last use instead of retains (O3).
+    pub ownership_move: FactUse,
     /// Restricted literal string classifiers and non-escaping substring views.
     pub string_match: bool,
     /// `main` runs the test function its first argument names (ADR 0052).
@@ -108,17 +100,46 @@ pub fn emit_with_options(prog: &HProgram, src_path: &str, options: EmitOptions) 
 /// Function declaration paths, keyed by HIR name (including specialized copies).
 pub fn emit_with_function_paths(prog: &HProgram, src_path: &str, options: EmitOptions, paths: &HashMap<String, String>) -> String {
     let views = if options.string_match { string_match::read_only_decisions(prog) } else { Vec::new() };
-    emit_partition(prog, src_path, options, paths, None, &views, &borrowable_loops(prog, options))
+    emit_partition(prog, src_path, options, paths, None, &views, &Proofs::of(prog, options))
 }
 
-/// The addresses of the loops in `prog` that need no snapshot, from the
-/// ownership facts computed for this program, once per emission.
-fn borrowable_loops(prog: &HProgram, options: EmitOptions) -> HashSet<usize> {
-    if options.ownership_borrow != Borrowing::Proven {
-        return HashSet::new();
+/// What the ownership facts, computed once per emission for this program,
+/// prove: by address in `prog`, so they can't apply to other HIR.
+#[derive(Clone, Default)]
+struct Proofs {
+    /// Loops that need no snapshot.
+    loops: HashSet<usize>,
+    /// Local reads that are moves.
+    moves: HashSet<usize>,
+    /// Per function, by its address, the locals with a proven move.
+    moved_locals: HashMap<usize, Vec<LocalId>>,
+}
+
+impl Proofs {
+    fn of(prog: &HProgram, options: EmitOptions) -> Self {
+        let borrow = options.ownership_borrow == FactUse::Proven;
+        let moving = options.ownership_move == FactUse::Proven;
+        let mut out = Self::default();
+        if !borrow && !moving {
+            return out;
+        }
+        let facts = fastc_check::ownership::analyze(prog);
+        for (f, ff) in prog.fns.iter().zip(&facts.fns) {
+            let Some(ff) = ff else { continue };
+            if borrow {
+                out.loops.extend(ff.loops.iter().filter(|l| !l.needs_snapshot()).map(|l| l.address));
+            }
+            if moving {
+                let proven: Vec<_> = ff.moves.iter().filter(|m| m.rejected.is_none()).collect();
+                out.moves.extend(proven.iter().map(|m| m.address));
+                let mut locals: Vec<LocalId> = proven.iter().map(|m| m.local).collect();
+                locals.sort_unstable();
+                locals.dedup();
+                out.moved_locals.insert(f as *const HFn as usize, locals);
+            }
+        }
+        out
     }
-    fastc_check::ownership::analyze(prog).fns.iter().flatten()
-        .flat_map(|f| &f.loops).filter(|l| !l.needs_snapshot()).map(|l| l.address).collect()
 }
 
 /// Experimental independent translation units. Each unit declares its own functions and
@@ -159,16 +180,16 @@ pub fn emit_partitions(prog: &HProgram, src_path: &str, options: EmitOptions,
         return None;
     }
     let views = if options.string_match { string_match::read_only_decisions(prog) } else { Vec::new() };
-    let borrowable = borrowable_loops(prog, options);
+    let proofs = Proofs::of(prog, options);
     Some((0..count).map(|unit| emit_partition(prog, src_path, options, paths,
-        Some((owners, unit)), &views, &borrowable)).collect())
+        Some((owners, unit)), &views, &proofs)).collect())
 }
 
 fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
     paths: &HashMap<String, String>, partition: Option<(&[usize], usize)>,
-    views: &[string_match::ViewDecision], borrowable: &HashSet<usize>) -> String {
+    views: &[string_match::ViewDecision], proofs: &Proofs) -> String {
     let mut g = Gen::new(prog, src_path, options, partition.is_some(), views);
-    g.borrowable = borrowable.clone();
+    g.proofs = proofs.clone();
     let mut protos = String::new();
     if partition.is_none() {
         for f in prog.fns.iter().filter(|f| !f.is_generic()) {
@@ -263,17 +284,21 @@ impl V {
 struct Gen<'a> {
     prog: &'a HProgram,
     pipeline_layout: bool,
-    ownership_transfer: bool,
-    ownership_borrow: Borrowing,
-    /// Loops proved to need no snapshot, by statement address in `prog`.
-    borrowable: HashSet<usize>,
+    ownership_borrow: FactUse,
+    ownership_move: FactUse,
+    proofs: Proofs,
+    /// The current function's locals that may be moved: each has a debug
+    /// flag, checked on every read.
+    moved: HashSet<LocalId>,
+    /// Reads of the current statement that are moves, by their C text,
+    /// until `take` consumes them.
+    pending_moves: HashMap<String, LocalId>,
     string_match: bool,
     log_floor: i64,
     /// Per-emission summaries; never reused across different HIR programs.
     read_only_views: Vec<string_match::ViewDecision>,
     referenced_functions: std::collections::BTreeSet<usize>,
     defined_functions: std::collections::BTreeSet<usize>,
-    return_transfer: Option<LocalId>,
     path: String,
     statics: String,
     str_lits: HashMap<String, String>,
@@ -324,15 +349,16 @@ impl<'a> Gen<'a> {
         views: &[string_match::ViewDecision]) -> Self {
         Self {
             pipeline_layout: options.pipeline_layout,
-            ownership_transfer: options.ownership_transfer,
             ownership_borrow: options.ownership_borrow,
-            borrowable: HashSet::new(),
+            ownership_move: options.ownership_move,
+            proofs: Proofs::default(),
+            moved: HashSet::new(),
+            pending_moves: HashMap::new(),
             string_match: options.string_match,
             log_floor: options.log_floor,
             read_only_views: views.to_vec(),
             referenced_functions: Default::default(),
             defined_functions: Default::default(),
-            return_transfer: None,
             prog,
             path: c_path(src_path),
             statics: String::new(),

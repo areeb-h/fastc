@@ -3,3 +3,7 @@ fn main
   ys: owned; aliases xs, zs; mutated; uses 5, 8 last
   zs: owned; aliases xs, ys; mutated; uses 8 last
   n: owned; uses 8 last
+  last use line 8 of xs: proven, `xs` isn't used again
+  last use line 8 of ys: proven, `ys` isn't used again
+  last use line 8 of zs: proven, `zs` isn't used again
+  last use line 8 of n: proven, `n` isn't used again

@@ -13,7 +13,11 @@ impl Gen<'_> {
                 let l = self.str_lit(s);
                 V::plain(l)
             }
-            HExprKind::Local(id) => V::plain(self.names[*id].clone()),
+            HExprKind::Local(id) => {
+                let c = self.read_local(*id);
+                self.note_move(e, *id, &c);
+                V::plain(c)
+            }
             HExprKind::Interp(pieces) => {
                 let b = self.tmp();
                 self.line(format!("FcBuf {b} = {{0}};"));

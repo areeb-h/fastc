@@ -1,0 +1,20 @@
+# ADR 0067 O3: a function building and returning a local array, called
+# 100,000 times. Without a move each return retains the array, and the
+# local's release at the end of the function drops that count again:
+# 100,000 retains and 200,000 releases. With moves: no retains, 100,000
+# releases (one per array, when the caller is done with it).
+fn make(n: int) -> [int] {
+    mut xs: [int] = []
+    xs.push(n)
+    xs.push(n + 1)
+    return xs
+}
+
+fn main() {
+    mut sum = 0
+    for i in 0..100000 {
+        a = make(i)
+        sum += a[1] - a[0]
+    }
+    print(sum)
+}

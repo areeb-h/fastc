@@ -39,7 +39,7 @@ What fastc has on 2026-12-13:
 | Raw memory | Only through C (ADR 0042): `ptr` handles with a declared destructor, calls marked with the `ffi` effect. |
 | Layout | Compiler-chosen. Narrow layouts (ADRs 0028–0031) depend on that freedom. |
 | Scoped lifetimes | None. ADR 0062 section 6 forbids transactions, cursors and secret memory until a scoped-values ADR exists. |
-| Ownership facts | ADR 0035's final-read transfer for continuation frames; `FASTC_OWNERSHIP_TRANSFER` for straight-line literals; the parameter-escape classifier in `research/`, which is not a proof. |
+| Ownership facts | ADR 0035's final-read transfer for continuation frames; `FASTC_OWNERSHIP_TRANSFER` for straight-line literals (since replaced by ADR 0067 O3's moves at the last use); the parameter-escape classifier in `research/`, which is not a proof. |
 | Explaining resources | ADR 0059's RI2, accepted, not implemented. |
 
 Three things in the proposal need correcting before they become decisions:
