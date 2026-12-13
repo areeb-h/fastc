@@ -1,11 +1,12 @@
 //! The switches for the emitter's uses of the ownership facts (ADR 0067,
 //! research controls): `FASTC_OWNERSHIP_BORROW`, loops reading their array
 //! without a snapshot (O2), `FASTC_OWNERSHIP_MOVE`, moves at the last use
-//! (O3), and `FASTC_PIPELINE_FUSION`, pipelines as one loop (RI1). `1` or
-//! unset: where the facts prove it safe, except under the canonical
-//! profile; `0`: off; `all`: wherever the form allows, with no proof,
-//! which is unsound and exists only for the tests showing a wrong fact is
-//! caught.
+//! (O3), `FASTC_PIPELINE_FUSION`, pipelines as one loop (RI1), and
+//! `FASTC_OWNERSHIP_REUSE`, a `map` or `filter` writing into its dead
+//! source's storage (O4). `1` or unset: where the facts prove it safe,
+//! except under the canonical profile; `0`: off; `all`: wherever the form
+//! allows, with no proof, which is unsound and exists only for the tests
+//! showing a wrong fact is caught.
 use fastc_emit_c::FactUse;
 
 pub(crate) fn mode(name: &str) -> FactUse {

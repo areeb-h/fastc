@@ -27,10 +27,14 @@ pub enum OpKind {
     /// A pipeline run as one loop, building no temporary arrays (ADR
     /// 0067, RI1); no runtime operation.
     Fused,
-    /// The array a chain's stage built: `target` is it and `operand` the
-    /// chain's index in the function's facts. Only in C emitted for
-    /// `explain`; no runtime operation.
+    /// The array a chain's stage or a candidate for reuse built: `target`
+    /// is it, and `operand` the fact it belongs to (`chain 2`, `reuse 0`).
+    /// Only in C emitted for `explain`; no runtime operation.
     Stage,
+    /// A `map` or `filter` that writes into its source's storage when it
+    /// is unshared (ADR 0067, O4): `operand` is the source, `call` the
+    /// array built only when it is shared or a view.
+    Reuse,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -177,13 +181,27 @@ fn fused(text: &str, function: usize, line: usize, out: &mut Vec<Op>) {
     });
 }
 
-/// `/* chain stage: t5 of chain 2 */`, written for `explain` only.
+/// `/* chain stage: t5 of chain 2 */` and `/* reuse candidate: t5 of
+/// reuse 0 */`, written for `explain` only.
 fn stage(text: &str, function: usize, line: usize, out: &mut Vec<Op>) {
-    let Some(rest) = text.trim().strip_prefix("/* chain stage: ").and_then(|r| r.strip_suffix(" */")) else { return };
-    let Some((target, chain)) = rest.split_once(" of chain ") else { return };
+    let text = text.trim();
+    let Some(rest) = text.strip_prefix("/* chain stage: ").or_else(|| text.strip_prefix("/* reuse candidate: ")) else { return };
+    let Some((target, fact)) = rest.strip_suffix(" */").and_then(|r| r.split_once(" of ")) else { return };
     out.push(Op {
         function, line, kind: OpKind::Stage, call: String::new(),
-        target: Some(target.to_string()), operand: chain.to_string(), snapshot: false,
+        target: Some(target.to_string()), operand: fact.to_string(), snapshot: false,
+    });
+}
+
+/// A reused `map` or `filter`'s source: `FcArr *t7 = xs_0; /* reuse: … */`.
+fn reuse(text: &str, function: usize, line: usize, out: &mut Vec<Op>) {
+    let Some((code, note)) = text.split_once("/* reuse: a new array ") else { return };
+    let Some((left, right)) = code.trim().split_once(" = ") else { return };
+    let fallback = note.split(' ').next().unwrap_or_default().to_string();
+    out.push(Op {
+        function, line, kind: OpKind::Reuse, call: fallback,
+        target: Some(ident_before(left, left.len()).to_string()),
+        operand: right.trim_end_matches(';').trim().to_string(), snapshot: false,
     });
 }
 
@@ -213,6 +231,7 @@ pub fn scan(prog: &HProgram, c: &str) -> Vec<Op> {
             borrow(text, f, line, &mut out);
             fused(text, f, line, &mut out);
             stage(text, f, line, &mut out);
+            reuse(text, f, line, &mut out);
             calls(text, f, line, &mut out);
         }
     }
@@ -264,6 +283,8 @@ mod tests {
         borrow("    FcArr *t3 = (b_1).items_; /* borrowed: nothing in the loop writes `b` */", 0, 9, &mut out);
         fused("    FcArr *t9 = txs_1; /* fused: no temporary arrays */", 0, 13, &mut out);
         stage("    /* chain stage: t5 of chain 2 */", 0, 13, &mut out);
+        stage("    /* reuse candidate: t6 of reuse 0 */", 0, 14, &mut out);
+        reuse("    FcArr *t7 = xs_0; /* reuse: a new array t8 only when shared or a view */", 0, 15, &mut out);
         let got: Vec<_> = out.iter().map(|o| (o.kind, o.call.as_str(), o.target.as_deref(), o.operand.as_str(), o.snapshot)).collect();
         assert_eq!(got, vec![
             (OpKind::Retain, "fc_arr_retain", Some("t1"), "xs_0", true),
@@ -274,7 +295,9 @@ mod tests {
             (OpKind::Move, "FC_MOVE", Some("t6"), "name_3", false),
             (OpKind::Borrow, "", Some("t3"), "(b_1).items_", false),
             (OpKind::Fused, "", Some("t9"), "txs_1", false),
-            (OpKind::Stage, "", Some("t5"), "2", false),
+            (OpKind::Stage, "", Some("t5"), "chain 2", false),
+            (OpKind::Stage, "", Some("t6"), "reuse 0", false),
+            (OpKind::Reuse, "t8", Some("t7"), "xs_0", false),
         ]);
     }
 }

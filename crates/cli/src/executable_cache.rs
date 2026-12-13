@@ -246,7 +246,7 @@ pub(super) fn generated_c(identity: &[u8], emit: impl FnOnce() -> Result<String,
         driver_metadata(&mut expected, &exe).map_err(report)?;
         let options = super::emit_options();
         expected.field(b"emit-options", &[options.pipeline_layout as u8,
-            options.ownership_move as u8, options.string_match as u8, options.ownership_borrow as u8, options.pipeline_fusion as u8]);
+            options.ownership_move as u8, options.string_match as u8, options.ownership_borrow as u8, options.pipeline_fusion as u8, options.ownership_reuse as u8]);
         let parent = cache_dir().join("module-c-v1");
         let entry = parent.join(format!("{:016x}", hash_of(&expected.as_bytes())));
         if let Some(path) = lookup(&entry, &expected).map_err(report)? {
@@ -369,7 +369,7 @@ pub(super) fn partition_binary(graph: &[u8], mode: Mode,
     expected.field(b"compiler", &fs::read(std::env::current_exe().map_err(report)?).map_err(report)?);
     let options = super::emit_options();
     expected.field(b"emit-options", &[options.pipeline_layout as u8,
-        options.ownership_move as u8, options.string_match as u8, options.ownership_borrow as u8, options.pipeline_fusion as u8]);
+        options.ownership_move as u8, options.string_match as u8, options.ownership_borrow as u8, options.pipeline_fusion as u8, options.ownership_reuse as u8]);
     let parent = cache_dir().join("partition-binary-v1");
     let entry = parent.join(format!("{:016x}", hash_of(&expected.as_bytes())));
     if let Some(path) = lookup(&entry, &expected).map_err(report)? { return Ok(path); }

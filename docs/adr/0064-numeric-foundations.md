@@ -241,7 +241,11 @@ before slices 5–8 measure anything:
   reads the old value afterwards (Perceus-style reuse, Lean's
   "functional but in place"; `research/semantic-resource-planning.md`).
   When the buffer is shared, it is copied once, as `fc_arr_unique` does
-  today.
+  today. For arrays, implemented 2026-12-14 as ADR 0067's O4
+  (experimental): `xs = xs.map(f)` and `xs = xs.filter(p)` over plain
+  elements, and either at the source's last use. A million floats
+  remapped 1,000 times make 3 allocations instead of 2,003. Tensors and
+  `matmul` wait for `std.tensor`.
 - **Borrowed parameters.** A function that only reads a tensor or array
   parameter neither retains nor releases it. `research/parameter-escape.md`'s
   classifier is the starting point; it is not a proof yet, and this slice

@@ -7,6 +7,9 @@ impl Gen<'_> {
         if self.proofs.chains.contains(&(e as *const HExpr as usize)) {
             return self.fused_chain(e);
         }
+        if self.proofs.reuses.get(&(e as *const HExpr as usize)) == Some(&fastc_check::ownership::Form::LastUse) {
+            return self.reused_each(e, fastc_check::ownership::Form::LastUse);
+        }
         match &e.kind {
             HExprKind::Int(v) => V::plain(int_lit(*v, &e.ty)),
             HExprKind::Float(v) => V::plain(c_float(*v)),
@@ -164,6 +167,9 @@ impl Gen<'_> {
                 let v = self.each(*op, arr, init.as_deref(), lambda, &e.ty);
                 if let Some(chain) = self.proofs.stages.get(&(e as *const HExpr as usize)) {
                     self.line(format!("/* chain stage: {} of chain {chain} */", v.c));
+                }
+                if let Some(reuse) = self.proofs.candidates.get(&(e as *const HExpr as usize)) {
+                    self.line(format!("/* reuse candidate: {} of reuse {reuse} */", v.c));
                 }
                 v
             }

@@ -18,6 +18,7 @@ fn embedded_examples_execute() {
         ("loops", "35 4 3\n[5, 10, 20, 10, 20, 40]\n"),
         ("moves", "[0, 10, 20]\nitem0 0\nitem1 1\n2 1\n[\"shared\"] shared\n"),
         ("chains", "38 2 2 100\n"),
+        ("reuse", "[7.5, 15.0, 30.0] [3, 4, 5]\n[1, 2, 3] [10, 20, 30]\n"),
         ("validation", "42\n-1\n"),
         ("tests", "1250\n"),
         ("request-line", "GET /health\n"),

@@ -120,6 +120,36 @@ fn main() {{
     assert_eq!(allocations("1"), [1, 1, 1]);
 }
 
+/// ADR 0067 O4: remapping writes into the array's own storage. The source
+/// literal is one block and `repeat`'s 800 KB a header and a data block;
+/// unreused, each pass adds a header and a data block of its own.
+#[test]
+fn remapping_an_unshared_array_allocates_nothing_per_pass() {
+    let d = dir();
+    let src = "fn main() {\n    mut xs = [1.0].repeat(100000)\n    for _ in 0..50 {\n        xs = xs.map(x => x * 0.5 + 1.0)\n    }\n    print(xs.count())\n}\n";
+    for (reuse, allocations) in [("1", 3), ("0", 103)] {
+        let (out, err) = run_with(&d, &format!("remap-{reuse}"), src, true, &[("FASTC_OWNERSHIP_REUSE", reuse)]);
+        assert_eq!(out, "100000\n");
+        assert_eq!(counter(&err, "allocations"), allocations, "reuse={reuse}: {err}");
+        assert_eq!(counter(&err, "array_clones"), 0, "{err}");
+    }
+}
+
+/// Setting elements of an unshared array changes it in place: the same
+/// three allocations (the literal, `repeat`'s header and its elements)
+/// at a thousand elements and at a million.
+#[test]
+fn setting_elements_is_constant_in_the_length() {
+    let d = dir();
+    for n in [1000, 1000000] {
+        let src = format!("fn main() {{\n    mut xs = [0].repeat({n})\n    for i in 0..{n} {{\n        xs[i] = i\n    }}\n    print(xs[{n} - 1])\n}}\n");
+        let (out, err) = run(&d, &format!("set-{n}"), &src, true);
+        assert_eq!(out, format!("{}\n", n - 1));
+        assert_eq!(counter(&err, "allocations"), 3, "n={n}: {err}");
+        assert_eq!(counter(&err, "array_clones"), 0, "{err}");
+    }
+}
+
 /// ADR 0067 O2: a loop over a parameter reads it without taking a
 /// reference, so a million calls retain nothing.
 #[test]

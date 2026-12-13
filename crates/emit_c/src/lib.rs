@@ -29,6 +29,7 @@ mod interval;
 mod map;
 mod matching;
 mod own;
+mod reuse;
 pub mod ops;
 mod place;
 mod record;
@@ -77,6 +78,8 @@ pub struct EmitOptions {
     pub ownership_move: FactUse,
     /// Pipelines ending in a reduction as one loop (RI1).
     pub pipeline_fusion: FactUse,
+    /// A `map` or `filter` writing into its dead source's storage (O4).
+    pub ownership_reuse: FactUse,
     /// Restricted literal string classifiers and non-escaping substring views.
     pub string_match: bool,
     /// `main` runs the test function its first argument names (ADR 0052).
@@ -121,9 +124,14 @@ struct Proofs {
     moved_locals: HashMap<usize, Vec<LocalId>>,
     /// Chains to fuse, by their terminal's address.
     chains: HashSet<usize>,
+    /// `map` and `filter` to reuse their source, by address.
+    reuses: HashMap<usize, fastc_check::ownership::Form>,
     /// For `explain`, every chain's stages, by their address: the chain's
     /// index in its function's facts.
     stages: HashMap<usize, usize>,
+    /// For `explain`, every `map` and `filter` that could reuse its
+    /// source, by address: its index in its function's facts.
+    candidates: HashMap<usize, usize>,
 }
 
 impl Proofs {
@@ -132,7 +140,8 @@ impl Proofs {
         let moving = options.ownership_move == FactUse::Proven;
         let fusing = options.pipeline_fusion;
         let mut out = Self::default();
-        if !borrow && !moving && fusing == FactUse::Off && !options.explain {
+        let reusing = options.ownership_reuse;
+        if !borrow && !moving && fusing == FactUse::Off && reusing == FactUse::Off && !options.explain {
             return out;
         }
         let facts = fastc_check::ownership::analyze(prog);
@@ -155,8 +164,15 @@ impl Proofs {
                 FactUse::Unproven => c.kept.is_none() || c.kept_only_for_failure(),
             };
             out.chains.extend(ff.chains.iter().filter(fuses).map(|c| c.address));
+            let reuses = |r: &&fastc_check::ownership::ReuseFact| match reusing {
+                FactUse::Off => false,
+                FactUse::Proven => r.rejected.is_none(),
+                FactUse::Unproven => matches!(r.rejected, None | Some(fastc_check::ownership::NoReuse::Occurrences)),
+            };
+            out.reuses.extend(ff.reuses.iter().filter(reuses).map(|r| (r.address, r.form)));
             if options.explain {
                 out.stages.extend(ff.chains.iter().enumerate().flat_map(|(i, c)| c.stage_addresses.iter().map(move |&a| (a, i))));
+                out.candidates.extend(ff.reuses.iter().enumerate().map(|(i, r)| (r.address, i)));
             }
         }
         out

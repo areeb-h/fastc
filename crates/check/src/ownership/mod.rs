@@ -16,10 +16,12 @@ mod live;
 mod loops;
 mod lower;
 mod moves;
+mod reuse;
 
 pub use chains::{chain, Chain, ChainFact, Impure, Kept, Terminal};
 pub use loops::{root_binding, Keep, LoopFact};
 pub use moves::{movable_type, MoveFact, NoMove};
+pub use reuse::{candidate, Form, NoReuse, ReuseFact};
 
 pub mod dump;
 
@@ -136,6 +138,9 @@ pub struct FnFacts {
     pub moves: Vec<MoveFact>,
     /// Each pipeline ending in a reduction, fused or not, in program order.
     pub chains: Vec<ChainFact>,
+    /// Each `map` or `filter` that could write into its source, in
+    /// statement order.
+    pub reuses: Vec<ReuseFact>,
 }
 
 /// One entry per `HProgram::fns`; `None` for generic templates, which are
@@ -202,6 +207,7 @@ pub fn analyze_with(prog: &HProgram, budget: &Budget) -> Facts {
                     loops: Vec::new(),
                     moves: Vec::new(),
                     chains: Vec::new(),
+                    reuses: Vec::new(),
                 });
             }
         }
@@ -284,7 +290,8 @@ fn function(prog: &HProgram, f: &HFn, summaries: &Summaries, budget: &Budget) ->
     let loops = array_loops.into_iter().map(|(stmt, s)| loops::fact(prog, &summaries.invalidates, stmt, s)).collect();
     let moves = moves::facts(f, &uses, &definitions);
     let chains = chains::facts(f);
-    Ok(FnFacts { analysis: Analysis::Complete, invalidates, params, uses, bindings, loops, moves, chains })
+    let reuses = reuse::facts(f, &moves, &definitions);
+    Ok(FnFacts { analysis: Analysis::Complete, invalidates, params, uses, bindings, loops, moves, chains, reuses })
 }
 
 /// The flow nodes and sinks reachable from `start` along value edges.

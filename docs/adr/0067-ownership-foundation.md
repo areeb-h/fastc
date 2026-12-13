@@ -13,7 +13,8 @@
   (see "O3 as accepted"), and implemented the same day (see "O3 as
   implemented"). RI1 accepted 2026-12-13 as proposed (see "RI1 as
   accepted"), and implemented 2026-12-14 (see "RI1 as implemented").
-  O4 proposed 2026-12-14 (see "O4 as proposed"), not accepted.
+  O4 accepted 2026-12-14 as proposed (see "O4 as accepted"), and
+  implemented the same day (see "O4 as implemented").
 - **Date:** 2026-12-13
 - **Builds on:** ADRs 0035–0037 (ownership in research continuations:
   final reads, live bits, borrowed inputs and owned results), ADR 0008
@@ -1381,10 +1382,10 @@ GCC and the same under Clang.
 - `resources.rs`: 1 + 3p allocations unfused and 1 fused.
 - The example `examples/ownership/chains.fc` (`fastc examples chains`).
 
-## O4 as proposed
+## O4 as accepted
 
-Proposed 2026-12-14, after RI1's exit checks were met. Not accepted:
-no code until it is. O4 is section 6's reuse in place, for arrays.
+Proposed 2026-12-14, after RI1's exit checks were met, and accepted the
+same day as proposed. O4 is section 6's reuse in place, for arrays.
 
 ### What RI0 and `explain resources` show
 
@@ -1544,6 +1545,128 @@ no code until it is. O4 is section 6's reuse in place, for arrays.
   canonical.
 - With the switch off, generated C is byte-identical to before O4.
 - GCC and Clang, the sanitizers, the golden tests and the full gate.
+
+## O4 as implemented
+
+Implemented 2026-12-14, behind `FASTC_OWNERSHIP_REUSE` (on by default,
+off in the canonical profile, `all` only with research controls). No
+syntax or result changes.
+
+- **Facts.** `ownership/reuse.rs`: `FnFacts.reuses`, one `ReuseFact`
+  per `map` or `filter` over a local that is the whole value of an
+  assignment, a `let` or a `return`. It is either reused or rejected
+  with a reason:
+  - a parameter;
+  - elements that need dropping;
+  - a different element type;
+  - a definition other than `let` or assignment;
+  - the source occurring again in the statement;
+  - not the last use, with O3's reason.
+
+  A reassignment of the source is `Form::Reassign`. Anything else needs
+  O3's proven move at the source's read (`Form::LastUse`).
+- **Emitter.** `reuse.rs`: one loop, writing through a destination
+  pointer:
+  - `dst` is the source when `rc == 1 && !owner`, after
+    `FC_BORROW_CHECK(src, "reused in place")`, and otherwise a new array
+    as before;
+  - a `map` writes at `i`, and a `filter` at `w <= i` in place, or
+    pushes into the new array as before;
+  - for a reassignment, the old array is released only when it was
+    shared, and the assignment doesn't release what it stores;
+  - for a last use, the in-place path clears the local, as O3's moves
+    do, so its scope end releases NULL.
+
+  With the switch off, the C for 200 programs is byte-identical to
+  `97a3a8d`'s, both new switches off. No program in the repository
+  reuses: none reassigns an array to a `map` or `filter` of itself.
+- **Report.** A reused `map` or `filter` is an operation, `reuse`.
+  Its source line names the array built only when the source is shared,
+  and the report says so for that array and for the release of the
+  old one. For the report only, a candidate's new array is marked
+  (`/* reuse candidate: t5 of reuse 0 */`), as chain stages are. A
+  rejected candidate's array gives the reason; with the switch off, a
+  proven one is marked `[removable: O4]`. The totals count arrays
+  reused in place, and `--facts` prints `reuse line N of x (op):
+  reused|not reused, reason`.
+
+### Deviations from "O4 as accepted"
+
+- **Two reasons can't occur, and are left out.**
+  - "Stored narrow": ADR 0029's analysis narrows an array only when
+    every use is an index read or an ADR 0018 pipeline source, and a
+    reused `map` or `filter` is neither.
+  - "Under `?` or `catch`": a built-in `map` or `filter` lambda can't
+    fail (`?` can't leave a lambda), so the call never has a failing
+    type.
+
+  The reasoning in item 2 holds: a lambda can only panic.
+- **The source can be a binding a loop defines.** It is rejected as
+  "a definition other than `let` or assignment", the reason O3 uses.
+
+### Results
+
+RI0 (`bench/resources.py --counts-only`), `remap`, canonical then auto,
+as predicted in "O4 as accepted":
+
+| | canonical | auto |
+|---|---|---|
+| allocations | 2,003 | 3 |
+| bytes allocated | 8,008,056,120 | 8,000,120 |
+| peak live bytes | 16,000,112 | 8,000,120 |
+| releases | 1,002 | 2 |
+
+Peak live bytes rises on no workload. The only counters above
+canonical are O3's `null_releases`, as before.
+
+`remap` with the switch off then on (`perf stat -r 5`, WSL2, informal):
+
+| | GCC off | GCC on | Clang off | Clang on |
+|---|---|---|---|---|
+| instructions | 16.00G | 3.50G | 17.00G | 4.75G |
+| cycles | 4.58G | 0.81G | 5.14G | 1.01G |
+| time | 982 ms | 155 ms | 1,091 ms | 190 ms |
+| binary bytes | 35,064 | 35,064 | 30,392 | 30,392 |
+
+Against the loop written by hand ("O4 as accepted"):
+- **GCC:** the reused map takes half its instructions and is faster
+  (155 ms against 193 ms).
+- **Clang:** the hand loop is vectorized and still twice as fast (98
+  ms). The reused map isn't vectorized, so the remaining gap is code
+  generation, not allocation. It is unresolved.
+
+### Checks
+
+- `crates/cli/tests/ownership_reuse.rs` (`research-controls`):
+  - the reuse facts against `tests/reuse/reuse.reuses`, which matched
+    on the first run;
+  - the fixture's output with the switch on and off, in debug and
+    release builds;
+  - the count of reuses in the C: 4 by default, 0 off, 0 in canonical,
+    5 with `all`;
+  - the report's lines.
+- Sabotage:
+  - with `all`, `xs = xs.map(v => v + xs[0])` prints `[2, 4, 5, 6]`,
+    not `[2, 3, 4, 5]`;
+  - with O2's `all`, a loop reading `xs` without a snapshot while the
+    loop body reuses it panics in debug builds with "an array a loop
+    reads without a snapshot was reused in place".
+- The golden test `reuse.fc`, in debug builds (sanitizers and leak
+  tracker) and release builds:
+  - an alias, a view and a loop snapshot keeping their old values;
+  - `i8`, bool and float arrays;
+  - an empty array;
+  - a `filter` keeping all and none;
+  - reuse in a function called from a lambda;
+  - a `map` overflowing partway, with its message.
+
+  It gives the same output with the switch on and off.
+- `resources.rs`:
+  - 100,000 floats remapped 50 times make 3 allocations reused and 103
+    not;
+  - setting every element makes 3 allocations at 1,000 and at
+    1,000,000 elements.
+- The example `examples/ownership/reuse.fc` (`fastc examples reuse`).
 
 ## Not decided here
 

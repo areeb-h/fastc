@@ -1,7 +1,7 @@
 //! The facts as text, one line per parameter and binding: what
 //! `fastc explain resources --facts` prints and the golden fixtures in
 //! `tests/ownership/` are written against.
-use super::{Analysis, Binding, ChainFact, Escape, EscapeFact, Facts, FnFacts, Impure, Keep, Kept, LoopFact, MoveFact, NoMove, ParamSummary, Terminal};
+use super::{Analysis, Binding, ChainFact, Form, NoReuse, ReuseFact, Escape, EscapeFact, Facts, FnFacts, Impure, Keep, Kept, LoopFact, MoveFact, NoMove, ParamSummary, Terminal};
 use crate::hir::Each;
 use crate::hir::{HFn, HProgram};
 use std::fmt::Write;
@@ -148,6 +148,30 @@ pub fn chain_reason(c: &ChainFact) -> String {
     }
 }
 
+/// Why a `map` or `filter` writes into its source's storage, or why not.
+pub fn reuse_reason(f: &HFn, r: &ReuseFact) -> String {
+    let name = &f.locals[r.local].name;
+    match &r.rejected {
+        None if r.form == Form::Reassign => format!("the statement overwrites `{name}`"),
+        None => format!("`{name}` isn't used again"),
+        Some(NoReuse::Parameter) => format!("`{name}` is a parameter: the caller owns it"),
+        Some(NoReuse::Drops) => format!("`{name}`'s elements need dropping"),
+        Some(NoReuse::ElementType) => format!("the result's elements aren't `{name}`'s type"),
+        Some(NoReuse::Definition) => format!("`{name}` gets a value other than by `let` or assignment"),
+        Some(NoReuse::Occurrences) => format!("`{name}` occurs more than once in the statement"),
+        Some(NoReuse::NotLast(None)) => format!("not `{name}`'s last use"),
+        Some(NoReuse::NotLast(Some(why))) => {
+            let m = MoveFact { local: r.local, stmt: 0, occurrence: 0, line: r.line, address: 0, rejected: Some(why.clone()) };
+            format!("not `{name}`'s last use: {}", no_move_reason(f, &m))
+        }
+    }
+}
+
+fn reuse_line(f: &HFn, r: &ReuseFact) -> String {
+    let verdict = if r.rejected.is_none() { "reused" } else { "not reused" };
+    format!("  reuse line {} of {} ({}): {verdict}, {}", r.line, f.locals[r.local].name, op_name(r.op), reuse_reason(f, r))
+}
+
 fn chain_line(c: &ChainFact) -> String {
     let verdict = if c.kept.is_none() { "fused" } else { "kept" };
     format!("  chain line {}: {verdict}, {}", c.line, chain_reason(c))
@@ -184,6 +208,9 @@ pub fn facts(prog: &HProgram, facts: &Facts, include: &dyn Fn(usize) -> bool) ->
         }
         for c in &ff.chains {
             let _ = writeln!(out, "{}", chain_line(c));
+        }
+        for r in &ff.reuses {
+            let _ = writeln!(out, "{}", reuse_line(f, r));
         }
     }
     out

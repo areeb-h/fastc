@@ -500,6 +500,14 @@ impl Gen<'_> {
                     self.scopes.last_mut().unwrap().push((name, value.ty.clone()));
                 }
             }
+            HStmtKind::Assign { local, value }
+                if self.proofs.reuses.get(&(value as *const HExpr as usize)) == Some(&fastc_check::ownership::Form::Reassign) => {
+                self.begin_frame();
+                let v = self.reused_each(value, fastc_check::ownership::Form::Reassign);
+                let name = self.names[*local].clone();
+                self.line(format!("{name} = {};", v.c));
+                self.end_frame();
+            }
             HStmtKind::Assign { local, value } => {
                 self.begin_frame();
                 let v = self.expr(value);

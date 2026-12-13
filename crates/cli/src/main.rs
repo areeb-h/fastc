@@ -713,6 +713,7 @@ fn emit_options() -> fastc_emit_c::EmitOptions {
         ownership_borrow: fact_use::mode("FASTC_OWNERSHIP_BORROW"),
         ownership_move: fact_use::mode("FASTC_OWNERSHIP_MOVE"),
         pipeline_fusion: fact_use::mode("FASTC_PIPELINE_FUSION"),
+        ownership_reuse: fact_use::mode("FASTC_OWNERSHIP_REUSE"),
         string_match: optimization_flag("FASTC_STRING_MATCH", true),
         tests: false,
         log_floor: log_build::floor(),
@@ -912,7 +913,7 @@ mod runtime_flag_tests {
         for (path, source) in RUNTIME {
             for flag in [
                 "FC_SYMBOLIC", "FC_PREDICATE", "FC_SIMD", "FC_PIPELINE_LAYOUT",
-                "FASTC_OWNERSHIP_MOVE", "FASTC_PIPELINE_FUSION", "FASTC_STRING_MATCH",
+                "FASTC_OWNERSHIP_MOVE", "FASTC_PIPELINE_FUSION", "FASTC_OWNERSHIP_REUSE", "FASTC_STRING_MATCH",
             ] {
                 assert!(!source.contains(flag),
                     "{path} depends on {flag}; revisit runtime cache isolation");
