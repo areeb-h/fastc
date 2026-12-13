@@ -1,0 +1,9 @@
+import std.json.{encode}
+
+type User(id: int, email: str, password_hash: str, created_at: int)
+type UserView(id: int, email: str, created_at: int, note: str?) json(case: camel, omit_none)
+
+fn main() {
+    u = User(id: 1, email: "ada@x", password_hash: "secret", created_at: 9)
+    print(encode(UserView(...u, note: none)))
+}
