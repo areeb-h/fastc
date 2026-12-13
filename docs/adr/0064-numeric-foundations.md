@@ -230,7 +230,8 @@ storage plan's SS4, SS5 and SS7, for buffers. As ADR 0059 requires, the
 analysis itself is decided in its own ADR, with RI0's evidence; that ADR
 should also serve the scoped values ADR (ADR 0062 section 6), which
 needs the same facts, and ADR 0066's regions and owned blocks (direction accepted),
-whose section 1 lists the facts all three need. This ADR fixes what that analysis must achieve
+whose section 1 lists the facts all three need. That ADR is ADR 0067
+(proposed), whose slices O2 to O4 carry this section's exits. This ADR fixes what that analysis must achieve
 before slices 5–8 measure anything:
 
 - **Reuse of a unique, dead buffer.** `t = t.set(i, j, v)`,

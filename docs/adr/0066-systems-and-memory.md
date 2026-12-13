@@ -63,7 +63,7 @@ Three things in the proposal need correcting before they become decisions:
 ### 1. One ownership and lifetime analysis, shared
 
 Everything below rests on one analysis, decided in its own ADR (the
-ownership foundation), which also serves ADR 0064 section 4 and ADR
+ownership foundation, [ADR 0067](0067-ownership-foundation.md)), which also serves ADR 0064 section 4 and ADR
 0062 section 6. That ADR has to deliver, per function and as facts the
 checker and emitter both read:
 
@@ -246,7 +246,7 @@ that regions, pools, blocks and layouts can't express it.
 
 | Slice | What | Needs |
 | --- | --- | --- |
-| S0 | The ownership foundation ADR (section 1) | ADR 0064 section 4 and ADR 0062 section 6 agree on its facts |
+| S0 | The ownership foundation ADR (section 1): [ADR 0067](0067-ownership-foundation.md), proposed | ADR 0064 section 4 and ADR 0062 section 6 agree on its facts |
 | S1 | RI0: allocations, counts, copies, CPU time, peak memory, page faults (ADR 0059 section 2). Implemented 2026-12-13 | none |
 | S2 | Borrowing inferred, then `borrow` checked; the first `explain resources` | S0, S1 |
 | S3 | `layout(c)`, `layout(packed)`, `align`, byte-order reads, `explain layout` | none: independent of S0 |
