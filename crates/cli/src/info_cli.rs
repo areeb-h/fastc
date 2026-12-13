@@ -1,6 +1,12 @@
 //! `fastc agent` and `fastc capabilities`: references for tools and agents.
 
 const RECIPES: &[(&str, &str)] = &[
+    ("typed_routes", include_str!("../../../examples/recipes/typed_routes.fc")),
+    ("authorization", include_str!("../../../examples/recipes/authorization.fc")),
+    ("credentials", include_str!("../../../examples/recipes/credentials.fc")),
+    ("json_roundtrip", include_str!("../../../examples/recipes/json_roundtrip.fc")),
+    ("api_views", include_str!("../../../examples/recipes/api_views.fc")),
+    ("generic_interfaces", include_str!("../../../examples/recipes/generic_interfaces.fc")),
     ("reconciliation", include_str!("../../../examples/recipes/reconciliation.fc")),
     ("risk_rules", include_str!("../../../examples/recipes/risk_rules.fc")),
     ("inventory", include_str!("../../../examples/recipes/inventory.fc")),
@@ -41,6 +47,22 @@ fn agent_query(section: Option<&str>) -> Result<String, ()> {
 pub(super) fn cmd_agent(args: &[String]) -> i32 {
     match args {
         [] => { print!("{AGENT_GUIDE}"); 0 }
+        [command, flag] if command == "recipes" && flag == "--json" => {
+            use super::protocol_json::{Json, encode};
+            use std::collections::BTreeMap;
+            let value = Json::Object(BTreeMap::from([
+                ("schema".into(), Json::String("fastc.recipes.v1".into())),
+                ("recipes".into(), Json::Array(RECIPES.iter().map(|(name, source)| Json::Object(BTreeMap::from([
+                    ("name".into(), Json::String((*name).into())),
+                    ("source_bytes".into(), Json::Number(source.len().to_string())),
+                    ("validation".into(), Json::String("requires_local_validation".into())),
+                ]))).collect())),
+            ]));
+            match encode(&value, 262144, 16384) {
+                Ok(json) => { println!("{json}"); 0 }
+                Err(_) => { eprintln!("error: recipe catalog budget"); 3 }
+            }
+        },
         [command] if command == "recipes" => {
             print!("{}", include_str!("../../../docs/agent-recipes.md"));
             0
@@ -57,8 +79,8 @@ pub(super) fn cmd_agent(args: &[String]) -> i32 {
             Ok(json) => { println!("{json}"); 0 }
             Err(()) => { eprintln!("error: invalid embedded agent registry"); 3 }
         },
-        [flag] if flag == "--help" => { println!("usage: fastc agent [--json | query SECTION | recipes | recipe NAME]"); 0 }
-        _ => { eprintln!("error: expected fastc agent [--json | query SECTION | recipes | recipe NAME]"); 2 }
+        [flag] if flag == "--help" => { println!("usage: fastc agent [--json | query SECTION | recipes [--json] | recipe NAME]"); 0 }
+        _ => { eprintln!("error: expected fastc agent [--json | query SECTION | recipes [--json] | recipe NAME]"); 2 }
     }
 }
 
