@@ -586,3 +586,12 @@ local to this checked snapshot. Lambda bodies and conditional branches
 are included even if not executed. This is a static HIR dependency graph,
 not a runtime trace, complete indirect-target resolution or effect proof.
 Builtins are not graph nodes. Standalone files only; no output budget yet.
+
+`fastc symbols app.fc --json --locals --name reconcile --related-types --calls --budget 8192`
+requests checked semantic context with a final output limit (128–262144 UTF-8
+bytes including newline). Successful projections and source diagnostics that
+exceed the budget exit 2 with stderr and no partial stdout. Invocation and IO
+errors retain their existing small JSON responses. This limits output only,
+not checking time or peak memory. Call edges describe checked HIR references,
+not guaranteed runtime execution; indirect calls remain explicitly unknown.
+This branch feature is experimental and awaits validation.
