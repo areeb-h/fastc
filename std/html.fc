@@ -25,3 +25,23 @@ export fn fragment(children: [Html]) -> Html {
     }
     Html(markup: out.to_str() catch panic("HTML encoding invariant"))
 }
+
+# Only fixed, ordinary HTML tags; no script, style or raw-text contexts.
+fn wrap(tag: str, children: [Html]) -> Html {
+    body = fragment(children)
+    Html(markup: "<{tag}>{body.markup}</{tag}>")
+}
+
+export fn h1(value: str) -> Html = wrap("h1", [text(value)])
+export fn h2(value: str) -> Html = wrap("h2", [text(value)])
+export fn p(value: str) -> Html = wrap("p", [text(value)])
+export fn div(children: [Html]) -> Html = wrap("div", children)
+export fn main_content(children: [Html]) -> Html = wrap("main", children)
+export fn section(children: [Html]) -> Html = wrap("section", children)
+export fn strong(value: str) -> Html = wrap("strong", [text(value)])
+
+export fn page(title: str, body: [Html]) -> Html {
+    t = render(text(title))
+    content = render(fragment(body))
+    Html(markup: "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{t}</title></head><body>{content}</body></html>")
+}
