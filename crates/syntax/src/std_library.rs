@@ -11,6 +11,7 @@ pub type StdSource = (&'static str, &'static str);
 pub const STD_SOURCES: &[StdSource] = &[
     ("auth", include_str!("../../../std/auth.fc")),
     ("crypto", include_str!("../../../std/crypto.fc")),
+    ("html", include_str!("../../../std/html.fc")),
     ("http", include_str!("../../../std/http.fc")),
     ("io", include_str!("../../../std/io.fc")),
     ("json", include_str!("../../../std/json.fc")),
