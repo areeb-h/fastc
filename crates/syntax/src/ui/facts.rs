@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use super::client::{js_str, RUNTIME_VERSION};
+use super::ir::handler_function;
 use super::ir::*;
 use super::schema::SCHEMA_VERSION;
 use crate::ast::TypeExpr;
@@ -64,7 +65,8 @@ fn view_facts(v: &ViewIr, src: &Src, select: &BTreeSet<&str>) -> String {
     let mut f: Vec<String> = Vec::new();
     f.push(format!("\"view\":{}", js_str(&v.name)));
     f.push(format!("\"span\":{}", src.span(v.name_span)));
-    f.push(format!("\"execution\":{}", js_str(if v.interactive() { "interactive" } else { "server" })));
+    f.push(format!("\"execution\":{}", js_str(v.execution.name())));
+    f.push(format!("\"interactive\":{}", v.interactive()));
     f.push(format!("\"declared_execution\":{}", v.declared.map_or("null".to_string(), |e| js_str(e.name()))));
     f.push(format!("\"takes_request\":{}", v.request));
     if want("params") {
@@ -86,8 +88,8 @@ fn view_facts(v: &ViewIr, src: &Src, select: &BTreeSet<&str>) -> String {
     }
     if want("events") {
         let es: Vec<String> = v.handlers.iter().map(|h| {
-            format!("{{\"id\":{},\"element\":{},\"event\":{},\"submits\":{},\"writes\":{},\"reads\":{},\"runs\":\"server\",\"runs_only_if\":{},\"source\":{},\"span\":{}}}",
-                h.id, js_str(&h.path), js_str(h.event), js_str(&format!("fc-event={}", v.event_value(h.id))), strings(&h.writes), strings(&h.reads),
+            format!("{{\"id\":{},\"element\":{},\"event\":{},\"submits\":{},\"writes\":{},\"reads\":{},\"runs\":\"server\",\"function\":{},\"allowed_effects\":\"view_state_only\",\"runs_only_if\":{},\"source\":{},\"span\":{}}}",
+                h.id, js_str(&h.path), js_str(h.event), js_str(&format!("fc-event={}", v.event_value(h.id))), strings(&h.writes), strings(&h.reads), js_str(&handler_function(&v.name, h.id)),
                 strings(&h.guards.iter().map(|g| guard_text(g, src)).collect::<Vec<_>>()), js_str(&src.snippet(h.body.span)), src.span(h.span))
         }).collect();
         f.push(format!("\"events\":[{}]", es.join(",")));
@@ -105,10 +107,10 @@ fn view_facts(v: &ViewIr, src: &Src, select: &BTreeSet<&str>) -> String {
         f.push(format!("\"classes\":{}", strings(&v.classes)));
     }
     if want("effects") {
-        // Handlers are ordinary native code; the checker sees them like any
-        // function body, so effects beyond state writes are not inferred.
+        // Handlers compile to functions the checker restricts to computing
+        // view state: no output, C calls or calls it can't follow.
         let writes: BTreeSet<String> = v.handlers.iter().flat_map(|h| h.writes.iter().cloned()).collect();
-        f.push(format!("\"effects\":{{\"state_writes\":{},\"browser_code\":\"none\",\"interaction\":{}}}",
+        f.push(format!("\"effects\":{{\"state_writes\":{},\"handler_effects\":\"checked_view_state_only\",\"browser_code\":\"none\",\"interaction\":{}}}",
             strings(&writes), js_str(if v.interactive() { "same_origin_get" } else { "none" })));
     }
     if want("boundary") {
@@ -120,9 +122,7 @@ fn view_facts(v: &ViewIr, src: &Src, select: &BTreeSet<&str>) -> String {
     if !v.derives.is_empty() {
         unknown.push("purity of derived values is not verified".to_string());
     }
-    if !v.handlers.is_empty() {
-        unknown.push("effects of handler bodies beyond state writes are not inferred".to_string());
-    }
+
     if !v.components.is_empty() {
         unknown.push("facts of used views are reported under their own entries".to_string());
     }

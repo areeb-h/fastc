@@ -246,6 +246,13 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
                         diagnostic: Diagnostic::new(r.site.span, r.message).help(r.help),
                     }).collect());
                 }
+                let handlers = effects::ui_handler_violations(&program);
+                if !handlers.is_empty() {
+                    return Err(handlers.into_iter().map(|(name, why)| {
+                        let (module, f) = declarations.iter().find(|(_, f)| f.name == name).copied().unwrap_or(declarations[main]);
+                        ModuleDiagnostic { module, diagnostic: crate::ui_handler_diagnostic(f.name_span, why) }
+                    }).collect());
+                }
                 let mut sync = vec![false; program.fns.len()];
                 for (i, (_, f)) in declarations.iter().enumerate() { sync[i] = f.synchronous; }
                 if !sync.iter().any(|&contract| contract) { return Ok(program); }

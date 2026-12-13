@@ -238,6 +238,13 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         if let Err(refused) = defunc::run(&mut program) {
             return Err(refused.into_iter().map(|r| Diagnostic::new(r.site.span, r.message).help(r.help)).collect());
         }
+        let handlers = effects::ui_handler_violations(&program);
+        if !handlers.is_empty() {
+            return Err(handlers.into_iter().map(|(name, why)| {
+                let span = prog.fns.iter().find(|f| f.name == name).map_or(prog.fns[main].name_span, |f| f.name_span);
+                ui_handler_diagnostic(span, why)
+            }).collect());
+        }
         let mut sync = vec![false; program.fns.len()];
         for (i, f) in prog.fns.iter().enumerate() { sync[i] = f.synchronous; }
         if !sync.iter().any(|&contract| contract) { return Ok(program); }
@@ -251,6 +258,12 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         c.diags.sort_by_key(|d| d.span.start);
         Err(c.diags)
     }
+}
+
+/// A view's event handler that may do more than compute new state.
+pub(crate) fn ui_handler_diagnostic(span: fastc_syntax::Span, why: &str) -> Diagnostic {
+    Diagnostic::new(span, format!("this event handler runs on a GET request, but {why}"))
+        .help("handlers may only compute new view state; perform changes to stored data in a server action")
 }
 
 struct Sig {

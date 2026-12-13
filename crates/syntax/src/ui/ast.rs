@@ -4,9 +4,10 @@
 use crate::ast::{Block, Expr, Param, Pat};
 use crate::diag::Span;
 
-/// Where a view is declared to run. Without an annotation the compiler
-/// infers it: a view with `state` is mounted in the browser, every other
-/// view renders on the server only.
+/// Where a view's code runs. `view` and `server view` run on the server:
+/// rendering, and for a view with `state` its handlers, are native code.
+/// `client view` is reserved for browser-local execution, not implemented
+/// yet and rejected. The execution boundary never changes implicitly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Execution {
     Server,

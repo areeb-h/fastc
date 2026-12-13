@@ -75,8 +75,10 @@ plays no part. A view may not hide an element name.
 
 A view with `state` is interactive. Every view, interactive or not, renders
 natively on the server, and no JavaScript is needed in the browser.
-`client view` asserts that a view is interactive and `server view` that it
-is not; the compiler checks either annotation.
+Execution boundaries are explicit (ADR 0068): `view` and `server view` run
+on the server; `client view` is reserved for browser-local execution and
+rejected until it exists. A view never moves across the boundary
+implicitly.
 
 - **State in the URL.** Each state variable is the query field
   `View.name`. On each request the view decodes its state from the page
@@ -100,6 +102,13 @@ is not; the compiler checks either annotation.
   first button does nothing, so Enter in a field submits the fields without
   firing a handler. Other events (`on.input`, `on.change`, …) would need
   browser code and are rejected; use `bind`.
+- **Handler effects are checked.** Each handler compiles to its own
+  function, `ui__handler_<View>_<n>`, from the state it reads to the state
+  it writes. Because handlers run on GET requests, the checker refuses one
+  that may, transitively, write output, call C (files, network, databases,
+  processes) or call a function value it can't resolve. Pure Fastc
+  functions and lambdas are fine. Changes to stored data belong in server
+  actions (not implemented yet).
 - **Bindings.** `bind state` names a field after its state, so submitting
   sends the edited value: `value` of text-like inputs and textareas,
   `checked` of `type: "checkbox"` inputs (a hidden `false` precedes the
@@ -138,8 +147,9 @@ is not; the compiler checks either annotation.
 - Views used as components must be in the same file.
 - No server actions, `Draft[T]`, `load`/`Async` or routing yet (UI6–UI7).
 - No dev server or hot reload.
-- The purity of `derive` expressions and the effects of handler bodies are
-  not verified, and facts report them under `unknown`.
+- The purity of `derive` expressions is not verified, and facts report it
+  under `unknown`. Handlers can't call pure C functions until `extern`
+  declarations state their effects.
 
 ## Tools
 

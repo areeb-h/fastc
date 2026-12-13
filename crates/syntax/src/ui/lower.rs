@@ -8,6 +8,8 @@
 //! writing its state as hidden fields of the page's state form, which
 //! carries it to the next request.
 
+use std::collections::BTreeSet;
+
 use super::ir::*;
 use super::schema::AttrKind;
 use crate::ast::*;
@@ -194,6 +196,111 @@ impl Lower {
     }
 }
 
+/// What a handler function needs: the parameters and state its body and
+/// derived values read, and the state it writes, in declaration order.
+struct HandlerShape<'a> {
+    params: Vec<&'a crate::ast::Param>,
+    states: Vec<&'a StateIr>,
+    derives: Vec<&'a DeriveIr>,
+    written: Vec<&'a StateIr>,
+}
+
+fn handler_shape<'a>(v: &'a ViewIr, h: &HandlerIr) -> HandlerShape<'a> {
+    let mut body_reads = BTreeSet::new();
+    let mut writes = BTreeSet::new();
+    block_effects(&h.body, &mut body_reads, &mut writes);
+    let derives = derives_for(v, &body_reads);
+    let mut needed = body_reads;
+    for d in &derives {
+        needed.extend(d.reads.iter().cloned());
+    }
+    HandlerShape {
+        params: v.params.iter().filter(|p| needed.contains(&p.name)).collect(),
+        states: v.states.iter().filter(|s| needed.contains(&s.name) || h.writes.contains(&s.name)).collect(),
+        derives,
+        written: v.states.iter().filter(|s| h.writes.contains(&s.name)).collect(),
+    }
+}
+
+fn input_name(s: &StateIr, written: bool) -> String {
+    if written { format!("{RESERVED_PREFIX}in_{}", s.name) } else { s.name.clone() }
+}
+
+/// The view's call of a handler function, assigning the state it returns.
+fn handler_call(v: &ViewIr, h: &HandlerIr) -> Vec<Stmt> {
+    let span = h.span;
+    let shape = handler_shape(v, h);
+    let mut args: Vec<Arg> = shape.params.iter().map(|p| Arg { label: None, spread: false, value: name(&p.name, span) }).collect();
+    args.extend(shape.states.iter().map(|s| Arg { label: None, spread: false, value: name(&s.name, span) }));
+    let call = expr(ExprKind::Call { name: handler_function(&v.name, h.id), name_span: span, args }, span);
+    let assign = |target: &str, value: Expr| stmt(StmtKind::Assign { target: name(target, span), op: None, value }, span);
+    match shape.written.as_slice() {
+        [] => vec![stmt(StmtKind::Expr(call), span)],
+        [one] => vec![assign(&one.name, call)],
+        many => {
+            let result = format!("{RESERVED_PREFIX}result");
+            let mut out = vec![set(&result, call, span)];
+            for (i, s) in many.iter().enumerate() {
+                let field = expr(ExprKind::Field { base: Box::new(name(&result, span)), name: i.to_string(), name_span: span }, span);
+                out.push(assign(&s.name, field));
+            }
+            out
+        }
+    }
+}
+
+/// Each handler becomes a function from the state it reads to the state it
+/// writes. It runs on a GET request, so the checker requires it to have no
+/// effect but computing that state: no output, no C calls (files, network,
+/// databases, processes) and no calls it can't follow.
+pub fn lower_handlers(v: &ViewIr) -> Vec<FnDecl> {
+    v.handlers
+        .iter()
+        .map(|h| {
+            let span = h.body.span;
+            let shape = handler_shape(v, h);
+            let mut params: Vec<Param> = shape.params.iter().map(|p| Param { name: p.name.clone(), span: p.span, ty: view_type(&p.ty), default: None }).collect();
+            let mut body = Vec::new();
+            for s in &shape.states {
+                let written = h.writes.contains(&s.name);
+                let ty = TypeExpr::Name(s.kind.name().into(), s.span);
+                params.push(Param { name: input_name(s, written), span: s.span, ty: ty.clone(), default: None });
+                if written {
+                    body.push(stmt(StmtKind::Let { name: s.name.clone(), name_span: s.span, mutable: true, ty: Some(ty), value: name(&input_name(s, true), s.span) }, s.span));
+                }
+            }
+            for d in &shape.derives {
+                body.push(set(&d.name, d.value.clone(), d.span));
+            }
+            body.extend(h.body.stmts.iter().cloned());
+            let ret = match shape.written.as_slice() {
+                [] => None,
+                [one] => {
+                    body.push(stmt(StmtKind::Expr(name(&one.name, span)), span));
+                    Some(TypeExpr::Name(one.kind.name().into(), span))
+                }
+                many => {
+                    body.push(stmt(StmtKind::Expr(expr(ExprKind::Tuple(many.iter().map(|s| name(&s.name, span)).collect()), span)), span));
+                    Some(TypeExpr::Tuple(many.iter().map(|s| TypeExpr::Name(s.kind.name().into(), span)).collect(), span))
+                }
+            };
+            FnDecl {
+                synchronous: false,
+                asynchronous: false,
+                name: handler_function(&v.name, h.id),
+                name_span: h.span,
+                generics: Vec::new(),
+                params,
+                ret,
+                fails: None,
+                body: FnBody::Block(Block { stmts: body, span }),
+                builtin: None,
+                span: h.span,
+            }
+        })
+        .collect()
+}
+
 fn state_decoder(kind: Kind) -> &'static str {
     match kind {
         Kind::Int => "ui_int_state",
@@ -213,20 +320,26 @@ pub fn lower_view(v: &ViewIr) -> FnDecl {
         body.push(stmt(StmtKind::Let { name: s.name.clone(), name_span: s.span, mutable: s.written, ty: Some(ty), value }, s.span));
     }
     // The request names at most one handler; it runs on the state the
-    // request carried, before derived values are computed for rendering.
+    // request carried, before derived values are computed for rendering,
+    // and only when its button would have been rendered and enabled.
     if !v.handlers.is_empty() {
         let event = format!("{RESERVED_PREFIX}event");
         body.push(set(&event, html("ui_event", vec![request()], span), span));
         let mut chain: Option<Stmt> = None;
         for h in v.handlers.iter().rev() {
-            let mut stmts: Vec<Stmt> = handler_derives(v, h).into_iter().map(|d| set(&d.name, d.value.clone(), d.span)).collect();
+            let mut guard_reads = BTreeSet::new();
+            for g in &h.guards {
+                reads(g, &mut guard_reads);
+            }
+            let mut stmts: Vec<Stmt> = derives_for(v, &guard_reads).into_iter().map(|d| set(&d.name, d.value.clone(), d.span)).collect();
+            let run = handler_call(v, h);
             let guard = h.guards.iter().cloned().reduce(|a, g| {
                 let span = a.span.to(g.span);
                 expr(ExprKind::Binary(BinOp::And, Box::new(a), Box::new(g)), span)
             });
             match guard {
-                Some(cond) => stmts.push(stmt(StmtKind::If { cond, then: h.body.clone(), els: None }, h.span)),
-                None => stmts.extend(h.body.stmts.iter().cloned()),
+                Some(cond) => stmts.push(stmt(StmtKind::If { cond, then: Block { stmts: run, span: h.body.span }, els: None }, h.span)),
+                None => stmts.extend(run),
             }
             let cond = expr(ExprKind::Binary(BinOp::Eq, Box::new(name(&event, h.span)), Box::new(lit(&v.event_value(h.id), h.span))), h.span);
             let els = chain.take().map(|s| Box::new(Else::If(s)));

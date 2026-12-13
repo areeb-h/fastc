@@ -64,7 +64,8 @@ pub struct ViewIr {
     pub span: Span,
     pub params: Vec<Param>,
     pub declared: Option<Execution>,
-    /// `Client` (shown as "interactive") when the view holds state.
+    /// Where the view's code runs. Every view currently runs on the server;
+    /// `Client` (browser-local execution) is reserved.
     pub execution: Execution,
     pub states: Vec<StateIr>,
     pub derives: Vec<DeriveIr>,
@@ -1037,7 +1038,6 @@ fn resolve_view(v: &ViewDecl, sigs: &BTreeMap<String, Sig>, diags: &mut Vec<Diag
     if interactive && v.name.len() > MAX_INTERACTIVE_NAME {
         cx.err(v.name_span, format!("an interactive view's name is at most {MAX_INTERACTIVE_NAME} characters: it names the view's form fields"), "shorten it");
     }
-    cx.view.execution = if interactive { Execution::Client } else { Execution::Server };
     let children: Vec<&UiItem> = v.body.items.iter().filter(|i| !matches!(i, UiItem::State { .. } | UiItem::Derive { .. })).collect();
     let mut body = Vec::new();
     for (i, item) in children.iter().enumerate() {
@@ -1059,10 +1059,11 @@ fn resolve_view(v: &ViewDecl, sigs: &BTreeMap<String, Sig>, diags: &mut Vec<Diag
         s.bound = bound.contains(&s.name);
         s.always_rendered = always.contains(&s.name);
     }
-    match (v.declared, interactive) {
-        (Some((Execution::Server, span)), true) => cx.err(span, format!("server view `{}` declares state, which makes it interactive", v.name), "remove the state, or remove `server`"),
-        (Some((Execution::Client, span)), false) => cx.err(span, format!("client view `{}` has no state, so it is not interactive", v.name), "remove `client`; views without state render on the server only"),
-        _ => {}
+    // `client view` is reserved for browser-local execution: a view never
+    // changes where it runs without saying so.
+    if let Some((Execution::Client, span)) = v.declared {
+        cx.err(span, format!("`client view {}` asks for browser-local execution, which is not implemented yet", v.name),
+            "remove `client`: a view with `state` runs its handlers natively on the server, and works without JavaScript");
     }
     if !interactive && !cx.view.handlers.is_empty() {
         let span = cx.view.handlers[0].span;
@@ -1073,11 +1074,10 @@ fn resolve_view(v: &ViewDecl, sigs: &BTreeMap<String, Sig>, diags: &mut Vec<Diag
     if failed { None } else { Some(cx.view) }
 }
 
-/// The derived values a handler reads, with the derived values those read,
-/// in declaration order: the handler sees them computed from the state
-/// before the event.
-pub fn handler_derives<'a>(v: &'a ViewIr, h: &HandlerIr) -> Vec<&'a DeriveIr> {
-    let mut need: BTreeSet<&str> = h.reads.iter().map(String::as_str).collect();
+/// The derived values `reads` names, with the derived values those read, in
+/// declaration order.
+pub fn derives_for<'a>(v: &'a ViewIr, reads: &BTreeSet<String>) -> Vec<&'a DeriveIr> {
+    let mut need: BTreeSet<&str> = reads.iter().map(String::as_str).collect();
     let mut out = Vec::new();
     for d in v.derives.iter().rev() {
         if need.contains(d.name.as_str()) {
@@ -1088,3 +1088,20 @@ pub fn handler_derives<'a>(v: &'a ViewIr, h: &HandlerIr) -> Vec<&'a DeriveIr> {
     out.reverse();
     out
 }
+
+/// The derived values a handler and its guards read, with the derived
+/// values those read: the handler sees them computed from the state before
+/// the event.
+pub fn handler_derives<'a>(v: &'a ViewIr, h: &HandlerIr) -> Vec<&'a DeriveIr> {
+    derives_for(v, &h.reads)
+}
+
+/// The generated function that runs handler `id` of view `view`. The
+/// checker requires these to have no effect beyond computing new state
+/// (fastc_check::effects::ui_handler_violations).
+pub fn handler_function(view: &str, id: usize) -> String {
+    format!("{HANDLER_PREFIX}{view}_{id}")
+}
+
+/// Prefix of generated handler functions.
+pub const HANDLER_PREFIX: &str = "ui__handler_";

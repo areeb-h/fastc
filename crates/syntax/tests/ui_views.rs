@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use fastc_syntax::ast::{ExprKind, FnBody, StmtKind};
+use fastc_syntax::ast::{ExprKind, FnBody, StmtKind, TypeExpr};
 use fastc_syntax::parser::parse_module;
 use fastc_syntax::ui::ast::{UiItem, UiValue};
 use fastc_syntax::ui::{self, ir};
@@ -197,8 +197,8 @@ fn misuse_gets_specific_diagnostics() {
         ("view V {\n    state n = 0\n    div(on.click: n)\n}\n", "takes a handler block"),
         ("view V(q: str) {\n    input(value: bind q)\n}\n", "needs a state variable"),
         ("view V {\n    state n = 0\n    input(value: bind n)\n}\n", "binds a str"),
-        ("server view V {\n    state n = 0\n    p { n }\n}\n", "declares state"),
-        ("client view V {\n    p { \"x\" }\n}\n", "has no state"),
+        ("client view V {\n    p { \"x\" }\n}\n", "browser-local execution, which is not implemented yet"),
+        ("client view V {\n    state n = 0\n    button(on.click: { n += 1 }) { n }\n}\n", "browser-local execution, which is not implemented yet"),
         ("view V {\n    Missing()\n    Missing { \"x\" }\n}\n", "not a view in this file"),
         ("view C(t: str) {\n    p { t }\n}\nview V {\n    C()\n}\n", "needs parameter `t`"),
         ("view C(t: str) {\n    p { t }\n}\nview V {\n    C(t: \"a\", u: \"b\")\n}\n", "has no parameter `u`"),
@@ -261,7 +261,9 @@ const COUNTER: &str = "view Counter(step: int = 1) {\n    state count = 0\n    d
 fn counter_ir_records_state_events_and_guards() {
     let m = module(COUNTER);
     let v = &m.views[0];
-    assert_eq!(v.execution, ui::ast::Execution::Client);
+    // Interactive views run on the server; nothing moves to the browser
+    // implicitly.
+    assert_eq!(v.execution, ui::ast::Execution::Server);
     assert!(v.interactive() && v.request);
     assert_eq!(v.states.len(), 1);
     assert!(v.states[0].written && !v.states[0].always_rendered);
@@ -330,6 +332,27 @@ fn outputs_are_deterministic() {
     assert!(facts.contains("\"submits\":\"fc-event=Counter.h0\"") && facts.contains("\"runs_only_if\":[\"not (doubled \\u003c= 0)\"]"), "{facts}");
     assert!(!facts.contains("\"state\":"), "selection omits other sections");
     assert!(ui::facts::facts(&a, COUNTER, Some("Nope"), &none).is_err());
+}
+
+#[test]
+fn server_views_may_hold_state() {
+    let m = module("server view V {\n    state n = 0\n    button(on.click: { n += 1 }) { n }\n}\n");
+    assert_eq!(m.views[0].declared, Some(ui::ast::Execution::Server));
+    assert!(m.views[0].interactive());
+}
+
+#[test]
+fn handlers_lower_to_functions_of_their_state() {
+    let (prog, _, diags) = parse_module("view V(step: int) {\n    state a = 0\n    state b = \"\"\n    state c = false\n    derive twice = step * 2\n    button(on.click: { a += twice }) { \"x\" }\n    button(on.click: {\n        a = 0\n        b = \"\"\n    }) { \"y\" }\n    p { \"{a} {b} {c}\" }\n}\n");
+    assert!(diags.is_empty(), "{diags:?}");
+    let f = |n: &str| prog.fns.iter().find(|f| f.name == n).unwrap_or_else(|| panic!("no {n}"));
+    let h0 = f("ui__handler_V_0");
+    // Reads `step` (through `twice`) and writes `a`; `b` and `c` stay out.
+    assert_eq!(h0.params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["step", "ui__in_a"]);
+    assert!(matches!(&h0.ret, Some(TypeExpr::Name(n, _)) if n == "int"));
+    let h1 = f("ui__handler_V_1");
+    assert_eq!(h1.params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["ui__in_a", "ui__in_b"]);
+    assert!(matches!(&h1.ret, Some(TypeExpr::Tuple(ts, _)) if ts.len() == 2));
 }
 
 #[test]

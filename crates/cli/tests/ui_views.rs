@@ -104,6 +104,12 @@ fn checker_rejects_ill_typed_views_after_lowering() {
         ("view V {\n    state n: int = \"zero\"\n    p { n }\n}\nfn main() {\n    print(html.render_view(V()))\n}\n", "expected int, found str"),
         // A handler is type checked like any statement.
         ("view V {\n    state n = 0\n    button(on.click: { n += \"one\" }) { n }\n}\nfn main() {\n    print(html.render_view(V()))\n}\n", "don't support `+`"),
+        // Handlers run on GET requests: no output, transitively...
+        ("fn noisy(n: int) -> int {\n    print(n)\n    n + 1\n}\nview V {\n    state n = 0\n    button(on.click: { n = noisy(n) }) { n }\n}\nfn main() {\n    print(html.render_view(V()))\n}\n", "runs on a GET request, but it writes output"),
+        // ...and no C calls (files, network, databases, processes).
+        ("import std.crypto\nview V {\n    state same = false\n    button(on.click: { same = crypto.same(\"a\", \"b\") }) { \"x\" }\n}\nfn main() {\n    print(html.render_view(V()))\n}\n", "effects can't be established"),
+        // Browser-local execution is reserved, not silently served.
+        ("client view V {\n    state n = 0\n    button(on.click: { n += 1 }) { n }\n}\nfn main() {\n    print(html.render_view(V()))\n}\n", "not implemented yet"),
         // Guards are type checked too: `disabled` is a bool.
         ("view V {\n    state n = 0\n    button(disabled: n, on.click: { n += 1 }) { n }\n}\nfn main() {\n    print(html.render_view(V()))\n}\n", "needs a bool"),
     ] {
@@ -115,7 +121,9 @@ fn checker_rejects_ill_typed_views_after_lowering() {
     }
 }
 
-const ROUND_TRIP: &str = r#"view Planner(step: int = 500) {
+const ROUND_TRIP: &str = r#"fn next(amount: int, step: int) -> int = amount + step
+
+view Planner(step: int = 500) {
     state deposit = 1500
     state memo = ""
     state open = false
@@ -123,7 +131,7 @@ const ROUND_TRIP: &str = r#"view Planner(step: int = 500) {
     section {
         span(id: "deposit") { amount }
         button(id: "down", disabled: amount <= 0, on.click: { deposit = amount - step }) { "-" }
-        button(id: "up", on.click: { deposit = amount + step }) { "+" }
+        button(id: "up", on.click: { deposit = next(amount, step) }) { "+" }
         input(type: "checkbox", checked: bind open)
         if open {
             input(value: bind memo)
@@ -209,7 +217,7 @@ fn facts_script_and_assets_come_from_checked_views() {
     assert!(facts.status.success(), "{}", text(&facts.stderr));
     let f = text(&facts.stdout);
     assert!(f.starts_with("{\"schema\":\"fastc-ui-facts-2\""), "{f}");
-    assert!(f.contains("\"execution\":\"interactive\"") && f.contains("\"writes\":[\"count\"]") && f.contains("\"query_field\":\"Counter.count\"") && f.contains("\"transport\":\"form_get\""), "{f}");
+    assert!(f.contains("\"execution\":\"server\",\"interactive\":true,\"declared_execution\":null") && f.contains("\"function\":\"ui__handler_Counter_0\",\"allowed_effects\":\"view_state_only\"") && f.contains("\"writes\":[\"count\"]") && f.contains("\"query_field\":\"Counter.count\"") && f.contains("\"transport\":\"form_get\""), "{f}");
     assert_eq!(f, text(&fastc(&root, &["ui", "facts", "app.fc", "--view", "Counter", "--select", "state,events,boundary"]).stdout), "deterministic");
 
     let classes = fastc(&root, &["ui", "classes", "app.fc"]);

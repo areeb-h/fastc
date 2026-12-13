@@ -559,3 +559,41 @@ fn synchronous_contract_rejects_transitive_suspension_not_blocking() {
         Some(vec![index("middle")]));
     assert!(suspension_contract_violations(&program, &seeds, &[]).is_none());
 }
+
+/// Prefix of the functions the view compiler generates for event handlers
+/// (fastc_syntax::ui::ir::HANDLER_PREFIX).
+pub const UI_HANDLER_PREFIX: &str = "ui__handler_";
+
+/// A function's declared name, without the module prefix (`fcmod_<hex>_`)
+/// module checking gives it for native emission.
+fn declared_name(name: &str) -> &str {
+    name.strip_prefix("fcmod_").and_then(|rest| rest.split_once('_')).map_or(name, |(_, n)| n)
+}
+
+/// Event handlers of interactive views run on GET requests, which browsers,
+/// crawlers and link prefetchers may repeat. A handler may only compute new
+/// view state: transitively, no output and no call whose effects can't be
+/// established (C functions, which reach files, the network, databases and
+/// processes, or function values the analysis can't follow). Unknown
+/// effects are refused, never trusted. Returns each offending handler
+/// function's name with the reason.
+pub fn ui_handler_violations(program: &HProgram) -> Vec<(String, &'static str)> {
+    let handler = |f: &HFn| declared_name(&f.name).starts_with(UI_HANDLER_PREFIX);
+    if !program.fns.iter().any(handler) {
+        return Vec::new();
+    }
+    let facts = function_effects(program);
+    let mut out = Vec::new();
+    for (f, fact) in program.fns.iter().zip(&facts) {
+        let name = declared_name(&f.name);
+        if !handler(f) || out.iter().any(|(n, _): &(String, &str)| n == name) {
+            continue;
+        }
+        if fact.unknown_call {
+            out.push((name.to_owned(), "it calls code whose effects can't be established: a C function (files, network, databases, processes) or a function value"));
+        } else if fact.may_output {
+            out.push((name.to_owned(), "it writes output"));
+        }
+    }
+    out
+}
