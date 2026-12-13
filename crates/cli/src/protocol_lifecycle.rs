@@ -308,6 +308,22 @@ mod tests {
         std::fs::remove_dir(&root).unwrap();
     }
     #[test]
+    fn completion_uses_current_document_and_valid_position() {
+        let mut state = State::default();
+        send(&mut state, "initialize", true, ",\"params\":{}");
+        let uri = if cfg!(windows) { "file:///C:/completion.fc" } else { "file:///completion.fc" };
+        let open = format!(r#","params":{{"textDocument":{{"uri":"{uri}","languageId":"fastc","version":1,"text":"ret"}}}}"#);
+        send(&mut state, "textDocument/didOpen", false, &open);
+        let params = format!(r#","params":{{"textDocument":{{"uri":"{uri}"}},"position":{{"line":0,"character":3}}}}"#);
+        let Action::Continue(Some(Json::Object(reply))) = send(&mut state, "textDocument/completion", true, &params) else { panic!("missing completion") };
+        assert_eq!(reply["result"], Json::Array(vec![Json::Object(BTreeMap::from([
+            ("label".into(), Json::String("return".into())),
+            ("kind".into(), Json::Number("14".into())),
+        ]))]));
+        error(send(&mut state, "textDocument/completion", true, &params.replace("\"character\":3", "\"character\":4")), "-32602");
+        error(send(&mut state, "textDocument/completion", true, &params.replace("completion.fc", "missing.fc")), "-32602");
+    }
+    #[test]
     fn malformed_messages_do_not_advance_state() {
         let mut state = State::default();
         error(state.dispatch("{", 4096, 128), "-32700");
