@@ -62,6 +62,12 @@ impl Gen<'_> {
                     lv = format!("(({} *)({lv})->data)[{p}]", self.ctype(&et));
                     ty = et;
                 }
+                (Step::Index { from_end, .. }, Ty::Block(et)) => {
+                    let et = (**et).clone();
+                    let i = next.next().expect("one temporary per index");
+                    lv = format!("(({} *)({lv}).ptr)[fc_block_idx({lv}, {i}, {from_end}, FC_LOC)]", self.ctype(&et));
+                    ty = et;
+                }
                 (Step::Key(_), Ty::Map(_, vt)) => {
                     let vt = (**vt).clone();
                     let k = next.next().expect("one temporary per key");
@@ -241,5 +247,28 @@ impl Gen<'_> {
             self.pend(&t, ty);
         }
         V { c: t, owned: ty.needs_drop() }
+    }
+}
+
+impl Gen<'_> {
+    /// `for x in b` over a block (ADR 0067 O6): its elements in place. The
+    /// block has one owner, so nothing else can free or replace it while
+    /// the loop runs; each element is read when the loop reaches it.
+    pub(crate) fn for_block(&mut self, var: Option<LocalId>, arr: &HExpr, body: &HBlock) {
+        let Ty::Block(elem) = &arr.ty else { unreachable!("a block") };
+        self.begin_frame();
+        let a = self.expr(arr);
+        let tb = self.tmp();
+        self.line(format!("FcBlock {tb} = {};", a.c));
+        self.end_frame();
+        let ti = self.tmp();
+        self.line(format!("for (size_t {ti} = 0; {ti} < {tb}.len; {ti}++) {{"));
+        if let Some(id) = var {
+            let n = self.names[id].clone();
+            let ct = self.ctype(elem);
+            self.line(format!("    {ct} {n} = (({ct} *){tb}.ptr)[{ti}];"));
+        }
+        self.block(body, true);
+        self.line("}");
     }
 }

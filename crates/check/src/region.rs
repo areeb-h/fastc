@@ -27,6 +27,7 @@ impl Checker<'_> {
         match t {
             Ty::Handle(h) => Some(format!("a handle (`{}`)", h.name)),
             Ty::Fn(..) => Some("a function value".into()),
+            Ty::Block(_) => Some("an owned block, which has one owner: copy its elements with `memory.to_array(b)`".into()),
             Ty::Array(e) | Ty::Opt(e) => self.uncopyable(e, seen),
             Ty::Map(k, v) => self.uncopyable(k, seen).or_else(|| self.uncopyable(v, seen)),
             Ty::Errs(ts) | Ty::Tuple(ts) => ts.iter().find_map(|t| self.uncopyable(t, seen)),

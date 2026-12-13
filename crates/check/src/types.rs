@@ -73,7 +73,11 @@ impl Checker<'_> {
                     if fields.iter().any(|(n, _)| *n == f.name) {
                         self.err(f.span, format!("field `{}` appears twice", f.name), "remove one of them");
                     }
-                    let ty = self.resolve_type(&f.ty);
+                    let mut ty = self.resolve_type(&f.ty);
+                    if matches!(ty, Ty::Block(_)) {
+                        self.refuse_held_block(&Ty::Opt(Box::new(ty)), f.ty.span(), "a field");
+                        ty = Ty::Error;
+                    }
                     fields.push((f.name.clone(), ty));
                 }
                 variants.push(HVariant { c: name.clone(), name, fields });
@@ -221,6 +225,9 @@ impl Checker<'_> {
         if self.refuse_interface(id, span) {
             return Ty::Error;
         }
+        if self.is_block_type(id) {
+            return self.block_type(args, span);
+        }
         let generics = self.type_generics.get(id).cloned().unwrap_or_default();
         let tys: Vec<Ty> = args.iter().map(|a| self.resolve_type(a)).collect();
         if generics.len() != tys.len() {
@@ -336,7 +343,12 @@ impl Checker<'_> {
                     if fields.iter().any(|(n, _)| n == &f.name) {
                         self.err(f.span, format!("field `{}` appears twice", f.name), "");
                     }
-                    fields.push((f.name.clone(), self.resolve_type(&f.ty)));
+                    let mut ty = self.resolve_type(&f.ty);
+                    if matches!(ty, Ty::Block(_)) {
+                        self.refuse_held_block(&Ty::Opt(Box::new(ty)), f.ty.span(), "a field");
+                        ty = Ty::Error;
+                    }
+                    fields.push((f.name.clone(), ty));
                 }
                 variants.push(HVariant { c: name.clone(), name, fields });
             }

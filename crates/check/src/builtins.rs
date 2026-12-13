@@ -21,13 +21,13 @@ pub(crate) enum Known {
     Mount, Flatten, RoutePathInt, RouteHeader, RouteCookie, RouteBearer, RouteQueryInts,
     RouteQueries, RouteQueryInt, RouteQueryFloat, RouteQueryBool, RouteQuery, Get, Post, Put, Patch,
     Delete, Query, Files, OpenApi, Serve, LogDebug, LogInfo, LogWarn, LogError,
-    LogEnabled, LogSkip, Reveal,
+    LogEnabled, LogSkip, Reveal, MemoryAlloc, MemoryFree, MemoryToArray,
 }
 
 /// A std type the compiler knows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum KnownType {
-    Response, Request, Route, Cookie, Header, Bearer, AuthError, Body, Secret,
+    Response, Request, Route, Cookie, Header, Bearer, AuthError, Body, Secret, Block,
 }
 
 /// Who writes a known function's body.
@@ -45,7 +45,7 @@ struct Entry(Known, &'static str, &'static str, usize, Implementation);
 
 use Implementation::{Compiler, Std};
 
-const FUNCTIONS: [Entry; 105] = [
+const FUNCTIONS: [Entry; 108] = [
     Entry(Known::Encode, "json", "encode", 1, Compiler),
     Entry(Known::EncodeFor, "json", "encode_for", 2, Compiler),
     Entry(Known::EncodeOnly, "json", "encode_only", 2, Compiler),
@@ -138,6 +138,9 @@ const FUNCTIONS: [Entry; 105] = [
     Entry(Known::OpenApi, "http", "openapi", 3, Compiler),
     Entry(Known::Serve, "http", "serve", 6, Std),
     Entry(Known::Reveal, "secret", "reveal", 1, Std),
+    Entry(Known::MemoryAlloc, "memory", "alloc", 2, Compiler),
+    Entry(Known::MemoryFree, "memory", "free", 1, Compiler),
+    Entry(Known::MemoryToArray, "memory", "to_array", 1, Compiler),
     Entry(Known::LogDebug, "log", "debug", 2, Compiler),
     Entry(Known::LogInfo, "log", "info", 2, Compiler),
     Entry(Known::LogWarn, "log", "warn", 2, Compiler),
@@ -153,7 +156,7 @@ const FUNCTIONS: [Entry; 105] = [
     Entry(Known::Files, "http", "files", 3, Std),
 ];
 
-const TYPES: [(KnownType, &str, &str); 9] = [
+const TYPES: [(KnownType, &str, &str); 10] = [
     (KnownType::Response, "http", "Response"),
     (KnownType::Request, "http", "Request"),
     (KnownType::Route, "http", "Route"),
@@ -161,6 +164,7 @@ const TYPES: [(KnownType, &str, &str); 9] = [
     (KnownType::Header, "http", "Header"),
     (KnownType::Bearer, "http", "Bearer"),
     (KnownType::Secret, "secret", "Secret"),
+    (KnownType::Block, "memory", "Block"),
     (KnownType::AuthError, "http", "AuthError"),
     (KnownType::Body, "http", "Body"),
 ];

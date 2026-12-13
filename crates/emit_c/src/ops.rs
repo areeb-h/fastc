@@ -41,6 +41,11 @@ pub enum OpKind {
     /// A `.copy()` (ADR 0067, O5): a deep copy, made outside the regions
     /// the binding it is stored in is older than.
     Copy,
+    /// `memory.alloc` (ADR 0067, O6): an owned block, freed only by
+    /// `BlockFree`.
+    BlockAlloc,
+    /// `memory.free`: the block's one owner gives it back.
+    BlockFree,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,7 +68,7 @@ pub struct Op {
 /// Runtime functions that return a new managed value. Kept complete by
 /// `every_runtime_constructor_is_classified`.
 const CREATES: &[&str] = &[
-    "fc_arr_new", "fc_arr_repeat", "fc_arr_slice", "fc_arr_slice_from", "fc_arr_sort_by", "fc_arr_take",
+    "fc_arr_new", "fc_arr_repeat", "fc_block_to_array", "fc_arr_slice", "fc_arr_slice_from", "fc_arr_sort_by", "fc_arr_take",
     "fc_buf_finish", "fc_cstr_bytes", "fc_map_copy", "fc_map_keys", "fc_map_new", "fc_map_pairs", "fc_map_values",
     "fc_str_bytes", "fc_str_chars", "fc_str_join", "fc_str_lines", "fc_str_lower", "fc_str_new",
     "fc_str_repeat", "fc_str_replace", "fc_str_slice", "fc_str_slice_from", "fc_str_split", "fc_str_trim",
@@ -79,6 +84,10 @@ fn classify(name: &str) -> Option<OpKind> {
         Some(OpKind::Move)
     } else if name == "fc_region_enter" {
         Some(OpKind::Region)
+    } else if name == "fc_block_alloc" {
+        Some(OpKind::BlockAlloc)
+    } else if name == "fc_block_free" {
+        Some(OpKind::BlockFree)
     } else if name == "fc_val_copy" {
         Some(OpKind::Copy)
     } else if name == "fc_arr_unique" || name == "fc_map_unique" {

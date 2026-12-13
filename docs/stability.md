@@ -79,6 +79,7 @@ requirements, none of which the entry has been audited against yet.
 | `literal_types` | Experimental | Preview checklist (ADR 0062) |
 | `borrow_parameters` | Experimental | Preview checklist (ADR 0067 O2b) |
 | `regions` | Experimental | Preview checklist (ADR 0067 O5) |
+| `owned_blocks` | Experimental | Preview checklist (ADR 0067 O6) |
 | `std_builtin_declarations` | Experimental | Preview checklist (ADR 0062) |
 | `static_api_model` | Experimental | Preview checklist (ADR 0062) |
 | `checked_logging` | Experimental | Preview checklist (ADR 0063); the access log's cost measured on a controlled machine |
@@ -102,6 +103,7 @@ requirements, none of which the entry has been audited against yet.
 | `http` | Experimental | Preview checklist (ADR 0046, 0048, 0057); a second target |
 | `json` | Experimental | Preview checklist (ADR 0056) |
 | `log` | Experimental | Preview checklist (ADR 0063); a second target |
+| `memory` | Experimental | Preview checklist (ADR 0067 O6) |
 | `net` | Experimental | Preview checklist (ADR 0044); a second target |
 | `secret` | Experimental | Preview checklist (ADR 0063) |
 | `sqlite` | Experimental | Preview checklist (ADR 0045); a second target |

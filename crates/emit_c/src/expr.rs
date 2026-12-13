@@ -202,6 +202,17 @@ impl Gen<'_> {
             HExprKind::Try(x) => self.try_value(x, &e.ty),
             HExprKind::Catch { value, bind, handler } => self.catch_value(value, *bind, handler, &e.ty),
             HExprKind::Field(base, i) => self.field_value(base, *i),
+            HExprKind::Index { arr, index, from_end } if matches!(arr.ty, Ty::Block(_)) => {
+                let a = self.expr(arr);
+                let i = self.expr(index);
+                let ct = self.ctype(&e.ty);
+                if let (HExprKind::Local(x), HExprKind::Local(y), false) = (&arr.kind, &index.kind, from_end) {
+                    if self.trusted.contains(&(*x, *y)) {
+                        return V::plain(format!("(({ct} *)({a}).ptr)[{}]", i.c, a = a.c));
+                    }
+                }
+                V::plain(format!("(({ct} *)({a}).ptr)[fc_block_idx({a}, {}, {from_end}, FC_LOC)]", i.c, a = a.c))
+            }
             HExprKind::Index { arr, index, from_end } => {
                 let a = self.expr(arr);
                 let i = self.expr(index);
@@ -376,6 +387,21 @@ impl Gen<'_> {
                 "/* nothing */".into()
             }
             Builtin::ArrCount => format!("((int64_t)({x})->len)"),
+            Builtin::BlockCount => format!("((int64_t)({x}).len)"),
+            Builtin::BlockAlloc => {
+                let Ty::Block(et) = ty else { unreachable!("a block") };
+                format!("fc_block_alloc(sizeof({}), {x}, FC_LOC)", self.ctype(et))
+            }
+            Builtin::BlockFree => {
+                let Ty::Block(et) = &args[0].ty else { unreachable!("a block") };
+                self.line(format!("fc_block_free({x}, sizeof({}), FC_LOC);", self.ctype(et)));
+                "/* nothing */".into()
+            }
+            Builtin::BlockToArray => {
+                let Ty::Block(et) = &args[0].ty else { unreachable!("a block") };
+                let d = self.desc(et);
+                return self.materialize(ty, format!("fc_block_to_array({d}, {x})"), true);
+            }
             Builtin::SumInt => format!("fc_arr_sum_int({x}, FC_LOC)"),
             Builtin::SumFloat => format!("fc_arr_sum_float({x})"),
             Builtin::IntToFloat => format!("((double)({x}))"),

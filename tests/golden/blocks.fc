@@ -1,0 +1,106 @@
+# ADR 0067 O6: owned blocks, allocated and freed where the program says,
+# written in place by the functions they are handed to.
+import std.memory
+import std.memory.{Block}
+
+type Failure = Bad
+
+fn filled(n: int, step: int) -> Block[i32] {
+    mut b = memory.alloc(i32, n)
+    for i in 0..n {
+        b[i] = (i * step).to(i32)
+    }
+    return b
+}
+
+fn sum(b: borrow Block[i32]) -> int {
+    mut s = 0
+    for x in b {
+        s += x.to(int)
+    }
+    return s
+}
+
+fn doubled(b: Block[i32]) -> Block[i32] {
+    mut out = b
+    for i in 0..out.count() {
+        out[i] = out[i] * 2
+    }
+    return out
+}
+
+fn grown(b: Block[i32]) -> Block[i32] {
+    mut bigger = memory.alloc(i32, b.count() * 2)
+    for i in 0..b.count() {
+        bigger[i] = b[i]
+    }
+    memory.free(b)
+    return bigger
+}
+
+fn checked(n: int) -> int fails Failure {
+    b = memory.alloc(int, n)
+    if n > 2 {
+        memory.free(b)
+        fail Bad
+    }
+    total = b.count()
+    memory.free(b)
+    return total
+}
+
+fn main() {
+    a = filled(5, 3)
+    print(sum(a))
+    b = doubled(a)
+    print(memory.to_array(b))
+    c = grown(b)
+    print("{c.count()} {c[-1]} {c[4]}")
+    memory.free(c)
+
+    mut flags = memory.alloc(bool, 3)
+    flags[1] = true
+    print(memory.to_array(flags))
+    memory.free(flags)
+
+    mut f = memory.alloc(float, 2)
+    f[0] = 1.5
+    f[1] = f[0] * 3.0
+    print(f[1])
+    memory.free(f)
+
+    mut w = memory.alloc(u64, 1)
+    for k in 1..4 {
+        memory.free(w)
+        w = memory.alloc(u64, k)
+    }
+    print(w.count())
+    memory.free(w)
+
+    mut kept = memory.alloc(byte, 0)
+    region scratch {
+        memory.free(kept)
+        kept = memory.alloc(byte, 2)
+        kept[0] = 7
+    }
+    print(kept[0])
+    memory.free(kept)
+
+    print(checked(2) catch -1)
+    print(checked(5) catch -1)
+
+    mut g = filled(3, 1)
+    g = doubled(g)
+    for (i, x) in g.enumerate() {
+        print("{i}:{x}")
+    }
+    memory.free(g)
+
+    e = memory.alloc(int, 4)
+    if e.count() > 3 {
+        print("big")
+        memory.free(e)
+    } else {
+        memory.free(e)
+    }
+}

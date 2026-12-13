@@ -48,6 +48,7 @@ fn abi_key(t: &Ty) -> String {
                 encode(e, out);
             }
             Ty::Map(k, v) => { out.push('m'); encode(k, out); encode(v, out); }
+            Ty::Block(e) => { out.push('k'); encode(e, out); }
             Ty::Handle(h) => { let _ = write!(out, "h{}:{};", h.c.len(), h.c); }
             Ty::Tuple(ts) | Ty::Errs(ts) => {
                 let tag = if matches!(t, Ty::Tuple(_)) { 't' } else { 'e' };

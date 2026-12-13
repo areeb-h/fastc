@@ -800,6 +800,7 @@ impl Gen<'_> {
                 let (HExprKind::Builtin(Builtin::Map(op), args), Ty::Array(elem)) = (&arr.kind, &arr.ty) else { unreachable!() };
                 self.for_entries(*var, *op, &args[0], elem, body);
             }
+            HStmtKind::ForArray { var, arr, body } if matches!(arr.ty, Ty::Block(_)) => self.for_block(*var, arr, body),
             HStmtKind::ForArray { var, arr, body } => {
                 let borrowed = self.borrows_array(s, arr);
                 self.begin_frame();

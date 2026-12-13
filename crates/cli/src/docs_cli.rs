@@ -13,6 +13,7 @@ fn receiver(name: &str) -> Option<Ty> {
         "[str]" => Ty::Array(Box::new(Ty::Str)),
         "[byte]" => Ty::Array(Box::new(Ty::Fixed(Fixed::Byte))),
         "map" => Ty::Map(Box::new(Ty::Str), Box::new(Ty::Int)),
+        "Block" => Ty::Block(Box::new(Ty::Int)),
         _ => return None,
     })
 }
@@ -69,7 +70,7 @@ pub fn run(args: &[String]) -> i32 {
             }
         }
     }
-    println!("{{\"schema\":\"fastc.docs.v1\",\"status\":\"invocation_error\",\"receivers\":[\"str\",\"int\",\"float\",\"byte\",\"array\",\"[int]\",\"[float]\",\"[str]\",\"[byte]\",\"map\"],\"modules\":[{}]}}",
+    println!("{{\"schema\":\"fastc.docs.v1\",\"status\":\"invocation_error\",\"receivers\":[\"str\",\"int\",\"float\",\"byte\",\"array\",\"[int]\",\"[float]\",\"[str]\",\"[byte]\",\"map\",\"Block\"],\"modules\":[{}]}}",
         crate::std_docs::module_names().iter().map(|m| format!("\"{m}\"")).collect::<Vec<_>>().join(","));
     2
 }

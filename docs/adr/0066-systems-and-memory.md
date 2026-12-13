@@ -6,8 +6,10 @@
   `explain resources`, S2's `borrow` is implemented as ADR 0067's
   O2b (experimental), and S5's regions as its O5 (experimental, with
   reference counts kept: O5 revises section 5's "none of them is
-  reference-counted" and its exit check to "counts unchanged"); nothing
-  else here is. Each slice's details and syntax are accepted in
+  reference-counted" and its exit check to "counts unchanged"), and
+  S7's owned blocks as its O6 (experimental, with `memory.alloc(T, n)`
+  taking the type as an argument, and no `alloc_uninit`); nothing else
+  here is. Each slice's details and syntax are accepted in
   its own revision of this ADR, with RI0's measurements (ADR 0059),
   before its code.
 - **Date:** 2026-12-13
@@ -258,7 +260,7 @@ that regions, pools, blocks and layouts can't express it.
 | S4 | Read-only `memory.map` | ADR 0042 handles |
 | S5 | Regions. Landed as ADR 0067's O5 on 2026-12-14 (experimental), counts kept, no `limit:` yet | S0's escape facts |
 | S6 | Pools | generics (ADR 0058) |
-| S7 | Linear owned blocks | S0; a checker change |
+| S7 | Linear owned blocks. Landed as ADR 0067's O6 on 2026-12-14 (experimental), plain elements only | S0; a checker change |
 | S8 | Resource contracts | S1, S2 and the facts S5 to S7 add |
 | S9 | `unsafe` | a measured case for it |
 

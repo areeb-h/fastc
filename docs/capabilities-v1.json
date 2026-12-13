@@ -194,6 +194,7 @@
     "literal_types": "experimental",
     "borrow_parameters": "experimental",
     "regions": "experimental",
+    "owned_blocks": "experimental",
     "std_builtin_declarations": "experimental",
     "static_api_model": "experimental",
     "checked_logging": "experimental",
@@ -219,6 +220,7 @@
     "http": "experimental",
     "json": "experimental",
     "log": "experimental",
+    "memory": "experimental",
     "net": "experimental",
     "secret": "experimental",
     "sqlite": "experimental"

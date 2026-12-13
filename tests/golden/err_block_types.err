@@ -1,0 +1,12 @@
+error: a block holds integers, `float` or `bool`, not `str`
+error: `Block` takes one type argument
+error: an array can't hold a block
+error: an optional can't hold a block
+error: a lambda can't use the block `b`: a block has one owner, and a function value would hold it too
+error: a block can't be given to `identity`'s type parameter `T`: generic code may copy a `Block[int]`
+error: a Block[int] can't be copied: it holds an owned block, which has one owner: copy its elements with `memory.to_array(b)`
+help: use an array for values that are freed on their own
+error: `b` is immutable
+found Block[int] (argument 1 of `llabs`)
+error: `.enumerate()` walks a block held in a binding
+help: bind it first: `b = …`, then `for (i, x) in b.enumerate()`

@@ -32,6 +32,10 @@ pub enum Ty {
     /// A handle owning one C resource (ADR 0042): an index into
     /// `HProgram::handles`. Reference-counted; closed after its last use.
     Handle(TyRef),
+    /// `Block[T]` from std.memory (ADR 0067 O6): an owned block of plain
+    /// elements, with no count. The checker proves each is consumed
+    /// exactly once on every path (`linear.rs`).
+    Block(Box<Ty>),
     /// `fn(A) -> R`. As a function's parameter, calls that pass one are
     /// specialized (ADR 0007). Anywhere else it is a function value (ADR
     /// 0008), lowered to a generated sum type before code generation, so
@@ -175,7 +179,7 @@ impl Ty {
     pub fn mentions_type_param(&self) -> bool {
         match self {
             Ty::Param(_) => true,
-            Ty::Array(t) | Ty::Opt(t) => t.mentions_type_param(),
+            Ty::Array(t) | Ty::Opt(t) | Ty::Block(t) => t.mentions_type_param(),
             Ty::Map(k, v) => k.mentions_type_param() || v.mentions_type_param(),
             Ty::Errs(ts) | Ty::Tuple(ts) => ts.iter().any(Ty::mentions_type_param),
             Ty::Fn(ps, r) => ps.iter().any(Ty::mentions_type_param) || r.mentions_type_param(),
@@ -213,6 +217,7 @@ impl Ty {
             Ty::Str => "str".into(),
             Ty::Unit => "nothing".into(),
             Ty::Array(t) => format!("[{}]", t.name()),
+            Ty::Block(t) => format!("Block[{}]", t.name()),
             Ty::Map(k, v) => format!("{{{}: {}}}", k.name(), v.name()),
             Ty::Record(r) | Ty::Sum(r) if !r.args.is_empty() =>
                 format!("{}[{}]", r.name, r.args.iter().map(|t| t.name()).collect::<Vec<_>>().join(", ")),
@@ -254,7 +259,7 @@ impl Ty {
     pub fn has_error(&self) -> bool {
         match self {
             Ty::Error => true,
-            Ty::Array(t) | Ty::Opt(t) => t.has_error(),
+            Ty::Array(t) | Ty::Opt(t) | Ty::Block(t) => t.has_error(),
             Ty::Map(k, v) => k.has_error() || v.has_error(),
             Ty::Tuple(ts) => ts.iter().any(|t| t.has_error()),
             _ => false,
@@ -294,6 +299,9 @@ pub struct Local {
     /// A parameter written `name: borrow T` (ADR 0067 O2b): where, so the
     /// check can name it.
     pub borrow: Option<FnSite>,
+    /// Where a block binding is declared (ADR 0067 O6), so the linear check
+    /// can name it. None for every other binding.
+    pub site: Option<FnSite>,
 }
 
 #[derive(Clone, Debug)]
@@ -457,6 +465,10 @@ pub struct HFn {
     pub locals: Vec<Local>,
     pub body: HBlock,
     pub line: usize,
+    /// Where the function is named, for diagnostics found after checking
+    /// (ADR 0067 O6's linear check). Kept only for a function that uses
+    /// blocks, so other programs' HIR doesn't depend on source positions.
+    pub site: Option<FnSite>,
 }
 
 impl HFn {
@@ -593,6 +605,11 @@ pub enum Builtin {
     Take,
     /// `.copy()` (ADR 0067 O5): a deep copy sharing no storage.
     Copy,
+    /// std.memory's `alloc(T, n)`: the block's type gives `T` (ADR 0067 O6).
+    BlockAlloc,
+    BlockFree,
+    BlockToArray,
+    BlockCount,
     /// `xs.repeat(n)`: xs's elements n times over, as for a buffer
     /// `[0].repeat(n)` that C fills (ADR 0042).
     ArrayRepeat,

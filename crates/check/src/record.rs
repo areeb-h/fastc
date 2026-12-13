@@ -436,7 +436,7 @@ impl Checker<'_> {
                         p.path.push(Step::Key(key));
                         return Some((p, *v));
                     }
-                    Ty::Array(et) => *et,
+                    Ty::Array(et) | Ty::Block(et) => *et,
                     Ty::Error => return None,
                     Ty::Str => {
                         self.err(e.span, "strings can't be changed in place", "build a new one with interpolation");

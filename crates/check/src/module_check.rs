@@ -98,6 +98,15 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
     for (module, m) in graph.modules.iter().enumerate() {
         c.collect_handles(&m.program, module);
     }
+    // std.memory's `Block[T]` is a type of its own (ADR 0067 O6), known
+    // before the signatures that name it are read.
+    for (id, &(module, t)) in types.iter().enumerate() {
+        let path = &graph.modules[module].path;
+        if t.builtin.is_some() && t.name == "Block" && fastc_syntax::std_library::is_std(path)
+            && path.file_stem().and_then(|s| s.to_str()) == Some("memory") {
+            c.known_types.insert(crate::builtins::KnownType::Block, id);
+        }
+    }
     c.collect_module_types(&types, &type_scopes, &qualified, &module_keys);
     if !c.diags.is_empty() { return Err(module_diagnostics(c)); }
     for &(module, f) in &declarations {
@@ -248,6 +257,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
                 }
                 let mut refused = ownership::borrow_refusals(&program);
                 refused.extend(region::refusals(&program));
+                refused.extend(linear::refusals(&program));
                 if !refused.is_empty() {
                     return Err(refused.into_iter().map(|r| ModuleDiagnostic {
                         module: r.site.module,

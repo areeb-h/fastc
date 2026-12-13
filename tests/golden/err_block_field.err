@@ -1,0 +1,2 @@
+error: a field can't hold a block: a block has one owner, which the compiler follows through bindings and calls only
+help: keep the block in a binding of its own, or copy it with `memory.to_array(b)`

@@ -100,7 +100,7 @@ impl Support {
             while program.fns.iter().any(|f| f.name == name) { name.push('_'); }
             let body = if print { vec![HStmt { line: stmt.line, kind: HStmtKind::Expr(value) }, HStmt { line: stmt.line, kind: HStmtKind::Return(None) }] }
                 else { vec![HStmt { line: stmt.line, kind: HStmtKind::Return(Some(value)) }] };
-            let helper = HFn { name, instance: 0, params: (0..reads.len()).collect(), ret: expr.ty.clone(), errs: None,
+            let helper = HFn { site: None, name, instance: 0, params: (0..reads.len()).collect(), ret: expr.ty.clone(), errs: None,
                 locals: reads.iter().map(|&id| { let mut local = f.locals[id].clone(); local.kind = LocalKind::Param; local.mutable = false; local }).collect(),
                 body: HBlock { stmts: body, end_line: stmt.line }, line: stmt.line };
             let symbol = crate::c::fn_name(&helper);

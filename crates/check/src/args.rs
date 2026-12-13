@@ -31,6 +31,9 @@ impl Checker<'_> {
         if let Some(level) = self.log_level(idx) {
             return self.log_call(cx, level, recv, given, span);
         }
+        if let Some(k) = self.memory_fn(idx) {
+            return self.memory_call(cx, k, recv, given, span);
+        }
         let mut recv = recv;
         if self.is_known(idx, Known::Reveal) {
             if let Some(read) = self.reveal_call(cx, idx, name, &mut recv, given, span) {
@@ -171,6 +174,13 @@ impl Checker<'_> {
             let want = generic::subst(&params[slot_of[k]].1, &binding);
             let v = checked[k].take().expect("checked");
             checked[k] = Some(if v.ty != want && v.ty.fn_fits(&want) { self.widen_fn(cx, v, &want, sources[k].span) } else { v });
+        }
+        // Generic code may copy a value of its type parameter, which a block
+        // can't be (ADR 0067 O6).
+        if let Some((p, t)) = generics.iter().zip(&binding).find_map(|(p, t)| t.as_ref().filter(|t| matches!(t, Ty::Block(_)) || block::holds_block(t)).map(|t| (p, t))) {
+            self.err(span, format!("a block can't be given to `{name}`'s type parameter `{}`: generic code may copy a `{}`", p.name, t.name()),
+                "write the function for blocks, taking `Block[…]` or `borrow Block[…]`");
+            return (HExprKind::Int(0), Ty::Error);
         }
         let target = match self.instance_for(idx, name, &binding, span) {
             Some(target) if ok => target,

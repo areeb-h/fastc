@@ -242,8 +242,8 @@ fn dispatch(name: &str, t: &FnType) -> HFn {
         Ty::Fail(ok, errs) => (ok, Some(errs.clone())),
         _ => (r, None),
     };
-    let mut locals = vec![Local { name: "f".into(), ty: t.ty.clone(), kind: LocalKind::Param, mutable: false, borrow: None }];
-    locals.extend(ps.iter().map(|p| Local { name: "arg".into(), ty: p.clone(), kind: LocalKind::Param, mutable: false, borrow: None }));
+    let mut locals = vec![Local { name: "f".into(), ty: t.ty.clone(), kind: LocalKind::Param, mutable: false, borrow: None, site: None }];
+    locals.extend(ps.iter().map(|p| Local { name: "arg".into(), ty: p.clone(), kind: LocalKind::Param, mutable: false, borrow: None, site: None }));
     let params: Vec<LocalId> = (0..locals.len()).collect();
     let mut arms = Vec::new();
     for (tag, (b, _)) in t.variants.iter().enumerate() {
@@ -266,7 +266,7 @@ fn dispatch(name: &str, t: &FnType) -> HFn {
     let scrut = HExpr { kind: HExprKind::Local(0), ty: t.ty.clone() };
     let result = HExpr { kind: HExprKind::Match { scrut: Box::new(scrut), arms }, ty: (**r).clone() };
     let stmt = if **r == Ty::Unit { HStmtKind::Expr(result) } else { HStmtKind::Return(Some(result)) };
-    HFn {
+    HFn { site: None,
         name: name.to_string(),
         instance: 0,
         params,

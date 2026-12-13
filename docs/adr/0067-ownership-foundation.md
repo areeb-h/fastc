@@ -18,8 +18,9 @@
   2026-12-14 as proposed (see "O2b as accepted"), and implemented the
   same day (see "O2b as implemented"). O5 accepted 2026-12-14 as
   proposed (see "O5 as accepted"), and implemented the same day (see
-  "O5 as implemented"). O6 proposed 2026-12-14 (see "O6 as
-  proposed").
+  "O5 as implemented"). O6 accepted 2026-12-14 as proposed
+  (see "O6 as accepted"), and implemented the same day (see "O6 as
+  implemented").
 - **Date:** 2026-12-13
 - **Builds on:** ADRs 0035–0037 (ownership in research continuations:
   final reads, live bits, borrowed inputs and owned results), ADR 0008
@@ -2243,9 +2244,9 @@ Implemented 2026-12-14, the same day it was accepted. Experimental
     with an 11.3% spread on the same machine, also inconclusive, and the
     benchmark's generated C is identical. The next run passed.
 
-## O6 as proposed
+## O6 as accepted
 
-Proposed 2026-12-14, after O5. O6 is ADR 0066's owned blocks (S7): the
+Proposed 2026-12-14, after O5, and accepted the same day as proposed. O6 is ADR 0066's owned blocks (S7): the
 first linear type, with *live at exit* as a checker rule (section 11).
 It is the manual heap. A block is allocated and freed where the program
 says, has no count, and every misuse is refused when compiling.
@@ -2441,6 +2442,169 @@ With no block in a program, its C is byte-identical to before.
   after free is reported by ASan, all in debug builds.
 - RI0 as above. Byte identity for programs without blocks. GCC and
   Clang, the golden tests and the full gate.
+
+## O6 as implemented
+
+Implemented 2026-12-14, the same day it was accepted. Experimental
+(`owned_blocks` in capabilities and `stability.md`, and `memory` among
+the std modules).
+
+- **The module.** `std/memory.fc` declares `builtin type
+  Block[T](elements: [T]) opaque` and `alloc`, `free` and `to_array`
+  with `= builtin`. They are registered in `check/src/builtins.rs`
+  (`Known::MemoryAlloc`, `MemoryFree`, `MemoryToArray`,
+  `KnownType::Block`). The declared field only gives `T` a use; the
+  compiler never builds the record. `Block[T]` resolves to
+  `Ty::Block(T)`, registered before signatures are collected so
+  parameters can name it.
+- **The checker** (`check/src/block.rs`):
+  - The element must be an integer of any width, `float` or `bool`.
+  - `memory.alloc(T, n)` takes the type as a name.
+  - `b[i]`, `b[i] = v`, `b.count()`, `for x in b` and `for (i, x) in
+    b.enumerate()` work as for arrays. `enumerate` walks the block
+    through its own binding.
+  - `borrow Block[T]` is allowed.
+  - Refused at type resolution: a block inside an array, map, tuple,
+    optional, function type or type argument, and in a record field.
+  - Refused at the use: capture by a lambda.
+  - Refused at the call: a block given to a generic function's type
+    parameter.
+  - `.copy()` is refused by O5's rule for values that can't be copied.
+- **The linear check** (`check/src/linear.rs`) runs after
+  defunctionalization, next to O2b's and O5's checks, in `check_source`
+  and in module checking.
+  - **States.** Each function is walked forward over the checked HIR.
+    Each block binding is owned, used up (at a line, and how), maybe
+    used up, or borrowed.
+  - **Branches.** `if`, `match`, `&&`, `||` and a `catch` handler join
+    their states.
+  - **Loops.** A body runs once from its entry state. Each block from
+    before the loop must be in the same state at the end of the body
+    and at each `continue`. After the loop, the state is the entry
+    state joined with each `break`'s.
+  - **Exits.** Every way out of a function, a loop or a scope reports
+    the blocks still held.
+  - **Positions.** Every value position is classified:
+    - using up: `free`, `return`, a binding or assignment, or an
+      argument to a parameter that isn't `borrow`;
+    - reading: an index, `count`, `to_array`, `for`, or a `borrow`
+      argument;
+    - anything else, which is refused for a block.
+  - **Reporting.** Errors are at the binding's declaration and name the
+    lines. Only a binding's first error is reported, since the rest
+    follow from it.
+  - `FASTC_LINEAR_CHECK=off` skips the check, in research builds only.
+- **The runtime:**
+  - `fc_block_alloc` zeroes the memory. A negative count panics, and the
+    size is checked for overflow.
+  - `fc_block_free`, in debug builds, removes the block from a set of
+    live blocks. A pointer not in the set panics with "ownership fact
+    violated (compiler bug)" at the program's line.
+  - `fc_block_to_array` copies the elements into a new array.
+  - `fc_block_idx` takes negative indices from the end, as arrays do.
+  - Blocks come from the leak tracker in debug builds and from
+    `fc_heap` in release builds, never from a region.
+- **The emitter:**
+  - `FcBlock` is passed by value, with no retain or release, since a
+    block needs no drop.
+  - `b[i]` is `((T *)b.ptr)[fc_block_idx(…)]`. A range loop proven in
+    bounds reads `b[i]` without the check, as for arrays.
+  - `for x in b` reads each element in place.
+- **`explain resources`:**
+  - `block alloc` and `block free` lines come from the C (`ops.rs`).
+  - `move` lines, for each block assigned, returned or handed on, come
+    from the linear check's events, since a move is no C operation.
+  - The summary adds `blocks allocated: N, freed: N` when there are
+    any.
+  - `--facts` adds `blocks in fn …`: each block used up, then every way
+    out (`end`, `return`, `fail`, `?`) with each block binding in scope
+    and what became of it.
+
+### Results
+
+RI0's exit check holds, measured in the canonical and auto profiles
+(GCC): output 5111763922, 40 allocations, 40 frees, 41,943,040 bytes
+allocated, a peak of 1,048,576 live bytes, and 0 clones, retains,
+releases and null releases.
+
+Time, informal (WSL2, `perf stat -r 10`, auto profile, arrays and
+blocks measured in one session):
+
+| | GCC arrays | GCC blocks | Clang arrays | Clang blocks |
+|---|---|---|---|---|
+| instructions | 1.428 G | 1.300 G (−9.0%) | 1.386 G | 1.217 G (−12.3%) |
+| user cycles | 307.0 M | 300.5 M (−2.1%) | 296.5 M | 277.6 M (−6.4%) |
+| elapsed | 71.1 ms | 57.5 ms (−19.1%) | 66.7 ms | 51.9 ms (−22.2%) |
+
+Most of the elapsed time saved is not user cycles. It is likely the
+kernel's work on the 40 MiB no longer allocated and touched, though
+this was not measured separately.
+
+Byte identity against `312e950`: 618 builds of 309 programs, in two
+profiles each. 616 are identical. The other two are `err_import_std`,
+whose diagnostic now lists `std.memory`; neither produces C.
+
+### Deviations from "O6 as accepted"
+
+- **Analysis failure can't happen.** The check walks each function once,
+  with no fixed point and no budget. A block can't reach code it can't
+  see, because function types holding blocks are refused. Decision 8
+  has nothing to refuse, so there is no fixture for it.
+- **Parameters are immutable, as for arrays.** A function that changes
+  a block it takes writes `mut out = b`, which is a move, and returns
+  `out`. The caller writes `b = stamp(b, seed)` on a `mut` binding.
+  Writing through a borrowed block is refused as writing any parameter
+  is (`` `b` is immutable ``). Moving a borrowed block (`mut c = b`) is
+  refused by the linear check.
+- **The loop syntax is `for (i, x) in b.enumerate()`**, the language's
+  syntax; the accepted text wrote `for i, x in`. Enumerating a block
+  that isn't held in a binding is refused.
+- **The `Block` declaration has a field**, `elements: [T]`, because a
+  generic type must use its parameter.
+- **Also refused, beyond the list:**
+  - a block made and dropped within a statement
+    (`memory.alloc(byte, 4).count()`);
+  - a block chosen by `if`, `match` or `catch` (`d = if c then a else
+    b`). Each branch frees or hands on its own block instead.
+- **`symbols` shows no blocks.** It refuses programs with imports
+  (`FC_SYMBOLS_MODULES_UNSUPPORTED`), and blocks need `import
+  std.memory`. This is unchanged.
+- **Docs commands.** Modules are named with `std.`, so the module's
+  documentation is `fastc docs std.memory --json`. `fastc docs Block
+  --json` lists `count` and `enumerate`.
+- **The example** is `examples/ownership/blocks.fc`, beside the other
+  ownership examples, not in `examples/memory/`.
+- **Beyond the list:**
+  - `scripts/check-status.py` now also requires every module in `std/`
+    to be listed in capabilities. There was no such check, and `memory`
+    was missing until it was added.
+  - The golden `block_bounds` covers the bounds panic.
+
+### Validation
+
+- **Golden tests:**
+  - `blocks`, run in debug (tracker, ASan, UBSan) and release builds;
+  - `block_bounds`;
+  - `err_block_linear`: one function per path, including leaks at the
+    end, `return`, `fail`, `?`, leaving a loop and on one branch, use
+    after free and after a move, a double free, a block used up in a
+    loop, assigning over a block, a borrowed block freed, a block
+    printed, a dropped temporary and a chosen block;
+  - `err_block_types`: a block of `str`, a wrong argument count, a
+    block in an array and an optional, a block captured, given to a
+    generic function, copied, written through `borrow`, passed to C,
+    and enumerated unbound;
+  - `err_block_field`: a block in a record field.
+- **`crates/cli/tests/blocks.rs`:**
+  - RI0's exit numbers in both profiles;
+  - the report and its facts;
+  - the sabotage: with the check off, a debug build panics on a double
+    free, reports a leak and reports a use after free.
+- **The rest:**
+  - `runtime/tests/test_main.c` `test_blocks`;
+  - the editor test `blocks.test.js`, which checks the grammar has no
+    rule for blocks;
+  - the embedded example and `examples/check.sh`.
 
 ## Not decided here
 

@@ -1,6 +1,7 @@
-//! `fastc explain resources` (ADR 0067, slices O1 to O5, experimental): every
-//! retain, release, copy and new managed value in the generated C, with
-//! the reason the ownership facts give for it. Observational only: the C
+//! `fastc explain resources` (ADR 0067, slices O1 to O6, experimental): every
+//! retain, release, copy and new managed value in the generated C, and
+//! every owned block allocated, moved and freed, with the reason the
+//! ownership facts give for it. Observational only: the C
 //! explained is the C `fastc build` would compile.
 use crate::symbols_cli::quote;
 use fastc_check::hir::{HFn, HProgram, HStmt, HStmtKind, LocalId, Ty};
@@ -56,7 +57,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
     };
     let facts = ownership::analyze(&prog);
     let out = match format {
-        Format::Facts => dump::facts(&prog, &facts, &|i| shown(&prog, &own, i)),
+        Format::Facts => dump::facts(&prog, &facts, &|i| shown(&prog, &own, i)) + &block_facts(&prog, &own),
         _ => {
             let ops = fastc_emit_c::ops::scan(&prog, &c);
             let report = explain(&prog, &facts, &ops, &own);
@@ -108,6 +109,7 @@ struct FnReport<'a> {
 
 fn explain<'a>(prog: &HProgram, facts: &'a ownership::Facts, ops: &[Op], own: &[bool]) -> Vec<FnReport<'a>> {
     let mut reports = Vec::new();
+    let blocks = fastc_check::linear::facts(prog);
     for (index, f) in prog.fns.iter().enumerate() {
         let Some(ff) = &facts.fns[index] else { continue };
         if !shown(prog, own, index) {
@@ -123,7 +125,8 @@ fn explain<'a>(prog: &HProgram, facts: &'a ownership::Facts, ops: &[Op], own: &[
             }).collect();
         let fops: Vec<&Op> = fops.into_iter().filter(|o| o.kind != OpKind::Stage).collect();
         let managed_params = f.params.iter().any(|&p| f.locals[p].ty.needs_drop());
-        if fops.is_empty() && !managed_params {
+        let moved = block_moves(f, index, blocks[index].as_ref());
+        if fops.is_empty() && !managed_params && moved.is_empty() {
             continue;
         }
         let mut temps: HashMap<&str, (String, usize)> = HashMap::new();
@@ -133,6 +136,7 @@ fn explain<'a>(prog: &HProgram, facts: &'a ownership::Facts, ops: &[Op], own: &[
             let subject = match op.kind {
                 OpKind::Region => Some(region_name(&op.operand).to_string()),
                 OpKind::Copy => None,
+                OpKind::BlockAlloc => op.target.as_deref().and_then(|t| binding_of(f, t)).map(|id| f.locals[id].name.clone()),
                 _ => binding_of(f, &op.operand).map(|id| f.locals[id].name.clone()),
             };
             let (mut reason, removable) = reason(f, ff, &fops, i, &stages, &mut temps);
@@ -153,9 +157,45 @@ fn explain<'a>(prog: &HProgram, facts: &'a ownership::Facts, ops: &[Op], own: &[
             }
             entries.push(Entry { op, subject, reason, removable });
         }
+        if !moved.is_empty() {
+            entries.extend(moved);
+            entries.sort_by_key(|e| e.op.line);
+        }
         reports.push(FnReport { index, facts: ff, entries });
     }
     reports
+}
+
+/// The linear check's facts (ADR 0067, O6): each block used up, and the
+/// state of each block in scope at every way out of a function.
+fn block_facts(prog: &HProgram, own: &[bool]) -> String {
+    let mut out = String::new();
+    for (i, facts) in fastc_check::linear::facts(prog).iter().enumerate() {
+        let Some(facts) = facts.as_ref().filter(|_| shown(prog, own, i)) else { continue };
+        let f = &prog.fns[i];
+        let _ = writeln!(out, "blocks in fn {}", dump::function_name(f));
+        for (line, b, how) in &facts.events {
+            let _ = writeln!(out, "  line {line}: `{}` {how}", f.locals[*b].name);
+        }
+        for e in &facts.exits {
+            let held: Vec<String> = e.held.iter().map(|(b, s)| format!("`{}` {s}", f.locals[*b].name)).collect();
+            let held = if held.is_empty() { "no blocks in scope".to_string() } else { held.join(", ") };
+            let _ = writeln!(out, "  exit at line {} ({}): {held}", e.line, e.way);
+        }
+    }
+    out
+}
+
+/// The blocks `f` hands on without freeing, which leave no operation in
+/// the C: assigned, returned or passed to a function that takes them.
+fn block_moves(f: &HFn, function: usize, facts: Option<&fastc_check::linear::BlockFacts>) -> Vec<Entry> {
+    let Some(facts) = facts else { return Vec::new() };
+    facts.events.iter().filter(|(_, _, how)| how != "freed").map(|(line, b, how)| Entry {
+        op: Op { function, line: *line, kind: OpKind::Move, call: String::new(), target: None, operand: String::new(), snapshot: false },
+        subject: Some(f.locals[*b].name.clone()),
+        reason: format!("the block is {how}; it has one owner, so nothing is counted or copied"),
+        removable: None,
+    }).collect()
 }
 
 /// A region in a function: its lines and the locals its body declares.
@@ -336,6 +376,14 @@ fn reason<'o>(f: &HFn, ff: &FnFacts, ops: &[&'o Op], i: usize, stages: &HashMap<
             "fc_rt_al" => ("a deep copy, made where values outside any region are".into(), None),
             parent => (format!("a deep copy, made outside region `{}`", region_name(parent)), None),
         },
+        OpKind::BlockAlloc => match op.target.as_deref().and_then(|t| binding_of(f, t)) {
+            Some(id) => (format!("an owned block for `{}`, freed only where the program frees it", f.locals[id].name), None),
+            None => ("an owned block, handed on as it is made".into(), None),
+        },
+        OpKind::BlockFree => match binding {
+            Some(id) => (format!("`{}`'s one owner frees it; the linear check proved no path uses it after", f.locals[id].name), None),
+            None => ("frees a block".into(), None),
+        },
     }
 }
 
@@ -352,6 +400,8 @@ fn kind(k: OpKind) -> &'static str {
         OpKind::Stage => "stage",
         OpKind::Region => "region",
         OpKind::Copy => "copy",
+        OpKind::BlockAlloc => "block alloc",
+        OpKind::BlockFree => "block free",
     }
 }
 
@@ -380,7 +430,7 @@ fn param_lines(f: &HFn, ff: &FnFacts) -> Vec<(String, String)> {
 
 fn text(path: &str, prog: &HProgram, reports: &[FnReport<'_>]) -> String {
     let mut out = format!("resources of {path} (experimental, ADR 0067)\n");
-    let mut totals = [0usize; 10];
+    let mut totals = [0usize; 12];
     let (mut o2, mut o3, mut ri1, mut o4) = (0, 0, 0, 0);
     for r in reports {
         let f = &prog.fns[r.index];
@@ -403,6 +453,8 @@ fn text(path: &str, prog: &HProgram, reports: &[FnReport<'_>]) -> String {
                 OpKind::Reuse => 7,
                 OpKind::Region => 8,
                 OpKind::Copy => 9,
+                OpKind::BlockAlloc => 10,
+                OpKind::BlockFree => 11,
                 OpKind::Stage => continue,
             }] += 1;
             let subject = e.subject.as_deref().map_or("temporary".to_string(), |s| format!("`{s}`"));
@@ -419,8 +471,12 @@ fn text(path: &str, prog: &HProgram, reports: &[FnReport<'_>]) -> String {
             let _ = writeln!(out, "{}", line.trim_end());
         }
     }
-    let _ = writeln!(out, "\n{} retains, {} releases, {} new values, {} copy-if-shared checks; loops without a snapshot: {}; moves: {}; fused chains: {}; reused in place: {}; regions: {}; copies: {}",
+    let _ = write!(out, "\n{} retains, {} releases, {} new values, {} copy-if-shared checks; loops without a snapshot: {}; moves: {}; fused chains: {}; reused in place: {}; regions: {}; copies: {}",
         totals[0], totals[1], totals[2], totals[3], totals[4], totals[5], totals[6], totals[7], totals[8], totals[9]);
+    if totals[10] + totals[11] > 0 {
+        let _ = write!(out, "; blocks allocated: {}, freed: {}", totals[10], totals[11]);
+    }
+    out.push('\n');
     let _ = writeln!(out, "removable: {o2} snapshots by O2, {o3} retains by O3, {ri1} arrays by RI1, {o4} arrays by O4");
     out
 }

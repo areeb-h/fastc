@@ -42,6 +42,8 @@ __attribute__((constructor)) static void resources_start(void) {
 #endif
 static FcTracker tracker;
 static bool debug_mode;
+/* Where owned blocks come from (ADR 0067 O6): the heap, or the tracker. */
+static FcAlloc block_al;
 
 /* Separate release lifecycle so section GC can discard diagnostics. */
 void fc_rt_init_release(void) {
@@ -58,6 +60,7 @@ void fc_rt_init(bool debug) {
     if (debug) {
         tracker = (FcTracker){ .parent = fc_heap };
         fc_rt_al = fc_tracker_alloc(&tracker);
+        block_al = fc_rt_al;
     } else {
         fc_rt_init_release();
     }
@@ -407,6 +410,82 @@ void fc_arr_append(FcArr **slot, const FcArr *xs) {
 
 void fc_bounds_panic(const FcArr *a, i64 index, const char *f, int l) {
     fc_panic(f, l, "index %lld out of bounds (count %zu)", (long long)index, a->len);
+}
+
+/* ---------------------------------------------------------------- blocks
+ *
+ * A block comes from the heap, or the tracker in debug builds, never from
+ * a region. Debug builds also keep the set of live blocks, so freeing one
+ * twice is reported before the tracker reads freed memory.
+ */
+
+static void **live_blocks; /* open addressing; NULL empty, GONE_BLOCK removed */
+static usize live_cap, live_used;
+#define GONE_BLOCK ((void *)1)
+
+static usize block_slot(void *p, usize cap) {
+    return (usize)(((uintptr_t)p >> 4) * 0x9E3779B97F4A7C15ull) & (cap - 1);
+}
+
+static void live_add(void *p) {
+    if ((live_used + 1) * 2 > live_cap) {
+        usize cap = live_cap ? live_cap * 2 : 64;
+        void **next = calloc(cap, sizeof *next);
+        if (!next) fc_panic(FC_LOC, "out of memory tracking blocks");
+        for (usize i = 0; i < live_cap; i++)
+            if (live_blocks[i] && live_blocks[i] != GONE_BLOCK) {
+                usize j = block_slot(live_blocks[i], cap);
+                while (next[j]) j = (j + 1) & (cap - 1);
+                next[j] = live_blocks[i];
+            }
+        free(live_blocks);
+        live_blocks = next;
+        live_cap = cap;
+    }
+    usize j = block_slot(p, live_cap);
+    while (live_blocks[j] && live_blocks[j] != GONE_BLOCK) j = (j + 1) & (live_cap - 1);
+    if (!live_blocks[j]) live_used++;
+    live_blocks[j] = p;
+}
+
+static bool live_remove(void *p) {
+    if (!live_cap) return false;
+    for (usize j = block_slot(p, live_cap); live_blocks[j]; j = (j + 1) & (live_cap - 1))
+        if (live_blocks[j] == p) {
+            live_blocks[j] = GONE_BLOCK;
+            return true;
+        }
+    return false;
+}
+
+FcBlock fc_block_alloc(usize elem_size, i64 n, const char *f, int l) {
+    if (n < 0) fc_panic(f, l, "a block can't have %lld elements", (long long)n);
+    if (!block_al.fn) block_al = fc_heap;
+    usize bytes = fc_mul_size((usize)n, elem_size);
+    FcBlock b = { NULL, (usize)n };
+    if (bytes) {
+        b.ptr = fc_alloc(block_al, bytes);
+        if (debug_mode) live_add(b.ptr);
+    }
+    return b;
+}
+
+void fc_block_free(FcBlock b, usize elem_size, const char *f, int l) {
+    if (!b.ptr) return;
+    if (debug_mode && !live_remove(b.ptr))
+        fc_panic(f, l, "ownership fact violated (compiler bug): a block was freed twice, or was never allocated");
+    fc_free(block_al, b.ptr, b.len * elem_size);
+}
+
+FcArr *fc_block_to_array(const FcType *et, FcBlock b) {
+    FcArr *a = fc_arr_new(et, b.len);
+    if (b.len) memcpy(a->data, b.ptr, b.len * fc_type_size(et));
+    a->len = b.len;
+    return a;
+}
+
+void fc_block_bounds_panic(FcBlock b, i64 index, const char *f, int l) {
+    fc_panic(f, l, "index %lld out of bounds (count %zu)", (long long)index, b.len);
 }
 
 void fc_arr_push(FcArr **slot, const void *owned_elem) {

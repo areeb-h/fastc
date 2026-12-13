@@ -126,7 +126,8 @@ impl Gen<'_> {
             conds.push(format!("{ts} >= 0"));
         }
         for &(a, x) in &h.trusted {
-            let len = format!("(int64_t){}->len", self.read_local(a));
+            let sep = if matches!(self.local_tys[a], Ty::Block(_)) { "." } else { "->" };
+            let len = format!("(int64_t){}{sep}len", self.read_local(a));
             if Some(x) == var {
                 conds.push(format!("{te} {} {len}", if inclusive { "<" } else { "<=" }));
             } else {

@@ -79,10 +79,10 @@ fn plan_impl(f: &HFn, suspends: impl Fn(usize) -> bool, failures: bool) -> Optio
 mod tests {
     use super::*;
     fn fixture() -> HFn {
-        HFn {
+        HFn { site: None,
             name: "work".into(), instance: 0, params: vec![0], ret: Ty::Unit,
             errs: None, locals: vec![Local { name: "value".into(), ty: Ty::Str,
-                kind: LocalKind::Param, mutable: false, borrow: None }],
+                kind: LocalKind::Param, mutable: false, borrow: None, site: None }],
             body: HBlock { stmts: vec![HStmt { line: 1, kind: HStmtKind::Expr(
                 HExpr { kind: HExprKind::Call(1, vec![]), ty: Ty::Unit }) }], end_line: 2 },
             line: 1,
@@ -108,7 +108,7 @@ mod tests {
 #[cfg(test)]
 #[test]
 fn rejects_invalid_frame_local_ids() {
-    let mut f = HFn {
+    let mut f = HFn { site: None,
         name: "invalid".into(), instance: 0, params: vec![1], ret: Ty::Unit,
         errs: None, locals: vec![], body: HBlock { stmts: vec![], end_line: 1 }, line: 1,
     };
@@ -123,9 +123,9 @@ fn rejects_invalid_frame_local_ids() {
 #[cfg(test)]
 #[test]
 fn rejects_uninitialized_and_mistyped_reads() {
-    let mut f = HFn {
+    let mut f = HFn { site: None,
         name: "invalid".into(), instance: 0, params: vec![], ret: Ty::Unit,
-        errs: None, locals: vec![Local { name: "x".into(), ty: Ty::Int, kind: LocalKind::Var, mutable: false, borrow: None }],
+        errs: None, locals: vec![Local { name: "x".into(), ty: Ty::Int, kind: LocalKind::Var, mutable: false, borrow: None, site: None }],
         body: HBlock { end_line: 2, stmts: vec![HStmt { line: 1, kind: HStmtKind::Expr(HExpr { kind: HExprKind::Local(0), ty: Ty::Int }) }] }, line: 1,
     };
     assert!(plan(&f, |_| false).is_none());

@@ -433,6 +433,7 @@ fn receiver_methods(t: &Ty) -> Vec<&'static str> {
         Ty::Array(e) if **e == Ty::Str => vec!["all", "any", "append", "count", "enumerate", "filter", "find", "join", "map", "pop", "push", "reduce", "repeat", "sort_by", "take"],
         Ty::Array(_) => vec!["all", "any", "append", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "repeat", "sort_by", "take"],
         Ty::Map(..) => vec!["contains", "count", "get", "keys", "pairs", "remove", "values"],
+        Ty::Block(_) => vec!["count", "enumerate"],
         Ty::Str => text::text_methods(t).to_vec(),
         Ty::Int => vec!["abs", "to", "to_float", "wrap"],
         Ty::Fixed(_) => vec!["to", "to_float", "wrap"],
@@ -445,6 +446,7 @@ fn simple_method(rty: &Ty, name: &str) -> Option<(Builtin, Ty)> {
         let builtin = |b: Builtin, ty: Ty| Some((b, ty));
         match (rty, name) {
             (Ty::Array(_), "count") => builtin(Builtin::ArrCount, Ty::Int),
+            (Ty::Block(_), "count") => builtin(Builtin::BlockCount, Ty::Int),
             (Ty::Array(t), "enumerate") => builtin(Builtin::Enumerate, Ty::Array(Box::new(Ty::Tuple(vec![Ty::Int, (**t).clone()])))),
             (Ty::Array(t), "sum") if **t == Ty::Int => builtin(Builtin::SumInt, Ty::Int),
             (Ty::Array(t), "sum") if **t == Ty::Float => builtin(Builtin::SumFloat, Ty::Float),

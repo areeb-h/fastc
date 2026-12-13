@@ -28,6 +28,9 @@ checker to prove a function reads the parameter; it changes no code.
 The experimental `region name { … }` statement (O5) frees every value
 made inside it when it ends; the checker refuses values escaping it,
 and `.copy()` takes one out.
+The experimental `std.memory` blocks (O6) are allocated and freed by
+the program; the checker refuses any path that leaks one, uses it after
+it is freed or handed on, or frees it twice.
 Keep dependencies offline unless fetching is authorized. Inspect examples
 before executing them; validate behavior, not only successful parsing.
 For each public capability change, update the embedded guide and relevant
