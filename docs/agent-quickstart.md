@@ -521,3 +521,5 @@ is in progress. Other SC1 syntax proposals are not implied by this checkpoint.
 
 ## Editor and resource analysis (experimental)
 Use `fastc lsp` for versioned unsaved-document diagnostics and lexical keyword completion on admitted open documents. Completion is not semantic API discovery. Use `fastc capabilities --json`, `fastc docs <receiver> --json --signatures` and `fastc symbols app.fc --json --locals` for compiler-backed discovery. Use `fastc explain resources app.fc --json` and `--facts` for ownership observations on saved source. O1 observations are not optimization guarantees; verify actual resource changes with RI0. Never infer availability of planned distributed packages from the roadmap.
+
+For compact machine-readable command discovery, use `fastc agent --json` (experimental schema `fastc.agent.v1`). It projects the embedded capability registry; it does not inspect or execute a project. The plain `fastc agent` reference remains available.
