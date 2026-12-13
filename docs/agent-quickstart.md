@@ -551,3 +551,9 @@ The source revision remains the revision of the whole file.
 Machine-readable discovery (experimental, pending validation): `fastc agent query commands`, `features`, `std_modules`, `formats`, `diagnostics` or `status_levels` returns the exact section of the embedded capability registry in schema `fastc.agent.query.v1`. No inference, execution, network or filesystem lookup. Unknown sections exit 2; malformed registry or budget failure exits 3. Treat registry status as authoritative; do not infer availability from proposals.
 
 Exact capability lookup: `fastc agent query commands check` or `fastc agent query std_modules sqlite` returns only the selected registry entry, with its section and key. Unknown entries exit 2. Status is authoritative for the installed compiler; this is not an API signature query.
+
+`fastc agent topics --json` (experimental, pending validation) returns schema
+`fastc.agent.topics.v1` with each topic ID, heading and UTF-8 section byte
+length. The length excludes the printed Markdown heading prefix and final
+newline; it is not a model token count. Use it to select relevant sections
+before retrieval. The catalog is derived from the same embedded guide.
