@@ -1,15 +1,22 @@
 # ADR 0067: The ownership and lifetime foundation
 
-- **Status:** Proposed 2026-12-13.
+- **Status:** Accepted 2026-12-13, after review, as revised: the facts
+  kept distinct (section 2), proof failure handled by purpose (section
+  4), destruction order preserved (section 5), reuse and verification
+  defined by the property claimed (sections 6 and 7). Accepting it
+  specifies the foundation. It doesn't mean any slice's prerequisites
+  are met: each slice is accepted in a revision of this ADR, with RI0's
+  counts, before its code.
 - **Date:** 2026-12-13
 - **Builds on:** ADRs 0035–0037 (ownership in research continuations:
   final reads, live bits, borrowed inputs and owned results), ADR 0008
-  (function values and their captures), ADR 0049 and 0050 (slices and
-  views that share their source), ADR 0058 (generics, specialized per
-  type), ADR 0059 (RI0's counters, RI2's `explain resources`, section 5
-  items 1 and 2), ADR 0062 section 6 (scoped values), ADR 0064 section 4
-  (reuse, borrowed parameters, last-use transfer), ADR 0066 section 1
-  and its slices S2, S5 and S7, the
+  (function values and their captures), ADR 0042 (handles and their
+  destructors), ADR 0049 and 0050 (slices and views that share their
+  source), ADR 0058 (generics, specialized per type), ADR 0059 (RI0's
+  counters, RI1, RI2's `explain resources`, section 5 items 1 and 2),
+  ADR 0062 section 6 (scoped values), ADR 0064 section 4 (reuse,
+  borrowed parameters, last-use transfer), ADR 0066 section 1 and its
+  slices S2, S5, S7 and S8, the
   [resource exhaustion contract](../resource-exhaustion-contract.md),
   `research/parameter-escape.md`, `research/ownership-default.md` and
   `research/semantic-storage.md`.
@@ -21,18 +28,19 @@ may build its own. ADR 0064 needs reuse in place, borrowed parameters
 and last-use transfer for numeric buffers. ADR 0062 section 6 forbids
 transactions, cursors and secret memory until values can be kept from
 outliving their scope. ADR 0066 needs escape facts for regions and
-must-consume facts for owned blocks. ADR 0059 section 5 lists
-escape analysis and reference-count elision as later milestones.
+must-consume facts for owned blocks. ADR 0059 section 5 lists escape
+analysis and reference-count elision as later milestones.
 
 What the compiler does today:
 
 - **One convention, applied locally.** The emitter (`own.rs`) gives
   every statement a frame of temporaries and every scope its locals,
-  releases them at the end, and `take` moves an owned temporary or
+  and releases them at the end. `take` moves an owned temporary, or
   retains a borrowed value when it's stored. Parameters are borrowed:
   the callee retains only what it keeps. Results are owned. This is
   correct, and it decides each statement on its own, without knowing
-  what comes after.
+  what comes after. A local is released at the end of its scope, not at
+  its last use, so **a dead alias still holds its count until then.**
 - **Facts exist only in corners.** `facts.rs` tracks non-negative
   integer locals (ADR 0012). `analysis.rs` does integer ranges.
   `effects.rs` collects syntactic may-effects. The continuation emitter
@@ -60,131 +68,226 @@ What the compiler does today:
 A backend-independent pass in `crates/check`, beside `analysis.rs` and
 `effects.rs`, computes ownership facts over the checked HIR and stores
 them in `HProgram`, one record per function. The emitter, the
-continuation emitter, `fastc explain resources` and later checker rules
-all read the same facts. None of them recomputes them. The continuation
-emitter's private final-read logic (ADR 0035) moves onto these facts,
-so there is still one ownership model.
+continuation emitter, `fastc explain resources`, RI1's fusion and later
+checker rules all read the same facts. None of them recomputes them,
+and none keeps a second ownership model. The continuation emitter's
+private final-read logic (ADR 0035) moves onto these facts.
 
-Facts only ever remove work. Each one says that an operation the
-current lowering performs is unnecessary. A function the analysis
-can't finish, because it's over its budget or uses something unknown,
-gets no facts and is lowered exactly as today.
+No source syntax is added for this. The one annotation ADR 0066 allows,
+`borrow`, asks for a check and changes no meaning.
 
-### 2. The facts
+### 2. Distinct facts
 
-For every value of a type that needs dropping (arrays, strings, maps,
-records and sums holding them, handles, function values):
+The analysis keeps these apart, because each can hold without the
+others: a dead alias may still hold a count, and a value with one count
+may still be borrowed.
 
-1. **Parameter mode.** Each parameter is *read*: only read, never
-   stored, returned, captured or passed where it's kept. Otherwise it's
-   *kept*. Read parameters need no retain anywhere in the callee,
-   including loop snapshots.
-2. **Last use.** For each use of a local, whether no later use can
-   follow on any path, with branches and `match` arms handled
-   separately. A use inside a loop isn't last while the loop can
-   repeat. A failure leaving the function (`?`, `fail`) is a path like
-   any other. A panic needs no cleanup, since the process ends.
-3. **Uniqueness.** Whether a value is known to have one reference at a
-   point: freshly built, and every alias made since is dead. A unique
-   value can be changed in place with no copy-on-write check, and a
-   unique dead value's memory can be reused for a new value of the
-   same shape (Perceus-style reuse, ADR 0064 section 4). The run-time
-   count check stays wherever uniqueness isn't proved.
-4. **Escape.** Whether a value built in a scope can outlive it: returned,
-   stored somewhere older (a field, element or entry of an outer value),
-   captured by a function value (ADR 0008 point 4), passed to a kept
-   parameter, or given to C (ADR 0042) as a handle or a kept buffer.
-   Each escape records where it happens, for diagnostics.
-5. **Live at exit.** For each path out of a scope, which owned values are
-   still live. This is what ADR 0066's regions free at the end of the
-   block, and what its owned blocks must have consumed.
+| Fact | Question it answers | Computed over |
+| --- | --- | --- |
+| Liveness | Can this binding be used again on some path from here? | Bindings, per use site |
+| Ownership | Which binding or temporary is responsible for releasing this reference, and where does the current lowering release it? | References |
+| Aliasing | Which bindings, fields, elements, captures and views may refer to the same storage? | Storage |
+| Uniqueness | Is there exactly one counted reference to the storage here, counting dead bindings the lowering hasn't released yet? | Storage, per program point |
+| Exclusivity | Can the storage be changed here: unique, and no live uncounted reference (a borrowed parameter, a loop over it, a view) conflicts? | Storage, per program point |
+| Escape | Can a reference outlive its permitted scope, and by which path? | References, per scope |
+| Live at exit | Which owned references are still live on each path out of a scope? | Scopes |
 
-Slices (ADR 0049) and string views (ADR 0050) are aliases of their
-source for every fact. A view keeps its source alive, and writing
-through either one needs the other dead or a copy.
+The types this covers are those that need dropping: arrays, strings,
+maps, records, tuples and sums holding them, optionals of them,
+handles (ADR 0042) and function values. A record or collection holding
+any of these is followed field by field and element by element: a
+reference inside an aggregate is aliased, kept or escaped like a
+top-level one. Slices (ADR 0049) and string views (ADR 0050) are
+aliases of their source, and keep it alive.
 
-### 3. How it is computed
+### 3. Parameters: modes, mutation and invalidation
 
-- **Within a function:** fastc's HIR is structured, so liveness and last
-  use are a backward pass over blocks, with branches joined and loops
-  iterated to a fixed point over finite sets of locals. Uniqueness and
-  escape are forward passes over the same structure. Lambdas passed to
-  pipelines are specialized into their caller (ADR 0008) and analysed
-  in it. A lambda stored as a function value is a capture, and its
-  captures escape.
-- **Across functions:** parameter modes are computed bottom-up over the
-  call graph, a strongly connected component at a time. Recursion
-  starts from *read* and moves to *kept* until nothing changes, which
-  always terminates because modes only move one way. A call to C, or
-  through a function value whose target isn't known, keeps every
-  argument. Generic functions are analysed per specialization (ADR
-  0058), as they are emitted.
-- **Whole program.** `run`, `check` and `build` compile whole programs,
-  so the facts are whole-program. The experimental per-module commands
-  get no cross-module facts until a module interface can carry
-  parameter modes, which a later revision decides.
-- **Budgets.** Every pass is bounded in nesting depth, locals and
-  iterations, like ADR 0035's verification limits. A function over a
-  budget gets no facts, and `explain resources` says which budget
-  stopped it.
+Each parameter gets a mode, *read* or *kept*. *Kept* means stored,
+returned, captured, or passed where it's kept. Mode alone doesn't make
+borrowing safe, so three more facts are tracked separately, per
+parameter and per call:
 
-### 4. Using the facts changes no meaning
+- **Mutation:** whether the callee changes the argument's storage,
+  directly or through a reference nested in it. Value semantics make a
+  change copy first today; the fact records where.
+- **Invalidation:** whether anything during the call can release or
+  replace storage the borrow depends on: a write to the place the
+  argument came from, a call that may do so, a callback, or a foreign
+  call.
+- **Unknowns:** a call to C (ADR 0042), or through a function value
+  whose target isn't known, is treated as keeping, mutating and
+  invalidating everything reachable from its arguments. A suspension
+  point (a continuation's wait, ADR 0035) counts as an unknown call for
+  everything live across it.
 
-What a program prints, its failures and their order, and its effects
-are the same with and without the facts. The canonical profile
-(`FASTC_OPT_PROFILE=canonical`) ignores them, so every program has a
-reference lowering. Each use of the facts in the emitter is a separate
-switch in `optimization-inventory.md`, with a canonical path,
-engagement and rejection tests and a sabotage check, under the
-inventory's promotion policy. Eliminated allocations follow the
-resource exhaustion contract: the size checks they would have made
+A parameter may be passed borrowed, with no retain, only when it is
+*read*, not mutated, and not invalidated for the whole call.
+
+### 4. When a proof isn't available
+
+How the analysis fails depends on what the fact is for:
+
+| Purpose | When the fact can't be proved |
+| --- | --- |
+| Optimization (O2–O4, RI1) | No fact: the canonical lowering, exactly as today |
+| Borrow check (`borrow`, ADR 0066 S2) | The annotation is an error, naming what couldn't be proved |
+| Escape safety (regions, scoped values: O5) | The construct is refused |
+| Must-consume (owned blocks: O6) | The construct is refused |
+| Resource contracts (ADR 0066 S8) | The contract is refused |
+
+So existing programs never gain an error from a budget, while a new
+construct that relies on a proof never compiles without one.
+
+Failure propagates conservatively. A function the analysis can't finish,
+because of a budget or an unknown, gets a pessimistic summary: every
+parameter *kept*, mutated and invalidated. Its callers analyse against
+that summary, never against an optimistic guess. Within a recursive
+component, if any function fails, every function in the component gets
+the pessimistic summary.
+
+**Budgets** bound nesting depth, locals, use sites and fixed-point
+iterations, like ADR 0035's verification limits. `explain resources`
+says which budget stopped a function.
+
+### 5. Meaning, and destruction order, unchanged
+
+What a program prints, its failures and their order, and its effects are
+the same with and without the facts. That includes **when destructors
+run** wherever it can be observed:
+
+- A handle's destructor (ADR 0042: closing a database, a socket, a
+  mapping) runs where the canonical lowering runs it, at the end of the
+  scope, unless a separate proof shows the move unobservable. The same
+  holds for any value holding a handle, directly or nested, and for
+  values from a custom allocator or a region (ADR 0066), and secret
+  memory once it exists.
+- Moving the release of plain memory (arrays, strings, maps of plain
+  values) earlier or later is not observable and is allowed, within the
+  peak-memory bound of section 6.
+
+The canonical profile (`FASTC_OPT_PROFILE=canonical`) ignores the facts,
+so every program has a reference lowering. Each use of the facts in the
+emitter is a separate switch in `optimization-inventory.md`, with a
+canonical path, engagement and rejection tests and a sabotage check,
+under the inventory's promotion policy. Eliminated allocations follow
+the resource exhaustion contract: the size checks they would have made
 stay.
 
-### 5. How the facts are checked
+### 6. Reuse in place
 
-- **Debug builds check the claims at run time.** Before an in-place
-  write the analysis called unique, a debug build checks the count is
-  one; at the end of a function with read parameters, it checks their
-  counts are what they were on entry. A failed check panics with
-  "ownership fact violated (compiler bug)". The leak tracker catches
-  missed and doubled releases, as it does today.
-- **Differential runs:** RI0 (`bench/resources.py`) already requires the
-  canonical and auto profiles to print the same output. It gains a
-  second check: on no workload does auto make more allocations,
-  retains, releases or clones than canonical.
-- **Sabotage:** each slice's tests include a fact deliberately made
-  wrong, which a debug check or a golden test must catch.
+A dead value's storage may be reused for a new value (O4) only when all
+of these are proved:
 
-### 6. Reporting: `fastc explain resources`
+- the storage is exclusive at that point (section 2), with no live
+  alias, view or borrow;
+- size, capacity and alignment fit the new value, and the element
+  representation is the same (an `[f32]` buffer isn't reused as `[i64]`
+  of the same byte length unless the layout rules say so);
+- initialization and destruction agree: no element that needs dropping
+  is overwritten without being dropped first;
+- the storage came from the allocator the new value would use (ADR
+  0066's regions and pools are separate provenances).
 
-ADR 0059's RI2 is the first consumer. `fastc explain resources app.fc`
-(experimental, with `--json`, `"schema":"fastc.resources.v1"`) lists
-for each function:
-- its parameter modes;
+Reuse may keep a large dead block alive for a later allocation, which
+can raise peak memory. Reuse research names this (Lorenzen and Leijen's
+frame-limited reuse, after Perceus). So reuse holds a block only within
+the function that freed it, and RI0's peak live bytes must not rise
+against the canonical profile on any workload, except under section 8's
+documented trade-offs.
+
+### 7. Verification of each claim
+
+Debug builds check the specific property each optimization relies on.
+A count unchanged at the end proves little: a function could retain and
+release without need and still end level.
+
+| Optimization | What a debug build checks |
+| --- | --- |
+| Borrowed parameter (O2) | The storage is still the same block, unreleased, at every use in the callee, and no write to its source happened during the call |
+| Last-use transfer (O3) | The moved reference is consumed exactly once: the source is cleared and never read again, and the leak tracker sees one release |
+| Change in place (O4) | The count is one and no live view or borrow of the storage is registered |
+| Scoped allocation (O5) | Nothing from the scope is reachable after it ends: its storage is poisoned and any later access panics |
+| Owned block (O6) | Every exit path consumed the block exactly once |
+
+A failed check panics with "ownership fact violated (compiler bug)". The
+leak tracker still catches missed and doubled releases. Run-time checks
+complement the static proof. They don't replace it, and a slice isn't
+accepted on run-time checks alone.
+
+Every slice adds adversarial fixtures for the cases most likely to break
+a fact: aliases made and dropped on different paths, references nested
+in records and collections, recursive and mutually recursive calls,
+views of a value then changed, failure paths (`?`, `fail`, `catch`),
+`break` and `continue` out of loops, and handles with destructors.
+
+### 8. RI0's no-regression rule, and trade-offs
+
+`bench/resources.py` already requires the canonical and auto profiles to
+print the same output. It gains a rule: on no workload does auto make
+more allocations, retains, releases or clones, or reach higher peak
+live bytes, than canonical.
+
+A trade-off may break one counter to lower total cost: one small
+allocation that removes millions of retains, say. Each exception names
+its workload and counters in a revision of this ADR, with RI0's
+measurements and a stated bound, and the script enforces that bound
+instead.
+
+### 9. Identities
+
+Facts refer to things by identities that are the same on every compile
+of the same HIR:
+
+- a **function** by its name and specialization (`HFn.name` and
+  `HFn.instance`);
+- a **binding** by its function and `LocalId`;
+- a **use site** by its function, the statement's position in a
+  pre-order walk of the body, and the occurrence's position in a fixed
+  walk of that statement's expressions, shown to people as a line;
+- **storage** by the use site that creates it.
+
+Facts are computed after every HIR rewrite the checker makes
+(specialization, defunctionalization), as the last step of checking.
+A pass that rewrites HIR afterwards must drop the facts of the
+functions it changes. Code never reads a fact about HIR it didn't
+check. Facts are recomputed on every compile. They are never cached
+separately from the HIR they describe.
+
+### 10. Reporting: `fastc explain resources`
+
+ADR 0059's RI2 is O1. `fastc explain resources app.fc` (experimental,
+with `--json`, `"schema":"fastc.resources.v1"`) lists for each
+function:
+- its parameter summaries;
 - every retain, release, copy-on-write check and allocation the
-  generated code still performs, each with its line and the fact that
-  failed: "`xs` is retained at line 19: used again at line 20";
+  generated code performs, each with its line and why it's needed, or
+  which fact shows it isn't: "`xs` is retained at line 19: last use, a
+  move would do (O3)";
 - the budget that stopped the analysis, if one did.
 
-It reports what the compiler decided and predicts no timings. The same
-reasons become the diagnostics when ADR 0066's `borrow`, regions and
-resource contracts turn a missing fact into an error.
+Its output is deterministic: the same program gives the same report,
+byte for byte. It reports what the compiler decided and predicts no
+timings. The same reasons become the diagnostics when ADR 0066's
+`borrow`, regions and resource contracts turn a missing proof into an
+error.
 
-### 7. Order of implementation
+### 11. Order of implementation
 
-Each slice is accepted in a revision of this ADR, with RI0's counts
-before and after, and enters as Experimental (ADR 0065).
+Each slice enters as Experimental (ADR 0065).
 
 | Slice | What | Exit check |
 | --- | --- | --- |
-| O1 | The facts and `fastc explain resources`; no change to generated C | For the Context's example, `explain` names the loop snapshot, the retain at `ys = xs` and the freed literal, with their reasons; facts are golden-tested on fixtures written by hand |
-| O2 | Read parameters and loop snapshots: no retain for a read parameter, no snapshot over an array the loop can't change; ADR 0066's `borrow` checked | RI0: a function summing an array parameter does zero retains per call |
+| O1 | The facts, the identities and `fastc explain resources`; **no change to generated C** | Hand-written golden fact fixtures (section 7's adversarial cases among them); for the Context's example, `explain` names the loop snapshot, the retain at `ys = xs` and the freed literal, with reasons; deterministic reports; budget exhaustion gives pessimistic summaries, tested; generated C byte-identical with and without the analysis |
+| O2 | Read parameters and loop snapshots: no retain for a borrowable parameter, no snapshot over storage the loop can't invalidate; ADR 0066's `borrow` checked | RI0: a function summing an array parameter does zero retains per call |
 | O3 | Last-use transfer, path-sensitive, replacing `FASTC_OWNERSHIP_TRANSFER` | `ys = xs` at its last use moves; the restricted transfer and its switch are retired |
-| O4 | Uniqueness and reuse in place | ADR 0064 section 4's exits: `t = t.map(f)` 1,000 times over 1M floats makes one allocation in total; `t.set` constant in n |
+| RI1 | ADR 0059's fusion over record pipelines, on these facts | The baseline's `record_pipeline` allocates no temporary arrays |
+| O4 | Exclusivity and reuse in place (section 6) | ADR 0064 section 4's exits: `t = t.map(f)` 1,000 times over 1M floats makes one allocation in total; `t.set` constant in n; peak live bytes not above canonical |
 | O5 | Escape as a checker rule: scoped values (ADR 0062 section 6) and ADR 0066's regions | An escaping value is refused, with the path it escapes by |
 | O6 | Live at exit as a checker rule: ADR 0066's owned blocks | A path dropping a block, using it after `free` or freeing it twice is refused |
 
-O1 to O4 change only cost. O5 and O6 add errors to programs that use
+RI1 follows O3 rather than waiting for the rest, so the record pipeline
+improves early, on the shared facts rather than a second model. O1 to
+O4 and RI1 change only cost. O5 and O6 add errors to programs that use
 new constructs, never to existing programs.
 
 ## Not decided here
@@ -195,28 +298,27 @@ new constructs, never to existing programs.
   promise, ADR 0065), and O3's revision decides it on measurements.
 - Facts across separately compiled modules.
 - Atomic reference counts. Counts stay non-atomic while fastc runs one
-  thread per worker process; the concurrency contract decides what
+  thread per worker process. The concurrency contract decides what
   happens if values cross threads.
 - Whether `explain resources` also reports the C compiler's own removal
-  of operations. RI0's counters count what the generated code asks
-  for, before the C optimizer.
+  of operations. RI0's counters count what the generated code asks for,
+  before the C optimizer.
 
 ## Consequences
 
-- ADR 0064 section 4, ADR 0062 section 6 and ADR 0066 S0 are met by this
-  ADR, with no second model in any of them.
+- ADR 0064 section 4, ADR 0062 section 6 and ADR 0066 S0 are specified
+  by this ADR. They are met only as its slices land.
 - Until O2, nothing gets faster: O1 only makes the remaining cost
   visible, with reasons.
 - Every later ownership optimization is a switch with a reference path,
-  run-time checks in debug builds and a counted effect in RI0.
+  property checks in debug builds and a counted effect in RI0.
 - `FASTC_OWNERSHIP_TRANSFER` and the parameter-escape classifier are
   retired by O3 and O2.
 
 ## Rejected alternatives
 
 - **Rust-style lifetimes and borrow annotations in source.** Fastc keeps
-  value semantics; the facts are inferred. The one annotation ADR 0066
-  allows, `borrow`, asks for a check and changes no meaning.
+  value semantics, and the facts are inferred.
 - **Analysis inside the emitter**, extending `own.rs`. The checker needs
   the same facts for O5 and O6's errors, and `explain` needs them
   without generating C.

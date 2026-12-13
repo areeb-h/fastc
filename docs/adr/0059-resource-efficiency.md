@@ -84,7 +84,7 @@ accepted:
    arrays and strings that don't leave a function; small inline
    strings);
 2. reference-counting elision in loops, extending ADRs 0035–0037 (items
-   1 and 2 are taken up by ADR 0067, the ownership foundation, proposed);
+   1 and 2 are taken up by ADR 0067, the ownership foundation, accepted);
 3. narrow storage as the default where proven (graduating ADRs
    0028–0031), and generic code once ADR 0058 lands;
 4. layouts for the cache (structure-of-arrays for record arrays read by
