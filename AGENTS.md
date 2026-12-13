@@ -13,3 +13,7 @@ including README, references, ADRs, research, benchmarks, examples, editor and
 agent documentation. Correct stale claims in the same batch, label historical
 evidence and distinguish planned from validated features. Follow the mandatory
 repository-wide documentation integrity section of the language change contract.
+
+## Current capability discovery
+
+Run `fastc capabilities --json` before selecting APIs. In the v1 schema, `supported` means Preview, not Stable; `experimental` may change, and `in_progress` / `not_available` are not shipped contracts. ADR 0064 numerical foundations and ADR 0066 systems memory are accepted directions, not permission to generate tensor, arena, raw pointer or resource-contract syntax. Use `fastc docs --logs --check-index app.fc` and `fastc docs --openapi app.fc` for static inspection. Never reveal credentials merely to satisfy Log; removed log calls are still checked. Operational logs are not durable audit records.
