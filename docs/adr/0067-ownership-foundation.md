@@ -9,7 +9,8 @@
   counts, before its code. O1 implemented 2026-12-13, experimental (see
   "O1 as implemented"). O2 accepted 2026-12-13, as amended after
   review (see "O2 as accepted"), and implemented the same day (see "O2
-  as implemented").
+  as implemented"). O3 proposed 2026-12-13 (see "O3 as proposed"), not
+  yet accepted.
 - **Date:** 2026-12-13
 - **Builds on:** ADRs 0035–0037 (ownership in research continuations:
   final reads, live bits, borrowed inputs and owned results), ADR 0008
@@ -633,12 +634,146 @@ Implemented 2026-12-13, as an optimization behind
   runtime extraction into one cache (passes 12 of 12 alone; left to its
   own fix).
 
+## O3 as proposed
+
+Proposed 2026-12-13, not yet accepted. O2's exit checks are met (see
+"O2 as implemented").
+
+### What RI0 and `explain resources` show
+
+- `explain resources` marks 62 retains in 42 of the repository's
+  programs `[removable: O3]`: a local's reference copied at its last
+  use and released later, at the end of its scope. Among them: a
+  local returned (`return xs`), stored in a record or array (`out.push
+  (name)`, `Bag(items: xs)`), assigned to another binding (`ys = xs`),
+  or passed where it is kept.
+- The mark undercounts. It skips every use inside a loop, but a binding
+  defined in the loop body is dead after its last use in each
+  iteration: the next iteration defines it again. Liveness already
+  says so (`Use.last`); the mark's extra test doesn't use it.
+- Some retains are in the runtime, where `explain` can't see them.
+  `fc_map_set` borrows its key and retains it when it inserts it, even
+  when the key is a temporary freed right after. `map_field`'s 50,001
+  retains are its 50,000 new keys; `k7_wordcount`'s 10,001 are 10,000
+  new keys and one map.
+- A scratch program with the three forms (a function returning a local
+  array, called 100,000 times; a loop storing a string local in a
+  record, 100,000 times; 100,000 map writes with 1,000 distinct keys)
+  does 201,003 retains and 501,006 releases. Moves would leave 3
+  retains.
+- No RI0 workload has the first two forms. `errors`' 1,000,000 retains
+  are a parameter kept in an error (`ParseError(text: s)`): a parameter
+  is borrowed, so moving it is not O3's (see "Not in O3").
+- `FASTC_OWNERSHIP_TRANSFER` (2026-12-09) moves one case: an immutable
+  literal `[int]` local returned from a two-statement function that
+  can't fail. None of the 62 marks are of that form.
+
+### Decision
+
+1. **A move at the last use.** Where the canonical lowering retains a
+   local it owns, to store, return, assign or pass the reference, and
+   that use is the binding's last on every path from it (`Use.last`,
+   path-sensitive, with loops and redefinitions), the reference is
+   moved instead. No retain, and the source is cleared (`xs = NULL`).
+   Its release at the end of its scope is then a no-op, on every path,
+   so paths that didn't move still release it. No code differs by path.
+   The forms: `let` and assignment to another binding, a field of a
+   record, tuple or sum being built, an array element (`push`,
+   `append` and literals), a map key or value, `return`, `fail` and
+   raising, an argument to a parameter that keeps or returns it, and a
+   capture.
+2. **Map keys consumed.** `fc_map_set` gains an entry that owns its key:
+   a new key is stored without a retain, and an existing one is
+   released. The emitter uses it for a temporary key and for a key
+   moved by item 1.
+3. **Exclusions, which keep the canonical lowering:**
+   - parameters: the caller owns the reference;
+   - types that can hold a handle, directly, in an aggregate or in a
+     capture. A move can change when its destructor runs (section 5):
+     a receiver that dies sooner closes it sooner;
+   - a binding with more than one occurrence in the statement. The
+     order the C evaluates a statement's occurrences in isn't yet an
+     identity (section 9), so "last" can't be decided between them.
+     `k7_wordcount`'s `counts[w] = (counts.get(w) catch 0) + 1` is
+     such a statement, so its keys stay retained;
+   - functions without complete facts, and the continuation emitter.
+4. **Meaning, failure and destruction order.** A move transfers the
+   count. It neither adds nor drops one, so storage is freed when its
+   last holder releases it, never while it can be used. Plain memory
+   may be freed earlier than before: canonically, at the later of the
+   receiver's release and the end of the source's scope; with a move,
+   at the receiver's. Section 5 allows that. A statement that fails
+   after its move leaves the moved reference in a temporary the failure
+   path releases, and the source cleared. No leak, no double release.
+5. **Verification (section 7).** In a `--debug` build, each binding
+   with a move gets a flag the move sets. Every read of the binding in
+   the function checks it first and panics with "ownership fact
+   violated (compiler bug): `xs` read after it was moved". The leak
+   tracker checks the one release. With research controls,
+   `FASTC_OWNERSHIP_MOVE=all` moves at every retain of an owned local,
+   proven or not. It is for the sabotage tests only, which expect that
+   panic.
+6. **Switch, and the restricted transfer retired.**
+   `FASTC_OWNERSHIP_MOVE`: on by default, off in the canonical profile.
+   `FASTC_OWNERSHIP_TRANSFER`, its lowering, `storage_verify.rs`'s
+   return proof and their tests are removed. Its case is a move under
+   item 1. Its integration test runs under the new switch.
+   `optimization-inventory.md` drops its row. The research notes that
+   describe it are labelled historical.
+7. **`explain resources`** reports each move (`move`, "last use of
+   `xs`"). With the switch off, a retain O3 would remove stays marked
+   `[removable: O3]`, now by `Use.last` rather than O1's narrower test,
+   so the two always agree. The agent quickstart and an example show a
+   local returned, built into a record in a loop and used as a map key,
+   with the report on and off.
+
+### Not in O3
+
+- The owned-parameter calling convention ("Not decided here"): decided
+  against for O3. The one large count it targets, `errors`' 1,000,000,
+  wouldn't fall. The caller passes `xs[i]`, an element of an array it
+  keeps, so nothing is at its last use to hand over, and the callee's
+  retain when it keeps `s` in the error stays. No other workload passes
+  a value at its last use to a parameter that keeps it. It changes
+  every generated signature, so it waits for a workload that shows the
+  case.
+- Ordering occurrences within a statement, which `k7_wordcount` needs.
+- Reuse of a moved block in place: O4.
+
+### Exit checks
+
+- `ys = xs` at its last use moves (the slice's row in section 11).
+  `FASTC_OWNERSHIP_TRANSFER` and its lowering are gone.
+- RI0: `map_field` 50,001 retains to 1. New workloads, with their
+  counts written before the run: `return_local` (a function returning a
+  local array) and `record_build` (a loop storing a local string in a
+  record), each 100,000 retains to 0. No workload's counts or peak live
+  bytes rise (section 8). Instructions, cycles and time are recorded
+  with the switch on and off, under GCC and Clang.
+- Engagement and rejection fixtures, expectations by hand: moves for
+  each form in item 1, the loop-body binding among them; none for a
+  parameter, a handle or a record holding one, a binding used again on
+  some path, a use inside a loop of a binding defined outside it, or two
+  occurrences in one statement.
+- Behaviour: a golden program with moves on paths that fail (`?`,
+  `fail`, `catch`), `break` and `continue`, a move on one branch and
+  not the other, and managed elements prints the same in debug and
+  release builds, under the sanitizers and the leak tracker, with the
+  switch on and off.
+- Sabotage: with `FASTC_OWNERSHIP_MOVE=all`, a debug build of a program
+  that reads a binding after the use `all` moved panics with the
+  message, before any read through the cleared reference.
+- With the switch off, generated C is byte-identical to before O3,
+  except where `FASTC_OWNERSHIP_TRANSFER`'s case applied.
+- GCC and Clang, the sanitizers, the golden tests and the full gate.
+
 ## Not decided here
 
 - An owned-parameter calling convention, where a caller passing a value
   at its last use hands it over and the callee keeps it with no retain.
   It changes generated C signatures (not covered by any compatibility
-  promise, ADR 0065), and O3's revision decides it on measurements.
+  promise, ADR 0065). O3's revision decides against it until a workload
+  shows the case (see "O3 as proposed", "Not in O3").
 - Facts across separately compiled modules.
 - Atomic reference counts. Counts stay non-atomic while fastc runs one
   thread per worker process. The concurrency contract decides what
