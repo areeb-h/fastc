@@ -178,6 +178,30 @@ No LLM, embedding model or vector database is required for core tooling.
 External agents own reasoning and execution authorization. New protocol and
 editing contracts require review before promotion under ADR 0065.
 
+### Offline cold-start agent qualification (mandatory AE exit criterion)
+
+An agent with no prior Fastc knowledge must be able to develop applications
+using only a local checkout, installed compiler, local toolchain and checked
+examples. No internet, external documentation, model fine-tuning or retrieval
+service may be required. External package sources must already be cached or
+vendored; unavailable dependencies must be reported rather than fetched.
+
+Provide a discoverable local catalog of checked examples, API signatures,
+language semantics, failure modes, security constraints, project layouts and
+composition recipes. Derive signatures and capability status from compiler
+authorities rather than duplicating them. Include advanced end-to-end examples
+for typed HTTP, SQLite, authorization, secret-safe logging, financial
+reconciliation, parsers and numerical algorithms. Clearly identify missing
+capabilities and avoid examples relying on proposed syntax.
+
+Qualification: give a fresh agent only the checkout path and a task specification,
+disable network access, and measure build/test success, hidden behavioral and
+security tests, unsupported API inventions, context bytes, tool calls and
+resource regressions. Include multi-file applications, failure recovery and
+maintenance of existing code. Use deterministic scripted discovery tests in CI
+and separate model-based evaluations; do not claim universal agent success.
+Require the offline evaluation before promoting agent tooling beyond Preview.
+
 ## Production tooling priority (2026-12-11)
 
 The [agent-native semantic engine](agent-native-semantic-engine.md) is the current
