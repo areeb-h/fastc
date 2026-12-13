@@ -16,7 +16,8 @@
   O4 accepted 2026-12-14 as proposed (see "O4 as accepted"), and
   implemented the same day (see "O4 as implemented"). O2b accepted
   2026-12-14 as proposed (see "O2b as accepted"), and implemented the
-  same day (see "O2b as implemented").
+  same day (see "O2b as implemented"). O5 proposed 2026-12-14 (see "O5
+  as proposed"), not accepted.
 - **Date:** 2026-12-13
 - **Builds on:** ADRs 0035–0037 (ownership in research continuations:
   final reads, live bits, borrowed inputs and owned results), ADR 0008
@@ -1901,6 +1902,175 @@ lambda that captures a parameter and is returned is reported as
 - The C of the other 181 programs in the repository (golden tests,
   examples, benchmarks and the ownership fixtures) is byte-identical to
   `2f1b1db`'s.
+
+## O5 as proposed
+
+Proposed 2026-12-14, after O2b. Not accepted: no code until it is. O5
+is ADR 0066's regions (S5), with escape as a checker rule. Scoped values
+(ADR 0062 section 6) need the same rule, but std has none of the types
+it names yet: transactions, cursors, tenant connections or revealed
+secrets. Each of those comes with its own ADR, reusing this rule, so O5
+doesn't decide them.
+
+### What RI0 and the runtime show
+
+- **A workload.** `requests`, a candidate RI0 workload, runs 1,000
+  requests. Each parses a query string into a map and builds a reply,
+  and only the reply's length survives the request. Today (GCC,
+  canonical then auto):
+
+  | | canonical | auto |
+  |---|---|---|
+  | allocations | 36,000 | 36,000 |
+  | frees | 36,000 | 36,000 |
+  | bytes allocated | 1,922,230 | 1,922,230 |
+  | peak live bytes | 1,256 | 1,176 |
+  | retains | 16,000 | 15,000 |
+  | releases | 46,000 | 45,000 |
+
+  That is 36 allocations and 36 frees per request for values none of
+  which outlive it.
+- **One allocator.** Every string, array and map is allocated through
+  one global allocator, `fc_rt_al`: the heap, or the leak tracker in
+  debug builds. So a region can serve everything made during its block,
+  including in the functions it calls, by installing its own allocator
+  for the block's extent.
+- **Counts can't simply stop.** ADR 0066 S5 says region values aren't
+  reference-counted. But copy-on-write decides from the count whether
+  an array may change in place (O4's test, `fc_arr_unique`). Treating
+  region values as immortal (`rc < 0`) would make every `push` to one
+  copy it. O5 keeps the counts. Removing them needs a uniqueness proof
+  for each change, which is later work, and this revises S5's exit check
+  (below).
+- **No `.copy()` yet.** Arrays, strings and maps have no deep copy.
+
+### Decision
+
+1. **Syntax.** `region name { … }` is a statement. `region` is
+   contextual: it's the construct only when it starts a statement
+   followed by a name and `{`, and an ordinary name elsewhere. The name
+   appears in diagnostics and `explain resources`. A region has no size
+   limit in O5: it grows by chunks, and exhausting memory is fatal, as
+   everywhere else. `limit:` and its exhaustion behaviour wait for their
+   own revision.
+2. **Meaning.** Strings, arrays, maps, records and closures made while
+   the block runs, in it or in any function it calls, come from the
+   region's chunks. When the block ends by any path (its end, `return`,
+   `break`, `continue`, a failure leaving it), they are all freed
+   together.
+   - Counts work as before, so copy-on-write and O4 behave the same.
+   - A release reaching zero frees nothing in the region, but still
+     releases what the value holds.
+   - A value from outside that is released inside the region goes back
+     to the allocator it came from. The region tells its own blocks apart
+     by address.
+3. **Escape is refused when compiling** (section 4's row: the construct
+   is refused). Inside a region, each of these is an error naming the
+   path, on the facts. Values whose type needs no dropping (numbers,
+   bools, records of them) are free to leave.
+   - A binding declared outside the block, whose type needs dropping,
+     can't be assigned or changed inside it: no `x = …`, `x.push(…)`,
+     `m[k] = …` or field change. Its new value, or its grown storage,
+     would come from the region.
+   - `return` of a value that needs dropping.
+   - An error that needs dropping leaving the block, by `fail` or `?`.
+     Catch it inside the region.
+   - A value passed to C, to a function value the facts can't see, or to
+     a function that keeps its parameter (O2's facts), as these may keep
+     it beyond the block.
+   - A call that may suspend (ADR 0035's effects, as `sync` checks):
+     another task would run, and allocate, inside the region.
+
+   The exception is `.copy()`. `x = value.copy()` assigns a deep copy,
+   made in the allocator outside the region, to an outer binding. It is
+   the only copy, and it is explicit (ADR 0066 S5).
+4. **`.copy()`.** A new method on strings, arrays and maps, and on
+   records, sums, tuples and optionals holding them. It gives a deep copy
+   whose storage shares nothing with the original. Outside a region, it
+   allocates as usual. Handles and function values can't be copied, so
+   `.copy()` of a value holding one is a type error.
+5. **Nesting.** A region inside a region is allowed. Its values can't
+   reach the outer region by the same rules: the outer region's bindings
+   are "outside" the inner block.
+6. **Runtime.**
+   - `fc_region_enter` saves `fc_rt_al` and installs a region allocator:
+     chunks starting at 4 KiB and doubling, with big blocks taken from
+     the parent and recorded. `fc_region_leave` frees them and restores
+     the parent.
+   - A region keeps its first chunk for its next entry, so a region in a
+     loop allocates once.
+   - Runtime state that outlives a call (buffers, logs, server state)
+     must allocate from `fc_heap` explicitly. The slice audits every
+     such allocation.
+7. **Verification (section 7).** Debug builds allocate each region value
+   separately through the leak tracker and free them at the region's
+   end. AddressSanitizer then reports any access after the region,
+   poisoning by freeing, and the tracker checks nothing from the region
+   was released after it.
+8. **`explain resources`** shows each region: its allocations, and that
+   they are freed together at its end. The report no longer calls those
+   allocations' releases frees.
+
+### RI0 exit check
+
+`requests` with `handle`'s body in a region:
+
+| | today (auto) | with a region |
+|---|---|---|
+| allocations | 36,000 | ≤ 2 (the first chunk, kept, and at most one more) |
+| frees | 36,000 | ≤ 2 |
+| peak live bytes | 1,176 | ≤ 8,192 |
+| retains and releases | 15,000 / 45,000 | unchanged |
+
+The peak is section 8's documented trade-off: a region holds its chunk.
+ADR 0066 S5's "zero reference-count operations on region values" is
+revised to "counts unchanged": they stay until a uniqueness proof can
+replace them. No other workload changes. With no region in a program,
+its C is byte-identical to before.
+
+### Tooling, same batch
+
+- `fastc fmt`, and the editor grammar (`region` as a keyword only before
+  a name and `{`, with a test).
+- `fastc symbols --locals` marks bindings inside a region.
+- `explain resources` and its JSON.
+- Capabilities and `stability.md`: `regions`, experimental.
+- The agent quickstart: a Regions section with an accepted and a refused
+  example, `fastc examples region`.
+
+### Not in O5
+
+- Region limits.
+- Scoped std types.
+- Removing counts for region values.
+- Regions across a suspension.
+- Sending region values to workers (there are no threads).
+- Pools (S6).
+
+### Exit checks
+
+- Error fixtures, expectations by hand, one per escape path:
+  - an outer binding assigned, pushed to, and its map and field set;
+  - `return`;
+  - an error by `fail` and by `?`;
+  - C;
+  - an unseen function value;
+  - a keeping callee;
+  - a suspending call;
+  - a nested region reaching its parent.
+- Accepted fixtures:
+  - values built in called functions;
+  - `.copy()` out of a region, nested and deep;
+  - scalars leaving;
+  - `break`, `continue` and `return` of a scalar;
+  - a failure caught inside;
+  - a region in a loop;
+  - outer values read and released inside.
+- The same output in debug (tracker, ASan) and release builds.
+- A sabotage: with the check switched off for research, a value escaping
+  a region is reported by ASan in debug builds.
+- RI0 as above. Byte identity for programs without regions. GCC and
+  Clang, the golden tests and the full gate.
 
 ## Not decided here
 
