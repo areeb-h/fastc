@@ -13,3 +13,16 @@ including README, references, ADRs, research, benchmarks, examples, editor and
 agent documentation. Correct stale claims in the same batch, label historical
 evidence and distinguish planned from validated features. Follow the mandatory
 repository-wide documentation integrity section of the language change contract.
+
+## Offline agent development
+
+Discover the installed compiler with `fastc capabilities --json`,
+`fastc --help`, and `fastc examples`. Use `fastc docs RECEIVER --json`
+for available APIs and `fastc symbols FILE --json --locals` for checked
+standalone source. Do not assume proposed commands or ADR syntax exist.
+Use `fastc explain resources FILE --facts` for ownership observations;
+O2's snapshot elimination is automatic, not an explicit borrow annotation.
+Keep dependencies offline unless fetching is authorized. Inspect examples
+before executing them; validate behavior, not only successful parsing.
+For each public capability change, update the embedded guide and relevant
+recipes, including rejection cases and resource evidence where applicable.
