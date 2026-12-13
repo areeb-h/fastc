@@ -238,7 +238,9 @@ fn call_projection(p: &HProgram, name: &str) -> String {
         pending.extend(calls.direct.iter().copied());
         let direct = calls.direct.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
         let foreign = calls.foreign.iter().map(|i| quote(&p.externs[*i].name)).collect::<Vec<_>>().join(",");
-        rows.push((id, format!("{{\"id\":{id},\"name\":{},\"instance\":{},\"direct\":[{direct}],\"foreign\":[{foreign}],\"indirect\":{}}}", quote(&f.name), f.instance, calls.indirect)));
+        let params = fields(f.params.iter().map(|&i| (f.locals[i].name.as_str(), &f.locals[i].ty)));
+        let errors = f.errs.as_ref().map_or_else(|| "null".into(), |es| format!("[{}]", es.iter().map(|e| quote(&e.name())).collect::<Vec<_>>().join(",")));
+        rows.push((id, format!("{{\"id\":{id},\"name\":{},\"instance\":{},\"parameters\":[{params}],\"return\":{},\"errors\":{errors},\"direct\":[{direct}],\"foreign\":[{foreign}],\"indirect\":{}}}", quote(&f.name), f.instance, quote(&f.ret.name()), calls.indirect)));
     }
     rows.sort_by_key(|(id,_)| *id);
     format!("[{}]", rows.into_iter().map(|(_,row)| row).collect::<Vec<_>>().join(","))
@@ -390,6 +392,9 @@ fn call_projection_follows_transitive_calls() {
     let out = call_projection(&p, "middle");
     assert!(out.contains("\"name\":\"middle\""));
     assert!(out.contains("\"name\":\"leaf\""));
+    assert!(out.contains("\"parameters\":[{\"name\":\"x\",\"type\":\"int\"}]"));
+    assert!(out.contains("\"return\":\"int\""));
+    assert!(out.contains("\"errors\":null"));
     assert!(!out.contains("\"name\":\"main\""));
     assert_eq!(call_projection(&p, "missing"), "[]");
 }
