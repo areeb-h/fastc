@@ -46,13 +46,12 @@ What fastc has today (2026-12-13, read from the repository):
   `research/semantic-storage.md`). ADR 0059's RI0 measurement
   (`bench/resources.sh`, allocation counters) is accepted but not
   implemented.
-- Release builds pass `-O3` and no `-ffp-contract` flag
-  (`crates/cli/src/main.rs`, `cflags`). GCC's default for `-std=gnu11` is
-  `-ffp-contract=fast`, so a multiply and an add may become one fused
-  instruction when the target has FMA. The default target (`portable`,
-  x86-64 baseline) has none; `FASTC_TARGET_CPU=x86-64-v3` and `v4` do.
-  `numerical-semantics.md` forbids implicit contraction and lists this
-  audit as open; the audit has a finding.
+- Builds passed no `-ffp-contract` flag (`crates/cli/src/main.rs`,
+  `cflags`). GCC's default for `-std=gnu11` is `-ffp-contract=fast`, so
+  a multiply and an add became one fused instruction on targets with FMA:
+  `FASTC_TARGET_CPU=x86-64-v3` and `v4`, not the default `portable`.
+  Found while drafting this ADR and fixed ahead of it on 2026-12-13
+  (section 1).
 - NC0 is not closed. There are no frames, no CSV reader, no REPL.
   `design.md` §1 lists a REPL and auto-parallelism as non-goals for v1.
 
@@ -89,13 +88,16 @@ program that imports none of them compiles to the same C as before.
 This is NC0 as the numerical roadmap defines it, plus three things it
 needs:
 
-- **Contraction off.** Release and debug builds pass `-ffp-contract=off`
-  to GCC and Clang, so the strict contract holds on every target,
-  `x86-64-v3` and `v4` included. A golden computes `a * b + c` where the
-  fused and unfused results differ in the last bit and prints the bits;
-  it runs with `FASTC_TARGET_CPU=x86-64-v3` where the host allows. This
-  changes the output only of programs that contracted before, which the
-  contract never allowed.
+- **Contraction off.** Done 2026-12-13, ahead of this ADR, as a fix
+  under the existing contract: every build passes `-ffp-contract=off`,
+  and `bench/run.sh` compiles its C comparators with it and keys their
+  cached baselines by the flags. `crates/cli/tests/float_contract.rs`
+  computes `x * x - y`, 0 when rounded twice and 2^-60 when fused, as a
+  scalar, in a vectorized `map` and in a running total, with GCC and
+  Clang, release and debug, on `portable` and each FMA target the host
+  runs (`x86-64-v3`, `v4`). Only programs
+  that were contracted, which the contract never allowed, print
+  differently.
 - **A numeric benchmark harness** built on ADR 0059's RI0 counters, not
   beside them. RI0 is implemented first if it isn't yet. For each workload
   it records wall time, user and system CPU time, peak RSS, page faults
@@ -104,7 +106,7 @@ needs:
   the harness.
 - **Matched comparators.** Section 10 defines them.
 
-Exit: the NC0 checklist in the roadmap, the contraction golden, and the
+Exit: the NC0 checklist in the roadmap, the contraction test (passing), and the
 harness producing one JSON line per run for the existing k1–k9 ports and
 the NC0 dot, affine and GEMM fixtures.
 
@@ -627,7 +629,7 @@ the language change contract, and records the unaffected surfaces.
   decided here.
 - **Numerical semantics.** Binary32's spelling, conversions, literals and
   division are settled by section 2; the contraction audit's finding and
-  its fix are section 1.
+  its fix are recorded there already.
 - **ADR 0009.** Rule 1's wording: `/` on `f32` gives `f32`.
 - **Concurrency contract and roadmap C11.** `std.par`'s fork-join over
   packed buffers precedes C6–C10 and needs no scheduler. It doesn't

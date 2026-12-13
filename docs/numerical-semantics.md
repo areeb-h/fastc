@@ -34,7 +34,17 @@ may define different reduction or comparison semantics only with a contract.
 
 No implicit reassociation, reciprocal approximation, contraction or
 flush-to-zero. Audit existing native compiler flags and generated code
-before claiming this guarantee. Separate reproducibility from mathematical
+before claiming this guarantee. Contraction, audited 2026-12-13: builds
+had no `-ffp-contract` flag. On `FASTC_TARGET_CPU=x86-64-v3` and `v4`,
+`x * x - y` gave 2^-60 for an exact 0 as a scalar, in a vectorized `map`
+(every element) and in a running total: under GCC 13.3 in release
+builds, and under Clang 18.1 in release and debug builds alike, since
+Clang contracts even at `-O0`. Every build now passes
+`-ffp-contract=off`. `crates/cli/tests/float_contract.rs` checks the
+three forms with `cc` and `clang`, release and debug, on `portable` and
+each FMA target the host can run. A fused multiply-add the program asks
+for would be its own operation, not a compiler's choice. The other items
+stay to audit. Separate reproducibility from mathematical
 accuracy: transcendental implementations need documented error bounds,
 not an unsupported cross-platform bitwise guarantee.
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # fastc vs hand-written C, and Rust and Go where a kernel has them and the
-# toolchain is installed. C is compiled by the same cc at -O3 as fastc's
-# output, Rust with `rustc -O`, Go with `go build`. Outputs must be
+# toolchain is installed. C is compiled by the same cc at -O3 with
+# -ffp-contract=off, as fastc's output is, Rust with `rustc -O`, Go with `go build`. Outputs must be
 # byte-identical before a time counts. Median of 5 wall-clock runs (configurable).
 # KERNELS="k5_montecarlo k7_wordcount" runs only those.
 set -euo pipefail
@@ -45,7 +45,10 @@ if [[ -z ${BENCH_RUNS:-} && $mode == regression ]]; then runs=30; fi
 baseline=../target/bench-baseline
 mkdir -p "$baseline"
 # Invalidate saved timings and output if any benchmark source changes.
+# C is held to fastc's float contract: no fused multiply-add.
+c_flags=(-O3 -ffp-contract=off)
 fingerprint() {
+    echo "cc ${c_flags[*]}"
     for src in "$1.fc" "$1.c" "$1.rs" "$1.go"; do
         if [[ -f $src ]]; then sha256sum "$src"; fi
     done
@@ -64,7 +67,7 @@ for k in ${KERNELS:-fib loop sieve errors k1_dot k2_mandelbrot k3_basel k4_allpa
         }
         read -r tc tr tg < "$baseline/$k.times"
     else
-        "$CC" -O3 "$k.c" -o "$out/$k-c"
+        "$CC" "${c_flags[@]}" "$k.c" -o "$out/$k-c"
         "$out/$k-c" > "$out/$k.want"
         tc=$(measure "$out/$k-c")
         tr=-; tg=-

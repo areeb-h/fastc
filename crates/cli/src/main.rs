@@ -704,7 +704,9 @@ fn emit_options() -> fastc_emit_c::EmitOptions {
 }
 
 fn cflags(mode: Mode) -> Vec<&'static str> {
-    let mut f = vec!["-std=gnu11"];
+    // Each float operation rounds on its own (numerical-semantics.md): GCC
+    // would otherwise fuse a multiply and an add on targets with FMA.
+    let mut f = vec!["-std=gnu11", "-ffp-contract=off"];
     if let Some(flag) = target_cpu_flag() { f.push(flag); }
     if cfg!(target_os = "linux") {
         f.extend(["-fstack-protector-strong", "-fPIE"]);
