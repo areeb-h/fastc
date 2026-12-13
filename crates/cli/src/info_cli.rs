@@ -1,5 +1,13 @@
 //! `fastc agent` and `fastc capabilities`: references for tools and agents.
 
+const RECIPES: &[(&str, &str)] = &[
+    ("reconciliation", include_str!("../../../examples/recipes/reconciliation.fc")),
+    ("risk_rules", include_str!("../../../examples/recipes/risk_rules.fc")),
+    ("inventory", include_str!("../../../examples/recipes/inventory.fc")),
+    ("expense_report", include_str!("../../../examples/applications/expense_report.fc")),
+    ("pipelines", include_str!("../../../examples/collections/pipelines.fc")),
+];
+
 const AGENT_GUIDE: &str = include_str!("../../../docs/agent-quickstart.md");
 
 // A compact projection of the same capability registry used by other tools.
@@ -33,6 +41,14 @@ fn agent_query(section: Option<&str>) -> Result<String, ()> {
 pub(super) fn cmd_agent(args: &[String]) -> i32 {
     match args {
         [] => { print!("{AGENT_GUIDE}"); 0 }
+        [command] if command == "recipes" => {
+            print!("{}", include_str!("../../../docs/agent-recipes.md"));
+            0
+        }
+        [command, name] if command == "recipe" => match RECIPES.iter().find(|(id, _)| *id == name.as_str()) {
+            Some((_, source)) => { print!("{source}"); 0 }
+            None => { eprintln!("error: unknown recipe"); 2 }
+        },
         [flag] if flag == "--json" => match agent_manifest() {
             Ok(json) => { println!("{json}"); 0 }
             Err(()) => { eprintln!("error: invalid embedded agent registry"); 3 }
@@ -41,8 +57,8 @@ pub(super) fn cmd_agent(args: &[String]) -> i32 {
             Ok(json) => { println!("{json}"); 0 }
             Err(()) => { eprintln!("error: invalid embedded agent registry"); 3 }
         },
-        [flag] if flag == "--help" => { println!("usage: fastc agent [--json | query SECTION]"); 0 }
-        _ => { eprintln!("error: expected fastc agent [--json | query SECTION]"); 2 }
+        [flag] if flag == "--help" => { println!("usage: fastc agent [--json | query SECTION | recipes | recipe NAME]"); 0 }
+        _ => { eprintln!("error: expected fastc agent [--json | query SECTION | recipes | recipe NAME]"); 2 }
     }
 }
 
@@ -96,4 +112,13 @@ fn agent_queries_are_exact_registry_projections() {
     }
     assert!(agent_query(Some("missing")).is_err());
     assert_eq!(cmd_agent(&["query".into(), "missing".into()]), 2);
+}
+
+#[test]
+fn embedded_recipes_parse() {
+    for (name, source) in RECIPES {
+        let (_, diagnostics) = fastc_syntax::parse(source);
+        assert!(diagnostics.is_empty(), "recipe {name}");
+    }
+    assert_eq!(cmd_agent(&["recipe".into(), "../secret".into()]), 2);
 }
