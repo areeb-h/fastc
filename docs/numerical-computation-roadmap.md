@@ -5,9 +5,10 @@ Status: owner-directed execution priority, 2026-12-11. Baseline 3b61881:
 passed, not release qualification. Existing ADRs remain authoritative.
 No new public numeric semantics are accepted by this document.
 
-[ADR 0064](adr/0064-numeric-foundations.md), proposed 2026-12-13, would
-reorder NC0–NC13 (storage planning before kernels, NC3 deferred) and add
-frames and a REPL experiment; until it's accepted this order stands.
+[ADR 0064](adr/0064-numeric-foundations.md), direction accepted 2026-12-13,
+reorders NC0–NC13 (storage planning before kernels, NC3 deferred) and add
+frames and a REPL experiment; each slice's details are accepted when it
+starts.
 
 ## Architecture
 

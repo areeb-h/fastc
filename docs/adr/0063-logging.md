@@ -74,8 +74,11 @@ and shouldn't go to a log collector. Logging gets its own constraint,
 ```
 export type Customer(id: int, name: str, national_id: str, email: str) without(Log)
 
-log.info("customer loaded {customer.id}")   # allowed: an int
+id = customer.id
+log.info("customer loaded {id}")            # allowed: an int, named first
 log.info("customer loaded {customer}")      # refused
+log.info("customer loaded {customer.id}")   # refused: a path into a type that isn't Log
+print("Dear {customer.name}")               # allowed: program output is `Show`
 ```
 
 - A hole's type must be `Log`. A type is `Log` when its shape can be
@@ -83,9 +86,11 @@ log.info("customer loaded {customer}")      # refused
   doesn't give `Log` up.
 - `Log` is given up by `without(Log)`, by an opaque type outside its
   module, and by a record with field rules (`json(visible: …)`, ADR
-  0060), so a log line can't show what a view would hide. A path to a
-  field such a type doesn't rule (`{customer.id}`) is allowed; a path
-  to a ruled field is refused.
+  0060), so a log line can't show what a view would hide.
+- A hole's path may not pass through a type that isn't `Log`. Taking a
+  value out of one is an explicit step: name it (`id = customer.id`),
+  then log the name. The step is visible in review, and its key is the
+  name chosen.
 - Like `Encode`, what a type gives up spreads outward through `holds`:
   an array, optional, map, tuple, record or sum type holding a type
   that isn't `Log` isn't `Log`, and a generic type argument decides
@@ -93,11 +98,20 @@ log.info("customer loaded {customer}")      # refused
 - `Log` is independent of `Encode`. A type may be sent and not logged,
   or logged and never sent.
 - std.auth's `Secret` becomes `opaque without(Data, Eq, Hash, Log)`.
-- String interpolation writes a value that isn't `Log` as `Customer(…)`,
-  as `Secret` already prints. This is chosen when compiled and costs
-  nothing at run time. It covers `print`, panic messages and strings
-  built for any other purpose. Interpolating a field by name
-  (`"{customer.name}"`) writes it.
+- `Log` governs operational diagnostics only. Each channel has its own
+  constraint, and none stands in for another:
+
+  | Where a value goes | Needs | A `without(Log)` value |
+  |---|---|---|
+  | `print`, string interpolation: the program's own output and text | `Show` | written in full: showing it is the program's decision |
+  | A response or a decoded body | `Encode`, `Decode` | as its type and views allow |
+  | A `std.log` hole | `Log` | refused |
+  | A `panic` message's holes | `Log` | refused (section 9) |
+
+  An opaque type, `Secret` among them, prints as `Secret(…)` wherever
+  it's shown, as now: that comes from `opaque`, not from `Log`. A
+  `without(Log)` record that also shouldn't be printed says
+  `without(Log, Show)`.
 
 ### 3. Credentials restricted where they're read
 
@@ -207,11 +221,12 @@ A panic writes an `error` event, `panic`, with the request's context,
 the call site, the runtime's stack trace (function names and source
 lines) and the message.
 
-- The message is the string `panic` was given. Values interpolated into
-  it that aren't `Log` appear as `Type(…)` (section 2).
-- Text the program read out of a value and passed as a `str` appears as
-  it is. That is a disclosure path this ADR can't close; the language
-  spec and quickstart say so next to `panic`.
+- A panic message goes to operational diagnostics, so when `panic` is
+  given a string literal, its holes follow a log hole's rules: each
+  needs `Log`, and a path may not pass through a type that isn't `Log`.
+- A message built elsewhere and passed as a `str` is the program's
+  explicit disclosure and appears as it is. The language spec and
+  quickstart say so next to `panic`.
 - Messages the runtime writes (an index out of range, an overflow)
   hold only numbers, types and source positions.
 
@@ -269,8 +284,9 @@ default.
 ## Order of implementation
 
 1. `std.log`: levels, templates, holes, `event:`, per-event schemas,
-   the `Log` constraint and its spreading, `Secret` without `Log`,
-   interpolation writing `Type(…)`, JSON and text output, `FASTC_LOG`,
+   the `Log` constraint and its spreading, `without(Log)` and
+   `without(Show)`, `Secret` without `Log`,
+   `panic` literals' holes needing `Log`, JSON and text output, `FASTC_LOG`,
    per-call encoders. `Request`, `Header`, `Cookie` and `Bearer`
    become `without(Data, Log)`.
 2. Credentials as `Secret` from extraction: `Bearer` and `Cookie`
@@ -305,7 +321,6 @@ capabilities, per the language change contract.
 - Programs that encode, print or log `Request`, `Header`, `Cookie` or
   `Bearer` today stop compiling and must name the values they mean.
   Code reading a token as a `str` changes in slice 2.
-- `print("{c}")` of a type that isn't `Log` writes `Type(…)`.
 - `print(…)` stays for program output on stdout; logs go to stderr.
 - No annotation system and no syntax beyond a named argument: std.log
   is std machinery the compiler finds through its registry.
@@ -327,6 +342,11 @@ Revised 2026-12-13 after review of the first draft:
 - `request_id` is made locally; a client's `traceparent` gives
   `trace_id` only; context is scoped to the execution.
 - Panic messages follow section 9's rules.
+- Second revision, 2026-12-13: `Log` no longer changes how values print.
+  `Show` governs program output, `Encode` responses and `Log`
+  diagnostics (section 2's table); paths through a type that isn't `Log`
+  are refused, so taking a value out is an explicit, named step; panic
+  literals' holes need `Log`.
 - Claims are stated as what is enforced: restricted types can't reach
   checked calls, templates are never interpreted, supported sinks don't
   wait for readers, and enabled calls allocate nothing beyond the

@@ -1,6 +1,9 @@
 # ADR 0064: Numeric foundations
 
-- **Status:** Proposed 2026-12-13.
+- **Status:** Direction accepted 2026-12-13, after review: the order
+  (remove work before kernels, kernels before threads) and the eight
+  slices. Each slice's details are accepted when it starts. Slice 1's
+  contraction fix is done.
 - **Date:** 2026-12-13
 - **Builds on:** the [numerical computation roadmap](../numerical-computation-roadmap.md)
   (NC0–NC13), the [numerical semantics contract](../numerical-semantics.md),
@@ -410,7 +413,10 @@ and the phases timed separately (startup, read, query) as Helix's
 ### 7. `std.par`: parallel loops and reductions, identical at any thread count
 
 Only now does the work get threads. This is NC7 and a narrow, early part
-of roadmap C11, without the scheduler C6–C10 build.
+of roadmap C11, without the scheduler C6–C10 build. It doesn't start
+until slice 5's reduction order is implemented and its test, the same
+bits from scalar, SSE2, AVX2 and AVX-512 code, passes: splitting work
+across threads is reproducible only on top of a fixed order.
 
 ```fastc
 import std.par
