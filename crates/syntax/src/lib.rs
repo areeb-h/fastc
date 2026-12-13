@@ -14,6 +14,8 @@ pub mod packages;
 pub mod parser;
 pub mod std_library;
 pub mod testing;
+#[cfg(test)]
+mod ui_surface;
 
 pub use diag::{Diagnostic, SourceFile, Span};
 pub use parser::parse;
