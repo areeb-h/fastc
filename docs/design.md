@@ -139,7 +139,7 @@ any order. Helix ADR 0027 learned that "when does a shadow take effect" splits e
 |---|---|
 | `int` | i64. `+ - *` **panic on overflow**; `+% -% *%` wrap explicitly. Helix wrapped silently and its own audit flagged it (audit #4, AGENTS footgun 2). |
 | `float` | f64, IEEE. |
-| `i8`…`u64`, `f32` | Exact widths for C interop. No implicit conversions: `x.to(i32)` checks the range, `x.wrap(i32)` truncates. |
+| `i8`…`u64` | Exact widths for C interop. (`f32` was planned here and doesn't exist; [ADR 0064](adr/0064-numeric-foundations.md) proposes it.) No implicit conversions: `x.to(i32)` checks the range, `x.wrap(i32)` truncates. |
 | `bool`, `byte`, `str` | `str` is immutable UTF-8 stored in one allocation (header plus bytes, small strings inline). Helix's k7 spent 80% of its time in `Rc<String>`'s double allocation. |
 | `[T]`, `{K: V}`, `(A, B)` | Array, map, tuple. Maps iterate in **insertion order**, deterministically. Helix's maps (Helix ADR 0020) are sorted and O(log n); see [ADR 0003](adr/0003-maps.md). |
 | `T?` | Optional. `none` is the absent value. |
