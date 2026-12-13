@@ -10,3 +10,5 @@ mkdir -p native public
 "$root/target/release/fastc" build probe.fc -o native/probe
 test "$(native/probe)" = "Fastc native execution"
 cp ../index.html public/index.html
+"$root/target/release/fastc" build app.fc -o native/app
+printf '%s' '{"method":"GET","path":"/api/app"}' | native/app | grep -F 'Rendered by Fastc'
