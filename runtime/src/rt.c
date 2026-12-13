@@ -53,11 +53,22 @@ int fc_rt_finish(int code) {
     return code;
 }
 
+void (*fc_panic_hook)(const char *file, int line, const char *message);
+
 void fc_panic(const char *file, int line, const char *fmt, ...) {
     fflush(stdout);
-    fprintf(stderr, "panic at %s:%d: ", file, line);
     va_list ap;
     va_start(ap, fmt);
+    if (fc_panic_hook) {
+        char message[2048];
+        vsnprintf(message, sizeof message, fmt, ap);
+        va_end(ap);
+        void (*hook)(const char *, int, const char *) = fc_panic_hook;
+        fc_panic_hook = NULL;
+        hook(file, line, message);
+        _exit(101);
+    }
+    fprintf(stderr, "panic at %s:%d: ", file, line);
     vfprintf(stderr, fmt, ap);
     va_end(ap);
     fputc('\n', stderr);

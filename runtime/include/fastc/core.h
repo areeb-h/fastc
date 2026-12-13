@@ -21,6 +21,10 @@ typedef double   f64;
 _Noreturn void fc_panic(const char *file, int line, const char *fmt, ...)
     __attribute__((format(printf, 3, 4), cold));
 
+/* Writes a panic as std.log's `panic` event while a request runs (ADR
+ * 0063 section 9), instead of the plain line; set and cleared by std.log. */
+extern void (*fc_panic_hook)(const char *file, int line, const char *message);
+
 /* a * b for sizes; panics instead of wrapping. */
 static inline usize fc_mul_size(usize a, usize b) {
     usize r;

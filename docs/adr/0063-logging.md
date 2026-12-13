@@ -1,9 +1,9 @@
 # ADR 0063: Logging
 
 - **Status:** Accepted in principle 2026-12-13; revised after review the
-  same day (section "Revisions"). Slices 1 and 2 implemented,
-  experimental (sections "Slice 1 as implemented" and "Slice 2 as
-  implemented"); slices 3 to 5 not implemented.
+  same day (section "Revisions"). Slices 1 to 3 implemented,
+  experimental (sections "Slice 1 as implemented" to "Slice 3 as
+  implemented"); slices 4 and 5 not implemented.
 - **Date:** 2026-12-13
 
 ## Context
@@ -372,6 +372,39 @@ Where it differs from, or adds to, the decision above:
   `unsign(key, session.value.reveal(), purpose: "session")` reveals
   at the call, where a reviewer sees it.
 - `Header` stays `without(Data, Log)` with a `str` value.
+
+## Slice 3 as implemented
+
+- `serve(routes, …)` runs each request between
+  `fastc_log_request_begin` and `fastc_log_request_end` (std/log.c,
+  declared in std.http's extern block; no program can call them). Every
+  JSON line written meanwhile carries `request_id`, `trace_id`,
+  `span_id`, `parent_span_id` when `traceparent` gave one, and `route`;
+  a text line ends with `request_id=… route="…"`.
+- `route` is the matched route's method and pattern,
+  `GET /orders/{id}`, or `unmatched`. `traceparent` is accepted only as
+  version `00` with lowercase hex IDs, neither all zero.
+- IDs come from a 4 KiB buffer of `getrandom` bytes per worker, one
+  system call per 170 requests; a forked process empties what it
+  inherited (`pthread_atfork`), so workers never repeat each other's.
+- The access log is `info`, event `http.request`, message
+  `answered {status} in {duration_us} us, {bytes} bytes`: the method
+  and pattern are in `route`, and no path, query, header, body or
+  address is written. `FASTC_LOG=std.http=warn` turns it off.
+- `problem(…)` answered during a request has `"request_id"`.
+- A panic during a request is an `error` event, `panic`, with the
+  context, the call site and the message, instead of the plain line;
+  the worker then exits and is restarted as before. The runtime has a
+  hook for this (`fc_panic_hook`), set only while a request runs.
+- Differs from the decision: the panic event has no stack trace, since
+  the runtime keeps none for panics (only for raised errors). `serve`
+  over a `Listener` with a plain handler, and `serve_workers`, which
+  `bench/http` uses, have no context or access log: routes are what
+  give a request a pattern.
+- Tests: `crates/cli/tests/std_log.rs` runs a server and checks the
+  context on handler and access lines, a `traceparent` joining its
+  trace, the request ID in a problem, `unmatched`, the panic event, the
+  `std.http=warn` filter, and that no path or query reaches stderr.
 
 ## Not decided here
 

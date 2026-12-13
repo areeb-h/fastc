@@ -2,6 +2,7 @@
 # the first release (ADR 0043).
 import std.json.{encode, encode_only, decode, json_keys, json_text, JsonError, NotWritable}
 import std.secret.{Secret}
+import std.log
 import std.net.{Conn, Listener, Poller, NetError, Event, accept, listen, read, write, poller, watch, watch_listener, wait}
 
 extern "time.h" {
@@ -9,6 +10,10 @@ extern "time.h" {
     const FASTC_HTTP_BODY_LIMIT: c_int
     fn fastc_http_now_ms() -> i64
     fn fastc_http_now_us() -> i64
+    fn fastc_log_request_begin(traceparent: cstr)
+    fn fastc_log_request_route(route: cstr)
+    fn fastc_log_request_id() -> cstr
+    fn fastc_log_request_end()
     fn fastc_http_scan(data: [byte]) -> i64
     fn fastc_http_headers() -> c_int
     fn fastc_http_head_text(data: [byte]) -> cstr
@@ -573,6 +578,7 @@ export fn handle[S, E](routes: [Route[S, E]], state: S, errors: fn(E) -> Respons
         return problem(405, "Method Not Allowed", detail: "{r.method} isn't allowed on {r.path}").header("allow", allow_header(allowed))
     }
     route = routes[best]
+    fastc_log_request_route("{route.method} /{route.segments.join("/")}")
     ps = params_of(route.segments, parts)
     if let p = route_check(r, ps, route.specs) {
         return p
@@ -649,7 +655,23 @@ export builtin fn serve[S, E](routes: [Route[S, E]], state: fn() -> S fails E, e
 
 fn worker[S, E](routes: [Route[S, E]], state: fn() -> S fails E, errors: fn(E) -> Response) -> fn(Request) -> Response {
     s = state() catch e => panic("a worker couldn't make its state: {errors(e).status}")
-    r => handle(routes, s, errors, r)
+    r => served(routes, s, errors, r)
+}
+
+# One request answered by `serve` (ADR 0063 sections 7 and 8): its
+# context on every line written meanwhile, the access log among them. The
+# context names the route by its pattern, with its method, never by the
+# path, query, headers or body.
+fn served[S, E](routes: [Route[S, E]], s: S, errors: fn(E) -> Response, r: Request) -> Response {
+    started = fastc_http_now_us()
+    fastc_log_request_begin(r.header("traceparent") catch "")
+    res = handle(routes, s, errors, r)
+    status = res.status
+    bytes = res.body.count()
+    duration_us = fastc_http_now_us() - started
+    log.info("answered {status} in {duration_us} us, {bytes} bytes", event: "http.request")
+    fastc_log_request_end()
+    res
 }
 
 # How `pattern` matches `parts`: "-" when it doesn't, otherwise a letter
@@ -923,10 +945,13 @@ fn preflight(r: Request, rule: str, allow: str) -> Response {
 }
 
 # RFC 9457 problem details.
-type Problem(kind: str, title: str, status: int, detail: str?) json(omit_none, rename: [kind: "type"])
+# Answered while `serve` runs a request, it carries the request's ID, so
+# a user can quote it (ADR 0063 section 7).
+type Problem(kind: str, title: str, status: int, detail: str?, request_id: str?) json(omit_none, rename: [kind: "type"])
 
 export fn problem(status: int, title: str, detail: str = "") -> Response {
-    p = Problem(kind: "about:blank", title: title, status: status, detail: if detail == "" then none else detail)
+    id = fastc_log_request_id().to_str() catch ""
+    p = Problem(kind: "about:blank", title: title, status: status, detail: if detail == "" then none else detail, request_id: if id == "" then none else id)
     Response(status: status, headers: [("content-type", "application/problem+json")], body: encode(p).bytes())
 }
 
