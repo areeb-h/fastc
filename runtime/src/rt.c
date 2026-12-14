@@ -233,14 +233,29 @@ void fc_val_copy(const FcType *t, void *dst, const void *src, FcAlloc al) {
 /* ---------------------------------------------------------------- strings */
 
 void fc_str_free(FcStr *s) {
-    if (s->owner) {
+    /* The block's size follows from the kind of string (ADR 0080, L1); the
+     * debug tracker checks it on every free, so a string of the wrong kind
+     * fails there. */
+    if (fc_str_plain(s)) {
+        fc_free(fc_rt_al, s, sizeof(FcStr) + s->len + 1);
+        return;
+    }
+    FcStrX *x = (FcStrX *)s;
+    if (x->owner) {
         /* A view: the bytes are its root's. */
-        FcStr *root = s->owner;
-        fc_free(fc_rt_al, s, sizeof(FcStr));
+#ifdef FC_DEBUG
+        if (x->cap != 0) fc_panic(FC_LOC, "a string view has room (this is a compiler bug)");
+#endif
+        FcStr *root = x->owner;
+        fc_free(fc_rt_al, s, sizeof(FcStrX));
         fc_str_release(root);
         return;
     }
-    fc_free(fc_rt_al, s, sizeof(FcStr) + s->cap + 1);
+#ifdef FC_DEBUG
+    if (s->ptr != (const char *)(x + 1) || x->cap < s->len)
+        fc_panic(FC_LOC, "a freed string's header is inconsistent (this is a compiler bug)");
+#endif
+    fc_free(fc_rt_al, s, sizeof(FcStrX) + x->cap + 1);
 }
 
 bool fc_str_eq(const FcStr *a, const FcStr *b) {

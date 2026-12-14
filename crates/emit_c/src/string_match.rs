@@ -211,8 +211,8 @@ impl Gen<'_> {
         let lo = self.expr(start);
         let hi = self.expr(end);
         let view = self.tmp();
-        self.line(format!("FcStr {view} = fc_str_slice_view({}, {}, {}, FC_LOC);", src.c, lo.c, hi.c));
-        Some(format!("&{view}"))
+        self.line(format!("FcStrX {view} = fc_str_slice_view({}, {}, {}, FC_LOC);", src.c, lo.c, hi.c));
+        Some(format!("(&{view}.s)"))
     }
 
     pub(crate) fn literal_string_match(&mut self, ty: &Ty, scrut: &HExpr, arms: &[HArm]) -> Option<V> {

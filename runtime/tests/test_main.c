@@ -510,23 +510,23 @@ static void test_optionals(void) {
     fc_arr_release(a);
 
     i64 v = 0;
-    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 3, "-42", 0, NULL }, &v) && v == -42);
-    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 19, "9223372036854775807", 0, NULL }, &v) && v == INT64_MAX);
-    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 20, "-9223372036854775808", 0, NULL }, &v) && v == INT64_MIN);
-    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 19, "9223372036854775808", 0, NULL }, &v));
-    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 0, "", 0, NULL }, &v));
-    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 1, "-", 0, NULL }, &v));
-    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 3, "1x2", 0, NULL }, &v));
-    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 3, " 12", 0, NULL }, &v));
+    CHECK(fc_str_to_int(&FC_STR_FIXED(3, "-42", NULL).s, &v) && v == -42);
+    CHECK(fc_str_to_int(&FC_STR_FIXED(19, "9223372036854775807", NULL).s, &v) && v == INT64_MAX);
+    CHECK(fc_str_to_int(&FC_STR_FIXED(20, "-9223372036854775808", NULL).s, &v) && v == INT64_MIN);
+    CHECK(!fc_str_to_int(&FC_STR_FIXED(19, "9223372036854775808", NULL).s, &v));
+    CHECK(!fc_str_to_int(&FC_STR_FIXED(0, "", NULL).s, &v));
+    CHECK(!fc_str_to_int(&FC_STR_FIXED(1, "-", NULL).s, &v));
+    CHECK(!fc_str_to_int(&FC_STR_FIXED(3, "1x2", NULL).s, &v));
+    CHECK(!fc_str_to_int(&FC_STR_FIXED(3, " 12", NULL).s, &v));
     /* 18 digits take the unchecked path; 19 the checked one. */
-    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 18, "999999999999999999", 0, NULL }, &v) && v == INT64_C(999999999999999999));
-    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 19, "-999999999999999999", 0, NULL }, &v) && v == -INT64_C(999999999999999999));
-    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 19, "1000000000000000000", 0, NULL }, &v) && v == INT64_C(1000000000000000000));
-    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 19, "0000000000000000007", 0, NULL }, &v) && v == 7);
-    CHECK(fc_str_to_int(&(FcStr){ { -1 }, 2, "+0", 0, NULL }, &v) && v == 0);
-    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 2, "1/", 0, NULL }, &v));
-    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 2, "1:", 0, NULL }, &v));
-    CHECK(!fc_str_to_int(&(FcStr){ { -1 }, 21, "99999999999999999999x", 0, NULL }, &v));
+    CHECK(fc_str_to_int(&FC_STR_FIXED(18, "999999999999999999", NULL).s, &v) && v == INT64_C(999999999999999999));
+    CHECK(fc_str_to_int(&FC_STR_FIXED(19, "-999999999999999999", NULL).s, &v) && v == -INT64_C(999999999999999999));
+    CHECK(fc_str_to_int(&FC_STR_FIXED(19, "1000000000000000000", NULL).s, &v) && v == INT64_C(1000000000000000000));
+    CHECK(fc_str_to_int(&FC_STR_FIXED(19, "0000000000000000007", NULL).s, &v) && v == 7);
+    CHECK(fc_str_to_int(&FC_STR_FIXED(2, "+0", NULL).s, &v) && v == 0);
+    CHECK(!fc_str_to_int(&FC_STR_FIXED(2, "1/", NULL).s, &v));
+    CHECK(!fc_str_to_int(&FC_STR_FIXED(2, "1:", NULL).s, &v));
+    CHECK(!fc_str_to_int(&FC_STR_FIXED(21, "99999999999999999999x", NULL).s, &v));
 }
 
 #define VALID(lit) (fc_utf8_invalid_at((const unsigned char *)(lit), sizeof(lit) - 1) == -1)
@@ -537,39 +537,41 @@ static bool str_is(const FcStr *s, const char *want) {
 }
 
 static void test_strings(void) {
-    static FcStr lit = { { -1 }, 2, "ab", 0, NULL };
-    FcStr *s = &lit;
-    fc_str_push(&s, &lit); /* a literal is copied before it grows */
-    CHECK(s != &lit && str_is(s, "abab") && str_is(&lit, "ab"));
+    static FcStrX lit_x = FC_STR_FIXED(2, "ab", NULL);
+    FcStr *lit = &lit_x.s;
+    FcStr *s = lit;
+    fc_str_push(&s, lit); /* a literal is copied before it grows */
+    CHECK(s != lit && str_is(s, "abab") && str_is(lit, "ab"));
     fc_str_push(&s, s);    /* onto itself */
     CHECK(str_is(s, "abababab"));
     FcStr *shared = fc_str_retain(s);
-    fc_str_push(&s, &lit); /* shared: the other holder keeps its value */
+    fc_str_push(&s, lit); /* shared: the other holder keeps its value */
     CHECK(str_is(s, "ababababab") && str_is(shared, "abababab"));
     fc_str_release(shared);
     const FcStr *before = s;
-    usize room = s->cap;
-    while (s->len + 2 <= room) fc_str_push(&s, &lit);
+    usize room = fc_str_cap(s);
+    while (s->len + 2 <= room) fc_str_push(&s, lit);
     CHECK(s == before);    /* unshared with room: in place */
     usize want = s->len + 2000;
-    for (int i = 0; i < 1000; i++) fc_str_push(&s, &lit);
-    CHECK(s->len == want && s->cap >= want);
+    for (int i = 0; i < 1000; i++) fc_str_push(&s, lit);
+    CHECK(s->len == want && fc_str_cap(s) >= want);
     fc_str_release(s);
 
-    FcStr word = { { -1 }, 6, "h\xc3\xa9llo", 0, NULL }; /* "héllo": é is bytes 1 to 2 */
-    FcStr *t = fc_str_slice(&word, 0, 3, FC_LOC);
+    FcStrX word_x = FC_STR_FIXED(6, "h\xc3\xa9llo", NULL);
+    FcStr *word = &word_x.s; /* "héllo": é is bytes 1 to 2 */
+    FcStr *t = fc_str_slice(word, 0, 3, FC_LOC);
     CHECK(str_is(t, "h\xc3\xa9"));
     fc_str_release(t);
-    t = fc_str_slice_from(&word, 6, FC_LOC);
+    t = fc_str_slice_from(word, 6, FC_LOC);
     CHECK(str_is(t, ""));
     fc_str_release(t);
-    EXPECT_PANIC((void)fc_str_slice(&word, 0, 2, FC_LOC));
-    EXPECT_PANIC((void)fc_str_slice(&word, 3, 1, FC_LOC));
-    EXPECT_PANIC((void)fc_str_slice(&word, -1, 1, FC_LOC));
-    EXPECT_PANIC((void)fc_str_slice_from(&word, 7, FC_LOC));
-    EXPECT_PANIC((void)fc_str_byte_at(&word, 6, FC_LOC));
-    CHECK(fc_str_byte_at(&word, 1, FC_LOC) == 0xc3);
-    FcArr *b = fc_str_bytes(&word);
+    EXPECT_PANIC((void)fc_str_slice(word, 0, 2, FC_LOC));
+    EXPECT_PANIC((void)fc_str_slice(word, 3, 1, FC_LOC));
+    EXPECT_PANIC((void)fc_str_slice(word, -1, 1, FC_LOC));
+    EXPECT_PANIC((void)fc_str_slice_from(word, 7, FC_LOC));
+    EXPECT_PANIC((void)fc_str_byte_at(word, 6, FC_LOC));
+    CHECK(fc_str_byte_at(word, 1, FC_LOC) == 0xc3);
+    FcArr *b = fc_str_bytes(word);
     CHECK(b->len == 6 && ((uint8_t *)b->data)[2] == 0xa9);
     fc_arr_release(b);
 
@@ -599,7 +601,7 @@ static void test_find_last(void) {
         i64 want = -1, got = -1;
         for (usize i = 0; m <= n && i <= n - m; i++)
             if (memcmp(t + i, p, m) == 0) want = (i64)i;
-        bool found = fc_str_find_last(&(FcStr){ { -1 }, n, t, 0, NULL }, &(FcStr){ { -1 }, m, p, 0, NULL }, &got);
+        bool found = fc_str_find_last(&FC_STR_FIXED(n, t, NULL).s, &FC_STR_FIXED(m, p, NULL).s, &got);
         bad += found != (want >= 0) || (found && got != want);
     }
     CHECK(bad == 0);
@@ -634,9 +636,9 @@ static void test_split_join(void) {
         fc_str_release(str);
     }
     CHECK(bad == 0);
-    FcStr word = { { -1 }, 3, "a,b", 0, NULL }, empty = { { -1 }, 0, "", 0, NULL };
+    FcStrX word_x = FC_STR_FIXED(3, "a,b", NULL), empty_x = FC_STR_FIXED(0, "", NULL);
     FcStr *a = NULL, *b = NULL;
-    EXPECT_PANIC((void)fc_str_split_once(&word, &empty, &a, &b, FC_LOC));
+    EXPECT_PANIC((void)fc_str_split_once(&word_x.s, &empty_x.s, &a, &b, FC_LOC));
 }
 
 /* Random inserts, replaces and removes against a plain reference: the
@@ -687,8 +689,8 @@ static void test_map_model(void) {
 }
 
 static void test_maps(void) {
-    FcStr a = { { -1 }, 1, "a", 0, NULL }, b = { { -1 }, 1, "b", 0, NULL };
-    FcStr *ka = &a, *kb = &b;
+    FcStrX a = FC_STR_FIXED(1, "a", NULL), b = FC_STR_FIXED(1, "b", NULL);
+    FcStr *ka = &a.s, *kb = &b.s;
     FcMap *m = fc_map_new(&fc_t_str, &fc_t_int);
     i64 one = 1, two = 2, three = 3;
     fc_map_set(&m, &ka, &one, FC_LOC);
@@ -704,8 +706,8 @@ static void test_maps(void) {
     FcStr *heap = fc_str_new("long key", 8);
     fc_map_set(&m, &heap, &one, FC_LOC);
     fc_str_release(heap);
-    FcStr probe = { { -1 }, 8, "long key", 0, NULL };
-    FcStr *pk = &probe;
+    FcStrX probe = FC_STR_FIXED(8, "long key", NULL);
+    FcStr *pk = &probe.s;
     CHECK(fc_map_contains(m, &pk));
 
     /* Copy-on-write: a shared map is copied before it changes. */
@@ -724,11 +726,11 @@ static void test_maps(void) {
     CHECK(fc_map_eq(m, r));
 
     FcArr *keys = fc_map_keys(m);
-    CHECK(keys->len == 3 && fc_str_eq(((FcStr **)keys->data)[2], &probe));
+    CHECK(keys->len == 3 && fc_str_eq(((FcStr **)keys->data)[2], &probe.s));
     fc_arr_release(keys);
 
-    FcStr c = { { -1 }, 1, "c", 0, NULL };
-    FcStr *kc = &c;
+    FcStrX c = FC_STR_FIXED(1, "c", NULL);
+    FcStr *kc = &c.s;
     EXPECT_PANIC((void)fc_map_get_or_panic(m, &kc, FC_LOC));
     i64 out;
     CHECK(!fc_map_remove(&m, &kc, &out));
@@ -741,8 +743,8 @@ static void test_maps(void) {
     typedef struct { FcStr *f0, *f1; } Pair;
     const FcField pf[] = { { "0", offsetof(Pair, f0), &fc_t_str }, { "1", offsetof(Pair, f1), &fc_t_str } };
     const FcType pt = { .kind = FC_T_REC, .size = sizeof(Pair), .nfields = 2, .fields = pf, .drop = true };
-    FcStr ab = { { -1 }, 2, "ab", 0, NULL }, bc = { { -1 }, 2, "bc", 0, NULL };
-    Pair p1 = { &ab, &c }, p2 = { &a, &bc };
+    FcStrX ab = FC_STR_FIXED(2, "ab", NULL), bc = FC_STR_FIXED(2, "bc", NULL);
+    Pair p1 = { &ab.s, &c.s }, p2 = { &a.s, &bc.s };
     FcMap *t = fc_map_new(&pt, &fc_t_int);
     fc_map_set(&t, &p1, &one, FC_LOC);
     fc_map_set(&t, &p2, &two, FC_LOC);
@@ -860,9 +862,9 @@ static void test_ownership_metrics(void) {
     fc_map_release(m);
     fc_map_release(n);
     fc_ownership_metrics.retain_calls = UINT64_MAX;
-    FcStr literal = { .h = { -1 }, .len = 1, .ptr = "x" };
-    fc_str_retain(&literal);
-    CHECK(fc_ownership_metrics.retain_calls == UINT64_MAX && literal.h.rc == -1);
+    FcStrX literal = FC_STR_FIXED(1, "x", NULL);
+    fc_str_retain(&literal.s);
+    CHECK(fc_ownership_metrics.retain_calls == UINT64_MAX && literal.s.h.rc == -1);
 }
 #endif
 
@@ -887,22 +889,90 @@ static void test_resource_metrics(void) {
 }
 #endif
 
+/* ADR 0080, L1: a 24-byte header for every string, the larger FcStrX only
+ * for views, literals and strings with room. The tracker checks the size
+ * of every free and resize, so a string taken for the wrong kind fails. */
+_Static_assert(sizeof(FcStr) == 24, "a string header is 24 bytes");
+_Static_assert(sizeof(FcStrX) == 40, "an extended string header is 40 bytes");
+_Static_assert(offsetof(FcStrX, s) == 0, "an FcStrX starts with its FcStr");
+static void test_string_kinds(void) {
+    FcAlloc saved = fc_rt_al;
+    FcTracker local = { .parent = fc_heap };
+    fc_rt_al = fc_tracker_alloc(&local);
+
+    /* A new string is plain: exactly its bytes, after the small header. */
+    FcStr *s = fc_str_new("hello", 5);
+    CHECK(fc_str_plain(s) && fc_str_cap(s) == 5 && !fc_str_owner(s));
+    CHECK(s->ptr == (const char *)(s + 1) && s->ptr[5] == '\0');
+    CHECK(local.live_bytes == sizeof(FcStr) + 5 + 1);
+
+    /* Its first push gives it room: an FcStrX, its bytes moved intact. */
+    FcStrX lit = FC_STR_FIXED(6, ", you!", NULL);
+    fc_str_push(&s, &lit.s);
+    CHECK(!fc_str_plain(s) && !fc_str_owner(s) && fc_str_cap(s) >= 11);
+    CHECK(s->ptr == (const char *)((FcStrX *)s + 1) && s->len == 11);
+    CHECK(memcmp(s->ptr, "hello, you!", 12) == 0);
+    CHECK(local.live_bytes == sizeof(FcStrX) + fc_str_cap(s) + 1);
+    const FcStr *grown = s;
+    fc_str_push(&s, &FC_STR_FIXED(1, "?", NULL).s); /* room left: in place */
+    CHECK(s == grown && s->len == 12 && memcmp(s->ptr, "hello, you!?", 13) == 0);
+    fc_str_release(s); /* freed as 40 + cap + 1 */
+
+    /* Each of an empty string and a long one, pushed onto. */
+    FcStr *e = fc_str_new("", 0);
+    CHECK(fc_str_plain(e) && local.live_bytes == sizeof(FcStr) + 1);
+    fc_str_push(&e, &lit.s);
+    CHECK(!fc_str_plain(e) && e->len == 6 && memcmp(e->ptr, ", you!", 7) == 0);
+    fc_str_release(e);
+    char big[300];
+    memset(big, 'z', sizeof big);
+    FcStr *b = fc_str_new(big, sizeof big);
+    fc_str_push(&b, &lit.s);
+    CHECK(b->len == 306 && b->ptr[0] == 'z' && b->ptr[299] == 'z' && memcmp(b->ptr + 300, ", you!", 7) == 0);
+
+    /* A view of 64 bytes or more: an FcStrX of its own, no room, its root
+     * kept alive. */
+    FcStr *v = fc_str_slice(b, 10, 100, FC_LOC);
+    CHECK(!fc_str_plain(v) && fc_str_owner(v) == b && fc_str_cap(v) == 0 && b->h.rc == 2);
+    fc_str_release(b);
+    CHECK(v->ptr[0] == 'z' && v->len == 90); /* the root lives on through v */
+    fc_str_release(v); /* frees the view's 40 bytes, then the root */
+
+    /* A finished buffer becomes a plain string, shrunk to its length. */
+    FcBuf buf = { 0 };
+    for (int i = 0; i < 100; i++) fc_buf_add(&buf, "0123456789", 10);
+    FcStr *f = fc_buf_finish(&buf);
+    CHECK(fc_str_plain(f) && f->len == 1000 && f->ptr[1000] == '\0');
+    CHECK(local.live_bytes == sizeof(FcStr) + 1000 + 1);
+    fc_str_release(f);
+
+    /* A literal is never plain, so it is copied before it grows. */
+    FcStr *l = &lit.s;
+    CHECK(!fc_str_plain(l) && fc_str_cap(l) == 0 && !fc_str_owner(l));
+    fc_str_push(&l, &lit.s);
+    CHECK(l != &lit.s && l->len == 12 && lit.s.len == 6);
+    fc_str_release(l);
+
+    CHECK(local.live_count == 0 && local.live_bytes == 0);
+    fc_rt_al = saved;
+}
+
 static void test_string_slice_views(void) {
     FcAlloc saved = fc_rt_al;
     FcTracker local = { .parent = fc_heap };
     fc_rt_al = fc_tracker_alloc(&local);
     FcStr *source = fc_str_new("x\xc3\xa9y", 4);
     usize allocations = local.total_allocs;
-    FcStr view = fc_str_slice_view(source, 1, 3, FC_LOC);
-    CHECK(view.h.rc == -1 && view.cap == 0);
-    CHECK(view.ptr == source->ptr + 1 && view.len == 2);
-    CHECK(memcmp(view.ptr, "\xc3\xa9", 2) == 0);
+    FcStrX view = fc_str_slice_view(source, 1, 3, FC_LOC);
+    CHECK(view.s.h.rc == -1 && view.cap == 0 && view.owner == source);
+    CHECK(view.s.ptr == source->ptr + 1 && view.s.len == 2);
+    CHECK(memcmp(view.s.ptr, "\xc3\xa9", 2) == 0);
     CHECK(local.total_allocs == allocations && local.live_count == 1);
-    FcStr empty = fc_str_slice_view(source, 4, 4, FC_LOC);
-    CHECK(empty.len == 0 && empty.ptr == source->ptr + 4);
-    CHECK(fc_str_eq(&empty, &(FcStr){ { -1 }, 0, "", 0, NULL }));
-    FcStr *whole = fc_str_slice(&view, 0, 2, FC_LOC); /* not the stack header */
-    CHECK(whole != &view && whole->len == 2 && !whole->owner);
+    FcStrX empty = fc_str_slice_view(source, 4, 4, FC_LOC);
+    CHECK(empty.s.len == 0 && empty.s.ptr == source->ptr + 4);
+    CHECK(fc_str_eq(&empty.s, &FC_STR_FIXED(0, "", NULL).s));
+    FcStr *whole = fc_str_slice(&view.s, 0, 2, FC_LOC); /* not the stack header */
+    CHECK(whole != &view.s && whole->len == 2 && !fc_str_owner(whole));
     fc_str_release(whole);
     EXPECT_PANIC((void)fc_str_slice_view(source, -1, 3, FC_LOC));
     EXPECT_PANIC((void)fc_str_slice_view(source, 0, 5, FC_LOC));
@@ -961,30 +1031,30 @@ static void test_string_views(void) {
     FcStr *a = fc_str_new(text, 200);
     usize before = s.allocations;
     FcStr *v = fc_str_slice(a, 10, 90, FC_LOC); /* 80 bytes: a view */
-    CHECK(v->owner == a && v->len == 80 && v->cap == 0 && v->ptr == a->ptr + 10);
+    CHECK(fc_str_owner(v) == a && v->len == 80 && fc_str_cap(v) == 0 && v->ptr == a->ptr + 10);
     CHECK(s.allocations == before + 1);
     FcStr *w = fc_str_slice(v, 5, 75, FC_LOC); /* points at the root */
-    CHECK(w->owner == a && w->ptr == a->ptr + 15);
+    CHECK(fc_str_owner(w) == a && w->ptr == a->ptr + 15);
     FcStr *c = fc_str_slice(a, 0, 3, FC_LOC); /* 3 bytes: a copy */
-    CHECK(!c->owner && c->len == 3 && c->ptr[3] == '\0');
+    CHECK(!fc_str_owner(c) && c->len == 3 && c->ptr[3] == '\0');
     FcStr *all = fc_str_slice(a, 0, 200, FC_LOC);
     CHECK(all == a && a->h.rc == 4);
     fc_str_release(all);
     FcStr *tail = fc_str_slice_from(a, 120, FC_LOC); /* ends at the root's NUL */
-    CHECK(tail->owner == a && fc_cstr_borrow(tail, FC_LOC) == tail->ptr);
+    CHECK(fc_str_owner(tail) == a && fc_cstr_borrow(tail, FC_LOC) == tail->ptr);
     const char *borrowed = fc_cstr_borrow(v, FC_LOC); /* stops early: a copy */
     CHECK(borrowed != v->ptr && strlen(borrowed) == 80);
     fc_cstr_done(v, borrowed);
     FcStr *x = fc_str_new("!", 1);
     fc_str_push(&v, x); /* copies before changing */
-    CHECK(!v->owner && v->len == 81 && v->ptr[80] == '!' && v->ptr[81] == '\0');
+    CHECK(!fc_str_owner(v) && v->len == 81 && v->ptr[80] == '!' && v->ptr[81] == '\0');
     CHECK(a->ptr[90] == text[90] && a->h.rc == 3);
     FcStr *sep = fc_str_new(",", 1), *left = NULL, *right = NULL;
     CHECK(fc_str_split_once(a, sep, &left, &right, FC_LOC));
-    CHECK(left->owner == a && left->len == 100 && right->owner == a && right->len == 99);
+    CHECK(fc_str_owner(left) == a && left->len == 100 && fc_str_owner(right) == a && right->len == 99);
     usize at = 0;
     FcStr *piece = NULL;
-    CHECK(fc_str_next_split(a, sep, &at, &piece, FC_LOC) && piece->owner == a);
+    CHECK(fc_str_next_split(a, sep, &at, &piece, FC_LOC) && fc_str_owner(piece) == a);
     CHECK(fc_str_next_split(a, sep, &at, &piece, FC_LOC) && piece->len == 99);
     CHECK(!fc_str_next_split(a, sep, &at, &piece, FC_LOC) && !piece);
     FcStr *num = fc_str_new("1.5e5", 5);
@@ -1096,6 +1166,7 @@ int main(void) {
     RUN(test_split_join);
     RUN(test_find_last);
     RUN(test_strings);
+    RUN(test_string_kinds);
     RUN(test_string_slice_views);
     RUN(test_panic);
     RUN(test_room);
