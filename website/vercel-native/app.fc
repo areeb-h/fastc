@@ -29,12 +29,14 @@ fn local_urls(values: [str]) -> [html.LocalUrl] {
 # reloading or going back never repeats the event.
 fn dashboard(r: Input) -> Output {
     request = html.ui_request(r.query)
-    body = Dashboard(accounts(), request: request)
+    home = html.local_url("/") catch panic("invalid home URL")
+    install = html.local_url("/#start") catch panic("invalid install URL")
+    body = Dashboard(accounts(), home: home, install: install, request: request)
     path = html.local_url(r.path) catch panic("invalid request path")
     if let to = html.ui_settled_url(path, request, body) {
         return Output(status: 303, content_type: "text/plain", body: "", location: to)
     }
-    page = html.ui_document("Fastc / Workspace", local_urls(ui_assets.stylesheet_urls()), local_urls(ui_assets.script_urls()), body)
+    page = html.ui_document("Fastc — Native UI showcase", local_urls(ui_assets.stylesheet_urls()), local_urls(ui_assets.script_urls()), body)
     Output(status: 200, content_type: "text/html; charset=utf-8", body: html.render(page))
 }
 

@@ -5,14 +5,19 @@
 # with or without JavaScript in the browser. The client view runs the same
 # compiled code in the browser, as WebAssembly (ADR 0068).
 
+import std.html
+
 export type Account(id: int, name: str, number: str, balance: str, status: str)
 
-export view Shell(title: str, subtitle: str, children: View) {
+export view Shell(title: str, subtitle: str, home: html.LocalUrl, install: html.LocalUrl, children: View) {
     div(class: "min-h-screen bg-zinc-950 text-zinc-100 antialiased") {
         header(class: "border-b border-zinc-800") {
             div(class: "mx-auto flex flex-wrap max-w-6xl items-center justify-between gap-4 px-4 sm:px-6 py-5") {
-                p(class: "font-mono text-xs font-bold tracking-widest text-lime-300") { "FASTC / SHOWCASE" }
-                p(class: "text-sm text-zinc-400") { "Native application showcase" }
+                a(href: home, class: "text-xl font-extrabold tracking-tighter text-zinc-100 hover:text-white") { "fastc." }
+                nav(class: "flex items-center gap-5 text-sm text-zinc-400", aria.label: "Site") {
+                    a(href: home, class: "hover:text-zinc-100") { "Back to the site" }
+                    a(href: install, class: "rounded-lg bg-lime-300 px-3 py-1.5 font-semibold text-zinc-950 hover:bg-lime-200") { "Install" }
+                }
             }
         }
         main(class: "mx-auto max-w-6xl px-4 sm:px-6 py-8 sm:py-14") {
@@ -188,8 +193,8 @@ export client view BillSplitter(currency: str = "MVR", max_people: int = 12) {
     }
 }
 
-export view Dashboard(accounts: [Account]) {
-    Shell(title: "One language. Native execution.", subtitle: "A typed, declarative dashboard: views compile to native server rendering. Server views keep their state in the URL, answered by native handlers; a client view runs the same compiled code in the browser.") {
+export view Dashboard(accounts: [Account], home: html.LocalUrl, install: html.LocalUrl) {
+    Shell(title: "One language. Native execution.", subtitle: "A typed, declarative dashboard: views compile to native server rendering. Server views keep their state in the URL, answered by native handlers; a client view runs the same compiled code in the browser.", home: home, install: install) {
         div(class: "mt-10 grid gap-4 md:grid-cols-3") {
             Metric(label: "Portfolio", value: "MVR 275,250", detail: "Illustrative balance · demo data")
             Metric(label: "Accounts", value: "{accounts.count()}", detail: "Sample active accounts")
