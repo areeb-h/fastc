@@ -47,7 +47,8 @@ jobs:
           name: fastc-linux-x86_64
           path: dist/
   publish:
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_tag != '')
+    concurrency: fastc-preview-publication
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_tag != '')
     needs: linux
     runs-on: ubuntu-24.04
     permissions:
@@ -59,9 +60,13 @@ jobs:
           path: dist
       - env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.release_tag || github.ref_name }}
+          TAG: ${{ inputs.release_tag || (github.ref == 'refs/heads/main' && 'v0.1.0-preview.1') || github.ref_name }}
         run: |
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-preview\.[0-9]+$ ]]
           cd dist
           sha256sum -c fastc-linux-x86_64.tar.gz.sha256
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; leaving it unchanged."
+            exit 0
+          fi
           gh release create "$TAG" *.tar.gz *.sha256 footprint.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --generate-notes
