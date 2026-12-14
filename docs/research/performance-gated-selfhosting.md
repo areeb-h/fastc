@@ -7,6 +7,9 @@ by source-line quota. Existing compiler remains authoritative during research.
 ## Candidate order
 
 1. Restricted scanner (existing evidence; expand to full lexer parity).
+   Full lexer parity reached 2026-12-14: [ADR 0070](../adr/0070-self-hosting.md)'s
+   SH1, `compiler/syntax/lexer.fc`, gives the Rust lexer's exact tokens and
+   diagnostics on 343 files; Rust is faster, so it stays authoritative.
 2. Route pattern parsing and overlap (new candidate in research/selfhost-routes).
 3. Pure graph traversal, symbol lookup and diagnostic projection.
 4. Full lexer/parser and type analysis only after prerequisite language features.

@@ -1,0 +1,65 @@
+//! Self-hosting reference dump (ADR 0070, SH1): reads UTF-8 source on stdin
+//! and prints the Rust lexer's tokens and diagnostics in the canonical text
+//! form `compiler/lex_dump.fc` prints for the lexer written in Fastc.
+//! `scripts/self-host-lexer.sh` compares the two. Not a public command.
+//!
+//! One line per token: `start end Kind payload`. A float's payload is its
+//! source text without `_` (both lexers convert that same text). A string
+//! is followed by one indented line per piece, `L text` or `H offset text`.
+//! Each diagnostic is `D start end message`, then `  help text` if any.
+//! Text escapes `\`, newline, tab, carriage return and NUL as `\\ \n \t \r \0`.
+
+use fastc_syntax::lexer::{lex, StrPiece, Tok};
+use std::io::Read;
+
+fn esc(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            '\0' => out.push_str("\\0"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn main() {
+    let mut src = String::new();
+    std::io::stdin().read_to_string(&mut src).expect("source must be UTF-8");
+    let (toks, diags) = lex(&src, 0);
+    let mut out = String::new();
+    for t in &toks {
+        let (s, e) = (t.span.start, t.span.end);
+        let line = match &t.tok {
+            Tok::Int(v) => format!("Int {v}"),
+            Tok::Float(_) => format!("Float {}", src[s as usize..e as usize].replace('_', "")),
+            Tok::Str(pieces) => {
+                let mut l = String::from("Str");
+                for p in pieces {
+                    match p {
+                        StrPiece::Lit(text) => l.push_str(&format!("\n  L {}", esc(text))),
+                        StrPiece::Hole { src, offset } => l.push_str(&format!("\n  H {offset} {}", esc(src))),
+                    }
+                }
+                l
+            }
+            Tok::Ident(name) => format!("Ident {name}"),
+            Tok::Kw(k) => format!("Kw {}", format!("{k:?}").to_lowercase()),
+            Tok::Sym(sym) => format!("Sym {sym:?}"),
+            Tok::Newline => "Newline".to_string(),
+            Tok::Eof => "Eof".to_string(),
+        };
+        out.push_str(&format!("{s} {e} {line}\n"));
+    }
+    for d in &diags {
+        out.push_str(&format!("D {} {} {}\n", d.span.start, d.span.end, esc(&d.message)));
+        if let Some(h) = &d.help {
+            out.push_str(&format!("  help {}\n", esc(h)));
+        }
+    }
+    print!("{out}");
+}

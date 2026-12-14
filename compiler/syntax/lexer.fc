@@ -1,0 +1,481 @@
+# The Fastc lexer, written in Fastc (ADR 0070, self-hosting slice SH1).
+#
+# A port of crates/syntax/src/lexer.rs that must produce the same tokens,
+# spans and diagnostics for every input: scripts/self-host-lexer.sh
+# compares the two over the repository's sources and edge cases.
+#
+# Newlines end statements, except inside `(` / `[`, and except before a
+# line that starts with `.` (a method chain) or `|` (a sum type's next
+# variant). Spellings from other languages (`&&`, `!==`, `;`, `++`) are
+# refused where they're written, with the fix, and lexed as the right
+# token so parsing continues.
+#
+# Keywords and symbols are carried as their names (`Kw("fn")`,
+# `Sym("LParen")`), the names the Rust lexer's enums print.
+
+export type Piece = Lit(text: str) | Hole(src: str, offset: int)
+
+export type Tok = Int(value: u64)
+    | Float(text: str)
+    | Str(pieces: [Piece])
+    | Ident(name: str)
+    | Kw(name: str)
+    | Sym(name: str)
+    | Newline
+    | Eof
+
+export type Token(tok: Tok, start: int, end: int)
+
+export type Diag(start: int, end: int, message: str, help: str)
+
+export type Lexed(tokens: [Token], diags: [Diag])
+
+# What one scanner found: the token, where it ends, and its diagnostics.
+type Scanned(end: int, tok: Tok, diags: [Diag])
+
+# A symbol is a token, a refused spelling read as a new line (`;`), or
+# nothing.
+type SymScan(end: int, tok: Tok?, newline: bool, diags: [Diag])
+
+fn max_diags() -> int = 128
+
+fn token_budget() -> int = 262144
+
+fn u64_max() -> u64 = 18446744073709551615
+
+# The byte at `i`, or 0 past the end (the Rust lexer's `peek`).
+fn at(src: str, i: int) -> int = if i < src.byte_count() then src.byte_at(i).to(int) else 0
+
+fn is_digit(c: int) -> bool = c >= 48 and c <= 57
+
+fn is_alpha(c: int) -> bool = (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
+
+fn is_alnum(c: int) -> bool = is_digit(c) or is_alpha(c)
+
+# Rust's `u8::is_ascii_whitespace`: space, tab, new line, form feed, return.
+fn is_space(c: int) -> bool = c == 32 or c == 9 or c == 10 or c == 12 or c == 13
+
+# Bytes in the UTF-8 sequence a leading byte starts.
+fn char_len(c: int) -> int = if c < 128 then 1 else if c < 224 then 2 else if c < 240 then 3 else 4
+
+fn starts_at(src: str, pos: int, text: str) -> bool {
+    n = text.byte_count()
+    if pos + n > src.byte_count() {
+        return false
+    }
+    mut i = 0
+    while i < n {
+        if src.byte_at(pos + i) != text.byte_at(i) {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+export fn is_keyword(word: str) -> bool {
+    match word {
+        "fn" | "type" | "mut" | "if" | "then" | "else" | "match" | "catch" | "none" | "while" | "for" => true
+        "in" | "return" | "fail" | "break" | "continue" | "true" | "false" | "and" | "or" | "not" => true
+        "assert" => true
+        _ => false
+    }
+}
+
+# Longest spellings first; a name of "" is a spelling from another
+# language, refused with its fix.
+fn symbol_table() -> [(str, str)] = [
+    ("...", "Ellipsis"), ("..=", "DotDotEq"), ("<<=", "ShlEq"), (">>=", "ShrEq"),
+    ("===", ""), ("!==", ""),
+    ("->", "Arrow"), ("=>", "FatArrow"), ("==", "EqEq"), ("!=", "NotEq"),
+    ("<<", "Shl"), (">>", "Shr"), ("<=", "Le"), (">=", "Ge"), ("//", "SlashSlash"),
+    ("+=", "PlusEq"), ("-=", "MinusEq"), ("*=", "StarEq"), ("/=", "SlashEq"), ("..", "DotDot"),
+    ("&&", ""), ("||", ""),
+    ("&=", "AmpEq"), ("|=", "BarEq"), ("^=", "CaretEq"),
+    ("??", ""),
+    ("?", "Question"), ("|", "Bar"), ("&", "Amp"), ("^", "Caret"), ("~", "Tilde"),
+    ("++", ""), ("--", ""),
+    ("(", "LParen"), (")", "RParen"), ("[", "LBracket"), ("]", "RBracket"), ("{{", "LBrace"), ("}}", "RBrace"),
+    (",", "Comma"), (".", "Dot"), (":", "Colon"), ("=", "Eq"), ("<", "Lt"), (">", "Gt"),
+    ("+", "Plus"), ("-", "Minus"), ("*", "Star"), ("/", "Slash"), ("%", "Percent"), ("!", "Bang"),
+    (";", ""),
+]
+
+fn digit_value(c: int) -> int {
+    if is_digit(c) {
+        return c - 48
+    }
+    if c >= 97 and c <= 122 {
+        return c - 87
+    }
+    if c >= 65 and c <= 90 {
+        return c - 55
+    }
+    -1
+}
+
+# `text` in base `radix` as a u64, or none when it is empty, has another
+# digit, or is too large (Rust's `u64::from_str_radix`, on `_`-free text).
+fn parse_u64(text: str, radix: int) -> u64? {
+    n = text.byte_count()
+    if n == 0 {
+        return none
+    }
+    r = radix.to(u64)
+    mut v: u64 = 0
+    mut i = 0
+    while i < n {
+        d = digit_value(text.byte_at(i).to(int))
+        if d < 0 or d >= radix {
+            return none
+        }
+        dv = d.to(u64)
+        if v > (u64_max() - dv) // r {
+            return none
+        }
+        v = v * r + dv
+        i += 1
+    }
+    v
+}
+
+fn skip_digits(src: str, from: int) -> int {
+    mut p = from
+    while is_digit(at(src, p)) or at(src, p) == 95 {
+        p += 1
+    }
+    p
+}
+
+# A number at `start`. After a `.` it's a tuple index: `p.0.1` is two
+# indexes, not `0.1`.
+fn scan_number(src: str, start: int, index: bool) -> Scanned {
+    c1 = at(src, start + 1)
+    radix = if at(src, start) == 48 and c1 == 120 then 16 else if at(src, start) == 48 and c1 == 98 then 2 else 10
+    if radix != 10 {
+        # `0x` and `0b` literals, for masks and bit patterns (ADR 0011).
+        mut p = start + 2
+        while is_alnum(at(src, p)) or at(src, p) == 95 {
+            p += 1
+        }
+        text = src[start + 2..p].replace("_", "")
+        if let value = parse_u64(text, radix) {
+            return Scanned(p, Int(value), [])
+        }
+        (what, help) = if radix == 16 then ("hex", "use digits 0-9 and a-f, at most 16 of them") else ("binary", "use digits 0 and 1, at most 64 of them")
+        return Scanned(p, Int(0.to(u64)), [Diag(start, p, "invalid {what} literal", help)])
+    }
+    mut p = skip_digits(src, start)
+    mut is_float = false
+    if not index and at(src, p) == 46 and is_digit(at(src, p + 1)) {
+        is_float = true
+        p = skip_digits(src, p + 1)
+    }
+    e = at(src, p)
+    sign = at(src, p + 1) == 43 or at(src, p + 1) == 45
+    if not index and (e == 101 or e == 69) and (is_digit(at(src, p + 1)) or (sign and is_digit(at(src, p + 2)))) {
+        is_float = true
+        p = skip_digits(src, p + 2)
+    }
+    text = src[start..p].replace("_", "")
+    if is_float {
+        return Scanned(p, Float(text), [])
+    }
+    if let value = parse_u64(text, 10) {
+        return Scanned(p, Int(value), [])
+    }
+    Scanned(p, Int(0.to(u64)), [Diag(start, p, "integer literal is too large for any integer type", "the largest is u64's 18446744073709551615")])
+}
+
+fn escaped(c: int) -> str? {
+    match c {
+        110 => "\n"
+        116 => "\t"
+        114 => "\r"
+        48 => "\0"
+        92 => "\\"
+        34 => "\""
+        _ => none
+    }
+}
+
+# Where the `{…}` hole whose `{` is at `open` ends: the offset of its `}`,
+# or, when it doesn't close on its line, a negative number whose
+# negation is where scanning stopped.
+fn hole_end(src: str, open: int) -> int {
+    len = src.byte_count()
+    mut depth = 1
+    mut p = open + 1
+    while p < len and at(src, p) != 10 {
+        b = at(src, p)
+        if b == 123 {
+            depth += 1
+        } else if b == 125 {
+            depth -= 1
+            if depth == 0 {
+                return p
+            }
+        } else if b == 34 {
+            # skip a nested string literal
+            p += 1
+            while p < len and at(src, p) != 34 and at(src, p) != 10 {
+                if at(src, p) == 92 {
+                    p += 1
+                }
+                p += 1
+            }
+        }
+        p += 1
+    }
+    -p - 1
+}
+
+fn scan_string(src: str, start: int) -> Scanned {
+    len = src.byte_count()
+    if starts_at(src, start, "\"\"\"") {
+        # Raw string: no escapes, no interpolation, may span lines.
+        close = src.find_from("\"\"\"", start + 3) catch -1
+        if close < 0 {
+            return Scanned(len, Str([]), [Diag(start, start + 3, "unterminated raw string", "close it with `\"\"\"`")])
+        }
+        return Scanned(close + 3, Str([Lit(src[start + 3..close])]), [])
+    }
+    mut pos = start + 1
+    mut pieces: [Piece] = []
+    mut lit = ""
+    mut diags: [Diag] = []
+    while true {
+        if pos >= len or at(src, pos) == 10 {
+            diags.push(Diag(start, start + 1, "unterminated string", "close it with `\"` on the same line, or use a raw string `\"\"\"…\"\"\"`"))
+            break
+        }
+        c = at(src, pos)
+        if c == 34 {
+            pos += 1
+            break
+        } else if c == 92 {
+            # An unknown escape takes the whole character after the `\`.
+            width = if pos + 1 < len then 1 + char_len(at(src, pos + 1)) else 1
+            if let ch = escaped(at(src, pos + 1)) {
+                lit.push(ch)
+            } else {
+                diags.push(Diag(pos, pos + width, "unknown escape sequence", "valid escapes: \\n \\t \\r \\0 \\\\ \\\"; write `{{{{` or `}}}}` for a brace"))
+            }
+            pos += width
+        } else if c == 123 and at(src, pos + 1) == 123 {
+            lit.push("{{")
+            pos += 2
+        } else if c == 125 and at(src, pos + 1) == 125 {
+            lit.push("}}")
+            pos += 2
+        } else if c == 123 {
+            close = hole_end(src, pos)
+            if close < 0 {
+                diags.push(Diag(pos, pos + 1, "unclosed `{{` in string", "close the interpolation with `}}`, or write `{{{{` for a literal brace"))
+                pos = -close - 1
+            } else {
+                if lit.byte_count() > 0 {
+                    pieces.push(Lit(lit))
+                    lit = ""
+                }
+                pieces.push(Hole(src[pos + 1..close], pos + 1))
+                pos = close + 1
+            }
+        } else if c == 125 {
+            diags.push(Diag(pos, pos + 1, "unmatched `}}` in string", "write `}}}}` for a literal brace"))
+            pos += 1
+        } else {
+            # A run of ordinary text; no UTF-8 sequence holds these bytes.
+            mut q = pos + 1
+            while q < len {
+                b = at(src, q)
+                if b == 34 or b == 92 or b == 123 or b == 125 or b == 10 {
+                    break
+                }
+                q += 1
+            }
+            lit.push(src[pos..q])
+            pos = q
+        }
+    }
+    if lit.byte_count() > 0 or pieces.count() == 0 {
+        pieces.push(Lit(lit))
+    }
+    Scanned(pos, Str(pieces), diags)
+}
+
+# What a refused spelling is read as, so parsing continues.
+fn replacement(text: str) -> Tok? {
+    match text {
+        "===" => Sym("EqEq")
+        "!==" => Sym("NotEq")
+        "&&" => Kw("and")
+        "||" => Kw("or")
+        "??" => Kw("catch")
+        _ => none
+    }
+}
+
+fn refused(text: str, start: int, end: int) -> SymScan {
+    (msg, help) = match text {
+        "===" => ("`===` is not an operator in fastc", "use `==`: equality is always strict")
+        "!==" => ("`!==` is not an operator in fastc", "use `!=`")
+        "&&" => ("`&&` is not an operator in fastc", "use `and`")
+        "||" => ("`||` is not an operator in fastc", "use `or`")
+        "??" => ("`??` is not an operator in fastc", "use `catch`: `x catch fallback`")
+        "++" => ("`++` is not an operator in fastc", "use `x += 1`")
+        "--" => ("`--` is not an operator in fastc", "use `x -= 1`")
+        _ => ("fastc doesn't use semicolons", "end the statement with a new line")
+    }
+    SymScan(end, replacement(text), text == ";", [Diag(start, end, msg, help)])
+}
+
+fn scan_symbol(src: str, start: int, table: [(str, str)]) -> SymScan {
+    # `int??` is two `?`s (the parser explains it); only a spaced
+    # `a ?? b` is the operator from other languages.
+    spaced = start == 0 or is_space(at(src, start - 1))
+    for (text, name) in table {
+        if starts_at(src, start, text) and (text != "??" or spaced) {
+            end = start + text.byte_count()
+            if name == "" {
+                return refused(text, start, end)
+            }
+            return SymScan(end, Sym(name), false, [])
+        }
+    }
+    end = start + char_len(at(src, start))
+    ch = src[start..end]
+    help = match ch {
+        "'" => "strings use double quotes: \"text\""
+        "&" | "^" | "~" => "bitwise operators aren't in fastc yet"
+        "`" => "use \"…{{expr}}…\" for interpolation"
+        _ => ""
+    }
+    SymScan(end, none, false, [Diag(start, end, "unexpected character `{ch}`", help)])
+}
+
+fn sym_name(tok: Tok) -> str {
+    match tok {
+        Sym(name) => name
+        _ => ""
+    }
+}
+
+fn ends_line(toks: [Token]) -> bool {
+    if toks.count() == 0 {
+        return true
+    }
+    match toks[toks.count() - 1].tok {
+        Newline => true
+        _ => false
+    }
+}
+
+fn after_dot(toks: [Token]) -> bool {
+    if toks.count() == 0 {
+        return false
+    }
+    sym_name(toks[toks.count() - 1].tok) == "Dot"
+}
+
+# Where the blank space from `from` ends, and whether the line there
+# continues the statement: one starting with `.` (but not `..`) or `|`
+# (but not `||`).
+fn continuation(src: str, from: int) -> (int, bool) {
+    len = src.byte_count()
+    mut p = from
+    while p < len and (at(src, p) == 32 or at(src, p) == 9 or at(src, p) == 13 or at(src, p) == 10) {
+        p += 1
+    }
+    next = at(src, p)
+    after = at(src, p + 1)
+    (p, (next == 46 and after != 46) or (next == 124 and after != 124))
+}
+
+export fn lex(src: str) -> Lexed {
+    len = src.byte_count()
+    table = symbol_table()
+    mut toks: [Token] = []
+    mut diags: [Diag] = []
+    # Open `(`, `[` and `{`, innermost last.
+    mut delims: [int] = []
+    # Where the last look past blank lines stopped: never look twice.
+    mut whitespace_end = 0
+    mut pos = 0
+    while pos < len {
+        if toks.count() >= token_budget() {
+            diags.push(Diag(pos, pos, "source token budget exceeded", ""))
+            break
+        }
+        start = pos
+        c = at(src, pos)
+        mut found: [Diag] = []
+        mut newline = false
+        if c == 32 or c == 9 or c == 13 {
+            pos += 1
+        } else if c == 10 {
+            pos += 1
+            newline = true
+        } else if c == 35 {
+            while pos < len and at(src, pos) != 10 {
+                pos += 1
+            }
+        } else if is_digit(c) {
+            s = scan_number(src, pos, after_dot(toks))
+            toks.push(Token(s.tok, start, s.end))
+            found = s.diags
+            pos = s.end
+        } else if c == 34 {
+            s = scan_string(src, pos)
+            toks.push(Token(s.tok, start, s.end))
+            found = s.diags
+            pos = s.end
+        } else if c == 95 or is_alpha(c) {
+            while at(src, pos) == 95 or is_alnum(at(src, pos)) {
+                pos += 1
+            }
+            word = src[start..pos]
+            tok = if is_keyword(word) then Kw(word) else Ident(word)
+            toks.push(Token(tok, start, pos))
+        } else {
+            s = scan_symbol(src, pos, table)
+            pos = s.end
+            found = s.diags
+            newline = s.newline
+            if let tok = s.tok {
+                name = sym_name(tok)
+                if name == "LParen" {
+                    delims.push(40)
+                } else if name == "LBracket" {
+                    delims.push(91)
+                } else if name == "LBrace" {
+                    delims.push(123)
+                } else if name == "RParen" or name == "RBracket" or name == "RBrace" {
+                    delims.pop()
+                }
+                toks.push(Token(tok, start, pos))
+            }
+        }
+        for d in found {
+            if diags.count() < max_diags() {
+                diags.push(d)
+            }
+        }
+        if newline {
+            top = if delims.count() > 0 then delims[delims.count() - 1] else 0
+            if top != 40 and top != 91 {
+                from = if pos > whitespace_end then pos else whitespace_end
+                (stop, continues) = continuation(src, from)
+                whitespace_end = stop
+                if not continues and not ends_line(toks) {
+                    toks.push(Token(Newline, start, start + 1))
+                }
+            }
+        }
+    }
+    if not ends_line(toks) {
+        toks.push(Token(Newline, len, len))
+    }
+    toks.push(Token(Eof, len, len))
+    Lexed(toks, diags)
+}

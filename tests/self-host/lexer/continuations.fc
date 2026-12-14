@@ -1,0 +1,23 @@
+xs
+    .map(x => x)
+
+    .count()
+type T = A
+    | B
+    | C
+r = 0
+..5
+s = a
+|| b
+f(a,
+  b)
+l = [1,
+ 2]
+m = {
+  x
+}
+
+
+# comment
+   # indented comment
+end

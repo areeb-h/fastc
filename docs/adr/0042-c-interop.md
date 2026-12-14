@@ -168,8 +168,9 @@ the runtime's flags. User code can't, in v1.
 
 ## Implementation status
 
-As of 2026-12-14. extern blocks in the repository: 33. `gate.sh` counts
-them and fails when this number is stale.
+As of 2026-12-14. extern blocks in the repository: 34 (the 34th is
+`compiler/lex_dump.fc`'s `read`, ADR 0070). `gate.sh` counts them and
+fails when this number is stale.
 
 - **Implemented:** everything in sections 1 to 4: parsing and the name
   checks; the scalar types; `cstr` and `cstr?`, with the NUL panic, the

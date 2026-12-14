@@ -4,6 +4,9 @@
 
 Initial consolidated record; not an exhaustive historical changelog.
 
+- Self-hosting research (ADR 0070, 2026-12-14): `compiler/syntax/lexer.fc`, the lexer written in Fastc, gives the Rust lexer's exact tokens and diagnostics on 343 files, checked by the gate's new "Self-hosted lexer" stage (`scripts/self-host-lexer.sh`). Slower than Rust; the shipped compiler doesn't use it.
+- Fixed: `print("\é")`, an unknown escape before a non-ASCII character, made `fastc check` panic. It is now an "unknown escape sequence" diagnostic.
+
 - Core language, records, sum types, optionals, typed errors, tuples, sized integers, lambdas, strings and maps documented in README.
 - Semantic optimization and managed-frame research continue; production certification is separate.
 - Added float round/floor/ceil/trunc and effect classification (37a5aec, c2a54b4).

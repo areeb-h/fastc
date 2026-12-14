@@ -157,6 +157,15 @@ Start with immutable snapshots and source providers; retain existing CLI and
 editor fallback until parity. The application and concurrency roadmap remains
 open; historical priorities below are not the immediate execution order.
 
+## Self-hosting (SH0–SH10, research)
+
+[ADR 0070](adr/0070-self-hosting.md) (proposed 2026-12-14) ports the compiler to
+Fastc one component at a time under `compiler/`, each slice accepted on exact
+parity with the Rust component, a gate stage and recorded timings; Rust stays
+wherever it is faster. SH1, the lexer, is at parity on 343 files and slower than
+Rust; it replaces nothing. SH2 (the parser) needs a tree representation first:
+types can't hold themselves, and parameters are immutable.
+
 ## Where we were (2026-12-09)
 
 | Phase | State |

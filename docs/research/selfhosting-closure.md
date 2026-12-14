@@ -34,6 +34,8 @@ checked arithmetic and deterministic iteration. Measure matched Rust
 representations rather than attributing algorithm wins to language.
 P1: full lexer/parser: exact token spans, interpolation, numeric overflow,
 diagnostic order and recovery. Bound recursion, token and diagnostic work.
+Lexer: exact parity checked by the gate (ADR 0070 SH1, 2026-12-14); parser
+not started.
 P1: semantic analysis/emitter: exact types, errors, source locations,
 ownership and generated behavior; independent oracle.
 P2: concurrency/incremental: explicit bounded tasks, cancellation,
