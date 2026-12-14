@@ -1,0 +1,42 @@
+name: Binary distribution
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths: ['crates/**', 'runtime/**', 'std/**', 'Cargo*', 'scripts/release-footprint.py', 'scripts/install.sh', '.github/workflows/distribution.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release --locked -p fastc --no-default-features
+      - run: |
+          mkdir -p dist
+          cp target/release/fastc dist/fastc
+          strip dist/fastc
+          tar -C dist -czf dist/fastc-linux-x86_64.tar.gz fastc
+          cd dist
+          sha256sum fastc-linux-x86_64.tar.gz > fastc-linux-x86_64.tar.gz.sha256
+      - run: python3 scripts/release-footprint.py > dist/footprint.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fastc-linux-x86_64
+          path: dist/
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: linux
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: fastc-linux-x86_64
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" dist/*.tar.gz dist/*.sha256 dist/footprint.json --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --generate-notes
