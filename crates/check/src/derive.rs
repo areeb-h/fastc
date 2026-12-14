@@ -63,6 +63,11 @@ impl Derive {
             HExpr { kind: HExprKind::Local(id), ty: f.locals[id].ty.clone() }
         });
         let mut w = Writer { d: self, locals: &mut f.locals, instances, viewer };
+        if is(Known::ReadValue) {
+            let p = |i: usize| HExpr { kind: HExprKind::Local(f.params[i]), ty: [Ty::Str, Ty::Int, Ty::Int][i].clone() };
+            let stmts = w.direct(t, p(0), p(1), p(2), f.line);
+            return Some(HBlock { stmts, end_line: f.line });
+        }
         let value = if is(Known::Encode) || is(Known::EncodeFor) {
             w.encode(t, param)
         } else if is(Known::JsonText) {
@@ -418,6 +423,127 @@ impl Writer<'_> {
         }
     }
 
+    /// `read_value`'s body for `t` (std.json `decode`'s direct path): the
+    /// `T` at `at` in `s` and the offset after it, or `Miss` for the
+    /// general path to decide. A record gets its own single-pass reader;
+    /// arrays, optionals and scalars use std.json's generic readers; any
+    /// other type is parsed as a tree and read from it.
+    fn direct(&mut self, t: &Ty, s: HExpr, at: HExpr, depth: HExpr, line: usize) -> Vec<HStmt> {
+        let stmt = |kind| HStmt { kind, line };
+        let args = vec![s.clone(), at.clone(), depth.clone()];
+        let read = match t {
+            Ty::Int => self.helper(Known::ReadInt, args, vec![]),
+            Ty::Float => self.helper(Known::ReadFloat, args, vec![]),
+            Ty::Bool => self.helper(Known::ReadBool, args, vec![]),
+            Ty::Str => self.helper(Known::ReadStr, args, vec![]),
+            Ty::Array(x) if **x != Ty::Fixed(Fixed::Byte) => self.helper(Known::ReadArray, args, vec![(**x).clone()]),
+            Ty::Opt(x) => self.helper(Known::ReadOptional, args, vec![(**x).clone()]),
+            Ty::Record(r) if self.fields(r, 0).len() <= 62 => return self.direct_record(t, r, s, at, depth, line),
+            _ => self.helper(Known::ReadTree, args, vec![t.clone()]),
+        };
+        vec![stmt(HStmtKind::Return(Some(read)))]
+    }
+
+    /// A record read in one pass: each key compared in place with the
+    /// fields' keys, its value read by that field's reader, each field
+    /// seen at most once. An unknown key, a missing field or a failed
+    /// `check` is a `Miss`, so the general path reports it.
+    fn direct_record(&mut self, t: &Ty, r: &TyRef, s: HExpr, at: HExpr, depth: HExpr, line: usize) -> Vec<HStmt> {
+        let stmt = |kind| HStmt { kind, line };
+        let block = |stmts| HBlock { stmts, end_line: line };
+        let int_ty = Ty::Int;
+        let l = |id: LocalId, ty: &Ty| local(id, ty);
+        let shape = self.d.shapes.get(&r.id).cloned();
+        let fields = self.fields(r, 0);
+        let mut out = Vec::new();
+        let i = self.local_mut("i", &int_ty);
+        let open = self.helper(Known::ReadOpen, vec![s.clone(), at.clone(), depth.clone()], vec![]);
+        out.push(stmt(HStmtKind::Let { local: i, value: open }));
+        let seen = self.local_mut("seen", &int_ty);
+        out.push(stmt(HStmtKind::Let { local: seen, value: int(0) }));
+        // Each read field's value so far: `T?`, or the field's own type
+        // when it is optional already.
+        let slots: Vec<(Option<String>, Ty, Option<LocalId>)> = fields.iter().enumerate().map(|(k, (name, ft))| {
+            let key = match &shape {
+                Some(sh) => sh.keys[0][k].clone(),
+                None => Some(name.clone()),
+            };
+            let slot_ty = if matches!(ft, Ty::Opt(_)) { ft.clone() } else { Ty::Opt(Box::new(ft.clone())) };
+            (key, slot_ty, None)
+        }).collect();
+        let mut slots: Vec<(Option<String>, Ty, Option<LocalId>)> = slots;
+        for (k, slot) in slots.iter_mut().enumerate() {
+            if slot.0.is_some() {
+                let id = self.local_mut(&format!("f{k}"), &slot.1);
+                out.push(stmt(HStmtKind::Let { local: id, value: HExpr { kind: HExprKind::None, ty: slot.1.clone() } }));
+                slot.2 = Some(id);
+            }
+        }
+        // One member: its key, then the matching field's value.
+        let key_ty = Ty::Tuple(vec![int_ty.clone(), int_ty.clone(), int_ty.clone()]);
+        let key = self.local("key", &key_ty);
+        let mut body = vec![stmt(HStmtKind::Let { local: key, value: self.helper(Known::ReadKey, vec![s.clone(), l(i, &int_ty)], vec![]) })];
+        let part = |n: usize| field(&local(key, &key_ty), n, &Ty::Int);
+        let unknown = self.helper(Known::ReadMiss, vec![part(2)], vec![]);
+        let mut chain = vec![stmt(HStmtKind::Expr(unknown))];
+        for (k, (name, ft)) in fields.iter().enumerate().rev() {
+            let (Some(json_key), slot_ty, Some(slot)) = (&slots[k].0, &slots[k].1, slots[k].2) else { continue };
+            let _ = name;
+            let got_ty = Ty::Tuple(vec![ft.clone(), int_ty.clone()]);
+            let got = self.local(&format!("got{k}"), &got_ty);
+            let deeper = HExpr { kind: HExprKind::Arith(Arith::IntAdd, Box::new(depth.clone()), Box::new(int(1))), ty: Ty::Int };
+            let value = self.helper(Known::ReadValue, vec![s.clone(), part(2), deeper], vec![ft.clone()]);
+            let mark = self.helper(Known::ReadSeen, vec![l(seen, &int_ty), int(k)], vec![]);
+            let read = field(&local(got, &got_ty), 0, ft);
+            let stored = if matches!(ft, Ty::Opt(_)) { read } else { HExpr { kind: HExprKind::Some(Box::new(read)), ty: slot_ty.clone() } };
+            let then = vec![
+                stmt(HStmtKind::Assign { local: seen, value: mark }),
+                stmt(HStmtKind::Let { local: got, value }),
+                stmt(HStmtKind::Assign { local: slot, value: stored }),
+                stmt(HStmtKind::Assign { local: i, value: field(&local(got, &got_ty), 1, &Ty::Int) }),
+            ];
+            let cond = self.helper(Known::KeyIs, vec![s.clone(), part(0), part(1), text(json_key)], vec![]);
+            chain = vec![stmt(HStmtKind::If { cond, then: block(then), els: Some(block(chain)) })];
+        }
+        body.extend(chain);
+        let next_ty = Ty::Tuple(vec![Ty::Bool, int_ty.clone()]);
+        let next = self.local("next", &next_ty);
+        body.push(stmt(HStmtKind::Let { local: next, value: self.helper(Known::ReadNext, vec![s.clone(), l(i, &int_ty)], vec![]) }));
+        body.push(stmt(HStmtKind::Assign { local: i, value: field(&local(next, &next_ty), 1, &Ty::Int) }));
+        let more = field(&local(next, &next_ty), 0, &Ty::Bool);
+        body.push(stmt(HStmtKind::If { cond: HExpr { kind: HExprKind::Not(Box::new(more)), ty: Ty::Bool }, then: block(vec![stmt(HStmtKind::Break)]), els: None }));
+        let empty = self.helper(Known::ReadEmpty, vec![s.clone(), l(i, &int_ty)], vec![]);
+        let past = HExpr { kind: HExprKind::Arith(Arith::IntAdd, Box::new(l(i, &int_ty)), Box::new(int(1))), ty: Ty::Int };
+        out.push(stmt(HStmtKind::If {
+            cond: empty,
+            then: block(vec![stmt(HStmtKind::Assign { local: i, value: past })]),
+            els: Some(block(vec![stmt(HStmtKind::While { cond: HExpr { kind: HExprKind::Bool(true), ty: Ty::Bool }, body: block(body) })])),
+        }));
+        // The record: a field not sent is its default, none when optional,
+        // and otherwise the general path's error.
+        let mut values = Vec::new();
+        for (k, (_, ft)) in fields.iter().enumerate() {
+            let value = match slots[k].2 {
+                None => self.default(r, 0, k, ft).expect("a skipped field has a default"),
+                Some(slot) if matches!(ft, Ty::Opt(_)) => l(slot, ft),
+                Some(slot) => match self.default(r, 0, k, ft) {
+                    Some(d) => HExpr { kind: HExprKind::Catch { value: Box::new(l(slot, &slots[k].1)), bind: None, handler: Box::new(HHandler::Value(d)) }, ty: ft.clone() },
+                    None => self.helper(Known::ReadNeed, vec![l(slot, &slots[k].1), at.clone()], vec![ft.clone()]),
+                },
+            };
+            values.push((k, value));
+        }
+        let rec = self.local("record", t);
+        out.push(stmt(HStmtKind::Let { local: rec, value: HExpr { kind: HExprKind::Record { spread: None, fields: values }, ty: t.clone() } }));
+        let mut result = l(rec, t);
+        if let Some(check) = shape.as_ref().and_then(|sh| sh.check) {
+            let reason = HExpr { kind: HExprKind::Call(check, vec![l(rec, t)]), ty: Ty::Opt(Box::new(Ty::Str)) };
+            result = self.helper(Known::ReadChecked, vec![l(rec, t), reason, at.clone()], vec![t.clone()]);
+        }
+        out.push(stmt(HStmtKind::Return(Some(HExpr { kind: HExprKind::Tuple(vec![result, l(i, &int_ty)]), ty: Ty::Tuple(vec![t.clone(), int_ty]) }))));
+        out
+    }
+
     /// A part of type `t` read from `node`: its own copy of `from_node`.
     fn read(&mut self, t: &Ty, node: HExpr) -> HExpr {
         self.helper(Known::FromNode, vec![node], vec![t.clone()])
@@ -481,6 +607,11 @@ impl Writer<'_> {
     fn fields(&self, r: &TyRef, tag: usize) -> Vec<(String, Ty)> {
         let binding: Vec<Option<Ty>> = r.args.iter().cloned().map(Some).collect();
         self.d.types[r.id].variants[tag].fields.iter().map(|(n, t)| (n.clone(), subst(t, &binding))).collect()
+    }
+
+    fn local_mut(&mut self, name: &str, ty: &Ty) -> LocalId {
+        self.locals.push(Local { name: format!("json_{name}"), ty: ty.clone(), kind: LocalKind::Var, mutable: true, borrow: None });
+        self.locals.len() - 1
     }
 
     fn local(&mut self, name: &str, ty: &Ty) -> LocalId {

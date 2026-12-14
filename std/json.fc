@@ -53,7 +53,40 @@ fn json_keys_for[T: Data, V](value: T, viewer: V) -> [str] = builtin
 
 # The value of type `T` that `text` holds, `T` being where it goes:
 # `todo: Todo = json.decode(text)?`.
-export builtin fn decode[T: Decode](text: str) -> T fails JsonError = from_node(parse(text)?)?
+#
+# Two paths read it. The direct one reads the text once, straight into
+# `T`, with a reader the compiler writes for each type (`read_value`).
+# Whatever it doesn't handle yet, or finds wrong, it hands to the general
+# one, which parses a tree of the text and reads `T` from it, and is the
+# specification: it says what is accepted and gives every error. The
+# direct path accepts only text the general one accepts, with the same
+# value: it reads with the same grammar functions, refuses what it can't
+# check, and the general path reruns on anything it refuses.
+export builtin fn decode[T: Decode](text: str) -> T fails JsonError {
+    # A typed nothing, so `direct` knows its `T` from `decode`'s.
+    want: T? = none
+    if let v = direct(text, want) {
+        return v
+    }
+    from_node(parse(text)?)?
+}
+
+# `text` read by the direct path, or none to use the general one.
+fn direct[T: Decode](text: str, _want: T?) -> T? {
+    got: (T, int) = read_value(text, space(text, 0), 0) catch return none
+    if space(text, got.1) < text.byte_count() {
+        return none
+    }
+    got.0
+}
+
+# The direct path gives up: the general path decides what the text is.
+type Miss(at: int)
+
+# The `T` whose JSON starts at `at` (spaces already skipped) and the
+# offset after it, nested `depth` deep; written by the compiler for each
+# type, from the readers below.
+fn read_value[T: Decode](s: str, at: int, depth: int) -> (T, int) fails Miss = builtin
 
 # `decode(text, viewer: v)` calls this: the value, unless the object sets
 # a key whose `writable:` rule refuses `viewer`. A type with such rules
@@ -665,6 +698,188 @@ builtin fn map_json_for[T: Data, V](m: {str: T}, viewer: V) -> str fails JsonErr
 
 # The keys whose rules let the viewer see them.
 builtin fn shown_keys(keys: [(str, bool)]) -> [str] = keys.filter(it.1).map(it.0)
+
+# Pieces `read_value` is written with. Each refuses (`Miss`) whatever it
+# can't read exactly as the general path does; that path then decides.
+
+# Values nest at most 512 deep, as in `value`.
+fn deep(depth: int) -> bool = depth > 512
+
+builtin fn read_int(s: str, at: int, _depth: int) -> (int, int) fails Miss {
+    end = numeral(s, at)?
+    if let v = whole(s, at, end) {
+        return (v, end)
+    }
+    text = s[at..end]
+    if text.contains(".") or text.contains("e") or text.contains("E") {
+        fail Miss(at: at)
+    }
+    (text.to_int() catch fail Miss(at: at), end)
+}
+
+builtin fn read_float(s: str, at: int, _depth: int) -> (float, int) fails Miss {
+    end = numeral(s, at)?
+    if let v = whole(s, at, end) {
+        return (v.to_float(), end)
+    }
+    (s[at..end].to_float() catch fail Miss(at: at), end)
+}
+
+# The end of the number at `at`, by JSON's grammar.
+fn numeral(s: str, at: int) -> int fails Miss {
+    if at >= s.byte_count() {
+        fail Miss(at: at)
+    }
+    c = s.byte_at(at).to(int)
+    if c != 45 and (c < 48 or c > 57) {
+        fail Miss(at: at)
+    }
+    number(s, at) catch fail Miss(at: at)
+}
+
+builtin fn read_bool(s: str, at: int, _depth: int) -> (bool, int) fails Miss {
+    if s[at..].starts_with("true") {
+        return (true, at + 4)
+    }
+    if s[at..].starts_with("false") {
+        return (false, at + 5)
+    }
+    fail Miss(at: at)
+}
+
+builtin fn read_str(s: str, at: int, _depth: int) -> (str, int) fails Miss {
+    if at >= s.byte_count() or s.byte_at(at).to(int) != 34 {
+        fail Miss(at: at)
+    }
+    string(s, at) catch fail Miss(at: at)
+}
+
+builtin fn read_optional[T: Decode](s: str, at: int, depth: int) -> (T?, int) fails Miss {
+    if s[at..].starts_with("null") {
+        return (none, at + 4)
+    }
+    got: (T, int) = read_value(s, at, depth)?
+    (got.0, got.1)
+}
+
+builtin fn read_array[T: Decode](s: str, at: int, depth: int) -> ([T], int) fails Miss {
+    if deep(depth) or at >= s.byte_count() or s.byte_at(at).to(int) != 91 {
+        fail Miss(at: at)
+    }
+    mut out: [T] = []
+    mut i = space(s, at + 1)
+    if i < s.byte_count() and s.byte_at(i).to(int) == 93 {
+        return (out, i + 1)
+    }
+    while true {
+        got: (T, int) = read_value(s, i, depth + 1)?
+        out.push(got.0)
+        i = space(s, got.1)
+        if i < s.byte_count() and s.byte_at(i).to(int) == 44 {
+            i = space(s, i + 1)
+        } else if i < s.byte_count() and s.byte_at(i).to(int) == 93 {
+            return (out, i + 1)
+        } else {
+            fail Miss(at: i)
+        }
+    }
+    fail Miss(at: i)
+}
+
+# A type the direct path doesn't read yet: its value parsed as a tree and
+# read from it, as the general path would, and refused if that fails.
+builtin fn read_tree[T: Decode](s: str, at: int, depth: int) -> (T, int) fails Miss {
+    (n, end) = value(s, at, depth) catch fail Miss(at: at)
+    v: T = from_node(n) catch fail Miss(at: at)
+    (v, end)
+}
+
+# A record's `{`: the offset of what follows it.
+builtin fn read_open(s: str, at: int, depth: int) -> int fails Miss {
+    if deep(depth) or at >= s.byte_count() or s.byte_at(at).to(int) != 123 {
+        fail Miss(at: at)
+    }
+    space(s, at + 1)
+}
+
+# Whether the record closes at `i`, the offset after `{`.
+builtin fn read_empty(s: str, i: int) -> bool = i < s.byte_count() and s.byte_at(i).to(int) == 125
+
+# A member's key, read in place: where its text starts and ends, and the
+# offset of its value. A key with an escape is left to the general path.
+builtin fn read_key(s: str, i: int) -> (int, int, int) fails Miss {
+    if i >= s.byte_count() or s.byte_at(i).to(int) != 34 {
+        fail Miss(at: i)
+    }
+    mut j = i + 1
+    while j < s.byte_count() {
+        c = s.byte_at(j).to(int)
+        if c == 34 {
+            colon = space(s, j + 1)
+            if colon >= s.byte_count() or s.byte_at(colon).to(int) != 58 {
+                fail Miss(at: colon)
+            }
+            return (i + 1, j, space(s, colon + 1))
+        }
+        if c == 92 or c < 32 {
+            fail Miss(at: j)
+        }
+        j += 1
+    }
+    fail Miss(at: i)
+}
+
+# Whether `s[start..end]` is `key`, compared in place.
+builtin fn key_is(s: str, start: int, end: int, key: str) -> bool {
+    if end - start != key.byte_count() {
+        return false
+    }
+    for k in 0..key.byte_count() {
+        if s.byte_at(start + k) != key.byte_at(k) {
+            return false
+        }
+    }
+    true
+}
+
+# After a member's value: true and the next key's offset after `,`, or
+# false and the offset after `}`.
+builtin fn read_next(s: str, end: int) -> (bool, int) fails Miss {
+    i = space(s, end)
+    if i < s.byte_count() and s.byte_at(i).to(int) == 44 {
+        return (true, space(s, i + 1))
+    }
+    if i < s.byte_count() and s.byte_at(i).to(int) == 125 {
+        return (false, i + 1)
+    }
+    fail Miss(at: i)
+}
+
+# `seen` with field `k` marked; a key seen twice is the general path's to
+# report. Records of more than 62 fields aren't read directly.
+builtin fn read_seen(seen: int, k: int) -> int fails Miss {
+    bit = 1 << k
+    if seen & bit != 0 {
+        fail Miss(at: k)
+    }
+    seen | bit
+}
+
+# An unknown key, or one this path can't read: the general path decides.
+builtin fn read_miss(at: int) -> int fails Miss {
+    fail Miss(at: at)
+}
+
+# A field that was read, or the general path's missing-field error.
+builtin fn read_need[T](v: T?, at: int) -> T fails Miss = v catch fail Miss(at: at)
+
+# A record passing its `check`, or the general path's error.
+builtin fn read_checked[T](v: T, reason: str?, at: int) -> T fails Miss {
+    if let _why = reason {
+        fail Miss(at: at)
+    }
+    v
+}
 
 # Pieces `from_node` is written with.
 

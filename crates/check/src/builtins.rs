@@ -22,7 +22,8 @@ pub(crate) enum Known {
     RouteQueries, RouteQueryInt, RouteQueryFloat, RouteQueryBool, RouteQuery, Get, Post, Put, Patch,
     Delete, Query, Files, OpenApi, Serve, LogDebug, LogInfo, LogWarn, LogError,
     LogEnabled, LogSkip, Reveal, DecodeForm, DecodeFormFor, ReadForm, ReadFormFor, ActionRead,
-    ActionReadFor,
+    ActionReadFor, ReadValue, ReadInt, ReadFloat, ReadBool, ReadStr, ReadOptional, ReadArray, ReadTree,
+    ReadOpen, ReadEmpty, ReadKey, KeyIs, ReadNext, ReadSeen, ReadMiss, ReadNeed, ReadChecked,
 }
 
 /// A std type the compiler knows.
@@ -46,7 +47,7 @@ struct Entry(Known, &'static str, &'static str, usize, Implementation);
 
 use Implementation::{Compiler, Std};
 
-const FUNCTIONS: [Entry; 111] = [
+const FUNCTIONS: [Entry; 128] = [
     Entry(Known::Encode, "json", "encode", 1, Compiler),
     Entry(Known::EncodeFor, "json", "encode_for", 2, Compiler),
     Entry(Known::EncodeOnly, "json", "encode_only", 2, Compiler),
@@ -56,6 +57,23 @@ const FUNCTIONS: [Entry; 111] = [
     Entry(Known::JsonKeysFor, "json", "json_keys_for", 2, Compiler),
     Entry(Known::RefusedKeys, "json", "refused_keys", 2, Compiler),
     Entry(Known::FromNode, "json", "from_node", 1, Compiler),
+    Entry(Known::ReadValue, "json", "read_value", 3, Compiler),
+    Entry(Known::ReadInt, "json", "read_int", 3, Std),
+    Entry(Known::ReadFloat, "json", "read_float", 3, Std),
+    Entry(Known::ReadBool, "json", "read_bool", 3, Std),
+    Entry(Known::ReadStr, "json", "read_str", 3, Std),
+    Entry(Known::ReadOptional, "json", "read_optional", 3, Std),
+    Entry(Known::ReadArray, "json", "read_array", 3, Std),
+    Entry(Known::ReadTree, "json", "read_tree", 3, Std),
+    Entry(Known::ReadOpen, "json", "read_open", 3, Std),
+    Entry(Known::ReadEmpty, "json", "read_empty", 2, Std),
+    Entry(Known::ReadKey, "json", "read_key", 2, Std),
+    Entry(Known::KeyIs, "json", "key_is", 4, Std),
+    Entry(Known::ReadNext, "json", "read_next", 2, Std),
+    Entry(Known::ReadSeen, "json", "read_seen", 2, Std),
+    Entry(Known::ReadMiss, "json", "read_miss", 1, Std),
+    Entry(Known::ReadNeed, "json", "read_need", 2, Std),
+    Entry(Known::ReadChecked, "json", "read_checked", 3, Std),
     Entry(Known::Decode, "json", "decode", 1, Std),
     Entry(Known::DecodeFor, "json", "decode_for", 2, Std),
     Entry(Known::DecodeForm, "json", "decode_form", 1, Std),
