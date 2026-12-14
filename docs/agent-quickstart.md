@@ -624,6 +624,32 @@ These lower to the existing typed HIR and native ownership machinery. Legacy
 `!` and implicit error returns remain accepted only while SC1 source migration
 is in progress. Other SC1 syntax proposals are not implied by this checkpoint.
 
+A `catch` handler is one expression: a value, or a jump (`return …`,
+`continue`, `break`, `fail …`). `catch e => { … }` with statements is refused
+("a `catch` handler is one expression, not a block"). Call a function, or make
+the handler a `match` whose `{ … }` arms end with their value (ADR 0075):
+
+```fastc
+n = parse(t) catch e => match e {
+    Empty => 0
+    Bad(text) => {
+        print("bad input: {text}")
+        -1
+    }
+}
+```
+
+If that `match` gives no value it is refused ("this `match` gives no value, so
+it can't be the `catch` handler's value"). `continue`, `break` and `return` are
+not values: `2 => continue` is refused, while `2 => { continue }` (the jump on
+its own line inside the braces) skips to the next iteration from a value
+`match`.
+
+`fastc docs std.MODULE --json` lists every export with its full signature and,
+when the std source has one, the comment written above it as `doc` (for
+example, std.json's `encode` notes it fails only for a NaN or infinite float).
+`--signatures` is accepted for modules too and prints the same listing.
+
 ## Offline agent workflow
 
 Start with `fastc capabilities --json`, `fastc --help` and `fastc examples`.

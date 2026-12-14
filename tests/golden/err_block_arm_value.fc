@@ -1,0 +1,17 @@
+# A `catch` handler that is a `match` whose `{ … }` arm ends without a
+# value (ADR 0075) is refused with the `match`'s own message.
+type Missing = NotFound
+
+fn find(n: int) -> int fails Missing {
+    if n < 0 { fail NotFound }
+    n
+}
+
+fn main() {
+    w = find(-1) catch e => match e {
+        NotFound => {
+            print("missing")
+        }
+    }
+    print(w)
+}

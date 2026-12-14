@@ -750,3 +750,24 @@ f() catch {
         }
     }
 }
+%% expr
+f() catch e => {
+    print(e)
+    0
+}
+%% expr
+f() catch _ => {}
+%% expr
+f() catch _ => {"a": 1}
+%% expr
+match x {
+    2 => continue
+    _ => x
+}
+%% expr
+match x {
+    2 => {
+        continue
+    }
+    _ => x
+}

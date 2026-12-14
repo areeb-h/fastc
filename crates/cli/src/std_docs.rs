@@ -25,10 +25,34 @@ pub fn module_docs(module: &str) -> Option<String> {
                 (kind, text(t.span.start, t.span.end))
             }
         };
-        Some(format!("{{\"kind\":\"{kind}\",\"name\":{},\"signature\":{}}}", quote(&e.name), quote(&signature)))
+        let start = match e.kind {
+            DefinitionKind::Function => prog.fns.iter().find(|f| f.name == e.name)?.span.start,
+            DefinitionKind::Type => prog.types.iter().find(|t| t.name == e.name)?.span.start,
+        };
+        let doc = match doc_comment(src, start as usize) {
+            Some(d) => format!(",\"doc\":{}", quote(&d)),
+            None => String::new(),
+        };
+        Some(format!("{{\"kind\":\"{kind}\",\"name\":{},\"signature\":{}{doc}}}", quote(&e.name), quote(&signature)))
     }).collect();
     Some(format!("{{\"schema\":\"fastc.docs.module.v1\",\"status\":\"ok\",\"module\":{},\"stability\":\"experimental\",\"exports\":[{}]}}",
         quote(module), exports.join(",")))
+}
+
+/// The `#` comment lines directly above the declaration starting at
+/// `start`, joined into one paragraph; None when there are none.
+fn doc_comment(src: &str, start: usize) -> Option<String> {
+    let line_start = src[..start].rfind('\n').map_or(0, |i| i + 1);
+    let mut lines: Vec<&str> = Vec::new();
+    for line in src[..line_start].lines().rev() {
+        match line.trim().strip_prefix('#') {
+            Some(text) => lines.push(text.trim()),
+            None => break,
+        }
+    }
+    lines.reverse();
+    let doc = lines.join(" ").split_whitespace().collect::<Vec<_>>().join(" ");
+    (!doc.is_empty()).then_some(doc)
 }
 
 /// The std modules `fastc docs` can describe.
@@ -49,5 +73,13 @@ mod tests {
         assert!(!docs.contains("prepare") && !docs.contains("Stmt"), "private names leak: {docs}");
         assert_eq!(module_docs("std.nope"), None);
         assert_eq!(module_docs("sqlite"), None);
+    }
+
+    #[test]
+    fn exports_carry_the_comment_written_above_them() {
+        let docs = module_docs("std.json").unwrap();
+        assert!(docs.contains("for a type without a float it needs no `?`"), "{docs}");
+        // The module's header comment, separated by a blank line, is not an export's doc.
+        assert!(!docs.contains("ADR 0056"), "{docs}");
     }
 }
