@@ -335,6 +335,10 @@ struct Gen<'a> {
     /// Reads of the current statement that are moves, by their C text,
     /// until `take` consumes them.
     pending_moves: HashMap<String, LocalId>,
+    /// Arguments of a builtin or `extern` call already read, because a
+    /// later argument changes a `mut` variable: `expr` hands each back
+    /// once instead of reading it again.
+    read_early: Vec<(usize, V)>,
     string_match: bool,
     log_floor: i64,
     /// Per-emission summaries; never reused across different HIR programs.
@@ -401,6 +405,7 @@ impl<'a> Gen<'a> {
             proofs: Proofs::default(),
             moved: HashSet::new(),
             pending_moves: HashMap::new(),
+            read_early: Vec::new(),
             string_match: options.string_match,
             log_floor: options.log_floor,
             read_only_views: views.to_vec(),

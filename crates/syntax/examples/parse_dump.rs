@@ -1,0 +1,471 @@
+//! Self-hosting reference dump for the parser (ADR 0071, SH2a). Not a
+//! public command.
+//!
+//! `parse_dump --harvest FILE…` prints every expression, type and pattern
+//! the Rust parser finds in the files, as fragments: a line `%% kind`
+//! (`expr`, `type` or `pat`), then the fragment's source text. Fragments
+//! whose text holds a line starting with `%% ` are left out.
+//!
+//! `parse_dump FILE` parses each fragment of FILE on its own and prints,
+//! per fragment, `%% index kind`, one line with the tree as an
+//! S-expression (`ERR` when parsing failed, `UNSUPPORTED` for a `match`
+//! arm that is a block, which SH2a doesn't port yet), then one line per
+//! diagnostic, `(diag start end "message" "help")`, sorted by start.
+//! `compiler/parse_dump.fc` prints the same for the parser written in
+//! Fastc; `scripts/self-host-parser.sh` compares the two.
+//!
+//! A node is `(Kind start end fields… children…)`. Text is quoted, with
+//! `\ " newline tab return NUL` escaped as `\\ \" \n \t \r \0`. A float is
+//! its source text without `_`. A missing part is `-`.
+
+use fastc_syntax::ast::*;
+use fastc_syntax::parser::{parse_fragment, parse_module, Fragment};
+
+fn q(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            '\0' => out.push_str("\\0"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+struct Dump<'a> {
+    src: &'a str,
+    out: String,
+    unsupported: bool,
+}
+
+impl Dump<'_> {
+    fn open(&mut self, kind: &str, span: fastc_syntax::Span) {
+        self.out.push_str(&format!("({kind} {} {}", span.start, span.end));
+    }
+    fn word(&mut self, w: &str) {
+        self.out.push(' ');
+        self.out.push_str(w);
+    }
+    fn name(&mut self, n: &str, span: fastc_syntax::Span) {
+        self.out.push_str(&format!(" ({} {} {})", q(n), span.start, span.end));
+    }
+    fn close(&mut self) {
+        self.out.push(')');
+    }
+
+    fn ty(&mut self, t: &TypeExpr) {
+        match t {
+            TypeExpr::Name(n, s) => { self.open("TName", *s); self.word(&q(n)); }
+            TypeExpr::Applied(n, args, s) => {
+                self.open("TApplied", *s);
+                self.word(&q(n));
+                for a in args { self.out.push(' '); self.ty(a); }
+            }
+            TypeExpr::Array(t, s) => { self.open("TArray", *s); self.out.push(' '); self.ty(t); }
+            TypeExpr::Opt(t, s) => { self.open("TOpt", *s); self.out.push(' '); self.ty(t); }
+            TypeExpr::Tuple(items, s) => { self.open("TTuple", *s); for t in items { self.out.push(' '); self.ty(t); } }
+            TypeExpr::Map(k, v, s) => { self.open("TMap", *s); self.out.push(' '); self.ty(k); self.out.push(' '); self.ty(v); }
+            TypeExpr::Fn(params, ret, errs, s) => {
+                self.open("TFn", *s);
+                self.out.push_str(" (");
+                for (i, p) in params.iter().enumerate() { if i > 0 { self.out.push(' '); } self.ty(p); }
+                self.out.push_str(") ");
+                match ret { Some(r) => self.ty(r), None => self.out.push('-') }
+                self.out.push_str(" (");
+                for (i, e) in errs.iter().enumerate() { if i > 0 { self.out.push(' '); } self.ty(e); }
+                self.out.push(')');
+            }
+            TypeExpr::Union(items, s) => { self.open("TUnion", *s); for t in items { self.out.push(' '); self.ty(t); } }
+        }
+        self.close();
+    }
+
+    fn pat(&mut self, p: &Pat) {
+        let s = p.span;
+        match &p.kind {
+            PatKind::Wild => self.open("PWild", s),
+            PatKind::None => self.open("PNone", s),
+            PatKind::Bind(n) => { self.open("PBind", s); self.word(&q(n)); }
+            PatKind::Int(v) => { self.open("PInt", s); self.word(&v.to_string()); }
+            PatKind::Bool(b) => { self.open("PBool", s); self.word(&b.to_string()); }
+            PatKind::Str(t) => { self.open("PStr", s); self.word(&q(t)); }
+            PatKind::Range { lo, hi, inclusive } => { self.open("PRange", s); self.word(&format!("{lo} {hi} {inclusive}")); }
+            PatKind::Variant { name, fields } => {
+                self.open("PVariant", s);
+                self.word(&q(name));
+                for f in fields {
+                    self.out.push_str(&format!(" (F {} {} {} ", q(&f.name), f.span.start, f.span.end));
+                    match &f.pat { Some(p) => self.pat(p), None => self.out.push('-') }
+                    self.out.push(')');
+                }
+            }
+            PatKind::Or(alts) => { self.open("POr", s); for a in alts { self.out.push(' '); self.pat(a); } }
+            PatKind::Tuple(items) => { self.open("PTuple", s); for a in items { self.out.push(' '); self.pat(a); } }
+        }
+        self.close();
+    }
+
+    fn opt_expr(&mut self, e: Option<&Expr>) {
+        self.out.push(' ');
+        match e { Some(e) => self.expr(e), None => self.out.push('-') }
+    }
+
+    fn expr(&mut self, e: &Expr) {
+        let s = e.span;
+        match &e.kind {
+            ExprKind::Int(v) => { self.open("Int", s); self.word(&v.to_string()); }
+            ExprKind::Float(_) => {
+                self.open("Float", s);
+                let text = self.src[s.start as usize..s.end as usize].replace('_', "");
+                self.word(&text);
+            }
+            ExprKind::Bool(b) => { self.open("Bool", s); self.word(&b.to_string()); }
+            ExprKind::Str(parts) => {
+                self.open("Str", s);
+                for p in parts {
+                    match p {
+                        StrPart::Lit(t) => self.out.push_str(&format!(" (Lit {})", q(t))),
+                        StrPart::Hole(x, spec) => {
+                            self.out.push_str(" (Hole ");
+                            self.expr(x);
+                            match spec {
+                                None => self.out.push_str(" -"),
+                                Some(f) => self.out.push_str(&format!(" (Spec {} {} {})",
+                                    f.align.map_or("-".to_string(), |c| c.to_string()),
+                                    f.width.map_or("-".to_string(), |w| w.to_string()),
+                                    f.prec.map_or("-".to_string(), |p| p.to_string()))),
+                            }
+                            self.out.push(')');
+                        }
+                    }
+                }
+            }
+            ExprKind::Name(n) => { self.open("Name", s); self.word(&q(n)); }
+            ExprKind::Array(items) => { self.open("Array", s); for x in items { self.out.push(' '); self.expr(x); } }
+            ExprKind::Map(entries) => {
+                self.open("Map", s);
+                for (k, v) in entries { self.out.push_str(" (Entry "); self.expr(k); self.out.push(' '); self.expr(v); self.out.push(')'); }
+            }
+            ExprKind::Tuple(items) => { self.open("Tuple", s); for x in items { self.out.push(' '); self.expr(x); } }
+            ExprKind::Lambda { params, body } => {
+                self.open("Lambda", s);
+                self.out.push_str(" (Params");
+                for (n, sp) in params { self.name(n, *sp); }
+                self.out.push_str(") ");
+                self.expr(body);
+            }
+            ExprKind::Unary(op, x) => { self.open("Unary", s); self.word(&format!("{op:?}")); self.out.push(' '); self.expr(x); }
+            ExprKind::Binary(op, a, b) => {
+                self.open("Binary", s);
+                self.word(&format!("{op:?}"));
+                self.out.push(' ');
+                self.expr(a);
+                self.out.push(' ');
+                self.expr(b);
+            }
+            ExprKind::Range { start, end, inclusive } => {
+                self.open("Range", s);
+                self.word(&inclusive.to_string());
+                self.out.push(' ');
+                self.expr(start);
+                self.out.push(' ');
+                self.expr(end);
+            }
+            ExprKind::Call { name, name_span, args } => {
+                self.open("Call", s);
+                self.name(name, *name_span);
+                for a in args {
+                    self.out.push_str(" (Arg ");
+                    match &a.label { Some((l, sp)) => self.out.push_str(&format!("({} {} {})", q(l), sp.start, sp.end)), None => self.out.push('-') }
+                    self.word(&a.spread.to_string());
+                    self.out.push(' ');
+                    self.expr(&a.value);
+                    self.out.push(')');
+                }
+            }
+            ExprKind::Method { recv, name, name_span, args, named } => {
+                self.open("Method", s);
+                self.name(name, *name_span);
+                self.out.push(' ');
+                self.expr(recv);
+                self.out.push_str(" (Args");
+                for a in args { self.out.push(' '); self.expr(a); }
+                self.out.push_str(") (Named");
+                for (l, sp, v) in named.iter() {
+                    self.out.push_str(&format!(" ({} {} {} ", q(l), sp.start, sp.end));
+                    self.expr(v);
+                    self.out.push(')');
+                }
+                self.out.push(')');
+            }
+            ExprKind::Index(a, b) => { self.open("Index", s); self.out.push(' '); self.expr(a); self.out.push(' '); self.expr(b); }
+            ExprKind::Slice { base, start, end } => {
+                self.open("Slice", s);
+                self.out.push(' ');
+                self.expr(base);
+                self.opt_expr(start.as_deref());
+                self.opt_expr(end.as_deref());
+            }
+            ExprKind::Field { base, name, name_span } => {
+                self.open("Field", s);
+                self.name(name, *name_span);
+                self.out.push(' ');
+                self.expr(base);
+            }
+            ExprKind::With { base, fields } => {
+                self.open("With", s);
+                self.out.push(' ');
+                self.expr(base);
+                for (n, sp, v) in fields {
+                    self.out.push_str(&format!(" ({} {} {} ", q(n), sp.start, sp.end));
+                    self.expr(v);
+                    self.out.push(')');
+                }
+            }
+            ExprKind::IfElse(c, a, b) => {
+                self.open("IfElse", s);
+                for x in [c, a, b] { self.out.push(' '); self.expr(x); }
+            }
+            ExprKind::Match { scrut, arms } => {
+                self.open("Match", s);
+                self.out.push(' ');
+                self.expr(scrut);
+                for a in arms {
+                    self.out.push_str(&format!(" (Arm {} {} ", a.span.start, a.span.end));
+                    self.pat(&a.pat);
+                    self.opt_expr(a.guard.as_ref());
+                    self.out.push(' ');
+                    match &a.body {
+                        ArmBody::Expr(x) => self.expr(x),
+                        ArmBody::Block(_) => { self.unsupported = true; self.out.push_str("(Block)"); }
+                    }
+                    self.out.push(')');
+                }
+            }
+            ExprKind::None => self.open("None", s),
+            ExprKind::Try(x) => { self.open("Try", s); self.out.push(' '); self.expr(x); }
+            ExprKind::Catch { value, bind, handler } => {
+                self.open("Catch", s);
+                self.out.push(' ');
+                self.expr(value);
+                match bind { Some((n, sp)) => self.name(n, *sp), None => self.out.push_str(" -") }
+                self.out.push(' ');
+                match handler.as_ref() {
+                    Handler::Value(x) => self.expr(x),
+                    Handler::Jump(stmt) => self.jump(stmt),
+                }
+            }
+            ExprKind::Error => self.open("Error", s),
+        }
+        self.close();
+    }
+
+    /// The statements a `catch` may jump with.
+    fn jump(&mut self, st: &Stmt) {
+        match &st.kind {
+            StmtKind::Return(x) => { self.open("Return", st.span); self.opt_expr(x.as_ref()); }
+            StmtKind::Fail(x) => { self.open("Fail", st.span); self.out.push(' '); self.expr(x); }
+            StmtKind::Break => self.open("Break", st.span),
+            StmtKind::Continue => self.open("Continue", st.span),
+            _ => { self.unsupported = true; self.open("Stmt", st.span); }
+        }
+        self.close();
+    }
+}
+
+/// Every expression, type and pattern of a parsed file, as source spans.
+struct Harvest<'a> {
+    src: &'a str,
+    out: String,
+}
+
+impl Harvest<'_> {
+    fn put(&mut self, kind: &str, span: fastc_syntax::Span) {
+        let text = &self.src[span.start as usize..span.end as usize];
+        if text.is_empty() || text.contains("\n%% ") || text.starts_with("%% ") {
+            return;
+        }
+        self.out.push_str(&format!("%% {kind}\n{text}\n"));
+    }
+    fn ty(&mut self, t: &TypeExpr) { self.put("type", t.span()); }
+    fn params(&mut self, ps: &[Param]) { for p in ps { self.ty(&p.ty); } }
+    fn expr(&mut self, e: &Expr) {
+        self.put("expr", e.span);
+        self.inner_blocks(e);
+    }
+    /// Statements inside a `match` arm's block, found anywhere in `e`.
+    fn inner_blocks(&mut self, e: &Expr) {
+        match &e.kind {
+            ExprKind::Match { scrut, arms } => {
+                self.inner_blocks(scrut);
+                for a in arms {
+                    match &a.body {
+                        ArmBody::Block(b) => self.block(b),
+                        ArmBody::Expr(x) => self.inner_blocks(x),
+                    }
+                }
+            }
+            ExprKind::Array(xs) | ExprKind::Tuple(xs) => for x in xs { self.inner_blocks(x) },
+            ExprKind::Call { args, .. } => for a in args { self.inner_blocks(&a.value) },
+            ExprKind::Method { recv, args, .. } => { self.inner_blocks(recv); for a in args { self.inner_blocks(a) } }
+            ExprKind::Lambda { body, .. } | ExprKind::Unary(_, body) | ExprKind::Try(body) => self.inner_blocks(body),
+            ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => { self.inner_blocks(a); self.inner_blocks(b) }
+            ExprKind::Catch { value, .. } => self.inner_blocks(value),
+            _ => {}
+        }
+    }
+    fn block(&mut self, b: &Block) { for s in &b.stmts { self.stmt(s); } }
+    fn stmt(&mut self, s: &Stmt) {
+        match &s.kind {
+            StmtKind::Set { value, .. } => self.expr(value),
+            StmtKind::Let { ty, value, .. } => { if let Some(t) = ty { self.ty(t); } self.expr(value); }
+            StmtKind::Assign { target, value, .. } => { self.expr(target); self.expr(value); }
+            StmtKind::Expr(e) | StmtKind::Fail(e) => self.expr(e),
+            StmtKind::Return(e) => if let Some(e) = e { self.expr(e) },
+            StmtKind::If { cond, then, els } => {
+                self.expr(cond);
+                self.block(then);
+                match els.as_deref() {
+                    Some(Else::If(s)) => self.stmt(s),
+                    Some(Else::Block(b)) => self.block(b),
+                    None => {}
+                }
+            }
+            StmtKind::While { cond, body } => { self.expr(cond); self.block(body); }
+            StmtKind::For { pat, iter, body } => { self.put("pat", pat.span); self.expr(iter); self.block(body); }
+            StmtKind::Destructure { value, .. } => self.expr(value),
+            StmtKind::IfLet { value, then, els, .. } => {
+                self.expr(value);
+                self.block(then);
+                if let Some(b) = els { self.block(b); }
+            }
+            StmtKind::Region { body, .. } => self.block(body),
+            StmtKind::Break | StmtKind::Continue => {}
+        }
+    }
+    fn program(&mut self, p: &Program) {
+        for f in &p.fns {
+            // Default parameters' hidden functions repeat their expressions.
+            if fastc_syntax::defaults::is_default_function(&f.name) { continue; }
+            self.params(&f.params);
+            if let Some(t) = &f.ret { self.ty(t); }
+            if let Some(fails) = &f.fails { for t in &fails.errs { self.ty(t); } }
+            match &f.body {
+                FnBody::Block(b) => self.block(b),
+                FnBody::Expr(e) => self.expr(e),
+                FnBody::Builtin(_) => {}
+            }
+        }
+        for t in &p.types {
+            match &t.body {
+                TypeBody::Record(fields) => self.params(fields),
+                TypeBody::Sum(variants) => for v in variants { self.params(&v.fields) },
+                TypeBody::Interface(fns) => for f in fns {
+                    self.params(&f.params);
+                    if let Some(t) = &f.ret { self.ty(t); }
+                },
+            }
+        }
+        for t in &p.tests { self.block(&t.body); }
+    }
+}
+
+/// The fragments of a fragment file: (kind, text).
+/// Counts heap allocations for `--bench`, to compare with the Fastc
+/// side's FC_RESOURCE_METRICS counters.
+struct Counting;
+static ALLOCATIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static LIVE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static PEAK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+unsafe impl std::alloc::GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: std::alloc::Layout) -> *mut u8 {
+        use std::sync::atomic::Ordering::Relaxed;
+        ALLOCATIONS.fetch_add(1, Relaxed);
+        let live = LIVE.fetch_add(l.size() as u64, Relaxed) + l.size() as u64;
+        PEAK.fetch_max(live, Relaxed);
+        unsafe { std::alloc::System.alloc(l) }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: std::alloc::Layout) {
+        LIVE.fetch_sub(l.size() as u64, std::sync::atomic::Ordering::Relaxed);
+        unsafe { std::alloc::System.dealloc(p, l) }
+    }
+}
+#[global_allocator]
+static GLOBAL: Counting = Counting;
+
+fn fragments(file: &str) -> Vec<(&str, &str)> {
+    let Some(body) = file.strip_prefix("%% ") else { return Vec::new() };
+    let chunks: Vec<&str> = body.split("\n%% ").collect();
+    let last = chunks.len() - 1;
+    chunks.into_iter().enumerate().map(|(i, chunk)| {
+        let (kind, text) = chunk.split_once('\n').unwrap_or((chunk, ""));
+        let text = if i == last { text.strip_suffix('\n').unwrap_or(text) } else { text };
+        (kind, text)
+    }).collect()
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--harvest") {
+        let mut out = String::new();
+        for path in &args[1..] {
+            let Ok(src) = std::fs::read_to_string(path) else { continue };
+            let (prog, _, diags) = parse_module(&src);
+            if !diags.is_empty() { continue; }
+            let mut h = Harvest { src: &src, out: String::new() };
+            h.program(&prog);
+            out.push_str(&h.out);
+        }
+        print!("{out}");
+        return;
+    }
+    if args.first().map(String::as_str) == Some("--bench") {
+        // Parsing alone, as compiler/parse_bench.fc does: every fragment of
+        // FILE, N passes, no dump; prints the fragments that parsed.
+        let passes: usize = args.get(1).and_then(|n| n.parse().ok()).expect("usage: parse_dump --bench N FILE");
+        let file = std::fs::read_to_string(&args[2]).expect("fragments must be UTF-8");
+        let frags = fragments(&file);
+        let mut parsed = 0usize;
+        for _ in 0..passes {
+            for (kind, text) in &frags {
+                parsed += usize::from(parse_fragment(text, kind).0.is_some());
+            }
+        }
+        println!("{parsed}");
+        use std::sync::atomic::Ordering::Relaxed;
+        eprintln!("rust_resources {{\"allocations\":{},\"peak_live_bytes\":{}}}", ALLOCATIONS.load(Relaxed), PEAK.load(Relaxed));
+        return;
+    }
+    let path = args.first().expect("usage: parse_dump FILE | --harvest FILE… | --bench N FILE");
+    let file = std::fs::read_to_string(path).expect("fragments must be UTF-8");
+    let mut out = String::new();
+    for (i, (kind, text)) in fragments(&file).into_iter().enumerate() {
+        out.push_str(&format!("%% {i} {kind}\n"));
+        let (parsed, diags) = parse_fragment(text, kind);
+        let mut d = Dump { src: text, out: String::new(), unsupported: false };
+        match &parsed {
+            None => d.out.push_str("ERR"),
+            Some(Fragment::Expr(e)) => d.expr(e),
+            Some(Fragment::Type(t)) => d.ty(t),
+            Some(Fragment::Pat(p)) => d.pat(p),
+        }
+        if d.unsupported {
+            // A block arm: SH2b's work; its diagnostics are not compared yet.
+            out.push_str("UNSUPPORTED\n");
+            continue;
+        }
+        out.push_str(&d.out);
+        out.push('\n');
+        for g in &diags {
+            out.push_str(&format!("(diag {} {} {} {})\n", g.span.start, g.span.end, q(&g.message), q(g.help.as_deref().unwrap_or(""))));
+        }
+    }
+    print!("{out}");
+}

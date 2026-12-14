@@ -4,6 +4,9 @@ use super::*;
 
 impl Gen<'_> {
     pub(crate) fn expr(&mut self, e: &HExpr) -> V {
+        if let Some(i) = self.read_early.iter().position(|(p, _)| *p == e as *const HExpr as usize) {
+            return self.read_early.remove(i).1;
+        }
         if self.proofs.chains.contains(&(e as *const HExpr as usize)) {
             return self.fused_chain(e);
         }
@@ -77,7 +80,7 @@ impl Gen<'_> {
                 V::plain(format!("(!({}))", v.c))
             }
             HExprKind::Arith(op, a, b) => {
-                let x = self.expr(a);
+                let x = self.operand(a, b);
                 let y = self.expr(b);
                 if matches!(op, Arith::IntAdd | Arith::IntSub | Arith::IntMul) && self.int_bound(e).is_some() {
                     let symbol = match op {
@@ -101,7 +104,7 @@ impl Gen<'_> {
                 V::plain(arith(*op, &a.ty, &b.ty, &x.c, &y.c))
             }
             HExprKind::Cmp(op, a, b) => {
-                let x = self.expr(a);
+                let x = self.operand(a, b);
                 let y = self.expr(b);
                 if a.ty == Ty::Float && self.float_bound(a).is_some() && self.float_bound(b).is_some() {
                     // Neither side can be NaN: C's plain comparison, as for ints.
@@ -155,7 +158,11 @@ impl Gen<'_> {
                 let by_ref: Vec<usize> = fastc_check::hir::mut_args(self.prog, *idx, args).map(|(i, _)| i).collect();
                 let vals: Vec<V> = args.iter().enumerate().map(|(i, a)| match (&a.kind, by_ref.contains(&i)) {
                     (HExprKind::Local(id), true) => V::plain(format!("&{}", self.names[*id])),
-                    _ => self.expr(a),
+                    _ => {
+                        let v = self.expr(a);
+                        let later = &args[i + 1..];
+                        if later.iter().any(|l| self.changes_state(l)) { self.snapshot(v, a) } else { v }
+                    }
                 }).collect();
                 let call = format!("{name}({})", vals.iter().map(|v| v.c.as_str()).collect::<Vec<_>>().join(", "));
                 if e.ty == Ty::Unit {
@@ -165,9 +172,19 @@ impl Gen<'_> {
                     self.materialize(&e.ty, call, true)
                 }
             }
-            HExprKind::ExternCall(idx, args) => self.extern_call(*idx, args, &e.ty),
+            HExprKind::ExternCall(idx, args) => {
+                let mark = self.read_in_order(args);
+                let v = self.extern_call(*idx, args, &e.ty);
+                self.read_early.truncate(mark);
+                v
+            }
             HExprKind::Builtin(Builtin::Enumerate, args) => self.enumerate(&args[0], &e.ty),
-            HExprKind::Builtin(b, args) => self.builtin(*b, args, &e.ty),
+            HExprKind::Builtin(b, args) => {
+                let mark = self.read_in_order(args);
+                let v = self.builtin(*b, args, &e.ty);
+                self.read_early.truncate(mark);
+                v
+            }
             HExprKind::Inline { binds, body } => self.inline(binds, body),
             HExprKind::Each { op, arr, init, lambda } => {
                 let v = self.each(*op, arr, init.as_deref(), lambda, &e.ty);
@@ -337,6 +354,58 @@ impl Gen<'_> {
             self.line(format!("fastc_log_field({}, {}, {d}, {f});", i32::from(i == 0), c_str(key)));
         }
         self.line("fastc_log_end();");
+    }
+
+    /// Operand `a`, evaluated now when `later`, evaluated after it, may
+    /// change a variable through a `mut` parameter (ADR 0072): operands
+    /// are evaluated left to right, and a plain read left in the C
+    /// expression would see the change.
+    fn operand(&mut self, a: &HExpr, later: &HExpr) -> V {
+        let v = self.expr(a);
+        if self.changes_state(later) { self.snapshot(v, a) } else { v }
+    }
+
+    /// Reads, left to right, each argument before the last one that
+    /// changes a `mut` variable, so the builtin or `extern` call, whatever
+    /// order it evaluates its arguments in, sees their values from before
+    /// the change (`p.text.byte_at(advance(p))`). Returns where this call's
+    /// entries start: the caller drops any the call didn't read, which
+    /// are owned temporaries freed with the statement.
+    fn read_in_order(&mut self, args: &[HExpr]) -> usize {
+        let mark = self.read_early.len();
+        let Some(last) = args.iter().rposition(|a| self.changes_state(a)) else { return mark };
+        for a in &args[..last] {
+            if matches!(a.kind, HExprKind::Int(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_)) {
+                continue;
+            }
+            let v = self.expr(a);
+            let v = self.snapshot(v, a);
+            self.read_early.push((a as *const HExpr as usize, v));
+        }
+        mark
+    }
+
+    /// Whether evaluating `e` calls a function with a `mut` argument.
+    pub(crate) fn changes_state(&self, e: &HExpr) -> bool {
+        let mut found = false;
+        fastc_check::visit::by_ref::walk_expr(e, &mut |n| {
+            if let fastc_check::visit::by_ref::Node::Expr(HExpr { kind: HExprKind::Call(g, args), .. }) = n {
+                found |= fastc_check::hir::mut_args(self.prog, *g, args).next().is_some();
+            }
+        });
+        found
+    }
+
+    /// `v`, the value of `a`, held in a temporary now: a literal or an
+    /// owned temporary already is one; anything else is copied (retained
+    /// when it needs freeing).
+    fn snapshot(&mut self, v: V, a: &HExpr) -> V {
+        if v.owned || matches!(a.kind, HExprKind::Int(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_)) {
+            return v;
+        }
+        let owned = a.ty.needs_drop();
+        let c = self.take(v, &a.ty);
+        self.materialize(&a.ty, c, owned)
     }
 
     pub(crate) fn builtin(&mut self, b: Builtin, args: &[HExpr], ty: &Ty) -> V {

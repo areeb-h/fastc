@@ -1,8 +1,9 @@
 # ADR 0071: SH2, the parser in Fastc
 
 - **Status:** Proposed 2026-12-14. The prerequisite it found, `mut`
-  parameters, is accepted and implemented as ADR 0072; the parser itself
-  is not started.
+  parameters, is accepted and implemented as ADR 0072. SH2a (types,
+  patterns, expressions) is implemented and at parity (section 7);
+  SH2b and SH2c are not started.
 - **Date:** 2026-12-14
 - **Builds on:** ADR 0070 (self-hosting slices and what accepts one; SH1,
   the lexer), ADR 0072 (`mut` parameters), ADR 0067 (the ownership facts
@@ -105,6 +106,69 @@ token. The second version gives each token a kind `K`, a sum type
 without fields, and spans instead of strings; the dump prints the
 names through `kind_name`, and parity held (350 files). It also made
 the lexer faster than the Rust one at lexing alone (ADR 0070, section 3).
+
+### 7. SH2a, implemented (2026-12-14)
+
+`compiler/syntax/parser.fc` ports `type_or_union`, `pattern` and the
+expression parser with every message, help line and budget (nesting 64,
+chains, postfix). Until SH2b and SH2c exist there are no whole files to
+parse, so parity is checked per **fragment**, not per file as section 4
+planned: `parse_dump --harvest` extracts the source of every expression,
+type and pattern in the repository's Fastc files, and
+`tests/self-host/parser/errors.frag` adds 110 hand-written edge and
+malformed ones. Both parsers print each fragment's tree as an
+S-expression with spans, then its diagnostics
+(`crates/syntax/examples/parse_dump.rs`, `compiler/parse_dump.fc`); the
+hidden `fastc_syntax::parse_fragment` is the Rust entry point. A `match`
+with a block arm needs statements (SH2b): both sides print
+`UNSUPPORTED` and skip its diagnostics.
+
+`scripts/self-host-parser.sh` runs the comparison as the gate's
+"Self-hosted parser" stage. On 2026-12-14: 11,635 fragments, 90
+diagnostics, 21 block-arm matches left to SH2b, identical output.
+Changing `..=` to read as `..` in the Fastc parser fails both fragment
+files (checked by hand, then reverted).
+
+Measured on that harvest (11,525 fragments, 325 KB), lexing and parsing
+each fragment 20 times in one process, best of 5 in each of three runs,
+4 cores, informal:
+
+| | Rust | Fastc |
+|---|---|---|
+| time | 302–335 ms | 210–226 ms |
+| allocations | 4,340,604 (resizes included) | 3,116,292, plus 486,976 resizes |
+| peak live heap | 1.0 MB | 2.6 MB |
+
+Fastc is faster and allocates less; its peak heap is higher, a target
+section 5 set and SH2a misses. Its driver keeps every fragment's text
+as a separate string, where Rust's slices borrow the file. With the dump
+included and process start counted, the two are about even (35 ms each
+in the last run; Rust was ahead, 26 against 42 ms, before the change
+below): the Fastc dump builds strings piece by piece.
+
+Two compiler problems found on the way are fixed for every program:
+
+- **`==` on a sum type without fields** called the runtime's generic
+  `fc_val_eq`, 16% of the parser's instructions. The C emitter now
+  compares tags; parse time fell from 266 to about 210 ms.
+- **Evaluation order with `mut` arguments.** The emitter hoisted calls
+  into temporaries but left plain reads inline, so in
+  `pair(ys.count(), grow(ys))` the `grow` ran first. Arguments, and both
+  sides of arithmetic and comparisons, are now read in order when a later
+  one changes a `mut` variable, as are a builtin method's receiver and an
+  `extern` call's arguments (`tests/golden/mut_params_order.fc`).
+
+ADR 0072's exclusivity rule refused `push(p, expr(src, p)?)`, the
+parser's commonest call. It was amended: an argument that reads the
+variable into a scalar shares nothing.
+
+Not used, considered: vector pipelines (ADRs 0018–0028) work on arrays
+of numbers, and a parser's work is branching on one token at a time;
+the lexer is where bytes are scanned. Regions (O5) or `std.memory`
+blocks (O6) could free a fragment's arrays at once, but each array would
+still be allocated and freed; malloc, free and realloc together take
+about a third of the instructions. Reusing one arena across fragments
+is the next measurement.
 
 ## Not decided here
 

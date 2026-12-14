@@ -38,7 +38,8 @@ The experimental `std.memory` blocks (O6) are allocated and freed by
 the program; the checker refuses any path that leaks one, uses it after
 it is freed or handed on, or frees it twice.
 `compiler/` holds self-hosting research (ADR 0070): Fastc ports of compiler
-components, checked against the Rust ones by `scripts/self-host-lexer.sh`.
+components, checked against the Rust ones by `scripts/self-host-lexer.sh`
+and `scripts/self-host-parser.sh`.
 The Rust compiler in `crates/` is authoritative; a change to a ported Rust
 component's output must change its Fastc port in the same batch.
 Keep dependencies offline unless fetching is authorized. Inspect examples

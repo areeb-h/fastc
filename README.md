@@ -29,8 +29,9 @@ fn fib(n: int) -> int = if n < 2 then n else fib(n - 1) + fib(n - 2)
 Status: **milestone 1** of [the design](docs/design.md). The compiler is
 written in Rust (`crates/`). The C runtime it links against is in `runtime/`.
 Self-hosting is research ([ADR 0070](docs/adr/0070-self-hosting.md)): `compiler/`
-holds a lexer written in Fastc that the gate checks against the Rust one; the
-shipped compiler doesn't use it.
+holds a lexer and the expression, type and pattern part of a parser written in
+Fastc, which the gate checks against the Rust ones; the shipped compiler doesn't
+use them.
 
 ## Install locally
 

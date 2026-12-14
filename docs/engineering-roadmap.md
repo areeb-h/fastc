@@ -23,7 +23,7 @@ secure resource handling and compact agent-readable contracts.
 | M6 Applications | HTTP prototypes | Real HTTP and database application, explicit resource lifetimes |
 | M7 Concurrency | Managed continuation research validated; production integration pending | Bounded tasks, cancellation, cleanup and race tests |
 | M8 Agent-native semantic engine | Buffer validation passed; SE0–SE8 pending | [Semantic engine acceptance plan](agent-native-semantic-engine.md): LSP, revision-bound queries, verified edits, measured resource/task cost |
-| M9 Self-hosting | Research; [ADR 0070](adr/0070-self-hosting.md) slices SH0–SH10 proposed, SH1 lexer at exact parity (350 files, gate stage), lexing faster than the Rust lexer since its rewrite on ADR 0072 `mut` parameters (informal), replaces nothing; SH2 parser designed in [ADR 0071](adr/0071-self-hosted-parser.md) (proposed) | Independent parity, reproducible bootstrap; retain Rust where superior |
+| M9 Self-hosting | Research; [ADR 0070](adr/0070-self-hosting.md) slices SH0–SH10 proposed, SH1 lexer at exact parity (362 files, gate stage), lexing faster than the Rust lexer since its rewrite on ADR 0072 `mut` parameters (informal), replaces nothing; SH2 parser designed in [ADR 0071](adr/0071-self-hosted-parser.md) (proposed), SH2a expressions, types and patterns at parity (11,635 fragments, gate stage), parsing faster than Rust (informal) | Independent parity, reproducible bootstrap; retain Rust where superior |
 
 ```mermaid
 flowchart TD

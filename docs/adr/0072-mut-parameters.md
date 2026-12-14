@@ -83,9 +83,18 @@ add(p, 7)
 2. **Values stay values.** Only the variable passed changes. A copy
    taken before the call keeps what it had: the shared storage is
    copied when it is changed, as for any `mut` variable.
-3. **Exclusive.** The variable may not appear in any other argument of
-   the same call (`both(xs, xs)` is refused), so the callee never sees
-   one value through two names.
+3. **Exclusive.** No other argument of the same call may hold a value
+   that shares storage with the variable (`both(xs, xs)` is refused), so
+   the callee never sees one value through two names. An argument that
+   reads the variable into a scalar (an integer, a float, a `bool`, a sum
+   type without fields) shares nothing: it is computed before the call,
+   so `push(p, parse(p)?)` and `error(p, p.pos)` are allowed (amended
+   2026-12-14, found by the SH2a parser; ADR 0071). Arguments and
+   operands are read left to right, so an earlier one sees the variable
+   from before a later one changes it: `pair(xs.count(), grow(xs))`,
+   `p.text.byte_at(advance(p))` and `abs(n) + bump(n)` read `xs`,
+   `p.text` and `n` before the call that changes them (fixed the same day: the C emitter used to read plain values after
+   calls; `tests/golden/mut_params_order.fc`).
 4. **Refused**, each with a help line:
    - an argument that isn't a variable (`add(b.items, 1)`, a literal) or
      a variable that isn't `mut`;

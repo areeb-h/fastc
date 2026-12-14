@@ -41,6 +41,40 @@ pub fn parse_module(src: &str) -> (Program, ModuleDeclarations, Vec<Diagnostic>)
     (prog, modules, diags)
 }
 
+/// What a fragment parses as: self-hosting parity (ADR 0071, SH2a)
+/// compares parsers on expressions, types and patterns alone.
+#[doc(hidden)]
+pub enum Fragment {
+    Expr(Expr),
+    Type(TypeExpr),
+    Pat(Pat),
+}
+
+/// Parses `src` as one expression (`"expr"`), type (`"type"`, a union
+/// allowed) or pattern (`"pat"`), which must be all of it. Not a public
+/// interface: `crates/syntax/examples/parse_dump.rs` uses it.
+#[doc(hidden)]
+pub fn parse_fragment(src: &str, kind: &str) -> (Option<Fragment>, Vec<Diagnostic>) {
+    let (toks, mut diags) = lex(src, 0);
+    let mut p = Parser { toks, src: src.into(), pos: 0, diags: Vec::new(), depth: 0, interpolation_bytes: 0 };
+    let parsed = match kind {
+        "expr" => p.expr().map(Fragment::Expr),
+        "type" => p.type_or_union().map(Fragment::Type),
+        _ => p.pattern().map(Fragment::Pat),
+    };
+    let parsed = parsed.and_then(|f| {
+        p.skip_newlines();
+        if *p.peek() == Tok::Eof {
+            return Ok(f);
+        }
+        let (span, found) = (p.span(), Parser::describe(p.peek()));
+        p.error(span, format!("expected the end of the fragment, found {found}"), "")
+    });
+    diags.extend(p.diags.into_iter().take(129usize.saturating_sub(diags.len())));
+    diags.sort_by_key(|d| d.span.start);
+    (parsed.ok(), diags)
+}
+
 struct Parser {
     toks: Vec<Token>,
     /// The whole file, for the text an `assert` failure shows.

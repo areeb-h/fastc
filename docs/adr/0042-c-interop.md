@@ -168,10 +168,12 @@ the runtime's flags. User code can't, in v1.
 
 ## Implementation status
 
-As of 2026-12-14. extern blocks in the repository: 36 (the self-hosting drivers'
+As of 2026-12-14. extern blocks in the repository: 37 (the self-hosting drivers'
 `read`, ADR 0070, was replaced by std.fs; `tests/golden/err_mut_params.fc`'s
 `abs` checks that a C call is untouched by ADR 0072's `mut` arguments;
-`std/fs.fc` and `std/process.fc`, ADR 0073, are the 35th and 36th).
+`std/fs.fc` and `std/process.fc`, ADR 0073, are the 35th and 36th;
+`tests/golden/mut_params_order.fc`'s `abs`, the 37th, checks that a C
+call's arguments are read left to right).
 `gate.sh` counts them and fails when this number is stale.
 
 - **Implemented:** everything in sections 1 to 4: parsing and the name

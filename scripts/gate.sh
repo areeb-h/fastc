@@ -257,6 +257,7 @@ editor_checks() {
 }
 stage editor "Editor tooling and runnable examples" editor_checks
 stage self_host "Self-hosted lexer / same tokens as Rust" bash scripts/self-host-lexer.sh
+stage self_host_parser "Self-hosted parser / same trees as Rust" bash scripts/self-host-parser.sh
 stage growth "Collection latency / n vs 4n" env CC=gcc FASTC=target/release/fastc bash scripts/growth.sh
 # Statistical: an inconclusive verdict on a noisy machine doesn't fail.
 if command -v oha >/dev/null 2>&1 && command -v taskset >/dev/null 2>&1; then

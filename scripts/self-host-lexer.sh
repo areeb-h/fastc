@@ -41,7 +41,7 @@ for f in "${files[@]}"; do
     fi
     if ! cmp -s "$out/rust/$key" "$out/fastc/$key"; then
         printf 'FAIL %s\n' "$f"
-        diff "$out/rust/$key" "$out/fastc/$key" | head -10 | sed 's/^/    /'
+        { diff "$out/rust/$key" "$out/fastc/$key" || true; } | head -10 | sed 's/^/    /'
         failed=$((failed + 1))
     fi
     compared=$((compared + 1))

@@ -38,8 +38,8 @@ compiler calls the Fastc code until SH8.
 | Slice | Component | Rust today | State |
 |---|---|---|---|
 | SH0 | Differential harness, one per slice: canonical dumps of both sides, a corpus, a gate stage | — | lexer harness implemented (this ADR) |
-| SH1 | Lexer | `crates/syntax/src/lexer.rs` | implemented, parity on 350 files; lexing faster than Rust (section 3) |
-| SH2 | Parser and syntax tree | `crates/syntax/src/parser*`, `ast.rs` | design proposed, [ADR 0071](0071-self-hosted-parser.md) |
+| SH1 | Lexer | `crates/syntax/src/lexer.rs` | implemented, parity on 362 files; lexing faster than Rust (section 3) |
+| SH2 | Parser and syntax tree | `crates/syntax/src/parser*`, `ast.rs` | SH2a (types, patterns, expressions) at parity on 11,635 fragments, gate stage, parsing faster than Rust (informal); SH2b, SH2c not started; [ADR 0071](0071-self-hosted-parser.md) |
 | SH3 | Formatter, diagnostics rendering, module loading | `crates/syntax` | not started |
 | SH4 | Type checking | `crates/check` | not started |
 | SH5 | Ownership and effect analysis | `crates/check/src/ownership`, `effects.rs`, `linear.rs` | not started |
@@ -95,7 +95,7 @@ enums print (`Kw fn`, `Sym LParen`) for the dump only.
   command. A float is compared by its source text without `_`: both
   sides convert that same text, and the conversion is not compared.
 - `scripts/self-host-lexer.sh` builds both, compares them on every
-  `.fc` file in the repository (350 on 2026-12-14, including the 15
+  `.fc` file in the repository (362 on 2026-12-14, including the 16
   edge cases in `tests/self-host/lexer/`), and with `--timing` times
   both, with and without the dump. It is the gate's "Self-hosted lexer"
   stage.

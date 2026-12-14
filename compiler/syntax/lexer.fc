@@ -503,7 +503,8 @@ fn symbol(lx: mut Lx, src: str) {
     }
     if opens > 0 {
         lx.delims.push(opens)
-    } else if opens == -1 {
+    } else if opens == -1 and lx.delims.count() > 0 {
+        # An unmatched closer is the parser's to report, as in Rust.
         lx.delims.pop()
     }
     push(lx, kind, start, start + n, 0.to(u64))
@@ -576,6 +577,29 @@ export fn lex(src: str) -> Lexed {
     }
     push(lx, Eof, len, len, 0.to(u64))
     Lexed(lx.toks, lx.pieces, lx.diags)
+}
+
+# Lexes `src` as if it started at byte `offset` of a file, as the Rust
+# lexer's `base` does: every span moves by `offset`. The parser lexes an
+# interpolation hole's text this way (ADR 0071).
+export fn lex_at(src: str, offset: int) -> Lexed {
+    l = lex(src)
+    if offset == 0 {
+        return l
+    }
+    mut tokens: [Token] = []
+    for t in l.tokens {
+        tokens.push(t with (start: t.start + offset, end: t.end + offset))
+    }
+    mut pieces: [Piece] = []
+    for c in l.pieces {
+        pieces.push(c with (start: c.start + offset, end: c.end + offset))
+    }
+    mut diags: [Diag] = []
+    for d in l.diags {
+        diags.push(d with (start: d.start + offset, end: d.end + offset))
+    }
+    Lexed(tokens, pieces, diags)
 }
 
 # The name the Rust lexer prints for a token kind: `Kw fn`, `Sym LParen`.
