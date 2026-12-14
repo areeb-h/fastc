@@ -1,4 +1,4 @@
-# The Fastc lexer, written in Fastc (ADR 0070, self-hosting slice SH1).
+# The Fastc lexer, written in Fastc (ADR 0071, self-hosting slice SH1).
 #
 # A port of crates/syntax/src/lexer.rs that must produce the same tokens,
 # spans and diagnostics for every input: scripts/self-host-lexer.sh
@@ -10,10 +10,10 @@
 # refused where they're written, with the fix, and lexed as the right
 # token so parsing continues.
 #
-# Tokens are flat (ADR 0071): a kind, a span, an integer's value, and for
+# Tokens are flat (ADR 0072): a kind, a span, an integer's value, and for
 # a string the range of its pieces in `Lexed.pieces`. A name's text is its
 # span in the source, so lexing allocates nothing per token; the state is
-# one `mut` parameter (ADR 0072).
+# one `mut` parameter (ADR 0073).
 
 # Every kind of token: literals, names, each keyword and each symbol.
 export type K = Int
@@ -581,7 +581,7 @@ export fn lex(src: str) -> Lexed {
 
 # Lexes `src` as if it started at byte `offset` of a file, as the Rust
 # lexer's `base` does: every span moves by `offset`. The parser lexes an
-# interpolation hole's text this way (ADR 0071).
+# interpolation hole's text this way (ADR 0072).
 export fn lex_at(src: str, offset: int) -> Lexed {
     l = lex(src)
     if offset == 0 {

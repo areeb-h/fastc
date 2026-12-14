@@ -1,4 +1,4 @@
-# ADR 0072: a `mut` parameter is the caller's `mut` variable, read and
+# ADR 0073: a `mut` parameter is the caller's `mut` variable, read and
 # changed in place. Values stay values: a copy made before the call keeps
 # what it had.
 type Counter(n: int, seen: [str])

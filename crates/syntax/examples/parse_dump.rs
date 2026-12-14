@@ -1,4 +1,4 @@
-//! Self-hosting reference dump for the parser (ADR 0071, SH2a and SH2b).
+//! Self-hosting reference dump for the parser (ADR 0072, SH2a and SH2b).
 //! Not a public command.
 //!
 //! `parse_dump --harvest FILE…` prints every function and test body,

@@ -193,7 +193,7 @@ impl Checker<'_> {
         if slot_of.windows(2).any(|w| w[0] > w[1]) {
             for (k, v) in checked.iter_mut().enumerate() {
                 let ty = params[slot_of[k]].1.clone();
-                // A `mut` argument is the caller's variable itself (ADR 0072);
+                // A `mut` argument is the caller's variable itself (ADR 0073);
                 // reading a variable has no effect to order.
                 if matches!(ty, Ty::Fn(..)) || self.sigs[idx].muts.get(slot_of[k]).copied().unwrap_or(false) {
                     continue;
@@ -232,7 +232,7 @@ impl Checker<'_> {
         (HExprKind::Inline { binds, body: Box::new(call) }, ty)
     }
 
-    /// Each argument for a `mut` parameter (ADR 0072) is a `mut` variable
+    /// Each argument for a `mut` parameter (ADR 0073) is a `mut` variable
     /// of this function, not one a lambda captured, and no other argument
     /// of the call reads it: the callee changes it in place.
     fn check_mut_args(&mut self, cx: &mut FnCx, idx: usize, name: &str, hargs: &[HExpr], span: Span) -> bool {
@@ -482,7 +482,7 @@ pub(crate) fn check_order(values: &[&Expr], generic: bool) -> Vec<usize> {
 /// Whether an argument's value may share storage with a variable it
 /// reads. A scalar (`p.pos`, `count(p)`, a field-free sum) is computed
 /// before the call and shares nothing, so it may read the variable a
-/// `mut` parameter changes (ADR 0072).
+/// `mut` parameter changes (ADR 0073).
 fn may_share(e: &HExpr) -> bool {
     e.ty.needs_drop() || e.ty.mentions_type_param() || matches!(e.ty, Ty::Block(_))
 }

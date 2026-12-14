@@ -1,4 +1,4 @@
-# Files and arguments (ADR 0073; experimental): counts the lines of each
+# Files and arguments (ADR 0074; experimental): counts the lines of each
 # file named on the command line, `line_count a.txt b.txt`. A file that
 # can't be read is reported by its typed error and counted as 0.
 import std.fs.{FsError}

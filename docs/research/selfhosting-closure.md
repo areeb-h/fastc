@@ -34,9 +34,9 @@ checked arithmetic and deterministic iteration. Measure matched Rust
 representations rather than attributing algorithm wins to language.
 P1: full lexer/parser: exact token spans, interpolation, numeric overflow,
 diagnostic order and recovery. Bound recursion, token and diagnostic work.
-Lexer: exact parity checked by the gate (ADR 0070 SH1, 2026-12-14). Parser:
+Lexer: exact parity checked by the gate (ADR 0071 SH1, 2026-12-14). Parser:
 types, patterns and expressions at exact parity on harvested fragments, also
-gated (ADR 0071 SH2a, 2026-12-14), then statements and blocks (SH2b);
+gated (ADR 0072 SH2a, 2026-12-14), then statements and blocks (SH2b);
 declarations not started.
 P1: semantic analysis/emitter: exact types, errors, source locations,
 ownership and generated behavior; independent oracle.
@@ -66,5 +66,5 @@ implementation is claimed by this register.
 - df86f83 / ce123c5: bounded POSIX regular-file read ABI, validated by the owner with GCC and Clang optimized builds and ASan/UBSan.
 - 1c59349: bounded atomic sibling-file replacement and round-trip tests; validation pending.
 - Both use explicit lengths and status codes, with an 8 MiB ceiling. Parent directories are trusted; this is not a sandbox. Atomic replacement is not crash durability and does not preserve permissions.
-- Next acceptance milestone: executable Fastc source reads a file, processes its contents, and writes a result with typed failures. Met 2026-12-14 by `std.fs` and `std.process` ([ADR 0073](../adr/0073-std-fs-process.md), experimental: whole files, typed `FsError`, `args()`), tested in `crates/cli/tests/std_files.rs`. std.fs's `write` is not this checkpoint's atomic replacement, and has no size ceiling; directory enumeration, environment access and process launch remain open.
+- Next acceptance milestone: executable Fastc source reads a file, processes its contents, and writes a result with typed failures. Met 2026-12-14 by `std.fs` and `std.process` ([ADR 0074](../adr/0074-std-fs-process.md), experimental: whole files, typed `FsError`, `args()`), tested in `crates/cli/tests/std_files.rs`. std.fs's `write` is not this checkpoint's atomic replacement, and has no size ceiling; directory enumeration, environment access and process launch remain open.
 - Optimization defaults: owner validated e80c713 targeted tests; full cross-compiler workspace gate remains outstanding. No new performance claim.

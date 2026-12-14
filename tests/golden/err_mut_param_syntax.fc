@@ -1,4 +1,4 @@
-# ADR 0072: where `mut` can't be written on a parameter.
+# ADR 0073: where `mut` can't be written on a parameter.
 type Point(x: mut int, y: int)
 
 fn f(n: mut int = 1) {

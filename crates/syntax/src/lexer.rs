@@ -492,7 +492,7 @@ mod resource_tests {
 
     #[test]
     fn unknown_escape_takes_the_whole_character() {
-        // Found by the self-hosted lexer comparison (ADR 0070): `\é` used to
+        // Found by the self-hosted lexer comparison (ADR 0071): `\é` used to
         // leave scanning inside `é` and panic.
         let (tokens, diagnostics) = lex("\"\\é x\"", 0);
         assert_eq!(diagnostics.len(), 1);

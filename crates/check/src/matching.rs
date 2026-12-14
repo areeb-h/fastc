@@ -33,7 +33,7 @@ impl Checker<'_> {
             self.err(scrut.span, "this returns nothing, so there is nothing to match", "");
         }
         // Every arm gives a value of one type. A `{ block }` arm gives its
-        // last line (ADR 0074). The match is a statement instead, its values
+        // last line (ADR 0075). The match is a statement instead, its values
         // unused, when it is written as one, when nothing is expected of it,
         // when a block arm ends without a value and doesn't leave, or when
         // no arm gives a value.

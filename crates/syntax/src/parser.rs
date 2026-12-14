@@ -41,7 +41,7 @@ pub fn parse_module(src: &str) -> (Program, ModuleDeclarations, Vec<Diagnostic>)
     (prog, modules, diags)
 }
 
-/// What a fragment parses as: self-hosting parity (ADR 0071, SH2a and
+/// What a fragment parses as: self-hosting parity (ADR 0072, SH2a and
 /// SH2b) compares parsers on expressions, types, patterns and blocks.
 #[doc(hidden)]
 pub enum Fragment {

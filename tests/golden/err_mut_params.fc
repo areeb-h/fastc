@@ -1,4 +1,4 @@
-# ADR 0072: what a `mut` parameter refuses, at the call or the declaration.
+# ADR 0073: what a `mut` parameter refuses, at the call or the declaration.
 extern "stdlib.h" {
     fn abs(x: c_int) -> c_int
 }

@@ -1,12 +1,12 @@
-# ADR 0071: SH2, the parser in Fastc
+# ADR 0072: SH2, the parser in Fastc
 
 - **Status:** Proposed 2026-12-14. The prerequisite it found, `mut`
-  parameters, is accepted and implemented as ADR 0072. SH2a (types,
+  parameters, is accepted and implemented as ADR 0073. SH2a (types,
   patterns, expressions) and SH2b (statements and blocks) are
   implemented and at parity (sections 7 and 8); SH2c is not started.
 - **Date:** 2026-12-14
-- **Builds on:** ADR 0070 (self-hosting slices and what accepts one; SH1,
-  the lexer), ADR 0072 (`mut` parameters), ADR 0067 (the ownership facts
+- **Builds on:** ADR 0071 (self-hosting slices and what accepts one; SH1,
+  the lexer), ADR 0073 (`mut` parameters), ADR 0067 (the ownership facts
   and `fastc explain resources`).
 
 ## Context
@@ -19,7 +19,7 @@ diagnostics at 128 with the lexer's, verifies a structural budget on the
 finished tree, and sorts diagnostics by position. Module declarations
 (`import`, `export`) come back beside the tree.
 
-ADR 0070 section 4 named two obstacles for a parser written in Fastc:
+ADR 0071 section 4 named two obstacles for a parser written in Fastc:
 
 1. **A type can't hold itself.** `Add(l: Expr, r: Expr)` is refused;
    recursion goes through arrays.
@@ -28,9 +28,9 @@ ADR 0070 section 4 named two obstacles for a parser written in Fastc:
 
 The second turned out to be the serious one. A recursive-descent
 parser threading a state record through returns was measured at
-2026-12-14 (ADR 0072, Context): 40,000 tokens took 27 s, growing 5 to
+2026-12-14 (ADR 0073, Context): 40,000 tokens took 27 s, growing 5 to
 7.5 times per doubling, because each change to the state copies the
-node array. That is why ADR 0072 came first.
+node array. That is why ADR 0073 came first.
 
 ## Decision
 
@@ -57,7 +57,7 @@ memory. Later slices (the checker) read it by index, as
 ### 2. State is a `mut` parameter
 
 Every parsing function takes `p: mut Parser`, holding the tokens, the
-position, the tree being built and the nesting depth (ADR 0072). Nothing
+position, the tree being built and the nesting depth (ADR 0073). Nothing
 is copied per call or per node.
 
 ### 3. Exact parity, as for the lexer
@@ -70,7 +70,7 @@ is copied per call or per node.
 - `scripts/self-host-parser.sh` compares the two on every `.fc` file in
   the repository plus a malformed corpus in `tests/self-host/parser/`,
   written against each error path of the Rust parser, and is a gate
-  stage. A deliberate change must make it fail first (ADR 0070 section
+  stage. A deliberate change must make it fail first (ADR 0071 section
   2).
 - Same budgets and same order: 64-deep nesting, the 128-diagnostic cap
   across lexer and parser, the structural budget, diagnostics sorted by
@@ -96,7 +96,7 @@ Measured on the same corpus and machine, with process start excluded:
 parse time, allocations (a counting global allocator in
 `parse_dump.rs`, Fastc's RI0 counts), and peak memory. The targets are
 fewer allocations and lower peak memory than Rust's parser, and equal or
-better time. Results are recorded whichever way they fall; per ADR 0070,
+better time. Results are recorded whichever way they fall; per ADR 0071,
 a slower port replaces nothing.
 
 ### 6. The lexer first gets integer kinds (done 2026-12-14)
@@ -106,7 +106,7 @@ The first SH1 lexer carried keywords and symbols as names
 token. The second version gives each token a kind `K`, a sum type
 without fields, and spans instead of strings; the dump prints the
 names through `kind_name`, and parity held (350 files). It also made
-the lexer faster than the Rust one at lexing alone (ADR 0070, section 3).
+the lexer faster than the Rust one at lexing alone (ADR 0071, section 3).
 
 ### 7. SH2a, implemented (2026-12-14)
 
@@ -159,7 +159,7 @@ Two compiler problems found on the way are fixed for every program:
   one changes a `mut` variable, as are a builtin method's receiver and an
   `extern` call's arguments (`tests/golden/mut_params_order.fc`).
 
-ADR 0072's exclusivity rule refused `push(p, expr(src, p)?)`, the
+ADR 0073's exclusivity rule refused `push(p, expr(src, p)?)`, the
 parser's commonest call. It was amended: an argument that reads the
 variable into a scalar shares nothing.
 
@@ -201,7 +201,7 @@ the stack height before each statement and restores both when it fails.
 That is the one pattern the port writes by hand.
 
 Two gaps found on the way were fixed in the compiler, for every program,
-not worked around in the port (ADR 0074):
+not worked around in the port (ADR 0075):
 
 - **A `match` block arm could not give a value**, so `parse_dump.fc`'s
   `pure` needed a chain of `if`s. A block arm of a `match` used as a
@@ -229,12 +229,12 @@ section 7.
 - Incremental or parallel parsing.
 - Whether the Fastc tree replaces `ast.rs` for the Rust checker. Until
   SH4 the Rust compiler keeps its own.
-- The stack-depth question ADR 0072 records: parity keeps the 64-deep
+- The stack-depth question ADR 0073 records: parity keeps the 64-deep
   budget, which keeps recursion shallow.
 
 ## Consequences
 
 - The language change SH2 needed is made once, for every Fastc program
-  (ADR 0072), not worked around inside the parser.
+  (ADR 0073), not worked around inside the parser.
 - A second gate stage, and a second component whose Rust and Fastc
   versions must change together.

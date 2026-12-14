@@ -299,7 +299,7 @@ pub struct Local {
     /// A parameter written `name: borrow T` (ADR 0067 O2b): where, so the
     /// check can name it.
     pub borrow: Option<FnSite>,
-    /// A parameter written `name: mut T` (ADR 0072): it is the caller's
+    /// A parameter written `name: mut T` (ADR 0073): it is the caller's
     /// variable, read and changed in place.
     pub by_ref: bool,
     /// Where a block binding is declared (ADR 0067 O6), so the linear check
@@ -474,7 +474,7 @@ pub struct HFn {
     pub site: Option<FnSite>,
 }
 
-/// The locals a call to `g` passes to its `mut` parameters (ADR 0072),
+/// The locals a call to `g` passes to its `mut` parameters (ADR 0073),
 /// by argument position: the callee reads and changes them in place, so
 /// the call is a write to each, and none is moved there.
 pub fn mut_args<'a>(prog: &'a HProgram, g: usize, args: &'a [HExpr]) -> impl Iterator<Item = (usize, LocalId)> + 'a {
@@ -786,7 +786,7 @@ pub enum HArmBody {
     /// that leaves with `return`, `fail`, `break` or `continue`).
     Block(HBlock),
     /// Statements, then the arm's value, evaluated in the block's scope:
-    /// a block arm of a `match` used as a value (ADR 0074).
+    /// a block arm of a `match` used as a value (ADR 0075).
     Valued(HBlock, Box<HExpr>),
 }
 

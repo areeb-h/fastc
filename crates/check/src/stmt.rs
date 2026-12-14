@@ -142,7 +142,7 @@ impl Checker<'_> {
     /// The type a new binding gets from its value, or an error.
     pub(crate) fn bindable(&mut self, v: &HExpr, span: Span) -> Option<Ty> {
         match &v.ty {
-            // A `match` whose block arm ends without a value (ADR 0074).
+            // A `match` whose block arm ends without a value (ADR 0075).
             Ty::Unit if matches!(&v.kind, HExprKind::Match { arms, .. } if arms.iter().any(|a| matches!(a.body, HArmBody::Block(_)))) => {
                 self.err(span, "this `match` gives no value, so it can't be bound to a name",
                     "a `{ … }` arm gives its last line: end each with the value it gives, or leave with `return`, `fail`, `break` or `continue`");
@@ -264,7 +264,7 @@ pub(crate) fn block_returns(stmts: &[Stmt]) -> bool {
 }
 
 /// The help for changing an immutable parameter: copy it, or take the
-/// caller's variable as a `mut` parameter (ADR 0072).
+/// caller's variable as a `mut` parameter (ADR 0073).
 pub(crate) fn param_help(name: &str, ty: &Ty) -> String {
     format!("parameters can't be changed; copy it first, `mut {name}2 = {name}`, or write `{name}: mut {}` to change the caller's variable", ty.name())
 }

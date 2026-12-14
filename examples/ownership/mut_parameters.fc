@@ -1,4 +1,4 @@
-# `mut` parameters (ADR 0072; experimental). The parameter is the caller's
+# `mut` parameters (ADR 0073; experimental). The parameter is the caller's
 # variable: the function changes it in place and the caller sees the
 # change. Nothing is copied, so state threaded through many calls (a
 # parser's position and node array) stays linear instead of being copied

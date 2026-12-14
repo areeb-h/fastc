@@ -159,22 +159,22 @@ open; historical priorities below are not the immediate execution order.
 
 ## Self-hosting (SH0–SH10, research)
 
-[ADR 0070](adr/0070-self-hosting.md) (proposed 2026-12-14) ports the compiler to
+[ADR 0071](adr/0071-self-hosting.md) (proposed 2026-12-14) ports the compiler to
 Fastc one component at a time under `compiler/`, each slice accepted on exact
 parity with the Rust component, a gate stage and recorded timings; Rust stays
 wherever it is faster. SH1, the lexer, is at parity on 362 files and, rewritten on
-[ADR 0072](adr/0072-mut-parameters.md)'s `mut` parameters (experimental),
+[ADR 0073](adr/0073-mut-parameters.md)'s `mut` parameters (experimental),
 lexes faster than the Rust lexer (88 against 128 ms for 20 passes,
 informal); it replaces nothing. Its drivers read files named on the command line
-through `std.fs` and `std.process` ([ADR 0073](adr/0073-std-fs-process.md),
+through `std.fs` and `std.process` ([ADR 0074](adr/0074-std-fs-process.md),
 experimental), which closed the argument and file gaps it found. SH2, the parser, is designed in
-[ADR 0071](adr/0071-self-hosted-parser.md) (proposed): a flat node arena,
+[ADR 0072](adr/0072-self-hosted-parser.md) (proposed): a flat node arena,
 the parser state one `mut` parameter. SH2a, its types, patterns and
 expressions, gives the Rust parser's trees and diagnostics on 11,635
 fragments (gate stage) and parses them faster (about 215 against 300 ms or more for 20
 passes, informal). SH2b adds statements and blocks at the same parity (13,108
 fragments); it led to values from `match` block arms and `truncate`
-([ADR 0074](adr/0074-match-block-values.md), experimental). Declarations
+([ADR 0075](adr/0075-match-block-values.md), experimental). Declarations
 (SH2c) are not started.
 
 ## Where we were (2026-12-09)

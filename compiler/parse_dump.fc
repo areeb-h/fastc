@@ -1,6 +1,6 @@
 # Parses each fragment of a fragment file (a path, or stdin) with the
 # parser written in Fastc and prints the trees and diagnostics in the
-# canonical form of crates/syntax/examples/parse_dump.rs (ADR 0071, SH2a).
+# canonical form of crates/syntax/examples/parse_dump.rs (ADR 0072, SH2a).
 # scripts/self-host-parser.sh compares the two.
 
 import io.{read_source}

@@ -11,7 +11,7 @@ impl Gen<'_> {
                 .filter(|&l| !f.params.contains(&l) && fastc_check::ownership::movable_type(&f.locals[l].ty)).collect(),
         };
         self.pending_moves.clear();
-        // A `mut` parameter is read and written through its pointer (ADR 0072).
+        // A `mut` parameter is read and written through its pointer (ADR 0073).
         self.names = (0..f.locals.len())
             .map(|i| if f.locals[i].by_ref { format!("(*{})", local_name(f, i)) } else { local_name(f, i) }).collect();
         self.local_tys = f.locals.iter().map(|l| l.ty.clone()).collect();

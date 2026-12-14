@@ -78,9 +78,9 @@ requirements, none of which the entry has been audited against yet.
 | `without_constraints` | Experimental | Preview checklist (ADR 0062, 0063) |
 | `literal_types` | Experimental | Preview checklist (ADR 0062) |
 | `borrow_parameters` | Experimental | Preview checklist (ADR 0067 O2b) |
-| `mut_parameters` | Experimental | Preview checklist (ADR 0072) |
-| `match_block_values` | Experimental | Preview checklist (ADR 0074) |
-| `array_truncate` | Experimental | Preview checklist (ADR 0074) |
+| `mut_parameters` | Experimental | Preview checklist (ADR 0073) |
+| `match_block_values` | Experimental | Preview checklist (ADR 0075) |
+| `array_truncate` | Experimental | Preview checklist (ADR 0075) |
 | `regions` | Experimental | Preview checklist (ADR 0067 O5) |
 | `owned_blocks` | Experimental | Preview checklist (ADR 0067 O6) |
 | `std_builtin_declarations` | Experimental | Preview checklist (ADR 0062) |
@@ -103,12 +103,12 @@ requirements, none of which the entry has been audited against yet.
 |---|---|---|
 | `auth` | Experimental | Preview checklist (ADR 0061); a second target |
 | `crypto` | Experimental | Preview checklist (ADR 0061); a second target |
-| `fs` | Experimental | Preview checklist (ADR 0073); a second target |
+| `fs` | Experimental | Preview checklist (ADR 0074); a second target |
 | `http` | Experimental | Preview checklist (ADR 0046, 0048, 0057); a second target |
 | `json` | Experimental | Preview checklist (ADR 0056) |
 | `log` | Experimental | Preview checklist (ADR 0063); a second target |
 | `memory` | Experimental | Preview checklist (ADR 0067 O6) |
 | `net` | Experimental | Preview checklist (ADR 0044); a second target |
-| `process` | Experimental | Preview checklist (ADR 0073); a second target |
+| `process` | Experimental | Preview checklist (ADR 0074); a second target |
 | `secret` | Experimental | Preview checklist (ADR 0063) |
 | `sqlite` | Experimental | Preview checklist (ADR 0045); a second target |

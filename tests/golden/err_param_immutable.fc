@@ -1,4 +1,4 @@
-# Changing a parameter: the help offers a copy or a `mut` parameter (ADR 0072).
+# Changing a parameter: the help offers a copy or a `mut` parameter (ADR 0073).
 type P(pos: int, xs: [int])
 fn a(p: P) {
     p.pos = 1

@@ -6,7 +6,7 @@ production compiler dispatch. `scanner.fc` contains the actual implementations;
 a supported Rust/Fastc FFI or a complete lexer replacement.
 
 Superseded for lexer parity (2026-12-14): `compiler/syntax/lexer.fc` ports the
-whole Rust lexer and the gate compares the two ([ADR 0070](../../docs/adr/0070-self-hosting.md)).
+whole Rust lexer and the gate compares the two ([ADR 0071](../../docs/adr/0071-self-hosting.md)).
 This experiment and its measurements remain as historical evidence.
 
 ## Run

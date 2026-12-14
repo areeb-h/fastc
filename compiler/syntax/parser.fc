@@ -1,16 +1,16 @@
-# The Fastc parser, written in Fastc (ADR 0071, self-hosting slice SH2).
+# The Fastc parser, written in Fastc (ADR 0072, self-hosting slice SH2).
 #
 # A port of crates/syntax/src/parser.rs and parser/*.rs that must give the
 # same tree and the same diagnostics: scripts/self-host-parser.sh compares
 # the two. SH2a ported expressions, types and patterns, SH2b statements
 # and blocks; declarations (SH2c) are not ported yet.
 #
-# The tree is a flat arena (ADR 0071, section 1): every node is one
+# The tree is a flat arena (ADR 0072, section 1): every node is one
 # `Node` in `Parser.nodes`, its children `kids[first..first + count]`.
 # Children are parsed first and pushed on `stack`; a node takes its
 # children from the top of the stack, so building the tree allocates no
 # array per node. Names are spans in the source. The parser's state is one
-# `mut` parameter (ADR 0072). A failed parse fails with `Halt`, as the
+# `mut` parameter (ADR 0073). A failed parse fails with `Halt`, as the
 # Rust parser returns `Err(())`; the diagnostic is already recorded.
 
 import syntax.lexer.{lex_at, K, Token, Piece, Diag, Lexed}
@@ -1609,7 +1609,7 @@ fn if_inner(src: str, p: mut Parser) -> int fails Stop {
     upto(p, If, start, end, 3, 0, 0, 0.to(u64))
 }
 
-# A fragment must be all of its source (ADR 0071's parity harness, as
+# A fragment must be all of its source (ADR 0072's parity harness, as
 # the Rust `parse_fragment`).
 export fn finish(src: str, p: mut Parser, root: int) -> int fails Stop {
     skip_newlines(p)

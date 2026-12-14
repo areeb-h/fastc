@@ -1,5 +1,5 @@
 # Operands are evaluated left to right when a later one changes a variable
-# through a `mut` parameter (ADR 0072): an earlier read sees the value
+# through a `mut` parameter (ADR 0073): an earlier read sees the value
 # from before the change, also in builtin methods and C calls.
 extern "stdlib.h" {
     fn abs(x: i32) -> i32

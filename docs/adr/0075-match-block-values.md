@@ -1,8 +1,8 @@
-# ADR 0074: Values from `match` block arms, and `xs.truncate(n)`
+# ADR 0075: Values from `match` block arms, and `xs.truncate(n)`
 
 - **Status:** Accepted 2026-12-14; implemented, experimental
 - **Date:** 2026-12-14
-- **Builds on:** ADR 0067 (ownership facts, O6 blocks), ADR 0071 (SH2b,
+- **Builds on:** ADR 0067 (ownership facts, O6 blocks), ADR 0072 (SH2b,
   the self-hosted parser, which found both gaps)
 
 ## Context
@@ -126,7 +126,7 @@ lists it, `count: int` returning nothing, mutable.
   the refused form in a comment.
 - The self-hosted parser uses both: `compiler/parse_dump.fc`'s `pure`
   is the `match` above, and `compiler/syntax/parser.fc` truncates its
-  stack. Parity with the Rust parser holds (ADR 0071, section 8).
+  stack. Parity with the Rust parser holds (ADR 0072, section 8).
 
 ## Not decided here
 

@@ -272,7 +272,7 @@ struct Sig {
     infer: bool,
     /// `fn first[T]`: its type parameters (ADR 0058).
     generics: Vec<TyParam>,
-    /// Which parameters are `mut` (ADR 0072): the argument is the
+    /// Which parameters are `mut` (ADR 0073): the argument is the
     /// caller's variable, changed in place.
     muts: Vec<bool>,
 }

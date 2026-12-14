@@ -1,5 +1,5 @@
-# Input for the self-hosted compiler drivers (ADR 0070), through std.fs and
-# std.process (ADR 0073).
+# Input for the self-hosted compiler drivers (ADR 0071), through std.fs and
+# std.process (ADR 0074).
 
 import std.fs
 import std.process

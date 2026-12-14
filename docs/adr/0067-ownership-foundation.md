@@ -928,7 +928,7 @@ Deviations from "O3 as accepted":
   `xs.count()`. It costs nothing in release builds.
 - **Fact order.** Lowering visited a place assignment's value before
   its key and indices, while the C evaluates the key and indices first.
-  Since ADR 0074 (2026-12-14) lowering follows the C: indices and key,
+  Since ADR 0075 (2026-12-14) lowering follows the C: indices and key,
   then the value, then the assigned local, because a `match` arm's block
   can now give a value and so sit in a key. The paragraph below records
   why the old order was safe until then. It couldn't produce a wrong

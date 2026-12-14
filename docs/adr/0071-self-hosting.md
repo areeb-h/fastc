@@ -1,9 +1,9 @@
-# ADR 0070: Self-hosting, gated slice by slice (SH0–SH10); SH1, the lexer
+# ADR 0071: Self-hosting, gated slice by slice (SH0–SH10); SH1, the lexer
 
 - **Status:** Proposed 2026-12-14. SH0's lexer harness and SH1 implemented
   (research: nothing in the shipped compiler calls the Fastc code). SH1
-  rewritten the same day on [ADR 0072](0072-mut-parameters.md)'s `mut`
-  parameters; SH2's design proposed in [ADR 0071](0071-self-hosted-parser.md).
+  rewritten the same day on [ADR 0073](0073-mut-parameters.md)'s `mut`
+  parameters; SH2's design proposed in [ADR 0072](0072-self-hosted-parser.md).
 - **Date:** 2026-12-14
 - **Builds on:** [performance-gated self-hosting](../research/performance-gated-selfhosting.md)
   (the owner's direction), the [self-hosting closure register](../research/selfhosting-closure.md),
@@ -39,7 +39,7 @@ compiler calls the Fastc code until SH8.
 |---|---|---|---|
 | SH0 | Differential harness, one per slice: canonical dumps of both sides, a corpus, a gate stage | — | lexer harness implemented (this ADR) |
 | SH1 | Lexer | `crates/syntax/src/lexer.rs` | implemented, parity on 362 files; lexing faster than Rust (section 3) |
-| SH2 | Parser and syntax tree | `crates/syntax/src/parser*`, `ast.rs` | SH2a (types, patterns, expressions) and SH2b (statements, blocks) at parity on 13,108 fragments, gate stage, parsing faster than Rust (informal); SH2c not started; [ADR 0071](0071-self-hosted-parser.md) |
+| SH2 | Parser and syntax tree | `crates/syntax/src/parser*`, `ast.rs` | SH2a (types, patterns, expressions) and SH2b (statements, blocks) at parity on 13,108 fragments, gate stage, parsing faster than Rust (informal); SH2c not started; [ADR 0072](0072-self-hosted-parser.md) |
 | SH3 | Formatter, diagnostics rendering, module loading | `crates/syntax` | not started |
 | SH4 | Type checking | `crates/check` | not started |
 | SH5 | Ownership and effect analysis | `crates/check/src/ownership`, `effects.rs`, `linear.rs` | not started |
@@ -84,7 +84,7 @@ six scalars, `Token(kind: K, start, end, value, first, count)`, with
 floats are source spans, not strings; string literals keep their
 pieces in one shared array (`first`, `count`). Keywords are found by
 length and first bytes, symbols by a `match` on the byte. The scanner
-state is one `lx: mut Lx` parameter ([ADR 0072](0072-mut-parameters.md)),
+state is one `lx: mut Lx` parameter ([ADR 0073](0073-mut-parameters.md)),
 so no scanner returns a record. `kind_name` gives the names the Rust
 enums print (`Kw fn`, `Sym LParen`) for the dump only.
 
@@ -102,7 +102,7 @@ enums print (`Kw fn`, `Sym LParen`) for the dump only.
 - The Fastc drivers read their source through `compiler/io.fc`: first
   from stdin through an `extern` declaration of `read` (ADR 0042), since
   2026-12-14 with std.fs from the path given as the first argument, or
-  `"/dev/stdin"` (ADR 0073, closing section 4's items 1 and 2).
+  `"/dev/stdin"` (ADR 0074, closing section 4's items 1 and 2).
 
 **Found and fixed: a compiler crash.** An unknown escape followed by a
 non-ASCII character, `print("\é")`, left the Rust lexer inside the
@@ -156,10 +156,10 @@ decided here:
 
 1. **No program arguments.** `main` takes none, so a compiler can't be
    given a path. The lexer read stdin instead. **Closed by
-   [ADR 0073](0073-std-fs-process.md)**: `std.process.args()`.
+   [ADR 0074](0074-std-fs-process.md)**: `std.process.args()`.
 2. **No file API.** Reading went through an `extern` `read`; writing
    would have too. `research/selfhost-abi` has a bounded file-read ABI
-   in C that no Fastc program could call. **Closed by ADR 0073**:
+   in C that no Fastc program could call. **Closed by ADR 0074**:
    `std.fs`'s `read`, `read_text`, `write` and `write_text`.
 3. **Parameters are immutable, and there are no module-level
    constants.** A scanner can't advance a shared position, so each one
@@ -167,13 +167,13 @@ decided here:
    it. Threading a parser state that way is quadratic: a parameter is
    borrowed and O3 never moves one, so the callee's copy shares the
    caller's arrays and the next `push` copies them (40,000 tokens took
-   27 s). **Closed by [ADR 0072](0072-mut-parameters.md)** (`name: mut T`,
+   27 s). **Closed by [ADR 0073](0073-mut-parameters.md)** (`name: mut T`,
    experimental): the same run takes 6 ms. Module constants stay open;
    the lexer replaced its symbol table with a `match`.
 4. **A type can't hold itself.** `Add(l: Expr, r: Expr)` is refused
    ("hold it in an array instead"). Syntax trees need `[Expr]` children
    or indexes into an arena (`research/selfhost-core/arena.fc` explores
-   the second). [ADR 0071](0071-self-hosted-parser.md) proposes the
+   the second). [ADR 0072](0072-self-hosted-parser.md) proposes the
    arena: a flat node array with child ranges.
 5. **Small diagnostics.** An assignment as a `match` arm
    (`Nl => newline = true`) was reported as "expected a new line after
@@ -188,7 +188,7 @@ decided here:
 
 ### 5. Not decided here
 
-- SH2's tree (section 4, item 4), proposed in ADR 0071.
+- SH2's tree (section 4, item 4), proposed in ADR 0072.
 
 - Whether a self-hosted component ever replaces its Rust counterpart.
   That needs section 2's evidence, and performance competitive with

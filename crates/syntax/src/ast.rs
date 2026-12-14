@@ -246,7 +246,7 @@ pub struct Param {
     /// `name: borrow T` (ADR 0067 O2b): the word's span. The checker
     /// proves the function only reads the parameter.
     pub borrow: Option<Span>,
-    /// `name: mut T` (ADR 0072): the word's span. The function reads and
+    /// `name: mut T` (ADR 0073): the word's span. The function reads and
     /// changes the caller's `mut` variable in place.
     pub mutable: Option<Span>,
 }

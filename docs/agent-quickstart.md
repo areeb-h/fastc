@@ -21,7 +21,7 @@ Bindings are inferred; use mut for reassignment. Comments start with #.
 Functions use fn, types use type, blocks use braces.
 Strings use double quotes. Arrays use [T], maps use {K: V}.
 Strings and arrays slice by offset (experimental): `xs[a..b]`, `xs[a..]`, `xs[..b]`; bounds are never negative literals,
-and out of range panics. A slice is a value; one of 64 bytes or more shares its source and keeps all of it alive. `out.append(xs)` adds an array to a `mut` array; `push` adds one element; `xs.truncate(n)` keeps the first `n` (experimental, ADR 0074; a negative `n` panics).
+and out of range panics. A slice is a value; one of 64 bytes or more shares its source and keeps all of it alive. `out.append(xs)` adds an array to a `mut` array; `push` adds one element; `xs.truncate(n)` keeps the first `n` (experimental, ADR 0075; a negative `n` panics).
 Use named or positional record constructors. Do not mix them.
 Use catch for fallback from failed lookup.
 Use it or explicit lambda parameters in collection pipelines.
@@ -85,7 +85,7 @@ hi, ada true
   arm per line. An assignment needs the block: `Nl => { seen = true }`.
   In a `match` used as a value, a block arm gives its last line or
   leaves with `return`, `fail`, `break` or `continue` (experimental,
-  ADR 0074, `fastc examples match-values`); a `match` on a line of its
+  ADR 0075, `fastc examples match-values`); a `match` on a line of its
   own ignores its arms' values. A block arm ending in a statement gives
   no value, so binding that `match` is refused. A valued `match`:
 
@@ -485,9 +485,9 @@ Constraint, ReadOnly, NotText, Other). std.net: `listen(addr, port) -> Listener`
 `watch_listener(p, l, token)`, `watch(p, c, token, write)`, `wait(p, timeout_ms) -> [Event]`; numeric
 addresses only; sockets are non-blocking and close when dropped; failures are `NetError`.
 `fastc docs std.net --json` lists the signatures.
-std.process (ADR 0073): `args() -> [str]`, the arguments after the program's name (`./app a.txt` gives
+std.process (ADR 0074): `args() -> [str]`, the arguments after the program's name (`./app a.txt` gives
 `["a.txt"]`), failing with `ArgError` (`NotUtf8(index)`) for one that isn't UTF-8; empty under `fastc test`.
-std.fs (ADR 0073): `read(path) -> [byte]`, `read_text(path) -> str`, `write(path, bytes)`,
+std.fs (ADR 0074): `read(path) -> [byte]`, `read_text(path) -> str`, `write(path, bytes)`,
 `write_text(path, text)`, whole files only (`write` creates or empties the file; `"/dev/stdin"` reads a pipe);
 all fail with `FsError` (`NotFound(path)`, `Denied(path)`, `IsDirectory(path)`, `NotUtf8(path)`,
 `Other(path, code)`). `import std.fs.{FsError}` brings the variants for a `match`. POSIX only; no
@@ -537,7 +537,7 @@ Loops (ADR 0067 O2, `fastc examples loops`):
 Moves (ADR 0067 O3, `fastc examples moves`):
 - Write ordinary code; there is no move syntax and no move semantics. A program means what it meant, and every binding can still be read until its last use. Only the counts change.
 - Where a local string, array or map (holding only strings, scalars, arrays and maps) is stored, returned or used as a map key for the last time (`return xs`, `out.push(Item(name: name))`, `ys = xs`, `m[key] = v`), the compiler hands its value over instead of retaining it and releasing the local later. The report shows a `move` operation (`"kind":"move"` in `--json`), and `--facts` lists each last use as `proven` or `not moved` with the reason.
-- No move for a parameter (the caller owns it; arguments to calls are always borrowed, and a `mut` argument is passed by address, ADR 0072), a record, tuple, sum, optional or anything holding a handle, a binding a loop iterates or a pattern binds into, a binding used twice in the statement, or a use inside a loop the binding isn't defined in. The report gives the reason on the retain (`not moved: …`).
+- No move for a parameter (the caller owns it; arguments to calls are always borrowed, and a `mut` argument is passed by address, ADR 0073), a record, tuple, sum, optional or anything holding a handle, a binding a loop iterates or a pattern binds into, a binding used twice in the statement, or a use inside a loop the binding isn't defined in. The report gives the reason on the retain (`not moved: …`).
 - To compare, run the report as is and with `FASTC_OWNERSHIP_MOVE=0`, which keeps every retain and marks those O3 removes `[removable: O3]`. `--debug` builds check every read of a binding that may be moved; a failure there is a compiler bug.
 
 Pipelines (ADR 0067 RI1, `fastc examples chains`):
@@ -558,7 +558,7 @@ Borrowed parameters (ADR 0067 O2b, experimental, `fastc examples borrow`):
 - Refused positions: a record field, a function type (`fn(borrow T)`), a C parameter, an interface's function, and a type that is copied (`borrow int`, a record of scalars).
 - `fastc symbols --json` gives each parameter `"borrow": true|false`; `fastc explain resources` and `--facts` print `param xs: read (borrow)`, and `--json` adds `"borrow"` to each parameter.
 
-`mut` parameters (ADR 0072, experimental, `fastc examples mut-parameters`):
+`mut` parameters (ADR 0073, experimental, `fastc examples mut-parameters`):
 ```fastc
 type Parser(pos: int, nodes: [int])
 
@@ -590,7 +590,7 @@ Regions (ADR 0067 O5, experimental, `fastc examples region`):
 
 Owned blocks (ADR 0067 O6, experimental, `fastc examples blocks`):
 - `import std.memory` and `import std.memory.{Block}`. `memory.alloc(byte, 4096)` gives a `Block[byte]` of 4,096 zeroed elements; the element type is the first argument, an integer type of any width, `byte`, `float` or `bool`. A negative count panics; exhausting memory is fatal. `memory.free(b)` frees it. `b[i]`, `b[-1]` and `b[i] = v` (on a `mut` binding) are bounds-checked; `b.count()`, `for x in b`, `for (i, x) in b.enumerate()` (on a binding) and `memory.to_array(b)` (a new array; the block stays owned) read it. There is no count of references and no copying. `fastc docs std.memory --json` lists the module; `fastc docs Block --json` lists a block's methods.
-- Every path must use each block up exactly once: `memory.free(b)`, `return b`, assigning it to another binding (`mut c = b`, a move), or passing it to a parameter of type `Block[T]`. A `borrow Block[T]` parameter reads without taking it. A block can't be a `mut` parameter (ADR 0072): write `mut out = b` to change elements of a block you were given, then return `out`.
+- Every path must use each block up exactly once: `memory.free(b)`, `return b`, assigning it to another binding (`mut c = b`, a move), or passing it to a parameter of type `Block[T]`. A `borrow Block[T]` parameter reads without taking it. A block can't be a `mut` parameter (ADR 0073): write `mut out = b` to change elements of a block you were given, then return `out`.
 - Refused when compiling, naming the binding and the lines: a block still held when the function ends, returns, fails, `?` passes an error on, a loop is left, or its scope ends (`` `b` still holds a block when the function returns, at line 6: it would never be freed ``); held on some paths only (`` `b` may still hold a block … it is freed at line 6 on some paths only ``); using or freeing it again (`` `b` is used at line 6 after it was freed at line 5 ``); using it up inside a loop without giving it a new block before the loop repeats; assigning over a held block; freeing, moving or returning a borrowed one; a block made and dropped (`memory.alloc(byte, 4).count()`); a block chosen by `if`, `match` or `catch`; printing one or passing it to C.
 - Also refused: a block inside a record field, array, map, tuple, optional or function type; captured by a lambda; given to a generic function's type parameter; `.copy()`; elements other than integers, `float` or `bool`.
 - Blocks come from the heap, never a region, so a block made in a `region` may leave it.

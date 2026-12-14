@@ -28,7 +28,7 @@ pub enum NoMove {
     Occurrences,
     /// The use is in a loop the local isn't defined in.
     Loop,
-    /// The local is given to a `mut` parameter there (ADR 0072): the
+    /// The local is given to a `mut` parameter there (ADR 0073): the
     /// callee changes it in place.
     MutArgument,
 }
@@ -115,7 +115,7 @@ fn borrowed(f: &HFn) -> Vec<Option<NoMove>> {
     out
 }
 
-/// The addresses of the `mut` arguments of every call in `f` (ADR 0072).
+/// The addresses of the `mut` arguments of every call in `f` (ADR 0073).
 fn mut_arg_addresses(prog: &HProgram, f: &HFn) -> Vec<usize> {
     let mut out = Vec::new();
     walk_block(&f.body, &mut |n| {

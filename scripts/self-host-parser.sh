@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Self-hosting slices SH2a and SH2b (ADR 0071): the parser written in
+# Self-hosting slices SH2a and SH2b (ADR 0072): the parser written in
 # Fastc (compiler/syntax/parser.fc) must produce exactly the trees, spans
 # and diagnostics of the Rust parser (crates/syntax/src/parser.rs) for
 # every function and test body, expression, type and pattern in the

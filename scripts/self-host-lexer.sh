@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Self-hosting slice SH1 (ADR 0070): the lexer written in Fastc
+# Self-hosting slice SH1 (ADR 0071): the lexer written in Fastc
 # (compiler/syntax/lexer.fc) must produce exactly the tokens, spans and
 # diagnostics of the Rust lexer (crates/syntax/src/lexer.rs) for every
 # Fastc source in the repository and every case in tests/self-host/lexer.

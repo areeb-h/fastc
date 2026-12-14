@@ -284,7 +284,7 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
         return format!("{}#include \"fastc/rt.h\"\n\n{types}{}\n{protos}\n{}{}", prelude(prog, options), g.statics, g.out, extern_call::extern_checks(prog));
     }
     let heap_free = partition.is_none() && !options.tests && runtime_capability::heap_free(prog);
-        // std.process (ADR 0073) reads the arguments its shim is handed here.
+        // std.process (ADR 0074) reads the arguments its shim is handed here.
     let wants_args = prog.shims.iter().any(|s| s.contains("fastc_process_set_args"));
     let (main_params, index) = if options.tests {
         ("int argc, char **argv", "    int fc_test_index = -1;\n    if (argc == 2) {\n        fc_test_index = 0;\n        for (const char *c = argv[1]; *c; c++) fc_test_index = fc_test_index * 10 + (*c - '0');\n    }\n")
@@ -513,7 +513,7 @@ impl Gen<'_> {
         let params: Vec<String> = f
             .params
             .iter()
-            // A `mut` parameter is the caller's variable (ADR 0072).
+            // A `mut` parameter is the caller's variable (ADR 0073).
             .map(|&p| format!("{}{} {}", self.ctype(&f.locals[p].ty), if f.locals[p].by_ref { " *" } else { "" }, local_name(f, p)))
             .collect();
         let params = if params.is_empty() { "void".to_string() } else { params.join(", ") };

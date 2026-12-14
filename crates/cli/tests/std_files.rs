@@ -1,4 +1,4 @@
-//! std.fs and std.process (ADR 0073): a program built by fastc reads its
+//! std.fs and std.process (ADR 0074): a program built by fastc reads its
 //! arguments and reads and writes files, with typed errors.
 use std::{fs, os::unix::ffi::OsStrExt, process::Command};
 

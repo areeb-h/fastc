@@ -19,6 +19,6 @@ buffer ownership inside the runtime, and preserve explicit I/O at call sites.
 This is not yet a callable Fastc standard library.
 
 Since 2026-12-14, Fastc programs read and write whole files through
-`std.fs` ([ADR 0073](../../docs/adr/0073-std-fs-process.md)), a separate,
+`std.fs` ([ADR 0074](../../docs/adr/0074-std-fs-process.md)), a separate,
 simpler shim with typed failures. This research ABI (bounded payloads,
 replace-not-follow writes) is not what std.fs uses.

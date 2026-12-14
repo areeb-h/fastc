@@ -1,4 +1,4 @@
-/* The std.fs shim (ADR 0073; ADR 0042, section 8): whole files read and
+/* The std.fs shim (ADR 0074; ADR 0042, section 8): whole files read and
  * written through file descriptors. Failing calls return -1 and leave
  * errno for fastc_fs_reason and fastc_fs_error. EINTR is retried here
  * and never reaches fastc. */

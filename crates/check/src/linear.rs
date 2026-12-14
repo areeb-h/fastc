@@ -211,7 +211,7 @@ impl Check<'_> {
         Some(st)
     }
 
-    /// A valued block arm (ADR 0074): its statements, then its value,
+    /// A valued block arm (ADR 0075): its statements, then its value,
     /// which can take a block declared in it before its scope ends.
     fn valued(&mut self, b: &HBlock, x: &HExpr, st: State, line: usize, pos: Pos) -> Option<State> {
         let before = st.clone();

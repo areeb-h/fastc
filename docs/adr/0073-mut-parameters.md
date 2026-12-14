@@ -1,4 +1,4 @@
-# ADR 0072: `mut` parameters
+# ADR 0073: `mut` parameters
 
 - **Status:** Accepted 2026-12-14; implemented, experimental
   (`mut_parameters`).
@@ -6,7 +6,7 @@
 - **Builds on:** ADR 0067 (the ownership facts; O2b's `borrow`, the other
   parameter mode written after the colon; O5's regions; O6's blocks), ADR
   0042 (C interop's `mut [byte]`, the same word for "the callee writes
-  the caller's variable"), ADR 0071 (the parser that needs it).
+  the caller's variable"), ADR 0072 (the parser that needs it).
 
 ## Context
 
@@ -21,7 +21,7 @@ fn add_node(p: P, n: Node) -> R {
 }
 ```
 
-ADR 0071 measured what that costs a recursive-descent parser, whose
+ADR 0072 measured what that costs a recursive-descent parser, whose
 state (position, node array, diagnostics) passes through every
 function. The parameter is borrowed, so `mut q = p` retains it, the
 array inside is shared, and `push` copies it: every node added copies
@@ -89,7 +89,7 @@ add(p, 7)
    reads the variable into a scalar (an integer, a float, a `bool`, a sum
    type without fields) shares nothing: it is computed before the call,
    so `push(p, parse(p)?)` and `error(p, p.pos)` are allowed (amended
-   2026-12-14, found by the SH2a parser; ADR 0071). Arguments and
+   2026-12-14, found by the SH2a parser; ADR 0072). Arguments and
    operands are read left to right, so an earlier one sees the variable
    from before a later one changes it: `pair(xs.count(), grow(xs))`,
    `p.text.byte_at(advance(p))` and `abs(n) + bump(n)` read `xs`,

@@ -1,10 +1,10 @@
-# ADR 0073: std.fs and std.process — files and program arguments
+# ADR 0074: std.fs and std.process — files and program arguments
 
 - **Status:** Accepted 2026-12-14; implemented, experimental
 - **Date:** 2026-12-14
 - **Builds on:** ADR 0043 (std modules, each with its own ADR), ADR 0042
   (C interop and std shims), ADR 0044 (std.net's shape: a handle type
-  closed when dropped, typed errors from `errno`), ADR 0070 section 4
+  closed when dropped, typed errors from `errno`), ADR 0071 section 4
   (gaps 1 and 2, found by the self-hosted lexer), and
   `research/selfhost-abi/` (a bounded file ABI that no Fastc program
   could call).
@@ -14,7 +14,7 @@
 A Fastc program couldn't be given a path or read a file. `main` takes
 no arguments, and the only way to read was an `extern` declaration of
 `read` on stdin (the self-hosting drivers did this). A compiler, a
-formatter or any command-line tool needs both. ADR 0070 recorded them as
+formatter or any command-line tool needs both. ADR 0071 recorded them as
 gaps 1 and 2.
 
 ## Decision

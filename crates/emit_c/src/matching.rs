@@ -78,7 +78,7 @@ impl Gen<'_> {
                     self.indent += 1;
                 }
                 // The statements, then the value while the block's locals
-                // are still live, then their release (ADR 0074).
+                // are still live, then their release (ADR 0075).
                 HArmBody::Valued(b, e) => {
                     self.scopes.push(Vec::new());
                     for st in &b.stmts {

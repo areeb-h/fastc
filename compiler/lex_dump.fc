@@ -1,5 +1,5 @@
 # Prints the tokens and diagnostics of the Fastc source (a path, or stdin) in the
-# canonical form of crates/syntax/examples/lex_dump.rs (ADR 0070, SH1).
+# canonical form of crates/syntax/examples/lex_dump.rs (ADR 0071, SH1).
 # scripts/self-host-lexer.sh compares the two lexers with it.
 
 import io.{read_source}

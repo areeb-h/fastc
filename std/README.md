@@ -29,6 +29,6 @@ removing a parameter of one changes the registry too; the unit test
 | `std.crypto` | [0061](../docs/adr/0061-authorization.md) | experimental; random bytes, constant-time comparison, SHA-256, HMAC-SHA256, BLAKE2b, Argon2id; written from the specifications, tested against published vectors and against Python's hashlib, not yet independently reviewed |
 | `std.auth` | [0061](../docs/adr/0061-authorization.md) | experimental; tokens, values signed for a purpose with rotating keys, Argon2id passwords with bounded verification, keys as `Secret` |
 | `std.memory` | [0067](../docs/adr/0067-ownership-foundation.md) O6 | experimental; owned blocks, `Block[T]` with `alloc`, `free` and `to_array`, each block used up exactly once on every path, checked by the compiler |
-| `std.fs` | [0073](../docs/adr/0073-std-fs-process.md) | experimental; whole files read and written (`read`, `read_text`, `write`, `write_text`), errors carrying the path; POSIX only |
-| `std.process` | [0073](../docs/adr/0073-std-fs-process.md) | experimental; `args()`, the program's arguments, UTF-8 or a typed error; empty under `fastc test` |
+| `std.fs` | [0074](../docs/adr/0074-std-fs-process.md) | experimental; whole files read and written (`read`, `read_text`, `write`, `write_text`), errors carrying the path; POSIX only |
+| `std.process` | [0074](../docs/adr/0074-std-fs-process.md) | experimental; `args()`, the program's arguments, UTF-8 or a typed error; empty under `fastc test` |
 | `std.secret` | [0063](../docs/adr/0063-logging.md) | experimental; `Secret[T]` (`opaque without(Data, Eq, Hash, Log)`, ADR 0062 and 0063) and `reveal`, with no C, so std.http holds `Bearer` and `Cookie` values in it without std.auth's cryptography |

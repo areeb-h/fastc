@@ -154,7 +154,7 @@ impl Gen<'_> {
                 }
                 let name = fn_name(&self.prog.fns[*idx]);
                 // A `mut` argument is passed by address: the callee changes
-                // the caller's variable in place (ADR 0072).
+                // the caller's variable in place (ADR 0073).
                 let by_ref: Vec<usize> = fastc_check::hir::mut_args(self.prog, *idx, args).map(|(i, _)| i).collect();
                 let vals: Vec<V> = args.iter().enumerate().map(|(i, a)| match (&a.kind, by_ref.contains(&i)) {
                     (HExprKind::Local(id), true) => V::plain(format!("&{}", self.names[*id])),
@@ -358,7 +358,7 @@ impl Gen<'_> {
     }
 
     /// Operand `a`, evaluated now when `later`, evaluated after it, may
-    /// change a variable through a `mut` parameter (ADR 0072): operands
+    /// change a variable through a `mut` parameter (ADR 0073): operands
     /// are evaluated left to right, and a plain read left in the C
     /// expression would see the change.
     fn operand(&mut self, a: &HExpr, later: &HExpr) -> V {

@@ -25,7 +25,7 @@ pub fn plan_with_failures(f: &HFn, suspends: impl Fn(usize) -> bool) -> Option<V
 
 fn plan_impl(f: &HFn, suspends: impl Fn(usize) -> bool, failures: bool) -> Option<Vec<Boundary>> {
     if f.params.iter().any(|&id| id >= f.locals.len()) { return None; }
-    // A `mut` parameter points into the caller's frame (ADR 0072).
+    // A `mut` parameter points into the caller's frame (ADR 0073).
     if f.params.iter().any(|&id| f.locals[id].by_ref) { return None; }
     if f.ret != Ty::Unit || (!failures && f.errs.is_some()) || f.is_generic() {
         return None;

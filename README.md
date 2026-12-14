@@ -28,7 +28,7 @@ fn fib(n: int) -> int = if n < 2 then n else fib(n - 1) + fib(n - 2)
 
 Status: **milestone 1** of [the design](docs/design.md). The compiler is
 written in Rust (`crates/`). The C runtime it links against is in `runtime/`.
-Self-hosting is research ([ADR 0070](docs/adr/0070-self-hosting.md)): `compiler/`
+Self-hosting is research ([ADR 0071](docs/adr/0071-self-hosting.md)): `compiler/`
 holds a lexer and the expression, type and pattern part of a parser written in
 Fastc, which the gate checks against the Rust ones; the shipped compiler doesn't
 use them.
@@ -225,7 +225,7 @@ Maps, as [ADR 0013](docs/adr/0013-map-operations.md) lists them:
   keeps that source alive. `out.append(xs)` adds every element of `xs` to
   a `mut` array, in place (experimental, [ADR 0049](docs/adr/0049-array-slices.md)).
   `xs.truncate(n)` keeps its first `n` elements, in place (experimental,
-  [ADR 0074](docs/adr/0074-match-block-values.md)).
+  [ADR 0075](docs/adr/0075-match-block-values.md)).
 
 ```
 mut counts: {str: int} = {}

@@ -1,4 +1,4 @@
-# ADR 0074: a `match` used as a value needs a value from every arm.
+# ADR 0075: a `match` used as a value needs a value from every arm.
 fn main() {
     x = 3
     a = match x {

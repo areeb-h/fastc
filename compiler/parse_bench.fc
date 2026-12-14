@@ -1,7 +1,7 @@
 # Parses every fragment of a fragment file (a path, or stdin) 20 times and
 # prints how many parsed: the parse-only timing of
 # scripts/self-host-parser.sh --timing, against `parse_dump --bench 20 FILE`
-# on the Rust side (ADR 0071, SH2a). Lexing is included on both sides.
+# on the Rust side (ADR 0072, SH2a). Lexing is included on both sides.
 
 import io.{read_source}
 import syntax.lexer.{lex}

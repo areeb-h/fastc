@@ -1,4 +1,4 @@
-# ADR 0074 with ADR 0067 O6: a block made in a valued arm must be freed
+# ADR 0075 with ADR 0067 O6: a block made in a valued arm must be freed
 # or handed on before the arm ends.
 import std.memory
 
