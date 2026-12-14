@@ -40,7 +40,7 @@ fastc --help
 
 Ensure `$HOME/.cargo/bin` is on PATH. The production build ignores research optimization controls. From any directory, create `main.fc` containing `fn main() { print("Hello, Fastc!") }`, then run `fastc run main.fc` or `fastc build main.fc -o hello`. Compiled executables require a compatible target and system libraries, not the Fastc compiler. This is a source installation, not a published package or binary release.
 
-The [certified main baseline](docs/performance/main-baseline-2026-12-09.md) records the current internal performance comparison; the older cross-language timings below are historical.
+See [Speed](#speed) for revision-specific benchmark reports and reproduction instructions.
 
 ## Use it
 
@@ -403,79 +403,12 @@ panic at tests/golden/panic_bounds.fc:4: index 5 out of bounds (count 3)
 
 ## Speed
 
-`bench/run.sh` compares against hand-written C, and against Rust and Go
-where a kernel has them. C and fastc's output are built by the same compiler
-at `-O2`, Rust with `rustc -O`, Go with `go build`. All outputs must match.
+Performance results are revision- and machine-specific. The latest recorded reports below are not necessarily measurements of HEAD. Do not combine timings from different machines or promote design estimates to measured results.
 
-| kernel | fastc | C | Rust | Go | vs C |
-|---|---|---|---|---|---|
-| loop (300M iterations of arithmetic) | 347 | 350 | | | 0.99× |
-| sieve (20M) | 35 | 35 | | | 1.00× |
-| fib(38) | 124 | 41 | | | 3.0× |
-| errors | 56 | 57 | 46 | 496 | 0.98× |
-| k1 dot product | 153 | 349 | 339 | 341 | 0.44× |
-| k2 mandelbrot | 78 | 77 | 76 | 74 | 1.01× |
-| k3 Basel sum | 92 | 92 | 91 | 92 | 1.00× |
-| k4 all-pairs | 51 | 43 | 18 | 59 | 1.19× |
-| k5 Monte Carlo | 263 | 267 | 263 | 284 | 0.99× |
-| k7 word count | 330 | 222 | 257 | 244 | 1.49× |
-| k9 naive matmul | 369 | 384 | 380 | 367 | 0.96× |
+- [HTTP exit qualification](bench/http/exit-results.md) — December 14.
+- [Internal baseline (December 9)](docs/performance/main-baseline-2026-12-09.md) — historical reference.
 
-Times are ms, best of 5. The k kernels are Helix's, with the same C, Rust
-and Go sources. Every overflow and bounds check stays in; what makes them
-cheap:
-
-- A `for` loop over a range whose indexes provably stay in bounds once a
-  test before the loop passes is emitted twice, with and without checks,
-  and the test picks the copy. The program behaves exactly as with checks.
-- An array a loop writes to but can't share gets one copy-on-write check
-  before the loop instead of one per store.
-- Growing a string or array doesn't zero memory that is about to be
-  written.
-- On Linux, blocks of 2 MiB and more get their own mapping with huge pages,
-  and grow without splitting them. Filling a large array then takes one
-  page fault per 2 MiB instead of one per 4 KiB. That is k1's and sieve's
-  lead: the C, Rust and Go versions use the system allocator's defaults.
-  With huge pages turned on in glibc (`GLIBC_TUNABLES=glibc.malloc.hugetlb=1`)
-  the C version of k1 takes about 120 ms. The cost is up to 2 MiB of memory
-  per large block.
-- A float comparison only checks for NaN when it comes out false, and not
-  at all when neither side can be NaN: values built from literals and
-  integers by `+`, `-`, `*` and division by a nonzero literal.
-- A counter that a loop only adds literals to (`hits += 1`) is checked
-  once before the loop: the same test picks the copy whose additions are
-  plain. k5's `if x * x + y * y < 1.0 { hits += 1 }` then compiles to C's
-  branch-free code ([ADR 0012](docs/adr/0012-proven-checks.md)).
-
-What's left: fib's checked `+` stops gcc from turning one recursive call
-into a loop (with plain `+` the code matches C). k4's sums wrap in Rust,
-so it vectorizes; fastc's checked sums can't.
-
-Programs are small and lean: a fastc binary is about 31 KB (C's is 16 KB),
-and peak memory is C's plus at most about 1.5 MB on these kernels.
-
-The errors kernel parses 200k strings, of which 10% aren't numbers and 10%
-are over a limit, passes each error up two levels and handles it with a
-`match`, 50 times. Each language uses its own style: C uses status codes
-with out-parameters, Rust uses `Result` and `?`, and Go uses `error` and
-`errors.As`.
-
-| errors kernel | ms | vs C |
-|---|---|---|
-| C | 56 | 1.0× |
-| Rust | 45 | 0.8× |
-| fastc | 58 | 1.0× |
-| Go | 485 | 8.7× |
-
-Rust's lead isn't in its error handling. Its integer parser is faster than
-both the C version's and fastc's, and fastc spends about 7 ms more building
-the inputs, because interpolation formats each number through the runtime's
-generic formatter.
-
-The design's M1 target is fib ≤ 1.2× C, so **fib misses it**. M3 is where
-loop hoisting and range analysis would close the sieve gap. Subtractions the
-compiler can prove safe, like `n - 1` after `n < 2` is false, already skip
-their check.
+For fresh cross-language kernel results, run `BENCH_RUNS=30 bash bench/run.sh full` from the repository root. The harness rebuilds Fastc by default and checks byte-identical outputs before timing. The older README kernel and error tables have been retired because they predate the current harness and compiler. Preserve dated reports as historical evidence; publish new results with the tested revision, machine, toolchain, flags and sample count.
 
 ## Tests
 
