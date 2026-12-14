@@ -9,7 +9,21 @@
 //! guard may fail.
 
 use super::*;
-use fastc_syntax::ast::{ArmBody, Pat, PatKind};
+use fastc_syntax::ast::{ArmBody, Pat, PatKind, StmtKind};
+
+/// Whether a block arm leaves on every path, with `return` or `fail`, or
+/// with `break` or `continue` last, so it gives no value.
+fn leaves(b: &ast::Block) -> bool {
+    block_returns(&b.stmts) || matches!(b.stmts.last().map(|s| &s.kind), Some(StmtKind::Break | StmtKind::Continue))
+}
+
+/// A block arm's value: its last line, when that is an expression.
+fn block_value(b: &ast::Block) -> Option<&Expr> {
+    match b.stmts.last().map(|s| &s.kind) {
+        Some(StmtKind::Expr(e)) => Some(e),
+        _ => None,
+    }
+}
 
 impl Checker<'_> {
     pub(crate) fn match_expr(&mut self, cx: &mut FnCx, scrut: &Expr, arms: &[ast::Arm], expected: Option<&Ty>, span: Span) -> (HExprKind, Ty) {
@@ -18,9 +32,23 @@ impl Checker<'_> {
         if sty == Ty::Unit {
             self.err(scrut.span, "this returns nothing, so there is nothing to match", "");
         }
-        // With a `{ block }` arm the match is a statement; otherwise every
-        // arm gives a value of one type.
-        let statement = arms.iter().any(|a| matches!(a.body, ArmBody::Block(_)));
+        // Every arm gives a value of one type. A `{ block }` arm gives its
+        // last line (ADR 0075). The match is a statement instead, its values
+        // unused, when it is written as one, when nothing is expected of it,
+        // when a block arm ends without a value and doesn't leave, or when
+        // no arm gives a value.
+        let in_statement = cx.statement_at == Some(span);
+        cx.statement_at = None;
+        let blocks: Vec<&ast::Block> = arms.iter().filter_map(|a| match &a.body { ArmBody::Block(b) => Some(b), ArmBody::Expr(_) => None }).collect();
+        // A match whose arms all leave gives no value either: it stays a
+        // statement, as a `catch` handler ending in one needs.
+        let gives = arms.iter().any(|a| match &a.body {
+            ArmBody::Expr(_) => true,
+            ArmBody::Block(b) => !leaves(b) && block_value(b).is_some(),
+        });
+        let valued = !blocks.is_empty() && !in_statement && expected != Some(&Ty::Unit) && gives
+            && blocks.iter().all(|b| leaves(b) || block_value(b).is_some());
+        let statement = !blocks.is_empty() && !valued;
         let mut ty: Option<Ty> = match expected {
             _ if statement => Some(Ty::Unit),
             // Arms giving a T or `none` make a `T?`.
@@ -41,21 +69,21 @@ impl Checker<'_> {
             }
             let guard = arm.guard.as_ref().map(|g| self.cond(cx, g));
             let body = match &arm.body {
-                ArmBody::Block(b) => HArmBody::Block(self.block(cx, b)),
-                ArmBody::Expr(e) if statement => HArmBody::Expr(self.expr(cx, e, None)),
-                ArmBody::Expr(e) => {
-                    let want = ty.clone().or_else(|| expected.cloned());
-                    let v = self.expr(cx, e, want.as_ref());
-                    match ty.clone() {
-                        Some(t) => HArmBody::Expr(self.fit(v, &t, e.span, || "every arm of a `match` gives one type".into())),
-                        None => {
-                            if !v.ty.has_error() {
-                                ty = Some(v.ty.clone());
-                            }
-                            HArmBody::Expr(v)
-                        }
-                    }
+                ArmBody::Block(b) if statement || leaves(b) => HArmBody::Block(self.block(cx, b)),
+                ArmBody::Block(b) => {
+                    // The statements, then the last line as the arm's value,
+                    // in the block's scope.
+                    cx.scopes.push(Vec::new());
+                    let n = b.stmts.len() - 1;
+                    let stmts = b.stmts[..n].iter().filter_map(|s| self.stmt(cx, s)).collect();
+                    let e = block_value(b).expect("a valued block ends with an expression");
+                    let v = self.arm_value(cx, e, expected, &mut ty);
+                    self.pop_scope(cx);
+                    let end_line = self.line(Span::new(b.span.end as usize - 1, b.span.end as usize));
+                    HArmBody::Valued(HBlock { stmts, end_line }, Box::new(v))
                 }
+                ArmBody::Expr(e) if statement => HArmBody::Expr(self.expr(cx, e, None)),
+                ArmBody::Expr(e) => HArmBody::Expr(self.arm_value(cx, e, expected, &mut ty)),
             };
             self.pop_scope(cx);
             if guard.is_none() {
@@ -68,6 +96,22 @@ impl Checker<'_> {
             self.err(span, msg, help);
         }
         (HExprKind::Match { scrut: Box::new(s), arms: harms }, ty.unwrap_or(Ty::Error))
+    }
+
+    /// An arm's value: of the type the arms before it gave, or of the
+    /// expected type, or setting the type for the arms after it.
+    fn arm_value(&mut self, cx: &mut FnCx, e: &Expr, expected: Option<&Ty>, ty: &mut Option<Ty>) -> HExpr {
+        let want = ty.clone().or_else(|| expected.cloned());
+        let v = self.expr(cx, e, want.as_ref());
+        match ty.clone() {
+            Some(t) => self.fit(v, &t, e.span, || "every arm of a `match` gives one type".into()),
+            None => {
+                if !v.ty.has_error() {
+                    *ty = Some(v.ty.clone());
+                }
+                v
+            }
+        }
     }
 
     // ------------------------------------------------------------ patterns

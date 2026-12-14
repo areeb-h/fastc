@@ -46,7 +46,12 @@ impl Checker<'_> {
         if let (ExprKind::Method { recv, name, args, .. }, PatKind::Tuple(parts)) = (&iter.kind, &pat.kind) {
             if name == "enumerate" && args.is_empty() && parts.len() == 2 {
                 let a = self.expr(cx, recv, None);
-                if let Ty::Array(elem) = a.ty.clone() {
+                if matches!(a.ty, Ty::Block(_)) && !matches!(a.kind, HExprKind::Local(_)) {
+                    self.err(recv.span, "`.enumerate()` walks a block held in a binding", "bind it first: `b = …`, then `for (i, x) in b.enumerate()`");
+                    self.declare_as_error(cx, pat);
+                    return None;
+                }
+                if let Ty::Array(elem) | Ty::Block(elem) = a.ty.clone() {
                     return Some(self.for_enumerate(cx, a, &elem, &parts[0], &parts[1], body, line));
                 }
                 if a.ty.has_error() {
@@ -65,7 +70,7 @@ impl Checker<'_> {
             }
         }
         let elem = match &a.ty {
-            Ty::Array(t) => (**t).clone(),
+            Ty::Array(t) | Ty::Block(t) => (**t).clone(),
             Ty::Error => {
                 self.declare_as_error(cx, pat);
                 return None;
@@ -98,7 +103,12 @@ impl Checker<'_> {
     #[allow(clippy::too_many_arguments)]
     fn for_enumerate(&mut self, cx: &mut FnCx, arr: HExpr, elem: &Ty, index: &Pat, item: &Pat, body: &ast::Block, line: usize) -> HStmtKind {
         let arr_ty = arr.ty.clone();
-        let items = self.hidden(cx, "items", arr_ty.clone());
+        // A block is walked through its own binding: binding it again
+        // would move it.
+        let (items, held) = match arr.kind {
+            HExprKind::Local(b) if matches!(arr_ty, Ty::Block(_)) => (b, None),
+            _ => (self.hidden(cx, "items", arr_ty.clone()), Some(arr)),
+        };
         let i = match self.loop_var(cx, index, &Ty::Int) {
             Some(i) => i,
             None => self.hidden(cx, "i", Ty::Int),
@@ -107,9 +117,12 @@ impl Checker<'_> {
         let at = HExpr { kind: HExprKind::Index { arr: Box::new(local(items, arr_ty.clone())), index: Box::new(local(i, Ty::Int)), from_end: false }, ty: elem.clone() };
         let mut b = self.loop_body(cx, body);
         b.stmts.splice(0..0, lets(at, &binds, line));
-        let count = HExpr { kind: HExprKind::Builtin(Builtin::ArrCount, vec![local(items, arr_ty)]), ty: Ty::Int };
+        let counted = if matches!(arr_ty, Ty::Block(_)) { Builtin::BlockCount } else { Builtin::ArrCount };
+        let count = HExpr { kind: HExprKind::Builtin(counted, vec![local(items, arr_ty)]), ty: Ty::Int };
         let walk = HStmtKind::ForRange { var: Some(i), start: HExpr { kind: HExprKind::Int(0), ty: Ty::Int }, end: count, inclusive: false, body: b };
-        HStmtKind::Seq(vec![HStmt { kind: HStmtKind::Let { local: items, value: arr }, line }, HStmt { kind: walk, line }])
+        let mut stmts: Vec<HStmt> = held.map(|value| HStmt { kind: HStmtKind::Let { local: items, value }, line }).into_iter().collect();
+        stmts.push(HStmt { kind: walk, line });
+        HStmtKind::Seq(stmts)
     }
 
     fn loop_body(&mut self, cx: &mut FnCx, body: &ast::Block) -> HBlock {

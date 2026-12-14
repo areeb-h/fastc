@@ -48,6 +48,7 @@ fn abi_key(t: &Ty) -> String {
                 encode(e, out);
             }
             Ty::Map(k, v) => { out.push('m'); encode(k, out); encode(v, out); }
+            Ty::Block(e) => { out.push('k'); encode(e, out); }
             Ty::Handle(h) => { let _ = write!(out, "h{}:{};", h.c.len(), h.c); }
             Ty::Tuple(ts) | Ty::Errs(ts) => {
                 let tag = if matches!(t, Ty::Tuple(_)) { 't' } else { 'e' };
@@ -263,7 +264,18 @@ impl Gen<'_> {
     fn define_user(&self, t: &HType, out: &mut String) {
         let fields = |v: &HVariant| v.fields.iter().map(|(name, ty)| format!("{} {};", self.ctype(ty), field_c(name))).collect::<Vec<_>>().join(" ");
         if !t.sum {
-            let _ = writeln!(out, "struct {}_t {{ {} }};", t.c, fields(&t.variants[0]));
+            let packed = matches!(&t.layout, Some(l) if l.kind == fastc_syntax::ast::Layout::Packed);
+            let attr = if packed { " __attribute__((packed))" } else { "" };
+            let _ = writeln!(out, "struct{attr} {}_t {{ {} }};", t.c, fields(&t.variants[0]));
+            if let Some(l) = &t.layout {
+                // The checker's offsets, which `memory.size` and the
+                // byte-order methods rely on, are the C compiler's too.
+                let mut facts = vec![format!("sizeof({}_t) == {}", t.c, l.size), format!("_Alignof({}_t) == {}", t.c, l.align)];
+                for ((name, _), (offset, _)) in t.variants[0].fields.iter().zip(&l.fields) {
+                    facts.push(format!("offsetof({}_t, {}) == {offset}", t.c, field_c(name)));
+                }
+                let _ = writeln!(out, "_Static_assert({}, \"the layout of {} (ADR 0069)\");", facts.join(" && "), t.name);
+            }
             return;
         }
         let members: Vec<String> = t.variants.iter().filter(|v| !v.fields.is_empty()).map(|v| format!("        struct {{ {} }} {}_v;", fields(v), v.c)).collect();
@@ -330,8 +342,9 @@ impl Gen<'_> {
     }
 
     /// Release and retain written out for the type (no descriptor walk:
-    /// these run on every copy and every scope exit), and equality through
-    /// the runtime.
+    /// these run on every copy and every scope exit), and equality: written
+    /// out for scalars, unmanaged records and tuples and field-free sums,
+    /// otherwise through the runtime.
     pub(crate) fn helpers(&mut self, t: &Ty) {
         let n = match t {
             Ty::Record(r) | Ty::Sum(r) => r.c.clone(),
@@ -350,6 +363,10 @@ impl Gen<'_> {
                         let f = field_c(name);
                         direct(g, ty, &format!("{a}.{f}"), &format!("{b}.{f}"), budget)
                     }).collect::<Option<Vec<_>>>().map(|xs| xs.join(" && "))
+                }
+                // A field-free sum is its tag: compare tags, no runtime walk.
+                Ty::Sum(r) if g.prog.types[r.id].variants.iter().all(|v| v.fields.is_empty()) => {
+                    Some(format!("({a}.tag == {b}.tag)"))
                 }
                 // A string, array or map compares through the runtime, so
                 // a niche optional (no tag) never gets here.

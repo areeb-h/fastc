@@ -246,7 +246,8 @@ fn status(code: int) -> str = match code {
   guard), and fields left out aren't checked. `Dot` alone matches any `Dot`.
 - A lowercase name in a pattern always makes a new binding, so it can't reuse a name that's
   already declared; comparing against a variable is a guard: `v if v == limit => …`.
-- Arms go one per line. A `{ block }` arm makes the `match` a statement.
+- Arms go one per line. In a `match` used as a value, a `{ block }` arm gives its last line
+  or leaves (experimental, ADR 0075); a `match` on its own line is a statement.
 - Optionals unwrap with `if let u = find(id) { }`, `?`, `catch` or `match`. In a `match` on
   a `T?`, `none` is the absent case and any other pattern (a binding too) matches a present
   value.

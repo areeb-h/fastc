@@ -1,0 +1,16 @@
+# Changing a parameter: the help offers a copy or a `mut` parameter (ADR 0073).
+type P(pos: int, xs: [int])
+fn a(p: P) {
+    p.pos = 1
+}
+fn b(xs: [int]) {
+    xs.push(1)
+}
+fn c(m: {str: int}) {
+    m.remove("a")
+}
+fn d(n: int) {
+    n = 2
+}
+fn main() {
+}

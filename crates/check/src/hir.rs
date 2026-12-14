@@ -2,7 +2,7 @@
 //! Every name is resolved, every operator is specialized to its operand type,
 //! and every statement knows its source line.
 
-use fastc_syntax::ast::FmtSpec;
+use fastc_syntax::ast::{FmtSpec, Layout};
 use fastc_syntax::diag::Span;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -32,6 +32,10 @@ pub enum Ty {
     /// A handle owning one C resource (ADR 0042): an index into
     /// `HProgram::handles`. Reference-counted; closed after its last use.
     Handle(TyRef),
+    /// `Block[T]` from std.memory (ADR 0067 O6): an owned block of plain
+    /// elements, with no count. The checker proves each is consumed
+    /// exactly once on every path (`linear.rs`).
+    Block(Box<Ty>),
     /// `fn(A) -> R`. As a function's parameter, calls that pass one are
     /// specialized (ADR 0007). Anywhere else it is a function value (ADR
     /// 0008), lowered to a generated sum type before code generation, so
@@ -175,7 +179,7 @@ impl Ty {
     pub fn mentions_type_param(&self) -> bool {
         match self {
             Ty::Param(_) => true,
-            Ty::Array(t) | Ty::Opt(t) => t.mentions_type_param(),
+            Ty::Array(t) | Ty::Opt(t) | Ty::Block(t) => t.mentions_type_param(),
             Ty::Map(k, v) => k.mentions_type_param() || v.mentions_type_param(),
             Ty::Errs(ts) | Ty::Tuple(ts) => ts.iter().any(Ty::mentions_type_param),
             Ty::Fn(ps, r) => ps.iter().any(Ty::mentions_type_param) || r.mentions_type_param(),
@@ -213,6 +217,7 @@ impl Ty {
             Ty::Str => "str".into(),
             Ty::Unit => "nothing".into(),
             Ty::Array(t) => format!("[{}]", t.name()),
+            Ty::Block(t) => format!("Block[{}]", t.name()),
             Ty::Map(k, v) => format!("{{{}: {}}}", k.name(), v.name()),
             Ty::Record(r) | Ty::Sum(r) if !r.args.is_empty() =>
                 format!("{}[{}]", r.name, r.args.iter().map(|t| t.name()).collect::<Vec<_>>().join(", ")),
@@ -254,7 +259,7 @@ impl Ty {
     pub fn has_error(&self) -> bool {
         match self {
             Ty::Error => true,
-            Ty::Array(t) | Ty::Opt(t) => t.has_error(),
+            Ty::Array(t) | Ty::Opt(t) | Ty::Block(t) => t.has_error(),
             Ty::Map(k, v) => k.has_error() || v.has_error(),
             Ty::Tuple(ts) => ts.iter().any(|t| t.has_error()),
             _ => false,
@@ -294,6 +299,12 @@ pub struct Local {
     /// A parameter written `name: borrow T` (ADR 0067 O2b): where, so the
     /// check can name it.
     pub borrow: Option<FnSite>,
+    /// A parameter written `name: mut T` (ADR 0073): it is the caller's
+    /// variable, read and changed in place.
+    pub by_ref: bool,
+    /// Where a block binding is declared (ADR 0067 O6), so the linear check
+    /// can name it. None for every other binding.
+    pub site: Option<FnSite>,
 }
 
 #[derive(Clone, Debug)]
@@ -427,6 +438,26 @@ pub struct HType {
     /// A generic type's declaration, whose fields mention its type
     /// parameters: only its copies are compiled (ADR 0058).
     pub template: bool,
+    /// A record whose type asks for a layout (ADR 0069).
+    pub layout: Option<RecordLayout>,
+}
+
+/// A layout record's bytes (ADR 0069), as the checker computes them; the
+/// generated C asserts the C compiler agrees.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecordLayout {
+    pub kind: Layout,
+    pub size: usize,
+    pub align: usize,
+    /// Each field's offset and size, in declaration order.
+    pub fields: Vec<(usize, usize)>,
+}
+
+/// The byte order of `read_le`, `write_be` and the rest (ADR 0069).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ByteOrder {
+    Le,
+    Be,
 }
 
 #[derive(Clone, Debug)]
@@ -457,6 +488,25 @@ pub struct HFn {
     pub locals: Vec<Local>,
     pub body: HBlock,
     pub line: usize,
+    /// Where the function is named, for diagnostics found after checking
+    /// (ADR 0067 O6's linear check). Kept only for a function that uses
+    /// blocks, so other programs' HIR doesn't depend on source positions.
+    pub site: Option<FnSite>,
+}
+
+/// The locals a call to `g` passes to its `mut` parameters (ADR 0073),
+/// by argument position: the callee reads and changes them in place, so
+/// the call is a write to each, and none is moved there.
+pub fn mut_args<'a>(prog: &'a HProgram, g: usize, args: &'a [HExpr]) -> impl Iterator<Item = (usize, LocalId)> + 'a {
+    let f = prog.fns.get(g);
+    args.iter().enumerate().filter_map(move |(i, a)| {
+        let f = f?;
+        let p = *f.params.get(i)?;
+        match (&a.kind, f.locals[p].by_ref) {
+            (HExprKind::Local(id), true) => Some((i, *id)),
+            _ => None,
+        }
+    })
 }
 
 impl HFn {
@@ -593,6 +643,14 @@ pub enum Builtin {
     Take,
     /// `.copy()` (ADR 0067 O5): a deep copy sharing no storage.
     Copy,
+    /// std.memory's `alloc(T, n)`: the block's type gives `T` (ADR 0067 O6).
+    BlockAlloc,
+    BlockFree,
+    BlockToArray,
+    BlockCount,
+    /// `data.read_le(T, at)` on `[byte]` or `Block[byte]` (ADR 0069): a
+    /// value of the expression's type from the bytes at `at`.
+    ReadBytes(ByteOrder),
     /// `xs.repeat(n)`: xs's elements n times over, as for a buffer
     /// `[0].repeat(n)` that C fills (ADR 0042).
     ArrayRepeat,
@@ -704,8 +762,15 @@ pub enum HExprKind {
     /// place's own type.
     Append(Place, Box<HExpr>),
     Pop(Place),
+    /// `xs.truncate(n)`: keeps the first `n` elements (all, when there are
+    /// fewer); a negative `n` panics.
+    Truncate(Place, Box<HExpr>),
     /// `m.remove(k)`: the removed value, a `V?`.
     Remove(Place, Box<HExpr>),
+    /// `data.write_le(at, v)`, or `data.push_le(v)` without `at` (ADR
+    /// 0069): the bytes of `value` written into the place's `[byte]` or
+    /// `Block[byte]`, in place or appended.
+    WriteBytes { place: Place, order: ByteOrder, at: Option<Box<HExpr>>, value: Box<HExpr> },
     /// A record value. `fields` are (field index, value) in source order;
     /// fields not listed are copied from `spread`.
     Record { spread: Option<Box<HExpr>>, fields: Vec<(usize, HExpr)> },
@@ -744,7 +809,12 @@ pub struct HArm {
 #[derive(Clone, Debug)]
 pub enum HArmBody {
     Expr(HExpr),
+    /// Statements; the arm gives no value (a statement `match`, or an arm
+    /// that leaves with `return`, `fail`, `break` or `continue`).
     Block(HBlock),
+    /// Statements, then the arm's value, evaluated in the block's scope:
+    /// a block arm of a `match` used as a value (ADR 0075).
+    Valued(HBlock, Box<HExpr>),
 }
 
 /// A pattern, checked against the scrutinee's type.

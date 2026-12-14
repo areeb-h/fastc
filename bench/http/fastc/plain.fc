@@ -1,0 +1,28 @@
+# ADR 0068's app: app.fc's /plaintext and /json, without SQLite. PORT
+# overrides 8080, WORKERS sets the worker processes (default 1; 0 for
+# one per core).
+import std.http.{Request, Response, text, json, serve_workers}
+
+extern "stdlib.h" {
+    fn getenv(name: cstr) -> cstr?
+}
+
+fn app(r: Request) -> Response = match r.path {
+    "/plaintext" => text(200, "Hello, World!")
+    "/json" => json(200, "{{\"message\":\"Hello, World!\"}}")
+    _ => text(404, "not found")
+}
+
+fn env_int(name: str, default: int) -> int {
+    if let raw = getenv(name) {
+        return (raw.to_str() catch "").to_int() catch default
+    }
+    default
+}
+
+fn worker() -> fn(Request) -> Response = app
+
+fn main() {
+    port = env_int("PORT", 8080)
+    serve_workers("127.0.0.1", port, env_int("WORKERS", 1), worker) catch e => panic("serve on {port}: {e}")
+}

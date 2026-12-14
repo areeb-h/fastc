@@ -25,9 +25,27 @@ O2's snapshot elimination, O3's moves at the last use, RI1's pipelines run
 as one loop and O4's reuse in place are automatic, not move, fusion or reuse
 annotations. The experimental `name: borrow T` parameter (O2b) only asks the
 checker to prove a function reads the parameter; it changes no code.
+The experimental `name: mut T` parameter (ADR 0073) is the caller's `mut`
+variable, changed in place; pass a plain `mut` variable name.
+The experimental `std.process` (`args()`) and `std.fs` (`read_text`,
+`write_text` and their byte forms) modules (ADR 0074) give programs their
+arguments and whole files; an `extern` declaration of `read` is no
+longer needed.
 The experimental `region name { … }` statement (O5) frees every value
 made inside it when it ends; the checker refuses values escaping it,
 and `.copy()` takes one out.
+The experimental `std.memory` blocks (O6) are allocated and freed by
+the program; the checker refuses any path that leaks one, uses it after
+it is freed or handed on, or frees it twice.
+The experimental `layout(c)` and `layout(packed)` clauses (ADR 0069) fix
+a record's bytes; `read_le`, `write_be`, `push_le` and the others read
+and write values in `[byte]`, and `fastc explain layout FILE` shows the
+offsets.
+`compiler/` holds self-hosting research (ADR 0071): Fastc ports of compiler
+components, checked against the Rust ones by `scripts/self-host-lexer.sh`
+and `scripts/self-host-parser.sh`.
+The Rust compiler in `crates/` is authoritative; a change to a ported Rust
+component's output must change its Fastc port in the same batch.
 Keep dependencies offline unless fetching is authorized. Inspect examples
 before executing them; validate behavior, not only successful parsing.
 For each public capability change, update the embedded guide and relevant

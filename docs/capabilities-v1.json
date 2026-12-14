@@ -148,12 +148,13 @@
     },
     "explain": {
       "args": [
-        "resources",
+        "resources | layout",
         "file",
-        "--json | --facts (optional)"
+        "Type (optional, layout)",
+        "--json | --facts (optional; --facts for resources)"
       ],
       "status": "experimental",
-      "scope": "ownership facts and the retains, releases, copies, moves, loops without a snapshot, fused or kept pipelines and arrays reused in place of the generated C, with reasons; JSON schema fastc.resources.v1 (ADR 0067 O1, O2, O3, RI1, O4)"
+      "scope": "ownership facts and the retains, releases, copies, moves, loops without a snapshot, fused or kept pipelines and arrays reused in place of the generated C, with reasons; JSON schema fastc.resources.v1 (ADR 0067 O1, O2, O3, RI1, O4); `layout`: each record's field offsets, sizes and padding, JSON schema fastc.layout.v1 (ADR 0069)"
     },
     "export-classifier": {
       "args": [
@@ -203,7 +204,13 @@
     "without_constraints": "experimental",
     "literal_types": "experimental",
     "borrow_parameters": "experimental",
+    "mut_parameters": "experimental",
+    "match_block_values": "experimental",
+    "array_truncate": "experimental",
     "regions": "experimental",
+    "owned_blocks": "experimental",
+    "record_layouts": "experimental",
+    "byte_order": "experimental",
     "std_builtin_declarations": "experimental",
     "static_api_model": "experimental",
     "checked_logging": "experimental",
@@ -224,12 +231,18 @@
     "sc1_syntax_migration": "in_progress"
   },
   "std_modules": {
+    "action": "experimental",
     "auth": "experimental",
-    "crypto": "experimental",
+        "crypto": "experimental",
+    "fs": "experimental",
+    "html": "experimental",
     "http": "experimental",
+    "io": "experimental",
     "json": "experimental",
     "log": "experimental",
-    "net": "experimental",
+    "memory": "experimental",
+        "net": "experimental",
+    "process": "experimental",
     "secret": "experimental",
     "sqlite": "experimental"
   },

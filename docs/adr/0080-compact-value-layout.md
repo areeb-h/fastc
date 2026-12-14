@@ -152,10 +152,10 @@ doubling.
 are stored as the pointer, with NULL for none. This is the niche
 layout, which Rust uses for `Option<Box<T>>`. `Order` goes from 72 to 64
 bytes. No record crosses to C by value (ADR 0042), so nothing outside
-the program sees the change. `layout(c)`, `layout(packed)` and
-`fastc explain layout` (ADR 0066 section 8, step S3) are planned, not
-implemented; when they land, a record with a declared layout must keep
-the tagged form. Until then `fastc explain-c` shows the layout.
+the program sees the change. Records with `layout(c)` or
+`layout(packed)` (ADR 0069) refuse optional fields, so a declared layout
+never contains one. `fastc explain layout` prints offsets only for those
+records, so `fastc explain-c` is where the niche form shows.
 
 ### L4 as built
 

@@ -31,7 +31,13 @@ fn fib(n: int) -> int = if n < 2 then n else fib(n - 1) + fib(n - 2)
 Status: **milestone 1** of [the design](docs/design.md). The compiler is
 written in Rust (`crates/`). The C runtime it links against is in `runtime/`.
 
-## Install locally
+## Binary distribution (preview)
+
+The [distribution workflow](.github/workflows/distribution.yml) builds and tests Linux x86-64 release binaries. Published preview tags will provide a compressed compiler, SHA-256 checksum and measured footprint report on [GitHub Releases](https://github.com/areeb-h/fastc/releases). No Rust or Cargo is required for binary installation. GCC or Clang is still required to compile native applications.
+
+After a release is published, download `scripts/install.sh` from the corresponding source tag, inspect it, and run `FASTC_VERSION=<published-tag> sh install.sh`. The default destination is `~/.local/bin`. Checksums detect corruption but are not independent publisher signatures. Other platforms are not yet qualified.
+
+## Build from source
 
 From a checkout, with Rust/Cargo and GCC or Clang installed:
 
@@ -410,6 +416,7 @@ Performance results are revision- and machine-specific. The latest recorded repo
 - [JSON benchmark](bench/json/results.md) — December 14.
 - [HTTP benchmark](bench/http/results-cloud-4cpu.md) — corrected load-generator CPU allocation, December 14.
 - [HTTP/JSON engineering history](docs/performance/2026-12-14-std-http-json.md).
+- [HTTP exit qualification](bench/http/exit-results.md) — December 14.
 - [Internal baseline (December 9)](docs/performance/main-baseline-2026-12-09.md) — historical reference.
 
 For fresh cross-language kernel results, run `BENCH_RUNS=30 bash bench/run.sh full` from the repository root. The harness rebuilds Fastc by default and checks byte-identical outputs before timing. The older README kernel and error tables have been retired because they predate the current harness and compiler. Preserve dated reports as historical evidence; publish new results with the tested revision, machine, toolchain, flags and sample count.

@@ -479,15 +479,19 @@ static inline __attribute__((unused)) void fastc_http_sleep_ms(int ms) {
 static inline __attribute__((unused)) pid_t fastc_http_fork(FastcHttpWorker *w, int slot) {
     fflush(NULL); /* or buffered output would be printed by each child too */
     if (fastc_http_ready) fastc_http_ready[slot] = 0;
+    pid_t parent = getpid();
     pid_t pid = fork();
     if (pid == 0) {
         if (fastc_http_ready) fastc_http_slot = slot;
         signal(SIGTERM, SIG_DFL);
         signal(SIGINT, SIG_DFL);
 #ifdef __linux__
-        /* A worker outliving a killed parent would hold the port. */
+        /* A worker outliving a killed parent would hold the port. If the
+         * parent died before the signal was set, the worker now has
+         * another parent. Comparing with 1 instead would stop every
+         * worker of a parent that is PID 1, as in a container. */
         prctl(PR_SET_PDEATHSIG, SIGTERM);
-        if (getppid() == 1) _exit(0);
+        if (getppid() != parent) _exit(0);
 #endif
         return 0;
     }

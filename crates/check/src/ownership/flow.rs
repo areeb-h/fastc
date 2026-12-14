@@ -264,6 +264,17 @@ impl<'a> Flow<'a> {
                 self.edge(place.local, kept);
                 self.place(place);
             }
+            HExprKind::Truncate(place, n) => {
+                self.value(n, Dest::None);
+                self.place(place);
+            }
+            HExprKind::WriteBytes { place, at, value, .. } => {
+                if let Some(at) = at {
+                    self.value(at, Dest::None);
+                }
+                self.value(value, Dest::None);
+                self.place(place);
+            }
             HExprKind::Remove(place, k) => {
                 self.value(k, Dest::None);
                 self.edge(place.local, kept);
@@ -300,6 +311,10 @@ impl<'a> Flow<'a> {
                     match &a.body {
                         HArmBody::Expr(x) => self.value(x, kept),
                         HArmBody::Block(b) => self.block(b),
+                        HArmBody::Valued(b, x) => {
+                            self.block(b);
+                            self.value(x, kept);
+                        }
                     }
                 }
             }
@@ -380,6 +395,11 @@ impl<'a> Flow<'a> {
                 _ => self.junction(&to),
             };
             self.value(a, d);
+        }
+        // A `mut` argument is changed by the call (ADR 0073).
+        let changed: Vec<LocalId> = crate::hir::mut_args(self.prog, g, args).map(|(_, id)| id).collect();
+        for id in changed {
+            self.mutated[id].get_or_insert(self.line);
         }
     }
 }

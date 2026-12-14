@@ -28,6 +28,9 @@ pub enum NoMove {
     Occurrences,
     /// The use is in a loop the local isn't defined in.
     Loop,
+    /// The local is given to a `mut` parameter there (ADR 0073): the
+    /// callee changes it in place.
+    MutArgument,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,12 +60,15 @@ pub fn movable_type(ty: &Ty) -> bool {
     matches!(ty, Ty::Str | Ty::Array(_) | Ty::Map(..)) && plain(ty)
 }
 
-pub(super) fn facts(f: &HFn, uses: &[Use], definitions: &[Definition]) -> Vec<MoveFact> {
+pub(super) fn facts(prog: &HProgram, f: &HFn, uses: &[Use], definitions: &[Definition]) -> Vec<MoveFact> {
     let borrowed = borrowed(f);
+    let in_place = mut_arg_addresses(prog, f);
     uses.iter().filter(|u| u.last && u.address != 0 && f.locals[u.local].ty.needs_drop()).map(|u| {
         let defs = || definitions.iter().filter(|d| d.local == u.local);
         let rejected = if f.params.contains(&u.local) {
             Some(NoMove::Parameter)
+        } else if in_place.contains(&u.address) {
+            Some(NoMove::MutArgument)
         } else if !movable_type(&f.locals[u.local].ty) {
             Some(NoMove::Type)
         } else if defs().any(|d| !d.plain) {
@@ -103,6 +109,19 @@ fn borrowed(f: &HFn) -> Vec<Option<NoMove>> {
             }
             for b in pending.drain(..) {
                 out[b].get_or_insert(NoMove::Bound(s.line));
+            }
+        }
+    });
+    out
+}
+
+/// The addresses of the `mut` arguments of every call in `f` (ADR 0073).
+fn mut_arg_addresses(prog: &HProgram, f: &HFn) -> Vec<usize> {
+    let mut out = Vec::new();
+    walk_block(&f.body, &mut |n| {
+        if let Walked::Expr(HExpr { kind: HExprKind::Call(g, args), .. }) = n {
+            for (i, _) in crate::hir::mut_args(prog, *g, args) {
+                out.push(&args[i] as *const HExpr as usize);
             }
         }
     });

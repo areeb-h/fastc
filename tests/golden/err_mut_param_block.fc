@@ -1,0 +1,13 @@
+# ADR 0073: an owned block is used up exactly once (ADR 0067 O6), so it
+# isn't a `mut` parameter yet.
+import std.memory
+
+fn fill(b: mut memory.Block[int]) {
+    b[0] = 1
+}
+
+fn main() {
+    mut b = memory.alloc(int, 4)
+    fill(b)
+    memory.free(b)
+}

@@ -41,3 +41,41 @@ Needs Go, cargo, `oha` and `taskset`. The Go and Rust apps download their
 packages on the first build; the compiler itself stays without
 dependencies. Numbers from WSL2 compare the three servers with each other,
 not with other machines.
+
+## Phase 6's exit measurements
+
+```bash
+bash bench/http/exit.sh
+```
+
+[ADR 0068](../../docs/adr/0068-phase-6-exit.md) decides what it measures.
+It writes `exit-results.md`, the only place these numbers live, and exits
+non-zero when a check with a bound fails:
+
+- **Size:** `fastc/plain.fc` (`/plaintext` and `/json`, no SQLite), built
+  as is and with `CC` running `musl-gcc -static`. The static stripped
+  binary must be under 300 KB, and a `FROM scratch` image of it (podman,
+  or docker) under 2 MB and answering both routes.
+- **Memory:** RSS and PSS summed over the supervisor and its workers when
+  idle; the static build with one worker per core must be under 5 MB.
+  Peak RSS under load is reported.
+- **Throughput:** fastc, Go `net/http` (`nethttp/`, standard library
+  only) and nginx (`nginx/nginx.conf.in`, answering from its config) in
+  `run.sh`'s two layouts, with each server's CPU and requests per
+  CPU-second. No target.
+- **Robustness:** 200,000 mutated requests through the parser under the
+  sanitizers (`ROUNDS=200000` for `tests/golden/std_http_fuzz.fc`), and
+  4,000 slowloris connections (`slowloris.py`) while a normal client must
+  be answered within 1 s.
+
+Needs musl-gcc, podman or docker, Go, `oha`, `taskset` and nginx. nginx
+is found on `PATH`, in `NGINX`, or unpacked without root and without
+starting a service:
+
+```bash
+mkdir -p target/tools/nginx-deb && cd target/tools/nginx-deb && apt-get download nginx nginx-common
+```
+
+```bash
+cd target/tools && for d in nginx-deb/*.deb; do dpkg -x "$d" nginx; done
+```

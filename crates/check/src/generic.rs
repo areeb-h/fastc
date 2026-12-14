@@ -33,7 +33,7 @@ pub(crate) fn unify(pattern: &Ty, ty: &Ty, binding: &mut [Option<Ty>]) -> bool {
                 true
             }
         },
-        (Ty::Array(a), Ty::Array(b)) => unify(a, b, binding),
+        (Ty::Array(a), Ty::Array(b)) | (Ty::Block(a), Ty::Block(b)) => unify(a, b, binding),
         (Ty::Opt(a), Ty::Opt(b)) => unify(a, b, binding),
         // A plain value is passed where an optional is taken.
         (Ty::Opt(a), b) => unify(a, b, binding),
@@ -126,7 +126,7 @@ pub(crate) fn subst_errors(es: &[Ty], binding: &[Option<Ty>]) -> Vec<Ty> {
 pub(crate) fn unbound(pattern: &Ty, binding: &[Option<Ty>]) -> bool {
     match pattern {
         Ty::Param(p) => binding.get(p.index).is_some_and(Option::is_none),
-        Ty::Array(x) | Ty::Opt(x) => unbound(x, binding),
+        Ty::Array(x) | Ty::Opt(x) | Ty::Block(x) => unbound(x, binding),
         Ty::Map(k, v) => unbound(k, binding) || unbound(v, binding),
         Ty::Tuple(ts) | Ty::Errs(ts) => ts.iter().any(|t| unbound(t, binding)),
         Ty::Fn(ps, r) => ps.iter().any(|t| unbound(t, binding)) || unbound(r, binding),
@@ -144,6 +144,7 @@ pub(crate) fn subst(t: &Ty, binding: &[Option<Ty>]) -> Ty {
         Ty::Param(p) => binding.get(p.index).cloned().flatten().unwrap_or_else(|| t.clone()),
         Ty::Array(x) => Ty::Array(Box::new(s(x))),
         Ty::Opt(x) => Ty::Opt(Box::new(s(x))),
+        Ty::Block(x) => Ty::Block(Box::new(s(x))),
         Ty::Map(k, v) => Ty::Map(Box::new(s(k)), Box::new(s(v))),
         Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(s).collect()),
         Ty::Errs(ts) => error_set(subst_errors(ts, binding)),
@@ -204,7 +205,7 @@ impl Instances {
 /// never end. `derive` writes the bodies of std.json's conversions.
 pub(crate) fn instantiate(mut fns: Vec<HFn>, templates: &[bool], mut instances: Instances, impls: &Impls, derive: Option<&Derive>) -> Result<Vec<HFn>, usize> {
     let base = fns.len();
-    let stub = |name: &str| HFn { name: name.to_string(), instance: 0, params: vec![], ret: Ty::Unit, errs: None, locals: vec![], body: HBlock::default(), line: 0 };
+    let stub = |name: &str| HFn { site: None, name: name.to_string(), instance: 0, params: vec![], ret: Ty::Unit, errs: None, locals: vec![], body: HBlock::default(), line: 0 };
     let mut built: Vec<bool> = Vec::new();
     let mut work: Vec<usize> = (0..base).filter(|&i| !templates[i]).collect();
     let mut copies: HashMap<usize, usize> = HashMap::new();
@@ -261,7 +262,7 @@ pub(crate) fn instantiate(mut fns: Vec<HFn>, templates: &[bool], mut instances: 
 #[allow(clippy::too_many_arguments)]
 fn build_copies(fns: &mut Vec<HFn>, work: &mut Vec<usize>, built: &mut Vec<bool>, copies: &mut HashMap<usize, usize>, base: usize,
     instances: &mut Instances, impls: &Impls, derive: Option<&Derive>) -> Result<(), usize> {
-    let stub = |name: &str| HFn { name: name.to_string(), instance: 0, params: vec![], ret: Ty::Unit, errs: None, locals: vec![], body: HBlock::default(), line: 0 };
+    let stub = |name: &str| HFn { site: None, name: name.to_string(), instance: 0, params: vec![], ret: Ty::Unit, errs: None, locals: vec![], body: HBlock::default(), line: 0 };
     while let Some(i) = work.pop() {
         let mut calls = Vec::new();
         crate::visit::by_ref::walk_block(&fns[i].body, &mut |n| {
@@ -400,6 +401,7 @@ impl Concrete<'_> {
             }
             Ty::Array(x) => Ty::Array(Box::new(s(x))),
             Ty::Opt(x) => Ty::Opt(Box::new(s(x))),
+            Ty::Block(x) => Ty::Block(Box::new(s(x))),
             Ty::Map(k, v) => Ty::Map(Box::new(s(k)), Box::new(s(v))),
             Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(s).collect()),
             Ty::Errs(ts) => Ty::Errs(ts.iter().map(s).collect()),
@@ -423,7 +425,7 @@ impl Concrete<'_> {
         let name = t.name.clone();
         let drop = t.drop || args.iter().any(Ty::needs_drop);
         let c = format!("{}__t{id}", t.c);
-        self.types.push(HType { name, c: c.clone(), sum: t.sum, variants: Vec::new(), drop, opaque: t.opaque, template: false });
+        self.types.push(HType { name, c: c.clone(), sum: t.sum, variants: Vec::new(), drop, opaque: t.opaque, template: false, layout: None });
         self.ids.insert(key, id);
         let binding: Vec<Option<Ty>> = args.into_iter().map(Some).collect();
         let variants = t.variants.iter().map(|v| HVariant {
@@ -441,7 +443,7 @@ impl Concrete<'_> {
 pub(crate) fn mentions(t: &Ty, index: usize) -> bool {
     match t {
         Ty::Param(p) => p.index == index,
-        Ty::Array(x) | Ty::Opt(x) => mentions(x, index),
+        Ty::Array(x) | Ty::Opt(x) | Ty::Block(x) => mentions(x, index),
         Ty::Map(k, v) => mentions(k, index) || mentions(v, index),
         Ty::Tuple(ts) | Ty::Errs(ts) => ts.iter().any(|t| mentions(t, index)),
         Ty::Fn(ps, r) => ps.iter().any(|t| mentions(t, index)) || mentions(r, index),

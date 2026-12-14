@@ -1,0 +1,57 @@
+# Functions with an `__into` version (ADR 0078) and `mut` parameters
+# (ADR 0073) together: a call written into its caller's buffer passes a
+# `mut` argument by address and reads earlier arguments before a later
+# one changes them, as a plain call does; and a writer can itself take a
+# `mut` parameter, in its interpolation and its accumulating forms.
+
+fn bump(n: mut int) -> int {
+    n += 1
+    n
+}
+
+fn tag(s: mut str) -> str {
+    s = "{s}+"
+    s
+}
+
+# Writers whose arguments change state.
+fn pair(a: int, b: int) -> str = "<{a},{b}>"
+fn both(a: str, b: str) -> str = "{a}|{b}"
+
+# A writer taking a `mut` parameter: interpolation form.
+fn stamp(n: mut int, label: str) -> str {
+    n += 100
+    "{label}#{n}"
+}
+
+# A writer taking a `mut` parameter: accumulating form.
+fn ticks(n: mut int, k: int) -> str {
+    mut out = ""
+    for _i in 0..k {
+        n += 1
+        out.push("[{n}]")
+    }
+    out
+}
+
+# A writer calling writers that change state.
+fn outer(n: mut int) -> str = "({stamp(n, "in")} {pair(n, bump(n))})"
+
+fn main() {
+    mut n = 1
+    print(pair(n, bump(n)))
+    line = "x {pair(n, bump(n))} y"
+    print(line, n)
+    mut s = "a"
+    print(both(s, tag(s)), s)
+    print("{both(s, tag(s))}!", s)
+    print(stamp(n, "one"), n)
+    print("[{stamp(n, "two")}]", n)
+    mut m = 0
+    print(ticks(m, 3), m)
+    print("{ticks(m, 2)}/{ticks(m, 1)}", m)
+    mut k = 5
+    print(outer(k), k)
+    held = outer(k)
+    print(held.count(), k)
+}

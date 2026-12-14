@@ -509,6 +509,49 @@ static inline usize fc_idx(const FcArr *a, i64 index, bool from_end, const char 
     return (usize)i;
 }
 void   fc_arr_push(FcArr **slot, const void *owned_elem);
+
+/* Owned blocks (ADR 0067 O6): `len` elements at `ptr`, zeroed, with no
+ * header and no count. The checker proves each is freed exactly once. */
+typedef struct { void *ptr; usize len; } FcBlock;
+FcBlock fc_block_alloc(usize elem_size, i64 n, const char *f, int l);
+void    fc_block_free(FcBlock b, usize elem_size, const char *f, int l);
+FcArr  *fc_block_to_array(const FcType *et, FcBlock b);
+_Noreturn void fc_block_bounds_panic(FcBlock b, i64 index, const char *f, int l);
+static inline usize fc_block_idx(FcBlock b, i64 index, bool from_end, const char *f, int l) {
+    i64 i = from_end ? (i64)b.len + index : index;
+    if (__builtin_expect(i < 0 || (u64)i >= b.len, 0)) fc_block_bounds_panic(b, index, f, l);
+    return (usize)i;
+}
+
+/* Byte order (ADR 0069): `n` bytes of a `[byte]` or `Block[byte]` from
+ * `at`, or a panic naming the first byte out of range; values loaded and
+ * stored in a chosen order, whatever the host's. */
+_Noreturn void fc_bytes_panic(usize count, i64 at, const char *f, int l);
+static inline uint8_t *fc_bytes_at(const FcArr *a, i64 at, i64 n, const char *f, int l) {
+    if (__builtin_expect(at < 0 || (u64)at > a->len || (u64)n > a->len - (u64)at, 0)) fc_bytes_panic(a->len, at, f, l);
+    return (uint8_t *)a->data + at;
+}
+static inline uint8_t *fc_block_bytes_at(FcBlock b, i64 at, i64 n, const char *f, int l) {
+    if (__builtin_expect(at < 0 || (u64)at > b.len || (u64)n > b.len - (u64)at, 0)) fc_bytes_panic(b.len, at, f, l);
+    return (uint8_t *)b.ptr + at;
+}
+uint8_t *fc_arr_push_bytes(FcArr **slot, usize n); /* n zero bytes appended */
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#define FC_ORDER_LE(bits, v) (v)
+#define FC_ORDER_BE(bits, v) __builtin_bswap##bits(v)
+#else
+#define FC_ORDER_LE(bits, v) __builtin_bswap##bits(v)
+#define FC_ORDER_BE(bits, v) (v)
+#endif
+#define FC_BYTE_ORDER(order, bits) \
+    static inline uint##bits##_t fc_load_##order##bits(const uint8_t *p) { \
+        uint##bits##_t v; memcpy(&v, p, sizeof v); return FC_ORDER_##order(bits, v); } \
+    static inline void fc_store_##order##bits(uint8_t *p, uint##bits##_t v) { \
+        v = FC_ORDER_##order(bits, v); memcpy(p, &v, sizeof v); }
+FC_BYTE_ORDER(LE, 16) FC_BYTE_ORDER(LE, 32) FC_BYTE_ORDER(LE, 64)
+FC_BYTE_ORDER(BE, 16) FC_BYTE_ORDER(BE, 32) FC_BYTE_ORDER(BE, 64)
+static inline u64 fc_f64_bits(double d) { u64 u; memcpy(&u, &d, sizeof u); return u; }
+static inline double fc_f64_from_bits(u64 u) { double d; memcpy(&d, &u, sizeof d); return d; }
 bool   fc_periodic_dot(i64 n, i64 p, i64 q, i64 *total);
 bool   fc_pair_distance(const FcArr *a, i64 n, i64 lo, i64 hi, i64 *total);
 void   fc_arr_reserve_range(FcArr **slot, i64 start, i64 end, bool inclusive);
@@ -520,6 +563,8 @@ void   fc_arr_append_false(FcArr **slot, i64 start, i64 end, bool inclusive);
     else { T fc_t_ = (v); fc_arr_push((slot), &fc_t_); } \
 } while (0)
 void   fc_arr_pop(FcArr **slot, void *out, const char *f, int l);
+/* Keeps the first n elements, releasing the rest; panics when n < 0. */
+void   fc_arr_truncate(FcArr **slot, i64 n, const char *f, int l);
 bool   fc_arr_eq(const FcArr *a, const FcArr *b);
 FcArr *fc_arr_take(const FcArr *a, i64 n, const char *f, int l); /* the first n, or all if fewer */
 /* a[lo..hi] (ADR 0049): a view sharing a's elements from 64 bytes, a copy

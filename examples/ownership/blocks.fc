@@ -1,0 +1,31 @@
+# Owned blocks (ADR 0067 O6, experimental): memory the program allocates
+# and frees itself. The compiler proves each block is freed exactly once
+# on every path, so there is no count of references and no copying.
+import std.memory
+import std.memory.{Block}
+
+# Reads the block without taking it: the caller still owns it.
+fn checksum(buf: borrow Block[byte]) -> int {
+    mut sum = 0
+    for b in buf {
+        sum += b.to(int)
+    }
+    return sum
+}
+
+# Takes the block, writes it in place and hands it back.
+fn stamp(buf: Block[byte], seed: int) -> Block[byte] {
+    mut out = buf
+    for i in 0..out.count() {
+        out[i] = ((i * seed) % 251).to(byte)
+    }
+    return out
+}
+
+fn main() {
+    scratch = memory.alloc(byte, 4096)
+    stamped = stamp(scratch, 7)
+    print(checksum(stamped))
+    print(memory.to_array(stamped).count())
+    memory.free(stamped)
+}

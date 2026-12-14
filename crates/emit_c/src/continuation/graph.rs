@@ -18,7 +18,7 @@ impl Graph {
             if let HStmtKind::If { cond, then, els } = &statement.kind {
                 if cond.ty != Ty::Bool || self.flat.locals.len() >= 4096 { return None; }
                 let local = self.flat.locals.len();
-                self.flat.locals.push(Local { name: "branch_condition".into(), ty: Ty::Bool, kind: LocalKind::Var, mutable: false, borrow: None });
+                self.flat.locals.push(Local { name: "branch_condition".into(), ty: Ty::Bool, kind: LocalKind::Var, mutable: false, borrow: None, by_ref: false, site: None });
                 let evaluation = self.flat.body.stmts.len();
                 self.flat.body.stmts.push(HStmt { line: statement.line, kind: HStmtKind::Let { local, value: cond.clone() } });
                 let branch = self.nodes.len();
@@ -35,7 +35,7 @@ impl Graph {
             } else if let HStmtKind::While { cond, body } = &statement.kind {
                 if cond.ty != Ty::Bool || self.flat.locals.len() >= 4096 { return None; }
                 let local = self.flat.locals.len();
-                self.flat.locals.push(Local { name: "loop_condition".into(), ty: Ty::Bool, kind: LocalKind::Var, mutable: false, borrow: None });
+                self.flat.locals.push(Local { name: "loop_condition".into(), ty: Ty::Bool, kind: LocalKind::Var, mutable: false, borrow: None, by_ref: false, site: None });
                 let evaluation = self.flat.body.stmts.len();
                 self.flat.body.stmts.push(HStmt { line: statement.line, kind: HStmtKind::Let { local, value: cond.clone() } });
                 let header = self.nodes.len();
@@ -218,7 +218,7 @@ pub(super) fn emit(program: &HProgram, function: usize, timer: usize) -> Option<
     if f.ret != Ty::Unit || !f.params.is_empty() || f.errs.is_some()
         || marker.ret != Ty::Unit || marker.errs.is_some() || marker.params.len() != 1
         || marker.locals.get(marker.params[0])?.ty != Ty::Int || function == timer { return None; }
-    let mut graph = Graph { flat: HFn { body: HBlock::default(), ..f.clone() }, nodes: vec![] };
+    let mut graph = Graph { flat: HFn { site: None, body: HBlock::default(), ..f.clone() }, nodes: vec![] };
     graph.block(&f.body, 0)?;
     graph.nodes.push(Op::Done);
     if graph.nodes.len() > 8192 { return None; }

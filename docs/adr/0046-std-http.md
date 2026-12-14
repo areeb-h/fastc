@@ -218,3 +218,11 @@ Tests:
   closed after 10 seconds while another is served, and the todo example's
   full cycle;
 - `examples/applications/todo_server.fc`: CRUD over SQLite and HTTP.
+- `crates/cli/tests/std_http_workers.rs`: workers serve when the
+  supervisor is PID 1, as in a container (ADR 0068 found every worker
+  exiting there);
+- `bench/http/exit.sh` (ADR 0068, not in the gate): 200,000 mutated
+  requests under the sanitizers, and 4,000 slowloris connections while
+  another client is answered. A connection that keeps trickling bytes
+  counts as making progress and is held until it stops; there is no
+  deadline for a whole request head.

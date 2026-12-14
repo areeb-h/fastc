@@ -1,0 +1,15 @@
+# Input for the self-hosted compiler drivers (ADR 0071), through std.fs and
+# std.process (ADR 0074).
+
+import std.fs
+import std.process
+
+# The source to work on: the file named by the first argument, or stdin.
+export fn read_source() -> str {
+    args = process.args() catch panic("arguments must be UTF-8")
+    mut path = "/dev/stdin"
+    if args.count() > 0 {
+        path = args[0]
+    }
+    fs.read_text(path) catch e => panic("can't read {path}: {e}")
+}

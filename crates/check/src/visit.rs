@@ -121,11 +121,18 @@ macro_rules! walker {
                     walk_expr(a, f);
                     walk_expr(b, f);
                 }
-                HExprKind::Push(p, x) | HExprKind::Append(p, x) => {
+                HExprKind::Push(p, x) | HExprKind::Append(p, x) | HExprKind::Truncate(p, x) => {
                     walk_place(p, f);
                     walk_expr(x, f);
                 }
                 HExprKind::Pop(p) => walk_place(p, f),
+                HExprKind::WriteBytes { place, at, value, .. } => {
+                    walk_place(place, f);
+                    if let Some(at) = at {
+                        walk_expr(at, f);
+                    }
+                    walk_expr(value, f);
+                }
                 HExprKind::Record { spread, fields } => {
                     if let Some(s) = spread {
                         walk_expr(s, f);
@@ -148,6 +155,10 @@ macro_rules! walker {
                         match & $($m)? arm.body {
                             HArmBody::Expr(x) => walk_expr(x, f),
                             HArmBody::Block(b) => walk_block(b, f),
+                            HArmBody::Valued(b, x) => {
+                                walk_block(b, f);
+                                walk_expr(x, f);
+                            }
                         }
                     }
                 }

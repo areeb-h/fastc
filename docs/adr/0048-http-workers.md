@@ -126,6 +126,12 @@ implementation:
   exits after that is restarted at once and never counts. The panic still
   ends that worker's other connections; answering it with 500 and going
   on is a separate decision.
+- **Workers serve under PID 1** (fixed 2026-12-14, ADR 0068). A new
+  worker sets its parent-death signal, then exits if its parent already
+  changed, in case the parent died before the signal was set. It used to
+  test `getppid() == 1`, which stopped every worker in a container,
+  where the supervisor is PID 1. It now compares with the supervisor's
+  pid, recorded before `fork`.
 - **Workers aren't pinned to cores.** Pinning each to one core of the
   affinity mask was measured and changed nothing, so it was removed.
 - `examples/applications/todo_server.fc` serves from one worker per core,
@@ -150,4 +156,5 @@ Tests: `crates/cli/tests/std_http_workers.rs` (several workers on one
 port, a SIGKILLed worker replaced, SIGTERM stopping all and returning, a
 failing `setup` ending in `WorkersFailing`, a taken port failing before
 any worker starts, twelve panicking requests leaving the server
-answering).
+answering, and workers serving with the parent as PID 1 under
+`unshare -rpf --mount-proc`).

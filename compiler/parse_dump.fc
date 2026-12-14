@@ -1,0 +1,550 @@
+# Parses each fragment of a fragment file (a path, or stdin) with the
+# parser written in Fastc and prints the trees and diagnostics in the
+# canonical form of crates/syntax/examples/parse_dump.rs (ADR 0072, SH2a).
+# scripts/self-host-parser.sh compares the two.
+
+import io.{read_source}
+import syntax.lexer.{lex, Diag, Lexed}
+import syntax.parser.{parser, expr, type_or_union, pattern, block, finish, type_name, op_name, Parser, Node, N}
+
+# Text quoted, with `\ " newline tab return NUL` escaped.
+fn q(s: str) -> str {
+    mut out: [byte] = [34]
+    n = s.byte_count()
+    mut i = 0
+    while i < n {
+        c = s.byte_at(i)
+        if c == 92 {
+            out.append([92, 92])
+        } else if c == 34 {
+            out.append([92, 34])
+        } else if c == 10 {
+            out.append([92, 110])
+        } else if c == 9 {
+            out.append([92, 116])
+        } else if c == 13 {
+            out.append([92, 114])
+        } else if c == 0 {
+            out.append([92, 48])
+        } else {
+            out.push(c)
+        }
+        i += 1
+    }
+    out.push(34)
+    out.to_str() catch ""
+}
+
+fn kid(p: Parser, n: Node, i: int) -> int = p.kids[n.first + i]
+
+# A name and its span: ` ("name" start end)`.
+fn named(name: str, start: int, end: int) -> str = " ({q(name)} {start} {end})"
+
+fn dump(src: str, p: Parser, id: int, out: mut [str]) {
+    n = p.nodes[id]
+    head = "{n.start} {n.end}"
+    match n.kind {
+        Missing => out.push("-")
+        IntLit => out.push("(Int {head} {n.value})")
+        FloatLit => out.push("(Float {head} {src[n.start..n.end].replace("_", "")})")
+        BoolLit => out.push("(Bool {head} {n.value == 1.to(u64)})")
+        Name => out.push("(Name {head} {q(src[n.a..n.b])})")
+        NoneLit => out.push("(None {head})")
+        Break => out.push("(Break {head})")
+        Continue => out.push("(Continue {head})")
+        TName => out.push("(TName {head} {q(type_name(src, n))})")
+        PWild => out.push("(PWild {head})")
+        PNone => out.push("(PNone {head})")
+        PBind => out.push("(PBind {head} {q(src[n.a..n.b])})")
+        PInt => out.push("(PInt {head} {n.a})")
+        PBool => out.push("(PBool {head} {n.value == 1.to(u64)})")
+        PRange => out.push("(PRange {head} {n.a} {n.b} {n.value == 1.to(u64)})")
+        PStr => out.push("(PStr {head} {q(joined(p, n.a, n.b))})")
+        _ => branch(src, p, id, out)
+    }
+}
+
+fn joined(p: Parser, first: int, count: int) -> str {
+    mut parts: [str] = []
+    mut i = first
+    while i < first + count {
+        parts.push(p.pieces[i].text)
+        i += 1
+    }
+    parts.join("")
+}
+
+# Children separated by spaces, from child `from`.
+fn rest(src: str, p: Parser, n: Node, from: int, out: mut [str]) {
+    mut i = from
+    while i < n.count {
+        out.push(" ")
+        dump(src, p, kid(p, n, i), out)
+        i += 1
+    }
+}
+
+fn arg(src: str, p: Parser, id: int, out: mut [str]) {
+    a = p.nodes[id]
+    out.push(" (Arg ")
+    if a.a >= 0 {
+        out.push("({q(src[a.a..a.b])} {a.a} {a.b})")
+    } else {
+        out.push("-")
+    }
+    out.push(" {a.value == 1.to(u64)} ")
+    dump(src, p, kid(p, a, 0), out)
+    out.push(")")
+}
+
+# A labeled value: ` ("label" start end value)`.
+fn label(src: str, p: Parser, id: int, out: mut [str]) {
+    a = p.nodes[id]
+    out.push(" ({q(src[a.a..a.b])} {a.a} {a.b} ")
+    dump(src, p, kid(p, a, 0), out)
+    out.push(")")
+}
+
+fn branch(src: str, p: Parser, id: int, out: mut [str]) {
+    n = p.nodes[id]
+    head = "{n.start} {n.end}"
+    match n.kind {
+        StrLit => {
+            out.push("(Str {head}")
+            mut i = 0
+            while i < n.count {
+                part = p.nodes[kid(p, n, i)]
+                if part.kind == Lit {
+                    out.push(" (Lit {q(p.pieces[part.a].text)})")
+                } else {
+                    out.push(" (Hole ")
+                    dump(src, p, kid(p, part, 0), out)
+                    if part.count > 1 {
+                        s = p.nodes[kid(p, part, 1)]
+                        align = if s.a < 0 then "-" else [s.a.to(byte)].to_str() catch "?"
+                        width = if s.b < 0 then "-" else "{s.b}"
+                        prec = if s.value == 0.to(u64) then "-" else "{s.value - 1.to(u64)}"
+                        out.push(" (Spec {align} {width} {prec})")
+                    } else {
+                        out.push(" -")
+                    }
+                    out.push(")")
+                }
+                i += 1
+            }
+        }
+        Array => {
+            out.push("(Array {head}")
+            rest(src, p, n, 0, out)
+        }
+        Tuple => {
+            out.push("(Tuple {head}")
+            rest(src, p, n, 0, out)
+        }
+        Map => {
+            out.push("(Map {head}")
+            mut i = 0
+            while i < n.count {
+                entry = p.nodes[kid(p, n, i)]
+                out.push(" (Entry ")
+                dump(src, p, kid(p, entry, 0), out)
+                out.push(" ")
+                dump(src, p, kid(p, entry, 1), out)
+                out.push(")")
+                i += 1
+            }
+        }
+        Lambda => {
+            out.push("(Lambda {head} (Params")
+            mut i = 0
+            while i < n.count - 1 {
+                param = p.nodes[kid(p, n, i)]
+                out.push(named(src[param.start..param.end], param.start, param.end))
+                i += 1
+            }
+            out.push(") ")
+            dump(src, p, kid(p, n, n.count - 1), out)
+        }
+        Unary => {
+            out.push("(Unary {head} {op_name(n.value.to(int))} ")
+            dump(src, p, kid(p, n, 0), out)
+        }
+        Binary => {
+            out.push("(Binary {head} {op_name(n.value.to(int))}")
+            rest(src, p, n, 0, out)
+        }
+        Range => {
+            out.push("(Range {head} {n.value == 1.to(u64)}")
+            rest(src, p, n, 0, out)
+        }
+        Call => {
+            out.push("(Call {head}{named(src[n.a..n.b], n.a, n.b)}")
+            mut i = 0
+            while i < n.count {
+                arg(src, p, kid(p, n, i), out)
+                i += 1
+            }
+        }
+        CallQualified => {
+            module = p.nodes[kid(p, n, 0)]
+            out.push("(Call {head}{named("{src[module.a..module.b]}.{src[n.a..n.b]}", n.a, n.b)}")
+            mut i = 1
+            while i < n.count {
+                arg(src, p, kid(p, n, i), out)
+                i += 1
+            }
+        }
+        Method => {
+            mut name = src[n.a..n.b]
+            if n.value == 1.to(u64) {
+                name = "contains"
+            } else if n.value > 1.to(u64) {
+                name = "{n.value // 2.to(u64) - 1.to(u64)}"
+            }
+            out.push("(Method {head}{named(name, n.a, n.b)} ")
+            dump(src, p, kid(p, n, 0), out)
+            out.push(" (Args")
+            mut i = 1
+            while i < n.count and p.nodes[kid(p, n, i)].kind != Named {
+                out.push(" ")
+                dump(src, p, kid(p, n, i), out)
+                i += 1
+            }
+            out.push(") (Named")
+            while i < n.count {
+                label(src, p, kid(p, n, i), out)
+                i += 1
+            }
+            out.push(")")
+        }
+        Index => {
+            out.push("(Index {head}")
+            rest(src, p, n, 0, out)
+        }
+        Slice => {
+            out.push("(Slice {head}")
+            rest(src, p, n, 0, out)
+        }
+        Field => {
+            name = if n.value == 0.to(u64) then src[n.a..n.b] else "{n.value - 1.to(u64)}"
+            out.push("(Field {head}{named(name, n.a, n.b)} ")
+            dump(src, p, kid(p, n, 0), out)
+        }
+        With => {
+            out.push("(With {head} ")
+            dump(src, p, kid(p, n, 0), out)
+            mut i = 1
+            while i < n.count {
+                label(src, p, kid(p, n, i), out)
+                i += 1
+            }
+        }
+        IfElse => {
+            out.push("(IfElse {head}")
+            rest(src, p, n, 0, out)
+        }
+        Match => {
+            out.push("(Match {head} ")
+            dump(src, p, kid(p, n, 0), out)
+            mut i = 1
+            while i < n.count {
+                a = p.nodes[kid(p, n, i)]
+                out.push(" (Arm {a.start} {a.end}")
+                rest(src, p, a, 0, out)
+                out.push(")")
+                i += 1
+            }
+        }
+        Try => {
+            out.push("(Try {head}")
+            rest(src, p, n, 0, out)
+        }
+        Catch => {
+            out.push("(Catch {head} ")
+            dump(src, p, kid(p, n, 0), out)
+            bind = p.nodes[kid(p, n, 1)]
+            if bind.kind == Missing {
+                out.push(" -")
+            } else {
+                out.push(named(src[bind.start..bind.end], bind.start, bind.end))
+            }
+            out.push(" ")
+            dump(src, p, kid(p, n, 2), out)
+        }
+        Return => {
+            out.push("(Return {head}")
+            rest(src, p, n, 0, out)
+        }
+        Fail => {
+            out.push("(Fail {head}")
+            rest(src, p, n, 0, out)
+        }
+        TApplied => {
+            out.push("(TApplied {head} {q(type_name(src, n))}")
+            rest(src, p, n, 0, out)
+        }
+        TArray => {
+            out.push("(TArray {head}")
+            rest(src, p, n, 0, out)
+        }
+        TOpt => {
+            out.push("(TOpt {head}")
+            rest(src, p, n, 0, out)
+        }
+        TTuple => {
+            out.push("(TTuple {head}")
+            rest(src, p, n, 0, out)
+        }
+        TMap => {
+            out.push("(TMap {head}")
+            rest(src, p, n, 0, out)
+        }
+        Block => {
+            out.push("(Block {head}")
+            rest(src, p, n, 0, out)
+        }
+        Let => {
+            word = if n.value == 1.to(u64) then "mut" else "let"
+            out.push("(Let {head}{named(src[n.a..n.b], n.a, n.b)} {word}")
+            rest(src, p, n, 0, out)
+        }
+        Set => {
+            target = p.nodes[kid(p, n, 0)]
+            out.push("(Set {head}{named(src[target.a..target.b], target.start, target.end)}")
+            rest(src, p, n, 1, out)
+        }
+        Assign => {
+            op = if n.value == 0.to(u64) then "=" else op_name(n.value.to(int) - 1)
+            out.push("(Assign {head} {op}")
+            rest(src, p, n, 0, out)
+        }
+        Destructure => {
+            out.push("(Destructure {head}")
+            rest(src, p, n, 0, out)
+        }
+        Do => {
+            out.push("(Do {head}")
+            rest(src, p, n, 0, out)
+        }
+        If => {
+            out.push("(If {head}")
+            rest(src, p, n, 0, out)
+        }
+        IfLet => {
+            out.push("(IfLet {head}{named(src[n.a..n.b], n.a, n.b)}")
+            rest(src, p, n, 0, out)
+        }
+        While => {
+            out.push("(While {head}")
+            rest(src, p, n, 0, out)
+        }
+        For => {
+            out.push("(For {head}")
+            rest(src, p, n, 0, out)
+        }
+        Region => {
+            out.push("(Region {head}{named(src[n.a..n.b], n.a, n.b)}")
+            rest(src, p, n, 0, out)
+        }
+        Assert => {
+            out.push(asserted(src, p, n))
+            return
+        }
+        TUnion => {
+            out.push("(TUnion {head}")
+            rest(src, p, n, 0, out)
+        }
+        TFn => {
+            params = n.value.to(int)
+            out.push("(TFn {head} (")
+            mut i = 0
+            while i < params {
+                if i > 0 {
+                    out.push(" ")
+                }
+                dump(src, p, kid(p, n, i), out)
+                i += 1
+            }
+            out.push(") ")
+            dump(src, p, kid(p, n, params), out)
+            out.push(" (")
+            i = params + 1
+            while i < n.count {
+                if i > params + 1 {
+                    out.push(" ")
+                }
+                dump(src, p, kid(p, n, i), out)
+                i += 1
+            }
+            out.push(")")
+        }
+        PVariant => {
+            out.push("(PVariant {head} {q(src[n.a..n.b])}")
+            mut i = 0
+            while i < n.count {
+                f = p.nodes[kid(p, n, i)]
+                name = if f.value == 1.to(u64) then src[f.start..f.end] else ""
+                out.push(" (F {q(name)} {f.start} {f.end} ")
+                dump(src, p, kid(p, f, 0), out)
+                out.push(")")
+                i += 1
+            }
+        }
+        POr => {
+            out.push("(POr {head}")
+            rest(src, p, n, 0, out)
+        }
+        PTuple => {
+            out.push("(PTuple {head}")
+            rest(src, p, n, 0, out)
+        }
+        _ => out.push("(? {head}")
+    }
+    out.push(")")
+}
+
+fn shown(src: str, p: Parser, id: int) -> str {
+    mut out: [str] = []
+    dump(src, p, id, out)
+    out.join("")
+}
+
+# No calls, so no effects: the Rust parser's `pure`, which decides
+# whether `assert` evaluates a side once into a name.
+fn pure(p: Parser, id: int) -> bool {
+    n = p.nodes[id]
+    match n.kind {
+        IntLit | FloatLit | BoolLit | Name | NoneLit | Missing | Lit => true
+        Hole => pure(p, kid(p, n, 0))
+        StrLit | Array | Tuple | Map | Entry | Unary | Field | Binary | Index | Range | Slice => {
+            mut i = 0
+            while i < n.count and pure(p, kid(p, n, i)) {
+                i += 1
+            }
+            i == n.count
+        }
+        _ => false
+    }
+}
+
+# A side of a compared `assert` as the Rust parser leaves it: itself, or
+# a name bound to it beforehand.
+fn once(src: str, p: Parser, id: int, name: str, sets: mut [str]) -> str {
+    if pure(p, id) {
+        return shown(src, p, id)
+    }
+    n = p.nodes[id]
+    sets.push("(Set {n.start} {n.end}{named(name, n.start, n.end)} {shown(src, p, id)})")
+    "(Name {n.start} {n.end} {q(name)})"
+}
+
+# `assert cond, message` as the Rust parser rewrites it:
+# `if cond {} else { panic(report) }`, the report naming both sides of a
+# comparison, each evaluated once. The tree here keeps `assert` as
+# written; this prints the rewriting so the two parsers compare.
+fn asserted(src: str, p: Parser, n: Node) -> str {
+    head = "{n.start} {n.end}"
+    c = p.nodes[kid(p, n, 0)]
+    message = kid(p, n, 1)
+    mut parts: [str] = []
+    if p.nodes[message].kind != Missing {
+        parts.push(" (Hole {shown(src, p, message)} -)")
+        parts.push(" (Lit {q("\n  ")})")
+    }
+    parts.push(" (Lit {q("assert {src[c.start..c.end]}")})")
+    mut sets: [str] = []
+    mut cond = ""
+    op = c.value.to(int)
+    if c.kind == Binary and op >= 6 and op <= 11 {
+        left = once(src, p, kid(p, c, 0), "_assert_left", sets)
+        right = once(src, p, kid(p, c, 1), "_assert_right", sets)
+        parts.push(" (Lit {q("\n  left:  ")})")
+        parts.push(" (Hole {left} -)")
+        parts.push(" (Lit {q("\n  right: ")})")
+        parts.push(" (Hole {right} -)")
+        cond = "(Binary {c.start} {c.end} {op_name(op)} {left} {right})"
+    } else {
+        cond = shown(src, p, kid(p, n, 0))
+    }
+    report = "(Str {head}{parts.join("")})"
+    call = "(Call {head}{named("panic", n.start, n.start + 6)} (Arg - false {report}))"
+    check = "(If {head} {cond} (Block {head}) (Block {head} (Do {head} {call})))"
+    if sets.count() == 0 {
+        return check
+    }
+    "(If {head} (Bool {head} true) (Block {head} {sets.join(" ")} {check}) -)"
+}
+
+# Diagnostics ordered by start; equal starts keep their order.
+fn sorted(diags: [Diag]) -> [Diag] {
+    mut out: [Diag] = []
+    for d in diags {
+        out.push(d)
+        mut i = out.count() - 1
+        while i > 0 and out[i - 1].start > d.start {
+            out[i] = out[i - 1]
+            i -= 1
+        }
+        out[i] = d
+    }
+    out
+}
+
+# Parses one fragment and prints its tree and diagnostics.
+fn fragment(index: int, kind: str, src: str) {
+    print("%% {index} {kind}")
+    lexed = lex(src)
+    mut p = parser(lexed)
+    mut root = -1
+    if kind == "expr" {
+        root = expr(src, p) catch _ => -1
+    } else if kind == "type" {
+        root = type_or_union(src, p) catch _ => -1
+    } else if kind == "block" {
+        root = block(src, p) catch _ => -1
+    } else {
+        root = pattern(src, p) catch _ => -1
+    }
+    if root >= 0 {
+        root = finish(src, p, root) catch _ => -1
+    }
+    if root < 0 {
+        print("ERR")
+    } else {
+        mut out: [str] = []
+        dump(src, p, root, out)
+        print(out.join(""))
+    }
+    mut all = lexed.diags
+    for d in p.diags {
+        if all.count() < 129 {
+            all.push(d)
+        }
+    }
+    for d in sorted(all) {
+        print("(diag {d.start} {d.end} {q(d.message)} {q(d.help)})")
+    }
+}
+
+fn main() {
+    file = read_source()
+    if not file.starts_with("%% ") {
+        return
+    }
+    chunks = file[3..].split("\n%% ")
+    mut i = 0
+    for chunk in chunks {
+        nl = chunk.find("\n") catch -1
+        mut kind = chunk
+        mut text = ""
+        if nl >= 0 {
+            kind = chunk[..nl]
+            text = chunk[nl + 1..]
+        }
+        if i == chunks.count() - 1 and text.ends_with("\n") {
+            text = text[..text.byte_count() - 1]
+        }
+        fragment(i, kind, text)
+        i += 1
+    }
+}

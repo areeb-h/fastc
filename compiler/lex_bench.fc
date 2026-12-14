@@ -1,0 +1,17 @@
+# Lexes the Fastc source (a path, or stdin) 20 times and prints the total token
+# count: the lex-only timing of scripts/self-host-lexer.sh --timing,
+# against `lex_dump --bench 20` on the Rust side (ADR 0071, SH1).
+
+import io.{read_source}
+import syntax.lexer.{lex}
+
+fn main() {
+    src = read_source()
+    mut total = 0
+    mut i = 0
+    while i < 20 {
+        total += lex(src).tokens.count()
+        i += 1
+    }
+    print(total)
+}

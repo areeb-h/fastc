@@ -137,3 +137,25 @@ build. One encode on `bench/json` went from 15.3M to 7.2M instructions,
 and allocations from 61,909 to 21,909. In one `run.py` run in a slower
 container, encode took 8.79 ms, against 7.55 ms for serde_json and
 33.82 ms for Go.
+
+## Amendment, at the merge with main: `mut` arguments (ADR 0073)
+
+Main added `mut` parameters while this ADR's work was on another branch.
+A plain call passes a `mut` argument by address, and holds each earlier
+argument in a temporary when a later one changes state, so arguments
+read left to right. A call written into a buffer through its `__into`
+version evaluated its arguments on its own and did neither:
+`pair(ys.count(), grow(ys))` read `ys.count()` after `grow` changed it
+(main's `tests/golden/mut_params_order.fc` failed), and a writer taking
+a `mut` argument was handed the value instead of its address. Both
+calls now build their arguments with one function, `Gen::call_args`.
+An `__into` version's own `mut` parameters were already right: its
+signature is the plain signature with the buffer in front, and the
+plain version passes its pointer through.
+
+`tests/golden/mut_writers.fc` covers writer calls whose later arguments
+change state, in plain calls, interpolations and `print`, and writers
+taking `mut` parameters in both the interpolation and accumulating
+forms. Its output is identical under main's compiler (0f5aebe,
+which has `mut` parameters and no `__into` versions), this
+one and this one's debug build. Without the fix it fails to compile.

@@ -231,6 +231,11 @@ impl Checker<'_> {
             self.err(span, format!("`{name}` is generic, so it can't be a function value yet"), format!("wrap it in a lambda, which fixes its types: `x => {name}(x)`"));
             return true;
         }
+        if self.sigs[idx].muts.contains(&true) {
+            self.err(span, format!("`{name}` changes a `mut` parameter, so it can't be a function value"),
+                format!("call `{name}` directly, with a `mut` variable"));
+            return true;
+        }
         false
     }
 

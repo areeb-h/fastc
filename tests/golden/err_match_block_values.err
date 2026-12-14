@@ -1,0 +1,3 @@
+this `match` gives no value, so it can't be bound to a name
+a `{ … }` arm gives its last line: end each with the value it gives, or leave with `return`, `fail`, `break` or `continue`
+expected str, found int (every arm of a `match` gives one type)

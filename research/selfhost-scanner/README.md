@@ -5,6 +5,10 @@ production compiler dispatch. `scanner.fc` contains the actual implementations;
 `bridge.c` is a test-only adapter into generated static C functions. This is not
 a supported Rust/Fastc FFI or a complete lexer replacement.
 
+Superseded for lexer parity (2026-12-14): `compiler/syntax/lexer.fc` ports the
+whole Rust lexer and the gate compares the two ([ADR 0071](../../docs/adr/0071-self-hosting.md)).
+This experiment and its measurements remain as historical evidence.
+
 ## Run
 
 From the repository root, with Rust, Python 3, a C compiler and `ar` installed:

@@ -9,10 +9,15 @@ const EXAMPLES: &[(&str, &str)] = &[
     ("chains", include_str!("../../../examples/ownership/chains.fc")),
     ("reuse", include_str!("../../../examples/ownership/reuse.fc")),
     ("borrow", include_str!("../../../examples/ownership/borrow.fc")),
+    ("mut-parameters", include_str!("../../../examples/ownership/mut_parameters.fc")),
     ("region", include_str!("../../../examples/ownership/region.fc")),
+    ("blocks", include_str!("../../../examples/ownership/blocks.fc")),
+    ("match-values", include_str!("../../../examples/types/match_values.fc")),
+    ("wav-header", include_str!("../../../examples/systems/wav_header.fc")),
     ("validation", include_str!("../../../examples/errors/validation.fc")),
     ("tests", include_str!("../../../examples/testing/prices.fc")),
     ("request-line", include_str!("../../../examples/text/request_line.fc")),
+    ("line-count", include_str!("../../../examples/io/line_count.fc")),
     ("rounding", include_str!("../../../examples/numeric/rounding.fc")),
     ("bytes", include_str!("../../../examples/numeric/bytes.fc")),
 ];
@@ -45,7 +50,8 @@ fn embedded_examples_parse_and_have_unique_names() {
     for (name, source) in EXAMPLES {
         assert!(names.insert(name));
         assert_eq!(lookup(name), Some(*source));
-        let (_, diagnostics) = fastc_syntax::parse(source);
+        // Examples may import std modules, so they parse as modules do.
+        let (_, _, diagnostics) = fastc_syntax::parser::parse_module(source);
         assert!(diagnostics.is_empty(), "{name}");
     }
     assert!(lookup("../main").is_none());

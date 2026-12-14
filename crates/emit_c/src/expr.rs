@@ -4,6 +4,9 @@ use super::*;
 
 impl Gen<'_> {
     pub(crate) fn expr(&mut self, e: &HExpr) -> V {
+        if let Some(i) = self.read_early.iter().position(|(p, _)| *p == e as *const HExpr as usize) {
+            return self.read_early.remove(i).1;
+        }
         if self.proofs.chains.contains(&(e as *const HExpr as usize)) {
             return self.fused_chain(e);
         }
@@ -71,7 +74,7 @@ impl Gen<'_> {
                 V::plain(format!("(!({}))", v.c))
             }
             HExprKind::Arith(op, a, b) => {
-                let x = self.expr(a);
+                let x = self.operand(a, b);
                 let y = self.expr(b);
                 if matches!(op, Arith::IntAdd | Arith::IntSub | Arith::IntMul) && self.int_bound(e).is_some() {
                     let symbol = match op {
@@ -95,7 +98,7 @@ impl Gen<'_> {
                 V::plain(arith(*op, &a.ty, &b.ty, &x.c, &y.c))
             }
             HExprKind::Cmp(op, a, b) => {
-                let x = self.expr(a);
+                let x = self.operand(a, b);
                 let y = self.expr(b);
                 if a.ty == Ty::Float && self.float_bound(a).is_some() && self.float_bound(b).is_some() {
                     // Neither side can be NaN: C's plain comparison, as for ints.
@@ -144,7 +147,7 @@ impl Gen<'_> {
                     }
                 }
                 let name = fn_name(&self.prog.fns[*idx]);
-                let vals: Vec<V> = args.iter().map(|a| self.expr(a)).collect();
+                let vals = self.call_args(*idx, args);
                 let call = format!("{name}({})", vals.iter().map(|v| v.c.as_str()).collect::<Vec<_>>().join(", "));
                 if e.ty == Ty::Unit {
                     self.line(format!("{call};"));
@@ -153,9 +156,19 @@ impl Gen<'_> {
                     self.materialize(&e.ty, call, true)
                 }
             }
-            HExprKind::ExternCall(idx, args) => self.extern_call(*idx, args, &e.ty),
+            HExprKind::ExternCall(idx, args) => {
+                let mark = self.read_in_order(args);
+                let v = self.extern_call(*idx, args, &e.ty);
+                self.read_early.truncate(mark);
+                v
+            }
             HExprKind::Builtin(Builtin::Enumerate, args) => self.enumerate(&args[0], &e.ty),
-            HExprKind::Builtin(b, args) => self.builtin(*b, args, &e.ty),
+            HExprKind::Builtin(b, args) => {
+                let mark = self.read_in_order(args);
+                let v = self.builtin(*b, args, &e.ty);
+                self.read_early.truncate(mark);
+                v
+            }
             HExprKind::Inline { binds, body } => self.inline(binds, body),
             HExprKind::Each { op, arr, init, lambda } => {
                 let v = self.each(*op, arr, init.as_deref(), lambda, &e.ty);
@@ -170,8 +183,10 @@ impl Gen<'_> {
             HExprKind::Lambda(_) | HExprKind::CallParam(..) => unreachable!("specialized before code generation"),
             HExprKind::MakeFn(..) | HExprKind::CallFn(..) => unreachable!("lowered to sum types before code generation"),
             HExprKind::Push(place, x) => self.place_push(place, x),
+            HExprKind::WriteBytes { place, order, at, value } => self.write_bytes(place, *order, at.as_deref(), value),
             HExprKind::Append(place, xs) => self.place_append(place, xs),
             HExprKind::Pop(place) => self.place_pop(place, &e.ty),
+            HExprKind::Truncate(place, n) => self.place_truncate(place, n),
             HExprKind::Remove(place, key) => self.place_remove(place, key, &e.ty),
             HExprKind::Map(entries) => self.map_value(&e.ty, entries),
             HExprKind::Key { map, key } => {
@@ -196,6 +211,17 @@ impl Gen<'_> {
             HExprKind::Try(x) => self.try_value(x, &e.ty),
             HExprKind::Catch { value, bind, handler } => self.catch_value(value, *bind, handler, &e.ty),
             HExprKind::Field(base, i) => self.field_value(base, *i),
+            HExprKind::Index { arr, index, from_end } if matches!(arr.ty, Ty::Block(_)) => {
+                let a = self.expr(arr);
+                let i = self.expr(index);
+                let ct = self.ctype(&e.ty);
+                if let (HExprKind::Local(x), HExprKind::Local(y), false) = (&arr.kind, &index.kind, from_end) {
+                    if self.trusted.contains(&(*x, *y)) {
+                        return V::plain(format!("(({ct} *)({a}).ptr)[{}]", i.c, a = a.c));
+                    }
+                }
+                V::plain(format!("(({ct} *)({a}).ptr)[fc_block_idx({a}, {}, {from_end}, FC_LOC)]", i.c, a = a.c))
+            }
             HExprKind::Index { arr, index, from_end } => {
                 let a = self.expr(arr);
                 let i = self.expr(index);
@@ -326,6 +352,76 @@ impl Gen<'_> {
         self.line("fastc_log_end();");
     }
 
+    /// The arguments of a call to function `idx`, in C, evaluated left to
+    /// right. A `mut` argument is passed by address: the callee changes the
+    /// caller's variable in place (ADR 0073). An argument followed by one
+    /// that changes state is held in a temporary first, so it keeps its
+    /// value from before the change. Both the plain call and the `__into`
+    /// call (writer.rs) go through here.
+    pub(crate) fn call_args(&mut self, idx: usize, args: &[HExpr]) -> Vec<V> {
+        let by_ref: Vec<usize> = fastc_check::hir::mut_args(self.prog, idx, args).map(|(i, _)| i).collect();
+        args.iter().enumerate().map(|(i, a)| match (&a.kind, by_ref.contains(&i)) {
+            (HExprKind::Local(id), true) => V::plain(format!("&{}", self.names[*id])),
+            _ => {
+                let v = self.expr(a);
+                let later = &args[i + 1..];
+                if later.iter().any(|l| self.changes_state(l)) { self.snapshot(v, a) } else { v }
+            }
+        }).collect()
+    }
+
+    /// Operand `a`, evaluated now when `later`, evaluated after it, may
+    /// change a variable through a `mut` parameter (ADR 0073): operands
+    /// are evaluated left to right, and a plain read left in the C
+    /// expression would see the change.
+    fn operand(&mut self, a: &HExpr, later: &HExpr) -> V {
+        let v = self.expr(a);
+        if self.changes_state(later) { self.snapshot(v, a) } else { v }
+    }
+
+    /// Reads, left to right, each argument before the last one that
+    /// changes a `mut` variable, so the builtin or `extern` call, whatever
+    /// order it evaluates its arguments in, sees their values from before
+    /// the change (`p.text.byte_at(advance(p))`). Returns where this call's
+    /// entries start: the caller drops any the call didn't read, which
+    /// are owned temporaries freed with the statement.
+    fn read_in_order(&mut self, args: &[HExpr]) -> usize {
+        let mark = self.read_early.len();
+        let Some(last) = args.iter().rposition(|a| self.changes_state(a)) else { return mark };
+        for a in &args[..last] {
+            if matches!(a.kind, HExprKind::Int(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_)) {
+                continue;
+            }
+            let v = self.expr(a);
+            let v = self.snapshot(v, a);
+            self.read_early.push((a as *const HExpr as usize, v));
+        }
+        mark
+    }
+
+    /// Whether evaluating `e` calls a function with a `mut` argument.
+    pub(crate) fn changes_state(&self, e: &HExpr) -> bool {
+        let mut found = false;
+        fastc_check::visit::by_ref::walk_expr(e, &mut |n| {
+            if let fastc_check::visit::by_ref::Node::Expr(HExpr { kind: HExprKind::Call(g, args), .. }) = n {
+                found |= fastc_check::hir::mut_args(self.prog, *g, args).next().is_some();
+            }
+        });
+        found
+    }
+
+    /// `v`, the value of `a`, held in a temporary now: a literal or an
+    /// owned temporary already is one; anything else is copied (retained
+    /// when it needs freeing).
+    fn snapshot(&mut self, v: V, a: &HExpr) -> V {
+        if v.owned || matches!(a.kind, HExprKind::Int(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_)) {
+            return v;
+        }
+        let owned = a.ty.needs_drop();
+        let c = self.take(v, &a.ty);
+        self.materialize(&a.ty, c, owned)
+    }
+
     pub(crate) fn builtin(&mut self, b: Builtin, args: &[HExpr], ty: &Ty) -> V {
         if b == Builtin::Print {
             // A single native int needs neither a type descriptor nor a heap
@@ -375,6 +471,9 @@ impl Gen<'_> {
             let f = if b == Builtin::Take { "fc_arr_take" } else { "fc_arr_repeat" };
             return self.materialize(ty, format!("{f}({}, {}, FC_LOC)", a.c, n.c), true);
         }
+        if let Builtin::ReadBytes(order) = b {
+            return self.read_bytes(order, args, ty);
+        }
         let x = self.expr(&args[0]).c;
         let c = match b {
             Builtin::Panic => {
@@ -382,10 +481,26 @@ impl Gen<'_> {
                 "/* nothing */".into()
             }
             Builtin::ArrCount => format!("((int64_t)({x})->len)"),
+            Builtin::BlockCount => format!("((int64_t)({x}).len)"),
+            Builtin::BlockAlloc => {
+                let Ty::Block(et) = ty else { unreachable!("a block") };
+                format!("fc_block_alloc(sizeof({}), {x}, FC_LOC)", self.ctype(et))
+            }
+            Builtin::BlockFree => {
+                let Ty::Block(et) = &args[0].ty else { unreachable!("a block") };
+                self.line(format!("fc_block_free({x}, sizeof({}), FC_LOC);", self.ctype(et)));
+                "/* nothing */".into()
+            }
+            Builtin::BlockToArray => {
+                let Ty::Block(et) = &args[0].ty else { unreachable!("a block") };
+                let d = self.desc(et);
+                return self.materialize(ty, format!("fc_block_to_array({d}, {x})"), true);
+            }
             Builtin::SumInt => format!("fc_arr_sum_int({x}, FC_LOC)"),
             Builtin::SumFloat => format!("fc_arr_sum_float({x})"),
             Builtin::IntToFloat => format!("((double)({x}))"),
             Builtin::IntTo if args[0].ty == *ty => x,
+            Builtin::IntTo if widens(&args[0].ty, ty) => format!("(({})({x}))", self.ctype(ty)),
             Builtin::IntTo => {
                 let to = match ty {
                     Ty::Fixed(f) => f.name(),
@@ -408,8 +523,29 @@ impl Gen<'_> {
             Builtin::Floor => format!("floor({x})"),
             Builtin::Round => format!("round({x})"),
             Builtin::Print | Builtin::Enumerate | Builtin::Text(_) | Builtin::Map(_) | Builtin::Take | Builtin::ArrayRepeat
-            | Builtin::ArraySlice | Builtin::ArraySliceFrom | Builtin::Copy => unreachable!(),
+            | Builtin::ArraySlice | Builtin::ArraySliceFrom | Builtin::Copy | Builtin::ReadBytes(_) => unreachable!(),
         };
         V::plain(c)
+    }
+}
+
+/// The smallest and largest values of an integer type.
+fn int_range(ty: &Ty) -> Option<(i128, i128)> {
+    match ty {
+        Ty::Int => Some((i64::MIN.into(), i64::MAX.into())),
+        Ty::Fixed(f) => {
+            let bits = f.bits();
+            Some(if f.signed() { (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1) } else { (0, (1i128 << bits) - 1) })
+        }
+        _ => None,
+    }
+}
+
+/// Does every value of `from` fit in `to`? Then `.to()` can't fail,
+/// and is a plain C conversion.
+fn widens(from: &Ty, to: &Ty) -> bool {
+    match (int_range(from), int_range(to)) {
+        (Some((lo, hi)), Some((min, max))) => min <= lo && hi <= max,
+        _ => false,
     }
 }

@@ -6,8 +6,10 @@
   `explain resources`, S2's `borrow` is implemented as ADR 0067's
   O2b (experimental), and S5's regions as its O5 (experimental, with
   reference counts kept: O5 revises section 5's "none of them is
-  reference-counted" and its exit check to "counts unchanged"); nothing
-  else here is. Each slice's details and syntax are accepted in
+  reference-counted" and its exit check to "counts unchanged"), and
+  S7's owned blocks as its O6 (experimental, with `memory.alloc(T, n)`
+  taking the type as an argument, and no `alloc_uninit`); nothing else
+  here is. Each slice's details and syntax are accepted in
   its own revision of this ADR, with RI0's measurements (ADR 0059),
   before its code.
 - **Date:** 2026-12-13
@@ -254,11 +256,11 @@ that regions, pools, blocks and layouts can't express it.
 | S0 | The ownership foundation ADR (section 1): [ADR 0067](0067-ownership-foundation.md), accepted | ADR 0064 section 4 and ADR 0062 section 6 agree on its facts |
 | S1 | RI0: allocations, counts, copies, CPU time, peak memory, page faults (ADR 0059 section 2). Implemented 2026-12-13 | none |
 | S2 | Borrowing inferred, then `borrow` checked; `explain resources` (its first form, observational, landed with ADR 0067's O1 on 2026-12-13). Inferred borrowing for loops landed as ADR 0067's O2; `borrow` landed as O2b on 2026-12-14 (experimental) | S0, S1 |
-| S3 | `layout(c)`, `layout(packed)`, `align`, byte-order reads, `explain layout` | none: independent of S0 |
+| S3 | `layout(c)`, `layout(packed)`, `align`, byte-order reads, `explain layout`. Accepted and implemented (experimental) in [ADR 0069](0069-record-layouts.md) (2026-12-14), with `align` and `extern` records (S3b) left; the read benchmark misses its 2× bound at 4.0× | none: independent of S0 |
 | S4 | Read-only `memory.map` | ADR 0042 handles |
 | S5 | Regions. Landed as ADR 0067's O5 on 2026-12-14 (experimental), counts kept, no `limit:` yet | S0's escape facts |
 | S6 | Pools | generics (ADR 0058) |
-| S7 | Linear owned blocks | S0; a checker change |
+| S7 | Linear owned blocks. Landed as ADR 0067's O6 on 2026-12-14 (experimental), plain elements only | S0; a checker change |
 | S8 | Resource contracts | S1, S2 and the facts S5 to S7 add |
 | S9 | `unsafe` | a measured case for it |
 

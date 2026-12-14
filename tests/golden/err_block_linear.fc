@@ -1,0 +1,117 @@
+# ADR 0067 O6: every path uses up each owned block exactly once. Each
+# function breaks that on one path, refused naming the binding and lines.
+import std.memory
+import std.memory.{Block}
+
+type Failure = Bad
+
+fn leaked() {
+    b = memory.alloc(byte, 4)
+    print(b[0])
+}
+
+fn freed_twice() {
+    b = memory.alloc(byte, 4)
+    memory.free(b)
+    memory.free(b)
+}
+
+fn used_after() -> byte {
+    b = memory.alloc(byte, 4)
+    memory.free(b)
+    return b[0]
+}
+
+fn some_paths(n: int) {
+    b = memory.alloc(int, n)
+    if n > 2 {
+        memory.free(b)
+    }
+}
+
+fn early_return(n: int) -> int {
+    b = memory.alloc(int, n)
+    if n > 3 {
+        return 1
+    }
+    memory.free(b)
+    return 0
+}
+
+fn on_failure(n: int) -> int fails Failure {
+    b = memory.alloc(int, n)
+    if n > 1 {
+        fail Bad
+    }
+    memory.free(b)
+    return 0
+}
+
+fn checked(n: int) -> int fails Failure {
+    if n > 1 {
+        fail Bad
+    }
+    return n
+}
+
+fn passed_on(n: int) -> int fails Failure {
+    b = memory.alloc(int, n)
+    x = checked(n)?
+    memory.free(b)
+    return x
+}
+
+fn in_loop() {
+    b = memory.alloc(int, 4)
+    for _ in 0..3 {
+        memory.free(b)
+    }
+}
+
+fn left_loop() {
+    for i in 0..3 {
+        b = memory.alloc(int, 4)
+        if i == 1 {
+            break
+        }
+        memory.free(b)
+    }
+}
+
+fn overwritten() {
+    mut b = memory.alloc(byte, 4)
+    b = memory.alloc(byte, 8)
+    memory.free(b)
+}
+
+fn moved() {
+    b = memory.alloc(int, 4)
+    c = b
+    print(b[0])
+    memory.free(c)
+}
+
+fn lent(b: borrow Block[byte]) {
+    memory.free(b)
+}
+
+fn printed() {
+    b = memory.alloc(byte, 4)
+    print(b)
+    memory.free(b)
+}
+
+fn temporary() -> int {
+    return memory.alloc(byte, 4).count()
+}
+
+fn chosen(n: int) {
+    b = memory.alloc(int, 4)
+    c = memory.alloc(int, 4)
+    d = if n > 1 then b else c
+    memory.free(d)
+}
+
+fn main() {
+    leaked()
+}

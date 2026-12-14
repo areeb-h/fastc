@@ -1003,6 +1003,21 @@ static void test_string_views(void) {
  * blocks it didn't allocate to the parent, takes large blocks whole, and
  * under a tracker gives every block its own allocation, all freed when
  * the region is left. */
+static void test_blocks(void) {
+    FcBlock b = fc_block_alloc(sizeof(i64), 5, FC_LOC);
+    CHECK(b.len == 5 && b.ptr);
+    i64 *v = b.ptr;
+    CHECK(v[0] == 0 && v[4] == 0);
+    v[fc_block_idx(b, 3, false, FC_LOC)] = 42;
+    FcArr *a = fc_block_to_array(&fc_t_int, b);
+    CHECK(a->len == 5 && ((i64 *)a->data)[3] == 42 && a->h.rc == 1);
+    fc_arr_release(a);
+    fc_block_free(b, sizeof(i64), FC_LOC);
+    FcBlock empty = fc_block_alloc(1, 0, FC_LOC);
+    CHECK(empty.len == 0 && !empty.ptr);
+    fc_block_free(empty, 1, FC_LOC);
+}
+
 static void test_regions(void) {
     FcAlloc saved = fc_rt_al;
     fc_rt_al = fc_heap;
@@ -1082,6 +1097,7 @@ int main(void) {
     RUN(test_records);
     RUN(test_sums);
     RUN(test_optionals);
+    RUN(test_blocks);
     RUN(test_regions);
     printf("%d checks, %d failures\n", checks, failures);
     if (checks == 0) printf("no checks ran\n");

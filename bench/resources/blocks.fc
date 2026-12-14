@@ -1,0 +1,40 @@
+# ADR 0067 O6's exit workload: buffers.fc with owned blocks. Each 1 MiB
+# buffer is written in place by the function it is handed to, read
+# through a borrow, and freed before the next is allocated, so one
+# buffer is live at a time and nothing is counted or cloned.
+import std.memory
+import std.memory.{Block}
+
+fn checksum(buf: borrow Block[byte]) -> int {
+    mut sum = 0
+    for b in buf {
+        sum += b.to(int)
+    }
+    return sum
+}
+
+fn stamp(buf: Block[byte], seed: int) -> Block[byte] {
+    mut out = buf
+    for i in 0..out.count() {
+        out[i] = ((i * seed) % 251).to(byte)
+    }
+    return out
+}
+
+fn work(r: int) -> int {
+    scratch = stamp(memory.alloc(byte, 1048576), r)
+    first = checksum(scratch)
+    memory.free(scratch)
+    later = stamp(memory.alloc(byte, 1048576), r + 1)
+    second = checksum(later)
+    memory.free(later)
+    return first + second
+}
+
+fn main() {
+    mut total = 0
+    for r in 0..20 {
+        total += work(r)
+    }
+    print(total)
+}

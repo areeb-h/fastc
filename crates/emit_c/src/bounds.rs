@@ -110,7 +110,7 @@ impl Gen<'_> {
                     }
                 }
             }
-            Node::Expr(HExpr { kind: HExprKind::Push(p, _) | HExprKind::Append(p, _) | HExprKind::Pop(p), .. }) if p.path.is_empty() => changed.push(p.local),
+            Node::Expr(HExpr { kind: HExprKind::Push(p, _) | HExprKind::Append(p, _) | HExprKind::Pop(p) | HExprKind::Truncate(p, _) | HExprKind::WriteBytes { place: p, at: None, .. }, .. }) if p.path.is_empty() => changed.push(p.local),
             Node::Stmt(HStmt { kind: HStmtKind::Assign { local, .. }, .. }) => changed.push(*local),
             _ => {}
         });
@@ -126,7 +126,8 @@ impl Gen<'_> {
             conds.push(format!("{ts} >= 0"));
         }
         for &(a, x) in &h.trusted {
-            let len = format!("(int64_t){}->len", self.read_local(a));
+            let sep = if matches!(self.local_tys[a], Ty::Block(_)) { "." } else { "->" };
+            let len = format!("(int64_t){}{sep}len", self.read_local(a));
             if Some(x) == var {
                 conds.push(format!("{te} {} {len}", if inclusive { "<" } else { "<=" }));
             } else {
@@ -190,7 +191,7 @@ impl Gen<'_> {
         let mut visit = |n: Node| match n {
             Node::Stmt(HStmt { kind: HStmtKind::Let { local, .. }, .. }) => declared.push(*local),
             Node::Stmt(HStmt { kind: HStmtKind::PlaceSet { place, .. } | HStmtKind::PlaceCompound { place, .. }, .. }) => written.push(place.local),
-            Node::Expr(HExpr { kind: HExprKind::Push(p, _) | HExprKind::Append(p, _) | HExprKind::Pop(p) | HExprKind::Remove(p, _), .. }) => written.push(p.local),
+            Node::Expr(HExpr { kind: HExprKind::Push(p, _) | HExprKind::Append(p, _) | HExprKind::Pop(p) | HExprKind::Truncate(p, _) | HExprKind::Remove(p, _) | HExprKind::WriteBytes { place: p, .. }, .. }) => written.push(p.local),
             // Assigning a whole new array may share it with another.
             Node::Stmt(HStmt { kind: HStmtKind::Assign { local, .. }, .. }) => uses.push(*local),
             Node::Expr(HExpr { kind: HExprKind::Local(x), .. }) => uses.push(*x),

@@ -1,0 +1,24 @@
+# std.memory (ADR 0067 O6): owned blocks, the manual heap. Experimental.
+# A block is allocated and freed where the program says, has no count of
+# references, and every misuse is refused when compiling. Also the size
+# of a record with a layout (ADR 0069).
+
+# `count` elements of an integer type, `float` or `bool`, zeroed. Every
+# path must use a block up exactly once: free it, return it, assign it
+# to another binding or pass it to a function that takes a `Block`. A
+# `borrow Block[T]` parameter reads one without taking it.
+export builtin type Block[T](elements: [T]) opaque
+
+# A block of `count` elements of the type named first, zeroed:
+# `memory.alloc(byte, 4096)`. Exhausting memory is fatal, as everywhere.
+export fn alloc[T](element: T, count: int) -> Block[T] = builtin
+
+# Frees the block. It can't be used afterwards.
+export fn free[T](block: Block[T]) = builtin
+
+# The block's elements copied into a new array; the block stays owned.
+export fn to_array[T](block: borrow Block[T]) -> [T] = builtin
+
+# The size in bytes of a record with `layout(c)` or `layout(packed)`, the
+# type named: `memory.size(Header)` (ADR 0069). A constant.
+export fn size[T](layout: T) -> int = builtin

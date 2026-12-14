@@ -1,0 +1,8 @@
+s = "plain" "esc \n\t\r\0\\\"" "brace {{ }} {x} {a.b(1, "q")}{y}"
+r = """raw
+spans "lines" {not} holes"""
+u = "bad \q \é \😀 ok" "lone } here" "open { here
+"after"
+h = "{ "nested \" }" }" "{f({g})}"
+empty = "" """"""
+uni = "héllo wörld 😀 {name}"

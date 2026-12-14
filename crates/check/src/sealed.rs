@@ -181,6 +181,7 @@ impl Checker<'_> {
                 self.type_literal.insert(id);
             }
         }
+        self.declare_layout(id, t);
         self.current_module = saved;
     }
 }

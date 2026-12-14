@@ -1,0 +1,53 @@
+# Operands are evaluated left to right when a later one changes a variable
+# through a `mut` parameter (ADR 0073): an earlier read sees the value
+# from before the change, also in builtin methods and C calls.
+extern "stdlib.h" {
+    fn abs(x: i32) -> i32
+}
+
+type Cursor(text: str, pos: int)
+
+fn advance(c: mut Cursor) -> int {
+    c.pos += 1
+    c.text = "zz"
+    c.pos
+}
+
+fn bump(n: mut int) -> i32 {
+    n += 10
+    n.to(i32)
+}
+
+fn grow(xs: mut [int]) -> int {
+    xs.push(xs.count())
+    xs.count()
+}
+
+fn put(xs: mut [int], i: int, v: int) {
+    xs[i] = v
+}
+
+fn pair(a: int, b: int) -> str = "{a} {b}"
+
+fn change(s: mut str) -> str {
+    s = "{s}!"
+    s
+}
+
+fn both(a: str, b: str) -> str = "{a}|{b}"
+
+fn main() {
+    mut ys = [5]
+    print(ys.count(), grow(ys))
+    print(pair(ys.count(), grow(ys)))
+    print(ys.count() + grow(ys))
+    put(ys, ys.count() - 1, grow(ys))
+    print(ys)
+    mut s = "hi {5}"
+    print(s == change(s), s)
+    print(both(s, change(s)), s)
+    mut c = Cursor("abc", 0)
+    print(c.text.byte_at(advance(c)), c.text)
+    mut n = -3
+    print(abs(n.to(i32)) + bump(n), n)
+}

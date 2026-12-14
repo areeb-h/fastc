@@ -1,0 +1,106 @@
+# ADR 0073: a `mut` parameter is the caller's `mut` variable, read and
+# changed in place. Values stay values: a copy made before the call keeps
+# what it had.
+type Counter(n: int, seen: [str])
+
+type Missing(name: str)
+
+fn bump(n: mut int) {
+    n += 1
+}
+
+fn note(c: mut Counter, name: str) {
+    c.n += 1
+    c.seen.push(name)
+}
+
+fn note_twice(c: mut Counter, name: str) {
+    note(c, name)
+    note(c, name)
+}
+
+fn reset(c: mut Counter) {
+    c = Counter(0, [])
+}
+
+fn shout(s: mut str) {
+    s.push("!")
+}
+
+fn push_both[T](xs: mut [T], a: T, b: T) {
+    xs.push(a)
+    xs.push(b)
+}
+
+fn swap(a: mut int, b: mut int) {
+    t = a
+    a = b
+    b = t
+}
+
+fn label(c: mut Counter, prefix: str, suffix: str) {
+    c.seen.push("{prefix}{suffix}")
+}
+
+fn take(stock: mut {str: int}, item: str) -> int fails Missing {
+    have = stock.get(item) catch 0
+    if have == 0 {
+        fail Missing(item)
+    }
+    stock[item] = have - 1
+    have - 1
+}
+
+fn main() {
+    mut n = 1
+    bump(n)
+    bump(n)
+    print(n)
+
+    mut c = Counter(0, [])
+    before = c
+    note(c, "a")
+    note_twice(c, "b")
+    print(c.n, c.seen, before.n, before.seen)
+
+    c.note("c")
+    print(c.n, c.seen.count())
+
+    label(c, suffix: "2", prefix: "x")
+    print(c.seen[c.seen.count() - 1])
+
+    reset(c)
+    print(c.n, c.seen)
+
+    mut s = "hi"
+    kept = s
+    shout(s)
+    shout(s)
+    print(s, kept)
+
+    mut xs = [1]
+    push_both(xs, 2, 3)
+    mut names = ["a"]
+    push_both(names, "b", "c")
+    print(xs, names)
+
+    mut x = 1
+    mut y = 2
+    swap(x, y)
+    print(x, y)
+
+    mut stock = {"pen": 2}
+    print(take(stock, "pen") catch -1, take(stock, "pen") catch -1, take(stock, "pen") catch -1, stock)
+
+    region scratch {
+        mut inner = Counter(0, [])
+        note(inner, "r")
+        print(inner.seen.count())
+    }
+
+    mut total = 0
+    for _i in 0..5 {
+        bump(total)
+    }
+    print(total)
+}

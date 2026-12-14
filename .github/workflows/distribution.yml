@@ -1,0 +1,72 @@
+name: Binary distribution
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths: ['crates/**', 'runtime/**', 'std/**', 'Cargo*', 'scripts/release-footprint.py', 'scripts/install.sh', '.github/workflows/distribution.yml']
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Preview tag to publish (empty means build only)'
+        required: false
+        type: string
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare native toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup override set stable
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang libsqlite3-dev
+      - run: cargo build --release --locked -p fastc --no-default-features
+      - run: |
+          mkdir -p dist
+          cp target/release/fastc dist/fastc
+          strip dist/fastc
+          tar -C dist -czf dist/fastc-linux-x86_64.tar.gz fastc
+          cd dist
+          sha256sum fastc-linux-x86_64.tar.gz > fastc-linux-x86_64.tar.gz.sha256
+      - run: python3 scripts/release-footprint.py > dist/footprint.json
+      - run: cat dist/footprint.json
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: distribution-diagnostics
+          path: dist/
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fastc-linux-x86_64
+          path: dist/
+  publish:
+    concurrency: fastc-preview-publication
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_tag != '')
+    needs: linux
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: fastc-linux-x86_64
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag || (github.ref == 'refs/heads/main' && 'v0.1.0-preview.1') || github.ref_name }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-preview\.[0-9]+$ ]]
+          cd dist
+          sha256sum -c fastc-linux-x86_64.tar.gz.sha256
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; leaving it unchanged."
+            exit 0
+          fi
+          gh release create "$TAG" *.tar.gz *.sha256 footprint.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --generate-notes

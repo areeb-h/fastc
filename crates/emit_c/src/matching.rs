@@ -77,6 +77,28 @@ impl Gen<'_> {
                     self.block(b, false);
                     self.indent += 1;
                 }
+                // The statements, then the value while the block's locals
+                // are still live, then their release (ADR 0075).
+                HArmBody::Valued(b, e) => {
+                    self.scopes.push(Vec::new());
+                    for st in &b.stmts {
+                        self.stmt(st);
+                    }
+                    self.begin_frame();
+                    let v = self.expr(e);
+                    match &result {
+                        Some(r) => {
+                            let o = self.take(v, ty);
+                            self.line(format!("{r} = {o};"));
+                        }
+                        None if e.ty != Ty::Unit && !e.ty.needs_drop() => self.line(format!("(void)({});", v.c)),
+                        None => {}
+                    }
+                    self.end_frame();
+                    let depth = self.scopes.len() - 1;
+                    self.release_scopes_from(depth);
+                    self.scopes.pop();
+                }
             }
             self.line(format!("goto {end};"));
             if guarded {

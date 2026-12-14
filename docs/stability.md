@@ -44,10 +44,11 @@ requirements, none of which the entry has been audited against yet.
 | `sync` | Experimental | packages (ADR 0051, 0053) |
 | `verify` | Experimental | packages (ADR 0051, 0053) |
 | `explain-c` | Experimental | none planned: the generated C has no compatibility promise |
-| `explain` | Experimental | ADR 0067's O4 and later slices, which act on what `explain resources` reports |
+| `explain` | Experimental | ADR 0067's O4 and later slices, which act on what `explain resources` reports; `explain layout` with record layouts (ADR 0069) |
 | `export-classifier` | Experimental | Preview checklist (research export) |
 | `check-buffer` | Experimental | Preview checklist (editor protocol) |
 | `lsp` | Experimental | Preview checklist: a protocol foundation, not a full server |
+| `ui` | Experimental | Preview checklist: the view grammar ([ui-grammar.md](ui-grammar.md)) and the client build (ADR 0076) are experimental |
 | `capabilities` | Experimental | Preview checklist |
 | `version` | Experimental | Preview checklist |
 
@@ -78,7 +79,13 @@ requirements, none of which the entry has been audited against yet.
 | `without_constraints` | Experimental | Preview checklist (ADR 0062, 0063) |
 | `literal_types` | Experimental | Preview checklist (ADR 0062) |
 | `borrow_parameters` | Experimental | Preview checklist (ADR 0067 O2b) |
+| `mut_parameters` | Experimental | Preview checklist (ADR 0073) |
+| `match_block_values` | Experimental | Preview checklist (ADR 0075) |
+| `array_truncate` | Experimental | Preview checklist (ADR 0075) |
 | `regions` | Experimental | Preview checklist (ADR 0067 O5) |
+| `owned_blocks` | Experimental | Preview checklist (ADR 0067 O6) |
+| `record_layouts` | Experimental | Preview checklist and a second target, AArch64, checked (ADR 0069) |
+| `byte_order` | Experimental | Preview checklist and a second target, AArch64, checked (ADR 0069) |
 | `std_builtin_declarations` | Experimental | Preview checklist (ADR 0062) |
 | `static_api_model` | Experimental | Preview checklist (ADR 0062) |
 | `checked_logging` | Experimental | Preview checklist (ADR 0063); the access log's cost measured on a controlled machine |
@@ -97,11 +104,17 @@ requirements, none of which the entry has been audited against yet.
 
 | Module | Level | Blocks the next level |
 |---|---|---|
+| `action` | Experimental | Preview checklist (ADR 0076 section 6) |
 | `auth` | Experimental | Preview checklist (ADR 0061); a second target |
 | `crypto` | Experimental | Preview checklist (ADR 0061); a second target |
+| `fs` | Experimental | Preview checklist (ADR 0074); a second target |
+| `html` | Experimental | Preview checklist (ADR 0076); region-backed rendering, measured |
 | `http` | Experimental | Preview checklist (ADR 0046, 0048, 0057); a second target |
+| `io` | Experimental | Preview checklist; blocking, one reader |
 | `json` | Experimental | Preview checklist (ADR 0056) |
 | `log` | Experimental | Preview checklist (ADR 0063); a second target |
+| `memory` | Experimental | Preview checklist (ADR 0067 O6) |
 | `net` | Experimental | Preview checklist (ADR 0044); a second target |
+| `process` | Experimental | Preview checklist (ADR 0074); a second target |
 | `secret` | Experimental | Preview checklist (ADR 0063) |
 | `sqlite` | Experimental | Preview checklist (ADR 0045); a second target |

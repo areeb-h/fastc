@@ -1,0 +1,629 @@
+//! The linear check (ADR 0067 O6): every path through a function uses up
+//! each owned block exactly once, by freeing it, returning it, assigning
+//! it to another binding or passing it to a parameter that takes it. It
+//! runs on the checked program, after specialization, and follows each
+//! block binding's state along every path: owned, used up, or used up on
+//! some paths only. A path that leaves with a block owned leaks it; a use
+//! after it was used up is a use after free.
+use crate::hir::*;
+use crate::ownership::Refusal;
+use std::collections::BTreeMap;
+
+/// How a block was used up, for the messages.
+#[derive(Clone, Debug, PartialEq)]
+enum How {
+    Freed,
+    Returned,
+    Assigned(String),
+    Handed(String),
+}
+
+impl How {
+    fn past(&self) -> String {
+        match self {
+            How::Freed => "freed".into(),
+            How::Returned => "returned".into(),
+            How::Assigned(to) => format!("assigned to `{to}`"),
+            How::Handed(to) => format!("handed to `{to}`"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum St {
+    Owned,
+    /// Used up, at this line.
+    Gone(usize, How),
+    /// Used up on some paths reaching here.
+    Maybe(usize, How),
+    /// A `borrow Block[T]` parameter: read only, never used up.
+    Borrowed,
+}
+
+fn join(a: &St, b: &St) -> St {
+    match (a, b) {
+        _ if a == b => a.clone(),
+        (St::Gone(l, _), St::Gone(m, _)) => if l <= m { a.clone() } else { b.clone() },
+        (St::Gone(l, h) | St::Maybe(l, h), _) | (_, St::Gone(l, h) | St::Maybe(l, h)) => St::Maybe(*l, h.clone()),
+        _ => a.clone(),
+    }
+}
+
+type State = BTreeMap<LocalId, St>;
+
+fn join_states(a: &State, b: &State) -> State {
+    a.iter().filter_map(|(k, v)| b.get(k).map(|w| (*k, join(v, w)))).collect()
+}
+
+/// How the value of an expression is used by what holds it.
+#[derive(Clone, Copy)]
+enum Pos<'p> {
+    /// Used up: freed, returned, moved or handed on.
+    Take(&'p dyn Fn() -> How),
+    /// Read: indexed, counted, looped over, copied, or lent.
+    Read,
+    Printed,
+    /// Anything else, named for the message.
+    Other(&'static str),
+}
+
+struct Loop {
+    entry: State,
+    breaks: Vec<State>,
+    continues: Vec<State>,
+}
+
+struct Check<'a> {
+    prog: &'a HProgram,
+    f: &'a HFn,
+    loops: Vec<Loop>,
+    found: Vec<(Option<LocalId>, String, String)>,
+    facts: BlockFacts,
+}
+
+/// What the linear check followed in one function, for `fastc explain
+/// resources`.
+#[derive(Clone, Debug, Default)]
+pub struct BlockFacts {
+    /// Each block used up: the line, the binding and how.
+    pub events: Vec<(usize, LocalId, String)>,
+    /// Each way out of the function.
+    pub exits: Vec<Exit>,
+}
+
+/// A way out of a function.
+#[derive(Clone, Debug)]
+pub struct Exit {
+    pub line: usize,
+    /// `end`, `return`, `fail` or `?`.
+    pub way: &'static str,
+    /// Each block binding in scope there, with what became of it.
+    pub held: Vec<(LocalId, String)>,
+}
+
+/// The linear check's facts for each function that uses blocks.
+pub fn facts(prog: &HProgram) -> Vec<Option<BlockFacts>> {
+    prog.fns.iter().map(|f| run(prog, f).map(|c| c.facts)).collect()
+}
+
+/// Follows `f`'s blocks along every path; None if it has none.
+fn run<'a>(prog: &'a HProgram, f: &'a HFn) -> Option<Check<'a>> {
+    if f.is_generic() || !mentions_blocks(f) {
+        return None;
+    }
+    let mut check = Check { prog, f, loops: Vec::new(), found: Vec::new(), facts: BlockFacts::default() };
+    let mut st = State::new();
+    for &p in &f.params {
+        if matches!(f.locals[p].ty, Ty::Block(_)) {
+            st.insert(p, if f.locals[p].borrow.is_some() { St::Borrowed } else { St::Owned });
+        }
+    }
+    // The body's own bindings stay in scope to the function's end.
+    let end = f.body.stmts.iter().try_fold(st, |st, s| check.stmt(s, st));
+    if let Some(end) = end {
+        check.exit(&end, f.body.end_line, "end", "when the function ends");
+    }
+    Some(check)
+}
+
+pub(crate) fn refusals(prog: &HProgram) -> Vec<Refusal> {
+    if cfg!(feature = "research-controls") && std::env::var("FASTC_LINEAR_CHECK").as_deref() == Ok("off") {
+        return Vec::new();
+    }
+    let mut out: Vec<Refusal> = Vec::new();
+    for f in &prog.fns {
+        let Some(check) = run(prog, f) else { continue };
+        let fallback = f.site.or_else(|| f.locals.iter().find_map(|l| l.site));
+        for (local, message, help) in check.found {
+            let Some(site) = local.and_then(|l| f.locals[l].site).or(fallback) else { continue };
+            if !out.iter().any(|r| r.message == message) {
+                out.push(Refusal { site, message, help });
+            }
+        }
+    }
+    out
+}
+
+pub(crate) fn mentions_blocks(f: &HFn) -> bool {
+    let mut found = f.locals.iter().any(|l| matches!(l.ty, Ty::Block(_)) || crate::block::holds_block(&l.ty));
+    crate::visit::by_ref::walk_block(&f.body, &mut |n| {
+        if let crate::visit::by_ref::Node::Expr(e) = n {
+            found |= matches!(e.ty, Ty::Block(_)) || crate::block::holds_block(&e.ty);
+        }
+    });
+    found
+}
+
+impl Check<'_> {
+    fn name(&self, l: LocalId) -> &str {
+        &self.f.locals[l].name
+    }
+
+    /// Records a refusal. Only a binding's first is kept: the ones after
+    /// it follow from it.
+    fn refuse(&mut self, local: Option<LocalId>, message: String, help: impl Into<String>) {
+        if local.is_some() && self.found.iter().any(|(l, ..)| *l == local) {
+            return;
+        }
+        self.found.push((local, message, help.into()));
+    }
+
+    /// A way out of the function: every block in scope must be used up.
+    fn exit(&mut self, st: &State, line: usize, way: &'static str, when: &str) {
+        let held = st.iter().map(|(&l, s)| (l, match s {
+            St::Owned => "still held".to_string(),
+            St::Gone(at, how) => format!("{} at line {at}", how.past()),
+            St::Maybe(at, how) => format!("maybe {} at line {at}", how.past()),
+            St::Borrowed => "borrowed".to_string(),
+        })).collect();
+        self.facts.exits.push(Exit { line, way, held });
+        self.leaks(st, line, None, when);
+    }
+
+    /// Blocks still owned where a path leaves the scope of `only` (all if
+    /// None): leaked.
+    fn leaks(&mut self, st: &State, line: usize, only: Option<&State>, when: &str) {
+        for (&l, s) in st {
+            if only.is_some_and(|outer| outer.contains_key(&l)) {
+                continue;
+            }
+            let name = self.name(l).to_string();
+            match s {
+                St::Owned => self.refuse(Some(l), format!("`{name}` still holds a block {when}, at line {line}: it would never be freed"),
+                    format!("free it with `memory.free({name})`, return it or hand it on before line {line}")),
+                St::Maybe(at, how) => self.refuse(Some(l), format!("`{name}` may still hold a block {when}, at line {line}: it is {} at line {at} on some paths only", how.past()),
+                    format!("free it, return it or hand it on on every path before line {line}")),
+                _ => {}
+            }
+        }
+    }
+
+    /// Runs `b` from `st`: the state where it falls through, if it does.
+    /// Blocks declared in `b` must be used up by its end.
+    fn block(&mut self, b: &HBlock, st: State) -> Option<State> {
+        let before = st.clone();
+        let mut st = st;
+        for s in &b.stmts {
+            st = self.stmt(s, st)?;
+        }
+        self.leaks(&st, b.end_line, Some(&before), "when its scope ends");
+        st.retain(|l, _| before.contains_key(l));
+        Some(st)
+    }
+
+    /// A valued block arm (ADR 0075): its statements, then its value,
+    /// which can take a block declared in it before its scope ends.
+    fn valued(&mut self, b: &HBlock, x: &HExpr, st: State, line: usize, pos: Pos) -> Option<State> {
+        let before = st.clone();
+        let mut st = st;
+        for s in &b.stmts {
+            st = self.stmt(s, st)?;
+        }
+        self.expr(x, &mut st, line, pos);
+        self.leaks(&st, b.end_line, Some(&before), "when its scope ends");
+        st.retain(|l, _| before.contains_key(l));
+        Some(st)
+    }
+
+    fn stmt(&mut self, s: &HStmt, mut st: State) -> Option<State> {
+        let line = s.line;
+        match &s.kind {
+            HStmtKind::Let { local, value } => {
+                self.held(&value.ty, line);
+                if matches!(value.ty, Ty::Block(_)) {
+                    let to = self.name(*local).to_string();
+                    self.expr(value, &mut st, line, Pos::Take(&|| How::Assigned(to.clone())));
+                    st.insert(*local, St::Owned);
+                } else {
+                    self.expr(value, &mut st, line, Pos::Other("a binding"));
+                }
+            }
+            HStmtKind::Assign { local, value } if matches!(value.ty, Ty::Block(_)) => {
+                let to = self.name(*local).to_string();
+                self.expr(value, &mut st, line, Pos::Take(&|| How::Assigned(to.clone())));
+                match st.get(local) {
+                    Some(St::Owned) => self.refuse(Some(*local), format!("`{to}` still holds a block at line {line}, which this assignment would leak"),
+                        format!("free it first: `memory.free({to})`")),
+                    Some(St::Maybe(at, how)) => self.refuse(Some(*local), format!("`{to}` may still hold a block at line {line}, which this assignment would leak: it is {} at line {at} on some paths only", how.past()),
+                        "free it on every path before assigning"),
+                    _ => {}
+                }
+                st.insert(*local, St::Owned);
+            }
+            HStmtKind::Assign { value, .. } | HStmtKind::Compound { value, .. } => self.expr(value, &mut st, line, Pos::Other("an assignment")),
+            HStmtKind::PlaceSet { place, value } | HStmtKind::PlaceCompound { place, value, .. } => {
+                self.held(&value.ty, line);
+                self.steps(&place.path, &mut st, line);
+                self.expr(value, &mut st, line, Pos::Other("a field or element"));
+                if matches!(self.f.locals[place.local].ty, Ty::Block(_)) {
+                    self.write(place.local, &st, line);
+                }
+            }
+            HStmtKind::Expr(e) => {
+                self.expr(e, &mut st, line, Pos::Other("a statement"));
+                if matches!(e.kind, HExprKind::Builtin(Builtin::Panic, _)) {
+                    return None;
+                }
+            }
+            HStmtKind::If { cond, then, els } => {
+                self.expr(cond, &mut st, line, Pos::Other("a condition"));
+                let a = self.block(then, st.clone());
+                let b = match els {
+                    Some(e) => self.block(e, st),
+                    None => Some(st),
+                };
+                return merge(a, b);
+            }
+            HStmtKind::IfLet { value, then, els, .. } => {
+                self.expr(value, &mut st, line, Pos::Other("`if let`"));
+                let a = self.block(then, st.clone());
+                let b = match els {
+                    Some(e) => self.block(e, st),
+                    None => Some(st),
+                };
+                return merge(a, b);
+            }
+            HStmtKind::While { cond, body } => {
+                self.expr(cond, &mut st, line, Pos::Other("a condition"));
+                return Some(self.looped(body, st, line));
+            }
+            HStmtKind::ForRange { start, end, body, .. } => {
+                self.expr(start, &mut st, line, Pos::Other("a range"));
+                self.expr(end, &mut st, line, Pos::Other("a range"));
+                return Some(self.looped(body, st, line));
+            }
+            HStmtKind::ForArray { arr, body, .. } => {
+                self.expr(arr, &mut st, line, Pos::Read);
+                return Some(self.looped(body, st, line));
+            }
+            HStmtKind::Return(v) => {
+                if let Some(v) = v {
+                    self.expr(v, &mut st, line, if matches!(v.ty, Ty::Block(_)) { Pos::Take(&|| How::Returned) } else { Pos::Other("a returned value") });
+                }
+                self.exit(&st, line, "return", "when the function returns");
+                return None;
+            }
+            HStmtKind::Raise(e) => {
+                self.expr(e, &mut st, line, Pos::Other("an error"));
+                self.exit(&st, line, "fail", "when the function fails");
+                return None;
+            }
+            HStmtKind::Seq(stmts) => {
+                for s in stmts {
+                    st = self.stmt(s, st)?;
+                }
+            }
+            HStmtKind::Break | HStmtKind::Continue => {
+                let l = self.loops.last()?;
+                let entry = l.entry.clone();
+                self.leaks(&st, line, Some(&entry), "when the loop is left");
+                let kept: State = st.into_iter().filter(|(k, _)| entry.contains_key(k)).collect();
+                let l = self.loops.last_mut().expect("in a loop");
+                if matches!(s.kind, HStmtKind::Break) { l.breaks.push(kept) } else { l.continues.push(kept) }
+                return None;
+            }
+            HStmtKind::Region { body, .. } => return self.block(body, st),
+        }
+        Some(st)
+    }
+
+    /// A loop's body, from `entry`. Each block from before the loop must be
+    /// in the same state at the end of every iteration as at its start, so
+    /// the next iteration finds what the first did.
+    fn looped(&mut self, body: &HBlock, entry: State, line: usize) -> State {
+        self.loops.push(Loop { entry: entry.clone(), breaks: Vec::new(), continues: Vec::new() });
+        let end = self.block(body, entry.clone());
+        let l = self.loops.pop().expect("pushed");
+        for repeat in end.iter().chain(&l.continues) {
+            for (&b, s) in repeat {
+                let was = &entry[&b];
+                if std::mem::discriminant(s) == std::mem::discriminant(was) {
+                    continue;
+                }
+                let name = self.name(b).to_string();
+                let message = match s {
+                    St::Gone(at, how) | St::Maybe(at, how) => format!("`{name}` is {} inside the loop at line {at}, so the next time round it would be used after that", how.past()),
+                    _ => format!("`{name}` gets a new block inside the loop at line {line}, which the next time round would still hold"),
+                };
+                self.refuse(Some(b), message, "free it after the loop, or give it a new block before the loop repeats");
+            }
+        }
+        l.breaks.iter().fold(entry, |acc, b| join_states(&acc, b))
+    }
+
+    fn steps(&mut self, path: &[Step], st: &mut State, line: usize) {
+        for step in path {
+            match step {
+                Step::Index { index, .. } => self.expr(index, st, line, Pos::Other("an index")),
+                Step::Key(k) => self.expr(k, st, line, Pos::Other("a key")),
+                Step::Field(_) => {}
+            }
+        }
+    }
+
+    /// Writing an element of block `b`.
+    fn write(&mut self, b: LocalId, st: &State, line: usize) {
+        let name = self.name(b).to_string();
+        match st.get(&b) {
+            Some(St::Borrowed) => self.refuse(Some(b), format!("`{name}` is borrowed, so its elements can't be changed at line {line}"),
+                format!("take the block and return it: drop `borrow` and write `{name} = f({name})` where it's called")),
+            Some(s) => self.used(b, s.clone(), line),
+            None => {}
+        }
+    }
+
+    /// A read of block `b` in state `s`.
+    fn used(&mut self, b: LocalId, s: St, line: usize) {
+        let name = self.name(b).to_string();
+        match s {
+            St::Gone(at, how) => self.refuse(Some(b), format!("`{name}` is used at line {line} after it was {} at line {at}", how.past()),
+                "a block can't be used once it is freed or handed on"),
+            St::Maybe(at, how) => self.refuse(Some(b), format!("`{name}` is used at line {line}, but it may have been {} at line {at}", how.past()),
+                "use it only on paths where it is still held"),
+            St::Owned | St::Borrowed => {}
+        }
+    }
+
+    /// The type of a value that holds a block inside it is refused.
+    fn held(&mut self, t: &Ty, line: usize) -> bool {
+        if crate::block::holds_block(t) {
+            self.refuse(None, format!("a value at line {line} holds a block inside a `{}`: a block has one owner, which the compiler follows through bindings and calls only", t.name()),
+                "keep the block in a binding of its own, or copy it with `memory.to_array(b)`");
+            return true;
+        }
+        false
+    }
+
+    fn expr(&mut self, e: &HExpr, st: &mut State, line: usize, pos: Pos<'_>) {
+        if self.held(&e.ty, line) {
+            return;
+        }
+        if matches!(e.ty, Ty::Block(_)) {
+            match (&e.kind, pos) {
+                (HExprKind::Local(b), _) => return self.local(*b, st, line, pos),
+                (HExprKind::Call(..) | HExprKind::Builtin(Builtin::BlockAlloc, _), Pos::Take(_)) => {}
+                (HExprKind::Call(..) | HExprKind::Builtin(Builtin::BlockAlloc, _), _) => {
+                    self.refuse(None, format!("in `{}`, the block made at line {line} is never freed", crate::ownership::dump::function_name(self.f)),
+                        "bind it, `b = …`, then free it with `memory.free(b)` or hand it on");
+                }
+                _ => {
+                    self.refuse(None, format!("in `{}`, a block is chosen by `if`, `match` or `catch` at line {line}: only a binding, a call or `memory.alloc` gives one", crate::ownership::dump::function_name(self.f)),
+                        "free or hand on each block in its own branch");
+                    // The blocks it chooses from are taken as used, so they
+                    // aren't refused again.
+                    crate::visit::by_ref::walk_expr(e, &mut |n| {
+                        if let crate::visit::by_ref::Node::Expr(HExpr { kind: HExprKind::Local(b), .. }) = n {
+                            if let Some(s @ St::Owned) = st.get_mut(b) {
+                                *s = St::Gone(line, How::Assigned("the chosen value".into()));
+                            }
+                        }
+                    });
+                    return;
+                }
+            }
+        }
+        let other = Pos::Other("an expression");
+        match &e.kind {
+            HExprKind::Builtin(Builtin::BlockFree, args) => {
+                for a in args { self.expr(a, st, line, Pos::Take(&|| How::Freed)); }
+            }
+            HExprKind::Builtin(Builtin::BlockCount | Builtin::BlockToArray | Builtin::ReadBytes(_), args) => {
+                for a in args { self.expr(a, st, line, Pos::Read); }
+            }
+            HExprKind::Builtin(Builtin::Print, args) => {
+                for a in args { self.expr(a, st, line, Pos::Printed); }
+            }
+            HExprKind::Builtin(_, args) | HExprKind::Array(args) | HExprKind::Tuple(args)
+            | HExprKind::ExternCall(_, args) | HExprKind::CallParam(_, args) => {
+                let what = if matches!(e.kind, HExprKind::ExternCall(..)) { Pos::Other("passed to C") } else { other };
+                for a in args { self.expr(a, st, line, what); }
+            }
+            HExprKind::Call(g, args) => {
+                let callee = &self.prog.fns[*g];
+                let name = crate::ownership::dump::function_name(callee);
+                for (i, a) in args.iter().enumerate() {
+                    let lent = callee.params.get(i).is_some_and(|&p| callee.locals[p].borrow.is_some());
+                    if matches!(a.ty, Ty::Block(_)) && !lent {
+                        let to = name.clone();
+                        self.expr(a, st, line, Pos::Take(&move || How::Handed(to.clone())));
+                    } else {
+                        self.expr(a, st, line, if lent { Pos::Read } else { other });
+                    }
+                }
+            }
+            HExprKind::CallFn(f, args) => {
+                self.expr(f, st, line, other);
+                for a in args { self.expr(a, st, line, other); }
+            }
+            HExprKind::Index { arr, index, .. } => {
+                self.expr(arr, st, line, if matches!(arr.ty, Ty::Block(_)) { Pos::Read } else { other });
+                self.expr(index, st, line, other);
+            }
+            HExprKind::Interp(pieces) => {
+                for p in pieces {
+                    if let HPiece::Hole(v, _) = p { self.expr(v, st, line, Pos::Other("written into a string")); }
+                }
+            }
+            HExprKind::Map(pairs) => {
+                for (k, v) in pairs { self.expr(k, st, line, other); self.expr(v, st, line, other); }
+            }
+            HExprKind::IntNeg(x) | HExprKind::FloatNeg(x) | HExprKind::BitNot(x) | HExprKind::Not(x)
+            | HExprKind::Some(x) | HExprKind::Field(x, _) => self.expr(x, st, line, other),
+            HExprKind::Arith(_, a, b) | HExprKind::Cmp(_, a, b) => {
+                self.expr(a, st, line, Pos::Other("compared or computed with"));
+                self.expr(b, st, line, Pos::Other("compared or computed with"));
+            }
+            HExprKind::And(a, b) | HExprKind::Or(a, b) => {
+                self.expr(a, st, line, other);
+                let mut maybe = st.clone();
+                self.expr(b, &mut maybe, line, other);
+                *st = join_states(st, &maybe);
+            }
+            HExprKind::IfElse(c, a, b) => {
+                self.expr(c, st, line, other);
+                let mut x = st.clone();
+                self.expr(a, &mut x, line, other);
+                self.expr(b, st, line, other);
+                *st = join_states(st, &x);
+            }
+            HExprKind::Key { map, key } => {
+                self.expr(map, st, line, other);
+                self.expr(key, st, line, other);
+            }
+            HExprKind::Push(place, x) | HExprKind::Append(place, x) | HExprKind::Remove(place, x) => {
+                self.steps(&place.path, st, line);
+                self.expr(x, st, line, other);
+            }
+            HExprKind::Pop(place) => self.steps(&place.path, st, line),
+            HExprKind::Truncate(place, n) => {
+                self.steps(&place.path, st, line);
+                self.expr(n, st, line, Pos::Read);
+            }
+            HExprKind::WriteBytes { place, at, value, .. } => {
+                self.steps(&place.path, st, line);
+                if let Some(at) = at {
+                    self.expr(at, st, line, other);
+                }
+                self.expr(value, st, line, other);
+                if matches!(self.f.locals[place.local].ty, Ty::Block(_)) {
+                    self.write(place.local, st, line);
+                }
+            }
+            HExprKind::Record { spread, fields } => {
+                if let Some(s) = spread { self.expr(s, st, line, other); }
+                for (_, v) in fields { self.expr(v, st, line, other); }
+            }
+            HExprKind::Variant { fields, .. } => {
+                for (_, v) in fields { self.expr(v, st, line, other); }
+            }
+            HExprKind::Inline { binds, body } => {
+                for (_, v) in binds { self.expr(v, st, line, other); }
+                self.expr(body, st, line, other);
+            }
+            HExprKind::Each { arr, init, .. } => {
+                self.expr(arr, st, line, other);
+                if let Some(i) = init { self.expr(i, st, line, other); }
+            }
+            HExprKind::Match { scrut, arms } => {
+                self.expr(scrut, st, line, other);
+                let mut out: Option<State> = None;
+                for arm in arms {
+                    let mut a = st.clone();
+                    if let Some(g) = &arm.guard { self.expr(g, &mut a, line, other); }
+                    let after = match &arm.body {
+                        HArmBody::Expr(x) => {
+                            self.expr(x, &mut a, line, other);
+                            if matches!(x.kind, HExprKind::Builtin(Builtin::Panic, _)) { None } else { Some(a) }
+                        }
+                        HArmBody::Block(b) => self.block(b, a),
+                        HArmBody::Valued(b, x) => self.valued(b, x, a, line, other),
+                    };
+                    out = merge(out, after);
+                }
+                if let Some(o) = out { *st = o; }
+            }
+            HExprKind::Try(x) => {
+                self.expr(x, st, line, other);
+                let snapshot = st.clone();
+                self.exit(&snapshot, line, "?", "when `?` passes an error on");
+            }
+            HExprKind::Catch { value, handler, .. } => {
+                self.expr(value, st, line, other);
+                match &**handler {
+                    HHandler::Value(v) => {
+                        let mut h = st.clone();
+                        self.expr(v, &mut h, line, other);
+                        *st = join_states(st, &h);
+                    }
+                    HHandler::Jump(s) => {
+                        let _ = self.stmt(s, st.clone());
+                    }
+                }
+            }
+            HExprKind::Lambda(_) | HExprKind::MakeFn(..) | HExprKind::Local(_) | HExprKind::Int(_) | HExprKind::Float(_)
+            | HExprKind::Bool(_) | HExprKind::Str(_) | HExprKind::ApiDoc(_) | HExprKind::LogWrite(_) | HExprKind::None => {}
+        }
+    }
+
+    /// Block binding `b`, used as `pos` says.
+    fn local(&mut self, b: LocalId, st: &mut State, line: usize, pos: Pos<'_>) {
+        let Some(s) = st.get(&b).cloned() else { return };
+        let name = self.name(b).to_string();
+        match pos {
+            Pos::Read => self.used(b, s, line),
+            Pos::Take(how) => {
+                let how = how();
+                match s {
+                    St::Owned => {
+                        self.facts.events.push((line, b, how.past()));
+                        st.insert(b, St::Gone(line, how));
+                    }
+                    St::Borrowed => self.refuse(Some(b), format!("`{name}` is borrowed: the caller still owns it, so it can't be {} at line {line}", how.past()),
+                        "take the block instead: drop `borrow` from the parameter"),
+                    St::Gone(at, was) => self.refuse(Some(b), format!("`{name}` is {} at line {line} after it was already {} at line {at}", how.past(), was.past()),
+                        "a block is used up once: free it, return it or hand it on on one path only"),
+                    St::Maybe(at, was) => self.refuse(Some(b), format!("`{name}` is {} at line {line}, but it may already have been {} at line {at}", how.past(), was.past()),
+                        "use it up once on every path"),
+                }
+            }
+            Pos::Printed => self.refuse(Some(b), format!("`{name}` is a block, which can't be printed (line {line})"),
+                format!("print its elements: `print(memory.to_array({name}))`")),
+            Pos::Other(what) => self.refuse(Some(b), format!("`{name}` is a block, which can't be {what} (line {line}): a block is read, indexed, freed, returned, assigned or passed on"),
+                format!("read its elements with `{name}[i]`, or copy them with `memory.to_array({name})`")),
+        }
+    }
+}
+
+fn merge(a: Option<State>, b: Option<State>) -> Option<State> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(join_states(&a, &b)),
+        (a, None) => a,
+        (None, b) => b,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn joining_paths_keeps_what_every_path_agrees_on() {
+        let gone = |line| St::Gone(line, How::Freed);
+        assert_eq!(join(&St::Owned, &St::Owned), St::Owned);
+        assert_eq!(join(&St::Borrowed, &St::Borrowed), St::Borrowed);
+        assert_eq!(join(&gone(4), &gone(9)), gone(4), "used up on both paths: the first line is named");
+        assert_eq!(join(&gone(9), &gone(4)), gone(4));
+        assert_eq!(join(&St::Owned, &gone(4)), St::Maybe(4, How::Freed), "used up on one path only");
+        assert_eq!(join(&gone(4), &St::Owned), St::Maybe(4, How::Freed));
+        assert_eq!(join(&St::Maybe(3, How::Returned), &St::Owned), St::Maybe(3, How::Returned));
+    }
+
+    #[test]
+    fn a_binding_only_one_path_declared_is_dropped_at_the_join() {
+        let a: State = [(0, St::Owned), (1, St::Owned)].into_iter().collect();
+        let b: State = [(0, St::Gone(2, How::Freed))].into_iter().collect();
+        let joined = join_states(&a, &b);
+        assert_eq!(joined.len(), 1);
+        assert_eq!(joined[&0], St::Maybe(2, How::Freed));
+    }
+}

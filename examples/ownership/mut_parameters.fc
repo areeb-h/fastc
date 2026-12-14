@@ -1,0 +1,27 @@
+# `mut` parameters (ADR 0073; experimental). The parameter is the caller's
+# variable: the function changes it in place and the caller sees the
+# change. Nothing is copied, so state threaded through many calls (a
+# parser's position and node array) stays linear instead of being copied
+# on every change.
+type Parser(pos: int, nodes: [int])
+
+fn add(p: mut Parser, node: int) -> int {
+    p.nodes.push(node)
+    p.pos += 1
+    p.nodes.count() - 1
+}
+
+# Refused: the argument must be a `mut` variable of the caller.
+#
+#     fn main() {
+#         p = Parser(0, [])
+#         add(p, 7)
+#     }
+#
+# error: `add` changes `p`, but `p` isn't `mut`
+fn main() {
+    mut p = Parser(0, [])
+    add(p, 7)
+    last = add(p, 9)
+    print(p.pos, p.nodes, last)
+}

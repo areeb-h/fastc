@@ -1,0 +1,17 @@
+error: `b` still holds a block when the function ends, at line 11: it would never be freed
+error: `b` is freed at line 16 after it was already freed at line 15
+error: `b` is used at line 22 after it was freed at line 21
+error: `b` may still hold a block when the function ends, at line 30: it is freed at line 28 on some paths only
+error: `b` still holds a block when the function returns, at line 35: it would never be freed
+error: `b` still holds a block when the function fails, at line 44: it would never be freed
+error: `b` still holds a block when `?` passes an error on, at line 59: it would never be freed
+error: `b` is freed inside the loop at line 67, so the next time round it would be used after that
+error: `b` still holds a block when the loop is left, at line 75: it would never be freed
+error: `b` still holds a block at line 83, which this assignment would leak
+error: `b` is used at line 90 after it was assigned to `c` at line 89
+error: `b` is borrowed: the caller still owns it, so it can't be freed at line 95
+error: `b` is a block, which can't be printed (line 100)
+error: in `temporary`, the block made at line 105 is never freed
+error: in `chosen`, a block is chosen by `if`, `match` or `catch` at line 111: only a binding, a call or `memory.alloc` gives one
+help: free it with `memory.free(b)`, return it or hand it on before line 11
+help: take the block instead: drop `borrow` from the parameter

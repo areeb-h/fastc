@@ -177,3 +177,18 @@ fn a_returned_local_is_moved_not_retained() {
     assert_eq!(counter(&err, "releases"), 100000, "{err}");
     assert_eq!(counter(&err, "null_releases"), 100000, "{err}");
 }
+
+/// ADR 0069: `write_le` and `read_le` on an unshared `[byte]` work in
+/// place, so the same three allocations as `setting_elements_…` at any
+/// length, and no clone.
+#[test]
+fn byte_order_reads_and_writes_allocate_nothing() {
+    let d = dir();
+    for n in [1000i64, 125000] {
+        let src = format!("fn main() {{\n    mut data: [byte] = [0].repeat({n} * 8)\n    for i in 0..{n} {{\n        data.write_le(i * 8, i)\n    }}\n    mut total = 0\n    for i in 0..{n} {{\n        total += data.read_le(int, i * 8)\n    }}\n    print(total)\n}}\n");
+        let (out, err) = run(&d, &format!("bytes-{n}"), &src, true);
+        assert_eq!(out, format!("{}\n", n * (n - 1) / 2));
+        assert_eq!(counter(&err, "allocations"), 3, "n={n}: {err}");
+        assert_eq!(counter(&err, "array_clones"), 0, "{err}");
+    }
+}

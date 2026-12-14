@@ -1,0 +1,9 @@
+# ADR 0067 O6: a record field can't hold a block, whose one owner the
+# compiler follows through bindings and calls only.
+import std.memory.{Block}
+
+type Holder(b: Block[byte])
+
+fn main() {
+    print(1)
+}

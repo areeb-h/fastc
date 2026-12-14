@@ -44,6 +44,43 @@ pub fn parse_module(src: &str) -> (Program, ModuleDeclarations, Vec<Diagnostic>)
     (prog, modules, diags)
 }
 
+/// What a fragment parses as: self-hosting parity (ADR 0072, SH2a and
+/// SH2b) compares parsers on expressions, types, patterns and blocks.
+#[doc(hidden)]
+pub enum Fragment {
+    Expr(Expr),
+    Type(TypeExpr),
+    Pat(Pat),
+    Block(Block),
+}
+
+/// Parses `src` as one expression (`"expr"`), type (`"type"`, a union
+/// allowed), block (`"block"`) or pattern (`"pat"`), which must be all
+/// of it. Not a public
+/// interface: `crates/syntax/examples/parse_dump.rs` uses it.
+#[doc(hidden)]
+pub fn parse_fragment(src: &str, kind: &str) -> (Option<Fragment>, Vec<Diagnostic>) {
+    let (toks, mut diags) = lex(src, 0);
+    let mut p = Parser { toks, src: src.into(), pos: 0, diags: Vec::new(), depth: 0, interpolation_bytes: 0 };
+    let parsed = match kind {
+        "expr" => p.expr().map(Fragment::Expr),
+        "type" => p.type_or_union().map(Fragment::Type),
+        "block" => p.block().map(Fragment::Block),
+        _ => p.pattern().map(Fragment::Pat),
+    };
+    let parsed = parsed.and_then(|f| {
+        p.skip_newlines();
+        if *p.peek() == Tok::Eof {
+            return Ok(f);
+        }
+        let (span, found) = (p.span(), Parser::describe(p.peek()));
+        p.error(span, format!("expected the end of the fragment, found {found}"), "")
+    });
+    diags.extend(p.diags.into_iter().take(129usize.saturating_sub(diags.len())));
+    diags.sort_by_key(|d| d.span.start);
+    (parsed.ok(), diags)
+}
+
 struct Parser {
     toks: Vec<Token>,
     /// The whole file, for the text an `assert` failure shows.
@@ -368,6 +405,10 @@ impl Parser {
             }
             self.bump();
             let params = if self.eat_sym(Sym::Comma) { self.params("parameter")? } else { Vec::new() };
+            if let Some(at) = params.iter().find_map(|p| p.mutable) {
+                return self.error(at, "an interface's functions can't take `mut` parameters yet",
+                    "remove `mut`; a type's function may take one, but the interface can't require it");
+            }
             if let Some(at) = params.iter().find_map(|p| p.borrow) {
                 return self.error(at, "an interface's functions have no bodies to check `borrow` against",
                     "remove `borrow`; write it on each type's function instead");
@@ -540,15 +581,24 @@ impl Parser {
                 return self.error(at, "a field can't be borrowed: a record holds its fields",
                     "remove `borrow`; write it on a function's parameter to check the function only reads it");
             }
+            let mutable = if borrow.is_none() && self.is_kw(Kw::Mut) { Some(self.bump().span) } else { None };
+            if let (Some(at), "field") = (mutable, what) {
+                return self.error(at, "a field isn't `mut`: a record's fields change when the record is a `mut` variable",
+                    "remove `mut`; write `mut r = …` where the record is made");
+            }
             let ty = self.type_or_union()?;
             let default = if self.eat_sym(Sym::Eq) { Some(self.expr()?) } else { None };
+            if let (Some(at), Some(_)) = (mutable, &default) {
+                return self.error(at, format!("`{pname}` is `mut`, so it can't have a default: the caller's variable is changed"),
+                    "remove the default, or remove `mut`");
+            }
             if default.is_none() {
                 if let Some(d) = params.iter().find(|p: &&Param| p.default.is_some()) {
                     return self.error(pspan, format!("`{pname}` has no default, so it can't come after `{}`, which has one", d.name),
                         format!("move `{pname}` before the {what}s with defaults"));
                 }
             }
-            params.push(Param { name: pname, span: pspan, ty, default, borrow });
+            params.push(Param { name: pname, span: pspan, ty, default, borrow, mutable });
             if !self.eat_sym(Sym::Comma) {
                 break;
             }
@@ -578,10 +628,11 @@ impl Parser {
     }
 
     /// `sealed`, `opaque`, `literal` and `without(…)` after a type's fields or
-    /// variants (ADR 0062); they are names anywhere else.
+    /// variants (ADR 0062), and `layout(c)` or `layout(packed)` (ADR
+    /// 0069); they are names anywhere else.
     fn access(&mut self) -> PResult<Access> {
         let mut access = Access::default();
-        let word = |t: &Tok| matches!(t, Tok::Ident(w) if ["sealed", "opaque", "literal", "without"].contains(&w.as_str()));
+        let word = |t: &Tok| matches!(t, Tok::Ident(w) if ["sealed", "opaque", "literal", "without", "layout"].contains(&w.as_str()));
         if *self.peek() == Tok::Newline && word(self.peek_at(1)) {
             self.bump();
         }
@@ -602,6 +653,22 @@ impl Parser {
                 }
                 self.expect_sym(Sym::RParen, "to close `without(…)`")?;
                 access.without = Some((names, span));
+                continue;
+            }
+            if w == "layout" {
+                if access.layout.is_some() {
+                    return self.error(span, "`layout` is written once", "remove the second one");
+                }
+                self.bump();
+                self.expect_sym(Sym::LParen, "after `layout`, naming the layout: `layout(c)` or `layout(packed)`")?;
+                let kind = match self.peek() {
+                    Tok::Ident(k) if k == "c" => Layout::C,
+                    Tok::Ident(k) if k == "packed" => Layout::Packed,
+                    _ => return self.error(self.span(), "a layout is `c` or `packed`", "`layout(c)` keeps C's alignment and padding; `layout(packed)` has none"),
+                };
+                self.bump();
+                self.expect_sym(Sym::RParen, "to close `layout(…)`")?;
+                access.layout = Some((kind, span));
                 continue;
             }
             let slot = match w.as_str() {

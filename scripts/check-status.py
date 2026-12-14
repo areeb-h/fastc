@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """ADR 0065 section 5: every command, language feature and std module has
-one level, in docs/capabilities-v1.json, and docs/stability.md and
-`fastc --help` agree with it. Usage: check-status.py path/to/fastc"""
+one level, in docs/capabilities-v1.json, and docs/stability.md, `fastc
+--help` and the modules in std/ agree with it. Usage: check-status.py path/to/fastc"""
 import json
 import re
 import subprocess
@@ -65,6 +65,8 @@ def main():
                 errors.append(f"docs/stability.md: `{name}` under {title} should be {LEVELS[status]}, found {page.get(name, 'nothing')}")
         for name in page.keys() - caps[key].keys():
             errors.append(f"docs/stability.md: `{name}` under {title} isn't in capabilities-v1.json")
+    for module in sorted({p.stem for p in Path("std").glob("*.fc")} - caps["std_modules"].keys()):
+        errors.append(f"std/{module}.fc is a std module capabilities-v1.json doesn't list")
     for command, labels in help_levels(sys.argv[1]).items():
         entry = caps["commands"].get(command)
         if entry is None:

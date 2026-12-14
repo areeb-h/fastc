@@ -49,7 +49,7 @@ pub fn emit_source(source: &str, path: &str) -> Result<String, String> {
         }
         return Ok(crate::emit(&direct, path));
     }
-    let mut fused = HFn { name: "main".into(), instance: 0, params: vec![], ret: Ty::Unit,
+    let mut fused = HFn { site: None, name: "main".into(), instance: 0, params: vec![], ret: Ty::Unit,
         errs: None, locals: vec![], body: HBlock::default(), line: program.fns[program.main].line };
     if expand(&program, program.main, timer, &[], &mut fused, &mut Vec::new(), &mut FusionBudget { statements: 4096, branches: 0 })?.is_some() {
         return Err("main cannot return a continuation value".into());
@@ -151,7 +151,7 @@ fn expand(program: &HProgram, id: usize, timer: usize, arguments: &[HExpr],
                 // alias transfer then moves it into the caller's binding.
                 if output.locals.len() >= 4096 { return Err("continuation local budget exceeded".into()); }
                 let local = output.locals.len();
-                output.locals.push(Local { name: "continuation_result".into(), ty: value.ty.clone(), kind: LocalKind::Var, mutable: false, borrow: None });
+                output.locals.push(Local { name: "continuation_result".into(), ty: value.ty.clone(), kind: LocalKind::Var, mutable: false, borrow: None, by_ref: false, site: None });
                 returned = Some(HExpr { kind: HExprKind::Local(local), ty: value.ty.clone() });
                 push(output, HStmt { line: statement.line, kind: HStmtKind::Let { local, value } }, budget)?;
                 terminal = true;

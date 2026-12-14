@@ -79,28 +79,37 @@ impl Effects {
                 self.may_fail = true;
                 self.control = true;
             }
+            // Freeing a block changes what its binding holds (ADR 0067 O6).
+            Builtin(crate::hir::Builtin::BlockFree, args) => {
+                self.may_allocate = true;
+                self.may_fail = true;
+                if let [HExpr { kind: Local(x), .. }, ..] = args.as_slice() {
+                    self.writes.insert(*x);
+                }
+            }
             Builtin(b, _) => match b {
                 crate::hir::Builtin::Print => {
                     self.may_output = true;
                     self.may_allocate = true;
                     self.may_fail = true;
                 }
-                crate::hir::Builtin::ArrCount | crate::hir::Builtin::IntWrap => {}
+                crate::hir::Builtin::ArrCount | crate::hir::Builtin::IntWrap | crate::hir::Builtin::BlockCount => {}
                 crate::hir::Builtin::SumInt | crate::hir::Builtin::SumFloat |
                 crate::hir::Builtin::IntToFloat | crate::hir::Builtin::FloatToInt |
                 crate::hir::Builtin::IntAbs | crate::hir::Builtin::FloatAbs |
                 crate::hir::Builtin::Sqrt | crate::hir::Builtin::Trunc |
                 crate::hir::Builtin::Ceil | crate::hir::Builtin::Floor |
                 crate::hir::Builtin::Round | crate::hir::Builtin::IntTo |
-                crate::hir::Builtin::Panic => self.may_fail = true,
+                crate::hir::Builtin::ReadBytes(_) | crate::hir::Builtin::Panic => self.may_fail = true,
                 crate::hir::Builtin::Enumerate | crate::hir::Builtin::Take | crate::hir::Builtin::ArrayRepeat | crate::hir::Builtin::Copy |
+                crate::hir::Builtin::BlockAlloc | crate::hir::Builtin::BlockToArray | crate::hir::Builtin::BlockFree |
                 crate::hir::Builtin::ArraySlice | crate::hir::Builtin::ArraySliceFrom |
                 crate::hir::Builtin::Map(_) | crate::hir::Builtin::Text(_) => {
                     self.may_allocate = true;
                     self.may_fail = true;
                 }
             },
-            Push(p, _) | Append(p, _) | Pop(p) | Remove(p, _) => self.place(p),
+            Push(p, _) | Append(p, _) | Pop(p) | Truncate(p, _) | Remove(p, _) | WriteBytes { place: p, .. } => self.place(p),
             Match { arms, .. } => {
                 self.control = true;
                 for arm in arms { self.pattern(&arm.pat); }

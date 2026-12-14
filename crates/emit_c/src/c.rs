@@ -38,6 +38,7 @@ impl Gen<'_> {
             Ty::Array(_) => "FcArr *".into(),
             Ty::Map(..) => "FcMap *".into(),
             Ty::Handle(_) => "FcHandle *".into(),
+            Ty::Block(_) => "FcBlock".into(),
             Ty::Record(r) | Ty::Sum(r) => format!("{}_t", r.c),
             Ty::Opt(_) | Ty::Errs(_) | Ty::Fail(..) | Ty::Tuple(_) => format!("{}_t", self.anon(t)),
             Ty::Unit => "void".into(),
@@ -52,6 +53,7 @@ impl Gen<'_> {
             Ty::Bool => "false".into(),
             Ty::Record(r) | Ty::Sum(r) => format!("{}_zero", r.c),
             Ty::Opt(_) | Ty::Errs(_) | Ty::Tuple(_) => format!("{}_zero", self.anon(t)),
+            Ty::Block(_) => "(FcBlock){0}".into(),
             _ => "NULL".into(),
         }
     }

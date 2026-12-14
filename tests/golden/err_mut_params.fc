@@ -1,0 +1,27 @@
+# ADR 0073: what a `mut` parameter refuses, at the call or the declaration.
+extern "stdlib.h" {
+    fn abs(x: c_int) -> c_int
+}
+
+type Box(items: [int])
+
+fn add(xs: mut [int], x: int) {
+    xs.push(x)
+}
+
+fn both(a: mut [int], b: [int]) {
+    a.append(b)
+}
+
+fn main() {
+    fixed = [1]
+    add(fixed, 2)
+    add([1, 2], 3)
+    mut b = Box([])
+    add(b.items, 1)
+    mut xs = [1]
+    both(xs, xs)
+    ys = [1, 2].map(x => add(xs, x))
+    f = add
+    print(fixed, b, ys, f, abs(0.to(i32)))
+}

@@ -1,0 +1,26 @@
+Header  layout(c)  size 24  align 8
+  magic    u32   offset 0   size 4
+  version  byte  offset 4   size 1
+  padding        offset 5   size 1
+  flags    u16   offset 6   size 2
+  size     u64   offset 8   size 8
+  kind     byte  offset 16  size 1
+  padding        offset 17  size 7
+Packed  layout(packed)  size 16  align 1
+  magic    u32   offset 0   size 4
+  version  byte  offset 4   size 1
+  flags    u16   offset 5   size 2
+  size     u64   offset 7   size 8
+  kind     byte  offset 15  size 1
+Point  layout(c)  size 4  align 2
+  x  i16  offset 0  size 2
+  y  i16  offset 2  size 2
+Shape  layout(packed)  size 13  align 1
+  at     Point  offset 0  size 4
+  live   bool   offset 4  size 1
+  scale  float  offset 5  size 8
+Framed  layout(c)  size 20  align 4
+  tag      byte   offset 0   size 1
+  shape    Shape  offset 1   size 13
+  padding         offset 14  size 2
+  crc      u32    offset 16  size 4

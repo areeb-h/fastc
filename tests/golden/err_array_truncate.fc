@@ -1,0 +1,9 @@
+fn main() {
+    xs = [1, 2, 3]
+    xs.truncate(1)
+    mut ys = [1, 2, 3]
+    ys.truncate("one")
+    ys.truncate()
+    [1, 2].truncate(1)
+    print(xs, ys)
+}

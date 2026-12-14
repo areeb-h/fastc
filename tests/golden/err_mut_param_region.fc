@@ -1,0 +1,17 @@
+# ADR 0073: a call inside a region may not change, through a `mut`
+# parameter, a variable older than the region: what the callee stores in
+# it would be freed with the region.
+fn add(xs: mut [str], x: str) {
+    xs.push(x)
+}
+
+fn main() {
+    mut names: [str] = []
+    region r {
+        add(names, "a")
+        mut inside: [str] = []
+        add(inside, "b")
+        print(inside)
+    }
+    print(names)
+}

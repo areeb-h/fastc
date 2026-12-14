@@ -114,7 +114,10 @@ guess is wrong.
 ## Project status
 
 Fastc is under active development. The compiler is currently written in Rust;
-self-hosting is a development direction. APIs and syntax may change.
+self-hosting is a development direction ([ADR 0071](docs/adr/0071-self-hosting.md)):
+`compiler/` holds a lexer and a parser for expressions and statements written in
+Fastc, checked against the Rust ones and not yet used by the shipped compiler.
+APIs and syntax may change.
 Contributions, reproducible benchmarks and bug reports are welcome.
 
 [Report an issue](https://github.com/areeb-h/fastc/issues) · [Explore the source](https://github.com/areeb-h/fastc)

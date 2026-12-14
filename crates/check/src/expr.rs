@@ -117,6 +117,11 @@ impl Checker<'_> {
                 }
                 Some(id) => {
                     cx.locals[id].used = true;
+                    if matches!(cx.locals[id].ty, Ty::Block(_)) && self.captured(cx, id) {
+                        self.err(e.span, format!("a lambda can't use the block `{name}`: a block has one owner, and a function value would hold it too"),
+                            "use a loop, or copy the elements with `memory.to_array(b)` first");
+                        return HExpr { kind: HExprKind::Int(0), ty: Ty::Error };
+                    }
                     (HExprKind::Local(id), cx.locals[id].ty.clone())
                 }
                 None => {
@@ -244,7 +249,7 @@ impl Checker<'_> {
                 }
                 let (i, from_end) = self.index_expr(cx, idx);
                 match &a.ty {
-                    Ty::Array(t) => {
+                    Ty::Array(t) | Ty::Block(t) => {
                         let t = (**t).clone();
                         (HExprKind::Index { arr: Box::new(a), index: Box::new(i), from_end }, t)
                     }

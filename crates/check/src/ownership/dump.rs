@@ -98,6 +98,7 @@ pub fn no_move_reason(f: &HFn, m: &MoveFact) -> String {
         Some(NoMove::Bound(line)) => format!("line {line} binds a value read from `{name}`"),
         Some(NoMove::Occurrences) => format!("`{name}` occurs more than once in the statement"),
         Some(NoMove::Loop) => format!("the use is in a loop `{name}` isn't defined in"),
+        Some(NoMove::MutArgument) => format!("`{name}` is given to a `mut` parameter, which changes it in place"),
     }
 }
 
@@ -195,7 +196,7 @@ pub fn facts(prog: &HProgram, facts: &Facts, include: &dyn Fn(usize) -> bool) ->
                 continue;
             }
             let e = ff.bindings.iter().find(|b| b.local == p).map_or(&[][..], |b| &b.escapes);
-            let borrow = if f.locals[p].borrow.is_some() { " (borrow)" } else { "" };
+            let borrow = if f.locals[p].borrow.is_some() { " (borrow)" } else if f.locals[p].by_ref { " (mut)" } else { "" };
             let _ = writeln!(out, "  param {}: {}{borrow}", f.locals[p].name, param(s, e));
         }
         for b in &ff.bindings {

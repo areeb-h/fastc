@@ -245,7 +245,7 @@ impl Gen<'_> {
         let HExprKind::Call(_, args) = &call_expr.kind else { unreachable!("writer_call found a call") };
         self.referenced_functions.insert(idx);
         let name = fn_name(&self.prog.fns[idx]);
-        let vals: Vec<V> = args.iter().map(|a| self.expr(a)).collect();
+        let vals = self.call_args(idx, args);
         let mut list = vec![format!("&{buf}")];
         list.extend(vals.into_iter().map(|v| v.c));
         let call = format!("{name}__into({})", list.join(", "));

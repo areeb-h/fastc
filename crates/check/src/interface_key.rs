@@ -30,6 +30,7 @@ impl Encoder<'_> {
             Ty::Fixed(w) => { self.tag(b'w'); self.blob(w.name().as_bytes()); }
             Ty::Array(e) => { self.tag(b'a'); self.ty(e)?; }
             Ty::Opt(e) => { self.tag(b'o'); self.ty(e)?; }
+            Ty::Block(e) => { self.tag(b'k'); self.ty(e)?; }
             Ty::Map(k, v) => { self.tag(b'm'); self.ty(k)?; self.ty(v)?; }
             Ty::Tuple(ts) => { self.tag(b't'); self.types(ts)?; }
             Ty::Errs(ts) => { self.tag(b'e'); self.types(ts)?; }

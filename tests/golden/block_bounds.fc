@@ -1,0 +1,10 @@
+# ADR 0067 O6: every element access is bounds-checked; past the end panics.
+import std.memory
+
+fn main() {
+    mut b = memory.alloc(int, 3)
+    b[2] = 5
+    i = b.count()
+    print(b[i])
+    memory.free(b)
+}

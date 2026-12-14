@@ -73,7 +73,11 @@ impl Checker<'_> {
                     if fields.iter().any(|(n, _)| *n == f.name) {
                         self.err(f.span, format!("field `{}` appears twice", f.name), "remove one of them");
                     }
-                    let ty = self.resolve_type(&f.ty);
+                    let mut ty = self.resolve_type(&f.ty);
+                    if matches!(ty, Ty::Block(_)) {
+                        self.refuse_held_block(&Ty::Opt(Box::new(ty)), f.ty.span(), "a field");
+                        ty = Ty::Error;
+                    }
                     fields.push((f.name.clone(), ty));
                 }
                 variants.push(HVariant { c: name.clone(), name, fields });
@@ -81,7 +85,7 @@ impl Checker<'_> {
             self.type_params.clear();
             self.unused_type_params(t, &variants);
             self.types.push(HType { name: t.name.clone(), c: t.name.clone(), sum: self.type_sum[id], variants, drop: self.type_drop[id], opaque: t.access.opaque.is_some(),
-                template: !t.generics.is_empty() || self.type_iface[id] });
+                template: !t.generics.is_empty() || self.type_iface[id], layout: None });
             if let ast::TypeBody::Interface(fs) = &t.body {
                 self.declare_interface(id, &t.name, fs, 0);
             }
@@ -221,6 +225,9 @@ impl Checker<'_> {
         if self.refuse_interface(id, span) {
             return Ty::Error;
         }
+        if self.is_block_type(id) {
+            return self.block_type(args, span);
+        }
         let generics = self.type_generics.get(id).cloned().unwrap_or_default();
         let tys: Vec<Ty> = args.iter().map(|a| self.resolve_type(a)).collect();
         if generics.len() != tys.len() {
@@ -336,14 +343,19 @@ impl Checker<'_> {
                     if fields.iter().any(|(n, _)| n == &f.name) {
                         self.err(f.span, format!("field `{}` appears twice", f.name), "");
                     }
-                    fields.push((f.name.clone(), self.resolve_type(&f.ty)));
+                    let mut ty = self.resolve_type(&f.ty);
+                    if matches!(ty, Ty::Block(_)) {
+                        self.refuse_held_block(&Ty::Opt(Box::new(ty)), f.ty.span(), "a field");
+                        ty = Ty::Error;
+                    }
+                    fields.push((f.name.clone(), ty));
                 }
                 variants.push(HVariant { c: name.clone(), name, fields });
             }
             self.type_params.clear();
             self.unused_type_params(t, &variants);
             self.types.push(HType { name: self.type_names[id].clone(), c: self.type_c[id].clone(),
-                sum: self.type_sum[id], variants, drop: self.type_drop[id], opaque: t.access.opaque.is_some(), template: !t.generics.is_empty() || self.type_iface[id] });
+                sum: self.type_sum[id], variants, drop: self.type_drop[id], opaque: t.access.opaque.is_some(), template: !t.generics.is_empty() || self.type_iface[id], layout: None });
             if let ast::TypeBody::Interface(fs) = &t.body {
                 self.declare_interface(id, &t.name, fs, module);
             }
