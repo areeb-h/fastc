@@ -23,8 +23,29 @@
   print the port chosen for port 0, or report a taken port before
   opening its database, without binding a probe socket first (ADR 0048,
   "binding before serving").
+- `sql { … }` blocks (ADR 0083 DB1, capability `sql_blocks`,
+  experimental). `$name`, `$a.field` and `$(expression)` bind values,
+  evaluated once where the block is written; the block is an `Sql` that
+  owns them and can be stored, returned and passed on. Run it with
+  `one`, `maybe`, `all` or `run`, the row type taken from the annotation
+  (`books: [Book] = all(db, q)?`): a record's fields are read
+  from columns by name, and a scalar from a single column. Refused when
+  compiling: a Secret, record, sum or array value, SQLite's own `?`,
+  `:name` and `$1` parameters, two statements, `BEGIN` and the other
+  transaction statements, an empty block and a named database. A `u64`
+  above the int range or a NaN fails with `SqlError.Range`. A block run
+  straight away makes two allocations per query, against six for
+  `query(db, text, [Value…])`. New `SqlError` variants: `Column`,
+  `NoRow`, `TooManyRows` and `Range`. The `library_api` recipe and the
+  todo examples use blocks; `fastc fmt` keeps a block's SQL as written,
+  and the VS Code extension highlights it.
 
 ### Changed
+
+- A `literal` type may have fields after its `str` field when each has a
+  default (ADR 0062), so `Sql` carries its bound values.
+- `run(db, sql, params)` and `query(db, sql, params)` take `params`
+  as an optional argument, `[]` by default.
 
 - A new connection takes four system calls fewer on Linux: `accept4`
   sets it non-blocking and close-on-exec, and its first watch is an

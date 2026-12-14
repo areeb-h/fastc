@@ -243,7 +243,8 @@ impl<'a> Lexer<'a> {
                                 self.err(quote_at, quote_at + 1, "unclosed quote in a `sql` block", "close it; a quote is doubled inside, as in 'it''s'");
                                 break;
                             }
-                            Some(b'\\') if escapes => self.pos += 2,
+                            // A backslash ending the file escapes nothing.
+                            Some(b'\\') if escapes => self.pos = (self.pos + 2).min(self.bytes.len()),
                             Some(&q) if q == c => {
                                 self.pos += 1;
                                 if self.bytes.get(self.pos) == Some(&c) {
@@ -857,5 +858,47 @@ mod resource_tests {
         assert_eq!(tokens.last().unwrap().tok, Tok::Eof);
         let (_, diagnostics) = lex(&"@ ".repeat(1000), 0);
         assert_eq!(diagnostics.len(), 128);
+    }
+
+    fn sql_count(src: &str) -> usize {
+        let (tokens, diagnostics) = lex(src, 0);
+        assert!(diagnostics.is_empty(), "{src}: {diagnostics:?}");
+        tokens.iter().filter(|t| matches!(t.tok, Tok::Sql(..))).count()
+    }
+
+    #[test]
+    fn sql_block_head_rule() {
+        // ADR 0082's head rule: in the head of `if`, `while`, `for` or
+        // `match`, `sql {` at the head's own level is a name and a body.
+        assert_eq!(sql_count("if sql {\n}"), 0);
+        assert_eq!(sql_count("while sql { }"), 0);
+        assert_eq!(sql_count("match sql {\n}"), 0);
+        assert_eq!(sql_count("for x in sql { }"), 0);
+        assert_eq!(sql_count("x = f() catch sql { 0 }"), 0);
+        // Nested inside the head, or once the head ends, it is a block.
+        assert_eq!(sql_count("if ok(sql { SELECT 1 }) {\n}"), 1);
+        assert_eq!(sql_count("if a { q = sql { SELECT 1 } }"), 1);
+        assert_eq!(sql_count("if a then sql { SELECT 1 } else b"), 1);
+        assert_eq!(sql_count("q = sql { SELECT 1 }"), 1);
+        assert_eq!(sql_count("q = sql main { SELECT 1 }"), 1);
+        // On the next line, `{` doesn't open a block.
+        assert_eq!(sql_count("q = sql\n{ }"), 0);
+    }
+
+    #[test]
+    fn sql_block_pieces() {
+        let (tokens, diagnostics) = lex("sql { SELECT '$a', \"$b\" -- $c }\n FROM t WHERE x = $d.e AND $$ $f $$ = $(g + 1) }", 0);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let Tok::Sql(None, pieces) = &tokens[0].tok else { panic!("{:?}", tokens[0].tok) };
+        let values: Vec<String> = pieces.iter().filter_map(|p| match p {
+            SqlPiece::Path { names, .. } => Some(names.join(".")),
+            SqlPiece::Hole { src, .. } => Some(format!("({src})")),
+            SqlPiece::Text { .. } => None,
+        }).collect();
+        assert_eq!(values, ["d.e", "(g + 1)"]);
+        // Found by the self-hosted lexer port: a backslash ending the file
+        // inside `E'…'` used to slice past the end.
+        let (_, diagnostics) = lex("x = sql { E'a\\", 0);
+        assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
     }
 }

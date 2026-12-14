@@ -1,0 +1,41 @@
+import std.sqlite.{Db, Sql, SqlError, open, exec, one, maybe, all, run}
+
+type Book(id: int, title: str, year: int, rating: float?)
+
+fn by_genre(genre: str, from: int) -> Sql = sql {
+    SELECT id, title, year, rating FROM books
+    WHERE genre = $genre AND year >= $(from - 1)
+    ORDER BY id
+}
+
+fn main() {
+    db = open(":memory:") catch e => panic("open: {e}")
+    exec(db, "CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT NOT NULL, year INTEGER NOT NULL, genre TEXT NOT NULL, rating REAL) STRICT") catch e => panic("{e}")
+    for (t, y, g) in [("Dune", 1965, "sf"), ("Emma", 1815, "novel"), ("Solaris", 1961, "sf")] {
+        n = run(db, sql { INSERT INTO books (title, year, genre) VALUES ($t, $y, $g) }) catch e => panic("{e}")
+        assert n == 1
+    }
+    q = by_genre("sf", 1962)
+    books: [Book] = all(db, q) catch e => panic("all: {e}")
+    for b in books {
+        print(b.id, b.title, b.year)
+    }
+    count: int = one(db, sql { SELECT count(*) FROM books }) catch e => panic("{e}")
+    print("count", count)
+    missing: Book? = maybe(db, sql { SELECT id, title, year, rating FROM books WHERE id = $(99) }) catch e => panic("{e}")
+    if let b = missing {
+        print("found", b.title)
+    } else {
+        print("missing")
+    }
+    wrong: [Book] = all(db, sql { SELECT id, title FROM books }) catch e {
+        print("refused: {e}")
+        []
+    }
+    big: u64 = 18446744073709551615
+    r = run(db, sql { UPDATE books SET year = $big WHERE id = 1 }) catch e {
+        print("refused: {e}")
+        0
+    }
+    print(wrong.count(), r)
+}

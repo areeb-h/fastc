@@ -53,7 +53,8 @@ fn indent(src: &str) -> String {
                     only_closers = false;
                 }
             }
-            if let Tok::Str(_) = t.tok {
+            // A `sql { … }` block's lines are SQL text, kept as written.
+            if let Tok::Str(_) | Tok::Sql(..) = t.tok {
                 let last = line_of((t.span.end as usize).saturating_sub(1));
                 let first = line_of(ts) + 1;
                 for flag in in_string.iter_mut().take(last.min(n - 1) + 1).skip(first) {
@@ -282,6 +283,14 @@ mod spacing_tests {
         let source = "type Key(bytes: [byte])\nsealed opaque json(case: camel)\nfn main() {\nsealed = 1\n}\n";
         let expected = "type Key(bytes: [byte])\n    sealed opaque json(case: camel)\nfn main() {\n    sealed = 1\n}\n";
         assert_eq!(format(source), expected);
+    }
+
+    #[test]
+    fn keeps_sql_block_text_and_formats_around_it() {
+        let source = "fn q(id:int)->Sql=sql {\n      SELECT  a,b   -- keep   this\n   FROM t WHERE id=$id\n}\nfn main() {\n  _x = q(1)\n}\n";
+        let expected = "fn q(id: int) -> Sql = sql {\n      SELECT  a,b   -- keep   this\n   FROM t WHERE id=$id\n}\nfn main() {\n    _x = q(1)\n}\n";
+        assert_eq!(format(source), expected);
+        assert_eq!(format(expected), expected);
     }
 
     #[test]

@@ -23,6 +23,7 @@ Fastc is newer than your training data: discover before writing, and read before
 | Command-line options | `std.process.args()` parsed into a record whose fields have defaults; recipe `cli_options` | `extern` access to `argv` |
 | An HTTP API | a route table, state made per worker, `serve(routes: routes(), state: () => open_db(path)?, errors: respond, port: 8080)`; recipe `library_api` | `serve_workers` by hand when you have routes |
 | Worker processes | keep `workers: 0` (one per core) unless measured on the target machine with the load generator on other cores: a generator on the same cores competes with the workers, and `ab` is one thread, so its own one-core limit looks like the server's | change the count after one run of `ab` on a laptop |
+| Query SQLite | `book: Book = one(db, sql { SELECT id, title FROM books WHERE id = $id })?`; `maybe`, `all` and `run` the same way; recipe `library_api` | build SQL text with `{…}` holes, or read `[[Value]]` rows by index |
 | A secret | `Secret[str]`, `.reveal()` only where it's used, `std.crypto.same` to compare; load it with `std.fs.read_text` | log, print or `==` it |
 | Output | `print`: the program's results (stdout). `eprint`: messages for a person (usage, fatal errors in a command-line tool). `std.log`: events in services, as JSON lines with request IDs under `serve` (section Output and logging) | `print` diagnostics from a server |
 
@@ -618,13 +619,23 @@ Reach exports through the last segment: `shapes.area(s)`, `x: shapes.Shape`, `sh
 Modules hold only fn and type definitions. Cycles, private names, conflicting imports and
 redefining print, eprint or panic are compile errors. The run-modules and check-modules commands are experimental.
 `import std.name` is reserved for standard library modules shipped inside the compiler; a project's own
-std folder can't be imported. Shipped (experimental): std.sqlite: `open(path) -> Db`, `exec(db, sql)`,
-`run(db, sql, [Value]) -> int` (rows changed), `query(db, sql, [Value]) -> [[Value]]`, `last_id(db)`;
-`sql` is an `Sql`: write a string literal without `{…}` holes, `query(db, "SELECT * FROM t WHERE id =
-?", [Int(v: id)])`, and a helper takes `sql: Sql`; text built at run time is refused unless passed
-through `trusted(text, reason: "why")` (ADR 0062: a `sealed literal` type takes source text);
-`Value = Null | Int(v) | Float(v) | Text(v) | Blob(v)`; all fail with `SqlError` (CantOpen, Busy,
-Constraint, ReadOnly, NotText, Other). std.net: `listen(addr, port) -> Listener`, `port(l)`,
+std folder can't be imported. Shipped (experimental): std.sqlite: `open(path) -> Db`, `exec(db, script)`,
+`last_id(db)`. Write queries as `sql { … }` blocks (ADR 0083 DB1): `$name`, `$a.field` and `$(expr)`
+bind values, evaluated once where the block is written, so `sql { SELECT id, title FROM books WHERE id
+= $id }` is never spliced text. A block is an `Sql`: store it, return it from `fn by_genre(g: str) ->
+Sql = sql { … }`, pass it on. Run one with `one(db, sql) -> T` (exactly one row: `NoRow` and
+`TooManyRows` otherwise), `maybe` (`T?`), `all` (`[T]`) or `run(db, sql) -> int` (rows changed); `T`
+comes from the annotation (`books: [Book] = all(db, q)?`; `all[Book](…)` isn't written yet) and is a record whose fields are columns, by name, or one scalar column (`count: int = one(db, sql {
+SELECT count(*) FROM t })`); an optional field takes NULL. Refused when compiling: a Secret
+(`$(x.reveal())`), a record, sum or array value (`$(json.encode(x))`), `?`/`:name`/`$1` parameters,
+two statements, `BEGIN`/`COMMIT` (use `transaction`), an empty block and `sql NAME { … }` (one database,
+`main`, until DB3). A `u64` above the int range or a NaN fails with `Range` when run. In `if`, `while`,
+`for` and `match` heads and after `catch`, `sql` is a name. `query(db, sql) -> [[Value]]` reads untyped
+rows; a string literal without `{…}` holes is still an `Sql` (`query(db, "SELECT * FROM t WHERE id = ?",
+[Int(v: id)])`), and text built at run time is refused unless passed through `trusted(text, reason:
+"why")` (ADR 0062). `Value = Null | Int(v) | Float(v) | Text(v) | Blob(v)`; all fail with `SqlError`
+(CantOpen, Busy, Constraint, ReadOnly, NotText, Column(name, message), NoRow, TooManyRows, Range(name,
+value), Other). std.net: `listen(addr, port) -> Listener`, `port(l)`,
 `accept(l) -> Conn?` (none: nothing waiting), `connect(addr, port) -> Conn`, `read(c, max) -> [byte]?`
 (none: nothing yet; empty: peer closed), `write(c, bytes) -> int` (may be partial), `poller()`,
 `watch_listener(p, l, token)`, `watch(p, c, token, write)`, `wait(p, timeout_ms) -> [Event]`; numeric

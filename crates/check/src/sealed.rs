@@ -104,8 +104,13 @@ impl Checker<'_> {
                         }
                     }
                     let name = self.type_names[r.id].clone();
-                    self.err(span, format!("{name} is text written in the source, and this string has `{{…}}` holes"),
-                        format!("pass the values separately, or use {}", self.makers(r.id)));
+                    // std.sqlite's `Sql` binds values in a `sql { … }` block.
+                    let help = if self.is_sql(r.id) {
+                        "write a `sql { … }` block, with `$name` or `$(expression)` for each value: `sql { SELECT * FROM t WHERE id = $id }` binds it, never splicing its text".to_string()
+                    } else {
+                        format!("pass the values separately, or use {}", self.makers(r.id))
+                    };
+                    self.err(span, format!("{name} is text written in the source, and this string has `{{…}}` holes"), help);
                     return Some((HExprKind::Int(0), Ty::Error));
                 }
             }
@@ -125,15 +130,22 @@ impl Checker<'_> {
     pub(crate) fn literal_help(&self, found: &Ty, expected: &Ty) -> Option<String> {
         let Ty::Record(r) = expected else { return None };
         (*found == Ty::Str && self.type_literal.contains(&r.id)).then(|| {
-            format!("{} is text written in the source: write it here as a string literal, or use {}", self.type_names[r.id], self.makers(r.id))
+            let how = if self.is_sql(r.id) { "a `sql { … }` block or a string literal" } else { "a string literal" };
+            format!("{} is text written in the source: write it here as {how}, or use {}", self.type_names[r.id], self.makers(r.id))
         })
+    }
+
+    /// Whether type `id` is std.sqlite's `Sql`, which `sql { … }` makes.
+    fn is_sql(&self, id: usize) -> bool {
+        self.known(crate::builtins::Known::SqlBlock).is_some_and(|f| matches!(&self.sigs[f].ret, Ty::Record(s) if s.id == id))
     }
 
     /// The functions of type `id`'s module that make one from a `str`,
     /// like std.sqlite's `trusted`, for messages.
     fn makers(&self, id: usize) -> String {
-        let module = self.type_modules.get(id).copied();
-        let mut names: Vec<String> = self.module_fns.get(module.unwrap_or(usize::MAX)).into_iter().flatten()
+        // Only the module's exported functions: a private helper such as
+        // std.sqlite's `sql_block` is no advice to its users.
+        let mut names: Vec<String> = self.type_methods.get(&id).into_iter().flatten()
             .filter(|(_, &f)| matches!(&self.sigs[f].ret, Ty::Record(r) if r.id == id) && self.sigs[f].params.first().is_some_and(|p| p.1 == Ty::Str))
             .map(|(n, _)| format!("`{n}(…)`")).collect();
         names.sort();

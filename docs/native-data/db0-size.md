@@ -143,8 +143,10 @@ letting rustc's `--gc-sections` drop unused functions.
 
 ### 2. Applications
 
-The program is `examples/applications/todos.fc` (open `:memory:`, create a
-table, insert, update, delete, query). `fastc build` compiles the runtime
+The program is `examples/applications/todos.fc` as of commit 0ecc936
+(open `:memory:`, create a table, insert, update, delete, query); DB1
+later rewrote it with `sql { … }` blocks, so a rerun measures a
+different program. `fastc build` compiles the runtime
 and the program with `$CC` and links with `-lsqlite3` (from
 `std/sqlite.fc`: `extern "sqlite3.h" link "sqlite3"`; flags in
 `crates/cli/src/main.rs` `build_c`/`cflags`: release `-O3`,

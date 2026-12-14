@@ -6,6 +6,9 @@
       "include": "#comment"
     },
     {
+      "include": "#sql"
+    },
+    {
       "include": "#strings"
     },
     {
@@ -13,6 +16,127 @@
     }
   ],
   "repository": {
+    "sql": {
+      "patterns": [
+        {
+          "name": "meta.embedded.block.sql.fastc",
+          "begin": "(?<!\\b(?:if|while|match|in|catch)\\s)\\b(sql)(?:\\s+([A-Za-z_][A-Za-z0-9_]*))?\\s*(\\{)",
+          "end": "\\}",
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.other.sql.fastc"
+            },
+            "2": {
+              "name": "entity.name.namespace.database.fastc"
+            },
+            "3": {
+              "name": "punctuation.section.embedded.begin.fastc"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.section.embedded.end.fastc"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#sql-body"
+            }
+          ]
+        }
+      ]
+    },
+    "sql-body": {
+      "patterns": [
+        {
+          "name": "comment.line.double-dash.sql.fastc",
+          "match": "--.*$"
+        },
+        {
+          "name": "comment.block.sql.fastc",
+          "begin": "/\\*",
+          "end": "\\*/"
+        },
+        {
+          "name": "string.quoted.single.sql.fastc",
+          "begin": "[Ee]?'",
+          "end": "'"
+        },
+        {
+          "name": "string.quoted.double.sql.fastc",
+          "begin": "\"",
+          "end": "\""
+        },
+        {
+          "name": "string.quoted.other.backtick.sql.fastc",
+          "begin": "`",
+          "end": "`"
+        },
+        {
+          "name": "string.unquoted.dollar.sql.fastc",
+          "begin": "(\\$[A-Za-z_]?[A-Za-z0-9_]*\\$)",
+          "end": "\\1"
+        },
+        {
+          "name": "meta.interpolation.fastc",
+          "begin": "\\$\\(",
+          "end": "\\)",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.section.embedded.begin.fastc"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.section.embedded.end.fastc"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#parens"
+            },
+            {
+              "include": "#strings"
+            },
+            {
+              "include": "#code"
+            }
+          ]
+        },
+        {
+          "name": "variable.other.bound.fastc",
+          "match": "\\$[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*"
+        },
+        {
+          "begin": "\\{",
+          "end": "\\}",
+          "patterns": [
+            {
+              "include": "#sql-body"
+            }
+          ]
+        },
+        {
+          "name": "keyword.other.sql.fastc",
+          "match": "(?i)\\b(?:select|from|where|and|or|not|insert|into|values|update|set|delete|join|left|inner|on|order|group|by|having|limit|offset|returning|as|is|null|in|like|exists|distinct|case|when|then|else|end|with|union|all|asc|desc|create|table|primary|key|default)\\b"
+        }
+      ]
+    },
+    "parens": {
+      "begin": "\\(",
+      "end": "\\)",
+      "patterns": [
+        {
+          "include": "#parens"
+        },
+        {
+          "include": "#strings"
+        },
+        {
+          "include": "#code"
+        }
+      ]
+    },
     "comment": {
       "patterns": [
         {

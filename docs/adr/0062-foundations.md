@@ -107,7 +107,8 @@ Fastc's constraints already name what types can do: `Eq`, `Ordered`,
 
 ### 3. `literal`: text that came from the source, as a type
 
-A sealed type marked `literal`, with one `str` field, accepts a string
+A sealed type marked `literal`, with one `str` field (amended: first, with
+defaults for any others), accepts a string
 literal without holes where it's expected, from any module:
 
 ```fastc
@@ -241,7 +242,11 @@ and regions.
 ## Slice 3 as implemented
 
 - `literal` joins `sealed`, `opaque` and `without(…)`; a literal type
-  must be sealed, with one `str` field and no type parameters.
+  must be sealed, with one `str` field and no type parameters. Amended
+  2026-12-14 (ADR 0083 DB1): the `str` field comes first and every other
+  field has a default, which a literal fills; std.sqlite's `Sql` became
+  `Sql(text: str, params: [Value] = [], refused: str = "")` so a `sql`
+  block carries its bound values.
 - Where one is expected (an argument, a declared local, a result, both
   branches of an `if`), a string literal without holes becomes one, in
   any module; a string with holes is refused, naming the module's

@@ -87,6 +87,7 @@ requirements, none of which the entry has been audited against yet.
 | `byte_literals` | Experimental | Preview checklist (ADR 0082) |
 | `catch_blocks` | Experimental | Preview checklist (ADR 0082) |
 | `match_arm_jumps` | Experimental | Preview checklist (ADR 0082) |
+| `sql_blocks` | Experimental | Preview checklist (ADR 0083 DB1); `sql { … }` with `$` values, typed rows through `one`, `maybe`, `all` and `run` |
 | `regions` | Experimental | Preview checklist (ADR 0067 O5) |
 | `owned_blocks` | Experimental | Preview checklist (ADR 0067 O6) |
 | `record_layouts` | Experimental | Preview checklist and a second target, AArch64, checked (ADR 0069) |

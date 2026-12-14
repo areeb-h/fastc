@@ -216,6 +216,7 @@
     "byte_literals": "experimental",
     "catch_blocks": "experimental",
     "match_arm_jumps": "experimental",
+    "sql_blocks": "experimental",
     "regions": "experimental",
     "owned_blocks": "experimental",
     "record_layouts": "experimental",

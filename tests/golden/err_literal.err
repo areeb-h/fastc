@@ -2,9 +2,9 @@ error: a `literal` type is sealed, with a `str` field first and a default for ev
 help: write `type Loose(text: str) sealed literal`, so only its module makes one from text built at run time
 help: write `type Pair(text: str) sealed literal`, so only its module makes one from text built at run time
 error: Sql is text written in the source, and this string has `{…}` holes
-help: pass the values separately, or use its module's `trusted(…)`, which says why the text is trusted
+help: write a `sql { … }` block, with `$name` or `$(expression)` for each value: `sql { SELECT * FROM t WHERE id = $id }` binds it, never splicing its text
 error: expected Sql, found str (argument 2 of `query`)
-help: Sql is text written in the source: write it here as a string literal, or use its module's `trusted(…)`, which says why the text is trusted
+help: Sql is text written in the source: write it here as a `sql { … }` block or a string literal, or use its module's `trusted(…)`, which says why the text is trusted
 error: expected Sql, found str (argument 2 of `f`)
 error: Sql is sealed, so `Sql(…)` is written only in its own module
 error: Sql is opaque, so its fields are read only in its own module

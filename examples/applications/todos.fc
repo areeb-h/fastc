@@ -1,37 +1,15 @@
 # A todo list stored in SQLite: create, read, update and delete, with a
 # duplicate title answered the way an API would answer it.
-import std.sqlite.{Db, Value, SqlError, open, exec, run, query, last_id}
+import std.sqlite.{Db, SqlError, open, exec, run, all, last_id}
 
 type Todo(id: int, title: str, done: bool)
 
-fn todo(row: [Value]) -> Todo {
-    id = match row[0] {
-        Int(v) => v
-        _ => 0
-    }
-    title = match row[1] {
-        Text(v) => v
-        _ => ""
-    }
-    done = match row[2] {
-        Int(v) => v != 0
-        _ => false
-    }
-    Todo(id: id, title: title, done: done)
-}
-
-fn list(db: Db) -> [Todo] fails SqlError {
-    rows = query(db, "SELECT id, title, done FROM todos ORDER BY id", [])?
-    mut todos: [Todo] = []
-    for row in rows {
-        todos.push(todo(row))
-    }
-    todos
-}
+# Each column is read into the field of its name.
+fn list(db: Db) -> [Todo] fails SqlError = all(db, sql { SELECT id, title, done FROM todos ORDER BY id })?
 
 # 201 with the new id, or 409 when the title is taken.
 fn create(db: Db, title: str) -> str {
-    run(db, "INSERT INTO todos (title) VALUES (?)", [Text(v: title)]) catch e => return match e {
+    run(db, sql { INSERT INTO todos (title) VALUES ($title) }) catch e => return match e {
         Constraint(message) => "409 {message}"
         _ => "500 {e}"
     }
@@ -44,8 +22,9 @@ fn main() {
     print(create(db, "buy milk"))
     print(create(db, "write docs"))
     print(create(db, "buy milk"))
-    run(db, "UPDATE todos SET done = 1 WHERE id = ?", [Int(v: 1)]) catch e => panic("update: {e}")
-    run(db, "DELETE FROM todos WHERE id = ?", [Int(v: 2)]) catch e => panic("delete: {e}")
+    (finished, gone) = (1, 2)
+    run(db, sql { UPDATE todos SET done = 1 WHERE id = $finished }) catch e => panic("update: {e}")
+    run(db, sql { DELETE FROM todos WHERE id = $gone }) catch e => panic("delete: {e}")
     for t in list(db) catch [] {
         print(t)
     }

@@ -20,7 +20,7 @@ bash examples/check.sh
 | C interop | interop/libc.fc |
 | Sockets | applications/echo.fc (an echo server on one readiness loop, with `std.net`) |
 | A web API | applications/todo_server.fc (CRUD over HTTP and SQLite, one worker process per core; runs until stopped, then `curl localhost:8080/todos`) |
-| A database | applications/todos.fc (CRUD with `std.sqlite`, a duplicate answered as 409) |
+| A database | applications/todos.fc (CRUD with `std.sqlite`'s `sql { … }` blocks and typed rows, a duplicate answered as 409) |
 | Everything together | tour/report.fc (modules, a C library, a sum type, typed failures, a map, pipelines) |
 | Experimental concurrency | concurrency/README.md |
 

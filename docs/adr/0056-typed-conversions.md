@@ -1,6 +1,7 @@
 # ADR 0056 — Typed conversions: rows, JSON and text into records
 
 - **Status:** Accepted 2026-12-12. Slice 1 (JSON) implemented, experimental.
+  Rows (section 3) implemented for SQLite by ADR 0083 DB1, experimental.
 - **Date:** 2026-12-12
 - **Builds on:** ADR 0045 (`std.sqlite`), ADR 0046 (`std.http`),
   ADR 0055 (defaults, positional patterns). ADR 0058 later gives these
@@ -192,9 +193,18 @@ Slice 1, implemented 2026-12-12, experimental: JSON (sections 1, 2, 4,
 
 Differs from the decision: decoding builds a tree before reading it,
 not straight-line code over the text; the benchmark decides whether
-that changes. Not yet: rows (section 3), `str.to(T)` (section 6),
+that changes. Not yet: `str.to(T)` (section 6),
 `params: Data...`, and the benchmark against hand-written C and
 `serde_json`.
+
+**Rows (amended 2026-12-14, ADR 0083 DB1).** `one`, `maybe` and `all` in
+std.sqlite decode each row through a compiler-written `from_row[T]`,
+written per type like `from_node`. A record's fields are read from the
+columns of their names (not their positions), and the column count,
+a missing name and a repeated name fail with `SqlError.Column`; a type
+that isn't a record reads the only column. Fixed-width integers are
+range-checked (`Range`), and an optional field takes NULL as `none`.
+The row type is checked where `one`, `maybe` or `all` is called.
 
 ## Rejected alternatives
 

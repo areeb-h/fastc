@@ -1,0 +1,21 @@
+import std.sqlite.{open}
+import std.secret.{Secret}
+
+type Pair(a: int, b: int)
+
+fn main() {
+    _db = open(":memory:") catch e => panic("{e}")
+    token: Secret[str] = Secret(value: "x")
+    p = Pair(a: 1, b: 2)
+    xs = [1, 2]
+    _a = sql { SELECT $token }
+    _b = sql { SELECT $p }
+    _c = sql { SELECT $xs }
+    _d = sql { SELECT * FROM t WHERE a = ? AND b = :b }
+    _e = sql { SELECT 1; SELECT 2 }
+    _f = sql { BEGIN }
+    _g = sql other { SELECT 1 }
+    _h = sql { SELECT $nothing }
+    _i = sql {   }
+    _j = sql { SELECT $p.a, $(p.b + 1), $(p.c) }
+}

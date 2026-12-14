@@ -1,0 +1,12 @@
+error: `token` is Secret[str]: a Secret[str] isn't bound without being revealed
+error: `p` is Pair: Pair can't be bound as one value
+error: `xs` is [int]: SQLite can't bind an array
+error: `?` is SQLite's own parameter form, which a `sql` block doesn't take
+error: `:b` is SQLite's own parameter form, which a `sql` block doesn't take
+error: a `sql` block holds one statement
+error: `BEGIN` controls the transaction, which std.sqlite's `transaction` does
+error: there is no database `other`: a program has one database, `main`, until `fastc.toml` names others
+error: `nothing` is not defined
+error: this `sql` block holds no statement
+error: Pair has no field `c`
+(no other errors)

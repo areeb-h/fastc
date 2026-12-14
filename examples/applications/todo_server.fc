@@ -7,7 +7,7 @@
 # One worker process per core serves it (ADR 0048), each with its own
 # database connection.
 import std.http.{Request, Response, text, json, serve_workers}
-import std.sqlite.{Db, Value, SqlError, Sql, open}
+import std.sqlite.{Db, SqlError, Sql, open, all, maybe, run}
 
 extern "stdlib.h" {
     fn getenv(name: cstr) -> cstr?
@@ -30,14 +30,14 @@ fn quote(s: str) -> str {
     out
 }
 
-fn todo_json(row: [Value]) -> str = match (row[0], row[1], row[2]) {
-    (Int(id), Text(title), Int(done)) => "{{\"id\": {id}, \"title\": {quote(title)}, \"done\": {done != 0}}}"
-    _ => "null"
-}
+# A row of `todos`: each column is read into the field of its name.
+type Todo(id: int, title: str, done: bool)
+
+fn todo_json(t: Todo) -> str = "{{\"id\": {t.id}, \"title\": {quote(t.title)}, \"done\": {t.done}}}"
 
 fn list(db: Db) -> Response fails SqlError {
-    rows = db.query("SELECT id, title, done FROM todos ORDER BY id", [])?
-    json(200, "[{rows.map(todo_json(it)).join(", ")}]")
+    todos: [Todo] = all(db, sql { SELECT id, title, done FROM todos ORDER BY id })?
+    json(200, "[{todos.map(todo_json(it)).join(", ")}]")
 }
 
 fn create(db: Db, body: [byte]) -> Response fails SqlError {
@@ -45,18 +45,21 @@ fn create(db: Db, body: [byte]) -> Response fails SqlError {
     if title == "" {
         return text(400, "send the title as the request body")
     }
-    db.run("INSERT INTO todos (title) VALUES (?)", [Text(title)])?
+    run(db, sql { INSERT INTO todos (title) VALUES ($title) })?
     json(201, "{{\"id\": {db.last_id()}}}")
 }
 
 fn show(db: Db, id: int) -> Response fails SqlError {
-    rows = db.query("SELECT id, title, done FROM todos WHERE id = ?", [Int(id)])?
-    if rows.count() == 0 then text(404, "no todo {id}") else json(200, todo_json(rows[0]))
+    found: Todo? = maybe(db, sql { SELECT id, title, done FROM todos WHERE id = $id })?
+    if let t = found {
+        return json(200, todo_json(t))
+    }
+    text(404, "no todo {id}")
 }
 
-# Runs `sql` on the todo `id`: 204 when it changed a row, 404 otherwise.
-fn change(db: Db, sql: Sql, id: int) -> Response fails SqlError {
-    n = db.run(sql, [Int(id)])?
+# Runs `statement` on the todo `id`: 204 when it changed a row, 404 otherwise.
+fn change(db: Db, statement: Sql, id: int) -> Response fails SqlError {
+    n = run(db, statement)?
     if n == 0 then text(404, "no todo {id}") else Response(status: 204)
 }
 
@@ -74,8 +77,8 @@ fn routes() -> [Route] = [
     Route("GET", "/todos", (db, _r, _id) => list(db)?),
     Route("POST", "/todos", (db, r, _id) => create(db, r.body)?),
     Route("GET", "/todos/:id", (db, _r, id) => show(db, id)?),
-    Route("PUT", "/todos/:id/done", (db, _r, id) => change(db, "UPDATE todos SET done = 1 WHERE id = ?", id)?),
-    Route("DELETE", "/todos/:id", (db, _r, id) => change(db, "DELETE FROM todos WHERE id = ?", id)?),
+    Route("PUT", "/todos/:id/done", (db, _r, id) => change(db, sql { UPDATE todos SET done = 1 WHERE id = $id }, id)?),
+    Route("DELETE", "/todos/:id", (db, _r, id) => change(db, sql { DELETE FROM todos WHERE id = $id }, id)?),
 ]
 
 # The `:id` when `parts` fit `shape` (0 if it has none), or none.

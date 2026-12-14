@@ -1,9 +1,10 @@
 # ADR 0083: Native data: SQL blocks, typed rows, schema checking and transaction blocks
 
 - **Status:** Accepted in direction 2026-12-14 by the owner, after
-  three reviews (*Revisions 1 to 3* at the end); DB0 started the same
-  day. Nothing in the language is implemented yet, and no capability
-  exists for it.
+  three reviews (*Revisions 1 to 3* at the end). DB0 is done
+  (`docs/native-data/db0.md`). DB1 is implemented, experimental, as the
+  capability `sql_blocks` (*Implementation status* below); DB2 to DB7
+  are not.
 - **Date:** 2026-12-14
 - **Companions (all proposed 2026-12-14):**
   - [0084](0084-postgresql.md): PostgreSQL protocol and driver;
@@ -807,6 +808,38 @@ Every slice:
 | DB6 | `table`; `get`, `require`, `insert`, `update` (fields named, not empty), `delete` | Two concurrent field updates survive; generated and key columns refused in `update` |
 | DB7 | Statement numbers, slots, both budgets | Faster than the text cache, or withdrawn |
 | PG0–PG8 | ADR 0084, with 0085–0089 at their own slices | Each ADR's acceptance |
+
+## Implementation status
+
+**DB1 (2026-12-14, unreleased).** `sql { … }` lexes as one token in the
+Rust lexer and its Fastc port (ADR 0072), with ADR 0082's head rule: in
+the head of `if`, `while`, `for` or `match`, and after `catch`, `sql`
+is a name. A block lowers to `sql_block(text with ?N, [Value…],
+refused)`; each `$` value is bound once, in order, where the block is
+written, so a stored `Sql` keeps the values it was made with
+(`sql_values` golden). Refused when compiling, through `fastc_data`'s
+scan and binding table: Secret, record, sum, array and nested optional
+values, native parameters, a second statement, transaction statements,
+an empty block and `sql NAME { … }` (only `main` exists until DB3). A
+`u64` above the int range or a NaN can only be known at run time: the
+block carries it, and running fails with `SqlError.Range` before SQLite
+sees the statement. `one`, `maybe` and `all` decode rows through a
+compiler-written `from_row` (ADR 0056 section 3): a record reads each
+field from the column of its name, checking the column count, missing
+and repeated names; a scalar reads one column; fixed-width integers are
+range-checked and optional fields take NULL. The row type comes from
+the annotation; `all[Book](…)` waits for ADR 0058 in DB2.
+
+Measured against the bound in *Performance*: a block run straight away
+makes no `Sql` allocation. Each query still makes two runtime
+allocations, the bound values' array and the statement handle, against
+six for v0.2.4's `query(db, text, [Value…])`; `crates/cli/tests/sql_blocks.rs`
+counts them (2 × 1,000 more for 1,000 more queries, each freed).
+Removing those two is DB7's work (prepared slots). Tests: goldens
+`sql_blocks`, `sql_values`, `err_sql_blocks`; the self-hosting comparisons
+(`tests/self-host/lexer/sql_*.fc`, `tests/self-host/parser/sql.frag`); lexer tests
+`sql_block_head_rule` and `sql_block_pieces`; `fastc_data` scan tests;
+the `library_api` recipe.
 
 ## Open questions
 

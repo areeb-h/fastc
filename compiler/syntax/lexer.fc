@@ -702,12 +702,10 @@ export fn sql_name(src: str, t: Token) -> str {
     src[s..e]
 }
 
-# SQL text `src[from..to]`, if any, as a piece. (`to` passes the end only
-# where the Rust lexer would panic, after `E'\` at the end of the file.)
+# SQL text `src[from..to]`, if any, as a piece.
 fn sql_text(lx: mut Lx, src: str, from: int, to: int) {
-    end = if to > src.byte_count() then src.byte_count() else to
-    if end > from {
-        lx.pieces.push(Piece(false, from, end, src[from..end]))
+    if to > from {
+        lx.pieces.push(Piece(false, from, to, src[from..to]))
     }
 }
 
@@ -731,7 +729,8 @@ fn sql_quote(lx: mut Lx, src: str, c: byte) {
         }
         b = src.byte_at(lx.pos)
         if b == '\\' and escapes {
-            lx.pos += 2
+            # A backslash ending the file escapes nothing.
+            lx.pos = if lx.pos + 2 < len then lx.pos + 2 else len
         } else if b == c {
             lx.pos += 1
             if at(src, lx.pos) == c {
