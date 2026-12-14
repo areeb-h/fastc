@@ -1,0 +1,333 @@
+# ADR 0084: PostgreSQL: protocol, driver, types, catalogue and security
+
+- **Status:** Accepted in direction 2026-12-14 (the owner's review),
+  with *Revision 1* as acceptance tests. Nothing is implemented.
+- **Date:** 2026-12-14
+- **Builds on:**
+  - ADR 0083 (the language layer, the Native Data IR, named databases,
+    transactions);
+  - ADR 0085 (effects);
+  - ADR 0086 (decimal);
+  - ADR 0087 (concurrency);
+  - ADR 0088 (schema contracts);
+  - ADR 0061 (`Secret`);
+  - the standard-library roadmap:
+    - SL6: std.time, std.date, std.uuid;
+    - SL8: std.tls, with audited TLS and never bespoke cryptography;
+    - SL11: official integrations, where PostgreSQL is an official
+      package, linked only when imported.
+
+## Context
+
+The owner chose PostgreSQL as Fastc's production database, with PostgreSQL
+19 as the first qualification target and later versions kept working.
+SQLite stays first-class for embedded use.
+
+ADR 0083 keeps the language engine-neutral, so this ADR is the PostgreSQL
+engine.
+
+The PostgreSQL 19 facts behind that choice (its release date, support
+window, and features such as `ON CONFLICT … DO SELECT` and `WAIT FOR LSN`)
+come from the owner's review and are **not verified here**. PG0 checks
+them against the release notes before anything depends on them. Nothing
+in this design needs a version-specific feature, because SQL passes
+through unchanged (ADR 0083 section 1).
+
+## Decision
+
+### 1. Packaging
+
+PostgreSQL support is the official package `postgres`, per the
+standard-library roadmap, not a std module:
+
+```fastc
+import postgres.{Db, PgError}
+```
+
+- It is versioned with the compiler and checked by the same gates.
+- It is linked only when imported, so programs that don't use it pay
+  nothing.
+- The compiler itself gains no PostgreSQL code beyond the engine
+  description of section 5, which reads a catalogue file.
+
+### 2. Two drivers, in order
+
+| Stage | Driver | Purpose |
+| --- | --- | --- |
+| PG1–PG4 | **libpq**, through `extern` (ADR 0042), in its asynchronous API: `PQsendQueryPrepared`, `PQsocket`, `PQconsumeInput`, and pipeline mode | A correct, complete reference: authentication, TLS, protocol edge cases. The system's OpenSSL, through libpq, does the TLS |
+| PG6 | **A native protocol implementation in Fastc**, over std.net and std.tls | Specialized codecs straight into records, no libpq copies, and integration with ADR 0087's scheduler. Adopted only if it beats libpq by measurement and passes the same conformance suite |
+
+- **No TLS or cryptography is written for Fastc.** The native driver uses
+  std.tls (SL8), which wraps an audited library. SCRAM-SHA-256 uses
+  std.crypto's audited primitives: HMAC-SHA-256 and SHA-256 exist; PBKDF2
+  is added and tested against RFC vectors.
+- **The two drivers are compared by one conformance suite:** the same
+  statements, errors, cancellation and failure injection, with results
+  identical.
+
+### 3. Protocol use
+
+- **Extended query only:** `Parse`, `Bind`, `Describe`, `Execute`,
+  `Sync`. Simple query is used only for `exec`'s setup scripts.
+- **Named prepared statements per connection,** keyed by ADR 0083's
+  statement number, with its budgets.
+- **Binary format for parameters and results** of every type with a
+  codec (section 4). Text format is used only for types without one,
+  which are then refused when compiling unless decoded as `str`.
+- **Pipelining:**
+  - Independent statements are sent without waiting for each answer,
+    with a `Sync` per statement. A failure is therefore attributed to its
+    statement and doesn't abort unrelated ones outside a transaction.
+  - It is used first by the runtime where it is invisible: the key
+    operations' `insert` and `RETURNING`, and `Bind` and `Execute`
+    together.
+  - An explicit form for the program (the owner's `batch db { … }`) is
+    designed after PG4 measures the gain, and preferably falls out of
+    ADR 0087's suspension without new syntax.
+  - Statements are never reordered, and dependent statements are never
+    pipelined.
+- **Cancellation.** A deadline or a cancelled request sends
+  `CancelRequest` on a new connection, using the protocol's longer
+  cancel key where the server offers it. The statement then fails with
+  `Cancelled`, and the connection is recovered or discarded (section 6).
+- **`COPY`:** `FROM STDIN` and `TO STDOUT` in binary format, for bulk
+  load and export, as `for`-only streams like `rows` (ADR 0083
+  section 10). `COPY` to and from server files is refused (ADR 0083
+  section 3).
+- **`LISTEN` and `NOTIFY`:** `notifications(db)` as a `for`-only stream
+  on a dedicated connection, outside the pool.
+
+### 4. Types and codecs
+
+| PostgreSQL | Fastc | Rule |
+| --- | --- | --- |
+| `smallint`, `integer`, `bigint` | `i16`, `i32`, `i64` (`int` is `i64`) | Decoding into a narrower type is checked |
+| `numeric(p, s)` | `decimal[p, s]` (ADR 0086) | Never `float`. Binary base-10000 digits, checked against the target's precision and scale |
+| `real`, `double precision` | `f32` (ADR 0064, not yet in Fastc), `float` | NaN and infinities decode; binding NaN is allowed, since PostgreSQL stores it |
+| `boolean` | `bool` | |
+| `text`, `varchar(n)`, `char(n)` | `str` | `varchar(n)`'s limit is part of the contract (ADR 0088) |
+| `bytea` | `[byte]` | |
+| `uuid` | `uuid` (std.uuid, SL6) | 16 bytes |
+| `date` | `date` (std.date) | Days from 2000-01-01; `infinity` refused unless the target allows it |
+| `timestamptz` | `timestamp` (std.time) | Microseconds since 2000-01-01 UTC |
+| `timestamp` (no zone) | `datetime` (std.time) | Kept distinct from `timestamp` |
+| `interval` | `interval` (std.duration) | Months, days and microseconds kept separately |
+| `jsonb`, `json` | any `Decode` type, or `json.Value` | Typed by std.json |
+| arrays `T[]` | `[T]` | One dimension; element `NULL` only into `[T?]`; bound as arrays, so `= ANY($ids)` replaces `IN` lists |
+| enums | fieldless sum types | Labels compared with the catalogue |
+| composite types | records | Fields by name |
+| ranges | `Range[T]` (later) | |
+| anything else | refused when compiling | Help: `CAST` in SQL, or decode as `str` |
+
+The time, date, UUID and duration types are std's (SL6) and are designed
+in their own ADRs; this ADR only fixes their encodings. They are
+prerequisites of PG2.
+
+### 5. Checking when compiling: the catalogue
+
+PostgreSQL can't run inside the compiler, so checking uses a catalogue
+file:
+
+```sh
+fastc db schema ledger --refresh   # needs a PostgreSQL 19 server given explicitly
+fastc check                        # offline, against db/ledger.lock
+```
+
+- **`--refresh` builds the catalogue.** It:
+  1. creates a scratch database on a server given by URL. That is CI's
+     `postgres:19` container or a local server, never production; it
+     refuses a database that isn't empty;
+  2. applies the migrations;
+  3. reads `pg_catalog`: tables, columns, types, nullability,
+     constraints, enums, composites, functions and required extensions;
+  4. `Describe`s every statement in the program, recording parameter
+     and result types, with each column's table OID and attribute;
+  5. writes `db/ledger.lock`.
+
+  The lock is deterministic: sorted, with no OIDs that vary between
+  servers. It records the server version, the migration checksums and
+  each statement's hash.
+- **`fastc check` reads only the lock.**
+  - A statement whose hash is in it gets ADR 0083's three levels, with
+    the same conservative shape analysis for nullability. Origin
+    metadata can't see an outer join here either.
+  - A new or changed statement not in the lock is **unverified**: a
+    warning saying `--refresh` is needed, every column unknown, and
+    decoding checked. It is never reported as checked.
+- **CI** runs `fastc db schema ledger --refresh --check`, which fails if
+  the lock is stale.
+- **Hermetic.** The compiler never connects anywhere during `check` or
+  `build`. Only `--refresh` and `inspect` connect, and only to a server
+  given explicitly.
+
+### 6. Connections and pools
+
+- **`postgres.connect(database: "ledger", url: Secret[str])`.** The URL
+  is a `Secret` and is never logged. Its options are checked: `sslmode`
+  must be `verify-full` unless the host is a Unix socket or `localhost`,
+  and that exception is stated by `insecure_local: true`.
+- **A pool per worker process, bounded.**
+
+  ```toml
+  [database.ledger.pool]
+  max = 4                    # per worker
+  max_total = 32             # across workers; serve_workers refuses to start if workers × max exceeds it
+  acquire_timeout = "2s"
+  idle_timeout = "5m"
+  ```
+
+  `max_total` exists because eight workers with sixteen connections each
+  would hold 128 server connections. The sum is checked when the server
+  starts.
+- **Affinity.**
+  - A transaction pins one connection from `BEGIN` to the end of its
+    block (ADR 0083 section 8).
+  - Outside transactions, each statement takes and returns a connection.
+- **Returned connections are clean.** Before reuse, a connection that was
+  in a transaction, had a failure, or had session settings changed is
+  reset (`DISCARD ALL` when it isn't behind a pooler). A protocol error
+  or an uncertain state discards the connection instead.
+- **PgBouncer.** In transaction-pooling mode, named prepared statements
+  need PgBouncer's protocol-level support (`max_prepared_statements`).
+  `[database.ledger] pooler = "pgbouncer-transaction"` switches the
+  driver to unnamed statements when it lacks that support. PG7 qualifies
+  it.
+
+### 7. Transactions on PostgreSQL
+
+ADR 0083 section 8's forms map to:
+
+| Form | Statement |
+| --- | --- |
+| `transaction` | `BEGIN ISOLATION LEVEL READ COMMITTED` |
+| `transaction read` | `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY`: one snapshot, enforced by the server |
+| `transaction serializable` | `BEGIN ISOLATION LEVEL SERIALIZABLE` |
+
+Errors, by SQLSTATE:
+
+| Error | SQLSTATE | Meaning |
+| --- | --- | --- |
+| `SerializationFailure` | `40001` | Retryable |
+| `Deadlock` | `40P01` | Retryable |
+| `TransactionAborted` | `25P02` | A statement after a failure (ADR 0083 requires a savepoint to catch one) |
+| `Constraint(kind:, name:)` | `23xxx` | With the constraint's name |
+| `CommitUnknown` | none | The connection was lost during `COMMIT`. Not retryable; the guide's recipe uses an idempotency key |
+
+### 8. Security
+
+| Layer | Requirement |
+| --- | --- |
+| Transport | `verify-full` TLS; channel binding required when the server offers `SCRAM-SHA-256-PLUS` |
+| Authentication | SCRAM-SHA-256 only. `password` and `md5` are refused by default, with the refusal naming the setting |
+| Credentials | `Secret[str]`, from std.process's environment or a file; never logged, never in `Sql` output |
+| SQL | ADR 0083's binding; `trusted` text audited by `fastc docs --check-index`, as logs are |
+| Authorization | Least-privilege roles are documented; `fastc db inspect --privileges` compares a role's grants with what the program's statements need (ADR 0088) |
+| Row-level security | `security.set_context(tx, name, value)` runs `SET LOCAL` via `set_config(…, true)` inside a transaction only, so it ends with the transaction and can't leak to the next pool user. Session-level `SET` is refused in blocks |
+| Diagnostics | Bound values never appear in errors or logs; constraint errors give the constraint's name, not the row |
+| Driver | The native driver's message parser is fuzzed (as std.http's is) before PG6 ships; malformed or oversized messages discard the connection |
+
+### 9. Benchmarks
+
+PG4 and PG6 compare against:
+
+- C libpq;
+- Rust SQLx and tokio-postgres;
+- Go pgx;
+- Java JDBC;
+- Python asyncpg.
+
+The comparisons use equivalent queries, connection counts, durability
+settings, server configuration and hardware, with each client's CPU time
+reported. Fastc's driver isn't assumed to be faster. Results are reported
+whichever way they fall.
+
+**Measured:**
+
+- throughput;
+- p50, p95 and p99 latency;
+- CPU cycles per row;
+- allocations;
+- peak memory;
+- connection scaling;
+- cancellation latency;
+- recovery after a killed connection.
+
+**Workloads:**
+
+- a key lookup;
+- a join;
+- JSONB;
+- a bulk insert;
+- `COPY`;
+- concurrent transfers;
+- streaming ten million rows.
+
+## Rejected alternatives
+
+- **Only a native driver from the start.** It would rebuild
+  authentication and protocol edge cases without a reference to compare
+  against.
+- **Only libpq for good.** That means copies through `PGresult`, and its
+  own event loop beside ADR 0087's. It is kept as the reference.
+- **TLS written for Fastc.** No: audited libraries only.
+- **Connecting to a database from `fastc check`.** That isn't hermetic.
+- **Automatic retries in the driver.** See ADR 0085.
+- **Session-level `SET` for request identity.** It leaks across pool
+  users.
+
+## Slices and acceptance criteria
+
+| Slice | What | Acceptance |
+| --- | --- | --- |
+| PG0 | Verify PostgreSQL 19's release and the features cited; the CI container; the conformance suite's first cases; libpq's build and static linking measured | Facts confirmed against the release notes; sizes recorded |
+| PG1 | `connect` over libpq, TLS `verify-full`, SCRAM and channel binding; `exec`, `one`, `maybe`, `all`, `run` with text format | Refuses `md5`, `password` and unverified TLS; secrets absent from all output |
+| PG2 | Binary codecs for section 4's types (needs ADR 0086 and SL6's types) | Round-trip and boundary tests per type; `numeric` never decoded through `float` |
+| PG3 | Pools, `max_total`, affinity, reset, transactions, savepoints, SQLSTATE errors, cancellation | No session state leaks between pool users (test); `40001` and `40P01` typed; `CommitUnknown` injected |
+| PG4 | Prepared statement slots, pipelining inside the runtime; benchmarks against libpq, pgx, SQLx | Numbers with method |
+| PG5 | The catalogue: `--refresh`, the lock, offline checks, unverified statements | A stale lock fails CI; an outer join's column is unknown |
+| PG6 | The native driver | Conformance identical to libpq; fuzzed; faster by measurement, or not adopted |
+| PG7 | PgBouncer, `COPY`, `LISTEN`/`NOTIFY`, row-level security context, privilege inspection | Each qualified against PostgreSQL 19 |
+| PG8 | PostgreSQL 20 and later: the suite run against each new release in CI | Release notes checked; differences recorded |
+
+Later work, each in its own ADR when designed:
+
+- a std transactional outbox (an outbox table written in the same
+  transaction, and a dispatcher delivering at least once);
+- read replicas, with routing by ADR 0085's effects;
+- logical replication.
+
+## Revision 1 (2026-12-14, after the owner's review)
+
+- **PostgreSQL 19's release.** The owner's review reports checking the
+  official release notes: released November 19, 2026, supported to
+  November 2031, with get-or-create, standby consistency and the
+  asynchronous I/O work confirmed. Network access here doesn't reach
+  postgresql.org, so PG0 records the release-notes links alongside this.
+- **Bounded results with libpq.**
+  - `rows`, `columns` and large `all` results use libpq's single-row
+    mode (`PQsetSingleRowMode`), or chunked mode
+    (`PQsetChunkedRowsMode`, libpq 17 and later) where the library has
+    it, so a result is never held whole in a `PGresult`.
+  - `all` keeps the materialized form, with a result-size limit per
+    database (`[database.NAME] max_result = "64MiB"`, set by PG0's
+    measurements), failing with `ResultTooLarge` past it.
+- **Resetting a connection forgets its prepared statements.**
+  `DISCARD ALL` deallocates them, so the pool clears the connection's
+  statement slots in the same step. The next use prepares again.
+  Connections whose session wasn't changed don't need `DISCARD ALL`: an
+  idle `ROLLBACK` is enough, which keeps their statements. Which changes
+  need the full reset is listed, and tested, in PG3.
+- **Cancellation uses the same TLS as the connection.** Cancel requests
+  are sent encrypted and verified like their connection, through
+  libpq 17's `PQcancelCreate` and the native driver's equivalent. Where
+  the server or library can't, cancellation is sent only over a Unix
+  socket or to `localhost`. Otherwise the connection is closed instead.
+- **Cancellation races.** A cancel may arrive after the statement has
+  finished, or during the next one. The pool returns a cancelled
+  connection only after reading the statement's final result (an error
+  or completion) and a `ReadyForQuery` showing it idle. In any other
+  state the connection is discarded. A cancel is never sent for a
+  statement other than the one it was meant for, because cancellation
+  happens before the connection can be used again.
+
+Each item is an acceptance test in PG1 to PG4.
