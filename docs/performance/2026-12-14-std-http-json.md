@@ -93,3 +93,85 @@ What this does and doesn't show:
 - The 2026-12-11 results on a 6-core WSL2 machine (`bench/http/results.md`)
   are kept. These come from a different machine and are not comparable
   with them.
+
+## Later the same day: direct decoding and float formatting
+
+Two changes, each measured on its own with `bench/json/run.py --runs 3`
+(medians, same machine, so the spread above applies):
+
+| | encode ms | decode ms | peak RSS, decode (MiB) | decode allocations |
+|---|---:|---:|---:|---:|
+| fastc, after the changes above (3 runs, with counters) | 44.1 | 178.4 | 83.5 | 969,662 |
+| fastc, direct decoding (3531649) | 45.6 | 33.3 | 35.6 | 322,995 |
+| fastc, plus float formatting | 25.7 | 28.2 | 35.8 | 322,995 |
+| Go encoding/json (same run) | 20.4 | 69.8 | 42.7 | |
+| Rust serde_json (same run) | 4.6 | 15.6 | 28.2 | |
+
+- **Direct decoding** ([ADR 0069](../adr/0069-direct-json-decoding.md)):
+  the compiler writes a reader per type that goes from text straight to
+  the value, and hands anything it can't confirm to the tree path. It
+  allocates a third as often, and moves a third as many bytes.
+  `tests/fuzz/json_decode.py` compared 590,000 random and mutated
+  documents against the previous compiler with no difference.
+- **Float formatting:** `fmt_float` tried 1 to 17 digits with `snprintf`
+  and `strtod` on each try. Up to 15 digits it now computes the digits
+  with one multiplication and checks the result exactly, by Clinger's
+  fast path. The reasoning that this gives the same digits as the loop
+  is in the comment above `shortest_fast` in `runtime/src/fmt.c`. Other
+  values still use the loop. The runtime's unit test compares both on
+  1.2 million values: random bits, decimals of 1 to 17 digits, powers of
+  ten and two and their neighbours. A one-off run of 12 million values
+  also matched. This is the runtime's formatter, so every `{x}` and
+  `print` of a float gains, not only std.json.
+
+fastc now decodes this workload about 2.5× faster than Go and is about
+1.8× behind serde_json. It encodes about 25% slower than Go and about
+5.5× slower than serde. Encoding is still one string per object and
+array, copied into its parent. That is next.
+
+### HTTP, `POST /orders`
+
+`bench/http/run.sh` with `ENDPOINTS="orders typed"` on the same layouts:
+[results-cloud-4cpu-orders.md](../../bench/http/results-cloud-4cpu-orders.md).
+That run was made after direct decoding and before the float change.
+Requests/s on one server CPU:
+
+| | fastc | axum | Fiber |
+|---|---:|---:|---:|
+| 2026-12-13, tree decoding | 94,549 | 120,956 | 60,579 |
+| 2026-12-14, direct decoding, run 1 (interrupted) | 133,386 | 124,812 | 62,427 |
+| 2026-12-14, direct decoding, run 2 | 120,064 | 130,513 | 64,501 |
+
+On one CPU, fastc went from 22% behind axum to level with it, within this
+machine's noise (the two runs disagree on the order). On two CPUs,
+fastc answers more requests than axum (224k vs 204k), but its p99 is
+worse (4.6 ms vs 1.5 ms). See below.
+
+## Open issues, as of this note
+
+- **`float_contract` failed** in this container because clang's
+  AddressSanitizer runtime (`libclang_rt.asan`) wasn't installed. The
+  numerics were fine: every gcc and clang release case printed the
+  unfused results. With `libclang-rt-18-dev` installed, the test passes.
+  The container is rebuilt for each session, so a session's setup has to
+  install that package for the test to run.
+- **HTTP p99 at saturation.**
+  - On two CPUs at full load, fastc's p99 is 4.3-4.6 ms, against axum's
+    1.4-1.9 ms, though fastc's median is lower and its throughput higher.
+  - At a fixed 100k requests/s, the two have the same p99: 1.56 ms and
+    1.57 ms.
+  - At 180k requests/s (5 interleaved runs), the median p99 is 2.71 ms
+    against 1.73 ms.
+  - So the difference appears only near saturation. About 3% of
+    requests sit in a cluster around 5.5 ms.
+  - Ruled out: logging (the raw handler logs nothing), the two worker
+    processes sharing a CPU (pinning each made no difference), and an
+    uneven split of connections (72/56 runs show no link with p99).
+    Spinning before sleeping in the event loop gave no clear result.
+  - `oha` on two CPUs is itself close to its limit here.
+  - Finding the cause needs `perf` (not available in this VM) or a
+    machine where the load generator doesn't share CPUs with the server.
+    It is not fixed.
+- **Linear owned blocks (ADR 0067, O6)** are a proposal only. No branch
+  has an implementation (origin/main 312e950 is merged into this
+  branch), so std.json doesn't depend on them.

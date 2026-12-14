@@ -213,6 +213,106 @@ static void test_heap_big(void) {
     fc_free(fc_heap, z, big);
 }
 
+/* The float formatting fast path against the original loop, which tries
+ * 1 to 17 digits with snprintf and keeps the first that strtod reads back
+ * as x: the same text for every value tried. */
+static void ref_float(char *out, f64 x) {
+    char tmp[64];
+    int p;
+    for (p = 1; p <= 17; p++) {
+        snprintf(tmp, sizeof tmp, "%.*e", p - 1, x);
+        if (strtod(tmp, NULL) == x) break;
+    }
+    const char *q = tmp;
+    char *o = out;
+    if (*q == '-') { *o++ = '-'; q++; }
+    char digits[32];
+    int nd = 0;
+    for (; *q && *q != 'e'; q++)
+        if (*q != '.') digits[nd++] = *q;
+    int exp = atoi(q + 1);
+    while (nd > 1 && digits[nd - 1] == '0') nd--;
+    if (exp >= -4 && exp < 16) {
+        if (exp >= 0) {
+            for (int i = 0; i <= exp; i++) *o++ = i < nd ? digits[i] : '0';
+            *o++ = '.';
+            if (nd > exp + 1) for (int i = exp + 1; i < nd; i++) *o++ = digits[i];
+            else *o++ = '0';
+        } else {
+            *o++ = '0'; *o++ = '.';
+            for (int i = 0; i < -exp - 1; i++) *o++ = '0';
+            for (int i = 0; i < nd; i++) *o++ = digits[i];
+        }
+        *o = 0;
+    } else {
+        *o++ = digits[0];
+        if (nd > 1) { *o++ = '.'; for (int i = 1; i < nd; i++) *o++ = digits[i]; }
+        sprintf(o, "e%c%02d", exp < 0 ? '-' : '+', exp < 0 ? -exp : exp);
+    }
+}
+
+static u64 rng_state = 0x9e3779b97f4a7c15u;
+static u64 rng(void) { /* splitmix64 */
+    u64 z = (rng_state += 0x9e3779b97f4a7c15u);
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9u;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebu;
+    return z ^ (z >> 31);
+}
+
+static int float_mismatches;
+static void float_same(f64 x) {
+    if (!isfinite(x)) return; /* nan and inf are written before either path */
+    char want[64];
+    ref_float(want, x);
+    if (!float_is(x, want) && ++float_mismatches < 10) fprintf(stderr, "  for %a\n", x);
+}
+
+static void test_float_shortest(void) {
+    static const f64 p10[] = { 1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11,
+                               1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22 };
+    float_mismatches = 0;
+    /* Edges: zero, powers of ten and two and their neighbours, the range
+     * the fast path covers and just past it. */
+    f64 edges[] = { 0.0, -0.0, 1e-7, 1e-8, 9.999999999999999e-8, 1e15, 999999999999999.9, 1e15 - 1,
+                    5e-324, 2.2250738585072014e-308, 1.7976931348623157e308, 0.1, 0.2, 0.3, 1.0 / 3.0 };
+    for (usize i = 0; i < sizeof edges / sizeof edges[0]; i++) {
+        float_same(edges[i]);
+        float_same(nextafter(edges[i], 0));
+        float_same(nextafter(edges[i], INFINITY));
+    }
+    for (int k = -9; k <= 17; k++) {
+        f64 v = k >= 0 ? p10[k] : 1.0 / p10[-k];
+        for (int j = -3; j <= 3; j++) {
+            f64 w = v;
+            for (int m = 0; m < (j < 0 ? -j : j); m++) w = nextafter(w, j < 0 ? 0 : INFINITY);
+            float_same(w);
+            float_same(-w);
+        }
+    }
+    for (int k = -30; k <= 60; k++) {
+        f64 v = ldexp(1.0, k);
+        float_same(v);
+        float_same(nextafter(v, 0));
+        float_same(nextafter(v, INFINITY));
+    }
+    for (int i = 0; i < 300000; i++) {
+        u64 r = rng();
+        f64 x;
+        memcpy(&x, &r, sizeof x); /* any bits */
+        if (isfinite(x)) float_same(x);
+        /* decimals of 1 to 17 digits, as JSON carries them */
+        int digits = 1 + (int)(rng() % 17), places = (int)(rng() % 12);
+        u64 n = rng() % (u64)(digits >= 16 ? 9007199254740992.0 : p10[digits]);
+        float_same((f64)n / p10[places]);
+        float_same((f64)n * p10[places % 8]);
+        /* doubles in the fast path's range, any mantissa */
+        f64 y = ldexp((f64)(rng() >> 11), (int)(rng() % 74) - 76);
+        float_same(y);
+        float_same(-y);
+    }
+    CHECK(float_mismatches == 0);
+}
+
 static void test_format(void) {
     CHECK(float_is(1.0, "1.0"));
     CHECK(float_is(100.0, "100.0"));
@@ -937,6 +1037,7 @@ int main(void) {
     RUN(test_heap_big);
     RUN(test_fixed);
     RUN(test_format);
+    RUN(test_float_shortest);
     RUN(test_arrays);
     RUN(test_array_slices);
     RUN(test_string_views);

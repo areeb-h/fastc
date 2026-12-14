@@ -61,6 +61,65 @@ void fc_buf_print(FcBuf *b) {
 
 /* ---------------------------------------------------------------- values */
 
+/* 10^0 .. 10^22: every one is exactly a double. */
+static const f64 fc_pow10[23] = {
+    1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11,
+    1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+};
+
+/* The shortest correctly rounded digits of x > 0 (or 0) that read back as
+ * x, as the snprintf("%.*e")/strtod loop finds them, for up to 15 digits;
+ * false to leave x to that loop.
+ *
+ * For p digits it computes n = round(x * 10^s) (or x / 10^-s) with one
+ * rounded operation, so n is within 0.22 of the exact x * 10^s, and keeps
+ * n only if n / 10^s (or n * 10^-s) is exactly x. That check is exact:
+ * n < 2^53 and 10^|s| are both doubles, and one IEEE operation rounds
+ * correctly (Clinger's fast path), as strtod does. A kept n is the
+ * correctly rounded p digits: any other p-digit decimal is at least
+ * 10^(e-p+1) >= 10^(e-14) away, more than twice x's rounding interval
+ * (under 2.3e-16 x), so it can't be nearer. And when the correctly
+ * rounded p digits read back as x, n equals them: x * 10^s is then within
+ * 0.11 of an integer, and n rounds the computed value to it. */
+static bool shortest_fast(f64 x, char *digits, int *nd, int *exp) {
+    if (x == 0) {
+        digits[0] = '0';
+        *nd = 1;
+        *exp = 0;
+        return true;
+    }
+    if (!(x >= 1e-7 && x < 1e15)) return false;
+    /* e: 10^e <= x < 10^(e+1), found from the table. Below 1 the products
+     * may round; a wrong e is caught below by n's digit count. */
+    int e = 0;
+    if (x >= 1) {
+        while (e < 14 && x >= fc_pow10[e + 1]) e++;
+    } else {
+        e = -1;
+        while (e > -7 && x * fc_pow10[-e] < 1) e--;
+    }
+    for (int p = 1; p <= 15; p++) {
+        int s = p - 1 - e;
+        if (s > 22 || s < -22) return false;
+        f64 y = s >= 0 ? x * fc_pow10[s] : x / fc_pow10[-s];
+        f64 n = nearbyint(y);
+        /* n has p digits, or p + 1 when it rounded up to 10^p; anything
+         * else means log10 was off by one: leave x to the loop. */
+        if (n < fc_pow10[p - 1] || n > fc_pow10[p]) return false;
+        f64 back = s >= 0 ? n / fc_pow10[s] : n * fc_pow10[-s];
+        if (back != x) continue;
+        u64 v = (u64)n;
+        char tmp[24];
+        int len = 0;
+        do tmp[len++] = (char)('0' + v % 10); while (v /= 10);
+        for (int i = 0; i < len; i++) digits[i] = tmp[len - 1 - i];
+        *nd = len;
+        *exp = e + (len - p); /* one more when n rounded up to 10^p */
+        return true;
+    }
+    return false;
+}
+
 static void fmt_float(FcBuf *b, f64 x, int prec) {
     char tmp[64];
     if (isnan(x)) { add_cstr(b, "nan"); return; }
@@ -72,21 +131,22 @@ static void fmt_float(FcBuf *b, f64 x, int prec) {
     }
     /* Shortest digits that read back as the same double, laid out like
      * Python's repr: fixed notation for 1e-4 <= |x| < 1e16, else scientific. */
-    int p;
-    for (p = 1; p <= 17; p++) {
-        snprintf(tmp, sizeof tmp, "%.*e", p - 1, x);
-        if (strtod(tmp, NULL) == x) break;
-    }
-    const char *q = tmp;
-    if (*q == '-') {
-        add_char(b, '-');
-        q++;
-    }
     char digits[32];
-    int nd = 0;
-    for (; *q && *q != 'e'; q++)
-        if (*q != '.') digits[nd++] = *q;
-    int exp = atoi(q + 1);
+    int nd = 0, exp = 0;
+    if (x < 0 || (x == 0 && signbit(x))) add_char(b, '-');
+    if (!shortest_fast(fabs(x), digits, &nd, &exp)) {
+        int p;
+        for (p = 1; p <= 17; p++) {
+            snprintf(tmp, sizeof tmp, "%.*e", p - 1, x);
+            if (strtod(tmp, NULL) == x) break;
+        }
+        const char *q = tmp;
+        if (*q == '-') q++;
+        nd = 0;
+        for (; *q && *q != 'e'; q++)
+            if (*q != '.') digits[nd++] = *q;
+        exp = atoi(q + 1);
+    }
     while (nd > 1 && digits[nd - 1] == '0') nd--; /* "1.50e+00" -> 15 */
     if (exp >= -4 && exp < 16) {
         if (exp >= 0) {
