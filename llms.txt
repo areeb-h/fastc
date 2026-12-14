@@ -1,12 +1,12 @@
 # Fastc
 
-> Fastc is an experimental, statically typed programming language that compiles through C to small native executables. It has value semantics with automatic ownership, typed failures (`fails`, `fail`, `catch`), and an experimental web stack (typed HTTP routes, JSON, SQLite, views). The compiler carries its own documentation, so a coding agent can learn the language offline from the installed `fastc` binary. Current release: v0.2.3 (still experimental outside its Preview items; it keeps other processes off a server's port and adds `catch e { … }` blocks, byte literals and direct jumps in `match` arms), for Linux x86-64 that needs GCC or Clang.
+> Fastc is an experimental, statically typed programming language that compiles through C to small native executables. It has value semantics with automatic ownership, typed failures (`fails`, `fail`, `catch`), and an experimental web stack (typed HTTP routes, JSON, SQLite, views). The compiler carries its own documentation, so a coding agent can learn the language offline from the installed `fastc` binary. Current release: v0.2.4 (still experimental outside its Preview items; see "New in v0.2.4" below), for Linux x86-64 that needs GCC or Clang.
 
 You probably have little or no training data about Fastc. Do not assume Rust, Go, Python or TypeScript syntax or library names. The installed compiler is the authority: when this file, a web page and the compiler disagree, believe the compiler.
 
 ## Start here (for AI agents)
 
-1. Install (Ubuntu 24.04 x86-64 with GCC or Clang; other platforms are not yet qualified):
+1. Install (Ubuntu 24.04 x86-64 with GCC or Clang; other platforms are not yet qualified). Do this even when a `fastc` is already installed, unless `fastc --version` prints `fastc 0.2.4` or later: an older one (such as 0.1.0 from `cargo install`, in `~/.cargo/bin`) lacks most of what this file describes, including `fastc agent`. Never fall back to an older compiler or to a checkout's build.
 
    ```sh
    curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.4/scripts/install.sh
@@ -15,6 +15,8 @@ You probably have little or no training data about Fastc. Do not assume Rust, Go
    ```
 
    The `export` line lasts for the current shell only. If `~/.local/bin` is not on your PATH, the installer prints the line to add to your shell profile (`~/.bashrc`, `~/.zshrc` or `~/.profile`) so new shells find `fastc`.
+
+   Then confirm the one your shell runs: `command -v fastc` and `fastc --version` must show the new one. The installer warns when another `fastc` comes first on PATH; remove that one (`cargo uninstall fastc` for `~/.cargo/bin`) or call `~/.local/bin/fastc` by its full path.
 
    The installer verifies the archive checksum. Release: https://github.com/areeb-h/fastc/releases/tag/v0.2.4
 
