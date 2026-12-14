@@ -16,7 +16,7 @@ export view Shell(title: str, subtitle: str, children: View) {
             }
         }
         main(class: "mx-auto max-w-6xl px-6 py-10 sm:py-14") {
-            p(class: "font-mono text-xs font-bold tracking-widest text-lime-300") { "SYSTEM OVERVIEW" }
+            p(class: "font-mono text-xs font-bold tracking-widest text-lime-300") { "NATIVE APPLICATION LAB" }
             h1(class: "mt-3 text-4xl font-semibold tracking-tight sm:text-6xl") { title }
             p(class: "mt-4 max-w-2xl text-base leading-relaxed text-zinc-400") { subtitle }
             children
@@ -189,11 +189,16 @@ export client view BillSplitter(currency: str = "MVR", max_people: int = 12) {
 }
 
 export view Dashboard(accounts: [Account]) {
-    Shell(title: "Rendered by Fastc", subtitle: "A typed, declarative dashboard: views compile to native server rendering. Server views keep their state in the URL, answered by native handlers; a client view runs the same compiled code in the browser.") {
+    Shell(title: "One language. Native execution.", subtitle: "A typed, declarative dashboard: views compile to native server rendering. Server views keep their state in the URL, answered by native handlers; a client view runs the same compiled code in the browser.") {
         div(class: "mt-10 grid gap-4 md:grid-cols-3") {
-            Metric(label: "Portfolio", value: "MVR 275,250", detail: "Illustrative balance")
+            Metric(label: "Portfolio", value: "MVR 275,250", detail: "Illustrative balance · demo data")
             Metric(label: "Accounts", value: "{accounts.count()}", detail: "Sample active accounts")
             Metric(label: "Browser-local views", value: "WebAssembly", detail: "Compiled from the same Fastc code")
+        }
+        div(class: "mt-6 grid gap-4 md:grid-cols-3") {
+            Metric(label: "HTTP qualification", value: "132 KiB", detail: "Separate static HTTP benchmark · not this deployment")
+            Metric(label: "Typed JSON decoding", value: "5.39×", detail: "Reported 178 ms to 33 ms · 20,000 orders")
+            Metric(label: "Release status", value: "Preview", detail: "Experimental language · synthetic data only")
         }
         div(class: "mt-6 grid gap-6 lg:grid-cols-2") {
             AccountsPanel(accounts)
