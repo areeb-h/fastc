@@ -5,6 +5,11 @@ on:
     tags: ['v*']
     paths: ['crates/**', 'runtime/**', 'std/**', 'Cargo*', 'scripts/release-footprint.py', 'scripts/install.sh', '.github/workflows/distribution.yml']
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Preview tag to publish (empty means build only)'
+        required: false
+        type: string
 permissions:
   contents: read
 jobs:
@@ -42,7 +47,7 @@ jobs:
           name: fastc-linux-x86_64
           path: dist/
   publish:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_tag != '')
     needs: linux
     runs-on: ubuntu-24.04
     permissions:
@@ -54,5 +59,9 @@ jobs:
           path: dist
       - env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" dist/*.tar.gz dist/*.sha256 dist/footprint.json --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --generate-notes
+          TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-preview\.[0-9]+$ ]]
+          cd dist
+          sha256sum -c fastc-linux-x86_64.tar.gz.sha256
+          gh release create "$TAG" *.tar.gz *.sha256 footprint.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --generate-notes
