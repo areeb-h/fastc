@@ -199,7 +199,8 @@ fn emit_task(f: &HFn, timer: usize, support: Option<&values::Support>) -> Option
                     }
                 }
             }
-            HStmtKind::Expr(HExpr { kind: HExprKind::Builtin(Builtin::Print, args), ty: Ty::Unit }) => {
+            HStmtKind::Expr(HExpr { kind: HExprKind::Builtin(Builtin::Print(dest), args), ty: Ty::Unit }) => {
+                let stream = match dest { fastc_check::hir::Out::Stdout => "stdout", fastc_check::hir::Out::Stderr => "stderr" };
                 if let Some(s) = support {
                     writeln!(out, "    {};", s.call(statement, &slot)?).ok()?;
                     continue;
@@ -208,12 +209,12 @@ fn emit_task(f: &HFn, timer: usize, support: Option<&values::Support>) -> Option
                 if let HExprKind::Local(id) = &arg.kind {
                     if arg.ty == Ty::Str && initialized.contains(id) && f.locals.get(*id)?.ty == Ty::Str {
                         let src = slot(*id);
-                        writeln!(out, "    fwrite({src}->ptr, 1, {src}->len, stdout); fputc('\\n', stdout);").ok()?;
+                        writeln!(out, "    fwrite({src}->ptr, 1, {src}->len, {stream}); fputc('\\n', {stream});").ok()?;
                         continue;
                     }
                 }
                 let value = integer(arg, &initialized, &slot)?;
-                writeln!(out, "    printf(\"%\" PRId64 \"\\n\", {value});").ok()?;
+                writeln!(out, "    fprintf({stream}, \"%\" PRId64 \"\\n\", {value});").ok()?;
             }
             HStmtKind::Raise(error) => {
                 let s = support?;
@@ -291,7 +292,7 @@ mod tests {
             body: HBlock { end_line: 4, stmts: vec![
                 HStmt { line: 1, kind: HStmtKind::Let { local: 0, value: HExpr { kind: HExprKind::Int(42), ty: Ty::Int } } },
                 HStmt { line: 2, kind: HStmtKind::Expr(HExpr { kind: HExprKind::Call(1, vec![HExpr { kind: HExprKind::Int(20), ty: Ty::Int }]), ty: Ty::Unit }) },
-                HStmt { line: 3, kind: HStmtKind::Expr(HExpr { kind: HExprKind::Builtin(Builtin::Print, vec![HExpr { kind: HExprKind::Local(0), ty: Ty::Int }]), ty: Ty::Unit }) },
+                HStmt { line: 3, kind: HStmtKind::Expr(HExpr { kind: HExprKind::Builtin(Builtin::Print(fastc_check::hir::Out::Stdout), vec![HExpr { kind: HExprKind::Local(0), ty: Ty::Int }]), ty: Ty::Unit }) },
             ] }, line: 1,
         }
     }

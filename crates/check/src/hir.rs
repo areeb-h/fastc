@@ -616,9 +616,17 @@ pub enum Cmp {
     Ge,
 }
 
+/// Where `print` (stdout, line-buffered) or `eprint` (stderr) writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Out {
+    Stdout,
+    Stderr,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Builtin {
-    Print,
+    /// One line: the arguments shown, separated by spaces.
+    Print(Out),
     ArrCount,
     SumInt,
     SumFloat,

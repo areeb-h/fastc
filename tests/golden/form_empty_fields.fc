@@ -1,0 +1,30 @@
+# A blank input sends an empty value. For a number, a bool or a sum type it
+# is a typed error (a 400), never a panic that ends the server; an
+# optional field takes it as `none` (trial on v0.2.1: `qty=` exited 101).
+import std.http.{post, handle, text, problem, Request, Response, Route, FormError}
+
+type Order(qty: int, note: str?, express: bool?, size: Size?)
+type Size = Small | Large
+type Db(n: int)
+
+fn order(db: Db, r: Request) -> Response fails FormError {
+    o: Order = r.form()?
+    text(200, "{o.qty} {o.note} {o.express} {o.size}")
+}
+
+fn routes() -> [Route[Db, FormError]] = [post("/orders", order)]
+
+fn send(body: str) {
+    r = Request(method: "POST", path: "/orders", query: "", headers: [("content-type", "application/x-www-form-urlencoded")], body: body.bytes())
+    res = handle(routes(), Db(n: 1), e => problem(400, "`{e.field}`: {e.message}"), r)
+    print(res.status, res.body.to_str() catch "")
+}
+
+fn main() {
+    send("qty=3")
+    send("qty=")
+    send("qty=x")
+    send("qty=-")
+    send("qty=3&note=&express=&size=")
+    send("qty=3&size=Large&express=on")
+}

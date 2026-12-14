@@ -325,10 +325,11 @@ fn list(s: str, at: int, depth: int) -> (Node, int) fails JsonError {
 }
 
 # The end of the number at `at`: `-`, digits without a leading zero, then
-# maybe a fraction and an exponent.
+# maybe a fraction and an exponent. Any text, the empty one included, gives
+# an end or an error: a form's value comes here unchecked.
 fn number(s: str, at: int) -> int fails JsonError {
     mut i = at
-    if s.byte_at(i).to(int) == 45 {
+    if i < s.byte_count() and s.byte_at(i).to(int) == 45 {
         i += 1
     }
     first = digits(s, i)
@@ -1014,7 +1015,7 @@ fn node_number(n: Node, what: str) -> str fails JsonError {
             if text != "" and end == text.byte_count() {
                 return text
             }
-            fail bad(n, "expected {what}, found `{text}`")
+            fail bad(n, "expected {what}, found {found(text)}")
         }
         _ => {}
     }
@@ -1047,7 +1048,7 @@ builtin fn node_bool(n: Node) -> bool fails JsonError {
             if text == "off" or text == "false" {
                 return false
             }
-            fail bad(n, "expected `on`, `off`, `true` or `false`, found `{text}`")
+            fail bad(n, "expected `on`, `off`, `true` or `false`, found {found(text)}")
         }
         Absent => {
             return false
@@ -1261,5 +1262,9 @@ builtin fn node_checked[T](value: T, reason: str?, n: Node) -> T fails JsonError
 }
 
 builtin fn node_variant[T: Decode](n: Node, name: str) -> T fails JsonError {
-    fail bad(n, "no variant `{name}`")
+    fail bad(n, if name == "" then "expected a variant's name, found an empty value" else "no variant `{name}`")
 }
+
+# A form value in an error: quoted, or said to be empty, as a blank input
+# sends it.
+fn found(text: str) -> str = if text == "" then "an empty value" else "`{text}`"

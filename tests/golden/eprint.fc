@@ -1,0 +1,18 @@
+# `eprint` writes a line to stderr, taking what `print` takes (ADR 0081).
+type Point(x: int, y: int)
+type Shape = Dot | Box(w: int)
+
+fn main() {
+    print("to stdout", 1)
+    eprint("to stderr", 2)
+    eprint(3)
+    eprint(2.5, true, "text")
+    eprint(Point(x: 1, y: -2), [1, 2], Box(w: 3), Dot)
+    name = "ada"
+    eprint("hello {name}")
+    m: {str: int} = {"a": 1}
+    eprint(m, (1, "x"))
+    o: int? = none
+    eprint(o)
+    print("done")
+}

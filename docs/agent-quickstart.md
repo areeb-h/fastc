@@ -21,6 +21,8 @@ Never interpret a failed check as permission to remove validation or change requ
 Bindings are inferred; use mut for reassignment. Comments start with #.
 Functions use fn, types use type, blocks use braces.
 Strings use double quotes. Arrays use [T], maps use {K: V}.
+`print(a, b)` writes its arguments, separated by spaces, as one line to stdout; each line is written when
+printed, also to a file or pipe. `eprint(…)` writes the line to stderr (experimental, ADR 0081).
 Strings and arrays slice by offset (experimental): `xs[a..b]`, `xs[a..]`, `xs[..b]`; bounds are never negative literals,
 and out of range panics. A slice is a value; one of 64 bytes or more shares its source and keeps all of it alive. `out.append(xs)` adds an array to a `mut` array; `push` adds one element; `xs.truncate(n)` keeps the first `n` (experimental, ADR 0075; a negative `n` panics).
 Use named or positional record constructors. Do not mix them.
@@ -552,7 +554,7 @@ from the entry file's folder. Definitions are private unless written `export fn`
 Reach exports through the last segment: `shapes.area(s)`, `x: shapes.Shape`, `shapes.Circle(r: 1.0)`.
 `import geo.shapes.{Shape, area}` binds names directly; importing a type brings its variants.
 Modules hold only fn and type definitions. Cycles, private names, conflicting imports and
-redefining print or panic are compile errors. The run-modules and check-modules commands are experimental.
+redefining print, eprint or panic are compile errors. The run-modules and check-modules commands are experimental.
 `import std.name` is reserved for standard library modules shipped inside the compiler; a project's own
 std folder can't be imported. Shipped (experimental): std.sqlite: `open(path) -> Db`, `exec(db, sql)`,
 `run(db, sql, [Value]) -> int` (rows changed), `query(db, sql, [Value]) -> [[Value]]`, `last_id(db)`;

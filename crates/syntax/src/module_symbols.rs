@@ -38,7 +38,7 @@ pub struct ResolveError {
 
 /// The functions every program has. No definition or import may take
 /// their names (ADR 0041).
-pub const BUILTIN_FUNCTIONS: [&str; 2] = ["print", "panic"];
+pub const BUILTIN_FUNCTIONS: [&str; 3] = ["print", "eprint", "panic"];
 
 pub fn resolve(graph: &LoadedGraph) -> Result<Vec<ModuleSymbols>, ResolveError> {
     let mut tables = Vec::with_capacity(graph.modules.len());

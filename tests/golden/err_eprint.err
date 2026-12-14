@@ -1,0 +1,5 @@
+error: `eprint` is a builtin, so it can't be redefined
+help: give yours another name, like `my_eprint`
+error: Card can't be shown
+help: Card is declared `without(Show)`: use the functions its module exports
+(no other errors)

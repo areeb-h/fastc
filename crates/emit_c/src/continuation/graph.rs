@@ -369,7 +369,7 @@ mod tests {
     #[test]
     fn join_rejects_a_value_initialized_on_only_one_incoming_edge() {
         let mut flat = values::tests::checked("fn main() { _flag = true\nx = \"value\"\nprint(x) }").fns.remove(0);
-        flat.body.stmts[2].kind = HStmtKind::Expr(HExpr { kind: HExprKind::Builtin(Builtin::Print, vec![local(1, Ty::Str)]), ty: Ty::Unit });
+        flat.body.stmts[2].kind = HStmtKind::Expr(HExpr { kind: HExprKind::Builtin(Builtin::Print(fastc_check::hir::Out::Stdout), vec![local(1, Ty::Str)]), ty: Ty::Unit });
         let graph = Graph { flat, nodes: vec![
             Op::Select { evaluation: 0, local: 0, yes: 1, no: 2 },
             Op::Eval(1), Op::Eval(2), Op::Done,

@@ -188,7 +188,7 @@
         },
         {
           "name": "support.function.fastc",
-          "match": "\\b(?:print|panic)\\b(?=\\s*\\()"
+          "match": "\\b(?:print|eprint|panic)\\b(?=\\s*\\()"
         },
         {
           "name": "variable.other.member.fastc",

@@ -251,6 +251,13 @@ int fflush(FILE *f) {
     return 0;
 }
 
+/* The host reads a run's output when the call returns, so there is no
+ * buffering mode to choose: every mode is accepted and changes nothing. */
+int setvbuf(FILE *f, char *buf, int mode, size_t size) {
+    (void)f; (void)buf; (void)size;
+    return mode == _IOFBF || mode == _IOLBF || mode == _IONBF ? 0 : -1;
+}
+
 /* --------------------------------------------- exact decimals of doubles */
 
 /* An unsigned big integer, least significant 32-bit limb first. 2^1024 and

@@ -88,7 +88,7 @@ impl Effects {
                 }
             }
             Builtin(b, _) => match b {
-                crate::hir::Builtin::Print => {
+                crate::hir::Builtin::Print(_) => {
                     self.may_output = true;
                     self.may_allocate = true;
                     self.may_fail = true;
@@ -457,7 +457,7 @@ pub fn execution_effects(program: &HProgram, seeds: &[ExecutionEffects]) -> Opti
                     HExprKind::Call(target, _) => { edges.insert(*target); }
                     HExprKind::CallParam(..) => { facts[i].merge(unknown); }
                     // C code may block, but it can't suspend a fastc task.
-                    HExprKind::ExternCall(..) | HExprKind::Builtin(Builtin::Print | Builtin::Panic, _) => {
+                    HExprKind::ExternCall(..) | HExprKind::Builtin(Builtin::Print(_) | Builtin::Panic, _) => {
                         facts[i].may_block = true;
                     }
                     _ => {}

@@ -1,0 +1,7 @@
+to stderr 2
+3
+2.5 true text
+Point(x: 1, y: -2) [1, 2] Box(w: 3) Dot
+hello ada
+{"a": 1} (1, "x")
+none

@@ -178,7 +178,7 @@ pub fn fold(f: &HFn, at: usize) -> Option<PeriodicPipeline> {
     let HExprKind::Int(k) = b.kind else { return None };
     if !(1..=65536).contains(&k) { return None; }
     let arg = match &consumer.kind {
-        HStmtKind::Expr(HExpr { kind: HExprKind::Builtin(Builtin::Print, args), .. }) => {
+        HStmtKind::Expr(HExpr { kind: HExprKind::Builtin(Builtin::Print(_), args), .. }) => {
             let [arg] = args.as_slice() else { return None; };
             arg
         }

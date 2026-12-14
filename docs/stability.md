@@ -82,6 +82,7 @@ requirements, none of which the entry has been audited against yet.
 | `mut_parameters` | Experimental | Preview checklist (ADR 0073) |
 | `match_block_values` | Experimental | Preview checklist (ADR 0075) |
 | `array_truncate` | Experimental | Preview checklist (ADR 0075) |
+| `stderr_print` | Experimental | Preview checklist (ADR 0081) |
 | `regions` | Experimental | Preview checklist (ADR 0067 O5) |
 | `owned_blocks` | Experimental | Preview checklist (ADR 0067 O6) |
 | `record_layouts` | Experimental | Preview checklist and a second target, AArch64, checked (ADR 0069) |

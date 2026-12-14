@@ -1,0 +1,6 @@
+200 3 none none none
+400 {"type":"about:blank","title":"`qty`: expected an integer, found an empty value","status":400}
+400 {"type":"about:blank","title":"`qty`: expected an integer, found `x`","status":400}
+400 {"type":"about:blank","title":"`qty`: expected an integer, found `-`","status":400}
+200 3 none none none
+200 3 none true Large

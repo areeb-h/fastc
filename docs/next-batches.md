@@ -1,6 +1,6 @@
 # Next batches (after the 2026-12-14 consolidation and 0.2.0)
 
-Status: B0 mostly done (0.6 open), B1 done on `claude/b1-diagnostics`, not yet merged. Source: zero-knowledge agent trials on v0.1.0-preview.1, reported
+Status: B0 mostly done (0.6 open), B1 merged to main, B2 done on `claude/b2-output`. Source: zero-knowledge agent trials on v0.1.0-preview.1, reported
 2026-12-14: a library-catalog web API, the same API served on a port,
 and a version on SQLite; and a third trial of that SQLite app on v0.2.0,
 reported the same day (its release-build crash is 0.5).
@@ -83,6 +83,19 @@ error, so a cascade can't return unnoticed.
 | # | Item | Done when |
 | --- | --- | --- |
 | 2.1 | `print` is block-buffered when stdout is a file, so a server's lines never appear. Line-buffer stdout or flush after each `print`, and add printing to stderr and/or `flush()`. | Runtime test with stdout redirected to a file while the program keeps running; benchmark of a print-heavy program before and after |
+| 2.2 | (Trial on v0.2.1.) `qty=` (an empty form value for a number) panics in `json.decode_form`, so `r.form()` ends a std.http server (exit 101). | Typed error at every field type, fuzzed; golden through `handle` |
+
+Done on `claude/b2-output`. 2.1 per ADR 0081: stdout line-buffered in
+every program (one `write` per line; 2,000,000 lines to a file 0.17 s to
+0.79 s, to a pipe 0.18 s to 2.35 s, as Java, Go and Rust pay), `eprint`
+for stderr, no `flush()` (nothing is ever waiting). `print_output.rs`
+reads the lines while the program is blocked on stdin, and fails without
+the change. 2.2: `number` in std/json.fc read a byte before checking one
+was there; it now takes any text. Each form field type was fed empty,
+sign-only, spaced, hex, NaN, overlong and non-ASCII values: no panic, each
+a typed error naming the field (`form_empty_fields` golden, which exits
+101 on the old decoder). Needs a v0.2.2 patch release: any client can stop
+a v0.2.0 or v0.2.1 server that reads a form with a number field.
 
 ## B3. Editor and install
 
@@ -128,6 +141,10 @@ after where speed is claimed.
 | 6.7 | Unicode case mapping for `upper()` and `lower()` | `"straße émile".upper()` gives `STRAßE éMILE` today (ASCII only) |
 | 6.8 | A message for stack overflow in release builds | 10 million nested calls end in a bare SIGSEGV; debug builds name the overflow |
 | 6.9 | `fastc symbols` over a whole project | Today it takes one file |
+| 6.10 | A command-line options module: `--port 9000` and `--port=9000`, typed values with defaults, unknown options refused, errors naming the option, generated `--help` | A trial wrote its own parser: `json.decode_form` over `args()` ignores unknown names and needs its own pairing loop |
+| 6.11 | A `json(check:)` refusal names no field (`field: ""`), so a form error can't say which input was wrong | The check names the field it refuses, or field-level checks |
+| 6.12 | A panic in one request handler ends the whole std.http server | Answer that request with a 500, log the panic, keep serving; design with ADR 0048 workers |
+| 6.13 | The help after "a `catch` handler is one expression" suggests `catch e => return report(e)`, which is refused in a function returning nothing | The suggestion checks where it is given |
 | 6.5 | Long string literals across lines (for SQL) | Must not weaken the rule that an expression doesn't continue onto the next line; self-host lexer |
 
 ## Order

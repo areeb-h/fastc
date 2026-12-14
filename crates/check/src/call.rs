@@ -67,10 +67,13 @@ impl Checker<'_> {
             let ty = cx.locals[f].ty.clone();
             return self.call_value(cx, HExpr { kind: HExprKind::Local(f), ty }, &format!("`{name}`"), args, span);
         }
-        if let Some(&idx) = self.extern_index.get(name) {
+        // A function named like a builtin is refused where it's declared;
+        // calls still mean the builtin, so nothing more follows from it.
+        let builtin = BUILTIN_FNS.contains(&name);
+        if let Some(&idx) = self.extern_index.get(name).filter(|_| !builtin) {
             return self.extern_call(cx, idx, args, span);
         }
-        if let Some(&idx) = self.fn_index.get(name) {
+        if let Some(&idx) = self.fn_index.get(name).filter(|_| !builtin) {
             if let Some(method) = self.route_method(idx) {
                 return self.route_call(cx, idx, method, name, &given, span);
             }
@@ -94,20 +97,22 @@ impl Checker<'_> {
             }
             return (HExprKind::Builtin(Builtin::Panic, vec![v]), Ty::Unit);
         }
-        if name == "print" {
+        if name == "print" || name == "eprint" {
             let mut hargs = Vec::new();
             for a in args {
                 let v = self.expr(cx, a, None);
                 self.printable(&v, a.span);
                 hargs.push(v);
             }
-            return (HExprKind::Builtin(Builtin::Print, hargs), Ty::Unit);
+            let out = if name == "print" { crate::hir::Out::Stdout } else { crate::hir::Out::Stderr };
+            return (HExprKind::Builtin(Builtin::Print(out), hargs), Ty::Unit);
         }
         for a in args {
             self.expr(cx, a, None);
         }
         let help = match name {
             "println" | "printf" | "puts" | "echo" | "log" | "console" | "printLn" => "use `print(…)`".to_string(),
+            "eprintln" | "eprintf" | "stderr" | "print_err" | "printErr" | "warn" => "use `eprint(…)`, which writes the line to stderr".to_string(),
             "len" | "length" | "size" | "count" => "it's a method: `xs.count()`".to_string(),
             "sum" | "abs" | "sqrt" | "push" | "pop" => format!("`{name}` is a method: `x.{name}()`"),
             "int" | "Int" | "parseInt" => "convert with `x.to_int()`".to_string(),

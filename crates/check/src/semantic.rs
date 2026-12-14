@@ -272,7 +272,7 @@ fn virtual_range(f: &HFn, at: usize) -> Option<VirtualRange> {
     let HStmtKind::Expr(HExpr { kind: HExprKind::Push(p, x), .. }) = &push.kind else { return None; };
     if p.local != *local || !p.path.is_empty() { return None; }
     let arg = match &consumer.kind {
-        HStmtKind::Expr(HExpr { kind: HExprKind::Builtin(Builtin::Print, args), .. }) => {
+        HStmtKind::Expr(HExpr { kind: HExprKind::Builtin(Builtin::Print(_), args), .. }) => {
             let [arg] = args.as_slice() else { return None; };
             arg
         }

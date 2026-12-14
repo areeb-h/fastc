@@ -47,7 +47,7 @@ impl Support {
         for stmt in &f.body.stmts {
             match &stmt.kind {
                 HStmtKind::Let { value, .. } | HStmtKind::Raise(value) => if !value_supported(program, f, value, &mut budget, 0) { return None; },
-                HStmtKind::Expr(HExpr { ty: Ty::Unit, kind: HExprKind::Builtin(Builtin::Print, args) }) => {
+                HStmtKind::Expr(HExpr { ty: Ty::Unit, kind: HExprKind::Builtin(Builtin::Print(_), args) }) => {
                     if !args.iter().all(|e| value_supported(program, f, e, &mut budget, 0)) { return None; }
                 }
                 HStmtKind::Expr(HExpr { ty: Ty::Unit, kind: HExprKind::Call(id, args) }) if *id == timer => {
@@ -78,7 +78,7 @@ impl Support {
             let (expr, print) = match &stmt.kind {
                 HStmtKind::Let { value: HExpr { kind: HExprKind::Local(_), .. }, .. } => continue,
                 HStmtKind::Let { value, .. } | HStmtKind::Raise(value) => (value, false),
-                HStmtKind::Expr(e @ HExpr { kind: HExprKind::Builtin(Builtin::Print, _), .. }) => (e, true),
+                HStmtKind::Expr(e @ HExpr { kind: HExprKind::Builtin(Builtin::Print(_), _), .. }) => (e, true),
                 HStmtKind::Expr(HExpr { kind: HExprKind::Call(_, args), .. }) => {
                     if matches!(args[0].kind, HExprKind::Int(_)) { continue; }
                     (&args[0], false)

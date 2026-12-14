@@ -137,7 +137,7 @@ impl Gen<'_> {
         let HStmtKind::Let { local, value } = &decl.kind else { unreachable!() };
         let HStmtKind::ForRange { end, .. } = &producer.kind else { unreachable!() };
         let arg = match &consumer.kind {
-            HStmtKind::Expr(HExpr { kind: HExprKind::Builtin(Builtin::Print, args), .. }) => &args[0],
+            HStmtKind::Expr(HExpr { kind: HExprKind::Builtin(Builtin::Print(_), args), .. }) => &args[0],
             HStmtKind::Return(Some(arg)) => arg,
             _ => unreachable!(),
         };
@@ -393,7 +393,7 @@ impl Gen<'_> {
         let mut stmt = consumer.clone();
         let value = HExpr { ty: Ty::Int, kind };
         match &mut stmt.kind {
-            HStmtKind::Expr(HExpr { kind: HExprKind::Builtin(Builtin::Print, args), .. }) => args[0] = value,
+            HStmtKind::Expr(HExpr { kind: HExprKind::Builtin(Builtin::Print(_), args), .. }) => args[0] = value,
             HStmtKind::Return(Some(arg)) => *arg = value,
             _ => unreachable!(),
         }

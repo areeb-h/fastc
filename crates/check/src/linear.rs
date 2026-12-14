@@ -430,7 +430,7 @@ impl Check<'_> {
             HExprKind::Builtin(Builtin::BlockCount | Builtin::BlockToArray | Builtin::ReadBytes(_), args) => {
                 for a in args { self.expr(a, st, line, Pos::Read); }
             }
-            HExprKind::Builtin(Builtin::Print, args) => {
+            HExprKind::Builtin(Builtin::Print(_), args) => {
                 for a in args { self.expr(a, st, line, Pos::Printed); }
             }
             HExprKind::Builtin(_, args) | HExprKind::Array(args) | HExprKind::Tuple(args)

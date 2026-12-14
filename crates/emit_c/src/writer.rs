@@ -118,7 +118,7 @@ pub(crate) fn fused_calls(prog: &HProgram) -> HashMap<usize, Writer> {
                             }
                         }
                     }
-                    HExprKind::Builtin(Builtin::Print, args) => args.iter().for_each(|a| note(a, &mut used)),
+                    HExprKind::Builtin(Builtin::Print(_), args) => args.iter().for_each(|a| note(a, &mut used)),
                     HExprKind::Push(_, x) => note(x, &mut used),
                     _ => {}
                 }

@@ -750,7 +750,7 @@ void   fc_buf_int(FcBuf *b, i64 v); /* `{v}` for an int, without a spec */
 void   fc_fmt(FcBuf *b, const FcType *t, const void *val, const FcSpec *spec);
 void   fc_fmt_repr(FcBuf *b, const FcType *t, const void *val); /* strings quoted */
 FcStr *fc_buf_finish(FcBuf *b);  /* consumes b */
-void   fc_buf_print(FcBuf *b);   /* writes b + newline to stdout, consumes b */
+void   fc_buf_print(FcBuf *b, FILE *out); /* writes b + newline as one write, consumes b */
 void   fc_buf_drop(FcBuf *b);
 
 /* ---------------------------------------------------------------- errors */

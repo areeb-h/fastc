@@ -4,6 +4,25 @@
 
 ### Fixed
 
+- A form with an empty value for a number, such as `qty=` from a blank
+  input, crashed the program: `json.decode_form`, and so std.http's
+  `r.form()`, panicked ("byte index 0 is out of range"), which ended a
+  server on the first such request (exit 101). It is now a typed error,
+  "expected an integer, found an empty value" (a 400 from `r.form()?`);
+  optional fields already took an empty value as `none`. Affects v0.2.0
+  and v0.2.1.
+- `print` to a file or pipe was buffered in blocks, so a server's lines
+  reached its log only after 4 KiB or at exit. stdout is now line-buffered
+  in every program (ADR 0081): each line is written when it is printed,
+  and lines from `print`, `eprint` and std.log keep their order in one
+  file. Printing millions of lines costs more: 2,000,000 lines to a file
+  took 0.17 s and now take 0.79 s, to a pipe 0.18 s and now 2.35 s.
+
+### Added
+
+- `eprint(…)` (experimental, ADR 0081): writes a line to stderr, taking
+  what `print` takes.
+
 - A `catch` handler that is a `match` whose arms all leave with `break` or
   `continue` (for example `catch e => match e { Busy(k) => { … continue }
   Gone(w) => { … break } }` inside a loop) was refused as giving no value.
@@ -27,6 +46,9 @@
   part out is a named step), but the help now shows the step with the
   program's own path: "name the part first, `method = r.method`, then write
   `{method}`", instead of a generic `id = value.id` and unrelated functions.
+- A call to `print`, `eprint` or `panic` means the builtin even where a
+  function of that name is (refused) declared, so the refusal is the only
+  error.
 - `fastc COMMAND --help` (or `-h`) prints that command's usage and exits 0
   for every command. Before, `check-buffer --help` and `lsp --help` waited on
   stdin, `run --help` looked for `--help.fc`, and `explain --help` exited 2.

@@ -1,0 +1,10 @@
+# `eprint` is a builtin like `print`: a function can't take its name, and
+# what it writes must be `Show` (ADR 0081).
+type Card(number: str) without(Show)
+
+fn eprint(x: int) {
+}
+
+fn main() {
+    eprint(Card(number: "4111"))
+}

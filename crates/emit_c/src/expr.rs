@@ -423,12 +423,13 @@ impl Gen<'_> {
     }
 
     pub(crate) fn builtin(&mut self, b: Builtin, args: &[HExpr], ty: &Ty) -> V {
-        if b == Builtin::Print {
+        if let Builtin::Print(out) = b {
+            let stream = match out { fastc_check::hir::Out::Stdout => "stdout", fastc_check::hir::Out::Stderr => "stderr" };
             // A single native int needs neither a type descriptor nor a heap
             // formatting buffer. Evaluate it once before writing any output.
             if args.len() == 1 && args[0].ty == Ty::Int {
                 let v = self.expr(&args[0]);
-                self.line(format!("printf(\"%lld\\n\", (long long)({}));", v.c));
+                self.line(format!("fprintf({stream}, \"%lld\\n\", (long long)({}));", v.c));
                 return V::plain("/* nothing */");
             }
             let buf = self.tmp();
@@ -441,7 +442,7 @@ impl Gen<'_> {
                 self.fmt_into(&buf, a, None, true);
             }
             self.unpend_buf(&buf);
-            self.line(format!("fc_buf_print(&{buf});"));
+            self.line(format!("fc_buf_print(&{buf}, {stream});"));
             return V::plain("/* nothing */");
         }
         if let Builtin::Text(op) = b {
@@ -522,7 +523,7 @@ impl Gen<'_> {
             Builtin::Ceil => format!("ceil({x})"),
             Builtin::Floor => format!("floor({x})"),
             Builtin::Round => format!("round({x})"),
-            Builtin::Print | Builtin::Enumerate | Builtin::Text(_) | Builtin::Map(_) | Builtin::Take | Builtin::ArrayRepeat
+            Builtin::Print(_) | Builtin::Enumerate | Builtin::Text(_) | Builtin::Map(_) | Builtin::Take | Builtin::ArrayRepeat
             | Builtin::ArraySlice | Builtin::ArraySliceFrom | Builtin::Copy | Builtin::ReadBytes(_) => unreachable!(),
         };
         V::plain(c)

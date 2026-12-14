@@ -59,7 +59,7 @@ fn expr(e: &HExpr, calls: &mut Vec<usize>) -> bool {
         Call(index, args) => { calls.push(*index); args.iter().all(|e| expr(e, calls)) },
         Builtin(b, args) => {
             let supported = match b {
-                fastc_check::hir::Builtin::Print => args.len() == 1 && args[0].ty == Ty::Int,
+                fastc_check::hir::Builtin::Print(_) => args.len() == 1 && args[0].ty == Ty::Int,
                 fastc_check::hir::Builtin::IntToFloat | fastc_check::hir::Builtin::FloatToInt |
                 fastc_check::hir::Builtin::IntAbs | fastc_check::hir::Builtin::FloatAbs |
                 fastc_check::hir::Builtin::Sqrt | fastc_check::hir::Builtin::Trunc |

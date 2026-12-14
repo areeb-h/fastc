@@ -87,9 +87,12 @@ FcStr *fc_buf_finish(FcBuf *b) {
     return s;
 }
 
-void fc_buf_print(FcBuf *b) {
-    if (b->len) fwrite(b->ptr, 1, b->len, stdout);
-    fputc('\n', stdout);
+/* One line, written whole: stdout is line-buffered (main sets it), and
+ * stderr unbuffered, so the newline goes in the buffer and the line is one
+ * write that another writer's line can't split. */
+void fc_buf_print(FcBuf *b, FILE *out) {
+    fc_buf_add(b, "\n", 1);
+    fwrite(b->ptr, 1, b->len, out);
     fc_buf_drop(b);
 }
 
