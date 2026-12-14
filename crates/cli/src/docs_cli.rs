@@ -43,6 +43,16 @@ pub fn run(args: &[String]) -> i32 {
         [flag, check, file] if flag == "--logs" && check == "--check-index" => return crate::docs_logs::run(file, true),
         _ => {}
     }
+    if let [name, flag] = args {
+        if flag == "--source" {
+            // The std module's source as shipped: what its exports do, read
+            // instead of guessed.
+            if let Some(source) = crate::std_docs::module_source(name) {
+                print!("{source}");
+                return 0;
+            }
+        }
+    }
     if matches!(args, [name, flag, detail] if name == "map" && flag == "--json" && detail == "--signatures") {
         println!("{}", map_signatures());
         return 0;

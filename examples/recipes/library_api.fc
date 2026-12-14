@@ -1,0 +1,116 @@
+# A small JSON API: books in SQLite behind a route table, served by worker
+# processes, with options from the command line and tests that call the
+# routes in process. `fastc test library_api.fc` runs the tests; a build
+# run as `./library_api --port 8080 --workers 4` serves until SIGTERM or
+# Ctrl-C. `workers` 0, the default, is one process per core. std has no
+# exit-status API yet, so a usage error prints to stderr and exits 0.
+import std.http.{get, post, handle, json, problem, serve, Request, Response, Route}
+import std.json.{decode}
+import std.sqlite.{Db, Value, open, exec, run, query, last_id}
+import std.process.{args, ArgError}
+import std.log
+
+type Book(id: int, title: str)
+type NewBook(title: str)
+type AppError = Missing(id: int) | Storage(message: str)
+type Options(port: int = 8080, db: str = "library.db", workers: int = 0)
+type Usage(message: str)
+
+fn open_db(path: str) -> Db fails AppError {
+    db = open(path) catch e => fail Storage("{e}")
+    exec(db, "CREATE TABLE IF NOT EXISTS books (id INTEGER PRIMARY KEY, title TEXT NOT NULL)") catch e => fail Storage("{e}")
+    db
+}
+
+fn book(row: [Value]) -> Book {
+    id = match row[0] {
+        Int(v) => v
+        _ => 0
+    }
+    title = match row[1] {
+        Text(v) => v
+        _ => ""
+    }
+    Book(id: id, title: title)
+}
+
+fn show(db: Db, id: int) -> Book fails AppError {
+    rows = query(db, "SELECT id, title FROM books WHERE id = ?", [Int(v: id)]) catch e => fail Storage("{e}")
+    if rows.count() == 0 {
+        fail Missing(id)
+    }
+    book(rows[0])
+}
+
+fn add(db: Db, input: NewBook) -> Response fails AppError {
+    run(db, "INSERT INTO books (title) VALUES (?)", [Text(v: input.title)]) catch e => fail Storage("{e}")
+    json(201, Book(id: last_id(db), title: input.title))
+}
+
+fn routes() -> [Route[Db, AppError]] = [get("/books/{id}", show), post("/books", add)]
+
+fn errors(e: AppError) -> Response = match e {
+    Missing(id) => problem(404, "no book {id}")
+    Storage(message) => {
+        log.error("storage failed: {message}", event: "app.storage")
+        problem(500, "storage failed")
+    }
+}
+
+fn parse(argv: [str]) -> Options fails Usage {
+    mut o = Options()
+    mut i = 0
+    while i < argv.count() {
+        if i + 1 >= argv.count() {
+            fail Usage("{argv[i]} needs a value")
+        }
+        value = argv[i + 1]
+        match argv[i] {
+            "--port" => { o = o with (port: value.to_int() catch fail Usage("--port takes a number")) }
+            "--db" => { o = o with (db: value) }
+            "--workers" => { o = o with (workers: value.to_int() catch fail Usage("--workers takes a number")) }
+            _ => fail Usage("unknown option {argv[i]}")
+        }
+        i += 2
+    }
+    o
+}
+
+fn main() fails ArgError {
+    o = parse(args()?) catch e {
+        eprint("usage: library_api [--port N] [--db PATH] [--workers N]: {e.message}")
+        return
+    }
+    log.info("serving on port {o.port}", event: "app.start")
+    serve(routes: routes(), state: () => open_db(o.db)?, errors: errors, port: o.port, workers: o.workers) catch e => panic("serve: {e}")
+}
+
+# One request through the route table, in process: no socket, no server.
+fn call(db: Db, method: str, path: str, body: str = "") -> Response {
+    headers: [(str, str)] = if body == "" then [] else [("content-type", "application/json")]
+    handle(routes(), db, errors, Request(method: method, path: path, query: "", headers: headers, body: body.bytes()))
+}
+
+fn fresh() -> Db = open_db(":memory:") catch panic("no database")
+
+test "a book added can be read back" {
+    db = fresh()
+    added = call(db, "POST", "/books", body: """{"title": "Emma"}""")
+    assert added.status == 201
+    made: Book = decode(added.body.to_str()?)?
+    got: Book = decode(call(db, "GET", "/books/{made.id}").body.to_str()?)?
+    assert got == Book(id: made.id, title: "Emma")
+}
+
+test "an unknown book is 404 and a bad body 400" {
+    db = fresh()
+    assert call(db, "GET", "/books/9").status == 404
+    assert call(db, "POST", "/books", body: """{"name": "Emma"}""").status == 400
+}
+
+test "options have defaults and refuse unknown flags" {
+    assert parse([])? == Options()
+    assert parse(["--port", "9000", "--workers", "4"])? == Options(port: 9000, workers: 4)
+    bad = parse(["--verbose", "1"]) catch Options(port: -1)
+    assert bad.port == -1
+}

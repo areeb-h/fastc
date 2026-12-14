@@ -39,6 +39,12 @@ const STD_SHIMS: &[(&str, &str)] = &[
     ("sqlite", include_str!("../../../std/sqlite.c")),
 ];
 
+/// The C shim of the std module `name` (the part after `std.`), if it
+/// has one.
+pub fn std_shim_named(name: &str) -> Option<&'static str> {
+    STD_SHIMS.iter().find(|(n, _)| *n == name).map(|(_, c)| *c)
+}
+
 /// The C shim of the std module at `path`, if it has one.
 pub fn std_shim(path: &Path) -> Option<&'static str> {
     if !is_std(path) {

@@ -18,6 +18,9 @@ const RECIPES: &[(&str, &str)] = &[
     ("risk_rules", include_str!("../../../examples/recipes/risk_rules.fc")),
     ("inventory", include_str!("../../../examples/recipes/inventory.fc")),
     ("byte_scanner", include_str!("../../../examples/recipes/byte_scanner.fc")),
+    ("route_tests", include_str!("../../../examples/recipes/route_tests.fc")),
+    ("cli_options", include_str!("../../../examples/recipes/cli_options.fc")),
+    ("library_api", include_str!("../../../examples/recipes/library_api.fc")),
     ("expense_report", include_str!("../../../examples/applications/expense_report.fc")),
     ("pipelines", include_str!("../../../examples/collections/pipelines.fc")),
 ];
@@ -25,8 +28,11 @@ const RECIPES: &[(&str, &str)] = &[
 const AGENT_GUIDE: &str = include_str!("../../../docs/agent-quickstart.md");
 
 const TOPICS: &[(&str, &str)] = &[
+    ("start", "Start here"),
     ("workflow", "Workflow"),
     ("syntax", "Syntax examples"),
+    ("tests", "Tests (experimental)"),
+    ("logging", "Output and logging (experimental)"),
     ("mistakes", "Common mistakes"),
     ("boundaries", "Boundaries"),
     ("examples", "Offline examples"),
@@ -35,6 +41,8 @@ const TOPICS: &[(&str, &str)] = &[
     ("apis", "Built-in API discovery (experimental)"),
     ("errors", "SC1 typed failure and named constructor shorthand"),
     ("offline", "Offline agent workflow"),
+    ("views", "Experimental: declarative views"),
+    ("editor", "Editor and resource analysis (experimental)"),
 ];
 
 fn agent_topic(name: &str) -> Option<&'static str> {
@@ -132,7 +140,9 @@ pub(super) fn cmd_agent(args: &[String]) -> i32 {
                 ("recipes".into(), Json::Array(RECIPES.iter().map(|(name, source)| Json::Object(BTreeMap::from([
                     ("name".into(), Json::String((*name).into())),
                     ("source_bytes".into(), Json::Number(source.len().to_string())),
-                    ("validation".into(), Json::String("requires_local_validation".into())),
+                    // crates/cli/tests/embedded_examples.rs checks, runs and
+                    // tests every recipe against this compiler.
+                    ("validation".into(), Json::String("checked_run_tested".into())),
                 ]))).collect())),
             ]));
             match encode(&value, 262144, 16384) {
@@ -229,6 +239,17 @@ fn embedded_recipes_parse() {
         assert!(diagnostics.is_empty(), "recipe {name}: {diagnostics:?}");
     }
     assert_eq!(cmd_agent(&["recipe".into(), "../secret".into()]), 2);
+}
+
+#[test]
+fn the_guide_starts_with_its_task_router() {
+    // Later sections must not bury the discovery checklist.
+    assert_eq!(AGENT_GUIDE.split("\n## ").nth(1).and_then(|s| s.lines().next()), Some("Start here"));
+    assert_eq!(TOPICS[0].0, "start");
+    for name in ["route_tests", "cli_options", "library_api"] {
+        assert!(agent_topic("start").unwrap().contains(name), "the router names recipe {name}");
+        assert!(RECIPES.iter().any(|(id, _)| *id == name), "recipe {name} is embedded");
+    }
 }
 
 #[test]

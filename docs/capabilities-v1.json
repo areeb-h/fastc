@@ -94,7 +94,7 @@
         "--signatures (optional)"
       ],
       "status": "experimental",
-      "scope": "builtin method names and partial checker-backed signatures; `--openapi [version] file` and `--logs [--check-index] file` (ADR 0063) from checking a program, without running it"
+      "scope": "builtin method names and partial checker-backed signatures; a std module's exports, overloads included; `std.MODULE --source` prints the module's shipped Fastc source and C shim; `--openapi [version] file` and `--logs [--check-index] file` (ADR 0063) from checking a program, without running it"
     },
     "new": {
       "args": [
@@ -212,6 +212,7 @@
     "match_block_values": "experimental",
     "array_truncate": "experimental",
     "stderr_print": "experimental",
+    "raw_strings": "experimental",
     "byte_literals": "experimental",
     "catch_blocks": "experimental",
     "match_arm_jumps": "experimental",
