@@ -123,6 +123,10 @@ that name it.
 - Package tooling: typed API discovery, examples, LSP/agent metadata, protocol
   schemas, migration notes and negative fixtures in the same batch under the
   language change contract. Experimental/Preview/Stable per ADR 0065.
+- Promotion: [ADR 0070](adr/0070-preview-and-the-road-to-stable.md)
+  (proposed 2026-12-14) audits all 59 experimental items. None meets
+  Preview today; 23 go after shared fixes, the rest wait on named
+  blockers. Stable needs release 0.1.0 and an aarch64 target.
 - Compare messaging against NATS Core and JetStream separately, streaming
   against Kafka, workflows against Temporal, cache against Redis/Valkey and
   storage against appropriate embedded engines. Match payload, fan-out,

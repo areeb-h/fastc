@@ -1,0 +1,284 @@
+# ADR 0070: Preview, item by item, and the road to Stable
+
+- **Status:** Proposed 2026-12-14.
+- **Date:** 2026-12-14
+- **Builds on:** ADR 0065 (the three levels, promotion), ADR 0043
+  section 6 (std modules experimental until the first release), and
+  the ADR of each item named below.
+
+## Context
+
+59 items are below Preview: 32 language features, 18 commands and 9 std
+modules (`docs/capabilities-v1.json`). The request is to move them to
+Stable. ADR 0065 decides what that takes:
+
+- **Stable** needs a release (a tagged version with its `CHANGELOG.md`
+  section). It also needs qualification on Linux x86_64 with GCC and
+  Clang, plus one more target for anything with C in std or the
+  runtime, and recorded, matched measurements for every performance
+  claim. There has been no release, and there is no second target.
+  **Nothing can be Stable today,** and until the first release
+  Preview is the highest level (ADR 0065 section 4).
+- **Preview** needs:
+  - the ADR's exit checks met, or each unmet one replaced by a revision
+    saying why;
+  - semantics written down, with evaluation order, failure behaviour
+    and resource effects;
+  - positive, negative and boundary fixtures named by path in the
+    feature matrix, and a formatter test for any syntax;
+  - a full gate from a clean checkout, recorded;
+  - no document contradicting the item's level.
+
+Each of the 59 items was audited against Preview on 2026-12-14, at
+`6bf8bbb`. The audit read each ADR's exit checks, the spec, the feature
+matrix, the fixtures and the docs, and ran the compiler on probes.
+**None meets Preview as it stands.** About half fail only on checks
+that every item fails; the rest each need a measurement, an
+implementation or a decision. The gaps shared by many items:
+
+1. **The feature matrix names fixtures by stem** (`err_region`,
+   `blocks`, "runtime test_regions"), not by path. It has no positive,
+   negative or boundary split, and it has no row for `borrow_parameters`
+   or for most commands.
+2. **Formatter tests exist for four constructs** (positional calls,
+   type arguments with `|`, `json(…)` clauses, `sealed opaque`). The
+   gate's `fmt --check` over the goldens only shows that formatted files
+   stay formatted.
+3. **The language spec states no general evaluation order.** It is 21
+   lines. Line 12 says positional construction was "observed working",
+   and line 18 contradicts ADR 0008 on storing function values.
+4. **Some ADRs have no exit checks at all.**
+   - ADR 0062 (sealed, opaque, `without`, `literal`, `builtin`, the API
+     model) has none.
+   - ADR 0063 has none for `without(Log, Show)`.
+   - ADR 0058 has one list for five features, so a gap in explicit type
+     arguments blocks `shared_function_names` too.
+   - Eight commands have no ADR: `symbols`, `docs`, `explain-c`,
+     `export-classifier`, `check-buffer`, `lsp`, `capabilities` and
+     `version`.
+5. **ADR 0043 section 6** labels every std module experimental "until
+   the first release", whatever its evidence.
+6. **Three JSON formats are written down only in code:**
+   `fastc.symbols.v1`, `fastc.docs.v1` and `fastc.layout.v1`. ADR 0065's
+   compatibility promise has nothing to bind to.
+7. **Stale or wrong documents:**
+   - `docs/roadmap.md` (the S0–S9 row: "the rest not: … borrowing,
+     layouts, … regions, … linear owned blocks").
+   - ADR 0065 lines 110 and 202: `check-modules` has no JSON output.
+   - `docs/stability.md` line 47: "O4 and later", though O1–O6 are
+     done.
+   - `docs/engineering-roadmap.md` line 21.
+   - `docs/agent-quickstart.md` lines 110 and 116 (repeated in
+     `fastc agent`): type parameters "must appear in a parameter", and
+     "not yet: interfaces you declare".
+   - `docs/language/http-application.md` lines 3–9 and 41.
+   - ADR 0052 lines 175–178: "no fastc program can cause" a leak, but
+     `extern_blocks.rs` makes one.
+   - README's `fastc test` section: claims a test fails on a leak or an
+     ASan report, with no test behind it.
+   - ADR 0055 lines 159–161.
+   - ADR 0058 lines 264–265: `Data` listed as "not yet".
+   - ADR 0062 line 226.
+   - `docs/design.md` line 473.
+   - `docs/agent-native-semantic-engine.md` line 93.
+   - `examples/applications/todo_server.fc` line 6.
+
+## Decision
+
+### 1. No item becomes Stable in this ADR
+
+Stable comes with the first release and a second target (section 6),
+item by item, each with its own batch. This ADR takes items to
+Preview, the highest level before a release.
+
+### 2. The shared work, first and in one batch
+
+Every promotion below depends on this.
+
+- **The feature matrix** gets Positive, Negative and Boundary columns
+  holding repository paths (`tests/golden/region.fc`,
+  `crates/cli/tests/regions.rs`, `runtime/tests/test_main.c`
+  `test_regions`). Every item audited gets a row, commands included.
+- **Formatter tests:** one `format(src) == expected` unit test for each
+  construct with syntax:
+  - function types, with and without `fails`;
+  - generic declarations with constraints, and `interface`;
+  - `without(…)`, `literal`, `builtin`, `layout(…)`;
+  - `visible:` and `writable:`;
+  - `borrow`, `region`;
+  - `test` and `assert`;
+  - defaults, named arguments, `with`, positional patterns;
+  - slices.
+
+  Each test is written by hand.
+- **An evaluation-order rule in the language spec,** with a golden,
+  `evaluation_order.fc`, that checks it in debug and release builds.
+  It covers arguments, named and positional fields, spreads, `with`,
+  binary operands, the bounds of slices, and a guard before its
+  handler. The rule proposed is left to right as written; the audit
+  confirmed it only for construction. Where the golden disagrees, the spec gets the exception
+  written down, not a changed compiler.
+- **ADR revisions, made here:**
+  - **ADR 0043 section 6:** a std module's level is its entry in
+    `capabilities-v1.json`, promoted like any item. What happens at the
+    first release (names frozen, deprecation) is unchanged.
+  - **ADR 0062:** exit checks for each slice, written from its
+    decisions (the section 1 table of refusals, and so on), and recorded
+    as met or not.
+  - **ADR 0058:** its exit list divided by feature. Explicit type
+    arguments and the 200-instantiation compile-time measurement stay
+    with `generic_functions` and `generic_types`.
+  - **ADR 0063:** exit checks for `without(Log, Show)`.
+  - **Section 4 below** owns the commands that have no ADR.
+- **The formats** `fastc.symbols.v1`, `fastc.docs.v1` and
+  `fastc.layout.v1` get a page, `docs/formats.md`, with each key, its
+  type and what it means. They also get entries under `formats` in
+  `capabilities-v1.json`.
+- **The stale documents listed above** are corrected, and
+  `docs/stability.md`'s "none audited yet" becomes a pointer to this ADR.
+
+### 3. Batch 1: to Preview after small fixes
+
+Each row is what remains once section 2 is done. An item goes to
+Preview only with everything it depends on: a Preview item never
+relies on an experimental one.
+
+| Item | What remains |
+|---|---|
+| `positional_records` | It has no ADR of its own: a revision of ADR 0055 accepts it, with its exit checks (arity, no mixing named and positional fields, declaration order, defaults). An error golden pins the three messages that `positional_records.rs` checks only by exit status. A boundary golden covers a variant with no fields and defaults. The spec sentence is replaced. |
+| `borrow_parameters` | The exit check "an invalidating function-value call": a fixture, or a deviation saying that defunctionalization makes the call direct, as O5 says. `borrow` used as a local name. |
+| `regions` | A golden that grows a region past one chunk, and one request of more than a quarter of a chunk. |
+| `owned_blocks` (with `borrow_parameters`) | A panic golden for `memory.alloc(byte, -1)`. `std.memory`'s `size` stays experimental (ADR 0069), labelled as such in the module. |
+| `array_slices` | Panic goldens for a start past the end on `[int]`, `[byte]`, `[str]` and an array of records. The exit check "`bench/http` no slower" was measured within WSL2's noise, which supports no claim: it is replaced by RI0 counts, deterministic, for the request path that uses slices. |
+| `string_views` | The negative fixtures named (`panic_slice_range`, `panic_slice_char`). |
+| `tests_and_assert` and the `test` command | Runner tests in which an `extern` block leaks, and in which one writes out of bounds, each failing under the sanitizers. Then ADR 0052's unmet exit check is met, and README's claim holds. |
+| `defaults_and_named_arguments`, `record_with`, `positional_patterns`, `methods_from_type_module` | Goldens for: defaults evaluated per call; a default using a parameter, refused; `with` in a `match` arm; positional patterns in `for` and in `(a, b) =`; a method found twice, refused. ADR 0055's joint check, `todo_server.fc` using all five, is met by changing the example. |
+| `shared_function_names`, `error_set_parameters` | Their checks, once ADR 0058's list is divided. The empty error set stays unsupported, recorded as a deviation. |
+| `sealed_and_opaque`, `without_constraints`, `literal_types` | ADR 0062's and 0063's new exit checks. `with` on an opaque type that isn't sealed. Separate `.err` lines for positional and spread refusals. A literal that is empty or has escaped braces. |
+| `std_builtin_declarations`, `static_api_model` | ADR 0062's checks. `builtin` as an ordinary name named in the matrix. An API-model golden for the root route and for a table with no routes. |
+| `version` | Extra arguments refused with exit 2, where today they are ignored with exit 0. The output written down (`fastc X.Y.Z`, `--version`, `-V`), and a test. |
+| `capabilities` | Its contract is that the output equals `docs/capabilities-v1.json`, checked by `check-status.py` and the editor tests; named in the matrix. |
+| `check-buffer` | Its contract written down (section 4) from `editor_cli.rs`: input on stdin, at most 8 MiB, UTF-8, no `main` needed, its error codes, exits 0 to 3. |
+| `std.net` | After the ADR 0043 revision: exit checks for ADR 0044 recorded as met. Panic goldens for `read` with `max` below 1 and `wait` with a timeout below -1. `std_net.fc` named. |
+
+That is 23 items. Each promotion changes `capabilities-v1.json`,
+`docs/stability.md` and the matrix row in the same batch (ADR 0065
+section 5). Each is backed by the clean-checkout gate recorded in
+`docs/roadmap.md` at or after the item's last change.
+
+### 4. The commands without an ADR
+
+Their contracts are recorded here, so they have exit checks:
+
+- **`version`, `capabilities` and `check-buffer`:** as in batch 1.
+- **`symbols`** (`fastc.symbols.v1`): standalone files. Promotion
+  waits for module support (decided with the module contract,
+  section 5) and for its two error codes to be tested.
+- **`docs`** (`fastc.docs.v1`): promotion waits for signatures of every
+  receiver, which `--signatures` covers only partly. `--openapi` and
+  `--logs` wait for their features.
+- **`explain`:** `explain resources` rests on ADR 0067, all of which is
+  implemented. `explain layout` rests on ADR 0069. The command is one
+  entry, so it waits for both. The blocker in `docs/stability.md` is
+  corrected to say so.
+- **`explain-c`, `export-classifier` and `lsp`** stay experimental with
+  no promotion planned. `explain-c` prints generated C, which no level
+  covers (ADR 0065 section 4). `lsp` is a protocol foundation, not a
+  server.
+
+### 5. Batch 2: each needs a measurement, an implementation or a decision
+
+These stay experimental. Each starts when its blocker is resolved,
+with its own revision.
+
+| Items | Blocker |
+|---|---|
+| `function_values`, then `failing_function_values` | ADR 0008's exit check: a router of 20 handlers and a kernel calling a stored function, each within 1.2× of direct calls, measured under GCC and Clang on a named machine. The informal 1.28× doesn't meet it. |
+| `generic_functions`, `generic_types`, `interfaces` | Explicit type arguments (`id[int](3)` is refused today). The 200-instantiation compile-time measurement. For `interfaces`, a golden for two providers. |
+| `routes`, `views`, `guards`, `field_rules`, `std.http`, `std.json`, `std.auth`, `std.crypto`, `std.secret` | `std.http` and `std.json` are being changed on another branch. ADR 0057's sized path parameters, fuzzing through a table, and the `bench/http` comparison. ADR 0060's OpenAPI validated against the 3.1 schema. The independent review of `std.crypto` (ADR 0061). These promote together with their modules, so no feature is Preview inside an experimental module. |
+| `checked_logging`, `std.log` | ADR 0063's access-log cost target, within 5%, measured on a controlled machine. Three WSL2 runs gave 5.6%, 8.9% and 5.1%, and the gate's stage is often inconclusive. Records written as JSON objects. |
+| `record_layouts`, `byte_order`, `std.memory` (with `size`) | ADR 0069's read benchmark (4.0× against 2×), which needs ADR 0064's work on checked sums or a revision comparing with C that also checks for overflow. A second target, which these require for Preview by their own ADR. A golden for `layout` written twice, and a formatter test. |
+| `local_modules` and the four module commands | The module contract audit, which has no defined scope. It needs its own ADR: a module section in the spec, negative fixtures named, and JSON output for `check-modules` or ADR 0065's claim removed. |
+| `packages`, `new`, `add`, `sync`, `verify` | A decision on ADR 0053, still Proposed, which would change `fastc.lock`. |
+| `std.sqlite` | It takes `Sql`, a `literal` type (batch 1). ADR 0045 needs exit checks. |
+
+### 6. The road to Stable
+
+1. **A second target: Linux aarch64,** built with a cross GCC and run
+   under `qemu-aarch64` user emulation.
+   - The machine already has qemu and its binfmt registration. It has
+     no aarch64 C library or cross compiler. Installing the packages
+     `gcc-aarch64-linux-gnu` and `libc6-dev-arm64-cross` needs root;
+     alternatively the packages can be downloaded and unpacked under
+     `target/tools/` without it.
+   - A gate stage builds the runtime and its tests, the goldens and the
+     std C for aarch64, and runs them under qemu. ADR 0069's static
+     assertions and byte-order goldens are the first real test of the
+     claim that every target is little-endian with C's alignment.
+   - Emulated runs support no performance claim. Performance claims
+     stay x86_64-only until a native aarch64 machine is available.
+2. **Release 0.1.0:**
+   - a tag, and a `CHANGELOG.md` section listing every Preview item,
+     with migration notes for what changed;
+   - `.github/workflows/distribution.yml` already builds the Linux
+     x86_64 binary and publishes it as a GitHub prerelease. That
+     happens for a `v*` tag, or when it is started by hand on `main`
+     with a tag of the form `vX.Y.Z-preview.N`. Preview tags
+     (`v0.1.0-preview.1`) can ship the Preview items as they land.
+     They are prereleases, not the release ADR 0065 means: only the
+     final `v0.1.0`, with its `CHANGELOG.md` section, makes Stable
+     possible. Every tag is a public act, and its timing is the owner's
+     decision. An aarch64 binary joins the workflow once section 6.1's
+     stage passes;
+   - ADR 0043 section 6's freeze applies to the std names that are
+     Preview at that release.
+3. **Stable, item by item.** After the release, a Preview item that
+   passes on both targets, with its measurements recorded on a named
+   machine, is proposed for Stable in its own batch.
+
+### 7. Also in this batch: widening conversions
+
+`.to()` from an integer type to one that holds every value of it (`u32`
+to `int`, `i8` to `i16`, `byte` to `u64`) is now a plain C conversion,
+because it can't fail. The checked call is still used for every
+conversion that can fail.
+
+- It changes no behaviour. The golden `widening.fc` converts each
+  type's extremes through each wider type, in debug and release.
+- It has **no measured effect** on ADR 0069's read benchmark: 1.300
+  billion instructions and about 201 million cycles both before and
+  after. GCC had already removed the check by proving it couldn't fail.
+  It is recorded in the semantic optimization ledger as a
+  simplification of the generated C.
+
+## Exit checks
+
+- Section 2's shared work is done.
+- Each batch-1 item meets ADR 0065's Preview checklist, with its paths
+  in the matrix. A clean-checkout gate is recorded in `docs/roadmap.md`
+  at or after its last change. `scripts/check-status.py` agrees.
+- No Preview item depends on an experimental one: each item's
+  dependencies are listed in its matrix row.
+- A repository-wide search finds no document claiming a level other
+  than the item's.
+
+## Consequences
+
+- 23 items go to Preview: their behaviour changes only through an
+  ADR revision, with migration notes.
+- Batch 2 is a list of measured or decided blockers, each with an owner
+  ADR, not a list of "pending" notes.
+- Stable remains a release decision, and the release is the owner's to
+  make.
+
+## Rejected alternatives
+
+- **Marking everything Stable now:** ADR 0065 forbids it. Without a
+  release and a second target, "Stable" would promise compatibility
+  across releases that don't exist, on a target never tested.
+- **Promoting everything to Preview with its gaps listed:** Preview
+  means the semantics are settled and checked. An item whose exit
+  check was missed, or never written, isn't settled.
+- **Promoting language features ahead of their std modules** (routes
+  before `std.http`): such a feature could still change in any commit
+  through its module.

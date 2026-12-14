@@ -410,6 +410,7 @@ impl Gen<'_> {
             Builtin::SumFloat => format!("fc_arr_sum_float({x})"),
             Builtin::IntToFloat => format!("((double)({x}))"),
             Builtin::IntTo if args[0].ty == *ty => x,
+            Builtin::IntTo if widens(&args[0].ty, ty) => format!("(({})({x}))", self.ctype(ty)),
             Builtin::IntTo => {
                 let to = match ty {
                     Ty::Fixed(f) => f.name(),
@@ -435,5 +436,26 @@ impl Gen<'_> {
             | Builtin::ArraySlice | Builtin::ArraySliceFrom | Builtin::Copy | Builtin::ReadBytes(_) => unreachable!(),
         };
         V::plain(c)
+    }
+}
+
+/// The smallest and largest values of an integer type.
+fn int_range(ty: &Ty) -> Option<(i128, i128)> {
+    match ty {
+        Ty::Int => Some((i64::MIN.into(), i64::MAX.into())),
+        Ty::Fixed(f) => {
+            let bits = f.bits();
+            Some(if f.signed() { (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1) } else { (0, (1i128 << bits) - 1) })
+        }
+        _ => None,
+    }
+}
+
+/// Does every value of `from` fit in `to`? Then `.to()` can't fail,
+/// and is a plain C conversion.
+fn widens(from: &Ty, to: &Ty) -> bool {
+    match (int_range(from), int_range(to)) {
+        (Some((lo, hi)), Some((min, max))) => min <= lo && hi <= max,
+        _ => false,
     }
 }

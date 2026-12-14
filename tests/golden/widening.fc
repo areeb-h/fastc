@@ -1,0 +1,21 @@
+# A conversion every value of the source fits is a plain C conversion:
+# each type's extremes, through each wider type. Narrowing conversions
+# are still checked (panic_fixed_to).
+fn main() {
+    lo8: i8 = -128
+    hi8: i8 = 127
+    print(lo8.to(i16), lo8.to(i32), lo8.to(int), hi8.to(i16), hi8.to(i32), hi8.to(int))
+    b: byte = 255
+    print(b.to(i16), b.to(u16), b.to(i32), b.to(u32), b.to(int), b.to(u64))
+    lo16: i16 = -32768
+    hi16: i16 = 32767
+    print(lo16.to(i32), lo16.to(int), hi16.to(i32), hi16.to(int))
+    u16max: u16 = 65535
+    print(u16max.to(i32), u16max.to(u32), u16max.to(int), u16max.to(u64))
+    lo32: i32 = -2147483648
+    hi32: i32 = 2147483647
+    print(lo32.to(int), hi32.to(int))
+    u32max: u32 = 4294967295
+    print(u32max.to(int), u32max.to(u64))
+    print(hi8.to(byte), u16max.to(u16), 3.to(int))
+}
