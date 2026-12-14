@@ -2312,8 +2312,9 @@ says, has no count, and every misuse is refused when compiling.
      `byte`, `float` or `bool`. Blocks of strings, arrays, records or
      handles wait for a rule about what freeing a block frees.
    - `memory.alloc(T, n) -> Block[T]`. The type is an argument, as in
-     `x.to(i32)`, because explicit type arguments (ADR 0058) aren't
-     implemented. The memory is zeroed. `n` must not be negative, which
+     `x.to(i32)`, because explicit type arguments (ADR 0058) weren't
+     implemented then (they are since ADR 0083 DB2, for generic
+     functions; `memory.alloc` keeps this form). The memory is zeroed. `n` must not be negative, which
      is checked like any length. Exhausting memory is fatal, as
      everywhere else (the resource exhaustion contract). A failing
      `alloc` waits for limits.

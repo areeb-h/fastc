@@ -85,7 +85,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
     let declarations: Vec<_> = graph.modules.iter().enumerate()
         .flat_map(|(m, source)| source.program.fns.iter().map(move |f| (m, f))).collect();
     let mut c = Checker {
-        files: &files, diagnostic_files: Vec::new(), current_module: 0,
+        files: &files, diagnostic_files: Vec::new(), current_module: 0, rows_for: false,
         sigs: Vec::new(), fn_names: declarations.iter().map(|(_, f)| f.name.clone()).collect(),
         grew: false, fn_index: HashMap::new(), modules: HashMap::new(),
         externs: Vec::new(), extern_index: HashMap::new(), handles: Vec::new(), links: Vec::new(), type_ids: HashMap::new(),

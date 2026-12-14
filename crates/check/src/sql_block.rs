@@ -178,7 +178,7 @@ impl Checker<'_> {
     /// fields are each a column's type, or one such type (ADR 0083
     /// section 6). Reported at the call otherwise.
     pub(crate) fn check_row_type(&mut self, idx: usize, binding: &[Option<Ty>], span: Span) {
-        if ![Known::SqlOne, Known::SqlMaybe, Known::SqlAll].iter().any(|&k| self.is_known(idx, k)) {
+        if ![Known::SqlOne, Known::SqlMaybe, Known::SqlAll, Known::SqlRows].iter().any(|&k| self.is_known(idx, k)) {
             return;
         }
         let Some(Some(t)) = binding.first() else { return };

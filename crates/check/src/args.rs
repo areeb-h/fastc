@@ -52,6 +52,10 @@ impl Checker<'_> {
                 return checked;
             }
         }
+        if self.is_known(idx, Known::SqlRows) && !std::mem::take(&mut self.rows_for) {
+            self.err(span, "`rows` is only the iterable of a `for`",
+                "write `for x in db.rows[Row](sql { … })? { … }`, or read every row at once with `all`");
+        }
         self.check_http_literals(idx, given, span);
         let params = self.sigs[idx].params.clone();
         let generics = self.sigs[idx].generics.clone();

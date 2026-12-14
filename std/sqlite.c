@@ -67,6 +67,7 @@ typedef struct {
 typedef struct FcSqlCache {
     sqlite3 *db;
     uint64_t clock;
+    int cursors; /* `rows` loops reading this connection now */
     FcSqlEntry entries[FASTC_SQLITE_CACHE];
     struct FcSqlCache *next;
 } FcSqlCache;
@@ -191,8 +192,9 @@ static inline __attribute__((unused)) void fastc_sqlite_column_copy(sqlite3_stmt
  * 4 * index + kind: kind 1, field `index` has no column; 2, field `index`
  * names two columns; 3, column `index` has no field. Done once per
  * statement, before any row is read. */
-static inline __attribute__((unused)) int fastc_sqlite_shape(sqlite3_stmt *stmt, const void *names, size_t n) {
+static inline __attribute__((unused)) int fastc_sqlite_shape(sqlite3_stmt *stmt, const char *names) {
     const char *all = names;
+    size_t n = strlen(names);
     int count = sqlite3_column_count(stmt);
     int field = 0;
     for (size_t at = 0; at < n; field++) {
@@ -225,7 +227,8 @@ static inline __attribute__((unused)) int fastc_sqlite_shape(sqlite3_stmt *stmt,
 /* The column named `name`, which the shape check has proven is exactly
  * one: column `guess` (the field's position) first, since a query
  * usually lists its columns in the record's order. */
-static inline __attribute__((unused)) int fastc_sqlite_column_index(sqlite3_stmt *stmt, const void *name, size_t n, int guess) {
+static inline __attribute__((unused)) int fastc_sqlite_column_index(sqlite3_stmt *stmt, const char *name, int guess) {
+    size_t n = strlen(name);
     const char *c = sqlite3_column_name(stmt, guess);
     if (c && strlen(c) == n && memcmp(c, name, n) == 0) return guess;
     int count = sqlite3_column_count(stmt);
@@ -234,4 +237,25 @@ static inline __attribute__((unused)) int fastc_sqlite_column_index(sqlite3_stmt
         if (c && strlen(c) == n && memcmp(c, name, n) == 0) return i;
     }
     return guess;
+}
+
+/* A `rows` loop reading the connection: counted until the guard is
+ * dropped, which happens on every exit from the loop. */
+static inline __attribute__((unused)) int fastc_sqlite_cursor_begin(sqlite3 *db, sqlite3 **open) {
+    FcSqlCache *c = fastc_sqlite_cache(db, 1);
+    if (!c) return SQLITE_NOMEM;
+    c->cursors++;
+    *open = db;
+    return SQLITE_OK;
+}
+
+static inline __attribute__((unused)) void fastc_sqlite_cursor_end(sqlite3 *db) {
+    FcSqlCache *c = fastc_sqlite_cache(db, 0);
+    if (c && c->cursors > 0) c->cursors--;
+}
+
+/* How many `rows` loops are reading the connection. */
+static inline __attribute__((unused)) int fastc_sqlite_cursors(sqlite3 *db) {
+    FcSqlCache *c = fastc_sqlite_cache(db, 0);
+    return c ? c->cursors : 0;
 }

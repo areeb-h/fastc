@@ -6,6 +6,25 @@ use crate::args::{Args, Named};
 impl Checker<'_> {
     pub(crate) fn call(&mut self, cx: &mut FnCx, name: &str, name_span: Span, targs: &[TypeExpr], args: &[ast::Arg], span: Span, expected: Option<&Ty>) -> (HExprKind, Ty) {
         let err = (HExprKind::Int(0), Ty::Error);
+        // `xs[i](1)` reads like a call with a type argument, but `xs` is a
+        // value that isn't a function: it indexes, and an indexed value
+        // can't be called, as the parser says for `xs[0](1)`.
+        if let (Some(id), false) = (self.lookup(cx, name), targs.is_empty()) {
+            if !matches!(cx.locals[id].ty, Ty::Fn(..) | Ty::Error) {
+                cx.locals[id].used = true;
+                for t in targs {
+                    if let Some(i) = if let TypeExpr::Name(n, _) = t { self.lookup(cx, n) } else { None } {
+                        cx.locals[i].used = true;
+                    }
+                }
+                let at = targs.last().map_or(span, |t| Span { start: t.span().end + 1, end: t.span().end + 2 });
+                self.err(at, "only a name or a field can be called", "bind the function to a name first: `f = ops[\"key\"]`, then `f(x)`");
+                for a in args {
+                    self.expr(cx, &a.value, None);
+                }
+                return err;
+            }
+        }
         let targs = self.explicit_targs(targs);
         // Only a function declared with `fn` takes type arguments.
         let declared = self.lookup(cx, name).is_none() && !self.extern_index.contains_key(name)
@@ -17,6 +36,10 @@ impl Checker<'_> {
                 "only a function declared with `fn` and type parameters takes them"
             };
             self.err(*at, format!("`{name}` takes no type arguments here"), help);
+            // A local function value called with them is still read.
+            if let Some(id) = self.lookup(cx, name) {
+                cx.locals[id].used = true;
+            }
             for a in args {
                 self.expr(cx, &a.value, None);
             }
@@ -166,16 +189,19 @@ impl Checker<'_> {
     /// `args` holds the arguments by position and by name.
     pub(crate) fn method(&mut self, cx: &mut FnCx, recv: &Expr, method: (&str, Span, &[TypeExpr]), args: (&[Expr], &[(String, Span, Expr)]),
         span: Span, expected: Option<&Ty>) -> (HExprKind, Ty) {
-        let (name, name_span, targs) = method;
+        let (name, name_span, written) = method;
         let (args, named) = args;
         let err = (HExprKind::Int(0), Ty::Error);
-        let targs = self.explicit_targs(targs);
+        // Resolved where a function takes them, so that `r.items[i](1)`,
+        // which indexes, doesn't read `i` as a type.
+        let given_targs = !written.is_empty();
         let named: Vec<Named> = named.iter().map(|(label, span, value)| Named { label, span: *span, value }).collect();
         if let ExprKind::Name(alias) = &recv.kind {
             if self.lookup(cx, alias).is_none() {
                 if let Some(scope) = self.modules.get(alias) {
                     if let Some(&idx) = scope.fns.get(name) {
-                        let given = Args { positional: args.iter().collect(), named, expected: expected.cloned(), targs: targs.clone() };
+                        let targs = self.explicit_targs(written);
+                        let given = Args { positional: args.iter().collect(), named, expected: expected.cloned(), targs };
                         if let Some(method) = self.route_method(idx) {
                             return self.route_call(cx, idx, method, &format!("{alias}.{name}"), &given, span);
                         }
@@ -193,17 +219,17 @@ impl Checker<'_> {
                 }
             }
         }
-        if byte_order::WRITES.contains(&name) && targs.is_none() {
+        if byte_order::WRITES.contains(&name) && !given_targs {
             if let Some(result) = self.byte_write(cx, recv, name, args, span) {
                 return result;
             }
         }
-        if matches!(name, "push" | "pop" | "append" | "truncate") && Self::is_place(recv) && targs.is_none() {
+        if matches!(name, "push" | "pop" | "append" | "truncate") && Self::is_place(recv) && !given_targs {
             if let Some(result) = self.push_pop(cx, recv, name, args, span) {
                 return result;
             }
         }
-        if name == "remove" && Self::is_place(recv) && targs.is_none() {
+        if name == "remove" && Self::is_place(recv) && !given_targs {
             if let Some(result) = self.map_remove(cx, recv, args, span) {
                 return result;
             }
@@ -219,7 +245,7 @@ impl Checker<'_> {
             return err;
         }
         let rty = r.ty.clone();
-        if let Some(target) = match &rty { Ty::Param(p) => self.iface_method(p, name), _ => None }.filter(|_| targs.is_none()) {
+        if let Some(target) = match &rty { Ty::Param(p) => self.iface_method(p, name), _ => None }.filter(|_| !given_targs) {
             return self.call_iface(cx, r, target, name, (args, &named), span);
         }
         // A generic function's first parameter takes the receiver when it unifies.
@@ -247,13 +273,27 @@ impl Checker<'_> {
         };
         // Only a function declared with `fn`, reached by UFCS, takes type
         // arguments; builtin methods don't.
-        match (&targs, ufcs) {
-            (Some(_), Some(idx)) => {
-                let given = Args { positional: args.iter().collect(), named, expected: expected.cloned(), targs: targs.clone() };
+        match (given_targs, ufcs) {
+            (true, Some(idx)) => {
+                let targs = self.explicit_targs(written);
+                let given = Args { positional: args.iter().collect(), named, expected: expected.cloned(), targs };
                 return self.call_resolved(cx, idx, name, Some(r), &given, span);
             }
-            (Some((_, at)), None) => {
-                self.err(*at, format!("`.{name}()` takes no type arguments"), "only a function declared with `fn` and type parameters takes them");
+            (true, None) => {
+                let (first, last) = (&written[0], &written[written.len() - 1]);
+                // `r.items[i](1)`: a field that isn't a function, indexed.
+                if self.field_lookup(&rty, name).is_some_and(|(_, t)| !matches!(t, Ty::Fn(..))) {
+                    for t in written {
+                        if let Some(i) = if let TypeExpr::Name(n, _) = t { self.lookup(cx, n) } else { None } {
+                            cx.locals[i].used = true;
+                        }
+                    }
+                    let at = Span { start: last.span().end + 1, end: last.span().end + 2 };
+                    self.err(at, "only a name or a field can be called", "bind the function to a name first: `f = ops[\"key\"]`, then `f(x)`");
+                } else {
+                    let at = Span { start: first.span().start.saturating_sub(1), end: last.span().end + 1 };
+                    self.err(at, format!("`.{name}()` takes no type arguments"), "only a function declared with `fn` and type parameters takes them");
+                }
                 for a in args {
                     self.expr(cx, a, None);
                 }
@@ -332,7 +372,7 @@ impl Checker<'_> {
         }
         // UFCS: `x.f(a)` calls a free function `f(x, a)` whose first parameter is x's type.
         if let Some(idx) = ufcs {
-            let given = Args { positional: args.iter().collect(), named, expected: expected.cloned(), targs: targs.clone() };
+            let given = Args { positional: args.iter().collect(), named, expected: expected.cloned(), targs: None };
             return self.call_resolved(cx, idx, name, Some(r), &given, span);
         }
         for a in args {

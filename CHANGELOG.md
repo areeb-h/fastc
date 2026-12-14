@@ -43,9 +43,30 @@
   `NoRow`, `TooManyRows` and `Range`. The `library_api` recipe and the
   todo examples use blocks; `fastc fmt` keeps a block's SQL as written,
   and the VS Code extension highlights it.
+- Explicit type arguments (ADR 0058, capability
+  `explicit_type_arguments`, experimental): `all[Book](db, q)`,
+  `db.one[int](q)`, `decode[Todo](text)`. A type parameter used by
+  neither the parameters nor the result is now allowed, and each call
+  names it; constructors, extern functions, function values and built-in
+  methods refuse type arguments.
+- Typed rows are checked fully (ADR 0083 DB2): the result's columns must
+  match the record's fields exactly, before any row is read, and a
+  missing (even with a default), extra or repeated column fails with
+  `Column` naming it; NULL into a field that isn't optional, a value out
+  of a fixed-width integer's range and text that isn't UTF-8 fail naming
+  the column. `for b in db.rows[Book](sql { … })? { … }` reads one row at
+  a time, allocating nothing per row for a record of ints, and releases
+  the statement on every way out of the loop; a write through the same
+  connection inside the loop fails with the new `SqlError.CursorOpen`.
+  `contains(text)` builds an escaped `LIKE` pattern.
 
 ### Changed
 
+- `fastc docs std.NAME` lists an opaque type without its fields, which
+  are hidden outside its module (`type Sql sealed opaque literal`).
+- A field with a default no longer stands in for a missing column when
+  decoding rows (ADR 0083 section 6): name every field in the query, with
+  `AS` if needed.
 - A `literal` type may have fields after its `str` field when each has a
   default (ADR 0062), so `Sql` carries its bound values.
 - `run(db, sql, params)` and `query(db, sql, params)` take `params`

@@ -100,6 +100,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         files: &files,
         diagnostic_files: Vec::new(),
         current_module: 0,
+        rows_for: false,
         sigs: Vec::new(),
         fn_names: prog.fns.iter().map(|f| f.name.clone()).collect(),
         grew: false,
@@ -301,6 +302,9 @@ struct Checker<'a> {
     // Parallel provenance for diagnostics, including repeated inference rounds.
     diagnostic_files: Vec<usize>,
     current_module: usize,
+    /// Set while a `for` checks its iterable, the one place a call to
+    /// std.sqlite's `rows` is allowed (ADR 0083 section 10).
+    rows_for: bool,
     sigs: Vec<Sig>,
     fn_names: Vec<String>,
     /// An inferred error set grew during this round of checking.

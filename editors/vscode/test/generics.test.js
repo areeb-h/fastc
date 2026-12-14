@@ -10,3 +10,13 @@ test('`interface` highlights only before a name, and ADR 0058 is listed', () => 
         assert.equal(capabilities.features[f], 'experimental');
     }
 });
+test('a call with type arguments highlights its name, and ADR 0058 lists them', () => {
+    const p = grammar.repository.code.patterns.find(x => x.name === 'entity.name.function.fastc');
+    const call = new RegExp(p.match);
+    assert.equal('all[Book](db, q)'.match(call)[0], 'all');
+    assert.equal('db.one[int](q)'.match(call)[0], 'one');
+    assert.equal(call.test('xs[0] + 1'), false);
+    const member = grammar.repository.code.patterns.find(x => x.name === 'variable.other.member.fastc');
+    assert.equal(new RegExp(member.match).test('db.one[int](q)'), false);
+    assert.equal(capabilities.features.explicit_type_arguments, 'experimental');
+});

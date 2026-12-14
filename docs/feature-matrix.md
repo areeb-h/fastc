@@ -16,6 +16,7 @@ Initial inventory from README, principles, recent measurements and observed test
 | UTF-8 and byte APIs | D | malformed bytes, slicing boundaries, search misses |
 | Lambdas and collection pipelines | D | specialization, captures, differential tests |
 | Generic functions and types (experimental, ADR 0058) | O | generics.fc, generic_types.fc, generic_module.fc; err_generics, err_generic_types, err_generic_recursion |
+| Explicit type arguments (experimental, ADR 0058, ADR 0083 DB2) | O | sql_decoding.fc, err_type_args.fc; self-host parser type_args.frag |
 | Interfaces and shared function names (experimental, ADR 0058) | O | interfaces.fc, interface_module.fc; err_interfaces, err_overloads, err_overload_export |
 | Error sets as type parameters (experimental, ADR 0058) | O | error_sets.fc; err_error_sets |
 | Views: spreading across record types and `json(…)` options (experimental, ADR 0060 steps 1–2) | O | views.fc; err_views |
@@ -54,7 +55,7 @@ Initial inventory from README, principles, recent measurements and observed test
 | Byte literals and byte patterns (experimental, ADR 0082) | O | byte_literals.fc, err_byte_literals.fc, err_byte_types.fc; self-host lexer byte_*.fc, parser bytes.frag; `byte_scanner` recipe |
 | `catch e { … }` block handlers (experimental, ADR 0082) | O | catch_blocks.fc, err_catch_blocks.fc, err_catch_map_block.fc, err_catch_arrow_block.fc, err_catch_block.fc; parser adr0082.frag |
 | Jumps directly in `match` arms (experimental, ADR 0082) | O | arm_jumps.fc, match_arm_fail.fc, err_arm_jumps.fc; parser adr0082.frag |
-| `sql { … }` blocks and typed rows (experimental, ADR 0083 DB1) | O | sql_blocks.fc, sql_values.fc, err_sql_blocks.fc; sql_blocks.rs (allocations per query); lexer `sql_block_head_rule`; self-host lexer sql_*.fc, parser sql.frag; fastc_data scan tests; `library_api` recipe |
+| `sql { … }` blocks and typed rows (experimental, ADR 0083 DB1 and DB2) | O | sql_blocks.fc, sql_values.fc, sql_decoding.fc, sql_rows.fc, err_sql_blocks.fc, err_type_args.fc; sql_blocks.rs (allocations per query, and none per row in a `rows` loop); lexer `sql_block_head_rule`; self-host lexer sql_*.fc, parser sql.frag; fastc_data scan tests; `library_api` recipe |
 | String views (experimental, ADR 0050) | O | string_views.fc; runtime test_string_views |
 | Function values (experimental, ADR 0008; exit benchmark has no script) | O | fn_values.fc, err_fn_values.fc, err_fn_self.fc |
 | Failing function values (experimental, ADR 0054) | O | failing_fn_values.fc, err_failing_fn_values.fc, err_failing_fn_type.fc |

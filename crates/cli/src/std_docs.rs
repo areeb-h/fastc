@@ -25,7 +25,12 @@ pub fn module_docs(module: &str) -> Option<String> {
             DefinitionKind::Type => {
                 let t = prog.types.iter().find(|t| t.name == e.name && within(e, t.span))?;
                 let kind = if matches!(t.body, TypeBody::Interface(_)) { "interface" } else { "type" };
-                (kind, text(t.span.start, t.span.end))
+                (kind, match opaque_head(src, t) {
+                    // An opaque type's fields are hidden outside its module
+                    // (ADR 0062 section 1), so its listing leaves them out.
+                    Some((head, words)) => format!("{} {}", text(t.span.start, head), text(words, t.span.end)),
+                    None => text(t.span.start, t.span.end),
+                })
             }
         };
         let start = match e.kind {
@@ -40,6 +45,19 @@ pub fn module_docs(module: &str) -> Option<String> {
     }).collect();
     Some(format!("{{\"schema\":\"fastc.docs.module.v1\",\"status\":\"ok\",\"module\":{},\"stability\":\"experimental\",\"exports\":[{}]}}",
         quote(module), exports.join(",")))
+}
+
+/// For an opaque type, where its name (with any type parameters) ends
+/// and where the words after its fields (`sealed opaque …`) start.
+fn opaque_head(src: &str, t: &fastc_syntax::ast::TypeDecl) -> Option<(u32, u32)> {
+    t.access.opaque?;
+    let a = &t.access;
+    let words = [a.sealed, a.opaque, a.literal].into_iter().flatten().map(|s| s.start).min()?;
+    let mut head = t.name_span.end;
+    if src[head as usize..].starts_with('[') {
+        head += src[head as usize..].find(']')? as u32 + 1;
+    }
+    Some((head, words))
 }
 
 /// The source of std module `module` as this compiler ships it: the

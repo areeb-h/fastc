@@ -52,20 +52,57 @@ fn main() {
 "#;
 
 fn allocations(d: &Path, queries: u64) -> u64 {
+    metered(d, &PROGRAM.replace("QUERIES", &queries.to_string()), &format!("q{queries}"), &format!("{queries}\n"))
+}
+
+/// The runtime's allocations for `program`, built with the resource
+/// counters on, checked to print `expect` and to free all it allocates.
+fn metered(d: &Path, program: &str, name: &str, expect: &str) -> u64 {
     let cc = d.join("metered-cc");
     std::fs::write(&cc, "#!/bin/sh\nexec cc -DFC_RESOURCE_METRICS \"$@\"\n").unwrap();
     Command::new("chmod").arg("+x").arg(&cc).status().unwrap();
-    let src = d.join(format!("q{queries}.fc"));
-    std::fs::write(&src, PROGRAM.replace("QUERIES", &queries.to_string())).unwrap();
-    let bin = d.join(format!("q{queries}"));
+    let src = d.join(format!("{name}.fc"));
+    std::fs::write(&src, program).unwrap();
+    let bin = d.join(name);
     let built = fastc(&["build", src.to_str().unwrap(), "-o", bin.to_str().unwrap()], &[("CC", cc.to_str().unwrap())], d);
     assert!(built.status.success(), "{}", text(&built.stderr));
     let out = Command::new(&bin).output().unwrap();
     assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(text(&out.stdout), format!("{queries}\n"));
+    assert_eq!(text(&out.stdout), expect);
     let err = text(&out.stderr);
     assert_eq!(counter(&err, "allocations"), counter(&err, "frees"), "{err}");
     counter(&err, "allocations")
+}
+
+/// ADR 0083 DB2: a `rows` loop decodes each row straight into the record,
+/// with no `Value` per row, so a record of ints costs the same
+/// allocations however many rows the loop reads.
+const ROWS: &str = r#"import std.sqlite.{Db, SqlError, open, exec, run, rows}
+
+type Pair(a: int, b: int)
+
+fn sum(db: Db) -> int fails SqlError {
+    mut total = 0
+    for p in db.rows[Pair](sql { SELECT n AS a, n * 2 AS b FROM t })? {
+        total += p.a + p.b
+    }
+    total
+}
+
+fn main() {
+    db = open(":memory:") catch e => panic("{e}")
+    exec(db, "CREATE TABLE t (n INTEGER PRIMARY KEY)") catch e => panic("{e}")
+    run(db, sql { WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < COUNT) INSERT INTO t (n) SELECT x FROM c }) catch e => panic("{e}")
+    print(sum(db) catch e => panic("{e}"))
+}
+"#;
+
+#[test]
+fn a_rows_loop_allocates_nothing_per_row() {
+    let d = dir("rows");
+    let run = |n: u64| metered(&d, &ROWS.replace("COUNT", &n.to_string()), &format!("r{n}"), &format!("{}\n", 3 * n * (n + 1) / 2));
+    let (few, many) = (run(10), run(5000));
+    assert_eq!(few, many, "{few} allocations for 10 rows, {many} for 5000");
 }
 
 #[test]
