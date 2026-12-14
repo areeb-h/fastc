@@ -7,7 +7,7 @@
 An expressive, native-compiled programming language with checked types,
 automatic ownership and tooling designed for humans and AI agents.
 
-[Website](https://fastc-native-lab.vercel.app) · [Language guide](docs/agent-quickstart.md) · [Specification](docs/language-spec.md) · [Releases](https://github.com/areeb-h/fastc/releases)
+[Website](https://fastc-native-lab.vercel.app) · [For AI agents](llms.txt) · [Language guide](docs/agent-quickstart.md) · [Specification](docs/language-spec.md) · [Releases](https://github.com/areeb-h/fastc/releases)
 
 [![Distribution](https://github.com/areeb-h/fastc/actions/workflows/distribution.yml/badge.svg?branch=main)](https://github.com/areeb-h/fastc/actions/workflows/distribution.yml)
 ![Status: experimental](https://img.shields.io/badge/status-experimental-orange)
@@ -81,6 +81,23 @@ One cold/warm sample; excludes the system C toolchain.
 [Build evidence](https://github.com/areeb-h/fastc/actions/runs/49244694978) ·
 [HTTP qualification](https://github.com/areeb-h/fastc/blob/main/bench/http/exit-results.md)
 
+## Building with an AI agent
+
+Coding agents usually know little about Fastc, so the compiler teaches them.
+Point an agent at [`llms.txt`](llms.txt), or give it this instruction:
+
+```text
+Use Fastc. Read https://raw.githubusercontent.com/areeb-h/fastc/main/llms.txt,
+run `fastc agent` and treat it as the authority on syntax. After every edit, run
+`fastc check app.fc --json-v1` and fix diagnostics until status is ok, then run
+the program and verify its output.
+```
+
+`fastc agent` prints the complete reference for the installed version, offline.
+`fastc capabilities --json`, `fastc docs RECEIVER --json` and `fastc examples`
+report what exists, and `--json-v1` diagnostics list valid alternatives when a
+guess is wrong.
+
 ## Explore
 
 | Resource | Description |
@@ -101,3 +118,10 @@ self-hosting is a development direction. APIs and syntax may change.
 Contributions, reproducible benchmarks and bug reports are welcome.
 
 [Report an issue](https://github.com/areeb-h/fastc/issues) · [Explore the source](https://github.com/areeb-h/fastc)
+
+## License
+
+Fastc is licensed under the [Apache License 2.0](LICENSE) with the
+[Runtime Library Exception](LICENSE). Programs you compile with Fastc are
+yours: the runtime and standard library code embedded in them may be
+redistributed without attribution. Copyright 2026 The Fastc contributors.
