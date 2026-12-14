@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- A `Secret[str]` given where a `str` is wanted suggested `use interpolation:
+  "{x}"`, which writes `Secret(…)`, not the value. The help now names
+  `.reveal()` (golden `err_secret_reveal`).
 - A program importing std.net or std.http didn't compile with a C
   compiler that has no Linux kernel headers, such as `musl-gcc -static`
   for a `FROM scratch` image (ADR 0068): 0.2.3's std.net included
