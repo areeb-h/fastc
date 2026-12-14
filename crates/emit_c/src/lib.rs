@@ -538,8 +538,10 @@ impl Gen<'_> {
             return n.clone();
         }
         let name = format!("s{}", self.str_lits.len());
-        let _ = writeln!(self.statics, "static FcStr {name} = {{ {{ -1 }}, {}, {}, 0, NULL }};", s.len(), c_str(s));
-        let r = format!("(&{name})");
+        // Not plain (its bytes aren't after it), so stored as an FcStrX
+        // (ADR 0080, L1).
+        let _ = writeln!(self.statics, "static FcStrX {name} = {{ {{ {{ -1 }}, {}, {} }}, 0, NULL }};", s.len(), c_str(s));
+        let r = format!("(&{name}.s)");
         self.str_lits.insert(s.to_string(), r.clone());
         r
     }

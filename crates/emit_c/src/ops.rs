@@ -288,6 +288,12 @@ mod tests {
             if !name.bytes().all(ident_char) {
                 continue;
             }
+            // Accessors that return a pointer the caller doesn't own: no
+            // retain, release or new value, and generated code never calls
+            // them (ADR 0080, L1).
+            if ["fc_str_owner"].contains(&name) {
+                continue;
+            }
             assert!(classify(name).is_some(), "`{name}` returns a managed value but isn't classified");
         }
     }

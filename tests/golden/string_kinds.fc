@@ -1,0 +1,108 @@
+# The kinds of string (ADR 0080, L1): plain (exactly its bytes, after a
+# 24-byte header), with room (after a push), a view of 64 bytes or more,
+# a literal, and a borrowed view on the stack. Every kind is pushed onto,
+# compared, used as a map key, handed to C and freed; the output must
+# match the compiler from before L1, and the debug build's tracker checks
+# the size of every block freed.
+import std.json.{encode, decode}
+
+extern "string.h" {
+    fn strlen(s: cstr) -> size_t
+}
+
+type Note(title: str, body: str, tags: [str])
+
+fn c_len(s: str) -> int = strlen(s).wrap(int)
+
+fn grown(s: str, piece: str, n: int) -> str {
+    mut out = s
+    for _i in 0..n {
+        out.push(piece)
+    }
+    out
+}
+
+fn kind_of(word: str) -> int = match word[0..2] {
+    "ab" => 1
+    "cd" => 2
+    _ => 0
+}
+
+fn main() {
+    # Plain strings, made at run time, then given room by a push.
+    mut plain = "x".repeat(5)
+    print(plain, plain.byte_count(), c_len(plain))
+    plain.push("yz")
+    print(plain, plain.byte_count(), c_len(plain))
+    plain.push("")
+    plain.push(plain)
+    print(plain, c_len(plain))
+
+    # An empty plain string, and a long one.
+    mut empty = "".repeat(3)
+    empty.push("now")
+    long = "0123456789".repeat(30)
+    mut longer = long
+    longer.push("!")
+    print(empty, long.byte_count(), longer.byte_count(), longer.ends_with("9!"), long.ends_with("9"))
+
+    # Literals: shared, never freed, copied before a push.
+    mut lit = "literal"
+    same = lit
+    lit.push("+")
+    print(lit, same, same == "literal")
+
+    # Interpolations finish as plain strings; pushing gives them room.
+    mut made = "{plain}-{lit}"
+    made.push("#")
+    print(made, c_len(made))
+
+    # Views of 64 bytes or more, and views of views, pushed onto.
+    view = long[5..105]
+    inner = view[10..80]
+    mut changed = inner
+    changed.push("?")
+    print(view.byte_count(), inner.byte_count(), changed.byte_count(), changed.ends_with("?"), c_len(inner))
+    print(long[0..3], view[0..4], inner[0..4])
+
+    # Growing in a loop: from plain, from a literal, from a view.
+    a = grown("ab".repeat(2), "cd", 40)
+    b = grown("cd", "ef", 40)
+    c = grown(view, "gh", 40)
+    print(a.byte_count(), b.byte_count(), c.byte_count(), a[0..6], b[0..6], c[100..106])
+
+    # The same text in every kind compares equal and finds the same key.
+    text = "ab".repeat(40)
+    padded = "z{text}z"
+    as_view = padded[1..81]
+    mut as_room = "ab".repeat(20)
+    as_room.push("ab".repeat(20))
+    counts = {text: 1}
+    print(text == as_view, as_view == as_room, counts[as_view], counts[as_room])
+    mut keyed: {str: int} = {}
+    keyed[as_view] = 2
+    keyed[as_room] = 3
+    keyed["short"] = 4
+    print(keyed.count(), keyed[text], keyed["short"])
+
+    # A borrowed view on the stack, read by a literal match.
+    print(kind_of("abc"), kind_of("cde"), kind_of("xyz"), kind_of(text))
+
+    # Strings in records, through JSON and back.
+    notes = [Note(title: plain, body: view, tags: [lit, made, inner]), Note(title: "", body: as_room, tags: [])]
+    json = encode(notes)
+    back: [Note] = decode(json) catch []
+    print(json.byte_count(), back.count(), back == notes, back[0].tags[2] == inner)
+    mut title = back[0].title
+    title.push("!")
+    print(title, back[0].title)
+
+    # Strings made inside a region are freed with it; a copy leaves.
+    mut kept = ""
+    region scratch {
+        mut temp = "r".repeat(10)
+        temp.push(view)
+        kept = temp.copy()
+    }
+    print(kept.byte_count(), kept[0..12])
+}

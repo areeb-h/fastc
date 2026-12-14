@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- Views (experimental): `if c then a else b` works as a child, a URL
+  property takes a string literal such as `"/todos/{id}"` (checked at
+  compile time, holes percent-encoded), and an empty `class` is left
+  out (`docs/ui-grammar.md`).
+
 ### Fixed
 
 - A binding the program never reads, `_x = f()`, made the generated C
@@ -367,5 +374,6 @@ Initial consolidated record; not an exhaustive historical changelog.
 - Optionals of strings, arrays and maps are stored as the pointer alone, NULL for none (ADR 0080 L4): `bench/json`'s `Order` goes from 72 to 64 bytes, decode allocates 262,144 fewer bytes (17.33 to 17.07 MB), peak live bytes 30.94 to 30.42 MB, peak RSS 35.6 to 35.2 MiB, decode instructions 32.16M to 31.77M. Wall time unchanged within noise. Debug builds panic if a present one would hold NULL. `tests/golden/niche_optionals.fc` matches the previous compiler's output.
 - Fixed at the merge with main: a call written into its caller's buffer through an `__into` version (ADR 0078) now passes `mut` arguments (ADR 0073) by address and reads earlier arguments before a later one changes them, as a plain call does; both build their arguments in `Gen::call_args`. Main's `mut_params_order` golden test failed without it. New `tests/golden/mut_writers.fc`, matching main's compiler.
 - ADRs 0068-0072 of the website/landing line renumbered 0076-0080, after main's 0068-0070 and the self-hosting 0071-0075.
+- Strings have a 24-byte header (ADR 0080 L1): `FcStr` is `{ h, len, ptr }`, and `cap` and `owner` move to a 40-byte `FcStrX` that only views, literals and strings with room use; whether a string is plain follows from where its bytes are. `bench/json`: decode allocates 17.07 to 14.53 MB, peak live bytes 30.42 to 26.79 MB, peak RSS 35.4 to 31.9 MiB (Rust 28.2); encode allocates 7.38 to 7.03 MB. Instructions and wall time unchanged within noise, HTTP `/orders` and `/db` too. New `tests/golden/string_kinds.fc` and runtime `test_string_kinds`.
 
 For detailed decisions see docs/adr/, docs/semantic-optimization-ledger.md and research/RESOURCE-SCORECARD.md.

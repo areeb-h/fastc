@@ -35,8 +35,8 @@ int32_t fc_abi_keyword(const uint8_t *input, size_t length, int64_t *result) {{
     if (length > 4096) return 2;
     for (size_t i = 0; i < length; ++i)
         if (input[i] > 127) return 1;
-    FcStr view = {{ {{ -1 }}, length, length ? (const char *)input : "", 0, NULL }};
-    *result = {symbol}(&view);
+    FcStrX view = FC_STR_FIXED(length, length ? (const char *)input : "", NULL);
+    *result = {symbol}(&view.s);
     return 0;
 }}
 "#);
@@ -57,7 +57,7 @@ mod tests {
         let p = checked("fn classify(s: str) -> int = match s {\n\"a\" => 1\n_ => 0\n}\nfn forward(s: str) -> int = classify(s)\nfn main() {}\n");
         let c = emit_classifier_export(&p, "export.fc", "forward").unwrap();
         assert!(c.contains("fc_abi_keyword("));
-        assert!(c.contains("FcStr view"));
+        assert!(c.contains("FcStrX view"));
         assert!(c.contains("verified literal string match"));
         assert_eq!(emit_classifier_export(&p, "export.fc", "missing"), Err(ExportError::Missing));
         assert_eq!(emit_classifier_export(&p, "export.fc", "main"), Err(ExportError::Unproven));
