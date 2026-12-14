@@ -42,6 +42,16 @@ fn twice(s: str) -> str {
     out
 }
 
+# Large results: the buffer's block becomes the string (runtime fmt.c),
+# shrunk to its length, across and above malloc's 2 MiB limit.
+fn many(n: int, piece: str) -> str {
+    mut out = ""
+    for _ in 0..n {
+        out.push(piece)
+    }
+    out
+}
+
 fn main() {
     print(tree(1) catch e => e.why)
     print(tree(0) catch e => e.why)
@@ -54,4 +64,10 @@ fn main() {
     print(kept.byte_count(), kept)
     print(plain(1), plain(2))
     print("{listed([]) catch "none"}")
+    stored = listed([1, 2]) catch "failed"
+    print(stored)
+    big = many(100000, "0123456789abcdef")
+    print(big.byte_count(), big[1599984..])
+    huge = many(200000, "0123456789abcdef")
+    print(huge.byte_count(), huge[0..16], huge[3199984..])
 }

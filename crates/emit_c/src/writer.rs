@@ -10,6 +10,11 @@
 //! record holding records and arrays) is written into one buffer, with no
 //! string per part.
 //!
+//! An accumulator's plain version is its `__into` version writing into a
+//! buffer of its own (`wraps`), so the parts it pushes are written
+//! straight in wherever it is called, and the finished buffer becomes the
+//! string without a copy (runtime fmt.c).
+//!
 //! The text is the same: the `__into` function evaluates the same
 //! expressions in the same order and writes what the string would have
 //! held. Its value is NULL, and it fails as the function does: what it
@@ -133,8 +138,26 @@ pub(crate) fn fused_calls(prog: &HProgram) -> HashMap<usize, Writer> {
             }
         }
     }
+    // An accumulator's plain version is its `__into` version writing into
+    // a buffer of its own (`wraps`), so every accumulator gets one, called
+    // from a fused position or not.
+    for (&i, &w) in &kinds {
+        if matches!(w, Writer::Accumulate(_)) {
+            used.insert(i, w);
+        }
+    }
     used.retain(|i, _| !prog.fns[*i].is_generic());
     used
+}
+
+/// Whether `f`'s plain version is written as a call to its `__into`
+/// version. An accumulator's plain version would push each part onto a
+/// string, copying it in; through `__into`, parts that are writers are
+/// written straight into one buffer. Only functions the semantic passes
+/// leave as written: the `__into` version emits each statement as is.
+pub(crate) fn wraps(f: &HFn, w: Writer) -> bool {
+    matches!(w, Writer::Accumulate(_))
+        && fastc_check::semantic::regions(f).iter().all(|r| matches!(r.action, fastc_check::semantic::Action::Original))
 }
 
 /// The function `e` calls, when `e` is a call or a call with `?` whose
@@ -165,6 +188,40 @@ impl Gen<'_> {
         let params = &tail[name.len() + 1..];
         let params = if params == "void)" { ")".to_string() } else { format!(", {params}") };
         format!("{head}{name}__into(FcBuf *fc_out{params}")
+    }
+
+    /// `f`'s plain version, written as its `__into` version filling a
+    /// buffer of its own: the text, or the failure with the buffer
+    /// dropped. Parameters pass straight through, owned as they would be.
+    pub(crate) fn wrapper(&mut self, f: &HFn) {
+        self.src_line(f.line);
+        let sig = self.signature(f);
+        let name = fn_name(f);
+        let mut args = vec!["&fc_b".to_string()];
+        args.extend(f.params.iter().map(|&p| local_name(f, p)));
+        let call = format!("{name}__into({})", args.join(", "));
+        self.line(format!("{sig} {{"));
+        self.indent += 1;
+        self.line("FcBuf fc_b = {0};");
+        match &f.errs {
+            Some(errs) => {
+                let res = self.ctype(&Ty::Fail(Box::new(f.ret.clone()), errs.clone()));
+                self.line(format!("{res} fc_r = {call};"));
+                self.line("if (fc_r.tag != 0u) {");
+                self.line("    fc_buf_drop(&fc_b);");
+                self.line("    return fc_r;");
+                self.line("}");
+                self.line("fc_r.u.ok = fc_buf_finish(&fc_b);");
+                self.line("return fc_r;");
+            }
+            None => {
+                self.line(format!("(void){call};"));
+                self.line("return fc_buf_finish(&fc_b);");
+            }
+        }
+        self.indent -= 1;
+        self.line("}");
+        self.line("");
     }
 
     /// `f`'s `__into` version.

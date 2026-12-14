@@ -2,9 +2,28 @@
 
 #include <stdlib.h>
 
-/* ---------------------------------------------------------------- buffer */
+/* ---------------------------------------------------------------- buffer
+ *
+ * A buffer's heap block is laid out as a string's: room for an FcStr
+ * header, the bytes, and one byte for the NUL. Finishing the buffer turns
+ * the block into the string, shrunk to its length, instead of copying the
+ * text into a new one, so a large result is never held twice.
+ */
 
-void fc_buf_add(FcBuf *b, const char *s, usize n) {
+#define BUF_HDR sizeof(FcStr)
+
+/* The block holding cap bytes. */
+static usize buf_block(usize cap) {
+    if (cap > SIZE_MAX / 2 - BUF_HDR) fc_panic(FC_LOC, "string too large: %zu bytes", cap);
+    return BUF_HDR + cap + 1;
+}
+
+/* Whether b's bytes are a heap block of its own. */
+static bool buf_heap(const FcBuf *b) {
+    return b->ptr && b->ptr != b->small && !b->fixed;
+}
+
+void fc_buf_add_slow(FcBuf *b, const char *s, usize n) {
     usize need;
     if (__builtin_add_overflow(b->len, n, &need)) fc_panic(FC_LOC, "string too large");
     if (need > b->cap && b->fixed) {
@@ -21,11 +40,12 @@ void fc_buf_add(FcBuf *b, const char *s, usize n) {
         } else {
             usize cap = b->cap ? b->cap : sizeof b->small;
             while (cap < need) cap = fc_mul_size(cap, 2);
-            if (b->ptr == b->small) {
-                b->ptr = fc_alloc(fc_rt_al, cap);
-                memcpy(b->ptr, b->small, b->len);
+            if (buf_heap(b)) {
+                b->ptr = (char *)fc_grow(fc_rt_al, b->ptr - BUF_HDR, buf_block(b->cap), buf_block(cap)) + BUF_HDR;
             } else {
-                b->ptr = fc_grow(fc_rt_al, b->ptr, b->cap, cap);
+                char *block = fc_grow(fc_rt_al, NULL, 0, buf_block(cap));
+                if (b->len) memcpy(block + BUF_HDR, b->ptr, b->len);
+                b->ptr = block + BUF_HDR;
             }
             b->cap = cap;
         }
@@ -43,13 +63,27 @@ static void add_cstr(FcBuf *b, const char *s) {
 }
 
 void fc_buf_drop(FcBuf *b) {
-    if (b->ptr != b->small) fc_free(fc_rt_al, b->ptr, b->cap);
+    if (buf_heap(b)) fc_free(fc_rt_al, b->ptr - BUF_HDR, buf_block(b->cap));
     *b = (FcBuf){ 0 };
 }
 
 FcStr *fc_buf_finish(FcBuf *b) {
-    FcStr *s = fc_str_new(b->ptr ? b->ptr : "", b->len);
-    fc_buf_drop(b);
+    if (!buf_heap(b)) {
+        FcStr *s = fc_str_new(b->ptr ? b->ptr : "", b->len);
+        fc_buf_drop(b);
+        return s;
+    }
+    usize len = b->len;
+    FcStr *s = (FcStr *)(b->ptr - BUF_HDR);
+    if (b->cap != len) s = fc_grow(fc_rt_al, s, buf_block(b->cap), buf_block(len));
+    char *data = (char *)(s + 1);
+    data[len] = '\0';
+    s->h.rc = 1;
+    s->len = len;
+    s->ptr = data;
+    s->cap = len;
+    s->owner = NULL;
+    *b = (FcBuf){ 0 };
     return s;
 }
 

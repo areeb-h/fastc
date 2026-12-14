@@ -650,7 +650,9 @@ typedef struct {
  * text stays in `small`, so building one allocates only the result. An
  * FcBuf is never copied: ptr may point into it. A `fixed` one writes into
  * memory its owner gave it and never grows: text past `cap` is dropped
- * and `cut` set (std.log's buffer, ADR 0063). */
+ * and `cut` set (std.log's buffer, ADR 0063). A heap buffer's block is
+ * laid out as a string's, so fc_buf_finish makes it the string without
+ * copying (fmt.c). */
 typedef struct {
     char *ptr;
     usize len, cap;
@@ -658,7 +660,19 @@ typedef struct {
     char small[48];
 } FcBuf;
 
-void   fc_buf_add(FcBuf *b, const char *s, usize n);
+/* Appends n bytes. Text that fits in the room left is copied inline (with
+ * a constant n, a few moves); growing, a fixed buffer filling up and size
+ * overflow go to fc_buf_add_slow. len <= cap always holds, so the
+ * subtraction can't wrap. */
+void   fc_buf_add_slow(FcBuf *b, const char *s, usize n);
+static inline void fc_buf_add(FcBuf *b, const char *s, usize n) {
+    if (b->ptr && n <= b->cap - b->len) {
+        memcpy(b->ptr + b->len, s, n);
+        b->len += n;
+        return;
+    }
+    fc_buf_add_slow(b, s, n);
+}
 void   fc_buf_int(FcBuf *b, i64 v); /* `{v}` for an int, without a spec */
 /* Appends val (of type t), laid out by spec (NULL for none). */
 void   fc_fmt(FcBuf *b, const FcType *t, const void *val, const FcSpec *spec);

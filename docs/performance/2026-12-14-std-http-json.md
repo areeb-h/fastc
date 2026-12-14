@@ -285,3 +285,40 @@ header of about 64 bytes plus a separate block of elements. Closing that
 gap means changing how values are laid out in memory (inline short
 strings, smaller headers), which is a language and runtime decision,
 not a decoder change.
+
+## Encode: one buffer for the whole document
+
+A callgrind profile of one encode (15.3M instructions) put 40% in
+appending (`fc_buf_add` and `memcpy`) and about 25% in malloc. The
+amendment to [ADR 0070](../adr/0070-strings-written-in-place.md) has the
+changes: appending is inline, an accumulator's plain version writes
+through its `__into` version, and a finished buffer becomes the string
+without a copy. Each step, measured in the same container (encode mode:
+generation plus 10 encodes, median of 5 runs):
+
+| | instructions, one encode (2,000 orders) | encode mode | peak RSS, encode run |
+|---|---:|---:|---:|
+| before | 15.3M | 184-266 ms | 22.9 MiB |
+| inline appends | 11.3M | 190-210 ms | 23.0 MiB |
+| accumulators through `__into` | 7.3M | 139-145 ms | 28.9 MiB |
+| buffer becomes the string | 7.2M | 126 ms | 22.8 MiB |
+
+`bench/json/run.py --runs 5 --instructions` afterwards (`results.md`),
+in this slower container:
+
+| | encode ms | decode ms | peak RSS, decode run | encode instructions | decode instructions |
+|---|---:|---:|---:|---:|---:|
+| fastc | 8.79 | 40.04 | 35.8 MiB | 7.19M | 32.1M |
+| Rust serde_json | 7.55 | 21.66 | 28.2 MiB | 7.51M | 20.7M |
+| Go encoding/json | 33.82 | 132.86 | 43.2 MiB | 19.5M | unavailable |
+
+In this run fastc's encode is 1.16× behind serde_json's, with slightly
+fewer instructions, and decode is 1.85× behind. Rust's own encode took
+5.0 ms in the morning's container and 7.55 ms here, so compare these
+numbers only with each other. None of the milestones (encode under 3 ms,
+decode under 10 ms, RSS under 20 MiB) is met.
+
+During the full test run, one generated program in the oracle suite
+timed out at 60 s under parallel load. Alone, it builds in 15.4 s with
+this compiler and 15.6 s with the previous commit's. With
+`--no-fail-fast` all 52 suites passed.

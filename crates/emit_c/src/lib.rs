@@ -255,9 +255,16 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
     }
     for (index, f) in definitions {
         g.path = c_path(paths.get(&f.name).map_or(src_path, String::as_str));
-        g.function(f);
-        if let Some(&w) = g.writers.get(&index) {
-            g.function_into(f, w);
+        match g.writers.get(&index) {
+            Some(&w) if writer::wraps(f, w) => {
+                g.wrapper(f);
+                g.function_into(f, w);
+            }
+            Some(&w) => {
+                g.function(f);
+                g.function_into(f, w);
+            }
+            None => g.function(f),
         }
     }
     let main = &prog.fns[prog.main];

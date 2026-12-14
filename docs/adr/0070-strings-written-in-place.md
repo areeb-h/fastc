@@ -101,3 +101,39 @@ Measured on `bench/json` (20,000 orders, 5 runs each):
   string slices (views under 64 bytes are copied, ADR 0050) and the
   final string. serde writes into one `Vec<u8>` with no reference counts
   at all.
+
+## Amendment, same day: accumulators write through `__into`, and buffers become strings
+
+The last point above was wrong. A callgrind profile showed the 3
+allocations per order came from the top-level `array_json`: its plain
+version kept `out` as a string, called each order's plain `encode`, which
+built its own buffer and copied it into a new string, then pushed that
+onto `out`. Only `__into` versions passed the buffer down.
+
+1. **An accumulator's plain version is its `__into` version writing
+   into a buffer of its own** (`writer::wraps`, `Gen::wrapper`): it makes
+   an `FcBuf`, calls `name__into`, and returns `fc_buf_finish`, or drops
+   the buffer and returns the error. Every accumulator now gets an
+   `__into` version, wherever it is called. Functions the semantic passes
+   rewrite (any region other than `Original`) keep their plain version.
+   Parameters pass straight through, so ownership is unchanged.
+2. **A finished buffer becomes the string.** A heap buffer's block is laid
+   out as a string's: room for the `FcStr` header, the bytes, and one byte
+   for the NUL. `fc_buf_finish` fills in the header and shrinks the block
+   to the length, instead of copying the text into a new string. Without
+   this, a 5.26 MB document was held twice at the end, as an 8 MiB buffer
+   and its copy, and encode's peak RSS rose from 22.9 to 28.9 MiB. With
+   it, the peak is 22.8 MiB.
+3. **Appending inline.** `fc_buf_add` is an inline function in `rt.h`
+   whose fast path is a `memcpy` when the bytes fit, which the C compiler
+   expands for the literal pieces of an interpolation. Growing, fixed
+   buffers and overflow go to `fc_buf_add_slow`.
+
+`tests/golden/writers.fc` adds an accumulator's result stored in a
+variable, and results of 1.6 MB and 3.2 MB, whose blocks shrink across
+and above malloc's 2 MiB limit. Its output is the same under the
+compiler from before ADR 0069 (1b90af0), this one, and this one's debug
+build. One encode on `bench/json` went from 15.3M to 7.2M instructions,
+and allocations from 61,909 to 21,909. In one `run.py` run in a slower
+container, encode took 8.79 ms, against 7.55 ms for serde_json and
+33.82 ms for Go.
