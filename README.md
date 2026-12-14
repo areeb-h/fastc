@@ -40,13 +40,13 @@ checks arithmetic and bounds, and exposes resource decisions through inspection 
 
 ## Get started
 
-**[Download v0.1.0-preview.1](https://github.com/areeb-h/fastc/releases/tag/v0.1.0-preview.1)** · Linux x86-64 · 2.33 MB
+**[Download v0.2.0](https://github.com/areeb-h/fastc/releases/tag/v0.2.0)** · Linux x86-64
 
 On Ubuntu 24.04 with GCC or Clang:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.1.0-preview.1/scripts/install.sh
-FASTC_VERSION=v0.1.0-preview.1 sh install.sh
+curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.0/scripts/install.sh
+FASTC_VERSION=v0.2.0 sh install.sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
@@ -68,6 +68,8 @@ fastc build main.fc -o hello
 ```
 
 ## Small by design
+
+Measured for v0.1.0-preview.1; the release's `footprint.json` has the current figures.
 
 | Metric | Measured |
 | --- | ---: |

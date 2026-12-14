@@ -282,3 +282,17 @@ conversion that can fail.
 - **Promoting language features ahead of their std modules** (routes
   before `std.http`): such a feature could still change in any commit
   through its module.
+
+## Amendment, 2026-12-14: the first release is 0.2.0
+
+The owner chose `v0.2.0` as the first release this ADR's section 6.2
+describes. `0.1.0` was published only as `v0.1.0-preview.1`; no final
+`v0.1.0` exists. The release's `CHANGELOG.md` section lists the Preview
+items `docs/capabilities-v1.json` marks `supported` at that commit,
+with migration notes.
+
+`.github/workflows/distribution.yml` now publishes a `vX.Y.Z` tag as a
+release (marked latest) and a `vX.Y.Z-preview.N` tag as a prerelease,
+as before. Section 6.1's second target is still missing, so nothing
+becomes Stable with this release: Stable still needs both targets, item
+by item, in its own batch.

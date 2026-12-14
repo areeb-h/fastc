@@ -1,6 +1,39 @@
 # Fastc changelog
 
-## Unreleased — managed-frames development
+## Unreleased
+
+## 0.2.0 — 2026-12-14
+
+The first release ([ADR 0070](docs/adr/0070-preview-and-the-road-to-stable.md),
+amended 2026-12-14). Linux x86_64 only. Nothing is Stable yet: Stable
+needs a second target (ADR 0070 section 6.1), item by item.
+
+### Preview items
+
+Validated; they change only through an ADR revision with migration notes
+(ADR 0065). The authority is `docs/capabilities-v1.json`.
+
+- Commands: `check`, `fmt`, `run`, `build` (its `--log` flag is
+  experimental), `agent` (its `--json`, `topics`, `topic`, `query`,
+  `context` and `recipes` forms are experimental), `doctor`, `examples`.
+- Language features: `named_records`, `collection_pipelines`,
+  `explicit_typed_fail`, `named_record_argument_shorthand`.
+
+Everything else (the standard library, generics, interfaces, routes,
+views, `mut` and `borrow` parameters, regions, `std.memory`, record
+layouts, the other commands) is experimental and may change in any
+commit. `fastc capabilities --json` lists each item's level.
+
+### Migration notes
+
+No Preview item changed incompatibly since `v0.1.0-preview.1`. Programs
+that compiled with it still compile. Some programs it refused are now
+refused with clearer messages: a `catch` handler written as a `{ … }`
+block, a `match` arm giving `continue`, `break`, `return` or `fail`
+directly where a value is expected, and binding a `match` that gives no
+value.
+
+### Changes since v0.1.0-preview.1
 
 Initial consolidated record; not an exhaustive historical changelog.
 

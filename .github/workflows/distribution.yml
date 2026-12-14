@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Preview tag to publish (empty means build only)'
+        description: 'Release (vX.Y.Z) or preview (vX.Y.Z-preview.N) tag to publish (empty means build only)'
         required: false
         type: string
 permissions:
@@ -62,11 +62,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.release_tag || (github.ref == 'refs/heads/main' && 'v0.1.0-preview.1') || github.ref_name }}
         run: |
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-preview\.[0-9]+$ ]]
+          # vX.Y.Z is a release (ADR 0070 section 6); vX.Y.Z-preview.N a prerelease.
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-preview\.[0-9]+)?$ ]]
+          kind=--prerelease
+          [[ "$TAG" == *-preview.* ]] || kind=--latest
           cd dist
           sha256sum -c fastc-linux-x86_64.tar.gz.sha256
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release already exists; leaving it unchanged."
             exit 0
           fi
-          gh release create "$TAG" *.tar.gz *.sha256 footprint.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --generate-notes
+          gh release create "$TAG" *.tar.gz *.sha256 footprint.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" "$kind" --generate-notes
