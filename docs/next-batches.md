@@ -151,7 +151,7 @@ after where speed is claimed.
 | 6.11 | A `json(check:)` refusal names no field (`field: ""`), so a form error can't say which input was wrong | The check names the field it refuses, or field-level checks |
 | 6.12 | A panic in one request handler ends the whole std.http server | Answer that request with a 500, log the panic, keep serving; design with ADR 0048 workers |
 | 6.13 | Done 2026-12-14 by ADR 0082: the help after "a `catch` handler is one expression" suggested `catch e => return report(e)`, refused in a function returning nothing. `catch e => { … }` now says "a `catch` handler after `=>` is one expression, not a block" and points to `catch e { … }` | The suggestion checks where it is given |
-| 6.14 | Done 2026-12-14, unreleased: ADR 0082 byte literals, `catch e { … }` blocks and jumps in `match` arms (experimental), std.json and the self-hosted lexer and parser rewritten with them; fixed `_ if x == n => …` failing to parse | Self-host comparisons identical; goldens; no emitted-C or timing change |
+| 6.14 | Done 2026-12-14, released in v0.2.3: ADR 0082 byte literals, `catch e { … }` blocks and jumps in `match` arms (experimental), std.json and the self-hosted lexer and parser rewritten with them; fixed `_ if x == n => …` failing to parse | Self-host comparisons identical; goldens; no emitted-C or timing change |
 | 6.5 | Long string literals across lines (for SQL) | Must not weaken the rule that an expression doesn't continue onto the next line; self-host lexer |
 
 ## Order

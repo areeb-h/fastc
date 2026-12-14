@@ -4,7 +4,7 @@
   Unicode scalars kept distinct, block handlers unambiguous, no runtime
   overhead, parity with the self-hosted parser, positive, negative,
   ambiguity, ownership and performance tests). Implemented (experimental,
-  unreleased after v0.2.2): capabilities `byte_literals`, `catch_blocks`,
+  released in v0.2.3): capabilities `byte_literals`, `catch_blocks`,
   `match_arm_jumps`. See *Implementation* below.
 - **Date:** 2026-12-14
 - **Builds on:** ADR 0009 (numbers), ADR 0054 (SC1 failure syntax), ADR 0075
