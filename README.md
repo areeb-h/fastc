@@ -29,7 +29,13 @@ fn fib(n: int) -> int = if n < 2 then n else fib(n - 1) + fib(n - 2)
 Status: **milestone 1** of [the design](docs/design.md). The compiler is
 written in Rust (`crates/`). The C runtime it links against is in `runtime/`.
 
-## Install locally
+## Binary distribution (preview)
+
+The [distribution workflow](.github/workflows/distribution.yml) builds and tests Linux x86-64 release binaries. Published preview tags will provide a compressed compiler, SHA-256 checksum and measured footprint report on [GitHub Releases](https://github.com/areeb-h/fastc/releases). No Rust or Cargo is required for binary installation. GCC or Clang is still required to compile native applications.
+
+After a release is published, download `scripts/install.sh` from the corresponding source tag, inspect it, and run `FASTC_VERSION=<published-tag> sh install.sh`. The default destination is `~/.local/bin`. Checksums detect corruption but are not independent publisher signatures. Other platforms are not yet qualified.
+
+## Build from source
 
 From a checkout, with Rust/Cargo and GCC or Clang installed:
 
