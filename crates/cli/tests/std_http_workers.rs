@@ -194,3 +194,35 @@ fn a_port_in_use_fails_before_any_worker_starts() {
     assert!(stderr.contains("serve_workers: AddressInUse"), "{stderr}");
     assert!(!stderr.contains("std.http: worker"), "a worker started: {stderr}");
 }
+
+/// In a container the supervising parent is PID 1. A worker checks that
+/// its parent is the one that started it, not that the parent isn't 1,
+/// or no worker would ever serve there (ADR 0068). `unshare` makes the
+/// server PID 1 of a new PID namespace, as a container does.
+#[test]
+#[cfg(target_os = "linux")]
+fn workers_serve_when_the_parent_is_pid_1() {
+    let app = build("pid1");
+    let port = free_port();
+    let parent = Command::new("unshare").args(["-rpf", "--mount-proc"]).arg(&app.bin)
+        .env("PORT", port.to_string()).env("FAIL", "0").stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()
+        .expect("unshare is needed to run a server as PID 1");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut parent = parent;
+    while ask(port).is_none() {
+        if let Some(status) = parent.try_wait().unwrap() {
+            let out = parent.wait_with_output().unwrap();
+            panic!("the server as PID 1 stopped ({status}); user namespaces may be unavailable: {}", String::from_utf8_lossy(&out.stderr));
+        }
+        assert!(Instant::now() < deadline, "no worker answered with the parent as PID 1");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // `unshare` doesn't pass signals on: the server, its child, is told.
+    let children = std::fs::read_to_string(format!("/proc/{0}/task/{0}/children", parent.id())).unwrap();
+    let server: u32 = children.split_whitespace().next().expect("the server process").parse().unwrap();
+    signal(server, "-TERM");
+    let out = finish(parent);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(!stderr.contains("exited with status 0"), "a worker took PID 1 for a dead parent: {stderr}");
+}

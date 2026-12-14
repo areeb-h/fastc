@@ -1,6 +1,7 @@
 # ADR 0068: Phase 6's exit measurements
 
-- **Status:** Proposed 2026-12-14.
+- **Status:** Accepted 2026-12-14 as proposed, with installing nginx
+  authorized (decision 6). Implemented 2026-12-14; phase 6's exit met.
 - **Date:** 2026-12-14
 - **Builds on:** the roadmap's phase 6 exit checks, ADR 0004 (the
   never-crash oracle), ADR 0046 (`std.http`), ADR 0048 (`serve_workers`),
@@ -185,6 +186,75 @@ All informal, on WSL2 with 6 cores, at `2d2bbc3`. The app is
 8. **Exit.** Phase 6's exit is met when `exit.sh` passes on the
    benchmark machine, `exit-results.md` is committed, and the C server
    has been measured or the owner has decided to leave it out.
+
+## As implemented
+
+Implemented 2026-12-14, on top of `d6bcf3d`. Decisions 1 to 7 are as
+accepted. `bench/http/exit-results.md` holds the numbers.
+
+- **The PID 1 fix.** In `std/http.c`, the supervisor's pid is recorded
+  before `fork`. A worker whose parent isn't that pid exits.
+  `workers_serve_when_the_parent_is_pid_1` in
+  `crates/cli/tests/std_http_workers.rs` runs the server under
+  `unshare -rpf --mount-proc`. With the old line put back, it fails with
+  the container's symptom ("worker 2 exited with status 0"); with the
+  fix it passes. `unshare` doesn't pass signals on, so the test sends
+  SIGTERM to the server itself.
+- **nginx.** It isn't installed system-wide: sudo needs a password. It
+  was fetched with `apt-get download nginx nginx-common` (1.24.0,
+  Ubuntu) and unpacked with `dpkg -x` into `target/tools/nginx`. No
+  service runs. `exit.sh` finds it on `PATH`, in `NGINX`, or there.
+  `bench/http/nginx/nginx.conf.in` answers both routes with `return 200`,
+  without access logs, with `keepalive_requests 1000000`, and with every
+  path in a temporary directory.
+- **The slowloris client** reports two counts:
+  - connections the server had closed when the trickling stopped;
+  - connections closed 12 s later, past the 10 s stall timeout.
+
+  Both runs: 0, then 4,000 of 4,000.
+- **The 3,052 closures are explained**, and they came from the
+  measurement.
+  - The old client checked each connection in turn, blocking for up to
+    10 ms on each, and sent nothing meanwhile.
+  - After about 946 connections (9.5 s), the rest had been silent for
+    the stall timeout and the server closed them. 946 + 3,054 = 4,000.
+  - `ListenOverflows` stayed at 0, so the listen backlog wasn't the
+    cause.
+  - Trickling a header name without a colon instead of a header value
+    changes nothing.
+- **Results of the two runs** (WSL2, 6 cores, 10 s per measurement). Every
+  bounded check passed both times:
+
+  | Check | Bound | Run 1 | Run 2 |
+  |---|---|---:|---:|
+  | Static stripped binary | under 307,200 bytes | 134,880 | 134,880 |
+  | `FROM scratch` image, answering both routes | under 2,097,152 bytes | 138,374 | 138,374 |
+  | Idle RSS, static, one worker per core | under 5,120 kB | 1,296 | 1,292 |
+  | Fuzzed requests without a problem | all of 200,000 | 200,000 | 200,000 |
+  | Normal requests during slowloris | all answered, under 1 s | 57 of 57, 0.4 ms | 57 of 57, 0.4 ms |
+
+  Throughput, mean requests/s of both runs:
+
+  | Server CPUs | Route | fastc | nginx | Go `net/http` |
+  |---|---|---:|---:|---:|
+  | 1 thread | /plaintext | 112,254 | 93,706 | 40,126 |
+  | 1 thread | /json | 107,785 | 92,236 | 37,454 |
+  | 1 core, 2 threads | /plaintext | 249,392 | 238,177 | 101,217 |
+  | 1 core, 2 threads | /json | 237,988 | 236,562 | 97,569 |
+
+  - Each server used nearly all of its CPUs: 96–100% in the
+    one-thread layout and 180–194% in the one-core layout.
+  - The two runs differ by up to 6.2% (fastc, `/json`, one core). Within
+    one run, the two measurements differ by up to 6.7%. On one core,
+    fastc and nginx are therefore within the noise of each other.
+  - Peak RSS per process under load: fastc 1.8 MB, nginx 7.0 MB, Go
+    14–15 MB.
+  - These are informal WSL2 numbers, and the benchmark machine is the
+    same one.
+- **The exit.** By decision 8, phase 6's exit is met: `exit.sh` passes,
+  `exit-results.md` is committed, and the C server (nginx) is measured.
+  Trickling connections are still held for as long as they trickle
+  (above, "Not in this ADR").
 
 ## Not in this ADR
 

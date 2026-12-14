@@ -1,0 +1,32 @@
+# The C server of ADR 0068's throughput check: the benchmark's two routes,
+# answered by nginx itself. exit.sh fills in WORKERS, PORT and PREFIX.
+daemon off;
+master_process on;
+worker_processes WORKERS;
+pid PREFIX/nginx.pid;
+error_log stderr warn;
+
+events {
+    worker_connections 4096;
+}
+
+http {
+    access_log off;
+    client_body_temp_path PREFIX/body;
+    proxy_temp_path PREFIX/proxy;
+    fastcgi_temp_path PREFIX/fastcgi;
+    uwsgi_temp_path PREFIX/uwsgi;
+    scgi_temp_path PREFIX/scgi;
+    keepalive_requests 1000000;
+    server {
+        listen 127.0.0.1:PORT;
+        location = /plaintext {
+            default_type text/plain;
+            return 200 'Hello, World!';
+        }
+        location = /json {
+            default_type application/json;
+            return 200 '{"message":"Hello, World!"}';
+        }
+    }
+}

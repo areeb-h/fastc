@@ -4,6 +4,18 @@
 # exactly the bytes it used.
 import std.http.{Parsed, parse}
 
+extern "stdlib.h" {
+    fn getenv(name: cstr) -> cstr?
+}
+
+# 3,000 rounds, or ROUNDS of them: bench/http/exit.sh runs 200,000 (ADR 0068).
+fn rounds() -> int {
+    if let raw = getenv("ROUNDS") {
+        return (raw.to_str() catch "").to_int() catch 3000
+    }
+    3000
+}
+
 fn next(x: int) -> int = (x * 1103515245 + 12345) % 2147483648
 
 # One random edit of `data`, chosen by `r`.
@@ -52,7 +64,7 @@ fn main() {
     mut incomplete = 0
     mut invalid: {int: int} = {}
     mut problems = 0
-    for round in 0..3000 {
+    for round in 0..rounds() {
         r = next(r)
         mut data = seeds[round % seeds.count()].bytes()
         # Several edits stacked on one another reach deeper states.
