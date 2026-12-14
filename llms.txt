@@ -1,0 +1,17 @@
+# Fastc
+> Native programming language, developer preview. Start with the released compiler, not speculative syntax.
+
+## Start here
+- [Agent guide](https://fastc-native-lab.vercel.app/agent-guide.md): complete release-pinned language reference and examples.
+- [Capabilities](https://fastc-native-lab.vercel.app/capabilities.json): machine-readable commands, feature status, diagnostics.
+- [Full context](https://fastc-native-lab.vercel.app/llms-full.txt): guide, capability manifest and standard library reference.
+- [Release](https://github.com/areeb-h/fastc/releases/tag/v0.1.0-preview.1): Linux x86-64 binary and checksums.
+- [Repository](https://github.com/areeb-h/fastc): development source; may differ from release.
+
+## Development workflow
+Install the release on Ubuntu 24.04 x86-64 with GCC or Clang. Read the installer before executing it.
+Use fastc capabilities --json, fastc agent, fastc examples and fastc --help.
+Write main.fc, run fastc check main.fc --json-v1, fastc fmt main.fc, fastc run main.fc, fastc build main.fc -o app.
+Run tests and verify actual behavior. Do not invent APIs or remove checks to silence errors.
+Installed compiler capabilities override web examples. Experimental features may change.
+Do not assume a stable concurrency API or package registry exists.
