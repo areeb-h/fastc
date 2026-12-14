@@ -44,7 +44,8 @@ requirements, none of which the entry has been audited against yet.
 | `sync` | Experimental | packages (ADR 0051, 0053) |
 | `verify` | Experimental | packages (ADR 0051, 0053) |
 | `explain-c` | Experimental | none planned: the generated C has no compatibility promise |
-| `explain` | Experimental | ADR 0067's O4 and later slices, which act on what `explain resources` reports; `explain layout` with record layouts (ADR 0069) |
+| `explain` | Experimental | ADR 0067's O4 and later slices, which act on what `explain resources` reports; `explain layout` with record layouts (ADR 0069); `explain sql` with databases (ADR 0083 DB3) |
+| `db` | Experimental | Preview checklist (ADR 0083 DB3); `schema_policy = "compatible"` (ADR 0088) and PostgreSQL (ADR 0084) not yet |
 | `export-classifier` | Experimental | Preview checklist (research export) |
 | `check-buffer` | Experimental | Preview checklist (editor protocol) |
 | `lsp` | Experimental | Preview checklist: a protocol foundation, not a full server |
@@ -89,6 +90,7 @@ requirements, none of which the entry has been audited against yet.
 | `catch_blocks` | Experimental | Preview checklist (ADR 0082) |
 | `match_arm_jumps` | Experimental | Preview checklist (ADR 0082) |
 | `sql_blocks` | Experimental | Preview checklist (ADR 0083 DB1 and DB2); `sql { … }` with `$` values, typed rows through `one`, `maybe`, `all`, `run` and `for … in rows(…)?`, every column and value checked |
+| `sql_schemas` | Experimental | Preview checklist (ADR 0083 DB3); `[database.NAME]` with migrations, blocks described against their schema when compiling, `database NAME`, `sql NAME { … }`, `open(path, database:)`, `EngineVersion`, `WrongDatabase`, `migrate`, `require_schema` and `SchemaDrift`, `fastc explain sql`, `fastc db` |
 | `regions` | Experimental | Preview checklist (ADR 0067 O5) |
 | `owned_blocks` | Experimental | Preview checklist (ADR 0067 O6) |
 | `record_layouts` | Experimental | Preview checklist and a second target, AArch64, checked (ADR 0069) |

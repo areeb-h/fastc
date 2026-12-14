@@ -24,6 +24,7 @@ Fastc is newer than your training data: discover before writing, and read before
 | An HTTP API | a route table, state made per worker, `serve(routes: routes(), state: () => open_db(path)?, errors: respond, port: 8080)`; recipe `library_api` | `serve_workers` by hand when you have routes |
 | Worker processes | keep `workers: 0` (one per core) unless measured on the target machine with the load generator on other cores: a generator on the same cores competes with the workers, and `ab` is one thread, so its own one-core limit looks like the server's | change the count after one run of `ab` on a laptop |
 | Query SQLite | `book: Book = one(db, sql { SELECT id, title FROM books WHERE id = $id })?`; `maybe`, `all` and `run` the same way; recipe `library_api` | build SQL text with `{…}` holes, or read `[[Value]]` rows by index |
+| A database schema | `[database.main] migrations = "migrations/main"` in fastc.toml, `0001_name.sql` files, `db.migrate()?` at start-up and `fastc explain sql app.fc` to see what the checker proved | `CREATE TABLE IF NOT EXISTS` in code, or columns guessed by index |
 | A secret | `Secret[str]`, `.reveal()` only where it's used, `std.crypto.same` to compare; load it with `std.fs.read_text` | log, print or `==` it |
 | Output | `print`: the program's results (stdout). `eprint`: messages for a person (usage, fatal errors in a command-line tool). `std.log`: events in services, as JSON lines with request IDs under `serve` (section Output and logging) | `print` diagnostics from a server |
 
@@ -623,8 +624,8 @@ Reach exports through the last segment: `shapes.area(s)`, `x: shapes.Shape`, `sh
 Modules hold only fn and type definitions. Cycles, private names, conflicting imports and
 redefining print, eprint or panic are compile errors. The run-modules and check-modules commands are experimental.
 `import std.name` is reserved for standard library modules shipped inside the compiler; a project's own
-std folder can't be imported. Shipped (experimental): std.sqlite: `open(path) -> Db`, `exec(db, script)`,
-`last_id(db)`. Write queries as `sql { … }` blocks (ADR 0083 DB1): `$name`, `$a.field` and `$(expr)`
+std folder can't be imported. Shipped (experimental): std.sqlite: `open(path, database: "") -> Db`, `exec(db, script)`,
+`last_id(db)`, `migrate(db)`, `require_schema(db)`. Write queries as `sql { … }` blocks (ADR 0083 DB1): `$name`, `$a.field` and `$(expr)`
 bind values, evaluated once where the block is written, so `sql { SELECT id, title FROM books WHERE id
 = $id }` is never spliced text. A block is an `Sql`: store it, return it from `fn by_genre(g: str) ->
 Sql = sql { … }`, pass it on. Run one with `one(db, sql) -> T` (exactly one row: `NoRow` and
@@ -641,14 +642,33 @@ the pattern is one name, and the statement is released on every way out of the l
 `CursorOpen`; write after the loop. `contains(s)` gives `%s%` for `LIKE … ESCAPE '\'`, escaping `%`, `_` and
 `\` (`sql { … WHERE title LIKE $(contains(q)) ESCAPE '\' }`). Refused when compiling: a Secret
 (`$(x.reveal())`), a record, sum or array value (`$(json.encode(x))`), `?`/`:name`/`$1` parameters,
-two statements, `BEGIN`/`COMMIT` (use `transaction`), an empty block and `sql NAME { … }` (one database,
-`main`, until DB3). A `u64` above the int range or a NaN fails with `Range` when run. In `if`, `while`,
+two statements, `BEGIN`/`COMMIT` (use `transaction`), an empty block and SQL SQLite itself refuses
+(`sql.syntax`). A `u64` above the int range or a NaN fails with `Range` when run. In `if`, `while`,
 `for` and `match` heads and after `catch`, `sql` is a name. `query(db, sql) -> [[Value]]` reads untyped
 rows; a string literal without `{…}` holes is still an `Sql` (`query(db, "SELECT * FROM t WHERE id = ?",
 [Int(v: id)])`), and text built at run time is refused unless passed through `trusted(text, reason:
 "why")` (ADR 0062). `Value = Null | Int(v) | Float(v) | Text(v) | Blob(v)`; all fail with `SqlError`
 (CantOpen, Busy, Constraint, ReadOnly, NotText, Column(name, message), NoRow, TooManyRows, Range(name,
-value), CursorOpen(message), Other). std.net: `listen(addr, port) -> Listener`, `port(l)`,
+value), CursorOpen(message), EngineVersion(found, needed), WrongDatabase(statement, handle),
+SchemaDrift(differences), Other).
+Databases (ADR 0083 DB3, experimental): `fastc.toml`'s `[database.NAME]` with `migrations = "migrations/NAME"`
+(files `0001_name.sql`, applied in order) names each database; without one a program has `main`, with no
+schema. The checker runs the migrations in a closed-off SQLite inside the compiler (no files, no ATTACH, no
+extensions, 10 s and 256 MiB) and describes every block against the schema they make: an unknown table or
+column, a result column whose type the field can't hold (`title` TEXT into `int`), a missing, extra or repeated
+column and a value bound to a STRICT BLOB column are errors. What it can't prove (outer joins, UNION,
+expressions) is checked on every row; `fastc explain sql app.fc [--json]` shows each statement's parameters,
+columns with their level (proven, incompatible, unknown and why), the features it uses and each database's
+oldest accepted SQLite. With several databases, `open(path, database: "logs")` says which a handle holds, a
+module names its blocks' default with a top-level `database logs` line, and `sql main { … }` names another;
+a block run on a handle of another database fails with `WrongDatabase`. `open` refuses a library older than the
+newest feature the database's SQL uses (`EngineVersion`; `sqlite_minimum = "3.31"` in the table makes the
+checker refuse anything newer). `db.migrate()?` applies the migrations built into the program, each under
+`BEGIN EXCLUSIVE` with a row in `fastc_migrations` (version, name, sha256, applied_at); `db.require_schema()?`
+changes nothing and fails with `SchemaDrift(differences)` naming a migration changed or missing, a column
+dropped by hand, an index missing (tables the migrations don't make are ignored unless `exclusive = true`).
+`DROP TABLE` and `DROP COLUMN` need `-- fastc: destructive (why)` in the file. `fastc db validate`,
+`fastc db schema NAME`, `fastc db status NAME FILE` and `fastc db migrate NAME FILE` manage them. std.net: `listen(addr, port) -> Listener`, `port(l)`,
 `accept(l) -> Conn?` (none: nothing waiting), `connect(addr, port) -> Conn`, `read(c, max) -> [byte]?`
 (none: nothing yet; empty: peer closed), `write(c, bytes) -> int` (may be partial), `poller()`,
 `watch_listener(p, l, token)`, `watch(p, c, token, write)`, `wait(p, timeout_ms) -> [Event]`; numeric

@@ -3,8 +3,9 @@
 - **Status:** Accepted in direction 2026-12-14 by the owner, after
   three reviews (*Revisions 1 to 3* at the end). DB0 is done
   (`docs/native-data/db0.md`). DB1 and DB2 are implemented, experimental, as the
-  capability `sql_blocks` (*Implementation status* below); DB3 to DB7
-  are not.
+  capability `sql_blocks`, and DB3 as `sql_schemas` (*Implementation
+  status* below, which records where DB3 departs from this text); DB4
+  to DB7 are not.
 - **Date:** 2026-12-14
 - **Companions (all proposed 2026-12-14):**
   - [0084](0084-postgresql.md): PostgreSQL protocol and driver;
@@ -871,6 +872,88 @@ so no `Value` and no column-name copy is made per row; column names
 pass to C as borrowed `cstr`. Tests: goldens `sql_decoding`, `sql_rows`,
 `err_type_args`; `err_generics` and `err_json` updated; the self-hosting
 parser comparison (`tests/self-host/parser/type_args.frag`).
+
+**DB3 (2026-12-14, unreleased).** The compiler vendors SQLite 3.55.0
+(`crates/data/sqlite`, from the libsqlite3-sys crate DB0 measured) and
+builds it `-Os` with DB0's trimmed options, plus `SQLITE_OS_OTHER` and
+a file system of its own, `fastc_none`, that opens nothing: the schema
+database lives in `memdb`, so no statement or migration can reach a
+file, and `ATTACH` is refused twice (limit 0 and the authorizer, which
+also refuses every pragma but the schema-reading ones). SQLite is built
+`THREADSAFE=0` and every call holds one process-wide lock in Rust,
+which the language server's threads share. The 256 MiB heap limit and
+a 10-second deadline (a progress handler) bound each migration and each
+description; `load_extension` is compiled out. `crates/data/tests/schema.rs`
+tests each limit.
+
+`fastc.toml`'s `[database.NAME]` tables (`engine`, `migrations`,
+`sqlite_minimum`, `exclusive`, `schema_policy = "exact"`) are read at
+the start of every compiling command; each migrations folder's
+`NNNN_name.sql` files run in order on a schema database, `DROP TABLE`
+and `DROP COLUMN` need `-- fastc: destructive (reason)`, and a failure
+names the file. Each block is prepared there (`sqlite3_prepare_v3`, no
+step): SQLite's refusal is `sql.syntax`, an unknown name with a schema
+is an error naming the database, and without a schema a statement is
+checked up to the first name it can't resolve. A token-level shape
+analysis (`crates/data/src/shape.rs`) pairs result columns with their
+origin and values with the columns they meet, and finds what can't be
+proven (outer joins, compounds, subqueries in `FROM`, `WITH`); column
+facts give each result column its two levels (`crates/data/src/levels.rs`):
+TEXT into `str` is proven, INTEGER into a narrow integer is unknown and
+checked per row, TEXT into `int` is incompatible and an error. The
+statement record (the Native Data IR) is in `HProgram.statements`;
+`fastc explain sql [--json]` prints it (schema `fastc.explain.sql.v1`).
+
+At run time: `open(path, database: "")` (the only database when the
+name is left out; a literal name is checked when compiling), `Db` and
+`Sql` carry the database's index and running a block on another
+database's handle fails with `WrongDatabase` before it is prepared;
+`migrate` applies the migrations the compiler wrote into the program
+(a table after std.sqlite's C shim), each in its own `BEGIN EXCLUSIVE`
+transaction with its `fastc_migrations` row; `require_schema` checks the
+history and then compares the live fingerprint, read with the same
+query, line by line. A top-level `database NAME` sets a module's
+default; the Fastc parser port does not cover top-level declarations
+yet (ADR 0072 SH2c), so nothing in `compiler/` changes.
+
+Where DB3 departs from sections 7 and 12, and why:
+
+- **The minimum is derived, not the compiler's version.** Defaulting
+  `sqlite_minimum` to 3.55.0 would refuse every program at `open` on
+  today's distributions (Ubuntu 24.04 ships 3.45.1). Each database's
+  minimum is instead the newest version among the features its
+  migrations and the program's statements use, from a table of syntax
+  (`RETURNING`, `STRICT`, `->>`, window functions, `RIGHT JOIN`,
+  `UPDATE FROM`, upsert, generated columns, `DROP COLUMN` and others)
+  and built-in functions by name (`unistr` 3.50, `concat` 3.44, …),
+  never older than std.sqlite's own needs (3.8.7, and 3.26 with
+  migrations). `sqlite_minimum` becomes the project's promise: any
+  feature newer than it is an error (`sql.engine_version`) when
+  compiling, in a migration or a statement. A feature outside the table
+  still fails loudly, when SQLite prepares it, not silently.
+- **`fastc db status` and `migrate` run std.sqlite.** The compiler's
+  SQLite opens no files, by design, so the command builds a small
+  program with std.sqlite (cached like any other) and runs it on the
+  target: one implementation of migrating, on the library the
+  application links.
+- **Fingerprints below 3.37** read `sqlite_master` instead of
+  `pragma_table_list`, so they can't see `STRICT` and `WITHOUT ROWID`;
+  a database that uses `STRICT` has a minimum of 3.37 anyway.
+- **`require_schema` compares the schema only when no migration is
+  pending**: a pending migration's changes are missing by definition.
+- Not in DB3: `fastc explain sql --advice`, `fmt` of block bodies, the
+  VS Code grammar's SQL embedding, `table` records and predicates (DB4
+  onward), statement budgets (DB7) and `schema_policy = "compatible"`
+  (ADR 0088). Diagnostic codes are named in each error's help.
+
+Tests: `crates/cli/tests/databases.rs` holds the four DB3 acceptance
+cases (an outer join's column unknown; `ATTACH`, `load_extension`, a
+pragma and an endless query failing within the limits, naming the file;
+a column dropped by hand failing `require_schema`; a library older than
+the database needs refused at `open`), plus checksums, `sqlite_minimum`,
+destructive migrations, several databases, `fastc db` and a migration
+changed after a cached build; `crates/data/tests/schema.rs`; shape and
+feature unit tests.
 
 ## Open questions
 

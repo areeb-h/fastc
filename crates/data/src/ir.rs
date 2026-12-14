@@ -84,7 +84,8 @@ pub struct ResultColumn {
     pub not_null: Level,
 }
 
-/// What a statement relies on in the schema (ADR 0088), filled by DB3.
+/// What a statement relies on in the schema (ADR 0088); empty until
+/// ADR 0088's slices fill it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Contract {
     pub reads: Vec<(String, String)>,

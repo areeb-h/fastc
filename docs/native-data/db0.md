@@ -1,8 +1,10 @@
 # DB0: the engine interface, database names and the shape analysis's cases
 
-Status: DB0 of [ADR 0083](../adr/0083-native-data.md). Nothing here is a
-language feature yet: `sql { … }`, `database NAME` and `[database.NAME]`
-arrive from DB1 and DB3, and `fastc capabilities` doesn't list them.
+Status: DB0 of [ADR 0083](../adr/0083-native-data.md), the design record
+for what DB1 and DB3 built: `sql { … }` (capability `sql_blocks`) and
+`database NAME` and `[database.NAME]` (capability `sql_schemas`) are
+experimental language features now; the ADR's *Implementation status*
+says where they differ from this note.
 The size measurements are in [db0-size.md](db0-size.md).
 
 ## 1. The engine interface
@@ -23,7 +25,7 @@ emitter and the tools depend on it, not on one another.
 | Transactions | `transaction(kind)` | write `BEGIN IMMEDIATE`; read `BEGIN DEFERRED` + `PRAGMA query_only` | `READ COMMITTED`; `REPEATABLE READ READ ONLY`; `SERIALIZABLE` |
 | Savepoints | `savepoint(depth)` | `SAVEPOINT fastc_N` | `SAVEPOINT fastc_N` |
 | Failures | `classify(code)` | `SQLITE_BUSY*` busy, `SQLITE_CONSTRAINT*` constraint | `40001`, `40P01` retryable; `25P02` aborted; `23…` constraint |
-| Describing a statement | `describe` | `NotAvailable` until DB3 | `NotAvailable` until PG5 |
+| Describing a statement | `describe` | prepared on the schema database (DB3, `project::Database::describe`) | `NotAvailable` until PG5 |
 
 `NotAvailable` means every column is unknown, which is what the ADR
 requires without a schema. Both engines' binding tables are complete for
@@ -49,8 +51,8 @@ Section 2 of the ADR stands, with these details fixed:
    Fastc identifiers are; `-` is refused (unlike other `fastc.toml`
    keys) because the name is also written in source (`sql ledger { }`).
 2. **`fastc.toml`.** `[database.NAME]` tables. The manifest parser
-   (`crates/cli/src/manifest.rs`) accepts only bare keys today; DB3
-   teaches it dotted table names for `database.` alone. `[database]`
+   (`crates/cli/src/manifest.rs`) accepted only bare keys; DB3
+   taught it dotted table names for `database.` alone. `[database]`
    without a name means one database named `main`. Having both
    `[database]` and `[database.main]` is an error.
 3. **No manifest, or no `[database…]` table.** A standalone file, as in
@@ -66,13 +68,14 @@ Section 2 of the ADR stands, with these details fixed:
       `database NAME`.
    A module of a dependency package never takes the application's
    default: a package declares its own databases' names in its manifest
-   and the application maps them (decided with packages in DB3; until
-   then a package's blocks need `sql NAME`).
+   and the application maps them (not decided yet; until then a
+   package's blocks need `sql NAME` or the module's `database NAME`, and
+   DB3 refuses one that names neither).
 5. **Handles.** `sqlite.open(database: "ledger", path:)` names its
    database; the name must be a literal naming a `[database.NAME]` of
    engine `sqlite`, checked when compiling. At run time the handle holds
    the database's number, and running a statement checked against
-   another database fails with `WrongDatabase(expected:, found:)` before
+   another database fails with `WrongDatabase(statement:, handle:)` before
    it runs.
 6. **The IR** records the database's name and engine on every
    `Statement`; statement numbers count per database.

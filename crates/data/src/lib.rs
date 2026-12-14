@@ -4,12 +4,13 @@
 //!
 //! This is DB0's interface: it has no dependency on the checker, so the
 //! checker (DB1 onwards), the tools and every engine depend on it, not
-//! on each other. Nothing here talks to a database. SQLite's
-//! description step (preparing on the schema database) arrives with DB3,
-//! and PostgreSQL's (the catalogue, ADR 0084) with PG5; until then,
-//! [`Engine::describe`] answers [`Described::NotAvailable`], which the
-//! checker treats as "every column unknown", as ADR 0083 section 7
-//! requires.
+//! on each other. It talks to no application database: a SQLite
+//! statement is described by preparing it on the closed-off schema
+//! database its migrations build inside the compiler
+//! ([`project::Database::describe`], DB3). [`Engine::describe`], which
+//! has no schema in hand, answers [`Described::NotAvailable`], as
+//! PostgreSQL's will until its catalogue (ADR 0084, PG5); the checker
+//! treats that as "every column unknown", as ADR 0083 section 7 requires.
 
 pub mod engine;
 pub mod ir;

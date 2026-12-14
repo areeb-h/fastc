@@ -96,7 +96,8 @@ usage:
   fastc build-modules <root> <entry> -o <out> [--debug]  experimental native build
   fastc fmt <file>… [--check|--stdout]  format in place, check, or print
   fastc explain-c <file>                print the generated C (experimental)
-  fastc explain resources|layout <file> each retain, release and copy, and why; or each record's bytes (experimental)
+  fastc explain resources|layout|sql <file> each retain, release and copy; each record's bytes; or each sql block's statement, checked (experimental)
+  fastc db validate | schema NAME | status NAME FILE | migrate NAME FILE  the project's databases and their migrations (experimental)
   fastc export-classifier <file> <name> experimental native C export
   fastc capabilities --json            machine-readable feature discovery (experimental)
   fastc docs <receiver> --json [--signatures] discover builtin APIs (experimental)

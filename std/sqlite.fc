@@ -152,8 +152,9 @@ fn error(conn: Conn, code: i32) -> SqlError {
 
 # Opens or creates a database file read-write; ":memory:" is a private
 # in-memory database. A lock held elsewhere is waited on for 5 seconds.
-# `database` names which of fastc.toml's databases it holds; it may be
-# left out when there is one (ADR 0083 section 2). A library older than
+# `database` names which of fastc.toml's databases it holds, written as
+# text the compiler checks; it may be left out when there is one (ADR
+# 0083 section 2). A library older than
 # the database needs, for the newest feature its migrations and the
 # program's statements use (`fastc explain sql` says which), fails with
 # `EngineVersion`, before the file is touched.

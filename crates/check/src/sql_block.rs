@@ -28,6 +28,9 @@ pub(crate) struct SqlState {
     numbered: HashMap<String, u32>,
     /// Each module's `database NAME` declaration.
     defaults: HashMap<usize, String>,
+    /// Modules of dependency packages, which never take the
+    /// application's only database (DB0, section 2.4).
+    pub(crate) packages: std::collections::HashSet<usize>,
 }
 
 impl Checker<'_> {
@@ -62,6 +65,11 @@ impl Checker<'_> {
             },
             None => match (self.sql.defaults.get(&self.current_module), databases.list.as_slice()) {
                 (Some(name), _) => databases.named(name),
+                (None, _) if self.sql.packages.contains(&self.current_module) => {
+                    self.err(span, "a package's block names its database",
+                        "write `sql NAME { … }` or `database NAME` in the module: a package never takes the application's database");
+                    None
+                }
                 (None, [only]) => Some(only),
                 _ => {
                     self.err(span, "this block's database isn't named, and the project has several",
@@ -408,8 +416,18 @@ impl Checker<'_> {
         let databases = fastc_data::project::get();
         match database {
             Some(e) => {
-                let ExprKind::Str(parts) = &e.kind else { return };
-                let [StrPart::Lit(name)] = parts.as_slice() else { return };
+                let name = match &e.kind {
+                    ExprKind::Str(parts) => match parts.as_slice() {
+                        [StrPart::Lit(name)] => Some(name),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let Some(name) = name else {
+                    self.err(e.span, "`open`'s database is written as text, so the compiler can check it",
+                        format!("write one of {}: `database: \"{}\"`", quoted(&databases.names()), databases.names()[0]));
+                    return;
+                };
                 if databases.named(name).is_none() {
                     self.err(e.span, format!("there is no database `{name}`"),
                         format!("the program's databases are {}", quoted(&databases.names())));

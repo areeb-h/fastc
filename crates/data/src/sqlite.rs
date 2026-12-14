@@ -120,7 +120,8 @@ impl Engine for Sqlite {
     }
 
     fn describe(&self, _text: &str) -> Described {
-        // DB3: prepare on the closed-off schema database.
+        // A statement is described on its database's schema database
+        // (`project::Database::describe`), which this has no handle to.
         Described::NotAvailable
     }
 }

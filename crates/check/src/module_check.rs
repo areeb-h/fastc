@@ -154,6 +154,9 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         m.path.as_os_str().as_encoded_bytes().iter().map(|b| format!("{b:02x}")).collect()).collect();
     for (module, m) in graph.modules.iter().enumerate() {
         c.collect_handles(&m.program, module);
+        if m.path.starts_with("<pkg>") {
+            c.sql.packages.insert(module);
+        }
         c.database_default(module, &m.program.database);
     }
     // std.memory's `Block[T]` is a type of its own (ADR 0067 O6), known

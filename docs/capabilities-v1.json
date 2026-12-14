@@ -152,13 +152,20 @@
     },
     "explain": {
       "args": [
-        "resources | layout",
+        "resources | layout | sql",
         "file",
         "Type (optional, layout)",
         "--json | --facts (optional; --facts for resources)"
       ],
       "status": "experimental",
-      "scope": "ownership facts and the retains, releases, copies, moves, loops without a snapshot, fused or kept pipelines and arrays reused in place of the generated C, with reasons; JSON schema fastc.resources.v1 (ADR 0067 O1, O2, O3, RI1, O4); `layout`: each record's field offsets, sizes and padding, JSON schema fastc.layout.v1 (ADR 0069)"
+      "scope": "ownership facts and the retains, releases, copies, moves, loops without a snapshot, fused or kept pipelines and arrays reused in place of the generated C, with reasons; JSON schema fastc.resources.v1 (ADR 0067 O1, O2, O3, RI1, O4); `layout`: each record's field offsets, sizes and padding, JSON schema fastc.layout.v1 (ADR 0069); `sql`: each sql block's database, number, text, parameters and their sources, result columns with their levels and reasons, the features it uses and each database's oldest accepted SQLite, JSON schema fastc.explain.sql.v1 (ADR 0083 DB3)"
+    },
+    "db": {
+      "args": [
+        "validate | schema DATABASE | status DATABASE FILE | migrate DATABASE FILE"
+      ],
+      "status": "experimental",
+      "scope": "the databases of fastc.toml: build each schema from its migrations, print it, list a file's applied and pending migrations and drift, or apply the pending ones through std.sqlite (ADR 0083 DB3)"
     },
     "export-classifier": {
       "args": [
@@ -218,6 +225,7 @@
     "catch_blocks": "experimental",
     "match_arm_jumps": "experimental",
     "sql_blocks": "experimental",
+    "sql_schemas": "experimental",
     "regions": "experimental",
     "owned_blocks": "experimental",
     "record_layouts": "experimental",

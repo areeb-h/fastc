@@ -4,7 +4,8 @@
 //! oldest engine library it accepts.
 //!
 //! With no `[database…]` table there is one database, `main`, of engine
-//! `sqlite`, with no schema: every column is unknown, as before DB3.
+//! `sqlite`, with no schema: every column is unknown, and a statement
+//! is checked up to the first name it can't resolve.
 
 use crate::engine::{Described, Engine};
 use crate::shape;

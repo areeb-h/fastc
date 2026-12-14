@@ -4,6 +4,24 @@
 
 ### Added
 
+- Databases (ADR 0083 DB3, capability `sql_schemas`, experimental):
+  `[database.NAME]` in `fastc.toml` with a `migrations` folder. The
+  checker runs the migrations in a closed-off SQLite inside the compiler
+  (no files, ATTACH or extensions; 10 seconds and 256 MiB) and checks
+  every `sql` block against the schema they make: unknown tables and
+  columns, result columns a field can't hold, missing, extra and
+  repeated columns, and values a STRICT column can't hold are errors.
+  What it can't prove (outer joins, UNION, expressions) is still checked
+  on every row. `fastc explain sql` shows each statement's levels.
+  `open(path, database:)` refuses a library older than the newest
+  feature the database's SQL uses (`EngineVersion`); `sql NAME { … }`
+  and a module's `database NAME` line pick a database, and a block run
+  on another database's handle fails with `WrongDatabase`.
+  `db.migrate()` applies the migrations built into the program under an
+  exclusive lock, recording checksums; `db.require_schema()` fails with
+  `SchemaDrift` naming each difference. `fastc db` validates, shows,
+  reports on and applies them. SQL that SQLite refuses is now an error
+  when compiling.
 - Views (experimental): `if c then a else b` works as a child, a URL
   property takes a string literal such as `"/todos/{id}"` (checked at
   compile time, holes percent-encoded), and an empty `class` is left
