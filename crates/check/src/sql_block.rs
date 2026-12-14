@@ -17,13 +17,16 @@ use fastc_data::{shape, DataType};
 use fastc_syntax::ast::{Expr, ExprKind, SqlPart, StrPart};
 
 /// What `sql` blocks told the checker (ADR 0083 DB3).
+/// A block's statement number and, once described, its result columns.
+type SiteFacts = (usize, Option<Vec<ColumnFacts>>);
+
 #[derive(Default)]
 pub(crate) struct SqlState {
     /// Each block's statement, once per block however many rounds check
     /// it, in the order first met.
     pub statements: Vec<fastc_data::Statement>,
     /// A block's statement and result facts, by its file and start.
-    by_site: HashMap<(usize, u32), (usize, Option<Vec<ColumnFacts>>)>,
+    by_site: HashMap<(usize, u32), SiteFacts>,
     /// Statements numbered so far, per database.
     numbered: HashMap<String, u32>,
     /// Each module's `database NAME` declaration.

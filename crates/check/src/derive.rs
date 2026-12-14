@@ -75,7 +75,7 @@ impl Derive {
             return Some(HBlock { stmts, end_line: f.line });
         }
         let value = if is(Known::FromRow) {
-            w.from_row(t, param)
+            w.row_value(t, param)
         } else if is(Known::Shape) {
             w.shape(t, param)
         } else if is(Known::Encode) || is(Known::EncodeFor) {
@@ -729,10 +729,6 @@ impl Writer<'_> {
         Some(HExpr { kind: HExprKind::Call(target, vec![]), ty: ty.clone() })
     }
 
-    /// Variant `tag`'s fields, with the type's arguments in place.
-    /// std.sqlite's `from_row` for `t` (ADR 0083 section 6): a record's
-    /// fields each read from the column of its name, in a result with one
-    /// column per field; any other type from a result's only column.
     /// Whether a statement's result fits a `t` (ADR 0083 section 6),
     /// checked once per statement: a record's field names, each followed
     /// by a newline, or a scalar's one column.
@@ -746,7 +742,7 @@ impl Writer<'_> {
 
     /// The current row as a `t`, once `shape` has passed: each field from
     /// the column of its name, looked for first at the field's position.
-    fn from_row(&mut self, t: &Ty, stmt: HExpr) -> HExpr {
+    fn row_value(&mut self, t: &Ty, stmt: HExpr) -> HExpr {
         let Ty::Record(r) = t else {
             return self.column(t, &stmt, int(0), "");
         };

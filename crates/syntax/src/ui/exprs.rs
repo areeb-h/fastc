@@ -143,7 +143,7 @@ pub fn block_effects(b: &Block, reads_out: &mut BTreeSet<String>, writes: &mut B
                 block_effects(then, reads_out, writes);
                 match els.as_deref() {
                     Some(Else::Block(b)) => block_effects(b, reads_out, writes),
-                    Some(Else::If(s)) => block_effects(&Block { stmts: vec![s.clone()], span: s.span }, reads_out, writes),
+                    Some(Else::If(s)) => block_effects(&Block { stmts: vec![(**s).clone()], span: s.span }, reads_out, writes),
                     None => {}
                 }
             }

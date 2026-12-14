@@ -43,29 +43,29 @@ type Extra(id: int)
 type Missing(id: int, title: str, author: str)
 
 fn main() {
-    db = open(":memory:") catch e {
+    db = open(":memory:") catch _ {
         return
     }
     title = "Dune"
-    _a: [Book] = db.all(sql { SELECT id, titel FROM books }) catch e {
+    _a: [Book] = db.all(sql { SELECT id, titel FROM books }) catch _ {
         return
     }
-    _b: [Titled] = db.all(sql { SELECT id, title FROM books }) catch e {
+    _b: [Titled] = db.all(sql { SELECT id, title FROM books }) catch _ {
         return
     }
-    _c: [Extra] = db.all(sql { SELECT id, note FROM books }) catch e {
+    _c: [Extra] = db.all(sql { SELECT id, note FROM books }) catch _ {
         return
     }
-    _d: [Missing] = db.all(sql { SELECT id, title FROM books }) catch e {
+    _d: [Missing] = db.all(sql { SELECT id, title FROM books }) catch _ {
         return
     }
-    _e = db.run(sql { UPDATE books SET cover = $title }) catch e {
+    _e = db.run(sql { UPDATE books SET cover = $title }) catch _ {
         return
     }
-    _f: str = db.one(sql { SELECT count(*) FROM books }) catch e {
+    _f: str = db.one(sql { SELECT count(*) FROM books }) catch _ {
         return
     }
-    _g: [Book] = db.all(sql { SELECT id, title FROM nope }) catch e {
+    _g: [Book] = db.all(sql { SELECT id, title FROM nope }) catch _ {
         return
     }
 }
@@ -76,11 +76,12 @@ fn main() {
     assert!(!out.status.success(), "{t}");
     for needle in [
         "no such column: titel: the migrations of database `main` make no `titel`",
-        "column `title` holds TEXT, which isn't read as int",
-        "`note`",
-        "`author`",
-        "`title` meets column `books.cover`",
-        "no such table: nope",
+        "column `title` can never be read into field `title` (int): it holds TEXT, which isn't read as int",
+        "column `note` has no field in Extra",
+        "field `author` of Missing has no column in the result",
+        "`title` meets column `books.cover`, but a str can't go into a BLOB column of a STRICT table",
+        "column `count(*)` can never be read into a str: it holds INTEGER, which isn't read as str",
+        "no such table: nope: the migrations of database `main` make no `nope`",
     ] {
         assert!(t.contains(needle), "missing {needle:?} in:\n{t}");
     }
@@ -94,17 +95,17 @@ type Book(id: int, title: str)
 type Note(id: int, note: str?)
 
 fn main() {
-    db = open(":memory:") catch e {
+    db = open(":memory:") catch _ {
         return
     }
-    _a: [Book] = db.all(sql { SELECT b.id, b.title FROM books b LEFT JOIN authors a ON a.id = b.id }) catch e {
+    _a: [Book] = db.all(sql { SELECT b.id, b.title FROM books b LEFT JOIN authors a ON a.id = b.id }) catch _ {
         return
     }
-    _b: [Note] = db.all(sql { SELECT id, note FROM books UNION SELECT id, name FROM authors }) catch e {
+    _b: [Note] = db.all(sql { SELECT id, note FROM books UNION SELECT id, name FROM authors }) catch _ {
         return
     }
     title = "Dune"
-    _c = db.run(sql { INSERT INTO books (title, year) VALUES ($title, 1965) RETURNING id }) catch e {
+    _c = db.run(sql { INSERT INTO books (title, year) VALUES ($title, 1965) RETURNING id }) catch _ {
         return
     }
 }
@@ -226,10 +227,10 @@ fn main() {
     let probe = r#"import std.sqlite.{query, open}
 
 fn main() {
-    db = open(":memory:") catch e {
+    db = open(":memory:") catch _ {
         return
     }
-    rows = query(db, "SELECT sqlite_version()") catch e {
+    rows = query(db, "SELECT sqlite_version()") catch _ {
         return
     }
     print("{rows}")
@@ -259,11 +260,11 @@ fn sqlite_minimum_is_a_promise_the_checker_keeps() {
     let app = r#"import std.sqlite.{open, run}
 
 fn main() {
-    db = open(":memory:") catch e {
+    db = open(":memory:") catch _ {
         return
     }
     t = "x"
-    _n = db.run(sql { INSERT INTO books (title) VALUES ($t) RETURNING id }) catch e {
+    _n = db.run(sql { INSERT INTO books (title) VALUES ($t) RETURNING id }) catch _ {
         return
     }
 }
@@ -342,7 +343,7 @@ fn fastc_db_validates_shows_and_migrates() {
     let dir = project("db-command", &[("fastc.toml", MANIFEST), ("migrations/main/0001_books.sql", BOOKS)]);
     let validate = fastc(&dir, &["db", "validate"]);
     assert!(validate.status.success());
-    assert_eq!(String::from_utf8_lossy(&validate.stdout), "database main: 1 migration, 13 schema lines, SQLite 3.37.0 or newer\n");
+    assert_eq!(String::from_utf8_lossy(&validate.stdout), "database main: 1 migration, 9 schema lines, SQLite 3.37.0 or newer\n");
     let schema = String::from_utf8_lossy(&fastc(&dir, &["db", "schema", "main"]).stdout).into_owned();
     assert!(schema.contains("table books strict\n") && schema.contains("column books.title TEXT not null\n"), "{schema}");
     let status = fastc(&dir, &["db", "status", "main", "app.db"]);

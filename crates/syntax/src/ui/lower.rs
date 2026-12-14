@@ -375,7 +375,7 @@ pub fn lower_view(v: &ViewIr) -> Vec<FnDecl> {
                 None => stmts.extend(run),
             }
             let cond = expr(ExprKind::Binary(BinOp::Eq, Box::new(name(&event, h.span)), Box::new(lit(&v.event_value(h.id), h.span))), h.span);
-            let els = chain.take().map(|s| Box::new(Else::If(s)));
+            let els = chain.take().map(|s| Box::new(Else::If(Box::new(s))));
             chain = Some(stmt(StmtKind::If { cond, then: Block { stmts, span: h.body.span }, els }, h.span));
         }
         body.extend(chain);

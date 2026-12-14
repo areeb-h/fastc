@@ -102,7 +102,8 @@ mod tests {
     #[test]
     fn sqlite_exports_are_listed_with_their_signatures() {
         let docs = module_docs("std.sqlite").unwrap();
-        assert!(docs.contains(r#""name":"open","signature":"fn open(path: str) -> Db fails SqlError""#), "{docs}");
+        assert!(docs.contains(r#""name":"open","signature":"fn open(path: str, database: str = \"\") -> Db fails SqlError""#), "{docs}");
+        assert!(docs.contains(r#""name":"require_schema","signature":"fn require_schema(db: Db) fails SqlError""#), "{docs}");
         assert!(docs.contains(r#""signature":"fn last_id(db: Db) -> int""#), "{docs}");
         assert!(docs.contains(r#""kind":"type","name":"Value""#), "{docs}");
         assert!(!docs.contains("prepare") && !docs.contains("Stmt"), "private names leak: {docs}");

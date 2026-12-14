@@ -786,6 +786,12 @@ impl Dump<'_> {
         for b in &prog.externs { self.out.push('\n'); self.extern_block(b); }
         for t in &prog.tests { self.out.push('\n'); self.test(t); }
         for v in &prog.views { self.out.push('\n'); self.view(v); }
+        if let Some(d) = &prog.database {
+            self.out.push('\n');
+            self.open("Database", d.span);
+            self.name(&d.name, d.name_span);
+            self.close();
+        }
         self.out.push_str("\n)");
     }
 }

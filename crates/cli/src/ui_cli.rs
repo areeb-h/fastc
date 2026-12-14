@@ -46,11 +46,9 @@ pub(super) fn run(args: &[String]) -> i32 {
 fn checked_views(file: &str) -> Result<(String, ui::ir::Module), i32> {
     let (path, src) = super::read_source(file)?;
     let parsed = fastc_syntax::parser::parse_module(&src);
-    if parsed.0.views.is_empty() {
-        if parsed.2.is_empty() {
-            eprintln!("error: {path} declares no views");
-            return Err(1);
-        }
+    if parsed.0.views.is_empty() && parsed.2.is_empty() {
+        eprintln!("error: {path} declares no views");
+        return Err(1);
     }
     let program = parsed.0.clone();
     match super::module_cli::automatic_validate(&path, &src, parsed) {

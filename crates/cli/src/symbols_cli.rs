@@ -75,7 +75,7 @@ fn related_types(p: &HProgram, name: &str, locals: bool) -> BTreeSet<usize> {
 fn projection_context(p: &HProgram, include_locals: bool, tests: &str, selected: Option<&str>, related: bool, extra: BTreeSet<usize>) -> String {
     let mut ids = if related { selected.map(|name| related_types(p, name, include_locals)).unwrap_or_default() } else { BTreeSet::new() };
     ids.extend(extra);
-    let functions = p.fns.iter().filter(|f| selected.map_or(true, |name| f.name == name)).filter(|f| f.instance == 0 && !fastc_syntax::testing::is_test_function(&f.name) && !fastc_syntax::defaults::is_default_function(&f.name)).map(|f| {
+    let functions = p.fns.iter().filter(|f| selected.is_none_or(|name| f.name == name)).filter(|f| f.instance == 0 && !fastc_syntax::testing::is_test_function(&f.name) && !fastc_syntax::defaults::is_default_function(&f.name)).map(|f| {
         let params = f.params.iter().map(|&i| format!("{{\"name\":{},\"type\":{},\"borrow\":{},\"mut\":{}}}",
             quote(&f.locals[i].name), quote(&f.locals[i].ty.name()), f.locals[i].borrow.is_some(), f.locals[i].by_ref)).collect::<Vec<_>>().join(",");
         let errors = f.errs.as_ref().map_or_else(|| "null".into(), |es| format!("[{}]", es.iter().map(|e| quote(&e.name())).collect::<Vec<_>>().join(",")));
@@ -96,7 +96,7 @@ fn projection_context(p: &HProgram, include_locals: bool, tests: &str, selected:
         } else { String::new() };
         format!("{{\"name\":{},\"line\":{},\"parameters\":[{}],\"return\":{},\"errors\":{}{locals}}}", quote(&f.name), f.line, params, quote(&f.ret.name()), errors)
     }).collect::<Vec<_>>().join(",");
-    let types = p.types.iter().enumerate().filter(|(i, t)| ids.contains(i) || selected.map_or(true, |name| t.name == name)).map(|(_, t)| {
+    let types = p.types.iter().enumerate().filter(|(i, t)| ids.contains(i) || selected.is_none_or(|name| t.name == name)).map(|(_, t)| {
         let variants = t.variants.iter().map(|v| format!("{{\"name\":{},\"fields\":[{}]}}", quote(&v.name), fields(v.fields.iter().map(|(n,t)| (n.as_str(),t))))).collect::<Vec<_>>().join(",");
         format!("{{\"name\":{},\"sum\":{},\"variants\":[{}]}}", quote(&t.name), t.sum, variants)
     }).collect::<Vec<_>>().join(",");
@@ -303,7 +303,7 @@ fn failure(status: &str, code: &str) {
 
 // Budget includes the newline and the complete encoded response.
 fn fits_budget(response: &str, budget: Option<usize>) -> bool {
-    budget.map_or(true, |n| response.len() < n)
+    budget.is_none_or(|n| response.len() < n)
 }
 
 pub fn run(args: &[String]) -> i32 {

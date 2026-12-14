@@ -323,11 +323,8 @@ impl Parser {
         let (pos, diags) = (self.pos, self.diags.len());
         self.bump();
         let mut targs = Vec::new();
-        loop {
-            match self.type_or_union() {
-                Ok(t) => targs.push(t),
-                Err(_) => break,
-            }
+        while let Ok(t) = self.type_or_union() {
+            targs.push(t);
             if !self.eat_sym(Sym::Comma) {
                 break;
             }

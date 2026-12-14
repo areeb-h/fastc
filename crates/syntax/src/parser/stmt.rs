@@ -240,7 +240,7 @@ impl Parser {
         let els = if self.eat_kw(Kw::Else) {
             self.skip_newlines();
             if self.is_kw(Kw::If) {
-                Some(Box::new(Else::If(self.if_stmt()?)))
+                Some(Box::new(Else::If(Box::new(self.if_stmt()?))))
             } else if self.is_sym(Sym::LBrace) {
                 Some(Box::new(Else::Block(self.block()?)))
             } else {

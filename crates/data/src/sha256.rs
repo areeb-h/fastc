@@ -88,6 +88,19 @@ fn compress(state: &mut [u32; 8], block: &[u8; 64]) {
     }
 }
 
+/// The SHA-256 of `bytes`, in lower-case hex.
+pub fn hex(bytes: &[u8]) -> String {
+    let mut h = Sha256::new();
+    h.update(bytes);
+    h.hex()
+}
+
+impl Default for Sha256 {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::Sha256;
@@ -119,11 +132,4 @@ mod tests {
         }
         assert_eq!(h.hex(), digest(&data));
     }
-}
-
-/// The SHA-256 of `bytes`, in lower-case hex.
-pub fn hex(bytes: &[u8]) -> String {
-    let mut h = Sha256::new();
-    h.update(bytes);
-    h.hex()
 }

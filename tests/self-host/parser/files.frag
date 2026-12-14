@@ -359,3 +359,26 @@ view V(n: int) {
     if n then
     p { "after" }
 }
+%% file
+database ledger
+
+fn main() {
+}
+%% file
+import std.sqlite.{open}
+database logs
+fn main() {
+}
+database main
+%% file
+database ledger extra
+fn main() {
+}
+%% file
+database
+fn main() {
+}
+%% file
+x = 1
+fn main() {
+}

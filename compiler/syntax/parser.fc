@@ -97,6 +97,7 @@ export type N = IntLit
     | Assert
     | File
     | Import
+    | Database
     | Export
     | Fn
     | TParams
@@ -2218,15 +2219,18 @@ export fn file(src: str, p: mut Parser) -> int {
     mut n = 0
     # Test names so far, for duplicates.
     mut tests: [str] = []
+    # Whether a `database NAME` came already.
+    mut has_database = false
     while true {
         skip_newlines(p)
         if kind(p) == Eof {
             break
         }
         height = p.stack.count()
-        d = declaration(src, p, tests) catch _ => -1
+        d = declaration(src, p, tests, has_database) catch _ => -1
         if d == -2 {
-            # A test whose name another has: reported, left out.
+            # A test whose name another has, or a second `database`:
+            # reported, left out.
             continue
         }
         if d < 0 {
@@ -2242,8 +2246,8 @@ export fn file(src: str, p: mut Parser) -> int {
     node(p, File, 0, 0, n, 0, 0, 0)
 }
 
-# One declaration, -2 for a test left out as a duplicate.
-fn declaration(src: str, p: mut Parser, tests: mut [str]) -> int fails Stop {
+# One declaration, -2 for a test or `database` left out as a duplicate.
+fn declaration(src: str, p: mut Parser, tests: mut [str], has_database: mut bool) -> int fails Stop {
     if is_word(src, p, "extern") and kind_at(p, 1) == Str {
         return extern_block(src, p)?
     }
@@ -2257,6 +2261,15 @@ fn declaration(src: str, p: mut Parser, tests: mut [str]) -> int fails Stop {
         }
         tests.push(name)
         return t
+    }
+    if is_word(src, p, "database") and kind_at(p, 1) == Ident {
+        d = database_decl(src, p)?
+        if has_database {
+            report(p, p.nodes[d].start, p.nodes[d].end, "this module already names its database", "a module has one default database; name another in a block: `sql NAME {{ … }}`")
+            return -2
+        }
+        has_database = true
+        return d
     }
     if is_word(src, p, "import") {
         return import_decl(src, p)?
@@ -2308,7 +2321,20 @@ fn declaration(src: str, p: mut Parser, tests: mut [str]) -> int fails Stop {
     if w == "function" or w == "def" or w == "func" or w == "fun" {
         return error(p, cur_start(p), cur_end(p), "`{w}` is not a keyword in fastc", "functions are declared with `fn`")?
     }
-    error(p, cur_start(p), cur_end(p), "only `fn`, `type`, `view` and `test` declarations are allowed at the top level", "put statements inside `fn main() {{ … }}`")?
+    error(p, cur_start(p), cur_end(p), "only `fn`, `type`, `view`, `test`, `import` and `database` declarations are allowed at the top level", "put statements inside `fn main() {{ … }}`")?
+}
+
+# `database NAME`, alone on its line (ADR 0083 section 2): a `Database`
+# whose one child is the name.
+fn database_decl(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    bump(p)
+    name = ident(src, p, "the database's name")?
+    if kind(p) != Newline and kind(p) != Eof {
+        return error(p, cur_start(p), cur_end(p), "expected the end of the line after `database NAME`", "write the database's name alone: `database ledger`")?
+    }
+    push(p, nm(p, name))
+    node(p, Database, start, p.toks[name].end, 1, 0, 0, 0)
 }
 
 # `interface Shape { fn area(self) -> float … }`.

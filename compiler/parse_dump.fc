@@ -1056,6 +1056,15 @@ fn file_dump(src: str, p: Parser, root: int) -> str {
             i += 1
         }
     }
+    # The module's `database NAME`, if it has one.
+    i = 0
+    while i < f.count {
+        d = p.nodes[kid(p, f, i)]
+        if d.kind == Database {
+            out.push("\n(Database {d.start} {d.end}{nmd(src, p, kid(p, d, 0))})")
+        }
+        i += 1
+    }
     out.push("\n)")
     out.join("")
 }

@@ -3,8 +3,16 @@
 use super::*;
 use crate::args::{Args, Named};
 
+/// The called name of a call expression, as written: `name[targs]`.
+pub(crate) struct Callee<'a> {
+    pub name: &'a str,
+    pub name_span: Span,
+    pub targs: &'a [TypeExpr],
+}
+
 impl Checker<'_> {
-    pub(crate) fn call(&mut self, cx: &mut FnCx, name: &str, name_span: Span, targs: &[TypeExpr], args: &[ast::Arg], span: Span, expected: Option<&Ty>) -> (HExprKind, Ty) {
+    pub(crate) fn call(&mut self, cx: &mut FnCx, callee: Callee, args: &[ast::Arg], span: Span, expected: Option<&Ty>) -> (HExprKind, Ty) {
+        let Callee { name, name_span, targs } = callee;
         let err = (HExprKind::Int(0), Ty::Error);
         // `xs[i](1)` reads like a call with a type argument, but `xs` is a
         // value that isn't a function: it indexes, and an indexed value

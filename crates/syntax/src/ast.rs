@@ -346,7 +346,7 @@ pub enum StmtKind {
 
 #[derive(Clone, Debug)]
 pub enum Else {
-    If(Stmt),
+    If(Box<Stmt>),
     Block(Block),
 }
 
