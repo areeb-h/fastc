@@ -132,6 +132,11 @@ parameters are `Sql`, so `one` would take `[T: Decode]` and `sql: Sql`.)
 `params: Data...` takes any number of data values; how a variadic
 parameter is written is settled with ADR 0058's implementation.
 
+Amended 2026-12-14 by [ADR 0083](0083-native-data.md) (proposed): section
+3's rows are kept, with parameters written in `sql { … }` blocks as `$x`
+instead of values after the SQL, and checked against the project's
+migrations when compiling.
+
 ## Consequences
 
 - With ADR 0055, the todo server's `show` is one line, and it has no

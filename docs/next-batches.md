@@ -141,8 +141,8 @@ after where speed is claimed.
 | # | Item | Notes |
 | --- | --- | --- |
 | 6.1 | `std.process.env(name) -> str?` | Today's example calls C `getenv` through `extern` |
-| 6.2 | SQL values bound by interpolation: `{x}` inside a SQL literal becomes a bound parameter typed from `x` (`str` to `Text`, `int` to `Int`, `float`, `[byte]` to `Blob`, missing optional to `NULL`) | Never spliced into the text, so ADR 0062's injection rule holds; each call site prepares once. Alternatives: named parameters, a query builder, checking against a schema file |
-| 6.3 | Typed rows: `db.query[T](sql)` and `db.query_one[T](sql)` fill records by column name | Errors name the column; no hand decoding of `[[Value]]` |
+| 6.2 | Replaced by [ADR 0083](adr/0083-native-data.md) (proposed): `sql { … }` blocks with `$x` bound parameters, not `{x}` holes in string literals | `{x}` splices text everywhere else in Fastc; binding needs its own syntax |
+| 6.3 | Replaced by [ADR 0083](adr/0083-native-data.md) slice DB2 (proposed): rows decoded into records by column name, checked against the migrations when compiling (DB3) | Errors name the column; no hand decoding of `[[Value]]` |
 | 6.4 | `.first()` and `.last()` on arrays, giving `T?`; `flatten()` on `[[T]]` (only route tables have it) | The v0.2.0 trial looked for both |
 | 6.6 | Qualified patterns: `sqlite.Other(code, message)` in `match` | Today only the construction is qualified, so a case clash (B1.2) can't be matched by module |
 | 6.7 | Unicode case mapping for `upper()` and `lower()` | `"straße émile".upper()` gives `STRAßE éMILE` today (ASCII only) |
@@ -153,7 +153,7 @@ after where speed is claimed.
 | 6.12 | A panic in one request handler ends the whole std.http server | Answer that request with a 500, log the panic, keep serving; design with ADR 0048 workers |
 | 6.13 | Done 2026-12-14 by ADR 0082: the help after "a `catch` handler is one expression" suggested `catch e => return report(e)`, refused in a function returning nothing. `catch e => { … }` now says "a `catch` handler after `=>` is one expression, not a block" and points to `catch e { … }` | The suggestion checks where it is given |
 | 6.14 | Done 2026-12-14, released in v0.2.3: ADR 0082 byte literals, `catch e { … }` blocks and jumps in `match` arms (experimental), std.json and the self-hosted lexer and parser rewritten with them; fixed `_ if x == n => …` failing to parse | Self-host comparisons identical; goldens; no emitted-C or timing change |
-| 6.5 | Long string literals across lines (for SQL) | Must not weaken the rule that an expression doesn't continue onto the next line; self-host lexer |
+| 6.5 | Long string literals across lines. For SQL, [ADR 0083](adr/0083-native-data.md)'s `sql { … }` blocks span lines; other long text keeps raw strings | Must not weaken the rule that an expression doesn't continue onto the next line; self-host lexer |
 
 ## Order
 
