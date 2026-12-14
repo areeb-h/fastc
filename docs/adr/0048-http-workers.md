@@ -233,3 +233,42 @@ failing `setup` ending in `WorkersFailing`, a taken port failing before
 any worker starts, twelve panicking requests leaving the server
 answering, and workers serving with the parent as PID 1 under
 `unshare -rpf --mount-proc`).
+
+## Amendment: binding before serving (next release)
+
+`serve_workers` bound its sockets and started the workers in one call, so
+a program couldn't learn the port the system chose for port 0, or report
+a taken port before opening its database, except by binding a probe
+socket, closing it and binding again, which races any other process.
+`serve` already took a bound `Listener`; the workers now have the same
+two steps:
+
+```
+export type WorkerListener(listener: Listener, workers: int, group: int) sealed opaque without(Data, Eq, Hash)
+export fn listen_workers(address: str, port: int, workers: int = 0) -> WorkerListener fails NetError
+export fn port(w: WorkerListener) -> int
+export fn serve_workers_on(w: WorkerListener, setup: fn() -> fn(Request) -> Response) fails NetError
+```
+
+and `serve(routes:, …)` takes `listener: WorkerListener? = none`.
+`serve_workers(address, port, workers, setup)` is now
+`serve_workers_on(listen_workers(address, port, workers)?, setup)`.
+
+- **Why not a plain `Listener`.** On Linux the workers' sockets are a
+  group made when binding (one socket per worker, connections steered
+  among them only), and an ordinary listener can't join one afterwards:
+  it would need `SO_REUSEPORT`, which this ADR's 0.2.3 amendment refuses
+  for port hijacking. Accepting from only the first socket, as
+  `serve(w.listener, …)` would, would leave the other sockets'
+  connections unanswered, so the type is `sealed opaque`: only the
+  workers serve it.
+- **One group per process.** The group is held by std.net until the
+  workers stop. A second `listen_workers` before the first is served
+  panics, and a listener whose group was replaced panics when served,
+  checked by the group's number.
+- **`serve` with a listener and a port,** workers or address other than
+  the defaults panics: those belong to `listen_workers`.
+
+Tests: `a_listener_bound_first_is_served_by_every_worker` (port 0, the
+port printed before serving, all three workers answering, SIGTERM) and
+`binding_twice_or_naming_a_port_with_a_listener_is_refused`.

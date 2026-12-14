@@ -96,7 +96,7 @@ mod tests {
     fn overloads_are_each_listed_once() {
         let docs = module_docs("std.http").unwrap();
         // The route-table `serve` and the listener `serve` share a name.
-        assert!(docs.contains(r#"workers: int = 0, address: str = \"0.0.0.0\") fails NetError"#), "{docs}");
+        assert!(docs.contains(r#"workers: int = 0, address: str = \"0.0.0.0\", listener: WorkerListener? = none) fails NetError"#), "{docs}");
         assert!(docs.contains(r#""signature":"fn serve(l: Listener, handler: fn(Request) -> Response) fails NetError""#), "{docs}");
         assert!(docs.contains(r#""signature":"fn json[T: Decode](r: Request) -> T fails JsonError""#), "{docs}");
         let signatures: Vec<&str> = docs.split(r#""signature":"#).skip(1).map(|s| s.split(r#"","#).next().unwrap()).collect();

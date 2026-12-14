@@ -373,3 +373,78 @@ fn a_worker_with_requests_far_apart_sleeps_instead_of_spinning() {
     // request with the spin, 90 without; most of the 90 is the wakeup.
     assert!(per_request_us < 120, "the worker ran {per_request_us} us of CPU per request");
 }
+
+/// `listen_workers` binds first, so the program knows the port (0 here)
+/// before serving; MODE 1 binds twice and MODE 2 gives `serve` a port as
+/// well as the listener, both refused.
+const BOUND: &str = r#"import std.http.{Request, Response, Route, text, get, serve, listen_workers, port}
+
+extern "stdlib.h" {
+    fn getenv(name: cstr) -> cstr?
+}
+
+extern "unistd.h" {
+    fn getpid() -> c_int
+}
+
+fn mode() -> int {
+    raw = getenv("MODE") catch panic("MODE is unset")
+    (raw.to_str() catch "").to_int() catch panic("MODE isn't a number")
+}
+
+fn me(s: int, r: Request, p: [str]) -> Response = text(200, "{s}")
+
+fn routes() -> [Route[int, str]] = [get("/", me)]
+
+fn main() {
+    w = listen_workers("127.0.0.1", 0, workers: 3) catch e => panic("listen_workers: {e}")
+    print("{port(w)}")
+    if mode() == 1 {
+        again = listen_workers("127.0.0.1", 0, workers: 3) catch e => panic("listen_workers: {e}")
+        print("{port(again)}")
+    }
+    p = if mode() == 2 then 9000 else 8080
+    serve(routes: routes(), state: () => getpid().to(int), errors: e => text(500, e), port: p, listener: w) catch e => panic("serve: {e}")
+    print("stopped")
+}
+"#;
+
+fn run_mode(app: &App, mode: u8) -> Child {
+    Command::new(&app.bin).env("MODE", mode.to_string()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap()
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_listener_bound_first_is_served_by_every_worker() {
+    let app = build_source("bound", BOUND);
+    let mut child = run_mode(&app, 0);
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(child.stdout.as_mut().unwrap()), &mut line).unwrap();
+    let port: u16 = line.trim().parse().unwrap_or_else(|_| panic!("no port printed: {line:?}"));
+    assert_ne!(port, 0);
+    // Every worker has its own socket on Linux: all three must answer, so
+    // none of the sockets the listener holds is left unserved.
+    let mut pids = BTreeSet::new();
+    wait_for("three workers to answer", || {
+        pids.extend(ask(port));
+        pids.len() == 3
+    });
+    signal(child.id(), "-TERM");
+    let out = finish(child);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("stopped"));
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn binding_twice_or_naming_a_port_with_a_listener_is_refused() {
+    let app = build_source("bound-refused", BOUND);
+    let out = finish(run_mode(&app, 1));
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("listen_workers was called again"), "{stderr}");
+    let out = finish(run_mode(&app, 2));
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("give those to `listen_workers`"), "{stderr}");
+}

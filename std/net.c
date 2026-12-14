@@ -142,6 +142,13 @@ static inline __attribute__((unused)) int fastc_net_bind_listen(const struct soc
     return fd;
 }
 
+/* Counts the groups made, so std.http can tell whether the group held
+ * is the one a listener was given: 0 while none is held. */
+static int fastc_net_group_made __attribute__((unused));
+static inline __attribute__((unused)) int fastc_net_group_held(void) {
+    return fastc_net_group_n > 1 ? fastc_net_group_made : 0;
+}
+
 static inline __attribute__((unused)) void fastc_net_group_close(void) {
     for (int i = 1; i < fastc_net_group_n; i++) close(fastc_net_group_fds[i]);
     fastc_net_group_n = 0;
@@ -188,6 +195,7 @@ static inline __attribute__((unused)) int fastc_net_group_listen(struct sockaddr
     };
     struct sock_fprog prog = { .len = sizeof code / sizeof code[0], .filter = code };
     if (setsockopt(fastc_net_group_fds[0], SOL_SOCKET, SO_ATTACH_REUSEPORT_CBPF, &prog, sizeof prog) < 0) goto fail;
+    fastc_net_group_made++;
     return fastc_net_group_fds[0];
 fail:
     fastc_net_fail();

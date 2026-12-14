@@ -643,7 +643,7 @@ std.http: `serve(listener, handler)` runs an HTTP/1.1 server forever; `serve_cou
 after n answers. `serve_workers(address, port, workers, setup)` serves from worker processes (0: one per
 core); `setup: fn() -> fn(Request) -> Response` runs in each worker, so open databases there, not in main.
 Workers share nothing: in-memory state is per worker. SIGTERM or SIGINT stops them and it returns.
-A port in use fails with `AddressInUse`, from `listen` or `serve_workers`; no other process can share the port. `handler: fn(Request) -> Response`, usually a lambda reading your state:
+A port in use fails with `AddressInUse`, from `listen` or `serve_workers`; no other process can share the port. To bind before serving, for example to learn the port chosen for port 0 or to report a taken port before opening anything, `w = listen_workers(address, port, workers: 0)?` binds the workers' sockets, `port(w)` gives the port, and `serve_workers_on(w, setup)` or `serve(routes: …, state: …, errors: …, listener: w)` serves them; don't probe a port by binding and closing it first, which races another process. `handler: fn(Request) -> Response`, usually a lambda reading your state:
 `serve(l, r => app(db, r))`. `Request(method, path, query, headers: [(str, str)], body: [byte])`, header
 names lowercase, `header(r, name) -> str?`; `Response(status, headers, body)`, or `text(status, s)` /
 `json(status, value, only: fields)` (any data value encoded; a `str` is JSON text; `only` keeps the named keys). Route with a table of `get(…)`, `post(…)` and the rest (see Routes, experimental), or

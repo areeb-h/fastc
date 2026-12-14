@@ -15,6 +15,15 @@
   connection per request `ab`, one thread, stays the limit. Affects
   every release with `serve_workers`.
 
+### Added
+
+- `std.http.listen_workers(address, port, workers)` binds the workers'
+  sockets before serving them with `serve_workers_on(w, setup)` or
+  `serve(…, listener: w)`, and `port(w)` gives the port: a program can
+  print the port chosen for port 0, or report a taken port before
+  opening its database, without binding a probe socket first (ADR 0048,
+  "binding before serving").
+
 ### Changed
 
 - A new connection takes four system calls fewer on Linux: `accept4`

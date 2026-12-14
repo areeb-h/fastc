@@ -168,7 +168,7 @@ const FUNCTIONS: [Entry; 138] = [
     Entry(Known::RouteQueryBool, "http", "route_query_bool", 2, Std),
     Entry(Known::RouteQuery, "http", "route_query", 2, Std),
     Entry(Known::OpenApi, "http", "openapi", 3, Compiler),
-    Entry(Known::Serve, "http", "serve", 6, Std),
+    Entry(Known::Serve, "http", "serve", 7, Std),
     Entry(Known::Reveal, "secret", "reveal", 1, Std),
     Entry(Known::MemoryAlloc, "memory", "alloc", 2, Compiler),
     Entry(Known::MemoryFree, "memory", "free", 1, Compiler),

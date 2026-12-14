@@ -4,6 +4,7 @@ import std.json.{encode, encode_only, decode, decode_form, decode_form_for, json
 import std.secret.{Secret}
 import std.log
 import std.net.{Conn, Listener, Poller, NetError, Event, accept, listen, read, write, poller, watch, watch_listener, wait}
+import std.net
 
 extern "time.h" {
     const FASTC_HTTP_HEAD_LIMIT: c_int
@@ -36,6 +37,7 @@ extern "time.h" {
     fn fastc_net_group_want(n: c_int)
     fn fastc_net_group_join(slot: c_int) -> c_int
     fn fastc_net_group_close()
+    fn fastc_net_group_held() -> c_int
     fn fastc_http_file_size(path: cstr) -> i64
     fn fastc_http_file_mtime(path: cstr) -> i64
     fn fastc_http_date_of(when: i64, buf: mut [byte])
@@ -257,6 +259,35 @@ export fn serve_count(l: Listener, count: int, handler: fn(Request) -> Response)
     run_server(l, count, handler, false)?
 }
 
+# Sockets `listen_workers` bound for worker processes; only the workers
+# serve them.
+export type WorkerListener(listener: Listener, workers: int, group: int) sealed opaque without(Data, Eq, Hash)
+
+# The listening sockets for `workers` processes, or one per core when it
+# is 0, bound now so the program can learn the port (`port(w)`, useful
+# with port 0) or report that it is taken before serving from them with
+# `serve_workers_on` or `serve(…, listener: w)` (ADR 0048). Only the
+# workers serve them: the sockets are held, not handed out, because on
+# Linux each worker has its own and a connection reaches one of them
+# only. Bind once per process until those workers have stopped.
+export fn listen_workers(address: str, port: int, workers: int = 0) -> WorkerListener fails NetError {
+    if workers < 0 {
+        panic("listen_workers needs 0 workers (one per core) or more, not {workers}")
+    }
+    if fastc_net_group_held() != 0 {
+        panic("listen_workers was called again before the workers of its first listener were served and stopped")
+    }
+    n = if workers == 0 then fastc_http_cores().to(int) else workers
+    # Fails here, before any worker starts, when the address can't be used.
+    fastc_net_group_want(n.to(i32))
+    l = listen(address, port)?
+    # 0 when this system shares one socket between the workers instead.
+    WorkerListener(listener: l, workers: n, group: fastc_net_group_held().to(int))
+}
+
+# The port a worker listener is bound to.
+export fn port(w: WorkerListener) -> int = net.port(w.listener)
+
 # Serves from `workers` processes, or one per core when it is 0, each
 # with the handler its own call of `setup` returns (ADR 0048). The
 # listening sockets are bound here, before any worker starts, and held
@@ -265,19 +296,21 @@ export fn serve_count(l: Listener, count: int, handler: fn(Request) -> Response)
 # steered to these sockets only; elsewhere the workers share one. Nothing
 # else is shared between workers: open databases and other handles in
 # `setup`. A worker that exits is started again. Returns once SIGTERM or
-# SIGINT has stopped them all.
+# SIGINT has stopped them all. `listen_workers` and `serve_workers_on`
+# do the same in two steps.
 export fn serve_workers(address: str, port: int, workers: int, setup: fn() -> fn(Request) -> Response) fails NetError {
-    if workers < 0 {
-        panic("serve_workers needs 0 workers (one per core) or more, not {workers}")
+    serve_workers_on(listen_workers(address, port, workers)?, setup)?
+}
+
+# Serves from the sockets `listen_workers` bound, as `serve_workers`.
+export fn serve_workers_on(w: WorkerListener, setup: fn() -> fn(Request) -> Response) fails NetError {
+    if w.group != fastc_net_group_held().to(int) {
+        panic("this worker listener's sockets were closed when another was bound")
     }
-    n = if workers == 0 then fastc_http_cores().to(int) else workers
-    # Fails here, before any worker starts, when the address can't be used.
-    fastc_net_group_want(n.to(i32))
-    l = listen(address, port)?
-    role = fastc_http_supervise(n.to(i32))
+    role = fastc_http_supervise(w.workers.to(i32))
     if role == 1 {
         shared = fastc_net_group_join(fastc_http_worker_slot()) == 0
-        run_worker(l, shared, setup)
+        run_worker(w.listener, shared, setup)
         fastc_http_worker_exit(0)
     }
     fastc_net_group_close()
@@ -756,13 +789,22 @@ fn listed(items: [str]) -> str = items.reduce("", (all, i) => if all == "" then 
 
 # Serves `routes` from `workers` processes, or one per core (ADR 0048).
 # Each worker makes its own state with `state`, for example opening its
-# own database, and answers a handler's error with `errors`.
+# own database, and answers a handler's error with `errors`. Given a
+# `listener` from `listen_workers`, it serves that, which already names
+# the address, port and workers.
 export builtin fn serve[S, E](routes: [Route[S, E]], state: fn() -> S fails E, errors: fn(E) -> Response, port: int = 8080,
-    workers: int = 0, address: str = "0.0.0.0") fails NetError {
+    workers: int = 0, address: str = "0.0.0.0", listener: WorkerListener? = none) fails NetError {
     # Browsers send cookies with other sites' requests (ADR 0061 section 6).
     exposed = routes.filter(r => not safe_method(r.method) and r.security.split(",").any(it.starts_with("cookie.")) and not r.specs.split(";").any(it == "o"))
     if exposed.count() > 0 {
         panic("{listed(exposed.map(r => "{r.method} /{r.segments.reduce("", (a, s) => if a == "" then s else "{a}/{s}")}"))} take a cookie credential, so wrap them in `same_origin()`: another site's page could send them with the user's cookie")
+    }
+    if let w = listener {
+        if port != 8080 or workers != 0 or address != "0.0.0.0" {
+            panic("serve was given a listener and a port, workers or address: give those to `listen_workers`")
+        }
+        serve_workers_on(w, () => worker(routes, state, errors))?
+        return
     }
     serve_workers(address, port, workers, () => worker(routes, state, errors))?
 }
