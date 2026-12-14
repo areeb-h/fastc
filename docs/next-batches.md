@@ -20,7 +20,7 @@ parser's output changes its Fastc port in `compiler/` in the same batch
 | 0.2 | Done 2026-12-14. README size table from the release's `footprint.json`. | Figures match `footprint.json` |
 | 0.3 | Done 2026-12-14. The installer PATH note (done in README and `llms.txt`) on the website's three install copies. | Same sentence on the site |
 | 0.4 | Owner: switch Vercel production to `main`; delete the merged branches. | Only `main` on the remote |
-| 0.5 | Fixed in `main` 2026-12-14 (fd9b770), to be published as v0.2.1. GCC release builds corrupted an error passed up with `?` (a `std.http` server crashed on its first 422). Generated structs now declare their padding (ADR 0080 amendment). | v0.2.1 published; README, `llms.txt`, installer example and site pinned to it, with its `footprint.json` figures |
+| 0.5 | Done 2026-12-14: v0.2.1 published (fd9b770, run 49285459961), docs and site pinned (4f25061). GCC release builds corrupted an error passed up with `?` (a `std.http` server crashed on its first 422). Generated structs now declare their padding (ADR 0080 amendment). | v0.2.1 published; README, `llms.txt`, installer example and site pinned to it, with its `footprint.json` figures |
 | 0.6 | Release-only faults: the test runner builds in debug mode, and only one program (`union_padding`) is built in release mode under GCC with AddressSanitizer. Run every golden program that way in CI, and say in the guide that `fastc test --release` exists. | CI stage; guide line |
 
 ## B1. Diagnostics and quick fixes (no language change)
