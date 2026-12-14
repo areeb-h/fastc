@@ -695,3 +695,80 @@ fields and the boundary, rather than inferring them from the source.
 Use `fastc lsp` for versioned unsaved-document diagnostics and lexical keyword completion on admitted open documents. Completion is not semantic API discovery. Use `fastc capabilities --json`, `fastc docs <receiver> --json --signatures` and `fastc symbols app.fc --json --locals` for compiler-backed discovery. Use `fastc explain resources app.fc --json` and `--facts` for ownership observations on saved source. O1 observations are not optimization guarantees; verify actual resource changes with RI0. Never infer availability of planned distributed packages from the roadmap.
 
 For compact machine-readable command discovery, use `fastc agent --json` (experimental schema `fastc.agent.v1`). It projects the embedded capability registry; it does not inspect or execute a project. The plain `fastc agent` reference remains available. Use `fastc agent query SECTION` for a single registry section: `commands`, `features`, `std_modules`, `formats`, `diagnostics`, or `status_levels`. The response schema is `fastc.agent.query.v1`; unknown sections exit 2. These queries do not inspect source.
+
+
+Selective reference (experimental): `fastc agent topics` lists topic IDs; `fastc agent topic resources` retrieves only the resource inspection section. Other topics include syntax, boundaries, examples, symbols, apis, errors, workflow and offline. Unknown IDs fail with exit 2; no filesystem lookup or execution occurs. O3 remains proposed, not available.
+
+### Selective checked symbols (experimental)
+
+`fastc symbols app.fc --json --name reconcile` selects exact checked function
+and type names. Add `--locals` before `--name` to include inferred locals.
+The entire standalone file is checked; only the output is filtered. A missing
+name yields empty functions and types, not a source error. Multiple matches
+are preserved; tests are omitted in selected output. This is not lexical
+scope resolution, project-wide navigation, or a bound on compiler memory.
+The source revision remains the revision of the whole file.
+
+Exact capability lookup: `fastc agent query commands check` or `fastc agent query std_modules sqlite` returns only the selected registry entry, with its section and key. Unknown entries exit 2. Status is authoritative for the installed compiler; this is not an API signature query.
+
+`fastc agent topics --json` (experimental) returns schema
+`fastc.agent.topics.v1` with each topic ID, heading and UTF-8 section byte
+length. The length excludes the printed Markdown heading prefix and final
+newline; it is not a model token count. Use it to select relevant sections
+before retrieval. The catalog is derived from the same embedded guide.
+
+For bounded offline reference retrieval, `fastc agent context 8192 workflow resources`
+returns `fastc.agent.context.v1` JSON with complete selected guide sections in
+request order. Budget is 128–262144 UTF-8 bytes including the final newline and
+JSON escaping. Unknown or duplicate topics, empty requests and insufficient
+budgets exit 2 without partial stdout. It is experimental and does not inspect project source or estimate model tokens.
+
+### Related checked types (experimental)
+
+`fastc symbols app.fc --json --name reconcile --related-types` includes
+transitive record and sum definitions referenced by the selected signature,
+including typed failures. Add `--locals` before `--name` to include local
+variable types. Traversal follows checked type identities, not text matching.
+This is standalone-file type context, not a call graph, handle inventory,
+resource proof or project-wide dependency graph. No output budget is imposed
+by this flag. The ordinary exact-name query remains unchanged.
+
+### Checked call dependencies (experimental)
+
+`fastc symbols app.fc --json --name reconcile --related-types --calls`
+adds a `calls` array to the checked symbol response. Each row has a HIR
+function ID, name, specialization instance, direct target IDs, foreign
+function names and an indirect-call marker. Direct targets are followed
+transitively; recursive edges terminate through a visited set. IDs are
+local to this checked snapshot. Lambda bodies and conditional branches
+are included even if not executed. This is a static HIR dependency graph,
+not a runtime trace, complete indirect-target resolution or effect proof.
+Builtins are not graph nodes. Standalone files only; no output budget yet.
+
+`fastc symbols app.fc --json --locals --name reconcile --related-types --calls --budget 8192`
+requests checked semantic context with a final output limit (128–262144 UTF-8
+bytes including newline). Successful projections and source diagnostics that
+exceed the budget exit 2 with stderr and no partial stdout. Invocation and IO
+errors retain their existing small JSON responses. This limits output only,
+not checking time or peak memory. Call edges describe checked HIR references,
+not guaranteed runtime execution; indirect calls remain explicitly unknown.
+
+### Callee contracts (experimental)
+
+The `--calls` projection includes checked parameter names and types, return
+types and typed failure contracts for each reachable direct HIR callee,
+including specialized instances. `errors: null` denotes no declared typed
+failure, not freedom from panics or foreign effects. IDs are local to the
+checked program revision. Indirect calls remain unresolved; this is a static
+HIR dependency graph, not a runtime execution trace. Use `--budget` last to
+bound the serialized response, not the cost of checking or traversal.
+
+When `--related-types` and `--calls` are combined, related record and sum
+definitions also cover signatures of transitively reached checked functions.
+With `--locals`, their local types are included as well (not their local
+symbol listings). Indirect and foreign calls remain explicit boundaries;
+this is not a complete runtime call graph or an effects proof. Example:
+
+```sh
+fastc symbols app.fc --json --locals --name reconcile --related-types --calls --budget 16384
+```

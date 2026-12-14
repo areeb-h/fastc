@@ -12,7 +12,7 @@ fastc capabilities --json
 fastc agent --json
 ```
 
-The last command is experimental on this tooling branch; older compilers
+The last command is experimental; compilers older than this one
 may not support it. Fall back to capabilities and the plain agent reference.
 Do not assume a repository URL grants shell access or installs the compiler.
 For application work, use the application's own workspace, not this checkout.
@@ -80,3 +80,12 @@ recipes, including rejection cases and resource evidence where applicable.
 ## Current capability discovery
 
 Run `fastc capabilities --json` before selecting APIs. In the v1 schema, `supported` means Preview, not Stable; `experimental` may change, and `in_progress` / `not_available` are not shipped contracts. ADR 0064 numerical foundations is an accepted direction, not permission to generate tensor syntax. Of ADR 0066 systems memory only the experimental features listed above exist (`borrow` and `mut` parameters, `region`, `std.memory` blocks, record layouts); do not generate raw pointer or resource-contract syntax. Use `fastc docs --logs --check-index app.fc` and `fastc docs --openapi app.fc` for static inspection. Never reveal credentials merely to satisfy Log; removed log calls are still checked. Operational logs are not durable audit records.
+
+`fastc agent topics` lists guide sections and `fastc agent topic NAME` retrieves one (experimental); fall back to `fastc agent` on older compilers.
+
+For bounded offline reference retrieval, `fastc agent context 8192 workflow resources`
+returns `fastc.agent.context.v1` JSON with complete selected guide sections in
+request order. Budget is 128–262144 UTF-8 bytes including the final newline and
+JSON escaping. Unknown or duplicate topics, empty requests and insufficient
+budgets exit 2 without partial stdout. It is experimental and does not inspect
+project source or estimate model tokens.

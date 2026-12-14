@@ -44,7 +44,7 @@
       "status": "supported"
     },
     "agent": {
-      "args": ["--json (experimental, fastc.agent.v1)", "query SECTION (experimental, fastc.agent.query.v1)", "recipes [--json] (experimental)", "recipe NAME"],
+      "args": ["--json (experimental, fastc.agent.v1)", "topics [--json] (experimental, fastc.agent.topics.v1)", "topic NAME (experimental)", "query SECTION [KEY] (experimental, fastc.agent.query.v1)", "context BYTES TOPIC... (experimental, fastc.agent.context.v1)", "recipes [--json] (experimental)", "recipe NAME"],
       "status": "supported"
     },
     "ui": {
@@ -78,7 +78,11 @@
       "args": [
         "file",
         "--json",
-        "--locals (optional)"
+        "--locals (optional)",
+        "--name exact (experimental, optional; after --locals if present)",
+        "--related-types (experimental; after --name NAME)",
+        "--calls (experimental; last flag, requires --name)",
+        "--budget BYTES (experimental; last)"
       ],
       "status": "experimental",
       "scope": "checked standalone files"
@@ -256,14 +260,63 @@
     }
   },
   "formats": {
-    "openapi": { "version": "3.1.0", "versions": ["3.1.0"], "schema_dialect": "https://json-schema.org/draft/2020-12/schema", "files": ["crates/check/src/openapi.rs"] },
-    "json": { "version": "RFC 8259", "files": ["std/json.fc", "crates/check/src/derive.rs"] },
-    "http": { "version": "HTTP/1.1, RFC 9110 and RFC 9112", "files": ["std/http.fc", "std/http.c"] },
-    "problem_details": { "version": "RFC 9457", "files": ["std/http.fc"] },
-    "cookies": { "version": "RFC 6265", "files": ["std/http.fc"] },
-    "password_hashes": { "version": "PHC string, argon2id v=19", "files": ["std/auth.fc", "std/crypto.c"] },
-    "log": { "version": "fastc.log/1", "files": ["std/log.fc", "std/log.c", "crates/check/src/log.rs"] },
-    "log_catalog": { "version": "fastc.log-catalog/1", "files": ["crates/cli/src/docs_logs.rs"] }
+    "openapi": {
+      "version": "3.1.0",
+      "versions": [
+        "3.1.0"
+      ],
+      "schema_dialect": "https://json-schema.org/draft/2020-12/schema",
+      "files": [
+        "crates/check/src/openapi.rs"
+      ]
+    },
+    "json": {
+      "version": "RFC 8259",
+      "files": [
+        "std/json.fc",
+        "crates/check/src/derive.rs"
+      ]
+    },
+    "http": {
+      "version": "HTTP/1.1, RFC 9110 and RFC 9112",
+      "files": [
+        "std/http.fc",
+        "std/http.c"
+      ]
+    },
+    "problem_details": {
+      "version": "RFC 9457",
+      "files": [
+        "std/http.fc"
+      ]
+    },
+    "cookies": {
+      "version": "RFC 6265",
+      "files": [
+        "std/http.fc"
+      ]
+    },
+    "password_hashes": {
+      "version": "PHC string, argon2id v=19",
+      "files": [
+        "std/auth.fc",
+        "std/crypto.c"
+      ]
+    },
+    "log": {
+      "version": "fastc.log/1",
+      "files": [
+        "std/log.fc",
+        "std/log.c",
+        "crates/check/src/log.rs"
+      ]
+    },
+    "log_catalog": {
+      "version": "fastc.log-catalog/1",
+      "files": [
+        "crates/cli/src/docs_logs.rs"
+      ]
+    }
   },
   "status_levels": {
     "experimental": "Experimental (ADR 0065): implemented and tested; may change or be removed in any commit",

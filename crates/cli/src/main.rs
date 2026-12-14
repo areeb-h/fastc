@@ -100,10 +100,10 @@ usage:
   fastc docs <receiver> --json [--signatures] discover builtin APIs (experimental)
   fastc docs --openapi [3.1] app.fc    OpenAPI for the routes app.fc serves, without running it (experimental)
   fastc docs --logs [--check-index] app.fc  every log event app.fc writes, without running it (experimental)
-  fastc check-buffer <file>           check UTF-8 stdin as entry source (JSON v1) (experimental)\n  fastc symbols <file> --json [--locals] inspect checked standalone declarations (experimental)
+  fastc check-buffer <file>           check UTF-8 stdin as entry source (JSON v1) (experimental)\n  fastc symbols <file> --json [--locals] [--name exact] inspect checked standalone declarations (experimental)
   fastc examples [name]              list or print embedded source examples
   fastc lsp                          native stdio protocol foundation (experimental)
-  fastc agent [--help]               offline agent discovery and recipes
+  fastc agent [topics | topic NAME | query SECTION | recipes] offline agent reference and lookups
   fastc ui facts|client|classes|assets  experimental view facts, browser code and assets
   fastc doctor                       inspect toolchain configuration
   fastc version (experimental)

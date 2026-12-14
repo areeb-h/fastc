@@ -1,5 +1,6 @@
 //! Read-only semantic projection from checked HIR, not source heuristics.
 use fastc_check::hir::{HProgram, Ty};
+use std::collections::BTreeSet;
 
 pub(crate) fn quote(s: &str) -> String {
     let mut out = String::from("\"");
@@ -23,8 +24,58 @@ fn fields<'a>(items: impl Iterator<Item = (&'a str, &'a Ty)>) -> String {
         .collect::<Vec<_>>().join(",")
 }
 
-fn projection(p: &HProgram, include_locals: bool, tests: &str) -> String {
-    let functions = p.fns.iter().filter(|f| f.instance == 0 && !fastc_syntax::testing::is_test_function(&f.name) && !fastc_syntax::defaults::is_default_function(&f.name)).map(|f| {
+// Follow checked type identities, not names parsed from display strings.
+fn collect_type_ids(ty: &Ty, p: &HProgram, ids: &mut BTreeSet<usize>) {
+    let mut pending = vec![ty];
+    while let Some(ty) = pending.pop() {
+        match ty {
+            Ty::Record(r) | Ty::Sum(r) => {
+                if ids.insert(r.id) {
+                    if let Some(t) = p.types.get(r.id) {
+                        for v in &t.variants {
+                            pending.extend(v.fields.iter().map(|(_, field)| field));
+                        }
+                    }
+                }
+                pending.extend(r.args.iter());
+            }
+            Ty::Array(t) | Ty::Opt(t) => pending.push(t),
+            Ty::Map(k, v) => { pending.push(k); pending.push(v); }
+            Ty::Tuple(ts) | Ty::Errs(ts) => pending.extend(ts.iter()),
+            Ty::Fn(ts, ret) | Ty::Fail(ret, ts) => {
+                pending.extend(ts.iter());
+                pending.push(ret);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn related_types(p: &HProgram, name: &str, locals: bool) -> BTreeSet<usize> {
+    let mut ids = BTreeSet::new();
+    for f in p.fns.iter().filter(|f| f.name == name && f.instance == 0) {
+        for &i in &f.params { collect_type_ids(&f.locals[i].ty, p, &mut ids); }
+        collect_type_ids(&f.ret, p, &mut ids);
+        if let Some(errors) = &f.errs {
+            for ty in errors { collect_type_ids(ty, p, &mut ids); }
+        }
+        if locals {
+            for local in &f.locals { collect_type_ids(&local.ty, p, &mut ids); }
+        }
+    }
+    for (i, t) in p.types.iter().enumerate().filter(|(_, t)| t.name == name) {
+        ids.insert(i);
+        for v in &t.variants {
+            for (_, field) in &v.fields { collect_type_ids(field, p, &mut ids); }
+        }
+    }
+    ids
+}
+
+fn projection_context(p: &HProgram, include_locals: bool, tests: &str, selected: Option<&str>, related: bool, extra: BTreeSet<usize>) -> String {
+    let mut ids = if related { selected.map(|name| related_types(p, name, include_locals)).unwrap_or_default() } else { BTreeSet::new() };
+    ids.extend(extra);
+    let functions = p.fns.iter().filter(|f| selected.map_or(true, |name| f.name == name)).filter(|f| f.instance == 0 && !fastc_syntax::testing::is_test_function(&f.name) && !fastc_syntax::defaults::is_default_function(&f.name)).map(|f| {
         let params = f.params.iter().map(|&i| format!("{{\"name\":{},\"type\":{},\"borrow\":{},\"mut\":{}}}",
             quote(&f.locals[i].name), quote(&f.locals[i].ty.name()), f.locals[i].borrow.is_some(), f.locals[i].by_ref)).collect::<Vec<_>>().join(",");
         let errors = f.errs.as_ref().map_or_else(|| "null".into(), |es| format!("[{}]", es.iter().map(|e| quote(&e.name())).collect::<Vec<_>>().join(",")));
@@ -45,11 +96,193 @@ fn projection(p: &HProgram, include_locals: bool, tests: &str) -> String {
         } else { String::new() };
         format!("{{\"name\":{},\"line\":{},\"parameters\":[{}],\"return\":{},\"errors\":{}{locals}}}", quote(&f.name), f.line, params, quote(&f.ret.name()), errors)
     }).collect::<Vec<_>>().join(",");
-    let types = p.types.iter().map(|t| {
+    let types = p.types.iter().enumerate().filter(|(i, t)| ids.contains(i) || selected.map_or(true, |name| t.name == name)).map(|(_, t)| {
         let variants = t.variants.iter().map(|v| format!("{{\"name\":{},\"fields\":[{}]}}", quote(&v.name), fields(v.fields.iter().map(|(n,t)| (n.as_str(),t))))).collect::<Vec<_>>().join(",");
         format!("{{\"name\":{},\"sum\":{},\"variants\":[{}]}}", quote(&t.name), t.sum, variants)
     }).collect::<Vec<_>>().join(",");
     format!("{{\"schema\":\"fastc.symbols.v1\",\"functions\":[{functions}],\"types\":[{types}],\"tests\":[{tests}]}}")
+}
+
+#[cfg(test)]
+fn projection_selected(p: &HProgram, include_locals: bool, tests: &str, selected: Option<&str>, related: bool) -> String {
+    projection_context(p, include_locals, tests, selected, related, BTreeSet::new())
+}
+
+#[cfg(test)]
+fn projection(p: &HProgram, include_locals: bool, tests: &str) -> String {
+    projection_selected(p, include_locals, tests, None, false)
+}
+
+
+#[derive(Default)]
+struct Calls {
+    direct: BTreeSet<usize>,
+    foreign: BTreeSet<usize>,
+    indirect: bool,
+}
+impl Calls {
+    fn block(&mut self, b: &fastc_check::hir::HBlock) {
+        for s in &b.stmts { self.stmt(s); }
+    }
+    fn place(&mut self, p: &fastc_check::hir::Place) {
+        use fastc_check::hir::Step;
+        for step in &p.path {
+            match step {
+                Step::Field(_) => {},
+                Step::Index { index, .. } | Step::Key(index) => self.expr(index),
+            }
+        }
+    }
+    fn stmt(&mut self, s: &fastc_check::hir::HStmt) {
+        use fastc_check::hir::HStmtKind::*;
+        match &s.kind {
+            Let { value, .. } | Assign { value, .. } | Compound { value, .. }
+            | Expr(value) | Raise(value) => self.expr(value),
+            PlaceSet { place, value } | PlaceCompound { place, value, .. } => {
+                self.place(place); self.expr(value);
+            }
+            If { cond, then, els } | IfLet { value: cond, then, els, .. } => {
+                self.expr(cond); self.block(then);
+                if let Some(b) = els { self.block(b); }
+            }
+            While { cond, body } | ForArray { arr: cond, body, .. } => {
+                self.expr(cond); self.block(body);
+            }
+            ForRange { start, end, body, .. } => {
+                self.expr(start); self.expr(end); self.block(body);
+            }
+            Return(value) => { if let Some(v) = value { self.expr(v); } }
+            Seq(stmts) => { for s in stmts { self.stmt(s); } }
+            Region { body, .. } => self.block(body),
+            Break | Continue => {},
+        }
+    }
+    fn pieces(&mut self, pieces: &[fastc_check::hir::HPiece]) {
+        for piece in pieces {
+            if let fastc_check::hir::HPiece::Hole(e, _) = piece { self.expr(e); }
+        }
+    }
+    fn expr(&mut self, e: &fastc_check::hir::HExpr) {
+        use fastc_check::hir::{HArmBody, HHandler};
+        use fastc_check::hir::HExprKind::*;
+        match &e.kind {
+            Int(_) | Float(_) | Bool(_) | Str(_) | ApiDoc(_) | Local(_) | None => {},
+            Interp(p) => self.pieces(p),
+            LogWrite(log) => {
+                self.pieces(&log.message);
+                for (_, v) in &log.fields { self.expr(v); }
+            }
+            Array(xs) | Tuple(xs) | Builtin(_, xs) => {
+                for x in xs { self.expr(x); }
+            }
+            Map(xs) => { for (k,v) in xs { self.expr(k); self.expr(v); } }
+            IntNeg(x) | FloatNeg(x) | BitNot(x) | Not(x) | Some(x)
+            | Try(x) | Field(x, _) => self.expr(x),
+            Arith(_, a,b) | Cmp(_,a,b) | And(a,b) | Or(a,b)
+            | Index { arr:a, index:b, .. } | Key { map:a, key:b } => {
+                self.expr(a); self.expr(b);
+            }
+            Call(id, args) => {
+                self.direct.insert(*id);
+                for a in args { self.expr(a); }
+            }
+            ExternCall(id, args) => {
+                self.foreign.insert(*id);
+                for a in args { self.expr(a); }
+            }
+            CallParam(_, args) => {
+                self.indirect = true;
+                for a in args { self.expr(a); }
+            }
+            CallFn(f, args) => {
+                self.indirect = true; self.expr(f);
+                for a in args { self.expr(a); }
+            }
+            Lambda(l) | MakeFn(l, _) => self.expr(&l.body),
+            Inline { binds, body } => {
+                for (_, v) in binds { self.expr(v); }
+                self.expr(body);
+            }
+            Each { arr, init, lambda, .. } => {
+                self.expr(arr);
+                if let std::option::Option::Some(v) = init { self.expr(v); }
+                self.expr(&lambda.body);
+            }
+            Push(p,v) | Append(p,v) | Remove(p,v) => { self.place(p); self.expr(v); }
+            Pop(p) => self.place(p),
+            Truncate(p, n) => { self.place(p); self.expr(n); }
+            WriteBytes { place, at, value, .. } => {
+                self.place(place);
+                if let std::option::Option::Some(a) = at { self.expr(a); }
+                self.expr(value);
+            }
+            Record { spread, fields } => {
+                if let std::option::Option::Some(v) = spread { self.expr(v); }
+                for (_,v) in fields { self.expr(v); }
+            }
+            Variant { fields, .. } => { for (_,v) in fields { self.expr(v); } }
+            Match { scrut, arms } => {
+                self.expr(scrut);
+                for arm in arms {
+                    if let std::option::Option::Some(g) = &arm.guard { self.expr(g); }
+                    match &arm.body {
+                        HArmBody::Expr(v) => self.expr(v),
+                        HArmBody::Block(b) => self.block(b),
+                        HArmBody::Valued(b, v) => { self.block(b); self.expr(v); }
+                    }
+                }
+            }
+            Catch { value, handler, .. } => {
+                self.expr(value);
+                match handler.as_ref() {
+                    HHandler::Value(v) => self.expr(v),
+                    HHandler::Jump(s) => self.stmt(s),
+                }
+            }
+            IfElse(a,b,c) => { self.expr(a); self.expr(b); self.expr(c); }
+        }
+    }
+}
+fn call_context(p: &HProgram, name: &str) -> (String, BTreeSet<usize>) {
+    let mut pending: Vec<usize> = p.fns.iter().enumerate()
+        .filter(|(_, f)| f.name == name && f.instance == 0).map(|(i,_)| i).collect();
+    let mut visited = BTreeSet::new();
+    let mut rows = Vec::new();
+    while let Some(id) = pending.pop() {
+        if !visited.insert(id) { continue; }
+        let f = &p.fns[id];
+        let mut calls = Calls::default();
+        calls.block(&f.body);
+        pending.extend(calls.direct.iter().copied().filter(|i| !visited.contains(i)));
+        let direct = calls.direct.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
+        let foreign = calls.foreign.iter().map(|i| quote(&p.externs[*i].name)).collect::<Vec<_>>().join(",");
+        let params = fields(f.params.iter().map(|&i| (f.locals[i].name.as_str(), &f.locals[i].ty)));
+        let errors = f.errs.as_ref().map_or_else(|| "null".into(), |es| format!("[{}]", es.iter().map(|e| quote(&e.name())).collect::<Vec<_>>().join(",")));
+        rows.push((id, format!("{{\"id\":{id},\"name\":{},\"instance\":{},\"parameters\":[{params}],\"return\":{},\"errors\":{errors},\"direct\":[{direct}],\"foreign\":[{foreign}],\"indirect\":{}}}", quote(&f.name), f.instance, quote(&f.ret.name()), calls.indirect)));
+    }
+    rows.sort_by_key(|(id,_)| *id);
+    (format!("[{}]", rows.into_iter().map(|(_,row)| row).collect::<Vec<_>>().join(",")), visited)
+}
+
+#[cfg(test)]
+fn call_projection(p: &HProgram, name: &str) -> String {
+    call_context(p, name).0
+}
+
+fn call_type_ids(p: &HProgram, functions: &BTreeSet<usize>, locals: bool) -> BTreeSet<usize> {
+    let mut ids = BTreeSet::new();
+    for &id in functions {
+        let f = &p.fns[id];
+        for &i in &f.params { collect_type_ids(&f.locals[i].ty, p, &mut ids); }
+        collect_type_ids(&f.ret, p, &mut ids);
+        if let Some(errors) = &f.errs {
+            for ty in errors { collect_type_ids(ty, p, &mut ids); }
+        }
+        if locals {
+            for local in &f.locals { collect_type_ids(&local.ty, p, &mut ids); }
+        }
+    }
+    ids
 }
 
 // A portable change detector, not a cryptographic identity or authorization token.
@@ -64,13 +297,31 @@ fn failure(status: &str, code: &str) {
     println!("{{\"schema\":\"fastc.symbols.v1\",\"status\":{},\"error_code\":{}}}", quote(status), quote(code));
 }
 
+// Budget includes the newline and the complete encoded response.
+fn fits_budget(response: &str, budget: Option<usize>) -> bool {
+    budget.map_or(true, |n| response.len() < n)
+}
+
 pub fn run(args: &[String]) -> i32 {
-    let (file, flag, include_locals) = match args {
-        [file, flag] => (file, flag, false),
-        [file, flag, locals] if locals == "--locals" => (file, flag, true),
+    let (args, budget) = if args.len() >= 2 && args[args.len()-2] == "--budget" {
+        match args[args.len()-1].parse::<usize>() {
+            Ok(n) if (128..=262144).contains(&n) => (&args[..args.len()-2], Some(n)),
+            _ => { failure("invocation_error", "FC_INVALID_SYMBOLS_ARGUMENTS"); return 2; }
+        }
+    } else { (args, None) };
+    let (args, calls) = if args.last().is_some_and(|a| a == "--calls") {
+        (&args[..args.len()-1], true)
+    } else { (args, false) };
+    let (file, flag, include_locals, selected, related) = match args {
+        [file, flag] => (file, flag, false, None, false),
+        [file, flag, locals] if locals == "--locals" => (file, flag, true, None, false),
+        [file, flag, select, name] if select == "--name" && !name.is_empty() => (file, flag, false, Some(name.as_str()), false),
+        [file, flag, locals, select, name] if locals == "--locals" && select == "--name" && !name.is_empty() => (file, flag, true, Some(name.as_str()), false),
+        [file, flag, select, name, rel] if select == "--name" && !name.is_empty() && rel == "--related-types" => (file, flag, false, Some(name.as_str()), true),
+        [file, flag, locals, select, name, rel] if locals == "--locals" && select == "--name" && !name.is_empty() && rel == "--related-types" => (file, flag, true, Some(name.as_str()), true),
         _ => { failure("invocation_error", "FC_INVALID_SYMBOLS_ARGUMENTS"); return 2; }
     };
-    if flag != "--json" || file.starts_with('-') {
+    if flag != "--json" || file.starts_with('-') || (calls && selected.is_none()) {
         failure("invocation_error", "FC_INVALID_SYMBOLS_ARGUMENTS"); return 2;
     }
     let (path, src) = match super::read_source(file) {
@@ -89,12 +340,28 @@ pub fn run(args: &[String]) -> i32 {
     let sf = fastc_syntax::SourceFile::new(path, src);
     match super::check_parsed(&sf, parsed) {
         Ok(p) => {
-            let body = projection(&p, include_locals, &tests);
-            println!("{{\"status\":\"ok\",\"revision\":{},{}", quote(&rev), &body[1..]);
+            let graph = if calls { Some(call_context(&p, selected.unwrap())) } else { None };
+            let extra = if related { graph.as_ref().map(|(_, ids)| call_type_ids(&p, ids, include_locals)).unwrap_or_default() } else { BTreeSet::new() };
+            let body = projection_context(&p, include_locals, if selected.is_some() { "" } else { &tests }, selected, related, extra);
+            let response = if let Some((graph, _)) = graph {
+                format!("{{\"status\":\"ok\",\"revision\":{},{},\"calls\":{graph}}}", quote(&rev), &body[1..body.len()-1])
+            } else {
+                format!("{{\"status\":\"ok\",\"revision\":{},{}", quote(&rev), &body[1..])
+            };
+            if !fits_budget(&response, budget) {
+                eprintln!("error: semantic context exceeds byte budget");
+                return 2;
+            }
+            println!("{response}");
             0
         }
         Err(d) => {
-            println!("{{\"schema\":\"fastc.symbols.v1\",\"status\":\"source_error\",\"revision\":{},\"diagnostics\":{}}}", quote(&rev), sf.to_json(&d));
+            let response = format!("{{\"schema\":\"fastc.symbols.v1\",\"status\":\"source_error\",\"revision\":{},\"diagnostics\":{}}}", quote(&rev), sf.to_json(&d));
+            if !fits_budget(&response, budget) {
+                eprintln!("error: diagnostics exceed byte budget");
+                return 2;
+            }
+            println!("{response}");
             1
         }
     }
@@ -160,4 +427,74 @@ fn symbols_include_inferred_locals_only_when_requested() {
     assert!(out.contains("\"name\":\"values\",\"type\":\"[int]\",\"kind\":\"variable\",\"mutable\":false"));
     assert!(out.contains("\"name\":\"total\",\"type\":\"int\",\"kind\":\"variable\",\"mutable\":true"));
     assert!(out.contains("\"name\":\"x\",\"type\":\"int\",\"kind\":\"loop\""));
+}
+
+#[test]
+fn selected_projection_uses_checked_names() {
+    let src = "type Expense(amount: int)\nfn twice(x: int) -> int = x * 2\nfn main() { print(twice(2)) }\n";
+    let sf = fastc_syntax::SourceFile::new("test.fc", src);
+    let p = super::check_parsed(&sf, fastc_syntax::parser::parse_module(src)).unwrap_or_else(|_| panic!("fixture must check"));
+    let out = projection_selected(&p, true, "", Some("twice"), false);
+    assert!(out.contains("\"name\":\"twice\""));
+    assert!(!out.contains("\"name\":\"main\""));
+    assert!(!out.contains("\"name\":\"Expense\""));
+    let missing = projection_selected(&p, false, "", Some("missing"), false);
+    assert!(missing.contains("\"functions\":[],\"types\":[]"));
+}
+
+#[test]
+fn related_projection_follows_nested_checked_types() {
+    let src = "type Item(amount: int)\ntype Order(items: [Item])\ntype Unrelated(value: int)\nfn total(order: Order) -> int = order.items.count()\nfn main() { print(total(Order(items: [Item(amount: 1)]))) }\n";
+    let sf = fastc_syntax::SourceFile::new("test.fc", src);
+    let p = super::check_parsed(&sf, fastc_syntax::parser::parse_module(src)).unwrap_or_else(|_| panic!("fixture must check"));
+    let out = projection_selected(&p, false, "", Some("total"), true);
+    assert!(out.contains("\"name\":\"Order\""));
+    assert!(out.contains("\"name\":\"Item\""));
+    assert!(!out.contains("\"name\":\"Unrelated\""));
+    assert!(!out.contains("\"name\":\"main\""));
+}
+
+#[test]
+fn call_projection_follows_transitive_calls() {
+    let src = "fn leaf(x: int) -> int = x + 1\nfn middle(x: int) -> int = leaf(x)\nfn main() { print(middle(2)) }\n";
+    let sf = fastc_syntax::SourceFile::new("test.fc", src);
+    let p = super::check_parsed(&sf, fastc_syntax::parser::parse_module(src)).unwrap_or_else(|_| panic!("fixture must check"));
+    let out = call_projection(&p, "middle");
+    assert!(out.contains("\"name\":\"middle\""));
+    assert!(out.contains("\"name\":\"leaf\""));
+    assert!(out.contains("\"parameters\":[{\"name\":\"x\",\"type\":\"int\"}]"));
+    assert!(out.contains("\"return\":\"int\""));
+    assert!(out.contains("\"errors\":null"));
+    assert!(!out.contains("\"name\":\"main\""));
+    assert_eq!(call_projection(&p, "missing"), "[]");
+}
+
+#[test]
+fn semantic_budget_counts_utf8_and_newline() {
+    assert!(fits_budget("é", Some(3)));
+    assert!(!fits_budget("é", Some(2)));
+    assert!(fits_budget("é", None));
+}
+
+#[test]
+fn downstream_signature_types_join_context() {
+    let src = "type Item(amount: int)\nfn leaf(x: Item) -> int = x.amount\nfn middle(x: int) -> int = leaf(Item(amount: x))\nfn main() { print(middle(2)) }\n";
+    let sf = fastc_syntax::SourceFile::new("test.fc", src);
+    let p = super::check_parsed(&sf, fastc_syntax::parser::parse_module(src)).unwrap_or_else(|_| panic!("fixture must check"));
+    let (_, functions) = call_context(&p, "middle");
+    let ids = call_type_ids(&p, &functions, false);
+    let out = projection_context(&p, false, "", Some("middle"), true, ids);
+    assert!(out.contains("\"name\":\"Item\""));
+    assert!(!projection_selected(&p, false, "", Some("middle"), true).contains("\"name\":\"Item\""));
+}
+
+#[test]
+fn call_graph_terminates_on_recursive_functions() {
+    let src = "fn down(n: int) -> int {\n if n <= 0 then return 0\n down(n - 1)\n}\nfn main() { print(down(3)) }\n";
+    let sf = fastc_syntax::SourceFile::new("test.fc", src);
+    let p = super::check_parsed(&sf, fastc_syntax::parser::parse_module(src)).unwrap_or_else(|_| panic!("fixture must check"));
+    let (out, ids) = call_context(&p, "down");
+    assert_eq!(ids.len(), 1);
+    let id = ids.iter().next().unwrap();
+    assert!(out.contains(&format!("\"direct\":[{id}]")));
 }
