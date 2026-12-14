@@ -2,6 +2,6 @@
 3 Solaris 1961
 count 3
 missing
-refused: Column(name: "id", message: "the result has 2 columns and the record 4 fields: each column is a field, by name")
+refused: Column(name: "year", message: "is a field the result has no column for: name a column `year`, with AS if needed")
 refused: Range(name: "big", value: "18446744073709551615")
 0 0

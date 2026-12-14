@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- A binding the program never reads, `_x = f()`, made the generated C
+  fail under `FASTC_STRICT=1` (`-Werror` refused the unused variable),
+  which the golden tests use. Ordinary builds only compiled it with a
+  warning.
 - More `serve_workers` workers could answer fewer requests (ADR 0048).
   After each pass a worker polled for 100 µs before sleeping, so a
   worker with little to do, or one of more workers than free cores,

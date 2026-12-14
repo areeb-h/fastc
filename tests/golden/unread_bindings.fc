@@ -1,0 +1,27 @@
+# `_x = …` keeps a value the program never reads: strict builds, which
+# refuse unused C variables, compile it too.
+type Bad(why: str)
+
+fn f(n: int) -> int fails Bad {
+    if n > 1 {
+        fail Bad(why: "big")
+    }
+    n
+}
+
+fn g(n: int) -> int = n + 1
+
+fn main() {
+    _p = g(1)
+    _q: [int] = [1, 2]
+    _a: int = f(1) catch e {
+        print("{e}")
+        0
+    }
+    _b = f(5) catch e {
+        print("{e.why}")
+        0
+    }
+    _c = f(1) catch 0
+    print("done")
+}

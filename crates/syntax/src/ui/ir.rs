@@ -623,7 +623,7 @@ impl Cx<'_> {
                     }
                 }
             }
-            let e = Expr { kind: ExprKind::Call { name: n.name.clone(), name_span: n.name_span, args: call_args }, span: n.span };
+            let e = Expr { kind: ExprKind::Call { name: n.name.clone(), name_span: n.name_span, targs: Vec::new(), args: call_args }, span: n.span };
             return Some(Node::Value { span: e.span, expr: e });
         }
         self.err(n.name_span, format!("`{}` is not a view in this file or an element of {}", n.name, schema::SCHEMA_VERSION),

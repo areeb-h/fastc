@@ -241,10 +241,10 @@ impl Checker<'_> {
                 self.err(e.span, "a range can only be used in a `for` loop for now", "write `for i in a..b { … }`");
                 (HExprKind::Int(0), Ty::Error)
             }
-            ExprKind::Call { name, name_span, args } => self.call(cx, name, *name_span, args, e.span, expected),
+            ExprKind::Call { name, name_span, targs, args } => self.call(cx, name, *name_span, targs, args, e.span, expected),
             ExprKind::Field { base, name, name_span } => self.field(cx, base, name, *name_span, expected),
             ExprKind::With { base, fields } => self.with_fields(cx, base, fields, expected),
-            ExprKind::Method { recv, name, name_span, args, named } => self.method(cx, recv, (name, *name_span), (args, named), e.span, expected),
+            ExprKind::Method { recv, name, name_span, targs, args, named } => self.method(cx, recv, (name, *name_span, targs), (args, named), e.span, expected),
             ExprKind::Index(base, idx) => {
                 let a = self.expr(cx, base, None);
                 if let Some((k, v)) = a.ty.map_parts().map(|(k, v)| (k.clone(), v.clone())) {

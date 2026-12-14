@@ -17,6 +17,9 @@ pub(crate) struct Args<'e> {
     pub positional: Vec<&'e Expr>,
     pub named: Vec<Named<'e>>,
     pub expected: Option<Ty>,
+    /// Explicit type arguments, `f[int](…)` (ADR 0058), and where they're
+    /// written.
+    pub targs: Option<(Vec<Ty>, Span)>,
 }
 
 impl Checker<'_> {
@@ -53,6 +56,27 @@ impl Checker<'_> {
         let params = self.sigs[idx].params.clone();
         let generics = self.sigs[idx].generics.clone();
         let mut binding: Vec<Option<Ty>> = vec![None; generics.len()];
+        if let Some((targs, at)) = &given.targs {
+            if targs.len() != generics.len() {
+                let help = if generics.is_empty() {
+                    format!("`{name}` has no type parameters: remove the brackets")
+                } else {
+                    format!("its type parameters are {}", generics.iter().map(|p| format!("`{}`", p.name)).collect::<Vec<_>>().join(", "))
+                };
+                let wanted = match generics.len() { 0 => "no type arguments".to_string(), 1 => "1 type argument".to_string(), n => format!("{n} type arguments") };
+                self.err(*at, format!("`{name}` takes {wanted}, not {}", targs.len()), help);
+                for a in given.positional.iter() {
+                    self.expr(cx, a, None);
+                }
+                for a in given.named.iter() {
+                    self.expr(cx, a.value, None);
+                }
+                return (HExprKind::Int(0), Ty::Error);
+            }
+            for (slot, t) in binding.iter_mut().zip(targs) {
+                *slot = Some(t.clone());
+            }
+        }
         if let (Some(r), Some((_, p))) = (&recv, params.first()) {
             generic::unify(p, &r.ty, &mut binding);
         }
@@ -325,10 +349,13 @@ impl Checker<'_> {
             let Some(t) = b else {
                 if self.sigs[idx].params.iter().any(|(_, t)| generic::mentions(t, p.index)) {
                     self.err(span, format!("can't tell what `{}` is in this call to `{name}`", p.name),
-                        "give the argument a type first, like `xs: [int] = []`");
-                } else {
+                        format!("give the argument a type first, like `xs: [int] = []`, or name it: `{name}[int](…)`"));
+                } else if generic::mentions(&self.sigs[idx].ret, p.index) {
                     self.err(span, format!("say what `{name}` produces"),
-                        format!("give the result a type where it goes, like `todo: Todo = {name}(…)?`"));
+                        format!("give the result a type where it goes, like `todo: Todo = {name}(…)?`, or name it: `{name}[Todo](…)`"));
+                } else {
+                    self.err(span, format!("say which type `{}` is in this call to `{name}`", p.name),
+                        format!("`{}` is used by neither its arguments nor its result, so it is written in the call: `{name}[int](…)`", p.name));
                 }
                 return None;
             };

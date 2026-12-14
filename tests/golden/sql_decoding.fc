@@ -1,0 +1,78 @@
+# ADR 0083 DB2: every value read is checked, and the result's shape is
+# checked against the record before any row is read, naming the column.
+import std.sqlite.{Db, SqlError, open, exec, one, maybe, all, run, contains}
+
+type Small(n: byte)
+type Named(id: int, title: str)
+type Maybe(id: int, title: str?)
+type Defaulted(id: int, title: str = "untitled")
+
+fn show(what: str, e: SqlError) {
+    print("{what}: {e}")
+}
+
+fn main() {
+    db = open(":memory:") catch e => panic("{e}")
+    exec(db, "CREATE TABLE t (id INTEGER PRIMARY KEY, title TEXT, big INTEGER, raw BLOB)") catch e => panic("{e}")
+    run(db, sql { INSERT INTO t (id, title, big, raw) VALUES (1, 'Dune', 300, x'ff') }) catch e => panic("{e}")
+    run(db, sql { INSERT INTO t (id, title, big) VALUES (2, NULL, 7) }) catch e => panic("{e}")
+
+    # 300 doesn't fit a byte.
+    _a: Small = one(db, sql { SELECT big AS n FROM t WHERE id = 1 }) catch e {
+        show("byte", e)
+        Small(n: 0)
+    }
+    fits: Small = one(db, sql { SELECT big AS n FROM t WHERE id = 2 }) catch e => panic("{e}")
+    print("byte fits:", fits.n)
+    # Bytes that aren't UTF-8, read as a str.
+    _b: str = one(db, sql { SELECT CAST(raw AS TEXT) FROM t WHERE id = 1 }) catch e {
+        show("utf-8", e)
+        ""
+    }
+    # NULL into a field that isn't optional, and into one that is.
+    _c: Named = one(db, sql { SELECT id, title FROM t WHERE id = 2 }) catch e {
+        show("null", e)
+        Named(id: 0, title: "")
+    }
+    m: Maybe = one(db, sql { SELECT id, title FROM t WHERE id = 2 }) catch e => panic("{e}")
+    print("optional:", m.title catch "none")
+    # Two columns named `id`, a column without a field, a field without a column.
+    _d: [Named] = all(db, sql { SELECT id, id, title FROM t }) catch e {
+        show("duplicate", e)
+        []
+    }
+    _e: [Named] = all(db, sql { SELECT id, title, big FROM t }) catch e {
+        show("extra", e)
+        []
+    }
+    _f: [Named] = all(db, sql { SELECT id FROM t }) catch e {
+        show("missing", e)
+        []
+    }
+    # A default doesn't stand in for a missing column.
+    _g: Defaulted? = maybe(db, sql { SELECT id FROM t WHERE id = 1 }) catch e {
+        show("default", e)
+        none
+    }
+    # The shape is checked even when no row comes back.
+    _h: [Named] = all(db, sql { SELECT id FROM t WHERE id > 99 }) catch e {
+        show("no rows", e)
+        []
+    }
+    # A scalar reads a result of one column.
+    _i: int = one(db, sql { SELECT id, title FROM t WHERE id = 1 }) catch e {
+        show("scalar", e)
+        0
+    }
+    # Columns in another order than the fields.
+    swapped = all[Named](db, sql { SELECT title, id FROM t WHERE id = 1 }) catch e => panic("{e}")
+    print("swapped:", swapped[0].id, swapped[0].title)
+    # Explicit type arguments, and a method call.
+    count = db.one[int](sql { SELECT count(*) FROM t }) catch e => panic("{e}")
+    print("count:", count)
+    # `contains` escapes LIKE's own characters.
+    run(db, sql { INSERT INTO t (id, title) VALUES (3, '100% sure'), (4, '1000 sure') }) catch e => panic("{e}")
+    pattern = contains("0% s")
+    found = all[Named](db, sql { SELECT id, title FROM t WHERE title LIKE $pattern ESCAPE '\' ORDER BY id }) catch e => panic("{e}")
+    print("contains:", pattern, found.count(), found[0].title)
+}

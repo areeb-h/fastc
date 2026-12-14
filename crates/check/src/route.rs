@@ -108,7 +108,7 @@ impl Checker<'_> {
         let (m, p, sp) = (lit(method), lit(&pattern), lit(&specs));
         let (make, known) = if unit { ("route_unit", Known::RouteUnit) } else { ("route_value", Known::RouteValue) };
         let Some(idx) = self.known(known) else { return err };
-        let args = Args { positional: vec![&m, &p, &sp], named: Vec::new(), expected: given.expected.clone() };
+        let args = Args { positional: vec![&m, &p, &sp], named: Vec::new(), expected: given.expected.clone(), targs: None };
         self.call_resolved(cx, idx, make, Some(adapter), &args, span)
     }
 
@@ -149,7 +149,7 @@ impl Checker<'_> {
         let lit = |s: String| Expr { kind: ExprKind::Str(vec![StrPart::Lit(s)]), span };
         let (m, p, sp) = (lit("GET".into()), lit(format!("{}/*", prefix.trim_end_matches('/'))), lit(String::new()));
         let Some(idx) = self.known(Known::RouteValue) else { return err };
-        let args = Args { positional: vec![&m, &p, &sp], named: Vec::new(), expected: given.expected.clone() };
+        let args = Args { positional: vec![&m, &p, &sp], named: Vec::new(), expected: given.expected.clone(), targs: None };
         self.call_resolved(cx, idx, "route_value", Some(adapter), &args, span)
     }
 

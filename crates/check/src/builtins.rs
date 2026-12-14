@@ -26,7 +26,7 @@ pub(crate) enum Known {
     ReadOpen, ReadEmpty, ReadKey, ReadNext, ReadSeen, ReadMiss, ReadNeed, ReadChecked, PlainEnd, ReadSkip, SkipStr, SkipOptional, SkipArray, ReadAll, ReadUnseen,
     MemoryAlloc, MemoryFree, MemoryToArray, MemorySize,
     SqlBlock, ParamInt, ParamU64, ParamFloat, ParamBool, ParamText, ParamBlob, ParamNull,
-    RefusedU64, RefusedFloat, Refused, FromRow, ColumnAt, ColumnOnly, RowNull, RowInt, RowRanged,
+    RefusedU64, RefusedFloat, Refused, FromRow, Shape, RowShape, ColumnIndex, ColumnOnly, RowNull, RowInt, RowRanged,
     RowFloat, RowBool, RowStr, RowBytes, SqlOne, SqlMaybe, SqlAll,
 }
 
@@ -51,7 +51,7 @@ struct Entry(Known, &'static str, &'static str, usize, Implementation);
 
 use Implementation::{Compiler, Std};
 
-const FUNCTIONS: [Entry; 162] = [
+const FUNCTIONS: [Entry; 164] = [
     Entry(Known::Encode, "json", "encode", 1, Compiler),
     Entry(Known::EncodeFor, "json", "encode_for", 2, Compiler),
     Entry(Known::EncodeOnly, "json", "encode_only", 2, Compiler),
@@ -185,7 +185,9 @@ const FUNCTIONS: [Entry; 162] = [
     Entry(Known::RefusedFloat, "sqlite", "refused_float", 2, Std),
     Entry(Known::Refused, "sqlite", "refused", 1, Std),
     Entry(Known::FromRow, "sqlite", "from_row", 1, Compiler),
-    Entry(Known::ColumnAt, "sqlite", "column_at", 3, Std),
+    Entry(Known::Shape, "sqlite", "shape", 1, Compiler),
+    Entry(Known::RowShape, "sqlite", "row_shape", 2, Std),
+    Entry(Known::ColumnIndex, "sqlite", "column_index", 3, Std),
     Entry(Known::ColumnOnly, "sqlite", "column_only", 1, Std),
     Entry(Known::RowNull, "sqlite", "row_null", 2, Std),
     Entry(Known::RowInt, "sqlite", "row_int", 3, Std),

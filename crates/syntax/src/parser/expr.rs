@@ -139,7 +139,7 @@ impl Parser {
             let span = lhs.span.to(rhs.span);
             lhs = if membership {
                 // Like receiver.contains(needle), evaluate the receiver first.
-                let contains = Expr { kind: ExprKind::Method { recv: Box::new(rhs), name: "contains".into(), name_span: op_span, args: vec![lhs], named: Box::new([]) }, span };
+                let contains = Expr { kind: ExprKind::Method { recv: Box::new(rhs), name: "contains".into(), name_span: op_span, targs: Vec::new(), args: vec![lhs], named: Box::new([]) }, span };
                 if negated { Expr { kind: ExprKind::Unary(UnOp::Not, Box::new(contains)), span } } else { contains }
             } else {
                 Expr { kind: ExprKind::Binary(op, Box::new(lhs), Box::new(rhs)), span }
@@ -254,6 +254,7 @@ impl Parser {
                     Tok::Int(i) => (i.to_string(), self.bump().span),
                     _ => self.ident("a field or method name")?,
                 };
+                let targs = self.type_args().unwrap_or_default();
                 let module_ctor = name.starts_with(|c: char| c.is_ascii_uppercase()) && self.is_sym(Sym::LParen);
                 if let (true, ExprKind::Name(module)) = (module_ctor, &e.kind) {
                     // `shapes.Circle(r: 1.0)`: a constructor reached through a
@@ -261,7 +262,7 @@ impl Parser {
                     let name = format!("{module}.{name}");
                     let args = self.call_args()?;
                     let span = e.span.to(self.prev_span());
-                    e = Expr { kind: ExprKind::Call { name, name_span, args }, span };
+                    e = Expr { kind: ExprKind::Call { name, name_span, targs, args }, span };
                 } else if self.is_sym(Sym::LParen) {
                     let mut args = Vec::new();
                     let mut named = Vec::new();
@@ -275,7 +276,7 @@ impl Parser {
                         }
                     }
                     let span = e.span.to(self.prev_span());
-                    e = Expr { kind: ExprKind::Method { recv: Box::new(e), name, name_span, args, named: named.into_boxed_slice() }, span };
+                    e = Expr { kind: ExprKind::Method { recv: Box::new(e), name, name_span, targs, args, named: named.into_boxed_slice() }, span };
                 } else {
                     let span = e.span.to(name_span);
                     e = Expr { kind: ExprKind::Field { base: Box::new(e), name, name_span }, span };
@@ -290,6 +291,54 @@ impl Parser {
                 return Ok(e);
             }
         }
+    }
+
+    /// `[T, U]` directly after a name and directly before `(`: explicit
+    /// type arguments (ADR 0058). Calling an indexed value isn't allowed
+    /// (ADR 0008), so a `[…](` there can't be indexing; when what's inside
+    /// isn't types, nothing is consumed and it is read as indexing.
+    pub(super) fn type_args(&mut self) -> Option<Vec<TypeExpr>> {
+        if !self.is_sym(Sym::LBracket) || self.span().start != self.prev_span().end {
+            return None;
+        }
+        let mut depth = 0usize;
+        let mut i = self.pos;
+        loop {
+            match &self.toks.get(i)?.tok {
+                Tok::Sym(Sym::LBracket) => depth += 1,
+                Tok::Sym(Sym::RBracket) => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                Tok::Eof => return None,
+                _ => {}
+            }
+            i += 1;
+        }
+        if self.toks.get(i + 1).map(|t| &t.tok) != Some(&Tok::Sym(Sym::LParen)) {
+            return None;
+        }
+        let (pos, diags) = (self.pos, self.diags.len());
+        self.bump();
+        let mut targs = Vec::new();
+        loop {
+            match self.type_or_union() {
+                Ok(t) => targs.push(t),
+                Err(_) => break,
+            }
+            if !self.eat_sym(Sym::Comma) {
+                break;
+            }
+        }
+        if self.pos == i && !targs.is_empty() && self.diags.len() == diags {
+            self.bump();
+            return Some(targs);
+        }
+        self.pos = pos;
+        self.diags.truncate(diags);
+        None
     }
 
     /// Call arguments, which may be labeled (`x: 1`) or spread (`...p`).
@@ -360,9 +409,10 @@ impl Parser {
                 if self.lambda_arrow() {
                     return self.lambda(vec![(name, start)], start);
                 }
+                let targs = self.type_args();
                 if self.is_sym(Sym::LParen) {
                     let args = self.call_args()?;
-                    ExprKind::Call { name, name_span: start, args }
+                    ExprKind::Call { name, name_span: start, targs: targs.unwrap_or_default(), args }
                 } else {
                     ExprKind::Name(name)
                 }

@@ -524,12 +524,8 @@ impl<'a> Checker<'a> {
             if (p.bounds != 0 || !p.ifaces.is_empty()) && (params.iter().any(|(_, t)| errs_of(t)) || errs.iter().flatten().any(errs_of)) {
                 self.err(decl.span, format!("`{}` stands for errors, so it can't have constraints", p.name), format!("write `{}` alone", p.name));
             }
-            // A generic type's default is given its type's arguments. One
-            // used only by the result is found from where the result goes.
-            if !params.iter().any(|(_, t)| generic::mentions(t, p.index)) && !generic::mentions(&ret, p.index) && !fastc_syntax::defaults::is_default_function(&f.name) {
-                self.err(decl.span, format!("`{}` isn't used by `{}`'s parameters or result", p.name, f.name),
-                    "a type parameter is found from the arguments or from where the result goes, so one of them must use it");
-            }
+            // One used by neither the parameters nor the result is given
+            // where the function is called, `f[int](…)` (ADR 0058).
         }
         if let Some(at) = f.params.iter().find_map(|p| p.mutable).filter(|_| f.asynchronous) {
             self.err(at, format!("`{}` may suspend, so it can't take a `mut` parameter yet", f.name),

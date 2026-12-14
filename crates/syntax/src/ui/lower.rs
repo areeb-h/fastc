@@ -47,7 +47,7 @@ fn shown(e: Expr) -> Expr {
 }
 
 fn html(f: &str, args: Vec<Expr>, span: Span) -> Expr {
-    expr(ExprKind::Method { recv: Box::new(name("html", span)), name: f.into(), name_span: span, args, named: Box::new([]) }, span)
+    expr(ExprKind::Method { recv: Box::new(name("html", span)), name: f.into(), name_span: span, targs: Vec::new(), args, named: Box::new([]) }, span)
 }
 
 fn stmt(kind: StmtKind, span: Span) -> Stmt {
@@ -151,7 +151,7 @@ impl Lower {
                     self.nodes(v, children, &cb, out);
                     args.push(Arg { label: Some(("children".into(), span)), spread: false, value: html("ui_finish", vec![name(&cb, span)], span) });
                 }
-                let call = expr(ExprKind::Call { name: c.view.clone(), name_span: span, args }, span);
+                let call = expr(ExprKind::Call { name: c.view.clone(), name_span: span, targs: Vec::new(), args }, span);
                 out.push(set(b, html("ui_put", vec![call, name(b, span)], span), span));
             }
             Node::If { cond, then, els, span } => {
@@ -177,8 +177,8 @@ impl Lower {
                     out.push(stmt(StmtKind::Let { name: c.clone(), name_span: span, mutable: true, ty: None, value: expr(ExprKind::Int(0), span) }, span));
                 }
                 let mut each = vec![set(&key_text, shown(key.clone()), key.span)];
-                let contains = expr(ExprKind::Method { recv: Box::new(name(&keys, span)), name: "contains".into(), name_span: span, args: vec![name(&key_text, span)], named: Box::new([]) }, span);
-                let panic = expr(ExprKind::Call { name: "panic".into(), name_span: key.span, args: vec![Arg { label: None, spread: false, value: lit("duplicate key in a keyed UI loop", key.span) }] }, key.span);
+                let contains = expr(ExprKind::Method { recv: Box::new(name(&keys, span)), name: "contains".into(), name_span: span, targs: Vec::new(), args: vec![name(&key_text, span)], named: Box::new([]) }, span);
+                let panic = expr(ExprKind::Call { name: "panic".into(), name_span: key.span, targs: Vec::new(), args: vec![Arg { label: None, spread: false, value: lit("duplicate key in a keyed UI loop", key.span) }] }, key.span);
                 each.push(stmt(StmtKind::If { cond: contains, then: Block { stmts: vec![stmt(StmtKind::Expr(panic), key.span)], span }, els: None }, span));
                 let index = expr(ExprKind::Index(Box::new(name(&keys, span)), Box::new(name(&key_text, span))), span);
                 each.push(stmt(StmtKind::Assign { target: index, op: None, value: expr(ExprKind::Bool(true), span) }, span));
@@ -246,7 +246,7 @@ fn handler_call(v: &ViewIr, h: &HandlerIr) -> Vec<Stmt> {
     let shape = handler_shape(v, h);
     let mut args: Vec<Arg> = shape.params.iter().map(|p| Arg { label: None, spread: false, value: name(&p.name, span) }).collect();
     args.extend(shape.states.iter().map(|s| Arg { label: None, spread: false, value: name(&s.name, span) }));
-    let call = expr(ExprKind::Call { name: v.handler_function(h.id), name_span: span, args }, span);
+    let call = expr(ExprKind::Call { name: v.handler_function(h.id), name_span: span, targs: Vec::new(), args }, span);
     let assign = |target: &str, value: Expr| stmt(StmtKind::Assign { target: name(target, span), op: None, value }, span);
     match shape.written.as_slice() {
         [] => vec![stmt(StmtKind::Expr(call), span)],
@@ -418,7 +418,7 @@ pub fn lower_view(v: &ViewIr) -> Vec<FnDecl> {
     inner_params.push(Param { name: LOCAL_PARAM.into(), span: v.name_span, ty: request_ty.clone(), default: None, borrow: None, mutable: None });
     let mut args: Vec<Arg> = params.iter().map(|p| Arg { label: None, spread: false, value: name(&p.name, v.name_span) }).collect();
     args.push(Arg { label: None, spread: false, value: name(LOCAL_PARAM, v.name_span) });
-    let call = expr(ExprKind::Call { name: inner.clone(), name_span: v.name_span, args }, v.name_span);
+    let call = expr(ExprKind::Call { name: inner.clone(), name_span: v.name_span, targs: Vec::new(), args }, v.name_span);
     params.push(Param { name: LOCAL_PARAM.into(), span: v.name_span, ty: request_ty, default: Some(empty_request), borrow: None, mutable: None });
     vec![
         function(inner, v.name_span, inner_params, body, span),
