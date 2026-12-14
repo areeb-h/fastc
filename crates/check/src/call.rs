@@ -348,6 +348,19 @@ impl Checker<'_> {
             let n = self.arg_for(cx, &args[0], &Ty::Int, || "argument 1 of `.repeat()`".into());
             return (HExprKind::Builtin(Builtin::ArrayRepeat, vec![r, n]), rty);
         }
+        if let (Ty::Array(elem), "contains") = (&rty, name) {
+            if args.len() != 1 {
+                self.err(span, "`.contains()` takes the value to look for", "like `xs.contains(x)` or `x in xs`");
+                return err;
+            }
+            let elem = (**elem).clone();
+            let x = self.arg_for(cx, &args[0], &elem, || "argument 1 of `.contains()`".into());
+            if let Some((msg, help)) = self.eq_refusal(&elem, "==") {
+                self.err(span, msg, help);
+                return err;
+            }
+            return (HExprKind::Builtin(Builtin::ArrContains, vec![r, x]), Ty::Bool);
+        }
         if self.text_method(&rty, name).is_some() {
             return self.text_call(cx, r, name, args, span).expect("a text method");
         }
@@ -537,10 +550,10 @@ pub fn methods_of(t: &Ty) -> Vec<&'static str> {
 
 fn receiver_methods(t: &Ty) -> Vec<&'static str> {
     match t {
-        Ty::Array(e) if **e == Ty::Int || **e == Ty::Float => vec!["all", "any", "append", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "repeat", "sort_by", "sum", "take", "truncate"],
-        Ty::Array(e) if **e == Ty::Fixed(Fixed::Byte) => vec!["all", "any", "append", "count", "enumerate", "filter", "find", "map", "pop", "push", "push_be", "push_le", "read_be", "read_le", "reduce", "repeat", "sort_by", "take", "to_str", "truncate", "write_be", "write_le"],
-        Ty::Array(e) if **e == Ty::Str => vec!["all", "any", "append", "count", "enumerate", "filter", "find", "join", "map", "pop", "push", "reduce", "repeat", "sort_by", "take", "truncate"],
-        Ty::Array(_) => vec!["all", "any", "append", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "repeat", "sort_by", "take", "truncate"],
+        Ty::Array(e) if **e == Ty::Int || **e == Ty::Float => vec!["all", "any", "append", "contains", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "repeat", "sort_by", "sum", "take", "truncate"],
+        Ty::Array(e) if **e == Ty::Fixed(Fixed::Byte) => vec!["all", "any", "append", "contains", "count", "enumerate", "filter", "find", "map", "pop", "push", "push_be", "push_le", "read_be", "read_le", "reduce", "repeat", "sort_by", "take", "to_str", "truncate", "write_be", "write_le"],
+        Ty::Array(e) if **e == Ty::Str => vec!["all", "any", "append", "contains", "count", "enumerate", "filter", "find", "join", "map", "pop", "push", "reduce", "repeat", "sort_by", "take", "truncate"],
+        Ty::Array(_) => vec!["all", "any", "append", "contains", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "repeat", "sort_by", "take", "truncate"],
         Ty::Map(..) => vec!["contains", "count", "get", "keys", "pairs", "remove", "values"],
         Ty::Block(e) if **e == Ty::Fixed(Fixed::Byte) => vec!["count", "enumerate", "read_be", "read_le", "write_be", "write_le"],
         Ty::Block(_) => vec!["count", "enumerate"],

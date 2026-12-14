@@ -655,6 +655,9 @@ pub enum Builtin {
     Enumerate,
     /// `xs.take(n)`: the first n elements, or all of them if fewer.
     Take,
+    /// `xs.contains(x)` and `x in xs` on an array (ADR 0090): the array,
+    /// then the value; true when an element `==` it.
+    ArrContains,
     /// `.copy()` (ADR 0067 O5): a deep copy sharing no storage.
     Copy,
     /// std.memory's `alloc(T, n)`: the block's type gives `T` (ADR 0067 O6).

@@ -15,6 +15,10 @@ mod structure;
 mod extern_decl;
 mod test_decl;
 mod view;
+mod fragment;
+mod interface;
+
+pub use fragment::{parse_fragment, Fragment};
 
 pub fn parse(src: &str) -> (Program, Vec<Diagnostic>) {
     let (prog, modules, mut diags) = parse_module(src);
@@ -34,51 +38,8 @@ pub fn parse_module(src: &str) -> (Program, ModuleDeclarations, Vec<Diagnostic>)
     let (toks, mut diags) = lex(src, 0);
     let mut p = Parser::new(toks, src.into(), 0, 0);
     let (prog, modules) = p.program();
-    diags.extend(p.diags.into_iter().take(129usize.saturating_sub(diags.len())));
-    if diags.is_empty() {
-        if let Err(span) = structure::verify(&prog) {
-            diags.push(Diagnostic::new(span, "syntax tree structural budget exceeded"));
-        }
-    }
-    diags.sort_by_key(|d| d.span.start);
+    p.finish_file(&prog, &mut diags);
     (prog, modules, diags)
-}
-
-/// What a fragment parses as: self-hosting parity (ADR 0072, SH2a and
-/// SH2b) compares parsers on expressions, types, patterns and blocks.
-#[doc(hidden)]
-pub enum Fragment {
-    Expr(Expr),
-    Type(TypeExpr),
-    Pat(Pat),
-    Block(Block),
-}
-
-/// Parses `src` as one expression (`"expr"`), type (`"type"`, a union
-/// allowed), block (`"block"`) or pattern (`"pat"`), which must be all
-/// of it. Not a public
-/// interface: `crates/syntax/examples/parse_dump.rs` uses it.
-#[doc(hidden)]
-pub fn parse_fragment(src: &str, kind: &str) -> (Option<Fragment>, Vec<Diagnostic>) {
-    let (toks, mut diags) = lex(src, 0);
-    let mut p = Parser::new(toks, src.into(), 0, 0);
-    let parsed = match kind {
-        "expr" => p.expr().map(Fragment::Expr),
-        "type" => p.type_or_union().map(Fragment::Type),
-        "block" => p.block().map(Fragment::Block),
-        _ => p.pattern().map(Fragment::Pat),
-    };
-    let parsed = parsed.and_then(|f| {
-        p.skip_newlines();
-        if *p.peek() == Tok::Eof {
-            return Ok(f);
-        }
-        let (span, found) = (p.span(), Parser::describe(p.peek()));
-        p.error(span, format!("expected the end of the fragment, found {found}"), "")
-    });
-    diags.extend(p.diags.into_iter().take(129usize.saturating_sub(diags.len())));
-    diags.sort_by_key(|d| d.span.start);
-    (parsed.ok(), diags)
 }
 
 struct Parser {
@@ -280,6 +241,15 @@ impl Parser {
     // ------------------------------------------------------------ top level
 
     fn program(&mut self) -> (Program, ModuleDeclarations) {
+        let (mut prog, mut modules) = self.declarations();
+        crate::ui::expand(&mut prog, &mut modules, &mut self.diags);
+        let defaults = crate::defaults::functions(&prog.fns, &prog.types);
+        prog.fns.extend(defaults);
+        (prog, modules)
+    }
+
+    /// The file's declarations, as written.
+    fn declarations(&mut self) -> (Program, ModuleDeclarations) {
         let mut modules = ModuleDeclarations::default();
         let mut fns = Vec::new();
         let mut types = Vec::new();
@@ -417,11 +387,7 @@ impl Parser {
                 }
             }
         }
-        let mut prog = Program { fns, types, externs, tests, views, database };
-        crate::ui::expand(&mut prog, &mut modules, &mut self.diags);
-        let defaults = crate::defaults::functions(&prog.fns, &prog.types);
-        prog.fns.extend(defaults);
-        (prog, modules)
+        (Program { fns, types, externs, tests, views, database }, modules)
     }
 
     fn synchronize_top(&mut self) {
@@ -434,63 +400,6 @@ impl Parser {
                 }
             }
         }
-    }
-
-    /// `interface` is a word only where a declaration starts, followed
-    /// by the interface's name.
-    fn at_interface_decl(&self) -> bool {
-        matches!(self.peek(), Tok::Ident(n) if n == "interface") && matches!(self.peek_at(1), Tok::Ident(_))
-    }
-
-    /// `interface Shape { fn area(self) -> float … }`: the functions a type
-    /// needs, each taking `self` first.
-    fn interface_decl(&mut self) -> PResult<TypeDecl> {
-        let start = self.bump().span; // interface
-        let (name, name_span) = self.ident("an interface name")?;
-        if self.is_sym(Sym::LBracket) {
-            let span = self.span();
-            return self.error(span, "an interface can't take type parameters yet", "list functions of `self` and of concrete types");
-        }
-        self.expect_sym(Sym::LBrace, "to start the interface's functions")?;
-        let mut fns = Vec::new();
-        loop {
-            self.skip_newlines();
-            if self.is_sym(Sym::RBrace) {
-                break;
-            }
-            if !self.is_kw(Kw::Fn) {
-                let span = self.span();
-                return self.error(span, "an interface lists functions", "write `fn area(self) -> float`");
-            }
-            let fstart = self.bump().span;
-            let (fname, _) = self.ident("a function name")?;
-            self.expect_sym(Sym::LParen, "after the function name")?;
-            self.skip_newlines();
-            let at = self.span();
-            if !matches!(self.peek(), Tok::Ident(n) if n == "self") {
-                return self.error(at, format!("`{fname}` must take `self` first"), format!("write `fn {fname}(self, …)`: `self` is the type that has it"));
-            }
-            self.bump();
-            let params = if self.eat_sym(Sym::Comma) { self.params("parameter")? } else { Vec::new() };
-            if let Some(at) = params.iter().find_map(|p| p.mutable) {
-                return self.error(at, "an interface's functions can't take `mut` parameters yet",
-                    "remove `mut`; a type's function may take one, but the interface can't require it");
-            }
-            if let Some(at) = params.iter().find_map(|p| p.borrow) {
-                return self.error(at, "an interface's functions have no bodies to check `borrow` against",
-                    "remove `borrow`; write it on each type's function instead");
-            }
-            self.expect_sym(Sym::RParen, "to close the parameter list")?;
-            let ret = if self.eat_sym(Sym::Arrow) { Some(self.type_expr()?) } else { None };
-            let fails = if matches!(self.peek(), Tok::Ident(n) if n == "fails") { Some(self.fails()?) } else { None };
-            if self.is_sym(Sym::Eq) || self.is_sym(Sym::LBrace) {
-                let span = self.span();
-                return self.error(span, "an interface's functions have no bodies", "write the function for each type, outside the interface");
-            }
-            fns.push(InterfaceFn { name: fname, span: fstart.to(self.prev_span()), params, ret, fails });
-        }
-        let end = self.expect_sym(Sym::RBrace, "to close the interface")?;
-        Ok(TypeDecl { name, name_span, generics: Vec::new(), body: TypeBody::Interface(fns), json: Vec::new(), access: Access::default(), builtin: None, span: start.to(end) })
     }
 
     fn at_function_decl(&self) -> bool {

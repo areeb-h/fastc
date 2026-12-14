@@ -16,7 +16,9 @@ by source-line quota. Existing compiler remains authoritative during research.
    and expressions with the Rust parser's exact trees and diagnostics on
    11,635 fragments, faster and with fewer allocations but a higher peak heap
    (informal, ADR 0072 section 7). Statements and blocks (SH2b) followed at
-   the same parity, 13,108 fragments (ADR 0072 section 8).
+   the same parity, 13,108 fragments (ADR 0072 section 8), then
+   declarations and views (SH2c): whole files, 20,835 fragments with 502
+   files, parsing about twice as fast as Rust (ADR 0072 section 9).
 2. Route pattern parsing and overlap (new candidate in research/selfhost-routes).
 3. Pure graph traversal, symbol lookup and diagnostic projection.
 4. Full lexer/parser and type analysis only after prerequisite language features.

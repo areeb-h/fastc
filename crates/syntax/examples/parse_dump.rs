@@ -1,11 +1,17 @@
-//! Self-hosting reference dump for the parser (ADR 0072, SH2a and SH2b).
+//! Self-hosting reference dump for the parser (ADR 0072, SH2a to SH2c).
 //! Not a public command.
 //!
-//! `parse_dump --harvest FILE…` prints every function and test body,
-//! expression, type and pattern the Rust parser finds in the files, as
-//! fragments: a line `%% kind` (`block`, `expr`, `type` or `pat`), then
-//! the fragment's source text. Fragments whose text holds a line starting
-//! with `%% ` are left out.
+//! `parse_dump --harvest FILE…` prints each file whole, then every
+//! function and test body, expression, type and pattern the Rust parser
+//! finds in it, as fragments: a line `%% kind` (`file`, `block`, `expr`,
+//! `type` or `pat`), then the fragment's source text. Files and fragments
+//! whose text holds a line starting with `%% ` are left out.
+//!
+//! A `file` fragment prints `(File`, then one line per import, export,
+//! function, type, extern block, test and view, in that order and in
+//! source order within each, then `)`: the declarations as parsed,
+//! before views become functions and default parameters' functions are
+//! added.
 //!
 //! `parse_dump FILE` parses each fragment of FILE on its own and prints,
 //! per fragment, `%% index kind`, one line with the tree as an
@@ -20,7 +26,9 @@
 //! its source text without `_`. A missing part is `-`.
 
 use fastc_syntax::ast::*;
+use fastc_syntax::module_decl::{DefinitionKind, ImportSelection, ModuleDeclarations};
 use fastc_syntax::parser::{parse_fragment, parse_module, Fragment};
+use fastc_syntax::ui::ast::{Execution, UiBlock, UiItem, UiValue, ViewDecl};
 
 fn q(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
@@ -465,6 +473,323 @@ impl Harvest<'_> {
     }
 }
 
+/// Whole files (SH2c): one declaration per line.
+impl Dump<'_> {
+    fn sp(&mut self, s: Option<fastc_syntax::Span>) {
+        match s {
+            Some(s) => self.out.push_str(&format!(" (at {} {})", s.start, s.end)),
+            None => self.out.push_str(" -"),
+        }
+    }
+    fn opt_ty(&mut self, t: Option<&TypeExpr>) {
+        self.out.push(' ');
+        match t { Some(t) => self.ty(t), None => self.out.push('-') }
+    }
+    fn tparams(&mut self, ps: &[TypeParam]) {
+        self.out.push_str(" (TParams");
+        for p in ps {
+            self.out.push_str(" (TParam");
+            self.name(&p.name, p.span);
+            for (b, s) in &p.bounds { self.name(b, *s); }
+            self.out.push(')');
+        }
+        self.out.push(')');
+    }
+    fn param(&mut self, p: &Param) {
+        self.out.push_str(" (FParam");
+        self.name(&p.name, p.span);
+        self.sp(p.borrow);
+        self.sp(p.mutable);
+        self.opt_ty(Some(&p.ty));
+        self.opt_expr(p.default.as_ref());
+        self.out.push(')');
+    }
+    fn params_list(&mut self, ps: &[Param]) {
+        self.out.push_str(" (Params");
+        for p in ps { self.param(p); }
+        self.out.push(')');
+    }
+    fn fails(&mut self, f: Option<&Fails>) {
+        match f {
+            None => self.out.push_str(" -"),
+            Some(f) => {
+                self.out.push(' ');
+                self.open("Fails", f.span);
+                for t in &f.errs { self.out.push(' '); self.ty(t); }
+                self.close();
+            }
+        }
+    }
+    fn func(&mut self, f: &FnDecl) {
+        self.open("Fn", f.span);
+        self.word(&format!("{} {}", f.synchronous, f.asynchronous));
+        self.name(&f.name, f.name_span);
+        self.tparams(&f.generics);
+        self.params_list(&f.params);
+        self.opt_ty(f.ret.as_ref());
+        self.fails(f.fails.as_ref());
+        match f.builtin {
+            None => self.out.push_str(" -"),
+            Some(BuiltinMark::Known(s)) => self.out.push_str(&format!(" (Known {} {})", s.start, s.end)),
+            Some(BuiltinMark::Compiler(s)) => self.out.push_str(&format!(" (Compiler {} {})", s.start, s.end)),
+        }
+        self.out.push(' ');
+        match &f.body {
+            FnBody::Block(b) => self.block(b),
+            FnBody::Expr(e) => self.expr(e),
+            FnBody::Builtin(s) => { self.open("Builtin", *s); self.close(); }
+        }
+        self.close();
+    }
+    fn type_decl(&mut self, t: &TypeDecl) {
+        self.open("Type", t.span);
+        self.name(&t.name, t.name_span);
+        self.tparams(&t.generics);
+        self.sp(t.builtin);
+        self.out.push(' ');
+        match &t.body {
+            TypeBody::Record(fields) => {
+                self.out.push_str("(Record");
+                for f in fields { self.param(f); }
+                self.out.push(')');
+            }
+            TypeBody::Sum(variants) => {
+                self.out.push_str("(Sum");
+                for v in variants {
+                    self.out.push_str(" (Variant");
+                    self.name(&v.name, v.span);
+                    for f in &v.fields { self.param(f); }
+                    self.out.push(')');
+                }
+                self.out.push(')');
+            }
+            TypeBody::Interface(fns) => {
+                self.out.push_str("(Interface");
+                for f in fns {
+                    self.out.push(' ');
+                    self.open("IFn", f.span);
+                    self.word(&q(&f.name));
+                    self.params_list(&f.params);
+                    self.opt_ty(f.ret.as_ref());
+                    self.fails(f.fails.as_ref());
+                    self.close();
+                }
+                self.out.push(')');
+            }
+        }
+        let a = &t.access;
+        self.out.push_str(" (Access");
+        self.sp(a.sealed);
+        self.sp(a.opaque);
+        self.sp(a.literal);
+        match &a.without {
+            None => self.out.push_str(" -"),
+            Some((names, s)) => {
+                self.out.push(' ');
+                self.open("Without", *s);
+                for (n, s) in names { self.name(n, *s); }
+                self.close();
+            }
+        }
+        match &a.layout {
+            None => self.out.push_str(" -"),
+            Some((k, s)) => self.out.push_str(&format!(" (Layout {} {} {})", if *k == Layout::C { "c" } else { "packed" }, s.start, s.end)),
+        }
+        self.out.push_str(") (Json");
+        for o in &t.json {
+            self.out.push_str(" (JOpt");
+            self.name(&o.name, o.span);
+            match &o.value {
+                JsonValue::None => self.out.push_str(" -"),
+                JsonValue::Word(w, s) => { self.out.push_str(" (Word"); self.name(w, *s); self.out.push(')'); }
+                JsonValue::Names(ns) => { self.out.push_str(" (Names"); for (n, s) in ns { self.name(n, *s); } self.out.push(')'); }
+                JsonValue::Renames(rs) => {
+                    self.out.push_str(" (Renames");
+                    for (n, s, k) in rs { self.out.push_str(" (Rename"); self.name(n, *s); self.word(&q(k)); self.out.push(')'); }
+                    self.out.push(')');
+                }
+                JsonValue::Rules(rs) => {
+                    self.out.push_str(" (Rules");
+                    for (n, s, r, rs) in rs { self.out.push_str(" (Rule"); self.name(n, *s); self.name(r, *rs); self.out.push(')'); }
+                    self.out.push(')');
+                }
+            }
+            self.out.push(')');
+        }
+        self.out.push(')');
+        self.close();
+    }
+    fn extern_block(&mut self, b: &ExternBlock) {
+        self.open("Extern", b.span);
+        self.name(&b.header, b.header_span);
+        self.out.push_str(" (Links");
+        for (l, s) in &b.links { self.name(l, *s); }
+        self.out.push_str(") (Handles");
+        for h in &b.handles {
+            self.out.push(' ');
+            self.open("Handle", h.span);
+            self.name(&h.name, h.name_span);
+            match &h.repr {
+                HandleRepr::Ptr(c, s) => { self.out.push_str(" (Ptr"); self.name(c, *s); self.out.push(')'); }
+                HandleRepr::Int(t) => { self.out.push_str(" (IntRepr "); self.ty(t); self.out.push(')'); }
+            }
+            self.name(&h.drop, h.drop_span);
+            self.close();
+        }
+        self.out.push_str(") (Consts");
+        for c in &b.consts {
+            self.out.push(' ');
+            self.open("Const", c.span);
+            self.name(&c.name, c.name_span);
+            self.opt_ty(Some(&c.ty));
+            self.close();
+        }
+        self.out.push_str(") (EFns");
+        for f in &b.fns {
+            self.out.push(' ');
+            self.open("EFn", f.span);
+            self.name(&f.name, f.name_span);
+            for p in &f.params {
+                self.out.push_str(" (EParam");
+                self.name(&p.name, p.span);
+                self.word(match p.mode { ParamMode::In => "in", ParamMode::Mut => "mut", ParamMode::Out => "out" });
+                self.opt_ty(Some(&p.ty));
+                self.out.push(')');
+            }
+            self.opt_ty(f.ret.as_ref());
+            self.close();
+        }
+        self.out.push(')');
+        self.close();
+    }
+    fn test(&mut self, t: &TestDecl) {
+        self.open("Test", t.span);
+        self.name(&t.name, t.name_span);
+        match &t.panics { Some(p) => self.word(&q(p)), None => self.word("-") }
+        self.out.push(' ');
+        self.block(&t.body);
+        self.close();
+    }
+    fn view(&mut self, v: &ViewDecl) {
+        self.open("View", v.span);
+        self.name(&v.name, v.name_span);
+        match &v.declared {
+            None => self.out.push_str(" -"),
+            Some((e, s)) => self.out.push_str(&format!(" ({} {} {})", if *e == Execution::Client { "client" } else { "server" }, s.start, s.end)),
+        }
+        self.params_list(&v.params);
+        self.out.push(' ');
+        self.ui_block(&v.body);
+        self.close();
+    }
+    fn ui_block(&mut self, b: &UiBlock) {
+        self.open("UiBlock", b.span);
+        for i in &b.items { self.out.push(' '); self.ui_item(i); }
+        self.close();
+    }
+    fn opt_ui_block(&mut self, b: Option<&UiBlock>) {
+        self.out.push(' ');
+        match b { Some(b) => self.ui_block(b), None => self.out.push('-') }
+    }
+    fn ui_item(&mut self, i: &UiItem) {
+        match i {
+            UiItem::State { name, name_span, ty, init, span } => {
+                self.open("State", *span);
+                self.name(name, *name_span);
+                self.opt_ty(ty.as_ref());
+                self.opt_expr(Some(init));
+            }
+            UiItem::Derive { name, name_span, value, span } => {
+                self.open("Derive", *span);
+                self.name(name, *name_span);
+                self.opt_expr(Some(value));
+            }
+            UiItem::Node(n) => {
+                self.open("UiNode", n.span);
+                self.name(&n.name, n.name_span);
+                match &n.args {
+                    None => self.out.push_str(" -"),
+                    Some(args) => {
+                        self.out.push_str(" (Args");
+                        for a in args {
+                            self.out.push(' ');
+                            self.open("UiArg", a.span);
+                            match &a.path {
+                                None => self.out.push_str(" -"),
+                                Some(path) => { self.out.push_str(" (Path"); for (n, s) in path { self.name(n, *s); } self.out.push(')'); }
+                            }
+                            self.out.push(' ');
+                            match &a.value {
+                                UiValue::Expr(e) => self.expr(e),
+                                UiValue::Handler(b) => { self.out.push_str("(Handler "); self.block(b); self.out.push(')'); }
+                                UiValue::Bind(n, s) => { self.out.push_str("(Bind"); self.name(n, *s); self.out.push(')'); }
+                            }
+                            self.close();
+                        }
+                        self.out.push(')');
+                    }
+                }
+                self.opt_ui_block(n.block.as_ref());
+            }
+            UiItem::Expr(e) => { self.out.push_str("(UiExpr "); self.expr(e); self.out.push(')'); return; }
+            UiItem::If { cond, then, els, span } => {
+                self.open("UiIf", *span);
+                self.opt_expr(Some(cond));
+                self.opt_ui_block(Some(then));
+                self.opt_ui_block(els.as_ref());
+            }
+            UiItem::For { name, name_span, iter, key, body, empty, span } => {
+                self.open("UiFor", *span);
+                self.name(name, *name_span);
+                self.opt_expr(Some(iter));
+                self.opt_expr(Some(key));
+                self.opt_ui_block(Some(body));
+                self.opt_ui_block(empty.as_ref());
+            }
+            UiItem::Match { scrut, arms, span } => {
+                self.open("UiMatch", *span);
+                self.opt_expr(Some(scrut));
+                for a in arms {
+                    self.out.push(' ');
+                    self.open("UiArm", a.span);
+                    self.out.push(' ');
+                    self.pat(&a.pat);
+                    self.opt_expr(a.guard.as_ref());
+                    self.opt_ui_block(Some(&a.body));
+                    self.close();
+                }
+            }
+        }
+        self.close();
+    }
+    fn file(&mut self, prog: &Program, modules: &ModuleDeclarations) {
+        self.out.push_str("(File");
+        for d in &modules.imports {
+            self.out.push('\n');
+            self.open("Import", d.span);
+            self.word(&q(&d.path.qualified()));
+            match &d.selection {
+                ImportSelection::Module => self.out.push_str(" -"),
+                ImportSelection::Names(ns) => for n in ns { self.name(&n.name, n.span); },
+            }
+            self.close();
+        }
+        for d in &modules.exports {
+            self.out.push('\n');
+            self.open("Export", d.span);
+            self.word(if d.kind == DefinitionKind::Function { "fn" } else { "type" });
+            self.word(&q(&d.name));
+            self.close();
+        }
+        for f in &prog.fns { self.out.push('\n'); self.func(f); }
+        for t in &prog.types { self.out.push('\n'); self.type_decl(t); }
+        for b in &prog.externs { self.out.push('\n'); self.extern_block(b); }
+        for t in &prog.tests { self.out.push('\n'); self.test(t); }
+        for v in &prog.views { self.out.push('\n'); self.view(v); }
+        self.out.push_str("\n)");
+    }
+}
+
 /// The fragments of a fragment file: (kind, text).
 /// Counts heap allocations for `--bench`, to compare with the Fastc
 /// side's FC_RESOURCE_METRICS counters.
@@ -505,6 +830,12 @@ fn main() {
         let mut out = String::new();
         for path in &args[1..] {
             let Ok(src) = std::fs::read_to_string(path) else { continue };
+            // The whole file first, diagnostics or not (SH2c).
+            if !src.starts_with("%% ") && !src.contains("\n%% ") {
+                out.push_str("%% file\n");
+                out.push_str(&src);
+                if !src.ends_with('\n') { out.push('\n'); }
+            }
             let (prog, _, diags) = parse_module(&src);
             if !diags.is_empty() { continue; }
             let mut h = Harvest { src: &src, out: String::new() };
@@ -544,6 +875,7 @@ fn main() {
             Some(Fragment::Type(t)) => d.ty(t),
             Some(Fragment::Pat(p)) => d.pat(p),
             Some(Fragment::Block(b)) => d.block(b),
+            Some(Fragment::File(prog, modules)) => d.file(prog, modules),
         }
         out.push_str(&d.out);
         out.push('\n');

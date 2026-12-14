@@ -219,6 +219,7 @@
     "mut_parameters": "experimental",
     "match_block_values": "experimental",
     "array_truncate": "experimental",
+    "array_contains": "experimental",
     "stderr_print": "experimental",
     "raw_strings": "experimental",
     "byte_literals": "experimental",

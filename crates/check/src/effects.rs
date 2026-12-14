@@ -93,7 +93,7 @@ impl Effects {
                     self.may_allocate = true;
                     self.may_fail = true;
                 }
-                crate::hir::Builtin::ArrCount | crate::hir::Builtin::IntWrap | crate::hir::Builtin::BlockCount => {}
+                crate::hir::Builtin::ArrCount | crate::hir::Builtin::IntWrap | crate::hir::Builtin::BlockCount | crate::hir::Builtin::ArrContains => {}
                 crate::hir::Builtin::SumInt | crate::hir::Builtin::SumFloat |
                 crate::hir::Builtin::IntToFloat | crate::hir::Builtin::FloatToInt |
                 crate::hir::Builtin::IntAbs | crate::hir::Builtin::FloatAbs |

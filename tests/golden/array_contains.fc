@@ -1,0 +1,22 @@
+# ADR 0090: `xs.contains(x)`, `x in xs` and `x not in xs` on arrays use `==`.
+type Point(x: int, y: int)
+type Shape = Circle(r: float) | Dot
+
+fn has[T: Eq](xs: [T], x: T) -> bool = x in xs
+
+fn words() -> [str] {
+    return ["fn", "type", "test"]
+}
+
+fn main() {
+    keywords = ["fn", "type", "test"]
+    print("fn" in keywords, "let" in keywords, "test" not in keywords)
+    print(keywords.contains("type"), words().contains("{keywords.count()}"))
+    print([1, 2, 3].contains(2), 4 in [1, 2, 3], 1.5 in [0.5, 1.5])
+    print(Point(x: 1, y: 2) in [Point(x: 1, y: 2)], Point(x: 2, y: 1) in [Point(x: 1, y: 2)])
+    print(Dot in [Circle(r: 1.0), Dot], Circle(r: 2.0) in [Circle(r: 1.0)])
+    print([2] in [[1], [2]], (1, "a") in [(1, "b")])
+    print(has(["a"], "a"), has([7], 8))
+    empty = [0].take(0)
+    print(3 in empty, empty.contains(0))
+}

@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Self-hosting slices SH2a and SH2b (ADR 0072): the parser written in
+# Self-hosting slices SH2a to SH2c (ADR 0072): the parser written in
 # Fastc (compiler/syntax/parser.fc) must produce exactly the trees, spans
 # and diagnostics of the Rust parser (crates/syntax/src/parser.rs) for
-# every function and test body, expression, type and pattern in the
-# repository's Fastc sources and every case in tests/self-host/parser.
+# every Fastc source file in the repository as a whole (declarations as
+# parsed, before views are expanded), every function and test body,
+# expression, type and pattern in them, and every case in
+# tests/self-host/parser.
 #
 # usage: bash scripts/self-host-parser.sh [--timing]
 set -euo pipefail
@@ -26,12 +28,41 @@ target/release/fastc build compiler/parse_dump.fc -o "$fastc_parser"
 fastc_bench=$out/parse_bench_fc
 target/release/fastc build compiler/parse_bench.fc -o "$fastc_bench"
 
-# Every body, expression, type and pattern of every Fastc source the Rust
-# parser accepts, as fragments, then the hand-written edge and malformed
+# Every Fastc source as a whole file, then every body, expression, type
+# and pattern of each source the Rust parser accepts, as fragments, then the hand-written edge and malformed
 # cases.
 mapfile -d '' files < <(find . -name '*.fc' -not -path './target/*' -not -path './.git/*' -print0 | sort -z)
 "$rust_parser" --harvest "${files[@]}" > "$out/harvest.frag"
 mapfile -d '' cases < <(find tests/self-host/parser -name '*.frag' -print0 | sort -z)
+# The structural walk's node budget (262,144) needs files too large to
+# keep. Below the lexer's token budget, asserts reach it: the walk
+# visits each one's rewriting node by node, more nodes than tokens.
+{
+    printf '%%%% file\nfn main() {\n'
+    for ((i = 0; i < 300; i++)); do
+        printf '    while c%d {\n' "$i"
+        for ((j = 0; j < 60; j++)); do printf '        assert x.f(%d) != y\n' "$j"; done
+        printf '    }\n'
+    done
+    printf '}\n%%%% file\nfn main() {\n'
+    for ((i = 0; i < 23900; i++)); do printf '    assert a == %d\n' "$i"; done
+    printf '}\n%%%% file\nfn main() {\n'
+    for ((i = 0; i < 13200; i++)); do printf '    assert f(a) == g(%d), "m"\n' "$i"; done
+    printf '}\n'
+    # Types are walked first, functions last statement first: here the
+    # budget runs out inside the typed binding.
+    printf '%%%% file\ntype Big('
+    printf 'f0: int'
+    for ((i = 1; i < 50; i++)); do printf ', f%d: int' "$i"; done
+    printf ')\nfn main() {\n    w: (int'
+    for ((i = 1; i < 20; i++)); do printf ', int'; done
+    printf ') = (0'
+    for ((i = 1; i < 20; i++)); do printf ', %d' "$i"; done
+    printf ')\n'
+    for ((i = 0; i < 23825; i++)); do printf '    assert a == %d\n' "$i"; done
+    printf '}\n'
+} > "$out/budget.frag"
+cases+=("$out/budget.frag")
 
 compared=0
 failed=0
@@ -53,6 +84,7 @@ for f in "$out/harvest.frag" "${cases[@]}"; do
     compared=$((compared + n))
 done
 blocks=$(cat "$out"/*.rust | grep -c '^(Block ' || true)
+whole=$(cat "$out"/*.rust | grep -c '^(File' || true)
 diags=$(cat "$out"/*.rust | grep -c '^(diag ' || true)
 
 if (( timing )); then
@@ -76,5 +108,5 @@ if (( failed )); then
     printf 'self-hosted parser: %d of %d fragment files differ\n' "$failed" "$((${#cases[@]} + 1))"
     exit 1
 fi
-printf 'self-hosted parser: %d fragments (%d blocks, %d diagnostics), identical trees and diagnostics\n' \
-    "$compared" "$blocks" "$diags"
+printf 'self-hosted parser: %d fragments (%d files, %d blocks, %d diagnostics), identical trees and diagnostics\n' \
+    "$compared" "$whole" "$blocks" "$diags"

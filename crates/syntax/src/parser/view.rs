@@ -202,7 +202,7 @@ impl Parser {
     fn ui_arg(&mut self) -> PResult<UiArg> {
         let start = self.span();
         let path = self.ui_property_path();
-        let value = if path.is_some() {
+        let value = if let Some(names) = path.as_ref() {
             self.skip_newlines();
             if self.is_sym(Sym::LBrace) {
                 UiValue::Handler(self.block()?)
@@ -214,12 +214,11 @@ impl Parser {
                 UiValue::Bind(name, span)
             } else if matches!(self.peek(), Tok::Sym(Sym::Comma) | Tok::Sym(Sym::RParen)) {
                 // `name:` alone: the value is the name itself, as in calls.
-                let path = path.as_ref().expect("a path");
-                if path.len() != 1 {
+                if names.len() != 1 {
                     let span = self.span();
                     return self.error(span, "a dotted property needs a value", "write `aria.label: \"…\"`");
                 }
-                UiValue::Expr(Expr { kind: ExprKind::Name(path[0].0.clone()), span: path[0].1 })
+                UiValue::Expr(Expr { kind: ExprKind::Name(names[0].0.clone()), span: names[0].1 })
             } else {
                 UiValue::Expr(self.expr()?)
             }

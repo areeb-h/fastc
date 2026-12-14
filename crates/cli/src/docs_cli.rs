@@ -152,6 +152,10 @@ fn simple_signatures(ty: &Ty) -> String {
             if *name == "take" {
                 return Some(format!(r#"{{"name":"take","parameters":"count: int","returns":"{}","mutable":false,"example":"x.take(1)"}}"#, ty.name()));
             }
+            if *name == "contains" {
+                let arg = if **elem == Ty::Str { r#"\"a\""# } else { "x" };
+                return Some(format!(r#"{{"name":"contains","parameters":"value: {}","returns":"bool","mutable":false,"constraints":"T must support ==","example":"x.contains({arg})"}}"#, elem.name()));
+            }
             if *name == "repeat" {
                 return Some(format!(r#"{{"name":"repeat","parameters":"times: int","returns":"{}","mutable":false,"example":"x.repeat(3)"}}"#, ty.name()));
             }
