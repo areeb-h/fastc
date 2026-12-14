@@ -17,6 +17,9 @@
 
 ### Added
 
+- Arrays have `xs.contains(x)`, so `x in xs` and `x not in xs` work on
+  arrays as on strings and maps (experimental, ADR 0090). Elements are
+  compared with `==`, and types `==` refuses are refused here too.
 - `std.http.listen_workers(address, port, workers)` binds the workers'
   sockets before serving them with `serve_workers_on(w, setup)` or
   `serve(…, listener: w)`, and `port(w)` gives the port: a program can
@@ -305,6 +308,7 @@ Initial consolidated record; not an exhaustive historical changelog.
 - Self-hosting (ADR 0071, 0072): the Fastc lexer rewritten on `mut` parameters with scalar tokens, at parity on 350 files and faster than the Rust lexer at lexing alone (88 against 128 ms for 20 passes, informal); ADR 0072 proposes SH2, the parser.
 - Self-hosting SH2a (ADR 0072, 2026-12-14): `compiler/syntax/parser.fc` parses types, patterns and expressions exactly as the Rust parser does, trees, spans and diagnostics, on 11,635 fragments harvested from the repository plus hand-written edge cases; gate stage "Self-hosted parser" (`scripts/self-host-parser.sh`). Lexing and parsing them 20 times takes about 215 ms against Rust's 300 or more, with fewer allocations and a higher peak heap (informal). The shipped compiler doesn't use it.
 - Self-hosting SH2b (ADR 0072, 2026-12-14): the Fastc parser also parses statements and blocks, with the Rust parser's trees, diagnostics and recovery, on 13,108 harvested and hand-written fragments (979 blocks); a `match` arm or `catch` handler written as a block is no longer skipped.
+- Self-hosting SH2c (ADR 0072, 2026-12-14): the Fastc parser parses whole files: functions, records and sum types with every clause, interfaces, `extern` blocks, tests, `builtin`, `import`, `export` and views, with the Rust parser's trees, diagnostics, recovery and structural budget, before views are expanded. The gate compares 20,386 fragments, 502 of them whole files; on whole files it lexes and parses in 355 ms against Rust's 743 for 20 passes (informal).
 - Values from `match` block arms (ADR 0075, experimental, 2026-12-14): in a `match` used as a value, a `{ … }` arm gives its last line, or leaves with `return`, `fail`, `break` or `continue`; binding a `match` whose block arm gives nothing is refused with the fix. `fastc examples match-values`.
 - `xs.truncate(n)` (ADR 0075, experimental, 2026-12-14) keeps the first `n` elements of a `mut` array in place; a negative `n` panics.
 - Fixed: with `mut` parameters, a value assigned into an indexed place was read after the index in C but before it in the ownership facts; the facts now follow C's order.

@@ -3,7 +3,10 @@
 # A port of crates/syntax/src/parser.rs and parser/*.rs that must give the
 # same tree and the same diagnostics: scripts/self-host-parser.sh compares
 # the two. SH2a ported expressions, types and patterns, SH2b statements
-# and blocks; declarations (SH2c) are not ported yet.
+# and blocks, SH2c declarations, views and the structural budget. The
+# expansion of views into functions (`ui::expand`) and of default
+# arguments is not ported: a declaration file's tree is compared as
+# parsed, before them.
 #
 # The tree is a flat arena (ADR 0072, section 1): every node is one
 # `Node` in `Parser.nodes`, its children `kids[first..first + count]`.
@@ -92,6 +95,57 @@ export type N = IntLit
     | For
     | Region
     | Assert
+    | File
+    | Import
+    | Export
+    | Fn
+    | TParams
+    | TParam
+    | Params
+    | FParam
+    | Fails
+    | BuiltinBody
+    | TypeDecl
+    | Record
+    | Sum
+    | Variant
+    | Interface
+    | IFn
+    | Access
+    | Without
+    | Json
+    | JOpt
+    | JWord
+    | JNames
+    | JRenames
+    | JRename
+    | JRules
+    | JRule
+    | Extern
+    | List
+    | Handle
+    | HPtr
+    | HInt
+    | Const
+    | EFn
+    | EParam
+    | Test
+    | PlainStr
+    | Nm
+    | At
+    | View
+    | UiBlock
+    | State
+    | Derive
+    | UiNode
+    | UiArg
+    | Handler
+    | Bind
+    | UiExpr
+    | UiIf
+    | UiFor
+    | UiMatch
+    | UiArm
 
 # One node: its kind, its span, its children, and two integers and a
 # value whose meaning depends on the kind (a name's span, a literal, an
@@ -2004,4 +2058,1697 @@ fn hole_part(src: str, p: mut Parser, start: int, end: int) -> int fails Stop {
         kids = 2
     }
     node(p, Hole, ns(p, e), ne(p, e), kids, 0, 0, 0)
+}
+
+# --------------------------------------------------------- declarations
+#
+# SH2c: crates/syntax/src/parser.rs's `declarations` and the parser/
+# modules for imports, externs, tests and views. Parsing a file gives a
+# `File` node holding the declarations in source order; `export` wraps
+# the declaration it exports. Views stay views: expanding them into
+# functions, and adding default parameters' functions, follow parsing in
+# the Rust compiler and are not part of this port.
+
+# Whether token `pos + n` is the word `w`.
+fn word_at(src: str, p: Parser, n: int, w: str) -> bool {
+    last = p.toks.count() - 1
+    i = if p.pos + n < last then p.pos + n else last
+    p.toks[i].kind == Ident and text(src, p, i) == w
+}
+
+# A name's span as a leaf, printed `("name" start end)`.
+fn nm(p: mut Parser, t: int) -> int = leaf(p, Nm, p.toks[t].start, p.toks[t].end, 0, 0, 0)
+
+# A span as a leaf, printed `(at start end)`; `a` tells words apart.
+fn at(p: mut Parser, start: int, end: int, a: int) -> int = leaf(p, At, start, end, a, 0, 0)
+
+# Is a string token's text one piece without holes, or empty?
+fn plain_piece(p: Parser, t: int) -> int {
+    tok = p.toks[t]
+    if tok.count == 0 {
+        return -1
+    }
+    if tok.count == 1 and not p.pieces[tok.first].hole {
+        return tok.first
+    }
+    -2
+}
+
+# A plain string's text: its piece's, or empty.
+export fn plain_text(p: Parser, piece: int) -> str = if piece < 0 then "" else p.pieces[piece].text
+
+# A string literal with no interpolation, as a `PlainStr` leaf whose `a`
+# is its piece (or -1, empty).
+fn plain_string(src: str, p: mut Parser, what: str) -> int fails Stop {
+    if kind(p) != Str {
+        return error(p, cur_start(p), cur_end(p), "expected {what}, as a string", "")?
+    }
+    t = bump(p)
+    piece = plain_piece(p, t)
+    if piece == -2 {
+        return error(p, p.toks[t].start, p.toks[t].end, "{what} must be a plain string", "remove the interpolation")?
+    }
+    leaf(p, PlainStr, p.toks[t].start, p.toks[t].end, piece, 0, 0)
+}
+
+fn at_function_decl(src: str, p: Parser) -> bool {
+    if kind(p) == KwFn {
+        return true
+    }
+    (is_word(src, p, "sync") or is_word(src, p, "async")) and kind_at(p, 1) == KwFn
+}
+
+fn at_builtin_decl(src: str, p: Parser) -> bool {
+    if not is_word(src, p, "builtin") {
+        return false
+    }
+    next = kind_at(p, 1)
+    next == KwFn or next == KwType or word_at(src, p, 1, "sync") or word_at(src, p, 1, "async")
+}
+
+fn at_interface_decl(src: str, p: Parser) -> bool = is_word(src, p, "interface") and kind_at(p, 1) == Ident
+
+fn at_test_decl(src: str, p: Parser) -> bool = is_word(src, p, "test") and kind_at(p, 1) == Str
+
+fn at_view_decl(src: str, p: Parser) -> bool {
+    if word_at(src, p, 0, "view") and kind_at(p, 1) == Ident {
+        return true
+    }
+    (is_word(src, p, "client") or is_word(src, p, "server")) and word_at(src, p, 1, "view") and kind_at(p, 2) == Ident
+}
+
+# Skips to the next line that starts a declaration.
+fn synchronize_top(src: str, p: mut Parser) {
+    while kind(p) != Eof {
+        starts = at_function_decl(src, p) or kind(p) == KwType or at_test_decl(src, p) or at_interface_decl(src, p) or at_view_decl(src, p)
+        if starts and (p.pos == 0 or p.toks[p.pos - 1].kind == Newline) {
+            return
+        }
+        bump(p)
+    }
+}
+
+# A whole file: its declarations, as the Rust parser's `declarations`.
+export fn file(src: str, p: mut Parser) -> int {
+    mut n = 0
+    # Test names so far, for duplicates.
+    mut tests: [str] = []
+    while true {
+        skip_newlines(p)
+        if kind(p) == Eof {
+            break
+        }
+        height = p.stack.count()
+        d = declaration(src, p, tests) catch _ => -1
+        if d == -2 {
+            # A test whose name another has: reported, left out.
+            continue
+        }
+        if d < 0 {
+            # A failed declaration leaves no nesting and no children.
+            p.depth = 0
+            p.stack.truncate(height)
+            synchronize_top(src, p)
+            continue
+        }
+        push(p, d)
+        n += 1
+    }
+    node(p, File, 0, 0, n, 0, 0, 0)
+}
+
+# One declaration, -2 for a test left out as a duplicate.
+fn declaration(src: str, p: mut Parser, tests: mut [str]) -> int fails Stop {
+    if is_word(src, p, "extern") and kind_at(p, 1) == Str {
+        return extern_block(src, p)?
+    }
+    if is_word(src, p, "test") and kind_at(p, 1) == Str {
+        t = test_decl(src, p)?
+        name_node = p.nodes[p.kids[p.nodes[t].first]]
+        name = plain_text(p, name_node.a)
+        if tests.contains(name) {
+            report(p, name_node.start, name_node.end, "there is already a test named \"{name}\" in this file", "give each test its own name")
+            return -2
+        }
+        tests.push(name)
+        return t
+    }
+    if is_word(src, p, "import") {
+        return import_decl(src, p)?
+    }
+    if is_word(src, p, "export") {
+        start = cur_start(p)
+        bump(p)
+        mut d = -1
+        mut kind_of = 0
+        if at_builtin_decl(src, p) {
+            d = builtin_decl(src, p)?
+            if p.nodes[d].kind == TypeDecl {
+                kind_of = 1
+            }
+        } else if at_view_decl(src, p) {
+            d = view_decl(src, p)?
+        } else if at_function_decl(src, p) {
+            d = fn_decl(src, p)?
+        } else if kind(p) == KwType {
+            d = type_decl(src, p)?
+            kind_of = 1
+        } else if at_interface_decl(src, p) {
+            d = interface_decl(src, p)?
+            kind_of = 1
+        } else if is_word(src, p, "extern") {
+            return error(p, min(start, cur_start(p)), max(start, cur_end(p)), "nothing in an extern block can be exported", "export a fastc function that calls the C one")?
+        } else {
+            return error(p, cur_start(p), cur_end(p), "expected fn or type after export", "")?
+        }
+        push(p, d)
+        return node(p, Export, min(start, ns(p, d)), max(start, ne(p, d)), 1, kind_of, 0, 0)
+    }
+    if at_builtin_decl(src, p) {
+        return builtin_decl(src, p)?
+    }
+    if at_view_decl(src, p) {
+        return view_decl(src, p)?
+    }
+    if at_function_decl(src, p) {
+        return fn_decl(src, p)?
+    }
+    if kind(p) == KwType {
+        return type_decl(src, p)?
+    }
+    if at_interface_decl(src, p) {
+        return interface_decl(src, p)?
+    }
+    w = if kind(p) == Ident then text(src, p, p.pos) else ""
+    if w == "function" or w == "def" or w == "func" or w == "fun" {
+        return error(p, cur_start(p), cur_end(p), "`{w}` is not a keyword in fastc", "functions are declared with `fn`")?
+    }
+    error(p, cur_start(p), cur_end(p), "only `fn`, `type`, `view` and `test` declarations are allowed at the top level", "put statements inside `fn main() {{ … }}`")?
+}
+
+# `interface Shape { fn area(self) -> float … }`.
+fn interface_decl(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    bump(p)
+    name = ident(src, p, "an interface name")?
+    if kind(p) == LBracket {
+        return error(p, cur_start(p), cur_end(p), "an interface can't take type parameters yet", "list functions of `self` and of concrete types")?
+    }
+    expect(src, p, LBrace, "to start the interface's functions")?
+    mut n = 0
+    while true {
+        skip_newlines(p)
+        if kind(p) == RBrace {
+            break
+        }
+        if kind(p) != KwFn {
+            return error(p, cur_start(p), cur_end(p), "an interface lists functions", "write `fn area(self) -> float`")?
+        }
+        fstart = cur_start(p)
+        bump(p)
+        fname_tok = ident(src, p, "a function name")?
+        fname = text(src, p, fname_tok)
+        expect(src, p, LParen, "after the function name")?
+        skip_newlines(p)
+        if not is_word(src, p, "self") {
+            return error(p, cur_start(p), cur_end(p), "`{fname}` must take `self` first", "write `fn {fname}(self, …)`: `self` is the type that has it")?
+        }
+        bump(p)
+        mut ps = -1
+        if eat(p, Comma) {
+            ps = params(src, p, "parameter")?
+        } else {
+            ps = node(p, Params, 0, 0, 0, 0, 0, 0)
+        }
+        mut i = 0
+        while i < p.nodes[ps].count {
+            fp = p.nodes[p.kids[p.nodes[ps].first + i]]
+            if fp.b >= 0 {
+                return error(p, fp.b, fp.b + 3, "an interface's functions can't take `mut` parameters yet", "remove `mut`; a type's function may take one, but the interface can't require it")?
+            }
+            i += 1
+        }
+        i = 0
+        while i < p.nodes[ps].count {
+            fp = p.nodes[p.kids[p.nodes[ps].first + i]]
+            if fp.a >= 0 {
+                return error(p, fp.a, fp.a + 6, "an interface's functions have no bodies to check `borrow` against", "remove `borrow`; write it on each type's function instead")?
+            }
+            i += 1
+        }
+        push(p, ps)
+        expect(src, p, RParen, "to close the parameter list")?
+        if eat(p, Arrow) {
+            push(p, type_expr(src, p)?)
+        } else {
+            push(p, missing(p))
+        }
+        if is_word(src, p, "fails") {
+            push(p, fails(src, p)?)
+        } else {
+            push(p, missing(p))
+        }
+        if kind(p) == Eq or kind(p) == LBrace {
+            return error(p, cur_start(p), cur_end(p), "an interface's functions have no bodies", "write the function for each type, outside the interface")?
+        }
+        push(p, upto(p, IFn, fstart, fstart, 3, p.toks[fname_tok].start, p.toks[fname_tok].end, 0))
+        n += 1
+    }
+    end = expect(src, p, RBrace, "to close the interface")?
+    body = node(p, Interface, 0, 0, n, 0, 0, 0)
+    push(p, node(p, TParams, 0, 0, 0, 0, 0, 0))
+    push(p, missing(p))
+    push(p, body)
+    push(p, no_access(p))
+    push(p, node(p, Json, 0, 0, 0, 0, 0, 0))
+    node(p, TypeDecl, min(start, p.toks[end].start), max(start, p.toks[end].end), 5, p.toks[name].start, p.toks[name].end, 0)
+}
+
+fn no_access(p: mut Parser) -> int {
+    mut i = 0
+    while i < 5 {
+        push(p, missing(p))
+        i += 1
+    }
+    node(p, Access, 0, 0, 5, 0, 0, 0)
+}
+
+# `fn name[T](params) -> R fails E { … }`, or `= expr`, or `= builtin`.
+fn fn_decl(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    sync = is_word(src, p, "sync")
+    async = is_word(src, p, "async")
+    if sync or async {
+        bump(p)
+    }
+    bump(p)
+    name = ident(src, p, "a function name")?
+    push(p, type_params(src, p)?)
+    expect(src, p, LParen, "after the function name")?
+    push(p, params(src, p, "parameter")?)
+    expect(src, p, RParen, "to close the parameter list")?
+    if eat(p, Arrow) {
+        if kind(p) == Bang {
+            push(p, missing(p))
+        } else {
+            push(p, type_expr(src, p)?)
+        }
+    } else if kind(p) == Colon {
+        return error(p, cur_start(p), cur_end(p), "return types are written with `->`", "write `fn name(...) -> int {{ … }}`")?
+    } else {
+        push(p, missing(p))
+    }
+    saved = p.pos
+    skip_newlines(p)
+    if kind(p) == Bang or is_word(src, p, "fails") {
+        push(p, fails(src, p)?)
+        skip_newlines(p)
+    } else {
+        p.pos = saved
+        push(p, missing(p))
+    }
+    if eat(p, Eq) {
+        skip_newlines(p)
+        next = kind_at(p, 1)
+        if is_word(src, p, "builtin") and (next == Newline or next == Eof) {
+            t = bump(p)
+            push(p, at(p, p.toks[t].start, p.toks[t].end, 1))
+            push(p, leaf(p, BuiltinBody, p.toks[t].start, p.toks[t].end, 0, 0, 0))
+        } else {
+            push(p, missing(p))
+            push(p, expr(src, p)?)
+        }
+    } else if kind(p) == LBrace {
+        push(p, missing(p))
+        push(p, block(src, p)?)
+    } else {
+        nm_text = text(src, p, name)
+        found = describe(src, p, p.pos)
+        return error(p, cur_start(p), cur_end(p), "expected `{{` or `=` to start the body of `{nm_text}`, found {found}", "")?
+    }
+    value: u64 = flag(sync) + 2 * flag(async)
+    upto(p, Fn, start, start, 6, p.toks[name].start, p.toks[name].end, value)
+}
+
+# `builtin fn …` or `builtin type …`: the declaration it marks.
+fn builtin_decl(src: str, p: mut Parser) -> int fails Stop {
+    t = bump(p)
+    s = p.toks[t].start
+    e = p.toks[t].end
+    if kind(p) == KwType {
+        d = type_decl(src, p)?
+        p.kids[p.nodes[d].first + 1] = at(p, s, e, 0)
+        return d
+    }
+    f = fn_decl(src, p)?
+    mark = p.nodes[p.kids[p.nodes[f].first + 4]]
+    if mark.kind == At and mark.a == 1 {
+        return error(p, mark.start, mark.end, "`builtin fn` has a body written in fastc", "write `fn f(…) = builtin` for one the compiler writes, without the prefix")?
+    }
+    p.kids[p.nodes[f].first + 4] = at(p, s, e, 0)
+    f
+}
+
+# `[T, U: Ordered + Show]`, or none: a `TParams` node either way.
+fn type_params(src: str, p: mut Parser) -> int fails Stop {
+    if not eat(p, LBracket) {
+        return node(p, TParams, 0, 0, 0, 0, 0, 0)
+    }
+    mut names: [str] = []
+    while kind(p) != RBracket {
+        t = ident(src, p, "a type parameter")?
+        name = text(src, p, t)
+        first = name.byte_at(0)
+        if first < 'A' or first > 'Z' {
+            return error(p, p.toks[t].start, p.toks[t].end, "a type parameter starts with an uppercase letter", "like `T`, or `Item`")?
+        }
+        if names.contains(name) {
+            return error(p, p.toks[t].start, p.toks[t].end, "`{name}` is listed twice", "give each type parameter its own name")?
+        }
+        names.push(name)
+        mut bounds = 0
+        if eat(p, Colon) {
+            while true {
+                b = ident(src, p, "a constraint, like `Ordered`")?
+                push(p, nm(p, b))
+                bounds += 1
+                if not eat(p, Plus) {
+                    break
+                }
+            }
+        }
+        push(p, node(p, TParam, p.toks[t].start, p.toks[t].end, bounds, 0, 0, 0))
+        if not eat(p, Comma) {
+            break
+        }
+    }
+    expect(src, p, RBracket, "to close the type parameters")?
+    if names.count() == 0 {
+        return error(p, p.toks[prev(p)].start, p.toks[prev(p)].end, "`[]` lists no type parameters", "remove it, or name one: `[T]`")?
+    }
+    node(p, TParams, 0, 0, names.count(), 0, 0, 0)
+}
+
+# `fails E | F`, or bare `fails`.
+fn fails(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    bump(p)
+    mut n = 0
+    if kind(p) == Ident {
+        while true {
+            push(p, type_expr(src, p)?)
+            n += 1
+            if not eat(p, Bar) {
+                break
+            }
+        }
+    }
+    upto(p, Fails, start, start, n, 0, 0, 0)
+}
+
+# `name: T, …` up to (not including) the `)`: a `Params` node of
+# `FParam`s, each spanning its name, with `a` the start of `borrow` and
+# `b` that of `mut` (or -1), and children its type and default.
+fn params(src: str, p: mut Parser, what: str) -> int fails Stop {
+    mut n = 0
+    # The first parameter with a default, or -1.
+    mut defaulted = -1
+    skip_newlines(p)
+    while kind(p) != RParen {
+        t = ident(src, p, "a {what} name")?
+        pname = text(src, p, t)
+        if kind(p) != Colon {
+            return error(p, cur_start(p), cur_end(p), "{what} `{pname}` needs a type", "write `{pname}: int` (or str, float, bool, [T])")?
+        }
+        bump(p)
+        mut borrow = -1
+        if at_borrow(src, p) {
+            borrow = cur_start(p)
+            bump(p)
+            if what == "field" {
+                return error(p, borrow, borrow + 6, "a field can't be borrowed: a record holds its fields", "remove `borrow`; write it on a function's parameter to check the function only reads it")?
+            }
+        }
+        mut mutable = -1
+        if borrow < 0 and kind(p) == KwMut {
+            mutable = cur_start(p)
+            bump(p)
+            if what == "field" {
+                return error(p, mutable, mutable + 3, "a field isn't `mut`: a record's fields change when the record is a `mut` variable", "remove `mut`; write `mut r = …` where the record is made")?
+            }
+        }
+        push(p, type_or_union(src, p)?)
+        has_default = eat(p, Eq)
+        if has_default {
+            push(p, expr(src, p)?)
+            if mutable >= 0 {
+                return error(p, mutable, mutable + 3, "`{pname}` is `mut`, so it can't have a default: the caller's variable is changed", "remove the default, or remove `mut`")?
+            }
+        } else {
+            push(p, missing(p))
+            if defaulted >= 0 {
+                other = text(src, p, defaulted)
+                return error(p, p.toks[t].start, p.toks[t].end, "`{pname}` has no default, so it can't come after `{other}`, which has one", "move `{pname}` before the {what}s with defaults")?
+            }
+        }
+        if has_default and defaulted < 0 {
+            defaulted = t
+        }
+        push(p, node(p, FParam, p.toks[t].start, p.toks[t].end, 2, borrow, mutable, 0))
+        n += 1
+        if not eat(p, Comma) {
+            break
+        }
+        skip_newlines(p)
+    }
+    skip_newlines(p)
+    node(p, Params, 0, 0, n, 0, 0, 0)
+}
+
+# `type Name(fields)` or `type Name = A | B(…)`, then its clauses: a
+# `TypeDecl` with children type parameters, `builtin`, body, access and
+# JSON options.
+fn type_decl(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    bump(p)
+    name = ident(src, p, "a type name")?
+    push(p, type_params(src, p)?)
+    push(p, missing(p))
+    if eat(p, Eq) {
+        return sum_decl(src, p, start, name)?
+    }
+    if kind(p) == LBrace {
+        n = text(src, p, name)
+        return error(p, cur_start(p), cur_end(p), "records are declared with parentheses", "write `type {n}(x: float, y: float)`")?
+    }
+    expect(src, p, LParen, "after the type name")?
+    fields = params(src, p, "field")?
+    expect(src, p, RParen, "to close the field list")?
+    p.nodes[fields].kind = Record
+    push(p, fields)
+    push(p, access(src, p)?)
+    push(p, json_clause(src, p)?)
+    upto(p, TypeDecl, start, start, 5, p.toks[name].start, p.toks[name].end, 0)
+}
+
+fn access_word(src: str, p: Parser, n: int) -> bool {
+    word_at(src, p, n, "sealed") or word_at(src, p, n, "opaque") or word_at(src, p, n, "literal") or word_at(src, p, n, "without") or word_at(src, p, n, "layout")
+}
+
+# `sealed`, `opaque`, `literal`, `without(…)` and `layout(…)`: an
+# `Access` node of five children, each an `At`, a `Without` or missing.
+fn access(src: str, p: mut Parser) -> int fails Stop {
+    if kind(p) == Newline and access_word(src, p, 1) {
+        bump(p)
+    }
+    mut sealed = -1
+    mut opaque = -1
+    mut literal = -1
+    mut without = -1
+    mut layout = -1
+    while kind(p) == Ident {
+        w = text(src, p, p.pos)
+        s = cur_start(p)
+        e = cur_end(p)
+        if w == "without" {
+            if without >= 0 {
+                return error(p, s, e, "`without` is written once", "list everything in one: `without(Encode, Eq)`")?
+            }
+            bump(p)
+            expect(src, p, LParen, "after `without`, listing what the type can't do")?
+            mut n = 0
+            while kind(p) != RParen {
+                push(p, nm(p, ident(src, p, "a constraint, like `Encode` or `Eq`")?))
+                n += 1
+                if not eat(p, Comma) {
+                    break
+                }
+            }
+            expect(src, p, RParen, "to close `without(…)`")?
+            without = node(p, Without, s, e, n, 0, 0, 0)
+            continue
+        }
+        if w == "layout" {
+            if layout >= 0 {
+                return error(p, s, e, "`layout` is written once", "remove the second one")?
+            }
+            bump(p)
+            expect(src, p, LParen, "after `layout`, naming the layout: `layout(c)` or `layout(packed)`")?
+            mut which = -1
+            if is_word(src, p, "c") {
+                which = 0
+            } else if is_word(src, p, "packed") {
+                which = 1
+            } else {
+                return error(p, cur_start(p), cur_end(p), "a layout is `c` or `packed`", "`layout(c)` keeps C's alignment and padding; `layout(packed)` has none")?
+            }
+            bump(p)
+            expect(src, p, RParen, "to close `layout(…)`")?
+            layout = at(p, s, e, which)
+            continue
+        }
+        mut slot = 0
+        if w == "sealed" {
+            slot = sealed
+        } else if w == "opaque" {
+            slot = opaque
+        } else if w == "literal" {
+            slot = literal
+        } else {
+            break
+        }
+        if slot >= 0 {
+            return error(p, s, e, "`{w}` is written once", "remove the second one")?
+        }
+        mark = at(p, s, e, 0)
+        if w == "sealed" {
+            sealed = mark
+        } else if w == "opaque" {
+            opaque = mark
+        } else {
+            literal = mark
+        }
+        bump(p)
+    }
+    for id in [sealed, opaque, literal, without, layout] {
+        if id >= 0 {
+            push(p, id)
+        } else {
+            push(p, missing(p))
+        }
+    }
+    node(p, Access, 0, 0, 5, 0, 0, 0)
+}
+
+# `json(case: camel, omit_none, skip: [a], rename: [b: "c"])`: a `Json`
+# node of `JOpt`s, each spanning its name, its child the value.
+fn json_clause(src: str, p: mut Parser) -> int fails Stop {
+    off = if kind(p) == Newline then 1 else 0
+    if not word_at(src, p, off, "json") or kind_at(p, off + 1) != LParen {
+        return node(p, Json, 0, 0, 0, 0, 0, 0)
+    }
+    mut i = 0
+    while i < off + 2 {
+        bump(p)
+        i += 1
+    }
+    mut n = 0
+    skip_newlines(p)
+    while kind(p) != RParen {
+        name = ident(src, p, "a JSON option, like `case: camel` or `omit_none`")?
+        if not eat(p, Colon) {
+            push(p, missing(p))
+        } else if eat(p, LBracket) {
+            mut names = 0
+            mut renames = 0
+            mut rules = 0
+            skip_newlines(p)
+            while kind(p) != RBracket {
+                field = ident(src, p, "a field name")?
+                fs = p.toks[field].start
+                fe = p.toks[field].end
+                if not eat(p, Colon) {
+                    push(p, nm(p, field))
+                    names += 1
+                } else if kind(p) == Ident {
+                    rule = ident(src, p, "a function's name")?
+                    push(p, leaf(p, JRule, fs, fe, p.toks[rule].start, p.toks[rule].end, 0))
+                    rules += 1
+                } else {
+                    if kind(p) != Str {
+                        f = text(src, p, field)
+                        return error(p, cur_start(p), cur_end(p), "expected the key in quotes or a function's name", "like `{f}: \"{f}\"`")?
+                    }
+                    piece = plain_piece(p, p.pos)
+                    if piece == -2 {
+                        return error(p, cur_start(p), cur_end(p), "a JSON key is written out", "like `title: \"name\"`")?
+                    }
+                    bump(p)
+                    push(p, leaf(p, JRename, fs, fe, piece, 0, 0))
+                    renames += 1
+                }
+                skip_newlines(p)
+                if not eat(p, Comma) {
+                    break
+                }
+                skip_newlines(p)
+            }
+            expect(src, p, RBracket, "to close the list")?
+            total = names + renames + rules
+            if names == 0 and renames == 0 and rules > 0 {
+                push(p, node(p, JRules, 0, 0, total, 0, 0, 0))
+            } else if names == 0 and renames > 0 and rules == 0 {
+                push(p, node(p, JRenames, 0, 0, total, 0, 0, 0))
+            } else if renames == 0 and rules == 0 {
+                push(p, node(p, JNames, 0, 0, total, 0, 0, 0))
+            } else {
+                o = text(src, p, name)
+                return error(p, p.toks[name].start, p.toks[name].end, "`{o}` takes one kind of list", "fields alone, fields and keys in quotes, or fields and functions")?
+            }
+        } else {
+            push(p, nm(p, ident(src, p, "a word, like `camel`")?))
+            push(p, node(p, JWord, 0, 0, 1, 0, 0, 0))
+        }
+        push(p, node(p, JOpt, p.toks[name].start, p.toks[name].end, 1, 0, 0, 0))
+        n += 1
+        skip_newlines(p)
+        if not eat(p, Comma) {
+            break
+        }
+        skip_newlines(p)
+    }
+    expect(src, p, RParen, "to close `json(…)`")?
+    node(p, Json, 0, 0, n, 0, 0, 0)
+}
+
+# After `type Name =`: `A(x: int) | B | C(…)`.
+fn sum_decl(src: str, p: mut Parser, start: int, name: int) -> int fails Stop {
+    skip_newlines(p)
+    mut n = 0
+    while true {
+        v = ident(src, p, "a variant name")?
+        vs = p.toks[v].start
+        ve = p.toks[v].end
+        mut count = 0
+        if eat(p, LParen) {
+            f = params(src, p, "field")?
+            expect(src, p, RParen, "to close the field list")?
+            count = p.nodes[f].count
+            if count == 0 {
+                vname = text(src, p, v)
+                return error(p, min(vs, p.toks[prev(p)].start), max(ve, p.toks[prev(p)].end), "`{vname}()` has no fields", "write `{vname}` without parentheses")?
+            }
+            # The fields become the variant's children.
+            mut i = 0
+            while i < count {
+                push(p, p.kids[p.nodes[f].first + i])
+                i += 1
+            }
+        }
+        push(p, node(p, Variant, vs, ve, count, 0, 0, 0))
+        n += 1
+        if kind(p) == Comma {
+            tn = text(src, p, name)
+            return error(p, cur_start(p), cur_end(p), "variants are separated by `|`", "write `type {tn} = A | B`")?
+        }
+        if not eat(p, Bar) {
+            break
+        }
+    }
+    push(p, node(p, Sum, 0, 0, n, 0, 0, 0))
+    push(p, access(src, p)?)
+    push(p, json_clause(src, p)?)
+    upto(p, TypeDecl, start, start, 5, p.toks[name].start, p.toks[name].end, 0)
+}
+
+# ------------------------------------------------------- extern blocks
+
+# Letters, digits and `_ + . / -`, not starting with `/` or `-`, never
+# `..`: no header or library name can become a compiler flag.
+fn safe_name(name: str) -> bool {
+    if name.byte_count() == 0 or name.starts_with("/") or name.starts_with("-") or name.contains("..") {
+        return false
+    }
+    mut i = 0
+    while i < name.byte_count() {
+        c = name.byte_at(i)
+        ok = (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_' or c == '+' or c == '.' or c == '/' or c == '-'
+        if not ok {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+# A C name outside the runtime's namespace.
+fn c_name(src: str, p: mut Parser, what: str) -> int fails Stop {
+    t = ident(src, p, what)?
+    name = text(src, p, t)
+    if name.starts_with("fc_") or name.starts_with("FC") {
+        return error(p, p.toks[t].start, p.toks[t].end, "`{name}` is in the fastc runtime's namespace", "C names starting with fc_ or FC can't be declared")?
+    }
+    t
+}
+
+# `extern "header.h" link "lib" { … }`: an `Extern` node with children
+# the header, then lists of links, handles, constants and functions.
+fn extern_block(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    bump(p)
+    header = plain_string(src, p, "the header to include")?
+    h = plain_text(p, p.nodes[header].a)
+    if not safe_name(h) or not h.ends_with(".h") {
+        return error(p, ns(p, header), ne(p, header), "`{h}` isn't a header name fastc can include", "write a header like \"math.h\" or \"sys/socket.h\": letters, digits and _ + . / -, ending in .h")?
+    }
+    push(p, header)
+    mut links = 0
+    while is_word(src, p, "link") {
+        bump(p)
+        lib = plain_string(src, p, "the library to link")?
+        l = plain_text(p, p.nodes[lib].a)
+        if not safe_name(l) or l.contains("/") {
+            return error(p, ns(p, lib), ne(p, lib), "`{l}` isn't a library name fastc can link", "write the name `-l` takes, like \"m\" or \"sqlite3\"")?
+        }
+        push(p, lib)
+        links += 1
+    }
+    push(p, node(p, List, 0, 0, links, 0, 0, 0))
+    expect(src, p, LBrace, "to open the extern block")?
+    # Handles, constants and functions, each in its own list.
+    mut handles: [int] = []
+    mut consts: [int] = []
+    mut fns: [int] = []
+    while true {
+        skip_newlines(p)
+        if eat(p, RBrace) {
+            break
+        }
+        if kind(p) == KwFn {
+            fns.push(extern_fn(src, p)?)
+        } else if kind(p) == KwType {
+            handles.push(extern_handle(src, p)?)
+        } else if is_word(src, p, "const") {
+            consts.push(extern_const(src, p)?)
+        } else {
+            return error(p, cur_start(p), cur_end(p), "an extern block holds `fn`, `type` and `const` declarations", "declare a C function as `fn name(x: c_int) -> c_int`")?
+        }
+    }
+    for list in [handles, consts, fns] {
+        for id in list {
+            push(p, id)
+        }
+        push(p, node(p, List, 0, 0, list.count(), 0, 0, 0))
+    }
+    upto(p, Extern, start, start, 5, 0, 0, 0)
+}
+
+# `fn name(x: c_int, buf: mut [byte], db: out Db?) -> c_int`: an `EFn`
+# whose children are its `EParam`s (`a` the mode: 0 in, 1 mut, 2 out)
+# and its return type.
+fn extern_fn(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    bump(p)
+    name = c_name(src, p, "the C function's name")?
+    expect(src, p, LParen, "after the function name")?
+    mut n = 0
+    skip_newlines(p)
+    while kind(p) != RParen {
+        t = ident(src, p, "a parameter name")?
+        expect(src, p, Colon, "between the parameter and its type")?
+        if at_borrow(src, p) {
+            return error(p, cur_start(p), cur_end(p), "C's parameters can't be borrowed: C only reads one during the call unless it's `mut` or `out`", "remove `borrow`")?
+        }
+        mut mode = 0
+        if eat(p, KwMut) {
+            mode = 1
+        } else if is_word(src, p, "out") {
+            bump(p)
+            mode = 2
+        }
+        push(p, type_expr(src, p)?)
+        push(p, node(p, EParam, p.toks[t].start, p.toks[t].end, 1, mode, 0, 0))
+        n += 1
+        if not eat(p, Comma) {
+            break
+        }
+        skip_newlines(p)
+    }
+    skip_newlines(p)
+    expect(src, p, RParen, "to close the parameter list")?
+    if eat(p, Arrow) {
+        push(p, type_expr(src, p)?)
+    } else {
+        push(p, missing(p))
+    }
+    if kind(p) == LBrace or kind(p) == Eq {
+        return error(p, cur_start(p), cur_end(p), "a C function declared in an extern block has no body", "its body is in C; remove this one")?
+    }
+    upto(p, EFn, start, start, n + 1, p.toks[name].start, p.toks[name].end, 0)
+}
+
+# `type Db = ptr sqlite3 drop sqlite3_close` or `type Fd = c_int drop
+# close`: a `Handle` with children its representation and destructor.
+fn extern_handle(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    bump(p)
+    name = ident(src, p, "the handle type's name")?
+    help = "declare a handle as `type Db = ptr sqlite3 drop sqlite3_close` or `type Fd = c_int drop close`"
+    if not eat(p, Eq) {
+        return error(p, cur_start(p), cur_end(p), "a type in an extern block is a handle", help)?
+    }
+    if is_word(src, p, "ptr") {
+        bump(p)
+        c = c_name(src, p, "the C struct the handle points to")?
+        push(p, leaf(p, HPtr, p.toks[c].start, p.toks[c].end, 0, 0, 0))
+    } else {
+        push(p, type_expr(src, p)?)
+        push(p, node(p, HInt, 0, 0, 1, 0, 0, 0))
+    }
+    if not is_word(src, p, "drop") {
+        hn = text(src, p, name)
+        return error(p, cur_start(p), cur_end(p), "the handle `{hn}` needs a destructor", help)?
+    }
+    bump(p)
+    push(p, nm(p, c_name(src, p, "the C function that closes it")?))
+    upto(p, Handle, start, start, 2, p.toks[name].start, p.toks[name].end, 0)
+}
+
+# `const SQLITE_OK: c_int`.
+fn extern_const(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    bump(p)
+    name = c_name(src, p, "the C constant's name")?
+    expect(src, p, Colon, "between the constant and its type")?
+    push(p, type_expr(src, p)?)
+    upto(p, Const, start, start, 1, p.toks[name].start, p.toks[name].end, 0)
+}
+
+# ------------------------------------------------------ tests, imports
+
+# `test "name" { … }` or `test "name" panics "text" { … }`: children
+# the name, the panic text or missing, the body.
+fn test_decl(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    bump(p)
+    name = plain_string(src, p, "a test name")?
+    if plain_text(p, p.nodes[name].a).trim() == "" {
+        return error(p, ns(p, name), ne(p, name), "a test needs a name", "test \"adds two numbers\" {{ … }}")?
+    }
+    push(p, name)
+    if is_word(src, p, "panics") {
+        bump(p)
+        push(p, plain_string(src, p, "the text the panic must contain")?)
+    } else {
+        push(p, missing(p))
+    }
+    if kind(p) != LBrace {
+        return error(p, cur_start(p), cur_end(p), "expected `{{` to start the test", "test \"name\" {{ … }} or test \"name\" panics \"text\" {{ … }}")?
+    }
+    body = block(src, p)?
+    push(p, body)
+    node(p, Test, min(start, ns(p, body)), max(start, ne(p, body)), 3, 0, 0, 0)
+}
+
+# Can `s` be a module path's segment? As ModulePath::parse: ASCII, a
+# letter or `_` first, never `import` or `export` (keywords are not
+# names, so never reach here).
+fn segment_ok(s: str) -> bool {
+    if s == "import" or s == "export" or s.byte_count() == 0 {
+        return false
+    }
+    mut i = 0
+    while i < s.byte_count() {
+        c = s.byte_at(i)
+        letter = (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or c == '_'
+        if not letter and (i == 0 or c < '0' or c > '9') {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+# `import a.b.c` or `import a.b.{x, y}`: an `Import` whose first `a`
+# children are the path's segments and the rest the imported names
+# (`value` 1 when names are listed).
+fn import_decl(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    bump(p)
+    first = ident(src, p, "a module name")?
+    push(p, nm(p, first))
+    mut segments = 1
+    mut length = text(src, p, first).byte_count()
+    mut ok = segment_ok(text(src, p, first))
+    mut names = 0
+    mut listed: u64 = 0
+    while eat(p, Dot) {
+        if eat(p, LBrace) {
+            skip_newlines(p)
+            while true {
+                push(p, nm(p, ident(src, p, "an imported name")?))
+                names += 1
+                skip_newlines(p)
+                if not eat(p, Comma) {
+                    break
+                }
+                skip_newlines(p)
+                if kind(p) == RBrace {
+                    break
+                }
+            }
+            expect(src, p, RBrace, "to close the import list")?
+            listed = 1
+            break
+        }
+        part = ident(src, p, "a module path segment")?
+        push(p, nm(p, part))
+        segments += 1
+        length += 1 + text(src, p, part).byte_count()
+        ok = ok and segment_ok(text(src, p, part))
+        if length > 4096 {
+            return error(p, min(start, p.toks[prev(p)].start), max(start, p.toks[prev(p)].end), "module path is too long", "")?
+        }
+    }
+    s = min(start, p.toks[prev(p)].start)
+    e = max(start, p.toks[prev(p)].end)
+    if not ok or segments > 64 {
+        return error(p, s, e, "invalid module path", "")?
+    }
+    if kind(p) != Newline and kind(p) != Eof {
+        return error(p, cur_start(p), cur_end(p), "expected end of import declaration", "")?
+    }
+    node(p, Import, s, e, segments + names, segments, 0, listed)
+}
+
+# --------------------------------------------------------------- views
+
+# `view Name(params) { … }`, `client view` or `server view`: a `View`
+# with children where it runs (an `At`, `a` 0 client, 1 server) or
+# missing, its parameters and its UI block.
+fn view_decl(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    if is_word(src, p, "client") or is_word(src, p, "server") {
+        which = if is_word(src, p, "client") then 0 else 1
+        t = bump(p)
+        push(p, at(p, p.toks[t].start, p.toks[t].end, which))
+    } else {
+        push(p, missing(p))
+    }
+    bump(p)
+    name = ident(src, p, "a view name")?
+    if kind(p) == LBracket {
+        return error(p, cur_start(p), cur_end(p), "views can't take type parameters yet", "use concrete parameter types")?
+    }
+    if eat(p, LParen) {
+        push(p, params(src, p, "parameter")?)
+        expect(src, p, RParen, "to close the parameter list")?
+    } else {
+        push(p, node(p, Params, 0, 0, 0, 0, 0, 0))
+    }
+    if kind(p) == Arrow {
+        return error(p, cur_start(p), cur_end(p), "a view has no return type", "views always produce a View; remove `-> …`")?
+    }
+    if kind(p) != LBrace {
+        vn = text(src, p, name)
+        found = describe(src, p, p.pos)
+        return error(p, cur_start(p), cur_end(p), "expected `{{` to start the body of view `{vn}`, found {found}", "")?
+    }
+    push(p, ui_block(src, p)?)
+    upto(p, View, start, start, 3, p.toks[name].start, p.toks[name].end, 0)
+}
+
+# `{ items }`, inside the nesting budget.
+fn ui_block(src: str, p: mut Parser) -> int fails Stop {
+    enter(p)?
+    b = ui_block_inner(src, p)?
+    p.depth -= 1
+    b
+}
+
+fn ui_block_inner(src: str, p: mut Parser) -> int fails Stop {
+    open = expect(src, p, LBrace, "to start a UI block")?
+    mut n = 0
+    while true {
+        skip_newlines(p)
+        if kind(p) == RBrace or kind(p) == Eof {
+            break
+        }
+        if n >= 4096 {
+            return error(p, cur_start(p), cur_end(p), "UI block item budget exceeded", "split the block into smaller views")?
+        }
+        depth = p.depth
+        height = p.stack.count()
+        item = ui_item(src, p) catch _ => -1
+        if item < 0 {
+            p.depth = depth
+            p.stack.truncate(height)
+            synchronize(p)
+            continue
+        }
+        push(p, item)
+        n += 1
+        k = kind(p)
+        if k == Newline {
+            bump(p)
+        } else if k != RBrace and k != Eof {
+            found = describe(src, p, p.pos)
+            report(p, cur_start(p), cur_end(p), "expected a new line after the UI item, found {found}", "put each child on its own line, or end the block with `}}`")
+            synchronize(p)
+        }
+    }
+    close = expect(src, p, RBrace, "to close the UI block")?
+    node(p, UiBlock, p.toks[open].start, p.toks[close].end, n, 0, 0, 0)
+}
+
+fn ui_item(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    k = kind(p)
+    if is_word(src, p, "state") and kind_at(p, 1) == Ident {
+        bump(p)
+        name = ident(src, p, "a state name")?
+        if eat(p, Colon) {
+            push(p, type_expr(src, p)?)
+        } else {
+            push(p, missing(p))
+        }
+        expect(src, p, Eq, "after the state name: state needs an initial value")?
+        push(p, expr(src, p)?)
+        return upto(p, State, start, start, 2, p.toks[name].start, p.toks[name].end, 0)
+    }
+    if is_word(src, p, "derive") and kind_at(p, 1) == Ident and kind_at(p, 2) == Eq {
+        bump(p)
+        name = ident(src, p, "a derived value name")?
+        bump(p)
+        push(p, expr(src, p)?)
+        return upto(p, Derive, start, start, 1, p.toks[name].start, p.toks[name].end, 0)
+    }
+    if k == KwIf {
+        enter(p)?
+        i = ui_if(src, p)?
+        p.depth -= 1
+        return i
+    }
+    if k == KwFor {
+        enter(p)?
+        i = ui_for(src, p)?
+        p.depth -= 1
+        return i
+    }
+    if k == KwMatch {
+        enter(p)?
+        i = ui_match(src, p)?
+        p.depth -= 1
+        return i
+    }
+    next = kind_at(p, 1)
+    if k == Ident and (next == LParen or next == LBrace) {
+        # A node, unless more expression follows (`f(x) + 1`): then the
+        # whole child is parsed again as an expression.
+        saved = p.pos
+        saved_diags = p.diags.count()
+        depth = p.depth
+        height = p.stack.count()
+        nd = ui_node(src, p) catch _ => -1
+        if nd >= 0 {
+            after = kind(p)
+            if after == Newline or after == RBrace or after == Eof {
+                return nd
+            }
+            if p.kids[p.nodes[nd].first + 1] != -1 and p.nodes[p.kids[p.nodes[nd].first + 1]].kind != Missing {
+                # A trailing block was taken: this can only be a node.
+                return nd
+            }
+        }
+        p.pos = saved
+        p.diags.truncate(saved_diags)
+        p.depth = depth
+        p.stack.truncate(height)
+        push(p, expr(src, p)?)
+        return node(p, UiExpr, 0, 0, 1, 0, 0, 0)
+    }
+    if k == KwMut or k == KwReturn or k == KwWhile or k == KwFail {
+        found = describe(src, p, p.pos)
+        return error(p, cur_start(p), cur_end(p), "{found} is a statement and can't be a view child", "views describe markup; put statements in `on.click: {{ … }}` handlers or in a function")?
+    }
+    push(p, expr(src, p)?)
+    node(p, UiExpr, 0, 0, 1, 0, 0, 0)
+}
+
+# `name(args) { children }`: a `UiNode` with children its arguments (a
+# `List` of `UiArg`s, or missing) and its block (or missing).
+fn ui_node(src: str, p: mut Parser) -> int fails Stop {
+    name = ident(src, p, "an element or view name")?
+    if kind(p) == LParen {
+        push(p, ui_args(src, p)?)
+    } else {
+        push(p, missing(p))
+    }
+    if kind(p) == LBrace {
+        push(p, ui_block(src, p)?)
+    } else {
+        push(p, missing(p))
+    }
+    s = p.toks[name].start
+    upto(p, UiNode, s, p.toks[name].end, 2, s, p.toks[name].end, 0)
+}
+
+fn ui_args(src: str, p: mut Parser) -> int fails Stop {
+    expect(src, p, LParen, "")?
+    mut n = 0
+    while true {
+        skip_newlines(p)
+        if kind(p) == RParen {
+            break
+        }
+        if n >= 256 {
+            return error(p, cur_start(p), cur_end(p), "too many properties", "split the element or view")?
+        }
+        push(p, ui_arg(src, p)?)
+        n += 1
+        skip_newlines(p)
+        if not eat(p, Comma) {
+            break
+        }
+    }
+    skip_newlines(p)
+    expect(src, p, RParen, "to close the property list")?
+    node(p, List, 0, 0, n, 0, 0, 0)
+}
+
+# The property path `a.b.c:` starting here, as `Nm` leaves on the stack,
+# and how many; the position is left as it was when none starts here.
+fn ui_property_path(src: str, p: mut Parser) -> int {
+    saved = p.pos
+    height = p.stack.count()
+    mut n = 0
+    while true {
+        k = kind(p)
+        next = kind_at(p, 1)
+        if k == Ident or (kw_text(k) != "" and (next == Colon or next == Dot)) {
+            push(p, nm(p, bump(p)))
+            n += 1
+        } else {
+            break
+        }
+        if kind(p) == Colon {
+            bump(p)
+            return n
+        }
+        if not eat(p, Dot) or n >= 8 {
+            break
+        }
+    }
+    p.pos = saved
+    p.stack.truncate(height)
+    -1
+}
+
+# `path: value` or a value: a `UiArg` with children its path (a `List`
+# of names, or missing) and its value (an expression, a `Handler` or a
+# `Bind`).
+fn ui_arg(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    count = ui_property_path(src, p)
+    if count >= 0 {
+        path = node(p, List, 0, 0, count, 0, 0, 0)
+        push(p, path)
+        skip_newlines(p)
+        after = kind_at(p, 2)
+        if kind(p) == LBrace {
+            push(p, block(src, p)?)
+            push(p, node(p, Handler, 0, 0, 1, 0, 0, 0))
+        } else if is_word(src, p, "bind") and kind_at(p, 1) == Ident and (after == Comma or after == RParen or after == Newline) {
+            bump(p)
+            name = ident(src, p, "a state name")?
+            push(p, leaf(p, Bind, p.toks[name].start, p.toks[name].end, 0, 0, 0))
+        } else if kind(p) == Comma or kind(p) == RParen {
+            # `name:` alone: the value is the name itself.
+            if count != 1 {
+                return error(p, cur_start(p), cur_end(p), "a dotted property needs a value", "write `aria.label: \"…\"`")?
+            }
+            only = p.nodes[p.kids[p.nodes[path].first]]
+            push(p, leaf(p, Name, only.start, only.end, only.start, only.end, 0))
+        } else {
+            push(p, expr(src, p)?)
+        }
+    } else if kind(p) == LBrace {
+        return error(p, cur_start(p), cur_end(p), "a handler block needs a property name", "write `on.click: {{ … }}`")?
+    } else {
+        push(p, missing(p))
+        push(p, expr(src, p)?)
+    }
+    upto(p, UiArg, start, start, 2, 0, 0, 0)
+}
+
+fn ui_if(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    bump(p)
+    push(p, expr(src, p)?)
+    if kind(p) == KwThen {
+        return error(p, cur_start(p), cur_end(p), "a UI `if` takes a block", "write `if cond {{ … }}`")?
+    }
+    push(p, ui_block(src, p)?)
+    saved = p.pos
+    skip_newlines(p)
+    if eat(p, KwElse) {
+        if kind(p) == KwIf {
+            enter(p)?
+            item = ui_if(src, p)?
+            p.depth -= 1
+            push(p, item)
+            push(p, node(p, UiBlock, ns(p, item), ne(p, item), 1, 0, 0, 0))
+        } else {
+            push(p, ui_block(src, p)?)
+        }
+    } else {
+        p.pos = saved
+        push(p, missing(p))
+    }
+    upto(p, UiIf, start, start, 3, 0, 0, 0)
+}
+
+fn ui_for(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    bump(p)
+    name = ident(src, p, "a loop variable")?
+    if not eat(p, KwIn) {
+        return error(p, cur_start(p), cur_end(p), "expected `in` after the loop variable", "write `for item in items by item.id {{ … }}`")?
+    }
+    push(p, expr(src, p)?)
+    if not is_word(src, p, "by") {
+        n = text(src, p, name)
+        return error(p, cur_start(p), cur_end(p), "a UI loop needs a key", "write `for {n} in … by {n}.id {{ … }}`; keys must be unique")?
+    }
+    bump(p)
+    push(p, expr(src, p)?)
+    push(p, ui_block(src, p)?)
+    saved = p.pos
+    skip_newlines(p)
+    if is_word(src, p, "empty") and kind_at(p, 1) == LBrace {
+        bump(p)
+        push(p, ui_block(src, p)?)
+    } else {
+        p.pos = saved
+        push(p, missing(p))
+    }
+    upto(p, UiFor, start, start, 4, p.toks[name].start, p.toks[name].end, 0)
+}
+
+fn ui_match(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    bump(p)
+    push(p, expr(src, p)?)
+    expect(src, p, LBrace, "to start the arms of the `match`")?
+    mut n = 0
+    while true {
+        skip_newlines(p)
+        if kind(p) == RBrace or kind(p) == Eof {
+            break
+        }
+        astart = cur_start(p)
+        push(p, pattern(src, p)?)
+        if eat(p, KwIf) {
+            push(p, expr(src, p)?)
+        } else {
+            push(p, missing(p))
+        }
+        expect(src, p, FatArrow, "after the pattern")?
+        if kind(p) == LBrace {
+            push(p, ui_block(src, p)?)
+        } else {
+            item = ui_item(src, p)?
+            push(p, item)
+            t = p.toks[prev(p)]
+            push(p, node(p, UiBlock, min(astart, t.start), max(astart, t.end), 1, 0, 0, 0))
+        }
+        push(p, upto(p, UiArm, astart, astart, 3, 0, 0, 0))
+        n += 1
+        if kind(p) != Newline and kind(p) != RBrace {
+            found = describe(src, p, p.pos)
+            return error(p, cur_start(p), cur_end(p), "expected a new line after the arm, found {found}", "put each arm on its own line")?
+        }
+    }
+    close = expect(src, p, RBrace, "to close the `match`")?
+    if n == 0 {
+        return error(p, min(start, p.toks[close].start), max(start, p.toks[close].end), "this `match` has no arms", "add one per case: `pattern => {{ … }}`")?
+    }
+    node(p, UiMatch, min(start, p.toks[close].start), max(start, p.toks[close].end), n + 1, 0, 0, 0)
+}
+
+# ---- structural budget ----------------------------------------------------
+#
+# The Rust parser's `structure::verify`: before checking, a walk over every
+# function and type refuses a tree nested more than 128 deep or of more
+# than 262,144 nodes, naming the node where the budget ran out. The walk
+# here visits the same nodes in the same order: its stack is the Rust
+# work list, pushed in the same order and popped last first. An `assert`
+# is kept as written in this tree; the Rust parser rewrites it into an
+# `if` that calls `panic`, so the walk visits the nodes of that rewriting
+# (see `asserted` in compiler/parse_dump.fc), virtual ones included.
+
+# No calls, so no effects: the Rust parser's `pure`, which decides
+# whether `assert` evaluates a side once into a name.
+export fn pure(p: Parser, id: int) -> bool {
+    n = p.nodes[id]
+    match n.kind {
+        IntLit | FloatLit | ByteLit | BoolLit | Name | NoneLit | Missing | Lit => true
+        Hole => pure(p, p.kids[n.first])
+        StrLit | Array | Tuple | Map | Entry | Unary | Field | Binary | Index | Range | Slice => {
+            mut i = 0
+            while i < n.count and pure(p, p.kids[n.first + i]) {
+                i += 1
+            }
+            i == n.count
+        }
+        _ => false
+    }
+}
+
+# What a work item is. The first five are tree nodes; `VLeaf` is a node
+# with no children whose span is `id..aux`; the rest are the nodes of an
+# `assert`'s rewriting, `id` the `assert`.
+type V = VExpr | VStmt | VBlock | VPat | VTy | VLeaf | VCheck | VCond | VSets | VSet | VElse | VDo | VCall | VReport
+
+type Work(v: V, id: int, aux: int, depth: int)
+
+# A compared `assert`: its condition is `==`, `!=`, `<`, `<=`, `>` or `>=`.
+fn compared(p: Parser, a: Node) -> bool {
+    c = p.nodes[p.kids[a.first]]
+    c.kind == Binary and c.value >= 6 and c.value <= 11
+}
+
+# A side of a compared `assert`: itself when pure, else the name bound to it.
+fn side(p: Parser, id: int, depth: int, work: mut [Work]) {
+    if pure(p, id) {
+        work.push(Work(v: VExpr, id: id, aux: 0, depth: depth))
+    } else {
+        n = p.nodes[id]
+        work.push(Work(v: VLeaf, id: n.start, aux: n.end, depth: depth))
+    }
+}
+
+fn item(p: Parser, v: V, id: int, depth: int, work: mut [Work]) {
+    if p.nodes[id].kind != Missing {
+        work.push(Work(v: v, id: id, aux: 0, depth: depth))
+    }
+}
+
+# The span the Rust walk reports for a work item.
+fn work_span(p: Parser, w: Work) -> (int, int) {
+    match w.v {
+        VLeaf => (w.id, w.aux)
+        VCond => {
+            c = p.nodes[p.kids[p.nodes[w.id].first]]
+            (c.start, c.end)
+        }
+        _ => {
+            n = p.nodes[w.id]
+            (n.start, n.end)
+        }
+    }
+}
+
+# The span where a declaration file's tree exceeds the budget, or
+# (-1, -1) when it does not.
+export fn verify(p: Parser, file: int) -> (int, int) {
+    mut work: [Work] = []
+    f = p.nodes[file]
+    for pass in 0..2 {
+        mut i = 0
+        while i < f.count {
+            mut d = p.nodes[p.kids[f.first + i]]
+            if d.kind == Export {
+                d = p.nodes[p.kids[d.first]]
+            }
+            if pass == 0 and d.kind == Fn {
+                roots_fn(p, d, work)
+            } else if pass == 1 and d.kind == TypeDecl {
+                roots_type(p, d, work)
+            }
+            i += 1
+        }
+    }
+    mut count = 0
+    while work.count() > 0 {
+        w = work.pop()
+        count += 1
+        if w.depth > 128 or count > 262144 {
+            return work_span(p, w)
+        }
+        children(p, w, work)
+    }
+    (-1, -1)
+}
+
+fn param_types(p: Parser, params: int, work: mut [Work]) {
+    ps = p.nodes[params]
+    mut i = 0
+    while i < ps.count {
+        fp = p.nodes[p.kids[ps.first + i]]
+        item(p, VTy, p.kids[fp.first], 1, work)
+        i += 1
+    }
+}
+
+fn fail_types(p: Parser, fails: int, work: mut [Work]) {
+    fs = p.nodes[fails]
+    mut i = 0
+    while i < fs.count {
+        item(p, VTy, p.kids[fs.first + i], 1, work)
+        i += 1
+    }
+}
+
+fn roots_fn(p: Parser, d: Node, work: mut [Work]) {
+    param_types(p, p.kids[d.first + 1], work)
+    item(p, VTy, p.kids[d.first + 2], 1, work)
+    fail_types(p, p.kids[d.first + 3], work)
+    body = p.kids[d.first + 5]
+    k = p.nodes[body].kind
+    if k == Block {
+        item(p, VBlock, body, 1, work)
+    } else if k != BuiltinBody {
+        item(p, VExpr, body, 1, work)
+    }
+}
+
+fn roots_type(p: Parser, d: Node, work: mut [Work]) {
+    body = p.nodes[p.kids[d.first + 2]]
+    mut i = 0
+    while i < body.count {
+        k = p.nodes[p.kids[body.first + i]]
+        match body.kind {
+            Record => item(p, VTy, p.kids[k.first], 1, work)
+            Sum => {
+                mut j = 0
+                while j < k.count {
+                    fp = p.nodes[p.kids[k.first + j]]
+                    item(p, VTy, p.kids[fp.first], 1, work)
+                    j += 1
+                }
+            }
+            _ => {
+                param_types(p, p.kids[k.first], work)
+                item(p, VTy, p.kids[k.first + 1], 1, work)
+                fail_types(p, p.kids[k.first + 2], work)
+            }
+        }
+        i += 1
+    }
+}
+
+# Pushes a work item's children, as the Rust walk does.
+fn children(p: Parser, w: Work, work: mut [Work]) {
+    if w.v == VLeaf {
+        return
+    }
+    depth = w.depth + 1
+    n = p.nodes[w.id]
+    match w.v {
+        VLeaf => {}
+        VExpr => expr_children(p, n, depth, work)
+        VStmt => stmt_children(p, w.id, n, depth, work)
+        VBlock => {
+            mut i = 0
+            while i < n.count {
+                item(p, VStmt, p.kids[n.first + i], depth, work)
+                i += 1
+            }
+        }
+        VTy => {
+            if n.kind == TFn {
+                # Parameters, then errors, then the result.
+                params = n.value.to(int)
+                mut i = 0
+                while i < n.count {
+                    if i != params {
+                        item(p, VTy, p.kids[n.first + i], depth, work)
+                    }
+                    i += 1
+                }
+                item(p, VTy, p.kids[n.first + params], depth, work)
+            } else {
+                all(p, n, VTy, depth, work)
+            }
+        }
+        VPat => {
+            if n.kind == PVariant {
+                mut i = 0
+                while i < n.count {
+                    f = p.nodes[p.kids[n.first + i]]
+                    item(p, VPat, p.kids[f.first], depth, work)
+                    i += 1
+                }
+            } else {
+                all(p, n, VPat, depth, work)
+            }
+        }
+        VCheck => {
+            if compared(p, n) {
+                work.push(Work(v: VCond, id: w.id, aux: 0, depth: depth))
+            } else {
+                item(p, VExpr, p.kids[n.first], depth, work)
+            }
+            work.push(Work(v: VLeaf, id: n.start, aux: n.end, depth: depth))
+            work.push(Work(v: VElse, id: w.id, aux: 0, depth: depth))
+        }
+        VCond => {
+            c = p.nodes[p.kids[n.first]]
+            side(p, p.kids[c.first], depth, work)
+            side(p, p.kids[c.first + 1], depth, work)
+        }
+        VSets => {
+            c = p.nodes[p.kids[n.first]]
+            mut i = 0
+            while i < 2 {
+                s = p.kids[c.first + i]
+                if not pure(p, s) {
+                    work.push(Work(v: VSet, id: s, aux: 0, depth: depth))
+                }
+                i += 1
+            }
+            work.push(Work(v: VCheck, id: w.id, aux: 0, depth: depth))
+        }
+        VSet => work.push(Work(v: VExpr, id: w.id, aux: 0, depth: depth))
+        VElse => work.push(Work(v: VDo, id: w.id, aux: 0, depth: depth))
+        VDo => work.push(Work(v: VCall, id: w.id, aux: 0, depth: depth))
+        VCall => work.push(Work(v: VReport, id: w.id, aux: 0, depth: depth))
+        VReport => {
+            item(p, VExpr, p.kids[n.first + 1], depth, work)
+            if compared(p, n) {
+                c = p.nodes[p.kids[n.first]]
+                side(p, p.kids[c.first], depth, work)
+                side(p, p.kids[c.first + 1], depth, work)
+            }
+        }
+    }
+}
+
+# Every present child, as one kind of work.
+fn all(p: Parser, n: Node, v: V, depth: int, work: mut [Work]) {
+    mut i = 0
+    while i < n.count {
+        item(p, v, p.kids[n.first + i], depth, work)
+        i += 1
+    }
+}
+
+# A child that is a statement or a block where Rust has one, else an
+# expression: an `if`'s `else`, a `match` arm's body, a `catch` handler.
+fn either(p: Parser, id: int, depth: int, work: mut [Work]) {
+    match p.nodes[id].kind {
+        Block => item(p, VBlock, id, depth, work)
+        If | Return | Fail | Break | Continue => item(p, VStmt, id, depth, work)
+        _ => item(p, VExpr, id, depth, work)
+    }
+}
+
+fn stmt_children(p: Parser, id: int, n: Node, depth: int, work: mut [Work]) {
+    match n.kind {
+        Assert => {
+            c = p.nodes[p.kids[n.first]]
+            if compared(p, n) and not (pure(p, p.kids[c.first]) and pure(p, p.kids[c.first + 1])) {
+                work.push(Work(v: VLeaf, id: n.start, aux: n.end, depth: depth))
+                work.push(Work(v: VSets, id: id, aux: 0, depth: depth))
+            } else {
+                # The `if` itself: as `VCheck`, one level up.
+                children(p, Work(v: VCheck, id: id, aux: 0, depth: depth - 1), work)
+            }
+        }
+        Set => item(p, VExpr, p.kids[n.first + 1], depth, work)
+        Let => {
+            item(p, VTy, p.kids[n.first], depth, work)
+            item(p, VExpr, p.kids[n.first + 1], depth, work)
+        }
+        Destructure | For => {
+            item(p, VPat, p.kids[n.first], depth, work)
+            mut i = 1
+            while i < n.count {
+                k = p.kids[n.first + i]
+                item(p, if p.nodes[k].kind == Block then VBlock else VExpr, k, depth, work)
+                i += 1
+            }
+        }
+        If | IfLet | While => {
+            item(p, VExpr, p.kids[n.first], depth, work)
+            item(p, VBlock, p.kids[n.first + 1], depth, work)
+            if n.count > 2 {
+                either(p, p.kids[n.first + 2], depth, work)
+            }
+        }
+        Region => item(p, VBlock, p.kids[n.first], depth, work)
+        _ => all(p, n, VExpr, depth, work)
+    }
+}
+
+fn expr_children(p: Parser, n: Node, depth: int, work: mut [Work]) {
+    match n.kind {
+        StrLit => {
+            mut i = 0
+            while i < n.count {
+                part = p.nodes[p.kids[n.first + i]]
+                if part.kind == Hole {
+                    item(p, VExpr, p.kids[part.first], depth, work)
+                }
+                i += 1
+            }
+        }
+        SqlBlock => {
+            mut i = 0
+            while i < n.count {
+                k = p.kids[n.first + i]
+                if p.nodes[k].kind != SqlText {
+                    item(p, VExpr, k, depth, work)
+                }
+                i += 1
+            }
+        }
+        Map => {
+            mut i = 0
+            while i < n.count {
+                all(p, p.nodes[p.kids[n.first + i]], VExpr, depth, work)
+                i += 1
+            }
+        }
+        Lambda => item(p, VExpr, p.kids[n.first + n.count - 1], depth, work)
+        Call | CallQualified => {
+            mut i = if n.kind == Call then 0 else 1
+            while i < n.count {
+                a = p.nodes[p.kids[n.first + i]]
+                item(p, VExpr, p.kids[a.first], depth, work)
+                i += 1
+            }
+        }
+        Method | With => {
+            item(p, VExpr, p.kids[n.first], depth, work)
+            mut i = 1
+            while i < n.count {
+                k = p.kids[n.first + i]
+                kn = p.nodes[k]
+                if kn.kind == Named or kn.kind == Arg {
+                    item(p, VExpr, p.kids[kn.first], depth, work)
+                } else {
+                    item(p, VExpr, k, depth, work)
+                }
+                i += 1
+            }
+        }
+        Match => {
+            item(p, VExpr, p.kids[n.first], depth, work)
+            mut i = 1
+            while i < n.count {
+                a = p.nodes[p.kids[n.first + i]]
+                item(p, VPat, p.kids[a.first], depth, work)
+                item(p, VExpr, p.kids[a.first + 1], depth, work)
+                either(p, p.kids[a.first + 2], depth, work)
+                i += 1
+            }
+        }
+        Catch => {
+            item(p, VExpr, p.kids[n.first], depth, work)
+            either(p, p.kids[n.first + 2], depth, work)
+        }
+        _ => all(p, n, VExpr, depth, work)
+    }
 }

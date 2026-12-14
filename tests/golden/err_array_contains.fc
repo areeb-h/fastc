@@ -1,0 +1,13 @@
+type Card(number: str) without(Eq)
+
+fn twice(x: int) -> int = x * 2
+
+fn find[T](xs: [T], x: T) -> bool = xs.contains(x)
+
+fn main() {
+    print([twice].contains(twice))
+    print(Card(number: "1") in [Card(number: "1")])
+    print([1, 2].contains("two"))
+    print([1, 2].contains())
+    print(find([1], 1))
+}

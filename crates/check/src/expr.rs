@@ -3,6 +3,25 @@
 use super::*;
 
 impl Checker<'_> {
+
+    /// Why values of type `t` can't be compared with `op` (`==` or `!=`):
+    /// a message and its help, or None when they can. `.contains()` on an
+    /// array uses it too (ADR 0090).
+    pub(crate) fn eq_refusal(&self, t: &Ty, op: &str) -> Option<(String, String)> {
+        if self.holds_fn(t) {
+            return Some((format!("{} values can't be compared", t.name()), "two functions have no meaningful equality (ADR 0008)".into()));
+        }
+        if self.holds_handle(t) {
+            return Some((format!("{} values can't be compared", t.name()), "a handle owns a C resource; two handles have no meaningful equality".into()));
+        }
+        if self.gives_up(t, bound::EQ).is_some() {
+            return Some((format!("{} values can't be compared with `{op}`", t.name()), self.missing_help(t, bound::EQ)));
+        }
+        if crate::args::lacks(t, bound::EQ) {
+            return Some((format!("{} values can't be compared: a type parameter here has no `Eq`", t.name()), "add the constraint: `[T: Eq]`".into()));
+        }
+        None
+    }
     pub(crate) fn expect_ty(&mut self, found: &Ty, expected: &Ty, span: Span, ctx: impl FnOnce() -> String) {
         if found == expected || found.has_error() || expected.has_error() {
             return;
@@ -514,22 +533,9 @@ impl Checker<'_> {
                         self.err(span, "can't compare nothing", "");
                         return err;
                     }
-                    t if self.holds_fn(t) => {
-                        self.err(span, format!("{} values can't be compared", t.name()),
-                            "two functions have no meaningful equality (ADR 0008)");
-                        return err;
-                    }
-                    t if self.holds_handle(t) => {
-                        self.err(span, format!("{} values can't be compared", t.name()),
-                            "a handle owns a C resource; two handles have no meaningful equality");
-                        return err;
-                    }
-                    t if !ordering && self.gives_up(t, bound::EQ).is_some() => {
-                        self.err(span, format!("{} values can't be compared with `{}`", t.name(), if op == BinOp::Eq { "==" } else { "!=" }), self.missing_help(t, bound::EQ));
-                        return err;
-                    }
-                    t if !ordering && crate::args::lacks(t, bound::EQ) => {
-                        self.err(span, format!("{} values can't be compared: a type parameter here has no `Eq`", t.name()), "add the constraint: `[T: Eq]`");
+                    t if self.holds_fn(t) || self.holds_handle(t) || (!ordering && self.eq_refusal(t, if op == BinOp::Eq { "==" } else { "!=" }).is_some()) => {
+                        let (msg, help) = self.eq_refusal(t, if op == BinOp::Eq { "==" } else { "!=" }).expect("a refusal");
+                        self.err(span, msg, help);
                         return err;
                     }
                     t if ordering && crate::args::lacks(t, bound::ORDERED) => {

@@ -488,6 +488,19 @@ impl Gen<'_> {
             let f = if b == Builtin::Take { "fc_arr_take" } else { "fc_arr_repeat" };
             return self.materialize(ty, format!("{f}({}, {}, FC_LOC)", a.c, n.c), true);
         }
+        if b == Builtin::ArrContains {
+            let Ty::Array(elem) = &args[0].ty else { unreachable!("an array") };
+            let a = self.expr(&args[0]);
+            let x = self.expr(&args[1]);
+            let (ta, n, r, i) = (self.tmp(), self.tmp(), self.tmp(), self.tmp());
+            let et = self.ctype(elem);
+            self.line(format!("FcArr *{ta} = {};", a.c));
+            self.line(format!("{et} {n} = {};", x.c));
+            self.line(format!("bool {r} = false;"));
+            let eq = self.compare(Cmp::Eq, elem, &format!("(({et} *){ta}->data)[{i}]"), &n);
+            self.line(format!("for (size_t {i} = 0; {i} < {ta}->len; {i}++) if ({eq}) {{ {r} = true; break; }}"));
+            return V::plain(r);
+        }
         if let Builtin::ReadBytes(order) = b {
             return self.read_bytes(order, args, ty);
         }
@@ -540,7 +553,7 @@ impl Gen<'_> {
             Builtin::Floor => format!("floor({x})"),
             Builtin::Round => format!("round({x})"),
             Builtin::Print(_) | Builtin::Enumerate | Builtin::Text(_) | Builtin::Map(_) | Builtin::Take | Builtin::ArrayRepeat
-            | Builtin::ArraySlice | Builtin::ArraySliceFrom | Builtin::Copy | Builtin::ReadBytes(_) => unreachable!(),
+            | Builtin::ArraySlice | Builtin::ArraySliceFrom | Builtin::Copy | Builtin::ReadBytes(_) | Builtin::ArrContains => unreachable!(),
         };
         V::plain(c)
     }

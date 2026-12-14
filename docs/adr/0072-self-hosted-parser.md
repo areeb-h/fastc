@@ -2,8 +2,10 @@
 
 - **Status:** Proposed 2026-12-14. The prerequisite it found, `mut`
   parameters, is accepted and implemented as ADR 0073. SH2a (types,
-  patterns, expressions) and SH2b (statements and blocks) are
-  implemented and at parity (sections 7 and 8); SH2c is not started.
+  patterns, expressions), SH2b (statements and blocks) and SH2c
+  (declarations, views and the structural budget) are implemented and
+  at parity (sections 7 to 9). The expansion of views into functions
+  and of default arguments is not ported.
 - **Date:** 2026-12-14
 - **Builds on:** ADR 0071 (self-hosting slices and what accepts one; SH1,
   the lexer), ADR 0073 (`mut` parameters), ADR 0067 (the ownership facts
@@ -82,13 +84,14 @@ is copied per call or per node.
 |---|---|
 | SH2a | types, patterns, expressions (precedence, calls, lambdas, `match`, `catch`, interpolation holes parsed from the lexer's hole text) |
 | SH2b | statements and blocks |
-| SH2c | declarations: functions, records and sum types with their clauses (`sealed`, `opaque`, `without`, `json(…)`, access rules), interfaces, `extern` blocks, tests, `builtin`, `import` and `export` |
+| SH2c | declarations: functions, records and sum types with their clauses (`sealed`, `opaque`, `without`, `json(…)`, access rules), interfaces, `extern` blocks, tests, `builtin`, `import` and `export`; views as parsed; the structural budget |
 
 Until SH2c, a file using a construct not yet ported is reported as
 *unsupported* by the Fastc side and counted, not compared; the gate fails
 on any difference among supported files. SH2 is done when no file is
 unsupported. (Sections 7 and 8 compare fragments instead of files, so
-nothing is reported unsupported since SH2b.)
+nothing is reported unsupported since SH2b; section 9 adds every whole
+file.)
 
 ### 5. What "better than Rust" means here
 
@@ -223,6 +226,79 @@ included), best of 5, informal, on a loaded 4-core machine:
 Parsing alone stays about twice as fast with fewer allocations; peak heap
 and the dump (built piece by piece in strings) remain behind Rust, as in
 section 7.
+
+### 9. SH2c, implemented (2026-12-14)
+
+`compiler/syntax/parser.fc` now parses whole files: `file` runs the
+Rust parser's declaration loop, with its recovery (a failed declaration
+resets the nesting depth and the stack and skips to the next line that
+starts one) and the duplicate test name it reports and leaves out. It
+ports functions (`sync`, `async`, type parameters and their bounds,
+`borrow` and `mut` parameters, defaults, `fails`, `= builtin`), records
+and sum types with `sealed`, `opaque`, `literal`, `without(…)`,
+`layout(…)` and `json(…)`, interfaces, `extern` blocks (handles,
+constants, functions and their `mut` and `out` parameters, header and
+library names), tests, `builtin`, `import` (module paths, checked as
+`module_path.rs` checks them) and `export`, and views: `client` and
+`server`, state, derived values, nodes with properties, handlers and
+bindings, and UI `if`, `for … key … empty` and `match`.
+
+The fragment harness gains a `file` kind. `parse_dump --harvest` now
+emits each Fastc source as a whole file first, diagnostics or not, and
+`tests/self-host/parser/files.frag` adds 41 hand-written files (each
+declaration error and recovery path, every clause, views, and the
+structural budget). The trees are compared **as parsed**: the Rust
+`program()` then expands views into functions (`ui::expand`) and fills
+in default arguments, and those passes are not ported, so the Rust
+entry point stops before them (`declarations()`). Imports and exports
+print first, then functions, types, extern blocks, tests and views, as
+the Rust `Program` holds them.
+
+The Rust parser checks a tree's shape before semantic checking
+(`parser/structure.rs`): more than 128 deep or 262,144 nodes, and it
+reports the node where the walk ran out. The Fastc `verify` walks the
+same nodes in the same order: its work list is pushed and popped like
+the Rust one. `assert` is the one subtlety. The Fastc tree keeps it as
+written; the Rust walk visits the `if` that calls `panic` it was
+rewritten to, a side named once being visited in the condition and
+again in the message. So the Fastc walk visits that rewriting through
+virtual work items, without building it. The node budget needs files
+of about half a megabyte, so `scripts/self-host-parser.sh` generates
+four rather than keeping them: asserts nested in loops, asserts with
+named sides and messages, and one where the budget runs out inside a
+typed binding after a type's fields.
+
+On 2026-12-14 the gate stage compared 20,386 fragments (502 whole
+files, 1,369 blocks), 866 diagnostics, identical output. Mutations
+checked by hand and reverted, each failing the comparison: the depth
+budget off by one; the node budget off by one, the type of a binding
+walked after its value, and types not walked (each caught only once the
+generated typed-binding case was added); a lambda's body and an `else
+if` walked wrongly (caught once `files.frag` gained a deep lambda and
+an `assert` under `else if`); the assert rewriting's named sides; a
+duplicate test kept; the depth not reset after a failed declaration;
+recovery skipping past a test; an extern `out` parameter read as
+`mut`; a JSON list mixing keys and functions accepted (caught once a
+case was added). Widening a `derive`'s end was equivalent: the span
+already ends at its last token.
+
+One gap found on the way was fixed in the compiler, for every program
+(ADR 0090): arrays had no `contains`, so `name in tests` was refused.
+`xs.contains(x)`, `x in xs` and `x not in xs` now work on arrays, with
+`==`'s equality and refusals.
+
+Measured as in section 7, best of 5, informal, on a 4-core machine:
+
+| | Rust | Fastc |
+|---|---|---|
+| lex and parse, 20 passes, the whole harvest (20,115 fragments) | 1,794 ms | 934 ms |
+| the same, whole files only (457 files, 717 KB) | 743 ms | 355 ms |
+| allocations, whole harvest, 20 passes | 20,539,905 (resizes included) | 8,553,902, plus 2,019,899 resizes |
+| peak live heap | 8.1 MB | 10.0 MB |
+| lex, parse and dump, process included, whole files only | 71 ms | 57 ms |
+
+Parsing stays about twice as fast as Rust's with fewer allocations, and
+on whole files the dump is now faster too; the peak heap remains behind.
 
 ## Not decided here
 

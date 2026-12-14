@@ -5,7 +5,7 @@
 
 import io.{read_source}
 import syntax.lexer.{lex, Diag, Lexed}
-import syntax.parser.{parser, expr, type_or_union, pattern, block, finish, type_name, op_name, Parser, Node, N}
+import syntax.parser.{parser, expr, type_or_union, pattern, block, finish, file, verify, pure, plain_text, type_name, op_name, Parser, Node, N}
 
 # Text quoted, with `\ " newline tab return NUL` escaped.
 fn q(s: str) -> str {
@@ -421,24 +421,6 @@ fn shown(src: str, p: Parser, id: int) -> str {
     out.join("")
 }
 
-# No calls, so no effects: the Rust parser's `pure`, which decides
-# whether `assert` evaluates a side once into a name.
-fn pure(p: Parser, id: int) -> bool {
-    n = p.nodes[id]
-    match n.kind {
-        IntLit | FloatLit | ByteLit | BoolLit | Name | NoneLit | Missing | Lit => true
-        Hole => pure(p, kid(p, n, 0))
-        StrLit | Array | Tuple | Map | Entry | Unary | Field | Binary | Index | Range | Slice => {
-            mut i = 0
-            while i < n.count and pure(p, kid(p, n, i)) {
-                i += 1
-            }
-            i == n.count
-        }
-        _ => false
-    }
-}
-
 # A side of a compared `assert` as the Rust parser leaves it: itself, or
 # a name bound to it beforehand.
 fn once(src: str, p: Parser, id: int, name: str, sets: mut [str]) -> str {
@@ -514,14 +496,18 @@ fn fragment(index: int, kind: str, src: str) {
         root = type_or_union(src, p) catch _ => -1
     } else if kind == "block" {
         root = block(src, p) catch _ => -1
+    } else if kind == "file" {
+        root = file(src, p)
     } else {
         root = pattern(src, p) catch _ => -1
     }
-    if root >= 0 {
+    if root >= 0 and kind != "file" {
         root = finish(src, p, root) catch _ => -1
     }
     if root < 0 {
         print("ERR")
+    } else if kind == "file" {
+        print(file_dump(src, p, root))
     } else {
         mut out: [str] = []
         dump(src, p, root, out)
@@ -531,6 +517,12 @@ fn fragment(index: int, kind: str, src: str) {
     for d in p.diags {
         if all.count() < 129 {
             all.push(d)
+        }
+    }
+    if kind == "file" and all.count() == 0 {
+        (s, e) = verify(p, root)
+        if s >= 0 {
+            all.push(Diag(start: s, end: e, message: "syntax tree structural budget exceeded", help: ""))
         }
     }
     for d in sorted(all) {
@@ -559,4 +551,477 @@ fn main() {
         fragment(i, kind, text)
         i += 1
     }
+}
+
+# ---- declaration files (SH2c) ---------------------------------------------
+#
+# The tree of a `file` fragment, as parse_dump.rs prints a `Program` and
+# its module declarations before views are expanded: imports, exports,
+# then functions, types, extern blocks, tests and views, one a line.
+
+# An `Nm` leaf as ` ("name" start end)`.
+fn nmd(src: str, p: Parser, id: int) -> str {
+    n = p.nodes[id]
+    named(src[n.start..n.end], n.start, n.end)
+}
+
+# A node's name, kept as the span `a..b`.
+fn own_name(src: str, n: Node) -> str = named(src[n.a..n.b], n.a, n.b)
+
+# ` (at start end)` for an `At` leaf, ` -` when missing.
+fn sp(p: Parser, id: int) -> str {
+    n = p.nodes[id]
+    if n.kind == Missing then " -" else " (at {n.start} {n.end})"
+}
+
+# A child that may be missing, after a space.
+fn opt(src: str, p: Parser, id: int, out: mut [str]) {
+    out.push(" ")
+    dump(src, p, id, out)
+}
+
+fn tparams(src: str, p: Parser, id: int, out: mut [str]) {
+    ts = p.nodes[id]
+    out.push(" (TParams")
+    mut i = 0
+    while i < ts.count {
+        t = p.nodes[kid(p, ts, i)]
+        out.push(" (TParam{named(src[t.start..t.end], t.start, t.end)}")
+        mut j = 0
+        while j < t.count {
+            out.push(nmd(src, p, kid(p, t, j)))
+            j += 1
+        }
+        out.push(")")
+        i += 1
+    }
+    out.push(")")
+}
+
+fn fparam(src: str, p: Parser, id: int, out: mut [str]) {
+    f = p.nodes[id]
+    borrow = if f.a < 0 then " -" else " (at {f.a} {f.a + 6})"
+    mutable = if f.b < 0 then " -" else " (at {f.b} {f.b + 3})"
+    out.push(" (FParam{named(src[f.start..f.end], f.start, f.end)}{borrow}{mutable}")
+    opt(src, p, kid(p, f, 0), out)
+    opt(src, p, kid(p, f, 1), out)
+    out.push(")")
+}
+
+fn params_list(src: str, p: Parser, id: int, out: mut [str]) {
+    ps = p.nodes[id]
+    out.push(" (Params")
+    mut i = 0
+    while i < ps.count {
+        fparam(src, p, kid(p, ps, i), out)
+        i += 1
+    }
+    out.push(")")
+}
+
+fn fails_of(src: str, p: Parser, id: int, out: mut [str]) {
+    f = p.nodes[id]
+    if f.kind == Missing {
+        out.push(" -")
+        return
+    }
+    out.push(" (Fails {f.start} {f.end}")
+    rest(src, p, f, 0, out)
+    out.push(")")
+}
+
+fn func(src: str, p: Parser, id: int, out: mut [str]) {
+    f = p.nodes[id]
+    out.push("(Fn {f.start} {f.end} {f.value % 2 == 1} {f.value >= 2}{own_name(src, f)}")
+    tparams(src, p, kid(p, f, 0), out)
+    params_list(src, p, kid(p, f, 1), out)
+    opt(src, p, kid(p, f, 2), out)
+    fails_of(src, p, kid(p, f, 3), out)
+    mark = p.nodes[kid(p, f, 4)]
+    if mark.kind == Missing {
+        out.push(" -")
+    } else {
+        word = if mark.a == 0 then "Known" else "Compiler"
+        out.push(" ({word} {mark.start} {mark.end})")
+    }
+    body = p.nodes[kid(p, f, 5)]
+    if body.kind == BuiltinBody {
+        out.push(" (Builtin {body.start} {body.end})")
+    } else {
+        opt(src, p, kid(p, f, 5), out)
+    }
+    out.push(")")
+}
+
+fn type_decl(src: str, p: Parser, id: int, out: mut [str]) {
+    t = p.nodes[id]
+    out.push("(Type {t.start} {t.end}{own_name(src, t)}")
+    tparams(src, p, kid(p, t, 0), out)
+    out.push(sp(p, kid(p, t, 1)))
+    body = p.nodes[kid(p, t, 2)]
+    match body.kind {
+        Record => {
+            out.push(" (Record")
+            mut i = 0
+            while i < body.count {
+                fparam(src, p, kid(p, body, i), out)
+                i += 1
+            }
+        }
+        Sum => {
+            out.push(" (Sum")
+            mut i = 0
+            while i < body.count {
+                v = p.nodes[kid(p, body, i)]
+                out.push(" (Variant{named(src[v.start..v.end], v.start, v.end)}")
+                mut j = 0
+                while j < v.count {
+                    fparam(src, p, kid(p, v, j), out)
+                    j += 1
+                }
+                out.push(")")
+                i += 1
+            }
+        }
+        _ => {
+            out.push(" (Interface")
+            mut i = 0
+            while i < body.count {
+                f = p.nodes[kid(p, body, i)]
+                out.push(" (IFn {f.start} {f.end} {q(src[f.a..f.b])}")
+                params_list(src, p, kid(p, f, 0), out)
+                opt(src, p, kid(p, f, 1), out)
+                fails_of(src, p, kid(p, f, 2), out)
+                out.push(")")
+                i += 1
+            }
+        }
+    }
+    out.push(")")
+    a = p.nodes[kid(p, t, 3)]
+    out.push(" (Access{sp(p, kid(p, a, 0))}{sp(p, kid(p, a, 1))}{sp(p, kid(p, a, 2))}")
+    w = p.nodes[kid(p, a, 3)]
+    if w.kind == Missing {
+        out.push(" -")
+    } else {
+        out.push(" (Without {w.start} {w.end}")
+        mut i = 0
+        while i < w.count {
+            out.push(nmd(src, p, kid(p, w, i)))
+            i += 1
+        }
+        out.push(")")
+    }
+    l = p.nodes[kid(p, a, 4)]
+    if l.kind == Missing {
+        out.push(" -")
+    } else {
+        which = if l.a == 0 then "c" else "packed"
+        out.push(" (Layout {which} {l.start} {l.end})")
+    }
+    out.push(") (Json")
+    j = p.nodes[kid(p, t, 4)]
+    mut i = 0
+    while i < j.count {
+        o = p.nodes[kid(p, j, i)]
+        out.push(" (JOpt{named(src[o.start..o.end], o.start, o.end)}")
+        json_value(src, p, kid(p, o, 0), out)
+        out.push(")")
+        i += 1
+    }
+    out.push("))")
+}
+
+fn json_value(src: str, p: Parser, id: int, out: mut [str]) {
+    v = p.nodes[id]
+    match v.kind {
+        Missing => {
+            out.push(" -")
+            return
+        }
+        JWord => out.push(" (Word")
+        JNames => out.push(" (Names")
+        JRenames => out.push(" (Renames")
+        _ => out.push(" (Rules")
+    }
+    mut i = 0
+    while i < v.count {
+        k = p.nodes[kid(p, v, i)]
+        name = named(src[k.start..k.end], k.start, k.end)
+        match k.kind {
+            JRename => out.push(" (Rename{name} {q(plain_text(p, k.a))})")
+            JRule => out.push(" (Rule{name}{named(src[k.a..k.b], k.a, k.b)})")
+            _ => out.push(name)
+        }
+        i += 1
+    }
+    out.push(")")
+}
+
+# A plain string leaf as ` ("text" start end)`.
+fn plain(p: Parser, id: int) -> str {
+    n = p.nodes[id]
+    named(plain_text(p, n.a), n.start, n.end)
+}
+
+fn extern_block(src: str, p: Parser, id: int, out: mut [str]) {
+    b = p.nodes[id]
+    out.push("(Extern {b.start} {b.end}{plain(p, kid(p, b, 0))} (Links")
+    links = p.nodes[kid(p, b, 1)]
+    mut i = 0
+    while i < links.count {
+        out.push(plain(p, kid(p, links, i)))
+        i += 1
+    }
+    out.push(") (Handles")
+    hs = p.nodes[kid(p, b, 2)]
+    i = 0
+    while i < hs.count {
+        h = p.nodes[kid(p, hs, i)]
+        out.push(" (Handle {h.start} {h.end}{own_name(src, h)}")
+        r = p.nodes[kid(p, h, 0)]
+        if r.kind == HPtr {
+            out.push(" (Ptr{named(src[r.start..r.end], r.start, r.end)})")
+        } else {
+            out.push(" (IntRepr ")
+            dump(src, p, kid(p, r, 0), out)
+            out.push(")")
+        }
+        out.push("{nmd(src, p, kid(p, h, 1))})")
+        i += 1
+    }
+    out.push(") (Consts")
+    cs = p.nodes[kid(p, b, 3)]
+    i = 0
+    while i < cs.count {
+        c = p.nodes[kid(p, cs, i)]
+        out.push(" (Const {c.start} {c.end}{own_name(src, c)}")
+        opt(src, p, kid(p, c, 0), out)
+        out.push(")")
+        i += 1
+    }
+    out.push(") (EFns")
+    fs = p.nodes[kid(p, b, 4)]
+    i = 0
+    while i < fs.count {
+        f = p.nodes[kid(p, fs, i)]
+        out.push(" (EFn {f.start} {f.end}{own_name(src, f)}")
+        mut j = 0
+        while j < f.count - 1 {
+            e = p.nodes[kid(p, f, j)]
+            mode = if e.a == 0 then "in" else if e.a == 1 then "mut" else "out"
+            out.push(" (EParam{named(src[e.start..e.end], e.start, e.end)} {mode}")
+            opt(src, p, kid(p, e, 0), out)
+            out.push(")")
+            j += 1
+        }
+        opt(src, p, kid(p, f, f.count - 1), out)
+        out.push(")")
+        i += 1
+    }
+    out.push("))")
+}
+
+fn test_decl(src: str, p: Parser, id: int, out: mut [str]) {
+    t = p.nodes[id]
+    out.push("(Test {t.start} {t.end}{plain(p, kid(p, t, 0))}")
+    panics = p.nodes[kid(p, t, 1)]
+    if panics.kind == Missing {
+        out.push(" -")
+    } else {
+        out.push(" {q(plain_text(p, panics.a))}")
+    }
+    opt(src, p, kid(p, t, 2), out)
+    out.push(")")
+}
+
+fn view(src: str, p: Parser, id: int, out: mut [str]) {
+    v = p.nodes[id]
+    out.push("(View {v.start} {v.end}{own_name(src, v)}")
+    e = p.nodes[kid(p, v, 0)]
+    if e.kind == Missing {
+        out.push(" -")
+    } else {
+        word = if e.a == 0 then "client" else "server"
+        out.push(" ({word} {e.start} {e.end})")
+    }
+    params_list(src, p, kid(p, v, 1), out)
+    out.push(" ")
+    ui_block(src, p, kid(p, v, 2), out)
+    out.push(")")
+}
+
+fn ui_block(src: str, p: Parser, id: int, out: mut [str]) {
+    b = p.nodes[id]
+    out.push("(UiBlock {b.start} {b.end}")
+    mut i = 0
+    while i < b.count {
+        out.push(" ")
+        ui_item(src, p, kid(p, b, i), out)
+        i += 1
+    }
+    out.push(")")
+}
+
+fn opt_ui(src: str, p: Parser, id: int, out: mut [str]) {
+    if p.nodes[id].kind == Missing {
+        out.push(" -")
+    } else {
+        out.push(" ")
+        ui_block(src, p, id, out)
+    }
+}
+
+fn ui_item(src: str, p: Parser, id: int, out: mut [str]) {
+    n = p.nodes[id]
+    head = "{n.start} {n.end}"
+    match n.kind {
+        State => {
+            out.push("(State {head}{own_name(src, n)}")
+            opt(src, p, kid(p, n, 0), out)
+            opt(src, p, kid(p, n, 1), out)
+        }
+        Derive => {
+            out.push("(Derive {head}{own_name(src, n)}")
+            opt(src, p, kid(p, n, 0), out)
+        }
+        UiNode => {
+            out.push("(UiNode {head}{own_name(src, n)}")
+            args = p.nodes[kid(p, n, 0)]
+            if args.kind == Missing {
+                out.push(" -")
+            } else {
+                out.push(" (Args")
+                mut i = 0
+                while i < args.count {
+                    ui_arg(src, p, kid(p, args, i), out)
+                    i += 1
+                }
+                out.push(")")
+            }
+            opt_ui(src, p, kid(p, n, 1), out)
+        }
+        UiExpr => {
+            out.push("(UiExpr ")
+            dump(src, p, kid(p, n, 0), out)
+        }
+        UiIf => {
+            out.push("(UiIf {head}")
+            opt(src, p, kid(p, n, 0), out)
+            opt_ui(src, p, kid(p, n, 1), out)
+            opt_ui(src, p, kid(p, n, 2), out)
+        }
+        UiFor => {
+            out.push("(UiFor {head}{own_name(src, n)}")
+            opt(src, p, kid(p, n, 0), out)
+            opt(src, p, kid(p, n, 1), out)
+            opt_ui(src, p, kid(p, n, 2), out)
+            opt_ui(src, p, kid(p, n, 3), out)
+        }
+        _ => {
+            out.push("(UiMatch {head}")
+            opt(src, p, kid(p, n, 0), out)
+            mut i = 1
+            while i < n.count {
+                a = p.nodes[kid(p, n, i)]
+                out.push(" (UiArm {a.start} {a.end}")
+                opt(src, p, kid(p, a, 0), out)
+                opt(src, p, kid(p, a, 1), out)
+                opt_ui(src, p, kid(p, a, 2), out)
+                out.push(")")
+                i += 1
+            }
+        }
+    }
+    out.push(")")
+}
+
+fn ui_arg(src: str, p: Parser, id: int, out: mut [str]) {
+    a = p.nodes[id]
+    out.push(" (UiArg {a.start} {a.end}")
+    path = p.nodes[kid(p, a, 0)]
+    if path.kind == Missing {
+        out.push(" -")
+    } else {
+        out.push(" (Path")
+        mut i = 0
+        while i < path.count {
+            out.push(nmd(src, p, kid(p, path, i)))
+            i += 1
+        }
+        out.push(")")
+    }
+    v = p.nodes[kid(p, a, 1)]
+    match v.kind {
+        Handler => {
+            out.push(" (Handler ")
+            dump(src, p, kid(p, v, 0), out)
+            out.push(")")
+        }
+        Bind => out.push(" (Bind{named(src[v.start..v.end], v.start, v.end)})")
+        _ => opt(src, p, kid(p, a, 1), out)
+    }
+    out.push(")")
+}
+
+# A declaration file's tree, as parse_dump.rs prints it.
+fn file_dump(src: str, p: Parser, root: int) -> str {
+    f = p.nodes[root]
+    mut out: [str] = ["(File"]
+    # Imports, then exports, each in source order.
+    mut i = 0
+    while i < f.count {
+        d = p.nodes[kid(p, f, i)]
+        if d.kind == Import {
+            mut parts: [str] = []
+            mut j = 0
+            while j < d.a {
+                s = p.nodes[kid(p, d, j)]
+                parts.push(src[s.start..s.end])
+                j += 1
+            }
+            out.push("\n(Import {d.start} {d.end} {q(parts.join("."))}")
+            if d.value == 0 {
+                out.push(" -")
+            }
+            while j < d.count {
+                out.push(nmd(src, p, kid(p, d, j)))
+                j += 1
+            }
+            out.push(")")
+        }
+        i += 1
+    }
+    i = 0
+    while i < f.count {
+        d = p.nodes[kid(p, f, i)]
+        if d.kind == Export {
+            inner = p.nodes[kid(p, d, 0)]
+            word = if d.a == 0 then "fn" else "type"
+            out.push("\n(Export {d.start} {d.end} {word} {q(src[inner.a..inner.b])})")
+        }
+        i += 1
+    }
+    for k in [Fn, TypeDecl, Extern, Test, View] {
+        i = 0
+        while i < f.count {
+            mut id = kid(p, f, i)
+            if p.nodes[id].kind == Export {
+                id = kid(p, p.nodes[id], 0)
+            }
+            if p.nodes[id].kind == k {
+                out.push("\n")
+                match k {
+                    Fn => func(src, p, id, out)
+                    TypeDecl => type_decl(src, p, id, out)
+                    Extern => extern_block(src, p, id, out)
+                    Test => test_decl(src, p, id, out)
+                    _ => view(src, p, id, out)
+                }
+            }
+            i += 1
+        }
+    }
+    out.push("\n)")
+    out.join("")
 }

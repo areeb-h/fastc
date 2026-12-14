@@ -24,8 +24,7 @@ pub fn analyze(prog: &Program, diags: &mut Vec<Diagnostic>) -> ir::Module {
     let generated = [ir::HANDLER_PREFIX, ir::CLIENT_PREFIX, ir::LOCAL_HANDLER_PREFIX];
     let lowered = |f: &crate::ast::FnDecl| generated.iter().any(|p| f.name.starts_with(p)) || prog.views.iter().any(|v| v.name == f.name && v.span == f.span);
     let taken: BTreeSet<String> = prog.fns.iter().filter(|f| !lowered(f)).map(|f| f.name.clone()).chain(prog.types.iter().map(|t| t.name.clone())).collect();
-    let module = ir::resolve(&prog.views, &taken, diags);
-    module
+    ir::resolve(&prog.views, &taken, diags)
 }
 
 /// Lower views into functions and import std.html for them. Called by the

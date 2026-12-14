@@ -243,8 +243,11 @@ expressions, gives the Rust parser's trees and diagnostics on 11,635
 fragments (gate stage) and parses them faster (about 215 against 300 ms or more for 20
 passes, informal). SH2b adds statements and blocks at the same parity (13,108
 fragments); it led to values from `match` block arms and `truncate`
-([ADR 0075](adr/0075-match-block-values.md), experimental). Declarations
-(SH2c) are not started.
+([ADR 0075](adr/0075-match-block-values.md), experimental). SH2c adds
+declarations, views and the structural budget: every Fastc source parses as a
+whole file with the Rust parser's tree and diagnostics (20,386 fragments, 502
+files), before views are expanded; it led to array membership,
+`x in xs` ([ADR 0090](adr/0090-array-membership.md), experimental).
 
 ## Where we were (2026-12-09)
 

@@ -1,0 +1,7 @@
+T values can't be compared: a type parameter here has no `Eq`
+add the constraint: `[T: Eq]`
+fn(int) -> int values can't be compared
+Card values can't be compared with `==`
+Card is declared `without(Eq)`
+expected int, found str (argument 1 of `.contains()`)
+`.contains()` takes the value to look for
