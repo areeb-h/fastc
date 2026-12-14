@@ -1,0 +1,4 @@
+`xs` is immutable, so `.truncate()` can't change it
+expected int, found str (`.truncate()` takes the count to keep)
+like `xs.truncate(n)`, which keeps the first `n` elements
+`.truncate()` changes its array, so it needs a variable

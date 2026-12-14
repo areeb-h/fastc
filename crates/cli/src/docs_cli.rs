@@ -160,7 +160,11 @@ fn simple_signatures(ty: &Ty) -> String {
                         Ty::Array(_) => "x",
                         _ => return None,
                     };
-                    let param = if matches!(t, Ty::Array(_)) { "items" } else { "value" };
+                    let param = match (*name, &t) {
+                        (_, Ty::Array(_)) => "items",
+                        ("truncate", _) => "count",
+                        _ => "value",
+                    };
                     (format!("{param}: {}", t.name()), arg)
                 }
                 None => (String::new(), ""),

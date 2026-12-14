@@ -1,0 +1,1 @@
+`b` still holds a block when its scope ends, at line 11: it would never be freed

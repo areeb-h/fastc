@@ -264,6 +264,10 @@ impl<'a> Flow<'a> {
                 self.edge(place.local, kept);
                 self.place(place);
             }
+            HExprKind::Truncate(place, n) => {
+                self.value(n, Dest::None);
+                self.place(place);
+            }
             HExprKind::Remove(place, k) => {
                 self.value(k, Dest::None);
                 self.edge(place.local, kept);
@@ -300,6 +304,10 @@ impl<'a> Flow<'a> {
                     match &a.body {
                         HArmBody::Expr(x) => self.value(x, kept),
                         HArmBody::Block(b) => self.block(b),
+                        HArmBody::Valued(b, x) => {
+                            self.block(b);
+                            self.value(x, kept);
+                        }
                     }
                 }
             }

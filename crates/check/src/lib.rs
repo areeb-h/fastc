@@ -404,6 +404,9 @@ struct FnCx {
     /// Function values computed once before the expression being checked,
     /// for the calls through them passed to a function parameter.
     hoisted: Vec<(LocalId, HExpr)>,
+    /// The span of the expression a statement is made of, while it is
+    /// checked: a `match` there is a statement, its values unused.
+    statement_at: Option<Span>,
 }
 
 /// The errors a lambda may fail with: its function type's, or, when its
@@ -659,7 +662,7 @@ impl<'a> Checker<'a> {
     fn function_body(&mut self, f: &ast::FnDecl, index: usize) -> HFn {
         let ret = self.sigs[index].ret.clone();
         let fails = self.sigs[index].errs.is_some();
-        let mut cx = FnCx { locals: Vec::new(), scopes: vec![Vec::new()], index, ret: ret.clone(), loops: 0, lambdas: Vec::new(), lambda_errs: Vec::new(), hoisted: Vec::new() };
+        let mut cx = FnCx { locals: Vec::new(), scopes: vec![Vec::new()], index, ret: ret.clone(), loops: 0, lambdas: Vec::new(), lambda_errs: Vec::new(), hoisted: Vec::new(), statement_at: None };
         let mut params = Vec::new();
         let mut borrowed = Vec::new();
         let mut by_ref = Vec::new();

@@ -739,6 +739,9 @@ pub enum HExprKind {
     /// place's own type.
     Append(Place, Box<HExpr>),
     Pop(Place),
+    /// `xs.truncate(n)`: keeps the first `n` elements (all, when there are
+    /// fewer); a negative `n` panics.
+    Truncate(Place, Box<HExpr>),
     /// `m.remove(k)`: the removed value, a `V?`.
     Remove(Place, Box<HExpr>),
     /// A record value. `fields` are (field index, value) in source order;
@@ -779,7 +782,12 @@ pub struct HArm {
 #[derive(Clone, Debug)]
 pub enum HArmBody {
     Expr(HExpr),
+    /// Statements; the arm gives no value (a statement `match`, or an arm
+    /// that leaves with `return`, `fail`, `break` or `continue`).
     Block(HBlock),
+    /// Statements, then the arm's value, evaluated in the block's scope:
+    /// a block arm of a `match` used as a value (ADR 0074).
+    Valued(HBlock, Box<HExpr>),
 }
 
 /// A pattern, checked against the scrutinee's type.

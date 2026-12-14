@@ -41,17 +41,19 @@ pub fn parse_module(src: &str) -> (Program, ModuleDeclarations, Vec<Diagnostic>)
     (prog, modules, diags)
 }
 
-/// What a fragment parses as: self-hosting parity (ADR 0071, SH2a)
-/// compares parsers on expressions, types and patterns alone.
+/// What a fragment parses as: self-hosting parity (ADR 0071, SH2a and
+/// SH2b) compares parsers on expressions, types, patterns and blocks.
 #[doc(hidden)]
 pub enum Fragment {
     Expr(Expr),
     Type(TypeExpr),
     Pat(Pat),
+    Block(Block),
 }
 
 /// Parses `src` as one expression (`"expr"`), type (`"type"`, a union
-/// allowed) or pattern (`"pat"`), which must be all of it. Not a public
+/// allowed), block (`"block"`) or pattern (`"pat"`), which must be all
+/// of it. Not a public
 /// interface: `crates/syntax/examples/parse_dump.rs` uses it.
 #[doc(hidden)]
 pub fn parse_fragment(src: &str, kind: &str) -> (Option<Fragment>, Vec<Diagnostic>) {
@@ -60,6 +62,7 @@ pub fn parse_fragment(src: &str, kind: &str) -> (Option<Fragment>, Vec<Diagnosti
     let parsed = match kind {
         "expr" => p.expr().map(Fragment::Expr),
         "type" => p.type_or_union().map(Fragment::Type),
+        "block" => p.block().map(Fragment::Block),
         _ => p.pattern().map(Fragment::Pat),
     };
     let parsed = parsed.and_then(|f| {

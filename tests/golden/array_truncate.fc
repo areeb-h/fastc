@@ -1,0 +1,25 @@
+# xs.truncate(n) keeps the first n elements and releases the rest; a
+# negative count panics.
+type Holder(items: [str])
+
+fn main() {
+    mut xs = [1, 2, 3, 4, 5]
+    xs.truncate(2)
+    print(xs)
+    xs.truncate(10)
+    print(xs, xs.count())
+    mut names = ["a", "b{xs[0]}", "c"]
+    shared = names
+    names.truncate(1)
+    print(names, shared)
+    mut h = Holder(["x", "y", "z"])
+    h.items.truncate(h.items.count() - 1)
+    print(h.items)
+    mut grid = [[1, 2], [3, 4, 5]]
+    grid[1].truncate(0)
+    print(grid)
+    xs.truncate(0)
+    print(xs.count())
+    n = -1
+    xs.truncate(n)
+}

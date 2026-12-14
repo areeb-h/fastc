@@ -5,7 +5,7 @@
 
 import io.{read_source}
 import syntax.lexer.{lex}
-import syntax.parser.{parser, expr, type_or_union, pattern, finish}
+import syntax.parser.{parser, expr, type_or_union, pattern, block, finish}
 
 fn parses(kind: str, src: str) -> int {
     mut p = parser(lex(src))
@@ -14,13 +14,15 @@ fn parses(kind: str, src: str) -> int {
         root = expr(src, p) catch _ => -1
     } else if kind == "type" {
         root = type_or_union(src, p) catch _ => -1
+    } else if kind == "block" {
+        root = block(src, p) catch _ => -1
     } else {
         root = pattern(src, p) catch _ => -1
     }
-    if root >= 0 and not p.unsupported {
+    if root >= 0 {
         root = finish(src, p, root) catch _ => -1
     }
-    if root >= 0 and not p.unsupported then 1 else 0
+    if root >= 0 then 1 else 0
 }
 
 fn main() {

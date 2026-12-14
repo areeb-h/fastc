@@ -5,7 +5,7 @@
 
 import io.{read_source}
 import syntax.lexer.{lex, Diag, Lexed}
-import syntax.parser.{parser, expr, type_or_union, pattern, finish, type_name, op_name, Parser, Node, N}
+import syntax.parser.{parser, expr, type_or_union, pattern, block, finish, type_name, op_name, Parser, Node, N}
 
 # Text quoted, with `\ " newline tab return NUL` escaped.
 fn q(s: str) -> str {
@@ -299,6 +299,57 @@ fn branch(src: str, p: Parser, id: int, out: mut [str]) {
             out.push("(TMap {head}")
             rest(src, p, n, 0, out)
         }
+        Block => {
+            out.push("(Block {head}")
+            rest(src, p, n, 0, out)
+        }
+        Let => {
+            word = if n.value == 1.to(u64) then "mut" else "let"
+            out.push("(Let {head}{named(src[n.a..n.b], n.a, n.b)} {word}")
+            rest(src, p, n, 0, out)
+        }
+        Set => {
+            target = p.nodes[kid(p, n, 0)]
+            out.push("(Set {head}{named(src[target.a..target.b], target.start, target.end)}")
+            rest(src, p, n, 1, out)
+        }
+        Assign => {
+            op = if n.value == 0.to(u64) then "=" else op_name(n.value.to(int) - 1)
+            out.push("(Assign {head} {op}")
+            rest(src, p, n, 0, out)
+        }
+        Destructure => {
+            out.push("(Destructure {head}")
+            rest(src, p, n, 0, out)
+        }
+        Do => {
+            out.push("(Do {head}")
+            rest(src, p, n, 0, out)
+        }
+        If => {
+            out.push("(If {head}")
+            rest(src, p, n, 0, out)
+        }
+        IfLet => {
+            out.push("(IfLet {head}{named(src[n.a..n.b], n.a, n.b)}")
+            rest(src, p, n, 0, out)
+        }
+        While => {
+            out.push("(While {head}")
+            rest(src, p, n, 0, out)
+        }
+        For => {
+            out.push("(For {head}")
+            rest(src, p, n, 0, out)
+        }
+        Region => {
+            out.push("(Region {head}{named(src[n.a..n.b], n.a, n.b)}")
+            rest(src, p, n, 0, out)
+        }
+        Assert => {
+            out.push(asserted(src, p, n))
+            return
+        }
         TUnion => {
             out.push("(TUnion {head}")
             rest(src, p, n, 0, out)
@@ -352,6 +403,78 @@ fn branch(src: str, p: Parser, id: int, out: mut [str]) {
     out.push(")")
 }
 
+fn shown(src: str, p: Parser, id: int) -> str {
+    mut out: [str] = []
+    dump(src, p, id, out)
+    out.join("")
+}
+
+# No calls, so no effects: the Rust parser's `pure`, which decides
+# whether `assert` evaluates a side once into a name.
+fn pure(p: Parser, id: int) -> bool {
+    n = p.nodes[id]
+    match n.kind {
+        IntLit | FloatLit | BoolLit | Name | NoneLit | Missing | Lit => true
+        Hole => pure(p, kid(p, n, 0))
+        StrLit | Array | Tuple | Map | Entry | Unary | Field | Binary | Index | Range | Slice => {
+            mut i = 0
+            while i < n.count and pure(p, kid(p, n, i)) {
+                i += 1
+            }
+            i == n.count
+        }
+        _ => false
+    }
+}
+
+# A side of a compared `assert` as the Rust parser leaves it: itself, or
+# a name bound to it beforehand.
+fn once(src: str, p: Parser, id: int, name: str, sets: mut [str]) -> str {
+    if pure(p, id) {
+        return shown(src, p, id)
+    }
+    n = p.nodes[id]
+    sets.push("(Set {n.start} {n.end}{named(name, n.start, n.end)} {shown(src, p, id)})")
+    "(Name {n.start} {n.end} {q(name)})"
+}
+
+# `assert cond, message` as the Rust parser rewrites it:
+# `if cond {} else { panic(report) }`, the report naming both sides of a
+# comparison, each evaluated once. The tree here keeps `assert` as
+# written; this prints the rewriting so the two parsers compare.
+fn asserted(src: str, p: Parser, n: Node) -> str {
+    head = "{n.start} {n.end}"
+    c = p.nodes[kid(p, n, 0)]
+    message = kid(p, n, 1)
+    mut parts: [str] = []
+    if p.nodes[message].kind != Missing {
+        parts.push(" (Hole {shown(src, p, message)} -)")
+        parts.push(" (Lit {q("\n  ")})")
+    }
+    parts.push(" (Lit {q("assert {src[c.start..c.end]}")})")
+    mut sets: [str] = []
+    mut cond = ""
+    op = c.value.to(int)
+    if c.kind == Binary and op >= 6 and op <= 11 {
+        left = once(src, p, kid(p, c, 0), "_assert_left", sets)
+        right = once(src, p, kid(p, c, 1), "_assert_right", sets)
+        parts.push(" (Lit {q("\n  left:  ")})")
+        parts.push(" (Hole {left} -)")
+        parts.push(" (Lit {q("\n  right: ")})")
+        parts.push(" (Hole {right} -)")
+        cond = "(Binary {c.start} {c.end} {op_name(op)} {left} {right})"
+    } else {
+        cond = shown(src, p, kid(p, n, 0))
+    }
+    report = "(Str {head}{parts.join("")})"
+    call = "(Call {head}{named("panic", n.start, n.start + 6)} (Arg - false {report}))"
+    check = "(If {head} {cond} (Block {head}) (Block {head} (Do {head} {call})))"
+    if sets.count() == 0 {
+        return check
+    }
+    "(If {head} (Bool {head} true) (Block {head} {sets.join(" ")} {check}) -)"
+}
+
 # Diagnostics ordered by start; equal starts keep their order.
 fn sorted(diags: [Diag]) -> [Diag] {
     mut out: [Diag] = []
@@ -377,15 +500,13 @@ fn fragment(index: int, kind: str, src: str) {
         root = expr(src, p) catch _ => -1
     } else if kind == "type" {
         root = type_or_union(src, p) catch _ => -1
+    } else if kind == "block" {
+        root = block(src, p) catch _ => -1
     } else {
         root = pattern(src, p) catch _ => -1
     }
-    if root >= 0 and not p.unsupported {
+    if root >= 0 {
         root = finish(src, p, root) catch _ => -1
-    }
-    if p.unsupported {
-        print("UNSUPPORTED")
-        return
     }
     if root < 0 {
         print("ERR")

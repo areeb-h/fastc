@@ -2,8 +2,8 @@
 
 - **Status:** Proposed 2026-12-14. The prerequisite it found, `mut`
   parameters, is accepted and implemented as ADR 0072. SH2a (types,
-  patterns, expressions) is implemented and at parity (section 7);
-  SH2b and SH2c are not started.
+  patterns, expressions) and SH2b (statements and blocks) are
+  implemented and at parity (sections 7 and 8); SH2c is not started.
 - **Date:** 2026-12-14
 - **Builds on:** ADR 0070 (self-hosting slices and what accepts one; SH1,
   the lexer), ADR 0072 (`mut` parameters), ADR 0067 (the ownership facts
@@ -87,7 +87,8 @@ is copied per call or per node.
 Until SH2c, a file using a construct not yet ported is reported as
 *unsupported* by the Fastc side and counted, not compared; the gate fails
 on any difference among supported files. SH2 is done when no file is
-unsupported.
+unsupported. (Sections 7 and 8 compare fragments instead of files, so
+nothing is reported unsupported since SH2b.)
 
 ### 5. What "better than Rust" means here
 
@@ -120,8 +121,8 @@ malformed ones. Both parsers print each fragment's tree as an
 S-expression with spans, then its diagnostics
 (`crates/syntax/examples/parse_dump.rs`, `compiler/parse_dump.fc`); the
 hidden `fastc_syntax::parse_fragment` is the Rust entry point. A `match`
-with a block arm needs statements (SH2b): both sides print
-`UNSUPPORTED` and skip its diagnostics.
+with a block arm needed statements (SH2b): until section 8 both sides
+printed `UNSUPPORTED` and skipped its diagnostics.
 
 `scripts/self-host-parser.sh` runs the comparison as the gate's
 "Self-hosted parser" stage. On 2026-12-14: 11,635 fragments, 90
@@ -169,6 +170,59 @@ blocks (O6) could free a fragment's arrays at once, but each array would
 still be allocated and freed; malloc, free and realloc together take
 about a third of the instructions. Reusing one arena across fragments
 is the next measurement.
+
+### 8. SH2b, implemented (2026-12-14)
+
+`compiler/syntax/parser.fc` now ports `block`, `stmt` and their helpers:
+`let` with `mut` and a type, assignment and the ten compound operators,
+`set`, tuple and record unpacking, `if` and `else if` chains, `if let`,
+`while`, `for`, `region`, `return`, `fail`, `break`, `continue`, `assert`,
+the one-line `do` bodies, and the recovery that skips to the next line
+after an error. Every message, help line and budget is the Rust one. A
+`match` arm and a `catch` handler written as a block are parsed, so
+no fragment is unsupported any more.
+
+The fragment harness gains a `block` kind: `parse_dump --harvest` now
+also extracts every function and test body, and
+`tests/self-host/parser/statements.frag` adds 65 hand-written cases (each
+statement error and recovery path, the nesting budget reached inside
+statements, `assert` forms, block arms). The Rust parser turns `assert`
+into an `if` that panics; the Fastc tree keeps an `Assert` node, and
+`compiler/parse_dump.fc` prints the Rust form from it, so the trees are
+compared as Rust builds them. On 2026-12-14 the gate stage compared
+13,108 fragments (979 blocks), 175 diagnostics, identical output.
+
+Two mutations were checked by hand and reverted: dropping `let mut`'s
+flag fails the harvest, and not restoring the nesting depth when a
+statement fails fails `statements.frag` (its last case was added for
+that: before it, the mutant passed). Rust's `nested` restores the depth
+even on an error; Fastc has no `defer`, so `block` saves the depth and
+the stack height before each statement and restores both when it fails.
+That is the one pattern the port writes by hand.
+
+Two gaps found on the way were fixed in the compiler, for every program,
+not worked around in the port (ADR 0074):
+
+- **A `match` block arm could not give a value**, so `parse_dump.fc`'s
+  `pure` needed a chain of `if`s. A block arm of a `match` used as a
+  value now gives its last line.
+- **Arrays had no `truncate`**: dropping the nodes a failed statement
+  pushed meant rebuilding the stack. `xs.truncate(n)` keeps the first
+  `n` elements in place.
+
+Measured as in section 7 on the larger harvest (12,933 fragments, bodies
+included), best of 5, informal, on a loaded 4-core machine:
+
+| | Rust | Fastc |
+|---|---|---|
+| lex and parse, 20 passes | 793 ms | 406 ms |
+| allocations | 8,104,844 (resizes included) | 3,958,156, plus 779,396 resizes |
+| peak live heap | 1.5 MB | 3.5 MB |
+| lex, parse and dump, process included | 55 ms | 82 ms |
+
+Parsing alone stays about twice as fast with fewer allocations; peak heap
+and the dump (built piece by piece in strings) remain behind Rust, as in
+section 7.
 
 ## Not decided here
 

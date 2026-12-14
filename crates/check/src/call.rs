@@ -171,7 +171,7 @@ impl Checker<'_> {
                 }
             }
         }
-        if matches!(name, "push" | "pop" | "append") && Self::is_place(recv) {
+        if matches!(name, "push" | "pop" | "append" | "truncate") && Self::is_place(recv) {
             if let Some(result) = self.push_pop(cx, recv, name, args, span) {
                 return result;
             }
@@ -234,7 +234,7 @@ impl Checker<'_> {
         if name == "copy" && ufcs.is_none() {
             return self.copy_method(cx, r, args, span);
         }
-        if let (Ty::Array(_), "push" | "pop" | "append") | (Ty::Str, "push") | (Ty::Map(..), "remove") = (&rty, name) {
+        if let (Ty::Array(_), "push" | "pop" | "append" | "truncate") | (Ty::Str, "push") | (Ty::Map(..), "remove") = (&rty, name) {
             let what = match rty {
                 Ty::Str => "string",
                 Ty::Map(..) => "map",
@@ -349,7 +349,8 @@ impl Checker<'_> {
 }
 
 impl Checker<'_> {
-    /// `place.push(v)` / `place.pop()` on an array place. None when the place
+    /// `place.push(v)`, `place.pop()`, `place.append(xs)` and
+    /// `place.truncate(n)` on an array place. None when the place
     /// isn't an array, so the call falls through to methods and UFCS.
     fn push_pop(&mut self, cx: &mut FnCx, recv: &Expr, name: &str, args: &[Expr], span: Span) -> Option<(HExprKind, Ty)> {
         let err = (HExprKind::Int(0), Ty::Error);
@@ -372,6 +373,15 @@ impl Checker<'_> {
             let v = self.expr(cx, &args[0], Some(&ty));
             let v = self.fit(v, &ty, args[0].span, || "`.append()` takes an array of the same type".into());
             return Some((HExprKind::Append(place, Box::new(v)), Ty::Unit));
+        }
+        if name == "truncate" {
+            if args.len() != 1 {
+                self.err(span, "`.truncate()` takes the count to keep", "like `xs.truncate(n)`, which keeps the first `n` elements");
+                return Some(err);
+            }
+            let n = self.expr(cx, &args[0], Some(&Ty::Int));
+            let n = self.fit(n, &Ty::Int, args[0].span, || "`.truncate()` takes the count to keep".into());
+            return Some((HExprKind::Truncate(place, Box::new(n)), Ty::Unit));
         }
         if name == "push" {
             if args.len() != 1 {
@@ -428,10 +438,10 @@ pub fn methods_of(t: &Ty) -> Vec<&'static str> {
 
 fn receiver_methods(t: &Ty) -> Vec<&'static str> {
     match t {
-        Ty::Array(e) if **e == Ty::Int || **e == Ty::Float => vec!["all", "any", "append", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "repeat", "sort_by", "sum", "take"],
-        Ty::Array(e) if **e == Ty::Fixed(Fixed::Byte) => vec!["all", "any", "append", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "repeat", "sort_by", "take", "to_str"],
-        Ty::Array(e) if **e == Ty::Str => vec!["all", "any", "append", "count", "enumerate", "filter", "find", "join", "map", "pop", "push", "reduce", "repeat", "sort_by", "take"],
-        Ty::Array(_) => vec!["all", "any", "append", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "repeat", "sort_by", "take"],
+        Ty::Array(e) if **e == Ty::Int || **e == Ty::Float => vec!["all", "any", "append", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "repeat", "sort_by", "sum", "take", "truncate"],
+        Ty::Array(e) if **e == Ty::Fixed(Fixed::Byte) => vec!["all", "any", "append", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "repeat", "sort_by", "take", "to_str", "truncate"],
+        Ty::Array(e) if **e == Ty::Str => vec!["all", "any", "append", "count", "enumerate", "filter", "find", "join", "map", "pop", "push", "reduce", "repeat", "sort_by", "take", "truncate"],
+        Ty::Array(_) => vec!["all", "any", "append", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "repeat", "sort_by", "take", "truncate"],
         Ty::Map(..) => vec!["contains", "count", "get", "keys", "pairs", "remove", "values"],
         Ty::Block(_) => vec!["count", "enumerate"],
         Ty::Str => text::text_methods(t).to_vec(),
@@ -474,6 +484,7 @@ pub fn mutation_signature(ty: &Ty, name: &str) -> Option<(Option<Ty>, Ty)> {
         (Ty::Array(elem), "push") => Some((Some((**elem).clone()), Ty::Unit)),
         (Ty::Array(_), "append") => Some((Some(ty.clone()), Ty::Unit)),
         (Ty::Array(elem), "pop") => Some((None, (**elem).clone())),
+        (Ty::Array(_), "truncate") => Some((Some(Ty::Int), Ty::Unit)),
         (Ty::Str, "push") => Some((Some(Ty::Str), Ty::Unit)),
         _ => None,
     }

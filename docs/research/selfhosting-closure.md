@@ -36,7 +36,8 @@ P1: full lexer/parser: exact token spans, interpolation, numeric overflow,
 diagnostic order and recovery. Bound recursion, token and diagnostic work.
 Lexer: exact parity checked by the gate (ADR 0070 SH1, 2026-12-14). Parser:
 types, patterns and expressions at exact parity on harvested fragments, also
-gated (ADR 0071 SH2a, 2026-12-14); statements and declarations not started.
+gated (ADR 0071 SH2a, 2026-12-14), then statements and blocks (SH2b);
+declarations not started.
 P1: semantic analysis/emitter: exact types, errors, source locations,
 ownership and generated behavior; independent oracle.
 P2: concurrency/incremental: explicit bounded tasks, cancellation,

@@ -21,7 +21,7 @@ Bindings are inferred; use mut for reassignment. Comments start with #.
 Functions use fn, types use type, blocks use braces.
 Strings use double quotes. Arrays use [T], maps use {K: V}.
 Strings and arrays slice by offset (experimental): `xs[a..b]`, `xs[a..]`, `xs[..b]`; bounds are never negative literals,
-and out of range panics. A slice is a value; one of 64 bytes or more shares its source and keeps all of it alive. `out.append(xs)` adds an array to a `mut` array; `push` adds one element.
+and out of range panics. A slice is a value; one of 64 bytes or more shares its source and keeps all of it alive. `out.append(xs)` adds an array to a `mut` array; `push` adds one element; `xs.truncate(n)` keeps the first `n` (experimental, ADR 0074; a negative `n` panics).
 Use named or positional record constructors. Do not mix them.
 Use catch for fallback from failed lookup.
 Use it or explicit lambda parameters in collection pipelines.
@@ -83,6 +83,21 @@ hi, ada true
     and may list some fields. The two don't mix.
 - A `match` arm is `pattern => value` or `pattern => { statements }`, one
   arm per line. An assignment needs the block: `Nl => { seen = true }`.
+  In a `match` used as a value, a block arm gives its last line or
+  leaves with `return`, `fail`, `break` or `continue` (experimental,
+  ADR 0074, `fastc examples match-values`); a `match` on a line of its
+  own ignores its arms' values. A block arm ending in a statement gives
+  no value, so binding that `match` is refused. A valued `match`:
+
+  ```
+  label = match s {
+      Circle(r) => {
+          d = r * 2
+          "across {d}"
+      }
+      Dot => "dot"
+  }
+  ```
   Names unpacked from a tuple take their types from the value:
   `(a, b) = pair()`, never `(a, b): (int, str) = …`.
 

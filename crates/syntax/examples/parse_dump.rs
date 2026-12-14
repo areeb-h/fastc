@@ -1,18 +1,19 @@
-//! Self-hosting reference dump for the parser (ADR 0071, SH2a). Not a
-//! public command.
+//! Self-hosting reference dump for the parser (ADR 0071, SH2a and SH2b).
+//! Not a public command.
 //!
-//! `parse_dump --harvest FILE…` prints every expression, type and pattern
-//! the Rust parser finds in the files, as fragments: a line `%% kind`
-//! (`expr`, `type` or `pat`), then the fragment's source text. Fragments
-//! whose text holds a line starting with `%% ` are left out.
+//! `parse_dump --harvest FILE…` prints every function and test body,
+//! expression, type and pattern the Rust parser finds in the files, as
+//! fragments: a line `%% kind` (`block`, `expr`, `type` or `pat`), then
+//! the fragment's source text. Fragments whose text holds a line starting
+//! with `%% ` are left out.
 //!
 //! `parse_dump FILE` parses each fragment of FILE on its own and prints,
 //! per fragment, `%% index kind`, one line with the tree as an
-//! S-expression (`ERR` when parsing failed, `UNSUPPORTED` for a `match`
-//! arm that is a block, which SH2a doesn't port yet), then one line per
+//! S-expression (`ERR` when parsing failed), then one line per
 //! diagnostic, `(diag start end "message" "help")`, sorted by start.
 //! `compiler/parse_dump.fc` prints the same for the parser written in
-//! Fastc; `scripts/self-host-parser.sh` compares the two.
+//! Fastc; `scripts/self-host-parser.sh` compares the two. `assert` is
+//! printed as the Rust parser rewrites it (an `if` that panics).
 //!
 //! A node is `(Kind start end fields… children…)`. Text is quoted, with
 //! `\ " newline tab return NUL` escaped as `\\ \" \n \t \r \0`. A float is
@@ -42,7 +43,6 @@ fn q(s: &str) -> String {
 struct Dump<'a> {
     src: &'a str,
     out: String,
-    unsupported: bool,
 }
 
 impl Dump<'_> {
@@ -244,7 +244,7 @@ impl Dump<'_> {
                     self.out.push(' ');
                     match &a.body {
                         ArmBody::Expr(x) => self.expr(x),
-                        ArmBody::Block(_) => { self.unsupported = true; self.out.push_str("(Block)"); }
+                        ArmBody::Block(b) => self.block(b),
                     }
                     self.out.push(')');
                 }
@@ -259,7 +259,7 @@ impl Dump<'_> {
                 self.out.push(' ');
                 match handler.as_ref() {
                     Handler::Value(x) => self.expr(x),
-                    Handler::Jump(stmt) => self.jump(stmt),
+                    Handler::Jump(stmt) => self.stmt(stmt),
                 }
             }
             ExprKind::Error => self.open("Error", s),
@@ -267,14 +267,73 @@ impl Dump<'_> {
         self.close();
     }
 
-    /// The statements a `catch` may jump with.
-    fn jump(&mut self, st: &Stmt) {
+    fn block(&mut self, b: &Block) {
+        self.open("Block", b.span);
+        for st in &b.stmts { self.out.push(' '); self.stmt(st); }
+        self.close();
+    }
+
+    fn stmt(&mut self, st: &Stmt) {
+        let s = st.span;
         match &st.kind {
-            StmtKind::Return(x) => { self.open("Return", st.span); self.opt_expr(x.as_ref()); }
-            StmtKind::Fail(x) => { self.open("Fail", st.span); self.out.push(' '); self.expr(x); }
-            StmtKind::Break => self.open("Break", st.span),
-            StmtKind::Continue => self.open("Continue", st.span),
-            _ => { self.unsupported = true; self.open("Stmt", st.span); }
+            StmtKind::Let { name, name_span, mutable, ty, value } => {
+                self.open("Let", s);
+                self.name(name, *name_span);
+                self.word(if *mutable { "mut" } else { "let" });
+                self.out.push(' ');
+                match ty { Some(t) => self.ty(t), None => self.out.push('-') }
+                self.out.push(' ');
+                self.expr(value);
+            }
+            StmtKind::Set { name, name_span, value } => { self.open("Set", s); self.name(name, *name_span); self.out.push(' '); self.expr(value); }
+            StmtKind::Assign { target, op, value } => {
+                self.open("Assign", s);
+                match op { Some(op) => self.word(&format!("{op:?}")), None => self.word("=") }
+                self.out.push(' ');
+                self.expr(target);
+                self.out.push(' ');
+                self.expr(value);
+            }
+            StmtKind::Destructure { pat, value } => { self.open("Destructure", s); self.out.push(' '); self.pat(pat); self.out.push(' '); self.expr(value); }
+            StmtKind::Expr(x) => { self.open("Do", s); self.out.push(' '); self.expr(x); }
+            StmtKind::If { cond, then, els } => {
+                self.open("If", s);
+                self.out.push(' ');
+                self.expr(cond);
+                self.out.push(' ');
+                self.block(then);
+                self.out.push(' ');
+                match els.as_deref() {
+                    Some(Else::If(x)) => self.stmt(x),
+                    Some(Else::Block(b)) => self.block(b),
+                    None => self.out.push('-'),
+                }
+            }
+            StmtKind::IfLet { name, name_span, value, then, els } => {
+                self.open("IfLet", s);
+                self.name(name, *name_span);
+                self.out.push(' ');
+                self.expr(value);
+                self.out.push(' ');
+                self.block(then);
+                self.out.push(' ');
+                match els { Some(b) => self.block(b), None => self.out.push('-') }
+            }
+            StmtKind::While { cond, body } => { self.open("While", s); self.out.push(' '); self.expr(cond); self.out.push(' '); self.block(body); }
+            StmtKind::For { pat, iter, body } => {
+                self.open("For", s);
+                self.out.push(' ');
+                self.pat(pat);
+                self.out.push(' ');
+                self.expr(iter);
+                self.out.push(' ');
+                self.block(body);
+            }
+            StmtKind::Region { name, name_span, body } => { self.open("Region", s); self.name(name, *name_span); self.out.push(' '); self.block(body); }
+            StmtKind::Return(x) => { self.open("Return", s); self.opt_expr(x.as_ref()); }
+            StmtKind::Fail(x) => { self.open("Fail", s); self.out.push(' '); self.expr(x); }
+            StmtKind::Break => self.open("Break", s),
+            StmtKind::Continue => self.open("Continue", s),
         }
         self.close();
     }
@@ -358,7 +417,7 @@ impl Harvest<'_> {
             if let Some(t) = &f.ret { self.ty(t); }
             if let Some(fails) = &f.fails { for t in &fails.errs { self.ty(t); } }
             match &f.body {
-                FnBody::Block(b) => self.block(b),
+                FnBody::Block(b) => { self.put("block", b.span); self.block(b) }
                 FnBody::Expr(e) => self.expr(e),
                 FnBody::Builtin(_) => {}
             }
@@ -373,7 +432,7 @@ impl Harvest<'_> {
                 },
             }
         }
-        for t in &p.tests { self.block(&t.body); }
+        for t in &p.tests { self.put("block", t.body.span); self.block(&t.body); }
     }
 }
 
@@ -449,17 +508,13 @@ fn main() {
     for (i, (kind, text)) in fragments(&file).into_iter().enumerate() {
         out.push_str(&format!("%% {i} {kind}\n"));
         let (parsed, diags) = parse_fragment(text, kind);
-        let mut d = Dump { src: text, out: String::new(), unsupported: false };
+        let mut d = Dump { src: text, out: String::new() };
         match &parsed {
             None => d.out.push_str("ERR"),
             Some(Fragment::Expr(e)) => d.expr(e),
             Some(Fragment::Type(t)) => d.ty(t),
             Some(Fragment::Pat(p)) => d.pat(p),
-        }
-        if d.unsupported {
-            // A block arm: SH2b's work; its diagnostics are not compared yet.
-            out.push_str("UNSUPPORTED\n");
-            continue;
+            Some(Fragment::Block(b)) => d.block(b),
         }
         out.push_str(&d.out);
         out.push('\n');

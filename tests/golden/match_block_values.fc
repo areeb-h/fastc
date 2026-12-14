@@ -1,0 +1,116 @@
+# ADR 0074: a `{ block }` arm of a `match` used as a value gives its last
+# line, computed in the block's scope; an arm may leave instead. A
+# `match` written as a statement still ignores its arms' values.
+import std.memory
+
+type Shape = Circle(r: int) | Rect(w: int, h: int) | Dot
+
+fn describe(s: Shape) -> str = match s {
+    Circle(r) => {
+        d = r * 2
+        "circle, across {d}"
+    }
+    Rect(w, h) => {
+        mut parts = ["rect"]
+        parts.push("{w}x{h}")
+        parts.join(" ")
+    }
+    Dot => "dot"
+}
+
+type Err = NoEven | Other
+
+fn first_even(xs: [int]) -> int fails Err {
+    for x in xs {
+        n = match x % 2 {
+            0 => {
+                found = x
+                found
+            }
+            _ => {
+                continue
+            }
+        }
+        return n
+    }
+    fail NoEven
+}
+
+fn classify(x: int) -> str {
+    label = match x {
+        0 => "zero"
+        n if n < 0 => {
+            neg = -n
+            "minus {neg}"
+        }
+        _ => {
+            if x > 100 {
+                return "big"
+            }
+            "small"
+        }
+    }
+    "{label}!"
+}
+
+fn nested(x: int) -> int = match x {
+    0 => 0
+    _ => {
+        inner = match x % 3 {
+            0 => {
+                t = x * 10
+                t
+            }
+            _ => x
+        }
+        inner + 1
+    }
+}
+
+# A block made in an arm is used and freed before the arm's value.
+fn made(n: int) -> int = match n {
+    0 => 0
+    _ => {
+        mut b = memory.alloc(i32, n)
+        b[0] = 7
+        v = b[0].to(int) + b.count()
+        memory.free(b)
+        v
+    }
+}
+
+fn main() {
+    print(made(0), made(3))
+    print(describe(Circle(3)), describe(Rect(2, 5)), describe(Dot))
+    print(first_even([1, 3, 8, 5]) catch -1)
+    print(first_even([1]) catch -1)
+    print(classify(0), classify(-4), classify(7), classify(500))
+    print(nested(0), nested(3), nested(4))
+    names = [1, 2, 3].map(x => match x {
+        1 => {
+            s = "one"
+            s
+        }
+        _ => "{x}"
+    })
+    print(names)
+    mut m: {str: int} = {}
+    m[match 1 {
+        1 => {
+            k = "key"
+            k
+        }
+        _ => "other"
+    }] = 5
+    print(m)
+    # A statement match: values unused, as before.
+    match 2 {
+        1 => {
+            print("one")
+        }
+        _ => {
+            print("not one")
+            7
+        }
+    }
+}

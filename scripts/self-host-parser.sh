@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Self-hosting slice SH2a (ADR 0071): the expression, type and pattern
-# parser written in Fastc (compiler/syntax/parser.fc) must produce exactly
-# the trees, spans and diagnostics of the Rust parser
-# (crates/syntax/src/parser.rs) for every expression, type and pattern in
-# the repository's Fastc sources and every case in tests/self-host/parser.
+# Self-hosting slices SH2a and SH2b (ADR 0071): the parser written in
+# Fastc (compiler/syntax/parser.fc) must produce exactly the trees, spans
+# and diagnostics of the Rust parser (crates/syntax/src/parser.rs) for
+# every function and test body, expression, type and pattern in the
+# repository's Fastc sources and every case in tests/self-host/parser.
 #
 # usage: bash scripts/self-host-parser.sh [--timing]
 set -euo pipefail
@@ -26,8 +26,9 @@ target/release/fastc build compiler/parse_dump.fc -o "$fastc_parser"
 fastc_bench=$out/parse_bench_fc
 target/release/fastc build compiler/parse_bench.fc -o "$fastc_bench"
 
-# Every expression, type and pattern of every Fastc source the Rust parser
-# accepts, as fragments, then the hand-written edge and malformed cases.
+# Every body, expression, type and pattern of every Fastc source the Rust
+# parser accepts, as fragments, then the hand-written edge and malformed
+# cases.
 mapfile -d '' files < <(find . -name '*.fc' -not -path './target/*' -not -path './.git/*' -print0 | sort -z)
 "$rust_parser" --harvest "${files[@]}" > "$out/harvest.frag"
 mapfile -d '' cases < <(find tests/self-host/parser -name '*.frag' -print0 | sort -z)
@@ -51,7 +52,7 @@ for f in "$out/harvest.frag" "${cases[@]}"; do
     n=$(grep -c '^%% ' "$out/$key.rust" || true)
     compared=$((compared + n))
 done
-unsupported=$(cat "$out"/*.rust | grep -c '^UNSUPPORTED$' || true)
+blocks=$(cat "$out"/*.rust | grep -c '^(Block ' || true)
 diags=$(cat "$out"/*.rust | grep -c '^(diag ' || true)
 
 if (( timing )); then
@@ -75,5 +76,5 @@ if (( failed )); then
     printf 'self-hosted parser: %d of %d fragment files differ\n' "$failed" "$((${#cases[@]} + 1))"
     exit 1
 fi
-printf 'self-hosted parser: %d fragments (%d diagnostics, %d block-arm matches left to SH2b), identical trees and diagnostics\n' \
-    "$compared" "$diags" "$unsupported"
+printf 'self-hosted parser: %d fragments (%d blocks, %d diagnostics), identical trees and diagnostics\n' \
+    "$compared" "$blocks" "$diags"

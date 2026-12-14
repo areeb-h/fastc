@@ -172,7 +172,10 @@ experimental), which closed the argument and file gaps it found. SH2, the parser
 the parser state one `mut` parameter. SH2a, its types, patterns and
 expressions, gives the Rust parser's trees and diagnostics on 11,635
 fragments (gate stage) and parses them faster (about 215 against 300 ms or more for 20
-passes, informal); statements and declarations (SH2b, SH2c) are not started.
+passes, informal). SH2b adds statements and blocks at the same parity (13,108
+fragments); it led to values from `match` block arms and `truncate`
+([ADR 0074](adr/0074-match-block-values.md), experimental). Declarations
+(SH2c) are not started.
 
 ## Where we were (2026-12-09)
 

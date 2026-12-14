@@ -2,8 +2,8 @@
 #
 # A port of crates/syntax/src/parser.rs and parser/*.rs that must give the
 # same tree and the same diagnostics: scripts/self-host-parser.sh compares
-# the two. SH2a ports expressions, types and patterns; a `match` arm that
-# is a block needs statements (SH2b) and stops the parse as unsupported.
+# the two. SH2a ported expressions, types and patterns, SH2b statements
+# and blocks; declarations (SH2c) are not ported yet.
 #
 # The tree is a flat arena (ADR 0071, section 1): every node is one
 # `Node` in `Parser.nodes`, its children `kids[first..first + count]`.
@@ -75,6 +75,18 @@ export type N = IntLit
     | PField
     | POr
     | PTuple
+    | Block
+    | Let
+    | Set
+    | Assign
+    | Destructure
+    | Do
+    | If
+    | IfLet
+    | While
+    | For
+    | Region
+    | Assert
 
 # One node: its kind, its span, its children, and two integers and a
 # value whose meaning depends on the kind (a name's span, a literal, an
@@ -90,12 +102,11 @@ export type Parser(
     diags: [Diag],
     nodes: [Node],
     kids: [int],
-    stack: [int],
-    unsupported: bool
+    stack: [int]
 )
 
 # A parser over a lexer's output.
-export fn parser(lexed: Lexed) -> Parser = Parser(lexed.tokens, lexed.pieces, 0, 0, 0, [], [], [], [], false)
+export fn parser(lexed: Lexed) -> Parser = Parser(lexed.tokens, lexed.pieces, 0, 0, 0, [], [], [], [])
 
 # ------------------------------------------------------------- tokens
 
@@ -301,9 +312,7 @@ fn node(p: mut Parser, kind: N, start: int, end: int, n: int, a: int, b: int, va
         p.kids.push(p.stack[i])
         i += 1
     }
-    while p.stack.count() > base {
-        p.stack.pop()
-    }
+    p.stack.truncate(base)
     p.nodes.push(Node(kind, start, end, first, n, a, b, value))
     p.nodes.count() - 1
 }
@@ -713,37 +722,12 @@ export fn expr(src: str, p: mut Parser) -> int fails Stop {
     }
     k = kind(p)
     if k == KwReturn or k == KwFail or k == KwBreak or k == KwContinue {
-        push(p, jump(src, p)?)
+        push(p, stmt(src, p)?)
     } else {
         push(p, expr_bp(src, p, 0)?)
     }
     p.depth -= 1
     node(p, Catch, ns(p, e), max(ne(p, e), prev_end(p)), 3, 0, 0, 0.to(u64))
-}
-
-# `return`, `fail`, `break` or `continue`: what a `catch` may jump with.
-fn jump(src: str, p: mut Parser) -> int fails Stop {
-    t = bump(p)
-    start = p.toks[t].start
-    k = p.toks[t].kind
-    if k == KwBreak or k == KwContinue {
-        return leaf(p, if k == KwBreak then Break else Continue, start, prev_end(p), 0, 0, 0.to(u64))
-    }
-    next = kind(p)
-    ends = next == Newline or next == RBrace or next == KwElse or next == Eof
-    if k == KwFail {
-        if ends {
-            return error(p, start, p.toks[t].end, "`fail` needs an error value", "write `fail ErrorType(...)`")?
-        }
-        push(p, expr(src, p)?)
-        return node(p, Fail, start, prev_end(p), 1, 0, 0, 0.to(u64))
-    }
-    if ends {
-        push(p, missing(p))
-    } else {
-        push(p, expr(src, p)?)
-    }
-    node(p, Return, start, prev_end(p), 1, 0, 0, 0.to(u64))
 }
 
 fn expr_bp(src: str, p: mut Parser, min_bp: int) -> int fails Stop {
@@ -1260,12 +1244,369 @@ fn arm(src: str, p: mut Parser) -> int fails Stop {
     }
     bump(p)
     if kind(p) == LBrace {
-        # A block arm needs statements: SH2b.
-        p.unsupported = true
-        fail Halt
+        push(p, block(src, p)?)
+    } else {
+        push(p, expr(src, p)?)
+    }
+    node(p, Arm, start, prev_end(p), 3, 0, 0, 0.to(u64))
+}
+
+# ---------------------------------------------------------- statements
+
+# `{ statements }`. A statement that fails is skipped to the next line,
+# as in Rust: the diagnostic stays, the block goes on.
+export fn block(src: str, p: mut Parser) -> int fails Stop {
+    enter(p)?
+    open = expect(src, p, LBrace, "to start a block")?
+    mut n = 0
+    while true {
+        skip_newlines(p)
+        if kind(p) == RBrace or kind(p) == Eof {
+            break
+        }
+        depth = p.depth
+        height = p.stack.count()
+        s = stmt(src, p) catch _ => -1
+        if s < 0 {
+            # Undo what the failed statement left: its nesting and the
+            # children it had pushed.
+            p.depth = depth
+            p.stack.truncate(height)
+            synchronize(p)
+            continue
+        }
+        push(p, s)
+        n += 1
+        k = kind(p)
+        if k == Newline {
+            bump(p)
+        } else if k != RBrace and k != Eof {
+            found = describe(src, p, p.pos)
+            report(p, cur_start(p), cur_end(p), "expected a new line after the statement, found {found}", "put each statement on its own line")
+            synchronize(p)
+        }
+    }
+    close = expect(src, p, RBrace, "to close the block")?
+    p.depth -= 1
+    node(p, Block, p.toks[open].start, p.toks[close].end, n, 0, 0, 0.to(u64))
+}
+
+# Skips to the start of the next statement after an error: past the end
+# of the line, or to the `}` closing the block.
+fn synchronize(p: mut Parser) {
+    mut depth = 0
+    while kind(p) != Eof {
+        k = kind(p)
+        if k == Newline and depth <= 0 {
+            bump(p)
+            return
+        }
+        if k == LBrace {
+            depth += 1
+        } else if k == RBrace {
+            if depth <= 0 {
+                return
+            }
+            depth -= 1
+        }
+        bump(p)
+    }
+}
+
+# A loop's body: a block, or `do` and one statement (`do` is a word,
+# not a keyword, so names called `do` stay valid).
+fn loop_body(src: str, p: mut Parser) -> int fails Stop {
+    if is_word(src, p, "do") {
+        bump(p)
+        return inline_body(src, p)?
+    }
+    block(src, p)?
+}
+
+# One statement as a block.
+fn inline_body(src: str, p: mut Parser) -> int fails Stop {
+    skip_newlines(p)
+    enter(p)?
+    s = stmt(src, p)?
+    p.depth -= 1
+    push(p, s)
+    node(p, Block, ns(p, s), ne(p, s), 1, 0, 0, 0.to(u64))
+}
+
+# A node spanning from `start..end` to the token before the current one.
+fn upto(p: mut Parser, kind: N, start: int, end: int, n: int, a: int, b: int, value: u64) -> int {
+    t = p.toks[prev(p)]
+    node(p, kind, min(start, t.start), max(end, t.end), n, a, b, value)
+}
+
+# The operator of `+=` and the others, `-1` for `=`, `-2` for none.
+fn assign_op(k: K) -> int {
+    match k {
+        Eq => -1
+        PlusEq => 0
+        MinusEq => 1
+        StarEq => 2
+        SlashEq => 3
+        AmpEq => 14
+        BarEq => 15
+        CaretEq => 16
+        ShlEq => 17
+        ShrEq => 18
+        _ => -2
+    }
+}
+
+export fn stmt(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    end = cur_end(p)
+    k = kind(p)
+    if k == KwMut {
+        bump(p)
+        name = ident(src, p, "a variable name")?
+        if eat(p, Colon) {
+            push(p, type_expr(src, p)?)
+        } else {
+            push(p, missing(p))
+        }
+        expect(src, p, Eq, "after the variable name")?
+        push(p, expr(src, p)?)
+        return upto(p, Let, start, end, 2, p.toks[name].start, p.toks[name].end, 1.to(u64))
+    }
+    if k == Ident {
+        w = text(src, p, p.pos)
+        if (w == "let" or w == "var" or w == "const") and kind_at(p, 1) == Ident {
+            return error(p, start, end, "`{w}` is not a keyword in fastc", "write `x = 1` for a binding, `mut x = 1` for a mutable one")?
+        }
+        if kind_at(p, 1) == Colon {
+            name = bump(p)
+            bump(p)
+            push(p, type_expr(src, p)?)
+            expect(src, p, Eq, "after the type")?
+            push(p, expr(src, p)?)
+            return upto(p, Let, start, end, 2, p.toks[name].start, p.toks[name].end, 0.to(u64))
+        }
+        if w == "region" and kind_at(p, 1) == Ident and kind_at(p, 2) == LBrace {
+            bump(p)
+            name = ident(src, p, "the region's name")?
+            push(p, block(src, p)?)
+            return upto(p, Region, start, end, 1, p.toks[name].start, p.toks[name].end, 0.to(u64))
+        }
+    }
+    if k == KwIf {
+        return if_stmt(src, p)?
+    }
+    if k == KwAssert {
+        bump(p)
+        push(p, expr(src, p)?)
+        if eat(p, Comma) {
+            push(p, expr(src, p)?)
+        } else {
+            push(p, missing(p))
+        }
+        return upto(p, Assert, start, end, 2, 0, 0, 0.to(u64))
+    }
+    if k == KwWhile {
+        bump(p)
+        push(p, expr(src, p)?)
+        push(p, loop_body(src, p)?)
+        return upto(p, While, start, end, 2, 0, 0, 0.to(u64))
+    }
+    if k == KwFor {
+        bump(p)
+        push(p, pattern(src, p)?)
+        if not eat(p, KwIn) {
+            return error(p, cur_start(p), cur_end(p), "expected `in` after the loop variable", "write `for x in xs {{ … }}` or `for i in 0..n {{ … }}`")?
+        }
+        push(p, expr(src, p)?)
+        push(p, loop_body(src, p)?)
+        return upto(p, For, start, end, 3, 0, 0, 0.to(u64))
+    }
+    if k == KwFail or k == KwReturn {
+        bump(p)
+        next = kind(p)
+        if next == Newline or next == RBrace or next == KwElse or next == Eof {
+            if k == KwFail {
+                return error(p, start, end, "`fail` needs an error value", "write `fail ErrorType(...)`")?
+            }
+            push(p, missing(p))
+        } else {
+            push(p, expr(src, p)?)
+        }
+        return upto(p, if k == KwFail then Fail else Return, start, end, 1, 0, 0, 0.to(u64))
+    }
+    if k == KwBreak or k == KwContinue {
+        bump(p)
+        return upto(p, if k == KwBreak then Break else Continue, start, end, 0, 0, 0, 0.to(u64))
+    }
+    if k == KwFn {
+        return error(p, start, end, "functions can only be declared at the top level", "move this `fn` outside the function body")?
+    }
+    e = expr(src, p)?
+    op = assign_op(kind(p))
+    target = p.nodes[e]
+    if op == -2 and target.kind == Tuple and kind(p) == Colon {
+        return error(p, min(target.start, cur_start(p)), max(target.end, cur_end(p)), "names unpacked from a tuple can't be given types", "write `(a, b) = …`: each name takes its type from the value")?
+    }
+    push(p, e)
+    if op == -2 {
+        return upto(p, Do, start, end, 1, 0, 0, 0.to(u64))
+    }
+    t = bump(p)
+    v = expr(src, p)?
+    if target.kind == Tuple and op == -1 {
+        if not unpackable(p, e) {
+            return error(p, target.start, target.end, "can't unpack into this", "the left side lists names, `_` or tuples of them: `(a, (b, _)) = …`")?
+        }
+        p.stack.pop()
+        push(p, unpack(src, p, e))
+        push(p, v)
+        return upto(p, Destructure, start, end, 2, 0, 0, 0.to(u64))
+    }
+    push(p, v)
+    if target.kind == Name and op == -1 {
+        return upto(p, Set, start, end, 2, 0, 0, 0.to(u64))
+    }
+    if target.kind == Name or target.kind == Index or target.kind == Field {
+        return upto(p, Assign, start, end, 2, 0, 0, (op + 1).to(u64))
+    }
+    error(p, p.toks[t].start, p.toks[t].end, "can't assign to this", "the left side of `=` must be a variable, `xs[i]` or `p.field`")?
+}
+
+# Whether the left of `(a, b) = value` lists only names and tuples.
+fn unpackable(p: Parser, id: int) -> bool {
+    n = p.nodes[id]
+    if n.kind == Name {
+        return true
+    }
+    if n.kind != Tuple {
+        return false
+    }
+    mut i = 0
+    while i < n.count {
+        if not unpackable(p, p.kids[n.first + i]) {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+# That left side as the pattern it stands for: `_`, names and tuples.
+fn unpack(src: str, p: mut Parser, id: int) -> int {
+    n = p.nodes[id]
+    if n.kind == Name {
+        if src[n.a..n.b] == "_" {
+            return leaf(p, PWild, n.start, n.end, 0, 0, 0.to(u64))
+        }
+        return leaf(p, PBind, n.start, n.end, n.a, n.b, 0.to(u64))
+    }
+    mut i = 0
+    while i < n.count {
+        part = unpack(src, p, p.kids[n.first + i])
+        push(p, part)
+        i += 1
+    }
+    node(p, PTuple, n.start, n.end, n.count, 0, 0, 0.to(u64))
+}
+
+fn if_stmt(src: str, p: mut Parser) -> int fails Stop {
+    enter(p)?
+    s = if_inner(src, p)?
+    p.depth -= 1
+    s
+}
+
+# One statement as a block, for `if c then s`.
+fn wrap(p: mut Parser, s: int) -> int {
+    push(p, s)
+    node(p, Block, ns(p, s), ne(p, s), 1, 0, 0, 0.to(u64))
+}
+
+fn if_inner(src: str, p: mut Parser) -> int fails Stop {
+    t = bump(p)
+    start = p.toks[t].start
+    end = p.toks[t].end
+    if is_word(src, p, "let") and kind_at(p, 1) == Ident {
+        bump(p)
+        name = ident(src, p, "a name")?
+        expect(src, p, Eq, "after the name in `if let`")?
+        push(p, expr(src, p)?)
+        if eat(p, KwThen) {
+            push(p, inline_body(src, p)?)
+        } else {
+            push(p, block(src, p)?)
+        }
+        saved = p.pos
+        skip_newlines(p)
+        if eat(p, KwElse) {
+            skip_newlines(p)
+            if kind(p) == LBrace {
+                push(p, block(src, p)?)
+            } else {
+                push(p, inline_body(src, p)?)
+            }
+        } else {
+            p.pos = saved
+            push(p, missing(p))
+        }
+        return upto(p, IfLet, start, end, 3, p.toks[name].start, p.toks[name].end, 0.to(u64))
     }
     push(p, expr(src, p)?)
-    node(p, Arm, start, prev_end(p), 3, 0, 0, 0.to(u64))
+    if eat(p, KwThen) {
+        skip_newlines(p)
+        enter(p)?
+        a = stmt(src, p)?
+        p.depth -= 1
+        saved = p.pos
+        skip_newlines(p)
+        if eat(p, KwElse) {
+            skip_newlines(p)
+            if kind(p) == LBrace {
+                push(p, wrap(p, a))
+                els = block(src, p)?
+                push(p, els)
+                return node(p, If, min(start, ns(p, els)), max(end, ne(p, els)), 3, 0, 0, 0.to(u64))
+            }
+            enter(p)?
+            b = stmt(src, p)?
+            p.depth -= 1
+            na = p.nodes[a]
+            nb = p.nodes[b]
+            s = min(start, nb.start)
+            e = max(end, nb.end)
+            if na.kind == Do and nb.kind == Do {
+                # `if c then x else y` on its own line is the expression.
+                push(p, p.kids[na.first])
+                push(p, p.kids[nb.first])
+                push(p, node(p, IfElse, s, e, 3, 0, 0, 0.to(u64)))
+                return node(p, Do, s, e, 1, 0, 0, 0.to(u64))
+            }
+            push(p, wrap(p, a))
+            push(p, wrap(p, b))
+            return node(p, If, s, e, 3, 0, 0, 0.to(u64))
+        }
+        p.pos = saved
+        push(p, wrap(p, a))
+        push(p, missing(p))
+        return node(p, If, min(start, ns(p, a)), max(end, ne(p, a)), 3, 0, 0, 0.to(u64))
+    }
+    push(p, block(src, p)?)
+    saved = p.pos
+    skip_newlines(p)
+    if eat(p, KwElse) {
+        skip_newlines(p)
+        if kind(p) == KwIf {
+            push(p, if_stmt(src, p)?)
+        } else if kind(p) == LBrace {
+            push(p, block(src, p)?)
+        } else {
+            push(p, inline_body(src, p)?)
+        }
+    } else {
+        p.pos = saved
+        push(p, missing(p))
+    }
+    upto(p, If, start, end, 3, 0, 0, 0.to(u64))
 }
 
 # A fragment must be all of its source (ADR 0071's parity harness, as

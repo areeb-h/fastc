@@ -224,6 +224,8 @@ Maps, as [ADR 0013](docs/adr/0013-map-operations.md) lists them:
   bytes or more shares its source's elements instead of copying them, and
   keeps that source alive. `out.append(xs)` adds every element of `xs` to
   a `mut` array, in place (experimental, [ADR 0049](docs/adr/0049-array-slices.md)).
+  `xs.truncate(n)` keeps its first `n` elements, in place (experimental,
+  [ADR 0074](docs/adr/0074-match-block-values.md)).
 
 ```
 mut counts: {str: int} = {}

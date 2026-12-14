@@ -23,6 +23,7 @@ fn embedded_examples_execute() {
         ("mut-parameters", "2 [7, 9] 1\n"),
         ("region", "17 [\"a\", \"b\", \"c\"]\n"),
         ("blocks", "511068\n4096\n"),
+        ("match-values", "word HI, number 42\n"),
         ("validation", "42\n-1\n"),
         ("tests", "1250\n"),
         ("request-line", "GET /health\n"),

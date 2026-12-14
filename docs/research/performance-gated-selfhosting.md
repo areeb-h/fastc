@@ -15,7 +15,8 @@ by source-line quota. Existing compiler remains authoritative during research.
    Parser, first third (2026-12-14): ADR 0071's SH2a parses types, patterns
    and expressions with the Rust parser's exact trees and diagnostics on
    11,635 fragments, faster and with fewer allocations but a higher peak heap
-   (informal, ADR 0071 section 7).
+   (informal, ADR 0071 section 7). Statements and blocks (SH2b) followed at
+   the same parity, 13,108 fragments (ADR 0071 section 8).
 2. Route pattern parsing and overlap (new candidate in research/selfhost-routes).
 3. Pure graph traversal, symbol lookup and diagnostic projection.
 4. Full lexer/parser and type analysis only after prerequisite language features.

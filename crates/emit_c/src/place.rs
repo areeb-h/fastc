@@ -237,6 +237,14 @@ impl Gen<'_> {
         ty
     }
 
+    pub(crate) fn place_truncate(&mut self, place: &Place, n: &HExpr) -> V {
+        let idx = self.place_indices(place);
+        let v = self.expr(n);
+        let (lv, _) = self.place_walk(place, &idx);
+        self.line(format!("fc_arr_truncate(&({lv}), {}, FC_LOC);", v.c));
+        V::plain("/* nothing */")
+    }
+
     pub(crate) fn place_pop(&mut self, place: &Place, ty: &Ty) -> V {
         let idx = self.place_indices(place);
         let (lv, _) = self.place_walk(place, &idx);

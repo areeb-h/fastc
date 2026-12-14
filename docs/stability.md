@@ -79,6 +79,8 @@ requirements, none of which the entry has been audited against yet.
 | `literal_types` | Experimental | Preview checklist (ADR 0062) |
 | `borrow_parameters` | Experimental | Preview checklist (ADR 0067 O2b) |
 | `mut_parameters` | Experimental | Preview checklist (ADR 0072) |
+| `match_block_values` | Experimental | Preview checklist (ADR 0074) |
+| `array_truncate` | Experimental | Preview checklist (ADR 0074) |
 | `regions` | Experimental | Preview checklist (ADR 0067 O5) |
 | `owned_blocks` | Experimental | Preview checklist (ADR 0067 O6) |
 | `std_builtin_declarations` | Experimental | Preview checklist (ADR 0062) |

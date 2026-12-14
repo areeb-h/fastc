@@ -520,6 +520,8 @@ void   fc_arr_append_false(FcArr **slot, i64 start, i64 end, bool inclusive);
     else { T fc_t_ = (v); fc_arr_push((slot), &fc_t_); } \
 } while (0)
 void   fc_arr_pop(FcArr **slot, void *out, const char *f, int l);
+/* Keeps the first n elements, releasing the rest; panics when n < 0. */
+void   fc_arr_truncate(FcArr **slot, i64 n, const char *f, int l);
 bool   fc_arr_eq(const FcArr *a, const FcArr *b);
 FcArr *fc_arr_take(const FcArr *a, i64 n, const char *f, int l); /* the first n, or all if fewer */
 /* a[lo..hi] (ADR 0049): a view sharing a's elements from 64 bytes, a copy

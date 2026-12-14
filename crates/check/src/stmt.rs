@@ -70,7 +70,12 @@ impl Checker<'_> {
                 HStmtKind::Let { local: id, value: v }
             }
             StmtKind::Assign { target, op, value } => return self.assign(cx, target, *op, value, line),
-            StmtKind::Expr(e) => HStmtKind::Expr(self.expr(cx, e, None)),
+            StmtKind::Expr(e) => {
+                let outer = cx.statement_at.replace(e.span);
+                let v = self.expr(cx, e, None);
+                cx.statement_at = outer;
+                HStmtKind::Expr(v)
+            }
             StmtKind::If { cond, then, els } => {
                 let c = self.cond(cx, cond);
                 let t = self.block(cx, then);
@@ -137,6 +142,12 @@ impl Checker<'_> {
     /// The type a new binding gets from its value, or an error.
     pub(crate) fn bindable(&mut self, v: &HExpr, span: Span) -> Option<Ty> {
         match &v.ty {
+            // A `match` whose block arm ends without a value (ADR 0074).
+            Ty::Unit if matches!(&v.kind, HExprKind::Match { arms, .. } if arms.iter().any(|a| matches!(a.body, HArmBody::Block(_)))) => {
+                self.err(span, "this `match` gives no value, so it can't be bound to a name",
+                    "a `{ … }` arm gives its last line: end each with the value it gives, or leave with `return`, `fail`, `break` or `continue`");
+                None
+            }
             Ty::Unit => {
                 self.err(span, "this returns nothing, so it can't be bound to a name", "call it on its own line");
                 None
