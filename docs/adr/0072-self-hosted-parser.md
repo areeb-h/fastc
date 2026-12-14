@@ -241,11 +241,13 @@ constants, functions and their `mut` and `out` parameters, header and
 library names), tests, `builtin`, `import` (module paths, checked as
 `module_path.rs` checks them) and `export`, and views: `client` and
 `server`, state, derived values, nodes with properties, handlers and
-bindings, and UI `if`, `for … key … empty` and `match`.
+bindings, and UI `if`, `for … key … empty` and `match`. A view child
+`if c then a else b` is an expression, as main's Rust parser made it
+while SH2c was written; the port followed in the same batch.
 
 The fragment harness gains a `file` kind. `parse_dump --harvest` now
 emits each Fastc source as a whole file first, diagnostics or not, and
-`tests/self-host/parser/files.frag` adds 41 hand-written files (each
+`tests/self-host/parser/files.frag` adds 42 hand-written files (each
 declaration error and recovery path, every clause, views, and the
 structural budget). The trees are compared **as parsed**: the Rust
 `program()` then expands views into functions (`ui::expand`) and fills
@@ -268,8 +270,8 @@ four rather than keeping them: asserts nested in loops, asserts with
 named sides and messages, and one where the budget runs out inside a
 typed binding after a type's fields.
 
-On 2026-12-14 the gate stage compared 20,386 fragments (502 whole
-files, 1,369 blocks), 866 diagnostics, identical output. Mutations
+On 2026-12-14 the gate stage compared 20,835 fragments (508 whole
+files, 1,392 blocks), 876 diagnostics, identical output. Mutations
 checked by hand and reverted, each failing the comparison: the depth
 budget off by one; the node budget off by one, the type of a binding
 walked after its value, and types not walked (each caught only once the

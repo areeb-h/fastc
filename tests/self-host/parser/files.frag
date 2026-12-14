@@ -352,3 +352,10 @@ fn f() {
 %% file
 type M(a: int, b: int) json(rename: [a: "x", b: check])
 type N(a: int, b: int) json(validate: [a: check, b])
+%% file
+view V(n: int) {
+    if n > 1 then "many" else "one"
+    if n > 2 then p { "x" }
+    if n then
+    p { "after" }
+}

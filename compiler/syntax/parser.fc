@@ -3347,11 +3347,17 @@ fn ui_arg(src: str, p: mut Parser) -> int fails Stop {
 }
 
 fn ui_if(src: str, p: mut Parser) -> int fails Stop {
+    at_if = p.pos
     start = cur_start(p)
     bump(p)
     push(p, expr(src, p)?)
     if kind(p) == KwThen {
-        return error(p, cur_start(p), cur_end(p), "a UI `if` takes a block", "write `if cond {{ … }}`")?
+        # `if c then a else b`: an ordinary conditional expression whose
+        # value is the child.
+        p.stack.pop()
+        p.pos = at_if
+        push(p, expr(src, p)?)
+        return node(p, UiExpr, 0, 0, 1, 0, 0, 0)
     }
     push(p, ui_block(src, p)?)
     saved = p.pos

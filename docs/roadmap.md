@@ -245,7 +245,7 @@ passes, informal). SH2b adds statements and blocks at the same parity (13,108
 fragments); it led to values from `match` block arms and `truncate`
 ([ADR 0075](adr/0075-match-block-values.md), experimental). SH2c adds
 declarations, views and the structural budget: every Fastc source parses as a
-whole file with the Rust parser's tree and diagnostics (20,386 fragments, 502
+whole file with the Rust parser's tree and diagnostics (20,835 fragments, 502
 files), before views are expanded; it led to array membership,
 `x in xs` ([ADR 0090](adr/0090-array-membership.md), experimental).
 
