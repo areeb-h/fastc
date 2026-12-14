@@ -737,7 +737,12 @@ export fn rename(db: Db, id: int, title: str) fails SqlError | ApiError {
 - **DB0 measures** SQLite's amalgamation built with `-Os` and the `OMIT`
   options in the compiler.
 - **The bound:** under 1.0 MB more installed and under 0.4 MB more
-  download (today 6.93 MB and 2.83 MB).
+  download (v0.2.4: 6.96 MB and 2.84 MB).
+- **Measured in DB0** ([db0-size.md](../native-data/db0-size.md)):
+  +0.708 MB installed and +0.389 MB download, within the bound, with
+  `SQLITE_OMIT_UTF16`, `_COMPLETE`, `_GET_TABLE`, `_TRACE`, `_WAL` and
+  `SQLITE_UNTESTABLE` added to the section 7 options; none changes the
+  SQL accepted. Without them the download was 4,880 bytes over.
 - **If it's exceeded,** a version-matched separate checker component is
   designed in its own ADR.
 - **Using the system's SQLite in the compiler is rejected,** because the

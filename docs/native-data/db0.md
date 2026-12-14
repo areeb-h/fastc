@@ -124,7 +124,14 @@ case above.
 
 ## 4. Baselines
 
-Measured in [db0-size.md](db0-size.md) (sizes) and in the worker-scaling
+**Size:** within the bound, +0.708 MB installed and +0.389 MB download,
+with the trimmed `-Os` configuration DB3 builds
+([db0-size.md](db0-size.md)). Linking the same amalgamation into an
+application adds 0.726 MB, so vendoring it (open question 4) costs about
+as much as the compiler's copy; it stays a project choice, not the
+default. The heap limit needs `SQLITE_CONFIG_MEMSTATUS` turned on.
+
+**Throughput:** measured in the worker-scaling
 investigation recorded in ADR 0048 and ADR 0045 (requests per second and
 server CPU per request for the SQLite list endpoint at 1, 4 and 8
 workers, with method). DB1 and DB7 report against those figures.

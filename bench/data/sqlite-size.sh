@@ -13,7 +13,8 @@
 #
 # Usage: bash bench/data/sqlite-size.sh [work dir]
 # Env: REV (git revision to measure, default HEAD), DEADLINE (progress
-# handler deadline in seconds, default 10), SKIP_COMPILER=1 (parts 2-3 only).
+# handler deadline in seconds, default 10), SKIP_COMPILER=1 (parts 2-3 only),
+# ONLY="baseline Os+colmeta+trim" (only those compiler variants).
 # Needs: cargo, cc, ar, strip, tar, gzip, curl, sha256sum, musl-gcc.
 # Fetches libsqlite3-sys from crates.io (checked against a fixed sha256).
 set -euo pipefail
@@ -54,6 +55,11 @@ log "cpus: $(nproc)"
 common="-DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_OMIT_SHARED_CACHE -DSQLITE_OMIT_DEPRECATED -DSQLITE_THREADSAFE=0 -DSQLITE_DEFAULT_MEMSTATUS=0"
 sections="-fPIC -ffunction-sections -fdata-sections"
 colmeta="-DSQLITE_ENABLE_COLUMN_METADATA"
+# Parts the closed-off schema database never uses, none of which changes
+# the SQL SQLite accepts: the UTF-16 API, sqlite3_complete,
+# sqlite3_get_table, tracing, WAL (the schema database is in memory) and
+# test-only hooks.
+trim="-DSQLITE_OMIT_UTF16 -DSQLITE_OMIT_COMPLETE -DSQLITE_OMIT_GET_TABLE -DSQLITE_OMIT_TRACE -DSQLITE_OMIT_WAL -DSQLITE_UNTESTABLE"
 log "common SQLite flags: $common $sections"
 log ""
 
@@ -62,6 +68,7 @@ log ""
 variants=(
     "baseline|"
     "Os+colmeta|-Os $common $colmeta $sections"
+    "Os+colmeta+trim|-Os $common $colmeta $trim $sections"
     "Os|-Os $common $sections"
     "O2+colmeta|-O2 $common $colmeta $sections"
     "O2|-O2 $common $sections"
@@ -101,7 +108,11 @@ compiler() { # label flags
     rm -rf "$tree/target"
 }
 if [[ "${SKIP_COMPILER:-0}" != 1 ]]; then
-    for v in "${variants[@]}"; do compiler "${v%%|*}" "${v#*|}"; done
+    for v in "${variants[@]}"; do
+        # ONLY="label label": build just those variants.
+        if [[ -n "${ONLY:-}" && " $ONLY " != *" ${v%%|*} "* ]]; then continue; fi
+        compiler "${v%%|*}" "${v#*|}"
+    done
     log ""
 fi
 

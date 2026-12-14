@@ -16,6 +16,26 @@
 ADR 0083 bound: under 1.0 MB more installed and under 0.4 MB more
 download, with the amalgamation built `-Os` with the `OMIT` options.
 
+**Within the bound, with the trimmed configuration** (second run, same
+machine, its own baseline of 6,900,488 B stripped and 2,808,937 B
+archived):
+
+| Variant | Installed delta | Installed | Download delta | Download |
+| --- | --- | --- | --- | --- |
+| `-Os` + column metadata + trim (**the configuration DB3 builds**) | +708,472 B (0.708 MB) | **pass** | +389,331 B (0.389 MB) | **pass**, 10,669 B to spare |
+| `-Os` + column metadata, second run | +735,136 B | pass | +404,833 B | fail |
+
+"Trim" adds `SQLITE_OMIT_UTF16`, `SQLITE_OMIT_COMPLETE`,
+`SQLITE_OMIT_GET_TABLE`, `SQLITE_OMIT_TRACE`, `SQLITE_OMIT_WAL` and
+`SQLITE_UNTESTABLE`: APIs the closed-off schema database never calls (it
+is in memory, so it has no WAL), none of which changes the SQL SQLite
+accepts, so the checker still parses what applications' SQLite runs. The
+probe gave the same output with and without them. The margin is thin
+(2.7% of the bound): DB3 reports the archive delta in CI, and anything
+that would cross the bound needs the component ADR first.
+
+First run, before trimming:
+
 | Variant | Installed delta | Installed | Download delta | Download |
 | --- | --- | --- | --- | --- |
 | `-Os` + column metadata (the ADR's configuration) | +735,136 B (0.735 MB) | **pass** | +404,880 B (0.405 MB) | **fail**, by 4,880 B (1.2%) |
@@ -23,16 +43,13 @@ download, with the amalgamation built `-Os` with the `OMIT` options.
 | `-O2` + column metadata | +1,029,088 B (1.029 MB) | **fail** | +554,159 B (0.554 MB) | **fail** |
 | `-O2`, no column metadata | +1,024,992 B (1.025 MB) | **fail** | +550,667 B (0.551 MB) | **fail** |
 
-- **Installed size passes** at `-Os` with about 0.27 MB to spare.
-- **Download size fails** at `-Os`, narrowly: 0.405 MB against 0.4 MB
-  (decimal megabytes, as the ADR writes the bound; in binary units the
-  delta is 0.386 MiB). Under the ADR's rule a separate checker component
-  ADR is due, unless the bound or the archive format is revisited. One
-  data point for that decision, not a recommendation: the same binaries
-  packed with `xz -9` grow by 349,140 B (0.349 MB) and the whole archive is
-  smaller than today's `.tar.gz`; `gzip -9` does not help (+404,837 B).
-  Neither is what `distribution.yml` does today, so neither changes the
-  verdict above.
+- **Installed size passes** at `-Os` with about 0.27 MB to spare
+  (0.29 MB trimmed).
+- **Download size failed** untrimmed, narrowly: 0.405 MB against 0.4 MB
+  (decimal megabytes, as the ADR writes the bound; 0.386 MiB). For
+  information: the same binaries packed with `xz -9` grow by 349,140 B
+  and the whole archive is smaller than today's `.tar.gz`; `gzip -9`
+  does not help (+404,837 B). Neither is what `distribution.yml` does.
 - **Column metadata is nearly free:** `SQLITE_ENABLE_COLUMN_METADATA`
   costs 2,880 B installed and 1,120 B downloaded at `-Os`.
 - **`-O2` instead of `-Os`** costs about 0.29 MB installed and 0.15 MB
@@ -41,7 +58,9 @@ download, with the amalgamation built `-Os` with the `OMIT` options.
   `SQLITE_DEFAULT_MEMSTATUS=0` (as the task's flag list asks) the 256 MiB
   hard heap limit is **not enforced**. The checker must call
   `sqlite3_config(SQLITE_CONFIG_MEMSTATUS, 1)` before SQLite initializes,
-  or drop that compile option. Everything else held (see *Sandbox*).
+  or drop that compile option. DB3 makes the call, which adds no code
+  (memory statistics are compiled in either way; the option only sets
+  their default). Everything else held (see *Sandbox*).
 - **Applications:** linking the same amalgamation statically adds 725,808 B
   (0.726 MB) to a stripped std.sqlite program, and frees it from the system
   library (here 3.45.1, ten minor versions behind the compiler's 3.55.0).
