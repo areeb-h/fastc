@@ -38,7 +38,8 @@
   on an array of arrays) now says to join them first, `.flatten().mount(…)`,
   instead of suggesting `.count()`.
 - An argument whose type is already an error no longer adds "can't tell what
-  `E` is in this call" and "can't tell this lambda's type".
+  `E` is in this call" and "can't tell this lambda's type". For `first([])`
+  the error is now "can't tell the element type of `[]`", at the `[]`.
 - A `match` arm that doesn't parse, such as `_ => fail NotFound(n)`, is one
   error: the arms and declarations after it parse as before, instead of
   "only `fn`, `type`, `view` and `test` declarations are allowed at the top
