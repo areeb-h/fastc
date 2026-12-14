@@ -16,6 +16,10 @@ mod layout;
 const USAGE: &str = "usage: fastc explain resources <file.fc> [--json | --facts]\n       fastc explain layout <file.fc> [Type] [--json]";
 
 pub(crate) fn run(args: &[String]) -> i32 {
+    if matches!(args, [flag] if flag == "--help" || flag == "-h") {
+        println!("{USAGE}");
+        return 0;
+    }
     if args.first().map(String::as_str) == Some("layout") {
         return layout::run(&args[1..]);
     }

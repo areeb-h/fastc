@@ -10,12 +10,20 @@ impl Parser {
         self.expect_sym(Sym::LBrace, "to start the arms of the `match`")?;
         let mut arms = Vec::new();
         let mut comma_reported = false;
+        let mut failed = false;
         loop {
             self.skip_newlines();
             if self.is_sym(Sym::RBrace) || *self.peek() == Tok::Eof {
                 break;
             }
-            arms.push(self.arm()?);
+            // An arm that fails is skipped to the next line, like a
+            // statement: the diagnostic stays, the `match` goes on.
+            let Ok(arm) = self.arm() else {
+                failed = true;
+                self.synchronize();
+                continue;
+            };
+            arms.push(arm);
             match self.peek() {
                 Tok::Newline => {
                     self.bump();
@@ -46,7 +54,7 @@ impl Parser {
             }
         }
         let end = self.expect_sym(Sym::RBrace, "to close the `match`")?;
-        if arms.is_empty() {
+        if arms.is_empty() && !failed {
             return self.error(start.to(end), "this `match` has no arms", "add one per case: `pattern => value`");
         }
         Ok(Expr { kind: ExprKind::Match { scrut: Box::new(scrut), arms }, span: start.to(end) })

@@ -4,7 +4,9 @@
 //!   NAME.out     exact stdout
 //!   NAME.code    expected exit status (default 0)
 //!   NAME.stderr  lines that must appear on stderr (otherwise stderr must be empty)
-//!   NAME.err     compile-error test: `fastc check` must fail and print each line
+//!   NAME.err     compile-error test: `fastc check` must fail and print each line;
+//!                a last line `(no other errors)` also refuses any `error:` it
+//!                doesn't list, such as one following from an earlier one
 //!
 //! Each program runs twice: a debug build (AddressSanitizer + UBSan + leak
 //! tracker, generated C compiled with -Wall -Wextra -Werror) and a release
@@ -186,7 +188,15 @@ fn golden_case(dir: &Path, name: &str) -> Vec<String> {
                 out.status.code()
             ));
         }
-        for line in expected.lines().filter(|l| !l.is_empty()) {
+        const ONLY: &str = "(no other errors)";
+        if expected.lines().any(|l| l == ONLY) {
+            let listed = expected.lines().filter(|l| l.starts_with("error:")).count();
+            let printed = stderr.lines().filter(|l| l.starts_with("error:")).count();
+            if listed != printed {
+                failures.push(format!("{name}: {printed} errors printed, {listed} listed\n--- stderr ---\n{stderr}"));
+            }
+        }
+        for line in expected.lines().filter(|l| !l.is_empty() && *l != ONLY) {
             if !stderr.contains(line) {
                 failures.push(format!(
                     "{name}: stderr is missing `{line}`\n--- stderr ---\n{stderr}"

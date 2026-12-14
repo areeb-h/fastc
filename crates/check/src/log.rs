@@ -134,8 +134,16 @@ impl Checker<'_> {
         for base in through.into_iter().rev() {
             let t = self.expr(cx, base, None).ty;
             if self.missing_bounds(&t, bound::LOG).is_some() {
-                self.err(h.span, format!("`{}` is read out of {}, which isn't written in logs", show_path(h), t.name()),
-                    format!("{}; to log a part of it, name it first, like `id = value.id`", self.missing_help(&t, bound::LOG)));
+                let path = show_path(h);
+                let help = match &h.kind {
+                    // The part itself can be logged: taking it out is the
+                    // named step ADR 0063 asks for, so show it.
+                    ExprKind::Field { name, .. } if self.missing_bounds(&v.ty, bound::LOG).is_none() || v.ty.has_error() => format!(
+                        "{}, so a log line takes nothing out of it by itself: name the part first, `{name} = {path}`, then write `{{{name}}}`",
+                        self.gives_up_why(&t, bound::LOG).unwrap_or_else(|| format!("{} isn't `Log`", t.name()))),
+                    _ => self.missing_help(&v.ty, bound::LOG),
+                };
+                self.err(h.span, format!("`{path}` is read out of {}, which isn't written in logs", t.name()), help);
                 return false;
             }
         }

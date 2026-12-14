@@ -32,7 +32,7 @@ pub fn run(args: &[String]) -> i32 {
             for (name, _) in EXAMPLES { println!("{name}"); }
             0
         }
-        [name] if name == "--help" => {
+        [name] if name == "--help" || name == "-h" => {
             println!("usage: fastc examples [name]");
             0
         }

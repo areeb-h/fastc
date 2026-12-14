@@ -1,0 +1,12 @@
+# The fallback is everything after `catch`, so `.name` reads the
+# fallback's field, not the result's (B1.6).
+type NotFound(id: int)
+type Item(id: int, name: str)
+
+fn find(id: int) -> Item fails NotFound {
+    fail NotFound(id)
+}
+
+fn main() {
+    print(find(9) catch Item(id: 0, name: "none").name)
+}

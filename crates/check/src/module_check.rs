@@ -19,11 +19,17 @@ fn error(module: usize, span: Span, message: impl Into<String>) -> Vec<ModuleDia
 fn type_span(graph: &LoadedGraph, types: &[(usize, &ast::TypeDecl)], module: usize, id: usize, name: &str) -> Span {
     let (home, t) = types[id];
     if home == module { return t.name_span; }
-    graph.modules[module].declarations.imports.iter().find_map(|import| match &import.selection {
+    let m = &graph.modules[module];
+    let named = m.declarations.imports.iter().find_map(|import| match &import.selection {
         fastc_syntax::module_decl::ImportSelection::Names(names) =>
             names.iter().find(|n| n.name == name).map(|n| n.span),
         fastc_syntax::module_decl::ImportSelection::Module => None,
-    }).unwrap_or_default()
+    });
+    // Otherwise the import of the type's module: imports and dependencies
+    // are in the same order. A type reaches a module only through one, so
+    // the start of the file is never used.
+    named.or_else(|| m.dependencies.iter().position(|&d| d == home).map(|i| m.declarations.imports[i].span))
+        .unwrap_or_default()
 }
 
 fn id_module(types: &[(usize, &ast::TypeDecl)], id: usize) -> usize { types[id].0 }

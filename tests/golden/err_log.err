@@ -3,7 +3,7 @@ help: Card is declared `without(Log)`
 error: Wallet isn't written in logs
 help: Wallet holds Card, and Card is declared `without(Log)`
 error: `c.holder` is read out of Card, which isn't written in logs
-help: Card is declared `without(Log)`: use the functions its module exports; to log a part of it, name it first, like `id = value.id`
+help: Card is declared `without(Log)`, so a log line takes nothing out of it by itself: name the part first, `holder = c.holder`, then write `{holder}`
 error: `w.card.holder` is read out of Wallet, which isn't written in logs
 error: UserView isn't written in logs
 help: UserView has field rules (`visible:`), so a log line can't show what its views hide: name a field it doesn't rule first, like `id = value.id`

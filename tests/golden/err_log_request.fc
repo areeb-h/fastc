@@ -1,0 +1,14 @@
+# A trial logged `{r.method}`. Request isn't `Log` (ADR 0063), so a log
+# hole doesn't read through it even for a `str` field; the help names the
+# step to take, with the program's own path (B1.4).
+import std.http.{Request}
+import std.log
+
+fn seen(r: Request) {
+    log.info("got {r.method}")
+    method = r.method
+    log.info("got {method}")
+}
+
+fn main() {
+}

@@ -49,3 +49,60 @@ fn embedded_examples_execute() {
         }
     }
 }
+
+/// What a guide program says it prints: the lines after a bare
+/// "Expected output:", or what that line gives: items in backticks, items
+/// separated by commas before "one per line", or the line itself.
+fn stated_output(after: &str) -> Option<String> {
+    let mut lines = after.lines().skip_while(|l| l.trim().is_empty());
+    let rest = lines.next()?.strip_prefix("Expected output:")?.trim();
+    if rest.is_empty() {
+        let body: Vec<&str> = lines.take_while(|l| !l.trim().is_empty()).collect();
+        return Some(body.iter().map(|l| format!("{l}\n")).collect());
+    }
+    let (rest, listed) = match rest.strip_suffix(", one per line") {
+        Some(items) => (items, true),
+        None => (rest, false),
+    };
+    let items: Vec<&str> = if rest.contains('`') {
+        rest.split('`').skip(1).step_by(2).collect()
+    } else if listed {
+        rest.split(", ").collect()
+    } else {
+        vec![rest]
+    };
+    Some(items.iter().map(|l| format!("{l}\n")).collect())
+}
+
+#[test]
+fn guide_programs_check_and_print_what_they_say() {
+    let guide = include_str!("../../../docs/agent-quickstart.md");
+    let root = std::env::temp_dir().join(format!("fastc-guide-programs-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+    let _cleanup = Cleanup(root.clone());
+    let compiler = env!("CARGO_BIN_EXE_fastc");
+    let (mut checked, mut ran) = (0, 0);
+    for (i, part) in guide.split("```fastc\n").enumerate().skip(1) {
+        let (source, after) = part.split_once("```").unwrap();
+        if !source.contains("fn main(") {
+            continue;
+        }
+        let path = root.join(format!("guide{i}.fc"));
+        fs::write(&path, source).unwrap();
+        let check = Command::new(compiler).arg("check").arg(&path).output().unwrap();
+        assert!(check.status.success(), "guide program {i} doesn't check:\n{source}\n{}", String::from_utf8_lossy(&check.stderr));
+        checked += 1;
+        if let Some(expected) = stated_output(after) {
+            let run = Command::new(compiler).arg("run").arg(&path)
+                .env("FASTC_CACHE", root.join("cache")).output().unwrap();
+            assert!(run.status.success(), "guide program {i}: {run:?}");
+            assert_eq!(String::from_utf8_lossy(&run.stdout), expected, "guide program {i}:\n{source}");
+            ran += 1;
+        }
+    }
+    assert!(checked >= 16 && ran >= 12, "checked {checked}, ran {ran}");
+}

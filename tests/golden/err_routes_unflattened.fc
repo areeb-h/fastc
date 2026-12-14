@@ -1,0 +1,16 @@
+# Route tables are joined with `.flatten()` before `.mount()`: one error,
+# with the fix, and nothing more about the calls using the result (B1.7).
+import std.http.{get, handle, text, problem, Request, Response, Route}
+
+type Db(n: int)
+type Missing(id: int)
+
+fn health(db: Db) -> Response = text(200, "ok")
+
+fn checks() -> [Route[Db, Missing]] = [get("/health", health)]
+
+fn main() {
+    routes = [checks(), checks()].mount("/api")
+    r = Request(method: "GET", path: "/api/health", query: "", headers: [], body: [])
+    print(handle(routes, Db(n: 1), e => problem(404, "no {e.id}"), r).status)
+}

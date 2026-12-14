@@ -138,8 +138,24 @@ impl Checker<'_> {
     pub(crate) fn missing_help(&self, t: &Ty, missing: u8) -> String {
         let Some((id, bits)) = self.gives_up(t, missing) else { return crate::args::bound_help(missing).to_string() };
         let name = &self.type_names[id];
+        let why = self.gives_up_why(t, missing).unwrap_or_default();
+        if self.declared_without(id, bits) == 0 && !self.opaque_here(id) {
+            return if bits & bound::LOG != 0 {
+                format!("{why}, so a log line can't show what its views hide: name a field it doesn't rule first, like `id = value.id`")
+            } else {
+                format!("{why}, so decoding one needs its check: its module adds `json(check: f)`, with `fn f(value: {name}) -> str?` giving the reason a decoded one is refused")
+            };
+        }
+        format!("{why}: use {}", self.instead(id))
+    }
+
+    /// Why `t` lacks `missing`, without what to do instead: "Request is
+    /// declared `without(Data, Log)`", "Wallet holds Card, and Card is …".
+    pub(crate) fn gives_up_why(&self, t: &Ty, missing: u8) -> Option<String> {
+        let (id, bits) = self.gives_up(t, missing)?;
+        let name = &self.type_names[id];
         let holder = if matches!(t, Ty::Record(r) | Ty::Sum(r) if r.id == id) { String::new() } else { format!("{} holds {name}, and ", t.name()) };
-        let declared = self.type_without.get(id).copied().unwrap_or(0) & bits;
+        let declared = self.declared_without(id, bits);
         let why = if declared != 0 {
             format!("{name} is declared `without({})`", bound::names(declared).join(", "))
         } else if self.opaque_here(id) && bits & bound::DATA != 0 {
@@ -147,11 +163,15 @@ impl Checker<'_> {
         } else if self.opaque_here(id) {
             format!("{name} is opaque, so only its own module sees inside it")
         } else if bits & bound::LOG != 0 {
-            return format!("{holder}{name} has field rules (`visible:`), so a log line can't show what its views hide: name a field it doesn't rule first, like `id = value.id`");
+            format!("{name} has field rules (`visible:`)")
         } else {
-            return format!("{holder}{name} is sealed, so decoding one needs its check: its module adds `json(check: f)`, with `fn f(value: {name}) -> str?` giving the reason a decoded one is refused");
+            format!("{name} is sealed")
         };
-        format!("{holder}{why}: use {}", self.instead(id))
+        Some(format!("{holder}{why}"))
+    }
+
+    fn declared_without(&self, id: usize, bits: u8) -> u8 {
+        self.type_without.get(id).copied().unwrap_or(0) & bits
     }
 
     /// Type `id`'s `without(…)`, checked: names of constraints a type can

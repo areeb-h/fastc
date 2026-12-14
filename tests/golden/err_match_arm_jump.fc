@@ -1,0 +1,14 @@
+# An arm that `fail`s is a block; written bare, it is one error, and the
+# arms and declarations after it still parse (B1.6).
+type NotFound(id: int)
+
+fn size(n: int) -> str fails NotFound {
+    match n {
+        0 => "none"
+        _ => fail NotFound(n)
+    }
+}
+
+fn main() {
+    print(size(0) catch "many")
+}

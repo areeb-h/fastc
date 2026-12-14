@@ -31,7 +31,7 @@ pub(super) fn run(args: &[String]) -> i32 {
         Some("wasm") => wasm(&args[1..]),
         Some("classes") => single_output(&args[1..], Output::Classes),
         Some("assets") => assets(&args[1..]),
-        Some("--help") | Some("help") => {
+        Some("--help" | "-h" | "help") => {
             println!("{USAGE}");
             0
         }

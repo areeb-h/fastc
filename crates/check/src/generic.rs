@@ -23,10 +23,21 @@ const COPY_BUDGET: usize = 1_000;
 /// that differ.
 pub(crate) fn unify(pattern: &Ty, ty: &Ty, binding: &mut [Option<Ty>]) -> bool {
     if ty.has_error() {
+        // Already reported: what the pattern's parameters stand for is
+        // unknown, not missing, so nothing more is said about them.
+        for (i, b) in binding.iter_mut().enumerate() {
+            if b.is_none() && mentions(pattern, i) {
+                *b = Some(Ty::Error);
+            }
+        }
         return true;
     }
     match (pattern, ty) {
         (Ty::Param(p), t) => match &binding[p.index] {
+            Some(bound) if bound.has_error() => {
+                binding[p.index] = Some(t.clone());
+                true
+            }
             Some(bound) => bound == t,
             None => {
                 binding[p.index] = Some(t.clone());

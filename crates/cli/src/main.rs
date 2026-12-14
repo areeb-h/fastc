@@ -131,6 +131,10 @@ fn main() {
         exit(2);
     };
     let rest = &args[1..];
+    if let Some(usage) = command_help(cmd, rest) {
+        print!("{usage}");
+        exit(0);
+    }
     // Validate the complete policy before compilation or cache side effects.
     if matches!(cmd.as_str(), "run" | "build" | "run-modules" | "build-modules" | "explain-c" | "explain-modules" | "explain") {
         let _ = emit_options();
@@ -189,6 +193,42 @@ fn main() {
         }
     };
     exit(code);
+}
+
+/// `fastc CMD --help` (or `-h`) as the only argument prints CMD's lines of
+/// the usage list, before the command reads files, stdin or its cache.
+/// Commands with their own longer usage (`agent`, `capabilities`,
+/// `examples`, `explain`, `ui`) print that instead.
+fn command_help(cmd: &str, rest: &[String]) -> Option<String> {
+    let [flag] = rest else { return None };
+    if !matches!(flag.as_str(), "--help" | "-h")
+        || matches!(cmd, "agent" | "capabilities" | "examples" | "explain" | "ui") {
+        return None;
+    }
+    let prefix = format!("  fastc {cmd} ");
+    let lines: Vec<&str> = HELP.lines()
+        .filter(|l| l.starts_with(&prefix) || l.trim_end() == prefix.trim_end())
+        .map(str::trim_start)
+        .collect();
+    if lines.is_empty() { return None; }
+    Some(format!("usage:\n{}\n", lines.iter().map(|l| format!("  {l}")).collect::<Vec<_>>().join("\n")))
+}
+
+#[test]
+fn every_listed_command_has_help() {
+    for line in HELP.lines().filter_map(|l| l.strip_prefix("  fastc ")) {
+        let cmd = line.split_whitespace().next().unwrap();
+        let usage = command_help(cmd, &["--help".into()]);
+        if matches!(cmd, "agent" | "capabilities" | "examples" | "explain" | "ui") {
+            assert!(usage.is_none(), "{cmd}");
+        } else {
+            assert!(usage.unwrap().contains(&format!("fastc {cmd}")), "{cmd}");
+        }
+    }
+    assert!(command_help("check-buffer", &["--help".into()]).unwrap().contains("stdin"));
+    assert!(command_help("explain-c", &["-h".into()]).unwrap().starts_with("usage:\n  fastc explain-c <file>"));
+    assert!(command_help("check", &["app.fc".into()]).is_none());
+    assert!(command_help("run", &["app.fc".into(), "--help".into()]).is_none());
 }
 
 // ---------------------------------------------------------------- commands

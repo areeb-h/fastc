@@ -1,0 +1,3 @@
+error: `r.method` is read out of Request, which isn't written in logs
+help: Request is declared `without(Log)`, so a log line takes nothing out of it by itself: name the part first, `method = r.method`, then write `{method}`
+(no other errors)

@@ -1,0 +1,40 @@
+# A `catch` handler that is a `match` whose every arm leaves, with
+# `continue`, `break` or `return`, also through an `if` (B1.8).
+type Busy(n: int)
+type Gone(what: str)
+
+fn get(n: int) -> int fails Busy | Gone {
+    if n == 1 {
+        fail Busy(n)
+    }
+    if n == 2 {
+        fail Gone("two")
+    }
+    n * 10
+}
+
+fn first_ok(xs: [int]) -> int {
+    for n in xs {
+        v = get(n) catch e => match e {
+            Busy(k) => {
+                print("busy {k}")
+                continue
+            }
+            Gone(w) => {
+                if w == "stop" {
+                    break
+                } else {
+                    print("gone {w}")
+                    continue
+                }
+            }
+        }
+        return v
+    }
+    -1
+}
+
+fn main() {
+    print(first_ok([1, 2, 3]))
+    print(first_ok([1, 2]))
+}

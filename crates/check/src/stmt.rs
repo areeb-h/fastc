@@ -263,6 +263,29 @@ pub(crate) fn block_returns(stmts: &[Stmt]) -> bool {
     }
 }
 
+/// Whether `stmts` leave on every path, so they give no value: with
+/// `return` or `fail` (`block_returns`), or with `break` or `continue`,
+/// also through `if`, `if let` and `match` whose every branch leaves. Not
+/// for a function's end, where `break` and `continue` can't be.
+pub(crate) fn block_leaves(stmts: &[Stmt]) -> bool {
+    match stmts.last().map(|s| &s.kind) {
+        Some(StmtKind::Return(_) | StmtKind::Fail(_) | StmtKind::Break | StmtKind::Continue) => true,
+        Some(StmtKind::Region { body, .. }) => block_leaves(&body.stmts),
+        Some(StmtKind::IfLet { then, els: Some(els), .. }) => block_leaves(&then.stmts) && block_leaves(&els.stmts),
+        Some(StmtKind::Expr(Expr { kind: ExprKind::Match { arms, .. }, .. })) => {
+            arms.iter().all(|a| matches!(&a.body, ast::ArmBody::Block(b) if block_leaves(&b.stmts)))
+        }
+        Some(StmtKind::If { then, els: Some(els), .. }) => {
+            block_leaves(&then.stmts)
+                && match els.as_ref() {
+                    ast::Else::Block(b) => block_leaves(&b.stmts),
+                    ast::Else::If(s) => block_leaves(std::slice::from_ref(s)),
+                }
+        }
+        _ => false,
+    }
+}
+
 /// The help for changing an immutable parameter: copy it, or take the
 /// caller's variable as a `mut` parameter (ADR 0073).
 pub(crate) fn param_help(name: &str, ty: &Ty) -> String {

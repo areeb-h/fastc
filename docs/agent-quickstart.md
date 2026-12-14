@@ -408,7 +408,8 @@ spread from or converted to or from JSON, and prints as `T(…)`. std.secret's `
 `log.info("charging {account.id} {amount}", event: "payment.charge")`: the message is a string
 written out, each hole a name or field path whose type is `Show` and `Log`, and no path may pass
 through a type that isn't `Log` (write `id = card.id`, then `{id}`). Opaque types, records with
-`visible:` rules and types declared `without(Log)` aren't `Log`; `without(Show)` stops printing too.
+`visible:` rules and types declared `without(Log)` aren't `Log`, std.http's `Request` included
+(`method = r.method`, then `{method}`); `without(Show)` stops printing too.
 `panic("…")` holes need `Log`. Lines go to stderr as JSON, or text on a terminal; `FASTC_LOG=warn,billing=debug`.
 Under `serve(routes, …)` each line also carries `request_id`, `trace_id` (from `traceparent` when
 valid), `span_id` and `route` (the pattern, never the path); each request writes an `http.request`
@@ -476,6 +477,74 @@ panics when false; for `==`, `!=`, `<`, `<=`, `>`, `>=` the report shows both si
 works in a test: an error fails it. Each test runs in its own process, in debug mode (sanitizers
 and leak tracker) unless `--release`; `--filter text`, `--timeout seconds` (default 10) and `--json`.
 Finding no tests is a failure. `assert` is a keyword; `test` and `panics` are not.
+
+## Common mistakes
+
+These are forms that agents wrote in trials, each shown correctly in one checked program:
+
+```fastc
+import std.http.{get, handle, json, text, problem, Request, Response, Route}
+
+type NotFound(id: int)
+type Item(id: int, name: str)
+type Db(items: [Item])
+
+fn find(db: Db, id: int) -> Item fails NotFound {
+    # An optional (`find` gives `Item?`): `catch` turns `none` into the error.
+    item = db.items.find(it.id == id) catch fail NotFound(id)
+    item
+}
+
+fn size(n: int) -> str fails NotFound {
+    match n {
+        0 => "none"
+        1 => "one"
+        _ => { fail NotFound(n) }
+    }
+}
+
+fn show(db: Db, id: int) -> Response fails NotFound {
+    item = find(db, id)?
+    json(200, item).header("cache-control", "no-store")
+}
+
+fn health(db: Db) -> Response = text(200, "ok")
+
+fn items() -> [Route[Db, NotFound]] = [get("/items/{id}", show)]
+
+fn checks() -> [Route[Db, NotFound]] = [get("/health", health)]
+
+fn main() {
+    db = Db(items: [Item(id: 1, name: "pen"), Item(id: 2, name: "ink")])
+    routes = [items(), checks()].flatten().mount("/api")
+    for path in ["/api/items/2", "/api/items/9", "/api/health"] {
+        r = Request(method: "GET", path: path, query: "", headers: [], body: [])
+        res = handle(routes, db, e => problem(404, "no item {e.id}"), r)
+        print("{res.status} {res.headers.count()}")
+    }
+    print((find(db, 9) catch Item(id: 0, name: "none")).name)
+    print(size(1) catch "many")
+    print("{7 / 2} {7 // 2} {7 % 2}")
+    print("hé".bytes().count())
+}
+```
+Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one per line
+
+- `_ => fail NotFound(n)`: "expected a value, found `fail`". `fail`, `return`, `break` and
+  `continue` are statements, so an arm that does one is a block: `_ => { fail NotFound(n) }`.
+- `x = list.find(…)?` on an optional in a function that fails: "`?` passes `none` up, but `find`
+  returns Item". Turn `none` into an error with `catch fail NotFound(id)`.
+- `find(db, 9) catch Item(…).name`: the fallback is everything after `catch`, `.name` included
+  ("expected Item, found str"). Put the `catch` in parentheses: `(find(db, 9) catch Item(…)).name`.
+- `half: int = 7 / 2`: "`/` always gives a float". `//` divides integers (rounding down) and `%`
+  is its remainder.
+- `[items(), checks()].mount("/api")`: "`.mount` takes one array". Join route tables with
+  `.flatten()` first; `.through(guard)` is the same.
+- `json(…)` is a `Response`, so `.header(…)`, `.cookie(…)` and `.etag(…)` follow it. It fails
+  (`JsonError`) only for a type holding a float, which can be NaN or infinite.
+- A string's UTF-8 bytes are `s.bytes()` (`[byte]`); `s.byte_count()` is their number, and
+  `s.count()` counts characters.
+- Arrays, strings and maps have `.count()`, not `.len()`.
 
 ## Boundaries
 Local modules work with run, check and build (experimental, ADR 0065): `import geo.shapes` loads geo/shapes.fc
@@ -655,7 +724,10 @@ If that `match` gives no value it is refused ("this `match` gives no value, so
 it can't be the `catch` handler's value"). `continue`, `break` and `return` are
 not values: `2 => continue` is refused, while `2 => { continue }` (the jump on
 its own line inside the braces) skips to the next iteration from a value
-`match`.
+`match`. A `match` whose every arm leaves this way (each `{ … }` arm ends in
+`return`, `fail`, `break` or `continue`, also through both branches of an
+`if`) is a handler too: the statement after it runs only when the call
+succeeded.
 
 `fastc docs std.MODULE --json` lists every export with its full signature and,
 when the std source has one, the comment written above it as `doc` (for
@@ -697,7 +769,7 @@ Use `fastc lsp` for versioned unsaved-document diagnostics and lexical keyword c
 For compact machine-readable command discovery, use `fastc agent --json` (experimental schema `fastc.agent.v1`). It projects the embedded capability registry; it does not inspect or execute a project. The plain `fastc agent` reference remains available. Use `fastc agent query SECTION` for a single registry section: `commands`, `features`, `std_modules`, `formats`, `diagnostics`, or `status_levels`. The response schema is `fastc.agent.query.v1`; unknown sections exit 2. These queries do not inspect source.
 
 
-Selective reference (experimental): `fastc agent topics` lists topic IDs; `fastc agent topic resources` retrieves only the resource inspection section. Other topics include syntax, boundaries, examples, symbols, apis, errors, workflow and offline. Unknown IDs fail with exit 2; no filesystem lookup or execution occurs. O3 remains proposed, not available.
+Selective reference (experimental): `fastc agent topics` lists topic IDs; `fastc agent topic resources` retrieves only the resource inspection section. Other topics include syntax, mistakes, boundaries, examples, symbols, apis, errors, workflow and offline. Unknown IDs fail with exit 2; no filesystem lookup or execution occurs. O3 remains proposed, not available.
 
 ### Selective checked symbols (experimental)
 

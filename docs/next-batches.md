@@ -1,6 +1,6 @@
 # Next batches (after the 2026-12-14 consolidation and 0.2.0)
 
-Status: B0 mostly done, B1 in progress. Source: zero-knowledge agent trials on v0.1.0-preview.1, reported
+Status: B0 mostly done (0.6 open), B1 done on `claude/b1-diagnostics`, not yet merged. Source: zero-knowledge agent trials on v0.1.0-preview.1, reported
 2026-12-14: a library-catalog web API, the same API served on a port,
 and a version on SQLite; and a third trial of that SQLite app on v0.2.0,
 reported the same day (its release-build crash is 0.5).
@@ -34,8 +34,49 @@ parser's output changes its Fastc port in `compiler/` in the same batch
 | 1.5 | `fastc check-buffer --help` waits for stdin instead of printing usage. | Prints usage and exits 0 |
 | 1.6 | Guide's common mistakes: `X => fail E` needs a block arm; `catch` binds to the call (`(f() catch _).field`); `/` vs `//`. | Checked examples in `fastc agent` |
 | 1.7 | Checked guide examples for what the trial used without seeing it: `optional catch fail NotFound(...)`, `.header(...)` on `json(...)`, `str.bytes()`, `flatten()` before `.mount()`. | Each in an example with expected output |
-| 1.8 | Some errors are printed twice in a file that imports std modules (seen with `?` on a call that can't fail, `match` arms separated by commas, and a `catch` handler written as a block). | Each diagnostic once; golden with a std import |
-| 1.9 | `catch e => match e { … }` whose arms all end in `continue` is refused ("this `match` gives no value") although the help suggests leaving with `continue`. Accept a `match` whose arms all leave, or reword the help. | Golden for the chosen behaviour |
+| 1.8 | `catch e => match e { … }` whose arms all end in `continue` is refused ("this `match` gives no value") although the help suggests leaving with `continue`. Accept a `match` whose arms all leave, or reword the help. | Golden for the chosen behaviour |
+
+### B1 notes
+
+All eight items are done, each with a golden; the `.err` goldens added end
+in `(no other errors)`, which makes the golden test refuse any further
+error, so a cascade can't return unnoticed.
+
+- 1.1: `err_main_params`. 1.2: `err_ctor_clash` (std.sqlite's `Busy` and a
+  program's), plus spans and messages for the other type and case name
+  checks of programs with imports.
+- 1.3, every diagnostic that can fall back to line 1, column 1:
+  - "this program has no `fn main()`": nothing to point at; reported at the
+    start of the entry file on purpose.
+  - Module checker "empty module graph", "module index overflow", "invalid
+    function scope", "invalid type scope", "invalid exported definition
+    identity", and the resolver's "invalid import graph": internal
+    invariants a loaded graph always meets, not reachable from source.
+  - `type_span` (1.2's clash location): the name in the `import`, else the
+    import of the type's module; a type reaches a module only through one.
+  - An import cycle with no import found between two of its modules: not
+    reachable, a cycle is found through imports.
+  - std's "isn't marked `builtin`": a compiler-and-std mismatch, caught by
+    the test suite, never by user source.
+  - The editor's "Workspace analysis incomplete" at 1:1 and the false "no
+    main" on module files are B3.1.
+- 1.4: by design (ADR 0063: taking a part out of a value that isn't `Log` is
+  a named step). The help now shows that step with the program's own path
+  (`method = r.method`, then `{method}`). Golden `err_log_request`.
+- 1.5: every command answers `--help` and `-h` from the usage list without
+  reading stdin, files or the cache; a unit test covers every listed
+  command.
+- 1.6/1.7: the guide's "Common mistakes" section (`fastc agent topic
+  mistakes`), one program covering every form, with the message each wrong
+  form gets. Three diagnostics improved on the way: the `catch` fallback's
+  field (`err_catch_field`), `.flatten()` before `.mount()`
+  (`err_routes_unflattened`, which also removed two follow-on errors from
+  generic inference), and a `match` arm that doesn't parse
+  (`err_match_arm_jump`, same recovery in the self-hosted parser). A test
+  checks every guide program and runs each one with stated output.
+- 1.8: arms ending in `break` or `continue` count as leaving.
+  `catch_match_leaves` (accepted) and `err_catch_match_falls` (still
+  refused).
 
 ## B2. Output that reaches logs
 

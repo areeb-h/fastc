@@ -1,0 +1,3 @@
+error: expected Item, found str (`catch` gives the value the expression would have)
+help: the fallback is everything after `catch`, `.name` included: to read `.name` of the result, write `(… catch fallback).name`
+(no other errors)

@@ -320,7 +320,20 @@ impl Checker<'_> {
         extra.sort_unstable();
         extra.dedup();
         methods.extend(extra);
+        // `[a, b].mount(…)`: the method is one array's, so they're joined first.
+        let on_flat = match &rty {
+            Ty::Array(inner) if matches!(**inner, Ty::Array(_)) => {
+                let takes_inner = |c: &Self, i: usize| c.sigs[i].params.first().is_some_and(|(_, t)|
+                    generic::unify(t, inner, &mut vec![None; c.sigs[i].generics.len()]));
+                let named: Vec<usize> = self.fn_index.get(name).copied().into_iter()
+                    .chain(self.owning_modules(inner).iter().filter_map(|m| m.get(name).copied()))
+                    .flat_map(|i| self.members(i)).collect();
+                methods_of(inner).contains(&name) || named.into_iter().any(|i| takes_inner(self, i))
+            }
+            _ => false,
+        };
         let help = match name {
+            _ if on_flat => format!("`.{name}` takes one array: join these first, `.flatten().{name}(…)`"),
             _ if matches!(rty, Ty::Map(..)) && map::map_help(name).is_some() => map::map_help(name).unwrap().to_string(),
             "len" | "length" | "size" => "use `.count()`".to_string(),
             "concat" | "extend" | "push_all" if matches!(rty, Ty::Array(_)) => "use `.append(xs)`".to_string(),

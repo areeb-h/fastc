@@ -26,6 +26,7 @@ const AGENT_GUIDE: &str = include_str!("../../../docs/agent-quickstart.md");
 const TOPICS: &[(&str, &str)] = &[
     ("workflow", "Workflow"),
     ("syntax", "Syntax examples"),
+    ("mistakes", "Common mistakes"),
     ("boundaries", "Boundaries"),
     ("examples", "Offline examples"),
     ("symbols", "Semantic inspection (experimental)"),
@@ -150,7 +151,7 @@ pub(super) fn cmd_agent(args: &[String]) -> i32 {
             Ok(json) => { println!("{json}"); 0 }
             Err(()) => { eprintln!("error: invalid embedded agent registry"); 3 }
         },
-        [flag] if flag == "--help" => { println!("usage: fastc agent [--json | topics [--json] | topic NAME | query SECTION [KEY] | context BYTES TOPIC... | recipes [--json] | recipe NAME]"); 0 }
+        [flag] if flag == "--help" || flag == "-h" => { println!("usage: fastc agent [--json | topics [--json] | topic NAME | query SECTION [KEY] | context BYTES TOPIC... | recipes [--json] | recipe NAME]"); 0 }
         [command, budget, names @ ..] if command == "context" => {
             match budget.parse::<usize>().ok().and_then(|n| context_packet(n, names).ok()) {
                 Some(json) => { println!("{json}"); 0 }
@@ -199,7 +200,7 @@ const CAPABILITIES: &str = include_str!("../../../docs/capabilities-v1.json");
 pub(super) fn cmd_capabilities(args: &[String]) -> i32 {
     match args {
         [flag] if flag == "--json" => { print!("{CAPABILITIES}"); 0 }
-        [flag] if flag == "--help" => { println!("usage: fastc capabilities --json"); 0 }
+        [flag] if flag == "--help" || flag == "-h" => { println!("usage: fastc capabilities --json"); 0 }
         _ => { eprintln!("error: expected fastc capabilities --json"); 2 }
     }
 }

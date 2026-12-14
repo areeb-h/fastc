@@ -203,6 +203,16 @@ impl Checker<'_> {
                     self.pop_scope(cx);
                     return (HExprKind::Int(0), Ty::Error);
                 }
+                // `f() catch Item(…).name`: the fallback is all of it, so a
+                // field read meant for the result needs parentheses.
+                if let (ExprKind::Field { name, .. }, HExprKind::Field(base, _)) = (&e.kind, &h.kind) {
+                    if base.ty == ok && h.ty != ok && !h.ty.has_error() {
+                        self.err(e.span, format!("expected {}, found {} (`catch` gives the value the expression would have)", ok.name(), h.ty.name()),
+                            format!("the fallback is everything after `catch`, `.{name}` included: to read `.{name}` of the result, write `(… catch fallback).{name}`"));
+                        self.pop_scope(cx);
+                        return (HExprKind::Int(0), Ty::Error);
+                    }
+                }
                 let h = self.fit(h, &ok, e.span, || "`catch` gives the value the expression would have".into());
                 Some(HHandler::Value(h))
             }
@@ -263,11 +273,12 @@ impl Checker<'_> {
 }
 
 /// A `catch` handler that leaves instead of giving a value: `panic(…)`,
-/// or a `match` whose every arm returns.
+/// or a `match` whose every arm leaves (`return`, `fail`, `break` or
+/// `continue`).
 fn leaves(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Call { name, .. } => name == "panic",
-        ExprKind::Match { .. } => block_returns(&[Stmt { kind: StmtKind::Expr(e.clone()), span: e.span }]),
+        ExprKind::Match { .. } => block_leaves(&[Stmt { kind: StmtKind::Expr(e.clone()), span: e.span }]),
         _ => false,
     }
 }

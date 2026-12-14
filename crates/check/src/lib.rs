@@ -77,7 +77,7 @@ use fastc_syntax::ast::{self, BinOp, Expr, ExprKind, FnBody, Stmt, StmtKind, Str
 use fastc_syntax::diag::near_match;
 use fastc_syntax::{Diagnostic, SourceFile, Span};
 use hir::*;
-use stmt::block_returns;
+use stmt::{block_leaves, block_returns};
 
 /// Types every program has, declared in fastc: the errors that builtin
 /// methods fail with.

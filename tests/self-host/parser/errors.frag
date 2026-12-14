@@ -65,6 +65,21 @@ match x {
 }
 %% expr
 match x {
+    0 => fail Missing(0)
+    1 => continue
+    _ => 2
+}
+%% expr
+match x {
+    0 => (1
+    _ => 2
+}
+%% expr
+match x {
+    0 =>
+}
+%% expr
+match x {
     Circle(r) if r > 1 => r
     _ => 0
 }

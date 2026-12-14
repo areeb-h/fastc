@@ -11,10 +11,10 @@
 use super::*;
 use fastc_syntax::ast::{ArmBody, Pat, PatKind, StmtKind};
 
-/// Whether a block arm leaves on every path, with `return` or `fail`, or
-/// with `break` or `continue` last, so it gives no value.
+/// Whether a block arm leaves on every path, with `return`, `fail`,
+/// `break` or `continue`, so it gives no value.
 fn leaves(b: &ast::Block) -> bool {
-    block_returns(&b.stmts) || matches!(b.stmts.last().map(|s| &s.kind), Some(StmtKind::Break | StmtKind::Continue))
+    block_leaves(&b.stmts)
 }
 
 /// A block arm's value: its last line, when that is an expression.

@@ -1195,12 +1195,24 @@ fn match_expr(src: str, p: mut Parser) -> int fails Stop {
     expect(src, p, LBrace, "to start the arms of the `match`")?
     mut n = 0
     mut comma_reported = false
+    mut failed = false
     while true {
         skip_newlines(p)
         if kind(p) == RBrace or kind(p) == Eof {
             break
         }
-        arm = arm(src, p)?
+        # An arm that fails is skipped to the next line, like a statement:
+        # the diagnostic stays, the `match` goes on.
+        depth = p.depth
+        height = p.stack.count()
+        arm = arm(src, p) catch _ => -1
+        if arm < 0 {
+            p.depth = depth
+            p.stack.truncate(height)
+            failed = true
+            synchronize(p)
+            continue
+        }
         push(p, arm)
         n += 1
         k = kind(p)
@@ -1226,7 +1238,7 @@ fn match_expr(src: str, p: mut Parser) -> int fails Stop {
     }
     close = expect(src, p, RBrace, "to close the `match`")?
     end = p.toks[close].end
-    if n == 0 {
+    if n == 0 and not failed {
         return error(p, start, end, "this `match` has no arms", "add one per case: `pattern => value`")?
     }
     node(p, Match, start, end, n + 1, 0, 0, 0.to(u64))

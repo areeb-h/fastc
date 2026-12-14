@@ -2,6 +2,55 @@
 
 ## Unreleased
 
+### Fixed
+
+- A `catch` handler that is a `match` whose arms all leave with `break` or
+  `continue` (for example `catch e => match e { Busy(k) => { … continue }
+  Gone(w) => { … break } }` inside a loop) was refused as giving no value.
+  Arms that end in `break` or `continue`, also through both branches of an
+  `if`, now count as leaving, like `return` and `fail` did.
+
+### Changed
+
+- `fn main(args: [str])` now says `main` takes no parameters and shows how to
+  read arguments with `std.process`.
+- Programs with imports reported a bad type or case name as "invalid or
+  conflicting constructor `X`" or "type names must start uppercase" with no
+  location. They now point at the declaration, or at the name in the
+  `import` that brought the type in, and say what clashes: for example
+  "case `Busy` of `SqlError` has the same name as the type `Busy`" (std.sqlite
+  has a `Busy` case), a case that is also a function, a lowercase type name
+  (with the uppercase spelling), or a type named `InvalidUtf8`.
+
+- A log hole reading a part out of a value that isn't `Log`, such as
+  `{r.method}` of std.http's `Request`, is still refused (ADR 0063: taking a
+  part out is a named step), but the help now shows the step with the
+  program's own path: "name the part first, `method = r.method`, then write
+  `{method}`", instead of a generic `id = value.id` and unrelated functions.
+- `fastc COMMAND --help` (or `-h`) prints that command's usage and exits 0
+  for every command. Before, `check-buffer --help` and `lsp --help` waited on
+  stdin, `run --help` looked for `--help.fc`, and `explain --help` exited 2.
+
+- `f() catch Item(…).name`, where the fallback's field read was meant for
+  the result, now says the fallback is everything after `catch` and shows
+  `(… catch fallback).name`.
+- `[a, b].mount("/api")` on route tables (and any method of one array called
+  on an array of arrays) now says to join them first, `.flatten().mount(…)`,
+  instead of suggesting `.count()`.
+- An argument whose type is already an error no longer adds "can't tell what
+  `E` is in this call" and "can't tell this lambda's type".
+- A `match` arm that doesn't parse, such as `_ => fail NotFound(n)`, is one
+  error: the arms and declarations after it parse as before, instead of
+  "only `fn`, `type`, `view` and `test` declarations are allowed at the top
+  level" at the `match`'s closing brace. The self-hosted parser
+  (`compiler/syntax/parser.fc`) recovers the same way.
+- The agent guide (`fastc agent topic mistakes`) has a "Common mistakes"
+  section: one checked program with `catch fail` on an optional, a `fail`
+  arm, `json(…).header(…)`, `.flatten().mount(…)`, `(… catch v).field`, `/`
+  and `//`, and `s.bytes()`, each with the message the wrong form gets. A
+  test now checks every guide program with `fn main` and runs each one whose
+  output the guide states.
+
 ## 0.2.1 — 2026-12-14
 
 ### Fixed
