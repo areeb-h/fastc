@@ -1,12 +1,13 @@
 # Fastc release onboarding
 
-Release: v0.2.2. Source revision: 6d7ebf290a86008f1b044ddae9a8b1d891494cbe.
+Release: v0.2.3. Source revision: v0.2.3^{commit}
+72a068cb1d133f3dc7ee117f6597efbaf8315951.
 
 Ubuntu 24.04 x86-64, GCC or Clang required. Download and inspect the installer before running:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.2/scripts/install.sh
-FASTC_VERSION=v0.2.2 sh install.sh
+curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.3/scripts/install.sh
+FASTC_VERSION=v0.2.3 sh install.sh
 export PATH="$HOME/.local/bin:$PATH"
 fastc --help
 fastc capabilities --json
@@ -52,6 +53,11 @@ before the program waits (input, a socket, a sleep) or exits, and within 10 ms w
 the line to stderr at once (experimental, ADR 0081). There is no `flush()`; `FASTC_STDOUT=line` writes every line at once.
 Strings and arrays slice by offset (experimental): `xs[a..b]`, `xs[a..]`, `xs[..b]`; bounds are never negative literals,
 and out of range panics. A slice is a value; one of 64 bytes or more shares its source and keeps all of it alive. `out.append(xs)` adds an array to a `mut` array; `push` adds one element; `xs.truncate(n)` keeps the first `n` (experimental, ADR 0075; a negative `n` panics).
+Single quotes make a byte, not a string (experimental, ADR 0082): `'a'` is a `byte`, compared with
+`s.byte_at(i)` or `data[i]` directly (`s.byte_at(i) == '{'`) and matched as a pattern, ranges included
+(`'0'..='9' => (c - '0').to(int)`). Escapes: `\n \t \r \0 \\ \'` and `\xNN`. One ASCII character only:
+`'é'` is two bytes in UTF-8 and refused, `''` and `'ab'` are refused, and there is no `char` type. Integer
+literals take their type from context, so `v: u64 = 0` and `v * 10` need no `.to(u64)`.
 Use named or positional record constructors. Do not mix them.
 Use catch for fallback from failed lookup.
 Use it or explicit lambda parameters in collection pipelines.
@@ -528,7 +534,7 @@ fn size(n: int) -> str fails NotFound {
     match n {
         0 => "none"
         1 => "one"
-        _ => { fail NotFound(n) }
+        _ => fail NotFound(n)
     }
 }
 
@@ -559,8 +565,13 @@ fn main() {
 ```
 Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one per line
 
-- `_ => fail NotFound(n)`: "expected a value, found `fail`". `fail`, `return`, `break` and
-  `continue` are statements, so an arm that does one is a block: `_ => { fail NotFound(n) }`.
+- `_ => fail NotFound(n)` is an arm that leaves (ADR 0082; compilers up to 0.2.2 refused it and
+  needed `_ => { fail NotFound(n) }`). A jump is still not a value elsewhere: `v = if x then continue
+  else 1` is refused.
+- `'text'`: single quotes make one byte (ADR 0082), so `'ab'` is refused ("strings use double
+  quotes") and `'é'` too (two bytes in UTF-8). Compare bytes with byte literals, not codes:
+  `s.byte_at(i) == '{'`, not `s.byte_at(i).to(int) == 123`.
+- `catch e => { … }` is refused: a block handler has no `=>`, `catch e { … }` (ADR 0082).
 - `x = list.find(…)?` on an optional in a function that fails: "`?` passes `none` up, but `find`
   returns Item". Turn `none` into an error with `catch fail NotFound(id)`.
 - `find(db, 9) catch Item(…).name`: the fallback is everything after `catch`, `.name` included
@@ -607,7 +618,8 @@ on the command line and reports the errors.
 std.http: `serve(listener, handler)` runs an HTTP/1.1 server forever; `serve_count(l, n, handler)` returns
 after n answers. `serve_workers(address, port, workers, setup)` serves from worker processes (0: one per
 core); `setup: fn() -> fn(Request) -> Response` runs in each worker, so open databases there, not in main.
-Workers share nothing: in-memory state is per worker. SIGTERM or SIGINT stops them and it returns. `handler: fn(Request) -> Response`, usually a lambda reading your state:
+Workers share nothing: in-memory state is per worker. SIGTERM or SIGINT stops them and it returns.
+A port in use fails with `AddressInUse`, from `listen` or `serve_workers`; no other process can share the port. `handler: fn(Request) -> Response`, usually a lambda reading your state:
 `serve(l, r => app(db, r))`. `Request(method, path, query, headers: [(str, str)], body: [byte])`, header
 names lowercase, `header(r, name) -> str?`; `Response(status, headers, body)`, or `text(status, s)` /
 `json(status, value, only: fields)` (any data value encoded; a `str` is JSON text; `only` keeps the named keys). Route with a table of `get(…)`, `post(…)` and the rest (see Routes, experimental), or
@@ -734,10 +746,47 @@ These lower to the existing typed HIR and native ownership machinery. Legacy
 `!` and implicit error returns remain accepted only while SC1 source migration
 is in progress. Other SC1 syntax proposals are not implied by this checkpoint.
 
-A `catch` handler is one expression: a value, or a jump (`return …`,
-`continue`, `break`, `fail …`). `catch e => { … }` with statements is refused
-("a `catch` handler is one expression, not a block"). Call a function, or make
-the handler a `match` whose `{ … }` arms end with their value (ADR 0075):
+A `catch` handler is a value, a jump (`return …`, `continue`, `break`,
+`fail …`), or a block (experimental, ADR 0082). `catch e { … }` names the error
+and runs the block when the call fails; the block leaves (`return`, `fail`,
+`break`, `continue`) or ends with the value, as a `{ … }` match arm does.
+`catch _ { … }` when the error isn't used:
+
+```fastc
+type Bad(at: int)
+
+fn parse(n: int) -> int fails Bad {
+    if n < 0 {
+        fail Bad(at: n)
+    }
+    n * 2
+}
+
+fn main() {
+    for n in [3, -4, 5] {
+        v = parse(n) catch e {
+            eprint("skipping {e.at}")
+            continue
+        }
+        w = parse(n - 10) catch _ {
+            eprint("below ten")
+            0
+        }
+        print(v + w)
+    }
+}
+```
+
+`catch e => { … }` is refused ("a `catch` handler after `=>` is one
+expression, not a block": drop the `=>`), and `catch { … }` without a name is
+still a map value. In the head of an `if`, `while`, `for` or `match`,
+`x catch y {` reads `y` as the fallback and `{` as the body; put the
+expression in parentheses for a block there: `if (f() catch e { … }) > 0 {`.
+
+A `match` arm may be a jump directly: `2 => continue`, `_ => fail NotFound(n)`,
+`0 => return sum`, `-1 => break` (ADR 0082; a `{ … }` arm ending in one still
+works). A `catch` handler may also be a `match` whose `{ … }` arms end with
+their value (ADR 0075):
 
 ```fastc
 n = parse(t) catch e => match e {
@@ -750,11 +799,8 @@ n = parse(t) catch e => match e {
 ```
 
 If that `match` gives no value it is refused ("this `match` gives no value, so
-it can't be the `catch` handler's value"). `continue`, `break` and `return` are
-not values: `2 => continue` is refused, while `2 => { continue }` (the jump on
-its own line inside the braces) skips to the next iteration from a value
-`match`. A `match` whose every arm leaves this way (each `{ … }` arm ends in
-`return`, `fail`, `break` or `continue`, also through both branches of an
+it can't be the `catch` handler's value"). A `match` whose every arm leaves
+(`return`, `fail`, `break` or `continue`, also through both branches of an
 `if`) is a handler too: the statement after it runs only when the call
 succeeded.
 

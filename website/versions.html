@@ -61,14 +61,18 @@
   </div>
 
   <nav class="vindex" aria-label="Versions">
+    <a href="#v0-2-3">
+      <span class="vnum">0.2.3</span>
+      <span class="pill latest">Latest</span>
+      <span class="vsum">Your server’s port stays yours; <code>catch</code> blocks, byte literals</span>
+    </a>
     <a href="#v0-2-2">
       <span class="vnum">0.2.2</span>
-      <span class="pill latest">Latest</span>
+      <span class="pill">Previous</span>
       <span class="vsum">Three bug fixes, 2.7× faster output, <code>eprint</code></span>
     </a>
     <a href="#v0-2-1">
       <span class="vnum">0.2.1</span>
-      <span class="pill latest">Latest</span>
       <span class="vsum">Fixes a crash in GCC release builds</span>
     </a>
     <a href="#v0-2-0">
@@ -78,11 +82,108 @@
     </a>
   </nav>
 
+  <!-- 0.2.3 -->
+  <section class="release" id="v0-2-3" aria-labelledby="v0-2-3-title">
+    <div class="release-meta">
+      <h2 id="v0-2-3-title">0.2.3</h2>
+      <span class="pill latest">Latest</span>
+      <p>Released December 14, 2026.</p>
+      <div class="meta-actions">
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.3/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
+        <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.3">Release notes</a>
+      </div>
+      <p class="upgrade"><b>Upgrading:</b> no changes to your code. Every program that builds with 0.2.2 builds with 0.2.3. Starting a server on a port that is already taken now fails with <code>AddressInUse</code>, as it should have before.</p>
+    </div>
+    <div class="changes">
+
+      <article class="change">
+        <div class="change-head"><span class="kind fixed">Fixed</span><h3>No other program can take your server’s port</h3></div>
+        <p>Starting a second server on a port already in use, such as an old copy left running, used to succeed silently, and the system then split your connections between the two. Now the second one fails with <code>AddressInUse</code>. <code>serve_workers</code> holds its port while workers restart, and on Linux it hands connections only to its own workers, even if another program asks to share the port. Affects 0.2.0 to 0.2.2.</p>
+        <div class="window"><div class="window-head"><span class="window-title file">server.fc</span></div>
+<pre tabindex="0"><code><span class="kw">fn</span> main() {
+    serve_workers(<span class="str">"127.0.0.1"</span>, <span class="num">8080</span>, <span class="num">4</span>, () =&gt; r =&gt; text(<span class="num">200</span>, <span class="str">"hello"</span>)) <span class="kw">catch</span> e {
+        eprint(<span class="str">"can't start: {e}"</span>)
+        <span class="kw">return</span>
+    }
+}</code></pre></div>
+        <div class="ba">
+          <div class="ba-pane before"><span class="ba-label">0.2.2 · a second <code>./server</code></span><pre tabindex="0"><code><span class="dim">starts, and quietly takes a share
+of the first server’s connections</span></code></pre></div>
+          <div class="ba-pane after"><span class="ba-label">0.2.3 · a second <code>./server</code></span><pre tabindex="0"><code><span class="err">can't start: AddressInUse</span>
+<span class="dim">the first server keeps every connection</span></code></pre></div>
+        </div>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind fixed">Fixed</span><h3>HTTP/1.0 clients that keep the connection open no longer hang</h3></div>
+        <p>A client speaking HTTP/1.0 that asks to keep its connection, such as <code>ab -k</code>, keeps it only if the answer says so. std.http kept the connection open without saying so, and the client waited forever. The answer now carries <code>connection: keep-alive</code>. Affects 0.2.0 to 0.2.2.</p>
+        <div class="ba">
+          <div class="ba-pane"><span class="ba-label">Request</span><pre tabindex="0"><code>GET / HTTP/1.0
+Connection: keep-alive</code></pre></div>
+          <div class="ba-pane after"><span class="ba-label">0.2.3 · answer</span><pre tabindex="0"><code><span class="ok">HTTP/1.1 200 OK</span>
+content-length: 5
+connection: keep-alive
+
+hello</code></pre></div>
+        </div>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind new">New</span><h3><code>catch e { … }</code> runs a block when a call fails</h3></div>
+        <p>A handler can now be a block: log, clean up, then leave with <code>return</code>, <code>continue</code>, <code>break</code> or <code>fail</code>, or end with the value to use instead. Before, a handler was one expression, and <code>catch e =&gt; { … }</code> was read as a map. Write <code>catch _ { … }</code> when the error isn’t used. Experimental.</p>
+        <div class="window"><div class="window-head"><span class="window-title file">seats.fc (excerpt)</span></div>
+<pre tabindex="0"><code><span class="kw">for</span> n <span class="kw">in</span> <span class="num">1</span>..<span class="num">6</span> {
+    seat = reserve(n) <span class="kw">catch</span> e {
+        eprint(<span class="str">"seat {n}: {e}"</span>)
+        <span class="kw">match</span> e {
+            Busy(_) =&gt; <span class="kw">continue</span>
+            Gone(_) =&gt; <span class="kw">break</span>
+        }
+    }
+    print(<span class="str">"reserved seat {seat}"</span>)
+}</code></pre></div>
+        <div class="ba">
+          <div class="ba-pane after"><span class="ba-label">Output</span><pre tabindex="0"><code>reserved seat 10
+seat 2: Busy(wait: 5)
+reserved seat 30
+seat 4: Gone(why: "sold out")</code></pre></div>
+        </div>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind new">New</span><h3>Byte literals, and <code>match</code> arms that jump</h3></div>
+        <p><code>'a'</code> is a <code>byte</code>, so text is read by character instead of by number: <code>s.byte_at(i) == '{'</code>, and ranges such as <code>'0'..='9'</code> in a <code>match</code>. A <code>match</code> arm can also be <code>continue</code>, <code>break</code>, <code>return</code> or <code>fail</code> directly, without braces. Both compile to the same code as before. Experimental.</p>
+        <div class="ba">
+          <div class="ba-pane before"><span class="ba-label">0.2.2</span><pre tabindex="0"><code>c = s.byte_at(i).to(<span class="ty">int</span>)
+<span class="kw">if</span> c == <span class="num">32</span> {
+    <span class="kw">continue</span>
+}
+<span class="kw">if</span> c &gt;= <span class="num">48</span> <span class="kw">and</span> c &lt;= <span class="num">57</span> {
+    v = v * <span class="num">10</span> + (c - <span class="num">48</span>)
+} <span class="kw">else</span> {
+    <span class="kw">break</span>
+}</code></pre></div>
+          <div class="ba-pane after"><span class="ba-label">0.2.3</span><pre tabindex="0"><code>c = s.byte_at(i)
+<span class="kw">match</span> c {
+    <span class="str">' '</span> =&gt; <span class="kw">continue</span>
+    <span class="str">'0'</span>..=<span class="str">'9'</span> =&gt; { v = v * <span class="num">10</span> + (c - <span class="str">'0'</span>).to(<span class="ty">int</span>) }
+    _ =&gt; <span class="kw">break</span>
+}</code></pre></div>
+        </div>
+        <ul class="ticks">
+          <li>A guard such as <code>_ if x == n =&gt; …</code> failed to parse; it works now.</li>
+          <li>The standard library’s JSON reader and the self-hosted lexer and parser are rewritten in this style: 41 fewer conversions in the JSON reader alone, with the same speed.</li>
+          <li>The VS Code extension highlights byte literals and has a <code>catchblock</code> snippet.</li>
+        </ul>
+      </article>
+    </div>
+  </section>
+
   <!-- 0.2.2 -->
   <section class="release" id="v0-2-2" aria-labelledby="v0-2-2-title">
     <div class="release-meta">
       <h2 id="v0-2-2-title">0.2.2</h2>
-      <span class="pill latest">Latest</span>
+      <span class="pill">Previous</span>
       <p>Released December 14, 2026.</p>
       <div class="meta-actions">
         <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.2/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
@@ -218,7 +319,7 @@ total: 42</code></pre></div>
   <section class="release" id="v0-2-1" aria-labelledby="v0-2-1-title">
     <div class="release-meta">
       <h2 id="v0-2-1-title">0.2.1</h2>
-      <span class="pill">Previous</span>
+      
       <p>Released December 14, 2026.</p>
       <div class="meta-actions">
         <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.1/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
