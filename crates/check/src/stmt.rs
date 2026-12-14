@@ -41,7 +41,7 @@ impl Checker<'_> {
                     HStmtKind::Assign { local: id, value: v }
                 } else {
                     let v = self.expr(cx, value, None);
-                    let Some(ty) = self.bindable(&v, value.span) else {
+                    let Some(ty) = self.bindable(&v, value) else {
                         self.declare_broken(cx, name, *name_span);
                         return None;
                     };
@@ -59,7 +59,7 @@ impl Checker<'_> {
                 let (v, ty) = match declared {
                     Some(t) => (self.fit(v, &t, value.span, || format!("`{name}` is declared as {}", t.name())), t),
                     None => {
-                        let Some(ty) = self.bindable(&v, value.span) else {
+                        let Some(ty) = self.bindable(&v, value) else {
                             self.declare_broken(cx, name, *name_span);
                             return None;
                         };
@@ -135,10 +135,14 @@ impl Checker<'_> {
     }
 
     /// The type a new binding gets from its value, or an error.
-    pub(crate) fn bindable(&mut self, v: &HExpr, span: Span) -> Option<Ty> {
+    pub(crate) fn bindable(&mut self, v: &HExpr, value: &Expr) -> Option<Ty> {
         match &v.ty {
+            Ty::Unit if crate::fail::has_block_arm(value) => {
+                self.block_arms_give_nothing(value.span);
+                None
+            }
             Ty::Unit => {
-                self.err(span, "this returns nothing, so it can't be bound to a name", "call it on its own line");
+                self.err(value.span, "this returns nothing, so it can't be bound to a name", "call it on its own line");
                 None
             }
             t if t.has_error() => None,

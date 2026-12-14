@@ -29,10 +29,29 @@ impl Parser {
         };
         let handler = match self.peek() {
             Tok::Kw(Kw::Return | Kw::Fail | Kw::Break | Kw::Continue) => Handler::Jump(self.stmt()?),
+            Tok::Sym(Sym::LBrace) => Handler::Value(self.braced_handler()?),
             _ => Handler::Value(self.expr_bp(0)?),
         };
         let span = e.span.to(self.prev_span());
         Ok(Expr { kind: ExprKind::Catch { value: Box::new(e), bind, handler: Box::new(handler) }, span })
+    }
+
+    /// A `catch` handler starting with `{`: a map literal is a value
+    /// (`catch _ => {}`), but a `{ … }` meant as a block of statements
+    /// is not, and the map parser's own errors would mislead.
+    fn braced_handler(&mut self) -> PResult<Expr> {
+        let (start, diags) = (self.span(), self.diags.len());
+        match self.expr_bp(0) {
+            Ok(e) => Ok(e),
+            Err(()) => {
+                self.diags.truncate(diags);
+                self.error(
+                    start,
+                    "a `catch` handler is one expression, not a block",
+                    "give a value (`catch e => fallback`), leave with `return`, `continue`, `break` or `fail` (`catch e => return report(e)`), or move the statements into a function and call it",
+                )
+            }
+        }
     }
 
     pub(super) fn infix(&self) -> Option<(BinOp, u8)> {
@@ -398,6 +417,14 @@ impl Parser {
                     return self.error(span, "expected `then`: an `if` used as a value is written `if c then a else b`", "");
                 }
                 return self.if_expr_rest(start, cond);
+            }
+            t @ Tok::Kw(Kw::Return | Kw::Fail | Kw::Break | Kw::Continue) => {
+                let found = Self::describe(&t);
+                return self.error(
+                    start,
+                    format!("expected a value, found {found}"),
+                    format!("{found} is a statement, not a value; a `catch` handler may end with it (`x = f() catch _ => continue`), otherwise put it on its own line"),
+                );
             }
             t => {
                 let found = Self::describe(&t);

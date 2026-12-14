@@ -198,6 +198,11 @@ impl Checker<'_> {
             }
             Handler::Value(e) => {
                 let h = self.expr(cx, e, Some(&ok));
+                if h.ty == Ty::Unit && has_block_arm(e) {
+                    self.block_arms_give_nothing(e.span);
+                    self.pop_scope(cx);
+                    return (HExprKind::Int(0), Ty::Error);
+                }
                 let h = self.fit(h, &ok, e.span, || "`catch` gives the value the expression would have".into());
                 Some(HHandler::Value(h))
             }
@@ -244,6 +249,22 @@ fn inner_opt(t: &Ty) -> Option<&Ty> {
 
 /// A `catch` handler that leaves instead of giving a value: `panic(…)`,
 /// or a `match` whose every arm returns.
+/// A `match` with an arm written as a `{ … }` block: such a `match` runs
+/// statements and gives no value.
+pub(crate) fn has_block_arm(e: &Expr) -> bool {
+    matches!(&e.kind, ExprKind::Match { arms, .. } if arms.iter().any(|a| matches!(a.body, ast::ArmBody::Block(_))))
+}
+
+impl Checker<'_> {
+    pub(crate) fn block_arms_give_nothing(&mut self, span: Span) {
+        self.err(
+            span,
+            "this `match` gives no value: an arm written as a `{ … }` block only runs statements",
+            "to use the `match` as a value, write every arm as one expression (`pattern => value`); move statements into a function, or handle the case with `catch e => return …` or `catch _ => continue`",
+        );
+    }
+}
+
 fn leaves(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Call { name, .. } => name == "panic",

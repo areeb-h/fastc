@@ -13,7 +13,7 @@ impl Checker<'_> {
     /// `(a, b) = value`
     pub(crate) fn destructure(&mut self, cx: &mut FnCx, pat: &Pat, value: &Expr, line: usize) -> Option<HStmtKind> {
         let v = self.expr(cx, value, None);
-        let Some(ty) = self.bindable(&v, value.span) else {
+        let Some(ty) = self.bindable(&v, value) else {
             self.declare_as_error(cx, pat);
             return None;
         };

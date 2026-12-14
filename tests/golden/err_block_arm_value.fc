@@ -1,0 +1,22 @@
+type Missing = NotFound
+
+fn find(n: int) -> int fails Missing {
+    if n < 0 { fail NotFound }
+    n
+}
+
+fn main() {
+    x = 3
+    v = match x {
+        3 => {
+            print("three")
+        }
+        _ => 0
+    }
+    w = find(-1) catch e => match e {
+        NotFound => {
+            print("missing")
+        }
+    }
+    print(v, w)
+}

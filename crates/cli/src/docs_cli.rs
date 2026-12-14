@@ -49,6 +49,11 @@ pub fn run(args: &[String]) -> i32 {
     }
     if let [name, flag, detail] = args {
         if flag == "--json" && detail == "--signatures" {
+            // A module's listing already gives every export's full signature.
+            if let Some(docs) = crate::std_docs::module_docs(name) {
+                println!("{docs}");
+                return 0;
+            }
             if let Some(ty) = receiver(name) {
                 let methods = simple_signatures(&ty);
                 let coverage = signature_coverage(&ty);

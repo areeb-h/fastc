@@ -1,0 +1,29 @@
+type Missing = NotFound
+
+fn find(n: int) -> int fails Missing {
+    if n < 0 { fail NotFound }
+    n
+}
+
+fn statements(n: int) -> int {
+    x = find(n) catch e => {
+        print("missing")
+        return 0
+    }
+    x
+}
+
+fn jump_as_value(xs: [int]) -> int {
+    mut total = 0
+    for x in xs {
+        v = match x {
+            2 => continue
+            _ => x
+        }
+        total += v
+    }
+    total
+}
+
+fn main() {
+}
