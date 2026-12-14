@@ -14,12 +14,19 @@
 # a string the range of its pieces in `Lexed.pieces`. A name's text is its
 # span in the source, so lexing allocates nothing per token; the state is
 # one `mut` parameter (ADR 0073).
+#
+# A `sql { … }` block (ADR 0083 section 3) is one `Sql` token, its body
+# read in SQL mode into pieces: text, `$name.field` paths and `$(expr)`
+# holes. Inside the head of an `if`, `while`, `for` or `match`, `sql {`
+# at the head's own nesting is a name and the body (ADR 0082's head rule),
+# and `catch sql {` names the error.
 
 # Every kind of token: literals, names, each keyword and each symbol.
 export type K = Int
     | Float
     | Byte
     | Str
+    | Sql
     | Ident
     | Newline
     | Eof
@@ -91,16 +98,22 @@ export type K = Int
     | ShrEq
 
 # `value` is an integer's or a byte's; a string's pieces are `pieces[first..first + count]`.
+# A `Sql` token's pieces are there too; its `value` is where the
+# database's name starts, or 0 when it has none (`sql_name` reads it).
 export type Token(kind: K, start: int, end: int, value: u64, first: int, count: int)
 
 # A literal piece holds its text; a hole `{…}` is its span in the source.
+# In a `sql` block, text is a literal piece, a `$(…)` hole a hole, and a
+# `$name.field` path a hole whose text is `$`, spanning from the `$`.
 export type Piece(hole: bool, start: int, end: int, text: str)
 
 export type Diag(start: int, end: int, message: str, help: str)
 
 export type Lexed(tokens: [Token], pieces: [Piece], diags: [Diag])
 
-type Lx(pos: int, toks: [Token], pieces: [Piece], diags: [Diag], delims: [byte], whitespace_end: int)
+# `head` is the nesting of the `if`, `while`, `for` or `match` head being
+# lexed, or -1: `sql {` at that nesting is a name and the body, not a block.
+type Lx(pos: int, toks: [Token], pieces: [Piece], diags: [Diag], delims: [byte], whitespace_end: int, head: int)
 
 fn u64_max() -> u64 = 18446744073709551615
 
@@ -586,7 +599,12 @@ fn symbol(lx: mut Lx, src: str) {
         }
         LParen => lx.delims.push('(')
         LBracket => lx.delims.push('[')
-        LBrace => lx.delims.push('{')
+        LBrace => {
+            if lx.head == lx.delims.count() {
+                lx.head = -1
+            }
+            lx.delims.push('{')
+        }
         # An unmatched closer is the parser's to report, as in Rust.
         RParen | RBracket | RBrace => {
             if lx.delims.count() > 0 {
@@ -620,12 +638,250 @@ fn newline(lx: mut Lx, src: str, start: int) {
     if (next == '.' and after != '.') or (next == '|' and after != '|') or ends_line(lx) {
         return
     }
+    if lx.head == lx.delims.count() {
+        lx.head = -1
+    }
     push(lx, Newline, start, start + 1, 0)
+}
+
+# ------------------------------------------------------------ sql blocks
+
+fn skip_blanks(src: str, from: int) -> int {
+    mut p = from
+    while at(src, p) == ' ' or at(src, p) == '\t' {
+        p += 1
+    }
+    p
+}
+
+# After the word `sql` at `start`: when `{` or a name and `{` follow on
+# the same line, reads the block and gives true. Not after `catch`
+# (`catch sql { … }` names the error), and not at the nesting of a head,
+# where `if sql {` is a name and the body.
+fn sql_block(lx: mut Lx, src: str, start: int) -> bool {
+    n = lx.toks.count()
+    if n > 0 and lx.toks[n - 1].kind == KwCatch {
+        return false
+    }
+    if lx.head == lx.delims.count() {
+        return false
+    }
+    mut p = skip_blanks(src, lx.pos)
+    mut name_start = 0
+    c = at(src, p)
+    if c == '_' or is_alpha(c) {
+        name_start = p
+        while is_word(at(src, p)) {
+            p += 1
+        }
+        if word_kind(src, name_start, p) != Ident {
+            return false
+        }
+        p = skip_blanks(src, p)
+    }
+    if p >= src.byte_count() or src.byte_at(p) != '{' {
+        return false
+    }
+    lx.pos = p + 1
+    first = lx.pieces.count()
+    sql_body(lx, src, start)
+    lx.toks.push(Token(Sql, start, lx.pos, name_start.to(u64), first, lx.pieces.count() - first))
+    true
+}
+
+# The database's name of `Sql` token `t` in `src`, or "".
+export fn sql_name(src: str, t: Token) -> str {
+    if t.value == 0 {
+        return ""
+    }
+    s = t.value.to(int)
+    mut e = s
+    while is_word(at(src, e)) {
+        e += 1
+    }
+    src[s..e]
+}
+
+# SQL text `src[from..to]`, if any, as a piece. (`to` passes the end only
+# where the Rust lexer would panic, after `E'\` at the end of the file.)
+fn sql_text(lx: mut Lx, src: str, from: int, to: int) {
+    end = if to > src.byte_count() then src.byte_count() else to
+    if end > from {
+        lx.pieces.push(Piece(false, from, end, src[from..end]))
+    }
+}
+
+# A quoted name or string from `lx.pos`, its quote `c` doubled inside;
+# `E'…'` takes backslash escapes (PostgreSQL).
+fn sql_quote(lx: mut Lx, src: str, c: byte) {
+    len = src.byte_count()
+    quote_at = lx.pos
+    mut escapes = false
+    if c == '\'' and quote_at > 0 {
+        e = src.byte_at(quote_at - 1)
+        if e == 'E' or e == 'e' {
+            escapes = quote_at < 2 or not is_word(src.byte_at(quote_at - 2))
+        }
+    }
+    lx.pos += 1
+    while true {
+        if lx.pos >= len {
+            err(lx, quote_at, quote_at + 1, "unclosed quote in a `sql` block", "close it; a quote is doubled inside, as in 'it''s'")
+            break
+        }
+        b = src.byte_at(lx.pos)
+        if b == '\\' and escapes {
+            lx.pos += 2
+        } else if b == c {
+            lx.pos += 1
+            if at(src, lx.pos) == c {
+                lx.pos += 1
+            } else {
+                break
+            }
+        } else {
+            lx.pos += 1
+        }
+    }
+}
+
+# Dollar-quoted text from `open` (the tag ends before `body`) to its
+# closing tag.
+fn dollar_quote(lx: mut Lx, src: str, open: int, body: int) {
+    tag = src[open..body]
+    close = src.find_from(tag, body) catch -1
+    if close >= 0 {
+        lx.pos = close + tag.byte_count()
+    } else {
+        lx.pos = src.byte_count()
+        err(lx, open, body, "unclosed `{tag}` quote in a `sql` block", "close it with `{tag}`")
+    }
+}
+
+# The offset of the `)` closing a Fastc expression that starts at `from`,
+# passing over strings, byte literals and nested brackets; -1 when none.
+fn fastc_parens(src: str, from: int) -> int {
+    len = src.byte_count()
+    mut depth = 0
+    mut p = from
+    while p < len {
+        c = src.byte_at(p)
+        if c == '(' or c == '[' or c == '{' {
+            depth += 1
+        } else if c == ')' and depth == 0 {
+            return p
+        } else if c == ')' or c == ']' or c == '}' {
+            if depth > 0 {
+                depth -= 1
+            }
+        } else if c == '"' or c == '\'' {
+            p += 1
+            while p < len and at(src, p) != c and at(src, p) != '\n' {
+                if at(src, p) == '\\' {
+                    p += 1
+                }
+                p += 1
+            }
+        } else if c == '#' {
+            while p < len and at(src, p) != '\n' {
+                p += 1
+            }
+        }
+        p += 1
+    }
+    -1
+}
+
+# The body of a `sql` block, up to its balancing `}`, which it eats.
+# Quotes and comments are passed over, so a brace or `$` inside one is
+# text (ADR 0083 section 3).
+fn sql_body(lx: mut Lx, src: str, start: int) {
+    len = src.byte_count()
+    mut text_start = lx.pos
+    mut depth = 0
+    while true {
+        if lx.pos >= len {
+            err(lx, start, start + 3, "unclosed `sql {{` block", "close it with `}}`; braces inside quotes or comments don't count")
+            sql_text(lx, src, text_start, lx.pos)
+            return
+        }
+        c = src.byte_at(lx.pos)
+        if c == '}' {
+            if depth == 0 {
+                sql_text(lx, src, text_start, lx.pos)
+                lx.pos += 1
+                return
+            }
+            depth -= 1
+            lx.pos += 1
+        } else if c == '{' {
+            depth += 1
+            lx.pos += 1
+        } else if c == '\'' or c == '"' or c == '`' {
+            sql_quote(lx, src, c)
+        } else if c == '-' and at(src, lx.pos + 1) == '-' {
+            while lx.pos < len and src.byte_at(lx.pos) != '\n' {
+                lx.pos += 1
+            }
+        } else if c == '/' and at(src, lx.pos + 1) == '*' {
+            open = lx.pos
+            close = src.find_from("*/", open + 2) catch -1
+            if close >= 0 {
+                lx.pos = close + 2
+            } else {
+                lx.pos = len
+                err(lx, open, open + 2, "unclosed comment in a `sql` block", "close it with `*/`")
+            }
+        } else if c == '$' {
+            dollar = lx.pos
+            next = at(src, dollar + 1)
+            if next == '(' {
+                sql_text(lx, src, text_start, dollar)
+                close = fastc_parens(src, dollar + 2)
+                if close >= 0 {
+                    lx.pieces.push(Piece(true, dollar + 2, close, ""))
+                    lx.pos = close + 1
+                } else {
+                    err(lx, dollar, dollar + 2, "unclosed `$(` in a `sql` block", "close the expression with `)`")
+                    lx.pos = len
+                }
+                text_start = lx.pos
+            } else if next == '_' or is_alpha(next) {
+                mut p = dollar + 1
+                while is_word(at(src, p)) {
+                    p += 1
+                }
+                if at(src, p) == '$' {
+                    # `$tag$`: dollar quoting (PostgreSQL), text to the closing tag.
+                    dollar_quote(lx, src, dollar, p + 1)
+                } else {
+                    sql_text(lx, src, text_start, dollar)
+                    while at(src, p) == '.' and (at(src, p + 1) == '_' or is_alpha(at(src, p + 1))) {
+                        p += 1
+                        while is_word(at(src, p)) {
+                            p += 1
+                        }
+                    }
+                    lx.pieces.push(Piece(true, dollar, p, "$"))
+                    lx.pos = p
+                    text_start = p
+                }
+            } else if next == '$' {
+                dollar_quote(lx, src, dollar, dollar + 2)
+            } else {
+                # `$1` and a lone `$` stay text; the checker refuses them,
+                # naming `$x`.
+                lx.pos += 1
+            }
+        } else {
+            lx.pos += 1
+        }
+    }
 }
 
 export fn lex(src: str) -> Lexed {
     len = src.byte_count()
-    mut lx = Lx(0, [], [], [], [], 0)
+    mut lx = Lx(0, [], [], [], [], 0, -1)
     while lx.pos < len {
         if lx.toks.count() >= 262144 {
             lx.diags.push(Diag(lx.pos, lx.pos, "source token budget exceeded", ""))
@@ -654,7 +910,19 @@ export fn lex(src: str) -> Lexed {
                     p += 1
                 }
                 lx.pos = p
-                push(lx, word_kind(src, start, p), start, p, 0)
+                mut block = false
+                if p - start == 3 and starts_at(src, start, "sql") {
+                    block = sql_block(lx, src, start)
+                }
+                if not block {
+                    k = word_kind(src, start, p)
+                    if (k == KwIf or k == KwWhile or k == KwFor or k == KwMatch) and lx.head < 0 {
+                        lx.head = lx.delims.count()
+                    } else if k == KwThen and lx.head == lx.delims.count() {
+                        lx.head = -1
+                    }
+                    push(lx, k, start, p, 0)
+                }
             }
             _ => symbol(lx, src)
         }
@@ -676,7 +944,8 @@ export fn lex_at(src: str, offset: int) -> Lexed {
     }
     mut tokens: [Token] = []
     for t in l.tokens {
-        tokens.push(t with (start: t.start + offset, end: t.end + offset))
+        name = if t.kind == Sql and t.value != 0 then t.value + offset.to(u64) else t.value
+        tokens.push(t with (start: t.start + offset, end: t.end + offset, value: name))
     }
     mut pieces: [Piece] = []
     for c in l.pieces {
@@ -696,6 +965,7 @@ export fn kind_name(k: K) -> str {
         Float => "Float"
         Byte => "Byte"
         Str => "Str"
+        Sql => "Sql"
         Ident => "Ident"
         Newline => "Newline"
         Eof => "Eof"

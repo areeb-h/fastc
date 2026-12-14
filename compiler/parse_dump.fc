@@ -130,6 +130,21 @@ fn branch(src: str, p: Parser, id: int, out: mut [str]) {
                 i += 1
             }
         }
+        SqlBlock => {
+            name = if n.a < 0 then "-" else q(src[n.a..n.b])
+            out.push("(Sql {head} {name}")
+            mut i = 0
+            while i < n.count {
+                part = p.nodes[kid(p, n, i)]
+                if part.kind == SqlText {
+                    out.push(" (Text {part.start} {part.end} {q(src[part.start..part.end])})")
+                } else {
+                    out.push(" ")
+                    dump(src, p, kid(p, n, i), out)
+                }
+                i += 1
+            }
+        }
         Array => {
             out.push("(Array {head}")
             rest(src, p, n, 0, out)

@@ -3,7 +3,7 @@
 # scripts/self-host-lexer.sh compares the two lexers with it.
 
 import io.{read_source}
-import syntax.lexer.{lex, kind_name, K, Token, Lexed}
+import syntax.lexer.{lex, kind_name, sql_name, K, Token, Lexed}
 
 # `\`, new line, tab, return and NUL written as `\\ \n \t \r \0`.
 fn esc(s: str) -> str {
@@ -46,6 +46,26 @@ fn pieces(src: str, lexed: Lexed, t: Token) -> str {
     out
 }
 
+# A `sql` block: `Sql NAME` (`-` for none), then its pieces, `T offset
+# text`, `P offset a.b` or `H offset text`.
+fn sql_pieces(src: str, lexed: Lexed, t: Token) -> str {
+    name = sql_name(src, t)
+    mut out = if name == "" then "Sql -" else "Sql {name}"
+    mut i = t.first
+    while i < t.first + t.count {
+        p = lexed.pieces[i]
+        if not p.hole {
+            out.push("\n  T {p.start} {esc(p.text)}")
+        } else if p.text == "$" {
+            out.push("\n  P {p.start} {src[p.start + 1..p.end]}")
+        } else {
+            out.push("\n  H {p.start} {esc(src[p.start..p.end])}")
+        }
+        i += 1
+    }
+    out
+}
+
 # One token's line, without its span: `Ident x`, `Sym LParen`, a string's
 # pieces on the lines after it.
 fn describe(src: str, lexed: Lexed, t: Token) -> str {
@@ -55,6 +75,7 @@ fn describe(src: str, lexed: Lexed, t: Token) -> str {
         Float => "Float {src[t.start..t.end].replace("_", "")}"
         Ident => "Ident {src[t.start..t.end]}"
         Str => pieces(src, lexed, t)
+        Sql => sql_pieces(src, lexed, t)
         _ => kind_name(t.kind)
     }
 }

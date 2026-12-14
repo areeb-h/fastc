@@ -1,0 +1,1 @@
+x = sql { SELECT "a" `b` -- comment at the end

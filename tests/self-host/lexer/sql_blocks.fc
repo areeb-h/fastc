@@ -1,0 +1,43 @@
+# sql blocks (ADR 0083 section 3): pieces, quotes, comments, dollar quoting.
+fn main() {
+    rows = sql { SELECT id, name FROM users WHERE id = $id AND tag = $(tags[0]) }
+    named = sql library {
+        SELECT * FROM books -- a } brace and $x in a comment
+        WHERE title = 'it''s {not} $here' /* a } block $y comment */
+          AND "col""umn" = `back``tick` AND year > $(year - 1)
+          AND author = $book.author.name AND $p.0 = $1 AND cost > 5$
+          AND body = $$ raw { $text $$ AND fn = $fn$ body $x $fn$
+          AND e = E'esc\' } $q' AND re = e'two' AND x = xe'no\' AND y = 'ok'
+          AND nested = (SELECT {count} FROM t) AND h = $( f("a)b", ')', [1, (2)]) # ) comment
+          )
+          AND u = $_under.score_1 AND tail = $
+    }
+    empty = sql {}
+    blank = sql{   }
+    spaced = sql	db	{ SELECT 1 }
+    if sql {
+        print("head: sql is a name")
+    }
+    while ok and sql { break }
+    for x in sql {
+    }
+    match sql {
+        _ => 0
+    }
+    if f(sql { SELECT 1 }) {
+    }
+    if a then sql { SELECT 2 } else b
+    if [x for x in xs] { y = sql { SELECT 3 } }
+    if x
+    sql { SELECT 4 }
+    v = f() catch sql {
+        0
+    }
+    v = f() ?? sql
+    w = sql
+    k = sql if { }
+    m = sql.query(x)
+    n = sql + 1
+    o = sql name
+    "{sql { SELECT 5 }}"
+}

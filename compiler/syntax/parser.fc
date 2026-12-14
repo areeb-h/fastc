@@ -13,7 +13,7 @@
 # `mut` parameter (ADR 0073). A failed parse fails with `Halt`, as the
 # Rust parser returns `Err(())`; the diagnostic is already recorded.
 
-import syntax.lexer.{lex_at, K, Token, Piece, Diag, Lexed}
+import syntax.lexer.{lex_at, sql_name, K, Token, Piece, Diag, Lexed}
 
 export type Stop = Halt
 
@@ -26,6 +26,8 @@ export type N = IntLit
     | StrLit
     | Lit
     | Hole
+    | SqlBlock
+    | SqlText
     | Spec
     | Name
     | Array
@@ -291,6 +293,7 @@ fn describe(src: str, p: Parser, i: int) -> str {
         Int | Float => "a number"
         Byte => "a byte"
         Str => "a string"
+        Sql => "a `sql` block"
         Ident => "`{text(src, p, i)}`"
         Newline => "the end of the line"
         Eof => "the end of the file"
@@ -1118,6 +1121,14 @@ fn primary(src: str, p: mut Parser) -> int fails Stop {
         n = str_parts(src, p, t)?
         return node(p, StrLit, start, prev_end(p), n, 0, 0, 0)
     }
+    if k == Sql {
+        t = bump(p)
+        n = sql_parts(src, p, t)?
+        tok = p.toks[t]
+        name = sql_name(src, tok)
+        a = if name == "" then -1 else tok.value.to(int)
+        return node(p, SqlBlock, start, prev_end(p), n, a, a + name.byte_count(), 0)
+    }
     if k == Ident {
         t = bump(p)
         a = p.toks[t].start
@@ -1853,93 +1864,144 @@ fn str_parts(src: str, p: mut Parser, t: int) -> int fails Stop {
             n += 1
             continue
         }
-        offset = piece.start
-        hole = src[piece.start..piece.end]
-        split = split_spec(hole)
-        mut expr_len = hole.byte_count()
-        mut spec_id = -1
-        if split >= 0 {
-            expr_len = split
-            spec_text = hole[split + 1..]
-            spec_id = spec(p, spec_text)
-            if spec_id < 0 {
-                at = offset + split
-                error(p, at, offset + hole.byte_count(), "invalid format spec `:{spec_text}`", "use [<>^][width][.precision], like `{{x:>8}}` or `{{x:.2}}`")?
-            }
-        }
-        expr_src = hole[..expr_len]
-        if blank(expr_src) {
-            error(p, offset - 1, offset + hole.byte_count() + 1, "empty `{{}}` in string", "put an expression inside, or write `{{{{}}}}` for literal braces")?
-        }
-        p.interp += expr_len
-        if p.interp > 8388608 {
-            error(p, offset, offset + expr_len, "interpolation work budget exceeded", "split the interpolated expression")?
-        }
-        lexed = lex_at(expr_src, offset)
-        for d in lexed.diags {
-            if p.diags.count() < 128 {
-                p.diags.push(d)
-            }
-        }
-        if lexed.diags.count() > 0 {
-            fail Halt
-        }
-        # Parse the hole's tokens with this parser: its tree is this
-        # tree; its diagnostics are merged as the Rust sub-parser's are.
-        shift = p.pieces.count()
-        mut toks: [Token] = []
-        for h in lexed.tokens {
-            if h.kind != Newline {
-                toks.push(h with (first: h.first + shift))
-            }
-        }
-        p.pieces.append(lexed.pieces)
-        saved_toks = p.toks
-        saved_pos = p.pos
-        saved_depth = p.depth
-        saved_diags = p.diags
-        saved_levels = p.levels
-        (saved_guard, saved_head) = (p.guard_level, p.head_level)
-        # A hole is parsed on its own, as by the Rust sub-parser: its
-        # nesting starts at 0 and no guard or head applies inside it.
-        p.levels = levels_of(toks)
-        p.guard_level = -1
-        p.head_level = -1
-        p.toks = toks
-        p.pos = 0
-        p.diags = []
-        mut ok = true
-        e = expr(src, p) catch _ => -1
-        if e < 0 {
-            ok = false
-        } else if kind(p) != Eof {
-            report(p, cur_start(p), cur_end(p), "unexpected text in `{{…}}`", "")
-        }
-        failed = p.diags.count() > 0
-        sub = p.diags
-        p.toks = saved_toks
-        p.pos = saved_pos
-        p.depth = saved_depth
-        p.diags = saved_diags
-        p.levels = saved_levels
-        p.guard_level = saved_guard
-        p.head_level = saved_head
-        for d in sub {
-            if p.diags.count() < 128 {
-                p.diags.push(d)
-            }
-        }
-        if not ok or failed {
-            fail Halt
-        }
-        push(p, e)
-        mut kids = 1
-        if spec_id >= 0 {
-            push(p, spec_id)
-            kids = 2
-        }
-        push(p, node(p, Hole, ns(p, e), ne(p, e), kids, 0, 0, 0))
+        push(p, hole_part(src, p, piece.start, piece.end)?)
         n += 1
     }
     n
+}
+
+# A `sql` block's pieces on the stack (ADR 0083 section 3): `SqlText`
+# nodes, `$a.b` as a name and fields, and `$(expr)` parsed as a string's
+# hole is, without a format. Returns how many.
+fn sql_parts(src: str, p: mut Parser, t: int) -> int fails Stop {
+    tok = p.toks[t]
+    mut n = 0
+    mut i = tok.first
+    while i < tok.first + tok.count {
+        piece = p.pieces[i]
+        i += 1
+        if not piece.hole {
+            push(p, leaf(p, SqlText, piece.start, piece.end, 0, 0, 0))
+        } else if piece.text == "$" {
+            # `$name.field`: the lexer's path, from its `$`.
+            mut s = piece.start + 1
+            mut e = s
+            while e < piece.end and src.byte_at(e) != '.' {
+                e += 1
+            }
+            mut x = leaf(p, Name, piece.start, e, s, e, 0)
+            while e < piece.end {
+                s = e + 1
+                e = s
+                while e < piece.end and src.byte_at(e) != '.' {
+                    e += 1
+                }
+                push(p, x)
+                x = node(p, Field, piece.start, e, 1, s, e, 0)
+            }
+            push(p, x)
+        } else {
+            if blank(src[piece.start..piece.end]) {
+                error(p, piece.start - 2, piece.end + 1, "empty `$()` in a `sql` block", "put a Fastc expression inside, like `$(year - 1)`")?
+            }
+            h = hole_part(src, p, piece.start, piece.end)?
+            if p.nodes[h].count > 1 {
+                error(p, piece.start, piece.end, "a `$(…)` value has no format", "format the value in SQL, or bind it as it is")?
+            }
+            push(p, p.kids[p.nodes[h].first])
+        }
+        n += 1
+    }
+    n
+}
+
+# The hole `src[start..end]` of a string, lexed and parsed as an
+# expression with its format spec, as a `Hole` node.
+fn hole_part(src: str, p: mut Parser, start: int, end: int) -> int fails Stop {
+    offset = start
+    hole = src[start..end]
+    split = split_spec(hole)
+    mut expr_len = hole.byte_count()
+    mut spec_id = -1
+    if split >= 0 {
+        expr_len = split
+        spec_text = hole[split + 1..]
+        spec_id = spec(p, spec_text)
+        if spec_id < 0 {
+            at = offset + split
+            error(p, at, offset + hole.byte_count(), "invalid format spec `:{spec_text}`", "use [<>^][width][.precision], like `{{x:>8}}` or `{{x:.2}}`")?
+        }
+    }
+    expr_src = hole[..expr_len]
+    if blank(expr_src) {
+        error(p, offset - 1, offset + hole.byte_count() + 1, "empty `{{}}` in string", "put an expression inside, or write `{{{{}}}}` for literal braces")?
+    }
+    p.interp += expr_len
+    if p.interp > 8388608 {
+        error(p, offset, offset + expr_len, "interpolation work budget exceeded", "split the interpolated expression")?
+    }
+    lexed = lex_at(expr_src, offset)
+    for d in lexed.diags {
+        if p.diags.count() < 128 {
+            p.diags.push(d)
+        }
+    }
+    if lexed.diags.count() > 0 {
+        fail Halt
+    }
+    # Parse the hole's tokens with this parser: its tree is this
+    # tree; its diagnostics are merged as the Rust sub-parser's are.
+    shift = p.pieces.count()
+    mut toks: [Token] = []
+    for h in lexed.tokens {
+        if h.kind != Newline {
+            toks.push(h with (first: h.first + shift))
+        }
+    }
+    p.pieces.append(lexed.pieces)
+    saved_toks = p.toks
+    saved_pos = p.pos
+    saved_depth = p.depth
+    saved_diags = p.diags
+    saved_levels = p.levels
+    (saved_guard, saved_head) = (p.guard_level, p.head_level)
+    # A hole is parsed on its own, as by the Rust sub-parser: its
+    # nesting starts at 0 and no guard or head applies inside it.
+    p.levels = levels_of(toks)
+    p.guard_level = -1
+    p.head_level = -1
+    p.toks = toks
+    p.pos = 0
+    p.diags = []
+    mut ok = true
+    e = expr(src, p) catch _ => -1
+    if e < 0 {
+        ok = false
+    } else if kind(p) != Eof {
+        report(p, cur_start(p), cur_end(p), "unexpected text in `{{…}}`", "")
+    }
+    failed = p.diags.count() > 0
+    sub = p.diags
+    p.toks = saved_toks
+    p.pos = saved_pos
+    p.depth = saved_depth
+    p.diags = saved_diags
+    p.levels = saved_levels
+    p.guard_level = saved_guard
+    p.head_level = saved_head
+    for d in sub {
+        if p.diags.count() < 128 {
+            p.diags.push(d)
+        }
+    }
+    if not ok or failed {
+        fail Halt
+    }
+    push(p, e)
+    mut kids = 1
+    if spec_id >= 0 {
+        push(p, spec_id)
+        kids = 2
+    }
+    node(p, Hole, ns(p, e), ne(p, e), kids, 0, 0, 0)
 }
