@@ -322,3 +322,33 @@ During the full test run, one generated program in the oracle suite
 timed out at 60 s under parallel load. Alone, it builds in 15.4 s with
 this compiler and 15.6 s with the previous commit's. With
 `--no-fail-fast` all 52 suites passed.
+
+## HTTP p99 at saturation: the load generator's threads
+
+The open issue above (fastc's p99 of 4.3-4.6 ms on two CPUs, against
+axum's 1.4-1.9 ms) was the measurement, not the server.
+
+- In a fresh container, the two-CPU `/typed` run gave both servers the
+  same tail. Over 3 interleaved runs, fastc's p99 was 4.54-4.62 ms and
+  axum's 4.81-4.93 ms. p99.9 was about 8.4 ms for both, close to one and
+  two 4 ms timer ticks (`CONFIG_HZ=250`, `PREEMPT_NONE`).
+- `/proc/<pid>/schedstat` during a run: oha's threads used 15.9 s of CPU
+  in an 8 s window, the whole of their two CPUs, and spent another 15.9 s
+  waiting on a run queue. The server workers waited 6-141 ms, and
+  `ksoftirqd` ran under 1 ms per CPU.
+- oha starts one tokio worker per physical core of the machine (4),
+  whatever its affinity, plus helper threads. On two CPUs they queue, and
+  a response whose connection's worker is waiting lands about one
+  timeslice later. Why axum's p99 escaped this in the earlier container
+  wasn't established. In this one, it doesn't.
+- With `oha --worker-threads 2`, oha's run-queue wait fell to 9-21 ms,
+  and over 3 interleaved runs, fastc's p99 was 1.30-1.41 ms and axum's
+  1.26-1.70 ms, at 198-213k and 181-211k requests/s.
+
+`bench/http/run.sh` now gives oha one worker per CPU it is pinned to. The
+full run afterwards (`bench/http/results-cloud-4cpu.md`, one run per
+cell) puts fastc's two-CPU p99 at 1.25-1.97 ms and axum's at 1.19-2.54 ms
+across the five endpoints. Fiber stays at 4.8-5.5 ms, which wasn't
+investigated. In that layout oha uses both of its CPUs fully, so the
+two-CPU throughput figures are partly oha's limit. No server change was
+needed or made.

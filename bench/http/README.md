@@ -31,6 +31,12 @@ with `oha` on the other two (2-5). With four server threads `oha` had one
 core left and was the limit for all three servers, so that layout says
 nothing about them. It writes `results.md`, the only place numbers live.
 
+`oha` gets one worker thread per CPU it is pinned to (`--worker-threads`).
+By default it starts one per physical core of the machine, whatever its
+affinity. On two CPUs of a four-core machine, its four workers then
+queued for them, and each wait of a 4 ms timeslice showed up as every
+server's p99 (about 4.5 ms) and p99.9 (about 8.4 ms).
+
 Needs Go, cargo, `oha` and `taskset`. The Go and Rust apps download their
 packages on the first build; the compiler itself stays without
 dependencies. Numbers from WSL2 compare the three servers with each other,
