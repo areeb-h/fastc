@@ -94,7 +94,7 @@ use audited crypto/TLS, never bespoke primitives. Integrate std.task,
 std.channel, std.sync, std.atomic with existing concurrency milestones;
 no stable suspension claims before production validation.
 std.test, std.log, std.trace, std.cli, std.bench;
-std.decimal (exact financial arithmetic), statistics (mean, median,
+std.decimal (exact financial arithmetic; proposed as a built-in `decimal[P, S]` in [ADR 0086](adr/0086-decimal.md)), statistics (mean, median,
 variance, stddev, percentile), std.compress (gzip, zstd, deflate).
 SQLite ships as `std.sqlite` ([ADR 0043](adr/0043-std-modules.md)),
 linked only when imported. PostgreSQL, image processing and AI integrations
@@ -113,7 +113,7 @@ already has:
 | std.json | compiler-written `encode`/`decode` per type, `encode_only`, viewer rules, a 512-deep nesting limit | extend: `decode_form` reuses the typed decoders for forms (done); measure the encoder and parser before tuning them |
 | std.validate | `sealed json(check: valid)` runs on every decode; `writable:` rules | none needed: forms use the same checks |
 | std.auth / std.session | `token`, `sign`/`unsign` with purposes and key rotation, Argon2id passwords, `Secret` | extend: std.action tokens are built on `sign` (done); a session store waits for state tier 3 (ADR 0076 section 7) |
-| std.db | std.sqlite: `Sql` literals (no injection by construction), prepared-statement cache | extend: `transaction`, `claim` (done); PostgreSQL stays a package |
+| std.db | std.sqlite: `Sql` literals (no injection by construction), prepared-statement cache | extend: `transaction`, `claim` (done); PostgreSQL stays a package. Proposed 2026-12-14: [ADR 0083](adr/0083-native-data.md) `sql { … }` blocks, typed rows and schema checking, with PostgreSQL as the production target in [ADR 0084](adr/0084-postgresql.md) (the official `postgres` package) |
 | std.html | escaped builder, view runtime, `LocalUrl` | extend: `hidden_field` (done); region-backed rendering next, measured |
 | std.router | std.http's route table | none: routing is std.http's |
 | std.cache, std.stream, std.ws, std.assets, std.compress, std.image | none (`fastc ui assets` hashes and lists assets) | later, each with its own ADR and measurements; image processing stays a package |

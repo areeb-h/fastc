@@ -131,7 +131,8 @@ fn find(db: Db, sql: Sql) -> [[Value]] fails SqlError = db.query(sql, [])?    # 
   fastc when std.postgres needs them, not in the compiler.
 - A later ADR may let a literal type take holes as bound parameters
   (`"… WHERE id = {id}"` becoming `?` and a value); until then a hole is
-  refused.
+  refused. [ADR 0083](0083-native-data.md) (proposed) keeps holes refused
+  and binds values in `sql { … }` blocks with `$x` instead.
 
 ### 4. Built-ins declared in std, and an API model the compiler builds
 

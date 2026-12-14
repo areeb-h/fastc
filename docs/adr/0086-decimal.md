@@ -1,0 +1,176 @@
+# ADR 0086: Exact decimal arithmetic
+
+- **Status:** Accepted in direction 2026-12-14 (the owner's review),
+  with *Revision 1*'s rules as acceptance tests. Nothing is implemented.
+- **Date:** 2026-12-14
+- **Builds on:**
+  - integer arithmetic as it is today: overflow panics, naming the
+    operation (`panic at app.fc:3: integer overflow: 9223372036854775807 + 1`);
+  - ADR 0009 (division);
+  - ADR 0064 (numeric foundations: no silent conversions);
+  - ADR 0056 (JSON conversions);
+  - ADR 0084 (PostgreSQL `numeric`);
+  - the standard-library roadmap, SL10 (`std.decimal`, exact financial
+    arithmetic).
+
+## Context
+
+Money and quantities need exact base-10 values. Today Fastc programs use
+integer minor units, which works but pushes the scale into every
+programmer's head. Using `float` is wrong for them. PostgreSQL's
+`numeric` (ADR 0084) must never pass through binary floating point.
+
+The owner asked for decimal as a language capability, not a database
+adapter.
+
+## Decision
+
+### 1. The type
+
+`decimal[P, S]` is a built-in type:
+
+- `P` is the precision: 1 to 76 significant digits;
+- `S` is the scale: digits after the point, 0 to `P`.
+
+Both are integer literals in the type, as an array's length would be.
+They are the one place Fastc types take numbers, and they are limited to
+`decimal`. Every value is exact and within its declared range.
+
+```fastc
+type Money(amount: decimal[20, 4], currency: Currency)
+
+price: decimal[20, 4] = 149.9500
+quantity = 12
+total = price * quantity              # decimal[22, 4]: `quantity` is bound to 12, two digits
+tax = (total * 0.08).round(scale: 2, mode: HalfEven)   # decimal[24, 6] rounded to decimal[21, 2]
+```
+
+### 2. Literals
+
+- **A number literal with a point, where a `decimal` is expected,** is
+  read from its text, exactly. It never goes through `float`. `0.1` is
+  exactly one tenth.
+- **The literal must fit the expected type.** Too many digits after the
+  point is an error that names the scale and shows `.round(…)`. It is
+  never rounded silently.
+- **Where nothing says decimal,** `1.5` stays a `float`, as now. A
+  `float` value is never converted to a `decimal`, or back, implicitly.
+  `x.to_decimal(scale:, mode:)` and `d.to_float()` are the explicit
+  forms, and the first is checked: NaN and infinity fail.
+
+### 3. Arithmetic
+
+| Operation | Result type | Rule |
+| --- | --- | --- |
+| `a + b`, `a - b` | scale `max(Sa, Sb)`, precision enough for the carry | Exact |
+| `a * b` | scale `Sa + Sb`, precision `Pa + Pb` | Exact |
+| `a * n`, `n` an integer | scale `Sa`, precision `Pa + D(n)` | Exact. `D(n)` is the digits of `n`'s range: 19 for `int` and `i64`, 3 for `u8`, 10 for `i32`. For a literal, or an immutable binding of one, it is the digits of the value |
+| `a.round(scale: T, mode:)` | scale `T`, precision `(Pa - Sa) + 1 + T` | The `+ 1` holds a carry: `9.99` rounded to one place is `10.0` |
+| `a / b` | **refused** | Division can't be exact in general, so it must say how to round: `a.div(b, scale: 4, mode: HalfEven)` |
+| `a == b`, `a < b` | `bool` | By value: `1.50 == 1.5` |
+| assigning to `decimal[P, S]` | | **Allowed** when the value's scale ≤ `S` and its precision fits, widening exactly. **A narrower scale needs `.round(scale:, mode:)`.** A value that may exceed `P` digits needs `.fit(P, S)` |
+
+- **Overflow panics,** naming the operation, as integer overflow does.
+  This can only happen past `P = 76`, or in `.fit` at run time.
+  `.checked_fit(P, S)` gives an optional.
+- **Rounding modes:** `HalfEven` (banker's), `HalfUp`, `HalfDown`, `Up`,
+  `Down`, `Ceiling`, `Floor`. There is no default: every rounding names
+  its mode.
+- **Results widen by these rules automatically.** Bindings without a
+  declared type take the widened type. Fields, parameters and returns
+  take their declared one, which is where rounding is required.
+
+### 4. Representation and speed
+
+The compiler chooses the representation from `P`, statically:
+
+| Precision | Stored as | Operations |
+| --- | --- | --- |
+| P ≤ 18 | `int64`, scaled by 10^S | Native, overflow-checked |
+| P ≤ 38 | 128-bit integer (`__int128` in the generated C), scaled | Native or compiler built-ins |
+| P ≤ 76 | 256-bit integer, as four 64-bit words | Generated straight-line code |
+
+- **Values stay inline.** A `decimal` is a fixed-size value with no heap
+  allocation, so records holding it keep ADR 0080's compact layouts.
+- **Scale alignment is done at compile time,** where scales are known:
+  multiplying by a constant power of ten.
+- **Exactness is checked differentially.** Results are compared with an
+  independent big-number implementation (Python's `decimal`, as
+  hashlib checks std.crypto) on generated cases at every boundary.
+
+### 5. Conversions
+
+| Target | Rule |
+| --- | --- |
+| Text | `"{d}"` prints exactly with its scale (`149.9500`). `d.format(scale:)` rounds only through `.round` |
+| From text | `decimal.parse[P, S](text)` gives a `ParseError` on too many digits, never rounding |
+| JSON | Written as a JSON number with exactly the digits; read from the number's text, never through `float`. Too many digits for the field fails, naming the field |
+| PostgreSQL `numeric` | ADR 0084's binary codec (base-10000 digits, weight, sign and scale), checked against `P` and `S` |
+| SQLite | `decimal[P, S]` with P ≤ 18 binds and decodes as an `INTEGER` of 10^S units, so ordering and sums in SQL stay correct. The column's scale is part of the schema contract (ADR 0088). Larger precisions are refused for SQLite |
+
+### 6. What isn't included
+
+- **No arbitrary-precision type with no bound.** Every `decimal` has a
+  declared `P`. A `BigDecimal` with no bound would allocate and could
+  grow without limit.
+- **No currency type.** `Money(amount:, currency:)` is an ordinary
+  record. Converting currencies is the application's.
+- **No `d` suffix on literals.** The expected type decides, as for every
+  other literal. `0.08` where a decimal is expected is a decimal.
+
+## Rejected alternatives
+
+- **Decimal as a std record over `int`** (`Decimal(units:, scale:)`).
+  It would have no exact literals, the scale would be checked at run
+  time, and its arithmetic would need methods.
+- **Decimal floating point** (IEEE 754 decimal64 or decimal128). Its
+  results are rounded to the type's precision, not exact within a
+  declared range. That suits scientific work, not money.
+- **A default rounding mode.** Money has rules that vary by law and
+  contract, so the code must state them.
+
+## Slices and acceptance criteria
+
+| Slice | What | Acceptance |
+| --- | --- | --- |
+| DE1 | `decimal[P, S]` up to P = 38; literals; `+`, `-`, `*`, comparisons; `.round`, `.div`, `.fit`; text and parse | Differential tests against an independent implementation at every scale boundary; overflow panics name the operation |
+| DE2 | P ≤ 76; JSON; the SQLite mapping | JSON round trip exact for 76-digit values |
+| DE3 | PostgreSQL `numeric` codec (with ADR 0084 PG2) | Round trip against PostgreSQL 19 for edge values: zero, negative zero, maximum scale, NaN refused |
+| DE4 | Benchmarks against Go's shopspring/decimal, Rust's rust_decimal and C with `__int128` | Numbers with method |
+
+## Revision 1 (2026-12-14, after the owner's review)
+
+- **The multiplication rule was inconsistent** with the worked example,
+  which used 3 extra digits where the table said 19. `D(n)` above fixes
+  it with the integer's range, and the example now follows it. The
+  `round` row gives the rounded type's rule, which was missing.
+- **Intermediates are wider than results.** A product or quotient is
+  computed in the next representation up (64-bit operands in 128 bits,
+  128 in 256), then checked against its result type. So an intermediate
+  never overflows when the result fits.
+- **Negative values round by these definitions:**
+  - `Up` is away from zero, and `Down` toward zero;
+  - `Ceiling` is toward +∞, and `Floor` toward −∞;
+  - the `Half` modes compare the discarded part's magnitude with one
+    half.
+
+  For example, `-2.5` rounds `HalfEven` to `-2`, `HalfUp` to `-3`,
+  `Ceiling` to `-2` and `Floor` to `-3`.
+- **Equal values hash equally,** whatever their scales: `1.50` and `1.5`
+  hash after trailing zeros are removed, so `decimal` keys in maps agree
+  with `==`.
+- **Values out of range from PostgreSQL** fail with `Column`, naming the
+  value's digits and the target's `P` and `S`. That covers more than 76
+  digits, more digits than the target allows, `NaN`, and `±Infinity`
+  (PostgreSQL 14 and later). They are never rounded.
+- **SQLite arithmetic on scaled integers** happens in the database,
+  outside Fastc. If it overflows 64 bits, SQLite gives a `REAL`. Decoding
+  a `REAL` into a `decimal` fails with `Column`, so the overflow is
+  reported, never silently rounded. The guide recommends `STRICT` tables
+  with `INTEGER` columns, and aggregating in Fastc when a sum may exceed
+  about 9.2 × 10¹⁸ units.
+- **A literal suffix is left open.** It would be needed only where the
+  expected type doesn't reach a literal. If cases show up in DE1's tests
+  or in trials, a suffix is added by amendment.
+
+Each item is an acceptance test in DE1 to DE3.
