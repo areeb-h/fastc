@@ -7,7 +7,8 @@
 #      the WebAssembly build of the client view, plus the ui_assets module
 #      that gives the app their URLs;
 #   4. the native app, verified before it is published.
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "Fastc lab build failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 export PATH="$HOME/.cargo/bin:$PATH"
 if ! command -v cargo >/dev/null; then
  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
@@ -47,7 +48,9 @@ rm -rf "$wasm_probe"
 
 "$fastc" build app.fc -o native/app
 out="$(printf '%s' '{"method":"GET","path":"/api/app"}' | native/app)"
-grep -qF 'Rendered by Fastc' <<<"$out"
+grep -qF 'One language. Native execution.' <<<"$out"
+grep -qF 'Typed JSON decoding' <<<"$out"
+grep -qF 'Release status' <<<"$out"
 grep -qF 'data-fc-view=\"SavingsPlanner\"' <<<"$out"
 grep -qF '/assets/fastc-ui.' <<<"$out"
 grep -qF 'data-fc-client=\"BillSplitter\"' <<<"$out"
