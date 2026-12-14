@@ -1,0 +1,6 @@
+error: `T` is nothing in this call to `box`, which keeps it in an array
+help: a value that is nothing can't be kept: call what gives it on its own line, or have it return a value
+error: `T` is nothing in this call to `some`, which keeps it in an optional
+error: `T` is nothing in this call to `mk`, which keeps it in a `Box`
+error: `T` is nothing in this call to `wrap`, which keeps it in a tuple
+(no other errors)

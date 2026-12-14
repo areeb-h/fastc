@@ -90,7 +90,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         grew: false, fn_index: HashMap::new(), modules: HashMap::new(),
         externs: Vec::new(), extern_index: HashMap::new(), handles: Vec::new(), links: Vec::new(), type_ids: HashMap::new(),
         ctors: HashMap::new(), type_names: Vec::new(), type_c: Vec::new(), type_drop: Vec::new(),
-        type_sum: Vec::new(), type_access: Vec::new(), type_without: Vec::new(), type_literal: Default::default(), known_fns: HashMap::new(), known_idx: HashMap::new(), known_types: HashMap::new(), operations: HashMap::new(), api_docs: Vec::new(), log_events: HashMap::new(), log_sites: Vec::new(), types: Vec::new(), map_keys: Vec::new(), diags: Vec::new(),
+        type_sum: Vec::new(), type_access: Vec::new(), type_without: Vec::new(), type_literal: Default::default(), known_fns: HashMap::new(), known_idx: HashMap::new(), known_types: HashMap::new(), operations: HashMap::new(), api_docs: Vec::new(), log_events: HashMap::new(), log_sites: Vec::new(), types: Vec::new(), map_keys: Vec::new(), diags: Vec::new(), unit_calls: Vec::new(),
         param_defaults: HashMap::new(), field_defaults: HashMap::new(), type_methods: HashMap::new(), handle_methods: HashMap::new(),
         type_params: Vec::new(), instances: Default::default(), type_generics: Vec::new(), overloads: HashMap::new(), type_iface: Vec::new(), type_modules: Vec::new(), json_shapes: HashMap::new(), ifaces: HashMap::new(),
         impls: HashMap::new(), module_fns: Vec::new(), pending_conformance: Vec::new(),
@@ -289,8 +289,13 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         }
         let templates: Vec<bool> = c.sigs.iter().map(|s| !s.generics.is_empty()).collect();
         let derive = c.derive();
+        let base = templates.len();
         let fns = match generic::instantiate(fns, &templates, std::mem::take(&mut c.instances), &c.impls, derive.as_ref()) {
             Ok(mut fns) => {
+                c.refuse_kept_unit(&fns, base);
+                if !c.diags.is_empty() {
+                    return Err(module_diagnostics(c));
+                }
                 generic::concrete_types(&mut fns, &mut c.types);
                 fns
             }

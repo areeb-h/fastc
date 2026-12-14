@@ -1,0 +1,62 @@
+# Generic functions given nothing for a type parameter: a body that
+# returns nothing passed where `fn() -> T` is expected, like a std.sqlite
+# `transaction` with nothing to return. Nothing is passed, bound and
+# returned without a value; each call still runs, in order.
+import std.sqlite.{Db, Value, SqlError, open, exec, run, query, transaction}
+
+type Oops(n: int)
+
+fn id[T](x: T) -> T {
+    y = x
+    y
+}
+
+fn twice[T, E](body: fn() -> T fails E) -> T fails E {
+    body()?
+    v = body()?
+    v
+}
+
+fn first[A, B](a: A, b: B) -> A = a
+
+fn later[T](f: fn() -> T) -> fn() -> T = f
+
+fn shout() { print("effect") }
+
+fn hi() fails Oops { print("hi") }
+
+fn bad() fails Oops { fail Oops(n: 3) }
+
+fn add(db: Db, k: str) fails SqlError {
+    run(db, "INSERT INTO t (k) VALUES (?)", [Text(v: k)])?
+}
+
+fn add_then_fail(db: Db, k: str) fails Oops | SqlError {
+    add(db, k)?
+    fail Oops(n: 7)
+}
+
+fn count(db: Db) -> int fails SqlError = match query(db, "SELECT count(*) FROM t", [])?[0][0] {
+    Int(v) => v
+    _ => -1
+}
+
+fn main() fails SqlError {
+    id(shout())
+    twice(hi) catch _ => print("no")
+    twice(bad) catch e => print("caught {e.n}")
+    print(first(5, shout()))
+    first(shout(), 5)
+    g = later(shout)
+    g()
+
+    db = open(":memory:")?
+    exec(db, "CREATE TABLE t (k TEXT PRIMARY KEY)")?
+    transaction(db, d => add(d, "kept")?)?
+    print("after commit: {count(db)?}")
+    transaction(db, d => add_then_fail(d, "undone")?) catch e => match e {
+        Oops(n:) => print("rolled back: {n}")
+        _ => print("sql")
+    }
+    print("after rollback: {count(db)?}")
+}
