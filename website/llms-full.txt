@@ -1,12 +1,13 @@
 # Fastc release onboarding
 
-Release: v0.2.0. Source revision: 90d39f10116d84d6be1f6e8a170b78d4bad848c6.
+Release: v0.2.1. Source revision: v0.2.1^{commit}
+fd9b770bbda80896baa352b4411f9ea775a2e7b5.
 
 Ubuntu 24.04 x86-64, GCC or Clang required. Download and inspect the installer before running:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.0/scripts/install.sh
-FASTC_VERSION=v0.2.0 sh install.sh
+curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.1/scripts/install.sh
+FASTC_VERSION=v0.2.1 sh install.sh
 export PATH="$HOME/.local/bin:$PATH"
 fastc --help
 fastc capabilities --json
