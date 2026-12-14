@@ -2,6 +2,8 @@
 name = "fastc_check"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 fastc_syntax = { path = "../syntax" }

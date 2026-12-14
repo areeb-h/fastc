@@ -118,3 +118,10 @@ self-hosting is a development direction. APIs and syntax may change.
 Contributions, reproducible benchmarks and bug reports are welcome.
 
 [Report an issue](https://github.com/areeb-h/fastc/issues) · [Explore the source](https://github.com/areeb-h/fastc)
+
+## License
+
+Fastc is licensed under the [Apache License 2.0](LICENSE) with the
+[Runtime Library Exception](LICENSE). Programs you compile with Fastc are
+yours: the runtime and standard library code embedded in them may be
+redistributed without attribution. Copyright 2026 The Fastc contributors.

@@ -157,6 +157,10 @@ Read diagnostics closely: most carry a `help` field with the exact fix. `fastc a
 - [Ledger](https://raw.githubusercontent.com/areeb-h/fastc/v0.1.0-preview.1/examples/applications/ledger.fc)
 - [Expense report](https://raw.githubusercontent.com/areeb-h/fastc/v0.1.0-preview.1/examples/applications/expense_report.fc)
 
+## License
+
+Apache License 2.0 with the Runtime Library Exception. Programs compiled with Fastc carry no license obligations from the embedded runtime: https://github.com/areeb-h/fastc/blob/main/LICENSE
+
 ## Optional
 
 - [Repository](https://github.com/areeb-h/fastc): the default branch moves ahead of the release; its docs can describe features your installed compiler does not have.

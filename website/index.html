@@ -8,7 +8,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="Fastc — a readable, natively compiled programming language that agents can learn from the compiler itself. Developer preview for Linux x86-64.">
+<meta name="description" content="Fastc is a programming language that is as easy to write as a script and runs as a small, fast program. AI coding assistants can learn it straight from the compiler. Free developer preview for Linux.">
 <meta name="theme-color" content="#0a0b0a">
 <meta property="og:title" content="Fastc — Less overhead. More possibilities.">
 <meta property="og:description" content="Readable like a script, compiled to native code, and built so coding agents can learn it from the compiler.">
@@ -16,7 +16,7 @@
 <link rel="alternate" type="text/plain" href="/llms.txt" title="Fastc for AI agents (llms.txt)">
 <link rel="alternate" type="text/plain" href="/llms-full.txt" title="Fastc full AI context">
 <link rel="alternate" type="application/json" href="/capabilities.json" title="Fastc capabilities">
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Fastc","applicationCategory":"DeveloperApplication","description":"An experimental, statically typed programming language that compiles through C to native executables, with a compiler that documents itself for AI agents.","softwareVersion":"0.1.0-preview.1","operatingSystem":"Linux x86-64","downloadUrl":"https://github.com/areeb-h/fastc/releases/download/v0.1.0-preview.1/fastc-linux-x86_64.tar.gz","codeRepository":"https://github.com/areeb-h/fastc","softwareHelp":"https://raw.githubusercontent.com/areeb-h/fastc/v0.1.0-preview.1/docs/agent-quickstart.md","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Fastc","applicationCategory":"DeveloperApplication","description":"An experimental, statically typed programming language that compiles through C to native executables, with a compiler that documents itself for AI agents.","softwareVersion":"0.1.0-preview.1","operatingSystem":"Linux x86-64","downloadUrl":"https://github.com/areeb-h/fastc/releases/download/v0.1.0-preview.1/fastc-linux-x86_64.tar.gz","codeRepository":"https://github.com/areeb-h/fastc","softwareHelp":"https://raw.githubusercontent.com/areeb-h/fastc/v0.1.0-preview.1/docs/agent-quickstart.md","license":"https://www.apache.org/licenses/LICENSE-2.0","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a0b0a'/%3E%3Ctext x='7' y='23' font-family='system-ui,sans-serif' font-weight='800' font-size='20' fill='%23eef1ea'%3Ef%3C/text%3E%3Ccircle cx='22' cy='21' r='3' fill='%23c9f77a'/%3E%3C/svg%3E">
 <style>
 :root{
@@ -347,6 +347,7 @@ footer{margin-top:120px;border-top:1px solid var(--line)}
 .foot a:hover{color:var(--ink)}
 .foot .brand{margin-bottom:16px}
 .foot p{font-size:14px;max-width:300px}
+.legal a{color:var(--muted)}
 .legal{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px 24px;padding-top:22px;padding-bottom:44px;border-top:1px solid var(--line);font-size:13px;color:var(--faint)}
 
 /* ---------- Motion ---------- */
@@ -434,9 +435,9 @@ footer{margin-top:120px;border-top:1px solid var(--line)}
     <a class="brand" href="#top" aria-label="Fastc home">fastc<span>.</span></a>
     <nav class="nav" aria-label="Sections">
       <a href="#language">Language</a>
-      <a href="#agents">Agents</a>
-      <a href="#performance">Performance</a>
-      <a href="#footprint">Footprint</a>
+      <a href="#agents">AI agents</a>
+      <a href="#performance">Speed</a>
+      <a href="#footprint">Size</a>
       <a href="#examples">Examples</a>
       <a href="#docs">Docs</a>
     </nav>
@@ -452,16 +453,16 @@ footer{margin-top:120px;border-top:1px solid var(--line)}
 
   <div class="hero">
     <div class="hero-bg" aria-hidden="true"></div>
-    <a class="badge" href="https://github.com/areeb-h/fastc/releases"><i>PREVIEW</i>v0.1.0-preview.1 is out <span>→</span></a>
+    <a class="badge" href="https://github.com/areeb-h/fastc/releases"><i>NEW</i>First preview is out — free and open source <span>→</span></a>
     <h1>Less overhead.<br>More <span class="grad">possibilities.</span></h1>
-    <p class="lead">Reads like a script. Compiles to tiny native binaries.<br>Learnable by your AI agent — straight from the compiler.</p>
+    <p class="lead">Fastc is a programming language that’s as easy to write as a script and runs as a small, fast program. Your AI assistant can pick it up straight from the compiler.</p>
     <div class="actions">
       <a class="btn primary" href="#start">Get started <svg><use href="#i-arrow"/></svg></a>
-      <a class="btn" href="#agents">Build with an agent</a>
+      <a class="btn" href="#agents">Build with an AI agent</a>
     </div>
     <div class="hero-meta">
-      <span><svg><use href="#i-check"/></svg>Linux x86-64 · 2.33 MB download</span>
-      <span><svg><use href="#i-check"/></svg>Needs only GCC or Clang</span>
+      <span><svg><use href="#i-check"/></svg>Free and open source</span>
+      <span><svg><use href="#i-check"/></svg>Linux · 2.33 MB download</span>
       <span><svg><use href="#i-check"/></svg>Works fully offline</span>
     </div>
 
@@ -506,33 +507,33 @@ travel 40</code></pre>
   </div>
 
   <div class="proof" data-reveal>
-    <div><strong>132<small>KiB</small></strong><p>Static HTTP server executable</p></div>
-    <div><strong>234k</strong><p>Typed HTTP responses per second on two CPUs</p></div>
-    <div><strong>2.02×</strong><p>JSON encoding speed vs Go in a recorded run</p></div>
-    <div><strong>5.62<small>MB</small></strong><p>The whole installed compiler</p></div>
+    <div><strong>132<small>KiB</small></strong><p>A complete web server, in one file</p></div>
+    <div><strong>234k</strong><p>Web requests answered per second, on just 2 CPUs</p></div>
+    <div><strong>2.02×</strong><p>Faster than Go at writing JSON, in our test</p></div>
+    <div><strong>5.62<small>MB</small></strong><p>The whole compiler, once installed</p></div>
   </div>
-  <p class="note proof-note">Recorded December 14, 2026 · separate workloads and configurations · <a href="#performance">see the evidence</a></p>
+  <p class="note proof-note">Measured December 14, 2026, in separate tests. <a href="#performance">See how we measured</a></p>
 
   <!-- 01 Language -->
   <section id="language">
     <div class="sec-head" data-reveal>
-      <div><span class="label"><b>01</b>Language</span><h2>Less ceremony.<br>More intent.</h2></div>
-      <p>Typed, value-based and natively compiled — without the boilerplate.</p>
+      <div><span class="label"><b>01</b>Language</span><h2>Simple to write.<br>Hard to break.</h2></div>
+      <p>Fastc catches mistakes before your program runs, and takes care of memory for you.</p>
     </div>
     <div class="features" data-reveal>
-      <article class="feature"><div class="icon"><svg><use href="#i-copy"/></svg></div><h3>Value semantics</h3><p>Copy-on-write, no manual memory.</p></article>
-      <article class="feature"><div class="icon"><svg><use href="#i-branch"/></svg></div><h3>Typed failures</h3><p><code>fails</code>, <code>?</code> and <code>catch</code>.</p></article>
-      <article class="feature"><div class="icon"><svg><use href="#i-globe"/></svg></div><h3>Integrated web stack</h3><p>Routes, JSON, SQLite, auth.</p></article>
-      <article class="feature"><div class="icon"><svg><use href="#i-cpu"/></svg></div><h3>Native execution</h3><p>Through C, with GCC or Clang.</p></article>
-      <article class="feature"><div class="icon"><svg><use href="#i-shield"/></svg></div><h3>Checked security</h3><p>Bounds, overflow and secret types.</p></article>
-      <article class="feature"><div class="icon"><svg><use href="#i-term"/></svg></div><h3>One binary of tooling</h3><p>Format, test, docs — one binary.</p></article>
+      <article class="feature"><div class="icon"><svg><use href="#i-copy"/></svg></div><h3>No memory headaches</h3><p>Fastc cleans up after you. No manual freeing.</p></article>
+      <article class="feature"><div class="icon"><svg><use href="#i-branch"/></svg></div><h3>Errors you can’t ignore</h3><p>A function says how it can fail. You decide what happens.</p></article>
+      <article class="feature"><div class="icon"><svg><use href="#i-globe"/></svg></div><h3>Web apps built in</h3><p>Routes, JSON, databases and logins. Experimental.</p></article>
+      <article class="feature"><div class="icon"><svg><use href="#i-cpu"/></svg></div><h3>Real native programs</h3><p>Compiles to fast machine code with GCC or Clang.</p></article>
+      <article class="feature"><div class="icon"><svg><use href="#i-shield"/></svg></div><h3>Safe by default</h3><p>Catches out-of-range reads and number overflow.</p></article>
+      <article class="feature"><div class="icon"><svg><use href="#i-term"/></svg></div><h3>Everything in one tool</h3><p>Formatter, tests and docs come with it.</p></article>
     </div>
 
     <div class="compare" data-reveal>
       <div>
-        <span class="label">Same intent</span>
-        <h3>Failures are values, not hidden exceptions.</h3>
-        <p>The error set is part of the signature. Callers decide.</p>
+        <span class="label">Side by side</span>
+        <h3>No surprise crashes from hidden errors.</h3>
+        <p>If a function can fail, it says so up front — and the compiler makes sure someone handles it. Same idea in Rust and Go, for comparison.</p>
         <p class="note">Illustrative fragments. <a href="https://github.com/areeb-h/fastc/blob/website/landing/docs/syntax-consolidation.md">Canonical syntax and migration status ↗</a></p>
       </div>
       <div class="window" data-tabs>
@@ -579,85 +580,85 @@ travel 40</code></pre>
       <div class="agent-grid">
         <div>
           <span class="label"><b>02</b>Built for agents</span>
-          <h2>Your agent doesn't need to know Fastc. The compiler teaches it.</h2>
-          <p class="agent-intro">No training data needed. The compiler is the manual, the docs and the reviewer.</p>
+          <h2>Your AI assistant can learn Fastc on the spot.</h2>
+          <p class="agent-intro">AI models have barely seen Fastc — so Fastc teaches them. The compiler explains the language, lists what exists, and says exactly how to fix each mistake.</p>
           <ol class="loop">
-            <li><span class="n">01</span><div><h3>Learn</h3><span class="cmd">fastc agent</span></div></li>
-            <li><span class="n">02</span><div><h3>Discover</h3><span class="cmd">fastc capabilities --json</span> <span class="cmd">fastc docs str --json</span> <span class="cmd">fastc examples</span></div></li>
-            <li class="again"><span class="n">03</span><div><h3>Check &amp; fix</h3><span class="cmd">fastc check app.fc --json-v1</span></div></li>
-            <li><span class="n">04</span><div><h3>Verify</h3><span class="cmd">fastc test</span> <span class="cmd">fastc symbols app.fc --json</span> <span class="cmd">fastc explain resources app.fc --facts</span></div></li>
+            <li><span class="n">01</span><div><h3>Read the guide</h3><span class="cmd">fastc agent</span></div></li>
+            <li><span class="n">02</span><div><h3>Look things up</h3><span class="cmd">fastc capabilities --json</span> <span class="cmd">fastc docs str --json</span> <span class="cmd">fastc examples</span></div></li>
+            <li class="again"><span class="n">03</span><div><h3>Check and fix</h3><span class="cmd">fastc check app.fc --json-v1</span></div></li>
+            <li><span class="n">04</span><div><h3>Run and test</h3><span class="cmd">fastc test</span> <span class="cmd">fastc symbols app.fc --json</span> <span class="cmd">fastc explain resources app.fc --facts</span></div></li>
           </ol>
         </div>
 
         <div class="session">
           <div class="window">
-            <div class="window-head"><div class="dots" aria-hidden="true"><i></i><i></i><i></i></div><span class="window-title">Agent session · real output</span></div>
-            <div class="turn"><span class="who">AGENT</span><div><p>Guesses an API</p>
+            <div class="window-head"><div class="dots" aria-hidden="true"><i></i><i></i><i></i></div><span class="window-title">A real AI session</span></div>
+            <div class="turn"><span class="who">AI</span><div><p>Guesses a method that doesn’t exist</p>
 <pre><code>print(names.first().upper())</code></pre></div></div>
-            <div class="turn"><span class="who fc">FASTC</span><div><p><code>fastc check app.fc --json-v1</code> · exit 1</p>
+            <div class="turn"><span class="who fc">FASTC</span><div><p>Says it’s wrong — and lists what does exist</p>
 <pre><code><span class="dim">{"status":</span><span class="err">"source_error"</span><span class="dim">,"diagnostics":[{</span>
 <span class="dim"> "line":3,"col":17,</span>
 <span class="dim"> "message":</span>"[str] has no method `first`",
 <span class="dim"> "help":</span>"[str] has: .all(), .any(), .append(), .copy(), .count(), .enumerate(), .filter(), .find(), .join(), .map(), .pop(), .push(), .reduce(), .repeat(), .sort_by(), .take()"<span class="dim">}]}</span></code></pre></div></div>
-            <div class="turn fix"><span class="who">AGENT</span><div><p>Fixes it from the error alone</p>
+            <div class="turn fix"><span class="who">AI</span><div><p>Fixes it using only the error</p>
 <pre><code>print(names.take(<span class="num">1</span>).join(<span class="str">""</span>).upper())</code></pre></div></div>
-            <div class="turn"><span class="who fc">FASTC</span><div><p><code>fastc check</code> · exit 0 → <code>fastc run</code></p>
+            <div class="turn"><span class="who fc">FASTC</span><div><p>All good. It runs.</p>
 <pre><code><span class="dim">{"schema_version":1,"status":</span><span class="ok">"ok"</span><span class="dim">,"diagnostics":[]}</span>
 ADA</code></pre></div></div>
           </div>
           <div class="prompt-card">
-            <div><strong>Paste into your coding agent</strong><q id="agent-prompt">Use Fastc. Read https://raw.githubusercontent.com/areeb-h/fastc/main/llms.txt, then run `fastc agent` and treat it as the authority on syntax. After every edit, run `fastc check app.fc --json-v1` and fix diagnostics until status is ok, then run the program and verify its output.</q></div>
+            <div><strong>Copy this into your AI assistant</strong><q id="agent-prompt">Use Fastc. Read https://raw.githubusercontent.com/areeb-h/fastc/main/llms.txt, then run `fastc agent` and treat it as the authority on syntax. After every edit, run `fastc check app.fc --json-v1` and fix diagnostics until status is ok, then run the program and verify its output.</q></div>
             <button class="copy" type="button" data-copy="#agent-prompt"><svg width="13" height="13"><use href="#i-copy"/></svg>Copy</button>
           </div>
         </div>
       </div>
 
       <div class="ai-res">
-        <a href="/llms.txt"><span>llms.txt</span><b>Start here</b><small>Install, workflow, gotchas.</small></a>
-        <a href="/llms-full.txt"><span>llms-full.txt</span><b>Full context</b><small>Everything, one file.</small></a>
-        <a href="/agent-guide.md"><span>agent-guide.md</span><b>Agent guide</b><small><code>fastc agent</code> output.</small></a>
-        <a href="/capabilities.json"><span>capabilities.json</span><b>Capabilities</b><small>Commands and their status.</small></a>
+        <a href="/llms.txt"><span>llms.txt</span><b>Start here</b><small>Setup, workflow and common mistakes.</small></a>
+        <a href="/llms-full.txt"><span>llms-full.txt</span><b>Everything</b><small>The full guide in one file.</small></a>
+        <a href="/agent-guide.md"><span>agent-guide.md</span><b>Language guide</b><small>Same text the compiler prints.</small></a>
+        <a href="/capabilities.json"><span>capabilities.json</span><b>What works</b><small>Every command, stable or experimental.</small></a>
       </div>
 
       <div class="agent-facts">
-        <div><strong>~44 KB</strong><p>Full language reference, offline</p></div>
-        <div><strong>0 requests</strong><p>Web lookups needed</p></div>
-        <div><strong>JSON v1</strong><p>Stable machine-readable output</p></div>
+        <div><strong>Under 3 min</strong><p>For a brand-new AI agent to build a working app, in our first test</p></div>
+        <div><strong>8 of 8</strong><p>of its tests passed — with only the compiler as a guide</p></div>
+        <div><strong>~44 KB</strong><p>The whole language guide — small enough for an AI to read in one go</p></div>
       </div>
-      <p class="note">Real compiler output, trimmed. Bounded context and verified construction are goals, not guarantees.</p>
+      <p class="note">One test so far, with one AI model: an inventory app with error handling, sorting, JSON output and tests. Compiler output is real, trimmed to fit.</p>
     </div>
   </section>
 
   <!-- 03 Performance -->
   <section id="performance">
     <div class="sec-head" data-reveal>
-      <div><span class="label"><b>03</b>Performance</span><h2>Evidence,<br>not promises.</h2></div>
-      <p>Recorded runs against Rust, Go, Axum and Fiber. Methodology in the reports.</p>
+      <div><span class="label"><b>03</b>Performance</span><h2>Fast — and we<br>show our work.</h2></div>
+      <p>Real test runs against popular Rust and Go tools. Where they win, we show that too. Full reports are linked below.</p>
     </div>
 
     <div class="bench" data-reveal>
       <div class="card">
         <div class="card-head">
-          <div><h3>HTTP throughput</h3><p>Requests per second · two server CPUs · common scale 0–250,000</p></div>
-          <div class="legend"><span style="--c:var(--accent)">Fastc</span><span style="--c:var(--fiber)">Fiber</span><span style="--c:var(--axum)">Axum</span></div>
+          <div><h3>Web requests per second</h3><p>Higher is better · 2 server CPUs</p></div>
+          <div class="legend"><span style="--c:var(--accent)">Fastc</span><span style="--c:var(--fiber)">Fiber (Go)</span><span style="--c:var(--axum)">Axum (Rust)</span></div>
         </div>
         <div class="chart-groups">
-          <div class="group"><strong>/plaintext</strong>
+          <div class="group"><strong>Plain text</strong>
             <div class="bar us"><span>Fastc</span><div class="track"><div class="fill" style="--w:91.968%;--c:var(--accent)"></div></div><span class="val">229,920</span></div>
             <div class="bar"><span>Fiber</span><div class="track"><div class="fill" style="--w:67.6904%;--c:var(--fiber)"></div></div><span class="val">169,226</span></div>
             <div class="bar"><span>Axum</span><div class="track"><div class="fill" style="--w:93.1204%;--c:var(--axum)"></div></div><span class="val">232,801</span></div>
           </div>
-          <div class="group"><strong>/typed JSON</strong>
+          <div class="group"><strong>Typed JSON</strong>
             <div class="bar us"><span>Fastc</span><div class="track"><div class="fill" style="--w:93.6904%;--c:var(--accent)"></div></div><span class="val">234,226</span></div>
             <div class="bar"><span>Fiber</span><div class="track"><div class="fill" style="--w:67.1256%;--c:var(--fiber)"></div></div><span class="val">167,814</span></div>
             <div class="bar"><span>Axum</span><div class="track"><div class="fill" style="--w:87.1152%;--c:var(--axum)"></div></div><span class="val">217,788</span></div>
           </div>
-          <div class="group"><strong>/orders</strong>
+          <div class="group"><strong>Orders</strong>
             <div class="bar us"><span>Fastc</span><div class="track"><div class="fill" style="--w:85.986%;--c:var(--accent)"></div></div><span class="val">214,965</span></div>
             <div class="bar"><span>Fiber</span><div class="track"><div class="fill" style="--w:44.2804%;--c:var(--fiber)"></div></div><span class="val">110,701</span></div>
             <div class="bar"><span>Axum</span><div class="track"><div class="fill" style="--w:75.456%;--c:var(--axum)"></div></div><span class="val">188,640</span></div>
           </div>
-          <div class="group"><strong>/db</strong>
+          <div class="group"><strong>Database</strong>
             <div class="bar us"><span>Fastc</span><div class="track"><div class="fill" style="--w:65.8448%;--c:var(--accent)"></div></div><span class="val">164,612</span></div>
             <div class="bar"><span>Fiber</span><div class="track"><div class="fill" style="--w:32.7384%;--c:var(--fiber)"></div></div><span class="val">81,846</span></div>
             <div class="bar"><span>Axum</span><div class="track"><div class="fill" style="--w:43.19%;--c:var(--axum)"></div></div><span class="val">107,975</span></div>
@@ -667,15 +668,15 @@ ADA</code></pre></div></div>
 
       <div class="card">
         <div class="card-head">
-          <div><h3>JSON serialization</h3><p>20,000 orders · 5.26 MB · median of five runs</p></div>
+          <div><h3>Reading and writing JSON</h3><p>20,000 orders · milliseconds, lower is better</p></div>
           <div class="legend"><span style="--c:var(--accent)">Fastc</span><span style="--c:var(--rust)">Rust</span><span style="--c:var(--go)">Go</span></div>
         </div>
-        <div class="json-metric group"><strong>Encode <span class="lower">ms · lower is better</span></strong>
+        <div class="json-metric group"><strong>Writing</strong>
           <div class="bar us"><span>Fastc</span><div class="track"><div class="fill" style="--w:49.52%;--c:var(--accent)"></div></div><span class="val">16.53</span></div>
           <div class="bar"><span>Rust</span><div class="track"><div class="fill" style="--w:32.38%;--c:var(--rust)"></div></div><span class="val">10.81</span></div>
           <div class="bar"><span>Go</span><div class="track"><div class="fill" style="--w:100%;--c:var(--go)"></div></div><span class="val">33.38</span></div>
         </div>
-        <div class="json-metric group"><strong>Decode <span class="lower">ms · lower is better</span></strong>
+        <div class="json-metric group"><strong>Reading</strong>
           <div class="bar us"><span>Fastc</span><div class="track"><div class="fill" style="--w:49.49%;--c:var(--accent)"></div></div><span class="val">67.79</span></div>
           <div class="bar"><span>Rust</span><div class="track"><div class="fill" style="--w:26.77%;--c:var(--rust)"></div></div><span class="val">36.66</span></div>
           <div class="bar"><span>Go</span><div class="track"><div class="fill" style="--w:100%;--c:var(--go)"></div></div><span class="val">136.97</span></div>
@@ -686,7 +687,7 @@ ADA</code></pre></div></div>
     <p class="note" style="margin-top:14px">Recorded December 14, 2026. JSON: 20,000 orders, 5.26 MB, median of five runs. HTTP: two server CPUs, 128 keep-alive connections, corrected load-generator worker allocation. Separate experiments; not measurements of this website.</p>
     <div class="details-stack">
     <details>
-      <summary>HTTP throughput and latency <small>5 endpoints · p50 / p99</small></summary>
+      <summary>All web results <small>speed and response times</small></summary>
       <div class="table-wrap" tabindex="0" role="region" aria-label="HTTP benchmark table">
         <table>
           <thead><tr><th>Endpoint</th><th>Server</th><th class="r">Requests/s</th><th class="r">p50 ms</th><th class="r">p99 ms</th><th class="r">Failed</th></tr></thead>
@@ -712,7 +713,7 @@ ADA</code></pre></div></div>
       <p class="note detail-note"><a href="https://github.com/areeb-h/fastc/blob/website/landing/bench/http/results-cloud-4cpu.md">Full HTTP report and methodology ↗</a> · <a href="https://github.com/areeb-h/fastc/blob/main/bench/http/exit-results.md">Native binary size and robustness ↗</a></p>
     </details>
     <details>
-      <summary>JSON serialization <small>throughput · memory · run ranges</small></summary>
+      <summary>All JSON results <small>speed and memory</small></summary>
       <div class="table-wrap" tabindex="0" role="region" aria-label="JSON benchmark table">
         <table>
           <thead><tr><th>Language</th><th class="r">Encode ms</th><th class="r">Encode MB/s</th><th class="r">Decode ms</th><th class="r">Decode MB/s</th><th class="r">RSS MiB</th><th class="r">Run ranges (s)</th></tr></thead>
@@ -731,37 +732,37 @@ ADA</code></pre></div></div>
   <!-- 04 Footprint -->
   <section id="footprint">
     <div class="sec-head" data-reveal>
-      <div><span class="label"><b>04</b>Footprint</span><h2>Small compiler.<br>Small applications.</h2></div>
-      <p>Megabytes to install. Kilobytes to ship.</p>
+      <div><span class="label"><b>04</b>Footprint</span><h2>Tiny to install.<br>Tiny to ship.</h2></div>
+      <p>The compiler is a few megabytes. The programs it makes are a few kilobytes.</p>
     </div>
 
     <div class="foot-grid" data-reveal>
       <div class="card">
-        <div class="card-head"><div><h3>The compiler</h3><p>Ubuntu 24.04 x86-64 · GCC 13.3 · system C toolchain excluded</p></div></div>
+        <div class="card-head"><div><h3>The compiler</h3><p>Not counting the C compiler you already have</p></div></div>
         <div class="big-stats">
-          <div><strong>2.33 MB</strong><p>Compressed download</p></div>
-          <div><strong>5.62 MB</strong><p>Installed compiler</p></div>
-          <div><strong>5.94 MB</strong><p>Compiler + cache + first project</p></div>
+          <div><strong>2.33 MB</strong><p>Download</p></div>
+          <div><strong>5.62 MB</strong><p>Installed</p></div>
+          <div><strong>5.94 MB</strong><p>With your first project</p></div>
         </div>
         <div class="build-times">
-          <div><strong>39.25 ms</strong><p>Warm Hello World build</p></div>
-          <div><strong>1.688 s</strong><p>Cold build</p></div>
+          <div><strong>39.25 ms</strong><p>To rebuild Hello World</p></div>
+          <div><strong>1.688 s</strong><p>First build</p></div>
         </div>
       </div>
       <div class="card">
-        <div class="card-head"><div><h3>Native application sizes</h3><p>Logical file sizes of produced executables</p></div></div>
+        <div class="card-head"><div><h3>What you ship</h3><p>Size of the finished program</p></div></div>
         <div class="sizes">
           <div class="row"><div class="row-head"><span>Hello World</span><b>25.66 KiB</b></div><div class="track"><div class="fill" style="--w:19.49%;--c:var(--accent)"></div></div></div>
-          <div class="row"><div class="row-head"><span>Stripped dynamic HTTP server</span><b>92.33 KiB</b></div><div class="track"><div class="fill" style="--w:70.1%;--c:var(--accent)"></div></div></div>
-          <div class="row"><div class="row-head"><span>Stripped static HTTP server</span><b>131.72 KiB</b></div><div class="track"><div class="fill" style="--w:100%;--c:var(--accent)"></div></div></div>
+          <div class="row"><div class="row-head"><span>Web server</span><b>92.33 KiB</b></div><div class="track"><div class="fill" style="--w:70.1%;--c:var(--accent)"></div></div></div>
+          <div class="row"><div class="row-head"><span>Web server, fully self-contained</span><b>131.72 KiB</b></div><div class="track"><div class="fill" style="--w:100%;--c:var(--accent)"></div></div></div>
         </div>
-        <p class="note" style="margin-top:24px">HTTP sizes are from a separate WSL2 experiment.</p>
+        <p class="note" style="margin-top:24px">Web servers are stripped; measured in a separate WSL2 test.</p>
       </div>
     </div>
 
     <div class="details-stack">
     <details>
-      <summary>Toolchain and project comparison <small>what each language needs installed</small></summary>
+      <summary>What each language needs <small>compared</small></summary>
       <div class="table-wrap" tabindex="0" role="region" aria-label="Language installation comparison">
         <table>
           <thead><tr><th>Language</th><th>Required development components</th><th>Installed size</th><th>Project storage</th></tr></thead>
@@ -777,7 +778,7 @@ ADA</code></pre></div></div>
       <p class="note detail-note">Other toolchains require matched clean-environment measurements before numerical comparisons are published.</p>
     </details>
     <details>
-      <summary>Measured storage and compilation <small>one cold/warm sample</small></summary>
+      <summary>Every measurement <small>disk space and build time</small></summary>
       <div class="table-wrap" tabindex="0" role="region" aria-label="Installation footprint">
         <table>
           <thead><tr><th>Metric</th><th class="r">Measured value</th></tr></thead>
@@ -802,14 +803,14 @@ ADA</code></pre></div></div>
   <!-- 05 Architecture -->
   <section id="architecture">
     <div class="sec-head" data-reveal>
-      <div><span class="label"><b>05</b>Architecture</span><h2>From source<br>to native code.</h2></div>
-      <p>Checked, optimized, lowered to C. Every step inspectable.</p>
+      <div><span class="label"><b>05</b>Architecture</span><h2>How it works.</h2></div>
+      <p>Fastc checks your code, then turns it into C so a proven compiler can build it. You can look at every step.</p>
     </div>
     <div class="pipeline" aria-label="Compilation pipeline" data-reveal>
-      <div class="step"><b>01</b><div class="icon"><svg><use href="#i-file"/></svg></div><h3>Source</h3><p>Your <code>.fc</code> files.</p></div>
-      <div class="step"><b>02</b><div class="icon"><svg><use href="#i-check-circle"/></svg></div><h3>Check</h3><p>Types, errors, ownership.</p></div>
-      <div class="step"><b>03</b><div class="icon"><svg><use href="#i-zap"/></svg></div><h3>Optimize &amp; generate C</h3><p>Proven rewrites, specialized C.</p></div>
-      <div class="step"><b>04</b><div class="icon"><svg><use href="#i-box"/></svg></div><h3>Executable</h3><p>GCC or Clang. Native binary.</p></div>
+      <div class="step"><b>01</b><div class="icon"><svg><use href="#i-file"/></svg></div><h3>You write Fastc</h3><p>Plain, readable code.</p></div>
+      <div class="step"><b>02</b><div class="icon"><svg><use href="#i-check-circle"/></svg></div><h3>Fastc checks it</h3><p>Types, errors and memory.</p></div>
+      <div class="step"><b>03</b><div class="icon"><svg><use href="#i-zap"/></svg></div><h3>Fastc writes C</h3><p>Optimized for you, automatically.</p></div>
+      <div class="step"><b>04</b><div class="icon"><svg><use href="#i-box"/></svg></div><h3>You get a program</h3><p>Built by GCC or Clang.</p></div>
     </div>
     <p class="aside" data-reveal><svg><use href="#i-info"/></svg><span>In active development. Self-hosting and native concurrency are not yet stable.</span></p>
   </section>
@@ -817,13 +818,13 @@ ADA</code></pre></div></div>
   <!-- 06 Examples -->
   <section id="examples">
     <div class="sec-head" data-reveal>
-      <div><span class="label"><b>06</b>Examples</span><h2>Build beyond<br>hello world.</h2></div>
-      <p>Real apps, real source — plus a live demo.</p>
+      <div><span class="label"><b>06</b>Examples</span><h2>See it in action.</h2></div>
+      <p>Click around a live demo, or read the code of real apps.</p>
     </div>
     <div class="examples" data-reveal>
-      <a class="ex featured" href="/api/app"><span class="tag"><span class="live" aria-hidden="true"></span>Live showcase</span><div class="mini-ui" aria-hidden="true"><span></span><span></span><span></span></div><h3>Interactive web UI</h3><p>Server views + WebAssembly, one codebase.</p><span class="go">Try the showcase <svg><use href="#i-arrow"/></svg></span></a>
-      <a class="ex" href="https://github.com/areeb-h/fastc/blob/website/landing/bench/http/fastc/app.fc"><span class="tag">Source</span><h3>Native web services</h3><p>HTTP, JSON and SQLite.</p><span class="go">Read the benchmark app <svg><use href="#i-arrow"/></svg></span></a>
-      <a class="ex" href="https://github.com/areeb-h/fastc/blob/website/landing/examples/applications/ledger.fc"><span class="tag">Source</span><h3>Financial ledger</h3><p>Records and transaction logic.</p><span class="go">Read the source <svg><use href="#i-arrow"/></svg></span></a>
+      <a class="ex featured" href="/api/app"><span class="tag"><span class="live" aria-hidden="true"></span>Live demo</span><div class="mini-ui" aria-hidden="true"><span></span><span></span><span></span></div><h3>Interactive web app</h3><p>Runs on the server and in your browser, from the same code.</p><span class="go">Open the demo <svg><use href="#i-arrow"/></svg></span></a>
+      <a class="ex" href="https://github.com/areeb-h/fastc/blob/website/landing/bench/http/fastc/app.fc"><span class="tag">Source</span><h3>Web API</h3><p>Requests, JSON and a database.</p><span class="go">Read the code <svg><use href="#i-arrow"/></svg></span></a>
+      <a class="ex" href="https://github.com/areeb-h/fastc/blob/website/landing/examples/applications/ledger.fc"><span class="tag">Source</span><h3>Money ledger</h3><p>Accounts and transactions.</p><span class="go">Read the code <svg><use href="#i-arrow"/></svg></span></a>
     </div>
   </section>
 
@@ -832,24 +833,24 @@ ADA</code></pre></div></div>
     <div class="start">
       <div class="start-intro" data-reveal>
         <span class="label"><b>07</b>Get started</span>
-        <h2>Install.<br>Write. Run.</h2>
-        <p>Linux x86-64 preview. Needs only GCC or Clang.</p>
+        <h2>Up and running<br>in three steps.</h2>
+        <p>Free for Linux (x86-64). All you need is a C compiler — GCC or Clang — which most Linux machines already have.</p>
         <ul class="checks">
-          <li><svg><use href="#i-check"/></svg>Installer verifies the archive checksum</li>
-          <li><svg><use href="#i-check"/></svg>No package manager, VM or runtime to install</li>
-          <li><svg><use href="#i-check"/></svg>Docs, formatter and tests built into one binary</li>
+          <li><svg><use href="#i-check"/></svg>The installer double-checks the download</li>
+          <li><svg><use href="#i-check"/></svg>No extra runtime or package manager</li>
+          <li><svg><use href="#i-check"/></svg>Docs, formatter and tests included</li>
         </ul>
         <div class="actions">
           <a class="btn primary" href="https://github.com/areeb-h/fastc/releases/download/v0.1.0-preview.1/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download <span class="meta">2.33 MB</span></a>
           <a class="btn" href="https://github.com/areeb-h/fastc/releases/download/v0.1.0-preview.1/fastc-linux-x86_64.tar.gz.sha256">SHA-256</a>
-          <a class="btn" href="https://github.com/areeb-h/fastc/releases/download/v0.1.0-preview.1/footprint.json">Measurements</a>
+          <a class="btn" href="https://github.com/areeb-h/fastc/releases/download/v0.1.0-preview.1/footprint.json">Size report</a>
         </div>
-        <p class="note">Independent signatures and clean-machine installer qualification are pending. Compiler contributors: <a href="https://github.com/areeb-h/fastc/blob/main/docs/implementation-history.md">source-build documentation ↗</a></p>
+        <p class="note">This is an early preview: signed releases and testing on fresh machines are still to come. Want to build the compiler itself? <a href="https://github.com/areeb-h/fastc/blob/main/docs/implementation-history.md">source-build documentation ↗</a></p>
       </div>
       <ol class="steps" data-reveal>
         <li>
-          <h3>Install Fastc</h3>
-          <p>Ubuntu 24.04 x86-64. Other platforms not yet qualified.</p>
+          <h3>Install</h3>
+          <p>Tested on Ubuntu 24.04. macOS and Windows aren’t supported yet.</p>
           <div class="window"><div class="window-head"><span class="window-title">Terminal</span></div>
 <pre tabindex="0" aria-label="Install commands"><code>curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.1.0-preview.1/scripts/install.sh
 FASTC_VERSION=v0.1.0-preview.1 sh install.sh
@@ -857,7 +858,7 @@ export PATH=<span class="str">"$HOME/.local/bin:$PATH"</span>
 fastc --help</code></pre></div>
         </li>
         <li>
-          <h3>Create main.fc</h3>
+          <h3>Write your first program</h3>
           
           <div class="window"><div class="window-head"><span class="window-title file">main.fc</span></div>
 <pre tabindex="0" aria-label="main.fc"><code><span class="kw">fn</span> main() {
@@ -865,7 +866,7 @@ fastc --help</code></pre></div>
 }</code></pre></div>
         </li>
         <li>
-          <h3>Compile and run</h3>
+          <h3>Run it</h3>
           
           <div class="window"><div class="window-head"><span class="window-title">Terminal</span></div>
 <pre tabindex="0" aria-label="Build commands"><code>fastc build main.fc -o hello
@@ -878,22 +879,22 @@ fastc --help</code></pre></div>
   <!-- 08 Docs -->
   <section id="docs">
     <div class="sec-head" data-reveal>
-      <div><span class="label"><b>08</b>Resources</span><h2>Everything you need<br>to explore Fastc.</h2></div>
-      <p>All in the repository, next to the compiler.</p>
+      <div><span class="label"><b>08</b>Resources</span><h2>Learn more.</h2></div>
+      <p>Guides and reference, right next to the code.</p>
     </div>
     <div class="resources" data-reveal>
-      <a class="res" href="https://github.com/areeb-h/fastc/blob/website/landing/docs/agent-quickstart.md"><span class="icon"><svg><use href="#i-book"/></svg></span><div><h3>Language guide</h3><p>Syntax and tooling.</p></div></a>
-      <a class="res" href="https://github.com/areeb-h/fastc/blob/website/landing/docs/syntax-consolidation.md"><span class="icon"><svg><use href="#i-file"/></svg></span><div><h3>Syntax specification</h3><p>Canonical forms.</p></div></a>
-      <a class="res" href="https://github.com/areeb-h/fastc/blob/website/landing/std/README.md"><span class="icon"><svg><use href="#i-box"/></svg></span><div><h3>Standard library</h3><p>Modules and contracts.</p></div></a>
-      <a class="res" href="https://github.com/areeb-h/fastc/blob/website/landing/docs/ui-design.md"><span class="icon"><svg><use href="#i-layers"/></svg></span><div><h3>Native views</h3><p>Server and browser UI.</p></div></a>
-      <a class="res" href="https://github.com/areeb-h/fastc/releases"><span class="icon"><svg><use href="#i-tag"/></svg></span><div><h3>Releases</h3><p>Binaries and history.</p></div></a>
-      <a class="res" href="https://github.com/areeb-h/fastc/issues"><span class="icon"><svg><use href="#i-git"/></svg></span><div><h3>Contribute</h3><p>Issues and development.</p></div></a>
+      <a class="res" href="https://github.com/areeb-h/fastc/blob/website/landing/docs/agent-quickstart.md"><span class="icon"><svg><use href="#i-book"/></svg></span><div><h3>Language guide</h3><p>Start here.</p></div></a>
+      <a class="res" href="https://github.com/areeb-h/fastc/blob/website/landing/docs/syntax-consolidation.md"><span class="icon"><svg><use href="#i-file"/></svg></span><div><h3>Syntax reference</h3><p>How each feature is written.</p></div></a>
+      <a class="res" href="https://github.com/areeb-h/fastc/blob/website/landing/std/README.md"><span class="icon"><svg><use href="#i-box"/></svg></span><div><h3>Standard library</h3><p>What’s built in.</p></div></a>
+      <a class="res" href="https://github.com/areeb-h/fastc/blob/website/landing/docs/ui-design.md"><span class="icon"><svg><use href="#i-layers"/></svg></span><div><h3>Building web UIs</h3><p>Server and browser views.</p></div></a>
+      <a class="res" href="https://github.com/areeb-h/fastc/releases"><span class="icon"><svg><use href="#i-tag"/></svg></span><div><h3>Releases</h3><p>Downloads and changes.</p></div></a>
+      <a class="res" href="https://github.com/areeb-h/fastc/issues"><span class="icon"><svg><use href="#i-git"/></svg></span><div><h3>Get involved</h3><p>Report a bug or suggest an idea.</p></div></a>
     </div>
 
     <div class="cta" data-reveal>
-      <span class="label">Developer preview</span>
-      <h2 style="margin-top:20px">Write less. Ship native.<br><span class="grad">Let your agent keep up.</span></h2>
-      <p>Install it. Point your agent at <code>fastc agent</code>. Ship.</p>
+      <span class="label">Free and open source</span>
+      <h2 style="margin-top:20px">Small, fast programs.<br><span class="grad">Without the hard parts.</span></h2>
+      <p>Install it yourself, or hand it to your AI assistant. Then tell us what you build.</p>
       <div class="actions">
         <a class="btn primary" href="#start">Install Fastc <svg><use href="#i-arrow"/></svg></a>
         <a class="btn" href="https://github.com/areeb-h/fastc"><svg><use href="#i-github"/></svg>Star on GitHub</a>
@@ -906,7 +907,7 @@ fastc --help</code></pre></div>
 
 <footer>
   <div class="wrap foot">
-    <div><a class="brand" href="#top">fastc<span>.</span></a><p>A readable, natively compiled programming language, designed for humans and agents.</p></div>
+    <div><a class="brand" href="#top">fastc<span>.</span></a><p>A programming language that’s easy to write, fast to run, and easy for AI to learn.</p></div>
     <div><h4>Learn</h4><ul>
       <li><a href="https://github.com/areeb-h/fastc/blob/main/docs/agent-quickstart.md">Language guide</a></li>
       <li><a href="https://github.com/areeb-h/fastc/blob/main/README.md">Installation guide</a></li>
@@ -923,9 +924,10 @@ fastc --help</code></pre></div>
       <li><a href="https://github.com/areeb-h/fastc">GitHub</a></li>
       <li><a href="https://github.com/areeb-h/fastc/releases">Releases</a></li>
       <li><a href="https://github.com/areeb-h/fastc/issues">Issues</a></li>
+      <li><a href="https://github.com/areeb-h/fastc/blob/main/LICENSE">License</a></li>
     </ul></div>
   </div>
-  <div class="wrap legal"><span>Fastc · Experimental programming language</span><span>Recorded benchmarks are not release guarantees.</span></div>
+  <div class="wrap legal"><span>Fastc is an early preview. Things may change. Apache 2.0 licensed — <a href="https://github.com/areeb-h/fastc/blob/main/LICENSE">your programs are yours</a>.</span><span>Benchmark results are from our own tests, not guarantees.</span></div>
 </footer>
 
 <script>

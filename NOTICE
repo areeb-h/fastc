@@ -1,0 +1,7 @@
+Fastc
+Copyright 2026 The Fastc contributors
+
+Licensed under the Apache License, Version 2.0, with the Runtime Library
+Exception (see LICENSE). Programs you compile with Fastc are yours: the
+parts of Fastc embedded in them (the runtime and standard library) may be
+redistributed without attribution.
