@@ -350,8 +350,8 @@ an unchecked box is `false`, a repeated name is an array, an empty optional is n
 `FormError(field:, message:)`. `import std.action`: put `action.field(action.token(key, session.value))`
 in the form, then `action.read(r, key, session.value)` refuses another site's form and a missing,
 expired or other-session token before reading it. std.sqlite's `transaction(db, d => apply(d, input)?)`
-keeps all of an action's writes or none, and `claim(db, key)` inside it makes the action run once per
-key. Answer success with `redirect(path)` (303) and failure by showing the form again.
+keeps all of an action's writes or none (the body may return a value or nothing), and `claim(db, key)`
+inside it makes the action run once per key. Answer success with `redirect(path)` (303) and failure by showing the form again.
 
 ### Passwords, tokens and secrets (experimental)
 ```fastc

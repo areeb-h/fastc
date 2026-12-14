@@ -192,7 +192,8 @@ export fn last_id(db: Db) -> int = fastc_sqlite_last_id(db.conn)
 # write lock first, so two transactions never both read and then collide
 # on writing. `body` may fail with its own errors and `SqlError`, which go
 # on; it can't open a transaction of its own:
-# `balance = transaction(db, d => withdraw(d, amount)?)?`.
+# `balance = transaction(db, d => withdraw(d, amount)?)?`. A body that
+# returns nothing gives nothing: `transaction(db, d => record(d)?)?`.
 export fn transaction[T, E](db: Db, body: fn(Db) -> T fails E) -> T fails E | SqlError {
     exec(db, "BEGIN IMMEDIATE")?
     # Dropped when this returns or fails: it rolls back what is still open.

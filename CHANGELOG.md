@@ -9,6 +9,14 @@
   for a `FROM scratch` image (ADR 0068): 0.2.3's std.net included
   `linux/filter.h` for its workers' connection filter. The few
   definitions it needs are now in std.net itself. Affects v0.2.3.
+- A generic function given nothing for a type parameter, such as
+  std.sqlite's `transaction` with a body that returns nothing, produced
+  C that the C compiler rejected, so the body had to return a value it
+  didn't need. The copy now binds, passes and returns nothing without a
+  value, each call still running in order; one that would keep nothing
+  in an array, optional, map, tuple or record field is refused at the
+  call, naming where (ADR 0058 section 4c). Affects every release with
+  generics.
 
 ### Agent tooling
 

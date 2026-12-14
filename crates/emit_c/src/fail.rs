@@ -10,6 +10,8 @@ impl Gen<'_> {
     /// The C statement that returns `value` (None: nothing) as the current
     /// function's ok result.
     pub(crate) fn ret_ok(&self, value: Option<&str>) -> String {
+        // A generic copy returning nothing (`T` is unit) gives no value.
+        let value = if self.ret == Ty::Unit { None } else { value };
         match (&self.errs, value) {
             (None, Some(v)) => format!("return {v};"),
             (None, None) => "return;".into(),

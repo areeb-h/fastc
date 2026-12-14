@@ -22,6 +22,7 @@ impl Gen<'_> {
                 let l = self.str_lit(s);
                 V::plain(l)
             }
+            HExprKind::Local(_) if e.ty == Ty::Unit => V::plain("/* nothing */"),
             HExprKind::Local(id) => {
                 let c = self.read_local(*id);
                 self.note_move(e, *id, &c);
@@ -367,7 +368,9 @@ impl Gen<'_> {
                 let later = &args[i + 1..];
                 if later.iter().any(|l| self.changes_state(l)) { self.snapshot(v, a) } else { v }
             }
-        }).collect()
+        // An argument of type nothing is evaluated, in its place, and not
+        // passed: the copy taking it has no such parameter.
+        }).zip(args).filter(|(_, a)| a.ty != Ty::Unit).map(|(v, _)| v).collect()
     }
 
     /// Operand `a`, evaluated now when `later`, evaluated after it, may

@@ -153,6 +153,20 @@ type alone decides.
 - An interface isn't a type: `x: Shape` and `[Shape]` are errors
   (section 4).
 
+### 4c. Nothing as a type argument (amended 2026-12-14)
+
+A function that returns nothing can be given where `fn() -> T` is
+expected, so `T` is nothing: std.sqlite's `transaction(db, d =>
+record(d)?)` with a body that returns nothing. Nothing has no value to
+hold, so the copy for it binds, passes and returns nothing (no
+variable, argument or C return value), while each call still runs, in
+order. It can't be kept: as outside generic code ("this returns
+nothing, so it can't be an array element"), a copy that would put it in
+an array, optional, map, tuple, block or record field is refused at the
+call that chose it, naming the function and where it would be kept,
+through the generic functions it calls too. Releases up to 0.2.3
+generated C for such a copy that the C compiler rejected.
+
 ### 5. What it replaces
 
 - ADR 0056's functions are declared with it from the start (`fn

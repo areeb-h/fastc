@@ -1,0 +1,27 @@
+# A generic function given nothing for a type parameter can't keep it:
+# nothing is never an element, an optional's value, a tuple's part or a
+# field, in a generic copy as anywhere else.
+type Box[T](v: T)
+
+fn box[T](x: T) -> [T] = [x]
+
+fn some[T](x: T) -> T? = x
+
+fn mk[T](x: T) -> Box[T] = Box(v: x)
+
+fn pair[T](x: T) -> (T, int) = (x, 1)
+
+# Keeps it through another generic function.
+fn wrap[T](x: T) -> int {
+    (_, n) = pair(x)
+    n
+}
+
+fn nothing() { }
+
+fn main() {
+    box(nothing())
+    some(nothing())
+    mk(nothing())
+    print(wrap(nothing()))
+}

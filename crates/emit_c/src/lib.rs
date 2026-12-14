@@ -545,6 +545,9 @@ impl Gen<'_> {
         let params: Vec<String> = f
             .params
             .iter()
+            // A parameter of type nothing, in a generic copy taking unit
+            // for `T`, has no value to pass.
+            .filter(|&&p| f.locals[p].ty != Ty::Unit)
             // A `mut` parameter is the caller's variable (ADR 0073).
             .map(|&p| format!("{}{} {}", self.ctype(&f.locals[p].ty), if f.locals[p].by_ref { " *" } else { "" }, local_name(f, p)))
             .collect();
