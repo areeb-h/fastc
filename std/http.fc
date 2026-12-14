@@ -31,6 +31,10 @@ extern "time.h" {
     fn fastc_http_supervise(workers: c_int) -> c_int
     fn fastc_http_errno() -> c_int
     fn fastc_http_worker_exit(code: c_int)
+    fn fastc_http_worker_slot() -> c_int
+    fn fastc_net_group_want(n: c_int)
+    fn fastc_net_group_join(slot: c_int) -> c_int
+    fn fastc_net_group_close()
     fn fastc_http_file_size(path: cstr) -> i64
     fn fastc_http_file_mtime(path: cstr) -> i64
     fn fastc_http_date_of(when: i64, buf: mut [byte])
@@ -240,7 +244,7 @@ fn idle_ms() -> int = 60000
 
 # Serves until the process ends.
 export fn serve(l: Listener, handler: fn(Request) -> Response) fails NetError {
-    run_server(l, -1, handler)?
+    run_server(l, -1, handler, false)?
 }
 
 # Answers `count` requests, sends their responses, and returns. A broken
@@ -249,26 +253,33 @@ export fn serve_count(l: Listener, count: int, handler: fn(Request) -> Response)
     if count < 0 {
         panic("serve_count needs a count of 0 or more, not {count}")
     }
-    run_server(l, count, handler)?
+    run_server(l, count, handler, false)?
 }
 
 # Serves from `workers` processes, or one per core when it is 0, each
-# listening on `address:port` with the handler its own call of `setup`
-# returns (ADR 0048). Nothing is shared between workers: open databases
-# and other handles in `setup`. A worker that exits is started again.
-# Returns once SIGTERM or SIGINT has stopped them all.
+# with the handler its own call of `setup` returns (ADR 0048). The
+# listening sockets are bound here, before any worker starts, and held
+# until all have stopped, so the port stays taken while workers restart.
+# On Linux each worker has its own socket and queue, and connections are
+# steered to these sockets only; elsewhere the workers share one. Nothing
+# else is shared between workers: open databases and other handles in
+# `setup`. A worker that exits is started again. Returns once SIGTERM or
+# SIGINT has stopped them all.
 export fn serve_workers(address: str, port: int, workers: int, setup: fn() -> fn(Request) -> Response) fails NetError {
     if workers < 0 {
         panic("serve_workers needs 0 workers (one per core) or more, not {workers}")
     }
-    # Fails here, before any worker starts, when the address can't be used.
-    probe(address, port)?
     n = if workers == 0 then fastc_http_cores().to(int) else workers
+    # Fails here, before any worker starts, when the address can't be used.
+    fastc_net_group_want(n.to(i32))
+    l = listen(address, port)?
     role = fastc_http_supervise(n.to(i32))
     if role == 1 {
-        run_worker(address, port, setup)
+        shared = fastc_net_group_join(fastc_http_worker_slot()) == 0
+        run_worker(l, shared, setup)
         fastc_http_worker_exit(0)
     }
+    fastc_net_group_close()
     if role == -1 {
         fail Other(code: fastc_http_errno().to(int))
     }
@@ -277,21 +288,19 @@ export fn serve_workers(address: str, port: int, workers: int, setup: fn() -> fn
     }
 }
 
-# Listens on `address:port` and closes again.
-fn probe(address: str, port: int) fails NetError {
-    _l = listen(address, port)?
-}
-
-# A worker's life: its own state from `setup`, its own socket. A failure
-# ends the process, and the parent starts another.
-fn run_worker(address: str, port: int, setup: fn() -> fn(Request) -> Response) {
+# A worker's life: its own state from `setup`, serving its listener,
+# `shared` when the workers accept from one socket. A failure ends the
+# process, and the parent starts another.
+fn run_worker(l: Listener, shared: bool, setup: fn() -> fn(Request) -> Response) {
     handler = setup()
-    l = listen(address, port) catch e => panic("worker can't listen on {address}:{port}: {e}")
-    serve(l, handler) catch e => panic("worker stopped: {e}")
+    run_server(l, -1, handler, shared) catch e => panic("worker stopped: {e}")
 }
 
-# The readiness loop. A `limit` of -1 serves forever.
-fn run_server(l: Listener, limit: int, handler: fn(Request) -> Response) fails NetError {
+# The readiness loop. A `limit` of -1 serves forever. On a listener
+# `shared` with other workers it accepts one connection per wakeup, so
+# a burst of connections is spread over the workers instead of taken by
+# whichever woke first.
+fn run_server(l: Listener, limit: int, handler: fn(Request) -> Response, shared: bool) fails NetError {
     p = poller()?
     watch_listener(p, l, 0)?
     mut clients: {int: Client} = {}
@@ -313,6 +322,7 @@ fn run_server(l: Listener, limit: int, handler: fn(Request) -> Response) fails N
                             clients[next_token] = Client(conn: c, input: [], output: [], closing: false, writing: false, last_ms: now)
                             next_token += 1
                         }
+                        more = not shared
                     } else {
                         more = false
                     }

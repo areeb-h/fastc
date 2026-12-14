@@ -16,6 +16,7 @@
 #ifdef __APPLE__
 #include <sys/event.h>
 #else
+#include <linux/filter.h>
 #include <sys/epoll.h>
 #endif
 
@@ -73,16 +74,35 @@ fail:
     return -1;
 }
 
-static inline __attribute__((unused)) int fastc_net_listen(const char *address, int port) {
-    struct sockaddr_storage sa;
-    socklen_t len = fastc_net_address(address, port, &sa);
-    if (!len) return -1;
-    int fd = fastc_net_socket(sa.ss_family);
+/* Listener groups, for std.http's workers (ADR 0048, amended for 0.2.3).
+ * fastc_net_group_want(n) before a listen asks for n sockets instead of
+ * one. On Linux they share the port with SO_REUSEPORT, so each worker has
+ * its own accept queue, and a classic BPF program picks the socket for
+ * each connection from these n only: another process of the same user
+ * that joins the group by setting SO_REUSEPORT itself is never handed a
+ * connection. Where that isn't available the group is one ordinary socket
+ * the workers share, and listen gives the same as without a group. The
+ * parent holds every socket until fastc_net_group_end, so the port stays
+ * taken while workers restart. */
+#define FASTC_NET_GROUP_MAX 1024
+static int fastc_net_group_wanted __attribute__((unused));
+static int fastc_net_group_fds[FASTC_NET_GROUP_MAX] __attribute__((unused));
+static int fastc_net_group_n __attribute__((unused));
+
+static inline __attribute__((unused)) void fastc_net_group_want(int n) {
+    fastc_net_group_wanted = n < 1 ? 1 : n > FASTC_NET_GROUP_MAX ? FASTC_NET_GROUP_MAX : n;
+}
+
+/* One listening socket of a group: SO_REUSEPORT as well, when `reuse`. */
+static inline __attribute__((unused)) int fastc_net_bind_listen(const struct sockaddr_storage *sa, socklen_t len, bool reuse) {
+    int fd = fastc_net_socket(sa->ss_family);
     if (fd < 0) return -1;
     int one = 1;
     if (setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one) < 0
-        || setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &one, sizeof one) < 0
-        || bind(fd, (struct sockaddr *)&sa, len) < 0
+#ifdef SO_REUSEPORT
+        || (reuse && setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &one, sizeof one) < 0)
+#endif
+        || bind(fd, (const struct sockaddr *)sa, len) < 0
         || listen(fd, 1024) < 0
         || fastc_net_nonblocking(fd) < 0) {
         fastc_net_fail();
@@ -90,6 +110,100 @@ static inline __attribute__((unused)) int fastc_net_listen(const char *address, 
         return -1;
     }
     return fd;
+}
+
+static inline __attribute__((unused)) void fastc_net_group_close(void) {
+    for (int i = 1; i < fastc_net_group_n; i++) close(fastc_net_group_fds[i]);
+    fastc_net_group_n = 0;
+}
+
+#ifdef __linux__
+/* Binds `n` sockets to the address and steers each connection to one of
+ * them by a hash of the client's port; the first socket, or -1 (errno
+ * kept) when the group can't be made. */
+static inline __attribute__((unused)) int fastc_net_group_listen(struct sockaddr_storage *sa, socklen_t len, int n) {
+    /* A bind without SO_REUSEPORT fails if anything else holds the port,
+     * a group included, so a second copy of the server fails with
+     * AddressInUse instead of joining this one. With port 0, the probe's
+     * port is the group's. */
+    int probe = fastc_net_socket(sa->ss_family);
+    if (probe < 0) return -1;
+    int one = 1;
+    socklen_t got = len;
+    if (setsockopt(probe, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one) < 0
+        || bind(probe, (const struct sockaddr *)sa, len) < 0
+        || getsockname(probe, (struct sockaddr *)sa, &got) < 0) {
+        fastc_net_fail();
+        close(probe);
+        return -1;
+    }
+    close(probe);
+    for (int i = 0; i < n; i++) {
+        int fd = fastc_net_bind_listen(sa, len, true);
+        if (fd < 0) goto fail;
+        fastc_net_group_fds[fastc_net_group_n++] = fd;
+    }
+    struct sock_filter code[] = {
+        BPF_STMT(BPF_LD | BPF_B | BPF_ABS, (uint32_t)SKF_NET_OFF),          /* IP version */
+        BPF_STMT(BPF_ALU | BPF_RSH | BPF_K, 4),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 6, 0, 2),
+        BPF_STMT(BPF_LD | BPF_H | BPF_ABS, (uint32_t)(SKF_NET_OFF + 40)),   /* IPv6: the TCP source port */
+        BPF_STMT(BPF_JMP | BPF_JA, 2),
+        BPF_STMT(BPF_LDX | BPF_B | BPF_MSH, (uint32_t)SKF_NET_OFF),         /* IPv4: its header's length */
+        BPF_STMT(BPF_LD | BPF_H | BPF_IND, (uint32_t)SKF_NET_OFF),          /* then the TCP source port */
+        BPF_STMT(BPF_ALU | BPF_MUL | BPF_K, 2654435761u),                    /* spread consecutive ports */
+        BPF_STMT(BPF_ALU | BPF_RSH | BPF_K, 16),
+        BPF_STMT(BPF_ALU | BPF_MOD | BPF_K, (uint32_t)n),                    /* always one of the n */
+        BPF_STMT(BPF_RET | BPF_A, 0),
+    };
+    struct sock_fprog prog = { .len = sizeof code / sizeof code[0], .filter = code };
+    if (setsockopt(fastc_net_group_fds[0], SOL_SOCKET, SO_ATTACH_REUSEPORT_CBPF, &prog, sizeof prog) < 0) goto fail;
+    return fastc_net_group_fds[0];
+fail:
+    fastc_net_fail();
+    for (int i = 0; i < fastc_net_group_n; i++) close(fastc_net_group_fds[i]);
+    fastc_net_group_n = 0;
+    return -1;
+}
+#endif
+
+/* In worker `slot` of a group, makes the group's first socket, the
+ * listener the parent gave the worker, this worker's own socket. 1 when
+ * each worker has its own, 0 when they share one. */
+static inline __attribute__((unused)) int fastc_net_group_join(int slot) {
+    if (fastc_net_group_n <= 1) return 0;
+    int fd = fastc_net_group_fds[0];
+    int mine = fastc_net_group_fds[slot % fastc_net_group_n];
+    if (mine != fd && dup2(mine, fd) < 0) return 0;
+    /* The other sockets stay open in the parent; this worker doesn't
+     * need its copies. dup2 cleared close-on-exec on `fd`. */
+    for (int i = 1; i < fastc_net_group_n; i++) close(fastc_net_group_fds[i]);
+    fastc_net_group_n = 0;
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
+    return 1;
+}
+
+static inline __attribute__((unused)) int fastc_net_listen(const char *address, int port) {
+    struct sockaddr_storage sa;
+    socklen_t len = fastc_net_address(address, port, &sa);
+    if (!len) return -1;
+    int n = fastc_net_group_wanted;
+    fastc_net_group_wanted = 0;
+    fastc_net_group_close();
+#ifdef __linux__
+    if (n > 1) {
+        int fd = fastc_net_group_listen(&sa, len, n);
+        if (fd >= 0 || fastc_net_err == EADDRINUSE || fastc_net_err == EACCES || fastc_net_err == EADDRNOTAVAIL) return fd;
+        /* No group here (an old kernel, or a filter refused): share one. */
+    }
+#else
+    (void)n;
+#endif
+    /* SO_REUSEADDR only, so a restarted server can bind while old
+     * connections linger in TIME_WAIT. Never SO_REUSEPORT alone: any other
+     * process of the same user could then bind this port too and be
+     * handed a share of its connections, silently. */
+    return fastc_net_bind_listen(&sa, len, false);
 }
 
 static inline __attribute__((unused)) int fastc_net_port(int fd) {
@@ -231,6 +345,22 @@ static inline __attribute__((unused)) int fastc_net_watch(int poller, int fd, in
     struct epoll_event ev = { .events = EPOLLIN | EPOLLRDHUP | (write ? EPOLLOUT : 0u), .data.u64 = (uint64_t)token };
     if (epoll_ctl(poller, EPOLL_CTL_MOD, fd, &ev) == 0) return 0;
     if (errno == ENOENT && epoll_ctl(poller, EPOLL_CTL_ADD, fd, &ev) == 0) return 0;
+    return fastc_net_fail();
+#endif
+}
+
+/* Watches a listener for reading. On Linux the watch is exclusive, so a
+ * connection wakes one of the worker processes sharing the listener, not
+ * all of them. */
+static inline __attribute__((unused)) int fastc_net_watch_listener(int poller, int fd, int64_t token) {
+#ifdef __APPLE__
+    return fastc_net_watch(poller, fd, token, false);
+#else
+    struct epoll_event ev = { .events = EPOLLIN | EPOLLEXCLUSIVE, .data.u64 = (uint64_t)token };
+    if (epoll_ctl(poller, EPOLL_CTL_ADD, fd, &ev) == 0) return 0;
+    /* Watched already: an exclusive watch can't be changed, only replaced. */
+    if (errno == EEXIST && epoll_ctl(poller, EPOLL_CTL_DEL, fd, NULL) == 0
+        && epoll_ctl(poller, EPOLL_CTL_ADD, fd, &ev) == 0) return 0;
     return fastc_net_fail();
 #endif
 }

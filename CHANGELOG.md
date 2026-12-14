@@ -1,5 +1,30 @@
 # Fastc changelog
 
+## Unreleased (0.2.3)
+
+### Security
+
+- Another process run by the same user could take a share of a
+  server's connections. `std.net.listen` set `SO_REUSEPORT`, for
+  `serve_workers`, so a second server on the same port, such as an old
+  copy left running, started without an error and the kernel split the
+  connections between the two. `listen` no longer sets it, and a port
+  in use fails with `AddressInUse`. `serve_workers` binds its sockets in
+  the parent before any worker starts and holds them while workers
+  restart. On Linux each worker keeps its own queue, and a BPF program
+  hands connections only to these sockets, so a socket another process
+  adds with `SO_REUSEPORT` gets none; elsewhere the workers share one
+  socket. Affects v0.2.0 to v0.2.2.
+
+### Fixed
+
+- An HTTP/1.0 client that asked to keep its connection, such as
+  `ab -k`, waited forever: std.http kept the connection open but didn't
+  say so, and such a client keeps a connection only when the answer
+  carries `Connection: keep-alive` (RFC 9112, section 9.3). The answer
+  now says so; an HTTP/1.0 request that doesn't ask still gets
+  `connection: close`. Affects v0.2.0 to v0.2.2.
+
 ## 0.2.2 — 2026-12-14
 
 ### Fixed

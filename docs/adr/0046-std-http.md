@@ -92,6 +92,9 @@ export fn serve_count(l: Listener, count: int, handler: fn(Request) -> Response)
   client holds one descriptor and stalls no one else.
 - **Keep-alive is the default for HTTP/1.1.** `Connection: close`, or
   HTTP/1.0 without `Connection: keep-alive`, closes after the response.
+  An HTTP/1.0 connection that stays open is answered with
+  `connection: keep-alive`, without which the client waits for the close
+  (fixed 2026-12-14, for 0.2.3).
   Pipelined requests are answered in order, one at a time.
 - **After an `Invalid`,** the server answers with that status and closes,
   because the rest of the stream can't be trusted.

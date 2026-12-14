@@ -195,6 +195,72 @@ fn a_port_in_use_fails_before_any_worker_starts() {
     assert!(!stderr.contains("std.http: worker"), "a worker started: {stderr}");
 }
 
+/// A process that joins the workers' port with SO_REUSEPORT: it binds,
+/// then counts the connections it is handed in two seconds.
+const HIJACKER: &str = r#"#include <arpa/inet.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0), one = 1;
+    struct sockaddr_in sa = { .sin_family = AF_INET, .sin_port = htons(atoi(argv[1])) };
+    inet_pton(AF_INET, "127.0.0.1", &sa.sin_addr);
+    setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &one, sizeof one);
+    if (bind(fd, (struct sockaddr *)&sa, sizeof sa) < 0 || listen(fd, 128) < 0) { puts("refused"); return 0; }
+    puts("joined");
+    fflush(stdout);
+    fcntl(fd, F_SETFL, O_NONBLOCK);
+    int got = 0;
+    for (int i = 0; i < 200; i++) {
+        int c;
+        while ((c = accept(fd, NULL, NULL)) >= 0) { got++; close(c); }
+        struct timespec ts = { 0, 10000000L };
+        nanosleep(&ts, NULL);
+    }
+    printf("accepted %d\n", got);
+    return 0;
+}
+"#;
+
+#[test]
+#[cfg(target_os = "linux")]
+fn no_other_process_takes_the_workers_connections() {
+    let app = build("hijack");
+    let port = free_port();
+    let parent = run(&app, port, false);
+    wait_for("the workers", || ask(port).is_some());
+
+    // A second copy of the server fails instead of joining the first.
+    let out = finish(run(&app, port, false));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && stderr.contains("serve_workers: AddressInUse"), "{stderr}");
+    assert!(!stderr.contains("std.http: worker"), "a second worker started: {stderr}");
+
+    // A socket that joins with SO_REUSEPORT itself is never handed one.
+    let (src, bin) = (app.dir.join("hijack.c"), app.dir.join("hijack"));
+    std::fs::write(&src, HIJACKER).unwrap();
+    assert!(Command::new("cc").arg(&src).arg("-o").arg(&bin).status().unwrap().success());
+    let mut hijacker = Command::new(&bin).arg(port.to_string()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut joined = [0u8; 7];
+    hijacker.stdout.as_mut().unwrap().read_exact(&mut joined).unwrap();
+    assert_eq!(&joined, b"joined\n");
+    let mut workers = BTreeSet::new();
+    for _ in 0..100 {
+        workers.insert(ask(port).expect("a connection went unanswered"));
+    }
+    assert!(workers.len() >= 2, "only one worker answered: {workers:?}");
+    let mut rest = String::new();
+    hijacker.stdout.as_mut().unwrap().read_to_string(&mut rest).unwrap();
+    hijacker.wait().unwrap();
+    assert_eq!(rest, "accepted 0\n");
+
+    signal(parent.id(), "-TERM");
+    assert!(finish(parent).status.success());
+}
+
 /// In a container the supervising parent is PID 1. A worker checks that
 /// its parent is the one that started it, not that the parent isn't 1,
 /// or no worker would ever serve there (ADR 0068). `unshare` makes the

@@ -23,6 +23,8 @@ What the language and runtime allow:
   handler it builds, with the state it reads.
 - `std.net.listen` already sets `SO_REUSEPORT`, so several sockets can
   listen on one port and the kernel spreads connections among them.
+  (It no longer does; `serve_workers` binds its sockets itself, amended
+  2026-12-14 in the implementation status.)
 
 ## Decision
 
@@ -134,6 +136,32 @@ implementation:
   pid, recorded before `fork`.
 - **Workers aren't pinned to cores.** Pinning each to one core of the
   affinity mask was measured and changed nothing, so it was removed.
+- **No other process takes the port** (fixed 2026-12-14, for 0.2.3).
+  Each worker used to call `listen`, which set `SO_REUSEPORT`, so a
+  second copy of the server, or any process of the same user setting
+  `SO_REUSEPORT`, could bind the same port and be handed a share of the
+  connections without an error anywhere. Now the parent binds the sockets
+  before any worker starts and holds them until all have stopped, so the
+  port also stays taken while workers restart, and connections wait in
+  its queue instead of being refused. On Linux it first binds the port
+  without `SO_REUSEPORT`, which fails with `AddressInUse` if anything
+  holds it, then binds one `SO_REUSEPORT` socket per worker and attaches
+  a classic BPF program (`SO_ATTACH_REUSEPORT_CBPF`) that picks one of
+  these sockets by a hash of the client's port: a socket another process
+  adds to the group is never picked. Each worker keeps its own queue.
+  Where the group can't be made (not Linux, or a kernel that refuses the
+  program), the workers share one ordinary socket and each accepts one
+  connection per wakeup, so a burst isn't taken by whichever woke first.
+  A process of the same user that sets out to interfere can still attach
+  its own program to the group, as it could trace the server; the
+  boundary is the user, as for files. Measured on loopback with 3
+  workers: 300 keep-alive connections opened at once went 101, 101 and
+  98 to the workers; one shared socket with one accept per wakeup gave
+  216, 46 and 38, and with no limit 60, 2 and 2 of 64. Test:
+  `no_other_process_takes_the_workers_connections` in
+  `crates/cli/tests/std_http_workers.rs` (a second copy fails with
+  `AddressInUse`; a `SO_REUSEPORT` socket on the port is handed none of
+  100 connections), which fails on 0.2.2.
 - `examples/applications/todo_server.fc` serves from one worker per core,
   creating its table and setting WAL mode once before the workers start.
 
