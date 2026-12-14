@@ -1,0 +1,284 @@
+//! SQLite's schema database (ADR 0083 section 7, DB3): an in-memory
+//! database inside the compiler that a database's migrations are run
+//! on, closed off from the machine (`sqlite/fastc_schema.c`), and that
+//! statements are prepared on to describe them.
+//!
+//! SQLite is built single-threaded, so every call into it holds
+//! [`LOCK`]; a [`SchemaDb`] may still move between threads.
+
+use crate::engine::{ColumnDescription, Described, Description, EngineType};
+use std::ffi::{CStr, CString, c_char, c_double, c_int, c_void};
+use std::sync::Mutex;
+
+#[allow(non_camel_case_types)]
+enum sqlite3 {}
+#[allow(non_camel_case_types)]
+enum sqlite3_stmt {}
+
+const SQLITE_OK: c_int = 0;
+const SQLITE_ROW: c_int = 100;
+const SQLITE_NOMEM: c_int = 7;
+const SQLITE_INTERRUPT: c_int = 9;
+const SQLITE_AUTH: c_int = 23;
+
+extern "C" {
+    fn fastc_schema_open(out: *mut *mut sqlite3) -> c_int;
+    fn fastc_schema_arm(db: *mut sqlite3, seconds: c_double);
+    fn fastc_schema_stopped(db: *mut sqlite3) -> c_int;
+    fn fastc_schema_close(db: *mut sqlite3);
+    fn sqlite3_libversion() -> *const c_char;
+    fn sqlite3_libversion_number() -> c_int;
+    fn sqlite3_exec(db: *mut sqlite3, sql: *const c_char, cb: *const c_void, arg: *mut c_void, err: *mut *mut c_char) -> c_int;
+    fn sqlite3_free(p: *mut c_void);
+    fn sqlite3_errmsg(db: *mut sqlite3) -> *const c_char;
+    fn sqlite3_error_offset(db: *mut sqlite3) -> c_int;
+    fn sqlite3_extended_errcode(db: *mut sqlite3) -> c_int;
+    fn sqlite3_prepare_v3(db: *mut sqlite3, sql: *const c_char, n: c_int, flags: u32, out: *mut *mut sqlite3_stmt, tail: *mut *const c_char) -> c_int;
+    fn sqlite3_finalize(s: *mut sqlite3_stmt) -> c_int;
+    fn sqlite3_step(s: *mut sqlite3_stmt) -> c_int;
+    fn sqlite3_stmt_readonly(s: *mut sqlite3_stmt) -> c_int;
+    fn sqlite3_bind_parameter_count(s: *mut sqlite3_stmt) -> c_int;
+    fn sqlite3_bind_text(s: *mut sqlite3_stmt, i: c_int, v: *const c_char, n: c_int, destructor: isize) -> c_int;
+    fn sqlite3_column_count(s: *mut sqlite3_stmt) -> c_int;
+    fn sqlite3_column_name(s: *mut sqlite3_stmt, i: c_int) -> *const c_char;
+    fn sqlite3_column_decltype(s: *mut sqlite3_stmt, i: c_int) -> *const c_char;
+    fn sqlite3_column_table_name(s: *mut sqlite3_stmt, i: c_int) -> *const c_char;
+    fn sqlite3_column_origin_name(s: *mut sqlite3_stmt, i: c_int) -> *const c_char;
+    fn sqlite3_column_text(s: *mut sqlite3_stmt, i: c_int) -> *const c_char;
+    fn sqlite3_column_int64(s: *mut sqlite3_stmt, i: c_int) -> i64;
+    fn sqlite3_column_type(s: *mut sqlite3_stmt, i: c_int) -> c_int;
+    fn sqlite3_table_column_metadata(db: *mut sqlite3, schema: *const c_char, table: *const c_char, column: *const c_char,
+        decl: *mut *const c_char, coll: *mut *const c_char, not_null: *mut c_int, primary: *mut c_int, autoinc: *mut c_int) -> c_int;
+}
+
+/// Held around every call into SQLite, which is built single-threaded.
+static LOCK: Mutex<()> = Mutex::new(());
+
+fn locked() -> std::sync::MutexGuard<'static, ()> {
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// How long one migration file, or one statement's description, may
+/// run (ADR 0083 section 7).
+pub const DEADLINE_SECONDS: f64 = 10.0;
+
+/// The SQLite inside the compiler: `3.55.0` and `3055000`.
+pub fn version() -> (String, i32) {
+    let _g = locked();
+    // SAFETY: both return static data.
+    unsafe { (text(sqlite3_libversion()).unwrap_or_default(), sqlite3_libversion_number()) }
+}
+
+/// A NUL-terminated string from SQLite, or None for a null pointer.
+/// SAFETY: `p` is null or a valid C string that outlives the call.
+unsafe fn text(p: *const c_char) -> Option<String> {
+    (!p.is_null()).then(|| CStr::from_ptr(p).to_string_lossy().into_owned())
+}
+
+/// Why a migration failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MigrationError {
+    /// Stopped at the deadline: an endless or very long statement.
+    Deadline,
+    /// Over the schema database's memory limit.
+    Memory,
+    /// Refused by the closed-off database: `ATTACH`, a PRAGMA outside
+    /// the list, a path, an extension.
+    Refused(String),
+    /// SQLite's own error.
+    Sql(String),
+}
+
+impl std::fmt::Display for MigrationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            MigrationError::Deadline => write!(f, "stopped after {DEADLINE_SECONDS} seconds"),
+            MigrationError::Memory => write!(f, "used more than the schema database's 256 MiB"),
+            MigrationError::Refused(m) => write!(f, "refused when compiling: {m} (migrations reach only their own database)"),
+            MigrationError::Sql(m) => write!(f, "{m}"),
+        }
+    }
+}
+
+/// One closed-off schema database.
+pub struct SchemaDb {
+    db: *mut sqlite3,
+}
+
+// SAFETY: the handle is only used while holding LOCK.
+unsafe impl Send for SchemaDb {}
+
+impl SchemaDb {
+    /// A new, empty schema database.
+    pub fn open() -> Result<SchemaDb, String> {
+        let _g = locked();
+        let mut db = std::ptr::null_mut();
+        // SAFETY: fastc_schema_open sets `db` to a connection or null.
+        let rc = unsafe { fastc_schema_open(&mut db) };
+        if rc != SQLITE_OK || db.is_null() {
+            return Err(format!("the schema database could not be opened (SQLite code {rc})"));
+        }
+        Ok(SchemaDb { db })
+    }
+
+    /// Runs one migration file's statements, within the limits.
+    pub fn migrate(&mut self, sql: &str) -> Result<(), MigrationError> {
+        self.migrate_within(sql, DEADLINE_SECONDS)
+    }
+
+    /// [`SchemaDb::migrate`] with its own deadline, for tests.
+    pub fn migrate_within(&mut self, sql: &str, seconds: f64) -> Result<(), MigrationError> {
+        let _g = locked();
+        let c = CString::new(sql).map_err(|_| MigrationError::Sql("the file holds a NUL byte".into()))?;
+        let mut err: *mut c_char = std::ptr::null_mut();
+        // SAFETY: a valid connection and C string; the message is freed.
+        unsafe {
+            fastc_schema_arm(self.db, seconds);
+            let rc = sqlite3_exec(self.db, c.as_ptr(), std::ptr::null(), std::ptr::null_mut(), &mut err);
+            let message = text(err).unwrap_or_else(|| text(sqlite3_errmsg(self.db)).unwrap_or_default());
+            sqlite3_free(err as *mut c_void);
+            if rc == SQLITE_OK {
+                return Ok(());
+            }
+            Err(match rc & 0xff {
+                _ if fastc_schema_stopped(self.db) != 0 => MigrationError::Deadline,
+                SQLITE_INTERRUPT => MigrationError::Deadline,
+                SQLITE_NOMEM => MigrationError::Memory,
+                SQLITE_AUTH => MigrationError::Refused(message),
+                // Opening a path fails in the file system that opens nothing.
+                14 => MigrationError::Refused(message),
+                _ => MigrationError::Sql(message),
+            })
+        }
+    }
+
+    /// Describes a statement by preparing it (ADR 0083 section 7).
+    pub fn describe(&self, sql: &str) -> Described {
+        let _g = locked();
+        let Ok(c) = CString::new(sql) else {
+            return Described::SyntaxError { offset: None, message: "the statement holds a NUL byte".into() };
+        };
+        let mut stmt = std::ptr::null_mut();
+        // SAFETY: valid connection, text and out pointer; finalized below.
+        unsafe {
+            fastc_schema_arm(self.db, DEADLINE_SECONDS);
+            let rc = sqlite3_prepare_v3(self.db, c.as_ptr(), -1, 0, &mut stmt, std::ptr::null_mut());
+            if rc != SQLITE_OK || stmt.is_null() {
+                let message = text(sqlite3_errmsg(self.db)).unwrap_or_default();
+                let offset = usize::try_from(sqlite3_error_offset(self.db)).ok();
+                let _ = sqlite3_extended_errcode(self.db);
+                sqlite3_finalize(stmt);
+                return match unresolved(&message) {
+                    Some(name) => Described::Unresolved { name, message },
+                    None => Described::SyntaxError { offset, message },
+                };
+            }
+            let mut columns = Vec::new();
+            for i in 0..sqlite3_column_count(stmt) {
+                let name = text(sqlite3_column_name(stmt, i)).unwrap_or_default();
+                let table = text(sqlite3_column_table_name(stmt, i));
+                let origin = text(sqlite3_column_origin_name(stmt, i));
+                let declared = text(sqlite3_column_decltype(stmt, i)).map(EngineType);
+                let (not_null_at_origin, enforced) = match (&table, &origin) {
+                    (Some(t), Some(o)) => self.column_facts(t, o),
+                    _ => (false, false),
+                };
+                columns.push(ColumnDescription { name, origin: table.zip(origin), declared, not_null_at_origin, enforced });
+            }
+            let parameters = vec![None; sqlite3_bind_parameter_count(stmt).max(0) as usize];
+            let read_only = sqlite3_stmt_readonly(stmt) != 0;
+            sqlite3_finalize(stmt);
+            Described::Ok(Description { columns, parameters, read_only })
+        }
+    }
+
+    /// Whether a table's column can't be NULL, and whether its type is
+    /// enforced (`STRICT`). Called with LOCK held.
+    unsafe fn column_facts(&self, table: &str, column: &str) -> (bool, bool) {
+        let (Ok(t), Ok(c)) = (CString::new(table), CString::new(column)) else { return (false, false) };
+        let main = c"main";
+        let (mut decl, mut coll) = (std::ptr::null(), std::ptr::null());
+        let (mut not_null, mut primary, mut autoinc) = (0, 0, 0);
+        let rc = sqlite3_table_column_metadata(self.db, main.as_ptr(), t.as_ptr(), c.as_ptr(),
+            &mut decl, &mut coll, &mut not_null, &mut primary, &mut autoinc);
+        if rc != SQLITE_OK {
+            return (false, false);
+        }
+        let decl = text(decl).unwrap_or_default();
+        let (strict, without_rowid, key_columns) = self.table_kind(table);
+        // In a STRICT or WITHOUT ROWID table a primary key can't be NULL;
+        // in a rowid table only an INTEGER PRIMARY KEY (the rowid) can't.
+        let rowid = primary != 0 && key_columns == 1 && decl.eq_ignore_ascii_case("INTEGER") && !without_rowid;
+        let key_not_null = primary != 0 && (strict || without_rowid || rowid);
+        (not_null != 0 || key_not_null, strict)
+    }
+
+    /// Whether a table is STRICT and WITHOUT ROWID, and how many columns
+    /// its primary key has. Called with LOCK held.
+    unsafe fn table_kind(&self, table: &str) -> (bool, bool, i64) {
+        let sql = c"SELECT strict, wr, (SELECT count(*) FROM pragma_table_info(?1) WHERE pk > 0) FROM pragma_table_list WHERE schema = 'main' AND name = ?1";
+        let mut stmt = std::ptr::null_mut();
+        if sqlite3_prepare_v3(self.db, sql.as_ptr(), -1, 0, &mut stmt, std::ptr::null_mut()) != SQLITE_OK {
+            sqlite3_finalize(stmt);
+            return (false, false, 0);
+        }
+        // SQLITE_TRANSIENT: SQLite copies the text.
+        sqlite3_bind_text(stmt, 1, table.as_ptr() as *const c_char, table.len() as c_int, -1);
+        let found = if sqlite3_step(stmt) == SQLITE_ROW {
+            (sqlite3_column_int64(stmt, 0) != 0, sqlite3_column_int64(stmt, 1) != 0, sqlite3_column_int64(stmt, 2))
+        } else {
+            (false, false, 0)
+        };
+        sqlite3_finalize(stmt);
+        found
+    }
+
+    /// Rows of a query run on the schema database, each column as text
+    /// (NULL as None): for the schema fingerprint.
+    pub fn rows(&self, sql: &str) -> Result<Vec<Vec<Option<String>>>, String> {
+        let _g = locked();
+        let c = CString::new(sql).map_err(|e| e.to_string())?;
+        let mut stmt = std::ptr::null_mut();
+        // SAFETY: valid connection and text; finalized below.
+        unsafe {
+            fastc_schema_arm(self.db, DEADLINE_SECONDS);
+            if sqlite3_prepare_v3(self.db, c.as_ptr(), -1, 0, &mut stmt, std::ptr::null_mut()) != SQLITE_OK {
+                let m = text(sqlite3_errmsg(self.db)).unwrap_or_default();
+                sqlite3_finalize(stmt);
+                return Err(m);
+            }
+            let mut out = Vec::new();
+            let n = sqlite3_column_count(stmt);
+            loop {
+                match sqlite3_step(stmt) {
+                    SQLITE_ROW => out.push((0..n).map(|i| {
+                        if sqlite3_column_type(stmt, i) == 5 { None } else { text(sqlite3_column_text(stmt, i)) }
+                    }).collect()),
+                    101 => break,
+                    _ => {
+                        let m = text(sqlite3_errmsg(self.db)).unwrap_or_default();
+                        sqlite3_finalize(stmt);
+                        return Err(m);
+                    }
+                }
+            }
+            sqlite3_finalize(stmt);
+            Ok(out)
+        }
+    }
+}
+
+impl Drop for SchemaDb {
+    fn drop(&mut self) {
+        let _g = locked();
+        // SAFETY: the connection is closed once.
+        unsafe { fastc_schema_close(self.db) }
+    }
+}
+
+/// The table, column or other name SQLite couldn't resolve, when that is
+/// what stopped it (`no such table: books`).
+pub fn unresolved(message: &str) -> Option<String> {
+    ["no such table: ", "no such column: ", "no such view: ", "no such index: "].iter()
+        .find_map(|p| message.strip_prefix(p).map(|n| n.trim().to_string()))
+}

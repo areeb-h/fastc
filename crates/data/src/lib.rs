@@ -16,6 +16,7 @@ pub mod ir;
 pub mod postgres;
 pub mod scan;
 pub mod sqlite;
+pub mod sqlite_schema;
 pub mod types;
 
 pub use engine::{Engine, EngineKind};
