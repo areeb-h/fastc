@@ -199,6 +199,9 @@ section{padding:136px 0 0}
 .turn p{font-size:13.5px;color:var(--muted);margin-bottom:8px}
 .turn pre{padding:12px 14px;border-radius:9px;background:#ffffff05;border:1px solid var(--line);font-size:12.5px;line-height:1.65;white-space:pre-wrap;word-break:break-word}
 .turn.fix pre{border-color:var(--accent-line)}
+.turn pre.json{white-space:pre;word-break:normal;overflow-x:auto;font-size:12px;line-height:1.7}
+.jk{color:#8cc8d9}.js{color:#e8c37c}.jp{color:#6f776c}
+.hl{color:var(--accent-ink);background:var(--accent);border-radius:3px;padding:0 2px}
 .prompt-card{margin-top:16px;border:1px solid var(--accent-line);border-radius:14px;background:linear-gradient(180deg,#c9f77a0d,#0a0b0acc 60%);overflow:hidden}
 .prompt-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 10px 10px 16px;border-bottom:1px solid var(--line)}
 .prompt-head strong{display:inline-flex;align-items:center;gap:8px;font:500 11px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--accent)}
@@ -626,14 +629,28 @@ travel 40</code></pre>
             <div class="turn"><span class="who">AI</span><div><p>Guesses a method that doesn’t exist</p>
 <pre><code>print(names.first().upper())</code></pre></div></div>
             <div class="turn"><span class="who fc">FASTC</span><div><p>Says it’s wrong — and lists what does exist</p>
-<pre><code><span class="dim">{"status":</span><span class="err">"source_error"</span><span class="dim">,"diagnostics":[{</span>
-<span class="dim"> "line":3,"col":17,</span>
-<span class="dim"> "message":</span>"[str] has no method `first`",
-<span class="dim"> "help":</span>"[str] has: .all(), .any(), .append(), .copy(), .count(), .enumerate(), .filter(), .find(), .join(), .map(), .pop(), .push(), .reduce(), .repeat(), .sort_by(), .take()"<span class="dim">}]}</span></code></pre></div></div>
+<pre class="json"><code><span class="jp">{</span>
+  <span class="jk">"status"</span><span class="jp">: </span><span class="err">"source_error"</span><span class="jp">,</span>
+  <span class="jk">"diagnostics"</span><span class="jp">: [{</span>
+    <span class="jk">"line"</span><span class="jp">: </span><span class="num">3</span><span class="jp">, </span><span class="jk">"col"</span><span class="jp">: </span><span class="num">17</span><span class="jp">,</span>
+    <span class="jk">"message"</span><span class="jp">: </span><span class="js">"[str] has no method `first`"</span><span class="jp">,</span>
+    <span class="jk">"help"</span><span class="jp">: </span><span class="js">"[str] has: .all(), .any(),</span>
+<span class="js">      .append(), .copy(), .count(),</span>
+<span class="js">      .enumerate(), .filter(), .find(),</span>
+<span class="js">      </span><span class="hl">.join()</span><span class="js">, .map(), .pop(), .push(),</span>
+<span class="js">      .reduce(), .repeat(), .sort_by(),</span>
+<span class="js">      </span><span class="hl">.take()</span><span class="js">"</span>
+  <span class="jp">}]</span>
+<span class="jp">}</span></code></pre></div></div>
             <div class="turn fix"><span class="who">AI</span><div><p>Fixes it using only the error</p>
 <pre><code>print(names.take(<span class="num">1</span>).join(<span class="str">""</span>).upper())</code></pre></div></div>
             <div class="turn"><span class="who fc">FASTC</span><div><p>All good. It runs.</p>
-<pre><code><span class="dim">{"schema_version":1,"status":</span><span class="ok">"ok"</span><span class="dim">,"diagnostics":[]}</span>
+<pre class="json"><code><span class="jp">{</span>
+  <span class="jk">"status"</span><span class="jp">: </span><span class="ok">"ok"</span><span class="jp">,</span>
+  <span class="jk">"diagnostics"</span><span class="jp">: []</span>
+<span class="jp">}</span>
+
+<span class="prompt">$ </span>fastc run app.fc
 ADA</code></pre></div></div>
           </div>
           <div class="prompt-card">
