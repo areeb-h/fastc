@@ -103,6 +103,72 @@ fn guide_programs_check_and_print_what_they_say() {
             assert_eq!(String::from_utf8_lossy(&run.stdout), expected, "guide program {i}:\n{source}");
             ran += 1;
         }
+        if source.contains("\ntest \"") {
+            let test = Command::new(compiler).arg("test").arg(&path)
+                .env("FASTC_CACHE", root.join("cache")).output().unwrap();
+            assert!(test.status.success(), "guide program {i}'s tests:\n{source}\n{}", String::from_utf8_lossy(&test.stdout));
+        }
     }
     assert!(checked >= 16 && ran >= 12, "checked {checked}, ran {ran}");
+}
+
+/// Every recipe `fastc agent recipes` offers is checked, run and, when it
+/// has tests, tested with this compiler: agents are told to start from
+/// them, so none may be a candidate that doesn't work.
+#[test]
+fn embedded_recipes_check_run_and_pass_their_tests() {
+    let root = std::env::temp_dir().join(format!("fastc-recipes-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+    let _cleanup = Cleanup(root.clone());
+    let compiler = env!("CARGO_BIN_EXE_fastc");
+    // What each prints when run; None for a server, which runs until stopped.
+    let expected: [(&str, Option<&str>); 19] = [
+        ("memory_values", Some("10 99\n")),
+        ("memory_slices", Some("2 3\n")),
+        ("byte_buffer", Some("4096\n")),
+        ("resource_scan", Some("10\n")),
+        ("typed_routes", Some("200\n404\n200\n")),
+        ("authorization", Some("401\n401\n200\n")),
+        ("credentials", Some("true User(id: 1, password_hash: Secret(\u{2026}))\nuser:1\n")),
+        ("json_roundtrip", Some("{\"id\":1,\"title\":\"milk\",\"note\":null,\"done\":false,\"shape\":{\"type\":\"Box\",\"w\":2,\"h\":3}}\neggs false Dot\n")),
+        ("api_views", Some("{\"id\":1,\"email\":\"ada@x\",\"createdAt\":9}\n")),
+        ("generic_interfaces", Some("3.0 13.0\n")),
+        ("reconciliation", Some("B 100\nC 500\nD -300\n")),
+        ("risk_rules", Some("1 approve\n2 review\n3 reject\n")),
+        ("inventory", Some("A 13\nB 5\n")),
+        ("byte_scanner", Some("6\n6\n0\n")),
+        ("route_tests", Some("200\n")),
+        ("cli_options", Some("8080 library.db 0\n")),
+        ("library_api", None),
+        ("expense_report", Some("food 40\ntravel 40\n")),
+        ("pipelines", Some("24\n")),
+    ];
+    let catalog = Command::new(compiler).args(["agent", "recipes", "--json"]).output().unwrap();
+    let catalog = String::from_utf8(catalog.stdout).unwrap();
+    let names: Vec<&str> = catalog.split("\"name\":\"").skip(1).map(|s| s.split('"').next().unwrap()).collect();
+    assert_eq!(names, expected.iter().map(|(n, _)| *n).collect::<Vec<_>>(), "the catalog and this table differ");
+    let mut tested = 0;
+    for (name, output) in expected {
+        let source = Command::new(compiler).args(["agent", "recipe", name]).output().unwrap();
+        assert!(source.status.success(), "{name}: {source:?}");
+        let path = root.join(format!("{name}.fc"));
+        fs::write(&path, &source.stdout).unwrap();
+        let check = Command::new(compiler).arg("check").arg(&path).output().unwrap();
+        assert!(check.status.success(), "recipe {name} doesn't check:\n{}", String::from_utf8_lossy(&check.stderr));
+        if let Some(output) = output {
+            let run = Command::new(compiler).arg("run").arg(&path).env("FASTC_CACHE", root.join("cache")).output().unwrap();
+            assert!(run.status.success(), "recipe {name}: {run:?}");
+            assert_eq!(String::from_utf8_lossy(&run.stdout), output, "recipe {name}");
+        }
+        if String::from_utf8_lossy(&source.stdout).contains("\ntest \"") {
+            let test = Command::new(compiler).arg("test").arg(&path).env("FASTC_CACHE", root.join("cache")).output().unwrap();
+            assert!(test.status.success(), "recipe {name}'s tests:\n{}{}", String::from_utf8_lossy(&test.stdout), String::from_utf8_lossy(&test.stderr));
+            tested += 1;
+        }
+    }
+    assert!(tested >= 7, "only {tested} recipes have tests");
 }

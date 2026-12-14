@@ -1,9 +1,24 @@
 # Offline application recipes
 
-These new recipes are candidate examples awaiting compiler validation. They use
-existing collection and record patterns from expense_report.fc. Run
-`fastc check FILE --json-v1` before use and `fastc run FILE` only when execution
-is authorized. No network or external packages are needed.
+Every recipe here is checked, run and, when it has tests, tested with the
+compiler that embeds it (`embedded_recipes_check_run_and_pass_their_tests` in
+crates/cli/tests/embedded_examples.rs), so start from the closest one:
+`fastc agent recipe NAME > app.fc`. Still run `fastc check FILE --json-v1`
+after editing, and `fastc run FILE` only when execution is authorized. No
+network or external packages are needed.
+
+## Application recipes: tests, options and an HTTP API
+
+| Name | What it shows | Expected behavior |
+|---|---|---|
+| route_tests | Testing routes in process with `handle`: the body decoded into its record and compared with `==`, request bodies as raw strings | prints 200; four tests pass |
+| cli_options | `std.process.args()` parsed into a record with defaults; usage on stderr with `eprint` | prints `8080 library.db 0`; three tests pass |
+| library_api | A route table over SQLite, `serve(routes:, state:, errors:, port:, workers:)` with options from the command line, a `log.info` start event, and route tests on an in-memory database | serves until stopped, so only checked and tested; three tests pass |
+
+Tests may live beside the code or in their own file: `books_test.fc` importing
+`books.{routes, errors, Book}`, with no `main`, is run by `fastc test .`.
+std has no environment-variable or exit-status API yet: read configuration
+from arguments or a file (`std.fs.read_text`), and a usage error exits 0.
 
 | Recipe | Source | Expected output rows (space-separated) |
 |---|---|---|
@@ -31,23 +46,23 @@ transaction, TLS or distributed APIs from roadmap entries.
 
 ## Advanced reference recipes
 
-These are extracted from the existing agent reference; the standalone copies
-still require local validation. HTTP examples use in-process request handling,
-not a listening socket. Credentials are demonstration values only.
+These are extracted from the existing agent reference. HTTP examples use
+in-process request handling, not a listening socket. Credentials are
+demonstration values only.
 
 | Name | Expected behavior |
 |---|---|
 | typed_routes | Statuses 200, 404, 200 |
 | authorization | Statuses 401, 401, 200; demo token only |
 | credentials | Password verification true, signed value user:1 |
-| json_roundtrip | Typed record encoding and defaults on decode |
+| json_roundtrip | Typed record encoding and defaults on decode; JSON written as a raw string |
 | api_views | Only id, email and createdAt appear in JSON |
 | generic_interfaces | Areas 3.0 and 13.0 |
 | expense_report | food 40; travel 40 |
 | pipelines | 24 |
 
 Use `fastc agent recipes --json` for names and source byte sizes, then
-`fastc agent recipe NAME` for source. The catalog does not certify execution.
+`fastc agent recipe NAME` for source.
 
 ## Systems and memory recipes
 
@@ -73,29 +88,5 @@ C interop is in progress: consult ADR 0042 and actual compiler capabilities
 before using extern declarations, destructor-backed handles, or mutable byte
 buffers. Do not invent raw-pointer operations or user C shim support.
 
-Future recipe admission checklist (not executable examples):
-
-| Capability | Required implementation | Required negative tests |
-|---|---|---|
-| Borrowed parameters | S2 / O2 | escape, invalidation, returned alias |
-| Explicit layouts and endian access | S3 | padding, alignment, overflow, bounds |
-| Read-only mapped files | S4 | empty file, bounds, mapping lifetime |
-| Regions | S5 / O5 | escape via return, capture, failure cleanup |
-| Generational pools | S6 | stale handle, reuse, exhaustion |
-| Linear heap blocks | S7 / O6 | double free, leak, use after free |
-| Resource contracts | S8 | hidden allocation, opaque foreign call |
-| Unsafe boundary | S9 | capability admission, effect propagation |
-
-Do not emit illustrative ADR syntax as compilable code. Add runnable recipes
-and rejection fixtures in the same change that implements each capability.
-
-## Coverage inventory
-
-Track recipes for scalar arithmetic and conversions, control flow, records,
-sum types, errors, generics, interfaces, collections, strings, byte encoding,
-parsing, modules, packages, testing, CLI, file and network I/O, SQLite,
-HTTP, authentication, authorization, JSON, logging, C interop, memory,
-concurrency, numerical kernels and distributed infrastructure. For each
-domain record implemented versus planned, exact source paths, required
-capabilities, expected outputs and failure tests. Future features stay
-unavailable until compiler-backed discovery and validation agree.
+Recipes for features not yet implemented are planned in
+docs/agent-recipe-planning.md; don't write their syntax.

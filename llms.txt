@@ -18,7 +18,7 @@ You probably have little or no training data about Fastc. Do not assume Rust, Go
 
    The installer verifies the archive checksum. Release: https://github.com/areeb-h/fastc/releases/tag/v0.2.2
 
-2. Read the whole language reference once, from the compiler (about 57 KB of Markdown with checked examples and expected output):
+2. Read the whole language reference once, from the compiler (about 60 KB of Markdown at v0.2.2, about 68 KB on main, with checked examples and expected output):
 
    ```sh
    fastc agent
@@ -42,7 +42,7 @@ You probably have little or no training data about Fastc. Do not assume Rust, Go
 
 - `fastc --help` lists the real commands and their arguments.
 - `fastc capabilities --json` lists commands with a `supported` or `experimental` status.
-- `fastc docs RECEIVER --json [--signatures]` lists methods. Receivers: `str`, `int`, `float`, `byte`, `array`, `[int]`, `[float]`, `[str]`, `[byte]`, `map`; modules: `std.auth`, `std.crypto`, `std.http`, `std.json`, `std.log`, `std.memory`, `std.net`, `std.secret`, `std.sqlite`. An unknown receiver answers with this list.
+- `fastc docs RECEIVER --json [--signatures]` lists methods. Receivers: `str`, `int`, `float`, `byte`, `array`, `[int]`, `[float]`, `[str]`, `[byte]`, `map`; modules: `std.action`, `std.auth`, `std.crypto`, `std.fs`, `std.html`, `std.http`, `std.io`, `std.json`, `std.log`, `std.memory`, `std.net`, `std.process`, `std.secret`, `std.sqlite`. An unknown receiver answers with this list.
 - `fastc examples` lists built-in example programs; `fastc examples NAME` prints one.
 - `fastc symbols app.fc --json [--locals]` shows checked declarations and inferred local types.
 - `fastc explain resources app.fc --facts` shows ownership observations (experimental).
@@ -118,6 +118,8 @@ fn main() {
 
 Output: `5`, `3`, then `rejected ok 7`. Use `?` to pass the error up, or `catch e => fail Other` to translate it.
 
+Unreleased, on main after v0.2.2 (agent tooling): `fastc agent topic start` is a discovery checklist and a table of the best approach for common tasks; recipes `route_tests`, `cli_options` and `library_api` show route tests with `handle`, command-line options and a SQLite API served by workers; `fastc docs std.MODULE --source` prints a std module's shipped source and C shim, and `fastc docs std.http --json` lists overloads such as the route-table `serve(…, workers:)` (v0.2.2 showed one twice and hid the other). v0.2.2 users: read std's source at https://github.com/areeb-h/fastc/tree/v0.2.2/std.
+
 Unreleased, on main after v0.2.2 (ADR 0082, experimental; v0.2.2 refuses these): `catch e { … }` runs a block when the call fails, which leaves or ends with the value; a `match` arm may jump directly (`2 => continue`, `_ => fail NotFound(n)`); `'a'` is a `byte` literal (`s.byte_at(i) == '{'`), with escapes `\n \t \r \0 \\ \'` and `\xNN`, ASCII only. Check `fastc capabilities --json` for `catch_blocks`, `match_arm_jumps` and `byte_literals` before using them.
 
 ## Mistakes agents commonly make (each checked against v0.2.1)
@@ -133,7 +135,8 @@ Unreleased, on main after v0.2.2 (ADR 0082, experimental; v0.2.2 refuses these):
 - `catch` attaches to the failing call, not to a field after it: write `(f() catch _ => fallback).name`.
 - `std.json`'s `encode(x)` needs no `?` unless the type holds a float, even though its signature says `fails JsonError`.
 - Record constructors take all-positional or all-named fields, never a mix.
-- Strings interpolate with `"{name}"`; write `{{` and `}}` for literal braces.
+- Strings interpolate with `"{name}"`; write `{{` and `}}` for literal braces. For JSON or any text with quotes or braces, use a raw string, `"""{"title": "Emma"}"""`: no escapes, no interpolation, may span lines (checked against v0.2.2).
+- To check JSON, decode it into its record and compare with `==` (records compare field by field, and a failing `assert` shows both sides); don't compare JSON text. Test HTTP routes in process with `std.http.handle(routes(), state, errors, request)` in a `test` block, not with a running server (checked against v0.2.2).
 - Do not assume a package registry, async/await or stable concurrency APIs exist.
 - Experimental features may change between versions; prefer what `fastc capabilities --json` marks `supported`.
 - `fastc docs` is per element type: `fastc docs "[int]" --json` lists `sum`, `fastc docs array --json` does not. For a module, `fastc docs std.json --json` lists every export with its signature and the comment written above it (`doc`); `--signatures` gives the same listing.
@@ -168,5 +171,5 @@ Apache License 2.0 with the Runtime Library Exception. Programs compiled with Fa
 ## Optional
 
 - [Repository](https://github.com/areeb-h/fastc): the default branch moves ahead of the release; its docs can describe features your installed compiler does not have.
-- [Contributor instructions](https://raw.githubusercontent.com/areeb-h/fastc/main/AGENTS.md): for changing the compiler itself, not for writing Fastc programs.
+- [Contributor instructions](https://raw.githubusercontent.com/areeb-h/fastc/main/AGENTS.md): its first section points application authors to `fastc agent topic start`; the rest is for changing the compiler itself.
 - [Website](https://fastc-native-lab.vercel.app): landing page, benchmarks and a live native UI showcase.

@@ -83,6 +83,7 @@ requirements, none of which the entry has been audited against yet.
 | `match_block_values` | Experimental | Preview checklist (ADR 0075) |
 | `array_truncate` | Experimental | Preview checklist (ADR 0075) |
 | `stderr_print` | Experimental | Preview checklist (ADR 0081) |
+| `raw_strings` | Experimental | Preview checklist (docs/design.md: `"""…"""`, no escapes or interpolation) |
 | `byte_literals` | Experimental | Preview checklist (ADR 0082) |
 | `catch_blocks` | Experimental | Preview checklist (ADR 0082) |
 | `match_arm_jumps` | Experimental | Preview checklist (ADR 0082) |

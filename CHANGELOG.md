@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Agent tooling
+
+- `fastc agent topic start` opens the guide with a discovery checklist
+  and a task-to-path table. The guide gains `tests` and `logging`
+  topics and a raw-string section; its JSON examples use raw strings.
+- New recipes `route_tests`, `cli_options` and `library_api`. Every
+  recipe is now checked, run and tested by `embedded_examples.rs`, and
+  `fastc agent recipes --json` reports `checked_run_tested`.
+- `fastc docs std.MODULE --source` prints the module's shipped Fastc
+  source and C shim (experimental).
+- `fastc docs` lists each overload once, with its own signature
+  (overloads such as the two `serve` functions were listed twice).
+- `raw_strings` is listed in capabilities as experimental.
+
 ### Security
 
 - Another process run by the same user could take a share of a

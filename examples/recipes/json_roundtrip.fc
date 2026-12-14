@@ -6,6 +6,6 @@ type Todo(id: int, title: str, note: str?, done: bool = false, shape: Shape = Do
 fn main() fails JsonError {
     text = encode(Todo(id: 1, title: "milk", note: none, shape: Box(w: 2, h: 3)))
     print(text)
-    back: Todo = decode("{{\"id\": 2, \"title\": \"eggs\"}}")?
+    back: Todo = decode("""{"id": 2, "title": "eggs"}""")?
     print(back.title, back.done, back.shape)
 }

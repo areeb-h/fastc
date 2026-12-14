@@ -3,7 +3,7 @@
 use crate::symbols_cli::quote;
 use fastc_syntax::ast::{FnBody, TypeBody};
 use fastc_syntax::module_decl::DefinitionKind;
-use fastc_syntax::std_library::STD_SOURCES;
+use fastc_syntax::std_library::{STD_SOURCES, std_shim_named};
 
 /// The JSON listing of `module`'s exports, or None when it isn't a std
 /// module this compiler ships.
@@ -12,22 +12,25 @@ pub fn module_docs(module: &str) -> Option<String> {
     let (_, src) = STD_SOURCES.iter().find(|(n, _)| *n == name)?;
     let (prog, decls, _) = fastc_syntax::parser::parse_module(src);
     let text = |start: u32, end: u32| src[start as usize..end as usize].split_whitespace().collect::<Vec<_>>().join(" ");
+    // An export's span runs from `export` to the end of its definition,
+    // so overloads sharing a name each find their own.
+    let within = |e: &fastc_syntax::module_decl::ExportDecl, s: fastc_syntax::diag::Span| s.start >= e.span.start && s.end <= e.span.end;
     let exports: Vec<String> = decls.exports.iter().filter_map(|e| {
         let (kind, signature) = match e.kind {
             DefinitionKind::Function => {
-                let f = prog.fns.iter().find(|f| f.name == e.name)?;
+                let f = prog.fns.iter().find(|f| f.name == e.name && within(e, f.span))?;
                 let body = match &f.body { FnBody::Block(b) => b.span.start, FnBody::Expr(x) => x.span.start, FnBody::Builtin(s) => s.start };
                 ("fn", text(f.span.start, body).trim_end_matches(['{', '=', ' ']).to_string())
             }
             DefinitionKind::Type => {
-                let t = prog.types.iter().find(|t| t.name == e.name)?;
+                let t = prog.types.iter().find(|t| t.name == e.name && within(e, t.span))?;
                 let kind = if matches!(t.body, TypeBody::Interface(_)) { "interface" } else { "type" };
                 (kind, text(t.span.start, t.span.end))
             }
         };
         let start = match e.kind {
-            DefinitionKind::Function => prog.fns.iter().find(|f| f.name == e.name)?.span.start,
-            DefinitionKind::Type => prog.types.iter().find(|t| t.name == e.name)?.span.start,
+            DefinitionKind::Function => prog.fns.iter().find(|f| f.name == e.name && within(e, f.span))?.span.start,
+            DefinitionKind::Type => prog.types.iter().find(|t| t.name == e.name && within(e, t.span))?.span.start,
         };
         let doc = match doc_comment(src, start as usize) {
             Some(d) => format!(",\"doc\":{}", quote(&d)),
@@ -37,6 +40,20 @@ pub fn module_docs(module: &str) -> Option<String> {
     }).collect();
     Some(format!("{{\"schema\":\"fastc.docs.module.v1\",\"status\":\"ok\",\"module\":{},\"stability\":\"experimental\",\"exports\":[{}]}}",
         quote(module), exports.join(",")))
+}
+
+/// The source of std module `module` as this compiler ships it: the
+/// Fastc file, then its C shim when it has one, each under a
+/// `==> std/NAME.EXT <==` line. None when it isn't a std module.
+pub fn module_source(module: &str) -> Option<String> {
+    let name = module.strip_prefix("std.")?;
+    let (_, src) = STD_SOURCES.iter().find(|(n, _)| *n == name)?;
+    let mut out = format!("==> std/{name}.fc <==\n{src}");
+    if let Some(shim) = std_shim_named(name) {
+        if !out.ends_with('\n') { out.push('\n'); }
+        out.push_str(&format!("\n==> std/{name}.c <==\n{shim}"));
+    }
+    Some(out)
 }
 
 /// The `#` comment lines directly above the declaration starting at
@@ -73,6 +90,31 @@ mod tests {
         assert!(!docs.contains("prepare") && !docs.contains("Stmt"), "private names leak: {docs}");
         assert_eq!(module_docs("std.nope"), None);
         assert_eq!(module_docs("sqlite"), None);
+    }
+
+    #[test]
+    fn overloads_are_each_listed_once() {
+        let docs = module_docs("std.http").unwrap();
+        // The route-table `serve` and the listener `serve` share a name.
+        assert!(docs.contains(r#"workers: int = 0, address: str = \"0.0.0.0\") fails NetError"#), "{docs}");
+        assert!(docs.contains(r#""signature":"fn serve(l: Listener, handler: fn(Request) -> Response) fails NetError""#), "{docs}");
+        assert!(docs.contains(r#""signature":"fn json[T: Decode](r: Request) -> T fails JsonError""#), "{docs}");
+        let signatures: Vec<&str> = docs.split(r#""signature":"#).skip(1).map(|s| s.split(r#"","#).next().unwrap()).collect();
+        let mut unique = signatures.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(signatures.len(), unique.len(), "a signature is listed twice: {docs}");
+    }
+
+    #[test]
+    fn module_source_gives_the_fastc_file_and_its_c_shim() {
+        let http = module_source("std.http").unwrap();
+        assert!(http.starts_with("==> std/http.fc <==\n"));
+        assert!(http.contains("\n==> std/http.c <==\n") && http.contains("fastc_http_head_end"), "the C shim follows");
+        let secret = module_source("std.secret").unwrap();
+        assert!(secret.starts_with("==> std/secret.fc <==\n") && !secret.contains(".c <=="), "std.secret has no C shim");
+        assert_eq!(module_source("std.nope"), None);
+        assert_eq!(module_source("http"), None);
     }
 
     #[test]

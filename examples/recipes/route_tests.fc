@@ -1,0 +1,51 @@
+# Route tests: each test sends a request through the route table in
+# process with `handle` (no socket, no server), decodes the JSON body into
+# the record it should be and compares with `==`. Request bodies are raw
+# strings, so JSON needs no escapes. Tests may also live in their own file
+# (books_test.fc importing books.{routes, errors, Book, Db}); `fastc test .`
+# runs every file under the folder.
+import std.http.{get, post, handle, json, problem, Request, Response, Route}
+import std.json.{decode}
+
+type Missing(id: int)
+type Book(id: int, title: str)
+type NewBook(title: str)
+type Db(books: [Book])
+
+fn show(db: Db, id: int) -> Book fails Missing = db.books.find(it.id == id) catch fail Missing(id)
+fn add(db: Db, input: NewBook) -> Response = json(201, Book(id: 3, title: input.title))
+fn routes() -> [Route[Db, Missing]] = [get("/books/{id}", show), post("/books", add)]
+fn errors(e: Missing) -> Response = problem(404, "no book {e.id}")
+fn seed() -> Db = Db(books: [Book(id: 1, title: "Dune")])
+
+# One request through the route table, in process: no socket, no server.
+fn call(method: str, path: str, body: str = "") -> Response {
+    headers: [(str, str)] = if body == "" then [] else [("content-type", "application/json")]
+    handle(routes(), seed(), errors, Request(method: method, path: path, query: "", headers: headers, body: body.bytes()))
+}
+
+fn main() {
+    print(call("GET", "/books/1").status)
+}
+
+test "GET returns the book" {
+    res = call("GET", "/books/1")
+    assert res.status == 200
+    got: Book = decode(res.body.to_str()?)?
+    assert got == Book(id: 1, title: "Dune")
+}
+
+test "POST decodes a raw-string body" {
+    res = call("POST", "/books", body: """{"title": "Emma"}""")
+    assert res.status == 201
+    got: Book = decode(res.body.to_str()?)?
+    assert got.title == "Emma"
+}
+
+test "unknown id is 404" {
+    assert call("GET", "/books/9").status == 404
+}
+
+test "bad body is 400" {
+    assert call("POST", "/books", body: """{"nope": 1}""").status == 400
+}
