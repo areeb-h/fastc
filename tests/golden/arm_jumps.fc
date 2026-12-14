@@ -1,0 +1,58 @@
+type NotFound(n: int)
+type Step = Go | Skip | Stop(why: str)
+
+fn find(xs: [int], n: int) -> int fails NotFound {
+    for x in xs {
+        match x {
+            _ if x == n => return x * 10
+            _ => continue
+        }
+    }
+    fail NotFound(n)
+}
+
+fn pick(n: int) -> str fails NotFound = match n {
+    1 => "one"
+    2 => "two"
+    _ => fail NotFound(n)
+}
+
+fn step(n: int) -> Step = if n == 2 then Skip else if n == 4 then Stop("four") else Go
+
+fn main() {
+    print(hits([1, 2, 3, 2], 2))
+    for n in 0..6 {
+        match step(n) {
+            Go => print("go {n}")
+            Skip => continue
+            Stop(_) => break
+        }
+    }
+    print(find([1, 2, 3], 2) catch _ => -1)
+    print(find([1, 2, 3], 9) catch e => -e.n)
+    print(pick(2) catch _ => "?")
+    print(pick(5) catch e => "no {e.n}")
+    v = match 3 {
+        3 => "three"
+        _ => return
+    }
+    print(v)
+}
+
+# A guard ending in a name: `n =>` ends the guard, not a lambda.
+fn hits(xs: [int], n: int) -> int {
+    mut k = 0
+    for x in xs {
+        match x {
+            _ if x == n => { k += 1 }
+            _ if (x > n) => continue
+            _ if xs.any(y => y == x + 1) => { k += 10 }
+            _ => {}
+        }
+    }
+    k
+}
+
+test "guards ending in a name" {
+    assert hits([1, 2, 3, 2], 2) == 12
+}

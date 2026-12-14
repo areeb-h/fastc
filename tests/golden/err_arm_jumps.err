@@ -1,0 +1,4 @@
+error: expected a new line after the arm, found a number
+help: put each arm on its own line
+error: expected a value, found `continue`
+help: `continue` is a statement, not a value: put it on its own line, or write it directly as a `match` arm (`2 => continue`) or a `catch` handler (`x = f() catch _ => continue`)

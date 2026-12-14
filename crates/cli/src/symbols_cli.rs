@@ -237,6 +237,10 @@ impl Calls {
                 match handler.as_ref() {
                     HHandler::Value(v) => self.expr(v),
                     HHandler::Jump(s) => self.stmt(s),
+                    HHandler::Block(b, v) => {
+                        self.block(b);
+                        if let std::option::Option::Some(v) = v { self.expr(v); }
+                    }
                 }
             }
             IfElse(a,b,c) => { self.expr(a); self.expr(b); self.expr(c); }

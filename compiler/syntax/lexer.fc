@@ -18,6 +18,7 @@
 # Every kind of token: literals, names, each keyword and each symbol.
 export type K = Int
     | Float
+    | Byte
     | Str
     | Ident
     | Newline
@@ -89,7 +90,7 @@ export type K = Int
     | ShlEq
     | ShrEq
 
-# `value` is an integer's; a string's pieces are `pieces[first..first + count]`.
+# `value` is an integer's or a byte's; a string's pieces are `pieces[first..first + count]`.
 export type Token(kind: K, start: int, end: int, value: u64, first: int, count: int)
 
 # A literal piece holds its text; a hole `{…}` is its span in the source.
@@ -99,24 +100,24 @@ export type Diag(start: int, end: int, message: str, help: str)
 
 export type Lexed(tokens: [Token], pieces: [Piece], diags: [Diag])
 
-type Lx(pos: int, toks: [Token], pieces: [Piece], diags: [Diag], delims: [int], whitespace_end: int)
+type Lx(pos: int, toks: [Token], pieces: [Piece], diags: [Diag], delims: [byte], whitespace_end: int)
 
 fn u64_max() -> u64 = 18446744073709551615
 
 # The byte at `i`, or 0 past the end (the Rust lexer's `peek`).
-fn at(src: str, i: int) -> int = if i < src.byte_count() then src.byte_at(i).to(int) else 0
+fn at(src: str, i: int) -> byte = if i < src.byte_count() then src.byte_at(i) else 0
 
-fn is_digit(c: int) -> bool = c >= 48 and c <= 57
+fn is_digit(c: byte) -> bool = c >= '0' and c <= '9'
 
-fn is_alpha(c: int) -> bool = (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
+fn is_alpha(c: byte) -> bool = (c >= 'A' and c <= 'Z') or (c >= 'a' and c <= 'z')
 
-fn is_word(c: int) -> bool = c == 95 or is_digit(c) or is_alpha(c)
+fn is_word(c: byte) -> bool = c == '_' or is_digit(c) or is_alpha(c)
 
 # Rust's `u8::is_ascii_whitespace`: space, tab, new line, form feed, return.
-fn is_space(c: int) -> bool = c == 32 or c == 9 or c == 10 or c == 12 or c == 13
+fn is_space(c: byte) -> bool = c == ' ' or c == '\t' or c == '\n' or c == '\x0c' or c == '\r'
 
 # Bytes in the UTF-8 sequence a leading byte starts.
-fn char_len(c: int) -> int = if c < 128 then 1 else if c < 224 then 2 else if c < 240 then 3 else 4
+fn char_len(c: byte) -> int = if c < 128 then 1 else if c < 224 then 2 else if c < 240 then 3 else 4
 
 fn starts_at(src: str, pos: int, text: str) -> bool {
     n = text.byte_count()
@@ -157,18 +158,14 @@ fn word_kind(src: str, start: int, end: int) -> K {
     }
 }
 
-fn digit_value(c: int) -> int {
-    if is_digit(c) {
-        return c - 48
-    }
-    if c >= 97 and c <= 122 {
-        return c - 87
-    }
-    if c >= 65 and c <= 90 {
-        return c - 55
-    }
-    -1
+fn digit_value(c: byte) -> int = match c {
+    '0'..='9' => (c - '0').to(int)
+    'a'..='z' => (c - 'a').to(int) + 10
+    'A'..='Z' => (c - 'A').to(int) + 10
+    _ => -1
 }
+
+fn is_hex(c: byte) -> bool = digit_value(c) >= 0 and digit_value(c) < 16
 
 # `src[from..to]` without its `_`s, in base `radix`, as a u64; none when it
 # has no digits, another digit, or is too large (Rust's `from_str_radix`).
@@ -178,8 +175,8 @@ fn parse_u64(src: str, from: int, to: int, radix: int) -> u64? {
     mut digits = 0
     mut i = from
     while i < to {
-        c = src.byte_at(i).to(int)
-        if c != 95 {
+        c = src.byte_at(i)
+        if c != '_' {
             d = digit_value(c)
             if d < 0 or d >= radix {
                 return none
@@ -201,7 +198,7 @@ fn parse_u64(src: str, from: int, to: int, radix: int) -> u64? {
 
 fn skip_digits(src: str, from: int) -> int {
     mut p = from
-    while is_digit(at(src, p)) or at(src, p) == 95 {
+    while is_digit(at(src, p)) or at(src, p) == '_' {
         p += 1
     }
     p
@@ -234,7 +231,7 @@ fn ends_line(lx: mut Lx) -> bool {
 fn number(lx: mut Lx, src: str) {
     start = lx.pos
     c1 = at(src, start + 1)
-    radix = if at(src, start) == 48 and c1 == 120 then 16 else if at(src, start) == 48 and c1 == 98 then 2 else 10
+    radix = if at(src, start) == '0' and c1 == 'x' then 16 else if at(src, start) == '0' and c1 == 'b' then 2 else 10
     if radix != 10 {
         # `0x` and `0b` literals, for masks and bit patterns (ADR 0011).
         mut p = start + 2
@@ -251,25 +248,25 @@ fn number(lx: mut Lx, src: str) {
         } else {
             err(lx, start, p, "invalid binary literal", "use digits 0 and 1, at most 64 of them")
         }
-        push(lx, Int, start, p, 0.to(u64))
+        push(lx, Int, start, p, 0)
         return
     }
     index = after_dot(lx)
     mut p = skip_digits(src, start)
     mut is_float = false
-    if not index and at(src, p) == 46 and is_digit(at(src, p + 1)) {
+    if not index and at(src, p) == '.' and is_digit(at(src, p + 1)) {
         is_float = true
         p = skip_digits(src, p + 1)
     }
     e = at(src, p)
-    sign = at(src, p + 1) == 43 or at(src, p + 1) == 45
-    if not index and (e == 101 or e == 69) and (is_digit(at(src, p + 1)) or (sign and is_digit(at(src, p + 2)))) {
+    sign = at(src, p + 1) == '+' or at(src, p + 1) == '-'
+    if not index and (e == 'e' or e == 'E') and (is_digit(at(src, p + 1)) or (sign and is_digit(at(src, p + 2)))) {
         is_float = true
         p = skip_digits(src, p + 2)
     }
     lx.pos = p
     if is_float {
-        push(lx, Float, start, p, 0.to(u64))
+        push(lx, Float, start, p, 0)
         return
     }
     if let value = parse_u64(src, start, p, 10) {
@@ -277,19 +274,17 @@ fn number(lx: mut Lx, src: str) {
         return
     }
     err(lx, start, p, "integer literal is too large for any integer type", "the largest is u64's 18446744073709551615")
-    push(lx, Int, start, p, 0.to(u64))
+    push(lx, Int, start, p, 0)
 }
 
-fn escaped(c: int) -> str? {
-    match c {
-        110 => "\n"
-        116 => "\t"
-        114 => "\r"
-        48 => "\0"
-        92 => "\\"
-        34 => "\""
-        _ => none
-    }
+fn escaped(c: byte) -> str? = match c {
+    'n' => "\n"
+    't' => "\t"
+    'r' => "\r"
+    '0' => "\0"
+    '\\' => "\\"
+    '"' => "\""
+    _ => none
 }
 
 # Where the `{…}` hole whose `{` is at `open` ends: the offset of its `}`,
@@ -299,20 +294,20 @@ fn hole_end(src: str, open: int) -> int {
     len = src.byte_count()
     mut depth = 1
     mut p = open + 1
-    while p < len and at(src, p) != 10 {
+    while p < len and at(src, p) != '\n' {
         b = at(src, p)
-        if b == 123 {
+        if b == '{' {
             depth += 1
-        } else if b == 125 {
+        } else if b == '}' {
             depth -= 1
             if depth == 0 {
                 return p
             }
-        } else if b == 34 {
+        } else if b == '"' {
             # skip a nested string literal
             p += 1
-            while p < len and at(src, p) != 34 and at(src, p) != 10 {
-                if at(src, p) == 92 {
+            while p < len and at(src, p) != '"' and at(src, p) != '\n' {
+                if at(src, p) == '\\' {
                     p += 1
                 }
                 p += 1
@@ -333,27 +328,27 @@ fn string(lx: mut Lx, src: str) {
         if close < 0 {
             lx.pos = len
             err(lx, start, start + 3, "unterminated raw string", "close it with `\"\"\"`")
-            lx.toks.push(Token(Str, start, len, 0.to(u64), first, 0))
+            lx.toks.push(Token(Str, start, len, 0, first, 0))
             return
         }
         lx.pieces.push(Piece(false, start + 3, close, src[start + 3..close]))
         lx.pos = close + 3
-        lx.toks.push(Token(Str, start, lx.pos, 0.to(u64), first, 1))
+        lx.toks.push(Token(Str, start, lx.pos, 0, first, 1))
         return
     }
     mut pos = start + 1
     mut lit = ""
     mut lit_start = pos
     while true {
-        if pos >= len or at(src, pos) == 10 {
+        if pos >= len or at(src, pos) == '\n' {
             err(lx, start, start + 1, "unterminated string", "close it with `\"` on the same line, or use a raw string `\"\"\"…\"\"\"`")
             break
         }
         c = at(src, pos)
-        if c == 34 {
+        if c == '"' {
             pos += 1
             break
-        } else if c == 92 {
+        } else if c == '\\' {
             # An unknown escape takes the whole character after the `\`.
             width = if pos + 1 < len then 1 + char_len(at(src, pos + 1)) else 1
             if let ch = escaped(at(src, pos + 1)) {
@@ -362,13 +357,13 @@ fn string(lx: mut Lx, src: str) {
                 err(lx, pos, pos + width, "unknown escape sequence", "valid escapes: \\n \\t \\r \\0 \\\\ \\\"; write `{{{{` or `}}}}` for a brace")
             }
             pos += width
-        } else if c == 123 and at(src, pos + 1) == 123 {
+        } else if c == '{' and at(src, pos + 1) == '{' {
             lit.push("{{")
             pos += 2
-        } else if c == 125 and at(src, pos + 1) == 125 {
+        } else if c == '}' and at(src, pos + 1) == '}' {
             lit.push("}}")
             pos += 2
-        } else if c == 123 {
+        } else if c == '{' {
             close = hole_end(src, pos)
             if close < 0 {
                 err(lx, pos, pos + 1, "unclosed `{{` in string", "close the interpolation with `}}`, or write `{{{{` for a literal brace")
@@ -382,7 +377,7 @@ fn string(lx: mut Lx, src: str) {
                 pos = close + 1
                 lit_start = pos
             }
-        } else if c == 125 {
+        } else if c == '}' {
             err(lx, pos, pos + 1, "unmatched `}}` in string", "write `}}}}` for a literal brace")
             pos += 1
         } else {
@@ -390,7 +385,7 @@ fn string(lx: mut Lx, src: str) {
             mut q = pos + 1
             while q < len {
                 b = at(src, q)
-                if b == 34 or b == 92 or b == 123 or b == 125 or b == 10 {
+                if b == '"' or b == '\\' or b == '{' or b == '}' or b == '\n' {
                     break
                 }
                 q += 1
@@ -403,7 +398,7 @@ fn string(lx: mut Lx, src: str) {
         lx.pieces.push(Piece(false, lit_start, pos, lit))
     }
     lx.pos = pos
-    lx.toks.push(Token(Str, start, pos, 0.to(u64), first, lx.pieces.count() - first))
+    lx.toks.push(Token(Str, start, pos, 0, first, lx.pieces.count() - first))
 }
 
 # The symbol at `start`: its kind and length, or `Eof` for a spelling from
@@ -414,34 +409,130 @@ fn symbol_at(src: str, start: int) -> (K, int) {
     d = at(src, start + 1)
     e = at(src, start + 2)
     match c {
-        46 => if d == 46 and e == 46 then (Ellipsis, 3) else if d == 46 and e == 61 then (DotDotEq, 3) else if d == 46 then (DotDot, 2) else (Dot, 1)
-        60 => if d == 60 and e == 61 then (ShlEq, 3) else if d == 60 then (Shl, 2) else if d == 61 then (Le, 2) else (Lt, 1)
-        62 => if d == 62 and e == 61 then (ShrEq, 3) else if d == 62 then (Shr, 2) else if d == 61 then (Ge, 2) else (Gt, 1)
-        61 => if d == 61 and e == 61 then (Eof, 3) else if d == 62 then (FatArrow, 2) else if d == 61 then (EqEq, 2) else (Eq, 1)
-        33 => if d == 61 and e == 61 then (Eof, 3) else if d == 61 then (NotEq, 2) else (Bang, 1)
-        45 => if d == 62 then (Arrow, 2) else if d == 61 then (MinusEq, 2) else if d == 45 then (Eof, 2) else (Minus, 1)
-        47 => if d == 47 then (SlashSlash, 2) else if d == 61 then (SlashEq, 2) else (Slash, 1)
-        43 => if d == 61 then (PlusEq, 2) else if d == 43 then (Eof, 2) else (Plus, 1)
-        42 => if d == 61 then (StarEq, 2) else (Star, 1)
-        38 => if d == 38 then (Eof, 2) else if d == 61 then (AmpEq, 2) else (Amp, 1)
-        124 => if d == 124 then (Eof, 2) else if d == 61 then (BarEq, 2) else (Bar, 1)
-        94 => if d == 61 then (CaretEq, 2) else (Caret, 1)
+        '.' => if d == '.' and e == '.' then (Ellipsis, 3) else if d == '.' and e == '=' then (DotDotEq, 3) else if d == '.' then (DotDot, 2) else (Dot, 1)
+        '<' => if d == '<' and e == '=' then (ShlEq, 3) else if d == '<' then (Shl, 2) else if d == '=' then (Le, 2) else (Lt, 1)
+        '>' => if d == '>' and e == '=' then (ShrEq, 3) else if d == '>' then (Shr, 2) else if d == '=' then (Ge, 2) else (Gt, 1)
+        '=' => if d == '=' and e == '=' then (Eof, 3) else if d == '>' then (FatArrow, 2) else if d == '=' then (EqEq, 2) else (Eq, 1)
+        '!' => if d == '=' and e == '=' then (Eof, 3) else if d == '=' then (NotEq, 2) else (Bang, 1)
+        '-' => if d == '>' then (Arrow, 2) else if d == '=' then (MinusEq, 2) else if d == '-' then (Eof, 2) else (Minus, 1)
+        '/' => if d == '/' then (SlashSlash, 2) else if d == '=' then (SlashEq, 2) else (Slash, 1)
+        '+' => if d == '=' then (PlusEq, 2) else if d == '+' then (Eof, 2) else (Plus, 1)
+        '*' => if d == '=' then (StarEq, 2) else (Star, 1)
+        '&' => if d == '&' then (Eof, 2) else if d == '=' then (AmpEq, 2) else (Amp, 1)
+        '|' => if d == '|' then (Eof, 2) else if d == '=' then (BarEq, 2) else (Bar, 1)
+        '^' => if d == '=' then (CaretEq, 2) else (Caret, 1)
         # `int??` is two `?`s (the parser explains it); only a spaced
         # `a ?? b` is the operator from other languages.
-        63 => if d == 63 and (start == 0 or is_space(at(src, start - 1))) then (Eof, 2) else (Question, 1)
-        126 => (Tilde, 1)
-        40 => (LParen, 1)
-        41 => (RParen, 1)
-        91 => (LBracket, 1)
-        93 => (RBracket, 1)
-        123 => (LBrace, 1)
-        125 => (RBrace, 1)
-        44 => (Comma, 1)
-        58 => (Colon, 1)
-        37 => (Percent, 1)
-        59 => (Eof, 1)
+        '?' => if d == '?' and (start == 0 or is_space(at(src, start - 1))) then (Eof, 2) else (Question, 1)
+        '~' => (Tilde, 1)
+        '(' => (LParen, 1)
+        ')' => (RParen, 1)
+        '[' => (LBracket, 1)
+        ']' => (RBracket, 1)
+        '{' => (LBrace, 1)
+        '}' => (RBrace, 1)
+        ',' => (Comma, 1)
+        ':' => (Colon, 1)
+        '%' => (Percent, 1)
+        ';' => (Eof, 1)
         _ => (Eof, 0)
     }
+}
+
+# `'a'`: one ASCII character or an escape, as a `byte` (ADR 0082). A
+# character outside ASCII is more than one byte in UTF-8, so it is
+# refused rather than read as a Unicode scalar.
+fn byte_literal(lx: mut Lx, src: str) {
+    len = src.byte_count()
+    start = lx.pos
+    mut pos = start + 1
+    if pos >= len or src.byte_at(pos) == '\n' {
+        lx.pos = pos
+        err(lx, start, start + 1, "unterminated byte literal", "a byte literal is one character between single quotes, such as 'a'")
+        push(lx, Byte, start, pos, 0)
+        return
+    }
+    mut value: u64 = 0
+    mut ascii = true
+    c = src.byte_at(pos)
+    if c == '\'' {
+        pos += 1
+        lx.pos = pos
+        err(lx, start, pos, "empty byte literal", "a byte literal holds one character, such as 'a'; an empty string is \"\"")
+        push(lx, Byte, start, pos, 0)
+        return
+    }
+    if c == '\\' {
+        if pos + 1 >= len or src.byte_at(pos + 1) == '\n' {
+            lx.pos = pos + 1
+            err(lx, start, start + 1, "unterminated byte literal", "a byte literal is one character between single quotes, such as 'a'")
+            push(lx, Byte, start, pos + 1, 0)
+            return
+        }
+        esc_at = pos
+        e = src.byte_at(pos + 1)
+        simple: byte? = match e {
+            'n' => '\n'
+            't' => '\t'
+            'r' => '\r'
+            '0' => '\0'
+            '\\' => '\\'
+            '\'' => '\''
+            _ => none
+        }
+        if let v = simple {
+            value = v.to(u64)
+            pos += 2
+        } else if e == 'x' {
+            pos += 2
+            mut digits = 0
+            while digits < 2 and is_hex(at(src, pos + digits)) {
+                digits += 1
+            }
+            pos += digits
+            if digits == 2 {
+                value = parse_u64(src, pos - 2, pos, 16) catch 0
+            } else {
+                err(lx, esc_at, pos, "`\\x` takes two hex digits", "write a byte by its value as '\\x00' to '\\xff'")
+            }
+        } else {
+            # An unknown escape takes the whole character after the `\`,
+            # as in a string.
+            width = 1 + char_len(at(src, pos + 1))
+            err(lx, pos, pos + width, "unknown escape sequence", "valid escapes in a byte literal: \\n \\t \\r \\0 \\\\ \\' and \\xNN")
+            pos += width
+        }
+    } else if c < 128 {
+        value = c.to(u64)
+        pos += 1
+    } else {
+        ascii = false
+        pos += char_len(c)
+    }
+    if pos < len and src.byte_at(pos) == '\'' {
+        pos += 1
+        lx.pos = pos
+        if not ascii {
+            text = src[start + 1..pos - 1]
+            err(lx, start, pos, "`'{text}'` is {text.byte_count()} bytes in UTF-8, not one byte", "a byte literal is one ASCII character; compare with the string \"{text}\", or with its bytes")
+        }
+        push(lx, Byte, start, pos, value)
+        return
+    }
+    # More than one character: a string written with single quotes, as in
+    # other languages, or a quote that never closes.
+    mut close = pos
+    while close < len and src.byte_at(close) != '\n' and src.byte_at(close) != '\'' {
+        close += 1
+    }
+    if close < len and src.byte_at(close) == '\'' {
+        pos = close + 1
+        err(lx, start, pos, "a byte literal holds one character", "strings use double quotes: \"text\"")
+    } else {
+        err(lx, start, start + 1, "unterminated byte literal", "close it with `'`, or use double quotes for a string")
+    }
+    lx.pos = pos
+    push(lx, Byte, start, pos, 0)
 }
 
 # A spelling from another language: the error, and what it is read as.
@@ -468,7 +559,7 @@ fn refused(lx: mut Lx, src: str, start: int, end: int) {
             "||" => KwOr
             _ => KwCatch
         }
-        push(lx, replaced, start, end, 0.to(u64))
+        push(lx, replaced, start, end, 0)
     }
 }
 
@@ -480,7 +571,6 @@ fn symbol(lx: mut Lx, src: str) {
         lx.pos = end
         ch = src[start..end]
         help = match ch {
-            "'" => "strings use double quotes: \"text\""
             "&" | "^" | "~" => "bitwise operators aren't in fastc yet"
             "`" => "use \"…{{expr}}…\" for interpolation"
             _ => ""
@@ -489,25 +579,23 @@ fn symbol(lx: mut Lx, src: str) {
         return
     }
     lx.pos = start + n
-    opens = match kind {
-        LParen => 40
-        LBracket => 91
-        LBrace => 123
-        RParen | RBracket | RBrace => -1
-        Eof => -2
-        _ => 0
-    }
-    if opens == -2 {
-        refused(lx, src, start, start + n)
-        return
-    }
-    if opens > 0 {
-        lx.delims.push(opens)
-    } else if opens == -1 and lx.delims.count() > 0 {
+    match kind {
+        Eof => {
+            refused(lx, src, start, start + n)
+            return
+        }
+        LParen => lx.delims.push('(')
+        LBracket => lx.delims.push('[')
+        LBrace => lx.delims.push('{')
         # An unmatched closer is the parser's to report, as in Rust.
-        lx.delims.pop()
+        RParen | RBracket | RBrace => {
+            if lx.delims.count() > 0 {
+                lx.delims.pop()
+            }
+        }
+        _ => {}
     }
-    push(lx, kind, start, start + n, 0.to(u64))
+    push(lx, kind, start, start + n, 0)
 }
 
 # A new line at `start` ends the statement unless it is inside `(` or `[`,
@@ -515,25 +603,24 @@ fn symbol(lx: mut Lx, src: str) {
 # but not `||`), or the last token already ended one.
 fn newline(lx: mut Lx, src: str, start: int) {
     top = if lx.delims.count() > 0 then lx.delims[lx.delims.count() - 1] else 0
-    if top == 40 or top == 91 {
+    if top == '(' or top == '[' {
         return
     }
     len = src.byte_count()
     mut p = if lx.pos > lx.whitespace_end then lx.pos else lx.whitespace_end
     while p < len {
-        b = src.byte_at(p).to(int)
-        if b != 32 and b != 9 and b != 13 and b != 10 {
-            break
+        match src.byte_at(p) {
+            ' ' | '\t' | '\r' | '\n' => { p += 1 }
+            _ => break
         }
-        p += 1
     }
     lx.whitespace_end = p
     next = at(src, p)
     after = at(src, p + 1)
-    if (next == 46 and after != 46) or (next == 124 and after != 124) or ends_line(lx) {
+    if (next == '.' and after != '.') or (next == '|' and after != '|') or ends_line(lx) {
         return
     }
-    push(lx, Newline, start, start + 1, 0.to(u64))
+    push(lx, Newline, start, start + 1, 0)
 }
 
 export fn lex(src: str) -> Lexed {
@@ -545,37 +632,37 @@ export fn lex(src: str) -> Lexed {
             break
         }
         start = lx.pos
-        c = src.byte_at(start).to(int)
-        if c == 32 or c == 9 or c == 13 {
-            lx.pos += 1
-        } else if c == 10 {
-            lx.pos += 1
-            newline(lx, src, start)
-        } else if c == 35 {
-            mut p = start
-            while p < len and src.byte_at(p).to(int) != 10 {
-                p += 1
+        match src.byte_at(start) {
+            ' ' | '\t' | '\r' => { lx.pos += 1 }
+            '\n' => {
+                lx.pos += 1
+                newline(lx, src, start)
             }
-            lx.pos = p
-        } else if is_digit(c) {
-            number(lx, src)
-        } else if c == 34 {
-            string(lx, src)
-        } else if c == 95 or is_alpha(c) {
-            mut p = start + 1
-            while is_word(at(src, p)) {
-                p += 1
+            '#' => {
+                mut p = start
+                while p < len and src.byte_at(p) != '\n' {
+                    p += 1
+                }
+                lx.pos = p
             }
-            lx.pos = p
-            push(lx, word_kind(src, start, p), start, p, 0.to(u64))
-        } else {
-            symbol(lx, src)
+            '0'..='9' => number(lx, src)
+            '"' => string(lx, src)
+            '\'' => byte_literal(lx, src)
+            '_' | 'a'..='z' | 'A'..='Z' => {
+                mut p = start + 1
+                while is_word(at(src, p)) {
+                    p += 1
+                }
+                lx.pos = p
+                push(lx, word_kind(src, start, p), start, p, 0)
+            }
+            _ => symbol(lx, src)
         }
     }
     if not ends_line(lx) {
-        push(lx, Newline, len, len, 0.to(u64))
+        push(lx, Newline, len, len, 0)
     }
-    push(lx, Eof, len, len, 0.to(u64))
+    push(lx, Eof, len, len, 0)
     Lexed(lx.toks, lx.pieces, lx.diags)
 }
 
@@ -607,6 +694,7 @@ export fn kind_name(k: K) -> str {
     match k {
         Int => "Int"
         Float => "Float"
+        Byte => "Byte"
         Str => "Str"
         Ident => "Ident"
         Newline => "Newline"

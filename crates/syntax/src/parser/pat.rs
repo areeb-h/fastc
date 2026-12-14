@@ -6,7 +6,7 @@ impl Parser {
     /// `match value { pattern => body … }`, one arm per line.
     pub(super) fn match_expr(&mut self) -> PResult<Expr> {
         let start = self.bump().span; // match
-        let scrut = self.expr()?;
+        let scrut = self.head_expr()?;
         self.expect_sym(Sym::LBrace, "to start the arms of the `match`")?;
         let mut arms = Vec::new();
         let mut comma_reported = false;
@@ -80,14 +80,24 @@ impl Parser {
     fn arm(&mut self) -> PResult<Arm> {
         let start = self.span();
         let pat = self.pattern()?;
-        let guard = if self.eat_kw(Kw::If) { Some(self.expr()?) } else { None };
+        let guard = if self.eat_kw(Kw::If) { Some(self.guard_expr()?) } else { None };
         if !self.is_sym(Sym::FatArrow) {
             let span = self.span();
             let found = Self::describe(self.peek());
             return self.error(span, format!("expected `=>` after the pattern, found {found}"), "write `pattern => value`");
         }
         self.bump();
-        let body = if self.is_sym(Sym::LBrace) { ArmBody::Block(self.block()?) } else { ArmBody::Expr(self.expr()?) };
+        // `=> fail E`, `=> return x`, `=> break`, `=> continue`: the arm
+        // leaves, as `=> { fail E }` does (ADR 0082).
+        let body = match self.peek() {
+            Tok::Sym(Sym::LBrace) => ArmBody::Block(self.block()?),
+            Tok::Kw(Kw::Return | Kw::Fail | Kw::Break | Kw::Continue) => {
+                let s = self.nested(|p| p.stmt())?;
+                let span = s.span;
+                ArmBody::Block(Block { stmts: vec![s], span })
+            }
+            _ => ArmBody::Expr(self.expr()?),
+        };
         Ok(Arm { pat, guard, body, span: start.to(self.prev_span()) })
     }
 
@@ -169,6 +179,20 @@ impl Parser {
                     PatKind::Range { lo, hi, inclusive }
                 } else {
                     PatKind::Int(lo)
+                }
+            }
+            Tok::Byte(lo) => {
+                self.bump();
+                if self.is_sym(Sym::DotDot) || self.is_sym(Sym::DotDotEq) {
+                    let inclusive = self.bump().tok == Tok::Sym(Sym::DotDotEq);
+                    let Tok::Byte(hi) = *self.peek() else {
+                        let (span, found) = (self.span(), Self::describe(self.peek()));
+                        return self.error(span, format!("expected a byte to end the range, found {found}"), "a range of bytes is written 'a'..='z'");
+                    };
+                    self.bump();
+                    PatKind::ByteRange { lo, hi, inclusive }
+                } else {
+                    PatKind::Byte(lo)
                 }
             }
             Tok::Float(_) => {

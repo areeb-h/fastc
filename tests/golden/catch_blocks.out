@@ -1,0 +1,14 @@
+qty 3, note hi
+error (30 chars)
+fallback order
+real
+seat 10
+seat 2 busy, wait 5
+seat 30
+stop: sold out at 4
+not saved
+saved 0
+total 1
+three ok
+two failed
+handled in the head

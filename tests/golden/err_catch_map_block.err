@@ -1,0 +1,2 @@
+error: `catch { … }` is a map value, not a block
+help: for statements, name the error and write the block without `=>`: `catch e { … }` (`catch _ { … }` if it isn't used)

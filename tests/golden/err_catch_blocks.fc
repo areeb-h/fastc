@@ -1,0 +1,17 @@
+type E(n: int)
+
+fn f() -> int fails E = 1
+
+fn main() {
+    a = f() catch e { }
+    b = f() catch _ {
+        print("no value")
+    }
+    c = f() catch _ {
+        "text"
+    }
+    for i in f() catch e {
+        print(i)
+    }
+    print(a, b, c)
+}

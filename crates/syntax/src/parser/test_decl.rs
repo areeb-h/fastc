@@ -96,7 +96,7 @@ fn once(e: Expr, name: &str, stmts: &mut Vec<Stmt>) -> Expr {
 /// No calls, so no effects: evaluating it twice gives the same value.
 fn pure(e: &Expr) -> bool {
     match &e.kind {
-        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Name(_) | ExprKind::None => true,
+        ExprKind::Int(_) | ExprKind::Byte(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Name(_) | ExprKind::None => true,
         ExprKind::Str(parts) => parts.iter().all(|p| match p {
             StrPart::Lit(_) => true,
             StrPart::Hole(e, _) => pure(e),

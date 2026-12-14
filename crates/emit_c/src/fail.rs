@@ -136,6 +136,37 @@ impl Gen<'_> {
                 self.stmt(s);
                 self.src_line(line);
             }
+            HHandler::Block(b, None) => {
+                let line = self.cur_line;
+                self.indent -= 1;
+                self.block(b, false);
+                self.indent += 1;
+                self.src_line(line);
+            }
+            // The statements, then the value while the block's locals are
+            // still live, then their release, as a valued `match` arm.
+            HHandler::Block(b, Some(e)) => {
+                let line = self.cur_line;
+                self.scopes.push(Vec::new());
+                for st in &b.stmts {
+                    self.stmt(st);
+                }
+                self.begin_frame();
+                let hv = self.expr(e);
+                match &result {
+                    Some(r) => {
+                        let o = self.take(hv, ty);
+                        self.line(format!("{r} = {o};"));
+                    }
+                    None if e.ty != Ty::Unit && !e.ty.needs_drop() => self.line(format!("(void)({});", hv.c)),
+                    None => {}
+                }
+                self.end_frame();
+                let depth = self.scopes.len() - 1;
+                self.release_scopes_from(depth);
+                self.scopes.pop();
+                self.src_line(line);
+            }
         }
         let depth = self.scopes.len() - 1;
         self.release_scopes_from(depth);

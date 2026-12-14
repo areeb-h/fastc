@@ -805,6 +805,10 @@ pub enum HHandler {
     Value(HExpr),
     /// `return`, `break`, `continue` or `panic(…)`: doesn't give a value.
     Jump(Box<HStmt>),
+    /// `catch e { … }` (ADR 0082): statements, then the value, evaluated
+    /// in the block's scope, as a valued `match` arm's; no value when the
+    /// block leaves or the expression gives nothing.
+    Block(HBlock, Option<Box<HExpr>>),
 }
 
 #[derive(Clone, Debug)]

@@ -315,7 +315,7 @@ pub fn reads(e: &Expr, out: &mut BTreeSet<String>) {
                     work.push(x);
                 }
             }
-            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::None | ExprKind::Error => {}
+            ExprKind::Int(_) | ExprKind::Byte(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::None | ExprKind::Error => {}
         }
     }
 }

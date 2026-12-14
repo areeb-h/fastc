@@ -1,0 +1,28 @@
+fn kind(b: byte) -> str = match b {
+    '0'..='9' => "digit"
+    'a'..='z' | 'A'..='Z' | '_' => "word"
+    ' ' | '\t' | '\n' => "space"
+    '\'' => "quote"
+    '\\' => "backslash"
+    '\x7f' => "delete"
+    _ => "other"
+}
+
+fn main() {
+    s = "a1 _'\\-"
+    mut i = 0
+    while i < s.byte_count() {
+        b = s.byte_at(i)
+        if b == '-' {
+            print("dash at {i}")
+        } else {
+            print("{b}: {kind(b)}")
+        }
+        i += 1
+    }
+    print(kind('\x7f'))
+    n = ('9' - '0').to(int)
+    print("nine = {n}, tab = {'\t'.to(int)}, nul = {'\0'.to(int)}, ff = {'\xff'.to(int)}")
+    print('a' == 97)
+    print('a' < 'b')
+}

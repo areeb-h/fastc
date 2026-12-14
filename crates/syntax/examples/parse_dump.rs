@@ -94,6 +94,8 @@ impl Dump<'_> {
             PatKind::None => self.open("PNone", s),
             PatKind::Bind(n) => { self.open("PBind", s); self.word(&q(n)); }
             PatKind::Int(v) => { self.open("PInt", s); self.word(&v.to_string()); }
+            PatKind::Byte(v) => { self.open("PByte", s); self.word(&v.to_string()); }
+            PatKind::ByteRange { lo, hi, inclusive } => { self.open("PByteRange", s); self.word(&format!("{lo} {hi} {inclusive}")); }
             PatKind::Bool(b) => { self.open("PBool", s); self.word(&b.to_string()); }
             PatKind::Str(t) => { self.open("PStr", s); self.word(&q(t)); }
             PatKind::Range { lo, hi, inclusive } => { self.open("PRange", s); self.word(&format!("{lo} {hi} {inclusive}")); }
@@ -121,6 +123,7 @@ impl Dump<'_> {
         let s = e.span;
         match &e.kind {
             ExprKind::Int(v) => { self.open("Int", s); self.word(&v.to_string()); }
+            ExprKind::Byte(v) => { self.open("Byte", s); self.word(&v.to_string()); }
             ExprKind::Float(_) => {
                 self.open("Float", s);
                 let text = self.src[s.start as usize..s.end as usize].replace('_', "");
@@ -260,6 +263,7 @@ impl Dump<'_> {
                 match handler.as_ref() {
                     Handler::Value(x) => self.expr(x),
                     Handler::Jump(stmt) => self.stmt(stmt),
+                    Handler::Block(b) => self.block(b),
                 }
             }
             ExprKind::Error => self.open("Error", s),

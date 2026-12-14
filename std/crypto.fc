@@ -102,8 +102,8 @@ export fn unhex(text: str) -> [byte]? {
     mut out: [byte] = []
     mut i = 0
     while i < n {
-        hi = nibble(text.byte_at(i).to(int))
-        lo = nibble(text.byte_at(i + 1).to(int))
+        hi = nibble(text.byte_at(i))
+        lo = nibble(text.byte_at(i + 1))
         if hi < 0 or lo < 0 {
             return none
         }
@@ -113,9 +113,9 @@ export fn unhex(text: str) -> [byte]? {
     out
 }
 
-fn nibble(c: int) -> int = match c {
-    48..=57 => c - 48
-    97..=102 => c - 87
-    65..=70 => c - 55
+fn nibble(c: byte) -> int = match c {
+    '0'..='9' => (c - '0').to(int)
+    'a'..='f' => (c - 'a').to(int) + 10
+    'A'..='F' => (c - 'A').to(int) + 10
     _ => -1
 }

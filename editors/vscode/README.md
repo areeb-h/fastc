@@ -29,6 +29,11 @@ Named constructor shorthand `name:` uses the existing punctuation/name grammar;
 compiler-backed formatting and diagnostics handle it without an editor parser.
 This is not a claim of a complete SC1 migration or a language server.
 
+Byte literals (`'a'`, `'\n'`, `'\x7f'`, ADR 0082, experimental) are highlighted
+as character constants with their escapes. The `catchblock` snippet writes a
+`catch e { … }` block handler. Jumps written directly in `match` arms
+(`2 => continue`) need no grammar change.
+
 ## Current compiler features (experimental)
 
 The `loginfo`, `importlog`, `typesealed` and `importsecret` snippets cover checked logging and protected types. Run `fastc docs --logs --check-index app.fc` for a static event catalogue and `fastc docs --openapi app.fc` for API schemas. `fastc build app.fc --log warn` removes lower-level log calls after checking them. See `fastc capabilities --json` for stability levels; `supported` means Preview. Numerical (ADR 0064) syntax is planned, not available; the memory features that exist are experimental and listed in `fastc agent`.

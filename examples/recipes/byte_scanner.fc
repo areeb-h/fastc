@@ -1,0 +1,65 @@
+# Sums the numbers on each line, reading bytes directly (ADR 0082,
+# experimental): byte literals and byte patterns, jumps written in match
+# arms, and a `catch e { … }` block that reports a bad line and skips it.
+
+type BadField(at: int)
+
+# The number at `at`, with an optional leading `-`, and where it ends.
+fn number(s: str, at: int) -> (int, int) fails BadField {
+    mut i = at
+    negative = s.byte_at(i) == '-'
+    if negative {
+        i += 1
+    }
+    start = i
+    mut v = 0
+    while i < s.byte_count() {
+        c = s.byte_at(i)
+        match c {
+            '0'..='9' => { v = v * 10 + (c - '0').to(int) }
+            ',' | ' ' => break
+            _ => fail BadField(at: i)
+        }
+        i += 1
+    }
+    if i == start {
+        fail BadField(at: i)
+    }
+    (if negative then -v else v, i)
+}
+
+fn total(line: str) -> int fails BadField {
+    mut sum = 0
+    mut i = 0
+    while i < line.byte_count() {
+        match line.byte_at(i) {
+            ',' | ' ' => { i += 1 }
+            _ => {
+                (v, next) = number(line, i)?
+                sum += v
+                i = next
+            }
+        }
+    }
+    sum
+}
+
+fn main() {
+    for line in ["1, 2, 3", "10,-4", "7, x9", ""] {
+        sum = total(line) catch e {
+            eprint("skipping \"{line}\": bad field at byte {e.at}")
+            continue
+        }
+        print(sum)
+    }
+}
+
+test "a bad byte is reported where it is" {
+    at = total("1, 2x") catch e => e.at
+    assert at == 4
+}
+
+test "a lone minus is not a number" {
+    at = total("3, -") catch e => e.at
+    assert at == 4
+}

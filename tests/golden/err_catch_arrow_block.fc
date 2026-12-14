@@ -1,0 +1,6 @@
+fn main() {
+    x = f() catch e => {
+        print("x")
+        0
+    }
+}

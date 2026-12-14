@@ -19,37 +19,50 @@ impl Parser {
         if !self.eat_kw(Kw::Catch) {
             return Ok(e);
         }
+        // `catch e { … }` is a block handler, except in an `if`, `while`,
+        // `for` or `match` head, where that `{` starts the body: there
+        // `catch e {` is the value `e` (ADR 0082).
+        let block = matches!(self.peek_at(1), Tok::Sym(Sym::LBrace)) && self.head_level != Some(self.level());
         let bind = match (self.peek().clone(), self.peek_at(1)) {
             (Tok::Ident(n), Tok::Sym(Sym::FatArrow)) => {
                 let s = self.bump().span;
                 self.bump(); // =>
                 Some((n, s))
             }
+            (Tok::Ident(n), Tok::Sym(Sym::LBrace)) if block => {
+                let s = self.bump().span;
+                let b = self.block()?;
+                let span = e.span.to(self.prev_span());
+                let handler = Box::new(Handler::Block(b));
+                return Ok(Expr { kind: ExprKind::Catch { value: Box::new(e), bind: Some((n, s)), handler }, span });
+            }
             _ => None,
         };
         let handler = match self.peek() {
             Tok::Kw(Kw::Return | Kw::Fail | Kw::Break | Kw::Continue) => Handler::Jump(self.stmt()?),
-            Tok::Sym(Sym::LBrace) => Handler::Value(self.braced_handler()?),
+            Tok::Sym(Sym::LBrace) => Handler::Value(self.braced_handler(bind.is_some())?),
             _ => Handler::Value(self.expr_bp(0)?),
         };
         let span = e.span.to(self.prev_span());
         Ok(Expr { kind: ExprKind::Catch { value: Box::new(e), bind, handler: Box::new(handler) }, span })
     }
 
-    /// A `catch` handler starting with `{`: a map literal is a value
-    /// (`catch _ => {}`), but a `{ … }` meant as a block of statements
-    /// is not, and the map parser's own errors would mislead.
-    fn braced_handler(&mut self) -> PResult<Expr> {
+    /// A `catch` handler value starting with `{`: a map literal
+    /// (`catch {}`, `catch _ => {}`). A `{ … }` of statements there is a
+    /// block handler written the wrong way, and the map parser's own
+    /// errors would mislead.
+    fn braced_handler(&mut self, after_arrow: bool) -> PResult<Expr> {
         let (start, diags) = (self.span(), self.diags.len());
         match self.expr_bp(0) {
             Ok(e) => Ok(e),
             Err(()) => {
                 self.diags.truncate(diags);
-                self.error(
-                    start,
-                    "a `catch` handler is one expression, not a block",
-                    "give a value (`catch e => fallback`), leave with `return`, `continue`, `break` or `fail` (`catch e => return report(e)`), or move the statements into a function and call it",
-                )
+                let msg = if after_arrow {
+                    "a `catch` handler after `=>` is one expression, not a block"
+                } else {
+                    "`catch { … }` is a map value, not a block"
+                };
+                self.error(start, msg, "for statements, name the error and write the block without `=>`: `catch e { … }` (`catch _ { … }` if it isn't used)")
             }
         }
     }
@@ -318,6 +331,10 @@ impl Parser {
                 self.bump();
                 ExprKind::Float(v)
             }
+            Tok::Byte(v) => {
+                self.bump();
+                ExprKind::Byte(v)
+            }
             Tok::Kw(Kw::True) => {
                 self.bump();
                 ExprKind::Bool(true)
@@ -336,7 +353,7 @@ impl Parser {
             }
             Tok::Ident(name) => {
                 self.bump();
-                if self.is_sym(Sym::FatArrow) {
+                if self.lambda_arrow() {
                     return self.lambda(vec![(name, start)], start);
                 }
                 if self.is_sym(Sym::LParen) {
@@ -349,7 +366,7 @@ impl Parser {
             Tok::Sym(Sym::LParen) => {
                 self.bump();
                 // `() => x`: a lambda without parameters.
-                if self.is_sym(Sym::RParen) && matches!(self.peek_at(1), Tok::Sym(Sym::FatArrow)) {
+                if self.is_sym(Sym::RParen) && matches!(self.peek_at(1), Tok::Sym(Sym::FatArrow)) && self.guard_level != Some(self.levels[self.pos + 1]) {
                     self.bump();
                     return self.lambda(Vec::new(), start);
                 }
@@ -358,7 +375,7 @@ impl Parser {
                     items.push(self.expr()?);
                 }
                 let end = self.expect_sym(Sym::RParen, "to close the parenthesis")?;
-                if self.is_sym(Sym::FatArrow) {
+                if self.lambda_arrow() {
                     let mut params = Vec::new();
                     for it in items {
                         match it.kind {
@@ -411,7 +428,7 @@ impl Parser {
             Tok::Kw(Kw::Match) => return self.match_expr(),
             Tok::Kw(Kw::If) => {
                 self.bump();
-                let cond = self.expr()?;
+                let cond = self.head_expr()?;
                 if !self.eat_kw(Kw::Then) {
                     let span = self.span();
                     return self.error(span, "expected `then`: an `if` used as a value is written `if c then a else b`", "");
@@ -423,7 +440,7 @@ impl Parser {
                 return self.error(
                     start,
                     format!("expected a value, found {found}"),
-                    format!("{found} is a statement, not a value: in a `match` arm write it as a block (`2 => {{ continue }}`), after `catch` write it directly (`x = f() catch _ => continue`), otherwise put it on its own line"),
+                    format!("{found} is a statement, not a value: put it on its own line, or write it directly as a `match` arm (`2 => continue`) or a `catch` handler (`x = f() catch _ => continue`)"),
                 );
             }
             t => {
@@ -501,7 +518,7 @@ impl Parser {
                     self.diags.extend(diags.into_iter().take(128usize.saturating_sub(self.diags.len())));
                     if lexical_failure { return Err(()); }
                     toks.retain(|t| t.tok != Tok::Newline);
-                    let mut sub = Parser { toks, src: self.src.clone(), pos: 0, diags: Vec::new(), depth: self.depth, interpolation_bytes: self.interpolation_bytes };
+                    let mut sub = Parser::new(toks, self.src.clone(), self.depth, self.interpolation_bytes);
                     let e = sub.expr();
                     if e.is_ok() && *sub.peek() != Tok::Eof {
                         let span = sub.span();

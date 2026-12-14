@@ -83,6 +83,9 @@ requirements, none of which the entry has been audited against yet.
 | `match_block_values` | Experimental | Preview checklist (ADR 0075) |
 | `array_truncate` | Experimental | Preview checklist (ADR 0075) |
 | `stderr_print` | Experimental | Preview checklist (ADR 0081) |
+| `byte_literals` | Experimental | Preview checklist (ADR 0082) |
+| `catch_blocks` | Experimental | Preview checklist (ADR 0082) |
+| `match_arm_jumps` | Experimental | Preview checklist (ADR 0082) |
 | `regions` | Experimental | Preview checklist (ADR 0067 O5) |
 | `owned_blocks` | Experimental | Preview checklist (ADR 0067 O6) |
 | `record_layouts` | Experimental | Preview checklist and a second target, AArch64, checked (ADR 0069) |

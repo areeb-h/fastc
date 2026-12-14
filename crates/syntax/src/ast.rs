@@ -350,6 +350,8 @@ pub enum ExprKind {
     /// Wide enough for every integer type; the checker decides if it fits.
     Int(i128),
     Float(f64),
+    /// `'a'`: a `byte` (ADR 0082).
+    Byte(u8),
     Bool(bool),
     Str(Vec<StrPart>),
     Name(String),
@@ -388,6 +390,9 @@ pub enum ExprKind {
 pub enum Handler {
     Value(Expr),
     Jump(Stmt),
+    /// `catch e { … }`: statements, ending with the value or leaving
+    /// (ADR 0082).
+    Block(Block),
 }
 
 /// `pattern if guard => body`
@@ -425,6 +430,10 @@ pub enum PatKind {
     Str(String),
     /// `lo..hi` (half-open) or `lo..=hi`.
     Range { lo: i64, hi: i64, inclusive: bool },
+    /// `'a'`, matching a `byte` (ADR 0082).
+    Byte(u8),
+    /// `'a'..='z'`: a range of bytes.
+    ByteRange { lo: u8, hi: u8, inclusive: bool },
     /// `Circle`, `Circle(r)`, `Rect(w: width, h: _)`: only the listed fields are checked.
     Variant { name: String, fields: Vec<FieldPat> },
     /// `a | b | c`

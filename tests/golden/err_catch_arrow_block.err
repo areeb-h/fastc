@@ -1,0 +1,2 @@
+error: a `catch` handler after `=>` is one expression, not a block
+help: for statements, name the error and write the block without `=>`: `catch e { … }` (`catch _ { … }` if it isn't used)

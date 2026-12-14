@@ -13,12 +13,12 @@ use fastc_syntax::ast::{ArmBody, Pat, PatKind, StmtKind};
 
 /// Whether a block arm leaves on every path, with `return`, `fail`,
 /// `break` or `continue`, so it gives no value.
-fn leaves(b: &ast::Block) -> bool {
+pub(crate) fn leaves(b: &ast::Block) -> bool {
     block_leaves(&b.stmts)
 }
 
 /// A block arm's value: its last line, when that is an expression.
-fn block_value(b: &ast::Block) -> Option<&Expr> {
+pub(crate) fn block_value(b: &ast::Block) -> Option<&Expr> {
     match b.stmts.last().map(|s| &s.kind) {
         Some(StmtKind::Expr(e)) => Some(e),
         _ => None,
@@ -147,6 +147,19 @@ impl Checker<'_> {
             PatKind::Int(v) => {
                 self.int_pattern_ty(p, ty, &[*v], "a number");
                 HPat::Int(*v)
+            }
+            PatKind::Byte(v) => {
+                self.pattern_ty(p, ty, &Ty::Fixed(Fixed::Byte), "a byte");
+                HPat::Int(i64::from(*v))
+            }
+            PatKind::ByteRange { lo, hi, inclusive } => {
+                self.pattern_ty(p, ty, &Ty::Fixed(Fixed::Byte), "a range of bytes");
+                if lo > hi || (lo == hi && !inclusive) {
+                    let op = if *inclusive { "..=" } else { ".." };
+                    let show = |b: u8| if b.is_ascii_graphic() || b == b' ' { format!("'{}'", b as char) } else { format!("'\\x{b:02x}'") };
+                    self.err(p.span, format!("`{}{op}{}` matches nothing", show(*lo), show(*hi)), "a range goes from low to high; `a..b` stops before `b`");
+                }
+                HPat::Range { lo: i64::from(*lo), hi: i64::from(*hi), inclusive: *inclusive }
             }
             PatKind::Range { lo, hi, inclusive } => {
                 self.int_pattern_ty(p, ty, &[*lo, *hi - i64::from(!*inclusive)], "a range");

@@ -339,6 +339,12 @@ impl<'a> Flow<'a> {
                 match &**handler {
                     HHandler::Value(h) => self.value(h, kept),
                     HHandler::Jump(s) => self.stmt(s),
+                    HHandler::Block(b, x) => {
+                        self.block(b);
+                        if let Some(x) = x {
+                            self.value(x, kept);
+                        }
+                    }
                 }
             }
             HExprKind::Field(base, _) => self.value(base, kept),

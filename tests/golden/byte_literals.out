@@ -1,0 +1,11 @@
+97: word
+49: digit
+32: space
+95: word
+39: quote
+92: backslash
+dash at 6
+delete
+nine = 9, tab = 9, nul = 0, ff = 255
+true
+true

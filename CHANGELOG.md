@@ -1,5 +1,45 @@
 # Fastc changelog
 
+## Unreleased
+
+### Added (experimental, ADR 0082)
+
+- Byte literals: `'a'` is a `byte`, with the escapes `\n \t \r \0 \\ \'`
+  and `\xNN`. They compare with bytes (`s.byte_at(i) == '{'`) and are
+  patterns, alone or in ranges (`'0'..='9'`). One ASCII character only:
+  `'é'` (two bytes in UTF-8), `''` and `'ab'` are refused with a fix, and
+  there is no character type. They compile to the same integer constants
+  as the codes they replace.
+- `catch e { … }` (`catch _ { … }` when the error is unused): a block that
+  runs when the call fails and leaves (`return`, `fail`, `break`,
+  `continue`) or ends with the value, as a `{ … }` match arm does.
+  `catch e => { … }` is refused with a fix, and `catch { … }` is still a
+  map fallback. In the head of an `if`, `while`, `for` or `match`,
+  `x catch y {` keeps its meaning (fallback `y`, then the body); write a
+  block handler there in parentheses.
+- A `match` arm may jump directly: `2 => continue`, `_ => fail E`,
+  `0 => return v`, `-1 => break`, where 0.2.2 needed braces. The emitted C
+  is the same as for the braced arm.
+- Capabilities `byte_literals`, `catch_blocks` and `match_arm_jumps`, the
+  VS Code grammar for byte literals and a `catchblock` snippet, the
+  `byte_scanner` recipe, and the guide, spec and mistakes entries.
+
+### Fixed
+
+- A guard such as `_ if x == n => …` failed to parse: `n => …` was read as
+  a function value. A name or `(…)` followed by `=>` at the guard's own
+  nesting level now ends the guard. Affects v0.2.0 to v0.2.2.
+
+### Changed
+
+- std.json, std.crypto's `unhex`, std.auth's base64 and the self-hosted
+  lexer and parser (`compiler/`) are written with byte literals, byte
+  patterns, arm jumps and no needless conversions: 1,270 to 1,219 lines in
+  std.json, and 22, 102 and 50 `.to(int)`/`.to(u64)` conversions down to
+  7, 14 and 9 in the lexer, parser and std.json. Their behavior and the
+  self-hosted output are unchanged, and the self-hosted timings are the
+  same within noise.
+
 ## 0.2.2 — 2026-12-14
 
 ### Fixed

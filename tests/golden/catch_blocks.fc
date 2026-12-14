@@ -1,0 +1,85 @@
+import std.json.{decode, JsonError}
+
+type Order(qty: int, note: str)
+type Busy(wait: int)
+type Gone(why: str)
+
+fn parse(text: str) -> Order fails JsonError = decode(text)?
+
+fn reserve(n: int) -> int fails Busy | Gone {
+    if n == 2 {
+        fail Busy(5)
+    }
+    if n == 4 {
+        fail Gone("sold out at {n}")
+    }
+    n * 10
+}
+
+fn show(text: str) -> str {
+    o: Order = parse(text) catch e {
+        msg = "bad order: {e.message}"
+        eprint(msg)
+        return "error ({msg.count()} chars)"
+    }
+    "qty {o.qty}, note {o.note}"
+}
+
+fn label(text: str) -> str {
+    o = parse(text) catch _ {
+        parts = ["fallback", "order"]
+        Order(0, parts.join(" "))
+    }
+    o.note
+}
+
+fn save(ok: bool) -> int fails Gone {
+    if not ok {
+        fail Gone("disk")
+    }
+    1
+}
+
+fn ok(n: int) -> bool fails Busy | Gone = reserve(n)? > 0
+
+fn main() {
+    print(show("{{\"qty\": 3, \"note\": \"hi\"}}"))
+    print(show("{{\"qty\": \"x\"}}"))
+    print(label("nope"))
+    print(label("{{\"qty\": 1, \"note\": \"real\"}}"))
+    for n in 1..6 {
+        seat = reserve(n) catch e {
+            match e {
+                Busy(w) => {
+                    print("seat {n} busy, wait {w}")
+                    continue
+                }
+                Gone(why) => {
+                    print("stop: {why}")
+                    break
+                }
+            }
+        }
+        print("seat {seat}")
+    }
+    saved = save(false) catch _ {
+        print("not saved")
+        0
+    }
+    print("saved {saved}")
+    total = save(true) catch _ { 0 }
+    print("total {total}")
+    flag = false
+    if ok(3) catch flag {
+        print("three ok")
+    }
+    if ok(2) catch flag {
+        print("not reached")
+    }
+    if (ok(2) catch _ {
+        print("two failed")
+        false
+    }) == false {
+        print("handled in the head")
+    }
+}

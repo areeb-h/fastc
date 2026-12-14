@@ -1,5 +1,5 @@
-# An arm that `fail`s is a block; written bare, it is one error, and the
-# arms and declarations after it still parse (B1.6).
+# An arm may `fail` directly, as `{ fail … }` does (ADR 0082; refused
+# before, B1.6).
 type NotFound(id: int)
 
 fn size(n: int) -> str fails NotFound {
@@ -11,4 +11,5 @@ fn size(n: int) -> str fails NotFound {
 
 fn main() {
     print(size(0) catch "many")
+    print(size(3) catch e => "not found: {e.id}")
 }

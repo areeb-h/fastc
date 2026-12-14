@@ -54,6 +54,8 @@ impl Checker<'_> {
     fn expr_unhoisted_plain(&mut self, cx: &mut FnCx, e: &Expr, expected: Option<&Ty>) -> HExpr {
         let (kind, ty) = match &e.kind {
             ExprKind::Int(v) => self.int_literal(*v, expected, e.span),
+            // Always a `byte`, whatever is expected: `'a'` is not a number.
+            ExprKind::Byte(v) => (HExprKind::Int(i64::from(*v)), Ty::Fixed(Fixed::Byte)),
             ExprKind::Float(v) => (HExprKind::Float(*v), Ty::Float),
             ExprKind::Bool(b) => (HExprKind::Bool(*b), Ty::Bool),
             ExprKind::Error => (HExprKind::Int(0), Ty::Error),

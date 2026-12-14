@@ -558,6 +558,15 @@ impl Check<'_> {
                     HHandler::Jump(s) => {
                         let _ = self.stmt(s, st.clone());
                     }
+                    HHandler::Block(b, x) => {
+                        let after = match x {
+                            Some(x) => self.valued(b, x, st.clone(), line, other),
+                            None => self.block(b, st.clone()),
+                        };
+                        if let Some(h) = after {
+                            *st = join_states(st, &h);
+                        }
+                    }
                 }
             }
             HExprKind::Lambda(_) | HExprKind::MakeFn(..) | HExprKind::Local(_) | HExprKind::Int(_) | HExprKind::Float(_)

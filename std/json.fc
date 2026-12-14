@@ -214,11 +214,10 @@ fn parse(text: str) -> Node fails JsonError {
 fn space(s: str, at: int) -> int {
     mut i = at
     while i < s.byte_count() {
-        c = s.byte_at(i).to(int)
-        if c != 32 and c != 9 and c != 10 and c != 13 {
-            return i
+        match s.byte_at(i) {
+            ' ' | '\t' | '\n' | '\r' => { i += 1 }
+            _ => return i
         }
-        i += 1
     }
     i
 }
@@ -231,41 +230,44 @@ fn value(s: str, at: int, depth: int) -> (Node, int) fails JsonError {
     if at >= s.byte_count() {
         fail JsonError(at: at, message: "expected a value")
     }
-    c = s.byte_at(at).to(int)
-    if c == 123 {
-        return object(s, at, depth)?
-    }
-    if c == 91 {
-        return list(s, at, depth)?
-    }
-    if c == 34 {
-        (text, end) = string(s, at)?
-        return (Node(at: at, value: Text(s: text)), end)
-    }
-    if c == 45 or (c >= 48 and c <= 57) {
-        end = number(s, at)?
-        if let v = whole(s, at, end) {
-            return (Node(at: at, value: Whole(v: v)), end)
+    match s.byte_at(at) {
+        '{' => object(s, at, depth)?
+        '[' => list(s, at, depth)?
+        '"' => {
+            (text, end) = string(s, at)?
+            (Node(at: at, value: Text(s: text)), end)
         }
-        return (Node(at: at, value: Number(text: s[at..end])), end)
-    }
-    for (word, v) in [("true", Truth(yes: true)), ("false", Truth(yes: false)), ("null", Null)] {
-        if s[at..].starts_with(word) {
-            return (Node(at: at, value: v), at + word.byte_count())
+        '-' | '0'..='9' => {
+            end = number(s, at)?
+            if let v = whole(s, at, end) {
+                return (Node(at: at, value: Whole(v: v)), end)
+            }
+            (Node(at: at, value: Number(text: s[at..end])), end)
+        }
+        _ => {
+            for (word, v) in [
+                ("true", Truth(yes: true)),
+                ("false", Truth(yes: false)),
+                ("null", Null)
+            ] {
+                if s[at..].starts_with(word) {
+                    return (Node(at: at, value: v), at + word.byte_count())
+                }
+            }
+            fail JsonError(at: at, message: "expected a value")
         }
     }
-    fail JsonError(at: at, message: "expected a value")
 }
 
 fn object(s: str, at: int, depth: int) -> (Node, int) fails JsonError {
     mut fields: [(str, Node)] = []
     mut seen: {str: bool} = {}
     mut i = space(s, at + 1)
-    if i < s.byte_count() and s.byte_at(i).to(int) == 125 {
+    if i < s.byte_count() and s.byte_at(i) == '}' {
         return (Node(at: at, value: Object(fields: fields)), i + 1)
     }
     while true {
-        if i >= s.byte_count() or s.byte_at(i).to(int) != 34 {
+        if i >= s.byte_count() or s.byte_at(i) != '"' {
             fail JsonError(at: i, message: "expected a key")
         }
         (key, after) = string(s, i)?
@@ -286,15 +288,15 @@ fn object(s: str, at: int, depth: int) -> (Node, int) fails JsonError {
             seen[key] = true
         }
         colon = space(s, after)
-        if colon >= s.byte_count() or s.byte_at(colon).to(int) != 58 {
+        if colon >= s.byte_count() or s.byte_at(colon) != ':' {
             fail JsonError(at: colon, message: "expected `:`")
         }
         (v, end) = value(s, space(s, colon + 1), depth + 1)?
         fields.push((key, v))
         i = space(s, end)
-        if i < s.byte_count() and s.byte_at(i).to(int) == 44 {
+        if i < s.byte_count() and s.byte_at(i) == ',' {
             i = space(s, i + 1)
-        } else if i < s.byte_count() and s.byte_at(i).to(int) == 125 {
+        } else if i < s.byte_count() and s.byte_at(i) == '}' {
             return (Node(at: at, value: Object(fields: fields)), i + 1)
         } else {
             fail JsonError(at: i, message: "expected `,` or `}}`")
@@ -306,16 +308,16 @@ fn object(s: str, at: int, depth: int) -> (Node, int) fails JsonError {
 fn list(s: str, at: int, depth: int) -> (Node, int) fails JsonError {
     mut items: [Node] = []
     mut i = space(s, at + 1)
-    if i < s.byte_count() and s.byte_at(i).to(int) == 93 {
+    if i < s.byte_count() and s.byte_at(i) == ']' {
         return (Node(at: at, value: List(items: items)), i + 1)
     }
     while true {
         (v, end) = value(s, i, depth + 1)?
         items.push(v)
         i = space(s, end)
-        if i < s.byte_count() and s.byte_at(i).to(int) == 44 {
+        if i < s.byte_count() and s.byte_at(i) == ',' {
             i = space(s, i + 1)
-        } else if i < s.byte_count() and s.byte_at(i).to(int) == 93 {
+        } else if i < s.byte_count() and s.byte_at(i) == ']' {
             return (Node(at: at, value: List(items: items)), i + 1)
         } else {
             fail JsonError(at: i, message: "expected `,` or `]`")
@@ -329,23 +331,23 @@ fn list(s: str, at: int, depth: int) -> (Node, int) fails JsonError {
 # an end or an error: a form's value comes here unchecked.
 fn number(s: str, at: int) -> int fails JsonError {
     mut i = at
-    if i < s.byte_count() and s.byte_at(i).to(int) == 45 {
+    if i < s.byte_count() and s.byte_at(i) == '-' {
         i += 1
     }
     first = digits(s, i)
-    if first == i or (s.byte_at(i).to(int) == 48 and first > i + 1) {
+    if first == i or (s.byte_at(i) == '0' and first > i + 1) {
         fail JsonError(at: at, message: "malformed number")
     }
     i = first
-    if i < s.byte_count() and s.byte_at(i).to(int) == 46 {
+    if i < s.byte_count() and s.byte_at(i) == '.' {
         i = digits(s, i + 1)
-        if s.byte_at(i - 1).to(int) == 46 {
+        if s.byte_at(i - 1) == '.' {
             fail JsonError(at: at, message: "malformed number")
         }
     }
-    if i < s.byte_count() and (s.byte_at(i).to(int) == 101 or s.byte_at(i).to(int) == 69) {
+    if i < s.byte_count() and (s.byte_at(i) == 'e' or s.byte_at(i) == 'E') {
         i += 1
-        if i < s.byte_count() and (s.byte_at(i).to(int) == 43 or s.byte_at(i).to(int) == 45) {
+        if i < s.byte_count() and (s.byte_at(i) == '+' or s.byte_at(i) == '-') {
             i += 1
         }
         end = digits(s, i)
@@ -360,7 +362,7 @@ fn number(s: str, at: int) -> int fails JsonError {
 # The integer `s[at..end]` writes, read without copying it, or none when
 # it has a fraction or exponent or doesn't fit an `int`.
 fn whole(s: str, at: int, end: int) -> int? {
-    negative = s.byte_at(at).to(int) == 45
+    negative = s.byte_at(at) == '-'
     mut i = if negative then at + 1 else at
     # 18 digits always fit; longer numbers take the general path.
     if end - i > 18 {
@@ -368,11 +370,11 @@ fn whole(s: str, at: int, end: int) -> int? {
     }
     mut v = 0
     while i < end {
-        d = s.byte_at(i).to(int) - 48
-        if d < 0 or d > 9 {
+        c = s.byte_at(i)
+        if c < '0' or c > '9' {
             return none
         }
-        v = v * 10 + d
+        v = v * 10 + (c - '0').to(int)
         i += 1
     }
     # `-0` keeps its sign as a float: the general path reads it.
@@ -384,7 +386,7 @@ fn whole(s: str, at: int, end: int) -> int? {
 
 fn digits(s: str, at: int) -> int {
     mut i = at
-    while i < s.byte_count() and s.byte_at(i).to(int) >= 48 and s.byte_at(i).to(int) <= 57 {
+    while i < s.byte_count() and s.byte_at(i) >= '0' and s.byte_at(i) <= '9' {
         i += 1
     }
     i
@@ -396,14 +398,14 @@ fn string(s: str, at: int) -> (str, int) fails JsonError {
     # Without escapes the string is its own text: one copy, and valid
     # UTF-8 already, since `s` is and it is cut at ASCII quotes.
     mut i = plain_end(s, at + 1)
-    if i < s.byte_count() and s.byte_at(i).to(int) == 34 {
+    if i < s.byte_count() and s.byte_at(i) == '"' {
         return (s[at + 1..i], i + 1)
     }
     mut out: [byte] = []
     mut run = at + 1
     while i < s.byte_count() {
-        c = s.byte_at(i).to(int)
-        if c == 34 {
+        c = s.byte_at(i)
+        if c == '"' {
             out.append(s[run..i].bytes())
             text = out.to_str() catch fail JsonError(at: at, message: "the string isn't valid UTF-8")
             return (text, i + 1)
@@ -411,23 +413,21 @@ fn string(s: str, at: int) -> (str, int) fails JsonError {
         if c < 32 {
             fail JsonError(at: i, message: "a control character must be escaped")
         }
-        if c == 92 {
+        if c == '\\' {
             out.append(s[run..i].bytes())
             if i + 1 >= s.byte_count() {
                 break
             }
-            e = s.byte_at(i + 1).to(int)
+            e = s.byte_at(i + 1)
             i += 2
-            if e == 117 {
+            if e == 'u' {
                 (code, next) = unicode(s, i - 2)?
                 out.append(utf8(code))
                 i = next
+            } else if let b = escaped(e) {
+                out.push(b)
             } else {
-                b = escaped(e)
-                if b < 0 {
-                    fail JsonError(at: i - 2, message: "unknown escape")
-                }
-                out.push(b.to(byte))
+                fail JsonError(at: i - 2, message: "unknown escape")
             }
             run = i
         } else {
@@ -437,17 +437,15 @@ fn string(s: str, at: int) -> (str, int) fails JsonError {
     fail JsonError(at: at, message: "the string isn't closed")
 }
 
-# The byte `\e` stands for, for `e` after the backslash, or -1.
-fn escaped(e: int) -> int = match e {
-    34 => 34
-    92 => 92
-    47 => 47
-    98 => 8
-    102 => 12
-    110 => 10
-    114 => 13
-    116 => 9
-    _ => -1
+# The byte `\e` stands for, for `e` after the backslash.
+fn escaped(e: byte) -> byte? = match e {
+    '"' | '\\' | '/' => e
+    'b' => '\x08'
+    'f' => '\x0c'
+    'n' => '\n'
+    'r' => '\r'
+    't' => '\t'
+    _ => none
 }
 
 # The code point of `\uXXXX` at `at`, joining a surrogate pair, and the
@@ -480,12 +478,14 @@ fn hex4(s: str, at: int) -> int {
     }
     mut v = 0
     for i in at..at + 4 {
-        c = s.byte_at(i).to(int)
-        d = if c >= 48 and c <= 57 then c - 48 else if c >= 97 and c <= 102 then c - 87 else if c >= 65 and c <= 70 then c - 55 else -1
-        if d < 0 {
-            return -1
+        c = s.byte_at(i)
+        d = match c {
+            '0'..='9' => c - '0'
+            'a'..='f' => c - 'a' + 10
+            'A'..='F' => c - 'A' + 10
+            _ => return -1
         }
-        v = v * 16 + d
+        v = v * 16 + d.to(int)
     }
     v
 }
@@ -529,15 +529,15 @@ builtin fn quote(s: str) -> str {
     mut run = 0
     mut i = plain_end(s, 0)
     while i < s.byte_count() {
-        c = s.byte_at(i).to(int)
+        c = s.byte_at(i)
         out.push(s[run..i])
         out.push(match c {
-            34 => "\\\""
-            92 => "\\\\"
-            10 => "\\n"
-            13 => "\\r"
-            9 => "\\t"
-            _ => "\\u00{hex_digit(c // 16)}{hex_digit(c % 16)}"
+            '"' => "\\\""
+            '\\' => "\\\\"
+            '\n' => "\\n"
+            '\r' => "\\r"
+            '\t' => "\\t"
+            _ => "\\u00{hex_digit(c.to(int) // 16)}{hex_digit(c.to(int) % 16)}"
         })
         run = i + 1
         i = plain_end(s, run)
@@ -739,11 +739,10 @@ fn numeral(s: str, at: int) -> int fails Miss {
     if at >= s.byte_count() {
         fail Miss(at: at)
     }
-    c = s.byte_at(at).to(int)
-    if c != 45 and (c < 48 or c > 57) {
-        fail Miss(at: at)
+    match s.byte_at(at) {
+        '-' | '0'..='9' => number(s, at) catch fail Miss(at: at)
+        _ => fail Miss(at: at)
     }
-    number(s, at) catch fail Miss(at: at)
 }
 
 builtin fn read_bool(s: str, at: int, _depth: int) -> (bool, int) fails Miss {
@@ -757,7 +756,7 @@ builtin fn read_bool(s: str, at: int, _depth: int) -> (bool, int) fails Miss {
 }
 
 builtin fn read_str(s: str, at: int, _depth: int) -> (str, int) fails Miss {
-    if at >= s.byte_count() or s.byte_at(at).to(int) != 34 {
+    if at >= s.byte_count() or s.byte_at(at) != '"' {
         fail Miss(at: at)
     }
     string(s, at) catch fail Miss(at: at)
@@ -772,21 +771,21 @@ builtin fn read_optional[T: Decode](s: str, at: int, depth: int) -> (T?, int) fa
 }
 
 builtin fn read_array[T: Decode](s: str, at: int, depth: int) -> ([T], int) fails Miss {
-    if deep(depth) or at >= s.byte_count() or s.byte_at(at).to(int) != 91 {
+    if deep(depth) or at >= s.byte_count() or s.byte_at(at) != '[' {
         fail Miss(at: at)
     }
     mut out: [T] = []
     mut i = space(s, at + 1)
-    if i < s.byte_count() and s.byte_at(i).to(int) == 93 {
+    if i < s.byte_count() and s.byte_at(i) == ']' {
         return (out, i + 1)
     }
     while true {
         got: (T, int) = read_value(s, i, depth + 1)?
         out.push(got.0)
         i = space(s, got.1)
-        if i < s.byte_count() and s.byte_at(i).to(int) == 44 {
+        if i < s.byte_count() and s.byte_at(i) == ',' {
             i = space(s, i + 1)
-        } else if i < s.byte_count() and s.byte_at(i).to(int) == 93 {
+        } else if i < s.byte_count() and s.byte_at(i) == ']' {
             return (out, i + 1)
         } else {
             fail Miss(at: i)
@@ -805,27 +804,27 @@ builtin fn read_tree[T: Decode](s: str, at: int, depth: int) -> (T, int) fails M
 
 # A record's `{`: the offset of what follows it.
 builtin fn read_open(s: str, at: int, depth: int) -> int fails Miss {
-    if deep(depth) or at >= s.byte_count() or s.byte_at(at).to(int) != 123 {
+    if deep(depth) or at >= s.byte_count() or s.byte_at(at) != '{' {
         fail Miss(at: at)
     }
     space(s, at + 1)
 }
 
 # Whether the record closes at `i`, the offset after `{`.
-builtin fn read_empty(s: str, i: int) -> bool = i < s.byte_count() and s.byte_at(i).to(int) == 125
+builtin fn read_empty(s: str, i: int) -> bool = i < s.byte_count() and s.byte_at(i) == '}'
 
 # A member's key, read in place: where its text starts and ends, and the
 # offset of its value. A key with an escape is left to the general path.
 builtin fn read_key(s: str, i: int) -> (int, int, int) fails Miss {
-    if i >= s.byte_count() or s.byte_at(i).to(int) != 34 {
+    if i >= s.byte_count() or s.byte_at(i) != '"' {
         fail Miss(at: i)
     }
     j = plain_end(s, i + 1)
-    if j >= s.byte_count() or s.byte_at(j).to(int) != 34 {
+    if j >= s.byte_count() or s.byte_at(j) != '"' {
         fail Miss(at: j)
     }
     colon = space(s, j + 1)
-    if colon >= s.byte_count() or s.byte_at(colon).to(int) != 58 {
+    if colon >= s.byte_count() or s.byte_at(colon) != ':' {
         fail Miss(at: colon)
     }
     (i + 1, j, space(s, colon + 1))
@@ -835,10 +834,10 @@ builtin fn read_key(s: str, i: int) -> (int, int, int) fails Miss {
 # false and the offset after `}`.
 builtin fn read_next(s: str, end: int) -> (bool, int) fails Miss {
     i = space(s, end)
-    if i < s.byte_count() and s.byte_at(i).to(int) == 44 {
+    if i < s.byte_count() and s.byte_at(i) == ',' {
         return (true, space(s, i + 1))
     }
-    if i < s.byte_count() and s.byte_at(i).to(int) == 125 {
+    if i < s.byte_count() and s.byte_at(i) == '}' {
         return (false, i + 1)
     }
     fail Miss(at: i)
@@ -876,11 +875,11 @@ builtin fn read_checked[T](v: T, reason: str?, at: int) -> T fails Miss {
 fn read_skip[T: Decode](s: str, at: int, depth: int, _want: T?) -> int fails Miss = builtin
 
 builtin fn skip_str(s: str, at: int, _depth: int) -> int fails Miss {
-    if at >= s.byte_count() or s.byte_at(at).to(int) != 34 {
+    if at >= s.byte_count() or s.byte_at(at) != '"' {
         fail Miss(at: at)
     }
     j = plain_end(s, at + 1)
-    if j < s.byte_count() and s.byte_at(j).to(int) == 34 {
+    if j < s.byte_count() and s.byte_at(j) == '"' {
         return j + 1
     }
     # Escapes: checked as `read_str` reads them.
@@ -896,19 +895,19 @@ builtin fn skip_optional[T: Decode](s: str, at: int, depth: int, want: T?) -> in
 }
 
 builtin fn skip_array[T: Decode](s: str, at: int, depth: int, want: T?) -> int fails Miss {
-    if deep(depth) or at >= s.byte_count() or s.byte_at(at).to(int) != 91 {
+    if deep(depth) or at >= s.byte_count() or s.byte_at(at) != '[' {
         fail Miss(at: at)
     }
     mut i = space(s, at + 1)
-    if i < s.byte_count() and s.byte_at(i).to(int) == 93 {
+    if i < s.byte_count() and s.byte_at(i) == ']' {
         return i + 1
     }
     while true {
         end = read_skip(s, i, depth + 1, want)?
         i = space(s, end)
-        if i < s.byte_count() and s.byte_at(i).to(int) == 44 {
+        if i < s.byte_count() and s.byte_at(i) == ',' {
             i = space(s, i + 1)
-        } else if i < s.byte_count() and s.byte_at(i).to(int) == 93 {
+        } else if i < s.byte_count() and s.byte_at(i) == ']' {
             return i + 1
         } else {
             fail Miss(at: i)
@@ -946,9 +945,7 @@ fn word_at(s: str, at: int, w: str) -> bool {
 
 builtin fn node_int(n: Node) -> int fails JsonError {
     match n.value {
-        Whole(v) => {
-            return v
-        }
+        Whole(v) => return v
         _ => {}
     }
     text = node_number(n, "an integer")?
@@ -993,22 +990,20 @@ builtin fn node_u64(n: Node) -> u64 fails JsonError {
     if text.starts_with("-") or text.contains(".") or text.contains("e") or text.contains("E") {
         fail bad(n, "expected an integer from 0, found {text}")
     }
-    mut v = (0).to(u64)
+    mut v: u64 = 0
     for i in 0..text.byte_count() {
-        d = (text.byte_at(i).to(int) - 48).to(u64)
-        if v > (1844674407370955161).to(u64) or (v == (1844674407370955161).to(u64) and d > (5).to(u64)) {
+        d = (text.byte_at(i) - '0').to(u64)
+        if v > 1844674407370955161 or (v == 1844674407370955161 and d > 5) {
             fail bad(n, "{text} is out of range")
         }
-        v = v * (10).to(u64) + d
+        v = v * 10 + d
     }
     v
 }
 
 fn node_number(n: Node, what: str) -> str fails JsonError {
     match n.value {
-        Number(text) => {
-            return text
-        }
+        Number(text) => return text
         # A form's number is JSON's: no `+`, `inf`, `nan` or spaces.
         Field(text:) => {
             end = number(text, 0) catch 0
@@ -1025,9 +1020,7 @@ fn node_number(n: Node, what: str) -> str fails JsonError {
 builtin fn node_float(n: Node) -> float fails JsonError {
     # An int converts to the nearest float, as reading its text would.
     match n.value {
-        Whole(v) => {
-            return v.to_float()
-        }
+        Whole(v) => return v.to_float()
         _ => {}
     }
     text = node_number(n, "a number")?
@@ -1036,9 +1029,7 @@ builtin fn node_float(n: Node) -> float fails JsonError {
 
 builtin fn node_bool(n: Node) -> bool fails JsonError {
     match n.value {
-        Truth(yes) => {
-            return yes
-        }
+        Truth(yes) => return yes
         # A checkbox sends `on`, or its `value`, when checked, and nothing
         # when it isn't.
         Field(text:) => {
@@ -1050,9 +1041,7 @@ builtin fn node_bool(n: Node) -> bool fails JsonError {
             }
             fail bad(n, "expected `on`, `off`, `true` or `false`, found {found(text)}")
         }
-        Absent => {
-            return false
-        }
+        Absent => return false
         _ => {}
     }
     fail bad(n, "expected `true` or `false`")
@@ -1060,12 +1049,8 @@ builtin fn node_bool(n: Node) -> bool fails JsonError {
 
 builtin fn node_str(n: Node) -> str fails JsonError {
     match n.value {
-        Text(s) => {
-            return s
-        }
-        Field(text:) => {
-            return text
-        }
+        Text(s) => return s
+        Field(text:) => return text
         _ => {}
     }
     fail bad(n, "expected a string")
@@ -1084,7 +1069,7 @@ builtin fn node_bytes(n: Node) -> [byte] fails JsonError {
     while i < size {
         mut x = 0
         for k in i..i + 4 {
-            d = if k >= size - pad then 0 else sextet(text.byte_at(k).to(int))
+            d = if k >= size - pad then 0 else sextet(text.byte_at(k))
             if d < 0 {
                 fail bad(n, "expected base64")
             }
@@ -1103,23 +1088,13 @@ builtin fn node_bytes(n: Node) -> [byte] fails JsonError {
 }
 
 # The value of a base64 digit, or -1.
-fn sextet(c: int) -> int {
-    if c >= 65 and c <= 90 {
-        return c - 65
-    }
-    if c >= 97 and c <= 122 {
-        return c - 71
-    }
-    if c >= 48 and c <= 57 {
-        return c + 4
-    }
-    if c == 43 {
-        return 62
-    }
-    if c == 47 {
-        return 63
-    }
-    -1
+fn sextet(c: byte) -> int = match c {
+    'A'..='Z' => (c - 'A').to(int)
+    'a'..='z' => (c - 'a').to(int) + 26
+    '0'..='9' => (c - '0').to(int) + 52
+    '+' => 62
+    '/' => 63
+    _ => -1
 }
 
 builtin fn node_array[T: Decode](n: Node) -> [T] fails JsonError {
@@ -1132,18 +1107,14 @@ builtin fn node_array[T: Decode](n: Node) -> [T] fails JsonError {
 
 builtin fn node_optional[T: Decode](n: Node) -> T? fails JsonError {
     match n.value {
-        Null => {
-            return none
-        }
+        Null => return none
         # An empty form field is no value.
         Field(text:) => {
             if text == "" {
                 return none
             }
         }
-        Absent => {
-            return none
-        }
+        Absent => return none
         _ => {}
     }
     v: T = from_node(n)?
@@ -1160,16 +1131,10 @@ builtin fn node_map[T: Decode](n: Node) -> {str: T} fails JsonError {
 
 fn node_list(n: Node, what: str) -> [Node] fails JsonError {
     match n.value {
-        List(items) => {
-            return items
-        }
+        List(items) => return items
         # A form field sent once is a list of one; not sent, of none.
-        Field => {
-            return [n]
-        }
-        Absent => {
-            return []
-        }
+        Field => return [n]
+        Absent => return []
         _ => {}
     }
     fail bad(n, "expected {what}")
@@ -1186,12 +1151,8 @@ builtin fn node_items(n: Node, count: int) -> [Node] fails JsonError {
 
 builtin fn node_fields(n: Node) -> [(str, Node)] fails JsonError {
     match n.value {
-        Object(fields) => {
-            return fields
-        }
-        Form(fields) => {
-            return fields
-        }
+        Object(fields) => return fields
+        Form(fields) => return fields
         _ => {}
     }
     fail bad(n, "expected an object")
@@ -1217,9 +1178,7 @@ builtin fn node_field(fields: [(str, Node)], name: str, n: Node) -> Node fails J
     # A form leaves out an unchecked box or an empty list, so the type
     # says whether a field it didn't send is wrong.
     match n.value {
-        Form => {
-            return Node(at: n.at, value: Absent(name: name))
-        }
+        Form => return Node(at: n.at, value: Absent(name: name))
         _ => {}
     }
     fail bad(n, "missing `{name}`")
@@ -1240,15 +1199,9 @@ builtin fn node_field_or_null(fields: [(str, Node)], name: str, n: Node) -> Node
 # A sum type's variant: its name, alone or as an object's `"type"`.
 builtin fn node_tag(n: Node) -> str fails JsonError {
     match n.value {
-        Text(s) => {
-            return s
-        }
-        Field(text:) => {
-            return text
-        }
-        Object(fields) => {
-            return node_str(node_field(fields, "type", n)?)?
-        }
+        Text(s) => return s
+        Field(text:) => return text
+        Object(fields) => return node_str(node_field(fields, "type", n)?)?
         _ => {}
     }
     fail bad(n, "expected a variant's name, or an object with `\"type\"`")

@@ -1,0 +1,10 @@
+fn main() {
+    for n in 0..3 {
+        y = match n {
+            0 => 1
+            _ => break 2
+        }
+        z = continue
+        print(y, z)
+    }
+}

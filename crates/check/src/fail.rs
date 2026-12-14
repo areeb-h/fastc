@@ -23,6 +23,12 @@ impl Checker<'_> {
             self.err(span, msg, "for integer division, use `//` (ADR 0009)");
             return v;
         }
+        // `'a'` where a string is wanted: interpolating a byte gives its
+        // number, so point at the double-quoted string instead.
+        if *want == Ty::Str && v.ty == Ty::Fixed(Fixed::Byte) && matches!(v.kind, HExprKind::Int(_)) {
+            self.err(span, format!("expected str, found byte ({})", ctx()), "single quotes make a byte; a string uses double quotes: \"a\"");
+            return v;
+        }
         self.expect_ty(&v.ty, want, span, ctx);
         v
     }
@@ -192,12 +198,52 @@ impl Checker<'_> {
         };
         let h = match handler {
             Handler::Jump(s) => self.stmt(cx, s).map(|s| HHandler::Jump(Box::new(s))),
+            // `catch e { … }` (ADR 0082): statements only when the block
+            // leaves or the expression gives nothing; otherwise its last
+            // line is the value, in the block's scope.
+            Handler::Block(b) if matching::leaves(b) || ok == Ty::Unit => Some(HHandler::Block(self.block(cx, b), None)),
+            Handler::Block(b) => match matching::block_value(b) {
+                Some(e) => {
+                    cx.scopes.push(Vec::new());
+                    let n = b.stmts.len() - 1;
+                    let stmts = b.stmts[..n].iter().filter_map(|s| self.stmt(cx, s)).collect();
+                    let v = self.expr(cx, e, Some(&ok));
+                    let v = self.fit(v, &ok, e.span, || "`catch` gives the value the expression would have".into());
+                    self.pop_scope(cx);
+                    let end_line = self.line(Span::new(b.span.end as usize - 1, b.span.end as usize));
+                    Some(HHandler::Block(HBlock { stmts, end_line }, Some(Box::new(v))))
+                }
+                None => {
+                    let end = Span::new(b.span.end as usize - 1, b.span.end as usize);
+                    self.err(
+                        end,
+                        format!("this `catch` block ends without a value; it must give {} or leave", ok.name()),
+                        "end it with the value the expression takes, or leave with `return`, `fail`, `break` or `continue`",
+                    );
+                    self.block(cx, b);
+                    None
+                }
+            },
             Handler::Value(e) if leaves(e) => {
                 let p = self.expr(cx, e, None);
                 Some(HHandler::Jump(Box::new(HStmt { kind: HStmtKind::Expr(p), line: self.line(e.span) })))
             }
             Handler::Value(e) => {
+                let before = self.diags.len();
                 let h = self.expr(cx, e, Some(&ok));
+                // In an `if`, `while`, `for` or `match` head, `catch e {`
+                // is the value `e`, then the body (ADR 0082): say so when
+                // `e` was meant as the error's name.
+                let text = &self.files[self.current_module].text;
+                let brace_follows = text.get(e.span.end as usize..).is_some_and(|rest| rest.trim_start_matches([' ', '\t']).starts_with('{'));
+                if let (ExprKind::Name(n), true) = (&e.kind, brace_follows) {
+                    let undefined = format!("`{n}` is not defined");
+                    if let Some(d) = self.diags[before..].iter_mut().find(|d| d.message == undefined) {
+                        d.help = Some(format!(
+                            "after `catch` in the head of an `if`, `while`, `for` or `match`, `{n}` is the fallback value, and the `{{` starts the body; for a `catch {n} {{ … }}` block there, put the expression in parentheses"
+                        ));
+                    }
+                }
                 if h.ty == Ty::Unit && has_block_arm(e) {
                     self.block_arms_give_nothing(e.span);
                     self.pop_scope(cx);

@@ -13,6 +13,8 @@ pub enum Tok {
     /// Wide enough for every integer type; the checker decides if it fits.
     Int(i128),
     Float(f64),
+    /// `'a'`, `'\n'`, `'\x7f'`: one byte (ADR 0082).
+    Byte(u8),
     Str(Vec<StrPiece>),
     Ident(String),
     Kw(Kw),
@@ -160,6 +162,7 @@ impl<'a> Lexer<'a> {
                 }
                 b'0'..=b'9' => self.number(),
                 b'"' => self.string(),
+                b'\'' => self.byte_literal(),
                 c if c == b'_' || c.is_ascii_alphabetic() => {
                     while self.pos < self.bytes.len() && (self.bytes[self.pos] == b'_' || self.bytes[self.pos].is_ascii_alphanumeric()) {
                         self.pos += 1;
@@ -361,6 +364,101 @@ impl<'a> Lexer<'a> {
         self.push(Tok::Str(pieces), start);
     }
 
+    /// `'a'`: one ASCII character or an escape, as a `byte` (ADR 0082).
+    /// A character outside ASCII is more than one byte in UTF-8, so it is
+    /// refused rather than read as a Unicode scalar.
+    fn byte_literal(&mut self) {
+        let start = self.pos;
+        let len = self.bytes.len();
+        self.pos += 1;
+        let at_end = |lx: &Lexer, p: usize| p >= len || lx.bytes[p] == b'\n';
+        if at_end(self, self.pos) {
+            self.err(start, start + 1, "unterminated byte literal", "a byte literal is one character between single quotes, such as 'a'");
+            self.push(Tok::Byte(0), start);
+            return;
+        }
+        let mut value = 0u8;
+        let mut ascii = true;
+        match self.bytes[self.pos] {
+            b'\'' => {
+                self.pos += 1;
+                self.err(start, self.pos, "empty byte literal", "a byte literal holds one character, such as 'a'; an empty string is \"\"");
+                self.push(Tok::Byte(0), start);
+                return;
+            }
+            b'\\' if at_end(self, self.pos + 1) => {
+                self.err(start, start + 1, "unterminated byte literal", "a byte literal is one character between single quotes, such as 'a'");
+                self.pos += 1;
+                self.push(Tok::Byte(0), start);
+                return;
+            }
+            b'\\' => {
+                let esc_at = self.pos;
+                let simple = match self.bytes[self.pos + 1] {
+                    b'n' => Some(b'\n'),
+                    b't' => Some(b'\t'),
+                    b'r' => Some(b'\r'),
+                    b'0' => Some(0),
+                    b'\\' => Some(b'\\'),
+                    b'\'' => Some(b'\''),
+                    _ => None,
+                };
+                if let Some(v) = simple {
+                    value = v;
+                    self.pos += 2;
+                } else if self.bytes[self.pos + 1] == b'x' {
+                    self.pos += 2;
+                    let digits = self.bytes[self.pos..].iter().take(2).take_while(|b| b.is_ascii_hexdigit()).count();
+                    let text = &self.src[self.pos..self.pos + digits];
+                    self.pos += digits;
+                    match (digits, u8::from_str_radix(text, 16)) {
+                        (2, Ok(v)) => value = v,
+                        _ => self.err(esc_at, self.pos, "`\\x` takes two hex digits", "write a byte by its value as '\\x00' to '\\xff'"),
+                    }
+                } else {
+                    // An unknown escape takes the whole character after the
+                    // `\`, as in a string.
+                    let width = 1 + self.src[self.pos + 1..].chars().next().map_or(0, char::len_utf8);
+                    self.err(self.pos, self.pos + width, "unknown escape sequence", "valid escapes in a byte literal: \\n \\t \\r \\0 \\\\ \\' and \\xNN");
+                    self.pos += width;
+                }
+            }
+            c if c < 0x80 => {
+                value = c;
+                self.pos += 1;
+            }
+            _ => {
+                ascii = false;
+                self.pos += self.src[self.pos..].chars().next().map_or(1, char::len_utf8);
+            }
+        }
+        if self.pos < len && self.bytes[self.pos] == b'\'' {
+            self.pos += 1;
+            if !ascii {
+                let text = &self.src[start + 1..self.pos - 1];
+                self.err(
+                    start,
+                    self.pos,
+                    &format!("`'{text}'` is {} bytes in UTF-8, not one byte", text.len()),
+                    &format!("a byte literal is one ASCII character; compare with the string \"{text}\", or with its bytes"),
+                );
+            }
+            self.push(Tok::Byte(value), start);
+            return;
+        }
+        // More than one character: a string written with single quotes,
+        // as in other languages, or a quote that never closes.
+        let line_end = self.bytes[self.pos..].iter().position(|&b| b == b'\n').map_or(len, |i| self.pos + i);
+        match self.bytes[self.pos..line_end].iter().position(|&b| b == b'\'') {
+            Some(i) => {
+                self.pos += i + 1;
+                self.err(start, self.pos, "a byte literal holds one character", "strings use double quotes: \"text\"");
+            }
+            None => self.err(start, start + 1, "unterminated byte literal", "close it with `'`, or use double quotes for a string"),
+        }
+        self.push(Tok::Byte(0), start);
+    }
+
     fn symbol(&mut self) {
         use Sym::*;
         let start = self.pos;
@@ -468,7 +566,6 @@ impl<'a> Lexer<'a> {
         let ch = rest.chars().next().unwrap();
         self.pos += ch.len_utf8();
         let help = match ch {
-            '\'' => "strings use double quotes: \"text\"",
             '&' | '^' | '~' => "bitwise operators aren't in fastc yet",
             '`' => "use \"…{expr}…\" for interpolation",
             _ => "",

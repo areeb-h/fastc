@@ -1,4 +1,4 @@
-error: a `catch` handler is one expression, not a block
-help: give a value (`catch e => fallback`), leave with `return`, `continue`, `break` or `fail` (`catch e => return report(e)`), or move the statements into a function and call it
+error: a `catch` handler after `=>` is one expression, not a block
+help: for statements, name the error and write the block without `=>`: `catch e { … }` (`catch _ { … }` if it isn't used)
 error: expected a value, found `continue`
-help: `continue` is a statement, not a value: in a `match` arm write it as a block (`2 => { continue }`), after `catch` write it directly (`x = f() catch _ => continue`), otherwise put it on its own line
+help: `continue` is a statement, not a value: put it on its own line, or write it directly as a `match` arm (`2 => continue`) or a `catch` handler (`x = f() catch _ => continue`)

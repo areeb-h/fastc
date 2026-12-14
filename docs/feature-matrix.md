@@ -51,6 +51,9 @@ Initial inventory from README, principles, recent measurements and observed test
 | Array slices and `append` (experimental, ADR 0049) | O | array_slices.fc, err_array_slices.fc, panic_slice.fc |
 | `xs.truncate(n)` (experimental, ADR 0075) | O | array_truncate.fc, err_array_truncate.fc |
 | Values from `match` block arms (experimental, ADR 0075) | O | match_block_values.fc, err_match_block_values.fc, err_match_block_leak.fc; `match-values` in embedded_examples.rs |
+| Byte literals and byte patterns (experimental, ADR 0082) | O | byte_literals.fc, err_byte_literals.fc, err_byte_types.fc; self-host lexer byte_*.fc, parser bytes.frag; `byte_scanner` recipe |
+| `catch e { … }` block handlers (experimental, ADR 0082) | O | catch_blocks.fc, err_catch_blocks.fc, err_catch_map_block.fc, err_catch_arrow_block.fc, err_catch_block.fc; parser adr0082.frag |
+| Jumps directly in `match` arms (experimental, ADR 0082) | O | arm_jumps.fc, match_arm_fail.fc, err_arm_jumps.fc; parser adr0082.frag |
 | String views (experimental, ADR 0050) | O | string_views.fc; runtime test_string_views |
 | Function values (experimental, ADR 0008; exit benchmark has no script) | O | fn_values.fc, err_fn_values.fc, err_fn_self.fc |
 | Failing function values (experimental, ADR 0054) | O | failing_fn_values.fc, err_failing_fn_values.fc, err_failing_fn_type.fc |

@@ -48,7 +48,7 @@ pub(super) fn verify(program: &Program) -> Result<(), Span> {
             Node::Pat(p) => match &p.kind {
                 PatKind::Variant { fields, .. } => for f in fields { if let Some(p)=&f.pat { push(Node::Pat(p)); } },
                 PatKind::Or(ps) | PatKind::Tuple(ps) => for p in ps { push(Node::Pat(p)); },
-                PatKind::Wild | PatKind::None | PatKind::Bind(_) | PatKind::Int(_) | PatKind::Bool(_) | PatKind::Str(_) | PatKind::Range { .. } => {},
+                PatKind::Wild | PatKind::None | PatKind::Bind(_) | PatKind::Int(_) | PatKind::Byte(_) | PatKind::ByteRange { .. } | PatKind::Bool(_) | PatKind::Str(_) | PatKind::Range { .. } => {},
             },
             Node::Stmt(s) => match &s.kind {
                 StmtKind::Set { value, .. } | StmtKind::Expr(value) | StmtKind::Fail(value) => push(Node::Expr(value)),
@@ -64,7 +64,7 @@ pub(super) fn verify(program: &Program) -> Result<(), Span> {
                 StmtKind::Region { body, .. } => push(Node::Block(body)),
             },
             Node::Expr(e) => match &e.kind {
-                ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Name(_) | ExprKind::None | ExprKind::Error => {},
+                ExprKind::Int(_) | ExprKind::Byte(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Name(_) | ExprKind::None | ExprKind::Error => {},
                 ExprKind::Str(ps) => for p in ps { if let StrPart::Hole(e,_) = p { push(Node::Expr(e)); } },
                 ExprKind::Array(es) | ExprKind::Tuple(es) => for e in es { push(Node::Expr(e)); },
                 ExprKind::Map(es) => for (k,v) in es { push(Node::Expr(k)); push(Node::Expr(v)); },
@@ -77,7 +77,7 @@ pub(super) fn verify(program: &Program) -> Result<(), Span> {
                 if let Some(e)=end { push(Node::Expr(e)); } },
                 ExprKind::IfElse(a,b,c) => { push(Node::Expr(a)); push(Node::Expr(b)); push(Node::Expr(c)); },
                 ExprKind::Match { scrut,arms } => { push(Node::Expr(scrut)); for a in arms { push(Node::Pat(&a.pat)); if let Some(e)=&a.guard { push(Node::Expr(e)); } match &a.body { ArmBody::Expr(e)=>push(Node::Expr(e)), ArmBody::Block(b)=>push(Node::Block(b)) } } },
-                ExprKind::Catch { value,handler,.. } => { push(Node::Expr(value)); match handler.as_ref() { Handler::Value(e)=>push(Node::Expr(e)), Handler::Jump(s)=>push(Node::Stmt(s)) } },
+                ExprKind::Catch { value,handler,.. } => { push(Node::Expr(value)); match handler.as_ref() { Handler::Value(e)=>push(Node::Expr(e)), Handler::Jump(s)=>push(Node::Stmt(s)), Handler::Block(b)=>push(Node::Block(b)) } },
             },
         }
     }

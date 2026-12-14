@@ -1,3 +1,0 @@
-error: expected a value, found `fail`
-help: `fail` is a statement, not a value: in a `match` arm write it as a block (`2 => { continue }`), after `catch` write it directly (`x = f() catch _ => continue`), otherwise put it on its own line
-(no other errors)

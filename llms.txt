@@ -87,7 +87,7 @@ fn main() {
 }
 ```
 
-Handling a typed failure where you call it. A `catch` handler is one expression, not a block: `catch e => { … }` is parsed as a map literal. To run statements, return, skip or fail from the handler:
+Handling a typed failure where you call it. In v0.2.2 a `catch` handler is one expression, not a block: `catch e => { … }` is parsed as a map literal. To run statements, return, skip or fail from the handler:
 
 ```fastc
 type InputError = Negative(n: int) | TooBig
@@ -117,6 +117,8 @@ fn main() {
 ```
 
 Output: `5`, `3`, then `rejected ok 7`. Use `?` to pass the error up, or `catch e => fail Other` to translate it.
+
+Unreleased, on main after v0.2.2 (ADR 0082, experimental; v0.2.2 refuses these): `catch e { … }` runs a block when the call fails, which leaves or ends with the value; a `match` arm may jump directly (`2 => continue`, `_ => fail NotFound(n)`); `'a'` is a `byte` literal (`s.byte_at(i) == '{'`), with escapes `\n \t \r \0 \\ \'` and `\xNN`, ASCII only. Check `fastc capabilities --json` for `catch_blocks`, `match_arm_jumps` and `byte_literals` before using them.
 
 ## Mistakes agents commonly make (each checked against v0.2.1)
 

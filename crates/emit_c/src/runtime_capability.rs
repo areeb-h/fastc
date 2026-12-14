@@ -54,6 +54,7 @@ fn expr(e: &HExpr, calls: &mut Vec<usize>) -> bool {
             && match handler.as_ref() {
                 HHandler::Value(e) => expr(e, calls),
                 HHandler::Jump(s) => stmt(s, calls),
+                HHandler::Block(body, e) => block(body, calls) && e.as_ref().is_none_or(|e| expr(e, calls)),
             },
         IfElse(a, b, c) => expr(a, calls) && expr(b, calls) && expr(c, calls),
         Call(index, args) => { calls.push(*index); args.iter().all(|e| expr(e, calls)) },

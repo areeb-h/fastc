@@ -32,7 +32,7 @@ pub fn parse(src: &str) -> (Program, Vec<Diagnostic>) {
 /// Parse module metadata without resolving or loading dependencies.
 pub fn parse_module(src: &str) -> (Program, ModuleDeclarations, Vec<Diagnostic>) {
     let (toks, mut diags) = lex(src, 0);
-    let mut p = Parser { toks, src: src.into(), pos: 0, diags: Vec::new(), depth: 0, interpolation_bytes: 0 };
+    let mut p = Parser::new(toks, src.into(), 0, 0);
     let (prog, modules) = p.program();
     diags.extend(p.diags.into_iter().take(129usize.saturating_sub(diags.len())));
     if diags.is_empty() {
@@ -61,7 +61,7 @@ pub enum Fragment {
 #[doc(hidden)]
 pub fn parse_fragment(src: &str, kind: &str) -> (Option<Fragment>, Vec<Diagnostic>) {
     let (toks, mut diags) = lex(src, 0);
-    let mut p = Parser { toks, src: src.into(), pos: 0, diags: Vec::new(), depth: 0, interpolation_bytes: 0 };
+    let mut p = Parser::new(toks, src.into(), 0, 0);
     let parsed = match kind {
         "expr" => p.expr().map(Fragment::Expr),
         "type" => p.type_or_union().map(Fragment::Type),
@@ -89,11 +89,65 @@ struct Parser {
     depth: usize,
     interpolation_bytes: usize,
     diags: Vec<Diagnostic>,
+    /// Each token's nesting: the `(`, `[` and `{` open around it.
+    levels: Vec<u32>,
+    /// Inside a `match` guard, at this nesting: `name =>` and `(…) =>`
+    /// end the guard rather than start a lambda.
+    guard_level: Option<u32>,
+    /// Inside the head of an `if`, `while`, `for` or `match`, at this
+    /// nesting: `catch e {` is the value `e`, then the body, not a block
+    /// handler (ADR 0082).
+    head_level: Option<u32>,
 }
 
 type PResult<T> = Result<T, ()>;
 
 impl Parser {
+    fn new(toks: Vec<Token>, src: std::rc::Rc<str>, depth: usize, interpolation_bytes: usize) -> Parser {
+        let mut levels = Vec::with_capacity(toks.len());
+        let mut level = 0u32;
+        for t in &toks {
+            match t.tok {
+                Tok::Sym(Sym::RParen | Sym::RBracket | Sym::RBrace) => {
+                    level = level.saturating_sub(1);
+                    levels.push(level);
+                }
+                Tok::Sym(Sym::LParen | Sym::LBracket | Sym::LBrace) => {
+                    levels.push(level);
+                    level += 1;
+                }
+                _ => levels.push(level),
+            }
+        }
+        Parser { toks, src, pos: 0, depth, interpolation_bytes, diags: Vec::new(), levels, guard_level: None, head_level: None }
+    }
+
+    fn level(&self) -> u32 {
+        self.levels[self.pos]
+    }
+
+    /// The head of an `if`, `while`, `for` or `match`: an expression whose
+    /// `{` starts the statement's body.
+    fn head_expr(&mut self) -> PResult<Expr> {
+        let saved = self.head_level.replace(self.level());
+        let e = self.expr();
+        self.head_level = saved;
+        e
+    }
+
+    /// A `match` guard: an expression whose `=>` starts the arm's body.
+    fn guard_expr(&mut self) -> PResult<Expr> {
+        let saved = self.guard_level.replace(self.level());
+        let e = self.expr();
+        self.guard_level = saved;
+        e
+    }
+
+    /// At a `=>`: is it a lambda's? Not at a guard's own nesting.
+    fn lambda_arrow(&self) -> bool {
+        self.is_sym(Sym::FatArrow) && self.guard_level != Some(self.level())
+    }
+
     fn nested<T>(&mut self, parse: impl FnOnce(&mut Self) -> PResult<T>) -> PResult<T> {
         if self.depth >= 64 {
             return self.error(self.span(), "parser nesting budget exceeded", "split deeply nested expressions or declarations");
@@ -162,6 +216,7 @@ impl Parser {
         match tok {
             Tok::Int(_) => "a number".into(),
             Tok::Float(_) => "a number".into(),
+            Tok::Byte(_) => "a byte".into(),
             Tok::Str(_) => "a string".into(),
             Tok::Ident(n) => format!("`{n}`"),
             Tok::Kw(k) => format!("`{}`", format!("{k:?}").to_lowercase()),

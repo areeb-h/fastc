@@ -1,0 +1,10 @@
+error: `e` is never used
+help: remove it, or rename it to `_e` to keep it
+error: this `catch` block ends without a value; it must give int or leave
+help: end it with the value the expression takes, or leave with `return`, `fail`, `break` or `continue`
+error: expected int, found nothing (`catch` gives the value the expression would have)
+error: expected int, found str (`catch` gives the value the expression would have)
+error: can't loop over int
+help: use a range: `for i in 0..n`
+error: `e` is not defined
+help: after `catch` in the head of an `if`, `while`, `for` or `match`, `e` is the fallback value, and the `{` starts the body; for a `catch e { … }` block there, put the expression in parentheses

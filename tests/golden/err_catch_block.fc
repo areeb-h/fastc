@@ -16,10 +16,7 @@ fn statements(n: int) -> int {
 fn jump_as_value(xs: [int]) -> int {
     mut total = 0
     for x in xs {
-        v = match x {
-            2 => continue
-            _ => x
-        }
+        v = if x == 2 then continue else x
         total += v
     }
     total

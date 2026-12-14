@@ -9,29 +9,23 @@ import syntax.parser.{parser, expr, type_or_union, pattern, block, finish, type_
 
 # Text quoted, with `\ " newline tab return NUL` escaped.
 fn q(s: str) -> str {
-    mut out: [byte] = [34]
+    mut out: [byte] = ['"']
     n = s.byte_count()
     mut i = 0
     while i < n {
         c = s.byte_at(i)
-        if c == 92 {
-            out.append([92, 92])
-        } else if c == 34 {
-            out.append([92, 34])
-        } else if c == 10 {
-            out.append([92, 110])
-        } else if c == 9 {
-            out.append([92, 116])
-        } else if c == 13 {
-            out.append([92, 114])
-        } else if c == 0 {
-            out.append([92, 48])
-        } else {
-            out.push(c)
+        match c {
+            '\\' => out.append(['\\', '\\'])
+            '"' => out.append(['\\', '"'])
+            '\n' => out.append(['\\', 'n'])
+            '\t' => out.append(['\\', 't'])
+            '\r' => out.append(['\\', 'r'])
+            '\0' => out.append(['\\', '0'])
+            _ => out.push(c)
         }
         i += 1
     }
-    out.push(34)
+    out.push('"')
     out.to_str() catch ""
 }
 
@@ -46,8 +40,9 @@ fn dump(src: str, p: Parser, id: int, out: mut [str]) {
     match n.kind {
         Missing => out.push("-")
         IntLit => out.push("(Int {head} {n.value})")
+        ByteLit => out.push("(Byte {head} {n.value})")
         FloatLit => out.push("(Float {head} {src[n.start..n.end].replace("_", "")})")
-        BoolLit => out.push("(Bool {head} {n.value == 1.to(u64)})")
+        BoolLit => out.push("(Bool {head} {n.value == 1})")
         Name => out.push("(Name {head} {q(src[n.a..n.b])})")
         NoneLit => out.push("(None {head})")
         Break => out.push("(Break {head})")
@@ -57,8 +52,10 @@ fn dump(src: str, p: Parser, id: int, out: mut [str]) {
         PNone => out.push("(PNone {head})")
         PBind => out.push("(PBind {head} {q(src[n.a..n.b])})")
         PInt => out.push("(PInt {head} {n.a})")
-        PBool => out.push("(PBool {head} {n.value == 1.to(u64)})")
-        PRange => out.push("(PRange {head} {n.a} {n.b} {n.value == 1.to(u64)})")
+        PBool => out.push("(PBool {head} {n.value == 1})")
+        PRange => out.push("(PRange {head} {n.a} {n.b} {n.value == 1})")
+        PByte => out.push("(PByte {head} {n.a})")
+        PByteRange => out.push("(PByteRange {head} {n.a} {n.b} {n.value == 1})")
         PStr => out.push("(PStr {head} {q(joined(p, n.a, n.b))})")
         _ => branch(src, p, id, out)
     }
@@ -92,7 +89,7 @@ fn arg(src: str, p: Parser, id: int, out: mut [str]) {
     } else {
         out.push("-")
     }
-    out.push(" {a.value == 1.to(u64)} ")
+    out.push(" {a.value == 1} ")
     dump(src, p, kid(p, a, 0), out)
     out.push(")")
 }
@@ -123,7 +120,7 @@ fn branch(src: str, p: Parser, id: int, out: mut [str]) {
                         s = p.nodes[kid(p, part, 1)]
                         align = if s.a < 0 then "-" else [s.a.to(byte)].to_str() catch "?"
                         width = if s.b < 0 then "-" else "{s.b}"
-                        prec = if s.value == 0.to(u64) then "-" else "{s.value - 1.to(u64)}"
+                        prec = if s.value == 0 then "-" else "{s.value - 1}"
                         out.push(" (Spec {align} {width} {prec})")
                     } else {
                         out.push(" -")
@@ -174,7 +171,7 @@ fn branch(src: str, p: Parser, id: int, out: mut [str]) {
             rest(src, p, n, 0, out)
         }
         Range => {
-            out.push("(Range {head} {n.value == 1.to(u64)}")
+            out.push("(Range {head} {n.value == 1}")
             rest(src, p, n, 0, out)
         }
         Call => {
@@ -196,10 +193,10 @@ fn branch(src: str, p: Parser, id: int, out: mut [str]) {
         }
         Method => {
             mut name = src[n.a..n.b]
-            if n.value == 1.to(u64) {
+            if n.value == 1 {
                 name = "contains"
-            } else if n.value > 1.to(u64) {
-                name = "{n.value // 2.to(u64) - 1.to(u64)}"
+            } else if n.value > 1 {
+                name = "{n.value // 2 - 1}"
             }
             out.push("(Method {head}{named(name, n.a, n.b)} ")
             dump(src, p, kid(p, n, 0), out)
@@ -226,7 +223,7 @@ fn branch(src: str, p: Parser, id: int, out: mut [str]) {
             rest(src, p, n, 0, out)
         }
         Field => {
-            name = if n.value == 0.to(u64) then src[n.a..n.b] else "{n.value - 1.to(u64)}"
+            name = if n.value == 0 then src[n.a..n.b] else "{n.value - 1}"
             out.push("(Field {head}{named(name, n.a, n.b)} ")
             dump(src, p, kid(p, n, 0), out)
         }
@@ -304,7 +301,7 @@ fn branch(src: str, p: Parser, id: int, out: mut [str]) {
             rest(src, p, n, 0, out)
         }
         Let => {
-            word = if n.value == 1.to(u64) then "mut" else "let"
+            word = if n.value == 1 then "mut" else "let"
             out.push("(Let {head}{named(src[n.a..n.b], n.a, n.b)} {word}")
             rest(src, p, n, 0, out)
         }
@@ -314,7 +311,7 @@ fn branch(src: str, p: Parser, id: int, out: mut [str]) {
             rest(src, p, n, 1, out)
         }
         Assign => {
-            op = if n.value == 0.to(u64) then "=" else op_name(n.value.to(int) - 1)
+            op = if n.value == 0 then "=" else op_name(n.value.to(int) - 1)
             out.push("(Assign {head} {op}")
             rest(src, p, n, 0, out)
         }
@@ -383,7 +380,7 @@ fn branch(src: str, p: Parser, id: int, out: mut [str]) {
             mut i = 0
             while i < n.count {
                 f = p.nodes[kid(p, n, i)]
-                name = if f.value == 1.to(u64) then src[f.start..f.end] else ""
+                name = if f.value == 1 then src[f.start..f.end] else ""
                 out.push(" (F {q(name)} {f.start} {f.end} ")
                 dump(src, p, kid(p, f, 0), out)
                 out.push(")")
@@ -414,7 +411,7 @@ fn shown(src: str, p: Parser, id: int) -> str {
 fn pure(p: Parser, id: int) -> bool {
     n = p.nodes[id]
     match n.kind {
-        IntLit | FloatLit | BoolLit | Name | NoneLit | Missing | Lit => true
+        IntLit | FloatLit | ByteLit | BoolLit | Name | NoneLit | Missing | Lit => true
         Hole => pure(p, kid(p, n, 0))
         StrLit | Array | Tuple | Map | Entry | Unary | Field | Binary | Index | Range | Slice => {
             mut i = 0

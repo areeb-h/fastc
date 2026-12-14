@@ -167,6 +167,12 @@ macro_rules! walker {
                     match & $($m)? **handler {
                         HHandler::Value(x) => walk_expr(x, f),
                         HHandler::Jump(s) => walk_stmt(s, f),
+                        HHandler::Block(b, x) => {
+                            walk_block(b, f);
+                            if let Some(x) = x {
+                                walk_expr(x, f);
+                            }
+                        }
                     }
                 }
                 HExprKind::Lambda(l) | HExprKind::MakeFn(l, _) => walk_expr(& $($m)? l.body, f),

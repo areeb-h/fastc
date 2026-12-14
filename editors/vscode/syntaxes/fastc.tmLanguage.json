@@ -24,6 +24,15 @@
     "strings": {
       "patterns": [
         {
+          "name": "constant.character.byte.fastc",
+          "match": "'(?:(\\\\(?:x[0-9A-Fa-f]{2}|[ntr0\\\\']))|[^'\\\\\\n])'",
+          "captures": {
+            "1": {
+              "name": "constant.character.escape.fastc"
+            }
+          }
+        },
+        {
           "name": "string.quoted.triple.fastc",
           "begin": "\"\"\"",
           "end": "\"\"\""

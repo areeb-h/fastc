@@ -88,7 +88,7 @@ impl Parser {
             Tok::Kw(Kw::Assert) => return self.assert_stmt(),
             Tok::Kw(Kw::While) => {
                 self.bump();
-                let cond = self.expr()?;
+                let cond = self.head_expr()?;
                 let body = self.loop_body()?;
                 StmtKind::While { cond, body }
             }
@@ -99,7 +99,7 @@ impl Parser {
                     let span = self.span();
                     return self.error(span, "expected `in` after the loop variable", "write `for x in xs { … }` or `for i in 0..n { … }`");
                 }
-                let iter = self.expr()?;
+                let iter = self.head_expr()?;
                 let body = self.loop_body()?;
                 StmtKind::For { pat, iter, body }
             }
@@ -181,7 +181,7 @@ impl Parser {
             self.bump(); // let
             let (name, name_span) = self.ident("a name")?;
             self.expect_sym(Sym::Eq, "after the name in `if let`")?;
-            let value = self.expr()?;
+            let value = self.head_expr()?;
             let then = if self.eat_kw(Kw::Then) {
                 self.inline_body()?
             } else {
@@ -202,7 +202,7 @@ impl Parser {
             };
             return Ok(Stmt { kind: StmtKind::IfLet { name, name_span, value, then, els }, span: start.to(self.prev_span()) });
         }
-        let cond = self.expr()?;
+        let cond = self.head_expr()?;
         if self.eat_kw(Kw::Then) {
             self.skip_newlines();
             let a = self.nested(|p| p.stmt())?;

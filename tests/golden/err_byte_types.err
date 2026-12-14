@@ -1,0 +1,13 @@
+error: expected int, found byte (`n` is declared as int)
+help: convert with `.to(int)`
+error: expected str, found byte (`t` is declared as str)
+help: single quotes make a byte; a string uses double quotes: "a"
+error: expected int, found byte (argument 1 of `wants_int`)
+help: convert with `.to(int)`
+error: can't compare int with byte
+help: convert with `.to(int)`
+error: 300 doesn't fit in a byte
+help: a byte holds 0 to 255
+error: a byte can't match int
+error: `'z'..'a'` matches nothing
+help: a range goes from low to high; `a..b` stops before `b`

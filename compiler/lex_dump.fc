@@ -12,13 +12,12 @@ fn esc(s: str) -> str {
     mut i = 0
     n = s.byte_count()
     while i < n {
-        b = s.byte_at(i).to(int)
-        rep = match b {
-            92 => "\\\\"
-            10 => "\\n"
-            9 => "\\t"
-            13 => "\\r"
-            0 => "\\0"
+        rep = match s.byte_at(i) {
+            '\\' => "\\\\"
+            '\n' => "\\n"
+            '\t' => "\\t"
+            '\r' => "\\r"
+            '\0' => "\\0"
             _ => ""
         }
         if rep != "" {
@@ -52,6 +51,7 @@ fn pieces(src: str, lexed: Lexed, t: Token) -> str {
 fn describe(src: str, lexed: Lexed, t: Token) -> str {
     match t.kind {
         Int => "Int {t.value}"
+        Byte => "Byte {t.value}"
         Float => "Float {src[t.start..t.end].replace("_", "")}"
         Ident => "Ident {src[t.start..t.end]}"
         Str => pieces(src, lexed, t)

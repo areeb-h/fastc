@@ -48,6 +48,7 @@ fn main() {
         let (s, e) = (t.span.start, t.span.end);
         let line = match &t.tok {
             Tok::Int(v) => format!("Int {v}"),
+            Tok::Byte(v) => format!("Byte {v}"),
             Tok::Float(_) => format!("Float {}", src[s as usize..e as usize].replace('_', "")),
             Tok::Str(pieces) => {
                 let mut l = String::from("Str");

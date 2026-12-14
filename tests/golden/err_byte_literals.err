@@ -1,0 +1,12 @@
+error: empty byte literal
+help: a byte literal holds one character, such as 'a'; an empty string is ""
+error: a byte literal holds one character
+help: strings use double quotes: "text"
+error: `'é'` is 2 bytes in UTF-8, not one byte
+help: a byte literal is one ASCII character; compare with the string "é", or with its bytes
+error: unknown escape sequence
+help: valid escapes in a byte literal: \n \t \r \0 \\ \' and \xNN
+error: `\x` takes two hex digits
+help: write a byte by its value as '\x00' to '\xff'
+error: unterminated byte literal
+help: close it with `'`, or use double quotes for a string

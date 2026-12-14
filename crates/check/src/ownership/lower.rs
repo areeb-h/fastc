@@ -378,6 +378,13 @@ impl<'a> Lower<'a> {
                 caught.push(match &**handler {
                     HHandler::Value(h) => self.expr(h),
                     HHandler::Jump(s) => self.stmt(s),
+                    HHandler::Block(b, x) => {
+                        let stmts = self.block(b);
+                        match x {
+                            Some(x) => seq(vec![stmts, self.expr(x)]),
+                            None => stmts,
+                        }
+                    }
                 });
                 seq(vec![value, Node::Branch(vec![nothing(), seq(caught)])])
             }

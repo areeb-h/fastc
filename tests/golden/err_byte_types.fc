@@ -1,0 +1,19 @@
+fn wants_int(n: int) -> int = n
+
+fn main() {
+    s = "text"
+    n: int = 'a'
+    t: str = 'a'
+    k = wants_int('a')
+    same = s.byte_at(0).to(int) == 'a'
+    big = 'a' + 300
+    m = match n {
+        'a' => 1
+        _ => 2
+    }
+    r = match s.byte_at(0) {
+        'z'..'a' => 1
+        _ => 2
+    }
+    print(n, t, k, same, big, m, r)
+}
