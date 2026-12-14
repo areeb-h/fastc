@@ -32,7 +32,7 @@
   --ease:cubic-bezier(.2,.7,.2,1);
 }
 *{box-sizing:border-box}
-.compare>*,.agent-grid>*,.start>*,.bench>*,.foot-grid>*,.editor-body>*,.sec-head>*,.steps>li,.turn>div{min-width:0}
+.compare>*,.agent-grid>*,.start>*,.bench>*,.foot-grid>*,.editor-body>*,.sec-head>*,.steps>li,.turn>div,.loop li>div{min-width:0}
 html{scroll-behavior:smooth;scroll-padding-top:84px}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--sans);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;overflow-x:hidden}
 a{color:inherit}
@@ -66,7 +66,7 @@ p code,li>code,h3 code,.feature p code,q code{color:var(--ink);background:#fffff
 .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);box-shadow:0 0 0 1px #c9f77a, 0 8px 30px -8px #c9f77a80, inset 0 1px 0 #ffffff80}
 .btn.primary:hover{background:#d4fa90;box-shadow:0 0 0 1px #d4fa90,0 10px 36px -8px #c9f77aa0,inset 0 1px 0 #ffffff80}
 .btn.small{height:36px;padding:0 14px;font-size:14px;border-radius:9px}
-.btn .meta{font-weight:500;opacity:.6;font-variant-numeric:tabular-nums}
+.btn .meta{font-weight:500;font-variant-numeric:tabular-nums;padding:2px 7px;border-radius:6px;background:#141b0a1a;font-size:13px}
 .btn svg{width:16px;height:16px}
 
 /* ---------- Type ---------- */
@@ -127,7 +127,9 @@ pre.numbered .ln::before{content:counter(ln);display:inline-block;width:1.6em;ma
 
 /* ---------- Proof strip ---------- */
 .proof{display:grid;grid-template-columns:repeat(4,1fr);margin-top:96px;border:1px solid var(--line);border-radius:var(--radius);background:linear-gradient(180deg,#ffffff05,transparent)}
-.proof div{padding:28px 28px 26px}
+.proof div{position:relative;padding:28px 28px 26px;transition:background .2s}
+.proof div:hover{background:#ffffff04}
+.proof div::before{content:"";position:absolute;left:28px;top:-1px;width:28px;height:2px;border-radius:2px;background:var(--accent);opacity:.7}
 .proof div+div{border-left:1px solid var(--line)}
 .proof strong{display:block;font-size:clamp(32px,3.4vw,42px);line-height:1;letter-spacing:-.05em;font-weight:700;font-variant-numeric:tabular-nums}
 .proof strong small{font-size:.5em;letter-spacing:-.02em;color:var(--muted);margin-left:4px;font-weight:600}
@@ -146,6 +148,8 @@ section{padding:136px 0 0}
 .features{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
 .feature{position:relative;padding:28px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);overflow:hidden;transition:border-color .2s,background .2s}
 .feature:hover{border-color:var(--line-strong);background:var(--raised)}
+.feature .icon{transition:box-shadow .25s,transform .25s var(--ease)}
+.feature:hover .icon{box-shadow:0 0 22px -4px #c9f77a66;transform:translateY(-1px)}
 .feature::before{content:"";position:absolute;inset:0 0 auto;height:1px;background:linear-gradient(90deg,transparent,#ffffff1f,transparent)}
 .icon{display:grid;place-items:center;width:40px;height:40px;border-radius:11px;background:var(--accent-dim);border:1px solid var(--accent-line);color:var(--accent);margin-bottom:22px}
 .icon svg{width:20px;height:20px}
@@ -177,13 +181,14 @@ section{padding:136px 0 0}
 .loop{list-style:none;margin:36px 0 0;padding:0;display:grid;gap:4px}
 .loop li{position:relative;display:grid;grid-template-columns:44px 1fr;gap:16px;align-items:center;padding:12px 16px 12px 12px;border-radius:12px;transition:background .2s}
 .loop li:not(:last-child)::after{content:"";position:absolute;left:29px;top:52px;height:calc(100% - 40px);width:1px;background:linear-gradient(var(--accent-line),var(--line))}
-.loop li.again{margin-bottom:22px}
-.loop li.again::before{content:"↺ repeat until status: ok";position:absolute;left:60px;bottom:-16px;font:11px var(--mono);color:var(--accent);opacity:.8}
+.loop .repeat{display:inline-flex;align-items:center;gap:6px;margin-top:8px;font:11px/1 var(--mono);color:var(--accent);padding:5px 8px;border-radius:6px;background:var(--accent-dim);border:1px solid var(--accent-line)}
+.loop .repeat svg{width:12px;height:12px}
 .loop li:hover{background:#ffffff06}
 .loop .n{display:grid;place-items:center;width:36px;height:36px;border-radius:10px;border:1px solid var(--line-strong);background:var(--bg);font:500 12px var(--mono);color:var(--accent)}
 .loop h3{font-size:16px}
 .loop p{margin-top:4px;font-size:14.5px;line-height:1.55}
-.loop .cmd{display:inline-block;margin:6px 4px 0 0;font:12.5px var(--mono);color:var(--ink);background:#ffffff08;border:1px solid var(--line);border-radius:6px;padding:3px 8px}
+.nb{white-space:nowrap}
+.loop .cmd{display:inline-block;white-space:nowrap;max-width:100%;vertical-align:top;margin:6px 4px 0 0;font:12.5px var(--mono);color:var(--ink);background:#ffffff08;border:1px solid var(--line);border-radius:6px;padding:3px 8px}
 
 .session{display:flex;flex-direction:column}
 .session .window{box-shadow:0 30px 80px -30px #000}
@@ -194,13 +199,15 @@ section{padding:136px 0 0}
 .turn p{font-size:13.5px;color:var(--muted);margin-bottom:8px}
 .turn pre{padding:12px 14px;border-radius:9px;background:#ffffff05;border:1px solid var(--line);font-size:12.5px;line-height:1.65;white-space:pre-wrap;word-break:break-word}
 .turn.fix pre{border-color:var(--accent-line)}
-.prompt-card{margin-top:16px;display:flex;gap:16px;align-items:center;padding:16px 18px;border:1px dashed var(--line-strong);border-radius:14px;background:#0a0b0a99}
-.prompt-card div{flex:1;min-width:0}
-.prompt-card strong{display:block;font:500 11px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);margin-bottom:6px}
-.prompt-card q{display:block;quotes:none;font-size:14px;line-height:1.5;color:var(--ink)}
+.prompt-card{margin-top:16px;border:1px solid var(--accent-line);border-radius:14px;background:linear-gradient(180deg,#c9f77a0d,#0a0b0acc 60%);overflow:hidden}
+.prompt-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 10px 10px 16px;border-bottom:1px solid var(--line)}
+.prompt-head strong{display:inline-flex;align-items:center;gap:8px;font:500 11px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--accent)}
+.prompt-head strong svg{width:14px;height:14px}
+.prompt-card q{display:block;quotes:none;padding:14px 16px 16px;font:13px/1.65 var(--mono);color:var(--ink);overflow-wrap:anywhere}
 .ai-res{position:relative;display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:48px}
 .ai-res a{display:flex;flex-direction:column;gap:6px;padding:18px;border:1px solid var(--line);border-radius:12px;background:#0a0b0acc;text-decoration:none;transition:border-color .2s,background .2s}
-.ai-res a:hover{border-color:var(--accent-line);background:#0a0b0a}
+.ai-res a{transition:border-color .2s,background .2s,transform .25s var(--ease)}
+.ai-res a:hover{border-color:var(--accent-line);background:#0a0b0a;transform:translateY(-2px)}
 .ai-res span{font:12px var(--mono);color:var(--accent)}
 .ai-res b{font-size:15px;color:var(--ink)}
 .ai-res small{font-size:13px;line-height:1.5;color:var(--muted)}
@@ -213,9 +220,10 @@ section{padding:136px 0 0}
 .bench{display:grid;grid-template-columns:1.35fr 1fr;gap:16px}
 .card{position:relative;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:30px}
 .card::before{content:"";position:absolute;inset:0 0 auto;height:1px;background:linear-gradient(90deg,transparent,#ffffff1f,transparent)}
-.card-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:12px 20px;margin-bottom:28px}
+.card-head{display:flex;flex-direction:column;gap:14px;margin-bottom:28px}
 .card-head p{font-size:13px;margin-top:4px}
-.legend{display:flex;gap:14px;font:12px var(--mono);color:var(--muted);padding-top:3px}
+.legend{display:flex;flex-wrap:wrap;gap:6px}
+.legend span{display:inline-flex;align-items:center;font:12px var(--mono);color:var(--muted);padding:4px 9px;border-radius:999px;background:#ffffff06;border:1px solid var(--line)}
 .legend span::before{content:"";display:inline-block;width:8px;height:8px;border-radius:2px;background:var(--c);margin-right:7px}
 .chart-groups{display:grid;grid-template-columns:1fr 1fr;gap:30px 36px}
 .group>strong{display:flex;align-items:baseline;gap:8px;font:500 12px var(--mono);letter-spacing:.04em;color:var(--ink);margin-bottom:12px}
@@ -225,6 +233,8 @@ section{padding:136px 0 0}
 .fill{height:100%;width:var(--w);background:var(--c);border-radius:4px;transform-origin:left;transition:transform 1.2s var(--ease)}
 .bar.us .fill{box-shadow:0 0 14px #c9f77a55}
 .bar .val{text-align:right;font-variant-numeric:tabular-nums}
+.bar.us .val{color:var(--accent)}
+.bar.us>span:first-child{font-weight:600}
 .reveal-ready [data-reveal] .fill{transform:scaleX(0)}
 .reveal-ready [data-reveal].in .fill{transform:scaleX(1);transition-delay:.2s}
 .json-metric+.json-metric{margin-top:30px}
@@ -293,10 +303,24 @@ td.wrap-cell{white-space:normal;min-width:200px}
 .ex.featured .tag{color:var(--accent)}
 .live{width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 0 #c9f77a80;animation:pulse 2s infinite}
 @keyframes pulse{0%{box-shadow:0 0 0 0 #c9f77a70}70%{box-shadow:0 0 0 8px #c9f77a00}100%{box-shadow:0 0 0 0 #c9f77a00}}
-.mini-ui{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:24px}
-.mini-ui span{height:46px;border-radius:9px;border:1px solid var(--line);background:#ffffff05;position:relative}
-.mini-ui span::after{content:"";position:absolute;left:10px;right:40%;bottom:11px;height:7px;border-radius:3px;background:#ffffff1a}
-.mini-ui span:first-child::after{background:var(--accent);opacity:.8}
+.ex-code{margin:24px 0 0;padding:14px 16px;border:1px solid var(--line);border-radius:10px;background:var(--code);font:12px/1.7 var(--mono);color:#cfd6ca;white-space:pre;overflow:hidden;mask-image:linear-gradient(90deg,#000 80%,transparent);-webkit-mask-image:linear-gradient(90deg,#000 80%,transparent)}
+.ex:hover .ex-code{border-color:var(--line-strong)}
+.ex h3.after-code{padding-top:28px}
+.mini-ui{margin-top:24px;border:1px solid var(--line);border-radius:10px;background:var(--code);overflow:hidden}
+.mini-bar{display:flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-bottom:1px solid var(--line)}
+.mini-bar i{width:7px;height:7px;border-radius:50%;background:#ffffff17}
+.mini-bar b{margin-left:8px;height:6px;width:38%;border-radius:3px;background:#ffffff10}
+.mini-tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:12px}
+.mini-tiles span{position:relative;height:42px;border-radius:8px;border:1px solid var(--line);background:#ffffff05}
+.mini-tiles span::before{content:"";position:absolute;left:9px;top:9px;width:40%;height:5px;border-radius:3px;background:#ffffff14}
+.mini-tiles span::after{content:"";position:absolute;left:9px;bottom:9px;width:58%;height:9px;border-radius:3px;background:#ffffff22}
+.mini-tiles span:first-child{border-color:var(--accent-line)}
+.mini-tiles span:first-child::after{background:var(--accent);opacity:.85}
+.mini-rows{display:grid;gap:6px;padding:0 12px 12px}
+.mini-rows span{display:flex;align-items:center;gap:8px;height:22px;padding:0 9px;border-radius:6px;background:#ffffff04}
+.mini-rows span::before{content:"";width:8px;height:8px;border-radius:2px;border:1px solid var(--line-hover)}
+.mini-rows span::after{content:"";height:5px;width:var(--w);border-radius:3px;background:#ffffff14}
+.mini-rows span:first-child::before{background:var(--accent);border-color:var(--accent)}
 
 /* ---------- Get started ---------- */
 .start{display:grid;grid-template-columns:1fr 1.15fr;gap:64px;align-items:start}
@@ -317,11 +341,12 @@ td.wrap-cell{white-space:normal;min-width:200px}
 .steps h3{font-size:18px;margin-bottom:6px}
 .steps p{font-size:15px;margin-bottom:16px}
 .steps .window{box-shadow:none}
-.steps pre{padding:16px 20px}
+.steps pre{padding:16px 20px;white-space:pre-wrap;overflow-wrap:anywhere}
 
 /* ---------- Resources ---------- */
 .resources{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
-.res{display:flex;gap:16px;align-items:flex-start;padding:22px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);text-decoration:none;transition:border-color .2s,background .2s}
+.res{display:flex;gap:16px;align-items:flex-start;padding:22px;border:1px solid var(--line);border-radius:var(--radius);background:var(--surface);text-decoration:none;transition:border-color .2s,background .2s,transform .25s var(--ease)}
+.res:hover{transform:translateY(-2px)}
 .res:hover{border-color:var(--line-hover);background:var(--raised)}
 .res .icon{margin:0;flex-shrink:0;width:38px;height:38px;background:#ffffff08;border-color:var(--line-strong);color:var(--muted);transition:color .2s,border-color .2s,background .2s}
 .res:hover .icon{color:var(--accent);border-color:var(--accent-line);background:var(--accent-dim)}
@@ -392,15 +417,20 @@ footer{margin-top:120px;border-top:1px solid var(--line)}
   .agent-band{padding:32px 18px;border-radius:20px}
   .ai-res{grid-template-columns:1fr}
   .turn{grid-template-columns:1fr;gap:10px}
-  .prompt-card{flex-direction:column;align-items:stretch}
   .cta{padding:56px 22px;margin-top:100px}
   .gh span{display:none}
   .foot{grid-template-columns:1fr 1fr}
   pre{font-size:12.5px;padding:16px}
   th,td{padding:10px 16px}
+  summary{padding:16px 18px}
+  .loop .cmd{white-space:normal}
+  summary small{display:none}
+  summary::after{margin-left:auto}
   .lines{gap:14px}
   .build-times{gap:28px}
 }
+/* Code shows exactly what you type: no => or -> ligatures. Last, so `font:` shorthands above can't reset it. */
+code,pre,pre *,.cmd,.copy,.tab,.window-title,.ex-code,.ex-code *,.prompt-card q{font-variant-ligatures:none;font-feature-settings:"liga" 0,"calt" 0}
 </style>
 </head>
 <body>
@@ -425,6 +455,7 @@ footer{margin-top:120px;border-top:1px solid var(--line)}
     <symbol id="i-layers" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></symbol>
     <symbol id="i-tag" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9z"/><circle cx="8" cy="8" r="1.5"/></symbol>
     <symbol id="i-git" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 8v8M18 10c0 4-6 3-10 6.5"/></symbol>
+    <symbol id="i-repeat" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></symbol>
     <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></symbol>
     <symbol id="i-github" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.7c-2.8.6-3.4-1.3-3.4-1.3-.4-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.4 1.1 2.9.8.1-.7.4-1.1.6-1.3-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.8 1a9.6 9.6 0 0 1 5 0c1.9-1.3 2.8-1 2.8-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.9V21c0 .3.2.6.7.5A10 10 0 0 0 12 2z"/></symbol>
   </defs>
@@ -490,8 +521,7 @@ footer{margin-top:120px;border-top:1px solid var(--line)}
         <div class="pane term">
           <div class="window-head"><span class="window-title">Terminal</span></div>
 <pre tabindex="0" aria-label="Terminal output"><code><span class="prompt">$ </span>fastc check ledger.fc --json-v1
-<span class="dim">{"schema_version":1,</span>
-<span class="dim"> "status":</span><span class="ok">"ok"</span><span class="dim">,"diagnostics":[]}</span>
+<span class="dim">{"schema_version":1,"status":</span><span class="ok">"ok"</span><span class="dim">,"diagnostics":[]}</span>
 
 <span class="prompt">$ </span>fastc run ledger.fc
 food 40
@@ -584,9 +614,9 @@ travel 40</code></pre>
           <p class="agent-intro">AI models have barely seen Fastc — so Fastc teaches them. The compiler explains the language, lists what exists, and says exactly how to fix each mistake.</p>
           <ol class="loop">
             <li><span class="n">01</span><div><h3>Read the guide</h3><span class="cmd">fastc agent</span></div></li>
-            <li><span class="n">02</span><div><h3>Look things up</h3><span class="cmd">fastc capabilities --json</span> <span class="cmd">fastc docs str --json</span> <span class="cmd">fastc examples</span></div></li>
-            <li class="again"><span class="n">03</span><div><h3>Check and fix</h3><span class="cmd">fastc check app.fc --json-v1</span></div></li>
-            <li><span class="n">04</span><div><h3>Run and test</h3><span class="cmd">fastc test</span> <span class="cmd">fastc symbols app.fc --json</span> <span class="cmd">fastc explain resources app.fc --facts</span></div></li>
+            <li><span class="n">02</span><div><h3>Look things up</h3><span class="cmd">fastc capabilities <span class="nb">--json</span></span> <span class="cmd">fastc docs str <span class="nb">--json</span></span> <span class="cmd">fastc examples</span></div></li>
+            <li><span class="n">03</span><div><h3>Check and fix</h3><span class="cmd">fastc check app.fc <span class="nb">--json-v1</span></span><br><span class="repeat"><svg><use href="#i-repeat"/></svg>repeat until "status": "ok"</span></div></li>
+            <li><span class="n">04</span><div><h3>Run and test</h3><span class="cmd">fastc test</span> <span class="cmd">fastc symbols app.fc <span class="nb">--json</span></span> <span class="cmd">fastc explain resources app.fc <span class="nb">--facts</span></span></div></li>
           </ol>
         </div>
 
@@ -607,8 +637,8 @@ travel 40</code></pre>
 ADA</code></pre></div></div>
           </div>
           <div class="prompt-card">
-            <div><strong>Copy this into your AI assistant</strong><q id="agent-prompt">Use Fastc. Read https://raw.githubusercontent.com/areeb-h/fastc/main/llms.txt, then run `fastc agent` and treat it as the authority on syntax. After every edit, run `fastc check app.fc --json-v1` and fix diagnostics until status is ok, then run the program and verify its output.</q></div>
-            <button class="copy" type="button" data-copy="#agent-prompt"><svg width="13" height="13"><use href="#i-copy"/></svg>Copy</button>
+            <div class="prompt-head"><strong><svg><use href="#i-term"/></svg>Paste this into your AI assistant</strong><button class="copy" type="button" data-copy="#agent-prompt"><svg width="13" height="13"><use href="#i-copy"/></svg>Copy</button></div>
+            <q id="agent-prompt">Use Fastc. Read https://raw.githubusercontent.com/areeb-h/fastc/main/llms.txt, then run `fastc agent` and treat it as the authority on syntax. After every edit, run `fastc check app.fc --json-v1` and fix diagnostics until status is ok, then run the program and verify its output.</q>
           </div>
         </div>
       </div>
@@ -822,9 +852,17 @@ ADA</code></pre></div></div>
       <p>Click around a live demo, or read the code of real apps.</p>
     </div>
     <div class="examples" data-reveal>
-      <a class="ex featured" href="/api/app"><span class="tag"><span class="live" aria-hidden="true"></span>Live demo</span><div class="mini-ui" aria-hidden="true"><span></span><span></span><span></span></div><h3>Interactive web app</h3><p>Runs on the server and in your browser, from the same code.</p><span class="go">Open the demo <svg><use href="#i-arrow"/></svg></span></a>
-      <a class="ex" href="https://github.com/areeb-h/fastc/blob/website/landing/bench/http/fastc/app.fc"><span class="tag">Source</span><h3>Web API</h3><p>Requests, JSON and a database.</p><span class="go">Read the code <svg><use href="#i-arrow"/></svg></span></a>
-      <a class="ex" href="https://github.com/areeb-h/fastc/blob/website/landing/examples/applications/ledger.fc"><span class="tag">Source</span><h3>Money ledger</h3><p>Accounts and transactions.</p><span class="go">Read the code <svg><use href="#i-arrow"/></svg></span></a>
+      <a class="ex featured" href="/api/app"><span class="tag"><span class="live" aria-hidden="true"></span>Live demo</span><div class="mini-ui" aria-hidden="true"><div class="mini-bar"><i></i><i></i><i></i><b></b></div><div class="mini-tiles"><span></span><span></span><span></span></div><div class="mini-rows"><span style="--w:52%"></span><span style="--w:38%"></span></div></div><h3 class="after-code">Interactive web app</h3><p>Runs on the server and in your browser, from the same code.</p><span class="go">Open the demo <svg><use href="#i-arrow"/></svg></span></a>
+      <a class="ex" href="https://github.com/areeb-h/fastc/blob/website/landing/bench/http/fastc/app.fc"><span class="tag">Source · app.fc</span><code class="ex-code" aria-hidden="true"><span class="kw">fn</span> app(db: Db, r: Request) -&gt; Response = <span class="kw">match</span> r.path {
+    <span class="str">"/plaintext"</span> =&gt; text(<span class="num">200</span>, <span class="str">"Hello, World!"</span>)
+    <span class="str">"/db"</span> =&gt; row(db, r.query)
+    _ =&gt; text(<span class="num">404</span>, <span class="str">"not found"</span>)
+}</code><h3 class="after-code">Web API</h3><p>Requests, JSON and a database.</p><span class="go">Read the code <svg><use href="#i-arrow"/></svg></span></a>
+      <a class="ex" href="https://github.com/areeb-h/fastc/blob/website/landing/examples/applications/ledger.fc"><span class="tag">Source · ledger.fc</span><code class="ex-code" aria-hidden="true"><span class="kw">type</span> Entry(account: <span class="ty">str</span>, amount: <span class="ty">int</span>)
+
+<span class="kw">fn</span> main() {
+    <span class="kw">mut</span> balances: {<span class="ty">str</span>: <span class="ty">int</span>} = {}
+    …</code><h3 class="after-code">Money ledger</h3><p>Accounts and transactions.</p><span class="go">Read the code <svg><use href="#i-arrow"/></svg></span></a>
     </div>
   </section>
 
@@ -975,6 +1013,8 @@ fastc --help</code></pre></div>
   document.documentElement.classList.add('reveal-ready');
   const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}}),{threshold:.1});
   document.querySelectorAll('[data-reveal]').forEach(el=>io.observe(el));
+  const showAll=()=>document.querySelectorAll('[data-reveal]').forEach(el=>el.classList.add('in'));
+  addEventListener('beforeprint',showAll);
 })();
 </script>
 </body>
