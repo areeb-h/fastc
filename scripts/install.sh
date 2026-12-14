@@ -24,8 +24,21 @@ install -m 755 fastc "$stage"
 "$stage" --help >/dev/null
 mv -f "$stage" "$dest/fastc"
 echo "Installed $dest/fastc"
+# A fastc found first on PATH that isn't this one (an older release, or a
+# `cargo install` in ~/.cargo/bin) would run instead of it.
+first=$(command -v fastc 2>/dev/null || true)
+if [ -n "$first" ] && [ "$first" != "$dest/fastc" ]; then
+ echo ""
+ echo "Warning: $first comes first on your PATH, so \`fastc\` runs it, not $dest/fastc:"
+ echo "  $("$first" --version 2>/dev/null || echo "$first: version unknown")  (installed: $("$dest/fastc" --version))"
+ case "$first" in
+  "$HOME/.cargo/bin/fastc") echo "Remove it with: cargo uninstall fastc" ;;
+  *) echo "Remove it, or put $dest before its directory on PATH." ;;
+ esac
+ echo "Or call this one by its full path: $dest/fastc --help"
+fi
 case ":${PATH:-}:" in
- *":$dest:"*) echo "fastc is on your PATH: run fastc --help" ;;
+ *":$dest:"*) [ "$first" = "$dest/fastc" ] && echo "fastc is on your PATH: run fastc --help" ;;
  *)
   echo ""
   echo "$dest is not on your PATH yet. For this shell, run:"
