@@ -1,6 +1,8 @@
 # Roadmap: from kernels to a web service, then mobile
 
 Development is governed by the [foundational principles](principles.md).
+The current work queue, from the 2026-12-14 agent trials, is
+[next-batches.md](next-batches.md).
 
 The target is a real program, not a feature list: **a JSON API over HTTP/1.1
 backed by SQLite, written in fastc, deployed as one static binary.** Every
