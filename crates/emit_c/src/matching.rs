@@ -168,13 +168,14 @@ impl Gen<'_> {
                 }
                 Some(format!("({})", parts.join(" || ")))
             }
-            HPat::None => Some(format!("{path}.tag == 0u")),
+            HPat::None => Some(self.opt_none(ty, path)),
             HPat::Some(inner) => {
+                let has = self.opt_has(ty, path);
                 let Ty::Opt(t) = ty else { unreachable!() };
                 let sub = self.pat_test(inner, &format!("{path}.v"), t, binds);
                 Some(match sub {
-                    Some(c) => format!("({path}.tag == 1u && {c})"),
-                    None => format!("{path}.tag == 1u"),
+                    Some(c) => format!("({has} && {c})"),
+                    None => has,
                 })
             }
             HPat::Member(k, inner) => {

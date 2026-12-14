@@ -29,7 +29,8 @@ impl Gen<'_> {
                     Ty::Tuple(ts) => (0..ts.len()).map(|i| format!("&{t}.v.f{i}")).collect::<Vec<_>>().join(", "),
                     _ => format!("&{t}.v"),
                 };
-                self.line(format!("{t}.tag = {f}({a}, {outs}{loc}) ? 1u : 0u;"));
+                let fill = self.opt_fill(ty, &t, &format!("{f}({a}, {outs}{loc})"));
+                self.line(fill);
                 if ty.needs_drop() {
                     self.pend(&t, ty);
                 }

@@ -315,7 +315,8 @@ caller; `catch` handles it here. There is no `??`, `?.`, `unwrap` or `try`: `x ?
 
 **Representation.** A function that can fail returns `struct { uint32_t tag; union { T ok;
 E err; } u; }` by value: no allocation, no unwinding, no boxing. Several errors are a tagged
-union, and `?` converts between sets with a switch. A `T?` is a tag and the value.
+union, and `?` converts between sets with a switch. A `T?` is a tag and the value, except that `str?`, `[T]?` and `{K: V}?`
+are the pointer alone, NULL for none (ADR 0072, L4).
 
 **Why not the others' way.** Rust needs `From` impls or a boxed `dyn Error` to combine error
 types and has no trace without a crate; here sets combine and are inferred, and the trace is

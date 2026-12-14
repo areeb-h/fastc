@@ -63,7 +63,8 @@ impl Gen<'_> {
         let v = self.expr(inner);
         match &inner.ty {
             Ty::Opt(_) => {
-                self.line(format!("if (({}).tag == 0u) {{", v.c));
+                let none = self.opt_none(&inner.ty, &v.c);
+                self.line(format!("if ({none}) {{"));
                 self.indent += 1;
                 self.release_all_frames();
                 self.release_scopes_from(0);
@@ -100,7 +101,7 @@ impl Gen<'_> {
             self.line(format!("{} {r} = {};", self.ctype(ty), self.zero(ty)));
         }
         let failed = match &value.ty {
-            Ty::Opt(_) => format!("({}).tag == 0u", v.c),
+            Ty::Opt(_) => self.opt_none(&value.ty, &v.c),
             _ => format!("{}.tag != 0u", v.c),
         };
         self.line(format!("if ({failed}) {{"));
@@ -185,7 +186,8 @@ impl Gen<'_> {
     /// held for the whole statement and `x` borrows from it.
     pub(crate) fn if_let(&mut self, local: LocalId, value: &HExpr, then: &HBlock, els: Option<&HBlock>) {
         let t = self.held(value);
-        self.line(format!("if ({t}.tag == 1u) {{"));
+        let has = self.opt_has(&value.ty, &t);
+        self.line(format!("if ({has}) {{"));
         let n = self.names[local].clone();
         self.line(format!("    {} {n} = {t}.v;", self.ctype(&self.local_tys[local])));
         self.line(format!("    (void){n};"));

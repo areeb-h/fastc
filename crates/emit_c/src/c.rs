@@ -3,6 +3,31 @@
 use super::*;
 
 impl Gen<'_> {
+    /// Whether optional `c`, of type `t`, holds a value.
+    pub(crate) fn opt_has(&self, t: &Ty, c: &str) -> String {
+        if niche(t) { format!("(({c}).v != NULL)") } else { format!("(({c}).tag != 0u)") }
+    }
+
+    /// Whether optional `c`, of type `t`, is `none`.
+    pub(crate) fn opt_none(&self, t: &Ty, c: &str) -> String {
+        if niche(t) { format!("(({c}).v == NULL)") } else { format!("(({c}).tag == 0u)") }
+    }
+
+    /// An optional of type `t` holding `x`.
+    pub(crate) fn opt_some(&self, t: &Ty, x: &str) -> String {
+        let ct = self.ctype(t);
+        match t {
+            Ty::Opt(inner) if niche(t) => format!("({ct}){{ .v = ({})fc_some_ptr({x}, FC_LOC) }}", self.ctype(inner)),
+            _ => format!("({ct}){{ .tag = 1u, .v = {x} }}"),
+        }
+    }
+
+    /// Optional `t`, of type `ty`, filled by `call`: a runtime function
+    /// that writes the value through `&t.v` and returns whether it did.
+    pub(crate) fn opt_fill(&self, ty: &Ty, t: &str, call: &str) -> String {
+        if niche(ty) { format!("if (!({call})) {t}.v = NULL;") } else { format!("{t}.tag = ({call}) ? 1u : 0u;") }
+    }
+
     pub(crate) fn ctype(&self, t: &Ty) -> String {
         match t {
             Ty::Int => "int64_t".into(),
@@ -258,4 +283,11 @@ pub(crate) fn bare(c: &str) -> &str {
         }
     }
     &c[1..c.len() - 1]
+}
+
+/// Whether `t` is a `T?` stored as T's pointer alone, NULL for none
+/// (ADR 0072, L4): an optional string, array or map. Such a value is never
+/// NULL when present.
+pub(crate) fn niche(t: &Ty) -> bool {
+    matches!(t, Ty::Opt(inner) if matches!(**inner, Ty::Str | Ty::Array(_) | Ty::Map(..)))
 }

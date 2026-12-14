@@ -1,0 +1,20 @@
+ann: +4412345, 2 tags, 1 scores
+bob: -, no tags, no scores
+Contact(name: "ann", phone: "+4412345", tags: ["x", "y"], scores: {"m": 3}, age: 30)
+Contact(name: "bob", phone: none, tags: none, scores: none, age: none)
+true false true
+44 none none
+none very important other x
+["1", none, "3", none] 2
+1 none none
+none none {"ann": "1", "cat": "9"}
+v none v none
+[1, 2] none
+cccc none
+ddddd
+12 none
+(none, 2) ("p", 3) false
+true Contact(name: "ann", phone: "+4412345", tags: ["x", "y"], scores: {"m": 3}, age: 30)
+[{"name":"ann","phone":"+4412345","tags":["x","y"],"scores":{"m":3},"age":30},{"name":"bob","phone":null,"tags":null,"scores":null,"age":null}]
+true true [Contact(name: "ann", phone: "+4412345", tags: ["x", "y"], scores: {"m": 3}, age: 30), Contact(name: "bob", phone: none, tags: none, scores: none, age: none)]
+500 666

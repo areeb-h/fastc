@@ -242,6 +242,7 @@ impl Gen<'_> {
                 let t = &anon[i];
                 let name = self.anon(t);
                 let body = match t {
+                    Ty::Opt(inner) if niche(t) => format!("{} v;", self.ctype(inner)),
                     Ty::Opt(inner) => format!("uint32_t tag; {} v;", self.ctype(inner)),
                     Ty::Errs(ms) => {
                         let members: Vec<String> = ms.iter().enumerate().map(|(k, m)| format!("{} m{k};", self.ctype(m))).collect();
@@ -320,9 +321,10 @@ impl Gen<'_> {
         let _ = writeln!(self.statics, "static const FcVariant {n}_variants[] = {{ {variants} }};");
         let _ = writeln!(
             self.statics,
-            "static const __attribute__((unused)) FcType {n}_ty = {{ .kind = FC_T_SUM, .nvariants = {nvariants}, .variants = {n}_variants, .name = {}, .size = sizeof({n}_t), .drop = {} }};",
+            "static const __attribute__((unused)) FcType {n}_ty = {{ .kind = FC_T_SUM, .nvariants = {nvariants}, .variants = {n}_variants, .name = {}, .size = sizeof({n}_t), .drop = {}, .niche = {} }};",
             c_str(&t.name()),
-            t.needs_drop()
+            t.needs_drop(),
+            niche(t)
         );
         self.helpers(t);
     }
@@ -349,7 +351,9 @@ impl Gen<'_> {
                         direct(g, ty, &format!("{a}.{f}"), &format!("{b}.{f}"), budget)
                     }).collect::<Option<Vec<_>>>().map(|xs| xs.join(" && "))
                 }
-                Ty::Opt(inner) => {
+                // A string, array or map compares through the runtime, so
+                // a niche optional (no tag) never gets here.
+                Ty::Opt(inner) if !niche(ty) => {
                     let payload = direct(g, inner, &format!("{a}.v"), &format!("{b}.v"), budget)?;
                     Some(format!("(({a}.tag == {b}.tag) && ({a}.tag == 0u || ({payload})))"))
                 }
@@ -376,6 +380,11 @@ impl Gen<'_> {
     fn each_ref(&self, t: &Ty, stmt: impl Fn(&Self, &Ty, &str) -> String) -> String {
         if !t.needs_drop() {
             return String::new();
+        }
+        if let Ty::Opt(inner) = t {
+            if niche(t) {
+                return format!(" if (v.v) {{ {} }}", stmt(self, inner, "v.v"));
+            }
         }
         // (the tag, if the type has variants; its parts).
         let cases: Vec<(Option<String>, Parts)> = match t {

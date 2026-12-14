@@ -96,7 +96,8 @@ impl Gen<'_> {
         };
         let (t, ct) = (self.tmp(), self.ctype(ty));
         self.line(format!("{ct} {t} = {};", self.zero(ty)));
-        self.line(format!("if ({raw}) {t} = ({ct}){{ .tag = 1u, .v = fc_cstr_bytes({raw}, FC_LOC) }};"));
+        let some = self.opt_some(ty, &format!("fc_cstr_bytes({raw}, FC_LOC)"));
+        self.line(format!("if ({raw}) {t} = {some};"));
         t
     }
 

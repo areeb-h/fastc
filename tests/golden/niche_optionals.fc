@@ -1,0 +1,104 @@
+# Optionals of strings, arrays and maps are stored as the pointer alone,
+# NULL for none (ADR 0072, L4). Every way of making, testing, comparing,
+# printing, copying and releasing one must behave as the tagged layout
+# did; the debug build's leak tracker checks the reference counts.
+import std.json.{encode, decode}
+
+type Contact(name: str, phone: str?, tags: [str]?, scores: {str: int}?, age: int?)
+
+fn show(c: Contact) -> str {
+    phone = c.phone catch "-"
+    mut tags = "no tags"
+    if let t = c.tags {
+        tags = "{t.count()} tags"
+    }
+    scores = match c.scores {
+        none => "no scores"
+        s => "{s.count()} scores"
+    }
+    "{c.name}: {phone}, {tags}, {scores}"
+}
+
+fn area(c: Contact) -> str? {
+    p = c.phone?
+    rest = p.strip_prefix("+")?
+    rest[0..2]
+}
+
+fn label(s: str?) -> str = match s {
+    none => "none"
+    "vip" => "very important"
+    v => "other {v}"
+}
+
+fn longest(xs: [str]) -> str? = xs.find(it.byte_count() > 3)
+
+fn has_phone(c: Contact) -> bool = match c.phone {
+    none => false
+    _ => true
+}
+
+fn has_tags(c: Contact) -> bool {
+    if let _ = c.tags {
+        return true
+    }
+    false
+}
+
+fn main() {
+    a = Contact(name: "ann", phone: "+4412345", tags: ["x", "y"], scores: {"m": 3}, age: 30)
+    b = Contact(name: "bob", phone: none, tags: none, scores: none, age: none)
+    print(show(a))
+    print(show(b))
+    print(a)
+    print(b)
+    print(a == a, a == b, b == Contact(name: "bob", phone: none, tags: none, scores: none, age: none))
+    no_tags: [str] = []
+    no_scores: {str: int} = {}
+    print(area(a), area(b), area(Contact(name: "c", phone: "12", tags: no_tags, scores: no_scores, age: 1)))
+    print(label(none), label("vip"), label("x"))
+
+    phones: [str?] = ["1", none, "3", none]
+    mut present = 0
+    for p in phones {
+        if let q = p {
+            present += q.byte_count()
+        }
+    }
+    print(phones, present)
+
+    mut book: {str: str?} = {"ann": "1", "bob": none}
+    print(book.get("ann"), book.get("bob"), book.get("cat"))
+    book["cat"] = "9"
+    print(book.remove("bob"), book.remove("bob"), book)
+
+    mut m: {str: str} = {"k": "v"}
+    print(m.get("k"), m.get("z"), m.remove("k"), m.remove("k"))
+    lists: {int: [int]} = {1: [1, 2]}
+    print(lists.get(1), lists.get(2))
+
+    words = ["a", "bb", "cccc", "ddddd"]
+    print(longest(words), longest(["a"]))
+    print(words.filter(it != "cccc").find(it.byte_count() > 3))
+    print("+12".strip_prefix("+"), "12".strip_prefix("+"))
+
+    pair: (str?, int) = (none, 2)
+    pair2: (str?, int) = ("p", 3)
+    print(pair, pair2, pair == pair2)
+
+    kept = a.copy()
+    print(kept == a, kept)
+
+    text = encode([a, b])
+    print(text)
+    back: [Contact] = decode(text) catch e => panic("decode: {e.message}")
+    print(back[0] == a, back[1] == b, back)
+
+    mut all: [Contact] = []
+    for i in 0..1000 {
+        phone: str? = if i % 2 == 0 then "p{i}" else none
+        tags: [str]? = if i % 3 == 0 then ["t{i}"] else none
+        all.push(Contact(name: "n{i}", phone: phone, tags: tags, scores: none, age: i))
+    }
+    print(all.filter(has_phone(it)).count(), all.filter(not has_tags(it)).count())
+}

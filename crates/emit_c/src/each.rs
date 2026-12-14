@@ -327,7 +327,7 @@ impl Gen<'_> {
                     Each::Filter => format!("if ({c}) FC_ARR_PUSH(&{r}, {et}, {kept});"),
                     Each::Any => format!("if ({c}) {{ {r} = true; break; }}"),
                     Each::All => format!("if (!{c}) {{ {r} = false; break; }}"),
-                    _ => format!("if ({c}) {{ {r} = ({}){{ .tag = 1u, .v = {kept} }}; break; }}", self.ctype(ty)),
+                    _ => format!("if ({c}) {{ {r} = {}; break; }}", self.opt_some(ty, &kept)),
                 };
                 self.line(act);
             }

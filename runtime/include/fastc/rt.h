@@ -71,6 +71,8 @@ typedef struct FcType {
     const FcVariant *variants;
     bool drop;                 /* has reference-counted parts */
     bool opaque;               /* FC_T_SUM: prints as its name alone (a function value) */
+    bool niche;                /* FC_T_SUM for a `T?` stored as T's pointer alone: no
+                                * tag, present when the pointer isn't NULL (ADR 0072) */
 } FcType;
 
 /* Offsets are from the start of the whole value, also for a variant's fields. */
@@ -637,6 +639,20 @@ usize fc_type_size(const FcType *t);
 /* The fields a record or sum value holds: a record's own, or those of the
  * sum's current variant (named in *name). */
 const FcField *fc_fields_of(const FcType *t, const void *slot, usize *n, const char **name);
+/* Which variant the sum at `slot` holds. */
+static inline uint32_t fc_sum_tag(const FcType *t, const void *slot) {
+    return t->niche ? *(void *const *)slot != NULL : *(const uint32_t *)slot;
+}
+/* A present value of a `T?` stored as T's pointer alone: never NULL, which
+ * would read as none. Debug builds check it. */
+static inline void *fc_some_ptr(void *p, const char *f, int l) {
+#ifdef FC_DEBUG
+    if (!p) fc_panic(f, l, "a present optional holds NULL (this is a compiler bug)");
+#else
+    (void)f, (void)l;
+#endif
+    return p;
+}
 
 /* ---------------------------------------------------------------- formatting */
 

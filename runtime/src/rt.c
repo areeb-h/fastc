@@ -116,7 +116,7 @@ usize fc_type_size(const FcType *t) {
 
 const FcField *fc_fields_of(const FcType *t, const void *slot, usize *n, const char **name) {
     if (t->kind == FC_T_SUM) {
-        const FcVariant *v = &t->variants[*(const uint32_t *)slot];
+        const FcVariant *v = &t->variants[fc_sum_tag(t, slot)];
         *n = v->nfields;
         *name = v->name;
         return v->fields;
@@ -529,7 +529,7 @@ bool fc_val_eq(const FcType *t, const void *a, const void *b) {
     case FC_T_MAP:   return fc_map_eq(*(FcMap *const *)a, *(FcMap *const *)b);
     case FC_T_HANDLE: return *(FcHandle *const *)a == *(FcHandle *const *)b; /* the checker refuses == on handles */
     case FC_T_SUM:
-        if (*(const uint32_t *)a != *(const uint32_t *)b) return false;
+        if (fc_sum_tag(t, a) != fc_sum_tag(t, b)) return false;
         __attribute__((fallthrough)); /* same variant: compare its fields */
     case FC_T_REC: {
         usize n;

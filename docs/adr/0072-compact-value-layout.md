@@ -1,6 +1,7 @@
 # ADR 0072: A smaller layout for strings, arrays and optionals
 
-- **Status:** Proposed. Nothing here is implemented.
+- **Status:** Accepted. L4 is implemented (see "L4 as built"); L1-L3
+  are proposed and not implemented.
 - **Date:** 2026-12-14
 - **Builds on:** ADR 0010 (strings), ADR 0042 (C interop: no structs
   cross by value), ADR 0049 (array slices), ADR 0050 (string views),
@@ -150,10 +151,64 @@ doubling.
 `str?`, `[T]?`, `{K: V}?` and other optionals of reference-counted types
 are stored as the pointer, with NULL for none. This is the niche
 layout, which Rust uses for `Option<Box<T>>`. `Order` goes from 72 to 64
-bytes. Types with `layout(c)` or `layout(packed)` (ADR 0066 section 8)
-keep their declared layout, and no record crosses to C by value
-(ADR 0042), so nothing outside the program sees the change.
-`fastc explain layout` shows it.
+bytes. No record crosses to C by value (ADR 0042), so nothing outside
+the program sees the change. `layout(c)`, `layout(packed)` and
+`fastc explain layout` (ADR 0066 section 8, step S3) are planned, not
+implemented; when they land, a record with a declared layout must keep
+the tagged form. Until then `fastc explain-c` shows the layout.
+
+### L4 as built
+
+Implemented 2026-12-14 in emit_c and the runtime's value walker.
+
+- **Which optionals.** `str?`, `[T]?` and `{K: V}?` (`c::niche` in
+  emit_c). Their C type is `struct { T *v; }`, with NULL for none. Every
+  other optional keeps `{ uint32_t tag; T v; }`, including optionals of
+  handles, whose payload is an integer that can be zero.
+- **One place builds and tests them.** The helpers `opt_has`, `opt_none`,
+  `opt_some` and `opt_fill` in `c.rs` emit every construction and test:
+  `Some`, `none`, `?`, `catch`, `if let`, `match` patterns, `map.get` and
+  `remove`, text searches such as `strip_prefix`, `find`, fused
+  pipelines and C string results. The remaining `.tag` reads in emit_c
+  are on results, error unions, sums and handle optionals, which stay
+  tagged.
+- **Runtime description.** `FcType` gains `niche`. `fc_sum_tag` reads
+  either form, and `fc_fields_of` and `fc_val_eq` use it, so printing,
+  equality, release and JSON encoding and decoding walk both forms.
+- **Checked in debug builds.** `opt_some` wraps the payload in
+  `fc_some_ptr`, which panics in debug builds if a present value would
+  hold NULL. That would be a compiler bug: a string, array or map value
+  is never NULL. Release builds compile it to the plain value.
+- **Tests.** `tests/golden/niche_optionals.fc` covers each niche type in
+  records, arrays, maps, tuples and a filtered `find`, with `?`, `catch`,
+  `if let`, `match`, equality, copies, and a JSON round trip. Its output
+  is byte-identical to the compiler from before L4 (091327d), in release
+  and debug builds. The JSON fuzzers ran against that compiler with no
+  differences: seeds 71-73, both programs, release and debug.
+
+Measured on the JSON benchmark, same machine, before and after
+(`bench/json/results.md`, `FC_RESOURCE_METRICS`, callgrind):
+
+| | before (091327d) | after L4 |
+|---|---:|---:|
+| generated `Order` | 72 bytes | 64 bytes |
+| bytes allocated, decode | 17,327,458 | 17,065,314 |
+| peak live bytes, decode run | 30,944,332 | 30,420,044 |
+| bytes allocated, encode | 7,384,348 | 7,384,348 |
+| instructions, decode | 32,155,201 | 31,766,769 |
+| instructions, encode | 7,188,207 | 7,179,540 |
+| peak RSS, gen / encode / decode (MiB) | 15.4 / 22.8 / 35.6 | 15.3 / 22.6 / 35.2 |
+
+The decoded array grows to 32,768 slots, and each slot shrinks by 8
+bytes: 262,144 bytes, or 13.1 per order, as the model predicted. Peak
+live bytes fall by twice that because the generated and decoded arrays
+are both alive. Encode allocates nothing that holds an `Order`, so its
+bytes are unchanged. Wall time did not resolve a difference either
+way: interleaved medians of 9 decode runs were 600-637 ms before and
+627-651 ms after, and the host was slower throughout this session
+(Rust's encode took 10.5-10.8 ms, against 7.55 ms in the previous
+table). L4 is kept because it reduces memory and instructions and
+shows no time cost that could be measured here.
 
 ### Order and measurement
 

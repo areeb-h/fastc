@@ -352,3 +352,29 @@ across the five endpoints. Fiber stays at 4.8-5.5 ms, which wasn't
 investigated. In that layout oha uses both of its CPUs fully, so the
 two-CPU throughput figures are partly oha's limit. No server change was
 needed or made.
+
+## Optionals as one pointer (ADR 0072, L4)
+
+`str?`, `[T]?` and `{K: V}?` are now the pointer alone, NULL for none,
+instead of a 4-byte tag padded to 8 next to the pointer. `Order`'s
+`note: str?` shrinks from 16 bytes to 8, so `Order` goes from 72 to 64
+bytes. Before (091327d) and after, same machine and session:
+
+| | before | after |
+|---|---:|---:|
+| decode: bytes allocated | 17,327,458 | 17,065,314 |
+| decode run: peak live bytes | 30,944,332 | 30,420,044 |
+| decode: instructions | 32,155,201 | 31,766,769 |
+| peak RSS, gen / encode / decode (MiB) | 15.4 / 22.8 / 35.6 | 15.3 / 22.6 / 35.2 |
+
+The saving is all in the top-level arrays: 8 bytes in each of the
+32,768 slots the decoded array grows to, and twice that at the peak,
+where the generated and decoded arrays are both alive. It is the
+figure ADR 0072's model gave for this step. Wall time did not move
+beyond this session's noise; the host ran slower than for the earlier
+sections (Rust's encode 10.5-10.8 ms against 7.55 ms), so the
+`results.md` wall times are from a slower machine state, not a
+regression. The JSON output is byte-identical (md5 `4cbb07c7…`).
+
+The larger steps, the string and array headers (L1, L2) and decoded
+arrays allocated once (L3), are next in ADR 0072.

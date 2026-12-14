@@ -95,7 +95,7 @@ impl Gen<'_> {
                         Each::All => format!("if (!{c}) {{ {r} = false; break; }}"),
                         _ => {
                             let kept = if cur_ty.needs_drop() { self.retain(&cur_ty, &x) } else { x.clone() };
-                            format!("if ({c}) {{ {r} = ({}){{ .tag = 1u, .v = {kept} }}; break; }}", self.ctype(&e.ty))
+                            format!("if ({c}) {{ {r} = {}; break; }}", self.opt_some(&e.ty, &kept))
                         }
                     };
                     self.line(act);

@@ -190,8 +190,8 @@ impl Gen<'_> {
             HExprKind::Some(x) => {
                 let v = self.expr(x);
                 let o = self.take(v, &x.ty);
-                let ct = self.ctype(&e.ty);
-                self.materialize(&e.ty, format!("({ct}){{ .tag = 1u, .v = {o} }}"), true)
+                let some = self.opt_some(&e.ty, &o);
+                self.materialize(&e.ty, some, true)
             }
             HExprKind::Try(x) => self.try_value(x, &e.ty),
             HExprKind::Catch { value, bind, handler } => self.catch_value(value, *bind, handler, &e.ty),

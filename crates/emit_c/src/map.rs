@@ -41,7 +41,8 @@ impl Gen<'_> {
             MapOp::Get => {
                 let t = self.tmp();
                 self.line(format!("{} {t} = {};", self.ctype(ty), self.zero(ty)));
-                self.line(format!("{t}.tag = fc_map_get({m}, {key}, &{t}.v) ? 1u : 0u;"));
+                let fill = self.opt_fill(ty, &t, &format!("fc_map_get({m}, {key}, &{t}.v)"));
+                self.line(fill);
                 if ty.needs_drop() {
                     self.pend(&t, ty);
                 }
@@ -67,7 +68,8 @@ impl Gen<'_> {
         let (lv, _) = self.place_walk(place, &idx);
         let t = self.tmp();
         self.line(format!("{} {t} = {};", self.ctype(ty), self.zero(ty)));
-        self.line(format!("{t}.tag = fc_map_remove(&({lv}), {k}, &{t}.v) ? 1u : 0u;"));
+        let fill = self.opt_fill(ty, &t, &format!("fc_map_remove(&({lv}), {k}, &{t}.v)"));
+        self.line(fill);
         if ty.needs_drop() {
             self.pend(&t, ty);
         }
