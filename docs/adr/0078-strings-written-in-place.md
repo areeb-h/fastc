@@ -1,9 +1,9 @@
-# ADR 0070: Strings written into the buffer that holds them
+# ADR 0078: Strings written into the buffer that holds them
 
 - **Status:** Accepted and implemented 2026-12-14.
 - **Date:** 2026-12-14
 - **Builds on:** ADR 0010 (strings), ADR 0056 (std.json conversions the
-  compiler writes), ADR 0069 (direct decoding).
+  compiler writes), ADR 0077 (direct decoding).
 
 ## Context
 
@@ -41,7 +41,7 @@ On `bench/json`, encoding 20,000 orders made 428,000 allocations, about
 
 3. **Failure.** If an `__into` call fails, the part it wrote stays in the
    caller's buffer. The caller's `?` then fails too, and its buffer is
-   dropped (the leak fix in ADR 0069 registers interpolation and `print`
+   dropped (the leak fix in ADR 0077 registers interpolation and `print`
    buffers for cleanup), so nothing is written and nothing leaks.
    `std.log`'s fixed buffer is never passed down, so a failure can't
    leave a partial event in it.
@@ -132,7 +132,7 @@ onto `out`. Only `__into` versions passed the buffer down.
 `tests/golden/writers.fc` adds an accumulator's result stored in a
 variable, and results of 1.6 MB and 3.2 MB, whose blocks shrink across
 and above malloc's 2 MiB limit. Its output is the same under the
-compiler from before ADR 0069 (1b90af0), this one, and this one's debug
+compiler from before ADR 0077 (1b90af0), this one, and this one's debug
 build. One encode on `bench/json` went from 15.3M to 7.2M instructions,
 and allocations from 61,909 to 21,909. In one `run.py` run in a slower
 container, encode took 8.79 ms, against 7.55 ms for serde_json and

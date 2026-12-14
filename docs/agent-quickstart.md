@@ -287,7 +287,7 @@ one, so a handler taking a `Viewer` knows this module's guard made it. `openapi`
 `Cache-Control: no-store` and `Vary` unless the handler set them, and `serve` refuses to start if a
 cookie-guarded `POST`, `PUT`, `PATCH` or `DELETE` route isn't under `same_origin()`.
 
-HTML forms and server actions (experimental, ADR 0068 section 6) are library functions, not
+HTML forms and server actions (experimental, ADR 0076 section 6) are library functions, not
 syntax. `input: NewTodo = r.form()?` (std.http) reads an `application/x-www-form-urlencoded`
 body as the type, with the decoders JSON uses: `check`s and `writable:` rules apply (`form_for(r, v)`
 gives the viewer; `form` refuses a type with rules at compile time), numbers use JSON's grammar,
@@ -587,7 +587,7 @@ and children in a trailing block, one per line. Interactive views declare
 travels in the URL and every handler runs natively on the server, so pages
 work without JavaScript. Render pages with `html.ui_document`, pass
 `request: html.ui_request(query)` to the top view, and redirect to
-`html.ui_settled_url(…)` after an event. A `client view` (ADR 0068) instead
+`html.ui_settled_url(…)` after an event. A `client view` (ADR 0076) instead
 runs in the browser after the server's first rendering: the same program
 built for WebAssembly (`fastc ui assets --client FILE`, needing clang and
 wasm-ld for wasm32), with local state that never enters the URL, `int`,

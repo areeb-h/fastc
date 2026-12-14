@@ -7,7 +7,7 @@ use crate::diag::Span;
 /// Where a view's code runs. `view` and `server view` run on the server:
 /// rendering, and for a view with `state` its handlers, are native code.
 /// A `client view` is rendered by the server, then runs in the browser as
-/// the same program built for WebAssembly (ADR 0068). The execution
+/// the same program built for WebAssembly (ADR 0076). The execution
 /// boundary never changes implicitly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Execution {

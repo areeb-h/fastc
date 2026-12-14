@@ -1,4 +1,4 @@
-//! Which records' fields the program reads (ADR 0071): a field nothing
+//! Which records' fields the program reads (ADR 0079): a field nothing
 //! reads needn't be built when it is decoded, only checked.
 //!
 //! A field counts as read when:

@@ -22,7 +22,7 @@ pub(crate) struct Derive {
     pub base: usize,
     /// Types' `json(…)` clauses (ADR 0060).
     pub shapes: HashMap<usize, crate::json_options::JsonShape>,
-    /// Record fields nothing in the program reads (ADR 0071), known once
+    /// Record fields nothing in the program reads (ADR 0079), known once
     /// every copy is built: the direct path checks them without building
     /// them. Empty until then.
     pub unread: std::cell::RefCell<std::collections::HashSet<(usize, usize)>>,
@@ -500,7 +500,7 @@ impl Writer<'_> {
             let unread = self.d.unread.borrow().contains(&(r.id, k));
             let then = match zero(ft).filter(|_| unread) {
                 // Nothing reads this field: its value is checked as it would
-                // be read, and the field holds an empty value (ADR 0071).
+                // be read, and the field holds an empty value (ADR 0079).
                 Some(empty) => {
                     let want = HExpr { kind: HExprKind::None, ty: Ty::Opt(Box::new(ft.clone())) };
                     let end = self.helper(Known::ReadSkip, vec![s.clone(), part(2), deeper, want], vec![ft.clone()]);
@@ -815,7 +815,7 @@ fn arm(pat: HPat, value: HExpr) -> HArm {
 }
 
 /// The value an unread field holds after the direct path skips it (ADR
-/// 0071): a type with an empty value, or none for types it doesn't skip.
+/// 0079): a type with an empty value, or none for types it doesn't skip.
 /// Whether `s[start..end]` is `key`, compared in place by the runtime.
 fn key_is(s: HExpr, start: HExpr, end: HExpr, key: &str) -> HExpr {
     HExpr { kind: HExprKind::Builtin(Builtin::Text(TextOp::JsonKeyIs), vec![s, start, end, text(key)]), ty: Ty::Bool }

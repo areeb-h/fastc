@@ -3,7 +3,7 @@
 # Server views with `state` are interactive: their state travels in the
 # page URL, and each click or search is answered by the native server,
 # with or without JavaScript in the browser. The client view runs the same
-# compiled code in the browser, as WebAssembly (ADR 0068).
+# compiled code in the browser, as WebAssembly (ADR 0076).
 
 import std.html
 

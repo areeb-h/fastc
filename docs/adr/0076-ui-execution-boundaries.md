@@ -1,4 +1,4 @@
-# ADR 0068: UI execution boundaries, handler effects and server actions
+# ADR 0076: UI execution boundaries, handler effects and server actions
 
 - **Status:** Sections 1–3 accepted and implemented 2026-12-14. Section 4
   (browser-local execution) and the scalar subset of section 5 accepted

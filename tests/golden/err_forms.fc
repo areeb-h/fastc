@@ -1,5 +1,5 @@
 # Forms and actions are held to the rules JSON bodies are (ADR 0061
-# section 5, ADR 0068 section 6): a type with `writable:` rules is read
+# section 5, ADR 0076 section 6): a type with `writable:` rules is read
 # only with its viewer, a secret is never read from a form, and std.action
 # takes its key and the session as secrets.
 import std.http.{Request, FormError, form, form_for}

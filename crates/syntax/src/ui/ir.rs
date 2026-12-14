@@ -9,7 +9,7 @@
 //! state, runs the handler and renders again. A `client view` is rendered
 //! by the server first and then runs in the browser: the same compiled code,
 //! built for WebAssembly, renders it again after each event from state the
-//! page keeps locally (docs/ui-grammar.md, ADR 0068).
+//! page keeps locally (docs/ui-grammar.md, ADR 0076).
 
 use std::collections::{BTreeMap, BTreeSet};
 

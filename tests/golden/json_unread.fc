@@ -1,4 +1,4 @@
-# Fields nothing reads are checked, not built (ADR 0071): `Order`'s
+# Fields nothing reads are checked, not built (ADR 0079): `Order`'s
 # `note`, `tags`, `email`, `lines[].sku` and `meta` are never read, so
 # decoding validates them as it would read them and keeps empty values.
 # Every answer below must be what building them gives: wrong types,

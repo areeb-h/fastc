@@ -25,7 +25,7 @@ const READER: (Known, Known) = (Known::Decode, Known::DecodeFor);
 
 /// Every function reading a type from outside, the copy taking its viewer,
 /// and what to write instead when a viewer is needed: JSON, then HTML
-/// forms (ADR 0068 section 6).
+/// forms (ADR 0076 section 6).
 const READERS: [(Known, Known, &str); 4] = [
     (Known::Decode, Known::DecodeFor, "decode(text, viewer: v)"),
     (Known::DecodeForm, Known::DecodeFormFor, "decode_form_for(fields, v)"),

@@ -1,5 +1,5 @@
 # Optionals of strings, arrays and maps are stored as the pointer alone,
-# NULL for none (ADR 0072, L4). Every way of making, testing, comparing,
+# NULL for none (ADR 0080, L4). Every way of making, testing, comparing,
 # printing, copying and releasing one must behave as the tagged layout
 # did; the debug build's leak tracker checks the reference counts.
 import std.json.{encode, decode}

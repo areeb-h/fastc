@@ -72,7 +72,7 @@ typedef struct FcType {
     bool drop;                 /* has reference-counted parts */
     bool opaque;               /* FC_T_SUM: prints as its name alone (a function value) */
     bool niche;                /* FC_T_SUM for a `T?` stored as T's pointer alone: no
-                                * tag, present when the pointer isn't NULL (ADR 0072) */
+                                * tag, present when the pointer isn't NULL (ADR 0080) */
 } FcType;
 
 /* Offsets are from the start of the whole value, also for a variant's fields. */

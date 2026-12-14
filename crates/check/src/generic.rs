@@ -211,7 +211,7 @@ pub(crate) fn instantiate(mut fns: Vec<HFn>, templates: &[bool], mut instances: 
     build_copies(&mut fns, &mut work, &mut built, &mut copies, base, &mut instances, impls, derive)?;
     // With every copy built, the fields nothing reads are known: the
     // direct readers of records holding some are written again to check
-    // those fields without building them (ADR 0071), and what they call
+    // those fields without building them (ADR 0079), and what they call
     // is built.
     if let Some(d) = derive {
         let read_value = d.fns.get(&Known::ReadValue).copied();

@@ -1,4 +1,4 @@
-# HTML forms read as typed values (ADR 0068 section 6): std.http's `form`
+# HTML forms read as typed values (ADR 0076 section 6): std.http's `form`
 # and `form_for` over std.json's `decode_form`, through `handle` for a
 # POST route and directly. Type checks, `writable:` rules, checkboxes,
 # repeated fields, selects and the limits apply as for JSON.

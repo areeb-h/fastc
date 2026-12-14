@@ -74,7 +74,7 @@ plays no part. A view may not hide an element name.
 ## Interactive views (implemented)
 
 A view with `state` is interactive. Every view renders natively on the
-server first. Execution boundaries are explicit (ADR 0068): `view` and
+server first. Execution boundaries are explicit (ADR 0076): `view` and
 `server view` run on the server, and need no JavaScript in the browser;
 a `client view` then runs in the browser (see "Client views" below). A view
 never moves across the boundary implicitly.
@@ -194,7 +194,7 @@ strings, identical float formatting.
   handlers or bindings.
 - Views used as components must be in the same file.
 - Server actions are ordinary POST routes using std.http's `form`,
-  std.action and std.sqlite's `transaction` and `claim` (ADR 0068 section
+  std.action and std.sqlite's `transaction` and `claim` (ADR 0076 section
   6). In a view, a `form(action: url, method: "post")` holding the
   token's field (`action.field`, passed in as a parameter) posts natively.
   The enhancement script doesn't submit actions in place yet.

@@ -112,7 +112,7 @@ already has:
 | std.http | typed routes checked by the compiler, guards, `allow`, `same_origin`, CORS, RFC 9457 `problem`, cookies with safe defaults, ranges, OpenAPI, pre-forked workers | extend: HTML forms (`form`, `form_for`, `FormError`) done |
 | std.json | compiler-written `encode`/`decode` per type, `encode_only`, viewer rules, a 512-deep nesting limit | extend: `decode_form` reuses the typed decoders for forms (done); measure the encoder and parser before tuning them |
 | std.validate | `sealed json(check: valid)` runs on every decode; `writable:` rules | none needed: forms use the same checks |
-| std.auth / std.session | `token`, `sign`/`unsign` with purposes and key rotation, Argon2id passwords, `Secret` | extend: std.action tokens are built on `sign` (done); a session store waits for state tier 3 (ADR 0068 section 7) |
+| std.auth / std.session | `token`, `sign`/`unsign` with purposes and key rotation, Argon2id passwords, `Secret` | extend: std.action tokens are built on `sign` (done); a session store waits for state tier 3 (ADR 0076 section 7) |
 | std.db | std.sqlite: `Sql` literals (no injection by construction), prepared-statement cache | extend: `transaction`, `claim` (done); PostgreSQL stays a package |
 | std.html | escaped builder, view runtime, `LocalUrl` | extend: `hidden_field` (done); region-backed rendering next, measured |
 | std.router | std.http's route table | none: routing is std.http's |

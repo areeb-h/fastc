@@ -1,4 +1,4 @@
-# ADR 0072: A smaller layout for strings, arrays and optionals
+# ADR 0080: A smaller layout for strings, arrays and optionals
 
 - **Status:** Accepted. L4 is implemented (see "L4 as built"); L1-L3
   are proposed and not implemented.
@@ -6,7 +6,7 @@
 - **Builds on:** ADR 0010 (strings), ADR 0042 (C interop: no structs
   cross by value), ADR 0049 (array slices), ADR 0050 (string views),
   ADR 0059 (resource efficiency), ADR 0066 section 8 (layout is the
-  compiler's choice), ADR 0069 (direct decoding).
+  compiler's choice), ADR 0077 (direct decoding).
 
 ## Context
 

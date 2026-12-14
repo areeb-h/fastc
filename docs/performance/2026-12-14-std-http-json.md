@@ -107,7 +107,7 @@ Two changes, each measured on its own with `bench/json/run.py --runs 3`
 | Go encoding/json (same run) | 20.4 | 69.8 | 42.7 | |
 | Rust serde_json (same run) | 4.6 | 15.6 | 28.2 | |
 
-- **Direct decoding** ([ADR 0069](../adr/0069-direct-json-decoding.md)):
+- **Direct decoding** ([ADR 0077](../adr/0077-direct-json-decoding.md)):
   the compiler writes a reader per type that goes from text straight to
   the value, and hands anything it can't confirm to the tree path. It
   allocates a third as often, and moves a third as many bytes.
@@ -178,7 +178,7 @@ worse (4.6 ms vs 1.5 ms). See below.
 
 ## Later still: single-buffer encoding and vector scans
 
-[ADR 0070](../adr/0070-strings-written-in-place.md) has the details. A
+[ADR 0078](../adr/0078-strings-written-in-place.md) has the details. A
 function that returns an interpolation, or one string it only appends
 to, gets an `__into` version that writes into its caller's buffer, so
 `encode` of an order writes one buffer and no string per part.
@@ -200,7 +200,7 @@ under 10 ms and RSS under 20 MiB. None is met yet: 12.0 ms, 27.3 ms and
 
 ## Last: fields nothing reads
 
-[ADR 0071](../adr/0071-selective-materialization.md) has the details.
+[ADR 0079](../adr/0079-selective-materialization.md) has the details.
 When the compiler can see that a program never reads a decoded field, it
 checks that field's value as decoding would and stores an empty value
 instead of building it. `bench/json` gains nothing from this, because
@@ -222,8 +222,8 @@ above comes from `run.py`.
 
 The roadmap's O6, linear owned blocks that a callee fills and hands
 back, is not implemented. The owned buffer this work uses is the
-`FcBuf` passed to `__into` writers (ADR 0070). The caller owns it, a
-callee only appends to it, and the cleanup that ADR 0069 registers
+`FcBuf` passed to `__into` writers (ADR 0078). The caller owns it, a
+callee only appends to it, and the cleanup that ADR 0077 registers
 drops it on failure. There is no new ownership form in the language.
 
 ## Next round: where decode's time and memory go
@@ -290,7 +290,7 @@ not a decoder change.
 
 A callgrind profile of one encode (15.3M instructions) put 40% in
 appending (`fc_buf_add` and `memcpy`) and about 25% in malloc. The
-amendment to [ADR 0070](../adr/0070-strings-written-in-place.md) has the
+amendment to [ADR 0078](../adr/0078-strings-written-in-place.md) has the
 changes: appending is inline, an accumulator's plain version writes
 through its `__into` version, and a finished buffer becomes the string
 without a copy. Each step, measured in the same container (encode mode:
@@ -353,7 +353,7 @@ investigated. In that layout oha uses both of its CPUs fully, so the
 two-CPU throughput figures are partly oha's limit. No server change was
 needed or made.
 
-## Optionals as one pointer (ADR 0072, L4)
+## Optionals as one pointer (ADR 0080, L4)
 
 `str?`, `[T]?` and `{K: V}?` are now the pointer alone, NULL for none,
 instead of a 4-byte tag padded to 8 next to the pointer. `Order`'s
@@ -370,11 +370,11 @@ bytes. Before (091327d) and after, same machine and session:
 The saving is all in the top-level arrays: 8 bytes in each of the
 32,768 slots the decoded array grows to, and twice that at the peak,
 where the generated and decoded arrays are both alive. It is the
-figure ADR 0072's model gave for this step. Wall time did not move
+figure ADR 0080's model gave for this step. Wall time did not move
 beyond this session's noise; the host ran slower than for the earlier
 sections (Rust's encode 10.5-10.8 ms against 7.55 ms), so the
 `results.md` wall times are from a slower machine state, not a
 regression. The JSON output is byte-identical (md5 `4cbb07c7…`).
 
 The larger steps, the string and array headers (L1, L2) and decoded
-arrays allocated once (L3), are next in ADR 0072.
+arrays allocated once (L3), are next in ADR 0080.

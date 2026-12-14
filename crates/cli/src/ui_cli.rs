@@ -336,7 +336,7 @@ fn assets(args: &[String]) -> i32 {
 }
 
 /// The freestanding C library the browser build links instead of a
-/// system libc (runtime/wasm, ADR 0068).
+/// system libc (runtime/wasm, ADR 0076).
 const WASM_SHIM: &[(&str, &str)] = &[
     ("include/stdio.h", include_str!("../../../runtime/wasm/include/stdio.h")),
     ("include/stdlib.h", include_str!("../../../runtime/wasm/include/stdlib.h")),

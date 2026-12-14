@@ -1,4 +1,4 @@
-/* Freestanding stdio for the browser build of fastc (ADR 0068): standard
+/* Freestanding stdio for the browser build of fastc (ADR 0076): standard
  * output and error are buffers the host reads after a call. */
 #ifndef FC_WASM_STDIO_H
 #define FC_WASM_STDIO_H

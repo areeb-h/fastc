@@ -869,7 +869,7 @@ builtin fn read_checked[T](v: T, reason: str?, at: int) -> T fails Miss {
     v
 }
 
-# The direct path checking a value nothing reads (ADR 0071): the offset
+# The direct path checking a value nothing reads (ADR 0079): the offset
 # after it, accepted exactly when `read_value` would accept it, but not
 # built. The compiler writes it for each type; `_want` names the type.
 fn read_skip[T: Decode](s: str, at: int, depth: int, _want: T?) -> int fails Miss = builtin

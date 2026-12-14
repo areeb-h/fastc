@@ -475,7 +475,7 @@ export fn ui_state(b: UiBuilder, name: str, value: str, hidden: bool) -> UiBuild
     UiBuilder(out: out, stack: b.stack, state: state)
 }
 
-# Opens a client view's root (ADR 0068): it names the view and carries,
+# Opens a client view's root (ADR 0076): it names the view and carries,
 # as a query string, the parameters the browser renders it with. They are
 # written into the page in the open, so the compiler allows only plain
 # int, bool and str parameters there.

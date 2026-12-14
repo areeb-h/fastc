@@ -39,9 +39,9 @@ one run, not with other machines.
 `long_text.fc` is a fastc-only check of string scanning: 2,000 documents
 with 2.4 KB bodies, encoded and decoded 20 times. Build it once normally
 and once with `CC` set to a wrapper adding `-DFC_JSON_SCALAR`, which
-leaves the runtime's vector loops out, and time both (ADR 0070).
+leaves the runtime's vector loops out, and time both (ADR 0078).
 
-`select.fc` is a fastc-only check of selective decoding (ADR 0071). It
+`select.fc` is a fastc-only check of selective decoding (ADR 0079). It
 makes the same text as `orders.fc` (compare their `BENCH_MODE=dump`
 output), decodes it as `[Order]` 10 times and reads only `items[].qty`.
 Compare it with `orders.fc` in `BENCH_MODE=decode`: both print the same

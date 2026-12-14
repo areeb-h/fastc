@@ -564,7 +564,7 @@ fn synchronous_contract_rejects_transitive_suspension_not_blocking() {
 /// (fastc_syntax::ui::ir::HANDLER_PREFIX).
 pub const UI_HANDLER_PREFIX: &str = "ui__handler_";
 /// Prefix of the generated function holding a client view's body, which
-/// runs in the browser (ADR 0068).
+/// runs in the browser (ADR 0076).
 pub const UI_CLIENT_PREFIX: &str = "ui__client_";
 
 /// A function's declared name, without the module prefix (`fcmod_<hex>_`)

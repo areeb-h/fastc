@@ -286,7 +286,7 @@ pub(crate) fn bare(c: &str) -> &str {
 }
 
 /// Whether `t` is a `T?` stored as T's pointer alone, NULL for none
-/// (ADR 0072, L4): an optional string, array or map. Such a value is never
+/// (ADR 0080, L4): an optional string, array or map. Such a value is never
 /// NULL when present.
 pub(crate) fn niche(t: &Ty) -> bool {
     matches!(t, Ty::Opt(inner) if matches!(**inner, Ty::Str | Ty::Array(_) | Ty::Map(..)))

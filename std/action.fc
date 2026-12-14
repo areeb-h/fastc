@@ -1,4 +1,4 @@
-# std.action (ADR 0068 section 6): server actions as ordinary routes. An
+# std.action (ADR 0076 section 6): server actions as ordinary routes. An
 # action is a POST route that reads a form with `read`, changes stored
 # data, and answers with `http.redirect` (303), so reloading or going back
 # never repeats it. It works without JavaScript: the browser posts the

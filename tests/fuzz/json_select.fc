@@ -1,6 +1,6 @@
 # `json_decode.fc`'s types and input, but each value is shown by a few of
 # its fields, never encoded: the rest are never read, so the direct path
-# skips them (ADR 0071). Every line must still match a compiler that
+# skips them (ADR 0079). Every line must still match a compiler that
 # builds them: the same fields, or the same error.
 import std.json.{decode, JsonError}
 import std.io.{read_stdin_text}

@@ -1,4 +1,4 @@
-# ADR 0069: Direct typed JSON decoding
+# ADR 0077: Direct typed JSON decoding
 
 - **Status:** Accepted and implemented 2026-12-14 for records, arrays,
   optionals, `int`, `float`, `bool` and `str`. Every other type is

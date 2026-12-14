@@ -1,4 +1,4 @@
-# Selective decoding (ADR 0071) on bench/json's orders: the same JSON as
+# Selective decoding (ADR 0079) on bench/json's orders: the same JSON as
 # orders.fc, made by encoding `OrderOut`s, decoded REPEAT times as
 # `Order`s of which only `items[].qty` is read. The compiler sees that
 # nothing reads the other fields and checks them without building them;

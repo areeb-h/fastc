@@ -1,4 +1,4 @@
-# Server actions as library code (ADR 0068 section 6): std.action refuses
+# Server actions as library code (ADR 0076 section 6): std.action refuses
 # forms from other sites and checks a token bound to the session; the
 # handler reads typed input, writes in one std.sqlite `transaction`,
 # `claim`s its once-only key there, and answers 303.

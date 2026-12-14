@@ -1,4 +1,4 @@
-/* The freestanding C library of fastc's browser build (ADR 0068, section 4).
+/* The freestanding C library of fastc's browser build (ADR 0076, section 4).
  *
  * A browser-local view is the same C the native build compiles, linked for
  * wasm32 against this file instead of a system libc. The host gives each

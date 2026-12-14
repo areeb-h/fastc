@@ -1,9 +1,9 @@
-# ADR 0071: Decoded fields nothing reads are checked, not built
+# ADR 0079: Decoded fields nothing reads are checked, not built
 
 - **Status:** Accepted and implemented 2026-12-14.
 - **Date:** 2026-12-14
 - **Builds on:** ADR 0056 (std.json conversions the compiler writes),
-  ADR 0069 (direct decoding), ADR 0070 (strings written in place).
+  ADR 0077 (direct decoding), ADR 0078 (strings written in place).
 
 ## Context
 
@@ -41,7 +41,7 @@ exactly as before.
 
 2. **Unread fields are checked, not built.** When some field of a decoded
    record is unread and its type has an obvious empty value (int, float,
-   bool, str, optional or array), the direct decoder (ADR 0069) calls
+   bool, str, optional or array), the direct decoder (ADR 0077) calls
    `read_skip` for that field instead of `read_value` and stores the empty
    value. `read_skip` is a compiler builtin written per type, like
    `read_value`:

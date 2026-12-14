@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Differential fuzzing of std.json `decode` (ADR 0069).
+"""Differential fuzzing of std.json `decode` (ADR 0077).
 
 Generates random JSON for the types in `json_decode.fc` (valid documents
 and mutations of them: flipped, dropped and inserted characters, edge

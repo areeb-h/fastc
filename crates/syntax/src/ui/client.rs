@@ -162,7 +162,7 @@ if(W&&document.querySelector("["+CL+"]"))load().catch(e=>console.error(e));
 })();
 "##;
 
-/// The entry of a file's browser build (ADR 0068): a `main` that reads a
+/// The entry of a file's browser build (ADR 0076): a `main` that reads a
 /// client view's name and local request from standard input, renders the
 /// view from them and prints its markup. None when no view is a client
 /// view. Parameters come back exactly as the view's root wrote them.
