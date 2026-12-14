@@ -21,9 +21,19 @@ mkdir -p native public .fastc
 "$fastc" build probe.fc -o native/probe
 test "$(native/probe)" = "Fastc native execution"
 cp ../index.html public/index.html
-# Machine-readable entry points for AI agents and crawlers.
-cp ../../llms.txt public/llms.txt
-cp ../robots.txt ../sitemap.xml public/
+# Machine-readable entry points for AI agents and crawlers. The
+# release-pinned files come from website/agent-resources.sh.
+cp "$root/llms.txt" public/llms.txt
+cp ../agent-guide.md ../capabilities.json ../llms-full.txt ../robots.txt ../sitemap.xml public/
+python3 -m json.tool public/capabilities.json >/dev/null
+for resource in llms.txt agent-guide.md capabilities.json llms-full.txt robots.txt sitemap.xml; do
+ test -s "public/$resource"
+done
+grep -q 'v0.1.0-preview.1' public/agent-guide.md
+# Every local resource llms.txt names must be published.
+for resource in $(grep -oE 'fastc-native-lab\.vercel\.app/[A-Za-z0-9._-]+\.(txt|md|json)' public/llms.txt | sed 's#.*/##' | sort -u); do
+ test -s "public/$resource"
+done
 
 # Styles: views -> class inventory -> Tailwind; ordinary CSS stays separate.
 "$fastc" ui classes views.fc -o .fastc/classes.txt

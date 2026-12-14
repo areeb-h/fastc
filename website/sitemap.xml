@@ -2,5 +2,8 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://fastc-native-lab.vercel.app/</loc></url>
   <url><loc>https://fastc-native-lab.vercel.app/llms.txt</loc></url>
+  <url><loc>https://fastc-native-lab.vercel.app/llms-full.txt</loc></url>
+  <url><loc>https://fastc-native-lab.vercel.app/agent-guide.md</loc></url>
+  <url><loc>https://fastc-native-lab.vercel.app/capabilities.json</loc></url>
   <url><loc>https://fastc-native-lab.vercel.app/api/app</loc></url>
 </urlset>

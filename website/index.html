@@ -14,6 +14,8 @@
 <meta property="og:description" content="Readable like a script, compiled to native code, and built so coding agents can learn it from the compiler.">
 <title>Fastc — Less overhead. More possibilities.</title>
 <link rel="alternate" type="text/plain" href="/llms.txt" title="Fastc for AI agents (llms.txt)">
+<link rel="alternate" type="text/plain" href="/llms-full.txt" title="Fastc full AI context">
+<link rel="alternate" type="application/json" href="/capabilities.json" title="Fastc capabilities">
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Fastc","applicationCategory":"DeveloperApplication","description":"An experimental, statically typed programming language that compiles through C to native executables, with a compiler that documents itself for AI agents.","softwareVersion":"0.1.0-preview.1","operatingSystem":"Linux x86-64","downloadUrl":"https://github.com/areeb-h/fastc/releases/download/v0.1.0-preview.1/fastc-linux-x86_64.tar.gz","codeRepository":"https://github.com/areeb-h/fastc","softwareHelp":"https://raw.githubusercontent.com/areeb-h/fastc/v0.1.0-preview.1/docs/agent-quickstart.md","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a0b0a'/%3E%3Ctext x='7' y='23' font-family='system-ui,sans-serif' font-weight='800' font-size='20' fill='%23eef1ea'%3Ef%3C/text%3E%3Ccircle cx='22' cy='21' r='3' fill='%23c9f77a'/%3E%3C/svg%3E">
 <style>
@@ -193,6 +195,12 @@ section{padding:136px 0 0}
 .prompt-card div{flex:1;min-width:0}
 .prompt-card strong{display:block;font:500 11px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);margin-bottom:6px}
 .prompt-card q{display:block;quotes:none;font-size:14px;line-height:1.5;color:var(--ink)}
+.ai-res{position:relative;display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:48px}
+.ai-res a{display:flex;flex-direction:column;gap:6px;padding:18px;border:1px solid var(--line);border-radius:12px;background:#0a0b0acc;text-decoration:none;transition:border-color .2s,background .2s}
+.ai-res a:hover{border-color:var(--accent-line);background:#0a0b0a}
+.ai-res span{font:12px var(--mono);color:var(--accent)}
+.ai-res b{font-size:15px;color:var(--ink)}
+.ai-res small{font-size:13px;line-height:1.5;color:var(--muted)}
 .agent-facts{position:relative;display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:48px;padding-top:36px;border-top:1px solid var(--line)}
 .agent-facts strong{display:block;font-size:30px;letter-spacing:-.045em;line-height:1.05;font-variant-numeric:tabular-nums}
 .agent-facts p{margin-top:8px;font-size:14px}
@@ -358,6 +366,7 @@ footer{margin-top:120px;border-top:1px solid var(--line)}
   .proof div:nth-child(3){border-left:0}
   .proof div:nth-child(n+3){border-top:1px solid var(--line)}
   .agent-band{padding:44px 32px}
+  .ai-res{grid-template-columns:1fr 1fr}
   .foot{grid-template-columns:1fr 1fr 1fr}
   .foot>div:first-child{grid-column:1/-1}
 }
@@ -377,6 +386,7 @@ footer{margin-top:120px;border-top:1px solid var(--line)}
   .chart-groups{grid-template-columns:1fr}
   .card{padding:22px 18px}
   .agent-band{padding:32px 18px;border-radius:20px}
+  .ai-res{grid-template-columns:1fr}
   .turn{grid-template-columns:1fr;gap:10px}
   .prompt-card{flex-direction:column;align-items:stretch}
   .cta{padding:56px 22px;margin-top:100px}
@@ -597,6 +607,13 @@ ADA</code></pre></div></div>
             <button class="copy" type="button" data-copy="#agent-prompt"><svg width="13" height="13"><use href="#i-copy"/></svg>Copy</button>
           </div>
         </div>
+      </div>
+
+      <div class="ai-res">
+        <a href="/llms.txt"><span>llms.txt</span><b>Start here</b><small>Compact index for coding agents: install, workflow, first program, common mistakes.</small></a>
+        <a href="/llms-full.txt"><span>llms-full.txt</span><b>Full context</b><small>The complete release reference, capabilities and standard library in one file.</small></a>
+        <a href="/agent-guide.md"><span>agent-guide.md</span><b>Agent guide</b><small>Exactly what <code>fastc agent</code> prints for v0.1.0-preview.1.</small></a>
+        <a href="/capabilities.json"><span>capabilities.json</span><b>Capabilities</b><small>Every command with its supported or experimental status.</small></a>
       </div>
 
       <div class="agent-facts">
@@ -895,6 +912,7 @@ fastc --help</code></pre></div>
       <li><a href="/api/app">Showcase</a></li>
       <li><a href="#agents">For agents</a></li>
       <li><a href="/llms.txt">llms.txt</a></li>
+      <li><a href="/llms-full.txt">llms-full.txt</a></li>
       <li><a href="#performance">Benchmarks</a></li>
     </ul></div>
     <div><h4>Project</h4><ul>

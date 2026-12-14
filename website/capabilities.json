@@ -1,0 +1,262 @@
+{
+  "schema": "fastc.capabilities.v1",
+  "commands": {
+    "check": {
+      "args": [
+        "file (optional: the project's main.fc)",
+        "--json or --json-v1 (optional)"
+      ],
+      "status": "supported"
+    },
+    "test": {
+      "args": [
+        "file or folder (optional, repeatable)",
+        "--filter text (optional)",
+        "--release (optional)",
+        "--timeout seconds (optional)",
+        "--json (optional)"
+      ],
+      "status": "experimental",
+      "scope": "test blocks of the files named, or of every .fc file under the folder"
+    },
+    "fmt": {
+      "args": [
+        "file (repeatable)",
+        "--check or --stdout (optional)"
+      ],
+      "status": "supported"
+    },
+    "run": {
+      "args": [
+        "file (optional: the project's main.fc)",
+        "--debug (optional)",
+        "program arguments (optional)"
+      ],
+      "status": "supported"
+    },
+    "build": {
+      "args": [
+        "file",
+        "-o",
+        "output",
+        "--log level (experimental: leaves std.log calls below the level out, after checking them)"
+      ],
+      "status": "supported"
+    },
+    "agent": {
+      "args": [],
+      "status": "supported"
+    },
+    "doctor": {
+      "args": [],
+      "status": "supported"
+    },
+    "check-modules": {
+      "args": [
+        "root",
+        "entry"
+      ],
+      "status": "experimental"
+    },
+    "examples": {
+      "args": [
+        "name (optional)"
+      ],
+      "status": "supported"
+    },
+    "symbols": {
+      "args": [
+        "file",
+        "--json",
+        "--locals (optional)"
+      ],
+      "status": "experimental",
+      "scope": "checked standalone files"
+    },
+    "docs": {
+      "args": [
+        "receiver",
+        "--json",
+        "--signatures (optional)"
+      ],
+      "status": "experimental",
+      "scope": "builtin method names and partial checker-backed signatures; `--openapi [version] file` and `--logs [--check-index] file` (ADR 0063) from checking a program, without running it"
+    },
+    "new": {
+      "args": [
+        "name"
+      ],
+      "status": "experimental"
+    },
+    "add": {
+      "args": [
+        "name",
+        "--git url [--rev commit] | --path dir"
+      ],
+      "status": "experimental"
+    },
+    "sync": {
+      "args": [],
+      "status": "experimental"
+    },
+    "verify": {
+      "args": [],
+      "status": "experimental"
+    },
+    "run-modules": {
+      "args": [
+        "root",
+        "entry",
+        "--debug (optional)",
+        "-- program arguments (optional)"
+      ],
+      "status": "experimental"
+    },
+    "explain-modules": {
+      "args": [
+        "root",
+        "entry"
+      ],
+      "status": "experimental"
+    },
+    "build-modules": {
+      "args": [
+        "root",
+        "entry",
+        "-o",
+        "output",
+        "--debug (optional)"
+      ],
+      "status": "experimental"
+    },
+    "explain-c": {
+      "args": [
+        "file"
+      ],
+      "status": "experimental",
+      "scope": "the generated C, which no compatibility promise covers (ADR 0065)"
+    },
+    "explain": {
+      "args": [
+        "resources | layout",
+        "file",
+        "Type (optional, layout)",
+        "--json | --facts (optional; --facts for resources)"
+      ],
+      "status": "experimental",
+      "scope": "ownership facts and the retains, releases, copies, moves, loops without a snapshot, fused or kept pipelines and arrays reused in place of the generated C, with reasons; JSON schema fastc.resources.v1 (ADR 0067 O1, O2, O3, RI1, O4); `layout`: each record's field offsets, sizes and padding, JSON schema fastc.layout.v1 (ADR 0069)"
+    },
+    "export-classifier": {
+      "args": [
+        "file",
+        "name"
+      ],
+      "status": "experimental"
+    },
+    "check-buffer": {
+      "args": [
+        "file"
+      ],
+      "status": "experimental",
+      "scope": "source on stdin, checked as `file`; json-v1 results"
+    },
+    "lsp": {
+      "args": [],
+      "status": "experimental"
+    },
+    "capabilities": {
+      "args": [
+        "--json"
+      ],
+      "status": "experimental"
+    },
+    "version": {
+      "args": [],
+      "status": "experimental"
+    }
+  },
+  "features": {
+    "positional_records": "experimental",
+    "named_records": "supported",
+    "collection_pipelines": "supported",
+    "function_values": "experimental",
+    "failing_function_values": "experimental",
+    "generic_functions": "experimental",
+    "generic_types": "experimental",
+    "interfaces": "experimental",
+    "shared_function_names": "experimental",
+    "error_set_parameters": "experimental",
+    "routes": "experimental",
+    "views": "experimental",
+    "guards": "experimental",
+    "field_rules": "experimental",
+    "sealed_and_opaque": "experimental",
+    "without_constraints": "experimental",
+    "literal_types": "experimental",
+    "borrow_parameters": "experimental",
+    "regions": "experimental",
+    "owned_blocks": "experimental",
+    "record_layouts": "experimental",
+    "byte_order": "experimental",
+    "std_builtin_declarations": "experimental",
+    "static_api_model": "experimental",
+    "checked_logging": "experimental",
+    "array_slices": "experimental",
+    "string_views": "experimental",
+    "local_modules": "experimental",
+    "c_interop": "in_progress",
+    "packages": "experimental",
+    "tests_and_assert": "experimental",
+    "defaults_and_named_arguments": "experimental",
+    "record_with": "experimental",
+    "positional_patterns": "experimental",
+    "methods_from_type_module": "experimental",
+    "package_registry": "not_available",
+    "stable_concurrency_api": "not_available",
+    "explicit_typed_fail": "supported",
+    "named_record_argument_shorthand": "supported",
+    "sc1_syntax_migration": "in_progress"
+  },
+  "std_modules": {
+    "auth": "experimental",
+    "crypto": "experimental",
+    "http": "experimental",
+    "json": "experimental",
+    "log": "experimental",
+    "memory": "experimental",
+    "net": "experimental",
+    "secret": "experimental",
+    "sqlite": "experimental"
+  },
+  "diagnostics": {
+    "format": "json-v1",
+    "exit_codes": {
+      "ok": 0,
+      "source_error": 1,
+      "invocation_error": 2,
+      "io_error": 3
+    }
+  },
+  "formats": {
+    "openapi": { "version": "3.1.0", "versions": ["3.1.0"], "schema_dialect": "https://json-schema.org/draft/2020-12/schema", "files": ["crates/check/src/openapi.rs"] },
+    "json": { "version": "RFC 8259", "files": ["std/json.fc", "crates/check/src/derive.rs"] },
+    "http": { "version": "HTTP/1.1, RFC 9110 and RFC 9112", "files": ["std/http.fc", "std/http.c"] },
+    "problem_details": { "version": "RFC 9457", "files": ["std/http.fc"] },
+    "cookies": { "version": "RFC 6265", "files": ["std/http.fc"] },
+    "password_hashes": { "version": "PHC string, argon2id v=19", "files": ["std/auth.fc", "std/crypto.c"] },
+    "log": { "version": "fastc.log/1", "files": ["std/log.fc", "std/log.c", "crates/check/src/log.rs"] },
+    "log_catalog": { "version": "fastc.log-catalog/1", "files": ["crates/cli/src/docs_logs.rs"] }
+  },
+  "status_levels": {
+    "experimental": "Experimental (ADR 0065): implemented and tested; may change or be removed in any commit",
+    "supported": "Preview (ADR 0065): validated; changes only through an ADR revision with migration notes",
+    "stable": "Stable (ADR 0065): supported across releases; nothing is stable before the first release",
+    "in_progress": "partly implemented, not shipped as a whole",
+    "not_available": "proposed or specified, not implemented",
+    "source": "this file is the authority for each entry's level; docs/stability.md lists them"
+  },
+  "reference_command": [
+    "fastc",
+    "agent"
+  ]
+}

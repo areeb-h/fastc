@@ -97,6 +97,12 @@ fn main() {
 - Do not assume a package registry, async/await or stable concurrency APIs exist.
 - Experimental features may change between versions; prefer what `fastc capabilities --json` marks `supported`.
 
+## Machine-readable resources (generated from the v0.1.0-preview.1 binary)
+
+- [Full context](https://fastc-native-lab.vercel.app/llms-full.txt): the agent guide, capabilities and standard library reference in one file. Mirror: https://raw.githubusercontent.com/areeb-h/fastc/website/landing/website/llms-full.txt
+- [Agent guide](https://fastc-native-lab.vercel.app/agent-guide.md): install header plus exactly what `fastc agent` prints for this release. Mirror: https://raw.githubusercontent.com/areeb-h/fastc/website/landing/website/agent-guide.md
+- [Capabilities](https://fastc-native-lab.vercel.app/capabilities.json): `fastc capabilities --json` for this release. Mirror: https://raw.githubusercontent.com/areeb-h/fastc/website/landing/website/capabilities.json
+
 ## Docs (pinned to v0.1.0-preview.1)
 
 - [Agent quick reference](https://raw.githubusercontent.com/areeb-h/fastc/v0.1.0-preview.1/docs/agent-quickstart.md): the text `fastc agent` prints: workflow, syntax, routes, JSON, views, tests, boundaries.
