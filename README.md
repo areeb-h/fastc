@@ -50,6 +50,8 @@ FASTC_VERSION=v0.1.0-preview.1 sh install.sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
+The `export` line lasts for the current shell only. If `~/.local/bin` is not on your PATH, the installer prints the line to add to your shell profile (`~/.bashrc`, `~/.zshrc` or `~/.profile`) so new shells find `fastc`.
+
 [Compiler contributor instructions](docs/implementation-history.md).
 
 Create `main.fc`:

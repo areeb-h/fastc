@@ -25,6 +25,7 @@ Initial consolidated record; not an exhaustive historical changelog.
 - Specialized single native integer print (29bebe2). Rounding executable stripped size measured 22736 -> 14544 bytes; C 14472. CPU/RSS follow-up pending.
 - Recorded resource scorecard and baseline golden failure (8b312d2).
 - Updated obsolete record diagnostics and added positive positional/named constructor fixture (06deb30, 0380490); focused validation pending.
+- The installer now says when its folder is not on PATH and prints the exact lines to add it, for this shell and for new ones.
 - Diagnostics from a zero-knowledge agent trial: `catch e => { … }` now says a handler is one expression (was a map-literal `:` error); a `catch` handler that is a `match` giving no value says so (was "expected int, found nothing"); `continue`/`break`/`return`/`fail` where a value is expected says it is a statement and points to `2 => { continue }` (ADR 0075). No language change. `fastc docs std.MODULE --json` exports gain an optional `doc` field from the std source comment, and `--signatures` is accepted for modules (was invocation_error). Golden: err_catch_block, err_block_arm_value.
 - Established provisional language contract, capability inventory and engineering assurance policy. Historical/API audit and full certification pending.
 
