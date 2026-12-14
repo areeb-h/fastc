@@ -229,6 +229,15 @@ the program started, of which about 20 ms is starting the process. Under
 case for a release and a debug build, along with a file read while the
 program waits on stdin.
 
+**Size**: the output code costs file size. Hello World built by the
+published v0.2.2 compiler is 22,568 bytes, against 17,520 from v0.2.1
+(release footprint reports, runs 49351494428 and 49285459961; GCC 13.3).
+Machine code grows by about 2.4 KB and the imports by 12 functions
+(`isatty`, `fstat`, `poll`, `setitimer`, `sigaction` and others); the
+code no longer fits one 4 KiB page, which accounts for the rest. The
+64 KiB buffer is uninitialized data, so it adds nothing to the file and
+only the pages written are resident (peak RSS above).
+
 ## Alternatives measured or rejected
 
 - **Line buffering everywhere** (the first decision): one `write` a line,

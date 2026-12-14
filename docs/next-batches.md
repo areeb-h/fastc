@@ -21,6 +21,7 @@ parser's output changes its Fastc port in `compiler/` in the same batch
 | 0.3 | Done 2026-12-14. The installer PATH note (done in README and `llms.txt`) on the website's three install copies. | Same sentence on the site |
 | 0.4 | Owner: switch Vercel production to `main`; delete the merged branches. | Only `main` on the remote |
 | 0.5 | Done 2026-12-14: v0.2.1 published (fd9b770, run 49285459961), docs and site pinned (4f25061). GCC release builds corrupted an error passed up with `?` (a `std.http` server crashed on its first 422). Generated structs now declare their padding (ADR 0080 amendment). | v0.2.1 published; README, `llms.txt`, installer example and site pinned to it, with its `footprint.json` figures |
+| 0.5b | Done 2026-12-14: v0.2.2 published (6d7ebf2, run 49351494428): the empty form number crash, `break` inside a `match` leaving only the `match`, output written by destination (ADR 0081; Hello World 22,568 bytes, was 17,520). Site has a versions page. | v0.2.2 published; README, `llms.txt`, installer example, agent resources and site pinned to it, with its `footprint.json` figures |
 | 0.6 | Release-only faults: the test runner builds in debug mode, and only one program (`union_padding`) is built in release mode under GCC with AddressSanitizer. Run every golden program that way in CI, and say in the guide that `fastc test --release` exists. | CI stage; guide line |
 
 ## B1. Diagnostics and quick fixes (no language change)
@@ -99,7 +100,7 @@ while it computes. 2.2: `number` in std/json.fc read a byte before checking one
 was there; it now takes any text. Each form field type was fed empty,
 sign-only, spaced, hex, NaN, overlong and non-ASCII values: no panic, each
 a typed error naming the field (`form_empty_fields` golden, which exits
-101 on the old decoder). Needs a v0.2.2 patch release: any client can stop
+101 on the old decoder). Fixed in v0.2.2 (published 2026-12-14): any client could stop
 a v0.2.0 or v0.2.1 server that reads a form with a number field.
 
 ## B3. Editor and install

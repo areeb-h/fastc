@@ -63,7 +63,7 @@
   <nav class="vindex" aria-label="Versions">
     <a href="#v0-2-2">
       <span class="vnum">0.2.2</span>
-      <span class="pill next">Next · not released yet</span>
+      <span class="pill latest">Latest</span>
       <span class="vsum">Three bug fixes, 2.7× faster output, <code>eprint</code></span>
     </a>
     <a href="#v0-2-1">
@@ -82,9 +82,13 @@
   <section class="release" id="v0-2-2" aria-labelledby="v0-2-2-title">
     <div class="release-meta">
       <h2 id="v0-2-2-title">0.2.2</h2>
-      <span class="pill next">Next · not released yet</span>
-      <p>Being tested now. Until it ships, <a href="#v0-2-1">0.2.1</a> is the version to download; to try these changes today, build the compiler from <a href="https://github.com/areeb-h/fastc">the main branch ↗</a>.</p>
-      <p class="upgrade"><b>Upgrading:</b> no changes to your code. Every program that builds with 0.2.1 builds with 0.2.2.</p>
+      <span class="pill latest">Latest</span>
+      <p>Released December 14, 2026.</p>
+      <div class="meta-actions">
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.2/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
+        <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.2">Release notes</a>
+      </div>
+      <p class="upgrade"><b>Upgrading:</b> no changes to your code. Every program that builds with 0.2.1 builds with 0.2.2. A <code>break</code> inside a <code>match</code> now stops its loop, as written.</p>
     </div>
     <div class="changes">
 
@@ -154,7 +158,7 @@ stop: three</code></pre></div>
           <div><strong>0.068<small>s</small></strong><p>2 million lines to a pipe <span>(was 0.184 s)</span></p></div>
           <div><strong>0</strong><p>memory allocations per line <span>(was 1 per formatted line)</span></p></div>
         </div>
-        <p class="note">Median of 30 runs, GCC 13.3, Linux x86-64. Faster than C’s <code>printf</code>, Rust’s <code>BufWriter</code> and Go’s <code>bufio</code> in the same test. Need every line written at once, whatever happens? Run with <code>FASTC_STDOUT=line</code>. <a href="https://github.com/areeb-h/fastc/blob/main/docs/adr/0081-program-output.md">Full measurements ↗</a></p>
+        <p class="note">Median of 30 runs, GCC 13.3, Linux x86-64. Faster than C’s <code>printf</code>, Rust’s <code>BufWriter</code> and Go’s <code>bufio</code> in the same test. The cost is size: Hello World grows from 17,520 to 22,568 bytes (the output code; the 64 KiB buffer takes no space in the file). Need every line written at once, whatever happens? Run with <code>FASTC_STDOUT=line</code>. <a href="https://github.com/areeb-h/fastc/blob/main/docs/adr/0081-program-output.md">Full measurements ↗</a></p>
       </article>
 
       <article class="change">
@@ -214,7 +218,7 @@ total: 42</code></pre></div>
   <section class="release" id="v0-2-1" aria-labelledby="v0-2-1-title">
     <div class="release-meta">
       <h2 id="v0-2-1-title">0.2.1</h2>
-      <span class="pill latest">Latest</span>
+      <span class="pill">Previous</span>
       <p>Released December 14, 2026.</p>
       <div class="meta-actions">
         <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.1/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>

@@ -211,6 +211,7 @@
     "mut_parameters": "experimental",
     "match_block_values": "experimental",
     "array_truncate": "experimental",
+    "stderr_print": "experimental",
     "regions": "experimental",
     "owned_blocks": "experimental",
     "record_layouts": "experimental",

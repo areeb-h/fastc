@@ -31,7 +31,8 @@
   output is also faster: 2,000,000 lines to a file take 0.045 s (0.122 s
   in v0.2.1) and to a pipe 0.068 s (0.184 s), with no allocation per
   line (v0.2.1: one per interpolated line) and 549 syscalls instead of
-  8,045.
+  8,045. The cost is size: Hello World is 22,568 bytes (17,520 in
+  v0.2.1).
 
 ### Added
 
