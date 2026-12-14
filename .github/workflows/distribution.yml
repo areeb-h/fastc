@@ -12,6 +12,12 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+      - name: Prepare native toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup override set stable
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang libsqlite3-dev
       - run: cargo build --release --locked -p fastc --no-default-features
       - run: |
           mkdir -p dist
@@ -21,6 +27,13 @@ jobs:
           cd dist
           sha256sum fastc-linux-x86_64.tar.gz > fastc-linux-x86_64.tar.gz.sha256
       - run: python3 scripts/release-footprint.py > dist/footprint.json
+      - run: cat dist/footprint.json
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: distribution-diagnostics
+          path: dist/
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: fastc-linux-x86_64
