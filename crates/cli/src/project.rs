@@ -40,6 +40,20 @@ pub(super) struct Dependency {
 pub(super) struct Manifest {
     pub dependencies: Vec<Dependency>,
     pub log: LogTable,
+    pub databases: Vec<DatabaseTable>,
+}
+
+/// `[database.NAME]` (ADR 0083 section 2), or `[database]` for `main`.
+#[derive(Debug, PartialEq)]
+pub(super) struct DatabaseTable {
+    pub name: String,
+    pub engine: String,
+    /// The folder of migration files, relative to the project.
+    pub migrations: Option<String>,
+    /// `sqlite_minimum = "3.37"`: the oldest library `open` accepts.
+    pub sqlite_minimum: Option<i32>,
+    pub exclusive: bool,
+    pub line: usize,
 }
 
 /// `[log]` (ADR 0063, "Slice 4 as implemented"): std.log's defaults for
@@ -91,6 +105,7 @@ fn strings<'a>(section: &'a Section, file: &str, keys: &[&str]) -> Result<Vec<Op
 pub(super) fn read_manifest(text: &str, file: &str) -> Result<Manifest, String> {
     let mut dependencies = Vec::new();
     let mut log = LogTable::default();
+    let mut databases: Vec<DatabaseTable> = Vec::new();
     let mut named = false;
     for section in parse(text, file)? {
         match (section.name.as_str(), section.many) {
@@ -109,13 +124,61 @@ pub(super) fn read_manifest(text: &str, file: &str) -> Result<Manifest, String> 
                 }
             }
             ("log", false) => log = read_log(&section, file)?,
-            (other, _) => return Err(format!("{file}:{}: fastc.toml has [package], [dependencies] and [log], not [{other}]", section.line)),
+            ("database", false) => databases.push(read_database("main", &section, file)?),
+            (name, false) if name.starts_with("database.") => databases.push(read_database(&name["database.".len()..], &section, file)?),
+            (other, _) => return Err(format!("{file}:{}: fastc.toml has [package], [dependencies], [log] and [database.NAME], not [{other}]", section.line)),
         }
     }
     if !named {
         return Err(format!("{file}: missing [package] with `name = \"…\"`"));
     }
-    Ok(Manifest { dependencies, log })
+    for (i, d) in databases.iter().enumerate() {
+        if databases[..i].iter().any(|e| e.name == d.name) {
+            return Err(format!("{file}:{}: database `{}` is named twice: [database] is [database.main]", d.line, d.name));
+        }
+    }
+    Ok(Manifest { dependencies, log, databases })
+}
+
+const DATABASE_KEYS: [&str; 5] = ["engine", "migrations", "sqlite_minimum", "exclusive", "schema_policy"];
+
+fn read_database(name: &str, section: &Section, file: &str) -> Result<DatabaseTable, String> {
+    let mut t = DatabaseTable { name: name.to_string(), engine: "sqlite".into(), migrations: None, sqlite_minimum: None, exclusive: false, line: section.line };
+    for e in &section.entries {
+        let at = |message: String| format!("{file}:{}: {message}", e.line);
+        match (e.key.as_str(), &e.value) {
+            ("engine", Value::Str(s)) if s == "sqlite" => {}
+            ("engine", Value::Str(s)) if s == "postgres" => return Err(at("PostgreSQL databases arrive with ADR 0084; `engine` is \"sqlite\" for now".into())),
+            ("engine", _) => return Err(at("`engine` is \"sqlite\"".into())),
+            ("migrations", Value::Str(s)) => t.migrations = Some(relative_dir(s).map_err(|m| at(m.into()))?),
+            ("sqlite_minimum", Value::Str(s)) => {
+                let n = fastc_data::shape::version_number(s).filter(|n| *n >= 3_000_000)
+                    .ok_or_else(|| at(format!("`sqlite_minimum` is a SQLite version, like \"3.37\", not \"{s}\"")))?;
+                let compiler = fastc_data::sqlite_schema::version();
+                if n > compiler.1 {
+                    return Err(at(format!("`sqlite_minimum` is newer than the compiler's SQLite, {}, which checks the SQL", compiler.0)));
+                }
+                t.sqlite_minimum = Some(n);
+            }
+            ("exclusive", Value::Bool(b)) => t.exclusive = *b,
+            ("exclusive", _) => return Err(at("`exclusive` is true or false".into())),
+            ("schema_policy", Value::Str(s)) if s == "exact" => {}
+            ("schema_policy", _) => return Err(at("`schema_policy` is \"exact\"; \"compatible\" arrives with ADR 0088".into())),
+            (k, _) if DATABASE_KEYS.contains(&k) => return Err(at(format!("`{k}` is a string"))),
+            (k, _) => return Err(at(format!("`{k}` isn't a setting of [database.{name}]; the settings are {}",
+                DATABASE_KEYS.iter().map(|k| format!("`{k}`")).collect::<Vec<_>>().join(", ")))),
+        }
+    }
+    Ok(t)
+}
+
+/// A folder inside the project, written with `/`.
+fn relative_dir(s: &str) -> Result<String, &'static str> {
+    let p = Path::new(s);
+    if s.is_empty() || p.is_absolute() || p.components().any(|c| !matches!(c, Component::Normal(_) | Component::CurDir)) {
+        return Err("`migrations` is a folder inside the project, like \"migrations/main\"");
+    }
+    Ok(s.trim_end_matches('/').to_string())
 }
 
 const LOG_KEYS: [&str; 6] = ["level", "format", "max_event", "max_field", "buffer", "remove_below"];

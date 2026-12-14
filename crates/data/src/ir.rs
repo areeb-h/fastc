@@ -79,7 +79,7 @@ pub struct ResultColumn {
     pub name: String,
     /// The field it decodes into (`None` for a one-column scalar result).
     pub field: Option<String>,
-    pub target: DataType,
+    pub target: Option<DataType>,
     pub level: Level,
     pub not_null: Level,
 }
@@ -99,15 +99,47 @@ pub struct Statement {
     pub number: u32,
     /// The final SQL, with the engine's parameters in its slots.
     pub text: String,
-    /// The engine version the text needs, when it uses a feature newer
-    /// than the database's minimum (ADR 0083 section 7).
-    pub needs: Option<String>,
+    /// Features the text uses that some supported engine version lacks,
+    /// with the version each needs (ADR 0083 section 7):
+    /// `("RETURNING", "3.35.0")`. The newest raises the database's minimum.
+    pub features: Vec<(String, String)>,
+    /// How far the statement was checked: against the schema, or without
+    /// one and up to the first name that couldn't be resolved.
+    pub checked: String,
     pub parameters: Vec<Parameter>,
     pub result: Vec<ResultColumn>,
-    pub cardinality: Cardinality,
+    /// How it is run, when it is written straight into a run call.
+    pub cardinality: Option<Cardinality>,
     pub effect: Effect,
     pub transaction: Option<TransactionKind>,
     pub ownership: Ownership,
     pub contract: Contract,
     pub site: Site,
 }
+
+/// What a program needs at run time about one database (ADR 0083
+/// sections 2, 7 and 12): the compiler writes it into the program, and
+/// `open`, `migrate` and `require_schema` read it.
+#[derive(Clone, Debug, Default)]
+pub struct DatabaseFacts {
+    pub name: String,
+    /// The oldest library `open` accepts, as SQLite numbers it: the
+    /// newest feature the migrations and the program's statements use.
+    pub minimum: i32,
+    /// Why: the feature and where it is, `None` for std.sqlite's own.
+    pub minimum_reason: Option<(String, String)>,
+    pub exclusive: bool,
+    pub migrations: Vec<MigrationFacts>,
+    /// One `table<TAB>line` per line, and the query that reads it.
+    pub fingerprint: String,
+    pub fingerprint_sql: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct MigrationFacts {
+    pub version: i64,
+    pub name: String,
+    pub sha256: String,
+    pub text: String,
+}
+

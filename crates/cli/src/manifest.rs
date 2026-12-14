@@ -1,13 +1,15 @@
 //! `fastc.toml` and `fastc.lock` (ADR 0051): the subset of TOML they use,
-//! parsed here. Tables, strings, whole numbers, one-line lists of strings
-//! and one-line tables of strings; anything else is an error naming its
-//! line.
+//! parsed here. Tables, strings, whole numbers, `true` and `false`,
+//! one-line lists of strings and one-line tables of strings; anything
+//! else is an error naming its line. The only dotted table names are
+//! `[database.NAME]` (ADR 0083 section 2).
 
 #[derive(Debug, PartialEq)]
 pub(super) enum Value {
     Str(String),
     /// Digits, with `_` between them allowed: `65_536`.
     Int(u64),
+    Bool(bool),
     List(Vec<String>),
     Table(Vec<(String, String)>),
 }
@@ -41,7 +43,14 @@ pub(super) fn parse(text: &str, file: &str) -> Result<Vec<Section>, String> {
             continue;
         }
         if let Some(name) = rest.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
-            sections.push(Section { name: bare_key(name.trim()).map_err(&at)?, many: false, entries: Vec::new(), line });
+            let name = match name.trim().split_once('.') {
+                Some(("database", db)) => format!("database.{}", database_name(db.trim()).map_err(&at)?),
+                _ => bare_key(name.trim()).map_err(&at)?,
+            };
+            if sections.iter().any(|s| s.name == name && !s.many) {
+                return Err(at(&format!("[{name}] is written twice")));
+            }
+            sections.push(Section { name, many: false, entries: Vec::new(), line });
             continue;
         }
         let (key, value) = rest.split_once('=').ok_or_else(|| at("expected `key = value` or a `[table]`"))?;
@@ -80,7 +89,23 @@ fn bare_key(key: &str) -> Result<String, &'static str> {
     }
 }
 
+/// A database's name: it is also written in source (`sql ledger { }`),
+/// so it is a Fastc name, without `-` (docs/native-data/db0.md section 2).
+fn database_name(name: &str) -> Result<String, &'static str> {
+    let mut b = name.bytes();
+    if b.next().is_some_and(|c| c.is_ascii_alphabetic()) && b.all(|c| c.is_ascii_alphanumeric() || c == b'_') {
+        Ok(name.to_string())
+    } else {
+        Err("a database's name is letters, digits and `_`, starting with a letter: `[database.main]`")
+    }
+}
+
 fn parse_value(text: &str) -> Result<Value, String> {
+    match text {
+        "true" => return Ok(Value::Bool(true)),
+        "false" => return Ok(Value::Bool(false)),
+        _ => {}
+    }
     if let Some(inner) = text.strip_prefix('[').and_then(|t| t.strip_suffix(']')) {
         let mut items = Vec::new();
         for part in split_top(inner)? {

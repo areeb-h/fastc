@@ -1,4 +1,5 @@
-//! SHA-256 (FIPS 180-4), for package hashes (ADR 0051). The compiler uses
+//! SHA-256 (FIPS 180-4), for package hashes (ADR 0051) and migration
+//! checksums (ADR 0083 section 12). The compiler uses
 //! only Rust's std, so it carries its own; the tests are NIST's vectors.
 
 const K: [u32; 64] = [
@@ -12,7 +13,7 @@ const K: [u32; 64] = [
     0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ];
 
-pub(super) struct Sha256 {
+pub struct Sha256 {
     state: [u32; 8],
     block: [u8; 64],
     filled: usize,
@@ -20,7 +21,7 @@ pub(super) struct Sha256 {
 }
 
 impl Sha256 {
-    pub(super) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             state: [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19],
             block: [0; 64],
@@ -29,7 +30,7 @@ impl Sha256 {
         }
     }
 
-    pub(super) fn update(&mut self, mut data: &[u8]) {
+    pub fn update(&mut self, mut data: &[u8]) {
         self.length = self.length.wrapping_add(data.len() as u64);
         while !data.is_empty() {
             let take = (64 - self.filled).min(data.len());
@@ -44,7 +45,7 @@ impl Sha256 {
     }
 
     /// The digest as 64 lowercase hex digits.
-    pub(super) fn hex(mut self) -> String {
+    pub fn hex(mut self) -> String {
         let bits = self.length.wrapping_mul(8);
         self.update(&[0x80]);
         while self.filled != 56 {
@@ -118,4 +119,11 @@ mod tests {
         }
         assert_eq!(h.hex(), digest(&data));
     }
+}
+
+/// The SHA-256 of `bytes`, in lower-case hex.
+pub fn hex(bytes: &[u8]) -> String {
+    let mut h = Sha256::new();
+    h.update(bytes);
+    h.hex()
 }

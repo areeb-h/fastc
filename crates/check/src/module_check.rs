@@ -85,7 +85,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
     let declarations: Vec<_> = graph.modules.iter().enumerate()
         .flat_map(|(m, source)| source.program.fns.iter().map(move |f| (m, f))).collect();
     let mut c = Checker {
-        files: &files, diagnostic_files: Vec::new(), current_module: 0, rows_for: false,
+        files: &files, diagnostic_files: Vec::new(), current_module: 0, rows_for: false, sql: Default::default(),
         sigs: Vec::new(), fn_names: declarations.iter().map(|(_, f)| f.name.clone()).collect(),
         grew: false, fn_index: HashMap::new(), modules: HashMap::new(),
         externs: Vec::new(), extern_index: HashMap::new(), handles: Vec::new(), links: Vec::new(), type_ids: HashMap::new(),
@@ -154,6 +154,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         m.path.as_os_str().as_encoded_bytes().iter().map(|b| format!("{b:02x}")).collect()).collect();
     for (module, m) in graph.modules.iter().enumerate() {
         c.collect_handles(&m.program, module);
+        c.database_default(module, &m.program.database);
     }
     // std.memory's `Block[T]` is a type of its own (ADR 0067 O6), known
     // before the signatures that name it are read.
@@ -310,7 +311,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
             Ok(result) => {
                 c.record_layouts();
                 let mut program = HProgram { fns: result, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links,
-                    shims: graph.modules.iter().filter_map(|m| fastc_syntax::std_library::std_shim(&m.path)).collect(), served, log_events: c.log_sites };
+                    shims: graph.modules.iter().filter_map(|m| fastc_syntax::std_library::std_shim(&m.path)).collect(), served, log_events: c.log_sites, databases: crate::sql_block::database_facts(&c.sql.statements), statements: c.sql.statements };
                 if let Err(refused) = defunc::run(&mut program) {
                     return Err(refused.into_iter().map(|r| ModuleDiagnostic {
                         module: r.site.module,

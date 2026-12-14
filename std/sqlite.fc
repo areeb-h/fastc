@@ -49,10 +49,23 @@ extern "sqlite3.h" link "sqlite3" {
     fn sqlite3_column_name(stmt: Stmt, col: c_int) -> cstr?
     fn fastc_sqlite_shape(stmt: Stmt, names: cstr) -> c_int
     fn fastc_sqlite_column_index(stmt: Stmt, name: cstr, guess: c_int) -> c_int
+    fn sqlite3_libversion_number() -> c_int
+    fn fastc_database_index(name: cstr) -> c_int
+    fn fastc_database_name(i: c_int) -> cstr
+    fn fastc_database_minimum(i: c_int) -> c_int
+    fn fastc_database_exclusive(i: c_int) -> c_int
+    fn fastc_database_migrations(i: c_int) -> c_int
+    fn fastc_database_migration_version(i: c_int, k: c_int) -> i64
+    fn fastc_database_migration_name(i: c_int, k: c_int) -> cstr
+    fn fastc_database_migration_sha256(i: c_int, k: c_int) -> cstr
+    fn fastc_database_migration_text(i: c_int, k: c_int) -> cstr
+    fn fastc_database_fingerprint(i: c_int) -> cstr
+    fn fastc_database_fingerprint_sql(i: c_int) -> cstr
 }
 
-# A connection, closed when dropped.
-export type Db(conn: Conn)
+# A connection, closed when dropped, to one of the program's databases
+# (ADR 0083 section 2): `database` is its place in fastc.toml.
+export type Db(conn: Conn, database: i32)
 
 # A statement written in the source with the values bound to it: a
 # `sql { … }` block (ADR 0083), whose `$x` values are evaluated once, when
@@ -61,7 +74,9 @@ export type Db(conn: Conn)
 # at run time becomes one only through `trusted`, which says why, and a
 # search finds every use. `refused` names a value that can't be bound
 # (a `u64` above the largest INTEGER, or NaN): running fails with `Range`.
-export type Sql(text: str, params: [Value] = [], refused: str = "") sealed opaque literal
+# A block's `database` is the one it was checked against, so running it on
+# a handle opened as another fails with `WrongDatabase`; -1, any, for text.
+export type Sql(text: str, params: [Value] = [], refused: str = "", database: i32 = -1) sealed opaque literal
 
 # Text built at run time, trusted as SQL for the reason given: never
 # with a value from a request in it.
@@ -90,11 +105,14 @@ export type SqlError =
     | ReadOnly(message: str) | NotText(column: int)
     | Column(name: str, message: str) | NoRow | TooManyRows | Range(name: str, value: str)
     | CursorOpen(message: str)
+    | EngineVersion(found: str, needed: str)
+    | WrongDatabase(statement: str, handle: str)
+    | SchemaDrift(differences: [str])
     | Other(code: int, message: str)
 
 # What a `sql { … }` block is made of (ADR 0083 sections 4 to 6): the
 # compiler writes these calls, one per `$` value, in order.
-builtin fn sql_block(text: str, params: [Value], refused: str) -> Sql = Sql(text:, params:, refused:)
+builtin fn sql_block(text: str, params: [Value], refused: str, database: int) -> Sql = Sql(text:, params:, refused:, database: database.to(i32))
 builtin fn param_int(v: int) -> Value = Int(v:)
 builtin fn param_u64(v: u64) -> Value = Int(v: v.wrap(int))
 builtin fn param_float(v: float) -> Value = Float(v:)
@@ -134,15 +152,32 @@ fn error(conn: Conn, code: i32) -> SqlError {
 
 # Opens or creates a database file read-write; ":memory:" is a private
 # in-memory database. A lock held elsewhere is waited on for 5 seconds.
-export fn open(path: str) -> Db fails SqlError {
+# `database` names which of fastc.toml's databases it holds; it may be
+# left out when there is one (ADR 0083 section 2). A library older than
+# the database needs, for the newest feature its migrations and the
+# program's statements use (`fastc explain sql` says which), fails with
+# `EngineVersion`, before the file is touched.
+export builtin fn open(path: str, database: str = "") -> Db fails SqlError {
+    index = fastc_database_index(database)
+    if index < 0 {
+        fail CantOpen(message: "the program has no database `{database}`")
+    }
+    found = sqlite3_libversion_number()
+    needed = fastc_database_minimum(index)
+    if found < needed {
+        fail EngineVersion(found: version_text(found), needed: version_text(needed))
+    }
     (code, conn) = fastc_sqlite_open(path)
     c = conn catch fail Other(code: SQLITE_NOMEM.to(int), message: "out of memory")
     if code != SQLITE_OK {
         fail error(c, code)
     }
     sqlite3_busy_timeout(c, 5000)
-    Db(conn: c)
+    Db(conn: c, database: index)
 }
+
+# `3.45.1` for SQLite's number 3045001.
+fn version_text(n: i32) -> str = "{n // 1000000}.{n // 1000 % 1000}.{n % 1000}"
 
 # Runs SQL without parameters, which may hold several statements.
 export fn exec(db: Db, sql: Sql) fails SqlError {
@@ -173,6 +208,9 @@ fn prepare(db: Db, sql: Sql, given: [Value]) -> Stmt fails SqlError {
 # A block's statement with its own values bound, or `Range` for one it
 # couldn't bind.
 fn prepare_block(db: Db, sql: Sql) -> Stmt fails SqlError {
+    if sql.database >= 0 and sql.database != db.database {
+        fail WrongDatabase(statement: fastc_database_name(sql.database).to_str() catch "", handle: fastc_database_name(db.database).to_str() catch "")
+    }
     if sql.refused != "" {
         parts = sql.refused.split("\n")
         fail Range(name: parts[0], value: parts[1])
@@ -465,7 +503,7 @@ builtin fn row_bytes(s: Stmt, c: int, name: str) -> [byte] fails SqlError {
 
 # Runs one statement and gives how many rows it changed: a `sql { … }`
 # block, or a string literal with its `?` values.
-export fn run(db: Db, sql: Sql, params: [Value] = []) -> int fails SqlError {
+export builtin fn run(db: Db, sql: Sql, params: [Value] = []) -> int fails SqlError {
     s = prepare(db, sql, params)?
     code = sqlite3_step(s)
     if code != SQLITE_DONE and code != SQLITE_ROW {
@@ -548,4 +586,149 @@ export fn claim(db: Db, key: str) -> bool fails SqlError {
     }
     exec(db, "CREATE TABLE IF NOT EXISTS fastc_claims (key TEXT PRIMARY KEY, at INTEGER NOT NULL) WITHOUT ROWID")?
     run(db, "INSERT OR IGNORE INTO fastc_claims (key, at) VALUES (?, CAST(strftime('%s', 'now') AS INTEGER))", [Text(v: key)])? == 1
+}
+
+# One migration built into the program (ADR 0083 section 12).
+type Migration(version: int, name: str, sha256: str, text: str)
+
+# A migration a database records as applied.
+type Applied(version: int, name: str, sha256: str)
+
+# A line of a schema's fingerprint and the table it describes.
+type SchemaLine(owner: str, line: str)
+
+fn migration(i: i32, k: int) -> Migration {
+    at = k.to(i32)
+    Migration(
+        version: fastc_database_migration_version(i, at),
+        name: fastc_database_migration_name(i, at).to_str() catch "",
+        sha256: fastc_database_migration_sha256(i, at).to_str() catch "",
+        text: fastc_database_migration_text(i, at).to_str() catch "",
+    )
+}
+
+fn migrations(i: i32) -> [Migration] {
+    mut out: [Migration] = []
+    for k in 0..fastc_database_migrations(i).to(int) {
+        out.push(migration(i, k))
+    }
+    out
+}
+
+# The first 12 digits of a checksum, enough to tell two apart.
+fn short(sha256: str) -> str = sha256.bytes().take(12).to_str() catch sha256
+
+# `0002 (add_genres)`.
+fn label(version: int, name: str) -> str {
+    digits = "{version}"
+    "{"0".repeat(4 - digits.byte_count())}{digits} ({name})"
+}
+
+# The migrations `db` records, oldest first; none before the first.
+fn applied(db: Db) -> [Applied] fails SqlError {
+    found: int = one(db, "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'fastc_migrations'")?
+    if found == 0 {
+        return []
+    }
+    all(db, "SELECT version, name, sha256 FROM fastc_migrations ORDER BY version")?
+}
+
+# Where the database's history disagrees with the program's migrations:
+# one applied that the program doesn't have, or changed since it was;
+# and, when `pending` is true, one the program has that isn't applied.
+fn history(db: Db, built: [Migration], pending: bool) -> [str] fails SqlError {
+    done = applied(db)?
+    mut differences: [str] = []
+    for a in done {
+        same = built.filter(it.version == a.version)
+        if same.count() == 0 {
+            differences.push("migration {label(a.version, a.name)} is applied, but this program doesn't have it")
+        }
+        for m in same {
+            if m.sha256 != a.sha256 {
+                differences.push("migration {label(a.version, a.name)} changed after it was applied (applied {short(a.sha256)}, built {short(m.sha256)})")
+            }
+        }
+    }
+    if pending {
+        for m in built {
+            if not done.any(it.version == m.version) {
+                differences.push("migration {label(m.version, m.name)} isn't applied: run `db.migrate()` or `fastc db migrate`")
+            }
+        }
+    }
+    differences
+}
+
+# Applies the program's migrations that `db` lacks, in order (ADR 0083
+# section 12). Each runs in its own transaction under SQLite's exclusive
+# lock, so two processes never apply one twice, and is recorded in
+# `fastc_migrations` in the same transaction. History that disagrees with
+# the program's (a migration changed after it was applied, or one the
+# program doesn't have) fails with `SchemaDrift` and applies nothing.
+export fn migrate(db: Db) fails SqlError {
+    built = migrations(db.database)
+    if built.count() == 0 {
+        return
+    }
+    exec(db, "CREATE TABLE IF NOT EXISTS fastc_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, sha256 TEXT NOT NULL, applied_at INTEGER NOT NULL)")?
+    for m in built {
+        exec(db, "BEGIN EXCLUSIVE")?
+        # Dropped when this returns or fails: it rolls back what is still open.
+        (_, begun) = fastc_sqlite_begun(db.conn)
+        differences = history(db, built, false)?
+        if differences.count() > 0 {
+            fail SchemaDrift(differences:)
+        }
+        if not applied(db)?.any(it.version == m.version) {
+            exec(db, trusted(m.text, "a migration built into the program from its migrations folder"))?
+            run(db, "INSERT INTO fastc_migrations (version, name, sha256, applied_at) VALUES (?, ?, ?, CAST(strftime('%s', 'now') AS INTEGER))",
+                [Int(v: m.version), Text(v: m.name), Text(v: m.sha256)])?
+        }
+        exec(db, "COMMIT")?
+        _ = begun
+    }
+}
+
+# Changes nothing, and fails with `SchemaDrift` naming each difference
+# unless `db` is exactly what the program's migrations make (ADR 0083
+# section 12): every migration applied with the checksum it was built
+# with and none it lacks, and the live schema (tables, columns, indexes,
+# foreign keys) the one the compiler described, compared once no
+# migration is pending. Tables the migrations don't make are left alone,
+# unless fastc.toml says `exclusive = true`.
+export fn require_schema(db: Db) fails SqlError {
+    i = db.database
+    built = migrations(i)
+    mut differences = history(db, built, true)?
+    # A pending migration's changes are missing by definition: the schema
+    # is compared once the history is complete.
+    done = applied(db)?
+    if built.any(m => not done.any(it.version == m.version)) {
+        fail SchemaDrift(differences:)
+    }
+    mut expected: [SchemaLine] = []
+    for entry in (fastc_database_fingerprint(i).to_str() catch "").split("\n") {
+        if entry != "" {
+            parts = entry.split("\t")
+            expected.push(SchemaLine(owner: parts[0], line: parts[1]))
+        }
+    }
+    query = fastc_database_fingerprint_sql(i).to_str() catch ""
+    live: [SchemaLine] = if query == "" then [] else all(db, trusted(query, "the compiler's schema fingerprint query"))?
+    for e in expected {
+        table_missing = not live.any(it.owner == e.owner)
+        if not live.any(it.line == e.line) and (not table_missing or e.line.starts_with("table ")) {
+            differences.push("missing: {e.line}")
+        }
+    }
+    exclusive = fastc_database_exclusive(i) != 0
+    for l in live {
+        if not expected.any(it.line == l.line) and (exclusive or expected.any(it.owner == l.owner)) {
+            differences.push("not made by the migrations: {l.line}")
+        }
+    }
+    if differences.count() > 0 {
+        fail SchemaDrift(differences:)
+    }
 }

@@ -13,6 +13,17 @@ pub struct Program {
     /// `view Name(…) { … }` (docs/ui-design.md): kept for UI facts and
     /// browser code; the parser also lowers each into a function in `fns`.
     pub views: Vec<crate::ui::ast::ViewDecl>,
+    /// `database ledger`: the database this module's `sql` blocks use
+    /// when they don't name one (ADR 0083 section 2).
+    pub database: Option<DatabaseDecl>,
+}
+
+/// `database NAME` at the top level of a module.
+#[derive(Clone, Debug)]
+pub struct DatabaseDecl {
+    pub name: String,
+    pub name_span: Span,
+    pub span: Span,
 }
 
 /// `test "name" { … }` or `test "name" panics "text" { … }`.

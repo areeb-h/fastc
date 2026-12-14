@@ -250,7 +250,12 @@ impl Checker<'_> {
         }
         let ty = generic::subst(&self.call_ty(idx), &binding);
         self.check_viewer(idx, &binding, span);
-        self.check_row_type(idx, &binding, span);
+        let block = sources.iter().find(|e| matches!(e.kind, ExprKind::Sql { .. })).map(|e| e.span);
+        self.check_row_type(idx, &binding, span, block);
+        if self.is_known(idx, crate::builtins::Known::SqlOpen) {
+            let database = (0..sources.len()).find(|&k| slot_of[k] == 1).map(|k| sources[k]);
+            self.check_open_database(database, span);
+        }
         if self.known_type(KnownType::AuthError).is_some() {
             self.check_value_guard(idx, &binding, span);
         }

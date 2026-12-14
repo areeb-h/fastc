@@ -17,3 +17,4 @@ research-controls = ["fastc_check/research-controls"]
 fastc_syntax = { path = "../syntax" }
 fastc_check = { path = "../check" }
 fastc_emit_c = { path = "../emit_c" }
+fastc_data = { path = "../data" }

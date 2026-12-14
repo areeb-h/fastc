@@ -286,6 +286,7 @@ impl Parser {
         let mut externs = Vec::new();
         let mut tests: Vec<TestDecl> = Vec::new();
         let mut views: Vec<crate::ui::ast::ViewDecl> = Vec::new();
+        let mut database: Option<DatabaseDecl> = None;
         loop {
             self.skip_newlines();
             match self.peek() {
@@ -303,6 +304,16 @@ impl Parser {
                                 "give each test its own name");
                         }
                         Ok(t) => tests.push(t),
+                        Err(()) => self.synchronize_top(),
+                    }
+                }
+                Tok::Ident(n) if n == "database" && matches!(self.peek_at(1), Tok::Ident(_)) => {
+                    match self.database_decl() {
+                        Ok(d) if database.is_some() => {
+                            let _: PResult<()> = self.error(d.span, "this module already names its database",
+                                "a module has one default database; name another in a block: `sql NAME { … }`");
+                        }
+                        Ok(d) => database = Some(d),
                         Err(()) => self.synchronize_top(),
                     }
                 }
@@ -399,14 +410,14 @@ impl Parser {
                     let span = self.span();
                     let _: PResult<()> = self.error(
                         span,
-                        "only `fn`, `type`, `view` and `test` declarations are allowed at the top level",
+                        "only `fn`, `type`, `view`, `test`, `import` and `database` declarations are allowed at the top level",
                         "put statements inside `fn main() { … }`",
                     );
                     self.synchronize_top();
                 }
             }
         }
-        let mut prog = Program { fns, types, externs, tests, views };
+        let mut prog = Program { fns, types, externs, tests, views, database };
         crate::ui::expand(&mut prog, &mut modules, &mut self.diags);
         let defaults = crate::defaults::functions(&prog.fns, &prog.types);
         prog.fns.extend(defaults);

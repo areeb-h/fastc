@@ -94,7 +94,7 @@ impl std::fmt::Display for MigrationError {
         match self {
             MigrationError::Deadline => write!(f, "stopped after {DEADLINE_SECONDS} seconds"),
             MigrationError::Memory => write!(f, "used more than the schema database's 256 MiB"),
-            MigrationError::Refused(m) => write!(f, "refused when compiling: {m} (migrations reach only their own database)"),
+            MigrationError::Refused(m) => write!(f, "refused when compiling: {m}: a migration may change only its own database, so ATTACH, DETACH and pragmas other than the schema-reading ones are refused"),
             MigrationError::Sql(m) => write!(f, "{m}"),
         }
     }
@@ -163,7 +163,10 @@ impl SchemaDb {
         unsafe {
             fastc_schema_arm(self.db, DEADLINE_SECONDS);
             let rc = sqlite3_prepare_v3(self.db, c.as_ptr(), -1, 0, &mut stmt, std::ptr::null_mut());
-            if rc != SQLITE_OK || stmt.is_null() {
+            if rc == SQLITE_OK && stmt.is_null() {
+                return Described::SyntaxError { offset: None, message: "the text holds no statement".into() };
+            }
+            if rc != SQLITE_OK {
                 let message = text(sqlite3_errmsg(self.db)).unwrap_or_default();
                 let offset = usize::try_from(sqlite3_error_offset(self.db)).ok();
                 let _ = sqlite3_extended_errcode(self.db);
@@ -231,6 +234,25 @@ impl SchemaDb {
         };
         sqlite3_finalize(stmt);
         found
+    }
+
+    /// A table column's declared type, whether it can't be NULL, and
+    /// whether its table is STRICT; None for a column that isn't there.
+    pub fn column(&self, table: &str, column: &str) -> Option<(String, bool, bool)> {
+        let _g = locked();
+        let (Ok(t), Ok(c)) = (CString::new(table), CString::new(column)) else { return None };
+        let (mut decl, mut coll) = (std::ptr::null(), std::ptr::null());
+        let (mut not_null, mut primary, mut autoinc) = (0, 0, 0);
+        // SAFETY: valid connection and C strings.
+        unsafe {
+            if sqlite3_table_column_metadata(self.db, c"main".as_ptr(), t.as_ptr(), c.as_ptr(),
+                &mut decl, &mut coll, &mut not_null, &mut primary, &mut autoinc) != SQLITE_OK {
+                return None;
+            }
+            let declared = text(decl).unwrap_or_default();
+            let (null_free, strict) = self.column_facts(table, column);
+            Some((declared, null_free, strict))
+        }
     }
 
     /// Rows of a query run on the schema database, each column as text

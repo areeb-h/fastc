@@ -437,6 +437,7 @@ fn graph_identity(graph: &LoadedGraph) -> super::artifact_identity::Manifest {
     for index in &graph.order {
         identity.field(b"order", &(*index as u64).to_le_bytes());
     }
+    identity.field(b"databases", fastc_data::project::identity().as_bytes());
     identity
 }
 

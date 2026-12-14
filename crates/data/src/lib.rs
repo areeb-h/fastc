@@ -13,8 +13,12 @@
 
 pub mod engine;
 pub mod ir;
+pub mod levels;
 pub mod postgres;
+pub mod project;
 pub mod scan;
+pub mod sha256;
+pub mod shape;
 pub mod sqlite;
 pub mod sqlite_schema;
 pub mod types;

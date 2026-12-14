@@ -12,8 +12,9 @@ use std::collections::HashMap;
 use std::fmt::Write;
 
 mod layout;
+mod sql;
 
-const USAGE: &str = "usage: fastc explain resources <file.fc> [--json | --facts]\n       fastc explain layout <file.fc> [Type] [--json]";
+const USAGE: &str = "usage: fastc explain resources <file.fc> [--json | --facts]\n       fastc explain layout <file.fc> [Type] [--json]\n       fastc explain sql <file.fc> [--json]";
 
 pub(crate) fn run(args: &[String]) -> i32 {
     if matches!(args, [flag] if flag == "--help" || flag == "-h") {
@@ -22,6 +23,9 @@ pub(crate) fn run(args: &[String]) -> i32 {
     }
     if args.first().map(String::as_str) == Some("layout") {
         return layout::run(&args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("sql") {
+        return sql::run(&args[1..]);
     }
     let (Some("resources"), Some(file)) = (args.first().map(String::as_str), args.get(1)) else {
         eprintln!("{USAGE}");

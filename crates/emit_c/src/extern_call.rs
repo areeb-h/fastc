@@ -181,6 +181,33 @@ pub(crate) fn extern_prelude(prog: &HProgram) -> String {
     for shim in &prog.shims {
         out.push_str(shim);
     }
+    if prog.shims.iter().any(|s| s.contains("fastc_database_index")) {
+        out.push_str(&database_table(&prog.databases));
+    }
+    out
+}
+
+/// The facts std.sqlite's shim declares, for each database (ADR 0083
+/// sections 2, 7 and 12).
+fn database_table(databases: &[DatabaseFacts]) -> String {
+    let mut out = String::new();
+    for (i, d) in databases.iter().enumerate() {
+        if d.migrations.is_empty() {
+            continue;
+        }
+        let _ = writeln!(out, "static const struct fastc_migration fastc_migrations_{i}[] = {{");
+        for m in &d.migrations {
+            let _ = writeln!(out, "    {{ {}, {}, {}, {} }},", m.version, c_str(&m.name), c_str(&m.sha256), c_str(&m.text));
+        }
+        out.push_str("};\n");
+    }
+    out.push_str("const struct fastc_database fastc_databases[] = {\n");
+    for (i, d) in databases.iter().enumerate() {
+        let migration = if d.migrations.is_empty() { "NULL".to_string() } else { format!("fastc_migrations_{i}") };
+        let _ = writeln!(out, "    {{ {}, {}, {}, {}, {migration}, {}, {} }},", c_str(&d.name), d.minimum, i32::from(d.exclusive),
+            d.migrations.len(), c_str(&d.fingerprint), c_str(&d.fingerprint_sql));
+    }
+    let _ = writeln!(out, "}};\nconst int fastc_database_total = {};", databases.len());
     out
 }
 

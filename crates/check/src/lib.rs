@@ -101,6 +101,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         diagnostic_files: Vec::new(),
         current_module: 0,
         rows_for: false,
+        sql: Default::default(),
         sigs: Vec::new(),
         fn_names: prog.fns.iter().map(|f| f.name.clone()).collect(),
         grew: false,
@@ -149,7 +150,8 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
     let (prelude, _) = fastc_syntax::parse(PRELUDE);
     let types = prelude.types.into_iter().chain(prog.types.iter().cloned()).collect();
     c.collect_handles(prog, 0);
-    c.collect_types(&ast::Program { fns: Vec::new(), types, externs: Vec::new(), tests: Vec::new(), views: Vec::new() });
+    c.collect_types(&ast::Program { fns: Vec::new(), types, externs: Vec::new(), tests: Vec::new(), views: Vec::new(), database: None });
+    c.database_default(0, &prog.database);
     c.collect(prog);
     c.collect_externs(prog, 0);
     let index = c.fn_index.clone();
@@ -239,7 +241,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
     };
     if c.diags.is_empty() {
         c.record_layouts();
-        let mut program = HProgram { fns, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links, shims: Vec::new(), served, log_events: c.log_sites };
+        let mut program = HProgram { fns, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links, shims: Vec::new(), served, log_events: c.log_sites, databases: sql_block::database_facts(&c.sql.statements), statements: c.sql.statements };
         if let Err(refused) = defunc::run(&mut program) {
             return Err(refused.into_iter().map(|r| Diagnostic::new(r.site.span, r.message).help(r.help)).collect());
         }
@@ -305,6 +307,9 @@ struct Checker<'a> {
     /// Set while a `for` checks its iterable, the one place a call to
     /// std.sqlite's `rows` is allowed (ADR 0083 section 10).
     rows_for: bool,
+    /// What `sql` blocks told the checker, and the statements for
+    /// `fastc explain sql` (ADR 0083 DB3).
+    sql: sql_block::SqlState,
     sigs: Vec<Sig>,
     fn_names: Vec<String>,
     /// An inferred error set grew during this round of checking.

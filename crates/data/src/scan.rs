@@ -148,13 +148,13 @@ fn more_than_one(at: usize) -> Problem {
 
 /// Whether `b[i]` follows a name or a closing bracket, as `[` does in an
 /// array subscript rather than a quoted identifier.
-fn after_word(b: &[u8], i: usize) -> bool {
+pub(crate) fn after_word(b: &[u8], i: usize) -> bool {
     i > 0 && (b[i - 1] == b'_' || b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b']' || b[i - 1] == b')')
 }
 
 /// The end of a quote opened at `i` by `open` and closed by `close`; a
 /// doubled closing quote is one character.
-fn quote_end(b: &[u8], i: usize, close: u8, escapes: bool) -> usize {
+pub(crate) fn quote_end(b: &[u8], i: usize, close: u8, escapes: bool) -> usize {
     let mut p = i + 1;
     while p < b.len() {
         if escapes && b[p] == b'\\' {
@@ -173,7 +173,7 @@ fn quote_end(b: &[u8], i: usize, close: u8, escapes: bool) -> usize {
     b.len()
 }
 
-fn comment_end(b: &[u8], i: usize, nested: bool) -> usize {
+pub(crate) fn comment_end(b: &[u8], i: usize, nested: bool) -> usize {
     let mut depth = 0;
     let mut p = i;
     while p + 1 < b.len() {
@@ -194,7 +194,7 @@ fn comment_end(b: &[u8], i: usize, nested: bool) -> usize {
 }
 
 /// The end of a `$tag$` opening dollar quote at `i`.
-fn dollar_tag(b: &[u8], i: usize) -> Option<usize> {
+pub(crate) fn dollar_tag(b: &[u8], i: usize) -> Option<usize> {
     let mut p = i + 1;
     if b.get(p).is_some_and(u8::is_ascii_digit) {
         return None;

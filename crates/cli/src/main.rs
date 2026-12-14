@@ -1,6 +1,7 @@
 //! The `fastc` binary: compiler, runner, checker and formatter in one.
 
 mod artifact_identity;
+mod database_cli;
 mod cpu_target;
 mod doctor_cli;
 use cpu_target::target_cpu_flag;
@@ -46,7 +47,7 @@ mod manifest;
 mod package_cli;
 mod package_fetch;
 mod project;
-mod sha256;
+use fastc_data::sha256;
 mod test_cli;
 mod ui_cli;
 use cache_paths::{prepare_cache, validate_path};
@@ -142,9 +143,17 @@ fn main() {
         let _ = emit_options();
         let _ = cflags(Mode::Release);
     }
-    if matches!(cmd.as_str(), "run" | "build" | "test" | "run-modules" | "build-modules") {
+    if matches!(cmd.as_str(), "run" | "build" | "test" | "run-modules" | "build-modules" | "db") {
         if let Err(e) = prepare_cache() {
             eprintln!("error: unsafe or unavailable build cache: {e}");
+            exit(1);
+        }
+    }
+    // A project's databases are described when compiling (ADR 0083 DB3).
+    if matches!(cmd.as_str(), "run" | "build" | "check" | "test" | "check-buffer" | "lsp" | "run-modules" | "check-modules"
+        | "build-modules" | "explain-c" | "explain-modules" | "explain" | "symbols" | "docs" | "db") {
+        if let Err(e) = database_cli::load() {
+            eprintln!("error: {e}");
             exit(1);
         }
     }
@@ -173,6 +182,7 @@ fn main() {
         "verify" => package_cli::verify(rest),
         "explain-c" => cmd_explain(rest),
         "explain" => explain_resources::run(rest),
+        "db" => database_cli::run(rest),
         "export-classifier" => export_cli::run(rest),
         "version" | "--version" | "-V" => {
             println!("fastc {VERSION}");

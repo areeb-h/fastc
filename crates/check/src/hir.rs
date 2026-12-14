@@ -2,6 +2,7 @@
 //! Every name is resolved, every operator is specialized to its operand type,
 //! and every statement knows its source line.
 
+pub use fastc_data::ir::DatabaseFacts;
 use fastc_syntax::ast::{FmtSpec, Layout};
 use fastc_syntax::diag::Span;
 
@@ -327,6 +328,11 @@ pub struct HProgram {
     /// Every std.log call, std's included, in the order checked (ADR 0063
     /// section 4): what `fastc docs --logs` lists.
     pub log_events: Vec<LogEvent>,
+    /// Every `sql` block's statement, as `fastc explain sql` shows it
+    /// (ADR 0083 section 1a).
+    pub statements: Vec<fastc_data::Statement>,
+    /// Each database's run-time facts, in fastc.toml's order (ADR 0083).
+    pub databases: Vec<DatabaseFacts>,
 }
 
 /// A std.log call as `fastc docs --logs` lists it.
