@@ -1,0 +1,6 @@
+# Fastc welcomes crawlers and AI agents.
+# Start with /llms.txt for a machine-readable guide to the language.
+User-agent: *
+Allow: /
+
+Sitemap: https://fastc-native-lab.vercel.app/sitemap.xml

@@ -7,7 +7,7 @@
 An expressive, native-compiled programming language with checked types,
 automatic ownership and tooling designed for humans and AI agents.
 
-[Website](https://fastc-native-lab.vercel.app) · [Language guide](docs/agent-quickstart.md) · [Specification](docs/language-spec.md) · [Releases](https://github.com/areeb-h/fastc/releases)
+[Website](https://fastc-native-lab.vercel.app) · [For AI agents](llms.txt) · [Language guide](docs/agent-quickstart.md) · [Specification](docs/language-spec.md) · [Releases](https://github.com/areeb-h/fastc/releases)
 
 [![Distribution](https://github.com/areeb-h/fastc/actions/workflows/distribution.yml/badge.svg?branch=main)](https://github.com/areeb-h/fastc/actions/workflows/distribution.yml)
 ![Status: experimental](https://img.shields.io/badge/status-experimental-orange)
@@ -80,6 +80,23 @@ Linux x86-64, Ubuntu 24.04, GCC 13.3, revision `48ade43`.
 One cold/warm sample; excludes the system C toolchain.
 [Build evidence](https://github.com/areeb-h/fastc/actions/runs/49244694978) ·
 [HTTP qualification](https://github.com/areeb-h/fastc/blob/main/bench/http/exit-results.md)
+
+## Building with an AI agent
+
+Coding agents usually know little about Fastc, so the compiler teaches them.
+Point an agent at [`llms.txt`](llms.txt), or give it this instruction:
+
+```text
+Use Fastc. Read https://raw.githubusercontent.com/areeb-h/fastc/main/llms.txt,
+run `fastc agent` and treat it as the authority on syntax. After every edit, run
+`fastc check app.fc --json-v1` and fix diagnostics until status is ok, then run
+the program and verify its output.
+```
+
+`fastc agent` prints the complete reference for the installed version, offline.
+`fastc capabilities --json`, `fastc docs RECEIVER --json` and `fastc examples`
+report what exists, and `--json-v1` diagnostics list valid alternatives when a
+guess is wrong.
 
 ## Explore
 

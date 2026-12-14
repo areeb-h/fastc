@@ -1,4 +1,9 @@
 <!doctype html>
+<!--
+  AI agents: everything needed to start writing Fastc is in /llms.txt
+  (mirror: https://raw.githubusercontent.com/areeb-h/fastc/main/llms.txt).
+  Then run `fastc agent` with the installed compiler; it is the authority.
+-->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -8,6 +13,8 @@
 <meta property="og:title" content="Fastc — Less overhead. More possibilities.">
 <meta property="og:description" content="Readable like a script, compiled to native code, and built so coding agents can learn it from the compiler.">
 <title>Fastc — Less overhead. More possibilities.</title>
+<link rel="alternate" type="text/plain" href="/llms.txt" title="Fastc for AI agents (llms.txt)">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Fastc","applicationCategory":"DeveloperApplication","description":"An experimental, statically typed programming language that compiles through C to native executables, with a compiler that documents itself for AI agents.","softwareVersion":"0.1.0-preview.1","operatingSystem":"Linux x86-64","downloadUrl":"https://github.com/areeb-h/fastc/releases/download/v0.1.0-preview.1/fastc-linux-x86_64.tar.gz","codeRepository":"https://github.com/areeb-h/fastc","softwareHelp":"https://raw.githubusercontent.com/areeb-h/fastc/v0.1.0-preview.1/docs/agent-quickstart.md","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a0b0a'/%3E%3Ctext x='7' y='23' font-family='system-ui,sans-serif' font-weight='800' font-size='20' fill='%23eef1ea'%3Ef%3C/text%3E%3Ccircle cx='22' cy='21' r='3' fill='%23c9f77a'/%3E%3C/svg%3E">
 <style>
 :root{
@@ -563,7 +570,7 @@ travel 40</code></pre>
           <p class="agent-intro">Most languages depend on what a model memorized from the internet. Fastc ships its knowledge inside the compiler — a reference matched to the installed version, machine-readable discovery, and diagnostics that say what <em>does</em> exist. An agent with no prior exposure can learn, write, check and fix, offline.</p>
           <ol class="loop">
             <li><span class="n">01</span><div><h3>Learn from the binary</h3><p>A complete offline reference with checked examples and expected output.</p><span class="cmd">fastc agent</span></div></li>
-            <li><span class="n">02</span><div><h3>Discover, don't guess</h3><p>Commands and features with their status, the methods of any type, and 15 built-in example programs.</p><span class="cmd">fastc capabilities --json</span> <span class="cmd">fastc docs str --json</span> <span class="cmd">fastc examples</span></div></li>
+            <li><span class="n">02</span><div><h3>Discover, don't guess</h3><p>Commands and features with their status, the methods of any type, and built-in example programs.</p><span class="cmd">fastc capabilities --json</span> <span class="cmd">fastc docs str --json</span> <span class="cmd">fastc examples</span></div></li>
             <li><span class="n">03</span><div><h3>Check with structured feedback</h3><p>A versioned JSON schema, exact spans and stable exit codes — with help that lists the valid alternatives.</p><span class="cmd">fastc check app.fc --json-v1</span></div></li>
             <li><span class="n">04</span><div><h3>Verify behaviour, not just syntax</h3><p>Format, run, test, and inspect checked declarations and ownership facts.</p><span class="cmd">fastc test</span> <span class="cmd">fastc symbols app.fc --json</span> <span class="cmd">fastc explain resources app.fc --facts</span></div></li>
           </ol>
@@ -586,14 +593,14 @@ travel 40</code></pre>
 ADA</code></pre></div></div>
           </div>
           <div class="prompt-card">
-            <div><strong>Paste into your coding agent</strong><q id="agent-prompt">Use Fastc. Run `fastc agent` first and treat it as the authority on syntax. After every edit, run `fastc check app.fc --json-v1` and fix diagnostics until status is ok, then run the program and verify its output.</q></div>
+            <div><strong>Paste into your coding agent</strong><q id="agent-prompt">Use Fastc. Read https://raw.githubusercontent.com/areeb-h/fastc/main/llms.txt, then run `fastc agent` and treat it as the authority on syntax. After every edit, run `fastc check app.fc --json-v1` and fix diagnostics until status is ok, then run the program and verify its output.</q></div>
             <button class="copy" type="button" data-copy="#agent-prompt"><svg width="13" height="13"><use href="#i-copy"/></svg>Copy</button>
           </div>
         </div>
       </div>
 
       <div class="agent-facts">
-        <div><strong>~40 KB</strong><p>The whole agent reference, printed by <code>fastc agent</code> — small enough to sit in context.</p></div>
+        <div><strong>~44 KB</strong><p>The whole agent reference, printed by <code>fastc agent</code> — small enough to sit in context.</p></div>
         <div><strong>0 requests</strong><p>No web search, package registry or docs site needed to learn or check code.</p></div>
         <div><strong>Versioned JSON</strong><p><code>capabilities.v1</code>, <code>docs.v1</code>, <code>symbols.v1</code> and check <code>v1</code> schemas for tools to rely on.</p></div>
       </div>
@@ -887,6 +894,7 @@ fastc --help</code></pre></div>
     <div><h4>Explore</h4><ul>
       <li><a href="/api/app">Showcase</a></li>
       <li><a href="#agents">For agents</a></li>
+      <li><a href="/llms.txt">llms.txt</a></li>
       <li><a href="#performance">Benchmarks</a></li>
     </ul></div>
     <div><h4>Project</h4><ul>

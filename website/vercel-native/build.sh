@@ -21,6 +21,9 @@ mkdir -p native public .fastc
 "$fastc" build probe.fc -o native/probe
 test "$(native/probe)" = "Fastc native execution"
 cp ../index.html public/index.html
+# Machine-readable entry points for AI agents and crawlers.
+cp ../../llms.txt public/llms.txt
+cp ../robots.txt ../sitemap.xml public/
 
 # Styles: views -> class inventory -> Tailwind; ordinary CSS stays separate.
 "$fastc" ui classes views.fc -o .fastc/classes.txt
