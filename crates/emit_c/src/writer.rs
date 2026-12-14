@@ -198,7 +198,7 @@ impl Gen<'_> {
         let sig = self.signature(f);
         let name = fn_name(f);
         let mut args = vec!["&fc_b".to_string()];
-        args.extend(f.params.iter().map(|&p| local_name(f, p)));
+        args.extend(f.params.iter().filter(|&&p| f.locals[p].ty != Ty::Unit).map(|&p| local_name(f, p)));
         let call = format!("{name}__into({})", args.join(", "));
         self.line(format!("{sig} {{"));
         self.indent += 1;

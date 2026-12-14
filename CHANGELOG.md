@@ -4,11 +4,6 @@
 
 ### Fixed
 
-- A program importing std.net or std.http didn't compile with a C
-  compiler that has no Linux kernel headers, such as `musl-gcc -static`
-  for a `FROM scratch` image (ADR 0068): 0.2.3's std.net included
-  `linux/filter.h` for its workers' connection filter. The few
-  definitions it needs are now in std.net itself. Affects v0.2.3.
 - More `serve_workers` workers could answer fewer requests (ADR 0048).
   After each pass a worker polled for 100 µs before sleeping, so a
   worker with little to do, or one of more workers than free cores,
@@ -34,6 +29,27 @@
   calls instead of eight. `open` still leaves the journal mode alone:
   it is stored in the database file (ADR 0045, "Measured cost per
   query").
+
+## 0.2.4 — 2026-12-14
+
+### Fixed
+
+- A `Secret[str]` given where a `str` is wanted suggested `use interpolation:
+  "{x}"`, which writes `Secret(…)`, not the value. The help now names
+  `.reveal()` (golden `err_secret_reveal`).
+- A program importing std.net or std.http didn't compile with a C
+  compiler that has no Linux kernel headers, such as `musl-gcc -static`
+  for a `FROM scratch` image (ADR 0068): 0.2.3's std.net included
+  `linux/filter.h` for its workers' connection filter. The few
+  definitions it needs are now in std.net itself. Affects v0.2.3.
+- A generic function given nothing for a type parameter, such as
+  std.sqlite's `transaction` with a body that returns nothing, produced
+  C that the C compiler rejected, so the body had to return a value it
+  didn't need. The copy now binds, passes and returns nothing without a
+  value, each call still running in order; one that would keep nothing
+  in an array, optional, map, tuple or record field is refused at the
+  call, naming where (ADR 0058 section 4c). Affects every release with
+  generics.
 
 ### Agent tooling
 

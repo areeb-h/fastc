@@ -350,7 +350,12 @@ impl Checker<'_> {
             args.push(t.clone());
         }
         let base = self.sigs.len();
-        Some(self.instances.id(base, generic::Target::Fn(idx), args))
+        let id = self.instances.id(base, generic::Target::Fn(idx), args.clone());
+        let params: Vec<String> = generics.iter().zip(&args).filter(|(_, t)| **t == Ty::Unit).map(|(p, _)| p.name.clone()).collect();
+        if !params.is_empty() {
+            self.unit_calls.push(crate::unit_args::UnitCall { id, span, module: self.current_module, name: name.to_string(), params });
+        }
+        Some(id)
     }
 
     /// The constraints in `bits` that type `t` doesn't meet, if any.

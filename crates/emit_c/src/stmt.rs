@@ -41,6 +41,9 @@ impl Gen<'_> {
         self.line(format!("{sig} {{"));
         self.indent += 1;
         for &p in &f.params {
+            if f.locals[p].ty == Ty::Unit {
+                continue;
+            }
             let n = self.names[p].clone();
             self.line(format!("(void){n};"));
         }
@@ -500,6 +503,13 @@ impl Gen<'_> {
                     return;
                 }
                 self.begin_frame();
+                if value.ty == Ty::Unit {
+                    // A generic copy binding nothing (`T` is unit): the
+                    // value is evaluated for its effects, with no variable.
+                    self.expr(value);
+                    self.end_frame();
+                    return;
+                }
                 let v = self.expr(value);
                 let o = self.take(v, &value.ty);
                 let name = self.names[*local].clone();
@@ -527,6 +537,11 @@ impl Gen<'_> {
                 let v = self.reused_each(value, fastc_check::ownership::Form::Reassign);
                 let name = self.names[*local].clone();
                 self.line(format!("{name} = {};", v.c));
+                self.end_frame();
+            }
+            HStmtKind::Assign { value, .. } if value.ty == Ty::Unit => {
+                self.begin_frame();
+                self.expr(value);
                 self.end_frame();
             }
             HStmtKind::Assign { local, value } => {
@@ -865,6 +880,15 @@ impl Gen<'_> {
             HStmtKind::Return(value) => {
                 self.begin_frame();
                 match value {
+                    // Nothing to return (a generic copy whose `T` is
+                    // unit): the value is evaluated for its effects.
+                    Some(v) if v.ty == Ty::Unit => {
+                        self.expr(v);
+                        self.release_all_frames();
+                        self.release_scopes_from(0);
+                        let ret = self.ret_ok(None);
+                        self.line(ret);
+                    }
                     Some(v) => {
                         if matches!(v.kind, HExprKind::Builtin(Builtin::Copy, _)) {
                             self.copy_into = Some(self.copy_allocator(None));

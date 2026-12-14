@@ -7,7 +7,9 @@ impl Checker<'_> {
         if found == expected || found.has_error() || expected.has_error() {
             return;
         }
-        let help = self.literal_help(found, expected).unwrap_or_else(|| conversion_help(found, expected));
+        let help = self.literal_help(found, expected)
+            .or_else(|| self.secret_help(found, expected))
+            .unwrap_or_else(|| conversion_help(found, expected));
         self.err(span, format!("expected {}, found {} ({})", expected.name(), found.name(), ctx()), help);
     }
 
@@ -576,6 +578,22 @@ impl Checker<'_> {
                     None => err,
                 }
             }
+        }
+    }
+}
+
+impl Checker<'_> {
+    /// A `Secret[T]` given where its `T` is wanted: interpolating it
+    /// writes `Secret(…)`, never the value, so the help names `.reveal()`.
+    fn secret_help(&self, found: &Ty, expected: &Ty) -> Option<String> {
+        if !self.is_known_type(found, crate::builtins::KnownType::Secret) {
+            return None;
+        }
+        let (Ty::Record(r) | Ty::Sum(r)) = found else { return None };
+        if r.args.first() == Some(expected) {
+            Some("take the value out with `.reveal()` where it must be used; interpolating a `Secret` writes `Secret(…)`".into())
+        } else {
+            Some("a `Secret` holds its value until `.reveal()` takes it out; interpolating it writes `Secret(…)`".into())
         }
     }
 }

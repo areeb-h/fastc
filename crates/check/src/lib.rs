@@ -70,6 +70,7 @@ mod types;
 mod viewer;
 mod unpack;
 mod unread;
+mod unit_args;
 
 use std::collections::{HashMap, HashSet};
 
@@ -130,6 +131,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         type_methods: HashMap::new(),
         type_params: Vec::new(),
         instances: generic::Instances::default(),
+        unit_calls: Vec::new(),
         type_generics: Vec::new(),
         overloads: HashMap::new(),
         type_iface: Vec::new(),
@@ -205,8 +207,10 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
     c.name_overloads(&mut fns);
     let fns = if c.diags.is_empty() {
         let templates: Vec<bool> = c.sigs.iter().map(|s| !s.generics.is_empty()).collect();
+        let base = templates.len();
         match generic::instantiate(fns, &templates, std::mem::take(&mut c.instances), &c.impls, None) {
             Ok(mut fns) => {
+                c.refuse_kept_unit(&fns, base);
                 generic::concrete_types(&mut fns, &mut c.types);
                 fns
             }
@@ -352,6 +356,8 @@ struct Checker<'a> {
     type_params: Vec<TyParam>,
     /// Calls to generic functions, each a reserved function number.
     instances: generic::Instances,
+    /// Calls choosing nothing for a type parameter (unit_args.rs).
+    unit_calls: Vec<unit_args::UnitCall>,
     /// Each type's type parameters; none for a type that isn't generic.
     type_generics: Vec<Vec<TyParam>>,
     /// Functions of one module sharing a name, by the one the name finds:

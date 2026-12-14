@@ -1,0 +1,11 @@
+effect
+hi
+hi
+caught 3
+effect
+5
+effect
+effect
+after commit: 1
+rolled back: 7
+after rollback: 1
