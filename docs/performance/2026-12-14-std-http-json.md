@@ -197,3 +197,31 @@ workload fastc now encodes about 1.6× faster than Go and decodes about
 decode. The milestones set for this work were encode under 3 ms, decode
 under 10 ms and RSS under 20 MiB. None is met yet: 12.0 ms, 27.3 ms and
 35.8 MiB.
+
+## Last: fields nothing reads
+
+[ADR 0071](../adr/0071-selective-materialization.md) has the details.
+When the compiler can see that a program never reads a decoded field, it
+checks that field's value as decoding would and stores an empty value
+instead of building it. `bench/json` gains nothing from this, because
+`orders.fc` also encodes `Order`, which reads every field.
+`bench/json/select.fc` decodes the same text and reads only `qty`. Five
+runs in the same container, total time minus generation divided by 10
+repeats, medians:
+
+| | ms per decode |
+|---|---:|
+| `orders.fc`, every field built | about 25 |
+| `select.fc`, only `items` and their `qty` built | about 18 |
+
+These were timed with the shell clock around whole processes, not with
+`run.py`, so they compare only with each other. The `decode ms` column
+above comes from `run.py`.
+
+## What "owned buffer integration" means here
+
+The roadmap's O6, linear owned blocks that a callee fills and hands
+back, is not implemented. The owned buffer this work uses is the
+`FcBuf` passed to `__into` writers (ADR 0070). The caller owns it, a
+callee only appends to it, and the cleanup that ADR 0069 registers
+drops it on failure. There is no new ownership form in the language.

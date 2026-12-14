@@ -23,7 +23,7 @@ pub(crate) enum Known {
     Delete, Query, Files, OpenApi, Serve, LogDebug, LogInfo, LogWarn, LogError,
     LogEnabled, LogSkip, Reveal, DecodeForm, DecodeFormFor, ReadForm, ReadFormFor, ActionRead,
     ActionReadFor, ReadValue, ReadInt, ReadFloat, ReadBool, ReadStr, ReadOptional, ReadArray, ReadTree,
-    ReadOpen, ReadEmpty, ReadKey, KeyIs, ReadNext, ReadSeen, ReadMiss, ReadNeed, ReadChecked, PlainEnd,
+    ReadOpen, ReadEmpty, ReadKey, KeyIs, ReadNext, ReadSeen, ReadMiss, ReadNeed, ReadChecked, PlainEnd, ReadSkip, SkipStr, SkipOptional, SkipArray, ReadAll, ReadUnseen,
 }
 
 /// A std type the compiler knows.
@@ -47,7 +47,7 @@ struct Entry(Known, &'static str, &'static str, usize, Implementation);
 
 use Implementation::{Compiler, Std};
 
-const FUNCTIONS: [Entry; 129] = [
+const FUNCTIONS: [Entry; 135] = [
     Entry(Known::Encode, "json", "encode", 1, Compiler),
     Entry(Known::EncodeFor, "json", "encode_for", 2, Compiler),
     Entry(Known::EncodeOnly, "json", "encode_only", 2, Compiler),
@@ -75,6 +75,12 @@ const FUNCTIONS: [Entry; 129] = [
     Entry(Known::ReadNeed, "json", "read_need", 2, Std),
     Entry(Known::ReadChecked, "json", "read_checked", 3, Std),
     Entry(Known::PlainEnd, "json", "plain_end", 2, Compiler),
+    Entry(Known::ReadSkip, "json", "read_skip", 4, Compiler),
+    Entry(Known::SkipStr, "json", "skip_str", 3, Std),
+    Entry(Known::SkipOptional, "json", "skip_optional", 4, Std),
+    Entry(Known::SkipArray, "json", "skip_array", 4, Std),
+    Entry(Known::ReadAll, "json", "read_all", 3, Std),
+    Entry(Known::ReadUnseen, "json", "read_unseen", 2, Std),
     Entry(Known::Decode, "json", "decode", 1, Std),
     Entry(Known::DecodeFor, "json", "decode_for", 2, Std),
     Entry(Known::DecodeForm, "json", "decode_form", 1, Std),

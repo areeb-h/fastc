@@ -65,6 +65,7 @@ pub use text::text_signature;
 mod types;
 mod viewer;
 mod unpack;
+mod unread;
 
 use std::collections::{HashMap, HashSet};
 

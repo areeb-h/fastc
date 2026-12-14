@@ -1,0 +1,71 @@
+# Selective decoding (ADR 0071) on bench/json's orders: the same JSON as
+# orders.fc, made by encoding `OrderOut`s, decoded REPEAT times as
+# `Order`s of which only `items[].qty` is read. The compiler sees that
+# nothing reads the other fields and checks them without building them;
+# orders.fc's decode mode builds them all, since it also encodes `Order`.
+# BENCH_MODE=dump prints the encoding, to compare with orders.fc's.
+import std.json.{encode, decode}
+
+extern "stdlib.h" {
+    fn getenv(name: cstr) -> cstr?
+}
+
+type Item(sku: str, qty: int, price_cents: int)
+
+type Order(id: int, customer: str, email: str, paid: bool, note: str?, tags: [str], items: [Item], total: float)
+
+type ItemOut(sku: str, qty: int, price_cents: int)
+
+type OrderOut(id: int, customer: str, email: str, paid: bool, note: str?, tags: [str], items: [ItemOut], total: float)
+
+fn orders(n: int) -> [OrderOut] {
+    mut s: u64 = 88172645463325252
+    mut out: [OrderOut] = []
+    for i in 0..n {
+        s ^= s << 13
+        s ^= s >> 7
+        s ^= s << 17
+        r = (s >> 11).to(int)
+        mut tags: [str] = []
+        for k in 0..i % 3 {
+            tags.push("t{(r >> (8 * k)) % 5}")
+        }
+        mut items: [ItemOut] = []
+        for k in 0..1 + i % 4 {
+            x = r >> (5 * k)
+            items.push(ItemOut(sku: "SKU-{x % 100000}", qty: 1 + x % 9, price_cents: x % 100000))
+        }
+        customer = if i % 7 == 0 then "José \"VIP\" {i}" else "Customer {i}"
+        note: str? = if i % 3 == 0 then "leave at door\nring twice" else none
+        out.push(OrderOut(id: i, customer: customer, email: "user{i}@example.com", paid: r % 2 == 0, note: note, tags: tags, items: items,
+            total: (i % 1000).to_float() + 0.25))
+    }
+    out
+}
+
+fn env(name: str, default: str) -> str {
+    if let raw = getenv(name) {
+        return raw.to_str() catch default
+    }
+    default
+}
+
+fn main() {
+    n = env("BENCH_N", "20000").to_int() catch 20000
+    repeat = env("BENCH_REPEAT", "10").to_int() catch 10
+    text = encode(orders(n)) catch panic("encode")
+    if env("BENCH_MODE", "decode") == "dump" {
+        print(text)
+        return
+    }
+    mut qty = 0
+    for _ in 0..repeat {
+        back: [Order] = decode(text) catch e => panic("decode: {e.message}")
+        for o in back {
+            for it in o.items {
+                qty += it.qty
+            }
+        }
+    }
+    print(qty)
+}

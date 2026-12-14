@@ -1,0 +1,59 @@
+# Fields nothing reads are checked, not built (ADR 0071): `Order`'s
+# `note`, `tags`, `email`, `lines[].sku` and `meta` are never read, so
+# decoding validates them as it would read them and keeps empty values.
+# Every answer below must be what building them gives: wrong types,
+# duplicate keys, missing required fields, escapes and depth in the
+# unread fields are still refused, with the general path's errors.
+import std.json.{decode, JsonError}
+
+type Meta(source: str, retries: int, inner: Inner)
+type Inner(a: int, b: [str] = [])
+type Line(sku: str, qty: int)
+type Order(id: int, email: str, note: str?, tags: [str], lines: [Line], meta: Meta?, level: int = 3)
+type Rated(stars: int, comment: str) json(check: rated)
+
+fn rated(r: Rated) -> str? = if r.stars >= 1 and r.stars <= 5 then none else "stars go from 1 to 5"
+
+fn show(text: str) -> str {
+    o: Order = decode(text) catch e => return "error at {e.at}: {e.message}"
+    mut qty = 0
+    for l in o.lines {
+        qty += l.qty
+    }
+    "id {o.id}, {o.lines.count()} lines, qty {qty}, level {o.level}"
+}
+
+fn stars(text: str) -> str {
+    r: Rated = decode(text) catch e => return "error at {e.at}: {e.message}"
+    "{r.stars} stars"
+}
+
+fn main() {
+    good = """{"id":1,"email":"a@b.c","note":null,"tags":["x","y"],"lines":[{"sku":"S1","qty":2},{"sku":"S\u00e92","qty":3}],"meta":{"source":"web","retries":0,"inner":{"a":1}}}"""
+    print(show(good))
+    for text in [
+        """{"id":1,"email":"a","note":"n","tags":[],"lines":[],"meta":null,"level":9}""",
+        """{"id":1,"email":5,"note":null,"tags":[],"lines":[]}""",
+        """{"id":1,"email":"a","note":null,"tags":[1],"lines":[]}""",
+        """{"id":1,"email":"a","note":null,"tags":[],"lines":[{"sku":7,"qty":1}]}""",
+        """{"id":1,"email":"a","note":null,"tags":[],"lines":[{"qty":1}]}""",
+        """{"id":1,"email":"a","email":"b","note":null,"tags":[],"lines":[]}""",
+        """{"id":1,"note":null,"tags":[],"lines":[]}""",
+        """{"id":1,"email":"a","note":null,"tags":[],"lines":[],"meta":{"source":"w","retries":1.5,"inner":{"a":1}}}""",
+        """{"id":1,"email":"a","note":null,"tags":[],"lines":[],"meta":{"source":"w","retries":1,"inner":{}}}""",
+        """{"id":1,"email":"a","note":null,"tags":[],"lines":[],"meta":{"source":"w","retries":1,"inner":{"a":1,"a":2}}}""",
+        """{"id":1,"email":"a","note":null,"tags":[],"lines":[],"meta":{"source":"w","retries":1,"inner":{"a":1,"b":["\x"]}}}""",
+        """{"id":1,"email":"a\nb\"c","note":"tab\there","tags":["\ud83d\ude00"],"lines":[]}""",
+        """{"id":1,"email":"bad \ud83d","note":null,"tags":[],"lines":[]}""",
+        """{"id":1,"email":"a","note":null,"tags":[],"lines":[],"extra":true}""",
+        """{"id":1,"email":"a","note":nul,"tags":[],"lines":[]}""",
+        """{"id":1,"email":"a","note":null,"tags":[[]],"lines":[]}""",
+        """{"id":1,"email":"a","note":null,"tags":[],"lines":[]} x""",
+        """{"id":99999999999999999999,"email":"a","note":null,"tags":[],"lines":[]}""",
+    ] {
+        print(show(text))
+    }
+    print(stars("""{"stars":4,"comment":"fine"}"""))
+    print(stars("""{"stars":9,"comment":"too many"}"""))
+    print(stars("""{"stars":2,"comment":3}"""))
+}

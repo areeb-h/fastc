@@ -40,3 +40,10 @@ one run, not with other machines.
 with 2.4 KB bodies, encoded and decoded 20 times. Build it once normally
 and once with `CC` set to a wrapper adding `-DFC_JSON_SCALAR`, which
 leaves the runtime's vector loops out, and time both (ADR 0070).
+
+`select.fc` is a fastc-only check of selective decoding (ADR 0071). It
+makes the same text as `orders.fc` (compare their `BENCH_MODE=dump`
+output), decodes it as `[Order]` 10 times and reads only `items[].qty`.
+Compare it with `orders.fc` in `BENCH_MODE=decode`: both print the same
+sum, and each run includes generating and encoding the orders once
+(`BENCH_REPEAT=0` times that part alone).

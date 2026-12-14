@@ -1,0 +1,22 @@
+id 1, 2 lines, qty 5, level 3
+id 1, 0 lines, qty 0, level 9
+error at 16: expected a string
+error at 40: expected a string
+error at 58: expected a string
+error at 51: missing `sku`
+error at 20: `email` appears twice
+error at 0: missing `email`
+error at 84: expected an integer, found 1.5
+error at 94: missing `a`
+error at 101: `a` appears twice
+error at 107: unknown escape
+id 1, 0 lines, qty 0, level 3
+error at 21: a high surrogate without its low half
+id 1, 0 lines, qty 0, level 3
+error at 27: expected a value
+error at 40: expected a string
+error at 54: unexpected text after the value
+error at 6: 99999999999999999999 is out of range
+4 stars
+error at 0: stars go from 1 to 5
+error at 21: expected a string

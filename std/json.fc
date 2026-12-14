@@ -746,10 +746,10 @@ fn numeral(s: str, at: int) -> int fails Miss {
 }
 
 builtin fn read_bool(s: str, at: int, _depth: int) -> (bool, int) fails Miss {
-    if s[at..].starts_with("true") {
+    if word_at(s, at, "true") {
         return (true, at + 4)
     }
-    if s[at..].starts_with("false") {
+    if word_at(s, at, "false") {
         return (false, at + 5)
     }
     fail Miss(at: at)
@@ -763,7 +763,7 @@ builtin fn read_str(s: str, at: int, _depth: int) -> (str, int) fails Miss {
 }
 
 builtin fn read_optional[T: Decode](s: str, at: int, depth: int) -> (T?, int) fails Miss {
-    if s[at..].starts_with("null") {
+    if word_at(s, at, "null") {
         return (none, at + 4)
     }
     got: (T, int) = read_value(s, at, depth)?
@@ -880,6 +880,78 @@ builtin fn read_checked[T](v: T, reason: str?, at: int) -> T fails Miss {
         fail Miss(at: at)
     }
     v
+}
+
+# The direct path checking a value nothing reads (ADR 0071): the offset
+# after it, accepted exactly when `read_value` would accept it, but not
+# built. The compiler writes it for each type; `_want` names the type.
+fn read_skip[T: Decode](s: str, at: int, depth: int, _want: T?) -> int fails Miss = builtin
+
+builtin fn skip_str(s: str, at: int, _depth: int) -> int fails Miss {
+    if at >= s.byte_count() or s.byte_at(at).to(int) != 34 {
+        fail Miss(at: at)
+    }
+    j = plain_end(s, at + 1)
+    if j < s.byte_count() and s.byte_at(j).to(int) == 34 {
+        return j + 1
+    }
+    # Escapes: checked as `read_str` reads them.
+    got = string(s, at) catch fail Miss(at: at)
+    got.1
+}
+
+builtin fn skip_optional[T: Decode](s: str, at: int, depth: int, want: T?) -> int fails Miss {
+    if word_at(s, at, "null") {
+        return at + 4
+    }
+    read_skip(s, at, depth, want)?
+}
+
+builtin fn skip_array[T: Decode](s: str, at: int, depth: int, want: T?) -> int fails Miss {
+    if deep(depth) or at >= s.byte_count() or s.byte_at(at).to(int) != 91 {
+        fail Miss(at: at)
+    }
+    mut i = space(s, at + 1)
+    if i < s.byte_count() and s.byte_at(i).to(int) == 93 {
+        return i + 1
+    }
+    while true {
+        end = read_skip(s, i, depth + 1, want)?
+        i = space(s, end)
+        if i < s.byte_count() and s.byte_at(i).to(int) == 44 {
+            i = space(s, i + 1)
+        } else if i < s.byte_count() and s.byte_at(i).to(int) == 93 {
+            return i + 1
+        } else {
+            fail Miss(at: i)
+        }
+    }
+    fail Miss(at: i)
+}
+
+# Every field in `mask` was sent, or the general path reports the one
+# missing.
+builtin fn read_all(seen: int, mask: int, at: int) -> int fails Miss {
+    if seen & mask != mask {
+        fail Miss(at: at)
+    }
+    seen
+}
+
+# Whether field `k` wasn't sent.
+builtin fn read_unseen(seen: int, k: int) -> bool = seen & (1 << k) == 0
+
+# Whether `w` is at `at` in `s`, compared in place.
+fn word_at(s: str, at: int, w: str) -> bool {
+    if at < 0 or at + w.byte_count() > s.byte_count() {
+        return false
+    }
+    for k in 0..w.byte_count() {
+        if s.byte_at(at + k) != w.byte_at(k) {
+            return false
+        }
+    }
+    true
 }
 
 # Pieces `from_node` is written with.

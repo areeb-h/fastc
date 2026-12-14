@@ -23,5 +23,6 @@ Initial consolidated record; not an exhaustive historical changelog.
 - Float formatting computes the shortest digits with one rounded operation, checked exactly, for up to 15 digits, instead of up to 17 `snprintf`/`strtod` calls; the text is unchanged (checked on 12 million values).
 - Strings written into the buffer that holds them (ADR 0070): a function returning an interpolation, or one string it only appends to, gets an `__into` version that its callers' interpolations, `print`s and accumulators write through, so nested parts make no string each. std.json `encode` of `bench/json`: 25.7 ms to 12.0 ms, allocations 428k to 62k.
 - std.json scans strings for bytes to escape 16 at a time (SSE2 or NEON, a byte loop elsewhere and with `-DFC_JSON_SCALAR`).
+- std.json checks decoded fields that the program never reads, without building them (ADR 0071). A whole-program analysis finds the unread fields, and the direct decoder validates their values, keys, duplicates and required fields as before and stores an empty value. Anything unusual still goes to the general path. `bench/json/select.fc`, which reads only `qty`: about 18 ms per decode, against 25 ms with every field built. `tests/fuzz/json_select.fc` fuzzes it against the earlier compiler.
 
 For detailed decisions see docs/adr/, docs/semantic-optimization-ledger.md and research/RESOURCE-SCORECARD.md.

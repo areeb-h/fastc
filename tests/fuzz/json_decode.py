@@ -252,8 +252,12 @@ def main():
     ap.add_argument("--compiler", default=os.path.join(ROOT, "target", "release", "fastc"))
     ap.add_argument("--cases", type=int, default=50_000)
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--program", default="json_decode.fc",
+                    help="json_select.fc shows a few fields of each value, so the rest are skipped")
     ap.add_argument("--debug", action="store_true", help="a sanitized debug build of the compiler under test")
     a = ap.parse_args()
+    global PROGRAM
+    PROGRAM = os.path.join(HERE, a.program)
     lines = cases(a.seed, a.cases)
     with tempfile.TemporaryDirectory() as tmp:
         old, new = os.path.join(tmp, "old"), os.path.join(tmp, "new")

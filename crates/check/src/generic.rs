@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 
+use crate::builtins::Known;
 use crate::derive::Derive;
 use crate::hir::*;
 use crate::visit::by_mut::{walk_block, NodeMut};
@@ -207,6 +208,60 @@ pub(crate) fn instantiate(mut fns: Vec<HFn>, templates: &[bool], mut instances: 
     let mut built: Vec<bool> = Vec::new();
     let mut work: Vec<usize> = (0..base).filter(|&i| !templates[i]).collect();
     let mut copies: HashMap<usize, usize> = HashMap::new();
+    build_copies(&mut fns, &mut work, &mut built, &mut copies, base, &mut instances, impls, derive)?;
+    // With every copy built, the fields nothing reads are known: the
+    // direct readers of records holding some are written again to check
+    // those fields without building them (ADR 0071), and what they call
+    // is built.
+    if let Some(d) = derive {
+        let read_value = d.fns.get(&Known::ReadValue).copied();
+        let unread = unread_fields(&fns, templates, base, &built, &d.types);
+        if !unread.is_empty() {
+            d.unread.replace(unread);
+            for (k, key) in instances.keys.clone().into_iter().enumerate() {
+                let (Target::Fn(template), args) = key else { continue };
+                if Some(template) != read_value || !built.get(k).copied().unwrap_or(false) {
+                    continue;
+                }
+                let Some(Ty::Record(r)) = args.first() else { continue };
+                if !d.unread.borrow().iter().any(|&(t, _)| t == r.id) {
+                    continue;
+                }
+                let id = base + k;
+                let name = fns[id].name.clone();
+                let mut copy = copy_of(&fns[template], &args, 0, base, &mut instances, impls);
+                if let Some(body) = d.body(template, &args, &mut copy, &mut instances) {
+                    copy.body = body;
+                }
+                copy.name = name;
+                fns[id] = copy;
+                work.push(id);
+            }
+            build_copies(&mut fns, &mut work, &mut built, &mut copies, base, &mut instances, impls, derive)?;
+        }
+    }
+    while fns.len() < base + instances.keys.len() {
+        fns.push(stub(""));
+    }
+    for (i, f) in fns.iter_mut().enumerate().take(base) {
+        if templates[i] {
+            *f = stub(&f.name);
+        }
+    }
+    for (k, f) in fns.iter_mut().enumerate().skip(base) {
+        if f.name.is_empty() {
+            f.name = format!("fcgeneric_unused{k}");
+        }
+    }
+    Ok(fns)
+}
+
+/// Builds each reserved function the functions in `work` call, and what
+/// those call in turn.
+#[allow(clippy::too_many_arguments)]
+fn build_copies(fns: &mut Vec<HFn>, work: &mut Vec<usize>, built: &mut Vec<bool>, copies: &mut HashMap<usize, usize>, base: usize,
+    instances: &mut Instances, impls: &Impls, derive: Option<&Derive>) -> Result<(), usize> {
+    let stub = |name: &str| HFn { name: name.to_string(), instance: 0, params: vec![], ret: Ty::Unit, errs: None, locals: vec![], body: HBlock::default(), line: 0 };
     while let Some(i) = work.pop() {
         let mut calls = Vec::new();
         crate::visit::by_ref::walk_block(&fns[i].body, &mut |n| {
@@ -232,8 +287,8 @@ pub(crate) fn instantiate(mut fns: Vec<HFn>, templates: &[bool], mut instances: 
             if instances.keys.len() > COPY_BUDGET {
                 return Err(template);
             }
-            let mut copy = copy_of(&fns[template], &args, *n, base, &mut instances, impls);
-            if let Some(body) = derive.and_then(|d| d.body(template, &args, &mut copy, &mut instances)) {
+            let mut copy = copy_of(&fns[template], &args, *n, base, instances, impls);
+            if let Some(body) = derive.and_then(|d| d.body(template, &args, &mut copy, instances)) {
                 copy.body = body;
             }
             while fns.len() <= id {
@@ -243,20 +298,26 @@ pub(crate) fn instantiate(mut fns: Vec<HFn>, templates: &[bool], mut instances: 
             work.push(id);
         }
     }
-    while fns.len() < base + instances.keys.len() {
-        fns.push(stub(""));
-    }
-    for (i, f) in fns.iter_mut().enumerate().take(base) {
-        if templates[i] {
-            *f = stub(&f.name);
+    Ok(())
+}
+
+/// The record fields nothing compiled reads: templates, and reserved
+/// functions not built, don't count.
+fn unread_fields(fns: &[HFn], templates: &[bool], base: usize, built: &[bool], types: &[HType]) -> std::collections::HashSet<(usize, usize)> {
+    let skip = |i: usize| if i < base { templates[i] } else { !built.get(i - base).copied().unwrap_or(false) };
+    let read = crate::unread::read_fields(fns, &skip, types);
+    let mut unread = std::collections::HashSet::new();
+    for (id, t) in types.iter().enumerate() {
+        if t.sum || t.template {
+            continue;
+        }
+        for i in 0..t.variants.first().map_or(0, |v| v.fields.len()) {
+            if !read.contains(&(id, i)) {
+                unread.insert((id, i));
+            }
         }
     }
-    for (k, f) in fns.iter_mut().enumerate().skip(base) {
-        if f.name.is_empty() {
-            f.name = format!("fcgeneric_unused{k}");
-        }
-    }
-    Ok(fns)
+    unread
 }
 
 /// Copy `n` of `template` with type arguments `args`. Calls in it to other

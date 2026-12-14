@@ -1,0 +1,64 @@
+# `json_decode.fc`'s types and input, but each value is shown by a few of
+# its fields, never encoded: the rest are never read, so the direct path
+# skips them (ADR 0071). Every line must still match a compiler that
+# builds them: the same fields, or the same error.
+import std.json.{decode, JsonError}
+import std.io.{read_stdin_text}
+
+type Item(sku: str, qty: int, price: float, tags: [str] = [])
+type Kind = Small | Large(size: int)
+type Order(id: int, customer: str, paid: bool, note: str?, items: [Item], total: float,
+    kind: Kind = Small, small: i32 = 0, big: u64 = 0, extra: {str: int} = {}, pair: (int, str)? = none,
+    maybe: int? = none, level: int = 3)
+type Strict(a: int, b: str?) json(deny_unknown)
+type Renamed(first_name: str, hidden: int = 7) json(rename: [first_name: "firstName"], skip: [hidden])
+type Positive(n: int, label: str = "") json(check: positive)
+type Nest(v: [[int]], w: [[Item]] = [], o: [int?] = [])
+
+fn positive(p: Positive) -> str? = if p.n > 0 then none else "`n` must be positive"
+
+fn shown(e: JsonError) -> str = "err {e.at} {e.message} [{e.field}]"
+
+fn one(line: str) -> str {
+    if line.byte_count() < 2 {
+        return "skip"
+    }
+    kind = line[0..1]
+    text = line[2..]
+    if kind == "O" {
+        v: Order = decode(text) catch e => return shown(e)
+        mut qty = 0
+        for it in v.items {
+            qty += it.qty % 1000
+        }
+        return "ok {v.id} {v.items.count()} {qty} {v.level}"
+    }
+    if kind == "I" {
+        v: [Item] = decode(text) catch e => return shown(e)
+        return "ok {v.count()} {v.map(it.price).reduce(0.0, (a, b) => a + b)}"
+    }
+    if kind == "S" {
+        v: Strict = decode(text) catch e => return shown(e)
+        return "ok {v.a}"
+    }
+    if kind == "R" {
+        v: Renamed = decode(text) catch e => return shown(e)
+        return "ok {v.hidden}"
+    }
+    if kind == "P" {
+        v: Positive = decode(text) catch e => return shown(e)
+        return "ok {v.n}"
+    }
+    if kind == "N" {
+        v: Nest = decode(text) catch e => return shown(e)
+        return "ok {v.v.count()}"
+    }
+    "skip"
+}
+
+fn main() {
+    input = read_stdin_text(1048576) catch panic("unreadable input")
+    for line in input.split("\n") {
+        print(one(line))
+    }
+}
