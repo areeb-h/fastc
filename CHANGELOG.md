@@ -1,5 +1,15 @@
 # Fastc changelog
 
+## Unreleased
+
+### Fixed
+
+- A program importing std.net or std.http didn't compile with a C
+  compiler that has no Linux kernel headers, such as `musl-gcc -static`
+  for a `FROM scratch` image (ADR 0068): 0.2.3's std.net included
+  `linux/filter.h` for its workers' connection filter. The few
+  definitions it needs are now in std.net itself. Affects v0.2.3.
+
 ## 0.2.3 — 2026-12-14
 
 ### Security

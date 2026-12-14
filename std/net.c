@@ -16,8 +16,38 @@
 #ifdef __APPLE__
 #include <sys/event.h>
 #else
-#include <linux/filter.h>
 #include <sys/epoll.h>
+/* The listener group's filter (fastc_net_group_listen) needs classic BPF.
+ * Toolchains without the kernel headers, such as musl-gcc, lack
+ * linux/filter.h, so its few definitions are repeated here; they are
+ * the kernel's stable user ABI. */
+#if defined(__has_include) && __has_include(<linux/filter.h>)
+#include <linux/filter.h>
+#else
+struct sock_filter { uint16_t code; uint8_t jt, jf; uint32_t k; };
+struct sock_fprog { unsigned short len; struct sock_filter *filter; };
+#define BPF_LD 0x00
+#define BPF_LDX 0x01
+#define BPF_ALU 0x04
+#define BPF_JMP 0x05
+#define BPF_RET 0x06
+#define BPF_W 0x00
+#define BPF_H 0x08
+#define BPF_B 0x10
+#define BPF_ABS 0x20
+#define BPF_IND 0x40
+#define BPF_MSH 0xa0
+#define BPF_MUL 0x20
+#define BPF_RSH 0x70
+#define BPF_MOD 0x90
+#define BPF_JA 0x00
+#define BPF_JEQ 0x10
+#define BPF_K 0x00
+#define BPF_A 0x10
+#define SKF_NET_OFF (-0x100000)
+#define BPF_STMT(code, k) { (unsigned short)(code), 0, 0, k }
+#define BPF_JUMP(code, k, jt, jf) { (unsigned short)(code), jt, jf, k }
+#endif
 #endif
 
 #define FASTC_NET_MAX_EVENTS 1024
@@ -117,7 +147,7 @@ static inline __attribute__((unused)) void fastc_net_group_close(void) {
     fastc_net_group_n = 0;
 }
 
-#ifdef __linux__
+#if defined(__linux__) && defined(SO_ATTACH_REUSEPORT_CBPF)
 /* Binds `n` sockets to the address and steers each connection to one of
  * them by a hash of the client's port; the first socket, or -1 (errno
  * kept) when the group can't be made. */
@@ -190,7 +220,7 @@ static inline __attribute__((unused)) int fastc_net_listen(const char *address, 
     int n = fastc_net_group_wanted;
     fastc_net_group_wanted = 0;
     fastc_net_group_close();
-#ifdef __linux__
+#if defined(__linux__) && defined(SO_ATTACH_REUSEPORT_CBPF)
     if (n > 1) {
         int fd = fastc_net_group_listen(&sa, len, n);
         if (fd >= 0 || fastc_net_err == EADDRINUSE || fastc_net_err == EACCES || fastc_net_err == EADDRNOTAVAIL) return fd;

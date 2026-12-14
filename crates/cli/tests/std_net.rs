@@ -33,3 +33,25 @@ fn sockets_held_past_the_limit_fail_as_too_many_files() {
 fn hold() -> str {\n    mut held: [Listener] = []\n    for _ in 0..300 {\n        l = listen(\"127.0.0.1\", 0) catch e => return \"{e}\"\n        held.push(l)\n    }\n    return \"held {held.count()}\"\n}\n\nfn main() {\n    print(hold())\n}\n");
     assert_eq!(out, "TooManyFiles\n");
 }
+
+/// A static build with `musl-gcc`, which has no kernel headers, as for a
+/// `FROM scratch` image (ADR 0068). 0.2.3's std.net included
+/// `linux/filter.h` and didn't compile there. Skipped without musl-gcc.
+#[test]
+fn std_http_workers_build_statically_with_musl() {
+    if Command::new("musl-gcc").arg("--version").output().is_err() {
+        eprintln!("skipped: musl-gcc isn't installed");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("fastc-std-net-musl-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (src, bin, cc) = (dir.join("app.fc"), dir.join("app"), dir.join("musl-cc"));
+    std::fs::write(&src, "import std.http.{Request, Response, text, serve_workers}\nimport std.net.{NetError}\n\n\
+fn main() fails NetError {\n    serve_workers(\"127.0.0.1\", 0, 2, () => r => text(200, \"hi\"))?\n}\n").unwrap();
+    std::fs::write(&cc, "#!/bin/sh\nexec musl-gcc -static \"$@\"\n").unwrap();
+    Command::new("chmod").arg("+x").arg(&cc).status().unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_fastc")).env_remove("FASTC_STRICT").env("CC", &cc)
+        .env("FASTC_CACHE", dir.join("cache")).arg("build").arg(&src).arg("-o").arg(&bin).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+}
