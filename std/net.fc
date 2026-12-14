@@ -15,6 +15,7 @@ extern "unistd.h" {
     fn fastc_net_write(fd: Socket, data: [byte]) -> ssize_t
     fn fastc_net_poller() -> PollFd?
     fn fastc_net_watch(poller: PollFd, fd: Socket, token: i64, write: bool) -> c_int
+    fn fastc_net_watch_listener(poller: PollFd, fd: Socket, token: i64) -> c_int
     fn fastc_net_wait(poller: PollFd, timeout_ms: c_int) -> c_int
     fn fastc_net_event_token(i: c_int) -> i64
     fn fastc_net_event_flags(i: c_int) -> c_int
@@ -165,7 +166,7 @@ export fn poller() -> Poller fails NetError {
 
 # Reports a listener as readable when a connection is waiting.
 export fn watch_listener(p: Poller, l: Listener, token: int) fails NetError {
-    if fastc_net_watch(p.fd, l.socket, token, false) != 0 {
+    if fastc_net_watch_listener(p.fd, l.socket, token) != 0 {
         fail error("")
     }
 }

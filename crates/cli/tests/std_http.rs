@@ -116,6 +116,33 @@ fn many_clients_at_once_are_all_answered() {
     }
 }
 
+/// An HTTP/1.0 client keeps a connection only when the answer says so
+/// (RFC 9112, section 9.3): without the header, `ab -k` waited for a
+/// close that never came. One that doesn't ask has its connection closed.
+#[test]
+fn http10_keep_alive_is_confirmed_and_otherwise_closed() {
+    let server = start("http10");
+    let mut s = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    for i in 0..3 {
+        s.write_all(format!("GET /hello HTTP/1.0\r\nHost: k{i}\r\nConnection: Keep-Alive\r\n\r\n").as_bytes()).unwrap();
+        let want = format!("hi k{i}");
+        let mut out = Vec::new();
+        let mut buf = [0u8; 4096];
+        while !String::from_utf8_lossy(&out).ends_with(&want) {
+            let n = s.read(&mut buf).expect("the answer never arrived");
+            assert!(n > 0, "closed after {i} answers: {}", String::from_utf8_lossy(&out));
+            out.extend_from_slice(&buf[..n]);
+        }
+        let out = String::from_utf8_lossy(&out);
+        assert!(out.contains("connection: keep-alive\r\n") && !out.contains("connection: close"), "{out}");
+    }
+    let out = exchange(server.port, b"GET /hello HTTP/1.0\r\nHost: h\r\n\r\n");
+    assert!(out.contains("connection: close\r\n") && out.ends_with("hi h"), "{out}");
+    let out = exchange(server.port, b"GET /hello HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n");
+    assert!(!out.contains("keep-alive"), "{out}");
+}
+
 #[test]
 fn broken_and_oversized_requests_are_refused_and_closed() {
     let server = start("refused");

@@ -69,8 +69,8 @@ export fn wait(p: Poller, timeout_ms: int) -> [Event] fails NetError
   belongs in `std.dns` (standard library roadmap SL8). `port` must be in
   `0..=65535`; port 0 asks the system for one, and `port(l)` says which
   it chose.
-- **`listen`** sets `SO_REUSEADDR` and `SO_REUSEPORT`, so one listener per
-  core can share a port (phase 6), and uses a backlog of 1024.
+- **`listen`** sets `SO_REUSEADDR`, not `SO_REUSEPORT` (amended
+  2026-12-14, below), and uses a backlog of 1024.
 - **Polling is level-triggered.** `watch` registers a connection for
   reading, and also for writing when `write` is true; calling it again
   changes the registration. `wait` returns at most 1024 events per call,
@@ -150,10 +150,15 @@ and behavior above. Details settled in implementation:
 - Added 2026-12-12 for ADR 0048: `NetError` has a `WorkersFailing` case,
   which `std.http.serve_workers` fails with when its workers keep exiting
   at start.
-- `listen` sets `SO_REUSEPORT`, which `serve_workers` relies on. It also
-  means two unrelated servers run by the same user can bind one port and
-  split its connections, instead of the second failing with
-  `AddressInUse`.
+- `listen` no longer sets `SO_REUSEPORT` (fixed 2026-12-14, for 0.2.3).
+  It did, for `serve_workers`, and so a second server run by the same
+  user, such as an old copy still running, could bind the same port and
+  silently take a share of its connections instead of failing with
+  `AddressInUse`. Now a second `listen` on a port in use fails.
+  `serve_workers` binds its own sockets (ADR 0048, implementation status).
+  `watch_listener` registers the listener exclusively on Linux
+  (`EPOLLEXCLUSIVE`), so a connection on a listener several processes
+  share wakes one of them.
 
 Tests: `tests/golden/std_net.fc` (a readiness loop over loopback, debug
 with the sanitizers and release), `crates/cli/tests/std_net.rs` (1000

@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+### Security
+
+- Another process run by the same user could take a share of a
+  server's connections. `std.net.listen` set `SO_REUSEPORT`, for
+  `serve_workers`, so a second server on the same port, such as an old
+  copy left running, started without an error and the kernel split the
+  connections between the two. `listen` no longer sets it, and a port
+  in use fails with `AddressInUse`. `serve_workers` binds its sockets in
+  the parent before any worker starts and holds them while workers
+  restart. On Linux each worker keeps its own queue, and a BPF program
+  hands connections only to these sockets, so a socket another process
+  adds with `SO_REUSEPORT` gets none; elsewhere the workers share one
+  socket. Affects v0.2.0 to v0.2.2.
+
+### Fixed
+
+- An HTTP/1.0 client that asked to keep its connection, such as
+  `ab -k`, waited forever: std.http kept the connection open but didn't
+  say so, and such a client keeps a connection only when the answer
+  carries `Connection: keep-alive` (RFC 9112, section 9.3). The answer
+  now says so; an HTTP/1.0 request that doesn't ask still gets
+  `connection: close`. Affects v0.2.0 to v0.2.2.
+- A guard such as `_ if x == n => …` failed to parse: `n => …` was read as
+  a function value. A name or `(…)` followed by `=>` at the guard's own
+  nesting level now ends the guard. Affects v0.2.0 to v0.2.2.
+
 ### Added (experimental, ADR 0082)
 
 - Byte literals: `'a'` is a `byte`, with the escapes `\n \t \r \0 \\ \'`
@@ -24,17 +50,11 @@
   VS Code grammar for byte literals and a `catchblock` snippet, the
   `byte_scanner` recipe, and the guide, spec and mistakes entries.
 
-### Fixed
-
-- A guard such as `_ if x == n => …` failed to parse: `n => …` was read as
-  a function value. A name or `(…)` followed by `=>` at the guard's own
-  nesting level now ends the guard. Affects v0.2.0 to v0.2.2.
-
 ### Changed
 
 - std.json, std.crypto's `unhex`, std.auth's base64 and the self-hosted
   lexer and parser (`compiler/`) are written with byte literals, byte
-  patterns, arm jumps and no needless conversions: 1,270 to 1,219 lines in
+  patterns, arm jumps and no needless conversions: 1,270 to 1,223 lines in
   std.json, and 22, 102 and 50 `.to(int)`/`.to(u64)` conversions down to
   7, 14 and 9 in the lexer, parser and std.json. Their behavior and the
   self-hosted output are unchanged, and the self-hosted timings are the

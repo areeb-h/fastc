@@ -591,7 +591,8 @@ on the command line and reports the errors.
 std.http: `serve(listener, handler)` runs an HTTP/1.1 server forever; `serve_count(l, n, handler)` returns
 after n answers. `serve_workers(address, port, workers, setup)` serves from worker processes (0: one per
 core); `setup: fn() -> fn(Request) -> Response` runs in each worker, so open databases there, not in main.
-Workers share nothing: in-memory state is per worker. SIGTERM or SIGINT stops them and it returns. `handler: fn(Request) -> Response`, usually a lambda reading your state:
+Workers share nothing: in-memory state is per worker. SIGTERM or SIGINT stops them and it returns.
+A port in use fails with `AddressInUse`, from `listen` or `serve_workers`; no other process can share the port. `handler: fn(Request) -> Response`, usually a lambda reading your state:
 `serve(l, r => app(db, r))`. `Request(method, path, query, headers: [(str, str)], body: [byte])`, header
 names lowercase, `header(r, name) -> str?`; `Response(status, headers, body)`, or `text(status, s)` /
 `json(status, value, only: fields)` (any data value encoded; a `str` is JSON text; `only` keeps the named keys). Route with a table of `get(…)`, `post(…)` and the rest (see Routes, experimental), or

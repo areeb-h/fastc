@@ -72,6 +72,7 @@ static struct {
     int headers;
     size_t head_end, body_start, body_end;
     bool close;
+    bool http10; /* an HTTP/1.0 request, which must be told it may keep the connection */
 } fastc_http_req __attribute__((unused));
 
 /* The head copied out with a NUL after it, for fastc to read as a cstr. */
@@ -142,6 +143,12 @@ static inline __attribute__((unused)) bool fastc_http_closes(const unsigned char
  * was ended by a request, and is always started again. */
 static volatile int *fastc_http_ready __attribute__((unused));
 static int fastc_http_slot __attribute__((unused)) = -1;
+/* This process's place among the workers, -1 in the parent. */
+static int fastc_http_worker __attribute__((unused)) = -1;
+
+static inline __attribute__((unused)) int fastc_http_worker_slot(void) {
+    return fastc_http_worker;
+}
 
 /* Reads one request from the front of `data` (RFC 9112): the bytes it
  * used, 0 if more input is needed, or minus the status to refuse it with.
@@ -150,6 +157,7 @@ static inline __attribute__((unused)) int64_t fastc_http_scan(const void *data, 
     const unsigned char *d = data;
     if (fastc_http_slot >= 0) fastc_http_ready[fastc_http_slot] = 1;
     fastc_http_req.headers = 0;
+    fastc_http_req.http10 = false;
     /* Blank lines before a request are skipped (section 2.2). */
     size_t start = 0;
     while (start + 1 < n && d[start] == '\r' && d[start + 1] == '\n') start += 2;
@@ -192,6 +200,7 @@ static inline __attribute__((unused)) int64_t fastc_http_scan(const void *data, 
         if (d[k] <= 32 || d[k] == 127) return -400;
     size_t vlen = line_end - sp2 - 1;
     bool http10 = vlen == 8 && memcmp(d + sp2 + 1, "HTTP/1.0", 8) == 0;
+    fastc_http_req.http10 = http10;
     if (!http10 && !(vlen == 8 && memcmp(d + sp2 + 1, "HTTP/1.1", 8) == 0)) return -400;
     const unsigned char *q = memchr(d + target, '?', sp2 - target);
     size_t qat = q ? (size_t)(q - d) : sp2;
@@ -365,8 +374,10 @@ static inline __attribute__((unused)) bool fastc_http_header(const char *name, c
     return true;
 }
 
-/* Ends the head with Content-Length, Date and maybe Connection: close,
- * and gives its size. The date is formatted once a second. */
+/* Ends the head with Content-Length, Date and a Connection header when
+ * one is needed, and gives its size: `close` when the connection ends,
+ * and `keep-alive` when an HTTP/1.0 request's connection doesn't, since
+ * such a client otherwise waits for the close (RFC 9112, section 9.3). The date is formatted once a second. */
 static inline __attribute__((unused)) int64_t fastc_http_head_end(void) {
     static char date[29];
     static time_t date_at = -1;
@@ -381,6 +392,7 @@ static inline __attribute__((unused)) int64_t fastc_http_head_end(void) {
     fastc_http_append(date, sizeof date);
     fastc_http_append("\r\n", 2);
     if (fastc_http_head.close) fastc_http_append("connection: close\r\n", 19);
+    else if (fastc_http_req.http10) fastc_http_append("connection: keep-alive\r\n", 24);
     fastc_http_append("\r\n", 2);
     return (int64_t)fastc_http_head.len;
 }
@@ -482,6 +494,7 @@ static inline __attribute__((unused)) pid_t fastc_http_fork(FastcHttpWorker *w, 
     pid_t parent = getpid();
     pid_t pid = fork();
     if (pid == 0) {
+        fastc_http_worker = slot;
         if (fastc_http_ready) fastc_http_slot = slot;
         signal(SIGTERM, SIG_DFL);
         signal(SIGINT, SIG_DFL);
