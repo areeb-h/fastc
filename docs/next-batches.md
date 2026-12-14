@@ -1,8 +1,9 @@
 # Next batches (after the 2026-12-14 consolidation and 0.2.0)
 
-Status: planned, not started. Source: zero-knowledge agent trials on v0.1.0-preview.1, reported
+Status: B0 mostly done, B1 in progress. Source: zero-knowledge agent trials on v0.1.0-preview.1, reported
 2026-12-14: a library-catalog web API, the same API served on a port,
-and a version on SQLite.
+and a version on SQLite; and a third trial of that SQLite app on v0.2.0,
+reported the same day (its release-build crash is 0.5).
 Every item is checked on `main` before work starts: some were fixed
 after the preview and only needed the release.
 
@@ -19,6 +20,8 @@ parser's output changes its Fastc port in `compiler/` in the same batch
 | 0.2 | Done 2026-12-14. README size table from the release's `footprint.json`. | Figures match `footprint.json` |
 | 0.3 | Done 2026-12-14. The installer PATH note (done in README and `llms.txt`) on the website's three install copies. | Same sentence on the site |
 | 0.4 | Owner: switch Vercel production to `main`; delete the merged branches. | Only `main` on the remote |
+| 0.5 | Fixed in `main` 2026-12-14 (fd9b770), to be published as v0.2.1. GCC release builds corrupted an error passed up with `?` (a `std.http` server crashed on its first 422). Generated structs now declare their padding (ADR 0080 amendment). | v0.2.1 published; README, `llms.txt`, installer example and site pinned to it, with its `footprint.json` figures |
+| 0.6 | Release-only faults: the test runner builds in debug mode, and only one program (`union_padding`) is built in release mode under GCC with AddressSanitizer. Run every golden program that way in CI, and say in the guide that `fastc test --release` exists. | CI stage; guide line |
 
 ## B1. Diagnostics and quick fixes (no language change)
 
@@ -31,6 +34,8 @@ parser's output changes its Fastc port in `compiler/` in the same batch
 | 1.5 | `fastc check-buffer --help` waits for stdin instead of printing usage. | Prints usage and exits 0 |
 | 1.6 | Guide's common mistakes: `X => fail E` needs a block arm; `catch` binds to the call (`(f() catch _).field`); `/` vs `//`. | Checked examples in `fastc agent` |
 | 1.7 | Checked guide examples for what the trial used without seeing it: `optional catch fail NotFound(...)`, `.header(...)` on `json(...)`, `str.bytes()`, `flatten()` before `.mount()`. | Each in an example with expected output |
+| 1.8 | Some errors are printed twice in a file that imports std modules (seen with `?` on a call that can't fail, `match` arms separated by commas, and a `catch` handler written as a block). | Each diagnostic once; golden with a std import |
+| 1.9 | `catch e => match e { … }` whose arms all end in `continue` is refused ("this `match` gives no value") although the help suggests leaving with `continue`. Accept a `match` whose arms all leave, or reword the help. | Golden for the chosen behaviour |
 
 ## B2. Output that reaches logs
 
@@ -77,7 +82,11 @@ after where speed is claimed.
 | 6.1 | `std.process.env(name) -> str?` | Today's example calls C `getenv` through `extern` |
 | 6.2 | SQL values bound by interpolation: `{x}` inside a SQL literal becomes a bound parameter typed from `x` (`str` to `Text`, `int` to `Int`, `float`, `[byte]` to `Blob`, missing optional to `NULL`) | Never spliced into the text, so ADR 0062's injection rule holds; each call site prepares once. Alternatives: named parameters, a query builder, checking against a schema file |
 | 6.3 | Typed rows: `db.query[T](sql)` and `db.query_one[T](sql)` fill records by column name | Errors name the column; no hand decoding of `[[Value]]` |
-| 6.4 | `.first()` and `.last()` on arrays, giving `T?` | |
+| 6.4 | `.first()` and `.last()` on arrays, giving `T?`; `flatten()` on `[[T]]` (only route tables have it) | The v0.2.0 trial looked for both |
+| 6.6 | Qualified patterns: `sqlite.Other(code, message)` in `match` | Today only the construction is qualified, so a case clash (B1.2) can't be matched by module |
+| 6.7 | Unicode case mapping for `upper()` and `lower()` | `"straße émile".upper()` gives `STRAßE éMILE` today (ASCII only) |
+| 6.8 | A message for stack overflow in release builds | 10 million nested calls end in a bare SIGSEGV; debug builds name the overflow |
+| 6.9 | `fastc symbols` over a whole project | Today it takes one file |
 | 6.5 | Long string literals across lines (for SQL) | Must not weaken the rule that an expression doesn't continue onto the next line; self-host lexer |
 
 ## Order
