@@ -14,6 +14,35 @@ fn error(module: usize, span: Span, message: impl Into<String>) -> Vec<ModuleDia
     vec![ModuleDiagnostic { module, diagnostic: Diagnostic::new(span, message) }]
 }
 
+/// Where type `id` entered `module`: its definition, or the name in the
+/// `import` that brought it in.
+fn type_span(graph: &LoadedGraph, types: &[(usize, &ast::TypeDecl)], module: usize, id: usize, name: &str) -> Span {
+    let (home, t) = types[id];
+    if home == module { return t.name_span; }
+    graph.modules[module].declarations.imports.iter().find_map(|import| match &import.selection {
+        fastc_syntax::module_decl::ImportSelection::Names(names) =>
+            names.iter().find(|n| n.name == name).map(|n| n.span),
+        fastc_syntax::module_decl::ImportSelection::Module => None,
+    }).unwrap_or_default()
+}
+
+fn id_module(types: &[(usize, &ast::TypeDecl)], id: usize) -> usize { types[id].0 }
+
+/// How a module is imported: `std.sqlite`, or a project module's name.
+fn module_label(graph: &LoadedGraph, module: usize) -> String {
+    let path = &graph.modules[module].path;
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("module");
+    if fastc_syntax::std_library::is_std(path) { format!("std.{stem}") } else { stem.to_string() }
+}
+
+fn upper_first(name: &str) -> String {
+    let mut c = name.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
+/// The name a module import binds: the last segment of its path.
+fn short(label: &str) -> &str { label.rsplit('.').next().unwrap_or(label) }
+
 /// Restricted initial checker API. Unsupported module features fail closed.
 pub fn check_modules(graph: &LoadedGraph) -> Result<HProgram, Vec<ModuleDiagnostic>> {
     check_graph(graph, true)
@@ -65,8 +94,9 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
     for (module, table) in tables.iter().enumerate() {
         let mut names = visible_indices(&indices, table, DefinitionKind::Type)
             .ok_or_else(|| error(module, Span::default(), "invalid type scope"))?;
-        if names.insert("InvalidUtf8".into(), 0).is_some() {
-            return Err(error(module, Span::default(), "type conflicts with prelude"));
+        if let Some(user) = names.insert("InvalidUtf8".into(), 0) {
+            let span = type_span(graph, &types, module, user, "InvalidUtf8");
+            return Err(vec![ModuleDiagnostic { module, diagnostic: Diagnostic::new(span, "`InvalidUtf8` is already a type every program has").help("rename this type") }]);
         }
         let mut ctors = HashMap::new();
         let mut ordered: Vec<_> = names.iter().collect();
@@ -74,7 +104,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         for (name, &id) in ordered {
             let (_, t) = types[id];
             if !name.starts_with(|ch: char| ch.is_ascii_uppercase()) {
-                return Err(error(module, Span::default(), "type names must start uppercase"));
+                return Err(vec![ModuleDiagnostic { module, diagnostic: Diagnostic::new(type_span(graph, &types, module, id, name), format!("type `{name}` must start with an uppercase letter")).help(format!("write `{}`", upper_first(name))) }]);
             }
             let variants: Vec<_> = match &t.body {
                 ast::TypeBody::Record(_) => vec![name.clone()],
@@ -82,11 +112,32 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
                 ast::TypeBody::Interface(_) => Vec::new(),
             };
             for (tag, variant) in variants.into_iter().enumerate() {
-                if !variant.starts_with(|ch: char| ch.is_ascii_uppercase())
-                    || (names.contains_key(&variant) && !(matches!(&t.body, ast::TypeBody::Record(_)) && variant == *name))
-                    || scopes[module].contains_key(&variant)
-                    || ctors.insert(variant.clone(), (id, tag)).is_some() {
-                    return Err(error(module, Span::default(), format!("invalid or conflicting constructor `{variant}`")));
+                let record = matches!(&t.body, ast::TypeBody::Record(_));
+                let problem = if !variant.starts_with(|ch: char| ch.is_ascii_uppercase()) {
+                    Some((format!("case `{variant}` of `{name}` must start with an uppercase letter"), String::new()))
+                } else if names.contains_key(&variant) && !(record && variant == *name) {
+                    Some((format!("case `{variant}` of `{name}` has the same name as the type `{variant}`"),
+                        "rename the case or the type".to_string()))
+                } else if scopes[module].contains_key(&variant) {
+                    Some((format!("`{variant}` is both a case of `{name}` and a function"),
+                        "rename the case or the function".to_string()))
+                } else if let Some(&(other, _)) = ctors.get(&variant).map(|x: &(usize, usize)| x) {
+                    let first: &str = &types[other].1.name;
+                    // Suggest qualifying a type that was imported, not one defined here.
+                    let (home, ty) = if id_module(&types, id) != module { (id_module(&types, id), name.as_str()) } else { (id_module(&types, other), first) };
+                    let qualify = module_label(graph, home);
+                    Some((format!("`{variant}` is a case of both `{first}` and `{name}`, so they can't both be imported by name here"),
+                        format!("import one of them as a module instead: `import {qualify}`, then write `{}.{ty}` and `{}.{variant}(…)`",
+                            short(&qualify), short(&qualify))))
+                } else {
+                    ctors.insert(variant.clone(), (id, tag));
+                    None
+                };
+                if let Some((message, help)) = problem {
+                    let span = type_span(graph, &types, module, id, name);
+                    let mut diags = error(module, span, message);
+                    diags[0].diagnostic = diags[0].diagnostic.clone().help(help);
+                    return Err(diags);
                 }
             }
         }
@@ -200,13 +251,12 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         .filter(|id| id.kind == DefinitionKind::Function)
         .and_then(|id| indices.index(*id)) {
         Some(i) => {
-            if !c.sigs[i].params.is_empty() || c.sigs[i].ret != Ty::Unit {
-                c.err(declarations[i].1.name_span, "main must take no parameters and return no value", "");
-            }
+            c.current_module = declarations[i].0;
+            c.check_main_signature(i, declarations[i].1.name_span);
             i
         }
         None => {
-            if require_main { c.err(Span::default(), "entry module has no main function", ""); }
+            if require_main { c.current_module = 0; c.no_main(); }
             0
         }
     };

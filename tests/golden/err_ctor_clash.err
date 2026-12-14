@@ -1,0 +1,2 @@
+error: `Other` is a case of both `NetError` and `SqlError`, so they can't both be imported by name here
+help: import one of them as a module instead: `import std.sqlite`, then write `sqlite.SqlError` and `sqlite.Other(…)`

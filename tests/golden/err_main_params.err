@@ -1,0 +1,2 @@
+error: `main` takes no parameters
+help: read command-line arguments with `import std.process`, then `args = process.args()?` in `fn main() fails process.ArgError`

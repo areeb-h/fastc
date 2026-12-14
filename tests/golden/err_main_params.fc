@@ -1,0 +1,5 @@
+# `main` doesn't take the command line as parameters; std.process's
+# `args()` gives it (ADR 0074).
+fn main(argv: [str]) {
+    print(argv.count())
+}

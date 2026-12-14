@@ -191,19 +191,11 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
     }
     let main = match c.fn_index.get("main") {
         Some(&i) => {
-            let sig = &c.sigs[i];
-            if !sig.params.is_empty() {
-                c.err(prog.fns[i].name_span, "`main` can't take parameters yet", "command-line arguments as `main` parameters come in milestone 2");
-            } else if sig.ret != Ty::Unit {
-                let help = if sig.errs.is_some() { "`main` can fail but has no value: `fn main() fails E`" } else { "remove `-> …` from `fn main()`" };
-                c.err(prog.fns[i].name_span, "`main` must not return a value", help);
-            }
+            c.check_main_signature(i, prog.fns[i].name_span);
             i
         }
         None => {
-            if require_main {
-                c.err(Span::new(0, 0), "this program has no `fn main()`", "add `fn main() { … }`: it's where the program starts");
-            }
+            if require_main { c.no_main(); }
             0
         }
     };
@@ -447,6 +439,25 @@ impl FnCx {
 
 use fastc_syntax::module_symbols::BUILTIN_FUNCTIONS as BUILTIN_FNS;
 const BUILTIN_TYPES: [&str; 11] = ["int", "float", "bool", "str", "i8", "i16", "i32", "byte", "u16", "u32", "u64"];
+
+impl<'a> Checker<'a> {
+    /// `main` takes nothing and gives nothing; both checkers say so alike.
+    pub(crate) fn check_main_signature(&mut self, i: usize, span: Span) {
+        let sig = &self.sigs[i];
+        if !sig.params.is_empty() {
+            self.err(span, "`main` takes no parameters", "read command-line arguments with `import std.process`, then `args = process.args()?` in `fn main() fails process.ArgError`");
+        } else if sig.ret != Ty::Unit {
+            let help = if sig.errs.is_some() { "`main` can fail but has no value: `fn main() fails E`" } else { "remove `-> …` from `fn main()`" };
+            self.err(span, "`main` must not return a value", help);
+        }
+    }
+
+    /// A program without `main` has no line to point at: the report is at
+    /// the start of the entry file.
+    pub(crate) fn no_main(&mut self) {
+        self.err(Span::new(0, 0), "this program has no `fn main()`", "add `fn main() { … }`: it's where the program starts");
+    }
+}
 
 impl<'a> Checker<'a> {
     fn err(&mut self, span: Span, msg: impl Into<String>, help: impl Into<String>) {
