@@ -41,6 +41,7 @@ before `}`.
 | `f(x)` without a block | a node if `f` is a view or element; otherwise an ordinary call |
 | `f(x) + 1`, `f(x).g()` | an expression: the child is reparsed when more expression follows |
 | `if ready { … }` | a conditional: control headers never take trailing UI blocks, because Fastc has no brace literals |
+| `if done then "☑" else "☐"` | an expression child: with `then`, the whole `if` is an ordinary conditional expression, placed by type |
 | `button(on.click: { … })` | a handler block, allowed only for `on.*` |
 | `type:`, `for:` | property names even though they are keywords, because a `:` follows |
 | `button(disabled)` | punning: `disabled: disabled`, when the property exists |
@@ -59,7 +60,15 @@ plays no part. A view may not hide an element name.
   `int`, `LocalUrl` and fixed enums (string literals checked at compile time).
   There are no `style`, `on*` or raw attributes, no script, style or iframe
   elements, and no raw HTML. `std/html.fc` repeats the tag and attribute
-  rules at run time.
+  rules at run time. An empty `class` is left out of the markup.
+- **String URLs.** A URL property (`href`, `action`, `src`) takes an
+  `html.LocalUrl`, or a string literal such as `"/todos/{todo.id}/edit"`.
+  The literal's text is checked at compile time: it must start with one
+  `/` and hold no space, control character or backslash. Each `{…}` hole
+  is shown, then percent-encoded (every byte except `A-Z a-z 0-9 - . _ ~`),
+  so a value can't add a path segment, query or fragment: a title
+  `a b/c` in `"/find?q={title}"` becomes `/find?q=a%20b%2Fc`. Any other
+  `str` is refused; check it with `html.local_url`.
 - **Children.** Children are placed by type: `str` and `int` are escaped
   text; `View` and `Html` are markup. Other types, such as records and money
   amounts, are rejected rather than displayed implicitly. A trailing block

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- Views (experimental): `if c then a else b` works as a child, a URL
+  property takes a string literal such as `"/todos/{id}"` (checked at
+  compile time, holes percent-encoded), and an empty `class` is left
+  out (`docs/ui-grammar.md`).
+
 ### Fixed
 
 - A binding the program never reads, `_x = f()`, made the generated C
