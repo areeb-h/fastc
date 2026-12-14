@@ -1,6 +1,7 @@
 # ADR 0087: Database calls and concurrency
 
-- **Status:** Proposed 2026-12-14. These are requirements on the
+- **Status:** Accepted in direction 2026-12-14 (the owner's review);
+  pipelining revised in *Revision 1*. These are requirements on the
   concurrency design, not that design. Nothing is implemented.
 - **Date:** 2026-12-14
 - **Builds on:**
@@ -74,7 +75,7 @@ documented.
 - **Handlers stay ordinary functions.** Code that is correct today stays
   correct, with the same results.
 
-### 3. Pipelining without syntax
+### 3. Pipelining: only when the program asks (revised)
 
 Once database calls suspend, independent statements in one handler
 could be sent together:
@@ -115,3 +116,35 @@ changes meaning either way.
 | CC1 | PostgreSQL calls suspend; bounded frames and queues; 503 when full | With 4 workers and 100 ms queries, throughput scales with frames, not workers; memory per frame reported |
 | CC2 | Deadlines and client-disconnect cancellation reach `CancelRequest` | Cancellation latency measured; no leaked connection after 10,000 cancellations |
 | CC3 | Pipelining of independent reads, if PG4's numbers justify it | Results identical to sequential runs on every test; latency measured |
+
+## Revision 1 (2026-12-14, after the owner's review)
+
+Section 3 is withdrawn as written. Sending two independent reads together
+is **not** equivalent to sending them one after the other, even with
+no writes of the program's own:
+
+- **Another session's write can commit between them.** Sequential
+  reads see it in the second read, and pipelined ones may not.
+- **A volatile function** (`now()`, `random()`, a sequence) is evaluated
+  at a different moment.
+- **Errors arrive in a different order.** The second read's failure can
+  be reported while the first is still being processed.
+
+So the compiler never pipelines on its own. Pipelining happens only:
+
+- inside the runtime, where the order can't be observed (ADR 0084
+  section 3: `Bind` with `Execute`, `insert` with `RETURNING`);
+- where the program asks for it, in a form designed after ADR 0084's PG4
+  measures the gain. Until then, statements run one at a time, in the
+  order written.
+
+The explicit form must:
+
+- state that its statements may see different snapshots, unless it
+  runs inside a `transaction read`, which gives one snapshot;
+- require ADR 0085's *no external mutation* property of every
+  statement;
+- report errors in the order written.
+
+CC3 changes to: the explicit form, if PG4's numbers justify it, with
+results identical to sequential runs inside `transaction read`.

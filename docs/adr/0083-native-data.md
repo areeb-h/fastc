@@ -1,9 +1,9 @@
 # ADR 0083: Native data: SQL blocks, typed rows, schema checking and transaction blocks
 
-- **Status:** Proposed 2026-12-14; revised twice the same day after the
-  owner's reviews (*Revision 1* and *Revision 2* at the end). Approved in
-  principle for DB0 after Revision 2's clarifications. Nothing here is
-  implemented, and no capability exists for it yet.
+- **Status:** Accepted in direction 2026-12-14 by the owner, after
+  three reviews (*Revisions 1 to 3* at the end); DB0 started the same
+  day. Nothing in the language is implemented yet, and no capability
+  exists for it.
 - **Date:** 2026-12-14
 - **Companions (all proposed 2026-12-14):**
   - [0084](0084-postgresql.md): PostgreSQL protocol and driver;
@@ -898,3 +898,24 @@ Not adopted:
   first, and ADR 0087's suspension may give it without syntax.
 - **Retry without proof.** ADR 0085 allows `retry` only where effects
   are proven.
+
+## Revision 3 (2026-12-14, after the owner's fourth review)
+
+- **The direction is accepted.** The remaining correctness points are
+  acceptance tests in the companion ADRs' revisions, not a redesign:
+  - 0084: bounded libpq results, statement slots cleared by
+    `DISCARD ALL`, cancellation over TLS and its races;
+  - 0085: server volatility isn't proof, four separate properties, and
+    outside mutation refusing `retry`;
+  - 0086: a consistent multiplication rule, wide intermediates, negative
+    rounding, hashing, out-of-range values;
+  - 0087: no automatic pipelining;
+  - 0088: views, row-level security, collations, extensions and
+    constraint changes;
+  - 0089: an Arrow layout investigation.
+- **An early PostgreSQL slice.** PostgreSQL connectivity doesn't wait
+  for every SQLite slice. After DB2, PG1 (libpq, text format, `one`,
+  `maybe`, `all`, `run`) runs against the same engine interface as a
+  vertical slice. It is meant to expose mistakes in that interface while
+  they are cheap to fix. DB0 therefore stubs the PostgreSQL engine with
+  enough detail to compile against.

@@ -1,6 +1,7 @@
 # ADR 0088: Schema contracts and rolling deployments
 
-- **Status:** Proposed 2026-12-14. Nothing is implemented.
+- **Status:** Accepted in direction 2026-12-14 (the owner's review),
+  with *Revision 1*'s additions. Nothing is implemented.
 - **Date:** 2026-12-14
 - **Builds on:**
   - ADR 0083: the Native Data IR's `contract` field, `require_schema`
@@ -111,3 +112,34 @@ expand-then-contract pattern, which keeps both versions' contracts true:
 | SC1 | Contracts derived and embedded; `fastc db contract` | The books recipe's contract reviewed by hand |
 | SC2 | `schema_policy = "compatible"` in `require_schema` | An added nullable column passes; a dropped read column, a tightened nullability or a new required column without a default fails, naming it |
 | SC3 | `fastc db check-contract` against a migration set offline; privileges (PostgreSQL) | CI test: a migration breaking the previous release's contract is refused before merge |
+
+## Revision 1 (2026-12-14, after the owner's review)
+
+The contract adds, for PostgreSQL where the catalogue has them:
+
+- **Views the program reads.** The view's columns are checked like a
+  table's. The view's definition is fingerprinted, and a changed
+  definition is reported as **unverified**, since its meaning may have
+  changed while its columns didn't.
+- **Row-level security.** Each table the program uses records whether
+  RLS is enabled and the names of its policies. A policy added, removed
+  or changed is reported as unverified, because what rows a program sees
+  is a meaning change.
+- **Collations** of compared, ordered or unique text columns. A changed
+  collation changes ordering and uniqueness, so it is incompatible for
+  columns the program orders by or relies on for uniqueness.
+- **Extensions and their versions** for each extension whose functions
+  or types the program uses. A different major version is unverified.
+- **Constraint changes.**
+  - A `CHECK` or foreign key added, removed or changed on a table the
+    program writes is reported. It is unverified when added: it may
+    refuse values the program writes.
+  - A removed `UNIQUE` the program relies on for `ON CONFLICT` is
+    incompatible.
+
+Everything the contract can't classify is listed as unverified, never
+passed silently. `schema_policy = "compatible"` fails on incompatible
+items. On unverified items it warns, or fails with
+`unverified = "refuse"`.
+
+Each item is an acceptance test in SC2 and SC3.

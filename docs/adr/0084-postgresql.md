@@ -1,6 +1,7 @@
 # ADR 0084: PostgreSQL: protocol, driver, types, catalogue and security
 
-- **Status:** Proposed 2026-12-14. Nothing is implemented.
+- **Status:** Accepted in direction 2026-12-14 (the owner's review),
+  with *Revision 1* as acceptance tests. Nothing is implemented.
 - **Date:** 2026-12-14
 - **Builds on:**
   - ADR 0083 (the language layer, the Native Data IR, named databases,
@@ -294,3 +295,39 @@ Later work, each in its own ADR when designed:
   transaction, and a dispatcher delivering at least once);
 - read replicas, with routing by ADR 0085's effects;
 - logical replication.
+
+## Revision 1 (2026-12-14, after the owner's review)
+
+- **PostgreSQL 19's release.** The owner's review reports checking the
+  official release notes: released November 19, 2026, supported to
+  November 2031, with get-or-create, standby consistency and the
+  asynchronous I/O work confirmed. Network access here doesn't reach
+  postgresql.org, so PG0 records the release-notes links alongside this.
+- **Bounded results with libpq.**
+  - `rows`, `columns` and large `all` results use libpq's single-row
+    mode (`PQsetSingleRowMode`), or chunked mode
+    (`PQsetChunkedRowsMode`, libpq 17 and later) where the library has
+    it, so a result is never held whole in a `PGresult`.
+  - `all` keeps the materialized form, with a result-size limit per
+    database (`[database.NAME] max_result = "64MiB"`, set by PG0's
+    measurements), failing with `ResultTooLarge` past it.
+- **Resetting a connection forgets its prepared statements.**
+  `DISCARD ALL` deallocates them, so the pool clears the connection's
+  statement slots in the same step. The next use prepares again.
+  Connections whose session wasn't changed don't need `DISCARD ALL`: an
+  idle `ROLLBACK` is enough, which keeps their statements. Which changes
+  need the full reset is listed, and tested, in PG3.
+- **Cancellation uses the same TLS as the connection.** Cancel requests
+  are sent encrypted and verified like their connection, through
+  libpq 17's `PQcancelCreate` and the native driver's equivalent. Where
+  the server or library can't, cancellation is sent only over a Unix
+  socket or to `localhost`. Otherwise the connection is closed instead.
+- **Cancellation races.** A cancel may arrive after the statement has
+  finished, or during the next one. The pool returns a cancelled
+  connection only after reading the statement's final result (an error
+  or completion) and a `ReadyForQuery` showing it idle. In any other
+  state the connection is discarded. A cancel is never sent for a
+  statement other than the one it was meant for, because cancellation
+  happens before the connection can be used again.
+
+Each item is an acceptance test in PG1 to PG4.

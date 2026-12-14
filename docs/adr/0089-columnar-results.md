@@ -1,6 +1,7 @@
 # ADR 0089: Columnar results
 
-- **Status:** Proposed 2026-12-14. Depends on ADR 0064's typed columnar
+- **Status:** Accepted in direction 2026-12-14 (the owner's review).
+  Depends on ADR 0064's typed columnar
   frames and vector work, which are accepted as a direction and not
   implemented. Nothing here is implemented.
 - **Date:** 2026-12-14
@@ -78,3 +79,23 @@ for batch in db.columns[Trade](sql {
 | CO1 | After ADR 0064's frames: `columns` for SQLite, numeric and text fields | Summing a column over 10 million rows: time and allocations against `rows`, measured |
 | CO2 | PostgreSQL binary, then `COPY` binary | The same, against PostgreSQL 19; against pgx and asyncpg's record readers |
 | CO3 | Decimal and time columns | Exact sums checked against `rows` |
+
+## Revision 1 (2026-12-14, after the owner's review)
+
+**Apache Arrow compatibility is investigated in CO2,** without Arrow as
+a dependency. Where a batch's layout can match Arrow's columnar format
+at no cost, it should, so a batch could later be handed to Arrow-based
+tools without copying:
+
+- validity bitmaps;
+- 64-byte-aligned buffers;
+- offsets plus data for strings.
+
+The investigation:
+
+- compares ADR 0064's frame layout with Arrow's for each type;
+- lists where they differ (decimal widths, timestamps' units);
+- measures the cost of matching.
+
+Matching is adopted only where it costs nothing measurable. Exporting
+to Arrow, such as the C data interface, would be a later ADR.

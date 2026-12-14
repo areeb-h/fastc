@@ -1,6 +1,7 @@
 # ADR 0085: Database effects: inferred, then used for read-only, retry and routing
 
-- **Status:** Proposed 2026-12-14. Nothing is implemented.
+- **Status:** Accepted in direction 2026-12-14 (the owner's review),
+  with *Revision 1*'s corrections. Nothing is implemented.
 - **Date:** 2026-12-14
 - **Builds on:**
   - ADR 0083 (the Native Data IR, whose statements carry `read`, `write`,
@@ -47,8 +48,9 @@ effects are:
   value that can reach it is known. ADR 0067's facts give that for
   locals, and std's higher-order functions pass their arguments' effects
   through. A stored procedure or server function called from SQL makes
-  the statement's effect `write` unless the catalogue (ADR 0084) marks
-  it `IMMUTABLE` or `STABLE`.
+  the statement's effect `db.unknown`, unless it is a built-in function
+  of the engine or listed in the project's `trusted_functions` with a
+  reason (see *Revision 1*).
 - **No syntax.** Effects are never written on ordinary functions.
   `fastc explain effects FILE [--json]` prints each function's summary
   and, for each effect, the call chain that causes it.
@@ -133,3 +135,47 @@ it exists. That is designed there.
 | EF2 | Read-only transactions refusing write chains | A write three calls deep is refused, naming the chain |
 | EF3 | `retry`, with the effect rule and backoff | A body reaching std.http is refused; `40001` retried up to N times, tested with injected failures; `CommitUnknown` not retried |
 | EF4 | API baseline records effects | A dependency gaining `io.net` shows in the API diff |
+
+## Revision 1 (2026-12-14, after the owner's review)
+
+**Server function volatility is not proof.** `IMMUTABLE` and `STABLE`
+are promises made by whoever wrote the function, and an extension or a
+mislabelled function can break them. So:
+
+- A call to a non-built-in server function makes the statement
+  `db.unknown`.
+- A project can list functions it vouches for:
+
+  ```toml
+  [database.ledger]
+  trusted_functions = [{ name = "account_balance", effect = "read", reason = "SQL function, reviewed in #142" }]
+  ```
+
+  `fastc explain effects` shows every such trust, with its reason.
+- Built-in functions are classified by a table that ships with each
+  engine.
+
+**Four separate properties, each derived from effects, not equated:**
+
+| Property | Requires | Used by |
+| --- | --- | --- |
+| **Read-only** | No `db.write` or `db.unknown` on the database | `transaction read`, replica routing |
+| **Replay-safe** | Database effects only on the transaction's own connection; `io.log`, `time` and `random` allowed; no other `io.*`, `foreign` or `unknown`; and **no mutation of state from outside the body** (below) | `retry` |
+| **No external mutation** | No `io.net`, `io.fs`, `io.process`, `foreign` or `unknown`, and no mutation of state from outside | Pipelining (ADR 0087, which also requires explicit permission) |
+| **Replica-eligible** | Read-only, and every statement's result is allowed to be stale up to the replica's lag; a request that wrote in its session isn't eligible until the replica reaches its write | Routing (later ADR) |
+
+**Mutation of outside state breaks replay.** A retried body that
+changes something made before the block sees the changed value on the
+next attempt. That includes:
+
+- a `mut` binding;
+- a `mut` parameter (ADR 0073);
+- a field of an outer record;
+- an element of an outer array or map;
+- a `std.memory` block (ADR 0067 O6).
+
+ADR 0067's mutation facts find these. A `retry` body that may change
+outside state is refused, naming the place. Values made inside the
+body are made again on each attempt, as before.
+
+Each property and refusal is an acceptance test in EF2 and EF3.

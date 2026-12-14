@@ -1,6 +1,7 @@
 # ADR 0086: Exact decimal arithmetic
 
-- **Status:** Proposed 2026-12-14. Nothing is implemented.
+- **Status:** Accepted in direction 2026-12-14 (the owner's review),
+  with *Revision 1*'s rules as acceptance tests. Nothing is implemented.
 - **Date:** 2026-12-14
 - **Builds on:**
   - integer arithmetic as it is today: overflow panics, naming the
@@ -40,8 +41,8 @@ type Money(amount: decimal[20, 4], currency: Currency)
 
 price: decimal[20, 4] = 149.9500
 quantity = 12
-total = price * quantity              # decimal[23, 4]: exact
-tax = (total * 0.08).round(scale: 2, mode: HalfEven)   # decimal[26, 2]
+total = price * quantity              # decimal[22, 4]: `quantity` is bound to 12, two digits
+tax = (total * 0.08).round(scale: 2, mode: HalfEven)   # decimal[24, 6] rounded to decimal[21, 2]
 ```
 
 ### 2. Literals
@@ -63,7 +64,8 @@ tax = (total * 0.08).round(scale: 2, mode: HalfEven)   # decimal[26, 2]
 | --- | --- | --- |
 | `a + b`, `a - b` | scale `max(Sa, Sb)`, precision enough for the carry | Exact |
 | `a * b` | scale `Sa + Sb`, precision `Pa + Pb` | Exact |
-| `a * n`, `n` an integer | scale `Sa`, precision `Pa + 19` | Exact |
+| `a * n`, `n` an integer | scale `Sa`, precision `Pa + D(n)` | Exact. `D(n)` is the digits of `n`'s range: 19 for `int` and `i64`, 3 for `u8`, 10 for `i32`. For a literal, or an immutable binding of one, it is the digits of the value |
+| `a.round(scale: T, mode:)` | scale `T`, precision `(Pa - Sa) + 1 + T` | The `+ 1` holds a carry: `9.99` rounded to one place is `10.0` |
 | `a / b` | **refused** | Division can't be exact in general, so it must say how to round: `a.div(b, scale: 4, mode: HalfEven)` |
 | `a == b`, `a < b` | `bool` | By value: `1.50 == 1.5` |
 | assigning to `decimal[P, S]` | | **Allowed** when the value's scale ≤ `S` and its precision fits, widening exactly. **A narrower scale needs `.round(scale:, mode:)`.** A value that may exceed `P` digits needs `.fit(P, S)` |
@@ -135,3 +137,40 @@ The compiler chooses the representation from `P`, statically:
 | DE2 | P ≤ 76; JSON; the SQLite mapping | JSON round trip exact for 76-digit values |
 | DE3 | PostgreSQL `numeric` codec (with ADR 0084 PG2) | Round trip against PostgreSQL 19 for edge values: zero, negative zero, maximum scale, NaN refused |
 | DE4 | Benchmarks against Go's shopspring/decimal, Rust's rust_decimal and C with `__int128` | Numbers with method |
+
+## Revision 1 (2026-12-14, after the owner's review)
+
+- **The multiplication rule was inconsistent** with the worked example,
+  which used 3 extra digits where the table said 19. `D(n)` above fixes
+  it with the integer's range, and the example now follows it. The
+  `round` row gives the rounded type's rule, which was missing.
+- **Intermediates are wider than results.** A product or quotient is
+  computed in the next representation up (64-bit operands in 128 bits,
+  128 in 256), then checked against its result type. So an intermediate
+  never overflows when the result fits.
+- **Negative values round by these definitions:**
+  - `Up` is away from zero, and `Down` toward zero;
+  - `Ceiling` is toward +∞, and `Floor` toward −∞;
+  - the `Half` modes compare the discarded part's magnitude with one
+    half.
+
+  For example, `-2.5` rounds `HalfEven` to `-2`, `HalfUp` to `-3`,
+  `Ceiling` to `-2` and `Floor` to `-3`.
+- **Equal values hash equally,** whatever their scales: `1.50` and `1.5`
+  hash after trailing zeros are removed, so `decimal` keys in maps agree
+  with `==`.
+- **Values out of range from PostgreSQL** fail with `Column`, naming the
+  value's digits and the target's `P` and `S`. That covers more than 76
+  digits, more digits than the target allows, `NaN`, and `±Infinity`
+  (PostgreSQL 14 and later). They are never rounded.
+- **SQLite arithmetic on scaled integers** happens in the database,
+  outside Fastc. If it overflows 64 bits, SQLite gives a `REAL`. Decoding
+  a `REAL` into a `decimal` fails with `Column`, so the overflow is
+  reported, never silently rounded. The guide recommends `STRICT` tables
+  with `INTEGER` columns, and aggregating in Fastc when a sum may exceed
+  about 9.2 × 10¹⁸ units.
+- **A literal suffix is left open.** It would be needed only where the
+  expected type doesn't reach a literal. If cases show up in DE1's tests
+  or in trials, a suffix is added by amendment.
+
+Each item is an acceptance test in DE1 to DE3.
