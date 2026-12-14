@@ -175,12 +175,15 @@ section{padding:136px 0 0}
 .agent-grid h2{margin-top:20px;font-size:clamp(32px,3.4vw,44px)}
 .agent-intro{font-size:17px;line-height:1.6;margin-top:22px}
 .loop{list-style:none;margin:36px 0 0;padding:0;display:grid;gap:4px}
-.loop li{display:grid;grid-template-columns:44px 1fr;gap:16px;padding:16px 16px 16px 12px;border-radius:12px;transition:background .2s}
+.loop li{position:relative;display:grid;grid-template-columns:44px 1fr;gap:16px;align-items:center;padding:12px 16px 12px 12px;border-radius:12px;transition:background .2s}
+.loop li:not(:last-child)::after{content:"";position:absolute;left:29px;top:52px;height:calc(100% - 40px);width:1px;background:linear-gradient(var(--accent-line),var(--line))}
+.loop li.again{margin-bottom:22px}
+.loop li.again::before{content:"↺ repeat until status: ok";position:absolute;left:60px;bottom:-16px;font:11px var(--mono);color:var(--accent);opacity:.8}
 .loop li:hover{background:#ffffff06}
 .loop .n{display:grid;place-items:center;width:36px;height:36px;border-radius:10px;border:1px solid var(--line-strong);background:var(--bg);font:500 12px var(--mono);color:var(--accent)}
 .loop h3{font-size:16px}
 .loop p{margin-top:4px;font-size:14.5px;line-height:1.55}
-.loop .cmd{display:inline-block;margin:8px 4px 0 0;font:12.5px var(--mono);color:var(--ink);background:#ffffff08;border:1px solid var(--line);border-radius:6px;padding:3px 8px}
+.loop .cmd{display:inline-block;margin:6px 4px 0 0;font:12.5px var(--mono);color:var(--ink);background:#ffffff08;border:1px solid var(--line);border-radius:6px;padding:3px 8px}
 
 .session{display:flex;flex-direction:column}
 .session .window{box-shadow:0 30px 80px -30px #000}
@@ -451,7 +454,7 @@ footer{margin-top:120px;border-top:1px solid var(--line)}
     <div class="hero-bg" aria-hidden="true"></div>
     <a class="badge" href="https://github.com/areeb-h/fastc/releases"><i>PREVIEW</i>v0.1.0-preview.1 is out <span>→</span></a>
     <h1>Less overhead.<br>More <span class="grad">possibilities.</span></h1>
-    <p class="lead">Fastc reads like a script and compiles to small native executables. Checked types, typed failures and automatic ownership — in a language your coding agent can learn from the compiler itself.</p>
+    <p class="lead">Reads like a script. Compiles to tiny native binaries.<br>Learnable by your AI agent — straight from the compiler.</p>
     <div class="actions">
       <a class="btn primary" href="#start">Get started <svg><use href="#i-arrow"/></svg></a>
       <a class="btn" href="#agents">Build with an agent</a>
@@ -514,23 +517,23 @@ travel 40</code></pre>
   <section id="language">
     <div class="sec-head" data-reveal>
       <div><span class="label"><b>01</b>Language</span><h2>Less ceremony.<br>More intent.</h2></div>
-      <p>Values behave like values, failures are typed, and the compiler manages ownership for you — so programs read like what they do, and run like C.</p>
+      <p>Typed, value-based and natively compiled — without the boilerplate.</p>
     </div>
     <div class="features" data-reveal>
-      <article class="feature"><div class="icon"><svg><use href="#i-copy"/></svg></div><h3>Value semantics</h3><p>Automatic reference management, copy-on-write and checked ownership optimizations.</p></article>
-      <article class="feature"><div class="icon"><svg><use href="#i-branch"/></svg></div><h3>Typed failures</h3><p>Declare errors with <code>fails</code>, propagate with <code>?</code> and handle with <code>catch</code>.</p></article>
-      <article class="feature"><div class="icon"><svg><use href="#i-globe"/></svg></div><h3>Integrated web stack</h3><p>Experimental typed HTTP routes, JSON, SQLite, authentication and OpenAPI generation.</p></article>
-      <article class="feature"><div class="icon"><svg><use href="#i-cpu"/></svg></div><h3>Native execution</h3><p>Compile through C with GCC or Clang. Inspect generated code and resource operations.</p></article>
-      <article class="feature"><div class="icon"><svg><use href="#i-shield"/></svg></div><h3>Checked security</h3><p>Bounds and overflow checks, secret types and sanitizer-enabled debug builds.</p></article>
-      <article class="feature"><div class="icon"><svg><use href="#i-term"/></svg></div><h3>One binary of tooling</h3><p>Formatter, test runner, embedded docs and capability discovery ship inside <code>fastc</code>.</p></article>
+      <article class="feature"><div class="icon"><svg><use href="#i-copy"/></svg></div><h3>Value semantics</h3><p>Copy-on-write, no manual memory.</p></article>
+      <article class="feature"><div class="icon"><svg><use href="#i-branch"/></svg></div><h3>Typed failures</h3><p><code>fails</code>, <code>?</code> and <code>catch</code>.</p></article>
+      <article class="feature"><div class="icon"><svg><use href="#i-globe"/></svg></div><h3>Integrated web stack</h3><p>Routes, JSON, SQLite, auth.</p></article>
+      <article class="feature"><div class="icon"><svg><use href="#i-cpu"/></svg></div><h3>Native execution</h3><p>Through C, with GCC or Clang.</p></article>
+      <article class="feature"><div class="icon"><svg><use href="#i-shield"/></svg></div><h3>Checked security</h3><p>Bounds, overflow and secret types.</p></article>
+      <article class="feature"><div class="icon"><svg><use href="#i-term"/></svg></div><h3>One binary of tooling</h3><p>Format, test, docs — one binary.</p></article>
     </div>
 
     <div class="compare" data-reveal>
       <div>
         <span class="label">Same intent</span>
         <h3>Failures are values, not hidden exceptions.</h3>
-        <p>Fastc uses the canonical <code>fails</code>, <code>fail</code> and <code>catch</code> forms. The error set is part of the signature, and callers decide what happens.</p>
-        <p class="note">Illustrative function fragments; Go requires the errors import. <a href="https://github.com/areeb-h/fastc/blob/website/landing/docs/syntax-consolidation.md">Canonical syntax and migration status ↗</a></p>
+        <p>The error set is part of the signature. Callers decide.</p>
+        <p class="note">Illustrative fragments. <a href="https://github.com/areeb-h/fastc/blob/website/landing/docs/syntax-consolidation.md">Canonical syntax and migration status ↗</a></p>
       </div>
       <div class="window" data-tabs>
         <div class="window-head">
@@ -577,26 +580,26 @@ travel 40</code></pre>
         <div>
           <span class="label"><b>02</b>Built for agents</span>
           <h2>Your agent doesn't need to know Fastc. The compiler teaches it.</h2>
-          <p class="agent-intro">Most languages depend on what a model memorized from the internet. Fastc ships its knowledge inside the compiler — a reference matched to the installed version, machine-readable discovery, and diagnostics that say what <em>does</em> exist. An agent with no prior exposure can learn, write, check and fix, offline.</p>
+          <p class="agent-intro">No training data needed. The compiler is the manual, the docs and the reviewer.</p>
           <ol class="loop">
-            <li><span class="n">01</span><div><h3>Learn from the binary</h3><p>A complete offline reference with checked examples and expected output.</p><span class="cmd">fastc agent</span></div></li>
-            <li><span class="n">02</span><div><h3>Discover, don't guess</h3><p>Commands and features with their status, the methods of any type, and built-in example programs.</p><span class="cmd">fastc capabilities --json</span> <span class="cmd">fastc docs str --json</span> <span class="cmd">fastc examples</span></div></li>
-            <li><span class="n">03</span><div><h3>Check with structured feedback</h3><p>A versioned JSON schema, exact spans and stable exit codes — with help that lists the valid alternatives.</p><span class="cmd">fastc check app.fc --json-v1</span></div></li>
-            <li><span class="n">04</span><div><h3>Verify behaviour, not just syntax</h3><p>Format, run, test, and inspect checked declarations and ownership facts.</p><span class="cmd">fastc test</span> <span class="cmd">fastc symbols app.fc --json</span> <span class="cmd">fastc explain resources app.fc --facts</span></div></li>
+            <li><span class="n">01</span><div><h3>Learn</h3><span class="cmd">fastc agent</span></div></li>
+            <li><span class="n">02</span><div><h3>Discover</h3><span class="cmd">fastc capabilities --json</span> <span class="cmd">fastc docs str --json</span> <span class="cmd">fastc examples</span></div></li>
+            <li class="again"><span class="n">03</span><div><h3>Check &amp; fix</h3><span class="cmd">fastc check app.fc --json-v1</span></div></li>
+            <li><span class="n">04</span><div><h3>Verify</h3><span class="cmd">fastc test</span> <span class="cmd">fastc symbols app.fc --json</span> <span class="cmd">fastc explain resources app.fc --facts</span></div></li>
           </ol>
         </div>
 
         <div class="session">
           <div class="window">
-            <div class="window-head"><div class="dots" aria-hidden="true"><i></i><i></i><i></i></div><span class="window-title">Agent session · real compiler output</span></div>
-            <div class="turn"><span class="who">AGENT</span><div><p>Guesses an API from another language:</p>
+            <div class="window-head"><div class="dots" aria-hidden="true"><i></i><i></i><i></i></div><span class="window-title">Agent session · real output</span></div>
+            <div class="turn"><span class="who">AGENT</span><div><p>Guesses an API</p>
 <pre><code>print(names.first().upper())</code></pre></div></div>
             <div class="turn"><span class="who fc">FASTC</span><div><p><code>fastc check app.fc --json-v1</code> · exit 1</p>
 <pre><code><span class="dim">{"status":</span><span class="err">"source_error"</span><span class="dim">,"diagnostics":[{</span>
 <span class="dim"> "line":3,"col":17,</span>
 <span class="dim"> "message":</span>"[str] has no method `first`",
 <span class="dim"> "help":</span>"[str] has: .all(), .any(), .append(), .copy(), .count(), .enumerate(), .filter(), .find(), .join(), .map(), .pop(), .push(), .reduce(), .repeat(), .sort_by(), .take()"<span class="dim">}]}</span></code></pre></div></div>
-            <div class="turn fix"><span class="who">AGENT</span><div><p>Fixes it from the diagnostic alone:</p>
+            <div class="turn fix"><span class="who">AGENT</span><div><p>Fixes it from the error alone</p>
 <pre><code>print(names.take(<span class="num">1</span>).join(<span class="str">""</span>).upper())</code></pre></div></div>
             <div class="turn"><span class="who fc">FASTC</span><div><p><code>fastc check</code> · exit 0 → <code>fastc run</code></p>
 <pre><code><span class="dim">{"schema_version":1,"status":</span><span class="ok">"ok"</span><span class="dim">,"diagnostics":[]}</span>
@@ -610,18 +613,18 @@ ADA</code></pre></div></div>
       </div>
 
       <div class="ai-res">
-        <a href="/llms.txt"><span>llms.txt</span><b>Start here</b><small>Compact index for coding agents: install, workflow, first program, common mistakes.</small></a>
-        <a href="/llms-full.txt"><span>llms-full.txt</span><b>Full context</b><small>The complete release reference, capabilities and standard library in one file.</small></a>
-        <a href="/agent-guide.md"><span>agent-guide.md</span><b>Agent guide</b><small>Exactly what <code>fastc agent</code> prints for v0.1.0-preview.1.</small></a>
-        <a href="/capabilities.json"><span>capabilities.json</span><b>Capabilities</b><small>Every command with its supported or experimental status.</small></a>
+        <a href="/llms.txt"><span>llms.txt</span><b>Start here</b><small>Install, workflow, gotchas.</small></a>
+        <a href="/llms-full.txt"><span>llms-full.txt</span><b>Full context</b><small>Everything, one file.</small></a>
+        <a href="/agent-guide.md"><span>agent-guide.md</span><b>Agent guide</b><small><code>fastc agent</code> output.</small></a>
+        <a href="/capabilities.json"><span>capabilities.json</span><b>Capabilities</b><small>Commands and their status.</small></a>
       </div>
 
       <div class="agent-facts">
-        <div><strong>~44 KB</strong><p>The whole agent reference, printed by <code>fastc agent</code> — small enough to sit in context.</p></div>
-        <div><strong>0 requests</strong><p>No web search, package registry or docs site needed to learn or check code.</p></div>
-        <div><strong>Versioned JSON</strong><p><code>capabilities.v1</code>, <code>docs.v1</code>, <code>symbols.v1</code> and check <code>v1</code> schemas for tools to rely on.</p></div>
+        <div><strong>~44 KB</strong><p>Full language reference, offline</p></div>
+        <div><strong>0 requests</strong><p>Web lookups needed</p></div>
+        <div><strong>JSON v1</strong><p>Stable machine-readable output</p></div>
       </div>
-      <p class="note">Output shown is from the current compiler, trimmed for space. Bounded semantic context and verified construction are development goals, not released guarantees.</p>
+      <p class="note">Real compiler output, trimmed. Bounded context and verified construction are goals, not guarantees.</p>
     </div>
   </section>
 
@@ -629,7 +632,7 @@ ADA</code></pre></div></div>
   <section id="performance">
     <div class="sec-head" data-reveal>
       <div><span class="label"><b>03</b>Performance</span><h2>Evidence,<br>not promises.</h2></div>
-      <p>Recorded December 14, 2026. JSON: 20,000 orders, 5.26 MB, median of five runs. HTTP: two server CPUs, 128 keep-alive connections, corrected load-generator worker allocation. Separate experiments; not measurements of this website.</p>
+      <p>Recorded runs against Rust, Go, Axum and Fiber. Methodology in the reports.</p>
     </div>
 
     <div class="bench" data-reveal>
@@ -680,6 +683,7 @@ ADA</code></pre></div></div>
       </div>
     </div>
 
+    <p class="note" style="margin-top:14px">Recorded December 14, 2026. JSON: 20,000 orders, 5.26 MB, median of five runs. HTTP: two server CPUs, 128 keep-alive connections, corrected load-generator worker allocation. Separate experiments; not measurements of this website.</p>
     <div class="details-stack">
     <details>
       <summary>HTTP throughput and latency <small>5 endpoints · p50 / p99</small></summary>
@@ -728,7 +732,7 @@ ADA</code></pre></div></div>
   <section id="footprint">
     <div class="sec-head" data-reveal>
       <div><span class="label"><b>04</b>Footprint</span><h2>Small compiler.<br>Small applications.</h2></div>
-      <p>The whole compiler fits in a few megabytes, and the programs it produces are measured in kilobytes. Binary users need only a supported system C toolchain.</p>
+      <p>Megabytes to install. Kilobytes to ship.</p>
     </div>
 
     <div class="foot-grid" data-reveal>
@@ -799,27 +803,27 @@ ADA</code></pre></div></div>
   <section id="architecture">
     <div class="sec-head" data-reveal>
       <div><span class="label"><b>05</b>Architecture</span><h2>From source<br>to native code.</h2></div>
-      <p>Fastc checks your program, applies transformations it can prove, then lowers it to C for a mature native toolchain to finish. You can read every step.</p>
+      <p>Checked, optimized, lowered to C. Every step inspectable.</p>
     </div>
     <div class="pipeline" aria-label="Compilation pipeline" data-reveal>
-      <div class="step"><b>01</b><div class="icon"><svg><use href="#i-file"/></svg></div><h3>Source</h3><p>A Fastc program: typed records, functions, views and routes.</p></div>
-      <div class="step"><b>02</b><div class="icon"><svg><use href="#i-check-circle"/></svg></div><h3>Check</h3><p>Resolve types, typed failures and ownership contracts.</p></div>
-      <div class="step"><b>03</b><div class="icon"><svg><use href="#i-zap"/></svg></div><h3>Optimize &amp; generate C</h3><p>Apply compiler-proven transformations and specialize generated code.</p></div>
-      <div class="step"><b>04</b><div class="icon"><svg><use href="#i-box"/></svg></div><h3>Executable</h3><p>GCC or Clang compiles the generated C for native execution.</p></div>
+      <div class="step"><b>01</b><div class="icon"><svg><use href="#i-file"/></svg></div><h3>Source</h3><p>Your <code>.fc</code> files.</p></div>
+      <div class="step"><b>02</b><div class="icon"><svg><use href="#i-check-circle"/></svg></div><h3>Check</h3><p>Types, errors, ownership.</p></div>
+      <div class="step"><b>03</b><div class="icon"><svg><use href="#i-zap"/></svg></div><h3>Optimize &amp; generate C</h3><p>Proven rewrites, specialized C.</p></div>
+      <div class="step"><b>04</b><div class="icon"><svg><use href="#i-box"/></svg></div><h3>Executable</h3><p>GCC or Clang. Native binary.</p></div>
     </div>
-    <p class="aside" data-reveal><svg><use href="#i-info"/></svg><span>Fastc is in active development. Self-hosting and native concurrency are evolving; they are not stable release guarantees.</span></p>
+    <p class="aside" data-reveal><svg><use href="#i-info"/></svg><span>In active development. Self-hosting and native concurrency are not yet stable.</span></p>
   </section>
 
   <!-- 06 Examples -->
   <section id="examples">
     <div class="sec-head" data-reveal>
       <div><span class="label"><b>06</b>Examples</span><h2>Build beyond<br>hello world.</h2></div>
-      <p>Real applications written in Fastc. Read the source, or try the native UI showcase running right now.</p>
+      <p>Real apps, real source — plus a live demo.</p>
     </div>
     <div class="examples" data-reveal>
-      <a class="ex featured" href="/api/app"><span class="tag"><span class="live" aria-hidden="true"></span>Live showcase</span><div class="mini-ui" aria-hidden="true"><span></span><span></span><span></span></div><h3>Interactive web UI</h3><p>Native server views and browser-local WebAssembly, compiled from Fastc.</p><span class="go">Try the showcase <svg><use href="#i-arrow"/></svg></span></a>
-      <a class="ex" href="https://github.com/areeb-h/fastc/blob/website/landing/bench/http/fastc/app.fc"><span class="tag">Source</span><h3>Native web services</h3><p>Typed requests, JSON responses and SQLite integration.</p><span class="go">Read the benchmark app <svg><use href="#i-arrow"/></svg></span></a>
-      <a class="ex" href="https://github.com/areeb-h/fastc/blob/website/landing/examples/applications/ledger.fc"><span class="tag">Source</span><h3>Financial ledger</h3><p>Typed records and application-level transaction logic.</p><span class="go">Read the source <svg><use href="#i-arrow"/></svg></span></a>
+      <a class="ex featured" href="/api/app"><span class="tag"><span class="live" aria-hidden="true"></span>Live showcase</span><div class="mini-ui" aria-hidden="true"><span></span><span></span><span></span></div><h3>Interactive web UI</h3><p>Server views + WebAssembly, one codebase.</p><span class="go">Try the showcase <svg><use href="#i-arrow"/></svg></span></a>
+      <a class="ex" href="https://github.com/areeb-h/fastc/blob/website/landing/bench/http/fastc/app.fc"><span class="tag">Source</span><h3>Native web services</h3><p>HTTP, JSON and SQLite.</p><span class="go">Read the benchmark app <svg><use href="#i-arrow"/></svg></span></a>
+      <a class="ex" href="https://github.com/areeb-h/fastc/blob/website/landing/examples/applications/ledger.fc"><span class="tag">Source</span><h3>Financial ledger</h3><p>Records and transaction logic.</p><span class="go">Read the source <svg><use href="#i-arrow"/></svg></span></a>
     </div>
   </section>
 
@@ -829,7 +833,7 @@ ADA</code></pre></div></div>
       <div class="start-intro" data-reveal>
         <span class="label"><b>07</b>Get started</span>
         <h2>Install.<br>Write. Run.</h2>
-        <p>The first developer preview is published for Linux x86-64. Binary users need only a supported system C toolchain (GCC or Clang).</p>
+        <p>Linux x86-64 preview. Needs only GCC or Clang.</p>
         <ul class="checks">
           <li><svg><use href="#i-check"/></svg>Installer verifies the archive checksum</li>
           <li><svg><use href="#i-check"/></svg>No package manager, VM or runtime to install</li>
@@ -845,7 +849,7 @@ ADA</code></pre></div></div>
       <ol class="steps" data-reveal>
         <li>
           <h3>Install Fastc</h3>
-          <p>For Ubuntu 24.04 x86-64 with GCC or Clang installed. Other Linux distributions, macOS and native Windows are not yet qualified.</p>
+          <p>Ubuntu 24.04 x86-64. Other platforms not yet qualified.</p>
           <div class="window"><div class="window-head"><span class="window-title">Terminal</span></div>
 <pre tabindex="0" aria-label="Install commands"><code>curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.1.0-preview.1/scripts/install.sh
 FASTC_VERSION=v0.1.0-preview.1 sh install.sh
@@ -854,7 +858,7 @@ fastc --help</code></pre></div>
         </li>
         <li>
           <h3>Create main.fc</h3>
-          <p>A complete program is one function.</p>
+          
           <div class="window"><div class="window-head"><span class="window-title file">main.fc</span></div>
 <pre tabindex="0" aria-label="main.fc"><code><span class="kw">fn</span> main() {
     print(<span class="str">"Hello, Fastc!"</span>)
@@ -862,7 +866,7 @@ fastc --help</code></pre></div>
         </li>
         <li>
           <h3>Compile and run</h3>
-          <p>The result is a small native executable.</p>
+          
           <div class="window"><div class="window-head"><span class="window-title">Terminal</span></div>
 <pre tabindex="0" aria-label="Build commands"><code>fastc build main.fc -o hello
 ./hello</code></pre></div>
@@ -875,21 +879,21 @@ fastc --help</code></pre></div>
   <section id="docs">
     <div class="sec-head" data-reveal>
       <div><span class="label"><b>08</b>Resources</span><h2>Everything you need<br>to explore Fastc.</h2></div>
-      <p>Guides, specifications and project history live in the repository alongside the compiler.</p>
+      <p>All in the repository, next to the compiler.</p>
     </div>
     <div class="resources" data-reveal>
-      <a class="res" href="https://github.com/areeb-h/fastc/blob/website/landing/docs/agent-quickstart.md"><span class="icon"><svg><use href="#i-book"/></svg></span><div><h3>Language guide</h3><p>Start with supported syntax and tooling.</p></div></a>
-      <a class="res" href="https://github.com/areeb-h/fastc/blob/website/landing/docs/syntax-consolidation.md"><span class="icon"><svg><use href="#i-file"/></svg></span><div><h3>Syntax specification</h3><p>Canonical forms and migration status.</p></div></a>
-      <a class="res" href="https://github.com/areeb-h/fastc/blob/website/landing/std/README.md"><span class="icon"><svg><use href="#i-box"/></svg></span><div><h3>Standard library</h3><p>Explore available modules and contracts.</p></div></a>
-      <a class="res" href="https://github.com/areeb-h/fastc/blob/website/landing/docs/ui-design.md"><span class="icon"><svg><use href="#i-layers"/></svg></span><div><h3>Native views</h3><p>Native server views and browser execution.</p></div></a>
-      <a class="res" href="https://github.com/areeb-h/fastc/releases"><span class="icon"><svg><use href="#i-tag"/></svg></span><div><h3>Releases</h3><p>Published releases and source history.</p></div></a>
-      <a class="res" href="https://github.com/areeb-h/fastc/issues"><span class="icon"><svg><use href="#i-git"/></svg></span><div><h3>Contribute</h3><p>Report issues and join development.</p></div></a>
+      <a class="res" href="https://github.com/areeb-h/fastc/blob/website/landing/docs/agent-quickstart.md"><span class="icon"><svg><use href="#i-book"/></svg></span><div><h3>Language guide</h3><p>Syntax and tooling.</p></div></a>
+      <a class="res" href="https://github.com/areeb-h/fastc/blob/website/landing/docs/syntax-consolidation.md"><span class="icon"><svg><use href="#i-file"/></svg></span><div><h3>Syntax specification</h3><p>Canonical forms.</p></div></a>
+      <a class="res" href="https://github.com/areeb-h/fastc/blob/website/landing/std/README.md"><span class="icon"><svg><use href="#i-box"/></svg></span><div><h3>Standard library</h3><p>Modules and contracts.</p></div></a>
+      <a class="res" href="https://github.com/areeb-h/fastc/blob/website/landing/docs/ui-design.md"><span class="icon"><svg><use href="#i-layers"/></svg></span><div><h3>Native views</h3><p>Server and browser UI.</p></div></a>
+      <a class="res" href="https://github.com/areeb-h/fastc/releases"><span class="icon"><svg><use href="#i-tag"/></svg></span><div><h3>Releases</h3><p>Binaries and history.</p></div></a>
+      <a class="res" href="https://github.com/areeb-h/fastc/issues"><span class="icon"><svg><use href="#i-git"/></svg></span><div><h3>Contribute</h3><p>Issues and development.</p></div></a>
     </div>
 
     <div class="cta" data-reveal>
       <span class="label">Developer preview</span>
       <h2 style="margin-top:20px">Write less. Ship native.<br><span class="grad">Let your agent keep up.</span></h2>
-      <p>Install Fastc on Linux x86-64, point your coding agent at <code>fastc agent</code>, and tell us what you build.</p>
+      <p>Install it. Point your agent at <code>fastc agent</code>. Ship.</p>
       <div class="actions">
         <a class="btn primary" href="#start">Install Fastc <svg><use href="#i-arrow"/></svg></a>
         <a class="btn" href="https://github.com/areeb-h/fastc"><svg><use href="#i-github"/></svg>Star on GitHub</a>

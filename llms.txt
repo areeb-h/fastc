@@ -85,6 +85,37 @@ fn main() {
 }
 ```
 
+Handling a typed failure where you call it. A `catch` handler is one expression, not a block: `catch e => { … }` is parsed as a map literal. To run statements, return, skip or fail from the handler:
+
+```fastc
+type InputError = Negative(n: int) | TooBig
+
+fn parse(n: int) -> int fails InputError {
+    if n < 0 { fail Negative(n: n) }
+    if n > 100 { fail TooBig }
+    n
+}
+
+fn describe(n: int) -> str {
+    v = parse(n) catch _ => return "rejected"      # leave the function
+    "ok {v}"
+}
+
+fn main() {
+    for n in [5, -2, 500] {
+        v = parse(n) catch _ => continue           # skip this element
+        print(v)
+    }
+    print(parse(-3) catch e => match e {           # each arm is a value
+        Negative(n: k) => k * -1
+        TooBig => 100
+    })
+    print(describe(-1), describe(7))
+}
+```
+
+Output: `5`, `3`, then `rejected ok 7`. Use `?` to pass the error up, or `catch e => fail Other` to translate it.
+
 ## Mistakes agents commonly make (each checked against v0.1.0-preview.1)
 
 - Comments start with `#`, not `//`.
@@ -92,10 +123,18 @@ fn main() {
 - An expression cannot continue on the next line after `=` or before an operator such as `+`. Keep it on one line or wrap it in parentheses on the same line.
 - There is no `null` and no `??`. Optionals are `T?` with `none`; take a default with `value catch 0`, or unwrap with `if let v = value { … } else { … }`.
 - Map lookups return an optional: `m.get(key) catch 0`.
+- `/` on two ints returns a float (`7 / 2` is `3.5`). Use `//` for integer division (`7 // 2` is `3`, `-7 // 2` is `-4`) and `%` for the remainder.
+- An optional is never compared with `== none`; use `if let`, `catch` or `match`.
+- A name in a pattern declares a new variable and cannot reuse an existing local: write `Neg(n: k)` to bind the field `n` as `k`.
+- `catch` attaches to the failing call, not to a field after it: write `(f() catch _ => fallback).name`.
+- `std.json`'s `encode(x)` needs no `?` unless the type holds a float, even though its signature says `fails JsonError`.
 - Record constructors take all-positional or all-named fields, never a mix.
 - Strings interpolate with `"{name}"`; write `{{` and `}}` for literal braces.
 - Do not assume a package registry, async/await or stable concurrency APIs exist.
 - Experimental features may change between versions; prefer what `fastc capabilities --json` marks `supported`.
+- `fastc docs` is per element type: `fastc docs "[int]" --json` lists `sum`, `fastc docs array --json` does not. `--signatures` works for receivers, not for modules such as `std.json`.
+
+Read diagnostics closely: most carry a `help` field with the exact fix. `fastc agent` and `fastc examples` are the practical references; the language specification and syntax documents below are background, not a tutorial.
 
 ## Machine-readable resources (generated from the v0.1.0-preview.1 binary)
 
