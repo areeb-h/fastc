@@ -10,12 +10,12 @@ export type Account(id: int, name: str, number: str, balance: str, status: str)
 export view Shell(title: str, subtitle: str, children: View) {
     div(class: "min-h-screen bg-zinc-950 text-zinc-100 antialiased") {
         header(class: "border-b border-zinc-800") {
-            div(class: "mx-auto flex max-w-6xl items-center justify-between gap-4 px-6 py-5") {
+            div(class: "mx-auto flex flex-wrap max-w-6xl items-center justify-between gap-4 px-4 sm:px-6 py-5") {
                 p(class: "font-mono text-xs font-bold tracking-widest text-lime-300") { "FASTC / SHOWCASE" }
                 p(class: "text-sm text-zinc-400") { "Native application showcase" }
             }
         }
-        main(class: "mx-auto max-w-6xl px-6 py-10 sm:py-14") {
+        main(class: "mx-auto max-w-6xl px-4 sm:px-6 py-8 sm:py-14") {
             p(class: "font-mono text-xs font-bold tracking-widest text-lime-300") { "NATIVE APPLICATION SHOWCASE" }
             h1(class: "mt-3 text-4xl font-semibold tracking-tight sm:text-6xl") { title }
             p(class: "mt-4 max-w-2xl text-base leading-relaxed text-zinc-400") { subtitle }
@@ -28,7 +28,7 @@ export view Shell(title: str, subtitle: str, children: View) {
 }
 
 export view Metric(label: str, value: str, detail: str) {
-    article(class: "rounded-2xl border border-zinc-800 bg-zinc-900 p-6") {
+    article(class: "rounded-2xl border border-zinc-800 bg-zinc-900 p-4 sm:p-6") {
         p(class: "text-sm text-zinc-400") { label }
         h2(class: "mt-2 text-3xl font-semibold tabular-nums tracking-tight") { value }
         p(class: "mt-1 text-xs text-zinc-500") { detail }
@@ -57,7 +57,7 @@ export view SavingsPlanner(step: int = 500) {
     derive amount = if deposit < 0 then 0 else if deposit > 1000000 then 1000000 else deposit
     derive term = if months < 1 then 1 else if months > 600 then 600 else months
     derive total = amount * term
-    section(class: "rounded-2xl border border-zinc-800 bg-zinc-900 p-6", aria.label: "Savings planner") {
+    section(class: "rounded-2xl border border-zinc-800 bg-zinc-900 p-4 sm:p-6", aria.label: "Savings planner") {
         div(class: "flex flex-wrap items-baseline justify-between gap-2") {
             h2(class: "text-xl font-semibold tracking-tight") { "Savings planner" }
             p(class: "font-mono text-xs text-zinc-500") { "interactive view · native handlers" }
@@ -66,17 +66,17 @@ export view SavingsPlanner(step: int = 500) {
             div {
                 p(class: "text-sm text-zinc-400") { "Monthly deposit (MVR)" }
                 div(class: "mt-2 flex items-center gap-3") {
-                    button(id: "deposit-down", class: "h-10 w-10 rounded-lg border border-zinc-700 text-lg hover:bg-zinc-800 disabled:opacity-40", aria.label: "Decrease deposit", disabled: amount <= 0, on.click: { deposit = if amount < step then 0 else amount - step }) { "−" }
-                    span(id: "deposit", class: "min-w-24 text-center text-2xl font-semibold tabular-nums") { amount }
-                    button(id: "deposit-up", class: "h-10 w-10 rounded-lg border border-zinc-700 text-lg hover:bg-zinc-800 disabled:opacity-40", aria.label: "Increase deposit", disabled: amount >= 1000000, on.click: { deposit = amount + step }) { "+" }
+                    button(id: "deposit-down", class: "h-11 w-11 rounded-lg border border-zinc-700 text-lg hover:bg-zinc-800 disabled:opacity-40", aria.label: "Decrease deposit", disabled: amount <= 0, on.click: { deposit = if amount < step then 0 else amount - step }) { "−" }
+                    span(id: "deposit", class: "min-w-16 text-center text-2xl font-semibold tabular-nums") { amount }
+                    button(id: "deposit-up", class: "h-11 w-11 rounded-lg border border-zinc-700 text-lg hover:bg-zinc-800 disabled:opacity-40", aria.label: "Increase deposit", disabled: amount >= 1000000, on.click: { deposit = amount + step }) { "+" }
                 }
             }
             div {
                 p(class: "text-sm text-zinc-400") { "Months" }
                 div(class: "mt-2 flex items-center gap-3") {
-                    button(id: "months-down", class: "h-10 w-10 rounded-lg border border-zinc-700 text-lg hover:bg-zinc-800 disabled:opacity-40", aria.label: "Fewer months", disabled: term <= 1, on.click: { months = term - 1 }) { "−" }
-                    span(id: "months", class: "min-w-24 text-center text-2xl font-semibold tabular-nums") { term }
-                    button(id: "months-up", class: "h-10 w-10 rounded-lg border border-zinc-700 text-lg hover:bg-zinc-800 disabled:opacity-40", aria.label: "More months", disabled: term >= 600, on.click: { months = term + 1 }) { "+" }
+                    button(id: "months-down", class: "h-11 w-11 rounded-lg border border-zinc-700 text-lg hover:bg-zinc-800 disabled:opacity-40", aria.label: "Fewer months", disabled: term <= 1, on.click: { months = term - 1 }) { "−" }
+                    span(id: "months", class: "min-w-16 text-center text-2xl font-semibold tabular-nums") { term }
+                    button(id: "months-up", class: "h-11 w-11 rounded-lg border border-zinc-700 text-lg hover:bg-zinc-800 disabled:opacity-40", aria.label: "More months", disabled: term >= 600, on.click: { months = term + 1 }) { "+" }
                 }
             }
         }
@@ -106,7 +106,7 @@ export view AccountsPanel(accounts: [Account]) {
     state query = ""
     derive needle = query.trim().lower()
     derive visible = accounts.filter(a => a.name.lower().contains(needle) or a.number.contains(needle))
-    section(class: "rounded-2xl border border-zinc-800 bg-zinc-900 p-6", aria.label: "Accounts") {
+    section(class: "rounded-2xl border border-zinc-800 bg-zinc-900 p-4 sm:p-6", aria.label: "Accounts") {
         div(class: "flex flex-wrap items-baseline justify-between gap-2") {
             h2(class: "text-xl font-semibold tracking-tight") { "Accounts" }
             p(id: "account-count", class: "font-mono text-xs text-zinc-500") { "{visible.count()} of {accounts.count()}" }
@@ -141,7 +141,7 @@ export client view BillSplitter(currency: str = "MVR", max_people: int = 12) {
     derive total = amount + amount * rate // 100
     derive share = total // count
     derive rest = total - share * count
-    section(class: "rounded-2xl border border-zinc-800 bg-zinc-900 p-6", aria.label: "Bill splitter") {
+    section(class: "rounded-2xl border border-zinc-800 bg-zinc-900 p-4 sm:p-6", aria.label: "Bill splitter") {
         div(class: "flex flex-wrap items-baseline justify-between gap-2") {
             h2(class: "text-xl font-semibold tracking-tight") { "Bill splitter" }
             p(class: "font-mono text-xs text-zinc-500") { "client view · runs in your browser" }
@@ -150,17 +150,17 @@ export client view BillSplitter(currency: str = "MVR", max_people: int = 12) {
             div {
                 p(class: "text-sm text-zinc-400") { "Bill ({currency})" }
                 div(class: "mt-2 flex items-center gap-3") {
-                    button(id: "bill-down", class: "h-10 w-10 rounded-lg border border-zinc-700 text-lg hover:bg-zinc-800 disabled:opacity-40", aria.label: "Decrease bill", disabled: amount <= 0, on.click: { bill = if amount < 100 then 0 else amount - 100 }) { "−" }
+                    button(id: "bill-down", class: "h-11 w-11 rounded-lg border border-zinc-700 text-lg hover:bg-zinc-800 disabled:opacity-40", aria.label: "Decrease bill", disabled: amount <= 0, on.click: { bill = if amount < 100 then 0 else amount - 100 }) { "−" }
                     span(id: "bill", class: "min-w-16 text-center text-2xl font-semibold tabular-nums") { amount }
-                    button(id: "bill-up", class: "h-10 w-10 rounded-lg border border-zinc-700 text-lg hover:bg-zinc-800 disabled:opacity-40", aria.label: "Increase bill", disabled: amount >= 1000000, on.click: { bill = amount + 100 }) { "+" }
+                    button(id: "bill-up", class: "h-11 w-11 rounded-lg border border-zinc-700 text-lg hover:bg-zinc-800 disabled:opacity-40", aria.label: "Increase bill", disabled: amount >= 1000000, on.click: { bill = amount + 100 }) { "+" }
                 }
             }
             div {
                 p(class: "text-sm text-zinc-400") { "People" }
                 div(class: "mt-2 flex items-center gap-3") {
-                    button(id: "people-down", class: "h-10 w-10 rounded-lg border border-zinc-700 text-lg hover:bg-zinc-800 disabled:opacity-40", aria.label: "Fewer people", disabled: count <= 1, on.click: { people = count - 1 }) { "−" }
+                    button(id: "people-down", class: "h-11 w-11 rounded-lg border border-zinc-700 text-lg hover:bg-zinc-800 disabled:opacity-40", aria.label: "Fewer people", disabled: count <= 1, on.click: { people = count - 1 }) { "−" }
                     span(id: "people", class: "min-w-16 text-center text-2xl font-semibold tabular-nums") { count }
-                    button(id: "people-up", class: "h-10 w-10 rounded-lg border border-zinc-700 text-lg hover:bg-zinc-800 disabled:opacity-40", aria.label: "More people", disabled: count >= max_people, on.click: { people = count + 1 }) { "+" }
+                    button(id: "people-up", class: "h-11 w-11 rounded-lg border border-zinc-700 text-lg hover:bg-zinc-800 disabled:opacity-40", aria.label: "More people", disabled: count >= max_people, on.click: { people = count + 1 }) { "+" }
                 }
             }
             div {
