@@ -50,3 +50,7 @@ Keep dependencies offline unless fetching is authorized. Inspect examples
 before executing them; validate behavior, not only successful parsing.
 For each public capability change, update the embedded guide and relevant
 recipes, including rejection cases and resource evidence where applicable.
+
+## Current capability discovery
+
+Run `fastc capabilities --json` before selecting APIs. In the v1 schema, `supported` means Preview, not Stable; `experimental` may change, and `in_progress` / `not_available` are not shipped contracts. ADR 0064 numerical foundations is an accepted direction, not permission to generate tensor syntax. Of ADR 0066 systems memory only the experimental features listed above exist (`borrow` and `mut` parameters, `region`, `std.memory` blocks, record layouts); do not generate raw pointer or resource-contract syntax. Use `fastc docs --logs --check-index app.fc` and `fastc docs --openapi app.fc` for static inspection. Never reveal credentials merely to satisfy Log; removed log calls are still checked. Operational logs are not durable audit records.

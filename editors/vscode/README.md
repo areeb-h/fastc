@@ -28,3 +28,7 @@ Consolidated syntax: `then` and `do` are highlighted; typed failure keywords `fa
 Named constructor shorthand `name:` uses the existing punctuation/name grammar;
 compiler-backed formatting and diagnostics handle it without an editor parser.
 This is not a claim of a complete SC1 migration or a language server.
+
+## Current compiler features (experimental)
+
+The `loginfo`, `importlog`, `typesealed` and `importsecret` snippets cover checked logging and protected types. Run `fastc docs --logs --check-index app.fc` for a static event catalogue and `fastc docs --openapi app.fc` for API schemas. `fastc build app.fc --log warn` removes lower-level log calls after checking them. See `fastc capabilities --json` for stability levels; `supported` means Preview. The native `fastc lsp` command supports workspace diagnostics and document synchronization, but this extension currently uses its separate CLI diagnostic path. Neither the extension nor the native server currently offers semantic completion or navigation. Numerical and manual memory ADRs are planned, not available syntax.

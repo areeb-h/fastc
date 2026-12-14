@@ -133,5 +133,33 @@
       "}"
     ],
     "description": "Test that must panic with a message containing the text (experimental)"
+  },
+  "Checked log": {
+    "prefix": "loginfo",
+    "body": [
+      "log.info(\"${1:completed} {${2:id}}\", event: \"${3:app.completed}\")"
+    ],
+    "description": "Experimental checked logging; import std.log; holes must satisfy Show and Log"
+  },
+  "Logging import": {
+    "prefix": "importlog",
+    "body": [
+      "import std.log"
+    ],
+    "description": "Experimental structured logging"
+  },
+  "Protected type": {
+    "prefix": "typesealed",
+    "body": [
+      "type ${1:Viewer}(${2:id: int}) sealed without(Log)"
+    ],
+    "description": "Experimental sealed construction and logging restriction"
+  },
+  "Secret import": {
+    "prefix": "importsecret",
+    "body": [
+      "import std.secret.{Secret}"
+    ],
+    "description": "Experimental protected Secret type; reveal only at an intentional use boundary"
   }
 }
