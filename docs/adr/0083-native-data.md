@@ -745,6 +745,10 @@ export fn rename(db: Db, id: int, title: str) fails SqlError | ApiError {
   `SQLITE_OMIT_UTF16`, `_COMPLETE`, `_GET_TABLE`, `_TRACE`, `_WAL` and
   `SQLITE_UNTESTABLE` added to the section 7 options; none changes the
   SQL accepted. Without them the download was 4,880 bytes over.
+- **Measured again at DB3:** SQLite as DB3 links it adds +0.718 MB
+  installed and +0.392 MB download, still within the bound. The whole
+  compiler grew more than that since v0.2.4, but the rest is compiler
+  code, which the bound doesn't cover.
 - **If it's exceeded,** a version-matched separate checker component is
   designed in its own ADR.
 - **Using the system's SQLite in the compiler is rejected,** because the

@@ -308,6 +308,40 @@ The `gzip -9`/`xz -9` figures were taken by hand from the same run's
 stripped binaries (`gzip -9c fastc | wc -c`, `xz -9c fastc | wc -c`); the
 script does not produce them.
 
+## Measured again at DB3
+
+Built as `distribution.yml` builds (fresh target directory each, same
+machine and toolchain as above): `v0.2.4` against `claude/db3` at
+`924deb9`, which links SQLite with the trimmed `-Os` configuration
+(`crates/data/build.rs`).
+
+| Build | Stripped `fastc` | Archive `.tar.gz` |
+| --- | --- | --- |
+| `v0.2.4` | 6,900,488 | 2,808,988 |
+| `claude/db3` | 8,070,616 | 3,387,968 |
+| Delta | +1,170,128 | +578,980 |
+
+That delta is not SQLite's: it also holds every Rust change since v0.2.4
+(the DB1 to DB3 checker, `crates/data`, ADR 0082, L1 string headers and
+SH2c), 34 commits and about 300,000 inserted lines under `crates/`, most
+of them the vendored amalgamation. SQLite's own share, measured from the
+object the build links (`sqlite3.o`: 642,287 B text and 17,298 B data
+before section garbage collection), linked whole into a stripped shared
+object and less an empty one:
+
+| What | Installed | `gzip` |
+| --- | --- | --- |
+| SQLite, as linked by DB3 | +717,528 B (0.718 MB) | +392,352 B (0.392 MB) |
+| DB0's trimmed probe, for comparison | +708,472 B | +389,331 B |
+
+**Verdict: SQLite stays within ADR 0083's bound** (under 1.0 MB installed,
+under 0.4 MB download) by this measurement, with about 7.6 kB of download
+to spare. The shared object carries symbol tables a static link does not,
+so these figures slightly overstate SQLite's share. The bound covers SQLite
+alone; the rest of the growth is compiler code and is not held to it. The
+download margin is still thin: any further SQLite option or upgrade needs
+measuring before it lands.
+
 ## Notes and limits
 
 - The ADR quotes today's installed size as 6.93 MB; the v0.2.4 binary is
@@ -315,8 +349,8 @@ script does not produce them.
   change the verdict.
 - The download verdict depends on gzip at its default level as
   `distribution.yml` uses it; the margin (under 5 kB) is smaller than the
-  difference a toolchain or SQLite release could make, so it should be
-  measured again when DB3 is built.
+  difference a toolchain or SQLite release could make, so it was
+  measured again when DB3 was built (see *Measured again at DB3*).
 - Only x86_64 Linux was measured, the only platform `distribution.yml`
   builds.
 - Further `OMIT` options (for example `SQLITE_OMIT_AUTOINIT`,
