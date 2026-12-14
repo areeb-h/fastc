@@ -232,11 +232,14 @@ impl Parser {
     }
 
     fn ui_if(&mut self) -> PResult<UiItem> {
+        let saved = self.pos;
         let start = self.bump().span; // if
         let cond = self.expr()?;
         if self.is_kw(Kw::Then) {
-            let span = self.span();
-            return self.error(span, "a UI `if` takes a block", "write `if cond { … }`");
+            // `if c then a else b`: an ordinary conditional expression whose
+            // value is the child, placed by type like any other expression.
+            self.pos = saved;
+            return Ok(UiItem::Expr(self.expr()?));
         }
         let then = self.ui_block()?;
         let saved = self.pos;

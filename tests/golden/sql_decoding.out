@@ -1,0 +1,14 @@
+byte: Column(name: "n", message: "is INTEGER 300, outside byte")
+byte fits: 7
+utf-8: Column(name: "CAST(raw AS TEXT)", message: "is TEXT that isn't valid UTF-8")
+null: Column(name: "title", message: "is NULL, not a str")
+optional: none
+duplicate: Column(name: "id", message: "names two columns of the result: rename one with AS")
+extra: Column(name: "big", message: "is a column with no field: add a field of that name, or leave the column out of the query")
+missing: Column(name: "title", message: "is a field the result has no column for: name a column `title`, with AS if needed")
+default: Column(name: "title", message: "is a field the result has no column for: name a column `title`, with AS if needed")
+no rows: Column(name: "title", message: "is a field the result has no column for: name a column `title`, with AS if needed")
+scalar: Column(name: "title", message: "is a second column: a scalar reads a result of one column")
+swapped: 1 Dune
+count: 2
+contains: %0\% s% 1 100% sure

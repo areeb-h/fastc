@@ -2,8 +2,19 @@
 
 ## Unreleased
 
+### Added
+
+- Views (experimental): `if c then a else b` works as a child, a URL
+  property takes a string literal such as `"/todos/{id}"` (checked at
+  compile time, holes percent-encoded), and an empty `class` is left
+  out (`docs/ui-grammar.md`).
+
 ### Fixed
 
+- A binding the program never reads, `_x = f()`, made the generated C
+  fail under `FASTC_STRICT=1` (`-Werror` refused the unused variable),
+  which the golden tests use. Ordinary builds only compiled it with a
+  warning.
 - More `serve_workers` workers could answer fewer requests (ADR 0048).
   After each pass a worker polled for 100 µs before sleeping, so a
   worker with little to do, or one of more workers than free cores,
@@ -42,9 +53,30 @@
   `NoRow`, `TooManyRows` and `Range`. The `library_api` recipe and the
   todo examples use blocks; `fastc fmt` keeps a block's SQL as written,
   and the VS Code extension highlights it.
+- Explicit type arguments (ADR 0058, capability
+  `explicit_type_arguments`, experimental): `all[Book](db, q)`,
+  `db.one[int](q)`, `decode[Todo](text)`. A type parameter used by
+  neither the parameters nor the result is now allowed, and each call
+  names it; constructors, extern functions, function values and built-in
+  methods refuse type arguments.
+- Typed rows are checked fully (ADR 0083 DB2): the result's columns must
+  match the record's fields exactly, before any row is read, and a
+  missing (even with a default), extra or repeated column fails with
+  `Column` naming it; NULL into a field that isn't optional, a value out
+  of a fixed-width integer's range and text that isn't UTF-8 fail naming
+  the column. `for b in db.rows[Book](sql { … })? { … }` reads one row at
+  a time, allocating nothing per row for a record of ints, and releases
+  the statement on every way out of the loop; a write through the same
+  connection inside the loop fails with the new `SqlError.CursorOpen`.
+  `contains(text)` builds an escaped `LIKE` pattern.
 
 ### Changed
 
+- `fastc docs std.NAME` lists an opaque type without its fields, which
+  are hidden outside its module (`type Sql sealed opaque literal`).
+- A field with a default no longer stands in for a missing column when
+  decoding rows (ADR 0083 section 6): name every field in the query, with
+  `AS` if needed.
 - A `literal` type may have fields after its `str` field when each has a
   default (ADR 0062), so `Sql` carries its bound values.
 - `run(db, sql, params)` and `query(db, sql, params)` take `params`
@@ -346,5 +378,6 @@ Initial consolidated record; not an exhaustive historical changelog.
 - Optionals of strings, arrays and maps are stored as the pointer alone, NULL for none (ADR 0080 L4): `bench/json`'s `Order` goes from 72 to 64 bytes, decode allocates 262,144 fewer bytes (17.33 to 17.07 MB), peak live bytes 30.94 to 30.42 MB, peak RSS 35.6 to 35.2 MiB, decode instructions 32.16M to 31.77M. Wall time unchanged within noise. Debug builds panic if a present one would hold NULL. `tests/golden/niche_optionals.fc` matches the previous compiler's output.
 - Fixed at the merge with main: a call written into its caller's buffer through an `__into` version (ADR 0078) now passes `mut` arguments (ADR 0073) by address and reads earlier arguments before a later one changes them, as a plain call does; both build their arguments in `Gen::call_args`. Main's `mut_params_order` golden test failed without it. New `tests/golden/mut_writers.fc`, matching main's compiler.
 - ADRs 0068-0072 of the website/landing line renumbered 0076-0080, after main's 0068-0070 and the self-hosting 0071-0075.
+- Strings have a 24-byte header (ADR 0080 L1): `FcStr` is `{ h, len, ptr }`, and `cap` and `owner` move to a 40-byte `FcStrX` that only views, literals and strings with room use; whether a string is plain follows from where its bytes are. `bench/json`: decode allocates 17.07 to 14.53 MB, peak live bytes 30.42 to 26.79 MB, peak RSS 35.4 to 31.9 MiB (Rust 28.2); encode allocates 7.38 to 7.03 MB. Instructions and wall time unchanged within noise, HTTP `/orders` and `/db` too. New `tests/golden/string_kinds.fc` and runtime `test_string_kinds`.
 
 For detailed decisions see docs/adr/, docs/semantic-optimization-ledger.md and research/RESOURCE-SCORECARD.md.

@@ -80,9 +80,7 @@ FcStr *fc_buf_finish(FcBuf *b) {
     data[len] = '\0';
     s->h.rc = 1;
     s->len = len;
-    s->ptr = data;
-    s->cap = len;
-    s->owner = NULL;
+    s->ptr = data; /* plain: exactly len bytes after the header */
     *b = (FcBuf){ 0 };
     return s;
 }

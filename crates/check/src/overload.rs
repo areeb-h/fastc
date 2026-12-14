@@ -52,7 +52,7 @@ impl Checker<'_> {
             return err;
         };
         let recv = self.expr(cx, first, None);
-        let given = Args { positional: rest.to_vec(), named: given.named, expected: given.expected };
+        let given = Args { positional: rest.to_vec(), named: given.named, expected: given.expected, targs: given.targs };
         match self.chosen(idx, name, recv, first.span) {
             Some((i, recv)) => self.call_resolved(cx, i, name, Some(recv), &given, span),
             None => {

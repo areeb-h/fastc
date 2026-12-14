@@ -16,6 +16,7 @@ impl Gen<'_> {
             .map(|i| if f.locals[i].by_ref { format!("(*{})", local_name(f, i)) } else { local_name(f, i) }).collect();
         self.local_tys = f.locals.iter().map(|l| l.ty.clone()).collect();
         self.local_mut = f.locals.iter().map(|l| l.mutable).collect();
+        self.local_unread = f.locals.iter().map(|l| l.name.starts_with('_')).collect();
         self.nonneg.clear();
         self.float_bounds.clear();
         self.int_bounds.clear();
@@ -514,6 +515,11 @@ impl Gen<'_> {
                 let o = self.take(v, &value.ty);
                 let name = self.names[*local].clone();
                 self.line(format!("{} {name} = {o};", self.ctype(&value.ty)));
+                if self.local_unread[*local] {
+                    // `_x = f()` keeps a value the program never reads,
+                    // which C's -Wunused-variable would refuse.
+                    self.line(format!("(void){name};"));
+                }
                 self.end_frame();
                 if !self.local_mut[*local] {
                     self.array_bounds.remove(local);

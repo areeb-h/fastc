@@ -325,7 +325,7 @@
         },
         {
           "name": "variable.other.member.fastc",
-          "match": "(?<=\\.)[a-zA-Z_][a-zA-Z_0-9]*\\b(?!\\s*\\()"
+          "match": "(?<=\\.)[a-zA-Z_][a-zA-Z_0-9]*\\b(?!\\s*\\(|\\[[^\\]\\n]*\\]\\()"
         },
         {
           "match": "\\b([a-zA-Z_][a-zA-Z_0-9]*)(\\s*:)(?!:)",
@@ -340,7 +340,7 @@
         },
         {
           "name": "entity.name.function.fastc",
-          "match": "\\b[a-z_][A-Za-z0-9_]*\\b(?=\\s*\\()"
+          "match": "\\b[a-z_][A-Za-z0-9_]*\\b(?=\\s*\\(|\\[[^\\]\\n]*\\]\\()"
         },
         {
           "name": "keyword.operator.fastc",

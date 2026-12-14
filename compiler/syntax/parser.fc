@@ -1034,14 +1034,15 @@ fn postfix(src: str, p: mut Parser, from: int) -> int fails Stop {
             b = p.toks[name].end
             c = src.byte_at(a)
             upper = index == 0 and c >= 'A' and c <= 'Z'
+            # The receiver, then any type arguments (only before a call).
+            push(p, e)
+            targs = type_args(src, p)
             if upper and kind(p) == LParen and p.nodes[e].kind == Name {
                 # `shapes.Circle(r: 1.0)`: a constructor reached through a
                 # module, with the labels a constructor takes.
-                push(p, e)
                 n = call_args(src, p)?
-                e = node(p, CallQualified, ns(p, e), max(ne(p, e), prev_end(p)), n + 1, a, b, 0)
+                e = node(p, CallQualified, ns(p, e), max(ne(p, e), prev_end(p)), n + 1 + targs, a, b, 0)
             } else if kind(p) == LParen {
-                push(p, e)
                 base = p.stack.count()
                 n = call_args(src, p)?
                 mut named = false
@@ -1063,9 +1064,8 @@ fn postfix(src: str, p: mut Parser, from: int) -> int fails Stop {
                     }
                     i += 1
                 }
-                e = node(p, Method, ns(p, e), max(ne(p, e), prev_end(p)), n + 1, a, b, index * 2)
+                e = node(p, Method, ns(p, e), max(ne(p, e), prev_end(p)), n + 1 + targs, a, b, index * 2)
             } else {
-                push(p, e)
                 e = node(p, Field, ns(p, e), max(ne(p, e), b), 1, a, b, index)
             }
         } else if k == LBracket {
@@ -1078,6 +1078,70 @@ fn postfix(src: str, p: mut Parser, from: int) -> int fails Stop {
         }
     }
     e
+}
+
+# `[T, U]` directly after a name (no space before `[`) and directly
+# before `(`: explicit type arguments (ADR 0058), pushed on the stack.
+# Returns how many. Calling an indexed value isn't allowed (ADR 0008), so
+# a `[…](` there can't be indexing; when what's inside isn't a list of
+# types ending at the matching `]`, or gave diagnostics, nothing is
+# consumed and it returns 0, to be read as indexing.
+fn type_args(src: str, p: mut Parser) -> int {
+    if kind(p) != LBracket or cur_start(p) != prev_end(p) {
+        return 0
+    }
+    # The matching `]`, counting brackets only.
+    count = p.toks.count()
+    mut depth = 0
+    mut i = p.pos
+    while true {
+        if i >= count {
+            return 0
+        }
+        k = p.toks[i].kind
+        if k == LBracket {
+            depth += 1
+        } else if k == RBracket {
+            depth -= 1
+            if depth == 0 {
+                break
+            }
+        } else if k == Eof {
+            return 0
+        }
+        i += 1
+    }
+    if i + 1 >= count or p.toks[i + 1].kind != LParen {
+        return 0
+    }
+    (pos, diags, nesting) = (p.pos, p.diags.count(), p.depth)
+    (stack, nodes, kids) = (p.stack.count(), p.nodes.count(), p.kids.count())
+    bump(p)
+    mut n = 0
+    while true {
+        t = type_or_union(src, p) catch _ => -1
+        if t < 0 {
+            break
+        }
+        push(p, t)
+        n += 1
+        if not eat(p, Comma) {
+            break
+        }
+    }
+    if p.pos == i and n > 0 and p.diags.count() == diags {
+        bump(p)
+        return n
+    }
+    # A failed parse leaves its nesting count raised; the Rust parser's
+    # `nested` restores it.
+    p.pos = pos
+    p.depth = nesting
+    p.diags.truncate(diags)
+    p.stack.truncate(stack)
+    p.nodes.truncate(nodes)
+    p.kids.truncate(kids)
+    0
 }
 
 # After `base[`: an index, or a slice (`s[a..b]`, `s[a..]`, `s[..b]`).
@@ -1191,9 +1255,10 @@ fn primary(src: str, p: mut Parser) -> int fails Stop {
             push(p, leaf(p, Param, a, b, 0, 0, 0))
             return lambda(src, p, 1, start)?
         }
+        targs = type_args(src, p)
         if kind(p) == LParen {
             n = call_args(src, p)?
-            return node(p, Call, start, prev_end(p), n, a, b, 0)
+            return node(p, Call, start, prev_end(p), targs + n, a, b, 0)
         }
         return leaf(p, Name, start, prev_end(p), a, b, 0)
     }

@@ -68,6 +68,7 @@ requirements, none of which the entry has been audited against yet.
 | `failing_function_values` | Experimental | function values first (ADR 0054) |
 | `generic_functions` | Experimental | Preview checklist (ADR 0058) |
 | `generic_types` | Experimental | Preview checklist (ADR 0058) |
+| `explicit_type_arguments` | Experimental | Preview checklist (ADR 0058, ADR 0083 DB2); `f[int](…)` and `x.f[int](…)` for generic functions |
 | `interfaces` | Experimental | Preview checklist (ADR 0058) |
 | `shared_function_names` | Experimental | Preview checklist (ADR 0058) |
 | `error_set_parameters` | Experimental | Preview checklist (ADR 0058) |
@@ -88,7 +89,7 @@ requirements, none of which the entry has been audited against yet.
 | `byte_literals` | Experimental | Preview checklist (ADR 0082) |
 | `catch_blocks` | Experimental | Preview checklist (ADR 0082) |
 | `match_arm_jumps` | Experimental | Preview checklist (ADR 0082) |
-| `sql_blocks` | Experimental | Preview checklist (ADR 0083 DB1); `sql { … }` with `$` values, typed rows through `one`, `maybe`, `all` and `run` |
+| `sql_blocks` | Experimental | Preview checklist (ADR 0083 DB1 and DB2); `sql { … }` with `$` values, typed rows through `one`, `maybe`, `all`, `run` and `for … in rows(…)?`, every column and value checked |
 | `regions` | Experimental | Preview checklist (ADR 0067 O5) |
 | `owned_blocks` | Experimental | Preview checklist (ADR 0067 O6) |
 | `record_layouts` | Experimental | Preview checklist and a second target, AArch64, checked (ADR 0069) |

@@ -173,9 +173,10 @@ fn ui_escape(value: str) -> str = text(value).markup
 
 export fn ui_builder() -> UiBuilder = UiBuilder(out: [], stack: [], state: [])
 
+# An empty `class` is left out rather than written as a bare `class`.
 export fn ui_attr(name: str, value: str) -> UiAttr {
     if not ui_name_allowed(name) { panic("UI attribute name rejected") }
-    UiAttr(name: name, value: value, present: true)
+    UiAttr(name: name, value: value, present: name != "class" or value != "")
 }
 
 export fn ui_flag(name: str, on: bool) -> UiAttr {
@@ -194,6 +195,30 @@ export fn ui_url(name: str, value: LocalUrl) -> UiAttr {
         _ => panic("UI URL attribute name rejected")
     }
     UiAttr(name: name, value: value.value, present: true)
+}
+
+# A string URL written in a view, such as `href: "/todos/{id}"`. The
+# compiler has already checked its literal parts and percent-encoded each
+# hole with ui_url_part, so this check can't fail for compiler output.
+export fn ui_checked_url(value: str) -> LocalUrl = local_url(value) catch panic("UI URL rejected")
+
+# One hole of a string URL: every byte but `A-Z a-z 0-9 - . _ ~` is
+# percent-encoded, so a value can't add a path segment, a query or a
+# fragment, and reads the same in a path and in a query.
+export fn ui_url_part(value: str) -> str {
+    digits = "0123456789ABCDEF".bytes()
+    mut out: [byte] = []
+    for b in value.bytes() {
+        n = b.to(int)
+        if (n >= 97 and n <= 122) or (n >= 65 and n <= 90) or (n >= 48 and n <= 57) or n == 45 or n == 46 or n == 95 or n == 126 {
+            out.push(b)
+        } else {
+            out.push((37).to(byte))
+            out.push(digits[n // 16])
+            out.push(digits[n % 16])
+        }
+    }
+    out.to_str() catch panic("UI URL part is not UTF-8")
 }
 
 fn ui_write_attrs(out: [byte], attrs: [UiAttr]) -> [byte] {

@@ -59,6 +59,17 @@ fn if_header_never_takes_a_trailing_block() {
 }
 
 #[test]
+fn if_then_else_child_is_an_ordinary_expression() {
+    let it = items("view V(done: bool) {\n    p { if done then \"yes\" else \"no\" }\n}\n");
+    let UiItem::Node(p) = &it[0] else { panic!("p is a node") };
+    let children = &p.block.as_ref().unwrap().items;
+    assert!(matches!(&children[0], UiItem::Expr(e) if matches!(&e.kind, ExprKind::IfElse(..))));
+    let m = module("view V(done: bool) {\n    p { if done then \"yes\" else \"no\" }\n}\n");
+    let ir::Node::Element(p) = &m.views[0].body[0] else { panic!() };
+    assert!(matches!(&p.children[0], ir::Node::Value { .. }));
+}
+
+#[test]
 fn properties_and_children_are_separate() {
     let it = items("view V(flag: bool, label: str) {\n    button(disabled: flag) { label }\n}\n");
     let UiItem::Node(b) = &it[0] else { panic!() };

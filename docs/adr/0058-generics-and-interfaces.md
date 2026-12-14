@@ -193,7 +193,9 @@ Slice 1, implemented 2026-12-12, experimental (`generic_functions` in
   are inferred from the arguments in order, including what a lambda
   argument returns (`group(xs, x => x.tag)` decides `K` in `key: fn(T)
   -> K`), then from the expected result type; a parameter used by
-  neither the parameters nor the result is refused at the declaration.
+  neither the parameters nor the result was refused at the declaration
+  (since 2026-12-14 it is allowed and named at the call; see *Explicit
+  type arguments* below).
   One used only by the result (`decode[T](text: str) -> T`, ADR 0056)
   comes from where the result goes, through `?` and `catch`.
 - The body is checked once, with each type parameter an opaque type
@@ -275,8 +277,25 @@ A call giving every argument by name chooses among functions sharing a
 name by the one whose first parameter it names, when only one has it:
 `serve(routes: …, state: …)`.
 
-Not yet: explicit type arguments (`f[int](…)`, `Page[int](…)`), empty
-error sets, generic functions satisfying an interface, and `Data`.
+Explicit type arguments, implemented 2026-12-14 (ADR 0083 DB2),
+experimental (`explicit_type_arguments`):
+
+- `f[int](…)` and `x.f[int](…)` name a generic function's type
+  parameters in order, the `[` touching the name and the `]` followed by
+  `(`; anything else is indexing. The count must match ("`pick` takes 1
+  type argument, not 2"), and the constraints are checked as for
+  inferred ones.
+- A type parameter used by neither the parameters nor the result is
+  allowed; each call names it, or is refused with "say which type `T`
+  is in this call to `f`".
+- Constructors (`Page[int](…)`), extern functions, local function values
+  and built-in methods refuse them; a constructor's types come from its
+  fields or where the value goes.
+- Goldens `err_type_args`, `sql_decoding`; the self-hosting parser
+  comparison `type_args.frag`.
+
+Not yet: type arguments on constructors, empty error sets, generic
+functions satisfying an interface, and `Data`.
 
 ## Consequences
 

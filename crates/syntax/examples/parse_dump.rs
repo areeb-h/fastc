@@ -127,6 +127,19 @@ impl Dump<'_> {
         match e { Some(e) => self.expr(e), None => self.out.push('-') }
     }
 
+    /// Explicit type arguments (ADR 0058), only when given.
+    fn targs(&mut self, targs: &[TypeExpr]) {
+        if targs.is_empty() {
+            return;
+        }
+        self.out.push_str(" (TypeArgs");
+        for t in targs {
+            self.out.push(' ');
+            self.ty(t);
+        }
+        self.out.push(')');
+    }
+
     fn expr(&mut self, e: &Expr) {
         let s = e.span;
         match &e.kind {
@@ -199,9 +212,10 @@ impl Dump<'_> {
                 self.out.push(' ');
                 self.expr(end);
             }
-            ExprKind::Call { name, name_span, args } => {
+            ExprKind::Call { name, name_span, targs, args } => {
                 self.open("Call", s);
                 self.name(name, *name_span);
+                self.targs(targs);
                 for a in args {
                     self.out.push_str(" (Arg ");
                     match &a.label { Some((l, sp)) => self.out.push_str(&format!("({} {} {})", q(l), sp.start, sp.end)), None => self.out.push('-') }
@@ -211,9 +225,10 @@ impl Dump<'_> {
                     self.out.push(')');
                 }
             }
-            ExprKind::Method { recv, name, name_span, args, named } => {
+            ExprKind::Method { recv, name, name_span, targs, args, named } => {
                 self.open("Method", s);
                 self.name(name, *name_span);
+                self.targs(targs);
                 self.out.push(' ');
                 self.expr(recv);
                 self.out.push_str(" (Args");

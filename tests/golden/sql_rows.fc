@@ -1,0 +1,76 @@
+# ADR 0083 DB2: `rows` reads a statement's rows one at a time in a `for`,
+# each decoded straight into the record. The statement is reset and the
+# connection freed for writes on every way out: the end, `break`,
+# `return` and a failed row; a write inside the loop fails with
+# `CursorOpen`.
+import std.sqlite.{Db, SqlError, open, exec, one, all, run, rows}
+
+type Book(id: int, title: str)
+
+fn first_long(db: Db) -> str fails SqlError {
+    for b in db.rows[Book](sql { SELECT id, title FROM t ORDER BY id })? {
+        if b.title.count() > 4 {
+            return b.title
+        }
+    }
+    "none"
+}
+
+fn broken(db: Db) -> int fails SqlError {
+    mut n = 0
+    for b in rows[Book](db, sql { SELECT id, CASE WHEN id = 2 THEN NULL ELSE title END AS title FROM t ORDER BY id })? {
+        n += b.id
+    }
+    n
+}
+
+fn list(db: Db) fails SqlError {
+    for b in db.rows[Book](sql { SELECT id, title FROM t ORDER BY id })? {
+        print(b.id, b.title)
+    }
+}
+
+fn inside(db: Db) fails SqlError {
+    for b in db.rows[Book](sql { SELECT id, title FROM t })? {
+        run(db, sql { DELETE FROM t WHERE id = 1 }) catch e {
+            print("inside: {e}")
+            0
+        }
+        exec(db, sql { DELETE FROM t }) catch e => print("exec: {e}")
+        n: int = one(db, sql { SELECT count(*) FROM t })?
+        print("count", n, b.id)
+        break
+    }
+}
+
+fn nested(db: Db) fails SqlError {
+    for a in db.rows[Book](sql { SELECT id, title FROM t ORDER BY id })? {
+        for b in db.rows[Book](sql { SELECT id, title FROM t ORDER BY id })? {
+            if b.id > a.id {
+                print("pair", a.title, b.title)
+            }
+        }
+    }
+}
+
+fn main() {
+    db = open(":memory:") catch e => panic("{e}")
+    exec(db, sql { CREATE TABLE t (id INTEGER PRIMARY KEY, title TEXT) }) catch e => panic("{e}")
+    for (i, name) in ["Dune", "Emma", "Ulysses"].enumerate() {
+        id = i + 1
+        run(db, sql { INSERT INTO t (id, title) VALUES ($id, $name) }) catch e => panic("{e}")
+    }
+    list(db) catch e => panic("{e}")
+    print(first_long(db) catch "x")
+    print(broken(db) catch e {
+        print("broken: {e}")
+        -1
+    })
+    # The failed row released the loop: writing works again.
+    run(db, sql { UPDATE t SET title = 'Persuasion' WHERE id = 2 }) catch e => panic("{e}")
+    nested(db) catch e => panic("{e}")
+    inside(db) catch e => panic("{e}")
+    run(db, sql { DELETE FROM t WHERE id = 1 }) catch e => panic("{e}")
+    n: int = one(db, sql { SELECT count(*) FROM t }) catch e => panic("{e}")
+    print("after", n)
+}

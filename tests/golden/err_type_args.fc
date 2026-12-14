@@ -1,0 +1,42 @@
+# ADR 0058: type arguments name a generic function's type parameters in
+# a call; each misuse is refused, and so is std.sqlite's `rows` outside a
+# `for`, without `?`, or with a pattern that isn't one name.
+import std.sqlite.{Db, SqlError, rows}
+
+type Book(id: int, title: str)
+type Box[T](value: T)
+type Shelf(items: [int])
+
+fn pick[T](xs: [T]) -> T = xs[0]
+fn empty[T]() -> [T] = []
+fn zero[T]() -> int = 0
+
+fn misuse(db: Db) fails SqlError {
+    _a = pick[int, str]([1])
+    _b = Box[int](value: 1)
+    f: fn(int) -> int = x => x + 1
+    _c = f[int](1)
+    xs = [1, 2]
+    _d = xs.count[int]()
+    _e = zero()
+    _g: [int] = empty()
+    _f = pick[str]([1])
+    i = 0
+    _h = xs[i](1)
+    shelf = Shelf(items: [1])
+    _j = shelf.items[i](1)
+    _r = db.rows[Book](sql { SELECT id, title FROM t })?
+    for b in db.rows[Book](sql { SELECT id, title FROM t }) {
+        print(b.id)
+    }
+    for (i, b) in db.rows[Book](sql { SELECT id, title FROM t })? {
+        print(i, b.id)
+    }
+    for b in db.rows(sql { SELECT id, title FROM t })? {
+        print(b.id)
+    }
+}
+
+fn main() {
+    print(zero[int](), empty[str]().count())
+}

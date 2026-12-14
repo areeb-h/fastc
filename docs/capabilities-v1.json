@@ -197,6 +197,7 @@
     "failing_function_values": "experimental",
     "generic_functions": "experimental",
     "generic_types": "experimental",
+    "explicit_type_arguments": "experimental",
     "interfaces": "experimental",
     "shared_function_names": "experimental",
     "error_set_parameters": "experimental",

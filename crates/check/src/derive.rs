@@ -76,6 +76,8 @@ impl Derive {
         }
         let value = if is(Known::FromRow) {
             w.from_row(t, param)
+        } else if is(Known::Shape) {
+            w.shape(t, param)
         } else if is(Known::Encode) || is(Known::EncodeFor) {
             w.encode(t, param)
         } else if is(Known::JsonText) {
@@ -731,25 +733,32 @@ impl Writer<'_> {
     /// std.sqlite's `from_row` for `t` (ADR 0083 section 6): a record's
     /// fields each read from the column of its name, in a result with one
     /// column per field; any other type from a result's only column.
+    /// Whether a statement's result fits a `t` (ADR 0083 section 6),
+    /// checked once per statement: a record's field names, each followed
+    /// by a newline, or a scalar's one column.
+    fn shape(&mut self, t: &Ty, stmt: HExpr) -> HExpr {
+        let Ty::Record(r) = t else {
+            return self.helper(Known::ColumnOnly, vec![stmt], vec![]);
+        };
+        let names: String = self.fields(r, 0).into_iter().map(|(name, _)| name + "\n").collect();
+        self.helper(Known::RowShape, vec![stmt, text(&names)], vec![])
+    }
+
+    /// The current row as a `t`, once `shape` has passed: each field from
+    /// the column of its name, looked for first at the field's position.
     fn from_row(&mut self, t: &Ty, stmt: HExpr) -> HExpr {
         let Ty::Record(r) = t else {
-            let only = self.helper(Known::ColumnOnly, vec![stmt.clone()], vec![]);
-            let c = self.local("column", &Ty::Int);
-            let value = self.column(t, &stmt, local(c, &Ty::Int), "");
-            return inline(c, only, value);
+            return self.column(t, &stmt, int(0), "");
         };
         let fields = self.fields(r, 0);
-        let count = fields.len();
         let mut binds = Vec::new();
         let mut values = Vec::new();
         for (i, (name, ft)) in fields.into_iter().enumerate() {
-            let at = self.helper(Known::ColumnAt, vec![stmt.clone(), text(&name), int(count)], vec![]);
+            let at = self.helper(Known::ColumnIndex, vec![stmt.clone(), text(&name), int(i)], vec![]);
             let c = self.local("column", &Ty::Int);
             binds.push((c, at));
             values.push((i, self.column(&ft, &stmt, local(c, &Ty::Int), &name)));
         }
-        // Every column is found before any is read, so a missing one is
-        // reported first, by name.
         let record = HExpr { kind: HExprKind::Record { spread: None, fields: values }, ty: t.clone() };
         HExpr { kind: HExprKind::Inline { binds, body: Box::new(record) }, ty: t.clone() }
     }

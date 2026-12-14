@@ -1,7 +1,7 @@
 # ADR 0080: A smaller layout for strings, arrays and optionals
 
-- **Status:** Accepted. L4 is implemented (see "L4 as built"); L1-L3
-  are proposed and not implemented.
+- **Status:** Accepted. L4 and L1 are implemented (see "L4 as built"
+  and "L1 as built"); L2 and L3 are proposed and not implemented.
 - **Date:** 2026-12-14
 - **Builds on:** ADR 0010 (strings), ADR 0042 (C interop: no structs
   cross by value), ADR 0049 (array slices), ADR 0050 (string views),
@@ -250,6 +250,86 @@ its first 422 response in release builds of v0.2.0 and v0.1.0-preview.1.
   result now also zeroes its declared padding. Its wall time didn't
   change beyond noise (interleaved medians of 25 runs: 99.7 ms before,
   93.0 ms after).
+
+### L1 as built
+
+Implemented 2026-12-14 in the runtime (`rt.h`, `str.c`, `fmt.c`,
+`rt.c`) and three places in emit_c, as decided above.
+
+- **Layout.** `FcStr` is `{ h, len, ptr }`, 24 bytes. `FcStrX` is
+  `{ FcStr s; cap; owner }`, 40 bytes. `fc_str_plain(s)` is
+  `s->ptr == (const char *)(s + 1)`; `fc_str_cap` and `fc_str_owner`
+  read the extended fields only when it is false. `len` and `ptr` keep
+  their offsets, so std's C files (`http.c`, `sqlite.c` and the rest)
+  and generated code that read them are unchanged.
+- **Every non-plain string lives in FcStrX storage.** Literals are
+  `static FcStrX sN`, referred to as `(&sN.s)`. `fc_str_slice_view`
+  returns an `FcStrX`, and the one place that emits a stack view
+  (`classifier_slice_view`) declares one and passes `(&v.s)`. The native
+  export's borrowed input is an `FcStrX` too. `FC_STR_FIXED(n, p, owner)`
+  builds one; the runtime tests use it for their literal strings.
+- **Kinds.** `fc_str_new`, every string the runtime sizes before
+  allocating, and a finished `FcBuf` are plain. A heap view is a 40-byte
+  `FcStrX` with `cap` 0. `push` appends in place only to an `FcStrX` with
+  room that it alone holds. A plain string's first push grows its block
+  from `24 + len + 1` to `40 + cap + 1` and moves its bytes up 16 bytes
+  (`memmove`), or copies when the string is shared, a literal or a view.
+  No string ever goes back from `FcStrX` to plain.
+- **Freeing.** `fc_str_free` computes the block's size from the kind:
+  `24 + len + 1`, `40`, or `40 + cap + 1`. The debug tracker checks the
+  size of every free and resize, so a string taken for the wrong kind
+  fails there. Debug builds also check that a view has no room, and that
+  a string with room has its bytes after its header and `cap >= len`.
+- **Nothing else changes length in place.** Only `push` writes a
+  string's `len` after it is made, which matters because a plain string's
+  block size is computed from `len`. The other writes to `len` in the
+  runtime and the generated C are on arrays and maps.
+- **`explain resources`.** `fc_str_owner` returns a pointer without a
+  new reference, so `ops.rs`'s check that every runtime function
+  returning a managed pointer is classified skips it by name.
+- **Tests.** The runtime's `test_string_kinds` checks the header sizes
+  (static assertions), each kind, a plain string's bytes surviving its
+  first push, in-place appends, views keeping their root alive, a buffer
+  finishing as plain, and exact live bytes after each step under the
+  tracker; the runtime suite passes with AddressSanitizer and UBSan.
+  `tests/golden/string_kinds.fc` pushes onto every kind (plain, empty,
+  long, literal, interpolation, view, view of a view), grows each in a
+  loop, compares them and uses them as map keys, matches on a stack view,
+  passes each to C's `strlen`, round-trips them through JSON and makes
+  them in a `region`. Its output is identical under the compiler from
+  before L1 (3313d0d), this one and this one's debug build. The JSON
+  fuzzers ran against 3313d0d with no differences: seeds 91 and 92, both
+  programs, release and debug, 1,080 cases.
+
+Measured on the JSON benchmark, same machine, before (3313d0d) and
+after (`bench/json/results.md`, `FC_RESOURCE_METRICS`, callgrind, and
+peak RSS of the benchmark's stages):
+
+| | before | after L1 |
+|---|---:|---:|
+| bytes allocated, decode | 17,065,314 | 14,528,130 |
+| peak live bytes, decode run | 30,420,044 | 26,793,356 |
+| bytes allocated, encode | 7,384,348 | 7,033,804 |
+| peak live bytes, encode run | 18,656,101 | 16,896,069 |
+| instructions, decode | 34,792,017 | 34,737,395 |
+| instructions, encode | 7,126,758 | 7,127,458 |
+| peak RSS, gen / encode / decode (MiB) | 15.2-15.3 / 22.7-22.8 / 35.3-35.4 | 13.6 / 21.0-21.2 / 31.9-32.1 |
+
+Decode allocates 16 bytes less for each string it makes: 2,537,184
+bytes, about 7.9 strings per order. The decode run's peak RSS fell
+3.4 MiB, the model's 93 bytes of glibc blocks per order times the two
+copies of 20,000 orders alive at once (3.7 MB). Rust's is 28.2 MiB on
+the same run. Allocation counts and instructions didn't change beyond
+a few thousand. Wall time didn't change beyond noise: in one `run.py`
+run each, decode took 28.23 ms before and 26.99 ms after, encode 6.33
+and 6.69 ms (Rust's encode 5.05 and 4.72 ms in the same two runs). The
+HTTP app's `/orders` and `/db`, built by each compiler and run
+alternately three times on one server CPU (oha on two others, 128
+connections, 8 s after 2 s), served 119.5k, 127.7k and 131.2k requests
+per second before and 139.2k, 133.1k and 127.5k after on `/orders`, and
+101.0k, 104.8k and 105.0k before and 109.8k, 108.3k and 100.0k after on
+`/db`, with p99 between 1.8 and 2.8 ms throughout: no difference that
+these runs resolve.
 
 ### Order and measurement
 

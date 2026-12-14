@@ -383,6 +383,8 @@ struct Gen<'a> {
     names: Vec<String>,
     local_tys: Vec<Ty>,
     local_mut: Vec<bool>,
+    /// Locals named `_x`, which the checker lets the program leave unread.
+    local_unread: Vec<bool>,
     /// Immutable int locals known to be >= 0 here (from guards and ranges).
     /// `x - c` with such an x and a literal c >= 0 can't overflow, so it
     /// needs no check.
@@ -455,6 +457,7 @@ impl<'a> Gen<'a> {
             names: Vec::new(),
             local_tys: Vec::new(),
             local_mut: Vec::new(),
+            local_unread: Vec::new(),
             nonneg: Vec::new(),
             float_bounds: HashMap::new(),
             int_bounds: HashMap::new(),
@@ -535,8 +538,10 @@ impl Gen<'_> {
             return n.clone();
         }
         let name = format!("s{}", self.str_lits.len());
-        let _ = writeln!(self.statics, "static FcStr {name} = {{ {{ -1 }}, {}, {}, 0, NULL }};", s.len(), c_str(s));
-        let r = format!("(&{name})");
+        // Not plain (its bytes aren't after it), so stored as an FcStrX
+        // (ADR 0080, L1).
+        let _ = writeln!(self.statics, "static FcStrX {name} = {{ {{ {{ -1 }}, {}, {} }}, 0, NULL }};", s.len(), c_str(s));
+        let r = format!("(&{name}.s)");
         self.str_lits.insert(s.to_string(), r.clone());
         r
     }

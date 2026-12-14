@@ -106,15 +106,50 @@ extern const FcType fc_t_i8, fc_t_i16, fc_t_i32, fc_t_byte, fc_t_u16, fc_t_u32, 
 
 typedef struct { i64 rc; } FcObj; /* rc < 0: immortal */
 
+/* A string (ADR 0080, L1). Every string is this 24-byte header. A plain
+ * string owns exactly len bytes, which follow the header, NUL-terminated:
+ * ptr == (const char *)(s + 1). Any other string is an FcStrX, and which
+ * kind a string is follows from ptr alone, so generated code and std's C,
+ * which read only len and ptr, never need to know. */
 typedef struct FcStr {
     FcObj h;
     usize len;
-    const char *ptr;     /* heap strings: bytes follow this header, NUL-terminated */
-    usize cap;           /* heap strings: room for this many bytes before the NUL;
-                          * 0 for a view */
-    struct FcStr *owner; /* a view's root (ADR 0050), which keeps the bytes ptr
-                          * points into; NULL for a string owning its bytes */
+    const char *ptr;
 } FcStr;
+
+/* A string that isn't plain: a view of another string's bytes (ADR 0050),
+ * a string with spare room after `push`, a literal, or a borrowed view on
+ * the stack. For one with room, the bytes follow this header. Every
+ * non-plain string lives in storage of this size, so reading cap and
+ * owner after fc_str_plain says false is always in bounds. */
+typedef struct FcStrX {
+    FcStr s;
+    usize cap;           /* room before the NUL; 0 for a view or a literal */
+    struct FcStr *owner; /* a view's root, which keeps the bytes ptr points
+                          * into; NULL for a string with room or a literal */
+} FcStrX;
+
+/* Whether s is plain: its bytes are its own, right after its header. No
+ * other string's bytes can be there: for an FcStrX that address is its
+ * own cap field. */
+static inline bool fc_str_plain(const FcStr *s) {
+    return s->ptr == (const char *)(s + 1);
+}
+
+/* The bytes s can hold before its NUL without moving. */
+static inline usize fc_str_cap(const FcStr *s) {
+    return fc_str_plain(s) ? s->len : ((const FcStrX *)s)->cap;
+}
+
+/* The string whose bytes a view points into; NULL when s owns its bytes. */
+static inline FcStr *fc_str_owner(const FcStr *s) {
+    return fc_str_plain(s) ? NULL : ((const FcStrX *)s)->owner;
+}
+
+/* A string that is never freed, around bytes it doesn't own: a literal
+ * (owner NULL) or a borrowed view (owner its root). Take `.s` for the
+ * FcStr. */
+#define FC_STR_FIXED(n, p, own) ((FcStrX){ { { -1 }, (n), (p) }, 0, (own) })
 
 typedef struct FcArr {
     FcObj h;
@@ -368,7 +403,7 @@ static inline i64 fc_str_byte_count(const FcStr *s) {
 FcStr *fc_str_slice(const FcStr *s, i64 a, i64 b, const char *f, int l);
 /* Compiler-internal read-only view. It must not escape its source lifetime or
  * be mutated. Only verified literal classifiers may receive its address. */
-FcStr  fc_str_slice_view(const FcStr *s, i64 a, i64 b, const char *f, int l);
+FcStrX fc_str_slice_view(const FcStr *s, i64 a, i64 b, const char *f, int l);
 FcStr *fc_str_slice_from(const FcStr *s, i64 a, const char *f, int l);
 void   fc_str_push(FcStr **slot, const FcStr *x); /* in place when *slot is unshared and has room */
 FcStr *fc_str_repeat(const FcStr *s, i64 k, const char *f, int l);

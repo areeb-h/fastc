@@ -5,6 +5,7 @@
 
 use super::*;
 use fastc_syntax::ast::{Pat, PatKind};
+use crate::builtins::Known;
 
 /// The locals a pattern declares, each with the tuple path to its part.
 type Binds = Vec<(LocalId, Vec<usize>)>;
@@ -60,7 +61,16 @@ impl Checker<'_> {
                 }
             }
         }
-        let mut a = self.expr(cx, iter, None);
+        // `for x in db.rows[T](sql { … })? { … }` (ADR 0083 section 10).
+        if rows_call(iter) {
+            return self.rows_loop(cx, pat, iter, body, line);
+        }
+        let a = self.expr(cx, iter, None);
+        self.for_checked(cx, pat, iter, a, body, line)
+    }
+
+    /// A `for` over `a`, the iterable `iter` already checked.
+    fn for_checked(&mut self, cx: &mut FnCx, pat: &Pat, iter: &Expr, mut a: HExpr, body: &ast::Block, line: usize) -> Option<HStmtKind> {
         // Direct entry iteration has the same insertion-ordered snapshot
         // semantics as pairs(), including when the source map is mutated.
         if let Ty::Map(k, v) = &a.ty {
@@ -98,6 +108,57 @@ impl Checker<'_> {
         let mut b = self.loop_body(cx, body);
         b.stmts.splice(0..0, prelude);
         Some(HStmtKind::ForArray { var, arr: a, body: b })
+    }
+
+    /// A `for` over std.sqlite's `rows`: each step reads the next row, and
+    /// the statement and its cursor are held in a scope of their own, so
+    /// they are released on every way out of the loop (ADR 0083
+    /// section 10). The loop is
+    /// `{ held = rows…?; while true { row = rows_next(held)?; if let x = row { body } else { break } } }`.
+    fn rows_loop(&mut self, cx: &mut FnCx, pat: &Pat, iter: &Expr, body: &ast::Block, line: usize) -> Option<HStmtKind> {
+        self.rows_for = true;
+        let r = self.expr(cx, iter, None);
+        self.rows_for = false;
+        let HExprKind::Try(call) = &r.kind else { return self.for_checked(cx, pat, iter, r, body, line) };
+        let row = match (call.kind.clone(), self.known(Known::SqlRows)) {
+            (HExprKind::Call(id, _), Some(template)) => id.checked_sub(self.sigs.len())
+                .and_then(|k| self.instances.keys.get(k))
+                .and_then(|(target, args)| match target {
+                    generic::Target::Fn(f) if *f == template => args.first().cloned(),
+                    _ => None,
+                }),
+            _ => None,
+        };
+        // A function of the program's own named `rows`, or a `rows`
+        // call without `?`, already refused as an unhandled failure.
+        let Some(row) = row else { return self.for_checked(cx, pat, iter, r, body, line) };
+        let var = match &pat.kind {
+            PatKind::Bind(_) | PatKind::Wild => self.loop_var(cx, pat, &row),
+            _ => {
+                self.err(pat.span, "a `rows` loop binds each row to one name", "read its fields from that name: `for b in … { print(b.title) }`");
+                self.declare_as_error(cx, pat);
+                return None;
+            }
+        };
+        let next = self.known(Known::RowsNext)?;
+        let step_fn = self.instances.id(self.sigs.len(), generic::Target::Fn(next), vec![row.clone()]);
+        let errs = self.sigs[next].errs.clone().unwrap_or_default();
+        let rows_ty = r.ty.clone();
+        let held = self.hidden(cx, "rows", rows_ty.clone());
+        let item_ty = Ty::Opt(Box::new(row.clone()));
+        let step = HExpr { kind: HExprKind::Call(step_fn, vec![local(held, rows_ty)]), ty: Ty::Fail(Box::new(item_ty.clone()), errs) };
+        let step = HExpr { kind: HExprKind::Try(Box::new(step)), ty: item_ty.clone() };
+        let item = self.hidden(cx, "row", item_ty.clone());
+        let b = self.loop_body(cx, body);
+        let end_line = b.end_line;
+        let bound = var.unwrap_or_else(|| self.hidden(cx, "unread", row));
+        let stop = HBlock { stmts: vec![HStmt { kind: HStmtKind::Break, line }], end_line };
+        let each = HStmtKind::IfLet { local: bound, value: local(item, item_ty), then: b, els: Some(stop) };
+        let truth = || HExpr { kind: HExprKind::Bool(true), ty: Ty::Bool };
+        let walk = HStmtKind::While { cond: truth(), body: HBlock {
+            stmts: vec![HStmt { kind: HStmtKind::Let { local: item, value: step }, line }, HStmt { kind: each, line }], end_line } };
+        let scope = HBlock { stmts: vec![HStmt { kind: HStmtKind::Let { local: held, value: r }, line }, HStmt { kind: walk, line }], end_line };
+        Some(HStmtKind::If { cond: truth(), then: scope, els: None })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -210,4 +271,14 @@ fn lets(base: HExpr, binds: &Binds, line: usize) -> Vec<HStmt> {
             HStmt { kind: HStmtKind::Let { local: *id, value }, line }
         })
         .collect()
+}
+
+/// `rows(…)`, `x.rows(…)` or either with `?`: what a `for` reads as
+/// std.sqlite's `rows` when the call resolves to it.
+fn rows_call(iter: &Expr) -> bool {
+    let call = match &iter.kind {
+        ExprKind::Try(x) => &**x,
+        _ => iter,
+    };
+    matches!(&call.kind, ExprKind::Call { name, .. } | ExprKind::Method { name, .. } if name == "rows")
 }

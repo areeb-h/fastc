@@ -1,7 +1,8 @@
 # ADR 0056 — Typed conversions: rows, JSON and text into records
 
 - **Status:** Accepted 2026-12-12. Slice 1 (JSON) implemented, experimental.
-  Rows (section 3) implemented for SQLite by ADR 0083 DB1, experimental.
+  Rows (section 3) implemented for SQLite by ADR 0083 DB1 and DB2,
+  experimental, with ADR 0083's stricter shape rule.
 - **Date:** 2026-12-12
 - **Builds on:** ADR 0045 (`std.sqlite`), ADR 0046 (`std.http`),
   ADR 0055 (defaults, positional patterns). ADR 0058 later gives these
@@ -59,6 +60,10 @@ changed = db.run("UPDATE todos SET done = ? WHERE id = ?", true, id)?
   fails with `Column(name: str, message: str)` naming it. A field with a
   default (ADR 0055) may be missing. A one-column result can decode into
   a scalar.
+  *Superseded by ADR 0083 section 6 (DB2):* the columns must match the
+  fields exactly, so a missing column is refused even for a field with a
+  default, and an extra or repeated column is refused too, each naming
+  it.
 - `bool` is stored as `0` or `1`; `float` reads `INTEGER` columns too.
   `NULL` decodes only into an optional.
 - **Parameters are plain values.** `run`, `one`, `maybe` and `all` take
@@ -215,7 +220,8 @@ The row type is checked where `one`, `maybe` or `all` is called.
   settled, as a follow-up.
 - **An ORM** (`db.todos.find(id)`): hides the SQL that the program then
   has to tune anyway. Typed SQL results give most of the benefit.
-- **Explicit type arguments only** (`decode[Todo](s)`): allowed, but the
-  type is usually already written where the result goes.
+- **Explicit type arguments only** (`decode[Todo](s)`): allowed (since
+  ADR 0083 DB2), but the type is usually already written where the
+  result goes.
 - **Writing NaN as `null`** (the first version): the value doesn't come
   back, and nothing says it was lost.

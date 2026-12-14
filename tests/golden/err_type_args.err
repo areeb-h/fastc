@@ -1,0 +1,25 @@
+error: `pick` takes 1 type argument, not 2
+help: its type parameters are `T`
+error: `Box` takes no type arguments here
+help: a constructor takes its type arguments from its fields, or from where the value goes: `p: Page[int] = Page(items: [])`
+error: `f` takes no type arguments here
+help: only a function declared with `fn` and type parameters takes them
+error: `.count()` takes no type arguments
+help: only a function declared with `fn` and type parameters takes them
+error: say which type `T` is in this call to `zero`
+help: `T` is used by neither its arguments nor its result, so it is written in the call: `zero[int](…)`
+error: expected str, found int (array element)
+help: use interpolation: "{x}"
+error: only a name or a field can be called
+help: bind the function to a name first: `f = ops["key"]`, then `f(x)`
+error: only a name or a field can be called
+help: bind the function to a name first: `f = ops["key"]`, then `f(x)`
+error: `rows` is only the iterable of a `for`
+help: write `for x in db.rows[Row](sql { … })? { … }`, or read every row at once with `all`
+error: this can fail, so its result must be handled
+help: add `?` to pass the error up, or `catch` to handle it here
+error: a `rows` loop binds each row to one name
+help: read its fields from that name: `for b in … { print(b.title) }`
+error: say which type `T` is in this call to `rows`
+help: `T` is used by neither its arguments nor its result, so it is written in the call: `rows[int](…)`
+(no other errors)

@@ -367,9 +367,12 @@ pub enum ExprKind {
     Unary(UnOp, Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
     Range { start: Box<Expr>, end: Box<Expr>, inclusive: bool },
-    Call { name: String, name_span: Span, args: Vec<Arg> },
-    /// `named` holds `label: value` arguments, after the positional ones.
-    Method { recv: Box<Expr>, name: String, name_span: Span, args: Vec<Expr>, named: Box<[(String, Span, Expr)]> },
+    /// `targs` are explicit type arguments, `f[int](…)` (ADR 0058); empty
+    /// when inferred.
+    Call { name: String, name_span: Span, targs: Vec<TypeExpr>, args: Vec<Arg> },
+    /// `named` holds `label: value` arguments, after the positional ones;
+    /// `targs` the explicit type arguments of `x.f[T](…)`.
+    Method { recv: Box<Expr>, name: String, name_span: Span, targs: Vec<TypeExpr>, args: Vec<Expr>, named: Box<[(String, Span, Expr)]> },
     Index(Box<Expr>, Box<Expr>),
     /// `s[a..b]`, `s[a..]` or `s[..b]`.
     Slice { base: Box<Expr>, start: Option<Box<Expr>>, end: Option<Box<Expr>> },

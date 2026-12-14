@@ -2,8 +2,8 @@
 
 - **Status:** Accepted in direction 2026-12-14 by the owner, after
   three reviews (*Revisions 1 to 3* at the end). DB0 is done
-  (`docs/native-data/db0.md`). DB1 is implemented, experimental, as the
-  capability `sql_blocks` (*Implementation status* below); DB2 to DB7
+  (`docs/native-data/db0.md`). DB1 and DB2 are implemented, experimental, as the
+  capability `sql_blocks` (*Implementation status* below); DB3 to DB7
   are not.
 - **Date:** 2026-12-14
 - **Companions (all proposed 2026-12-14):**
@@ -21,10 +21,10 @@
   rules are written so that PostgreSQL needs no redesign.
 - **Builds on:**
   - ADR 0045 (`std.sqlite` and its statement cache);
-  - ADR 0056 (typed conversions; section 3, rows, is accepted and not
-    implemented);
-  - ADR 0058 (explicit type arguments, accepted and not implemented: DB2
-    implements them);
+  - ADR 0056 (typed conversions; section 3, rows, implemented by DB1
+    and DB2);
+  - ADR 0058 (explicit type arguments, implemented by DB2 for functions
+    and methods);
   - ADR 0062 (the `literal` type `Sql` and `trusted`);
   - ADR 0055 (named arguments);
   - ADR 0067 (aliasing and escape facts);
@@ -828,7 +828,7 @@ compiler-written `from_row` (ADR 0056 section 3): a record reads each
 field from the column of its name, checking the column count, missing
 and repeated names; a scalar reads one column; fixed-width integers are
 range-checked and optional fields take NULL. The row type comes from
-the annotation; `all[Book](…)` waits for ADR 0058 in DB2.
+the annotation; `all[Book](…)` waits for ADR 0058 in DB2 (done, below).
 
 Measured against the bound in *Performance*: a block run straight away
 makes no `Sql` allocation. Each query still makes two runtime
@@ -840,6 +840,37 @@ Removing those two is DB7's work (prepared slots). Tests: goldens
 (`tests/self-host/lexer/sql_*.fc`, `tests/self-host/parser/sql.frag`); lexer tests
 `sql_block_head_rule` and `sql_block_pieces`; `fastc_data` scan tests;
 the `library_api` recipe.
+
+**DB2 (2026-12-14, unreleased).** Explicit type arguments (ADR 0058):
+`all[Book](db, q)`, `db.one[int](q)`, read speculatively by the parser
+when the `[` touches the name and the matching `]` is followed by `(`,
+otherwise as indexing; ported to the Fastc parser (`type_args.frag`).
+Constructors, extern functions, function values and built-in methods
+refuse them, and a type parameter used by neither the parameters nor
+the result is asked for at the call (`` say which type `T` is in this
+call to `rows` ``) instead of refused at the declaration. The shape is
+checked once per statement, before any row is read, even when none
+comes back: a record's fields and the result's columns must match by
+name exactly, and a missing (even with a default), repeated or extra
+column fails with `Column` naming it; a scalar needs one column. Each
+field then finds its column by name once per row, guessing its own
+position first, so swapped columns read correctly. Values are checked
+naming the column (a scalar's errors name its column): NULL into a
+field that isn't optional, a value out of a fixed-width integer's
+range, text that isn't UTF-8. `rows` is only a `for`'s iterable: the
+loop lowers to a scope holding the `Rows` value, whose drop resets the
+statement and ends the cursor, with `rows_next` called each step under
+the `?`; so the end, `break`, `return` and a failed row all release it.
+While a cursor is open, `exec` and any statement SQLite doesn't call
+read-only fail with `CursorOpen`; reads, nested `rows` loops included,
+still work. `contains(text)` builds a `LIKE … ESCAPE '\'` pattern.
+
+Measured: a `rows` loop over a record of two ints makes the same number
+of runtime allocations for 10 rows as for 5,000 (`crates/cli/tests/sql_blocks.rs`),
+so no `Value` and no column-name copy is made per row; column names
+pass to C as borrowed `cstr`. Tests: goldens `sql_decoding`, `sql_rows`,
+`err_type_args`; `err_generics` and `err_json` updated; the self-hosting
+parser comparison (`tests/self-host/parser/type_args.frag`).
 
 ## Open questions
 

@@ -64,7 +64,7 @@ impl Parser {
         };
         let report = Expr { kind: ExprKind::Str(parts), span };
         let panic = stmt(StmtKind::Expr(Expr {
-            kind: ExprKind::Call { name: "panic".into(), name_span: start, args: vec![Arg { label: None, spread: false, value: report }] },
+            kind: ExprKind::Call { name: "panic".into(), name_span: start, targs: Vec::new(), args: vec![Arg { label: None, spread: false, value: report }] },
             span,
         }), span);
         let empty = Block { stmts: Vec::new(), span };

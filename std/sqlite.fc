@@ -5,6 +5,7 @@ extern "sqlite3.h" link "sqlite3" {
     type Conn = ptr sqlite3 drop fastc_sqlite_close
     type Stmt = ptr sqlite3_stmt drop fastc_sqlite_release
     type Begun = ptr sqlite3 drop fastc_sqlite_settle
+    type Cursor = ptr sqlite3 drop fastc_sqlite_cursor_end
     const SQLITE_OK: c_int
     const SQLITE_ROW: c_int
     const SQLITE_DONE: c_int
@@ -26,6 +27,9 @@ extern "sqlite3.h" link "sqlite3" {
     fn sqlite3_busy_timeout(db: Conn, ms: c_int) -> c_int
     fn sqlite3_changes(db: Conn) -> c_int
     fn fastc_sqlite_begun(db: Conn, open: out Begun?) -> c_int
+    fn fastc_sqlite_cursor_begin(db: Conn, open: out Cursor?) -> c_int
+    fn fastc_sqlite_cursors(db: Conn) -> c_int
+    fn sqlite3_stmt_readonly(stmt: Stmt) -> c_int
     fn sqlite3_step(stmt: Stmt) -> c_int
     fn sqlite3_bind_parameter_count(stmt: Stmt) -> c_int
     fn sqlite3_bind_null(stmt: Stmt, i: c_int) -> c_int
@@ -42,7 +46,9 @@ extern "sqlite3.h" link "sqlite3" {
     fn fastc_sqlite_column_int(stmt: Stmt, col: c_int) -> i64
     fn fastc_sqlite_last_id(db: Conn) -> i64
     fn fastc_sqlite_column_copy(stmt: Stmt, col: c_int, buf: mut [byte])
-    fn fastc_sqlite_column_named(stmt: Stmt, name: [byte]) -> c_int
+    fn sqlite3_column_name(stmt: Stmt, col: c_int) -> cstr?
+    fn fastc_sqlite_shape(stmt: Stmt, names: cstr) -> c_int
+    fn fastc_sqlite_column_index(stmt: Stmt, name: cstr, guess: c_int) -> c_int
 }
 
 # A connection, closed when dropped.
@@ -61,12 +67,29 @@ export type Sql(text: str, params: [Value] = [], refused: str = "") sealed opaqu
 # with a value from a request in it.
 export fn trusted(text: str, reason: str) -> Sql = Sql(text:)
 
+# A LIKE pattern for text containing `text` anywhere: its `%`, `_` and
+# `\` are escaped with `\`, so write `LIKE $pattern ESCAPE '\'`. With a
+# value bound, a request can still choose what to look for, but not a
+# pattern of its own.
+export fn contains(text: str) -> str {
+    mut out = "%"
+    for ch in text.chars() {
+        if ch == "%" or ch == "_" or ch == "\\" {
+            out.push("\\")
+        }
+        out.push(ch)
+    }
+    out.push("%")
+    out
+}
+
 export type Value = Null | Int(v: int) | Float(v: float) | Text(v: str) | Blob(v: [byte])
 
 export type SqlError =
     CantOpen(message: str) | Busy(message: str) | Constraint(message: str)
     | ReadOnly(message: str) | NotText(column: int)
     | Column(name: str, message: str) | NoRow | TooManyRows | Range(name: str, value: str)
+    | CursorOpen(message: str)
     | Other(code: int, message: str)
 
 # What a `sql { … }` block is made of (ADR 0083 sections 4 to 6): the
@@ -123,6 +146,9 @@ export fn open(path: str) -> Db fails SqlError {
 
 # Runs SQL without parameters, which may hold several statements.
 export fn exec(db: Db, sql: Sql) fails SqlError {
+    if fastc_sqlite_cursors(db.conn) > 0 {
+        fail cursor_open()
+    }
     code = fastc_sqlite_exec(db.conn, sql.text)
     if code != SQLITE_OK {
         fail error(db.conn, code)
@@ -164,8 +190,16 @@ fn statement(db: Db, text: str) -> Stmt fails SqlError {
     if code != SQLITE_OK {
         fail error(db.conn, code)
     }
-    stmt catch fail Other(code: SQLITE_MISUSE.to(int), message: "the SQL holds no statement")
+    s = stmt catch fail Other(code: SQLITE_MISUSE.to(int), message: "the SQL holds no statement")
+    # A write while a `rows` loop reads the same connection could change
+    # the rows it hasn't read yet (ADR 0083 section 10).
+    if sqlite3_stmt_readonly(s) == 0 and fastc_sqlite_cursors(db.conn) > 0 {
+        fail cursor_open()
+    }
+    s
 }
+
+fn cursor_open() -> SqlError = CursorOpen(message: "a `rows` loop is still reading this connection: write after the loop, or read the rows with `all` first")
 
 fn bind(db: Db, s: Stmt, params: [Value]) fails SqlError {
     wanted = sqlite3_bind_parameter_count(s).to(int)
@@ -193,6 +227,7 @@ fn bind(db: Db, s: Stmt, params: [Value]) fails SqlError {
 # than one with `TooManyRows`.
 export builtin fn one[T: Decode](db: Db, sql: Sql) -> T fails SqlError {
     s = prepare_block(db, sql)?
+    shape[T](s)?
     code = sqlite3_step(s)
     if code == SQLITE_DONE {
         fail NoRow
@@ -209,6 +244,7 @@ export builtin fn one[T: Decode](db: Db, sql: Sql) -> T fails SqlError {
 # `TooManyRows`.
 export builtin fn maybe[T: Decode](db: Db, sql: Sql) -> T? fails SqlError {
     s = prepare_block(db, sql)?
+    shape[T](s)?
     code = sqlite3_step(s)
     if code == SQLITE_DONE {
         return none
@@ -224,6 +260,7 @@ export builtin fn maybe[T: Decode](db: Db, sql: Sql) -> T? fails SqlError {
 # Every row a `sql { … }` statement gives, each as the type it goes to.
 export builtin fn all[T: Decode](db: Db, sql: Sql) -> [T] fails SqlError {
     s = prepare_block(db, sql)?
+    shape[T](s)?
     mut rows: [T] = []
     mut code = sqlite3_step(s)
     while code == SQLITE_ROW {
@@ -237,6 +274,38 @@ export builtin fn all[T: Decode](db: Db, sql: Sql) -> [T] fails SqlError {
     rows
 }
 
+# The rows of a `sql { … }` statement, read one at a time: only a `for`
+# loop takes them, `for e in db.rows[Entry](sql { … })? { … }`, and the
+# `?` there also covers reading each row. The statement is reset on every
+# way out of the loop, and a write through the same connection fails
+# with `CursorOpen` until then (ADR 0083 section 10).
+export builtin fn rows[T: Decode](db: Db, sql: Sql) -> Rows fails SqlError {
+    s = prepare_block(db, sql)?
+    shape[T](s)?
+    (code, cursor) = fastc_sqlite_cursor_begin(db.conn)
+    if code != SQLITE_OK {
+        fail error(db.conn, code)
+    }
+    open = cursor catch fail error(db.conn, SQLITE_NOMEM)
+    Rows(db:, stmt: s, cursor: open)
+}
+
+# A `rows` loop's statement, its connection and the guard that counts it.
+export type Rows(db: Db, stmt: Stmt, cursor: Cursor) sealed opaque without(Data, Eq, Hash, Log, Show)
+
+# The next row, or none after the last: what a `for` over `rows` calls.
+builtin fn rows_next[T: Decode](r: Rows) -> T? fails SqlError {
+    code = sqlite3_step(r.stmt)
+    if code == SQLITE_DONE {
+        return none
+    }
+    if code != SQLITE_ROW {
+        fail error(r.db.conn, code)
+    }
+    value: T = from_row(r.stmt)?
+    value
+}
+
 # After the row `one` or `maybe` read: the statement must be done.
 fn last(db: Db, s: Stmt) fails SqlError {
     code = sqlite3_step(s)
@@ -248,35 +317,57 @@ fn last(db: Db, s: Stmt) fails SqlError {
     }
 }
 
-# The current row as a `T`: written by the compiler for each type, reading
-# each field's column with the readers below.
+# Whether the statement's result fits a `T`, checked once, before any
+# row is read (ADR 0083 section 6): a record's fields match the columns
+# by name, exactly, and a scalar reads a result of one column. Written by
+# the compiler for each type; gives the number of columns.
+fn shape[T: Decode](s: Stmt) -> int fails SqlError = builtin
+
+# The current row as a `T`, once `shape[T]` has passed: written by the
+# compiler for each type, reading each field's column with the readers
+# below.
 fn from_row[T: Decode](s: Stmt) -> T fails SqlError = builtin
 
-# The column a record field named `name` reads, in a result that must
-# have `count` columns, one per field.
-builtin fn column_at(s: Stmt, name: str, count: int) -> int fails SqlError {
-    columns = sqlite3_column_count(s).to(int)
-    if columns != count {
-        fail Column(name:, message: "the result has {columns} columns and the record {count} fields: each column is a field, by name")
+# A record's shape: `names` holds its field names, each followed by a
+# newline. A field without a column, a field naming two columns and a
+# column without a field are each refused, naming it; a field's default
+# doesn't stand in for a missing column.
+builtin fn row_shape(s: Stmt, names: str) -> int fails SqlError {
+    found = fastc_sqlite_shape(s, names).to(int)
+    if found == 0 {
+        return sqlite3_column_count(s).to(int)
     }
-    c = fastc_sqlite_column_named(s, name.bytes()).to(int)
-    if c == -1 {
-        fail Column(name:, message: "is a field the result has no column for: name a column `{name}`, with AS if needed")
+    at = found // 4
+    kind = found % 4
+    if kind == 3 {
+        fail Column(name: column_name(s, at), message: "is a column with no field: add a field of that name, or leave the column out of the query")
     }
-    if c == -2 {
-        fail Column(name:, message: "names two columns of the result: rename one with AS")
+    field = names.split("\n")[at]
+    if kind == 1 {
+        fail Column(name: field, message: "is a field the result has no column for: name a column `{field}`, with AS if needed")
     }
-    c
+    fail Column(name: field, message: "names two columns of the result: rename one with AS")
 }
 
-# The column a scalar reads: the result must have just one.
+# A scalar's shape: the result must have just one column.
 builtin fn column_only(s: Stmt) -> int fails SqlError {
     columns = sqlite3_column_count(s).to(int)
-    if columns != 1 {
-        fail Column(name: "", message: "the result has {columns} columns: a scalar reads a result of one column")
+    if columns == 0 {
+        fail Column(name: "", message: "the statement gives no result: a scalar reads a result of one column")
     }
-    0
+    if columns > 1 {
+        fail Column(name: column_name(s, 1), message: "is a second column: a scalar reads a result of one column")
+    }
+    1
 }
+
+fn column_name(s: Stmt, at: int) -> str {
+    name = sqlite3_column_name(s, at.to(i32)) catch return "column {at + 1}"
+    name.to_str() catch "column {at + 1}"
+}
+
+# The column of the field `name`, the `guess`th field of its record.
+builtin fn column_index(s: Stmt, name: str, guess: int) -> int = fastc_sqlite_column_index(s, name, guess.to(i32)).to(int)
 
 # What a column holds, for messages: its storage class, and the value of
 # a number.
@@ -297,7 +388,10 @@ fn held(s: Stmt, c: i32) -> str {
     "TEXT"
 }
 
-fn wrong(s: Stmt, c: i32, name: str, wanted: str) -> SqlError = Column(name:, message: "is {held(s, c)}, not {wanted}")
+fn wrong(s: Stmt, c: i32, name: str, wanted: str) -> SqlError = Column(name: label(s, c, name), message: "is {held(s, c)}, not {wanted}")
+
+# The name an error gives: the field's, or for a scalar its column's.
+fn label(s: Stmt, c: i32, name: str) -> str = if name == "" then column_name(s, c.to(int)) else name
 
 builtin fn row_null(s: Stmt, c: int) -> bool = sqlite3_column_type(s, c.to(i32)) == SQLITE_NULL
 
@@ -317,7 +411,7 @@ builtin fn row_ranged(s: Stmt, c: int, name: str, lo: int, hi: int, wanted: str)
     }
     v = fastc_sqlite_column_int(s, at)
     if v < lo or v > hi {
-        fail Column(name:, message: "is INTEGER {v}, outside {wanted}")
+        fail Column(name: label(s, at, name), message: "is INTEGER {v}, outside {wanted}")
     }
     v
 }
@@ -356,7 +450,7 @@ builtin fn row_str(s: Stmt, c: int, name: str) -> str fails SqlError {
     }
     mut buf: [byte] = [0].repeat(sqlite3_column_bytes(s, at).to(int))
     fastc_sqlite_column_copy(s, at, buf)
-    buf.to_str() catch fail Column(name:, message: "is TEXT that isn't valid UTF-8")
+    buf.to_str() catch fail Column(name: label(s, at, name), message: "is TEXT that isn't valid UTF-8")
 }
 
 builtin fn row_bytes(s: Stmt, c: int, name: str) -> [byte] fails SqlError {

@@ -80,6 +80,32 @@ fn views_render_natively_with_escaping_and_slots() {
 }
 
 #[test]
+fn inline_conditionals_string_urls_and_empty_classes() {
+    let root = dir("ergonomics");
+    let src = r#"type Todo(id: int, title: str, done: bool)
+
+view Row(todo: Todo) {
+    li(class: if todo.done then "done" else "") {
+        a(href: "/todos/{todo.id}/edit?from={todo.title}") { if todo.done then "☑" else "☐" }
+        span { todo.title }
+    }
+}
+
+fn main() {
+    print(html.render_view(Row(Todo(id: 7, title: "a b/c?d#e&f", done: false))))
+    print(html.render_view(Row(Todo(id: 8, title: "~ok-._", done: true))))
+}
+"#;
+    std::fs::write(root.join("app.fc"), src).unwrap();
+    let out = fastc(&root, &["run", "app.fc"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let html = text(&out.stdout);
+    let lines: Vec<&str> = html.lines().collect();
+    assert_eq!(lines[0], "<li><a href=\"/todos/7/edit?from=a%20b%2Fc%3Fd%23e%26f\">☐</a><span>a b/c?d#e&amp;f</span></li>");
+    assert_eq!(lines[1], "<li class=\"done\"><a href=\"/todos/8/edit?from=~ok-._\">☑</a><span>~ok-._</span></li>");
+}
+
+#[test]
 fn duplicate_loop_keys_are_rejected_at_run_time() {
     let root = dir("keys");
     std::fs::write(root.join("app.fc"), "view L(xs: [int]) {\n    ul {\n        for x in xs by x {\n            li { x }\n        }\n    }\n}\n\nfn main() {\n    print(html.render_view(L([1, 2, 1])))\n}\n").unwrap();
@@ -96,8 +122,15 @@ fn checker_rejects_ill_typed_views_after_lowering() {
         ("type Money(minor: int, currency: str)\nview V(m: Money) {\n    p { m }\n}\nfn main() {\n    print(html.render_view(V(Money(minor: 1, currency: \"MVR\"))))\n}\n", "ui_put"),
         // Properties are typed by the web schema.
         ("view V {\n    button(disabled: \"yes\") { \"x\" }\n}\nfn main() {\n    print(html.render_view(V()))\n}\n", "bool"),
-        // URLs must be checked local URLs, never strings.
-        ("view V {\n    a(href: \"javascript:alert(1)\") { \"x\" }\n}\nfn main() {\n    print(html.render_view(V()))\n}\n", "LocalUrl"),
+        // URLs are checked local URLs: a string literal is checked at
+        // compile time, and any other `str` is refused.
+        ("view V {\n    a(href: \"javascript:alert(1)\") { \"x\" }\n}\nfn main() {\n    print(html.render_view(V()))\n}\n", "is not a local URL"),
+        ("view V {\n    a(href: \"//evil.example/x\") { \"x\" }\n}\nfn main() {\n    print(html.render_view(V()))\n}\n", "must start with one `/`"),
+        ("view V(base: str) {\n    a(href: \"{base}/x\") { \"x\" }\n}\nfn main() {\n    print(html.render_view(V(\"/a\")))\n}\n", "must start with `/`"),
+        ("view V {\n    a(href: \"/a b\") { \"x\" }\n}\nfn main() {\n    print(html.render_view(V()))\n}\n", "can't contain"),
+        ("view V(to: str) {\n    a(href: to) { \"x\" }\n}\nfn main() {\n    print(html.render_view(V(\"/a\")))\n}\n", "LocalUrl"),
+        // An inline conditional child is type checked like any child.
+        ("type Money(minor: int)\nview V(ok: bool, m: Money) {\n    p { if ok then m else m }\n}\nfn main() {\n    print(html.render_view(V(true, Money(minor: 1))))\n}\n", "ui_put"),
         // Without a block, `iframe()` is a call of an unknown function.
         ("view V {\n    div {\n        iframe()\n    }\n}\nfn main() {\n    print(html.render_view(V()))\n}\n", "iframe"),
         // State is decoded by type; its initial value must match.

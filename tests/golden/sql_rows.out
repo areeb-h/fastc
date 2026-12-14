@@ -1,0 +1,13 @@
+1 Dune
+2 Emma
+3 Ulysses
+Ulysses
+broken: Column(name: "title", message: "is NULL, not a str")
+-1
+pair Dune Persuasion
+pair Dune Ulysses
+pair Persuasion Ulysses
+inside: CursorOpen(message: "a `rows` loop is still reading this connection: write after the loop, or read the rows with `all` first")
+exec: CursorOpen(message: "a `rows` loop is still reading this connection: write after the loop, or read the rows with `all` first")
+count 3 1
+after 2

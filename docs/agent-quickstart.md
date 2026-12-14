@@ -163,13 +163,17 @@ fn main() {
 Expected output: 9 pear
 
 Type parameters come in brackets after the name and are inferred from the arguments (what a lambda
-argument returns counts), or from the expected result type; each must appear in a parameter. Constraints: `Eq` (`==`), `Ordered` (`<`,
+argument returns counts), or from the expected result type. Or name them in the call, the bracket touching
+the name (experimental, ADR 0058): `first[int]([])`, `xs.first[int]()`, `decode[Todo](text)?`. One used by
+neither the parameters nor the result must be named: `fn zero[T]() -> int`, called `zero[int]()`. Constructors,
+extern functions, function values and built-in methods take none (`Page[int](…)` is refused: annotate,
+`p: Page[int] = Page(items: [])`). Constraints: `Eq` (`==`), `Ordered` (`<`,
 implies `Eq`), `Hash` (map keys, implies `Eq`), `Show` (`print`, interpolation), `Encode` (written as
 JSON), `Decode` (read from JSON) and `Data` (both), and `Log` (operational diagnostics, independently of Show), joined with `+`. A type gives some up after its
 fields: `type Hash(text: str) without(Encode, Eq)` can be decoded but not sent or compared, and a type
 holding one, `[Hash]` or a record with a `Hash` field, gives them up too (ADR 0062, experimental).
 A generic body may only do what its constraints allow; each call is compiled as a copy for its types.
-Not yet: explicit `f[int](…)`, and a generic function as a value (wrap it:
+Not yet: a generic function as a value (wrap it:
 `x => first(x)`).
 
 ### Generic types (experimental)
@@ -625,8 +629,17 @@ bind values, evaluated once where the block is written, so `sql { SELECT id, tit
 = $id }` is never spliced text. A block is an `Sql`: store it, return it from `fn by_genre(g: str) ->
 Sql = sql { … }`, pass it on. Run one with `one(db, sql) -> T` (exactly one row: `NoRow` and
 `TooManyRows` otherwise), `maybe` (`T?`), `all` (`[T]`) or `run(db, sql) -> int` (rows changed); `T`
-comes from the annotation (`books: [Book] = all(db, q)?`; `all[Book](…)` isn't written yet) and is a record whose fields are columns, by name, or one scalar column (`count: int = one(db, sql {
-SELECT count(*) FROM t })`); an optional field takes NULL. Refused when compiling: a Secret
+comes from the annotation (`books: [Book] = all(db, q)?`) or the call (`db.all[Book](q)?`) and is a record whose fields are columns, by name, or one scalar column (`count: int = one(db, sql {
+SELECT count(*) FROM t })`); an optional field takes NULL. The result's columns must match the record's
+fields exactly, checked before any row is read: a missing, extra or repeated column fails with
+`Column(name, message)` naming it, even for a field with a default (rename with `AS`). Each value is
+checked too, naming the column: NULL into a field that isn't optional, a value out of a fixed-width
+integer's range (300 into `byte`), text that isn't UTF-8. `for b in db.rows[Book](sql { … })? { … }`
+reads one row at a time with no array; `rows` is only a `for`'s iterable, the `?` also covers each row,
+the pattern is one name, and the statement is released on every way out of the loop (end, `break`,
+`return`, failure). A write or `exec` through the same connection inside the loop fails with
+`CursorOpen`; write after the loop. `contains(s)` gives `%s%` for `LIKE … ESCAPE '\'`, escaping `%`, `_` and
+`\` (`sql { … WHERE title LIKE $(contains(q)) ESCAPE '\' }`). Refused when compiling: a Secret
 (`$(x.reveal())`), a record, sum or array value (`$(json.encode(x))`), `?`/`:name`/`$1` parameters,
 two statements, `BEGIN`/`COMMIT` (use `transaction`), an empty block and `sql NAME { … }` (one database,
 `main`, until DB3). A `u64` above the int range or a NaN fails with `Range` when run. In `if`, `while`,
@@ -635,7 +648,7 @@ rows; a string literal without `{…}` holes is still an `Sql` (`query(db, "SELE
 [Int(v: id)])`), and text built at run time is refused unless passed through `trusted(text, reason:
 "why")` (ADR 0062). `Value = Null | Int(v) | Float(v) | Text(v) | Blob(v)`; all fail with `SqlError`
 (CantOpen, Busy, Constraint, ReadOnly, NotText, Column(name, message), NoRow, TooManyRows, Range(name,
-value), Other). std.net: `listen(addr, port) -> Listener`, `port(l)`,
+value), CursorOpen(message), Other). std.net: `listen(addr, port) -> Listener`, `port(l)`,
 `accept(l) -> Conn?` (none: nothing waiting), `connect(addr, port) -> Conn`, `read(c, max) -> [byte]?`
 (none: nothing yet; empty: peer closed), `write(c, bytes) -> int` (may be partial), `poller()`,
 `watch_listener(p, l, token)`, `watch(p, c, token, write)`, `wait(p, timeout_ms) -> [Event]`; numeric

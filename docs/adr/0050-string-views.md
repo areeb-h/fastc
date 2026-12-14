@@ -51,6 +51,12 @@ typedef struct FcStr {
 } FcStr;
 ```
 
+> **Amended by ADR 0080, L1 (2026-12-14):** this header is now split.
+> Every string is a 24-byte `FcStr { h, len, ptr }`; `cap` and `owner`
+> live in a 40-byte `FcStrX` that only views, literals and strings with
+> room use, and `fc_str_owner(s)` and `fc_str_cap(s)` read them. Views
+> work as this ADR describes.
+
 - No syntax changes. `s[a..b]` and every result above that is a run of
   its input's bytes (`s[a..]`, `trim`, `trim_start`, `trim_end`, both
   parts of `split_once`, and the pieces of `split`, `lines` and `words`)

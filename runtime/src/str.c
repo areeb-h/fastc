@@ -15,10 +15,11 @@ static bool is_space(char c) {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
 }
 
-/* The longest string: its size plus the header can't overflow. */
-#define STR_MAX (SIZE_MAX / 2 - sizeof(FcStr))
+/* The longest string: its size plus the larger header can't overflow. */
+#define STR_MAX (SIZE_MAX / 2 - sizeof(FcStrX))
 
-/* A new string of len bytes, NUL-terminated, for the caller to fill. */
+/* A new plain string of len bytes, NUL-terminated, for the caller to
+ * fill. */
 static FcStr *str_alloc(usize len) {
     if (len > STR_MAX) fc_panic(FC_LOC, "string too large: %zu bytes", len);
     FcStr *s = fc_grow(fc_rt_al, NULL, 0, sizeof(FcStr) + len + 1);
@@ -27,8 +28,6 @@ static FcStr *str_alloc(usize len) {
     s->h.rc = 1;
     s->len = len;
     s->ptr = data;
-    s->cap = len;
-    s->owner = NULL;
     return s;
 }
 
@@ -47,17 +46,18 @@ FcStr *fc_str_new(const char *bytes, usize len) {
  * (fc_str_slice_view) is never given back, since it can't outlive its
  * frame. */
 static FcStr *str_part(const FcStr *s, usize lo, usize n) {
-    bool on_stack = s->h.rc < 0 && s->owner;
+    FcStr *owner = fc_str_owner(s);
+    bool on_stack = s->h.rc < 0 && owner;
     if (lo == 0 && n == s->len && !on_stack) return fc_str_retain((FcStr *)s);
     if (n < 64) return fc_str_new(s->ptr + lo, n);
-    FcStr *root = s->owner ? s->owner : (FcStr *)s;
-    FcStr *v = fc_alloc(fc_rt_al, sizeof(FcStr));
-    v->h.rc = 1;
-    v->len = n;
-    v->ptr = s->ptr + lo;
+    FcStr *root = owner ? owner : (FcStr *)s;
+    FcStrX *v = fc_alloc(fc_rt_al, sizeof(FcStrX));
+    v->s.h.rc = 1;
+    v->s.len = n;
+    v->s.ptr = s->ptr + lo;
     v->cap = 0;
     v->owner = fc_str_retain(root);
-    return v;
+    return &v->s;
 }
 
 /* ---------------------------------------------------------------- slices */
@@ -79,12 +79,13 @@ static usize cut(const FcStr *s, i64 i, const char *what, const char *f, int l) 
     return at;
 }
 
-FcStr fc_str_slice_view(const FcStr *s, i64 a, i64 b, const char *f, int l) {
+FcStrX fc_str_slice_view(const FcStr *s, i64 a, i64 b, const char *f, int l) {
     usize lo = cut(s, a, "start", f, l), hi = cut(s, b, "end", f, l);
     if (lo > hi) fc_panic(f, l, "slice start %zu is after its end %zu", lo, hi);
     /* Borrowed: the owner isn't retained, but a view made from this one
      * points at the real root, never at this header on the stack. */
-    return (FcStr){ { -1 }, hi - lo, s->ptr + lo, 0, s->owner ? s->owner : (FcStr *)s };
+    FcStr *owner = fc_str_owner(s);
+    return FC_STR_FIXED(hi - lo, s->ptr + lo, owner ? owner : (FcStr *)s);
 }
 
 FcStr *fc_str_slice(const FcStr *s, i64 a, i64 b, const char *f, int l) {
@@ -104,29 +105,39 @@ void fc_str_push(FcStr **slot, const FcStr *x) {
     FcStr *s = *slot;
     usize len = s->len, n = x->len;
     if (n == 0) return;
-    if (n > SIZE_MAX / 2 - sizeof(FcStr) - len) fc_panic(FC_LOC, "string too large: %zu + %zu bytes", len, n);
+    if (n > STR_MAX - len) fc_panic(FC_LOC, "string too large: %zu + %zu bytes", len, n);
     usize need = len + n;
-    if (s->h.rc != 1 || s->owner || need > s->cap) {
+    /* Appended in place only to a string with room it alone holds. A plain
+     * string has none, so its first push gives it room, as an FcStrX. */
+    bool plain = fc_str_plain(s);
+    usize cap = fc_str_cap(s);
+    if (s->h.rc != 1 || plain || fc_str_owner(s) || need > cap) {
         /* Doubling keeps a loop of pushes linear. */
-        usize cap = need > 2 * s->cap ? need : 2 * s->cap;
-        if (cap < 15) cap = 15;
-        if (s->h.rc == 1 && !s->owner && x != s) {
-            s = fc_grow(fc_rt_al, s, sizeof(FcStr) + s->cap + 1, sizeof(FcStr) + cap + 1);
+        usize grown = need > 2 * cap ? need : 2 * cap;
+        if (grown < 15) grown = 15;
+        FcStrX *c;
+        if (s->h.rc == 1 && !fc_str_owner(s) && x != s) {
+            /* Ours alone: grow the block. A plain string's bytes sit after
+             * the smaller header, so they move up to their new place. */
+            usize had = plain ? sizeof(FcStr) + len + 1 : sizeof(FcStrX) + cap + 1;
+            c = fc_grow(fc_rt_al, s, had, sizeof(FcStrX) + grown + 1);
+            if (plain) memmove(c + 1, (char *)c + sizeof(FcStr), len);
         } else {
-            /* Shared, a literal, or pushing onto itself: copy, then let go. */
-            FcStr *c = fc_grow(fc_rt_al, NULL, 0, sizeof(FcStr) + cap + 1);
+            /* Shared, a literal or view, or pushing onto itself: copy, then
+             * let go. */
+            c = fc_grow(fc_rt_al, NULL, 0, sizeof(FcStrX) + grown + 1);
             memcpy(c + 1, s->ptr, len);
             memcpy((char *)(c + 1) + len, x->ptr, n);
-            c->h.rc = 1;
-            c->owner = NULL;
+            c->s.h.rc = 1;
             fc_str_release(s);
-            s = c;
             x = NULL;
         }
-        s->ptr = (const char *)(s + 1);
-        s->cap = cap;
+        c->s.ptr = (const char *)(c + 1);
+        c->cap = grown;
+        c->owner = NULL;
+        s = &c->s;
     }
-    char *data = str_data(s);
+    char *data = (char *)s->ptr;
     if (x) memcpy(data + len, x->ptr, n);
     data[need] = '\0';
     s->len = need;

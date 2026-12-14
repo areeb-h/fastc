@@ -4,6 +4,7 @@
 
 pub mod ast;
 pub mod client;
+pub mod exprs;
 pub mod facts;
 pub mod ir;
 pub mod lower;

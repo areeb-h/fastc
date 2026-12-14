@@ -378,3 +378,26 @@ regression. The JSON output is byte-identical (md5 `4cbb07c7…`).
 
 The larger steps, the string and array headers (L1, L2) and decoded
 arrays allocated once (L3), are next in ADR 0080.
+
+## Strings with a 24-byte header (ADR 0080, L1)
+
+Every string's header went from 40 to 24 bytes: `cap` and `owner` now
+live only in views, literals and strings with room after a `push`.
+Before (3313d0d) and after, same machine and session:
+
+| | before | after |
+|---|---:|---:|
+| decode: bytes allocated | 17,065,314 | 14,528,130 |
+| decode run: peak live bytes | 30,420,044 | 26,793,356 |
+| encode: bytes allocated | 7,384,348 | 7,033,804 |
+| peak RSS, gen / encode / decode (MiB) | 15.3 / 22.8 / 35.4 | 13.6 / 21.1 / 31.9 |
+
+Decode makes about 7.9 strings per order and each is 16 bytes smaller.
+The decode run's peak RSS is now 3.7 MiB above Rust's 28.2 MiB, from
+7.2 MiB before. Instruction counts, wall times and the HTTP app's
+`/orders` and `/db` throughput didn't change beyond noise; the runs are
+in ADR 0080's "L1 as built". The JSON output is byte-identical (md5
+`4cbb07c7…`).
+
+L2 (a 40-byte array header) and L3 (decoded arrays allocated once at
+their final size) are next.
