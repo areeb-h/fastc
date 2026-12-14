@@ -46,7 +46,9 @@ impl crate::Checker<'_> {
 
     /// What writing std.json's conversions needs, when it's imported.
     pub(crate) fn derive(&self) -> Option<Derive> {
-        self.known(Known::FromNode)?;
+        if self.known(Known::FromNode).is_none() && self.known(Known::FromRow).is_none() {
+            return None;
+        }
         let fns = self.known_idx.clone();
         let sigs = fns.values().map(|&i| (i, (self.sigs[i].ret.clone(), self.sigs[i].errs.clone()))).collect();
         let generic_defaults = self.field_defaults.values().copied().filter(|&d| !self.sigs[d].generics.is_empty()).collect();
@@ -72,7 +74,9 @@ impl Derive {
             let stmts = if is(Known::ReadValue) { w.direct(t, p(0), p(1), p(2), f.line) } else { w.skip(t, p(0), p(1), p(2), f.line) };
             return Some(HBlock { stmts, end_line: f.line });
         }
-        let value = if is(Known::Encode) || is(Known::EncodeFor) {
+        let value = if is(Known::FromRow) {
+            w.from_row(t, param)
+        } else if is(Known::Encode) || is(Known::EncodeFor) {
             w.encode(t, param)
         } else if is(Known::JsonText) {
             if *t == Ty::Str { param } else { w.helper(Known::Encode, vec![param], vec![t.clone()]) }
@@ -724,6 +728,69 @@ impl Writer<'_> {
     }
 
     /// Variant `tag`'s fields, with the type's arguments in place.
+    /// std.sqlite's `from_row` for `t` (ADR 0083 section 6): a record's
+    /// fields each read from the column of its name, in a result with one
+    /// column per field; any other type from a result's only column.
+    fn from_row(&mut self, t: &Ty, stmt: HExpr) -> HExpr {
+        let Ty::Record(r) = t else {
+            let only = self.helper(Known::ColumnOnly, vec![stmt.clone()], vec![]);
+            let c = self.local("column", &Ty::Int);
+            let value = self.column(t, &stmt, local(c, &Ty::Int), "");
+            return inline(c, only, value);
+        };
+        let fields = self.fields(r, 0);
+        let count = fields.len();
+        let mut binds = Vec::new();
+        let mut values = Vec::new();
+        for (i, (name, ft)) in fields.into_iter().enumerate() {
+            let at = self.helper(Known::ColumnAt, vec![stmt.clone(), text(&name), int(count)], vec![]);
+            let c = self.local("column", &Ty::Int);
+            binds.push((c, at));
+            values.push((i, self.column(&ft, &stmt, local(c, &Ty::Int), &name)));
+        }
+        // Every column is found before any is read, so a missing one is
+        // reported first, by name.
+        let record = HExpr { kind: HExprKind::Record { spread: None, fields: values }, ty: t.clone() };
+        HExpr { kind: HExprKind::Inline { binds, body: Box::new(record) }, ty: t.clone() }
+    }
+
+    /// Column `c` of the current row as a `t`, by the decoding table of
+    /// ADR 0083 section 6.
+    fn column(&mut self, t: &Ty, stmt: &HExpr, c: HExpr, name: &str) -> HExpr {
+        let args = vec![stmt.clone(), c.clone(), text(name)];
+        match t {
+            Ty::Int => self.helper(Known::RowInt, args, vec![]),
+            Ty::Float => self.helper(Known::RowFloat, args, vec![]),
+            Ty::Bool => self.helper(Known::RowBool, args, vec![]),
+            Ty::Str => self.helper(Known::RowStr, args, vec![]),
+            Ty::Array(x) if **x == Ty::Fixed(Fixed::Byte) => self.helper(Known::RowBytes, args, vec![]),
+            Ty::Fixed(f) => {
+                let bits = f.bits();
+                let (lo, hi): (i64, i64) = match (f.signed(), bits) {
+                    (_, 64) => (0, i64::MAX),
+                    (true, b) => (-(1i64 << (b - 1)), (1i64 << (b - 1)) - 1),
+                    (false, b) => (0, (1i64 << b) - 1),
+                };
+                let mut args = args;
+                args.push(HExpr { kind: HExprKind::Int(lo), ty: Ty::Int });
+                args.push(HExpr { kind: HExprKind::Int(hi), ty: Ty::Int });
+                args.push(text(f.name()));
+                let v = self.helper(Known::RowRanged, args, vec![]);
+                HExpr { kind: HExprKind::Builtin(Builtin::IntTo, vec![v]), ty: t.clone() }
+            }
+            Ty::Opt(x) => {
+                let null = self.helper(Known::RowNull, vec![stmt.clone(), c.clone()], vec![]);
+                let some = self.column(x, stmt, c, name);
+                let some = HExpr { kind: HExprKind::Some(Box::new(some)), ty: t.clone() };
+                let none = HExpr { kind: HExprKind::None, ty: t.clone() };
+                HExpr { kind: HExprKind::IfElse(Box::new(null), Box::new(none), Box::new(some)), ty: t.clone() }
+            }
+            // The checker refuses other types where `one`, `maybe` or
+            // `all` is called (sql_block.rs), so this isn't reached.
+            _ => self.helper(Known::RowInt, args, vec![]),
+        }
+    }
+
     fn fields(&self, r: &TyRef, tag: usize) -> Vec<(String, Ty)> {
         let binding: Vec<Option<Ty>> = r.args.iter().cloned().map(Some).collect();
         self.d.types[r.id].variants[tag].fields.iter().map(|(n, t)| (n.clone(), subst(t, &binding))).collect()

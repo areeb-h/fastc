@@ -111,7 +111,14 @@ impl Checker<'_> {
             }
         }
         let field = HExpr { kind: HExprKind::Str(text), ty: Ty::Str };
-        Some((HExprKind::Record { spread: None, fields: vec![(0, field)] }, expected.cloned().unwrap_or(Ty::Error)))
+        // Any other field has a default: std.sqlite's `Sql` holds no values
+        // and refuses none.
+        let mut fields = vec![(0, field)];
+        for (i, (_, ft)) in self.types[r.id].variants[0].fields.iter().enumerate().skip(1) {
+            let d = self.field_defaults.get(&(r.id, 0, i)).copied()?;
+            fields.push((i, HExpr { kind: HExprKind::Call(d, Vec::new()), ty: ft.clone() }));
+        }
+        Some((HExprKind::Record { spread: None, fields }, expected.cloned().unwrap_or(Ty::Error)))
     }
 
     /// Help for a `str` where literal type `id` is expected.
@@ -194,9 +201,12 @@ impl Checker<'_> {
             *slot = bits;
         }
         if let Some(span) = t.access.literal {
-            let one_str = matches!(self.types[id].variants.as_slice(), [v] if matches!(v.fields.as_slice(), [(_, Ty::Str)]));
-            if t.access.sealed.is_none() || !one_str || !t.generics.is_empty() {
-                self.err(span, "a `literal` type is sealed, with one `str` field", format!("write `type {}(text: str) sealed literal`, so only its module makes one from text built at run time", t.name));
+            // Text first; any other field has a default, which a literal
+            // takes (std.sqlite's `Sql` holds a block's values too).
+            let text_first = matches!(self.types[id].variants.as_slice(), [v] if matches!(v.fields.first(), Some((_, Ty::Str))))
+                && matches!(&t.body, ast::TypeBody::Record(ps) if ps.iter().skip(1).all(|p| p.default.is_some()));
+            if t.access.sealed.is_none() || !text_first || !t.generics.is_empty() {
+                self.err(span, "a `literal` type is sealed, with a `str` field first and a default for any other", format!("write `type {}(text: str) sealed literal`, so only its module makes one from text built at run time", t.name));
             } else {
                 self.type_literal.insert(id);
             }

@@ -134,6 +134,8 @@ pub trait Engine: Sync {
     fn kind(&self) -> EngineKind;
     /// The name used in `fastc.toml` (`engine = "…"`).
     fn name(&self) -> &'static str;
+    /// The engine's own name, for messages.
+    fn title(&self) -> &'static str;
     fn quoting(&self) -> Quoting;
     /// The engine's parameter for slot `n` (from 1) in generated SQL.
     fn parameter(&self, n: u32) -> String;

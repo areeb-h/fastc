@@ -25,6 +25,9 @@ pub(crate) enum Known {
     ActionReadFor, ReadValue, ReadInt, ReadFloat, ReadBool, ReadStr, ReadOptional, ReadArray, ReadTree,
     ReadOpen, ReadEmpty, ReadKey, ReadNext, ReadSeen, ReadMiss, ReadNeed, ReadChecked, PlainEnd, ReadSkip, SkipStr, SkipOptional, SkipArray, ReadAll, ReadUnseen,
     MemoryAlloc, MemoryFree, MemoryToArray, MemorySize,
+    SqlBlock, ParamInt, ParamU64, ParamFloat, ParamBool, ParamText, ParamBlob, ParamNull,
+    RefusedU64, RefusedFloat, Refused, FromRow, ColumnAt, ColumnOnly, RowNull, RowInt, RowRanged,
+    RowFloat, RowBool, RowStr, RowBytes, SqlOne, SqlMaybe, SqlAll,
 }
 
 /// A std type the compiler knows.
@@ -48,7 +51,7 @@ struct Entry(Known, &'static str, &'static str, usize, Implementation);
 
 use Implementation::{Compiler, Std};
 
-const FUNCTIONS: [Entry; 138] = [
+const FUNCTIONS: [Entry; 162] = [
     Entry(Known::Encode, "json", "encode", 1, Compiler),
     Entry(Known::EncodeFor, "json", "encode_for", 2, Compiler),
     Entry(Known::EncodeOnly, "json", "encode_only", 2, Compiler),
@@ -170,6 +173,30 @@ const FUNCTIONS: [Entry; 138] = [
     Entry(Known::OpenApi, "http", "openapi", 3, Compiler),
     Entry(Known::Serve, "http", "serve", 7, Std),
     Entry(Known::Reveal, "secret", "reveal", 1, Std),
+    Entry(Known::SqlBlock, "sqlite", "sql_block", 3, Std),
+    Entry(Known::ParamInt, "sqlite", "param_int", 1, Std),
+    Entry(Known::ParamU64, "sqlite", "param_u64", 1, Std),
+    Entry(Known::ParamFloat, "sqlite", "param_float", 1, Std),
+    Entry(Known::ParamBool, "sqlite", "param_bool", 1, Std),
+    Entry(Known::ParamText, "sqlite", "param_text", 1, Std),
+    Entry(Known::ParamBlob, "sqlite", "param_blob", 1, Std),
+    Entry(Known::ParamNull, "sqlite", "param_null", 0, Std),
+    Entry(Known::RefusedU64, "sqlite", "refused_u64", 2, Std),
+    Entry(Known::RefusedFloat, "sqlite", "refused_float", 2, Std),
+    Entry(Known::Refused, "sqlite", "refused", 1, Std),
+    Entry(Known::FromRow, "sqlite", "from_row", 1, Compiler),
+    Entry(Known::ColumnAt, "sqlite", "column_at", 3, Std),
+    Entry(Known::ColumnOnly, "sqlite", "column_only", 1, Std),
+    Entry(Known::RowNull, "sqlite", "row_null", 2, Std),
+    Entry(Known::RowInt, "sqlite", "row_int", 3, Std),
+    Entry(Known::RowRanged, "sqlite", "row_ranged", 6, Std),
+    Entry(Known::RowFloat, "sqlite", "row_float", 3, Std),
+    Entry(Known::RowBool, "sqlite", "row_bool", 3, Std),
+    Entry(Known::RowStr, "sqlite", "row_str", 3, Std),
+    Entry(Known::RowBytes, "sqlite", "row_bytes", 3, Std),
+    Entry(Known::SqlOne, "sqlite", "one", 2, Std),
+    Entry(Known::SqlMaybe, "sqlite", "maybe", 2, Std),
+    Entry(Known::SqlAll, "sqlite", "all", 2, Std),
     Entry(Known::MemoryAlloc, "memory", "alloc", 2, Compiler),
     Entry(Known::MemoryFree, "memory", "free", 1, Compiler),
     Entry(Known::MemoryToArray, "memory", "to_array", 1, Compiler),

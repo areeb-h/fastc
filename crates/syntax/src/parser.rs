@@ -3,7 +3,7 @@
 
 use crate::ast::*;
 use crate::diag::{Diagnostic, Span};
-use crate::lexer::{lex, Kw, StrPiece, Sym, Tok, Token};
+use crate::lexer::{lex, Kw, SqlPiece, StrPiece, Sym, Tok, Token};
 
 use crate::module_decl::*;
 
@@ -218,6 +218,7 @@ impl Parser {
             Tok::Float(_) => "a number".into(),
             Tok::Byte(_) => "a byte".into(),
             Tok::Str(_) => "a string".into(),
+            Tok::Sql(..) => "a `sql` block".into(),
             Tok::Ident(n) => format!("`{n}`"),
             Tok::Kw(k) => format!("`{}`", format!("{k:?}").to_lowercase()),
             Tok::Sym(s) => format!("`{}`", sym_text(*s)),

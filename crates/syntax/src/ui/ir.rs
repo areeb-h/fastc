@@ -253,6 +253,13 @@ pub fn reads(e: &Expr, out: &mut BTreeSet<String>) {
                     }
                 }
             }
+            ExprKind::Sql { parts, .. } => {
+                for p in parts {
+                    if let SqlPart::Value(v) = p {
+                        work.push(v);
+                    }
+                }
+            }
             ExprKind::Array(xs) | ExprKind::Tuple(xs) => work.extend(xs),
             ExprKind::Map(kv) => {
                 for (k, v) in kv {

@@ -351,6 +351,10 @@ impl Parser {
                 self.bump();
                 ExprKind::Str(self.str_parts(pieces)?)
             }
+            Tok::Sql(database, pieces) => {
+                self.bump();
+                ExprKind::Sql { database, parts: self.sql_parts(pieces)? }
+            }
             Tok::Ident(name) => {
                 self.bump();
                 if self.lambda_arrow() {
@@ -483,6 +487,42 @@ impl Parser {
         let body = self.expr()?;
         let span = start.to(body.span);
         Ok(Expr { kind: ExprKind::Lambda { params, body: Box::new(body) }, span })
+    }
+
+    /// A `sql` block's pieces: text kept, `$a.b` as a name and fields, and
+    /// `$(expr)` parsed as an interpolation hole is.
+    fn sql_parts(&mut self, pieces: Vec<SqlPiece>) -> PResult<Vec<SqlPart>> {
+        let mut parts = Vec::new();
+        for piece in pieces {
+            match piece {
+                SqlPiece::Text { text, offset } => {
+                    let span = Span::new(offset, offset + text.len());
+                    parts.push(SqlPart::Text(text, span));
+                }
+                SqlPiece::Path { names, offset } => {
+                    let mut at = offset + 1;
+                    let mut e = Expr { kind: ExprKind::Name(names[0].clone()), span: Span::new(offset, at + names[0].len()) };
+                    at += names[0].len();
+                    for name in &names[1..] {
+                        let name_span = Span::new(at + 1, at + 1 + name.len());
+                        at = name_span.end as usize;
+                        e = Expr { kind: ExprKind::Field { base: Box::new(e), name: name.clone(), name_span }, span: Span::new(offset, at) };
+                    }
+                    parts.push(SqlPart::Value(e));
+                }
+                SqlPiece::Hole { src, offset } => {
+                    if src.trim().is_empty() {
+                        return self.error(Span::new(offset - 2, offset + src.len() + 1), "empty `$()` in a `sql` block", "put a Fastc expression inside, like `$(year - 1)`");
+                    }
+                    let parsed = self.str_parts(vec![StrPiece::Hole { src: src.clone(), offset }]);
+                    match parsed?.pop() {
+                        Some(StrPart::Hole(e, None)) => parts.push(SqlPart::Value(*e)),
+                        _ => return self.error(Span::new(offset, offset + src.len()), "a `$(…)` value has no format", "format the value in SQL, or bind it as it is"),
+                    }
+                }
+            }
+        }
+        Ok(parts)
     }
 
     pub(super) fn str_parts(&mut self, pieces: Vec<StrPiece>) -> PResult<Vec<StrPart>> {

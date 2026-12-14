@@ -62,6 +62,7 @@ pub mod linear;
 mod record;
 mod region;
 mod sealed;
+mod sql_block;
 mod specialize;
 mod stmt;
 mod text;

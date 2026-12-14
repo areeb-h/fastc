@@ -354,6 +354,8 @@ pub enum ExprKind {
     Byte(u8),
     Bool(bool),
     Str(Vec<StrPart>),
+    /// `sql { … }` or `sql NAME { … }` (ADR 0083 section 3).
+    Sql { database: Option<String>, parts: Vec<SqlPart> },
     Name(String),
     Array(Vec<Expr>),
     /// `{k: v, …}`, or `{}`.
@@ -458,6 +460,14 @@ pub struct Arg {
     pub label: Option<(String, Span)>,
     pub spread: bool,
     pub value: Expr,
+}
+
+#[derive(Clone, Debug)]
+pub enum SqlPart {
+    /// SQL text, verbatim, and where it is.
+    Text(String, Span),
+    /// A value bound as a parameter: `$name`, `$a.b` or `$(expr)`.
+    Value(Expr),
 }
 
 #[derive(Clone, Debug)]

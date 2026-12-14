@@ -20,6 +20,10 @@ impl Engine for Postgres {
         "postgres"
     }
 
+    fn title(&self) -> &'static str {
+        "PostgreSQL"
+    }
+
     fn quoting(&self) -> Quoting {
         Quoting {
             double_quoted_identifiers: true,

@@ -6,7 +6,7 @@
 # exit-status API yet, so a usage error prints to stderr and exits 0.
 import std.http.{get, post, handle, json, problem, serve, Request, Response, Route}
 import std.json.{decode}
-import std.sqlite.{Db, Value, open, exec, run, query, last_id}
+import std.sqlite.{Db, SqlError, open, exec, one, run, last_id}
 import std.process.{args, ArgError}
 import std.log
 
@@ -32,28 +32,17 @@ fn prepare(path: str) fails AppError {
     exec(db, "PRAGMA journal_mode=WAL") catch e => fail Storage("{e}")
 }
 
-fn book(row: [Value]) -> Book {
-    id = match row[0] {
-        Int(v) => v
-        _ => 0
-    }
-    title = match row[1] {
-        Text(v) => v
-        _ => ""
-    }
-    Book(id: id, title: title)
-}
-
+# A row read straight into a `Book`, its columns matched to fields by
+# name; `$id` is bound as a parameter, never pasted into the text.
 fn show(db: Db, id: int) -> Book fails AppError {
-    rows = query(db, "SELECT id, title FROM books WHERE id = ?", [Int(v: id)]) catch e => fail Storage("{e}")
-    if rows.count() == 0 {
-        fail Missing(id)
+    one(db, sql { SELECT id, title FROM books WHERE id = $id }) catch e => match e {
+        NoRow => fail Missing(id)
+        _ => fail Storage("{e}")
     }
-    book(rows[0])
 }
 
 fn add(db: Db, input: NewBook) -> Response fails AppError {
-    run(db, "INSERT INTO books (title) VALUES (?)", [Text(v: input.title)]) catch e => fail Storage("{e}")
+    run(db, sql { INSERT INTO books (title) VALUES ($input.title) }) catch e => fail Storage("{e}")
     json(201, Book(id: last_id(db), title: input.title))
 }
 

@@ -14,6 +14,7 @@
 pub mod engine;
 pub mod ir;
 pub mod postgres;
+pub mod scan;
 pub mod sqlite;
 pub mod types;
 

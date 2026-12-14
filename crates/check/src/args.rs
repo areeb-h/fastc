@@ -222,6 +222,7 @@ impl Checker<'_> {
         }
         let ty = generic::subst(&self.call_ty(idx), &binding);
         self.check_viewer(idx, &binding, span);
+        self.check_row_type(idx, &binding, span);
         if self.known_type(KnownType::AuthError).is_some() {
             self.check_value_guard(idx, &binding, span);
         }

@@ -89,6 +89,7 @@ impl Checker<'_> {
                 (HExprKind::Int(0), Ty::Error)
             }
             ExprKind::Catch { value, bind, handler } => self.catch_expr(cx, value, bind, handler, expected),
+            ExprKind::Sql { database, parts } => self.sql_block(cx, database, parts, e.span),
             ExprKind::Str(parts) => {
                 if let Some(literal) = self.literal_text(cx, parts, expected, e.span) {
                     literal

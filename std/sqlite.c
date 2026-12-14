@@ -184,3 +184,19 @@ static inline __attribute__((unused)) void fastc_sqlite_column_copy(sqlite3_stmt
     size_t have = (size_t)sqlite3_column_bytes(stmt, col);
     if (src && n) memcpy(p, src, n < have ? n : have);
 }
+
+/* The column of the current statement named `name`: -1 when none is,
+ * -2 when two are. Compared in place, so reading a row allocates
+ * nothing for its names. */
+static inline __attribute__((unused)) int fastc_sqlite_column_named(sqlite3_stmt *stmt, const void *name, size_t n) {
+    int found = -1;
+    int count = sqlite3_column_count(stmt);
+    for (int i = 0; i < count; i++) {
+        const char *c = sqlite3_column_name(stmt, i);
+        if (c && strlen(c) == n && memcmp(c, name, n) == 0) {
+            if (found >= 0) return -2;
+            found = i;
+        }
+    }
+    return found;
+}

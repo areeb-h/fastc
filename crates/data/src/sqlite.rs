@@ -18,6 +18,10 @@ impl Engine for Sqlite {
         "sqlite"
     }
 
+    fn title(&self) -> &'static str {
+        "SQLite"
+    }
+
     fn quoting(&self) -> Quoting {
         Quoting {
             double_quoted_identifiers: true,
@@ -77,8 +81,8 @@ impl Engine for Sqlite {
         let second = leading.get(1).copied().unwrap_or("");
         match first {
             "BEGIN" | "COMMIT" | "END" | "ROLLBACK" | "SAVEPOINT" | "RELEASE" => Some(refuse(
-                format!("`{first}` controls the transaction, which a `transaction` block does"),
-                "write `transaction db as tx { … }`",
+                format!("`{first}` controls the transaction, which std.sqlite's `transaction` does"),
+                "run the statements in `transaction(db, d => …)`: its writes are kept when the body returns and undone when it fails",
             )),
             "ATTACH" | "DETACH" => Some(refuse(format!("`{first}` reaches another database file"), "open it as its own database")),
             "VACUUM" if second == "INTO" => Some(refuse("`VACUUM INTO` writes another file", "run it from `exec` with `trusted`")),

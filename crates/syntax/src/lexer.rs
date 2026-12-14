@@ -16,6 +16,9 @@ pub enum Tok {
     /// `'a'`, `'\n'`, `'\x7f'`: one byte (ADR 0082).
     Byte(u8),
     Str(Vec<StrPiece>),
+    /// `sql { … }` or `sql NAME { … }` (ADR 0083 section 3): the database's
+    /// name and the body, read in SQL mode.
+    Sql(Option<String>, Vec<SqlPiece>),
     Ident(String),
     Kw(Kw),
     Sym(Sym),
@@ -27,6 +30,17 @@ pub enum Tok {
 pub enum StrPiece {
     Lit(String),
     /// Source text of an interpolation hole, and its byte offset in the file.
+    Hole { src: String, offset: usize },
+}
+
+/// A piece of a `sql { … }` body.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SqlPiece {
+    /// SQL text, verbatim, and its byte offset in the file.
+    Text { text: String, offset: usize },
+    /// `$name` or `$name.field.field`: the names, and the offset of `$`.
+    Path { names: Vec<String>, offset: usize },
+    /// `$(expr)`: the expression's source and its offset in the file.
     Hole { src: String, offset: usize },
 }
 
@@ -88,11 +102,15 @@ struct Lexer<'a> {
     diags: Vec<Diagnostic>,
     delims: Vec<u8>,
     whitespace_end: usize,
+    /// The nesting level of the head of an `if`, `while`, `for` or
+    /// `match` being lexed: `sql {` at that level is a name and the body
+    /// (ADR 0082's head rule), not a block.
+    head: Option<usize>,
 }
 
 /// Lex `src`; `base` is the byte offset of `src` within its file (for holes).
 pub fn lex(src: &str, base: usize) -> (Vec<Token>, Vec<Diagnostic>) {
-    let mut lx = Lexer { src, bytes: src.as_bytes(), pos: 0, base, toks: Vec::new(), diags: Vec::new(), delims: Vec::new(), whitespace_end: 0 };
+    let mut lx = Lexer { src, bytes: src.as_bytes(), pos: 0, base, toks: Vec::new(), diags: Vec::new(), delims: Vec::new(), whitespace_end: 0, head: None };
     lx.run();
     (lx.toks, lx.diags)
 }
@@ -137,8 +155,227 @@ impl<'a> Lexer<'a> {
         if matches!(self.toks.last(), Some(Token { tok: Tok::Newline, .. }) | None) {
             return;
         }
+        if self.head == Some(self.delims.len()) {
+            self.head = None;
+        }
         let span = self.span(start, start + 1);
         self.toks.push(Token { tok: Tok::Newline, span });
+    }
+
+    /// After the word `sql` at `start`: when `{` or a name and `{` follow
+    /// on the same line, reads the block and gives true. Not after
+    /// `catch` (`catch sql { … }` names the error), and not at the level of
+    /// a head, where `if sql {` is a name and the body.
+    fn sql_block(&mut self, start: usize) -> bool {
+        if matches!(self.toks.last(), Some(Token { tok: Tok::Kw(Kw::Catch), .. })) || self.head == Some(self.delims.len()) {
+            return false;
+        }
+        let skip = |mut p: usize| {
+            while p < self.bytes.len() && matches!(self.bytes[p], b' ' | b'\t') {
+                p += 1;
+            }
+            p
+        };
+        let mut p = skip(self.pos);
+        let mut database = None;
+        if p < self.bytes.len() && (self.bytes[p] == b'_' || self.bytes[p].is_ascii_alphabetic()) {
+            let name_start = p;
+            while p < self.bytes.len() && (self.bytes[p] == b'_' || self.bytes[p].is_ascii_alphanumeric()) {
+                p += 1;
+            }
+            let name = &self.src[name_start..p];
+            if keyword(name).is_some() {
+                return false;
+            }
+            database = Some(name.to_string());
+            p = skip(p);
+        }
+        if self.bytes.get(p) != Some(&b'{') {
+            return false;
+        }
+        self.pos = p + 1;
+        let pieces = self.sql_body(start);
+        self.push(Tok::Sql(database, pieces), start);
+        true
+    }
+
+    /// The body of a `sql` block, up to its balancing `}`, which it eats.
+    /// Quotes and comments are passed over, so a brace or `$` inside one
+    /// is text (ADR 0083 section 3).
+    fn sql_body(&mut self, start: usize) -> Vec<SqlPiece> {
+        let mut pieces = Vec::new();
+        let mut text_start = self.pos;
+        let mut depth = 0usize;
+        let flush = |lx: &Lexer, pieces: &mut Vec<SqlPiece>, from: usize, to: usize| {
+            if to > from {
+                pieces.push(SqlPiece::Text { text: lx.src[from..to].to_string(), offset: lx.base + from });
+            }
+        };
+        loop {
+            let Some(&c) = self.bytes.get(self.pos) else {
+                self.err(start, start + 3, "unclosed `sql {` block", "close it with `}`; braces inside quotes or comments don't count");
+                flush(self, &mut pieces, text_start, self.pos);
+                return pieces;
+            };
+            match c {
+                b'}' if depth == 0 => {
+                    flush(self, &mut pieces, text_start, self.pos);
+                    self.pos += 1;
+                    return pieces;
+                }
+                b'}' => {
+                    depth -= 1;
+                    self.pos += 1;
+                }
+                b'{' => {
+                    depth += 1;
+                    self.pos += 1;
+                }
+                b'\'' | b'"' | b'`' => {
+                    // `E'…'` takes backslash escapes (PostgreSQL).
+                    let escapes = c == b'\'' && self.pos > 0 && matches!(self.bytes[self.pos - 1], b'E' | b'e')
+                        && (self.pos < 2 || !(self.bytes[self.pos - 2] == b'_' || self.bytes[self.pos - 2].is_ascii_alphanumeric()));
+                    let quote_at = self.pos;
+                    self.pos += 1;
+                    loop {
+                        match self.bytes.get(self.pos) {
+                            None => {
+                                self.err(quote_at, quote_at + 1, "unclosed quote in a `sql` block", "close it; a quote is doubled inside, as in 'it''s'");
+                                break;
+                            }
+                            Some(b'\\') if escapes => self.pos += 2,
+                            Some(&q) if q == c => {
+                                self.pos += 1;
+                                if self.bytes.get(self.pos) == Some(&c) {
+                                    self.pos += 1;
+                                } else {
+                                    break;
+                                }
+                            }
+                            Some(_) => self.pos += 1,
+                        }
+                    }
+                }
+                b'-' if self.peek(1) == b'-' => {
+                    while self.pos < self.bytes.len() && self.bytes[self.pos] != b'\n' {
+                        self.pos += 1;
+                    }
+                }
+                b'/' if self.peek(1) == b'*' => {
+                    let open = self.pos;
+                    match self.src[self.pos + 2..].find("*/") {
+                        Some(i) => self.pos += 2 + i + 2,
+                        None => {
+                            self.pos = self.bytes.len();
+                            self.err(open, open + 2, "unclosed comment in a `sql` block", "close it with `*/`");
+                        }
+                    }
+                }
+                b'$' => {
+                    let at = self.pos;
+                    let next = self.peek(1);
+                    if next == b'(' {
+                        flush(self, &mut pieces, text_start, at);
+                        let src_start = at + 2;
+                        let end = self.fastc_parens(src_start);
+                        match end {
+                            Some(e) => {
+                                pieces.push(SqlPiece::Hole { src: self.src[src_start..e].to_string(), offset: self.base + src_start });
+                                self.pos = e + 1;
+                            }
+                            None => {
+                                self.err(at, at + 2, "unclosed `$(` in a `sql` block", "close the expression with `)`");
+                                self.pos = self.bytes.len();
+                            }
+                        }
+                        text_start = self.pos;
+                    } else if next == b'_' || next.is_ascii_alphabetic() {
+                        // `$tag$`: dollar quoting (PostgreSQL), text to the closing tag.
+                        let mut p = at + 1;
+                        while p < self.bytes.len() && (self.bytes[p] == b'_' || self.bytes[p].is_ascii_alphanumeric()) {
+                            p += 1;
+                        }
+                        if self.bytes.get(p) == Some(&b'$') {
+                            self.dollar_quote(at, p + 1);
+                            continue;
+                        }
+                        flush(self, &mut pieces, text_start, at);
+                        let mut names = vec![self.src[at + 1..p].to_string()];
+                        while self.bytes.get(p) == Some(&b'.') && self.bytes.get(p + 1).is_some_and(|&b| b == b'_' || b.is_ascii_alphabetic()) {
+                            let s = p + 1;
+                            p = s;
+                            while p < self.bytes.len() && (self.bytes[p] == b'_' || self.bytes[p].is_ascii_alphanumeric()) {
+                                p += 1;
+                            }
+                            names.push(self.src[s..p].to_string());
+                        }
+                        pieces.push(SqlPiece::Path { names, offset: self.base + at });
+                        self.pos = p;
+                        text_start = p;
+                    } else if next == b'$' {
+                        self.dollar_quote(at, at + 2);
+                    } else {
+                        // `$1` and a lone `$` stay text; the checker refuses
+                        // them, naming `$x`.
+                        self.pos += 1;
+                    }
+                }
+                _ => self.pos += 1,
+            }
+        }
+    }
+
+    /// Dollar-quoted text from `open` (the tag ends before `body`) to its
+    /// closing tag.
+    fn dollar_quote(&mut self, open: usize, body: usize) {
+        let tag = self.src[open..body].to_string();
+        match self.src[body..].find(&tag) {
+            Some(i) => self.pos = body + i + tag.len(),
+            None => {
+                self.pos = self.bytes.len();
+                self.err(open, body, &format!("unclosed `{tag}` quote in a `sql` block"), &format!("close it with `{tag}`"));
+            }
+        }
+    }
+
+    /// The offset of the `)` closing a Fastc expression that starts at
+    /// `from`, passing over strings, byte literals and nested brackets.
+    fn fastc_parens(&self, from: usize) -> Option<usize> {
+        let mut depth = 0usize;
+        let mut p = from;
+        while p < self.bytes.len() {
+            match self.bytes[p] {
+                b'(' | b'[' | b'{' => depth += 1,
+                b')' if depth == 0 => return Some(p),
+                b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+                b'"' => {
+                    p += 1;
+                    while p < self.bytes.len() && self.bytes[p] != b'"' && self.bytes[p] != b'\n' {
+                        if self.bytes[p] == b'\\' {
+                            p += 1;
+                        }
+                        p += 1;
+                    }
+                }
+                b'\'' => {
+                    p += 1;
+                    while p < self.bytes.len() && self.bytes[p] != b'\'' && self.bytes[p] != b'\n' {
+                        if self.bytes[p] == b'\\' {
+                            p += 1;
+                        }
+                        p += 1;
+                    }
+                }
+                b'#' => {
+                    while p < self.bytes.len() && self.bytes[p] != b'\n' {
+                        p += 1;
+                    }
+                }
+                _ => {}
+            }
+            p += 1;
+        }
+        None
     }
 
     fn run(&mut self) {
@@ -168,10 +405,18 @@ impl<'a> Lexer<'a> {
                         self.pos += 1;
                     }
                     let word = &self.src[start..self.pos];
+                    if word == "sql" && self.sql_block(start) {
+                        continue;
+                    }
                     let tok = match keyword(word) {
                         Some(k) => Tok::Kw(k),
                         None => Tok::Ident(word.to_string()),
                     };
+                    match tok {
+                        Tok::Kw(Kw::If | Kw::While | Kw::For | Kw::Match) if self.head.is_none() => self.head = Some(self.delims.len()),
+                        Tok::Kw(Kw::Then) if self.head == Some(self.delims.len()) => self.head = None,
+                        _ => {}
+                    }
                     self.push(tok, start);
                 }
                 _ => self.symbol(),
@@ -531,7 +776,12 @@ impl<'a> Lexer<'a> {
                     match s {
                         LParen => self.delims.push(b'('),
                         LBracket => self.delims.push(b'['),
-                        LBrace => self.delims.push(b'{'),
+                        LBrace => {
+                            if self.head == Some(self.delims.len()) {
+                                self.head = None;
+                            }
+                            self.delims.push(b'{')
+                        }
                         RParen | RBracket | RBrace => {
                             self.delims.pop();
                         }
