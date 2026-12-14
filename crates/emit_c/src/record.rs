@@ -35,6 +35,7 @@ impl Gen<'_> {
             format!(".kind = FC_T_REC, .nfields = {}, .fields = {}", t.variants[0].fields.len(), fields_of(&t.variants[0]))
         };
         let _ = writeln!(self.statics, "static const __attribute__((unused)) FcType {n}_ty = {{ {shape}, .name = \"{}\", .size = sizeof({n}_t), .drop = {}, .opaque = {} }};", t.name, t.drop, t.opaque);
+        self.layout_codecs(t);
         let id = self.prog.types.iter().position(|x| x.c == t.c).expect("a program type");
         let r = TyRef { id, name: t.name.clone(), c: t.c.clone(), drop: t.drop, args: Vec::new() };
         self.helpers(&if t.sum { Ty::Sum(r) } else { Ty::Record(r) });

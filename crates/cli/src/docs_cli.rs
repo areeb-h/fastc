@@ -13,7 +13,7 @@ fn receiver(name: &str) -> Option<Ty> {
         "[str]" => Ty::Array(Box::new(Ty::Str)),
         "[byte]" => Ty::Array(Box::new(Ty::Fixed(Fixed::Byte))),
         "map" => Ty::Map(Box::new(Ty::Str), Box::new(Ty::Int)),
-        "Block" => Ty::Block(Box::new(Ty::Int)),
+        "Block" => Ty::Block(Box::new(Ty::Fixed(Fixed::Byte))),
         _ => return None,
     })
 }
@@ -140,6 +140,9 @@ fn simple_signatures(ty: &Ty) -> String {
             if *name == "repeat" {
                 return Some(format!(r#"{{"name":"repeat","parameters":"times: int","returns":"{}","mutable":false,"example":"x.repeat(3)"}}"#, ty.name()));
             }
+            if let Some(signature) = byte_order_signature(name) {
+                return Some(signature);
+            }
             if *name == "to_str" && **elem == Ty::Fixed(Fixed::Byte) {
                 return Some(r#"{"name":"to_str","parameters":"","returns":"str fails InvalidUtf8","mutable":false,"example":"x.to_str()"}"#.into());
             }
@@ -246,6 +249,33 @@ fn higher_order_examples_check() {
             assert!(super::check_parsed(&sf, fastc_syntax::parser::parse_module(&src)).is_ok(), "{receiver_name}: {name}");
         }
     }
+}
+
+/// `[byte]`'s byte-order methods (ADR 0069), whose type argument no
+/// checker signature describes.
+fn byte_order_signature(name: &str) -> Option<String> {
+    let order = name.get(name.len().checked_sub(2)?..)?;
+    let (parameters, returns, mutable, example) = match name.strip_suffix(order)? {
+        "read_" => ("T: type, at: int", "T", false, format!("x.{name}(u32, 0)")),
+        "write_" => ("at: int, value: T", "nothing", true, format!("x.{name}(0, 1.to(u16))")),
+        "push_" => ("value: T", "nothing", true, format!("x.{name}(1.to(u16))")),
+        _ => return None,
+    };
+    let constraints = match order {
+        "le" => "T is i16, u16, i32, u32, int, u64, float or a layout record",
+        "be" => "T is i16, u16, i32, u32, int, u64 or float",
+        _ => return None,
+    };
+    Some(format!(r#"{{"name":"{name}","parameters":"{parameters}","returns":"{returns}","mutable":{mutable},"constraints":"{constraints}","example":"{example}"}}"#))
+}
+
+#[test]
+fn block_discovery_includes_byte_order() {
+    let methods = fastc_check::methods_of(&receiver("Block").unwrap());
+    for name in ["count", "enumerate", "read_le", "read_be", "write_le", "write_be"] {
+        assert!(methods.contains(&name), "{name}: {methods:?}");
+    }
+    assert!(!methods.contains(&"push_le"), "{methods:?}");
 }
 
 #[test]

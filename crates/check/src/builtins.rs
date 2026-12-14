@@ -21,7 +21,7 @@ pub(crate) enum Known {
     Mount, Flatten, RoutePathInt, RouteHeader, RouteCookie, RouteBearer, RouteQueryInts,
     RouteQueries, RouteQueryInt, RouteQueryFloat, RouteQueryBool, RouteQuery, Get, Post, Put, Patch,
     Delete, Query, Files, OpenApi, Serve, LogDebug, LogInfo, LogWarn, LogError,
-    LogEnabled, LogSkip, Reveal, MemoryAlloc, MemoryFree, MemoryToArray,
+    LogEnabled, LogSkip, Reveal, MemoryAlloc, MemoryFree, MemoryToArray, MemorySize,
 }
 
 /// A std type the compiler knows.
@@ -45,7 +45,7 @@ struct Entry(Known, &'static str, &'static str, usize, Implementation);
 
 use Implementation::{Compiler, Std};
 
-const FUNCTIONS: [Entry; 108] = [
+const FUNCTIONS: [Entry; 109] = [
     Entry(Known::Encode, "json", "encode", 1, Compiler),
     Entry(Known::EncodeFor, "json", "encode_for", 2, Compiler),
     Entry(Known::EncodeOnly, "json", "encode_only", 2, Compiler),
@@ -141,6 +141,7 @@ const FUNCTIONS: [Entry; 108] = [
     Entry(Known::MemoryAlloc, "memory", "alloc", 2, Compiler),
     Entry(Known::MemoryFree, "memory", "free", 1, Compiler),
     Entry(Known::MemoryToArray, "memory", "to_array", 1, Compiler),
+    Entry(Known::MemorySize, "memory", "size", 1, Compiler),
     Entry(Known::LogDebug, "log", "debug", 2, Compiler),
     Entry(Known::LogInfo, "log", "info", 2, Compiler),
     Entry(Known::LogWarn, "log", "warn", 2, Compiler),

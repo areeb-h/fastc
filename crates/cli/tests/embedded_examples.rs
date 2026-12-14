@@ -22,6 +22,7 @@ fn embedded_examples_execute() {
         ("borrow", "20 900\n"),
         ("region", "17 [\"a\", \"b\", \"c\"]\n"),
         ("blocks", "511068\n4096\n"),
+        ("wav-header", "44 44\n44100 2 176400 4000 true\nRIFF WAVE\n13 IHDR\n"),
         ("validation", "42\n-1\n"),
         ("tests", "1250\n"),
         ("request-line", "GET /health\n"),

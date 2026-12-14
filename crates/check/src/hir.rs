@@ -2,7 +2,7 @@
 //! Every name is resolved, every operator is specialized to its operand type,
 //! and every statement knows its source line.
 
-use fastc_syntax::ast::FmtSpec;
+use fastc_syntax::ast::{FmtSpec, Layout};
 use fastc_syntax::diag::Span;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -435,6 +435,26 @@ pub struct HType {
     /// A generic type's declaration, whose fields mention its type
     /// parameters: only its copies are compiled (ADR 0058).
     pub template: bool,
+    /// A record whose type asks for a layout (ADR 0069).
+    pub layout: Option<RecordLayout>,
+}
+
+/// A layout record's bytes (ADR 0069), as the checker computes them; the
+/// generated C asserts the C compiler agrees.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecordLayout {
+    pub kind: Layout,
+    pub size: usize,
+    pub align: usize,
+    /// Each field's offset and size, in declaration order.
+    pub fields: Vec<(usize, usize)>,
+}
+
+/// The byte order of `read_le`, `write_be` and the rest (ADR 0069).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ByteOrder {
+    Le,
+    Be,
 }
 
 #[derive(Clone, Debug)]
@@ -610,6 +630,9 @@ pub enum Builtin {
     BlockFree,
     BlockToArray,
     BlockCount,
+    /// `data.read_le(T, at)` on `[byte]` or `Block[byte]` (ADR 0069): a
+    /// value of the expression's type from the bytes at `at`.
+    ReadBytes(ByteOrder),
     /// `xs.repeat(n)`: xs's elements n times over, as for a buffer
     /// `[0].repeat(n)` that C fills (ADR 0042).
     ArrayRepeat,
@@ -723,6 +746,10 @@ pub enum HExprKind {
     Pop(Place),
     /// `m.remove(k)`: the removed value, a `V?`.
     Remove(Place, Box<HExpr>),
+    /// `data.write_le(at, v)`, or `data.push_le(v)` without `at` (ADR
+    /// 0069): the bytes of `value` written into the place's `[byte]` or
+    /// `Block[byte]`, in place or appended.
+    WriteBytes { place: Place, order: ByteOrder, at: Option<Box<HExpr>>, value: Box<HExpr> },
     /// A record value. `fields` are (field index, value) in source order;
     /// fields not listed are copied from `spread`.
     Record { spread: Option<Box<HExpr>>, fields: Vec<(usize, HExpr)> },

@@ -176,6 +176,7 @@ impl Gen<'_> {
             HExprKind::Lambda(_) | HExprKind::CallParam(..) => unreachable!("specialized before code generation"),
             HExprKind::MakeFn(..) | HExprKind::CallFn(..) => unreachable!("lowered to sum types before code generation"),
             HExprKind::Push(place, x) => self.place_push(place, x),
+            HExprKind::WriteBytes { place, order, at, value } => self.write_bytes(place, *order, at.as_deref(), value),
             HExprKind::Append(place, xs) => self.place_append(place, xs),
             HExprKind::Pop(place) => self.place_pop(place, &e.ty),
             HExprKind::Remove(place, key) => self.place_remove(place, key, &e.ty),
@@ -380,6 +381,9 @@ impl Gen<'_> {
             let f = if b == Builtin::Take { "fc_arr_take" } else { "fc_arr_repeat" };
             return self.materialize(ty, format!("{f}({}, {}, FC_LOC)", a.c, n.c), true);
         }
+        if let Builtin::ReadBytes(order) = b {
+            return self.read_bytes(order, args, ty);
+        }
         let x = self.expr(&args[0]).c;
         let c = match b {
             Builtin::Panic => {
@@ -428,7 +432,7 @@ impl Gen<'_> {
             Builtin::Floor => format!("floor({x})"),
             Builtin::Round => format!("round({x})"),
             Builtin::Print | Builtin::Enumerate | Builtin::Text(_) | Builtin::Map(_) | Builtin::Take | Builtin::ArrayRepeat
-            | Builtin::ArraySlice | Builtin::ArraySliceFrom | Builtin::Copy => unreachable!(),
+            | Builtin::ArraySlice | Builtin::ArraySliceFrom | Builtin::Copy | Builtin::ReadBytes(_) => unreachable!(),
         };
         V::plain(c)
     }

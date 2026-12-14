@@ -41,6 +41,7 @@ Initial inventory from README, principles, recent measurements and observed test
 | RC/COW and ownership transfer | D/R | aliasing, nested mutation, leaks, failure cleanup |
 | Regions: `region name { … }` freeing every value made in it when it ends, escapes refused when compiling, `.copy()` (experimental, ADR 0067 O5) | O | region.fc; err_region; regions.rs; runtime test_regions |
 | Owned blocks: `std.memory`'s `Block[T]`, `alloc`, `free`, `to_array`, each block used up exactly once on every path (experimental, ADR 0067 O6) | O | blocks.fc; blocks; block_bounds; err_block_linear; err_block_types; err_block_field; blocks.rs; runtime test_blocks |
+| Record layouts: `layout(c)` and `layout(packed)` on records, `read_le`, `read_be`, `write_le`, `write_be`, `push_le`, `push_be` on `[byte]` and `Block[byte]`, `memory.size`, `fastc explain layout` (experimental, ADR 0069) | O | wav_header.fc; layouts; layout_bounds; err_layout; record_layouts.rs; resources.rs |
 | Scalar print specialization | O | integer extremes, evaluation once, output/failure ordering |
 | Semantic optimization and SIMD | R | independent oracle, portable fallback, failure equivalence |
 | Managed frames and concurrency | R | races, cancellation, join, cleanup, bounded resources |

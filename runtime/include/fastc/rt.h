@@ -509,6 +509,36 @@ static inline usize fc_block_idx(FcBlock b, i64 index, bool from_end, const char
     if (__builtin_expect(i < 0 || (u64)i >= b.len, 0)) fc_block_bounds_panic(b, index, f, l);
     return (usize)i;
 }
+
+/* Byte order (ADR 0069): `n` bytes of a `[byte]` or `Block[byte]` from
+ * `at`, or a panic naming the first byte out of range; values loaded and
+ * stored in a chosen order, whatever the host's. */
+_Noreturn void fc_bytes_panic(usize count, i64 at, const char *f, int l);
+static inline uint8_t *fc_bytes_at(const FcArr *a, i64 at, i64 n, const char *f, int l) {
+    if (__builtin_expect(at < 0 || (u64)at > a->len || (u64)n > a->len - (u64)at, 0)) fc_bytes_panic(a->len, at, f, l);
+    return (uint8_t *)a->data + at;
+}
+static inline uint8_t *fc_block_bytes_at(FcBlock b, i64 at, i64 n, const char *f, int l) {
+    if (__builtin_expect(at < 0 || (u64)at > b.len || (u64)n > b.len - (u64)at, 0)) fc_bytes_panic(b.len, at, f, l);
+    return (uint8_t *)b.ptr + at;
+}
+uint8_t *fc_arr_push_bytes(FcArr **slot, usize n); /* n zero bytes appended */
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#define FC_ORDER_LE(bits, v) (v)
+#define FC_ORDER_BE(bits, v) __builtin_bswap##bits(v)
+#else
+#define FC_ORDER_LE(bits, v) __builtin_bswap##bits(v)
+#define FC_ORDER_BE(bits, v) (v)
+#endif
+#define FC_BYTE_ORDER(order, bits) \
+    static inline uint##bits##_t fc_load_##order##bits(const uint8_t *p) { \
+        uint##bits##_t v; memcpy(&v, p, sizeof v); return FC_ORDER_##order(bits, v); } \
+    static inline void fc_store_##order##bits(uint8_t *p, uint##bits##_t v) { \
+        v = FC_ORDER_##order(bits, v); memcpy(p, &v, sizeof v); }
+FC_BYTE_ORDER(LE, 16) FC_BYTE_ORDER(LE, 32) FC_BYTE_ORDER(LE, 64)
+FC_BYTE_ORDER(BE, 16) FC_BYTE_ORDER(BE, 32) FC_BYTE_ORDER(BE, 64)
+static inline u64 fc_f64_bits(double d) { u64 u; memcpy(&u, &d, sizeof u); return u; }
+static inline double fc_f64_from_bits(u64 u) { double d; memcpy(&d, &u, sizeof d); return d; }
 bool   fc_periodic_dot(i64 n, i64 p, i64 q, i64 *total);
 bool   fc_pair_distance(const FcArr *a, i64 n, i64 lo, i64 hi, i64 *total);
 void   fc_arr_reserve_range(FcArr **slot, i64 start, i64 end, bool inclusive);

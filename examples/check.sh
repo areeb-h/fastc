@@ -39,6 +39,7 @@ check "$base/ownership/reuse.fc" $'[7.5, 15.0, 30.0] [3, 4, 5]\n[1, 2, 3] [10, 2
 check "$base/ownership/borrow.fc" '20 900'
 check "$base/ownership/region.fc" '17 ["a", "b", "c"]'
 check "$base/ownership/blocks.fc" $'511068\n4096'
+check "$base/systems/wav_header.fc" $'44 44\n44100 2 176400 4000 true\nRIFF WAVE\n13 IHDR'
 check "$base/applications/expense_report.fc" $'food 40\ntravel 40'
 check "$base/basics/tuples.fc" '2 8'
 check "$base/basics/control_flow.fc" 'ok'

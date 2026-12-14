@@ -333,6 +333,12 @@ impl<'a> Lower<'a> {
                 seq(vec![v, self.place(place)])
             }
             HExprKind::Pop(place) => self.place(place),
+            HExprKind::WriteBytes { place, at, value, .. } => {
+                let mut nodes: Vec<Node> = at.iter().map(|a| self.expr(a)).collect();
+                nodes.push(self.expr(value));
+                nodes.push(self.place(place));
+                seq(nodes)
+            }
             HExprKind::Record { spread, fields } => {
                 let mut nodes: Vec<Node> = spread.iter().map(|s| self.expr(s)).collect();
                 nodes.extend(fields.iter().map(|(_, e)| self.expr(e)));

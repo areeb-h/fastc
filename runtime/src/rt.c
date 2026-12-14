@@ -408,6 +408,27 @@ void fc_arr_append(FcArr **slot, const FcArr *xs) {
     fc_arr_release(keep);
 }
 
+uint8_t *fc_arr_push_bytes(FcArr **slot, usize n) {
+    fc_arr_unique(slot);
+    FcArr *a = *slot;
+    if (n > SIZE_MAX - a->len) fc_panic(__FILE__, __LINE__, "array size overflow");
+    if (a->len + n > a->cap) {
+        usize cap = a->cap ? a->cap : 16;
+        while (cap < a->len + n) cap = fc_mul_size(cap, 2);
+        arr_resize(a, cap);
+    }
+    uint8_t *p = (uint8_t *)a->data + a->len;
+    memset(p, 0, n);
+    a->len += n;
+    return p;
+}
+
+void fc_bytes_panic(usize count, i64 at, const char *f, int l) {
+    /* The first byte out of range: `at` itself, or the end. */
+    i64 first = at < 0 || (u64)at >= count ? at : (i64)count;
+    fc_panic(f, l, "index %lld out of bounds (count %zu)", (long long)first, count);
+}
+
 void fc_bounds_panic(const FcArr *a, i64 index, const char *f, int l) {
     fc_panic(f, l, "index %lld out of bounds (count %zu)", (long long)index, a->len);
 }

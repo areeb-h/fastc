@@ -31,6 +31,10 @@ and `.copy()` takes one out.
 The experimental `std.memory` blocks (O6) are allocated and freed by
 the program; the checker refuses any path that leaks one, uses it after
 it is freed or handed on, or frees it twice.
+The experimental `layout(c)` and `layout(packed)` clauses (ADR 0069) fix
+a record's bytes; `read_le`, `write_be`, `push_le` and the others read
+and write values in `[byte]`, and `fastc explain layout FILE` shows the
+offsets.
 Keep dependencies offline unless fetching is authorized. Inspect examples
 before executing them; validate behavior, not only successful parsing.
 For each public capability change, update the embedded guide and relevant

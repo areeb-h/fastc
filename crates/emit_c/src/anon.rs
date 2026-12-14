@@ -263,7 +263,18 @@ impl Gen<'_> {
     fn define_user(&self, t: &HType, out: &mut String) {
         let fields = |v: &HVariant| v.fields.iter().map(|(name, ty)| format!("{} {};", self.ctype(ty), field_c(name))).collect::<Vec<_>>().join(" ");
         if !t.sum {
-            let _ = writeln!(out, "struct {}_t {{ {} }};", t.c, fields(&t.variants[0]));
+            let packed = matches!(&t.layout, Some(l) if l.kind == fastc_syntax::ast::Layout::Packed);
+            let attr = if packed { " __attribute__((packed))" } else { "" };
+            let _ = writeln!(out, "struct{attr} {}_t {{ {} }};", t.c, fields(&t.variants[0]));
+            if let Some(l) = &t.layout {
+                // The checker's offsets, which `memory.size` and the
+                // byte-order methods rely on, are the C compiler's too.
+                let mut facts = vec![format!("sizeof({}_t) == {}", t.c, l.size), format!("_Alignof({}_t) == {}", t.c, l.align)];
+                for ((name, _), (offset, _)) in t.variants[0].fields.iter().zip(&l.fields) {
+                    facts.push(format!("offsetof({}_t, {}) == {offset}", t.c, field_c(name)));
+                }
+                let _ = writeln!(out, "_Static_assert({}, \"the layout of {} (ADR 0069)\");", facts.join(" && "), t.name);
+            }
             return;
         }
         let members: Vec<String> = t.variants.iter().filter(|v| !v.fields.is_empty()).map(|v| format!("        struct {{ {} }} {}_v;", fields(v), v.c)).collect();

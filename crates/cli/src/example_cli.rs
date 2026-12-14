@@ -11,6 +11,7 @@ const EXAMPLES: &[(&str, &str)] = &[
     ("borrow", include_str!("../../../examples/ownership/borrow.fc")),
     ("region", include_str!("../../../examples/ownership/region.fc")),
     ("blocks", include_str!("../../../examples/ownership/blocks.fc")),
+    ("wav-header", include_str!("../../../examples/systems/wav_header.fc")),
     ("validation", include_str!("../../../examples/errors/validation.fc")),
     ("tests", include_str!("../../../examples/testing/prices.fc")),
     ("request-line", include_str!("../../../examples/text/request_line.fc")),

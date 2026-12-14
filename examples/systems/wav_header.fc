@@ -1,0 +1,35 @@
+# Record layouts and byte order (ADR 0069, experimental). A WAV file
+# starts with a 44-byte header of little-endian fields and no padding:
+# a packed record whose bytes `push_le` writes and `read_le` reads back.
+# A PNG chunk starts with its length, big-endian, read with `read_be`.
+import std.memory
+
+type WavHeader(
+    riff: u32, size: u32, wave: u32, fmt: u32, fmt_size: u32,
+    format: u16, channels: u16, rate: u32, byte_rate: u32,
+    block_align: u16, bits: u16, data: u32, data_size: u32
+) layout(packed)
+
+# A four-letter tag as the file stores it.
+fn tag(text: str) -> u32 = text.bytes().read_le(u32, 0)
+
+fn wav(rate: u32, channels: u16, samples: u32) -> WavHeader {
+    bits: u16 = 16
+    block = channels * 2 # two bytes per 16-bit sample
+    data_size = samples * block.to(u32)
+    WavHeader(riff: tag("RIFF"), size: 36 + data_size, wave: tag("WAVE"), fmt: tag("fmt "), fmt_size: 16,
+        format: 1, channels: channels, rate: rate, byte_rate: rate * block.to(u32), block_align: block,
+        bits: bits, data: tag("data"), data_size: data_size)
+}
+
+fn main() {
+    mut file: [byte] = []
+    file.push_le(wav(44100, 2, 1000))
+    print(file.count(), memory.size(WavHeader))
+    header = file.read_le(WavHeader, 0)
+    print(header.rate, header.channels, header.byte_rate, header.data_size, header.riff == tag("RIFF"))
+    print(file[0..4].to_str() catch "?", file[8..12].to_str() catch "?")
+
+    chunk: [byte] = [0, 0, 0, 13, 73, 72, 68, 82]
+    print(chunk.read_be(u32, 0), chunk[4..8].to_str() catch "?")
+}
