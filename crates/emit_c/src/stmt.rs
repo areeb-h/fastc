@@ -31,8 +31,9 @@ impl Gen<'_> {
         self.loops.clear();
         self.borrows.clear();
         self.src_line(f.line);
-        let proven = self.recurrence_worker(f);
-        let sig = self.signature(f);
+        let into = self.into;
+        let proven = if into.is_some() { None } else { self.recurrence_worker(f) };
+        let sig = if into.is_some() { self.signature_into(f) } else { self.signature(f) };
         self.line(format!("{sig} {{"));
         self.indent += 1;
         for &p in &f.params {
@@ -53,7 +54,13 @@ impl Gen<'_> {
             let n = self.names[f.params[0]].clone();
             self.line(format!("if ({n} >= 0 && {n} <= {bound}) return {worker}({n});"));
         }
-        for region in fastc_check::semantic::regions(f) {
+        let regions = if into.is_some() {
+            // An `__into` version: each statement as written (writer.rs).
+            (0..f.body.stmts.len()).map(|start| fastc_check::semantic::Region { start, len: 1, action: fastc_check::semantic::Action::Original }).collect()
+        } else {
+            fastc_check::semantic::regions(f)
+        };
+        for region in regions {
             let at = region.start;
             if let fastc_check::semantic::Action::PeriodicDot(plan) = region.action {
                 // Keep fallback arrays in the original function scope.
@@ -464,6 +471,8 @@ impl Gen<'_> {
 
     fn stmt_kind(&mut self, s: &HStmt) {
         match &s.kind {
+            HStmtKind::Let { local, value } if self.into == Some(writer::Writer::Accumulate(*local)) => self.start_into(value),
+            HStmtKind::Return(Some(value)) if self.into.is_some() => self.return_into(value),
             HStmtKind::Let { local, value } => {
                 if let Some((ct, desc)) = self.narrow_type(*local) {
                     let HExprKind::Array(items) = &value.kind else { unreachable!() };

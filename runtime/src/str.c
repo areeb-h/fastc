@@ -484,3 +484,47 @@ bool fc_str_to_float(const FcStr *s, f64 *out) {
     if (text != small) fc_free(fc_rt_al, text, s->len + 1);
     return true;
 }
+
+/* ------------------------------------------------------------ JSON scans */
+
+/* FC_JSON_SCALAR leaves the vector loops out, to test and compare the
+ * byte loop every target has. */
+#if defined(__SSE2__) && !defined(FC_JSON_SCALAR)
+#define FC_JSON_SSE2 1
+#include <emmintrin.h>
+#elif defined(__ARM_NEON) && !defined(FC_JSON_SCALAR)
+#define FC_JSON_NEON 1
+#include <arm_neon.h>
+#endif
+
+static bool json_escaped(unsigned char c) {
+    return c == '"' || c == '\\' || c < 0x20;
+}
+
+i64 fc_str_json_plain_end(const FcStr *s, i64 at, const char *f, int l) {
+    if (at < 0 || (u64)at > s->len)
+        fc_panic(f, l, "byte index %lld is out of range for a string of %zu bytes", (long long)at, s->len);
+    const unsigned char *p = (const unsigned char *)s->ptr;
+    usize n = s->len, i = (usize)at;
+#if defined(FC_JSON_SSE2)
+    const __m128i quote = _mm_set1_epi8('"'), slash = _mm_set1_epi8('\\'), low = _mm_set1_epi8(0x1f);
+    for (; n - i >= 16; i += 16) {
+        __m128i v = _mm_loadu_si128((const __m128i *)(p + i));
+        /* max(v, 0x1f) == 0x1f exactly when v <= 0x1f, unsigned */
+        __m128i hit = _mm_or_si128(_mm_or_si128(_mm_cmpeq_epi8(v, quote), _mm_cmpeq_epi8(v, slash)),
+                                   _mm_cmpeq_epi8(_mm_max_epu8(v, low), low));
+        int bits = _mm_movemask_epi8(hit);
+        if (bits) return (i64)(i + (usize)__builtin_ctz((unsigned)bits));
+    }
+#elif defined(FC_JSON_NEON)
+    const uint8x16_t quote = vdupq_n_u8('"'), slash = vdupq_n_u8('\\'), low = vdupq_n_u8(0x1f);
+    for (; n - i >= 16; i += 16) {
+        uint8x16_t v = vld1q_u8(p + i);
+        uint8x16_t hit = vorrq_u8(vorrq_u8(vceqq_u8(v, quote), vceqq_u8(v, slash)), vcleq_u8(v, low));
+        if (vmaxvq_u8(hit)) break; /* the loop below finds which byte */
+    }
+#endif
+    for (; i < n; i++)
+        if (json_escaped(p[i])) return (i64)i;
+    return (i64)n;
+}

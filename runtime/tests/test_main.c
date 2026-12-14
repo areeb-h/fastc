@@ -313,6 +313,43 @@ static void test_float_shortest(void) {
     CHECK(float_mismatches == 0);
 }
 
+/* fc_str_json_plain_end, 16 bytes at a time, against a byte loop: every
+ * start offset of strings of every length up to 80, with the bytes it
+ * stops at and bytes above 0x7f at random places. */
+static void test_json_plain_end(void) {
+    static const unsigned char pick[] = { 'a', 'Z', ' ', '~', 0x7f, 0x80, 0xc3, 0xa9, 0xff, 0x20, 0x1f, 0x00, '"', '\\', '\n', 0x21, 0x5b, 0x5d };
+    bool same = true;
+    char buf[96];
+    for (int round = 0; round < 4000 && same; round++) {
+        usize n = (usize)(rng() % 81);
+        for (usize i = 0; i < n; i++) {
+            /* mostly plain text, so runs of 16 and more occur */
+            buf[i] = (char)(rng() % 8 ? 'a' + (int)(rng() % 26) : pick[rng() % sizeof pick]);
+        }
+        FcStr *s = fc_str_new(buf, n);
+        for (usize at = 0; at <= n; at++) {
+            usize want = at;
+            while (want < n) {
+                unsigned char c = (unsigned char)buf[want];
+                if (c == '"' || c == '\\' || c < 0x20) break;
+                want++;
+            }
+            if (fc_str_json_plain_end(s, (i64)at, FC_LOC) != (i64)want) {
+                fprintf(stderr, "  length %zu from %zu: got %lld, want %zu\n", n, at, (long long)fc_str_json_plain_end(s, (i64)at, FC_LOC), want);
+                same = false;
+                break;
+            }
+        }
+        fc_str_release(s);
+    }
+    CHECK(same);
+    FcStr *e = fc_str_new("", 0);
+    CHECK(fc_str_json_plain_end(e, 0, FC_LOC) == 0);
+    EXPECT_PANIC((void)fc_str_json_plain_end(e, 1, FC_LOC));
+    EXPECT_PANIC((void)fc_str_json_plain_end(e, -1, FC_LOC));
+    fc_str_release(e);
+}
+
 static void test_format(void) {
     CHECK(float_is(1.0, "1.0"));
     CHECK(float_is(100.0, "100.0"));
@@ -1038,6 +1075,7 @@ int main(void) {
     RUN(test_fixed);
     RUN(test_format);
     RUN(test_float_shortest);
+    RUN(test_json_plain_end);
     RUN(test_arrays);
     RUN(test_array_slices);
     RUN(test_string_views);

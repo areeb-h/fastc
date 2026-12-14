@@ -394,16 +394,9 @@ fn digits(s: str, at: int) -> int {
 fn string(s: str, at: int) -> (str, int) fails JsonError {
     # Without escapes the string is its own text: one copy, and valid
     # UTF-8 already, since `s` is and it is cut at ASCII quotes.
-    mut i = at + 1
-    while i < s.byte_count() {
-        c = s.byte_at(i).to(int)
-        if c == 34 {
-            return (s[at + 1..i], i + 1)
-        }
-        if c == 92 or c < 32 {
-            break
-        }
-        i += 1
+    mut i = plain_end(s, at + 1)
+    if i < s.byte_count() and s.byte_at(i).to(int) == 34 {
+        return (s[at + 1..i], i + 1)
     }
     mut out: [byte] = []
     mut run = at + 1
@@ -437,7 +430,7 @@ fn string(s: str, at: int) -> (str, int) fails JsonError {
             }
             run = i
         } else {
-            i += 1
+            i = plain_end(s, i + 1)
         }
     }
     fail JsonError(at: at, message: "the string isn't closed")
@@ -527,40 +520,41 @@ builtin fn float_json(v: float) -> str fails JsonError {
     "{v}"
 }
 
+# `s` as a JSON string. It builds one string and returns it at the end,
+# so the compiler can write it straight into an enclosing buffer instead
+# (crates/emit_c/src/writer.rs).
 builtin fn quote(s: str) -> str {
-    # Most text needs no escape: copied once, in one buffer.
-    mut first = 0
-    while first < s.byte_count() {
-        c = s.byte_at(first).to(int)
-        if c == 34 or c == 92 or c < 32 {
-            break
-        }
-        first += 1
-    }
-    if first == s.byte_count() {
-        return "\"{s}\""
-    }
     mut out = "\""
     mut run = 0
-    for i in first..s.byte_count() {
+    mut i = plain_end(s, 0)
+    while i < s.byte_count() {
         c = s.byte_at(i).to(int)
-        if c == 34 or c == 92 or c < 32 {
-            out.push(s[run..i])
-            out.push(match c {
-                34 => "\\\""
-                92 => "\\\\"
-                10 => "\\n"
-                13 => "\\r"
-                9 => "\\t"
-                _ => "\\u00{hex_digit(c // 16)}{hex_digit(c % 16)}"
-            })
-            run = i + 1
-        }
+        out.push(s[run..i])
+        out.push(match c {
+            34 => "\\\""
+            92 => "\\\\"
+            10 => "\\n"
+            13 => "\\r"
+            9 => "\\t"
+            _ => "\\u00{hex_digit(c // 16)}{hex_digit(c % 16)}"
+        })
+        run = i + 1
+        i = plain_end(s, run)
     }
-    out.push(s[run..])
+    # Most text needs no escape, and is copied whole.
+    if run == 0 {
+        out.push(s)
+    } else {
+        out.push(s[run..])
+    }
     out.push("\"")
     out
 }
+
+# The offset of the first byte from `at` that a JSON string escapes: `"`,
+# `\` or a control character; `s.byte_count()` when there is none. The
+# runtime scans 16 bytes at a time (`fc_str_json_plain_end`).
+fn plain_end(s: str, at: int) -> int = builtin
 
 fn hex_digit(d: int) -> str = "0123456789abcdef"[d..d + 1]
 
@@ -615,10 +609,14 @@ builtin fn optional_only_json[T: Encode](x: T?, only: [str]) -> str fails JsonEr
 builtin fn wanted(only: [str], key: str) -> bool = only.any(it == key)
 
 builtin fn optional_json[T: Encode](x: T?) -> str fails JsonError {
+    # One exit, so it can be written into an enclosing buffer.
+    mut out = ""
     if let v = x {
-        return encode(v)?
+        out.push(encode(v)?)
+    } else {
+        out.push("null")
     }
-    "null"
+    out
 }
 
 builtin fn map_json[T: Encode](m: {str: T}) -> str fails JsonError {
@@ -821,22 +819,15 @@ builtin fn read_key(s: str, i: int) -> (int, int, int) fails Miss {
     if i >= s.byte_count() or s.byte_at(i).to(int) != 34 {
         fail Miss(at: i)
     }
-    mut j = i + 1
-    while j < s.byte_count() {
-        c = s.byte_at(j).to(int)
-        if c == 34 {
-            colon = space(s, j + 1)
-            if colon >= s.byte_count() or s.byte_at(colon).to(int) != 58 {
-                fail Miss(at: colon)
-            }
-            return (i + 1, j, space(s, colon + 1))
-        }
-        if c == 92 or c < 32 {
-            fail Miss(at: j)
-        }
-        j += 1
+    j = plain_end(s, i + 1)
+    if j >= s.byte_count() or s.byte_at(j).to(int) != 34 {
+        fail Miss(at: j)
     }
-    fail Miss(at: i)
+    colon = space(s, j + 1)
+    if colon >= s.byte_count() or s.byte_at(colon).to(int) != 58 {
+        fail Miss(at: colon)
+    }
+    (i + 1, j, space(s, colon + 1))
 }
 
 # Whether `s[start..end]` is `key`, compared in place.

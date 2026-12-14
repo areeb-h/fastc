@@ -210,6 +210,10 @@ impl Checker<'_> {
         if self.known_type(KnownType::AuthError).is_some() {
             self.check_value_guard(idx, &binding, span);
         }
+        if binds.is_empty() && self.is_known(idx, Known::PlainEnd) {
+            // std.json's scan for bytes a string escapes: the runtime's.
+            return (HExprKind::Builtin(Builtin::Text(TextOp::JsonPlainEnd), hargs), Ty::Int);
+        }
         if binds.is_empty() {
             return self.only_floats_fail(idx, &binding, HExprKind::Call(target, hargs), ty);
         }

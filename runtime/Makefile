@@ -8,8 +8,13 @@ DEPS  := tests/test_main.c $(wildcard tests/*.h) $(SRC) $(wildcard include/fastc
 
 .PHONY: test check metrics clean
 
-test: build/test
+test: build/test build/test-scalar
 	./build/test
+	./build/test-scalar
+
+# The byte loops that targets without SSE2 or NEON use.
+build/test-scalar: $(DEPS) | build
+	$(CC) -Iinclude $(WARN) -O2 -g -DFC_JSON_SCALAR tests/test_main.c $(SRC) -lm -o $@
 
 # The same tests under AddressSanitizer + UBSan.
 check: build/test-san

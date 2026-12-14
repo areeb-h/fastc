@@ -823,6 +823,9 @@ pub enum TextOp {
     ToFloat,
     /// `[byte].to_str()`: `str ! InvalidUtf8`.
     ToStr,
+    /// std.json's `plain_end(s, at)`: no method names it; the compiler
+    /// writes it as `plain_end`'s body (derive.rs).
+    JsonPlainEnd,
 }
 
 impl TextOp {
@@ -860,6 +863,7 @@ impl TextOp {
             ToInt => ("fc_str_to_int", false),
             ToFloat => ("fc_str_to_float", false),
             ToStr => ("fc_utf8_invalid_at", false),
+            JsonPlainEnd => ("fc_str_json_plain_end", true),
         }
     }
 

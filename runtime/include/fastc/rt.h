@@ -424,6 +424,10 @@ static inline uint8_t fc_str_byte_at(const FcStr *s, i64 i, const char *f, int l
         fc_panic(f, l, "byte index %lld is out of range for a string of %zu bytes", (long long)i, s->len);
     return (uint8_t)s->ptr[i];
 }
+/* The offset of the first byte from `at` that a JSON string must escape
+ * (`"`, a backslash or a control character below 0x20), or the length
+ * when there is none. 16 bytes at a time with SSE2 or NEON. */
+i64    fc_str_json_plain_end(const FcStr *s, i64 at, const char *f, int l);
 /* A whole decimal int, optionally signed; false if it isn't one or doesn't fit. */
 static inline bool fc_str_to_int(const FcStr *s, i64 *out) {
     usize i = 0;

@@ -192,6 +192,11 @@ impl Gen<'_> {
     }
 
     pub(crate) fn place_push(&mut self, place: &Place, x: &HExpr) -> V {
+        if self.into == Some(writer::Writer::Accumulate(place.local)) && place.path.is_empty() {
+            // The string an `__into` version writes is its caller's buffer.
+            self.fmt_into(writer::OUT, x, None, true);
+            return V::plain("/* nothing */");
+        }
         let idx = self.place_indices(place);
         let v = self.expr(x);
         if self.place_ty(place) == Ty::Str {

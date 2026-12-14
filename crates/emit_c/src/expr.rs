@@ -28,15 +28,7 @@ impl Gen<'_> {
                 let b = self.tmp();
                 self.line(format!("FcBuf {b} = {{0}};"));
                 self.pend_buf(&b);
-                for p in pieces {
-                    match p {
-                        HPiece::Lit(s) => {
-                            let lit = c_str(s);
-                            self.line(format!("fc_buf_add(&{b}, {lit}, {});", s.len()));
-                        }
-                        HPiece::Hole(h, spec) => self.fmt_into(&b, h, spec.as_ref()),
-                    }
-                }
+                self.pieces_into(&b, pieces);
                 self.unpend_buf(&b);
                 self.materialize(&Ty::Str, format!("fc_buf_finish(&{b})"), true)
             }
@@ -280,8 +272,18 @@ impl Gen<'_> {
         }
     }
 
-    pub(crate) fn fmt_into(&mut self, buf: &str, h: &HExpr, spec: Option<&FmtSpec>) {
+    /// `h` formatted into `buf`. With `fuse`, a call to a function with an
+    /// `__into` version writes into `buf` itself (writer.rs); `buf` must
+    /// then be a buffer dropped if the statement leaves early.
+    pub(crate) fn fmt_into(&mut self, buf: &str, h: &HExpr, spec: Option<&FmtSpec>, fuse: bool) {
+        if fuse && spec.is_none() && self.write_call(buf, h) {
+            return;
+        }
         let v = self.expr(h);
+        if spec.is_none() && h.ty == Ty::Str {
+            self.line(format!("{{ FcStr *fc_s = {}; fc_buf_add(&{buf}, fc_s->ptr, fc_s->len); }}", v.c));
+            return;
+        }
         if spec.is_none() && h.ty == Ty::Int {
             self.line(format!("fc_buf_int(&{buf}, {});", v.c));
             return;
@@ -310,14 +312,14 @@ impl Gen<'_> {
         for p in &w.message {
             match p {
                 HPiece::Lit(s) => self.line(format!("fc_buf_add({b}, {}, {});", c_str(s), s.len())),
-                HPiece::Hole(h, spec) => self.fmt_into(&format!("(*{b})"), h, spec.as_ref()),
+                HPiece::Hole(h, spec) => self.fmt_into(&format!("(*{b})"), h, spec.as_ref(), false),
             }
         }
         self.line(format!("fastc_log_begin({}, {}, {}, {}, {b});", w.level, c_str(&w.event), c_str(&w.module), c_str(&w.at)));
         for (i, (key, v)) in w.fields.iter().enumerate() {
             let f = self.tmp();
             self.line(format!("FcBuf *{f} = fastc_log_text();"));
-            self.fmt_into(&format!("(*{f})"), v, None);
+            self.fmt_into(&format!("(*{f})"), v, None, false);
             let d = self.desc(&v.ty);
             self.line(format!("fastc_log_field({}, {}, {d}, {f});", i32::from(i == 0), c_str(key)));
         }
@@ -340,7 +342,7 @@ impl Gen<'_> {
                 if i > 0 {
                     self.line(format!("fc_buf_add(&{buf}, \" \", 1);"));
                 }
-                self.fmt_into(&buf, a, None);
+                self.fmt_into(&buf, a, None, true);
             }
             self.unpend_buf(&buf);
             self.line(format!("fc_buf_print(&{buf});"));

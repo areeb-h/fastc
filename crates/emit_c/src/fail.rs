@@ -25,7 +25,7 @@ impl Gen<'_> {
     /// Leaves the function with the error `err` (an owned value of one of
     /// `from`), converted to this function's error set. Releases
     /// everything first.
-    fn leave_with_error(&mut self, err: &str, from: &[Ty], start: bool) {
+    pub(crate) fn leave_with_error(&mut self, err: &str, from: &[Ty], start: bool) {
         let to = self.errs.clone().expect("checker: only a function that can fail passes errors on");
         let e = self.convert_err(err, from, &to);
         self.release_all_frames();

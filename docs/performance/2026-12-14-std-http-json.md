@@ -175,3 +175,25 @@ worse (4.6 ms vs 1.5 ms). See below.
 - **Linear owned blocks (ADR 0067, O6)** are a proposal only. No branch
   has an implementation (origin/main 312e950 is merged into this
   branch), so std.json doesn't depend on them.
+
+## Later still: single-buffer encoding and vector scans
+
+[ADR 0070](../adr/0070-strings-written-in-place.md) has the details. A
+function that returns an interpolation, or one string it only appends
+to, gets an `__into` version that writes into its caller's buffer, so
+`encode` of an order writes one buffer and no string per part.
+`bench/json/run.py --runs 5 --instructions`, same machine:
+
+| | encode ms | decode ms | encode instructions | decode instructions | encode allocations |
+|---|---:|---:|---:|---:|---:|
+| fastc, start of the day (1b90af0) | 44.1 | 178.4 | 59.5M | 96.8M | 428,575 |
+| fastc, now | 12.0 | 27.3 | 15.3M | 35.7M | 61,909 |
+| Go encoding/json | 18.7 | 67.4 | 19.2M | unavailable | |
+| Rust serde_json | 5.0 | 14.3 | 7.5M | 20.7M | |
+
+Instructions are counted with callgrind on 2,000 orders. On this
+workload fastc now encodes about 1.6× faster than Go and decodes about
+2.5× faster. It is still 2.4× behind serde_json to encode and 1.9× to
+decode. The milestones set for this work were encode under 3 ms, decode
+under 10 ms and RSS under 20 MiB. None is met yet: 12.0 ms, 27.3 ms and
+35.8 MiB.

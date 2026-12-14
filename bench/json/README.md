@@ -35,3 +35,8 @@ measured by `bench/resources.py`'s fork-and-`wait4` helper. Needs cargo
 (serde downloads on first build) and Go. Numbers from a shared cloud
 machine move by 10-30% between runs: compare the three programs within
 one run, not with other machines.
+
+`long_text.fc` is a fastc-only check of string scanning: 2,000 documents
+with 2.4 KB bodies, encoded and decoded 20 times. Build it once normally
+and once with `CC` set to a wrapper adding `-DFC_JSON_SCALAR`, which
+leaves the runtime's vector loops out, and time both (ADR 0070).

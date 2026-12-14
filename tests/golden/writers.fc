@@ -1,0 +1,57 @@
+# Strings written straight into the buffer that holds them (emit_c's
+# writer.rs): a function ending in an interpolation, or in a string it
+# only pushes onto, writes into its caller's buffer when called in a hole,
+# in `print` or pushed onto such a string. The text is the same as
+# building each string; a failure partway leaves nothing behind, and the
+# debug build's leak tracker checks that nothing leaks.
+type Bad(why: str)
+
+fn leaf(n: int) -> str fails Bad {
+    if n < 0 {
+        fail Bad(why: "{n} is negative")
+    }
+    "<{n}>"
+}
+
+fn branch(n: int) -> str fails Bad = "({leaf(n)?},{leaf(n - 1)?})"
+
+fn tree(n: int) -> str fails Bad = "[{branch(n)?}|{branch(n + 1)?}]"
+
+fn listed(ns: [int]) -> str fails Bad {
+    mut out = "{{"
+    for (i, n) in ns.enumerate() {
+        if i > 0 {
+            out.push(";")
+        }
+        out.push(tree(n)?)
+    }
+    out.push("}}")
+    out
+}
+
+fn plain(n: int) -> str = "plain {n}"
+
+fn forwards(n: int) -> str fails Bad = listed([n, n + 1])?
+
+fn padded(n: int) -> str = "[{plain(n):>12}]"
+
+fn twice(s: str) -> str {
+    mut out = ""
+    out.push(s)
+    out.push(s)
+    out
+}
+
+fn main() {
+    print(tree(1) catch e => e.why)
+    print(tree(0) catch e => e.why)
+    print(listed([1, 2, 3]) catch e => e.why)
+    print(listed([4, 0, 5]) catch e => e.why)
+    print(forwards(2) catch e => e.why)
+    print(forwards(-3) catch e => e.why)
+    print("{plain(7)} and {padded(8)} and {twice(plain(9))}")
+    kept = tree(2) catch "failed"
+    print(kept.byte_count(), kept)
+    print(plain(1), plain(2))
+    print("{listed([]) catch "none"}")
+}

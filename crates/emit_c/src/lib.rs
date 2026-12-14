@@ -38,6 +38,7 @@ mod stmt;
 mod string_match;
 mod text;
 mod vector;
+mod writer;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -230,8 +231,14 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
     g.proofs = proofs.clone();
     let mut protos = String::new();
     if partition.is_none() {
-        for f in prog.fns.iter().filter(|f| !f.is_generic()) {
+        // A part's `__into` version needs no prototype across units, so
+        // only whole programs write parts into their caller's buffer.
+        g.writers = writer::fused_calls(prog);
+        for (i, f) in prog.fns.iter().enumerate().filter(|(_, f)| !f.is_generic()) {
             let _ = writeln!(protos, "static __attribute__((unused)) {};", g.signature(f));
+            if g.writers.contains_key(&i) {
+                let _ = writeln!(protos, "static __attribute__((unused)) {};", g.signature_into(f));
+            }
         }
     }
     let mut definitions: Vec<_> = prog.fns.iter().enumerate()
@@ -246,9 +253,12 @@ fn emit_partition(prog: &HProgram, src_path: &str, options: EmitOptions,
             g.defined_functions.insert(*index);
         }
     }
-    for (_, f) in definitions {
+    for (index, f) in definitions {
         g.path = c_path(paths.get(&f.name).map_or(src_path, String::as_str));
         g.function(f);
+        if let Some(&w) = g.writers.get(&index) {
+            g.function_into(f, w);
+        }
     }
     let main = &prog.fns[prog.main];
     // An error that reaches the end of `main` is printed with its trace.
@@ -336,6 +346,10 @@ struct Gen<'a> {
     /// Per-emission summaries; never reused across different HIR programs.
     read_only_views: Vec<string_match::ViewDecision>,
     referenced_functions: std::collections::BTreeSet<usize>,
+    /// Functions with an `__into` version (writer.rs), and how each writes.
+    writers: HashMap<usize, writer::Writer>,
+    /// The `__into` version being emitted, if one is.
+    into: Option<writer::Writer>,
     defined_functions: std::collections::BTreeSet<usize>,
     path: String,
     statics: String,
@@ -401,6 +415,8 @@ impl<'a> Gen<'a> {
             log_floor: options.log_floor,
             read_only_views: views.to_vec(),
             referenced_functions: Default::default(),
+            writers: HashMap::new(),
+            into: None,
             defined_functions: Default::default(),
             prog,
             path: c_path(src_path),
