@@ -723,11 +723,26 @@ export fn expr(src: str, p: mut Parser) -> int fails Stop {
     k = kind(p)
     if k == KwReturn or k == KwFail or k == KwBreak or k == KwContinue {
         push(p, stmt(src, p)?)
+    } else if k == LBrace {
+        push(p, braced_handler(src, p)?)
     } else {
         push(p, expr_bp(src, p, 0)?)
     }
     p.depth -= 1
     node(p, Catch, ns(p, e), max(ne(p, e), prev_end(p)), 3, 0, 0, 0.to(u64))
+}
+
+# A handler starting with `{`: an empty map or a map literal is a value;
+# anything else is a block of statements, which a handler can't be, so its
+# own diagnostics give way to one that says so.
+fn braced_handler(src: str, p: mut Parser) -> int fails Stop {
+    (start, end, diags) = (cur_start(p), cur_end(p), p.diags.count())
+    e = expr_bp(src, p, 0) catch _ => -1
+    if e >= 0 {
+        return e
+    }
+    p.diags.truncate(diags)
+    error(p, start, end, "a `catch` handler is one expression, not a block", "give a value (`catch e => fallback`), leave with `return`, `continue`, `break` or `fail` (`catch e => return report(e)`), or move the statements into a function and call it")?
 }
 
 fn expr_bp(src: str, p: mut Parser, min_bp: int) -> int fails Stop {
@@ -1093,6 +1108,9 @@ fn primary(src: str, p: mut Parser) -> int fails Stop {
         return if_rest(src, p, start, cond)?
     }
     found = describe(src, p, p.pos)
+    if k == KwReturn or k == KwFail or k == KwBreak or k == KwContinue {
+        return error(p, start, cur_end(p), "expected a value, found {found}", "{found} is a statement, not a value: in a `match` arm write it as a block (`2 => {{ continue }}`), after `catch` write it directly (`x = f() catch _ => continue`), otherwise put it on its own line")?
+    }
     error(p, start, cur_end(p), "expected a value, found {found}", "")?
 }
 

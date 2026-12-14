@@ -198,6 +198,11 @@ impl Checker<'_> {
             }
             Handler::Value(e) => {
                 let h = self.expr(cx, e, Some(&ok));
+                if h.ty == Ty::Unit && has_block_arm(e) {
+                    self.block_arms_give_nothing(e.span);
+                    self.pop_scope(cx);
+                    return (HExprKind::Int(0), Ty::Error);
+                }
                 let h = self.fit(h, &ok, e.span, || "`catch` gives the value the expression would have".into());
                 Some(HHandler::Value(h))
             }
@@ -239,6 +244,21 @@ fn inner_opt(t: &Ty) -> Option<&Ty> {
     match t {
         Ty::Opt(i) => Some(i),
         _ => None,
+    }
+}
+
+/// A `match` with an arm written as a `{ … }` block, which may end without a value.
+pub(crate) fn has_block_arm(e: &Expr) -> bool {
+    matches!(&e.kind, ExprKind::Match { arms, .. } if arms.iter().any(|a| matches!(a.body, ast::ArmBody::Block(_))))
+}
+
+impl Checker<'_> {
+    pub(crate) fn block_arms_give_nothing(&mut self, span: Span) {
+        self.err(
+            span,
+            "this `match` gives no value, so it can't be the `catch` handler's value",
+            "a `{ … }` arm gives its last line: end each with the value it gives, or leave with `return`, `fail`, `break` or `continue`",
+        );
     }
 }
 
