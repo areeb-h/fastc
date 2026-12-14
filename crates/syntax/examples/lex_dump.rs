@@ -7,6 +7,7 @@
 //! source text without `_` (both lexers convert that same text). A string
 //! is followed by one indented line per piece, `L text` or `H offset text`.
 //! Each diagnostic is `D start end message`, then `  help text` if any.
+//! With `--bench N` it only lexes, N times, and prints the token count.
 //! Text escapes `\`, newline, tab, carriage return and NUL as `\\ \n \t \r \0`.
 
 use fastc_syntax::lexer::{lex, StrPiece, Tok};
@@ -30,6 +31,17 @@ fn esc(s: &str) -> String {
 fn main() {
     let mut src = String::new();
     std::io::stdin().read_to_string(&mut src).expect("source must be UTF-8");
+    // `--bench N`: lex N times and print the token count, for timing the
+    // lexer alone (scripts/self-host-lexer.sh --timing).
+    let args: Vec<String> = std::env::args().collect();
+    if let [_, flag, n] = args.as_slice() {
+        if flag == "--bench" {
+            let n: usize = n.parse().expect("--bench takes a count");
+            let total: usize = (0..n).map(|_| lex(std::hint::black_box(&src), 0).0.len()).sum();
+            println!("{total}");
+            return;
+        }
+    }
     let (toks, diags) = lex(&src, 0);
     let mut out = String::new();
     for t in &toks {

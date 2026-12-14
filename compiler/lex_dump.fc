@@ -1,25 +1,9 @@
-# Prints the tokens and diagnostics of the Fastc source on stdin in the
+# Prints the tokens and diagnostics of the Fastc source (a path, or stdin) in the
 # canonical form of crates/syntax/examples/lex_dump.rs (ADR 0070, SH1).
 # scripts/self-host-lexer.sh compares the two lexers with it.
 
-import syntax.lexer.{lex, Tok, Piece}
-
-extern "unistd.h" {
-    fn read(fd: c_int, buf: mut [byte]) -> ssize_t
-}
-
-fn read_stdin() -> str {
-    mut out: [byte] = []
-    mut buf: [byte] = [0].repeat(65536)
-    while true {
-        n = read(0.to(i32), buf)
-        if n <= 0 {
-            break
-        }
-        out.append(buf[..n.to(int)])
-    }
-    out.to_str() catch panic("source must be UTF-8")
-}
+import io.{read_source}
+import syntax.lexer.{lex, kind_name, K, Token, Lexed}
 
 # `\`, new line, tab, return and NUL written as `\\ \n \t \r \0`.
 fn esc(s: str) -> str {
@@ -48,32 +32,39 @@ fn esc(s: str) -> str {
     out
 }
 
-fn describe(tok: Tok) -> str {
-    match tok {
-        Int(value) => "Int {value}"
-        Float(text) => "Float {text}"
-        Str(pieces) => "Str{pieces.map(p => describe_piece(p)).reduce("", (acc, l) => "{acc}{l}")}"
-        Ident(name) => "Ident {name}"
-        Kw(name) => "Kw {name}"
-        Sym(name) => "Sym {name}"
-        Newline => "Newline"
-        Eof => "Eof"
+fn pieces(src: str, lexed: Lexed, t: Token) -> str {
+    mut out = "Str"
+    mut i = t.first
+    while i < t.first + t.count {
+        p = lexed.pieces[i]
+        if p.hole {
+            out.push("\n  H {p.start} {esc(src[p.start..p.end])}")
+        } else {
+            out.push("\n  L {esc(p.text)}")
+        }
+        i += 1
     }
+    out
 }
 
-fn describe_piece(p: Piece) -> str {
-    match p {
-        Lit(text) => "\n  L {esc(text)}"
-        Hole(src, offset) => "\n  H {offset} {esc(src)}"
+# One token's line, without its span: `Ident x`, `Sym LParen`, a string's
+# pieces on the lines after it.
+fn describe(src: str, lexed: Lexed, t: Token) -> str {
+    match t.kind {
+        Int => "Int {t.value}"
+        Float => "Float {src[t.start..t.end].replace("_", "")}"
+        Ident => "Ident {src[t.start..t.end]}"
+        Str => pieces(src, lexed, t)
+        _ => kind_name(t.kind)
     }
 }
 
 fn main() {
-    src = read_stdin()
+    src = read_source()
     lexed = lex(src)
     mut out = ""
     for t in lexed.tokens {
-        out.push("{t.start} {t.end} {describe(t.tok)}\n")
+        out.push("{t.start} {t.end} {describe(src, lexed, t)}\n")
     }
     for d in lexed.diags {
         out.push("D {d.start} {d.end} {esc(d.message)}\n")

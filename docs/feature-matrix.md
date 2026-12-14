@@ -39,6 +39,7 @@ Initial inventory from README, principles, recent measurements and observed test
 | `without(…)`, `Encode` and `Decode` constraints given up outward, `Secret` declared with them and its compiler rules removed (experimental, ADR 0062 slice 2) | O | without.fc; err_without; err_auth |
 | `writable:` refused with 403, `decode` with `viewer:`, `no-store` and `Vary` on guarded answers, `serve` refusing cookie-guarded unsafe routes outside `same_origin()` (experimental, ADR 0061 slice 4) | O | writable.fc; err_writable; std_http.rs |
 | RC/COW and ownership transfer | D/R | aliasing, nested mutation, leaks, failure cleanup |
+| `mut` parameters: `name: mut T`, the caller's `mut` variable changed in place, exclusive per call, refused for non-variables, captures, function values, older region variables and blocks (experimental, ADR 0072) | O | mut_params.fc; err_mut_params; err_mut_param_region; err_mut_param_syntax; err_mut_param_block |
 | Regions: `region name { … }` freeing every value made in it when it ends, escapes refused when compiling, `.copy()` (experimental, ADR 0067 O5) | O | region.fc; err_region; regions.rs; runtime test_regions |
 | Owned blocks: `std.memory`'s `Block[T]`, `alloc`, `free`, `to_array`, each block used up exactly once on every path (experimental, ADR 0067 O6) | O | blocks.fc; blocks; block_bounds; err_block_linear; err_block_types; err_block_field; blocks.rs; runtime test_blocks |
 | Scalar print specialization | O | integer extremes, evaluation once, output/failure ordering |
@@ -55,6 +56,7 @@ Initial inventory from README, principles, recent measurements and observed test
 | Packages: `new`, `add`, `sync`, `verify` (experimental, ADR 0051) | O | packages.rs |
 | std.sqlite (experimental, ADR 0045) | O | std_sqlite.fc, std_sqlite_cache.fc |
 | std.net (experimental, ADR 0044) | O | std_net.rs |
+| std.fs and std.process (experimental, ADR 0073) | O | std_files.rs; `line-count` in embedded_examples.rs |
 | std.http's server and workers (experimental, ADRs 0046, 0048) | O | std_http.rs, std_http_workers.rs |
 | CLI, formatter, JSON diagnostics | D | token preservation, diagnostics, invocation |
 | Native runtime and sanitizer modes | D | GCC/Clang, ASan/UBSan, tracker |

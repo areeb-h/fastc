@@ -287,7 +287,7 @@ mod tests {
         HFn { site: None,
             name: "work".into(), instance: 0, params: vec![], ret: Ty::Unit,
             errs: None, locals: vec![Local { name: "value".into(), ty: Ty::Int,
-                kind: LocalKind::Var, mutable: false, borrow: None, site: None }],
+                kind: LocalKind::Var, mutable: false, borrow: None, by_ref: false, site: None }],
             body: HBlock { end_line: 4, stmts: vec![
                 HStmt { line: 1, kind: HStmtKind::Let { local: 0, value: HExpr { kind: HExprKind::Int(42), ty: Ty::Int } } },
                 HStmt { line: 2, kind: HStmtKind::Expr(HExpr { kind: HExprKind::Call(1, vec![HExpr { kind: HExprKind::Int(20), ty: Ty::Int }]), ty: Ty::Unit }) },

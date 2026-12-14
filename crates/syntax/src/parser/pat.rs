@@ -28,10 +28,20 @@ impl Parser {
                         let _: PResult<()> = self.error(span, "`match` arms are separated by new lines, not commas", "put each arm on its own line");
                     }
                 }
-                t => {
-                    let found = Self::describe(t);
+                                t => {
                     let span = self.span();
-                    return self.error(span, format!("expected a new line after the arm, found {found}"), "put each arm on its own line");
+                    let assign = matches!(t, Tok::Sym(Sym::Eq | Sym::PlusEq | Sym::MinusEq | Sym::StarEq | Sym::SlashEq
+                        | Sym::AmpEq | Sym::BarEq | Sym::CaretEq | Sym::ShlEq | Sym::ShrEq));
+                    let _: PResult<()> = if assign {
+                        let arm = arms.last().map_or(span, |a: &Arm| a.span);
+                        self.error(arm.to(span), "an arm's value is an expression, so it can't assign",
+                            "make the arm a block: `pattern => { name = value }`")
+                    } else {
+                        let found = Self::describe(t);
+                        self.error(span, format!("expected a new line after the arm, found {found}"), "put each arm on its own line")
+                    };
+                    // Go on at the next arm, so later arms aren't misread.
+                    self.skip_rest_of_arm();
                 }
             }
         }
@@ -40,6 +50,23 @@ impl Parser {
             return self.error(start.to(end), "this `match` has no arms", "add one per case: `pattern => value`");
         }
         Ok(Expr { kind: ExprKind::Match { scrut: Box::new(scrut), arms }, span: start.to(end) })
+    }
+
+        /// Skips to the new line ending this arm, or to the `}` ending the
+    /// `match`, passing over nested brackets.
+    fn skip_rest_of_arm(&mut self) {
+        let mut depth = 0usize;
+        loop {
+            match self.peek() {
+                Tok::Eof => return,
+                Tok::Newline if depth == 0 => return,
+                Tok::Sym(Sym::RBrace) if depth == 0 => return,
+                Tok::Sym(Sym::LParen | Sym::LBracket | Sym::LBrace) => depth += 1,
+                Tok::Sym(Sym::RParen | Sym::RBracket | Sym::RBrace) => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            self.bump();
+        }
     }
 
     fn arm(&mut self) -> PResult<Arm> {
@@ -196,5 +223,26 @@ impl Parser {
                 self.error(span, format!("expected a whole number in the pattern, found {found}"), "")
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::parser::parse_module;
+
+    fn errors(src: &str) -> Vec<String> {
+        parse_module(src).2.into_iter().map(|d| d.message).collect()
+    }
+
+    #[test]
+    fn an_assigning_arm_is_named_and_the_next_arms_still_parse() {
+        let errors = errors("fn f(t: int) {\n    mut b = false\n    match t {\n        1 => b = true\n        2 => {}\n        _ => b += 1\n    }\n}\n");
+        assert_eq!(errors, ["an arm's value is an expression, so it can't assign"; 2]);
+    }
+
+    #[test]
+    fn typed_names_unpacked_from_a_tuple_are_refused_with_the_fix() {
+        let errors = errors("fn main() {\n    (a, b): (int, str) = (1, \"a\")\n}\n");
+        assert_eq!(errors, ["names unpacked from a tuple can't be given types"]);
     }
 }

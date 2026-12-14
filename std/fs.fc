@@ -1,0 +1,77 @@
+# std.fs (ADR 0073): whole files read and written. Experimental until the
+# first release (ADR 0043).
+
+extern "unistd.h" {
+    type File = c_int drop close
+    fn fastc_fs_open_read(path: cstr) -> File?
+    fn fastc_fs_open_write(path: cstr) -> File?
+    fn fastc_fs_size(fd: File) -> i64
+    fn fastc_fs_read(fd: File, buf: mut [byte]) -> ssize_t
+    fn fastc_fs_write(fd: File, data: [byte]) -> ssize_t
+    fn fastc_fs_reason() -> c_int
+    fn fastc_fs_error() -> c_int
+}
+
+export type FsError =
+    NotFound(path: str) | Denied(path: str) | IsDirectory(path: str)
+    | NotUtf8(path: str) | Other(path: str, code: int)
+
+# The error for the shim's last failed call.
+fn error(path: str) -> FsError {
+    reason = fastc_fs_reason()
+    if reason == 1 {
+        return NotFound(path: path)
+    }
+    if reason == 2 {
+        return Denied(path: path)
+    }
+    if reason == 3 {
+        return IsDirectory(path: path)
+    }
+    Other(path: path, code: fastc_fs_error().to(int))
+}
+
+# The file's bytes. A regular file is read in one call into storage of
+# its size; anything else (a pipe, "/dev/stdin") is read to its end.
+export fn read(path: str) -> [byte] fails FsError {
+    f = fastc_fs_open_read(path) catch fail error(path)
+    size = fastc_fs_size(f)
+    if size < 0 {
+        fail error(path)
+    }
+    mut chunk = 65536
+    if size > 0 {
+        chunk = size.to(int) + 1
+    }
+    mut out: [byte] = []
+    mut buf: [byte] = [0].repeat(chunk)
+    while true {
+        got = fastc_fs_read(f, buf)
+        if got < 0 {
+            fail error(path)
+        }
+        if got == 0 {
+            break
+        }
+        out.append(buf[..got.to(int)])
+    }
+    out
+}
+
+# The file's text; NotUtf8 when it isn't UTF-8.
+export fn read_text(path: str) -> str fails FsError {
+    read(path)?.to_str() catch fail NotUtf8(path: path)
+}
+
+# Replaces the file's contents with `data`, creating the file if needed.
+export fn write(path: str, data: [byte]) fails FsError {
+    f = fastc_fs_open_write(path) catch fail error(path)
+    if fastc_fs_write(f, data) < 0 {
+        fail error(path)
+    }
+}
+
+# Replaces the file's contents with `text`, creating the file if needed.
+export fn write_text(path: str, text: str) fails FsError {
+    write(path, text.bytes())?
+}

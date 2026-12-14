@@ -381,6 +381,11 @@ impl<'a> Flow<'a> {
             };
             self.value(a, d);
         }
+        // A `mut` argument is changed by the call (ADR 0072).
+        let changed: Vec<LocalId> = crate::hir::mut_args(self.prog, g, args).map(|(_, id)| id).collect();
+        for id in changed {
+            self.mutated[id].get_or_insert(self.line);
+        }
     }
 }
 

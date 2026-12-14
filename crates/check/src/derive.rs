@@ -465,7 +465,7 @@ impl Writer<'_> {
     }
 
     fn local(&mut self, name: &str, ty: &Ty) -> LocalId {
-        self.locals.push(Local { name: format!("json_{name}"), ty: ty.clone(), kind: LocalKind::Var, mutable: false, borrow: None, site: None });
+        self.locals.push(Local { name: format!("json_{name}"), ty: ty.clone(), kind: LocalKind::Var, mutable: false, borrow: None, by_ref: false, site: None });
         self.locals.len() - 1
     }
 

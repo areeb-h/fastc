@@ -17,3 +17,8 @@ Run `bash research/selfhost-abi/file_io_test.sh` for the native gate.
 Language integration must translate status codes into typed failures, keep
 buffer ownership inside the runtime, and preserve explicit I/O at call sites.
 This is not yet a callable Fastc standard library.
+
+Since 2026-12-14, Fastc programs read and write whole files through
+`std.fs` ([ADR 0073](../../docs/adr/0073-std-fs-process.md)), a separate,
+simpler shim with typed failures. This research ABI (bounded payloads,
+replace-not-follow writes) is not what std.fs uses.

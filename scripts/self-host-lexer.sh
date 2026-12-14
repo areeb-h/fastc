@@ -22,6 +22,8 @@ cargo build --quiet --release -p fastc_syntax --example lex_dump
 rust_lexer=target/release/examples/lex_dump
 fastc_lexer=$out/lex_dump_fc
 target/release/fastc build compiler/lex_dump.fc -o "$fastc_lexer"
+fastc_bench=$out/lex_bench_fc
+target/release/fastc build compiler/lex_bench.fc -o "$fastc_bench"
 
 mapfile -d '' files < <(find . -name '*.fc' -not -path './target/*' -not -path './.git/*' -print0 | sort -z)
 compared=0
@@ -58,7 +60,7 @@ if (( timing )); then
     best() {
         local b=999999 i s e ms
         for i in 1 2 3 4 5; do
-            s=$(date +%s%N); "$1" < "$corpus" > /dev/null; e=$(date +%s%N)
+            s=$(date +%s%N); "$@" < "$corpus" > /dev/null; e=$(date +%s%N)
             ms=$(( (e - s) / 1000000 ))
             (( ms < b )) && b=$ms
         done
@@ -66,6 +68,9 @@ if (( timing )); then
     }
     printf 'timing: %s bytes, best of 5 (lex and dump, process included): rust %s ms, fastc %s ms\n' \
         "$bytes" "$(best "$rust_lexer")" "$(best "$fastc_lexer")"
+    # Lexing alone, 20 passes in one process: no dump, no output.
+    printf 'timing: lex only, 20 passes, best of 5: rust %s ms, fastc %s ms\n' \
+        "$(best "$rust_lexer" --bench 20)" "$(best "$fastc_bench")"
 fi
 
 if (( failed )); then

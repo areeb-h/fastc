@@ -1,7 +1,9 @@
 # ADR 0070: Self-hosting, gated slice by slice (SH0–SH10); SH1, the lexer
 
 - **Status:** Proposed 2026-12-14. SH0's lexer harness and SH1 implemented
-  (research: nothing in the shipped compiler calls the Fastc code).
+  (research: nothing in the shipped compiler calls the Fastc code). SH1
+  rewritten the same day on [ADR 0072](0072-mut-parameters.md)'s `mut`
+  parameters; SH2's design proposed in [ADR 0071](0071-self-hosted-parser.md).
 - **Date:** 2026-12-14
 - **Builds on:** [performance-gated self-hosting](../research/performance-gated-selfhosting.md)
   (the owner's direction), the [self-hosting closure register](../research/selfhosting-closure.md),
@@ -36,8 +38,8 @@ compiler calls the Fastc code until SH8.
 | Slice | Component | Rust today | State |
 |---|---|---|---|
 | SH0 | Differential harness, one per slice: canonical dumps of both sides, a corpus, a gate stage | — | lexer harness implemented (this ADR) |
-| SH1 | Lexer | `crates/syntax/src/lexer.rs` | implemented, parity on 343 files |
-| SH2 | Parser and syntax tree | `crates/syntax/src/parser*`, `ast.rs` | not started; see section 4 |
+| SH1 | Lexer | `crates/syntax/src/lexer.rs` | implemented, parity on 350 files; lexing faster than Rust (section 3) |
+| SH2 | Parser and syntax tree | `crates/syntax/src/parser*`, `ast.rs` | design proposed, [ADR 0071](0071-self-hosted-parser.md) |
 | SH3 | Formatter, diagnostics rendering, module loading | `crates/syntax` | not started |
 | SH4 | Type checking | `crates/check` | not started |
 | SH5 | Ownership and effect analysis | `crates/check/src/ownership`, `effects.rs`, `linear.rs` | not started |
@@ -68,28 +70,39 @@ replacing C are separate problems; only the first is in scope.
 
 ### 3. SH1: the lexer
 
-`compiler/syntax/lexer.fc` (about 500 lines) ports `lexer.rs`:
+`compiler/syntax/lexer.fc` (about 650 lines) ports `lexer.rs`:
 newlines that end statements except inside `(` and `[` and before a
 `.` or `|` line, string interpolation holes with nested strings, raw
 strings, `0x` and `0b` literals with u64 overflow checks, tuple
 indexes (`p.0.1`), the refused spellings (`&&`, `===`, `;`, `++`, a
 spaced `??`) lexed as their fixes, the 262,144-token budget and the
-128-diagnostic cap. Keywords and symbols are carried as their names
-(`Kw("fn")`, `Sym("LParen")`), the names the Rust enums print.
+128-diagnostic cap.
+
+The second version (2026-12-14) is written for speed. A token is
+six scalars, `Token(kind: K, start, end, value, first, count)`, with
+`K` a sum type without payloads (a 32-bit tag in C); identifiers and
+floats are source spans, not strings; string literals keep their
+pieces in one shared array (`first`, `count`). Keywords are found by
+length and first bytes, symbols by a `match` on the byte. The scanner
+state is one `lx: mut Lx` parameter ([ADR 0072](0072-mut-parameters.md)),
+so no scanner returns a record. `kind_name` gives the names the Rust
+enums print (`Kw fn`, `Sym LParen`) for the dump only.
 
 - `crates/syntax/examples/lex_dump.rs` prints the Rust lexer's tokens
   and diagnostics in a canonical text form; `compiler/lex_dump.fc`
-  prints the Fastc lexer's in the same form. Neither is a public
+  prints the Fastc lexer's in the same form, and `compiler/lex_bench.fc`
+  lexes 20 times for timing, beside `lex_dump --bench 20`. None is a public
   command. A float is compared by its source text without `_`: both
   sides convert that same text, and the conversion is not compared.
 - `scripts/self-host-lexer.sh` builds both, compares them on every
-  `.fc` file in the repository (343 on 2026-12-14, including the 15
+  `.fc` file in the repository (350 on 2026-12-14, including the 15
   edge cases in `tests/self-host/lexer/`), and with `--timing` times
-  both. It is the gate's "Self-hosted lexer" stage.
-- The Fastc program reads its source from stdin through an `extern`
-  declaration of `read` (ADR 0042), because Fastc has no file or
-  argument API yet (section 4). This is the repository's 34th extern
-  block.
+  both, with and without the dump. It is the gate's "Self-hosted lexer"
+  stage.
+- The Fastc drivers read their source through `compiler/io.fc`: first
+  from stdin through an `extern` declaration of `read` (ADR 0042), since
+  2026-12-14 with std.fs from the path given as the first argument, or
+  `"/dev/stdin"` (ADR 0073, closing section 4's items 1 and 2).
 
 **Found and fixed: a compiler crash.** An unknown escape followed by a
 non-ASCII character, `print("\é")`, left the Rust lexer inside the
@@ -108,18 +121,28 @@ recorded here so the parser slice doesn't take it as intended.
 **Evidence (2026-12-14, this container: 4 cores, Linux 6.18, GCC 13.3,
 rustc 1.97; informal):**
 
-- Parity: 343 of 343 files give identical dumps.
+- Parity: 343 of 343 files gave identical dumps for the first version;
+  350 of 350 for the second.
 - The harness fails when it should: requiring no digit after `.` in a
   float made the comparison fail on files with ranges (`0..5`), where
   the Fastc side gave `Float 0.` and `Dot`. The change was reverted.
 - Time, lex plus dump, process start included, best of 5 on the
   repository's sources concatenated (361,551 bytes, about 95,000
-  tokens), two runs: Rust 22 and 30 ms, Fastc 38 and 35 ms. **Rust is
-  faster**, by a factor of roughly 1.2 to 1.7 on this noisy machine. The
-  Fastc lexer stays research and replaces nothing. The run was not
-  profiled. Likely costs to check first: keywords and symbols compared
-  as strings, the symbol table walked in order for every symbol, and
-  each scanner returning a fresh record.
+  tokens), two runs, first version: Rust 22 and 30 ms, Fastc 38 and
+  35 ms. Rust was faster. Lexing alone, 20 passes in one process, first
+  version: Rust 118–157 ms, Fastc 432–486 ms. Callgrind put about 30% of
+  the Fastc time in `malloc`, `free` and new arrays (a record and
+  strings for every token), and 3% in comparing kinds as strings.
+- Second version, 2026-12-14, the same corpus grown to 370,343 bytes:
+  lexing alone, 20 passes, best of 5: **Rust 128 ms, Fastc 88 ms**;
+  six alternating runs, Rust 163–179 ms and Fastc 68–115 ms. With the
+  dump and process start: Rust 25 ms, Fastc 29 ms (printing dominates).
+  The Fastc lexer is faster by its design, not its code generation: the
+  Rust lexer gives each identifier and keyword an owned `String`, the
+  Fastc one a span. The same design in Rust would likely be as fast or
+  faster; the comparison is with the lexer the compiler ships.
+  Informal, on a noisy machine; nothing is replaced on it (section 2
+  needs a controlled machine).
 
 ### 4. What SH1 showed about writing a compiler in Fastc
 
@@ -132,31 +155,41 @@ Gaps, with the workaround used. Each is input for its own ADR, not
 decided here:
 
 1. **No program arguments.** `main` takes none, so a compiler can't be
-   given a path. The lexer reads stdin instead.
-2. **No file API.** Reading goes through an `extern` `read`; writing
-   would too. `research/selfhost-abi` has a bounded file-read ABI in C
-   that no Fastc program can call yet.
+   given a path. The lexer read stdin instead. **Closed by
+   [ADR 0073](0073-std-fs-process.md)**: `std.process.args()`.
+2. **No file API.** Reading went through an `extern` `read`; writing
+   would have too. `research/selfhost-abi` has a bounded file-read ABI
+   in C that no Fastc program could call. **Closed by ADR 0073**:
+   `std.fs`'s `read`, `read_text`, `write` and `write_text`.
 3. **Parameters are immutable, and there are no module-level
    constants.** A scanner can't advance a shared position, so each one
-   returns a record (`Scanned(end, tok, diags)`) and the loop applies
-   it. The symbol table is built once in `lex` and passed down. A
-   recursive-descent parser has much more state to thread; SH2 must
-   choose between returning a parser state from every function and
-   having the language add something.
+   returned a record (`Scanned(end, tok, diags)`) and the loop applied
+   it. Threading a parser state that way is quadratic: a parameter is
+   borrowed and O3 never moves one, so the callee's copy shares the
+   caller's arrays and the next `push` copies them (40,000 tokens took
+   27 s). **Closed by [ADR 0072](0072-mut-parameters.md)** (`name: mut T`,
+   experimental): the same run takes 6 ms. Module constants stay open;
+   the lexer replaced its symbol table with a `match`.
 4. **A type can't hold itself.** `Add(l: Expr, r: Expr)` is refused
    ("hold it in an array instead"). Syntax trees need `[Expr]` children
    or indexes into an arena (`research/selfhost-core/arena.fc` explores
-   the second). This is the first design decision for SH2.
-5. **Small diagnostics.** A `match` arm of `{}` is reported as "a
-   lambda's body is one expression", which doesn't say what to write
-   instead. A typed tuple destructuring, `(a, b): (str, Tok?) = …`, is
-   refused with "expected a new line".
+   the second). [ADR 0071](0071-self-hosted-parser.md) proposes the
+   arena: a flat node array with child ranges.
+5. **Small diagnostics.** An assignment as a `match` arm
+   (`Nl => newline = true`) was reported as "expected a new line after
+   the arm", and the recovery then misread the next arm, `Skip => {}`,
+   as a lambda ("a lambda's body is one expression"). A typed tuple
+   destructuring, `(a, b): (str, Tok?) = …`, was refused with "expected
+   a new line". **Fixed 2026-12-14:** "an arm's value is an expression,
+   so it can't assign" with the block to write, one error per such arm
+   and the next arms parsed as arms; "names unpacked from a tuple can't
+   be given types". Tests: `err_match_arm_assign`, `err_tuple_typed`
+   and two parser unit tests.
 
 ### 5. Not decided here
 
-- SH2's tree representation and state threading (section 4, items 3
-  and 4).
-- Arguments and file APIs (items 1 and 2).
+- SH2's tree (section 4, item 4), proposed in ADR 0071.
+
 - Whether a self-hosted component ever replaces its Rust counterpart.
   That needs section 2's evidence, and performance competitive with
   Rust, measured on a controlled machine.

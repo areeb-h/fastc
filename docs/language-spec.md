@@ -3,7 +3,7 @@
 Status: provisional inventory, not a new semantic authority. Accepted ADRs govern conflicts; resolve discrepancies explicitly before changing implementation or tests. See principles.md and feature-matrix.md. The design.md document is a historical proposal, not proof of implementation.
 
 ## Core
-Bindings are immutable by default; mut permits mutation. Unused bindings are rejected unless prefixed with _. Functions have block or expression bodies. Conditions require bool. Control flow includes if/else, conditional expressions, while, range and collection for loops, break and continue. Operators and/or/not are used instead of symbolic logical operators.
+Bindings are immutable by default; mut permits mutation. Parameters are immutable, except that experimentally (ADR 0072) `name: mut T` makes a parameter the caller's `mut` variable, changed in place and seen by the caller after the call; the argument is a `mut` variable given to no other argument of the call. Unused bindings are rejected unless prefixed with _. Functions have block or expression bodies. Conditions require bool. Control flow includes if/else, conditional expressions, while, range and collection for loops, break and continue. Operators and/or/not are used instead of symbolic logical operators.
 
 ## Values and arithmetic
 Documented types include int (64-bit), float, bool, str, arrays, tuples, records, sum types, optionals and maps. Fixed-width integers include i8, i16, i32, byte, u16, u32 and u64. Integer arithmetic checks overflow; explicit wrap conversions truncate bits. / returns float; // and % use Euclidean semantics. Shift amounts outside the width fail. Exact float exceptional-value and rounding contracts require ADR/API audit; do not infer them from C.

@@ -1,0 +1,33 @@
+# Files and arguments (ADR 0073; experimental): counts the lines of each
+# file named on the command line, `line_count a.txt b.txt`. A file that
+# can't be read is reported by its typed error and counted as 0.
+import std.fs.{FsError}
+import std.fs
+import std.process
+
+fn report(e: FsError) -> int {
+    reason = match e {
+        NotFound(path) => "{path}: not found"
+        Denied(path) => "{path}: permission denied"
+        IsDirectory(path) => "{path}: a directory"
+        NotUtf8(path) => "{path}: not UTF-8"
+        Other(path, code) => "{path}: error {code}"
+    }
+    print(reason)
+    0
+}
+
+fn lines(path: str) -> int fails FsError {
+    text = fs.read_text(path)?
+    text.split("\n").filter(l => l != "").count()
+}
+
+fn main() {
+    paths = process.args() catch []
+    mut total = 0
+    for path in paths {
+        n = lines(path) catch e => report(e)
+        total += n
+    }
+    print("{total} lines in {paths.count()} files")
+}

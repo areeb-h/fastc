@@ -1,0 +1,2 @@
+names unpacked from a tuple can't be given types
+each name takes its type from the value

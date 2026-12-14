@@ -150,7 +150,13 @@ impl Gen<'_> {
                     }
                 }
                 let name = fn_name(&self.prog.fns[*idx]);
-                let vals: Vec<V> = args.iter().map(|a| self.expr(a)).collect();
+                // A `mut` argument is passed by address: the callee changes
+                // the caller's variable in place (ADR 0072).
+                let by_ref: Vec<usize> = fastc_check::hir::mut_args(self.prog, *idx, args).map(|(i, _)| i).collect();
+                let vals: Vec<V> = args.iter().enumerate().map(|(i, a)| match (&a.kind, by_ref.contains(&i)) {
+                    (HExprKind::Local(id), true) => V::plain(format!("&{}", self.names[*id])),
+                    _ => self.expr(a),
+                }).collect();
                 let call = format!("{name}({})", vals.iter().map(|v| v.c.as_str()).collect::<Vec<_>>().join(", "));
                 if e.ty == Ty::Unit {
                     self.line(format!("{call};"));

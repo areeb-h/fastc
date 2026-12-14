@@ -163,6 +163,9 @@ impl Scan<'_> {
                 HExprKind::Catch { bind: Some(id), .. } if *id == b => found.push(Keep::Written(line)),
                 HExprKind::ExternCall(..) => found.push(Keep::CallsC(line)),
                 HExprKind::CallFn(..) | HExprKind::CallParam(..) => found.push(Keep::MayInvalidate("a function value".into(), line)),
+                HExprKind::Call(g, args) if crate::hir::mut_args(self.prog, *g, args).any(|(_, id)| id == b) => {
+                    found.push(Keep::Written(line));
+                }
                 HExprKind::Call(g, _) if self.invalidates.get(*g).copied().unwrap_or(true) => {
                     found.push(Keep::MayInvalidate(super::dump::function_name(&self.prog.fns[*g]), line));
                 }

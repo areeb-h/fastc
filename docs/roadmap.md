@@ -162,9 +162,14 @@ open; historical priorities below are not the immediate execution order.
 [ADR 0070](adr/0070-self-hosting.md) (proposed 2026-12-14) ports the compiler to
 Fastc one component at a time under `compiler/`, each slice accepted on exact
 parity with the Rust component, a gate stage and recorded timings; Rust stays
-wherever it is faster. SH1, the lexer, is at parity on 343 files and slower than
-Rust; it replaces nothing. SH2 (the parser) needs a tree representation first:
-types can't hold themselves, and parameters are immutable.
+wherever it is faster. SH1, the lexer, is at parity on 350 files and, rewritten on
+[ADR 0072](adr/0072-mut-parameters.md)'s `mut` parameters (experimental),
+lexes faster than the Rust lexer (88 against 128 ms for 20 passes,
+informal); it replaces nothing. Its drivers read files named on the command line
+through `std.fs` and `std.process` ([ADR 0073](adr/0073-std-fs-process.md),
+experimental), which closed the argument and file gaps it found. SH2, the parser, is designed in
+[ADR 0071](adr/0071-self-hosted-parser.md) (proposed): a flat node arena,
+the parser state one `mut` parameter.
 
 ## Where we were (2026-12-09)
 

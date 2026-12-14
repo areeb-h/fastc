@@ -423,7 +423,7 @@ fn removable(r: Removable) -> &'static str {
 fn param_lines(f: &HFn, ff: &FnFacts) -> Vec<(String, String)> {
     f.params.iter().zip(&ff.params).filter(|(p, _)| f.locals[**p].ty.needs_drop()).map(|(&p, s)| {
         let e = ff.bindings.iter().find(|b| b.local == p).map_or(&[][..], |b| &b.escapes);
-        let borrow = if f.locals[p].borrow.is_some() { " (borrow)" } else { "" };
+        let borrow = if f.locals[p].borrow.is_some() { " (borrow)" } else if f.locals[p].by_ref { " (mut)" } else { "" };
         (f.locals[p].name.clone(), format!("{}{borrow}", dump::param(s, e)))
     }).collect()
 }
@@ -490,8 +490,8 @@ fn json(path: &str, prog: &HProgram, reports: &[FnReport<'_>]) -> String {
             Analysis::Pessimistic(why) => format!("{{\"pessimistic\":{}}}", quote(why)),
         };
         let params: Vec<String> = f.params.iter().zip(&r.facts.params).filter(|(p, _)| f.locals[**p].ty.needs_drop())
-            .map(|(&p, s)| format!("{{\"name\":{},\"mode\":\"{}\",\"mutated\":{},\"invalidated\":{},\"borrow\":{}}}",
-                quote(&f.locals[p].name), if s.kept { "kept" } else { "read" }, s.mutated, s.invalidated, f.locals[p].borrow.is_some())).collect();
+            .map(|(&p, s)| format!("{{\"name\":{},\"mode\":\"{}\",\"mutated\":{},\"invalidated\":{},\"borrow\":{},\"mut\":{}}}",
+                quote(&f.locals[p].name), if s.kept { "kept" } else { "read" }, s.mutated, s.invalidated, f.locals[p].borrow.is_some(), f.locals[p].by_ref)).collect();
         let ops: Vec<String> = r.entries.iter().map(|e| {
             let subject = e.subject.as_deref().map_or("null".to_string(), quote);
             let slice = e.removable.map_or("null".to_string(), |s| format!("\"{}\"", removable(s)));

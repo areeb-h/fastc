@@ -299,6 +299,9 @@ pub struct Local {
     /// A parameter written `name: borrow T` (ADR 0067 O2b): where, so the
     /// check can name it.
     pub borrow: Option<FnSite>,
+    /// A parameter written `name: mut T` (ADR 0072): it is the caller's
+    /// variable, read and changed in place.
+    pub by_ref: bool,
     /// Where a block binding is declared (ADR 0067 O6), so the linear check
     /// can name it. None for every other binding.
     pub site: Option<FnSite>,
@@ -469,6 +472,21 @@ pub struct HFn {
     /// (ADR 0067 O6's linear check). Kept only for a function that uses
     /// blocks, so other programs' HIR doesn't depend on source positions.
     pub site: Option<FnSite>,
+}
+
+/// The locals a call to `g` passes to its `mut` parameters (ADR 0072),
+/// by argument position: the callee reads and changes them in place, so
+/// the call is a write to each, and none is moved there.
+pub fn mut_args<'a>(prog: &'a HProgram, g: usize, args: &'a [HExpr]) -> impl Iterator<Item = (usize, LocalId)> + 'a {
+    let f = prog.fns.get(g);
+    args.iter().enumerate().filter_map(move |(i, a)| {
+        let f = f?;
+        let p = *f.params.get(i)?;
+        match (&a.kind, f.locals[p].by_ref) {
+            (HExprKind::Local(id), true) => Some((i, *id)),
+            _ => None,
+        }
+    })
 }
 
 impl HFn {

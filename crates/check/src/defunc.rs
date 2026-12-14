@@ -242,8 +242,8 @@ fn dispatch(name: &str, t: &FnType) -> HFn {
         Ty::Fail(ok, errs) => (ok, Some(errs.clone())),
         _ => (r, None),
     };
-    let mut locals = vec![Local { name: "f".into(), ty: t.ty.clone(), kind: LocalKind::Param, mutable: false, borrow: None, site: None }];
-    locals.extend(ps.iter().map(|p| Local { name: "arg".into(), ty: p.clone(), kind: LocalKind::Param, mutable: false, borrow: None, site: None }));
+    let mut locals = vec![Local { name: "f".into(), ty: t.ty.clone(), kind: LocalKind::Param, mutable: false, borrow: None, by_ref: false, site: None }];
+    locals.extend(ps.iter().map(|p| Local { name: "arg".into(), ty: p.clone(), kind: LocalKind::Param, mutable: false, borrow: None, by_ref: false, site: None }));
     let params: Vec<LocalId> = (0..locals.len()).collect();
     let mut arms = Vec::new();
     for (tag, (b, _)) in t.variants.iter().enumerate() {

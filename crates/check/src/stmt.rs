@@ -28,7 +28,7 @@ impl Checker<'_> {
                     let ty = l.ty.clone();
                     if !l.mutable {
                         let help = match l.kind {
-                            LocalKind::Param => format!("parameters can't be changed; copy it first: `mut {name}2 = {name}`"),
+                            LocalKind::Param => param_help(name, &ty),
                             LocalKind::LoopVar => "loop variables can't be changed; use a new name".to_string(),
                             LocalKind::Pattern | LocalKind::Caught => format!("names from a pattern can't be changed; copy it first: `mut {name}2 = {name}`"),
                             LocalKind::Var => format!("to change it, declare it with `mut {name} = …`; for a new value, use a new name"),
@@ -168,7 +168,8 @@ impl Checker<'_> {
         }
         if !cx.locals[id].mutable {
             let root = if place.path.is_empty() { target.span } else { root_span(target) };
-            self.err(root, format!("`{name}` is immutable"), format!("declare it with `mut {name} = …` to change it"));
+            let help = if cx.locals[id].kind == LocalKind::Param { param_help(&name, &cx.locals[id].ty) } else { format!("declare it with `mut {name} = …` to change it") };
+            self.err(root, format!("`{name}` is immutable"), help);
             return None;
         }
         if !place.path.is_empty() {
@@ -249,4 +250,10 @@ pub(crate) fn block_returns(stmts: &[Stmt]) -> bool {
         }
         _ => false,
     }
+}
+
+/// The help for changing an immutable parameter: copy it, or take the
+/// caller's variable as a `mut` parameter (ADR 0072).
+pub(crate) fn param_help(name: &str, ty: &Ty) -> String {
+    format!("parameters can't be changed; copy it first, `mut {name}2 = {name}`, or write `{name}: mut {}` to change the caller's variable", ty.name())
 }

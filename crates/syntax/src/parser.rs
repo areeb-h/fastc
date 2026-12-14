@@ -350,6 +350,10 @@ impl Parser {
             }
             self.bump();
             let params = if self.eat_sym(Sym::Comma) { self.params("parameter")? } else { Vec::new() };
+            if let Some(at) = params.iter().find_map(|p| p.mutable) {
+                return self.error(at, "an interface's functions can't take `mut` parameters yet",
+                    "remove `mut`; a type's function may take one, but the interface can't require it");
+            }
             if let Some(at) = params.iter().find_map(|p| p.borrow) {
                 return self.error(at, "an interface's functions have no bodies to check `borrow` against",
                     "remove `borrow`; write it on each type's function instead");
@@ -522,15 +526,24 @@ impl Parser {
                 return self.error(at, "a field can't be borrowed: a record holds its fields",
                     "remove `borrow`; write it on a function's parameter to check the function only reads it");
             }
+            let mutable = if borrow.is_none() && self.is_kw(Kw::Mut) { Some(self.bump().span) } else { None };
+            if let (Some(at), "field") = (mutable, what) {
+                return self.error(at, "a field isn't `mut`: a record's fields change when the record is a `mut` variable",
+                    "remove `mut`; write `mut r = …` where the record is made");
+            }
             let ty = self.type_or_union()?;
             let default = if self.eat_sym(Sym::Eq) { Some(self.expr()?) } else { None };
+            if let (Some(at), Some(_)) = (mutable, &default) {
+                return self.error(at, format!("`{pname}` is `mut`, so it can't have a default: the caller's variable is changed"),
+                    "remove the default, or remove `mut`");
+            }
             if default.is_none() {
                 if let Some(d) = params.iter().find(|p: &&Param| p.default.is_some()) {
                     return self.error(pspan, format!("`{pname}` has no default, so it can't come after `{}`, which has one", d.name),
                         format!("move `{pname}` before the {what}s with defaults"));
                 }
             }
-            params.push(Param { name: pname, span: pspan, ty, default, borrow });
+            params.push(Param { name: pname, span: pspan, ty, default, borrow, mutable });
             if !self.eat_sym(Sym::Comma) {
                 break;
             }

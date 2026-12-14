@@ -1,0 +1,2 @@
+an arm's value is an expression, so it can't assign
+make the arm a block: `pattern => { name = value }`
