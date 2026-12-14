@@ -1,6 +1,7 @@
 # ADR 0070: Preview, item by item, and the road to Stable
 
-- **Status:** Proposed 2026-12-14.
+- **Status:** Accepted 2026-12-15, amended as below. Implementation in
+  progress.
 - **Date:** 2026-12-14
 - **Builds on:** ADR 0065 (the three levels, promotion), ADR 0043
   section 6 (std modules experimental until the first release), and
@@ -83,13 +84,66 @@ implementation or a decision. The gaps shared by many items:
    - `docs/agent-native-semantic-engine.md` line 93.
    - `examples/applications/todo_server.fc` line 6.
 
+## Amendments at acceptance (2026-12-15)
+
+Between the proposal and its acceptance, 239 commits landed on `main`.
+
+- **Releases now exist.** `v0.2.0` to `v0.2.4` are tagged, each with
+  its `CHANGELOG.md` section. The amendment of 2026-12-14 at the end of
+  this ADR covers this: `v0.2.0` is the first release, and Stable still
+  needs both targets, item by item. Section 6 is read with that
+  amendment.
+- **The items added since the audit stay outside batch 1.** These are
+  the features from ADRs 0073 to 0089 (`mut_parameters`,
+  `match_block_values`, `sql_blocks` and the rest) and the modules
+  `std.fs`, `std.io`, `std.process` and `std.html`. Each follows its
+  own ADR's path to graduation.
+- **Each batch-1 item is checked again against `main` before it is
+  promoted.** The audit was made at `6bf8bbb`, and later ADRs, for
+  example 0082's syntax, may have changed an item since.
+
+- **Batch 1 as promoted: 15 items, not 23.** Section 3's dependency
+  rule ("a Preview item never relies on an experimental one") is read
+  strictly. An item's core has to work without any experimental
+  feature. Parts that arise only with one, such as named arguments
+  through a module, or `without(Encode)` acting on std.json's
+  `encode`, follow that feature's level. Checked again against `main`:
+  - **Promoted:**
+    - 10 features: `positional_records`, `borrow_parameters`,
+      `regions`, `array_slices`, `string_views`, `tests_and_assert`,
+      `defaults_and_named_arguments`, `record_with`,
+      `shared_function_names`, `without_constraints`;
+    - 4 commands: `test`, `version`, `capabilities`, `check-buffer`;
+    - 1 module: `std.net`.
+  - **`positional_patterns`:** its exit check fails. Patterns in `for`
+    and in destructuring aren't implemented (ADR 0055, as revised).
+  - **`error_set_parameters`:** it needs generic functions and function
+    values, both experimental.
+  - **`static_api_model`:** its API, `openapi(…)`, is in `std.http`.
+  - **`owned_blocks`:** its API is `std.memory`, which also exports ADR
+    0069's experimental `size`, and a module has one level. It promotes
+    with record layouts, or when `size` moves out.
+  - **`sealed_and_opaque`, `literal_types`,
+    `methods_from_type_module`:** each acts across modules (inside one
+    file `sealed` refuses nothing), and local modules and every std
+    module are experimental. They promote with the module contract
+    audit.
+  - **`std_builtin_declarations`:** only std may use it. It promotes
+    with the first std module that does.
+
+  Each of these keeps its fixtures and ADR revisions from this batch.
+- **Dependencies are recorded here, not in the matrix rows** (the exit
+  check below names the rows). Each promoted item relies only on
+  Preview language and on itself. `regions` and `borrow_parameters`
+  rest on ADR 0067's O1 facts, which aren't a user-facing item.
+  `std.net` imports no other module.
+
 ## Decision
 
 ### 1. No item becomes Stable in this ADR
 
-Stable comes with the first release and a second target (section 6),
-item by item, each with its own batch. This ADR takes items to
-Preview, the highest level before a release.
+Stable comes item by item, each in its own batch, as section 6
+describes. This ADR takes items to Preview.
 
 ### 2. The shared work, first and in one batch
 
@@ -170,7 +224,30 @@ section 5). Each is backed by the clean-checkout gate recorded in
 
 Their contracts are recorded here, so they have exit checks:
 
-- **`version`, `capabilities` and `check-buffer`:** as in batch 1.
+- **`fastc version`** (also `--version` and `-V`) prints
+  `fastc X.Y.Z` and a newline on stdout and exits 0. With any argument
+  it prints `usage: fastc version` on stderr and exits 2
+  (`crates/cli/tests/version.rs`).
+- **`fastc capabilities --json`** prints `docs/capabilities-v1.json`,
+  the `fastc.capabilities.v1` document embedded when compiled, and
+  exits 0. `--help` prints its usage. Anything else exits 2 with an
+  error on stderr (`info_cli.rs`'s `capabilities_argument_contract`).
+  A single section or entry comes from `fastc agent query`, which is
+  experimental.
+- **`fastc check-buffer PATH`**:
+  - reads the entry source from stdin: at most 8 MiB, UTF-8. `PATH`
+    names it in diagnostics and locates its modules, and isn't read.
+  - Like `check --json-v1`, it prints one `json-v1` object with
+    `"schema_version":1` and exits:
+    - 0, `ok`;
+    - 1, `source_error`;
+    - 2, `invocation_error` with `FC_INVALID_CHECK_ARGUMENTS`, when
+      there isn't exactly one argument;
+    - 3, `io_error` with `FC_SOURCE_READ_FAILED`, for input over 8 MiB,
+      invalid UTF-8 or a failed read.
+  - A file without `main` is checked as a module, not refused
+    (`crates/cli/tests/editor_buffer.rs`, and `editor_cli.rs`'s
+    `buffer_input_is_bounded_and_utf8`).
 - **`symbols`** (`fastc.symbols.v1`): standalone files. Promotion
   waits for module support (decided with the module contract,
   section 5) and for its two error codes to be tested.
@@ -217,24 +294,13 @@ with its own revision.
      claim that every target is little-endian with C's alignment.
    - Emulated runs support no performance claim. Performance claims
      stay x86_64-only until a native aarch64 machine is available.
-2. **Release 0.1.0:**
-   - a tag, and a `CHANGELOG.md` section listing every Preview item,
-     with migration notes for what changed;
-   - `.github/workflows/distribution.yml` already builds the Linux
-     x86_64 binary and publishes it as a GitHub prerelease. That
-     happens for a `v*` tag, or when it is started by hand on `main`
-     with a tag of the form `vX.Y.Z-preview.N`. Preview tags
-     (`v0.1.0-preview.1`) can ship the Preview items as they land.
-     They are prereleases, not the release ADR 0065 means: only the
-     final `v0.1.0`, with its `CHANGELOG.md` section, makes Stable
-     possible. Every tag is a public act, and its timing is the owner's
-     decision. An aarch64 binary joins the workflow once section 6.1's
-     stage passes;
-   - ADR 0043 section 6's freeze applies to the std names that are
-     Preview at that release.
-3. **Stable, item by item.** After the release, a Preview item that
-   passes on both targets, with its measurements recorded on a named
-   machine, is proposed for Stable in its own batch.
+2. **Releases:** see the amendment of 2026-12-14 below. `v0.2.0` is
+   the first release. A Preview item counts as released once a tagged
+   release lists it in its `CHANGELOG.md` section. Every tag is a
+   public act, and its timing is the owner's decision.
+3. **Stable, item by item.** A released Preview item is proposed for
+   Stable in its own batch once it passes on both targets, with its
+   measurements recorded on a named machine.
 
 ### 7. Also in this batch: widening conversions
 

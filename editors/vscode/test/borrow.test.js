@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const grammar = require('../syntaxes/fastc.tmLanguage.json');
 const capabilities = require('../../../docs/capabilities-v1.json');
 
-test('borrow highlights only starting a parameter type and is experimental', () => {
+test('borrow highlights only starting a parameter type and is Preview', () => {
     const rule = grammar.repository.code.patterns.find(p => p.match && p.match.includes('(borrow)'));
     const regex = new RegExp(rule.match);
     assert.equal(regex.exec('fn total(xs: borrow [int]) -> int {')[1], 'borrow');
@@ -13,5 +13,5 @@ test('borrow highlights only starting a parameter type and is experimental', () 
     assert.equal(regex.test('print(borrow)'), false);
     assert.equal(regex.test('fn f(borrow: int) -> int {'), false);
     assert.equal(regex.test('total(xs: borrow)'), false);
-    assert.equal(capabilities.features.borrow_parameters, 'experimental');
+    assert.equal(capabilities.features.borrow_parameters, 'supported');
 });

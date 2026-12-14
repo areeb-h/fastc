@@ -1,12 +1,13 @@
 # HTTP application foundation
 
-Design direction approved; APIs below are proposed, not executable today.
-What runs today is `std.http` ([ADR 0046](../adr/0046-std-http.md)): one
-handler function and no route values, served from one process or one per
-core ([ADR 0048](../adr/0048-http-workers.md)). Stored functions now exist
-([ADR 0008](../adr/0008-function-values.md), slice 1, experimental), so a
-program can keep its own table of routes; route values in `std.http` wait
-for their own ADR.
+The design direction this records was approved; the APIs below are its
+proposal, not what runs. What runs is `std.http`
+([ADR 0046](../adr/0046-std-http.md)), served from one process or one per
+core ([ADR 0048](../adr/0048-http-workers.md)), with typed route values
+(`get`, `post`, `Route[S, E]`) from
+[ADR 0057](../adr/0057-router.md), guards from ADR 0061 and views
+from ADR 0060, all experimental. Where this document and those ADRs
+differ, the ADRs hold.
 No HTTP keywords. Routes are immutable typed values composed using ordinary
 functions. Start with explicit bindings, not handler-name conventions.
 
@@ -38,7 +39,7 @@ must establish the exact required nominal capability; authentication is not
 authorization. Middleware order is outer-to-inner in declared order; no
 effectful reordering. Error-to-status mapping is explicit and exhaustive.
 
-## First route subset (implemented analysis helper, not wired into compiler)
+## First route subset (historical: the analysis helper this describes was replaced by the compiler's route checks, ADR 0057)
 
 Absolute ASCII paths, root / or nonempty slash-separated segments. Literal
 segments contain ASCII alphanumeric, underscore, hyphen, dot or tilde, excluding

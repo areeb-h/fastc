@@ -1,4 +1,6 @@
 2
 [[Text(v: "ada")], [Text(v: "x'); DROP TABLE t; --")]]
 [[Text(v: "x'); DROP TABLE t; --")], [Text(v: "ada")]]
+[]
+a {b}
 2

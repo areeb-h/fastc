@@ -3,7 +3,7 @@
 #   curl localhost:8080/todos                    list as JSON
 #   curl -X PUT localhost:8080/todos/1/done      mark done
 #   curl -X DELETE localhost:8080/todos/1        delete, 204 or 404
-# Request bodies are plain text until std.json exists. PORT overrides 8080.
+# Request bodies are plain text. PORT overrides 8080.
 # One worker process per core serves it (ADR 0048), each with its own
 # database connection.
 import std.http.{Request, Response, text, json, serve_workers}
@@ -46,7 +46,8 @@ fn create(db: Db, body: [byte]) -> Response fails SqlError {
         return text(400, "send the title as the request body")
     }
     run(db, sql { INSERT INTO todos (title) VALUES ($title) })?
-    json(201, "{{\"id\": {db.last_id()}}}")
+    id = db.last_id()
+    json(201, "{{\"id\": {id}}}") with (headers: [("location", "/todos/{id}")])
 }
 
 fn show(db: Db, id: int) -> Response fails SqlError {
@@ -77,8 +78,8 @@ fn routes() -> [Route] = [
     Route("GET", "/todos", (db, _r, _id) => list(db)?),
     Route("POST", "/todos", (db, r, _id) => create(db, r.body)?),
     Route("GET", "/todos/:id", (db, _r, id) => show(db, id)?),
-    Route("PUT", "/todos/:id/done", (db, _r, id) => change(db, sql { UPDATE todos SET done = 1 WHERE id = $id }, id)?),
-    Route("DELETE", "/todos/:id", (db, _r, id) => change(db, sql { DELETE FROM todos WHERE id = $id }, id)?),
+    Route("PUT", "/todos/:id/done", (db, _r, id) => change(db, id:, statement: sql { UPDATE todos SET done = 1 WHERE id = $id })?),
+    Route("DELETE", "/todos/:id", (db, _r, id) => change(db, id:, statement: sql { DELETE FROM todos WHERE id = $id })?),
 ]
 
 # The `:id` when `parts` fit `shape` (0 if it has none), or none.

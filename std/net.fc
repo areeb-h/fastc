@@ -1,5 +1,5 @@
-# std.net (ADR 0044): TCP sockets and readiness polling. Experimental until
-# the first release (ADR 0043).
+# std.net (ADR 0044): TCP sockets and readiness polling. Preview (ADR 0070),
+# qualified on Linux.
 
 extern "unistd.h" {
     type Socket = c_int drop close

@@ -1,0 +1,16 @@
+# Handing a borrowed array to a `mut` parameter would change it, so it is
+# refused: with function values unable to take `mut` parameters, no call
+# can change what a `borrow` parameter holds (ADR 0067 O2b).
+fn grow(xs: mut [int]) {
+    xs.push(1)
+}
+
+fn handed(xs: borrow [int]) -> int {
+    grow(xs)
+    return xs.count()
+}
+
+fn main() {
+    f = grow
+    print(handed([1]), f)
+}

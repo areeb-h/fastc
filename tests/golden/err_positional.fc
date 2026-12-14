@@ -1,0 +1,15 @@
+# Positional construction (ADR 0055, accepted by ADR 0070): every field
+# in declaration order, with defaults filling the rest, and no mixing
+# with named fields or a spread.
+type Pair(a: int, b: str)
+type Shape = Circle(r: int) | Dot
+
+fn main() {
+    p = Pair(1, "x")
+    _a = Pair(1)
+    _b = Pair(1, b: "x")
+    _c = Pair("x", 1)
+    _d = Pair(1, "x", 2)
+    _e = Pair(...p, 2)
+    _f = Circle()
+}

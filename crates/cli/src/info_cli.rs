@@ -25,13 +25,24 @@ const RECIPES: &[(&str, &str)] = &[
     ("pipelines", include_str!("../../../examples/collections/pipelines.fc")),
 ];
 
+/// `fastc version`, `--version` or `-V`: `fastc X.Y.Z`, the compiler's
+/// version. Anything after it is a usage error, exit 2.
+pub fn cmd_version(args: &[String]) -> i32 {
+    if !args.is_empty() {
+        eprintln!("usage: fastc version");
+        return 2;
+    }
+    println!("fastc {}", super::VERSION);
+    0
+}
+
 const AGENT_GUIDE: &str = include_str!("../../../docs/agent-quickstart.md");
 
 const TOPICS: &[(&str, &str)] = &[
     ("start", "Start here"),
     ("workflow", "Workflow"),
     ("syntax", "Syntax examples"),
-    ("tests", "Tests (experimental)"),
+    ("tests", "Tests (Preview)"),
     ("logging", "Output and logging (experimental)"),
     ("mistakes", "Common mistakes"),
     ("boundaries", "Boundaries"),

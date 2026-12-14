@@ -1,0 +1,13 @@
+# ADR 0055's refusals not in err_ceremony: a default can't read another
+# parameter, and a method found both in the type's module and here is
+# ambiguous.
+import modlib.cart.{Cart}
+
+fn total(c: Cart) -> int = c.n * 2
+
+fn span(a: int, b: int = a) -> int = b - a
+
+fn main() {
+    c = Cart(n: 3)
+    print(c.total(), span(1))
+}

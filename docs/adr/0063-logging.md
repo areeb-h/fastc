@@ -572,3 +572,22 @@ Revised 2026-12-13 after review of the first draft:
   checked calls, templates are never interpreted, supported sinks don't
   wait for readers, and enabled calls allocate nothing beyond the
   buffer within the limits.
+
+### Exit checks for `without(Log, Show)` (ADR 0070, 2026-12-15)
+
+This ADR had none for the two constraints it adds to ADR 0062's
+`without(…)`. Written from section 2, they are all met at `3313d0d`,
+in `tests/golden/err_log.fc`:
+
+- A type declared `without(Log)` is refused in a log hole, and so is a
+  type holding it (`Wallet` holds `Card`).
+- A field path read out of such a type is refused, with the help to
+  name the part first.
+- A record with `visible:` rules gives up `Log`.
+- std.secret's `Secret` is refused in a hole.
+- A type declared `without(Show)` is refused by `print`.
+
+They promote with `without_constraints` (ADR 0062). The rest of this
+ADR (`checked_logging`, `std.log`) stays experimental until section
+12's cost target is measured on a controlled machine.
+

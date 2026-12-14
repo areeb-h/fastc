@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Changed
+
+- 15 items are Preview, the first (ADR 0070):
+  - positional records, `borrow` parameters, regions, array slices,
+    string views, tests and `assert`;
+  - defaults and named arguments, `with`, shared function names and
+    `without(…)`;
+  - `fastc test`, `version`, `capabilities` and `check-buffer`;
+  - `std.net`, on Linux.
+
+  Preview means a change needs an ADR and migration guidance (ADR
+  0065). Each item names its fixtures by path in
+  `docs/feature-matrix.md`. Eight audited items stay experimental, each
+  with its blocker in `docs/stability.md`.
+- `fastc version` refuses arguments (exit 2) instead of ignoring them.
+- `fastc --help` no longer labels the four commands experimental.
+
 ### Added
 
 - Predicates (ADR 0083 DB4, capability `sql_predicates`, experimental):
@@ -33,6 +50,11 @@
   `SchemaDrift` naming each difference. `fastc db` validates, shows,
   reports on and applies them. SQL that SQLite refuses is now an error
   when compiling.
+- `docs/formats.md` documents `fastc.symbols.v1`, the `fastc.docs`
+  formats and `fastc.layout.v1`, listed under `formats` in the
+  capabilities file.
+- The language spec states the evaluation order
+  (`tests/golden/evaluation_order.fc`).
 - Views (experimental): `if c then a else b` works as a child, a URL
   property takes a string literal such as `"/todos/{id}"` (checked at
   compile time, holes percent-encoded), and an empty `class` is left
@@ -41,6 +63,10 @@
 ### Fixed
 
 - Generated C compiles again under Clang with `FASTC_STRICT=1` (`-Wall -Wextra -Werror`), as the golden suite's debug runs and `scripts/gate.sh` use it. Tests of whether an optional is empty, since the one-pointer optionals of ADR 0080 L4, and array membership loops wrapped a comparison in two pairs of parentheses, which Clang's `-Wparentheses-equality` rejects; GCC accepts it. 312 of the gate's Clang golden runs failed.
+- A `with`, or a spread, that replaced every field of a record of
+  scalars left its base unread in the generated C, which `gcc -Werror`
+  (`FASTC_STRICT=1`) rejected. The base is still evaluated, for its
+  effects, and is now marked used (`tests/golden/evaluation_order.fc`).
 - A binding the program never reads, `_x = f()`, made the generated C
   fail under `FASTC_STRICT=1` (`-Werror` refused the unused variable),
   which the golden tests use. Ordinary builds only compiled it with a

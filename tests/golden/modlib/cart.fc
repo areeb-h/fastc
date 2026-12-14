@@ -1,0 +1,4 @@
+# A type with a method of its own, for err_ceremony_bounds.fc.
+export type Cart(n: int)
+
+export fn total(c: Cart) -> int = c.n

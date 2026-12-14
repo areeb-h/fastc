@@ -294,8 +294,9 @@ experimental (`explicit_type_arguments`):
 - Goldens `err_type_args`, `sql_decoding`; the self-hosting parser
   comparison `type_args.frag`.
 
-Not yet: type arguments on constructors, empty error sets, generic
-functions satisfying an interface, and `Data`.
+Not yet: type arguments on constructors, empty error sets, and generic
+functions satisfying an interface. (`Data` as a constraint, listed here
+at first, works: `tests/golden/json.fc`.)
 
 ## Consequences
 
@@ -322,6 +323,49 @@ Exit checks:
   its constraints don't give; the copy budget exceeded;
 - compile time of a program with 200 instantiations measured against the
   same program written out by hand.
+
+### Exit checks by feature (ADR 0070, 2026-12-15)
+
+The list above is one for five capabilities, so a gap in one held back
+all five. It is divided here, with each check's state at `3313d0d`:
+
+- **`generic_functions`:**
+  - met: functions over arrays, maps and optionals; inference from
+    arguments and from the expected type; each builtin constraint;
+    undecidable inference; a constraint not met at a call; a body
+    using a method its constraints don't give; the copy budget
+    (`generics.fc`, `generic_module.fc`, `err_generics.fc`,
+    `err_generic_recursion.fc`).
+  - unmet: explicit arguments (`id[int](3)` is refused with "only a
+    name or a field can be called"), and the compile time of 200
+    instantiations against the same program written out by hand.
+- **`generic_types`:**
+  - met: a generic record and a generic recursive sum
+    (`generic_types.fc`, `err_generic_types.fc`).
+  - unmet: explicit arguments (`Page[int](…)`), and the compile-time
+    measurement.
+- **`interfaces`:**
+  - met: a user interface satisfied in the type's module and in the
+    interface's module; a missing function and a wrong signature
+    (`interfaces.fc`, `interface_module.fc`, `err_interfaces.fc`).
+  - unmet: an error golden for two providers.
+- **`shared_function_names` (section 4a):**
+  - met: functions chosen by the type of the first argument, by
+    position or by name, with defaults (`interfaces.fc`'s `describe`);
+    two declarations taking the same type first; a type no function
+    takes; one used as a function value without a lambda; a call naming
+    no first argument; an export of only some of them
+    (`err_overloads.fc`, `err_overload_export.fc`).
+- **`error_set_parameters` (slice 4):**
+  - met: a set bound from the functions given, through `retry`;
+    sets joined with `|`; a value of a narrower set refused where a
+    wider one is expected; constraints on a set refused; a set of
+    something other than errors refused (`error_sets.fc`,
+    `err_error_sets.fc`).
+  - deviation: an empty set stays unsupported. Passing only functions
+    that can't fail is refused with a message saying to call the
+    function directly. Supporting it would change code generation for
+    every caller of such a function, and no program has needed it.
 
 ## Rejected alternatives
 
