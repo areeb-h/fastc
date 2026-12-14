@@ -2,6 +2,7 @@
  * clock, for timeouts and the Date header, and the worker processes of
  * serve_workers (ADR 0048). */
 #include <errno.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -35,6 +36,12 @@ static inline __attribute__((unused)) int64_t fastc_http_now_us(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (int64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
+}
+
+/* Lets another process waiting for this core run, between the polls of
+ * a worker's spin. */
+static inline __attribute__((unused)) void fastc_http_yield(void) {
+    sched_yield();
 }
 
 /* A time in seconds since 1970 as an IMF-fixdate, "Sun, 06 Nov 1994

@@ -9,6 +9,31 @@
   for a `FROM scratch` image (ADR 0068): 0.2.3's std.net included
   `linux/filter.h` for its workers' connection filter. The few
   definitions it needs are now in std.net itself. Affects v0.2.3.
+- More `serve_workers` workers could answer fewer requests (ADR 0048).
+  After each pass a worker polled for 100 µs before sleeping, so a
+  worker with little to do, or one of more workers than free cores,
+  took CPU the load generator or busy workers needed: 8 workers on 4
+  CPUs used 98 µs of CPU per request where 1 used 40. A worker now spins
+  only when its last wait for work ended within 100 µs, and yields
+  between polls. With kept-alive connections, 8 workers on a 4-CPU VM
+  went from 78,608 to 115,814 requests a second (`ab -k`). With a new
+  connection per request `ab`, one thread, stays the limit. Affects
+  every release with `serve_workers`.
+
+### Changed
+
+- A new connection takes four system calls fewer on Linux: `accept4`
+  sets it non-blocking and close-on-exec, and its first watch is an
+  epoll add rather than a failed change (ADR 0044).
+- `std.sqlite.open` opens the connection without SQLite's own mutex
+  (`SQLITE_OPEN_NOMUTEX`): a fastc process runs one thread, so locking
+  around every call only cost time, about 3% of a worker's CPU. Its
+  flags are otherwise those of `sqlite3_open` (ADR 0045).
+- The `library_api` recipe sets WAL mode once before the workers start,
+  so workers read while another writes and a read makes three system
+  calls instead of eight. `open` still leaves the journal mode alone:
+  it is stored in the database file (ADR 0045, "Measured cost per
+  query").
 
 ### Agent tooling
 

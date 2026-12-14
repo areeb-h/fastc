@@ -162,6 +162,53 @@ implementation:
   `crates/cli/tests/std_http_workers.rs` (a second copy fails with
   `AddressInUse`; a `SO_REUSEPORT` socket on the port is handed none of
   100 connections), which fails on 0.2.2.
+- **A worker spins only when work came quickly** (fixed for the next
+  release). After each pass the loop polled without blocking for 100 µs
+  before sleeping (ADR 0046). A worker whose next request came later
+  spent those 100 µs every time, and where workers outnumber the free
+  cores (8 workers on 4 CPUs, or the load generator on the same cores)
+  the spinning took CPU the generator and the busy workers needed. A
+  user saw 8 workers answer 19% fewer new connections a second than 4
+  (WSL2, `ab`). Now the loop spins only when its last wait for work
+  ended within 100 µs, and calls `sched_yield` between polls so a
+  process waiting for the core runs first. One worker answering requests
+  2 ms apart used 190 µs of CPU per request before and 90 after; the
+  rest is the wakeup, which a VM makes dear. Test:
+  `a_worker_with_requests_far_apart_sleeps_instead_of_spinning` in
+  `crates/cli/tests/std_http_workers.rs`, which fails with the old loop.
+  In the same change a new connection takes four system calls fewer
+  (ADR 0044) and SQLite connections drop their mutex (ADR 0045).
+
+  Measured on 2026-12-14 on a shared 4-CPU cloud VM (Xeon 2.1 GHz),
+  server and generator on the same 4 CPUs, 50 connections, a list of 10
+  rows from SQLite in the default journal mode, the median of three runs;
+  run-to-run spread was 10-30% and another job was loading the machine.
+  Server CPU is all workers' user and system time over the requests
+  answered:
+
+  | Generator | Connections | Workers | 0.2.3 req/s | now req/s | 0.2.3 server CPU per request | now |
+  |---|---|---:|---:|---:|---:|---:|
+  | `ab` | new each request | 1 | 20,770 | 26,940 | 40 µs | 34 µs |
+  | `ab` | new each request | 4 | 31,702 | 29,365 | 76 µs | 73 µs |
+  | `ab` | new each request | 8 | 25,379 | 24,329 | 98 µs | 74 µs |
+  | `ab -k` | kept | 1 | 24,896 | 25,805 | 40 µs | 38 µs |
+  | `ab -k` | kept | 4 | 83,015 | 114,838 | 33 µs | 26 µs |
+  | `ab -k` | kept | 8 | 78,608 | 115,814 | 40 µs | 26 µs |
+  | `oha` | new each request | 4 | 36,836 | 38,171 | 53 µs | 43 µs |
+  | `oha` | new each request | 8 | 29,736 | 41,294 | 80 µs | 42 µs |
+  | `oha` | kept | 4 | 67,987 | 80,576 | 30 µs | 29 µs |
+  | `oha` | kept | 8 | 64,438 | 70,370 | 41 µs | 32 µs |
+
+  With a new connection per request and more than one worker, `ab` is
+  the limit, before and after: it is one thread, and here it spends about
+  30 µs of CPU per connection (about 33,000 a second on one core), so
+  the list and the dearer `LIKE` search come out at the same rate with 4
+  workers (31,702 and 35,275 on 0.2.3) though one worker answers the search 20%
+  slower. Workers that sleep are woken for each connection, which also
+  costs `ab` (its CPU per connection rose from 31 to 37 µs at 8
+  workers), so those rows didn't improve. The kernel spreads `ab`'s
+  connections evenly: 20,000 went 5,017, 5,105, 4,909 and 4,969 to 4
+  workers.
 - `examples/applications/todo_server.fc` serves from one worker per core,
   creating its table and setting WAL mode once before the workers start.
 

@@ -22,6 +22,16 @@ fn open_db(path: str) -> Db fails AppError {
     db
 }
 
+# Once, before the workers start, so they don't race to change the file:
+# the table, and WAL mode, which lets workers read while another writes
+# and makes a read cheaper (no journal check, fewer file locks). The mode
+# is stored in the database file, so it is set here on purpose (ADR 0045,
+# "Measured cost per query").
+fn prepare(path: str) fails AppError {
+    db = open_db(path)?
+    exec(db, "PRAGMA journal_mode=WAL") catch e => fail Storage("{e}")
+}
+
 fn book(row: [Value]) -> Book {
     id = match row[0] {
         Int(v) => v
@@ -81,6 +91,7 @@ fn main() fails ArgError {
         eprint("usage: library_api [--port N] [--db PATH] [--workers N]: {e.message}")
         return
     }
+    prepare(o.db) catch e => panic("database {o.db}: {e}")
     log.info("serving on port {o.port}", event: "app.start")
     serve(routes: routes(), state: () => open_db(o.db)?, errors: errors, port: o.port, workers: o.workers) catch e => panic("serve: {e}")
 }

@@ -132,8 +132,14 @@ and behavior above. Details settled in implementation:
 - `Listener`, `Conn` and `Poller` are records around private handles
   (`Socket`, `PollFd`), as in `std.sqlite`: fastc has no opaque exported
   types.
-- `accept` uses `accept` and `fcntl`, not Linux's `accept4`, which is a
-  GNU extension that strict ISO C builds hide.
+- `accept` used `accept` and three `fcntl` calls, not Linux's `accept4`,
+  which glibc and musl declare only for `_GNU_SOURCE`. Since the next
+  release (ADR 0048's implementation status), the shim declares
+  `accept4` itself on Linux and makes each connection non-blocking and
+  close-on-exec in that one call; elsewhere it still takes the `fcntl`
+  calls. `watch` asks epoll to add a socket before asking to change it,
+  since the first watch of a connection is the common call. Each new
+  connection takes four system calls fewer.
 - `wait`'s events are kept in a per-thread array in the shim and read
   back one at a time, since only scalars and byte buffers cross the
   boundary. On macOS, a socket's read and write events are merged into

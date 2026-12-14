@@ -245,9 +245,19 @@ static inline __attribute__((unused)) int fastc_net_port(int fd) {
 }
 
 /* A waiting connection, non-blocking; -1 with error 0 when none waits.
- * accept4 would save the fcntl calls, but it is a GNU extension. */
+ * On Linux accept4 makes it non-blocking and close-on-exec in the same
+ * call; elsewhere that takes three fcntl calls per connection. glibc and
+ * musl declare accept4 only for _GNU_SOURCE, which the generated C
+ * doesn't define, so it is declared here; the C library has it either way. */
+#ifdef __linux__
+extern int accept4(int, struct sockaddr *, socklen_t *, int);
+#endif
 static inline __attribute__((unused)) int fastc_net_accept(int fd) {
     for (;;) {
+#ifdef __linux__
+        int c = accept4(fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
+        if (c >= 0) return c;
+#else
         int c = accept(fd, NULL, NULL);
         if (c >= 0) {
 #ifdef __APPLE__
@@ -261,6 +271,7 @@ static inline __attribute__((unused)) int fastc_net_accept(int fd) {
             close(c);
             return -1;
         }
+#endif
         if (errno == EINTR || errno == ECONNABORTED) continue;
         if (errno == EAGAIN || errno == EWOULDBLOCK) {
             fastc_net_err = 0;
@@ -362,7 +373,9 @@ static inline __attribute__((unused)) int fastc_net_poller(void) {
 }
 
 /* Watches `fd` for reading, and for writing when `write` is set; a second
- * call replaces the first. Polling is level-triggered. */
+ * call replaces the first. Polling is level-triggered. The first call for
+ * a socket, once per connection, is the common one, so epoll is asked to
+ * add before it is asked to change. */
 static inline __attribute__((unused)) int fastc_net_watch(int poller, int fd, int64_t token, bool write) {
 #ifdef __APPLE__
     struct kevent ch[2];
@@ -373,8 +386,8 @@ static inline __attribute__((unused)) int fastc_net_watch(int poller, int fd, in
     return 0;
 #else
     struct epoll_event ev = { .events = EPOLLIN | EPOLLRDHUP | (write ? EPOLLOUT : 0u), .data.u64 = (uint64_t)token };
-    if (epoll_ctl(poller, EPOLL_CTL_MOD, fd, &ev) == 0) return 0;
-    if (errno == ENOENT && epoll_ctl(poller, EPOLL_CTL_ADD, fd, &ev) == 0) return 0;
+    if (epoll_ctl(poller, EPOLL_CTL_ADD, fd, &ev) == 0) return 0;
+    if (errno == EEXIST && epoll_ctl(poller, EPOLL_CTL_MOD, fd, &ev) == 0) return 0;
     return fastc_net_fail();
 #endif
 }

@@ -208,7 +208,11 @@ and behavior above. Details settled in implementation:
   request; on the benchmark machine (WSL2) the wakeup cost the sending
   core more than the server's whole answer. With 4 workers on 4 threads
   this took plaintext from 138,000 to 225,000 requests a second. An idle
-  worker pays the 100 µs once per wakeup.
+  worker pays the 100 µs once per wakeup. (Amended for the next release,
+  in ADR 0048's implementation status: the loop spins only when its
+  last wait for work ended within the 100 µs, and yields between polls.
+  Spinning after every request took CPU from the load generator and from
+  workers sharing cores.)
 
 Tests:
 - `tests/golden/std_http.fc`: the parser's verdicts, and a server

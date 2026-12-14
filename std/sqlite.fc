@@ -20,7 +20,7 @@ extern "sqlite3.h" link "sqlite3" {
     const SQLITE_FLOAT: c_int
     const SQLITE_BLOB: c_int
     const SQLITE_NULL: c_int
-    fn sqlite3_open(path: cstr, db: out Conn?) -> c_int
+    fn fastc_sqlite_open(path: cstr, db: out Conn?) -> c_int
     fn sqlite3_errmsg(db: Conn) -> cstr
     fn sqlite3_busy_timeout(db: Conn, ms: c_int) -> c_int
     fn sqlite3_changes(db: Conn) -> c_int
@@ -85,7 +85,7 @@ fn error(conn: Conn, code: i32) -> SqlError {
 # Opens or creates a database file read-write; ":memory:" is a private
 # in-memory database. A lock held elsewhere is waited on for 5 seconds.
 export fn open(path: str) -> Db fails SqlError {
-    (code, conn) = sqlite3_open(path)
+    (code, conn) = fastc_sqlite_open(path)
     c = conn catch fail Other(code: SQLITE_NOMEM.to(int), message: "out of memory")
     if code != SQLITE_OK {
         fail error(c, code)

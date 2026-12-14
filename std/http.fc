@@ -10,6 +10,7 @@ extern "time.h" {
     const FASTC_HTTP_BODY_LIMIT: c_int
     fn fastc_http_now_ms() -> i64
     fn fastc_http_now_us() -> i64
+    fn fastc_http_yield()
     fn fastc_log_request_begin(traceparent: cstr)
     fn fastc_log_request_route(route: cstr)
     fn fastc_log_request_id() -> cstr
@@ -307,8 +308,10 @@ fn run_server(l: Listener, limit: int, handler: fn(Request) -> Response, shared:
     mut next_token = 1
     mut answered = 0
     mut last_sweep = fastc_http_now_ms()
+    mut spin = true
     while limit < 0 or answered < limit or clients.values().any(it.output.count() > 0) {
-        events = next_events(p)?
+        (events, spinning) = next_events(p, spin)?
+        spin = spinning
         now = fastc_http_now_ms()
         for e in events {
             if e.token == 0 {
@@ -347,26 +350,36 @@ fn run_server(l: Listener, limit: int, handler: fn(Request) -> Response, shared:
     }
 }
 
-# Polls without blocking for up to `spin_us()` before sleeping. A worker
-# that slept after each answer would need waking for nearly every
+# Waits for events. When the last wait for work ended within
+# `spin_us()`, it first polls without blocking for up to that long: a
+# worker that slept after each answer would need waking for nearly every
 # request, and the wakeup costs the sending core more than the polls cost
-# here. An idle worker spends that long once per wakeup.
-fn next_events(p: Poller) -> [Event] fails NetError {
+# here. Between polls it yields, so a process waiting for this core runs
+# first. When the last wait was longer, the next one sleeps at once: a
+# worker that spun after every request took CPU the load generator, or
+# other workers sharing the cores, needed (ADR 0048, amended for the next
+# release). Gives the events and whether the next wait may spin.
+fn next_events(p: Poller, spin: bool) -> ([Event], bool) fails NetError {
     mut events = wait(p, 0)?
     if events.count() > 0 {
-        return events
+        return (events, spin)
     }
     # Nothing to do now: the log lines of the requests answered are
     # written before the worker waits (ADR 0063 section 11).
     fastc_log_idle()
-    until = fastc_http_now_us() + spin_us()
-    while events.count() == 0 and fastc_http_now_us() < until {
-        events = wait(p, 0)?
+    started = fastc_http_now_us()
+    if spin {
+        until = started + spin_us()
+        while events.count() == 0 and fastc_http_now_us() < until {
+            fastc_http_yield()
+            events = wait(p, 0)?
+        }
+        if events.count() > 0 {
+            return (events, true)
+        }
     }
-    if events.count() == 0 {
-        events = wait(p, 1000)?
-    }
-    events
+    events = wait(p, 1000)?
+    (events, events.count() > 0 and fastc_http_now_us() - started <= spin_us())
 }
 
 fn spin_us() -> int = 100

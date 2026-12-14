@@ -7,6 +7,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* sqlite3_open, without the connection's own mutex: a fastc process runs
+ * one thread, so the lock SQLite would take and release around every call
+ * on the connection only costs time (ADR 0045, "Measured cost per
+ * query"). The flags are otherwise sqlite3_open's: read-write, created
+ * when missing, and a file name, not a URI. */
+static inline __attribute__((unused)) int fastc_sqlite_open(const char *path, sqlite3 **db) {
+    return sqlite3_open_v2(path, db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX, NULL);
+}
+
 /* sqlite3_exec without a row callback. */
 static inline __attribute__((unused)) int fastc_sqlite_exec(sqlite3 *db, const char *sql) {
     return sqlite3_exec(db, sql, NULL, NULL, NULL);

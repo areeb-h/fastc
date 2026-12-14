@@ -1,6 +1,7 @@
 //! `serve_workers` (ADR 0048): several processes on one port, a killed
 //! worker replaced, SIGTERM stopping them all, failures at start, and
-//! requests that panic, which never stop the server.
+//! requests that panic, which never stop the server, and an idle worker
+//! that sleeps instead of polling.
 
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
@@ -52,10 +53,14 @@ impl Drop for App {
 }
 
 fn build(name: &str) -> App {
+    build_source(name, APP)
+}
+
+fn build_source(name: &str, source: &str) -> App {
     let dir = std::env::temp_dir().join(format!("fastc-http-workers-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let (src, bin) = (dir.join("app.fc"), dir.join("app"));
-    std::fs::write(&src, APP).unwrap();
+    std::fs::write(&src, source).unwrap();
     let built = Command::new(env!("CARGO_BIN_EXE_fastc")).env_remove("FASTC_STRICT")
         .arg("build").arg(&src).arg("-o").arg(&bin).output().unwrap();
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
@@ -291,4 +296,80 @@ fn workers_serve_when_the_parent_is_pid_1() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{stderr}");
     assert!(!stderr.contains("exited with status 0"), "a worker took PID 1 for a dead parent: {stderr}");
+}
+
+/// One worker answering requests that arrive a few milliseconds apart.
+const IDLE_APP: &str = r#"import std.http.{Request, Response, text, serve_workers}
+
+extern "stdlib.h" {
+    fn getenv(name: cstr) -> cstr?
+}
+
+fn worker() -> fn(Request) -> Response = r => text(200, "ok")
+
+fn main() {
+    raw = getenv("PORT") catch panic("PORT is unset")
+    port = (raw.to_str() catch "").to_int() catch panic("PORT isn't a number")
+    serve_workers("127.0.0.1", port, 1, worker) catch e => panic("serve_workers: {e}")
+}
+"#;
+
+/// The CPU time a process has run, in nanoseconds, exactly.
+fn cpu_ns(pid: u32) -> u64 {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/schedstat")).unwrap();
+    stat.split_whitespace().next().unwrap().parse().unwrap()
+}
+
+/// A worker whose requests arrive further apart than its poll spin goes
+/// to sleep after each one instead of polling for 100 us first (ADR 0048,
+/// amended for the next release). It used to spin after every request,
+/// so a worker with little to do, or one of more workers than free cores,
+/// took CPU the load generator or another worker needed.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_worker_with_requests_far_apart_sleeps_instead_of_spinning() {
+    let app = build_source("idle", IDLE_APP);
+    let port = free_port();
+    let parent = Command::new(&app.bin).env("PORT", port.to_string()).stdout(Stdio::piped()).stderr(Stdio::null())
+        .spawn().unwrap();
+    let mut s = None;
+    wait_for("the worker", || {
+        s = TcpStream::connect(("127.0.0.1", port)).ok();
+        s.is_some()
+    });
+    let mut s = s.unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let children = std::fs::read_to_string(format!("/proc/{0}/task/{0}/children", parent.id())).unwrap();
+    let worker: u32 = children.split_whitespace().next().expect("the worker process").parse().unwrap();
+    let ask = |s: &mut TcpStream| {
+        s.write_all(b"GET / HTTP/1.1\r\nhost: x\r\n\r\n").unwrap();
+        let mut got = Vec::new();
+        let mut buf = [0u8; 512];
+        while !got.ends_with(b"\r\n\r\nok") {
+            let n = s.read(&mut buf).unwrap();
+            assert!(n > 0, "the connection closed");
+            got.extend_from_slice(&buf[..n]);
+        }
+    };
+    for _ in 0..20 {
+        ask(&mut s);
+    }
+    // The least of three batches, so a moment of load elsewhere on the
+    // machine doesn't decide it.
+    let batch = 100u64;
+    let mut per_request_us = u64::MAX;
+    for _ in 0..3 {
+        let before = cpu_ns(worker);
+        for _ in 0..batch {
+            std::thread::sleep(Duration::from_millis(2));
+            ask(&mut s);
+        }
+        per_request_us = per_request_us.min((cpu_ns(worker) - before) / batch / 1000);
+    }
+    signal(parent.id(), "-TERM");
+    assert!(finish(parent).status.success());
+    // A spin polls for 100 us of CPU after each request, on top of
+    // answering it. Measured on a shared 4-CPU VM: about 190 us per
+    // request with the spin, 90 without; most of the 90 is the wakeup.
+    assert!(per_request_us < 120, "the worker ran {per_request_us} us of CPU per request");
 }

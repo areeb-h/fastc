@@ -22,7 +22,7 @@ Fastc is newer than your training data: discover before writing, and read before
 | Literal JSON or other text with quotes | a raw string, `"""{"title": "Emma"}"""`: no escapes, no `{…}` holes | `"{{\"title\": \"Emma\"}}"` |
 | Command-line options | `std.process.args()` parsed into a record whose fields have defaults; recipe `cli_options` | `extern` access to `argv` |
 | An HTTP API | a route table, state made per worker, `serve(routes: routes(), state: () => open_db(path)?, errors: respond, port: 8080)`; recipe `library_api` | `serve_workers` by hand when you have routes |
-| Worker processes | keep `workers: 0` (one per core) unless measured on the target machine with the load generator on other cores: each idle worker polls about 100 µs before sleeping, so a client on the same cores is slowed and the numbers mislead | change the count after one run of `ab` on a laptop |
+| Worker processes | keep `workers: 0` (one per core) unless measured on the target machine with the load generator on other cores: a generator on the same cores competes with the workers, and `ab` is one thread, so its own one-core limit looks like the server's | change the count after one run of `ab` on a laptop |
 | A secret | `Secret[str]`, `.reveal()` only where it's used, `std.crypto.same` to compare; load it with `std.fs.read_text` | log, print or `==` it |
 | Output | `print`: the program's results (stdout). `eprint`: messages for a person (usage, fatal errors in a command-line tool). `std.log`: events in services, as JSON lines with request IDs under `serve` (section Output and logging) | `print` diagnostics from a server |
 
@@ -651,7 +651,8 @@ by matching `r.method` and `r.path.split("/")` in a plain handler, which can't f
 statuses. Use std.json for typed encoding and decoding; see the JSON examples above and discover signatures with `fastc docs std.json --json`. For an API,
 serve a route table: `serve(routes: …, state: …, errors: …, port: 8080, workers: 0, address: "0.0.0.0")`,
 `workers` 0 meaning one process per core, each making its own state; recipe `library_api` is a
-complete one with SQLite, options and tests, and `fastc docs std.http --source` shows how serving works.
+complete one with SQLite, options and tests (it sets `exec(db, "PRAGMA journal_mode=WAL")` once
+before serving, so workers read while one writes), and `fastc docs std.http --source` shows how serving works.
 C functions are declared in `extern "header.h" link "lib" { fn name(x: c_int) -> c_int }` blocks
 and called like fastc functions, by position. Boundary types: i8..u64, c_int, c_uint, c_long, c_ulong,
 size_t, ssize_t, c_double, bool, cstr (a str argument; a cstr result is [byte], cstr? gives none for NULL),

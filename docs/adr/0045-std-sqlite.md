@@ -160,3 +160,44 @@ Amended 2026-12-13 by [ADR 0062](0062-foundations.md) slice 3: `exec`,
 without `{…}` holes is one where an `Sql` is expected, and text built at
 run time becomes one only through `trusted(text, reason:)`. The
 signatures above are the original ones.
+
+### Measured cost per query (amended for the next release)
+
+A report that a SQLite-backed list served by `serve_workers` scaled
+poorly from 1 to 4 to 8 workers (0.2.3, WSL2, `ab`) prompted a look at
+what each query costs a worker. Measured on a shared 4-CPU cloud VM with
+`strace` and `perf`, on a 10-row `SELECT … ORDER BY id LIMIT 10`:
+
+- **The statement cache works.** A repeated query prepares nothing: no
+  parser or planner shows in the profile.
+- **The connection no longer has its own mutex.** SQLite's default
+  (serialized) mode locks a mutex around every call on a connection. A
+  fastc process runs one thread, so `open` now uses `sqlite3_open_v2`
+  with `SQLITE_OPEN_NOMUTEX` and otherwise `sqlite3_open`'s flags
+  (read-write, created when missing, a file name rather than a URI).
+  Mutex calls went from about 3% of a worker's CPU to 0.3%.
+- **A read in the default rollback-journal mode costs eight system
+  calls:** a shared lock on the file taken and dropped (four `fcntl`),
+  a look for a hot journal and for a WAL file (two `stat`), the file's
+  change counter (`pread`) and its size (`fstat`). That is about 10% of
+  a worker's CPU with one worker. In WAL mode the same read makes three:
+  a read lock on the `-shm` file, its release, and an `fstat`. The
+  workers' locks are shared, so none waits for another; the kernel's
+  lock list for the file cost about 3% of a worker's CPU at 4 workers.
+- **`open` doesn't turn WAL on.** The journal mode is stored in the
+  database file, so every program that opens the file afterwards uses
+  it too; WAL adds `-wal` and `-shm` files beside the database, relies
+  on shared memory and so doesn't work on a network file system, and
+  even a process that only reads needs to write the `-shm` file. An app
+  with several workers sets it once, before they start, with
+  `exec(db, "PRAGMA journal_mode=WAL")`, as
+  `examples/applications/todo_server.fc` and the `library_api` recipe
+  do. Setting it in each worker as they all start can fail with `Busy`
+  ("database is locked") while another converts the file. With WAL, a
+  worker's CPU per request on the list dropped by 0-20% in these runs,
+  within the VM's noise at one worker.
+
+Tests: the behavior of `open` is unchanged and covered by
+`tests/golden/std_sqlite.fc` (an in-memory database, and `CantOpen` for
+a missing directory) and the `library_api` recipe's tests in
+`crates/cli/tests/embedded_examples.rs`.
