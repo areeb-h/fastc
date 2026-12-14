@@ -12,6 +12,7 @@
 //! unspecified argument order never changes behaviour. Every statement is
 //! preceded by `#line`, and runtime checks carry their statement's .fc line.
 
+mod byte_order;
 mod anon;
 pub mod continuation;
 mod native_export;

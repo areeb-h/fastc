@@ -1,0 +1,6 @@
+# ADR 0069: a read past the end panics, naming the first byte out of range.
+fn main() {
+    data: [byte] = [1, 2, 3, 4, 5, 6]
+    print(data.read_le(u16, 4))
+    print(data.read_le(u32, 4))
+}

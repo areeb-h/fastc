@@ -126,6 +126,13 @@ macro_rules! walker {
                     walk_expr(x, f);
                 }
                 HExprKind::Pop(p) => walk_place(p, f),
+                HExprKind::WriteBytes { place, at, value, .. } => {
+                    walk_place(place, f);
+                    if let Some(at) = at {
+                        walk_expr(at, f);
+                    }
+                    walk_expr(value, f);
+                }
                 HExprKind::Record { spread, fields } => {
                     if let Some(s) = spread {
                         walk_expr(s, f);

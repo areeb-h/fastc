@@ -597,6 +597,13 @@ Owned blocks (ADR 0067 O6, experimental, `fastc examples blocks`):
 - Debug builds track live blocks: freeing one twice panics with "ownership fact violated (compiler bug)", the tracker reports a leak and AddressSanitizer a use after free, should the check ever be wrong.
 - `fastc explain resources` prints a `block alloc` and `block free` line for each, and a `move` line for each block assigned, returned or handed on; `--facts` adds each block's state at every way out of each function.
 
+Record layouts and byte order (ADR 0069, experimental, `fastc examples wav-header`):
+- `type Header(magic: u32, version: byte, size: u64) layout(c)` keeps C's field order, alignment and padding, and promises it never changes; `layout(packed)` has no padding. The clause goes after the fields, where `sealed` goes, written once. A layout record's fields are integers of any width, `float`, `bool` (one byte) or other layout records. Refused, naming the field: `str`, arrays, maps, optionals, sum types, handles, blocks and records without a layout (`` field `name` of a layout record can't be a `str` ``); `layout` on a sum type or a generic record.
+- On `[byte]` (and slices of one): `data.read_le(u32, at)` and `data.read_be(T, at)` give a value; on a `mut` binding, `data.write_le(at, value)` and `write_be` overwrite in place, and `data.push_le(value)` and `push_be` append. `T` is `i16`, `u16`, `i32`, `u32`, `int` (8 bytes), `u64` or `float` (8 bytes); a single byte is `data[i]`. `Block[byte]` has the reads and writes, not the pushes.
+- A layout record is read and written with the `_le` methods: its fields in its layout, each little-endian, padding written as zeros; a `bool` reads as true for any byte but 0. `read_be` of a record is refused: read a big-endian format's fields one at a time. `memory.size(Header)` (from `std.memory`) is its size in bytes, a constant.
+- Out of range panics, with one check per value: `index 6 out of bounds (count 6)`, naming the first byte past the end.
+- `fastc explain layout FILE [Type] [--json]` prints each record's fields with offset, size and padding; records without a layout say "compiler's choice (not a contract)". The generated C asserts the C compiler agrees with every offset.
+
 ## Built-in API discovery (experimental)
 Use `fastc docs map --json` for method names and `fastc docs map --json --signatures` for concrete signatures on a `{str: int}` map. The latter derives types from the checker's shared map signature resolver and has checker regression fixtures. Other receivers have partial signature coverage.
 
@@ -626,4 +633,4 @@ Check each edited entry point with `fastc check FILE --json-v1` before running
 its tests. Do not fetch dependencies or execute side-effecting programs without
 permission. For memory-sensitive code compare resource reports with canonical
 lowering; O2 removes proven-safe array snapshots, O3 proven-safe retains at a last use, RI1 the temporary arrays of proven-safe pipelines ending in a reduction, and O4 the new array of a `map` or `filter` that replaces a dead, unshared array, not arbitrary allocations.
-`borrow` parameters (ADR 0067 O2b), `region` blocks (O5) and owned blocks from `std.memory` (O6) are experimental.
+`borrow` parameters (ADR 0067 O2b), `region` blocks (O5), owned blocks from `std.memory` (O6), and record layouts with the byte-order methods (ADR 0069) are experimental.

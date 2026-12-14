@@ -1,0 +1,13 @@
+error: field `name` of a layout record can't be a `str`
+error: field `p` of a layout record can't be a `Plain`: `Plain` has no layout
+error: field `xs` of a layout record can't be a `[int]`
+error: only a record has a `layout`
+error: a generic record has no one `layout`
+error: `Plain` has no layout, so it has no bytes to read or write
+error: a `Header`'s bytes are little-endian, so `.read_be()` can't read or write it
+error: `.read_le()` is for values of several bytes, not a `byte`
+error: `.read_le()` can't read or write a `str`
+error: `Plain` has no layout, so it has no size in bytes
+error: `.push_le()` can't read or write a `str`
+error: `fixed` is immutable, so `.write_le()` can't change it
+error: a block has a fixed size, so it has no `.push_le()`

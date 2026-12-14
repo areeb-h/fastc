@@ -199,6 +199,7 @@ impl Gen<'_> {
             HExprKind::Lambda(_) | HExprKind::CallParam(..) => unreachable!("specialized before code generation"),
             HExprKind::MakeFn(..) | HExprKind::CallFn(..) => unreachable!("lowered to sum types before code generation"),
             HExprKind::Push(place, x) => self.place_push(place, x),
+            HExprKind::WriteBytes { place, order, at, value } => self.write_bytes(place, *order, at.as_deref(), value),
             HExprKind::Append(place, xs) => self.place_append(place, xs),
             HExprKind::Pop(place) => self.place_pop(place, &e.ty),
             HExprKind::Truncate(place, n) => self.place_truncate(place, n),
@@ -456,6 +457,9 @@ impl Gen<'_> {
             let f = if b == Builtin::Take { "fc_arr_take" } else { "fc_arr_repeat" };
             return self.materialize(ty, format!("{f}({}, {}, FC_LOC)", a.c, n.c), true);
         }
+        if let Builtin::ReadBytes(order) = b {
+            return self.read_bytes(order, args, ty);
+        }
         let x = self.expr(&args[0]).c;
         let c = match b {
             Builtin::Panic => {
@@ -482,6 +486,7 @@ impl Gen<'_> {
             Builtin::SumFloat => format!("fc_arr_sum_float({x})"),
             Builtin::IntToFloat => format!("((double)({x}))"),
             Builtin::IntTo if args[0].ty == *ty => x,
+            Builtin::IntTo if widens(&args[0].ty, ty) => format!("(({})({x}))", self.ctype(ty)),
             Builtin::IntTo => {
                 let to = match ty {
                     Ty::Fixed(f) => f.name(),
@@ -504,8 +509,29 @@ impl Gen<'_> {
             Builtin::Floor => format!("floor({x})"),
             Builtin::Round => format!("round({x})"),
             Builtin::Print | Builtin::Enumerate | Builtin::Text(_) | Builtin::Map(_) | Builtin::Take | Builtin::ArrayRepeat
-            | Builtin::ArraySlice | Builtin::ArraySliceFrom | Builtin::Copy => unreachable!(),
+            | Builtin::ArraySlice | Builtin::ArraySliceFrom | Builtin::Copy | Builtin::ReadBytes(_) => unreachable!(),
         };
         V::plain(c)
+    }
+}
+
+/// The smallest and largest values of an integer type.
+fn int_range(ty: &Ty) -> Option<(i128, i128)> {
+    match ty {
+        Ty::Int => Some((i64::MIN.into(), i64::MAX.into())),
+        Ty::Fixed(f) => {
+            let bits = f.bits();
+            Some(if f.signed() { (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1) } else { (0, (1i128 << bits) - 1) })
+        }
+        _ => None,
+    }
+}
+
+/// Does every value of `from` fit in `to`? Then `.to()` can't fail,
+/// and is a plain C conversion.
+fn widens(from: &Ty, to: &Ty) -> bool {
+    match (int_range(from), int_range(to)) {
+        (Some((lo, hi)), Some((min, max))) => min <= lo && hi <= max,
+        _ => false,
     }
 }

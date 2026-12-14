@@ -55,6 +55,8 @@ mod qualified;
 pub use map::map_signature;
 mod matching;
 mod block;
+mod byte_order;
+pub mod layout;
 mod builtins;
 pub mod linear;
 mod record;
@@ -237,6 +239,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         fns
     };
     if c.diags.is_empty() {
+        c.record_layouts();
         let mut program = HProgram { fns, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links, shims: Vec::new(), served, log_events: c.log_sites };
         if let Err(refused) = defunc::run(&mut program) {
             return Err(refused.into_iter().map(|r| Diagnostic::new(r.site.span, r.message).help(r.help)).collect());

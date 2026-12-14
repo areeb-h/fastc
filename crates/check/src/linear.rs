@@ -427,7 +427,7 @@ impl Check<'_> {
             HExprKind::Builtin(Builtin::BlockFree, args) => {
                 for a in args { self.expr(a, st, line, Pos::Take(&|| How::Freed)); }
             }
-            HExprKind::Builtin(Builtin::BlockCount | Builtin::BlockToArray, args) => {
+            HExprKind::Builtin(Builtin::BlockCount | Builtin::BlockToArray | Builtin::ReadBytes(_), args) => {
                 for a in args { self.expr(a, st, line, Pos::Read); }
             }
             HExprKind::Builtin(Builtin::Print, args) => {
@@ -498,6 +498,16 @@ impl Check<'_> {
             HExprKind::Truncate(place, n) => {
                 self.steps(&place.path, st, line);
                 self.expr(n, st, line, Pos::Read);
+            }
+            HExprKind::WriteBytes { place, at, value, .. } => {
+                self.steps(&place.path, st, line);
+                if let Some(at) = at {
+                    self.expr(at, st, line, other);
+                }
+                self.expr(value, st, line, other);
+                if matches!(self.f.locals[place.local].ty, Ty::Block(_)) {
+                    self.write(place.local, st, line);
+                }
             }
             HExprKind::Record { spread, fields } => {
                 if let Some(s) = spread { self.expr(s, st, line, other); }

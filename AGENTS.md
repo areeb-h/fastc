@@ -37,6 +37,10 @@ and `.copy()` takes one out.
 The experimental `std.memory` blocks (O6) are allocated and freed by
 the program; the checker refuses any path that leaks one, uses it after
 it is freed or handed on, or frees it twice.
+The experimental `layout(c)` and `layout(packed)` clauses (ADR 0069) fix
+a record's bytes; `read_le`, `write_be`, `push_le` and the others read
+and write values in `[byte]`, and `fastc explain layout FILE` shows the
+offsets.
 `compiler/` holds self-hosting research (ADR 0071): Fastc ports of compiler
 components, checked against the Rust ones by `scripts/self-host-lexer.sh`
 and `scripts/self-host-parser.sh`.

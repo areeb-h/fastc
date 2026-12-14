@@ -610,10 +610,11 @@ impl Parser {
     }
 
     /// `sealed`, `opaque`, `literal` and `without(…)` after a type's fields or
-    /// variants (ADR 0062); they are names anywhere else.
+    /// variants (ADR 0062), and `layout(c)` or `layout(packed)` (ADR
+    /// 0069); they are names anywhere else.
     fn access(&mut self) -> PResult<Access> {
         let mut access = Access::default();
-        let word = |t: &Tok| matches!(t, Tok::Ident(w) if ["sealed", "opaque", "literal", "without"].contains(&w.as_str()));
+        let word = |t: &Tok| matches!(t, Tok::Ident(w) if ["sealed", "opaque", "literal", "without", "layout"].contains(&w.as_str()));
         if *self.peek() == Tok::Newline && word(self.peek_at(1)) {
             self.bump();
         }
@@ -634,6 +635,22 @@ impl Parser {
                 }
                 self.expect_sym(Sym::RParen, "to close `without(…)`")?;
                 access.without = Some((names, span));
+                continue;
+            }
+            if w == "layout" {
+                if access.layout.is_some() {
+                    return self.error(span, "`layout` is written once", "remove the second one");
+                }
+                self.bump();
+                self.expect_sym(Sym::LParen, "after `layout`, naming the layout: `layout(c)` or `layout(packed)`")?;
+                let kind = match self.peek() {
+                    Tok::Ident(k) if k == "c" => Layout::C,
+                    Tok::Ident(k) if k == "packed" => Layout::Packed,
+                    _ => return self.error(self.span(), "a layout is `c` or `packed`", "`layout(c)` keeps C's alignment and padding; `layout(packed)` has none"),
+                };
+                self.bump();
+                self.expect_sym(Sym::RParen, "to close `layout(…)`")?;
+                access.layout = Some((kind, span));
                 continue;
             }
             let slot = match w.as_str() {

@@ -1,0 +1,27 @@
+# ADR 0069: a layout record's fields have bytes, only a record that isn't
+# generic has a layout, and the byte-order methods take sized values and
+# layout records, on a `mut` binding when they write.
+import std.memory
+
+type Plain(a: int)
+type Named(id: int, name: str) layout(c)
+type Holds(p: Plain) layout(packed)
+type Listed(xs: [int]) layout(c)
+type Shape = Dot | Box(w: int) layout(c)
+type Pair[T](a: T, b: T) layout(c)
+type Header(magic: u32) layout(packed)
+
+fn main() {
+    mut data: [byte] = [0, 0, 0, 0, 0, 0, 0, 0]
+    print(data.read_le(Plain, 0))
+    print(data.read_be(Header, 0))
+    print(data.read_le(byte, 0))
+    print(data.read_le(str, 0))
+    print(memory.size(Plain))
+    data.push_le("text")
+    fixed = data
+    fixed.write_le(0, 1.to(u16))
+    mut b = memory.alloc(byte, 4)
+    b.push_le(1.to(u16))
+    memory.free(b)
+}

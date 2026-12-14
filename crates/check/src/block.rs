@@ -70,15 +70,35 @@ impl Checker<'_> {
 
     /// The std.memory function `idx` is, if it is one.
     pub(crate) fn memory_fn(&self, idx: usize) -> Option<Known> {
-        self.known_as(idx).filter(|k| matches!(k, Known::MemoryAlloc | Known::MemoryFree | Known::MemoryToArray))
+        self.known_as(idx).filter(|k| matches!(k, Known::MemoryAlloc | Known::MemoryFree | Known::MemoryToArray | Known::MemorySize))
     }
 
-    /// `memory.alloc(T, n)`, `memory.free(b)` and `memory.to_array(b)`.
+    /// `memory.alloc(T, n)`, `memory.free(b)`, `memory.to_array(b)` and
+    /// `memory.size(T)`.
     pub(crate) fn memory_call(&mut self, cx: &mut FnCx, k: Known, recv: Option<HExpr>, given: &args::Args, span: Span) -> (HExprKind, Ty) {
         let err = (HExprKind::Int(0), Ty::Error);
         if let Some(n) = given.named.first() {
             self.err(n.span, format!("std.memory's functions take their arguments by position, not `{}:`", n.label), "");
             return err;
+        }
+        if k == Known::MemorySize {
+            let (None, [Expr { kind: ast::ExprKind::Name(name), span: tspan }]) = (&recv, given.positional.as_slice()) else {
+                self.err(span, "`memory.size` takes one layout record type", "like `memory.size(Header)`");
+                return err;
+            };
+            let ty = self.resolve_type(&ast::TypeExpr::Name(name.clone(), *tspan));
+            let size = match &ty {
+                Ty::Record(r) => self.layout_of(r.id).map(|l| l.size),
+                _ => None,
+            };
+            return match size {
+                Some(n) => (HExprKind::Int(n as i64), Ty::Int),
+                None if ty.has_error() => err,
+                None => {
+                    self.err(*tspan, format!("`{}` has no layout, so it has no size in bytes", ty.name()), "`memory.size` takes a record with `layout(c)` or `layout(packed)`");
+                    err
+                }
+            };
         }
         if k == Known::MemoryAlloc {
             let (None, [element, count]) = (&recv, given.positional.as_slice()) else {

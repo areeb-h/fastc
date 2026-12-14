@@ -11,9 +11,14 @@ use fastc_emit_c::ops::{binding_of, Op, OpKind};
 use std::collections::HashMap;
 use std::fmt::Write;
 
-const USAGE: &str = "usage: fastc explain resources <file.fc> [--json | --facts]";
+mod layout;
+
+const USAGE: &str = "usage: fastc explain resources <file.fc> [--json | --facts]\n       fastc explain layout <file.fc> [Type] [--json]";
 
 pub(crate) fn run(args: &[String]) -> i32 {
+    if args.first().map(String::as_str) == Some("layout") {
+        return layout::run(&args[1..]);
+    }
     let (Some("resources"), Some(file)) = (args.first().map(String::as_str), args.get(1)) else {
         eprintln!("{USAGE}");
         return 2;
@@ -31,29 +36,9 @@ pub(crate) fn run(args: &[String]) -> i32 {
         eprintln!("{USAGE}");
         return 2;
     }
-    let (path, src) = match crate::read_source(file) {
+    let (path, _, prog, c, own) = match checked(file) {
         Ok(x) => x,
         Err(code) => return code,
-    };
-    let parsed = fastc_syntax::parser::parse_module(&src);
-    let (prog, c, own) = if crate::has_modules(&parsed) {
-        match crate::module_cli::automatic_explained(&path, &src, parsed).expect("module entry") {
-            Ok(x) => x,
-            Err(code) => return code,
-        }
-    } else {
-        let sf = fastc_syntax::SourceFile::new(path.clone(), src);
-        match crate::check_parsed(&sf, parsed) {
-            Ok(prog) => {
-                let c = fastc_emit_c::emit_with_options(&prog, &path, fastc_emit_c::EmitOptions { explain: true, ..crate::emit_options() });
-                let own = vec![true; prog.fns.len()];
-                (prog, c, own)
-            }
-            Err(d) => {
-                crate::report(&sf, &d);
-                return 1;
-            }
-        }
     };
     let facts = ownership::analyze(&prog);
     let out = match format {
@@ -66,6 +51,32 @@ pub(crate) fn run(args: &[String]) -> i32 {
     };
     print!("{out}");
     0
+}
+
+/// `file` checked, with its path, source, program, the C it compiles to
+/// and which functions are its own; or the exit code after reporting
+/// why not.
+type Checked = (String, String, HProgram, String, Vec<bool>);
+
+fn checked(file: &str) -> Result<Checked, i32> {
+    let (path, src) = crate::read_source(file)?;
+    let parsed = fastc_syntax::parser::parse_module(&src);
+    if crate::has_modules(&parsed) {
+        let (prog, c, own) = crate::module_cli::automatic_explained(&path, &src, parsed).expect("module entry")?;
+        return Ok((path, src, prog, c, own));
+    }
+    let sf = fastc_syntax::SourceFile::new(path.clone(), src.clone());
+    match crate::check_parsed(&sf, parsed) {
+        Ok(prog) => {
+            let c = fastc_emit_c::emit_with_options(&prog, &path, fastc_emit_c::EmitOptions { explain: true, ..crate::emit_options() });
+            let own = vec![true; prog.fns.len()];
+            Ok((path, src, prog, c, own))
+        }
+        Err(d) => {
+            crate::report(&sf, &d);
+            Err(1)
+        }
+    }
 }
 
 /// The program's own functions: those of the entry file, without the

@@ -171,6 +171,11 @@ impl Checker<'_> {
                 }
             }
         }
+        if byte_order::WRITES.contains(&name) {
+            if let Some(result) = self.byte_write(cx, recv, name, args, span) {
+                return result;
+            }
+        }
         if matches!(name, "push" | "pop" | "append" | "truncate") && Self::is_place(recv) {
             if let Some(result) = self.push_pop(cx, recv, name, args, span) {
                 return result;
@@ -244,6 +249,9 @@ impl Checker<'_> {
             return err;
         }
         if let Some(result) = self.map_method(cx, r.clone(), name, args, span) {
+            return result;
+        }
+        if let Some(result) = self.byte_read(cx, r.clone(), name, args, span) {
             return result;
         }
         if let (Ty::Array(_), "take") = (&rty, name) {
@@ -439,10 +447,11 @@ pub fn methods_of(t: &Ty) -> Vec<&'static str> {
 fn receiver_methods(t: &Ty) -> Vec<&'static str> {
     match t {
         Ty::Array(e) if **e == Ty::Int || **e == Ty::Float => vec!["all", "any", "append", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "repeat", "sort_by", "sum", "take", "truncate"],
-        Ty::Array(e) if **e == Ty::Fixed(Fixed::Byte) => vec!["all", "any", "append", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "repeat", "sort_by", "take", "to_str", "truncate"],
+        Ty::Array(e) if **e == Ty::Fixed(Fixed::Byte) => vec!["all", "any", "append", "count", "enumerate", "filter", "find", "map", "pop", "push", "push_be", "push_le", "read_be", "read_le", "reduce", "repeat", "sort_by", "take", "to_str", "truncate", "write_be", "write_le"],
         Ty::Array(e) if **e == Ty::Str => vec!["all", "any", "append", "count", "enumerate", "filter", "find", "join", "map", "pop", "push", "reduce", "repeat", "sort_by", "take", "truncate"],
         Ty::Array(_) => vec!["all", "any", "append", "count", "enumerate", "filter", "find", "map", "pop", "push", "reduce", "repeat", "sort_by", "take", "truncate"],
         Ty::Map(..) => vec!["contains", "count", "get", "keys", "pairs", "remove", "values"],
+        Ty::Block(e) if **e == Ty::Fixed(Fixed::Byte) => vec!["count", "enumerate", "read_be", "read_le", "write_be", "write_le"],
         Ty::Block(_) => vec!["count", "enumerate"],
         Ty::Str => text::text_methods(t).to_vec(),
         Ty::Int => vec!["abs", "to", "to_float", "wrap"],

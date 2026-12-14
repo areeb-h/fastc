@@ -138,12 +138,13 @@
     },
     "explain": {
       "args": [
-        "resources",
+        "resources | layout",
         "file",
-        "--json | --facts (optional)"
+        "Type (optional, layout)",
+        "--json | --facts (optional; --facts for resources)"
       ],
       "status": "experimental",
-      "scope": "ownership facts and the retains, releases, copies, moves, loops without a snapshot, fused or kept pipelines and arrays reused in place of the generated C, with reasons; JSON schema fastc.resources.v1 (ADR 0067 O1, O2, O3, RI1, O4)"
+      "scope": "ownership facts and the retains, releases, copies, moves, loops without a snapshot, fused or kept pipelines and arrays reused in place of the generated C, with reasons; JSON schema fastc.resources.v1 (ADR 0067 O1, O2, O3, RI1, O4); `layout`: each record's field offsets, sizes and padding, JSON schema fastc.layout.v1 (ADR 0069)"
     },
     "export-classifier": {
       "args": [
@@ -198,6 +199,8 @@
     "array_truncate": "experimental",
     "regions": "experimental",
     "owned_blocks": "experimental",
+    "record_layouts": "experimental",
+    "byte_order": "experimental",
     "std_builtin_declarations": "experimental",
     "static_api_model": "experimental",
     "checked_logging": "experimental",

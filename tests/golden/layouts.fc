@@ -1,0 +1,75 @@
+# ADR 0069: record layouts and byte order. Sizes and offsets, a round
+# trip of each layout, nested records, the `bool` rule, padding written
+# as zeros, every byte order, writing in place, a slice and a block.
+import std.memory
+
+type Header(magic: u32, version: byte, flags: u16, size: u64, kind: byte) layout(c)
+type Packed(magic: u32, version: byte, flags: u16, size: u64, kind: byte) layout(packed)
+type Point(x: i16, y: i16) layout(c)
+type Shape(at: Point, live: bool, scale: float) layout(packed)
+type Framed(tag: byte, shape: Shape, crc: u32) layout(c)
+
+fn main() {
+    print(memory.size(Header), memory.size(Packed), memory.size(Point), memory.size(Shape), memory.size(Framed))
+
+    h = Header(magic: 0x46415354, version: 1, flags: 0x0203, size: 4096, kind: 9)
+    mut out: [byte] = []
+    out.push_le(h)
+    print(out)
+    print(out.read_le(Header, 0) == h)
+
+    mut p: [byte] = []
+    p.push_le(Packed(magic: 0x46415354, version: 1, flags: 0x0203, size: 4096, kind: 9))
+    print(p)
+    print(p.read_le(Packed, 0).size, memory.size(Packed) == p.count())
+
+    f = Framed(tag: 7, shape: Shape(at: Point(x: -1, y: 258), live: true, scale: 0.5), crc: 0xDEADBEEF)
+    mut fb: [byte] = []
+    fb.push_le(f)
+    print(fb)
+    g = fb.read_le(Framed, 0)
+    print(g.shape.at.x, g.shape.at.y, g.shape.live, g.shape.scale, g.crc)
+
+    # Any byte but 0 reads as true; true is written as 1, padding as 0.
+    fb[5] = 2
+    print(fb.read_le(Framed, 0).shape.live)
+    fb[5] = 0
+    print(fb.read_le(Framed, 0).shape.live)
+    fb[5] = 2
+    fb[14] = 99
+    mut again: [byte] = []
+    again.push_le(fb.read_le(Framed, 0))
+    print(again[5], again[14])
+
+    mut s: [byte] = []
+    s.push_le(0x0102.to(u16))
+    s.push_be(0x0102.to(u16))
+    s.push_le((-2).to(i16))
+    s.push_be(0x01020304.to(u32))
+    s.push_le((-3).to(i32))
+    s.push_be(0x0102030405060708.to(u64))
+    s.push_le(-4)
+    s.push_be(2.5)
+    print(s.count())
+    print(s)
+    print(s.read_le(u16, 0), s.read_be(u16, 2), s.read_le(i16, 4), s.read_be(u32, 6), s.read_le(i32, 10))
+    print(s.read_be(u64, 14), s.read_le(int, 22), s.read_be(float, 30))
+    print(s.read_be(u16, 0), s.read_le(u32, 6))
+
+    s.write_le(0, 0xBEEF.to(u16))
+    s.write_be(34, 7.to(u32))
+    print(s[0], s[1], s.read_be(u32, 34), s.count())
+
+    # Writing changes only this array, as any change does.
+    t = s
+    mut u = t
+    u.write_le(0, 1.to(u16))
+    print(t[0], u[0])
+    print(s[6..10].read_be(u32, 0))
+
+    mut b = memory.alloc(byte, 8)
+    b.write_be(0, 0x0A0B0C0D.to(u32))
+    b.write_le(4, 0x0A0B0C0D.to(u32))
+    print(b.read_le(u32, 0), b.read_be(u32, 4), b[0], b[4])
+    memory.free(b)
+}

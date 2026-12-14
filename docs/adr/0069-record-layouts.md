@@ -1,6 +1,8 @@
 # ADR 0069: Record layouts and byte order (ADR 0066's S3)
 
-- **Status:** Proposed 2026-12-14.
+- **Status:** Accepted 2026-12-14 as proposed. Implemented 2026-12-14
+  (experimental); see "As implemented". The read benchmark's bound
+  is missed, at 4.0 times C's cycles.
 - **Date:** 2026-12-14
 - **Builds on:** ADR 0066 section 8 (layout, slice S3), ADR 0006 (sized
   integers), ADR 0042 (C interop), ADR 0049 (array slices), ADR 0059
@@ -243,6 +245,53 @@ contract)". A golden suffix, `.layout`, fixes the output exactly.
 - **Byte identity:** programs that use no `layout` produce the same C
   as before, outside the embedded std source.
 - **The gate passes.**
+
+## As implemented
+
+Implemented 2026-12-14, experimental, as decided, except as follows.
+
+- **The read benchmark misses its bound.** It runs 100 million reads
+  of a `u32` from a `[byte]` as `data.read_le(u32, at).to(int)`, summed,
+  in a release build, with setup subtracted. fastc takes 200.6 million
+  cycles and 1.300 billion instructions. The C as written takes 50.3
+  million cycles and 225 million instructions. That is 4.0 times, not 2:
+  the bound is missed and stays as it is. The hand-written read it
+  replaces was 8.0 times. The read itself is not the gap. The C uses
+  `memcpy` and one check, and GCC vectorizes its unchecked sum. C
+  without vectorization takes about 121 million cycles. C summing with
+  `__builtin_add_overflow`, as fastc's `+` must, takes about 201 million
+  cycles, the same as fastc. What remains is the overflow check
+  stopping vectorization, which is ADR 0064's subject. A conversion from
+  `u32` to `int` that could be a plain widening is also still checked.
+- **The panic names the first byte out of range,** so the example
+  above can't happen: reading 4 bytes at 40 of 44 is in range. Reading
+  a `u32` at 4 of 6 panics with `index 6 out of bounds (count 6)`. A
+  negative `at` is named as itself.
+- **Writing needs a plain `mut` binding,** not a field or an element
+  (`r.data.write_le(…)` is refused, as `push` would be on a binding that
+  isn't `mut`). A `[byte]` written while another binding holds it is
+  copied first, as any change is.
+- **No extra C flag.** Strict builds (`FASTC_STRICT=1`) already compile
+  with `-Wall -Wextra -Werror`, and GCC and Clang warn about taking a
+  packed field's address by default, so that is already an error.
+  `record_layouts.rs` builds the `layouts` golden strictly under both
+  compilers, in both profiles.
+- **`fastc explain layout`** lists records without a layout under
+  "compiler's choice (not a contract)", with C's offsets when every
+  field has a fixed size, and names and types only otherwise (`null`
+  in JSON). `explain layout FILE Type` with a name the file doesn't
+  declare is an error. `fastc docs Block` now describes a
+  `Block[byte]`, so its byte-order methods are listed.
+- **The checks:**
+  - `layouts`, `layout_bounds` and `err_layout` are goldens, and
+    `layouts.layout` holds `explain layout`'s output exactly.
+  - `resources.rs` checks RI0's counts: writing and reading a
+    million bytes in place takes the same 3 allocations as at 8,000,
+    with no clone.
+  - Byte identity was checked against `6e4b579` (634 builds, both
+    profiles). The only C that changed was in the 4 programs importing
+    `std.memory`, and the only change was the unused stub for its new
+    `size` function.
 
 ## Rejected alternatives
 

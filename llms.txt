@@ -1,0 +1,168 @@
+# Fastc
+
+> Fastc is an experimental, statically typed programming language that compiles through C to small native executables. It has value semantics with automatic ownership, typed failures (`fails`, `fail`, `catch`), and an experimental web stack (typed HTTP routes, JSON, SQLite, views). The compiler carries its own documentation, so a coding agent can learn the language offline from the installed `fastc` binary. Current release: v0.1.0-preview.1, a developer preview for Linux x86-64 that needs GCC or Clang.
+
+You probably have little or no training data about Fastc. Do not assume Rust, Go, Python or TypeScript syntax or library names. The installed compiler is the authority: when this file, a web page and the compiler disagree, believe the compiler.
+
+## Start here (for AI agents)
+
+1. Install (Ubuntu 24.04 x86-64 with GCC or Clang; other platforms are not yet qualified):
+
+   ```sh
+   curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.1.0-preview.1/scripts/install.sh
+   FASTC_VERSION=v0.1.0-preview.1 sh install.sh
+   export PATH="$HOME/.local/bin:$PATH"
+   ```
+
+   The installer verifies the archive checksum. Release: https://github.com/areeb-h/fastc/releases/tag/v0.1.0-preview.1
+
+2. Read the whole language reference once, from the compiler (about 44 KB of Markdown with checked examples and expected output):
+
+   ```sh
+   fastc agent
+   ```
+
+   If you cannot run the compiler yet, the same text for this release is at https://raw.githubusercontent.com/areeb-h/fastc/v0.1.0-preview.1/docs/agent-quickstart.md
+
+3. Write code, then loop until the check is clean:
+
+   ```sh
+   fastc check app.fc --json-v1   # exit 0 ok, 1 source_error, 2 invocation_error, 3 io_error
+   fastc fmt app.fc
+   fastc run app.fc               # then verify the output is what you expected
+   fastc build app.fc -o app      # native executable
+   fastc test app.fc              # test blocks (experimental)
+   ```
+
+   Never treat a failed check as permission to remove validation or change the requirements.
+
+## Discover instead of guessing
+
+- `fastc --help` lists the real commands and their arguments.
+- `fastc capabilities --json` lists commands with a `supported` or `experimental` status.
+- `fastc docs RECEIVER --json [--signatures]` lists methods. Receivers: `str`, `int`, `float`, `byte`, `array`, `[int]`, `[float]`, `[str]`, `[byte]`, `map`; modules: `std.auth`, `std.crypto`, `std.http`, `std.json`, `std.log`, `std.memory`, `std.net`, `std.secret`, `std.sqlite`. An unknown receiver answers with this list.
+- `fastc examples` lists built-in example programs; `fastc examples NAME` prints one.
+- `fastc symbols app.fc --json [--locals]` shows checked declarations and inferred local types.
+- `fastc explain resources app.fc --facts` shows ownership observations (experimental).
+- When a method does not exist, the `--json-v1` diagnostic's `help` field lists the methods that do. Use it.
+
+## A first program
+
+```fastc
+type Expense(category: str, amount: int)
+
+fn main() {
+    expenses = [
+        Expense(category: "food", amount: 25),
+        Expense(category: "travel", amount: 40),
+        Expense(category: "food", amount: 15)
+    ]
+    mut totals: {str: int} = {}
+    for e in expenses {
+        totals[e.category] = (totals.get(e.category) catch 0) + e.amount
+    }
+    for (k, v) in totals.pairs().sort_by(p => p.0) {
+        print(k, v)
+    }
+}
+```
+
+Output: `food 40` then `travel 40`.
+
+Typed failures:
+
+```fastc
+type AmountError = InvalidAmount | LimitExceeded
+
+fn validate(n: int) -> int fails AmountError {
+    if n < 0 { fail InvalidAmount }
+    n
+}
+
+fn main() {
+    print(validate(5) catch 0)    # 5
+    print(validate(-1) catch 0)   # 0
+}
+```
+
+Handling a typed failure where you call it. A `catch` handler is one expression, not a block: `catch e => { … }` is parsed as a map literal. To run statements, return, skip or fail from the handler:
+
+```fastc
+type InputError = Negative(n: int) | TooBig
+
+fn parse(n: int) -> int fails InputError {
+    if n < 0 { fail Negative(n: n) }
+    if n > 100 { fail TooBig }
+    n
+}
+
+fn describe(n: int) -> str {
+    v = parse(n) catch _ => return "rejected"      # leave the function
+    "ok {v}"
+}
+
+fn main() {
+    for n in [5, -2, 500] {
+        v = parse(n) catch _ => continue           # skip this element
+        print(v)
+    }
+    print(parse(-3) catch e => match e {           # each arm is a value
+        Negative(n: k) => k * -1
+        TooBig => 100
+    })
+    print(describe(-1), describe(7))
+}
+```
+
+Output: `5`, `3`, then `rejected ok 7`. Use `?` to pass the error up, or `catch e => fail Other` to translate it.
+
+## Mistakes agents commonly make (each checked against v0.1.0-preview.1)
+
+- Comments start with `#`, not `//`.
+- Bindings are immutable: write `mut x = 1` to reassign `x`.
+- An expression cannot continue on the next line after `=` or before an operator such as `+`. Keep it on one line or wrap it in parentheses on the same line.
+- There is no `null` and no `??`. Optionals are `T?` with `none`; take a default with `value catch 0`, or unwrap with `if let v = value { … } else { … }`.
+- Map lookups return an optional: `m.get(key) catch 0`.
+- `/` on two ints returns a float (`7 / 2` is `3.5`). Use `//` for integer division (`7 // 2` is `3`, `-7 // 2` is `-4`) and `%` for the remainder.
+- An optional is never compared with `== none`; use `if let`, `catch` or `match`.
+- A name in a pattern declares a new variable and cannot reuse an existing local: write `Neg(n: k)` to bind the field `n` as `k`.
+- `catch` attaches to the failing call, not to a field after it: write `(f() catch _ => fallback).name`.
+- `std.json`'s `encode(x)` needs no `?` unless the type holds a float, even though its signature says `fails JsonError`.
+- Record constructors take all-positional or all-named fields, never a mix.
+- Strings interpolate with `"{name}"`; write `{{` and `}}` for literal braces.
+- Do not assume a package registry, async/await or stable concurrency APIs exist.
+- Experimental features may change between versions; prefer what `fastc capabilities --json` marks `supported`.
+- `fastc docs` is per element type: `fastc docs "[int]" --json` lists `sum`, `fastc docs array --json` does not. `--signatures` works for receivers, not for modules such as `std.json`.
+
+Read diagnostics closely: most carry a `help` field with the exact fix. `fastc agent` and `fastc examples` are the practical references; the language specification and syntax documents below are background, not a tutorial.
+
+## Machine-readable resources (generated from the v0.1.0-preview.1 binary)
+
+- [Full context](https://fastc-native-lab.vercel.app/llms-full.txt): the agent guide, capabilities and standard library reference in one file. Mirror: https://raw.githubusercontent.com/areeb-h/fastc/1a637a2b398ff34fce1fd39b1c9675eb521ddeea/website/llms-full.txt
+- [Agent guide](https://fastc-native-lab.vercel.app/agent-guide.md): install header plus exactly what `fastc agent` prints for this release. Mirror: https://raw.githubusercontent.com/areeb-h/fastc/1a637a2b398ff34fce1fd39b1c9675eb521ddeea/website/agent-guide.md
+- [Capabilities](https://fastc-native-lab.vercel.app/capabilities.json): `fastc capabilities --json` for this release. Mirror: https://raw.githubusercontent.com/areeb-h/fastc/1a637a2b398ff34fce1fd39b1c9675eb521ddeea/website/capabilities.json
+
+## Docs (pinned to v0.1.0-preview.1)
+
+- [Agent quick reference](https://raw.githubusercontent.com/areeb-h/fastc/v0.1.0-preview.1/docs/agent-quickstart.md): the text `fastc agent` prints: workflow, syntax, routes, JSON, views, tests, boundaries.
+- [Language specification](https://raw.githubusercontent.com/areeb-h/fastc/v0.1.0-preview.1/docs/language-spec.md)
+- [Canonical syntax and migration status](https://raw.githubusercontent.com/areeb-h/fastc/v0.1.0-preview.1/docs/syntax-consolidation.md)
+- [Standard library](https://raw.githubusercontent.com/areeb-h/fastc/v0.1.0-preview.1/std/README.md)
+- [Examples index](https://raw.githubusercontent.com/areeb-h/fastc/v0.1.0-preview.1/examples/README.md)
+- [README](https://raw.githubusercontent.com/areeb-h/fastc/v0.1.0-preview.1/README.md)
+
+## Example applications
+
+- [Todo HTTP server](https://raw.githubusercontent.com/areeb-h/fastc/v0.1.0-preview.1/examples/applications/todo_server.fc)
+- [Ledger](https://raw.githubusercontent.com/areeb-h/fastc/v0.1.0-preview.1/examples/applications/ledger.fc)
+- [Expense report](https://raw.githubusercontent.com/areeb-h/fastc/v0.1.0-preview.1/examples/applications/expense_report.fc)
+
+## License
+
+Apache License 2.0 with the Runtime Library Exception. Programs compiled with Fastc carry no license obligations from the embedded runtime: https://github.com/areeb-h/fastc/blob/main/LICENSE
+
+## Optional
+
+- [Repository](https://github.com/areeb-h/fastc): the default branch moves ahead of the release; its docs can describe features your installed compiler does not have.
+- [Contributor instructions](https://raw.githubusercontent.com/areeb-h/fastc/main/AGENTS.md): for changing the compiler itself, not for writing Fastc programs.
+- [Website](https://fastc-native-lab.vercel.app): landing page, benchmarks and a live native UI showcase.

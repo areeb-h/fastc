@@ -44,7 +44,7 @@ requirements, none of which the entry has been audited against yet.
 | `sync` | Experimental | packages (ADR 0051, 0053) |
 | `verify` | Experimental | packages (ADR 0051, 0053) |
 | `explain-c` | Experimental | none planned: the generated C has no compatibility promise |
-| `explain` | Experimental | ADR 0067's O4 and later slices, which act on what `explain resources` reports |
+| `explain` | Experimental | ADR 0067's O4 and later slices, which act on what `explain resources` reports; `explain layout` with record layouts (ADR 0069) |
 | `export-classifier` | Experimental | Preview checklist (research export) |
 | `check-buffer` | Experimental | Preview checklist (editor protocol) |
 | `lsp` | Experimental | Preview checklist: a protocol foundation, not a full server |
@@ -83,6 +83,8 @@ requirements, none of which the entry has been audited against yet.
 | `array_truncate` | Experimental | Preview checklist (ADR 0075) |
 | `regions` | Experimental | Preview checklist (ADR 0067 O5) |
 | `owned_blocks` | Experimental | Preview checklist (ADR 0067 O6) |
+| `record_layouts` | Experimental | Preview checklist and a second target, AArch64, checked (ADR 0069) |
+| `byte_order` | Experimental | Preview checklist and a second target, AArch64, checked (ADR 0069) |
 | `std_builtin_declarations` | Experimental | Preview checklist (ADR 0062) |
 | `static_api_model` | Experimental | Preview checklist (ADR 0062) |
 | `checked_logging` | Experimental | Preview checklist (ADR 0063); the access log's cost measured on a controlled machine |

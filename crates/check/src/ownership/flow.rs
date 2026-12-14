@@ -268,6 +268,13 @@ impl<'a> Flow<'a> {
                 self.value(n, Dest::None);
                 self.place(place);
             }
+            HExprKind::WriteBytes { place, at, value, .. } => {
+                if let Some(at) = at {
+                    self.value(at, Dest::None);
+                }
+                self.value(value, Dest::None);
+                self.place(place);
+            }
             HExprKind::Remove(place, k) => {
                 self.value(k, Dest::None);
                 self.edge(place.local, kept);

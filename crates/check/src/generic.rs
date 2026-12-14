@@ -364,7 +364,7 @@ impl Concrete<'_> {
         let name = t.name.clone();
         let drop = t.drop || args.iter().any(Ty::needs_drop);
         let c = format!("{}__t{id}", t.c);
-        self.types.push(HType { name, c: c.clone(), sum: t.sum, variants: Vec::new(), drop, opaque: t.opaque, template: false });
+        self.types.push(HType { name, c: c.clone(), sum: t.sum, variants: Vec::new(), drop, opaque: t.opaque, template: false, layout: None });
         self.ids.insert(key, id);
         let binding: Vec<Option<Ty>> = args.into_iter().map(Some).collect();
         let variants = t.variants.iter().map(|v| HVariant {
