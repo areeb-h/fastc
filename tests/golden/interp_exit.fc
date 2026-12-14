@@ -1,0 +1,46 @@
+# A string being built is freed when a hole leaves early: a `?` that
+# fails, a `catch` that returns, an inner string that fails, and `print`
+# whose argument fails. The debug build's leak tracker checks each.
+type Bad(why: str)
+
+fn part(n: int) -> str fails Bad {
+    if n > 2 {
+        fail Bad(why: "{n} is too big")
+    }
+    "piece {n}"
+}
+
+fn built(n: int) -> str fails Bad = "the first piece of a rather long string {part(1)?} and then {part(n)?} end"
+
+fn nested(n: int) -> str fails Bad = "outer text long enough to allocate [{"inner text long enough to allocate {part(n)?}"}]"
+
+fn returned(n: int) -> str {
+    s = "a long enough prefix to allocate a buffer {part(n) catch e => return "gave up: {e.why}"} done"
+    s
+}
+
+fn printed(n: int) -> int fails Bad {
+    print("a long enough prefix to allocate a buffer", part(n)?, "suffix")
+    n
+}
+
+fn looped() -> int {
+    mut total = 0
+    for n in 0..6 {
+        s = built(n) catch continue
+        total += s.byte_count()
+    }
+    total
+}
+
+fn main() {
+    print(built(1) catch e => e.why)
+    print(built(5) catch e => e.why)
+    print(nested(2) catch e => e.why)
+    print(nested(3) catch e => e.why)
+    print(returned(1))
+    print(returned(4))
+    print(printed(1) catch -1)
+    print(printed(7) catch -1)
+    print(looped())
+}

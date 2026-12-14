@@ -39,6 +39,8 @@ impl Gen<'_> {
             Ty::Handle(_) => format!("fc_handle_release({c});"),
             Ty::Record(r) | Ty::Sum(r) => format!("{}_rel({c});", r.c),
             Ty::Opt(_) | Ty::Errs(_) | Ty::Tuple(_) => format!("{}_rel({c});", self.anon(t)),
+            // A formatting buffer still being filled (`pend_buf`).
+            Ty::Unit => format!("fc_buf_drop(&{c});"),
             _ => unreachable!(),
         }
     }

@@ -27,6 +27,7 @@ impl Gen<'_> {
             HExprKind::Interp(pieces) => {
                 let b = self.tmp();
                 self.line(format!("FcBuf {b} = {{0}};"));
+                self.pend_buf(&b);
                 for p in pieces {
                     match p {
                         HPiece::Lit(s) => {
@@ -36,6 +37,7 @@ impl Gen<'_> {
                         HPiece::Hole(h, spec) => self.fmt_into(&b, h, spec.as_ref()),
                     }
                 }
+                self.unpend_buf(&b);
                 self.materialize(&Ty::Str, format!("fc_buf_finish(&{b})"), true)
             }
             HExprKind::LogWrite(w) => {
@@ -333,12 +335,14 @@ impl Gen<'_> {
             }
             let buf = self.tmp();
             self.line(format!("FcBuf {buf} = {{0}};"));
+            self.pend_buf(&buf);
             for (i, a) in args.iter().enumerate() {
                 if i > 0 {
                     self.line(format!("fc_buf_add(&{buf}, \" \", 1);"));
                 }
                 self.fmt_into(&buf, a, None);
             }
+            self.unpend_buf(&buf);
             self.line(format!("fc_buf_print(&{buf});"));
             return V::plain("/* nothing */");
         }

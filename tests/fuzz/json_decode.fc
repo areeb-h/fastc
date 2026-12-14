@@ -1,0 +1,100 @@
+# Reads lines `<type> <json>` from stdin and prints what `decode` makes of
+# each: the value written back as JSON, or the error. `json_decode.py`
+# runs it under two compilers, or under the direct and the general path,
+# and compares the lines.
+import std.json.{encode, decode, JsonError, NotWritable}
+import std.io.{read_stdin_text}
+
+type Item(sku: str, qty: int, price: float, tags: [str] = [])
+type Kind = Small | Large(size: int)
+type Order(id: int, customer: str, paid: bool, note: str?, items: [Item], total: float,
+    kind: Kind = Small, small: i32 = 0, big: u64 = 0, extra: {str: int} = {}, pair: (int, str)? = none,
+    maybe: int? = none, level: int = 3)
+type Strict(a: int, b: str?) json(deny_unknown)
+type Renamed(first_name: str, hidden: int = 7) json(rename: [first_name: "firstName"], skip: [hidden])
+type Positive(n: int, label: str = "") json(check: positive)
+type Nest(v: [[int]], w: [[Item]] = [], o: [int?] = [])
+
+type Role = Member | Admin
+type Viewer(id: int, role: Role)
+type Update(name: str? = none, role: str? = none, limit: int = 0) json(writable: [role: admin])
+
+fn admin(v: Viewer) -> bool = match v.role {
+    Admin => true
+    Member => false
+}
+
+fn update(text: str, v: Viewer) -> str {
+    u: Update = decode(text, viewer: v) catch e => return match e {
+        NotWritable(field:) => "refused {field}"
+        JsonError(at:, message:, field:) => "err {at} {message} [{field}]"
+    }
+    out(u)
+}
+
+fn positive(p: Positive) -> str? = if p.n > 0 then none else "`n` must be positive"
+
+fn shown(e: JsonError) -> str = "err {e.at} {e.message} [{e.field}]"
+
+fn out[T: Encode](v: T) -> str {
+    text = encode(v) catch e => return "unencodable {e.message}"
+    "ok {text}"
+}
+
+fn one(line: str) -> str {
+    if line.byte_count() < 2 {
+        return "skip"
+    }
+    kind = line[0..1]
+    text = line[2..]
+    if kind == "O" {
+        v: Order = decode(text) catch e => return shown(e)
+        return out(v)
+    }
+    if kind == "I" {
+        v: [Item] = decode(text) catch e => return shown(e)
+        return out(v)
+    }
+    if kind == "S" {
+        v: Strict = decode(text) catch e => return shown(e)
+        return out(v)
+    }
+    if kind == "R" {
+        v: Renamed = decode(text) catch e => return shown(e)
+        return "{out(v)} {v.hidden}"
+    }
+    if kind == "P" {
+        v: Positive = decode(text) catch e => return shown(e)
+        return out(v)
+    }
+    if kind == "N" {
+        v: Nest = decode(text) catch e => return shown(e)
+        return out(v)
+    }
+    if kind == "F" {
+        v: float = decode(text) catch e => return shown(e)
+        return "ok {v} {1.0 / v}"
+    }
+    if kind == "Z" {
+        v: int = decode(text) catch e => return shown(e)
+        return "ok {v}"
+    }
+    if kind == "T" {
+        v: str = decode(text) catch e => return shown(e)
+        return out(v)
+    }
+    if kind == "M" {
+        return update(text, Viewer(id: 1, role: Member))
+    }
+    if kind == "A" {
+        return update(text, Viewer(id: 2, role: Admin))
+    }
+    "skip"
+}
+
+fn main() {
+    input = read_stdin_text(1048576) catch panic("unreadable input")
+    for line in input.split("\n") {
+        print(one(line))
+    }
+}

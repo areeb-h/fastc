@@ -1,0 +1,10 @@
+the first piece of a rather long string piece 1 and then piece 1 end
+5 is too big
+outer text long enough to allocate [inner text long enough to allocate piece 2]
+3 is too big
+a long enough prefix to allocate a buffer piece 1 done
+gave up: 4 is too big
+a long enough prefix to allocate a buffer piece 1 suffix
+1
+-1
+204

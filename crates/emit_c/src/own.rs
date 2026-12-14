@@ -20,6 +20,20 @@ impl Gen<'_> {
         self.frames.last_mut().unwrap().push((c.to_string(), t.clone()));
     }
 
+    /// A formatting buffer being filled: dropped if the statement leaves
+    /// early, as when a hole's `?` fails, until `unpend_buf` hands it on.
+    /// Its entry is the buffer's name with type `Unit`, which `release`
+    /// turns into `fc_buf_drop`.
+    pub(crate) fn pend_buf(&mut self, b: &str) {
+        self.pend(b, &Ty::Unit);
+    }
+
+    pub(crate) fn unpend_buf(&mut self, b: &str) {
+        let frame = self.frames.last_mut().unwrap();
+        let i = frame.iter().rposition(|(c, t)| c == b && *t == Ty::Unit).expect("the buffer is pending");
+        frame.remove(i);
+    }
+
     /// An owned C value for `v`: moves an owned temporary, retains a borrowed one.
     /// For a loop over `arr` that may read it without a snapshot (ADR 0067,
     /// O2), the name of the binding it reads from.
