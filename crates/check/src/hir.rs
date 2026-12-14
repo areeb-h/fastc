@@ -826,6 +826,9 @@ pub enum TextOp {
     /// std.json's `plain_end(s, at)`: no method names it; the compiler
     /// writes it as `plain_end`'s body (derive.rs).
     JsonPlainEnd,
+    /// Whether `s[start..end]` is a key, compared in place: what the
+    /// decoders derive.rs writes test each member's key with.
+    JsonKeyIs,
 }
 
 impl TextOp {
@@ -864,6 +867,7 @@ impl TextOp {
             ToFloat => ("fc_str_to_float", false),
             ToStr => ("fc_utf8_invalid_at", false),
             JsonPlainEnd => ("fc_str_json_plain_end", true),
+            JsonKeyIs => ("fc_str_json_key_is", false),
         }
     }
 

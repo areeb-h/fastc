@@ -225,3 +225,63 @@ back, is not implemented. The owned buffer this work uses is the
 `FcBuf` passed to `__into` writers (ADR 0070). The caller owns it, a
 callee only appends to it, and the cleanup that ADR 0069 registers
 drops it on failure. There is no new ownership form in the language.
+
+## Next round: where decode's time and memory go
+
+Profiled with callgrind on 2,000 orders, one decode measured as two
+decodes minus one. After the work above, a decode took 34.0M
+instructions:
+
+| Share | Where |
+|---:|---|
+| about 22% | malloc and free (glibc) |
+| 13% | `key_is`: 31,000 keys tested against 102,000 candidate fields, byte by byte |
+| 9% | the `Order` reader itself |
+| 6% | `read_key` |
+| 3% | `strtod`, once per order for `total` |
+
+**Kept: keys compared by the runtime.** The decoders derive.rs writes
+now test a key with `fc_str_json_key_is` (`runtime/include/fastc/rt.h`):
+a length check and `memcmp`, inline, instead of a std.json loop over
+bytes. One decode went from 34.0M to 31.2M instructions. Wall time for
+`orders.fc` in decode mode (generation, one encode and 10 decodes), 9
+interleaved runs, medians: 405 ms against 420 ms, and 405 ms against
+443 ms in an earlier set of 5. These were measured in a fresh container
+that is slower than the one used above, so they compare only with each
+other.
+
+**Tried and dropped: a small-block free list.** Per-thread lists of
+freed blocks of up to 512 bytes, in front of malloc. It cut one decode
+to 30.0M instructions with 64 KiB kept per size class, and to 24.6M with
+1 MiB per class. Neither was faster in wall time at 20,000 orders (422 ms
+and 432 ms against 405 ms in the same runs), and peak memory rose from
+35.7 MiB to 39.7 and 40.1 MiB. At this size decode looks bound by memory
+traffic, not instructions, and last-in-first-out reuse scatters
+addresses. The code is not in the tree.
+
+**Tried and dropped: room for 4 elements in every `[]`.** Arrays the
+decoder builds start empty, so each takes a header and, on the first
+push, a second block. Giving `[]` inline room for 4 elements saved
+0.7 MiB of peak memory, and the time change (435 ms to 420 ms) was within
+noise. It isn't worth a new builtin.
+
+**Memory.** Peak RSS by stage at 20,000 orders, measured with a C
+wrapper around `wait4` (the Python harness's own `ru_maxrss` floor is
+about 13 MiB):
+
+| Stage | fastc | Rust serde_json |
+|---|---:|---:|
+| empty process | 1.2 MiB | |
+| orders generated (`gen`) | 16.0 MiB | 11.1 MiB |
+| plus the 5.26 MB encoded text | 22.2 MiB | 16.4 MiB |
+| plus one decoded copy | 35.5 MiB | 27.4 MiB |
+
+All three programs keep the generated orders alive while decoding, so
+the 20 MiB milestone can't be met on this benchmark by the decoder alone:
+the input data and its text already take 22 MiB. fastc uses about 50%
+more than Rust for the generated orders and about 20% more for a decoded
+copy. A string carries a header of about 40 bytes, and an array a
+header of about 64 bytes plus a separate block of elements. Closing that
+gap means changing how values are laid out in memory (inline short
+strings, smaller headers), which is a language and runtime decision,
+not a decoder change.

@@ -830,19 +830,6 @@ builtin fn read_key(s: str, i: int) -> (int, int, int) fails Miss {
     (i + 1, j, space(s, colon + 1))
 }
 
-# Whether `s[start..end]` is `key`, compared in place.
-builtin fn key_is(s: str, start: int, end: int, key: str) -> bool {
-    if end - start != key.byte_count() {
-        return false
-    }
-    for k in 0..key.byte_count() {
-        if s.byte_at(start + k) != key.byte_at(k) {
-            return false
-        }
-    }
-    true
-}
-
 # After a member's value: true and the next key's offset after `,`, or
 # false and the offset after `}`.
 builtin fn read_next(s: str, end: int) -> (bool, int) fails Miss {

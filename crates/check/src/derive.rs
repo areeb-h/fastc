@@ -523,7 +523,7 @@ impl Writer<'_> {
                     ]
                 }
             };
-            let cond = self.helper(Known::KeyIs, vec![s.clone(), part(0), part(1), text(json_key)], vec![]);
+            let cond = key_is(s.clone(), part(0), part(1), json_key);
             chain = vec![stmt(HStmtKind::If { cond, then: block(then), els: Some(block(chain)) })];
         }
         body.extend(chain);
@@ -619,7 +619,7 @@ impl Writer<'_> {
             let mark = self.helper(Known::ReadSeen, vec![l(seen), int(k)], vec![]);
             let end = self.helper(Known::ReadSkip, vec![s.clone(), part(2), deeper, want], vec![ft.clone()]);
             let then = vec![stmt(HStmtKind::Assign { local: seen, value: mark }), stmt(HStmtKind::Assign { local: i, value: end })];
-            let cond = self.helper(Known::KeyIs, vec![s.clone(), part(0), part(1), text(json_key)], vec![]);
+            let cond = key_is(s.clone(), part(0), part(1), json_key);
             chain = vec![stmt(HStmtKind::If { cond, then: block(then), els: Some(block(chain)) })];
         }
         body.extend(chain);
@@ -816,6 +816,11 @@ fn arm(pat: HPat, value: HExpr) -> HArm {
 
 /// The value an unread field holds after the direct path skips it (ADR
 /// 0071): a type with an empty value, or none for types it doesn't skip.
+/// Whether `s[start..end]` is `key`, compared in place by the runtime.
+fn key_is(s: HExpr, start: HExpr, end: HExpr, key: &str) -> HExpr {
+    HExpr { kind: HExprKind::Builtin(Builtin::Text(TextOp::JsonKeyIs), vec![s, start, end, text(key)]), ty: Ty::Bool }
+}
+
 fn zero(t: &Ty) -> Option<HExpr> {
     let kind = match t {
         Ty::Int => HExprKind::Int(0),

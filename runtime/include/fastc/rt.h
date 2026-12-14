@@ -428,6 +428,13 @@ static inline uint8_t fc_str_byte_at(const FcStr *s, i64 i, const char *f, int l
  * (`"`, a backslash or a control character below 0x20), or the length
  * when there is none. 16 bytes at a time with SSE2 or NEON. */
 i64    fc_str_json_plain_end(const FcStr *s, i64 at, const char *f, int l);
+/* Whether bytes `start..end` of `s` are exactly `key`; false for a range
+ * outside `s`. std.json's decoders compare each member's key in place. */
+static inline bool fc_str_json_key_is(const FcStr *s, i64 start, i64 end, const FcStr *key) {
+    if (start < 0 || end < start || (u64)end > s->len) return false;
+    usize n = (usize)(end - start);
+    return n == key->len && (n == 0 || memcmp(s->ptr + start, key->ptr, n) == 0);
+}
 /* A whole decimal int, optionally signed; false if it isn't one or doesn't fit. */
 static inline bool fc_str_to_int(const FcStr *s, i64 *out) {
     usize i = 0;
