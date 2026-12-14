@@ -20,8 +20,8 @@ fn names
   k: owned; uses 38 last
   v: owned; escapes: returned at line 42; aliases m, same; mutated; uses 38 last
   same: owned; escapes: returned at line 42; aliases m, v; mutated; uses 41, 41 last
-  last use line 38 of v: proven, `v` isn't used again
   last use line 38 of k: proven, `k` isn't used again
+  last use line 38 of v: proven, `v` isn't used again
   last use line 41 of same: not moved, `same` occurs more than once in the statement
   last use line 42 of m: proven, `m` isn't used again
 fn main

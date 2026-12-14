@@ -1,0 +1,76 @@
+# Prints the tokens and diagnostics of the Fastc source (a path, or stdin) in the
+# canonical form of crates/syntax/examples/lex_dump.rs (ADR 0070, SH1).
+# scripts/self-host-lexer.sh compares the two lexers with it.
+
+import io.{read_source}
+import syntax.lexer.{lex, kind_name, K, Token, Lexed}
+
+# `\`, new line, tab, return and NUL written as `\\ \n \t \r \0`.
+fn esc(s: str) -> str {
+    mut out = ""
+    mut run = 0
+    mut i = 0
+    n = s.byte_count()
+    while i < n {
+        b = s.byte_at(i).to(int)
+        rep = match b {
+            92 => "\\\\"
+            10 => "\\n"
+            9 => "\\t"
+            13 => "\\r"
+            0 => "\\0"
+            _ => ""
+        }
+        if rep != "" {
+            out.push(s[run..i])
+            out.push(rep)
+            run = i + 1
+        }
+        i += 1
+    }
+    out.push(s[run..n])
+    out
+}
+
+fn pieces(src: str, lexed: Lexed, t: Token) -> str {
+    mut out = "Str"
+    mut i = t.first
+    while i < t.first + t.count {
+        p = lexed.pieces[i]
+        if p.hole {
+            out.push("\n  H {p.start} {esc(src[p.start..p.end])}")
+        } else {
+            out.push("\n  L {esc(p.text)}")
+        }
+        i += 1
+    }
+    out
+}
+
+# One token's line, without its span: `Ident x`, `Sym LParen`, a string's
+# pieces on the lines after it.
+fn describe(src: str, lexed: Lexed, t: Token) -> str {
+    match t.kind {
+        Int => "Int {t.value}"
+        Float => "Float {src[t.start..t.end].replace("_", "")}"
+        Ident => "Ident {src[t.start..t.end]}"
+        Str => pieces(src, lexed, t)
+        _ => kind_name(t.kind)
+    }
+}
+
+fn main() {
+    src = read_source()
+    lexed = lex(src)
+    mut out = ""
+    for t in lexed.tokens {
+        out.push("{t.start} {t.end} {describe(src, lexed, t)}\n")
+    }
+    for d in lexed.diags {
+        out.push("D {d.start} {d.end} {esc(d.message)}\n")
+        if d.help != "" {
+            out.push("  help {esc(d.help)}\n")
+        }
+    }
+    print(out.strip_suffix("\n") catch out)
+}

@@ -275,6 +275,9 @@ struct Sig {
     infer: bool,
     /// `fn first[T]`: its type parameters (ADR 0058).
     generics: Vec<TyParam>,
+    /// Which parameters are `mut` (ADR 0072): the argument is the
+    /// caller's variable, changed in place.
+    muts: Vec<bool>,
 }
 
 struct Checker<'a> {
@@ -404,6 +407,9 @@ struct FnCx {
     /// Function values computed once before the expression being checked,
     /// for the calls through them passed to a function parameter.
     hoisted: Vec<(LocalId, HExpr)>,
+    /// The span of the expression a statement is made of, while it is
+    /// checked: a `match` there is a statement, its values unused.
+    statement_at: Option<Span>,
 }
 
 /// The errors a lambda may fail with: its function type's, or, when its
@@ -488,7 +494,12 @@ impl<'a> Checker<'a> {
                     "a type parameter is found from the arguments or from where the result goes, so one of them must use it");
             }
         }
-        self.sigs.push(Sig { params, ret, errs, infer, generics });
+        if let Some(at) = f.params.iter().find_map(|p| p.mutable).filter(|_| f.asynchronous) {
+            self.err(at, format!("`{}` may suspend, so it can't take a `mut` parameter yet", f.name),
+                "remove `mut` and return the changed value, or make the function synchronous");
+        }
+        let muts = f.params.iter().map(|p| p.mutable.is_some()).collect();
+        self.sigs.push(Sig { params, ret, errs, infer, generics, muts });
     }
 
     /// The types after `!`: records or sum types, none of them the ok type.
@@ -654,9 +665,10 @@ impl<'a> Checker<'a> {
     fn function_body(&mut self, f: &ast::FnDecl, index: usize) -> HFn {
         let ret = self.sigs[index].ret.clone();
         let fails = self.sigs[index].errs.is_some();
-        let mut cx = FnCx { locals: Vec::new(), scopes: vec![Vec::new()], index, ret: ret.clone(), loops: 0, lambdas: Vec::new(), lambda_errs: Vec::new(), hoisted: Vec::new() };
+        let mut cx = FnCx { locals: Vec::new(), scopes: vec![Vec::new()], index, ret: ret.clone(), loops: 0, lambdas: Vec::new(), lambda_errs: Vec::new(), hoisted: Vec::new(), statement_at: None };
         let mut params = Vec::new();
         let mut borrowed = Vec::new();
+        let mut by_ref = Vec::new();
         for (p, (_, ty)) in f.params.iter().zip(self.sigs[index].params.clone()) {
             if let Some(span) = p.borrow {
                 if !ty.needs_drop() && !ty.mentions_type_param() && !matches!(ty, Ty::Block(_) | Ty::Error) {
@@ -664,7 +676,14 @@ impl<'a> Checker<'a> {
                 }
                 borrowed.push((params.len(), FnSite { span, module: self.current_module }));
             }
-            let id = self.declare(&mut cx, &p.name, p.span, ty, LocalKind::Param, false);
+            if let Some(span) = p.mutable {
+                if matches!(ty, Ty::Block(_)) || block::holds_block(&ty) {
+                    self.err(span, format!("a `{}` can't be a `mut` parameter yet: it is used up exactly once", ty.name()),
+                        "take the block and return it: `fn f(b: Block[T]) -> Block[T]`");
+                }
+                by_ref.push(params.len());
+            }
+            let id = self.declare(&mut cx, &p.name, p.span, ty, LocalKind::Param, p.mutable.is_some());
             params.push(id);
         }
         let body = match &f.body {
@@ -717,10 +736,13 @@ impl<'a> Checker<'a> {
         let module = self.current_module;
         let mut locals: Vec<Local> = cx.locals.into_iter().map(|l| {
             let site = matches!(l.ty, Ty::Block(_)).then_some(FnSite { span: l.span, module });
-            Local { name: l.name, ty: l.ty, kind: l.kind, mutable: l.mutable, borrow: None, site }
+            Local { name: l.name, ty: l.ty, kind: l.kind, mutable: l.mutable, borrow: None, by_ref: false, site }
         }).collect();
         for (nth, site) in borrowed {
             locals[params[nth]].borrow = Some(site);
+        }
+        for nth in by_ref {
+            locals[params[nth]].by_ref = true;
         }
         let errs = self.sigs[index].errs.clone();
         let mut hfn = HFn { site: None, name: f.name.clone(), instance: 0, params, ret, errs, locals, body, line: self.line(f.span) };

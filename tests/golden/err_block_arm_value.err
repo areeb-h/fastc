@@ -1,2 +1,2 @@
-error: this `match` gives no value: an arm written as a `{ … }` block only runs statements
-help: to use the `match` as a value, write every arm as one expression (`pattern => value`); move statements into a function, or handle the case with `catch e => return …` or `catch _ => continue`
+error: this `match` gives no value, so it can't be the `catch` handler's value
+help: a `{ … }` arm gives its last line: end each with the value it gives, or leave with `return`, `fail`, `break` or `continue`

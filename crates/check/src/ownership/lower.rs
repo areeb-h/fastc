@@ -161,9 +161,13 @@ impl<'a> Lower<'a> {
                 let read = self.use_of(*local);
                 seq(vec![value, read, self.def(*local, false)])
             }
+            // As the C evaluates them: the indices and key, the value, then
+            // the change to the local.
             HStmtKind::PlaceSet { place, value } | HStmtKind::PlaceCompound { place, value, .. } => {
-                let value = self.expr(value);
-                seq(vec![value, self.place(place)])
+                let mut nodes = self.indices(place);
+                nodes.push(self.expr(value));
+                nodes.push(self.use_of(place.local));
+                seq(nodes)
             }
             HStmtKind::Expr(e) => self.expr(e),
             HStmtKind::If { cond, then, els } => {
@@ -209,14 +213,17 @@ impl<'a> Lower<'a> {
         seq(before)
     }
 
+    /// The place's index and key expressions, in order.
+    fn indices(&mut self, p: &'a Place) -> Vec<Node> {
+        p.path.iter().filter_map(|step| match step {
+            Step::Index { index, .. } | Step::Key(index) => Some(self.expr(index)),
+            _ => None,
+        }).collect()
+    }
+
     /// The place's index expressions, then the local it changes.
     fn place(&mut self, p: &'a Place) -> Node {
-        let mut nodes = Vec::new();
-        for step in &p.path {
-            if let Step::Index { index, .. } | Step::Key(index) = step {
-                nodes.push(self.expr(index));
-            }
-        }
+        let mut nodes = self.indices(p);
         nodes.push(self.use_of(p.local));
         seq(nodes)
     }
@@ -328,7 +335,7 @@ impl<'a> Lower<'a> {
                 seq(nodes)
             }
             HExprKind::Builtin(_, args) => seq(self.exprs(args)),
-            HExprKind::Push(place, v) | HExprKind::Append(place, v) | HExprKind::Remove(place, v) => {
+            HExprKind::Push(place, v) | HExprKind::Append(place, v) | HExprKind::Remove(place, v) | HExprKind::Truncate(place, v) => {
                 let v = self.expr(v);
                 seq(vec![v, self.place(place)])
             }
@@ -355,6 +362,10 @@ impl<'a> Lower<'a> {
                     let body = match &a.body {
                         HArmBody::Expr(e) => self.expr(e),
                         HArmBody::Block(b) => self.block(b),
+                        HArmBody::Valued(b, x) => {
+                            let stmts = self.block(b);
+                            seq(vec![stmts, self.expr(x)])
+                        }
                     };
                     Arm { pre: seq(pre), guarded: a.guard.is_some(), body }
                 }).collect();

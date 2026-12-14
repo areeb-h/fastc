@@ -289,11 +289,14 @@ impl<'a> Lexer<'a> {
                         b'"' => Some('"'),
                         _ => None,
                     };
+                    // An unknown escape takes the whole character after the
+                    // `\`, so scanning stays on a character boundary.
+                    let width = 1 + self.src[self.pos + 1..].chars().next().map_or(0, char::len_utf8);
                     match ch {
                         Some(ch) => lit.push(ch),
-                        None => self.err(self.pos, self.pos + 2, "unknown escape sequence", "valid escapes: \\n \\t \\r \\0 \\\\ \\\"; write `{{` or `}}` for a brace"),
+                        None => self.err(self.pos, self.pos + width, "unknown escape sequence", "valid escapes: \\n \\t \\r \\0 \\\\ \\\"; write `{{` or `}}` for a brace"),
                     }
-                    self.pos += 2;
+                    self.pos += width;
                 }
                 b'{' if self.peek(1) == b'{' => {
                     lit.push('{');
@@ -485,6 +488,18 @@ mod resource_tests {
         assert!(diagnostics.is_empty());
         assert_eq!(tokens[1].tok, Tok::Sym(Sym::Dot));
         assert_eq!(tokens.iter().filter(|t| t.tok == Tok::Newline).count(), 2);
+    }
+
+    #[test]
+    fn unknown_escape_takes_the_whole_character() {
+        // Found by the self-hosted lexer comparison (ADR 0070): `\é` used to
+        // leave scanning inside `é` and panic.
+        let (tokens, diagnostics) = lex("\"\\é x\"", 0);
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!((diagnostics[0].span.start, diagnostics[0].span.end), (1, 4));
+        assert_eq!(tokens[0].tok, Tok::Str(vec![StrPiece::Lit(" x".into())]));
+        let (_, diagnostics) = lex("\"\\", 0);
+        assert_eq!((diagnostics[0].span.start, diagnostics[0].span.end), (1, 2));
     }
 
     #[test]

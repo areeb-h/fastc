@@ -70,11 +70,11 @@ fn tools_show_which_parameters_are_borrowed() {
     let dir = scratch("tools");
     std::fs::write(dir.join("app.fc"), "fn total(xs: borrow [int], ys: [int]) -> int {\n    return xs.count() + ys.count()\n}\n\nfn main() {\n    print(total([1], [2]))\n}\n").unwrap();
     let symbols = stdout(&fastc(&dir, &["symbols", "app.fc", "--json"]));
-    assert!(symbols.contains(r#""parameters":[{"name":"xs","type":"[int]","borrow":true},{"name":"ys","type":"[int]","borrow":false}]"#), "{symbols}");
+    assert!(symbols.contains(r#""parameters":[{"name":"xs","type":"[int]","borrow":true,"mut":false},{"name":"ys","type":"[int]","borrow":false,"mut":false}]"#), "{symbols}");
     let report = stdout(&fastc(&dir, &["explain", "resources", "app.fc"]));
     assert!(report.contains("  param xs: read (borrow)\n  param ys: read\n"), "{report}");
     let json = stdout(&fastc(&dir, &["explain", "resources", "app.fc", "--json"]));
-    assert!(json.contains(r#"{"name":"xs","mode":"read","mutated":false,"invalidated":false,"borrow":true}"#), "{json}");
+    assert!(json.contains(r#"{"name":"xs","mode":"read","mutated":false,"invalidated":false,"borrow":true,"mut":false}"#), "{json}");
     let facts = stdout(&fastc(&dir, &["explain", "resources", "app.fc", "--facts"]));
     assert!(facts.contains("  param xs: read (borrow)\n"), "{facts}");
     std::fs::remove_dir_all(dir).unwrap();

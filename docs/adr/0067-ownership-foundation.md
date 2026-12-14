@@ -926,9 +926,13 @@ Deviations from "O3 as accepted":
 - **Flags.** A debug flag is declared for each local with a proven
   fact, including those whose proven use isn't a take, such as
   `xs.count()`. It costs nothing in release builds.
-- **Fact order.** Lowering visits a place assignment's value before
+- **Fact order.** Lowering visited a place assignment's value before
   its key and indices, while the C evaluates the key and indices first.
-  This can't produce a wrong last use. Every use directly in the
+  Since ADR 0074 (2026-12-14) lowering follows the C: indices and key,
+  then the value, then the assigned local, because a `match` arm's block
+  can now give a value and so sit in a key. The paragraph below records
+  why the old order was safe until then. It couldn't produce a wrong
+  last use. Every use directly in the
   statement has the statement's id, so a binding in both the key and
   the value is two occurrences, and neither moves. A binding in only
   one of them gets the same verdict in either order. The only

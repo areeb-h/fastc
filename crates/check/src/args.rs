@@ -193,7 +193,9 @@ impl Checker<'_> {
         if slot_of.windows(2).any(|w| w[0] > w[1]) {
             for (k, v) in checked.iter_mut().enumerate() {
                 let ty = params[slot_of[k]].1.clone();
-                if matches!(ty, Ty::Fn(..)) {
+                // A `mut` argument is the caller's variable itself (ADR 0072);
+                // reading a variable has no effect to order.
+                if matches!(ty, Ty::Fn(..)) || self.sigs[idx].muts.get(slot_of[k]).copied().unwrap_or(false) {
                     continue;
                 }
                 let value = v.take().expect("checked once");
@@ -215,6 +217,9 @@ impl Checker<'_> {
                 }
             });
         }
+        if !self.check_mut_args(cx, idx, name, &hargs, span) {
+            return (HExprKind::Int(0), Ty::Error);
+        }
         let ty = generic::subst(&self.call_ty(idx), &binding);
         self.check_viewer(idx, &binding, span);
         if self.known_type(KnownType::AuthError).is_some() {
@@ -225,6 +230,40 @@ impl Checker<'_> {
         }
         let call = HExpr { kind: HExprKind::Call(target, hargs), ty: ty.clone() };
         (HExprKind::Inline { binds, body: Box::new(call) }, ty)
+    }
+
+    /// Each argument for a `mut` parameter (ADR 0072) is a `mut` variable
+    /// of this function, not one a lambda captured, and no other argument
+    /// of the call reads it: the callee changes it in place.
+    fn check_mut_args(&mut self, cx: &mut FnCx, idx: usize, name: &str, hargs: &[HExpr], span: Span) -> bool {
+        let muts = self.sigs[idx].muts.clone();
+        let mut ok = true;
+        for (j, a) in hargs.iter().enumerate() {
+            if !muts.get(j).copied().unwrap_or(false) || a.ty.has_error() {
+                continue;
+            }
+            let pname = self.sigs[idx].params[j].0.clone();
+            let HExprKind::Local(id) = a.kind else {
+                self.err(span, format!("`{name}` changes its `mut` parameter `{pname}`, so it must be given a `mut` variable"),
+                    "put the value in a variable first, `mut x = …`, and pass `x`");
+                ok = false;
+                continue;
+            };
+            let var = cx.locals[id].name.clone();
+            if !cx.locals[id].mutable {
+                self.err(span, format!("`{name}` changes `{var}`, but `{var}` isn't `mut`"),
+                    format!("declare it `mut {var} = …`"));
+                ok = false;
+            } else if self.captured(cx, id) {
+                self.captured_err(span, &var);
+                ok = false;
+            } else if hargs.iter().enumerate().any(|(k, other)| k != j && may_share(other) && mentions_local(other, id)) {
+                self.err(span, format!("`{var}` is given to `{name}`'s `mut` parameter `{pname}` and to another of its parameters"),
+                    format!("a call that changes `{var}` can't also read it; copy what the other argument needs into a variable of its own first"));
+                ok = false;
+            }
+        }
+        ok
     }
 
     /// A function argument whose parameter types are known but whose result
@@ -438,4 +477,23 @@ pub(crate) fn check_order(values: &[&Expr], generic: bool) -> Vec<usize> {
     };
     let (late, early): (Vec<usize>, Vec<usize>) = (0..values.len()).partition(|&k| outside(values[k]));
     early.into_iter().chain(late).collect()
+}
+
+/// Whether an argument's value may share storage with a variable it
+/// reads. A scalar (`p.pos`, `count(p)`, a field-free sum) is computed
+/// before the call and shares nothing, so it may read the variable a
+/// `mut` parameter changes (ADR 0072).
+fn may_share(e: &HExpr) -> bool {
+    e.ty.needs_drop() || e.ty.mentions_type_param() || matches!(e.ty, Ty::Block(_))
+}
+
+/// Whether `e` reads the local `id` anywhere.
+fn mentions_local(e: &HExpr, id: LocalId) -> bool {
+    let mut found = false;
+    crate::visit::by_ref::walk_expr(e, &mut |n| {
+        if let crate::visit::by_ref::Node::Expr(HExpr { kind: HExprKind::Local(l), .. }) = n {
+            found |= *l == id;
+        }
+    });
+    found
 }

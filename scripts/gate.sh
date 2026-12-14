@@ -66,7 +66,7 @@ logs=$(mktemp -d target/gate/run.XXXXXXXX)
     if command -v clang >/dev/null 2>&1; then clang --version; fi
 } > "$logs/provenance.log"
 start=$SECONDS
-total=16
+total=17
 done_count=0
 passed=0
 skipped=()
@@ -246,7 +246,7 @@ stage hygiene "Repository hygiene" hygiene
 stage benchmarks "Strict benchmark builds" benchmarks
 stage growth_work "Collection allocation work / n vs 4n" env CC=gcc bash scripts/growth-work.sh
 stage resources "Resource counts / RI0, plain and optimized" python3 bench/resources.py --counts-only
-stage format "Fastc source formatting" cargo run --quiet -p fastc -- fmt --check tests/golden/*.fc tests/growth/*.fc tests/ownership/*.fc tests/fusion/*.fc tests/reuse/*.fc bench/*.fc bench/resources/*.fc
+stage format "Fastc source formatting" cargo run --quiet -p fastc -- fmt --check tests/golden/*.fc tests/growth/*.fc tests/ownership/*.fc tests/fusion/*.fc tests/reuse/*.fc bench/*.fc bench/resources/*.fc compiler/*.fc compiler/syntax/*.fc
 editor_checks() {
     node --check editors/vscode/extension.js
     node --check editors/vscode/diagnostics.js
@@ -256,6 +256,8 @@ editor_checks() {
     FASTC_BIN=target/release/fastc bash examples/check.sh
 }
 stage editor "Editor tooling and runnable examples" editor_checks
+stage self_host "Self-hosted lexer / same tokens as Rust" bash scripts/self-host-lexer.sh
+stage self_host_parser "Self-hosted parser / same trees as Rust" bash scripts/self-host-parser.sh
 stage growth "Collection latency / n vs 4n" env CC=gcc FASTC=target/release/fastc bash scripts/growth.sh
 # Statistical: an inconclusive verdict on a noisy machine doesn't fail.
 if command -v oha >/dev/null 2>&1 && command -v taskset >/dev/null 2>&1; then

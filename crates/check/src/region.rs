@@ -173,14 +173,15 @@ impl Escapes<'_> {
     fn expr(&self, e: &HExpr) -> Vec<Found> {
         let named = |g: usize| ownership::dump::function_name(&self.prog.fns[g]);
         match &e.kind {
-            HExprKind::Push(place, _) | HExprKind::Append(place, _) | HExprKind::Pop(place) | HExprKind::Remove(place, _)
+            HExprKind::Push(place, _) | HExprKind::Append(place, _) | HExprKind::Pop(place) | HExprKind::Truncate(place, _) | HExprKind::Remove(place, _)
             | HExprKind::WriteBytes { place, .. }
                 if self.older(place.local) => vec![Found::Changed(place.local, "storage")],
             HExprKind::Try(inner) if matches!(&inner.ty, Ty::Fail(_, errs) if errs.iter().any(Ty::needs_drop)) => vec![Found::PassedOn],
             HExprKind::ExternCall(_, args) if args.iter().any(|a| a.ty.needs_drop()) => vec![Found::ToC],
             HExprKind::CallFn(_, args) | HExprKind::CallParam(_, args) if args.iter().any(|a| a.ty.needs_drop()) => vec![Found::ToFunctionValue],
             HExprKind::Call(g, args) => {
-                let mut found = Vec::new();
+                let mut found: Vec<Found> = crate::hir::mut_args(self.prog, *g, args)
+                    .filter(|&(_, id)| self.older(id)).map(|(_, id)| Found::Changed(id, "storage")).collect();
                 if self.suspends[*g] {
                     found.push(Found::Suspends(named(*g)));
                 }

@@ -1,0 +1,25 @@
+# std.process (ADR 0073): the program's arguments. Experimental until the
+# first release (ADR 0043).
+
+extern "stddef.h" {
+    fn fastc_process_count() -> c_int
+    fn fastc_process_arg(i: c_int) -> cstr?
+}
+
+# Argument `index` (counted from 0, after the program's name) isn't UTF-8.
+export type ArgError = NotUtf8(index: int)
+
+# The arguments the program was started with, without its own name:
+# `./app in.fc out.c` gives ["in.fc", "out.c"]. Empty under `fastc test`.
+export fn args() -> [str] fails ArgError {
+    mut out: [str] = []
+    n = fastc_process_count().to(int)
+    mut i = 1
+    while i < n {
+        if let bytes = fastc_process_arg(i.to(i32)) {
+            out.push(bytes.to_str() catch fail NotUtf8(index: i - 1))
+        }
+        i += 1
+    }
+    out
+}

@@ -1,0 +1,1827 @@
+# The Fastc parser, written in Fastc (ADR 0071, self-hosting slice SH2).
+#
+# A port of crates/syntax/src/parser.rs and parser/*.rs that must give the
+# same tree and the same diagnostics: scripts/self-host-parser.sh compares
+# the two. SH2a ported expressions, types and patterns, SH2b statements
+# and blocks; declarations (SH2c) are not ported yet.
+#
+# The tree is a flat arena (ADR 0071, section 1): every node is one
+# `Node` in `Parser.nodes`, its children `kids[first..first + count]`.
+# Children are parsed first and pushed on `stack`; a node takes its
+# children from the top of the stack, so building the tree allocates no
+# array per node. Names are spans in the source. The parser's state is one
+# `mut` parameter (ADR 0072). A failed parse fails with `Halt`, as the
+# Rust parser returns `Err(())`; the diagnostic is already recorded.
+
+import syntax.lexer.{lex_at, K, Token, Piece, Diag, Lexed}
+
+export type Stop = Halt
+
+# Every kind of node. `Missing` stands for an absent part (no guard, no
+# return value) and prints as `-`.
+export type N = IntLit
+    | FloatLit
+    | BoolLit
+    | StrLit
+    | Lit
+    | Hole
+    | Spec
+    | Name
+    | Array
+    | Map
+    | Entry
+    | Tuple
+    | Lambda
+    | Param
+    | Unary
+    | Binary
+    | Range
+    | Call
+    | CallQualified
+    | Arg
+    | Method
+    | Named
+    | Index
+    | Slice
+    | Field
+    | With
+    | IfElse
+    | Match
+    | Arm
+    | NoneLit
+    | Try
+    | Catch
+    | Return
+    | Fail
+    | Break
+    | Continue
+    | Missing
+    | TName
+    | TApplied
+    | TArray
+    | TOpt
+    | TTuple
+    | TMap
+    | TFn
+    | TUnion
+    | PWild
+    | PNone
+    | PBind
+    | PInt
+    | PBool
+    | PStr
+    | PRange
+    | PVariant
+    | PField
+    | POr
+    | PTuple
+    | Block
+    | Let
+    | Set
+    | Assign
+    | Destructure
+    | Do
+    | If
+    | IfLet
+    | While
+    | For
+    | Region
+    | Assert
+
+# One node: its kind, its span, its children, and two integers and a
+# value whose meaning depends on the kind (a name's span, a literal, an
+# operator, a flag); see the dump in compiler/parse_dump.fc.
+export type Node(kind: N, start: int, end: int, first: int, count: int, a: int, b: int, value: u64)
+
+export type Parser(
+    toks: [Token],
+    pieces: [Piece],
+    pos: int,
+    depth: int,
+    interp: int,
+    diags: [Diag],
+    nodes: [Node],
+    kids: [int],
+    stack: [int]
+)
+
+# A parser over a lexer's output.
+export fn parser(lexed: Lexed) -> Parser = Parser(lexed.tokens, lexed.pieces, 0, 0, 0, [], [], [], [])
+
+# ------------------------------------------------------------- tokens
+
+fn kind(p: Parser) -> K = p.toks[p.pos].kind
+
+fn kind_at(p: Parser, n: int) -> K {
+    last = p.toks.count() - 1
+    if p.pos + n < last {
+        return p.toks[p.pos + n].kind
+    }
+    p.toks[last].kind
+}
+
+fn cur_start(p: Parser) -> int = p.toks[p.pos].start
+
+fn cur_end(p: Parser) -> int = p.toks[p.pos].end
+
+fn prev(p: Parser) -> int = if p.pos > 0 then p.pos - 1 else 0
+
+fn prev_end(p: Parser) -> int = p.toks[prev(p)].end
+
+# The current token's index, then moves past it (not past the end).
+fn bump(p: mut Parser) -> int {
+    i = p.pos
+    if p.pos < p.toks.count() - 1 {
+        p.pos += 1
+    }
+    i
+}
+
+fn eat(p: mut Parser, k: K) -> bool {
+    if kind(p) == k {
+        bump(p)
+        return true
+    }
+    false
+}
+
+fn skip_newlines(p: mut Parser) {
+    while kind(p) == Newline {
+        bump(p)
+    }
+}
+
+fn text(src: str, p: Parser, i: int) -> str = src[p.toks[i].start..p.toks[i].end]
+
+fn is_word(src: str, p: Parser, w: str) -> bool = kind(p) == Ident and text(src, p, p.pos) == w
+
+fn min(a: int, b: int) -> int = if a < b then a else b
+
+fn max(a: int, b: int) -> int = if a > b then a else b
+
+# ---------------------------------------------------------- diagnostics
+
+# Records a diagnostic, as the Rust parser's `error` does before it
+# returns `Err(())`, without failing.
+fn report(p: mut Parser, start: int, end: int, message: str, help: str) {
+    if p.diags.count() < 128 {
+        p.diags.push(Diag(start, end, message, help))
+    }
+}
+
+fn error(p: mut Parser, start: int, end: int, message: str, help: str) -> int fails Stop {
+    report(p, start, end, message, help)
+    fail Halt
+}
+
+fn kw_text(k: K) -> str {
+    match k {
+        KwFn => "fn"
+        KwType => "type"
+        KwMut => "mut"
+        KwIf => "if"
+        KwThen => "then"
+        KwElse => "else"
+        KwMatch => "match"
+        KwCatch => "catch"
+        KwNone => "none"
+        KwWhile => "while"
+        KwFor => "for"
+        KwIn => "in"
+        KwReturn => "return"
+        KwFail => "fail"
+        KwBreak => "break"
+        KwContinue => "continue"
+        KwTrue => "true"
+        KwFalse => "false"
+        KwAnd => "and"
+        KwOr => "or"
+        KwNot => "not"
+        KwAssert => "assert"
+        _ => ""
+    }
+}
+
+export fn sym_text(k: K) -> str {
+    match k {
+        LParen => "("
+        RParen => ")"
+        LBracket => "["
+        RBracket => "]"
+        LBrace => "{{"
+        RBrace => "}}"
+        Comma => ","
+        Dot => "."
+        DotDot => ".."
+        DotDotEq => "..="
+        Ellipsis => "..."
+        Colon => ":"
+        Arrow => "->"
+        FatArrow => "=>"
+        Eq => "="
+        EqEq => "=="
+        NotEq => "!="
+        Lt => "<"
+        Le => "<="
+        Gt => ">"
+        Ge => ">="
+        Plus => "+"
+        Minus => "-"
+        Star => "*"
+        Slash => "/"
+        SlashSlash => "//"
+        Percent => "%"
+        PlusEq => "+="
+        MinusEq => "-="
+        StarEq => "*="
+        SlashEq => "/="
+        Bar => "|"
+        Question => "?"
+        Bang => "!"
+        Amp => "&"
+        Caret => "^"
+        Tilde => "~"
+        Shl => "<<"
+        Shr => ">>"
+        AmpEq => "&="
+        BarEq => "|="
+        CaretEq => "^="
+        ShlEq => "<<="
+        ShrEq => ">>="
+        _ => ""
+    }
+}
+
+# How a diagnostic names token `i`.
+fn describe(src: str, p: Parser, i: int) -> str {
+    k = p.toks[i].kind
+    match k {
+        Int | Float => "a number"
+        Str => "a string"
+        Ident => "`{text(src, p, i)}`"
+        Newline => "the end of the line"
+        Eof => "the end of the file"
+        _ => if kw_text(k) != "" then "`{kw_text(k)}`" else "`{sym_text(k)}`"
+    }
+}
+
+# The token of kind `k`, or the Rust parser's "expected" diagnostic.
+fn expect(src: str, p: mut Parser, k: K, what: str) -> int fails Stop {
+    if kind(p) == k {
+        return bump(p)
+    }
+    found = describe(src, p, p.pos)
+    error(p, cur_start(p), cur_end(p), "expected `{sym_text(k)}` {what}, found {found}", "")?
+}
+
+# A name's token.
+fn ident(src: str, p: mut Parser, what: str) -> int fails Stop {
+    k = kind(p)
+    if k == Ident {
+        return bump(p)
+    }
+    if kw_text(k) != "" {
+        kw = kw_text(k)
+        return error(p, cur_start(p), cur_end(p), "`{kw}` is a keyword and can't be used as {what}", "pick another name, like `{kw}_`")?
+    }
+    found = describe(src, p, p.pos)
+    error(p, cur_start(p), cur_end(p), "expected {what}, found {found}", "")?
+}
+
+# The Rust parser's `nested`: a 64-deep budget. A failure leaves `depth`
+# raised; where parsing goes on after one, the caller restores it.
+fn enter(p: mut Parser) fails Stop {
+    if p.depth >= 64 {
+        error(p, cur_start(p), cur_end(p), "parser nesting budget exceeded", "split deeply nested expressions or declarations")?
+    }
+    p.depth += 1
+}
+
+# ---------------------------------------------------------------- tree
+
+fn push(p: mut Parser, id: int) {
+    p.stack.push(id)
+}
+
+# A node whose children are the top `n` entries of the stack.
+fn node(p: mut Parser, kind: N, start: int, end: int, n: int, a: int, b: int, value: u64) -> int {
+    first = p.kids.count()
+    base = p.stack.count() - n
+    mut i = base
+    while i < p.stack.count() {
+        p.kids.push(p.stack[i])
+        i += 1
+    }
+    p.stack.truncate(base)
+    p.nodes.push(Node(kind, start, end, first, n, a, b, value))
+    p.nodes.count() - 1
+}
+
+fn leaf(p: mut Parser, kind: N, start: int, end: int, a: int, b: int, value: u64) -> int = node(p, kind, start, end, 0, a, b, value)
+
+fn missing(p: mut Parser) -> int = leaf(p, Missing, 0, 0, 0, 0, 0.to(u64))
+
+fn ns(p: Parser, id: int) -> int = p.nodes[id].start
+
+fn ne(p: Parser, id: int) -> int = p.nodes[id].end
+
+fn flag(b: bool) -> u64 = if b then 1.to(u64) else 0.to(u64)
+
+# ---------------------------------------------------------------- types
+
+fn at_borrow(src: str, p: Parser) -> bool {
+    if not is_word(src, p, "borrow") {
+        return false
+    }
+    next = kind_at(p, 1)
+    next == Ident or next == LBracket or next == LBrace or next == LParen or next == KwFn
+}
+
+# A type, or a set of errors as one: `SqlError | AuthError`.
+export fn type_or_union(src: str, p: mut Parser) -> int fails Stop {
+    first = type_expr(src, p)?
+    if kind(p) != Bar {
+        return first
+    }
+    push(p, first)
+    mut n = 1
+    while eat(p, Bar) {
+        push(p, type_expr(src, p)?)
+        n += 1
+    }
+    node(p, TUnion, ns(p, first), max(ne(p, first), prev_end(p)), n, 0, 0, 0.to(u64))
+}
+
+fn type_expr(src: str, p: mut Parser) -> int fails Stop {
+    enter(p)?
+    t = type_inner(src, p)?
+    p.depth -= 1
+    t
+}
+
+fn type_inner(src: str, p: mut Parser) -> int fails Stop {
+    if kind(p) == KwFn {
+        start = bump(p)
+        expect(src, p, LParen, "to start the parameter types")?
+        mut n = 0
+        while kind(p) != RParen {
+            if at_borrow(src, p) {
+                error(p, cur_start(p), cur_end(p), "a function type's parameters can't be borrowed", "remove `borrow`; write it on the parameters of the function you pass, where it's checked")?
+            }
+            push(p, type_expr(src, p)?)
+            n += 1
+            if not eat(p, Comma) {
+                break
+            }
+        }
+        expect(src, p, RParen, "to close the parameter types")?
+        if eat(p, Arrow) {
+            push(p, type_expr(src, p)?)
+        } else {
+            push(p, missing(p))
+        }
+        # `fails E | F` on the same line belongs to this type (ADR 0054).
+        mut errs = 0
+        if is_word(src, p, "fails") {
+            at = bump(p)
+            if kind(p) != Ident {
+                error(p, p.toks[at].start, p.toks[at].end, "a function type lists the errors it can fail with", "like `fn(str) -> int fails ParseError`")?
+            }
+            while true {
+                push(p, type_expr(src, p)?)
+                errs += 1
+                if not eat(p, Bar) {
+                    break
+                }
+            }
+        }
+        s = p.toks[start].start
+        return node(p, TFn, s, max(p.toks[start].end, prev_end(p)), n + 1 + errs, 0, 0, n.to(u64))
+    }
+    if kind(p) == LParen {
+        start = bump(p)
+        push(p, type_expr(src, p)?)
+        mut n = 1
+        while eat(p, Comma) and kind(p) != RParen {
+            push(p, type_expr(src, p)?)
+            n += 1
+        }
+        end = expect(src, p, RParen, "to close the tuple type")?
+        s = p.toks[start].start
+        e = p.toks[end].end
+        if n == 1 {
+            # `(fn(int) -> int)?`: parentheses group a function type.
+            only = p.stack[p.stack.count() - 1]
+            if p.nodes[only].kind == TFn {
+                p.stack.pop()
+                return optional(src, p, only)?
+            }
+            return error(p, s, e, "a tuple has two or more parts", "write the type without parentheses")?
+        }
+        return optional(src, p, node(p, TTuple, s, e, n, 0, 0, 0.to(u64)))?
+    }
+    if kind(p) == LBracket {
+        start = bump(p)
+        push(p, type_expr(src, p)?)
+        end = expect(src, p, RBracket, "to close the array type")?
+        return optional(src, p, node(p, TArray, p.toks[start].start, p.toks[end].end, 1, 0, 0, 0.to(u64)))?
+    }
+    if kind(p) == LBrace {
+        start = bump(p)
+        push(p, type_expr(src, p)?)
+        expect(src, p, Colon, "between the key and value types, as in `{{str: int}}`")?
+        push(p, type_expr(src, p)?)
+        end = expect(src, p, RBrace, "to close the map type")?
+        return optional(src, p, node(p, TMap, p.toks[start].start, p.toks[end].end, 2, 0, 0, 0.to(u64)))?
+    }
+    name = ident(src, p, "a type")?
+    a = p.toks[name].start
+    b = p.toks[name].end
+    mut end = b
+    mut part = 0.to(u64)
+    mut full = text(src, p, name)
+    if kind(p) == Dot and kind_at(p, 1) == Ident {
+        # `shapes.Shape`: a type reached through a module.
+        bump(p)
+        t = ident(src, p, "a type")?
+        end = p.toks[t].end
+        part = p.toks[t].start.to(u64) * 4294967296.to(u64) + end.to(u64)
+        full = "{full}.{text(src, p, t)}"
+    }
+    if kind(p) == Lt {
+        return error(p, cur_start(p), cur_end(p), "generic types use square brackets, and arrays are written `[T]`", "write `[int]` instead of `Array<int>`")?
+    }
+    if eat(p, LBracket) {
+        # `Page[int]`: a generic type with its type arguments.
+        mut n = 0
+        while kind(p) != RBracket {
+            push(p, type_or_union(src, p)?)
+            n += 1
+            if not eat(p, Comma) {
+                break
+            }
+        }
+        close = expect(src, p, RBracket, "to close the type arguments")?
+        e = p.toks[close].end
+        if n == 0 {
+            return error(p, a, e, "`{full}[]` gives no type arguments", "give one, like `{full}[int]`")?
+        }
+        return optional(src, p, node(p, TApplied, a, e, n, a, b, part))?
+    }
+    optional(src, p, leaf(p, TName, a, end, a, b, part))?
+}
+
+# A type followed by `?`.
+fn optional(src: str, p: mut Parser, t: int) -> int fails Stop {
+    if kind(p) != Question {
+        return t
+    }
+    q = bump(p)
+    if kind(p) == Question {
+        return error(p, cur_start(p), cur_end(p), "`T??` would mean the same as `T?`", "write one `?`")?
+    }
+    push(p, t)
+    node(p, TOpt, min(ns(p, t), p.toks[q].start), max(ne(p, t), p.toks[q].end), 1, 0, 0, 0.to(u64))
+}
+
+# A type's name as written: `Shape`, or `shapes.Shape` (see `type_inner`).
+export fn type_name(src: str, n: Node) -> str {
+    first = src[n.a..n.b]
+    if n.value == 0.to(u64) {
+        return first
+    }
+    split = 4294967296.to(u64)
+    s = (n.value // split).to(int)
+    e = (n.value % split).to(int)
+    "{first}.{src[s..e]}"
+}
+
+# ------------------------------------------------------------- patterns
+
+export fn pattern(src: str, p: mut Parser) -> int fails Stop {
+    enter(p)?
+    first = pattern_one(src, p)?
+    if kind(p) != Bar {
+        p.depth -= 1
+        return first
+    }
+    push(p, first)
+    mut n = 1
+    mut last = first
+    while eat(p, Bar) {
+        last = pattern_one(src, p)?
+        push(p, last)
+        n += 1
+    }
+    p.depth -= 1
+    node(p, POr, min(ns(p, first), ns(p, last)), max(ne(p, first), ne(p, last)), n, 0, 0, 0.to(u64))
+}
+
+fn i64_max() -> u64 = 9223372036854775807
+
+# An integer literal in a pattern, possibly negative.
+fn pattern_int(src: str, p: mut Parser) -> int fails Stop {
+    neg = eat(p, Minus)
+    if kind(p) != Int {
+        found = describe(src, p, p.pos)
+        return error(p, cur_start(p), cur_end(p), "expected a whole number in the pattern, found {found}", "")?
+    }
+    t = bump(p)
+    v = p.toks[t].value
+    if neg and v == i64_max() + 1.to(u64) {
+        return -(v - 1.to(u64)).to(int) - 1
+    }
+    if v > i64_max() {
+        return error(p, p.toks[t].start, p.toks[t].end, "a pattern's number must fit in an int", "match it with a guard instead: `x if x == …`")?
+    }
+    if neg then -v.to(int) else v.to(int)
+}
+
+fn pattern_one(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    k = kind(p)
+    if k == LParen {
+        bump(p)
+        push(p, pattern(src, p)?)
+        mut n = 1
+        while eat(p, Comma) and kind(p) != RParen {
+            push(p, pattern(src, p)?)
+            n += 1
+        }
+        end = expect(src, p, RParen, "to close the tuple pattern")?
+        if n == 1 {
+            only = p.stack[p.stack.count() - 1]
+            p.stack.pop()
+            p.nodes[only] = p.nodes[only] with (start: start, end: p.toks[end].end)
+            return only
+        }
+        return node(p, PTuple, start, prev_end(p), n, 0, 0, 0.to(u64))
+    }
+    if k == Ident {
+        t = bump(p)
+        name = text(src, p, t)
+        a = p.toks[t].start
+        b = p.toks[t].end
+        if name == "_" {
+            return leaf(p, PWild, start, prev_end(p), 0, 0, 0.to(u64))
+        }
+        c = name.byte_at(0).to(int)
+        if c < 65 or c > 90 {
+            return leaf(p, PBind, start, prev_end(p), a, b, 0.to(u64))
+        }
+        mut n = 0
+        if eat(p, LParen) {
+            while kind(p) != RParen {
+                # By name: `field: pattern`, or `field:` to bind it to its
+                # own name. Anything else is a pattern matched by position.
+                if kind(p) == Ident and kind_at(p, 1) == Colon {
+                    f = ident(src, p, "a field name")?
+                    bump(p)
+                    next = kind(p)
+                    if next == Comma or next == RParen {
+                        push(p, missing(p))
+                    } else {
+                        push(p, pattern(src, p)?)
+                    }
+                    push(p, node(p, PField, p.toks[f].start, p.toks[f].end, 1, 0, 0, 1.to(u64)))
+                } else {
+                    sub = pattern(src, p)?
+                    push(p, sub)
+                    push(p, node(p, PField, ns(p, sub), ne(p, sub), 1, 0, 0, 0.to(u64)))
+                }
+                n += 1
+                if not eat(p, Comma) {
+                    break
+                }
+            }
+            end = expect(src, p, RParen, "to close the pattern")?
+            if n == 0 {
+                return error(p, start, p.toks[end].end, "`{name}()` lists no fields", "write `{name}` to match any {name}")?
+            }
+        }
+        return node(p, PVariant, start, prev_end(p), n, a, b, 0.to(u64))
+    }
+    if k == Int or k == Minus {
+        lo = pattern_int(src, p)?
+        if kind(p) == DotDot or kind(p) == DotDotEq {
+            inclusive = kind(p) == DotDotEq
+            bump(p)
+            hi = pattern_int(src, p)?
+            return leaf(p, PRange, start, prev_end(p), lo, hi, flag(inclusive))
+        }
+        return leaf(p, PInt, start, prev_end(p), lo, 0, 0.to(u64))
+    }
+    if k == Float {
+        return error(p, start, cur_end(p), "floats can't be matched exactly", "use a guard instead: `x if x < 0.5 => …`")?
+    }
+    if k == KwTrue or k == KwFalse {
+        bump(p)
+        return leaf(p, PBool, start, prev_end(p), 0, 0, flag(k == KwTrue))
+    }
+    if k == KwNone {
+        bump(p)
+        return leaf(p, PNone, start, prev_end(p), 0, 0, 0.to(u64))
+    }
+    if k == Str {
+        t = bump(p)
+        tok = p.toks[t]
+        mut i = tok.first
+        while i < tok.first + tok.count {
+            if p.pieces[i].hole {
+                return error(p, start, tok.end, "a string pattern can't contain `{{…}}`", "match a plain string, or use a guard: `s if s == \"{{x}}\" => …`")?
+            }
+            i += 1
+        }
+        return leaf(p, PStr, start, prev_end(p), tok.first, tok.count, 0.to(u64))
+    }
+    if k == LBracket {
+        return error(p, start, cur_end(p), "array patterns aren't supported yet", "use a guard: `xs if xs.count() == 0 => …`")?
+    }
+    found = describe(src, p, p.pos)
+    error(p, start, cur_end(p), "expected a pattern, found {found}", "a pattern is a literal (`0`, `\"a\"`, `true`), a range (`1..10`), a variant (`Circle(r)`), a name, or `_`")?
+}
+
+# ---------------------------------------------------------- expressions
+#
+# Binding power, loosest first: or < and < not < comparisons
+# (non-associative) < | < ^ < & < << >> < ranges < + - < * / // % <
+# unary - ~ < postfix.
+
+# Operators, numbered as `op_name` prints them.
+export fn op_name(op: int) -> str {
+    match op {
+        0 => "Add"
+        1 => "Sub"
+        2 => "Mul"
+        3 => "Div"
+        4 => "IntDiv"
+        5 => "Mod"
+        6 => "Eq"
+        7 => "Ne"
+        8 => "Lt"
+        9 => "Le"
+        10 => "Gt"
+        11 => "Ge"
+        12 => "And"
+        13 => "Or"
+        14 => "BitAnd"
+        15 => "BitOr"
+        16 => "BitXor"
+        17 => "Shl"
+        18 => "Shr"
+        19 => "Neg"
+        20 => "Not"
+        _ => "BitNot"
+    }
+}
+
+# The binary operator at the current token and its binding power; power
+# 0 when there is none.
+fn infix(p: Parser) -> (int, int) {
+    match kind(p) {
+        KwOr => (13, 1)
+        KwAnd => (12, 2)
+        KwIn => (6, 4)
+        KwNot => if kind_at(p, 1) == KwIn then (6, 4) else (0, 0)
+        EqEq => (6, 4)
+        NotEq => (7, 4)
+        Lt => (8, 4)
+        Le => (9, 4)
+        Gt => (10, 4)
+        Ge => (11, 4)
+        Bar => (15, 5)
+        Caret => (16, 6)
+        Amp => (14, 7)
+        Shl => (17, 8)
+        Shr => (18, 8)
+        Plus => (0, 10)
+        Minus => (1, 10)
+        Star => (2, 11)
+        Slash => (3, 11)
+        SlashSlash => (4, 11)
+        Percent => (5, 11)
+        _ => (0, 0)
+    }
+}
+
+# An expression, possibly followed by `catch`, which binds loosest.
+export fn expr(src: str, p: mut Parser) -> int fails Stop {
+    enter(p)?
+    e = expr_bp(src, p, 0)?
+    if not eat(p, KwCatch) {
+        p.depth -= 1
+        return e
+    }
+    push(p, e)
+    if kind(p) == Ident and kind_at(p, 1) == FatArrow {
+        t = bump(p)
+        bump(p)
+        push(p, leaf(p, Param, p.toks[t].start, p.toks[t].end, 0, 0, 0.to(u64)))
+    } else {
+        push(p, missing(p))
+    }
+    k = kind(p)
+    if k == KwReturn or k == KwFail or k == KwBreak or k == KwContinue {
+        push(p, stmt(src, p)?)
+    } else if k == LBrace {
+        push(p, braced_handler(src, p)?)
+    } else {
+        push(p, expr_bp(src, p, 0)?)
+    }
+    p.depth -= 1
+    node(p, Catch, ns(p, e), max(ne(p, e), prev_end(p)), 3, 0, 0, 0.to(u64))
+}
+
+# A handler starting with `{`: an empty map or a map literal is a value;
+# anything else is a block of statements, which a handler can't be, so its
+# own diagnostics give way to one that says so.
+fn braced_handler(src: str, p: mut Parser) -> int fails Stop {
+    (start, end, diags) = (cur_start(p), cur_end(p), p.diags.count())
+    e = expr_bp(src, p, 0) catch _ => -1
+    if e >= 0 {
+        return e
+    }
+    p.diags.truncate(diags)
+    error(p, start, end, "a `catch` handler is one expression, not a block", "give a value (`catch e => fallback`), leave with `return`, `continue`, `break` or `fail` (`catch e => return report(e)`), or move the statements into a function and call it")?
+}
+
+fn expr_bp(src: str, p: mut Parser, min_bp: int) -> int fails Stop {
+    enter(p)?
+    mut lhs = prefix(src, p)?
+    mut chain = 0
+    while true {
+        # Ranges: non-associative, between shifts and `+`; `s[a..]` leaves
+        # the `..` to the slice.
+        dots = kind(p) == DotDot or kind(p) == DotDotEq
+        if dots and min_bp <= 9 and kind_at(p, 1) != RBracket {
+            chain += 1
+            if chain > 64 {
+                error(p, cur_start(p), cur_end(p), "expression chain budget exceeded", "split the expression into bindings")?
+            }
+            inclusive = kind(p) == DotDotEq
+            bump(p)
+            end = expr_bp(src, p, 10)?
+            s = min(ns(p, lhs), ns(p, end))
+            e = max(ne(p, lhs), ne(p, end))
+            push(p, lhs)
+            push(p, end)
+            lhs = node(p, Range, s, e, 2, 0, 0, flag(inclusive))
+            continue
+        }
+        (op, bp) = infix(p)
+        if bp == 0 {
+            break
+        }
+        if bp < min_bp or (bp == min_bp and bp == 4) {
+            if bp == 4 and min_bp == 5 {
+                error(p, cur_start(p), cur_end(p), "comparisons can't be chained", "write `a < b and b < c`")?
+            }
+            break
+        }
+        chain += 1
+        if chain > 64 {
+            error(p, cur_start(p), cur_end(p), "expression chain budget exceeded", "split the expression into bindings")?
+        }
+        membership = kind(p) == KwIn or kind(p) == KwNot
+        negated = membership and kind(p) == KwNot
+        at = bump(p)
+        if negated {
+            bump(p)
+        }
+        skip_newlines(p)
+        rhs = expr_bp(src, p, bp + 1)?
+        if bp == 4 {
+            (_, next) = infix(p)
+            if next == 4 {
+                error(p, cur_start(p), cur_end(p), "comparisons can't be chained", "write `a < b and b < c`")?
+            }
+        }
+        s = min(ns(p, lhs), ns(p, rhs))
+        e = max(ne(p, lhs), ne(p, rhs))
+        if membership {
+            # Like receiver.contains(needle), the receiver first.
+            push(p, rhs)
+            push(p, lhs)
+            contains = node(p, Method, s, e, 2, p.toks[at].start, p.toks[at].end, 1.to(u64))
+            if negated {
+                push(p, contains)
+                lhs = node(p, Unary, s, e, 1, 0, 0, 20.to(u64))
+            } else {
+                lhs = contains
+            }
+        } else {
+            push(p, lhs)
+            push(p, rhs)
+            lhs = node(p, Binary, s, e, 2, 0, 0, op.to(u64))
+        }
+    }
+    p.depth -= 1
+    lhs
+}
+
+fn prefix(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    k = kind(p)
+    if k == KwNot or k == Bang {
+        t = bump(p)
+        if k == Bang {
+            report(p, start, p.toks[t].end, "`!` is not an operator in fastc", "use `not`")
+        }
+        e = expr_bp(src, p, 3)?
+        push(p, e)
+        return node(p, Unary, start, max(p.toks[t].end, ne(p, e)), 1, 0, 0, 20.to(u64))
+    }
+    if k == Minus or k == Tilde {
+        t = bump(p)
+        e = expr_bp(src, p, 12)?
+        push(p, e)
+        op = if k == Minus then 19 else 21
+        return node(p, Unary, start, max(p.toks[t].end, ne(p, e)), 1, 0, 0, op.to(u64))
+    }
+    e = primary(src, p)?
+    postfix(src, p, e)?
+}
+
+fn postfix(src: str, p: mut Parser, from: int) -> int fails Stop {
+    mut e = from
+    mut chain = 0
+    while true {
+        k = kind(p)
+        if chain >= 64 and (k == Question or k == Dot or k == LBracket) {
+            error(p, cur_start(p), cur_end(p), "postfix chain budget exceeded", "split the chain into bindings")?
+        }
+        chain += 1
+        if is_word(src, p, "with") and kind_at(p, 1) == LParen {
+            # `value with (field: v, …)` (ADR 0055).
+            bump(p)
+            push(p, e)
+            base = p.stack.count()
+            n = call_args(src, p)?
+            mut i = 0
+            while i < n {
+                arg = p.nodes[p.stack[base + i]]
+                if arg.a < 0 or arg.value != 0.to(u64) {
+                    value = p.kids[arg.first]
+                    error(p, ns(p, value), ne(p, value), "`with` takes the fields to change, by name", "like `p with (x: 1)`")?
+                }
+                i += 1
+            }
+            if n == 0 {
+                error(p, p.toks[prev(p)].start, prev_end(p), "`with` needs a field to change", "like `p with (x: 1)`")?
+            }
+            e = node(p, With, ns(p, e), max(ne(p, e), prev_end(p)), n + 1, 0, 0, 0.to(u64))
+        } else if k == Question {
+            q = bump(p)
+            push(p, e)
+            e = node(p, Try, ns(p, e), max(ne(p, e), p.toks[q].end), 1, 0, 0, 0.to(u64))
+        } else if k == Dot {
+            bump(p)
+            mut index = 0.to(u64)
+            mut name = 0
+            if kind(p) == Int {
+                name = bump(p)
+                index = p.toks[name].value + 1.to(u64)
+            } else {
+                name = ident(src, p, "a field or method name")?
+            }
+            a = p.toks[name].start
+            b = p.toks[name].end
+            c = src.byte_at(a).to(int)
+            upper = index == 0.to(u64) and c >= 65 and c <= 90
+            if upper and kind(p) == LParen and p.nodes[e].kind == Name {
+                # `shapes.Circle(r: 1.0)`: a constructor reached through a
+                # module, with the labels a constructor takes.
+                push(p, e)
+                n = call_args(src, p)?
+                e = node(p, CallQualified, ns(p, e), max(ne(p, e), prev_end(p)), n + 1, a, b, 0.to(u64))
+            } else if kind(p) == LParen {
+                push(p, e)
+                base = p.stack.count()
+                n = call_args(src, p)?
+                mut named = false
+                mut i = 0
+                while i < n {
+                    id = p.stack[base + i]
+                    arg = p.nodes[id]
+                    value = p.kids[arg.first]
+                    if arg.value != 0.to(u64) {
+                        error(p, ns(p, value), ne(p, value), "`...` is for building records", "pass the arguments one by one")?
+                    }
+                    if arg.a >= 0 {
+                        named = true
+                        p.nodes[id] = arg with (kind: Named)
+                    } else if named {
+                        error(p, ns(p, value), ne(p, value), "an argument by position can't follow a named one", "put the arguments by position first")?
+                    } else {
+                        p.stack[base + i] = value
+                    }
+                    i += 1
+                }
+                e = node(p, Method, ns(p, e), max(ne(p, e), prev_end(p)), n + 1, a, b, index * 2.to(u64))
+            } else {
+                push(p, e)
+                e = node(p, Field, ns(p, e), max(ne(p, e), b), 1, a, b, index)
+            }
+        } else if k == LBracket {
+            bump(p)
+            e = index_or_slice(src, p, e)?
+        } else if k == LParen and p.nodes[e].kind != Name {
+            error(p, cur_start(p), cur_end(p), "only a name or a field can be called", "bind the function to a name first: `f = ops[\"key\"]`, then `f(x)`")?
+        } else {
+            return e
+        }
+    }
+    e
+}
+
+# After `base[`: an index, or a slice (`s[a..b]`, `s[a..]`, `s[..b]`).
+fn index_or_slice(src: str, p: mut Parser, base: int) -> int fails Stop {
+    push(p, base)
+    if kind(p) == DotDot or kind(p) == DotDotEq {
+        dots = bump(p)
+        ds = p.toks[dots].start
+        de = p.toks[dots].end
+        if p.toks[dots].kind == DotDotEq {
+            error(p, ds, de, "a slice's end is exclusive: `s[..b]`", "to include byte b, write `s[..b + 1]`")?
+        }
+        if kind(p) == RBracket {
+            error(p, ds, de, "`[..]` is the whole value", "use the value itself")?
+        }
+        push(p, missing(p))
+        push(p, expr(src, p)?)
+    } else {
+        idx = expr(src, p)?
+        if kind(p) == Colon {
+            error(p, cur_start(p), cur_end(p), "slices use ranges: `s[1..3]`", "")?
+        }
+        if p.nodes[idx].kind == Range {
+            r = p.nodes[idx]
+            if r.value != 0.to(u64) {
+                error(p, r.start, r.end, "a slice's end is exclusive: `s[a..b]`", "to include byte b, write `s[a..b + 1]`")?
+            }
+            push(p, p.kids[r.first])
+            push(p, p.kids[r.first + 1])
+        } else if kind(p) == DotDot {
+            bump(p)
+            push(p, idx)
+            push(p, missing(p))
+        } else {
+            close = expect(src, p, RBracket, "to close the index")?
+            push(p, idx)
+            return node(p, Index, ns(p, base), max(ne(p, base), p.toks[close].end), 2, 0, 0, 0.to(u64))
+        }
+    }
+    close = expect(src, p, RBracket, "to close the slice")?
+    node(p, Slice, ns(p, base), max(ne(p, base), p.toks[close].end), 3, 0, 0, 0.to(u64))
+}
+
+# Call arguments, which may be labeled (`x: 1`) or spread (`...p`): each
+# an `Arg` node on the stack, `a`..`b` its label (`a` is -1 without one),
+# `value` 1 when spread. Returns how many.
+fn call_args(src: str, p: mut Parser) -> int fails Stop {
+    expect(src, p, LParen, "")?
+    mut n = 0
+    while kind(p) != RParen {
+        spread = eat(p, Ellipsis)
+        mut la = -1
+        mut lb = -1
+        if not spread and kind(p) == Ident and kind_at(p, 1) == Colon {
+            t = bump(p)
+            bump(p)
+            la = p.toks[t].start
+            lb = p.toks[t].end
+        }
+        k = kind(p)
+        if la >= 0 and (k == Comma or k == RParen) {
+            push(p, leaf(p, Name, la, lb, la, lb, 0.to(u64)))
+        } else {
+            push(p, expr(src, p)?)
+        }
+        value = p.stack[p.stack.count() - 1]
+        push(p, node(p, Arg, ns(p, value), ne(p, value), 1, la, lb, flag(spread)))
+        n += 1
+        if not eat(p, Comma) {
+            break
+        }
+    }
+    expect(src, p, RParen, "to close the argument list")?
+    n
+}
+
+fn primary(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    k = kind(p)
+    if k == Int or k == Float {
+        t = bump(p)
+        return leaf(p, if k == Int then IntLit else FloatLit, start, prev_end(p), 0, 0, p.toks[t].value)
+    }
+    if k == KwTrue or k == KwFalse {
+        bump(p)
+        return leaf(p, BoolLit, start, prev_end(p), 0, 0, flag(k == KwTrue))
+    }
+    if k == KwNone {
+        bump(p)
+        return leaf(p, NoneLit, start, prev_end(p), 0, 0, 0.to(u64))
+    }
+    if k == Str {
+        t = bump(p)
+        n = str_parts(src, p, t)?
+        return node(p, StrLit, start, prev_end(p), n, 0, 0, 0.to(u64))
+    }
+    if k == Ident {
+        t = bump(p)
+        a = p.toks[t].start
+        b = p.toks[t].end
+        if kind(p) == FatArrow {
+            push(p, leaf(p, Param, a, b, 0, 0, 0.to(u64)))
+            return lambda(src, p, 1, start)?
+        }
+        if kind(p) == LParen {
+            n = call_args(src, p)?
+            return node(p, Call, start, prev_end(p), n, a, b, 0.to(u64))
+        }
+        return leaf(p, Name, start, prev_end(p), a, b, 0.to(u64))
+    }
+    if k == LParen {
+        bump(p)
+        # `() => x`: a lambda without parameters.
+        if kind(p) == RParen and kind_at(p, 1) == FatArrow {
+            bump(p)
+            return lambda(src, p, 0, start)?
+        }
+        base = p.stack.count()
+        push(p, expr(src, p)?)
+        mut n = 1
+        while eat(p, Comma) and kind(p) != RParen {
+            push(p, expr(src, p)?)
+            n += 1
+        }
+        close = expect(src, p, RParen, "to close the parenthesis")?
+        end = p.toks[close].end
+        if kind(p) == FatArrow {
+            mut i = 0
+            while i < n {
+                item = p.nodes[p.stack[base + i]]
+                if item.kind != Name {
+                    error(p, item.start, item.end, "a lambda's parameters are names", "like `(a, b) => a + b`")?
+                }
+                p.stack[base + i] = leaf(p, Param, item.start, item.end, 0, 0, 0.to(u64))
+                i += 1
+            }
+            return lambda(src, p, n, start)?
+        }
+        if n == 1 {
+            only = p.stack[base]
+            p.stack.pop()
+            p.nodes[only] = p.nodes[only] with (start: start, end: end)
+            return only
+        }
+        return node(p, Tuple, start, end, n, 0, 0, 0.to(u64))
+    }
+    if k == LBracket {
+        bump(p)
+        mut n = 0
+        while kind(p) != RBracket {
+            push(p, expr(src, p)?)
+            n += 1
+            if not eat(p, Comma) {
+                break
+            }
+        }
+        expect(src, p, RBracket, "to close the array")?
+        return node(p, Array, start, prev_end(p), n, 0, 0, 0.to(u64))
+    }
+    if k == LBrace {
+        bump(p)
+        n = map_entries(src, p) catch _ => skip_map(p)?
+        return node(p, Map, start, prev_end(p), n, 0, 0, 0.to(u64))
+    }
+    if k == KwMatch {
+        return match_expr(src, p)?
+    }
+    if k == KwIf {
+        bump(p)
+        cond = expr(src, p)?
+        if not eat(p, KwThen) {
+            return error(p, cur_start(p), cur_end(p), "expected `then`: an `if` used as a value is written `if c then a else b`", "")?
+        }
+        return if_rest(src, p, start, cond)?
+    }
+    found = describe(src, p, p.pos)
+    if k == KwReturn or k == KwFail or k == KwBreak or k == KwContinue {
+        return error(p, start, cur_end(p), "expected a value, found {found}", "{found} is a statement, not a value: in a `match` arm write it as a block (`2 => {{ continue }}`), after `catch` write it directly (`x = f() catch _ => continue`), otherwise put it on its own line")?
+    }
+    error(p, start, cur_end(p), "expected a value, found {found}", "")?
+}
+
+# After a map literal fails: skips to its `}`, so it isn't taken for the
+# end of an enclosing block, and fails.
+fn skip_map(p: mut Parser) -> int fails Stop {
+    mut depth = 0
+    while true {
+        k = kind(p)
+        if k == Eof {
+            break
+        }
+        if k == LBrace {
+            depth += 1
+        } else if k == RBrace {
+            if depth == 0 {
+                bump(p)
+                break
+            }
+            depth -= 1
+        }
+        bump(p)
+    }
+    fail Halt
+}
+
+# A map literal's entries, after its `{`, through its `}`.
+fn map_entries(src: str, p: mut Parser) -> int fails Stop {
+    mut n = 0
+    while true {
+        skip_newlines(p)
+        if kind(p) == RBrace {
+            break
+        }
+        key = expr(src, p)?
+        expect(src, p, Colon, "between the key and its value, as in `{{\"a\": 1}}`")?
+        skip_newlines(p)
+        value = expr(src, p)?
+        push(p, key)
+        push(p, value)
+        push(p, node(p, Entry, ns(p, key), ne(p, value), 2, 0, 0, 0.to(u64)))
+        n += 1
+        skip_newlines(p)
+        if not eat(p, Comma) {
+            break
+        }
+    }
+    expect(src, p, RBrace, "to close the map")?
+    n
+}
+
+# The rest of a lambda, at its `=>`; its `n` parameters are on the stack.
+fn lambda(src: str, p: mut Parser, n: int, start: int) -> int fails Stop {
+    bump(p)
+    if kind(p) == LBrace {
+        return error(p, cur_start(p), cur_end(p), "a lambda's body is one expression", "for more, write a named function and pass its name")?
+    }
+    body = expr(src, p)?
+    push(p, body)
+    node(p, Lambda, min(start, ns(p, body)), ne(p, body), n + 1, 0, 0, 0.to(u64))
+}
+
+fn if_rest(src: str, p: mut Parser, start: int, cond: int) -> int fails Stop {
+    push(p, cond)
+    skip_newlines(p)
+    push(p, expr(src, p)?)
+    skip_newlines(p)
+    if not eat(p, KwElse) {
+        return error(p, cur_start(p), cur_end(p), "`if … then …` needs an `else` when used as a value", "write `if c then a else b`")?
+    }
+    skip_newlines(p)
+    b = expr(src, p)?
+    push(p, b)
+    node(p, IfElse, start, max(start, ne(p, b)), 3, 0, 0, 0.to(u64))
+}
+
+# `match value { pattern => body … }`, one arm per line.
+fn match_expr(src: str, p: mut Parser) -> int fails Stop {
+    t = bump(p)
+    start = p.toks[t].start
+    push(p, expr(src, p)?)
+    expect(src, p, LBrace, "to start the arms of the `match`")?
+    mut n = 0
+    mut comma_reported = false
+    while true {
+        skip_newlines(p)
+        if kind(p) == RBrace or kind(p) == Eof {
+            break
+        }
+        arm = arm(src, p)?
+        push(p, arm)
+        n += 1
+        k = kind(p)
+        if k == Newline {
+            bump(p)
+        } else if k == Comma {
+            c = bump(p)
+            if not comma_reported {
+                comma_reported = true
+                report(p, p.toks[c].start, p.toks[c].end, "`match` arms are separated by new lines, not commas", "put each arm on its own line")
+            }
+        } else if k != RBrace {
+            assign = k == Eq or k == PlusEq or k == MinusEq or k == StarEq or k == SlashEq or k == AmpEq or k == BarEq or k == CaretEq or k == ShlEq or k == ShrEq
+            if assign {
+                report(p, min(ns(p, arm), cur_start(p)), max(ne(p, arm), cur_end(p)), "an arm's value is an expression, so it can't assign", "make the arm a block: `pattern => {{ name = value }}`")
+            } else {
+                found = describe(src, p, p.pos)
+                report(p, cur_start(p), cur_end(p), "expected a new line after the arm, found {found}", "put each arm on its own line")
+            }
+            # Go on at the next arm, so later arms aren't misread.
+            skip_rest_of_arm(p)
+        }
+    }
+    close = expect(src, p, RBrace, "to close the `match`")?
+    end = p.toks[close].end
+    if n == 0 {
+        return error(p, start, end, "this `match` has no arms", "add one per case: `pattern => value`")?
+    }
+    node(p, Match, start, end, n + 1, 0, 0, 0.to(u64))
+}
+
+fn skip_rest_of_arm(p: mut Parser) {
+    mut depth = 0
+    while true {
+        k = kind(p)
+        if k == Eof or ((k == Newline or k == RBrace) and depth == 0) {
+            return
+        }
+        if k == LParen or k == LBracket or k == LBrace {
+            depth += 1
+        } else if (k == RParen or k == RBracket or k == RBrace) and depth > 0 {
+            depth -= 1
+        }
+        bump(p)
+    }
+}
+
+fn arm(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    push(p, pattern(src, p)?)
+    if eat(p, KwIf) {
+        push(p, expr(src, p)?)
+    } else {
+        push(p, missing(p))
+    }
+    if kind(p) != FatArrow {
+        found = describe(src, p, p.pos)
+        return error(p, cur_start(p), cur_end(p), "expected `=>` after the pattern, found {found}", "write `pattern => value`")?
+    }
+    bump(p)
+    if kind(p) == LBrace {
+        push(p, block(src, p)?)
+    } else {
+        push(p, expr(src, p)?)
+    }
+    node(p, Arm, start, prev_end(p), 3, 0, 0, 0.to(u64))
+}
+
+# ---------------------------------------------------------- statements
+
+# `{ statements }`. A statement that fails is skipped to the next line,
+# as in Rust: the diagnostic stays, the block goes on.
+export fn block(src: str, p: mut Parser) -> int fails Stop {
+    enter(p)?
+    open = expect(src, p, LBrace, "to start a block")?
+    mut n = 0
+    while true {
+        skip_newlines(p)
+        if kind(p) == RBrace or kind(p) == Eof {
+            break
+        }
+        depth = p.depth
+        height = p.stack.count()
+        s = stmt(src, p) catch _ => -1
+        if s < 0 {
+            # Undo what the failed statement left: its nesting and the
+            # children it had pushed.
+            p.depth = depth
+            p.stack.truncate(height)
+            synchronize(p)
+            continue
+        }
+        push(p, s)
+        n += 1
+        k = kind(p)
+        if k == Newline {
+            bump(p)
+        } else if k != RBrace and k != Eof {
+            found = describe(src, p, p.pos)
+            report(p, cur_start(p), cur_end(p), "expected a new line after the statement, found {found}", "put each statement on its own line")
+            synchronize(p)
+        }
+    }
+    close = expect(src, p, RBrace, "to close the block")?
+    p.depth -= 1
+    node(p, Block, p.toks[open].start, p.toks[close].end, n, 0, 0, 0.to(u64))
+}
+
+# Skips to the start of the next statement after an error: past the end
+# of the line, or to the `}` closing the block.
+fn synchronize(p: mut Parser) {
+    mut depth = 0
+    while kind(p) != Eof {
+        k = kind(p)
+        if k == Newline and depth <= 0 {
+            bump(p)
+            return
+        }
+        if k == LBrace {
+            depth += 1
+        } else if k == RBrace {
+            if depth <= 0 {
+                return
+            }
+            depth -= 1
+        }
+        bump(p)
+    }
+}
+
+# A loop's body: a block, or `do` and one statement (`do` is a word,
+# not a keyword, so names called `do` stay valid).
+fn loop_body(src: str, p: mut Parser) -> int fails Stop {
+    if is_word(src, p, "do") {
+        bump(p)
+        return inline_body(src, p)?
+    }
+    block(src, p)?
+}
+
+# One statement as a block.
+fn inline_body(src: str, p: mut Parser) -> int fails Stop {
+    skip_newlines(p)
+    enter(p)?
+    s = stmt(src, p)?
+    p.depth -= 1
+    push(p, s)
+    node(p, Block, ns(p, s), ne(p, s), 1, 0, 0, 0.to(u64))
+}
+
+# A node spanning from `start..end` to the token before the current one.
+fn upto(p: mut Parser, kind: N, start: int, end: int, n: int, a: int, b: int, value: u64) -> int {
+    t = p.toks[prev(p)]
+    node(p, kind, min(start, t.start), max(end, t.end), n, a, b, value)
+}
+
+# The operator of `+=` and the others, `-1` for `=`, `-2` for none.
+fn assign_op(k: K) -> int {
+    match k {
+        Eq => -1
+        PlusEq => 0
+        MinusEq => 1
+        StarEq => 2
+        SlashEq => 3
+        AmpEq => 14
+        BarEq => 15
+        CaretEq => 16
+        ShlEq => 17
+        ShrEq => 18
+        _ => -2
+    }
+}
+
+export fn stmt(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    end = cur_end(p)
+    k = kind(p)
+    if k == KwMut {
+        bump(p)
+        name = ident(src, p, "a variable name")?
+        if eat(p, Colon) {
+            push(p, type_expr(src, p)?)
+        } else {
+            push(p, missing(p))
+        }
+        expect(src, p, Eq, "after the variable name")?
+        push(p, expr(src, p)?)
+        return upto(p, Let, start, end, 2, p.toks[name].start, p.toks[name].end, 1.to(u64))
+    }
+    if k == Ident {
+        w = text(src, p, p.pos)
+        if (w == "let" or w == "var" or w == "const") and kind_at(p, 1) == Ident {
+            return error(p, start, end, "`{w}` is not a keyword in fastc", "write `x = 1` for a binding, `mut x = 1` for a mutable one")?
+        }
+        if kind_at(p, 1) == Colon {
+            name = bump(p)
+            bump(p)
+            push(p, type_expr(src, p)?)
+            expect(src, p, Eq, "after the type")?
+            push(p, expr(src, p)?)
+            return upto(p, Let, start, end, 2, p.toks[name].start, p.toks[name].end, 0.to(u64))
+        }
+        if w == "region" and kind_at(p, 1) == Ident and kind_at(p, 2) == LBrace {
+            bump(p)
+            name = ident(src, p, "the region's name")?
+            push(p, block(src, p)?)
+            return upto(p, Region, start, end, 1, p.toks[name].start, p.toks[name].end, 0.to(u64))
+        }
+    }
+    if k == KwIf {
+        return if_stmt(src, p)?
+    }
+    if k == KwAssert {
+        bump(p)
+        push(p, expr(src, p)?)
+        if eat(p, Comma) {
+            push(p, expr(src, p)?)
+        } else {
+            push(p, missing(p))
+        }
+        return upto(p, Assert, start, end, 2, 0, 0, 0.to(u64))
+    }
+    if k == KwWhile {
+        bump(p)
+        push(p, expr(src, p)?)
+        push(p, loop_body(src, p)?)
+        return upto(p, While, start, end, 2, 0, 0, 0.to(u64))
+    }
+    if k == KwFor {
+        bump(p)
+        push(p, pattern(src, p)?)
+        if not eat(p, KwIn) {
+            return error(p, cur_start(p), cur_end(p), "expected `in` after the loop variable", "write `for x in xs {{ … }}` or `for i in 0..n {{ … }}`")?
+        }
+        push(p, expr(src, p)?)
+        push(p, loop_body(src, p)?)
+        return upto(p, For, start, end, 3, 0, 0, 0.to(u64))
+    }
+    if k == KwFail or k == KwReturn {
+        bump(p)
+        next = kind(p)
+        if next == Newline or next == RBrace or next == KwElse or next == Eof {
+            if k == KwFail {
+                return error(p, start, end, "`fail` needs an error value", "write `fail ErrorType(...)`")?
+            }
+            push(p, missing(p))
+        } else {
+            push(p, expr(src, p)?)
+        }
+        return upto(p, if k == KwFail then Fail else Return, start, end, 1, 0, 0, 0.to(u64))
+    }
+    if k == KwBreak or k == KwContinue {
+        bump(p)
+        return upto(p, if k == KwBreak then Break else Continue, start, end, 0, 0, 0, 0.to(u64))
+    }
+    if k == KwFn {
+        return error(p, start, end, "functions can only be declared at the top level", "move this `fn` outside the function body")?
+    }
+    e = expr(src, p)?
+    op = assign_op(kind(p))
+    target = p.nodes[e]
+    if op == -2 and target.kind == Tuple and kind(p) == Colon {
+        return error(p, min(target.start, cur_start(p)), max(target.end, cur_end(p)), "names unpacked from a tuple can't be given types", "write `(a, b) = …`: each name takes its type from the value")?
+    }
+    push(p, e)
+    if op == -2 {
+        return upto(p, Do, start, end, 1, 0, 0, 0.to(u64))
+    }
+    t = bump(p)
+    v = expr(src, p)?
+    if target.kind == Tuple and op == -1 {
+        if not unpackable(p, e) {
+            return error(p, target.start, target.end, "can't unpack into this", "the left side lists names, `_` or tuples of them: `(a, (b, _)) = …`")?
+        }
+        p.stack.pop()
+        push(p, unpack(src, p, e))
+        push(p, v)
+        return upto(p, Destructure, start, end, 2, 0, 0, 0.to(u64))
+    }
+    push(p, v)
+    if target.kind == Name and op == -1 {
+        return upto(p, Set, start, end, 2, 0, 0, 0.to(u64))
+    }
+    if target.kind == Name or target.kind == Index or target.kind == Field {
+        return upto(p, Assign, start, end, 2, 0, 0, (op + 1).to(u64))
+    }
+    error(p, p.toks[t].start, p.toks[t].end, "can't assign to this", "the left side of `=` must be a variable, `xs[i]` or `p.field`")?
+}
+
+# Whether the left of `(a, b) = value` lists only names and tuples.
+fn unpackable(p: Parser, id: int) -> bool {
+    n = p.nodes[id]
+    if n.kind == Name {
+        return true
+    }
+    if n.kind != Tuple {
+        return false
+    }
+    mut i = 0
+    while i < n.count {
+        if not unpackable(p, p.kids[n.first + i]) {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+# That left side as the pattern it stands for: `_`, names and tuples.
+fn unpack(src: str, p: mut Parser, id: int) -> int {
+    n = p.nodes[id]
+    if n.kind == Name {
+        if src[n.a..n.b] == "_" {
+            return leaf(p, PWild, n.start, n.end, 0, 0, 0.to(u64))
+        }
+        return leaf(p, PBind, n.start, n.end, n.a, n.b, 0.to(u64))
+    }
+    mut i = 0
+    while i < n.count {
+        part = unpack(src, p, p.kids[n.first + i])
+        push(p, part)
+        i += 1
+    }
+    node(p, PTuple, n.start, n.end, n.count, 0, 0, 0.to(u64))
+}
+
+fn if_stmt(src: str, p: mut Parser) -> int fails Stop {
+    enter(p)?
+    s = if_inner(src, p)?
+    p.depth -= 1
+    s
+}
+
+# One statement as a block, for `if c then s`.
+fn wrap(p: mut Parser, s: int) -> int {
+    push(p, s)
+    node(p, Block, ns(p, s), ne(p, s), 1, 0, 0, 0.to(u64))
+}
+
+fn if_inner(src: str, p: mut Parser) -> int fails Stop {
+    t = bump(p)
+    start = p.toks[t].start
+    end = p.toks[t].end
+    if is_word(src, p, "let") and kind_at(p, 1) == Ident {
+        bump(p)
+        name = ident(src, p, "a name")?
+        expect(src, p, Eq, "after the name in `if let`")?
+        push(p, expr(src, p)?)
+        if eat(p, KwThen) {
+            push(p, inline_body(src, p)?)
+        } else {
+            push(p, block(src, p)?)
+        }
+        saved = p.pos
+        skip_newlines(p)
+        if eat(p, KwElse) {
+            skip_newlines(p)
+            if kind(p) == LBrace {
+                push(p, block(src, p)?)
+            } else {
+                push(p, inline_body(src, p)?)
+            }
+        } else {
+            p.pos = saved
+            push(p, missing(p))
+        }
+        return upto(p, IfLet, start, end, 3, p.toks[name].start, p.toks[name].end, 0.to(u64))
+    }
+    push(p, expr(src, p)?)
+    if eat(p, KwThen) {
+        skip_newlines(p)
+        enter(p)?
+        a = stmt(src, p)?
+        p.depth -= 1
+        saved = p.pos
+        skip_newlines(p)
+        if eat(p, KwElse) {
+            skip_newlines(p)
+            if kind(p) == LBrace {
+                push(p, wrap(p, a))
+                els = block(src, p)?
+                push(p, els)
+                return node(p, If, min(start, ns(p, els)), max(end, ne(p, els)), 3, 0, 0, 0.to(u64))
+            }
+            enter(p)?
+            b = stmt(src, p)?
+            p.depth -= 1
+            na = p.nodes[a]
+            nb = p.nodes[b]
+            s = min(start, nb.start)
+            e = max(end, nb.end)
+            if na.kind == Do and nb.kind == Do {
+                # `if c then x else y` on its own line is the expression.
+                push(p, p.kids[na.first])
+                push(p, p.kids[nb.first])
+                push(p, node(p, IfElse, s, e, 3, 0, 0, 0.to(u64)))
+                return node(p, Do, s, e, 1, 0, 0, 0.to(u64))
+            }
+            push(p, wrap(p, a))
+            push(p, wrap(p, b))
+            return node(p, If, s, e, 3, 0, 0, 0.to(u64))
+        }
+        p.pos = saved
+        push(p, wrap(p, a))
+        push(p, missing(p))
+        return node(p, If, min(start, ns(p, a)), max(end, ne(p, a)), 3, 0, 0, 0.to(u64))
+    }
+    push(p, block(src, p)?)
+    saved = p.pos
+    skip_newlines(p)
+    if eat(p, KwElse) {
+        skip_newlines(p)
+        if kind(p) == KwIf {
+            push(p, if_stmt(src, p)?)
+        } else if kind(p) == LBrace {
+            push(p, block(src, p)?)
+        } else {
+            push(p, inline_body(src, p)?)
+        }
+    } else {
+        p.pos = saved
+        push(p, missing(p))
+    }
+    upto(p, If, start, end, 3, 0, 0, 0.to(u64))
+}
+
+# A fragment must be all of its source (ADR 0071's parity harness, as
+# the Rust `parse_fragment`).
+export fn finish(src: str, p: mut Parser, root: int) -> int fails Stop {
+    skip_newlines(p)
+    if kind(p) == Eof {
+        return root
+    }
+    found = describe(src, p, p.pos)
+    error(p, cur_start(p), cur_end(p), "expected the end of the fragment, found {found}", "")?
+}
+
+# ------------------------------------------------------ interpolation
+
+# Where `expr:spec` splits: the last top-level `:`, or -1.
+fn split_spec(s: str) -> int {
+    mut depth = 0
+    mut in_str = false
+    mut split = -1
+    n = s.byte_count()
+    mut i = 0
+    while i < n {
+        c = s.byte_at(i).to(int)
+        if c == 34 {
+            in_str = not in_str
+        } else if c == 92 and in_str {
+            i += 1
+        } else if not in_str and (c == 40 or c == 91 or c == 123) {
+            depth += 1
+        } else if not in_str and (c == 41 or c == 93 or c == 125) {
+            depth -= 1
+        } else if c == 58 and not in_str and depth == 0 {
+            split = i
+        }
+        i += 1
+    }
+    split
+}
+
+# Digits from `i`: their value (-1 when there are none, -2 when too large
+# for a u32) and where they end.
+fn digits(s: str, from: int) -> (int, int) {
+    mut i = from
+    mut v = 0
+    while i < s.byte_count() and s.byte_at(i).to(int) >= 48 and s.byte_at(i).to(int) <= 57 {
+        if v <= 4294967295 {
+            v = v * 10 + s.byte_at(i).to(int) - 48
+        }
+        i += 1
+    }
+    if i == from {
+        return (-1, i)
+    }
+    if v > 4294967295 {
+        return (-2, i)
+    }
+    (v, i)
+}
+
+# A format spec, `[<>^][width][.precision]`, as a `Spec` leaf: `a` the
+# alignment's byte or -1, `b` the width or -1, `value` the precision + 1
+# or 0. -1 when the spec is invalid.
+fn spec(p: mut Parser, s: str) -> int {
+    mut i = 0
+    mut align = -1
+    n = s.byte_count()
+    if n > 0 {
+        c = s.byte_at(0).to(int)
+        if c == 60 or c == 62 or c == 94 {
+            align = c
+            i = 1
+        }
+    }
+    (width, after) = digits(s, i)
+    if width == -2 {
+        return -1
+    }
+    i = after
+    mut prec = 0
+    if i < n and s.byte_at(i).to(int) == 46 {
+        (v, end) = digits(s, i + 1)
+        if v < 0 {
+            return -1
+        }
+        prec = v + 1
+        i = end
+    }
+    if i < n or (align >= 0 and width < 0) {
+        return -1
+    }
+    leaf(p, Spec, 0, 0, align, width, prec.to(u64))
+}
+
+fn blank(s: str) -> bool {
+    mut i = 0
+    while i < s.byte_count() {
+        c = s.byte_at(i).to(int)
+        if not (c == 32 or c == 9 or c == 10 or c == 12 or c == 13) {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+# A string token's pieces as `Lit` and `Hole` nodes on the stack; each
+# hole's text is lexed and parsed as an expression. Returns how many.
+fn str_parts(src: str, p: mut Parser, t: int) -> int fails Stop {
+    tok = p.toks[t]
+    mut n = 0
+    mut i = tok.first
+    while i < tok.first + tok.count {
+        piece = p.pieces[i]
+        i += 1
+        if not piece.hole {
+            push(p, leaf(p, Lit, piece.start, piece.end, i - 1, 0, 0.to(u64)))
+            n += 1
+            continue
+        }
+        offset = piece.start
+        hole = src[piece.start..piece.end]
+        split = split_spec(hole)
+        mut expr_len = hole.byte_count()
+        mut spec_id = -1
+        if split >= 0 {
+            expr_len = split
+            spec_text = hole[split + 1..]
+            spec_id = spec(p, spec_text)
+            if spec_id < 0 {
+                at = offset + split
+                error(p, at, offset + hole.byte_count(), "invalid format spec `:{spec_text}`", "use [<>^][width][.precision], like `{{x:>8}}` or `{{x:.2}}`")?
+            }
+        }
+        expr_src = hole[..expr_len]
+        if blank(expr_src) {
+            error(p, offset - 1, offset + hole.byte_count() + 1, "empty `{{}}` in string", "put an expression inside, or write `{{{{}}}}` for literal braces")?
+        }
+        p.interp += expr_len
+        if p.interp > 8388608 {
+            error(p, offset, offset + expr_len, "interpolation work budget exceeded", "split the interpolated expression")?
+        }
+        lexed = lex_at(expr_src, offset)
+        for d in lexed.diags {
+            if p.diags.count() < 128 {
+                p.diags.push(d)
+            }
+        }
+        if lexed.diags.count() > 0 {
+            fail Halt
+        }
+        # Parse the hole's tokens with this parser: its tree is this
+        # tree; its diagnostics are merged as the Rust sub-parser's are.
+        shift = p.pieces.count()
+        mut toks: [Token] = []
+        for h in lexed.tokens {
+            if h.kind != Newline {
+                toks.push(h with (first: h.first + shift))
+            }
+        }
+        p.pieces.append(lexed.pieces)
+        saved_toks = p.toks
+        saved_pos = p.pos
+        saved_depth = p.depth
+        saved_diags = p.diags
+        p.toks = toks
+        p.pos = 0
+        p.diags = []
+        mut ok = true
+        e = expr(src, p) catch _ => -1
+        if e < 0 {
+            ok = false
+        } else if kind(p) != Eof {
+            report(p, cur_start(p), cur_end(p), "unexpected text in `{{…}}`", "")
+        }
+        failed = p.diags.count() > 0
+        sub = p.diags
+        p.toks = saved_toks
+        p.pos = saved_pos
+        p.depth = saved_depth
+        p.diags = saved_diags
+        for d in sub {
+            if p.diags.count() < 128 {
+                p.diags.push(d)
+            }
+        }
+        if not ok or failed {
+            fail Halt
+        }
+        push(p, e)
+        mut kids = 1
+        if spec_id >= 0 {
+            push(p, spec_id)
+            kids = 2
+        }
+        push(p, node(p, Hole, ns(p, e), ne(p, e), kids, 0, 0, 0.to(u64)))
+        n += 1
+    }
+    n
+}

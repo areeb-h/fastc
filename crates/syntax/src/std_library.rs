@@ -10,12 +10,14 @@ pub type StdSource = (&'static str, &'static str);
 /// `std/` directory. Each is added with its own ADR.
 pub const STD_SOURCES: &[StdSource] = &[
     ("auth", include_str!("../../../std/auth.fc")),
-    ("crypto", include_str!("../../../std/crypto.fc")),
+        ("crypto", include_str!("../../../std/crypto.fc")),
+    ("fs", include_str!("../../../std/fs.fc")),
     ("http", include_str!("../../../std/http.fc")),
     ("json", include_str!("../../../std/json.fc")),
     ("log", include_str!("../../../std/log.fc")),
     ("memory", include_str!("../../../std/memory.fc")),
-    ("net", include_str!("../../../std/net.fc")),
+        ("net", include_str!("../../../std/net.fc")),
+    ("process", include_str!("../../../std/process.fc")),
     ("secret", include_str!("../../../std/secret.fc")),
     ("sqlite", include_str!("../../../std/sqlite.fc")),
 ];
@@ -24,10 +26,13 @@ pub const STD_SOURCES: &[StdSource] = &[
 /// pasted into the generated C of a program that imports the module.
 const STD_SHIMS: &[(&str, &str)] = &[
     ("auth", include_str!("../../../std/auth.c")),
-    ("crypto", include_str!("../../../std/crypto.c")),
+        ("crypto", include_str!("../../../std/crypto.c")),
+    ("fs", include_str!("../../../std/fs.c")),
     ("http", include_str!("../../../std/http.c")),
     ("log", include_str!("../../../std/log.c")),
-    ("net", include_str!("../../../std/net.c")),
+        ("net", include_str!("../../../std/net.c")),
+    ("process", include_str!("../../../std/process.c")),
+
     ("sqlite", include_str!("../../../std/sqlite.c")),
 ];
 

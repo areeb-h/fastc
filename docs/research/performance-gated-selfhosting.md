@@ -7,6 +7,16 @@ by source-line quota. Existing compiler remains authoritative during research.
 ## Candidate order
 
 1. Restricted scanner (existing evidence; expand to full lexer parity).
+   Full lexer parity reached 2026-12-14: [ADR 0070](../adr/0070-self-hosting.md)'s
+   SH1, `compiler/syntax/lexer.fc`, gives the Rust lexer's exact tokens and
+   diagnostics (350 files), and its second version, on ADR 0072's `mut`
+   parameters, lexes faster than the Rust lexer (informal). Rust stays
+   authoritative: nothing is replaced before a controlled measurement.
+   Parser, first third (2026-12-14): ADR 0071's SH2a parses types, patterns
+   and expressions with the Rust parser's exact trees and diagnostics on
+   11,635 fragments, faster and with fewer allocations but a higher peak heap
+   (informal, ADR 0071 section 7). Statements and blocks (SH2b) followed at
+   the same parity, 13,108 fragments (ADR 0071 section 8).
 2. Route pattern parsing and overlap (new candidate in research/selfhost-routes).
 3. Pure graph traversal, symbol lookup and diagnostic projection.
 4. Full lexer/parser and type analysis only after prerequisite language features.

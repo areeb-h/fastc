@@ -340,8 +340,9 @@ impl Gen<'_> {
     }
 
     /// Release and retain written out for the type (no descriptor walk:
-    /// these run on every copy and every scope exit), and equality through
-    /// the runtime.
+    /// these run on every copy and every scope exit), and equality: written
+    /// out for scalars, unmanaged records and tuples and field-free sums,
+    /// otherwise through the runtime.
     pub(crate) fn helpers(&mut self, t: &Ty) {
         let n = match t {
             Ty::Record(r) | Ty::Sum(r) => r.c.clone(),
@@ -360,6 +361,10 @@ impl Gen<'_> {
                         let f = field_c(name);
                         direct(g, ty, &format!("{a}.{f}"), &format!("{b}.{f}"), budget)
                     }).collect::<Option<Vec<_>>>().map(|xs| xs.join(" && "))
+                }
+                // A field-free sum is its tag: compare tags, no runtime walk.
+                Ty::Sum(r) if g.prog.types[r.id].variants.iter().all(|v| v.fields.is_empty()) => {
+                    Some(format!("({a}.tag == {b}.tag)"))
                 }
                 Ty::Opt(inner) => {
                     let payload = direct(g, inner, &format!("{a}.v"), &format!("{b}.v"), budget)?;

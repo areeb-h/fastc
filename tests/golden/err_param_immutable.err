@@ -1,0 +1,4 @@
+or write `p: mut P` to change the caller's variable
+or write `xs: mut [int]` to change the caller's variable
+or write `m: mut {str: int}` to change the caller's variable
+copy it first, `mut n2 = n`, or write `n: mut int`

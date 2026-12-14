@@ -618,6 +618,17 @@ void fc_arr_pop(FcArr **slot, void *out, const char *f, int l) {
     memcpy(out, (char *)a->data + a->len * es, es); /* ownership moves to out */
 }
 
+void fc_arr_truncate(FcArr **slot, i64 n, const char *f, int l) {
+    if (n < 0) fc_panic(f, l, "truncate() to a negative count");
+    if ((u64)n >= (*slot)->len) return;
+    fc_arr_unique(slot);
+    FcArr *a = *slot;
+    usize es = fc_type_size(a->et);
+    if (fc_type_drops(a->et))
+        for (usize i = (usize)n; i < a->len; i++) fc_val_release(a->et, (char *)a->data + i * es);
+    a->len = (usize)n;
+}
+
 bool fc_val_eq(const FcType *t, const void *a, const void *b) {
     switch (t->kind) {
     case FC_T_INT:   return *(const i64 *)a == *(const i64 *)b;

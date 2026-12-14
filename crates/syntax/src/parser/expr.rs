@@ -423,7 +423,7 @@ impl Parser {
                 return self.error(
                     start,
                     format!("expected a value, found {found}"),
-                    format!("{found} is a statement, not a value; a `catch` handler may end with it (`x = f() catch _ => continue`), otherwise put it on its own line"),
+                    format!("{found} is a statement, not a value: in a `match` arm write it as a block (`2 => {{ continue }}`), after `catch` write it directly (`x = f() catch _ => continue`), otherwise put it on its own line"),
                 );
             }
             t => {

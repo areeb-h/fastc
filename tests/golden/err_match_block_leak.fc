@@ -1,0 +1,16 @@
+# ADR 0074 with ADR 0067 O6: a block made in a valued arm must be freed
+# or handed on before the arm ends.
+import std.memory
+
+fn leaky(n: int) -> int = match n {
+    0 => 0
+    _ => {
+        mut b = memory.alloc(i32, n)
+        b[0] = 1
+        n
+    }
+}
+
+fn main() {
+    print(leaky(2))
+}

@@ -211,6 +211,20 @@ impl Check<'_> {
         Some(st)
     }
 
+    /// A valued block arm (ADR 0074): its statements, then its value,
+    /// which can take a block declared in it before its scope ends.
+    fn valued(&mut self, b: &HBlock, x: &HExpr, st: State, line: usize, pos: Pos) -> Option<State> {
+        let before = st.clone();
+        let mut st = st;
+        for s in &b.stmts {
+            st = self.stmt(s, st)?;
+        }
+        self.expr(x, &mut st, line, pos);
+        self.leaks(&st, b.end_line, Some(&before), "when its scope ends");
+        st.retain(|l, _| before.contains_key(l));
+        Some(st)
+    }
+
     fn stmt(&mut self, s: &HStmt, mut st: State) -> Option<State> {
         let line = s.line;
         match &s.kind {
@@ -491,6 +505,10 @@ impl Check<'_> {
                     self.write(place.local, st, line);
                 }
             }
+            HExprKind::Truncate(place, n) => {
+                self.steps(&place.path, st, line);
+                self.expr(n, st, line, Pos::Read);
+            }
             HExprKind::Record { spread, fields } => {
                 if let Some(s) = spread { self.expr(s, st, line, other); }
                 for (_, v) in fields { self.expr(v, st, line, other); }
@@ -518,6 +536,7 @@ impl Check<'_> {
                             if matches!(x.kind, HExprKind::Builtin(Builtin::Panic, _)) { None } else { Some(a) }
                         }
                         HArmBody::Block(b) => self.block(b, a),
+                        HArmBody::Valued(b, x) => self.valued(b, x, a, line, other),
                     };
                     out = merge(out, after);
                 }

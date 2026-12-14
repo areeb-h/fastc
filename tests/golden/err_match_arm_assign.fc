@@ -1,0 +1,14 @@
+# An assignment as a match arm: one error per arm, the next arms still read as arms.
+type T = Nl | Skip | Other
+fn f(t: T) -> bool {
+    mut newline = false
+    match t {
+        Nl => newline = true
+        Skip => {}
+        Other => newline = false
+    }
+    newline
+}
+fn main() {
+    print(f(Nl))
+}

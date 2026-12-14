@@ -21,7 +21,7 @@ Bindings are inferred; use mut for reassignment. Comments start with #.
 Functions use fn, types use type, blocks use braces.
 Strings use double quotes. Arrays use [T], maps use {K: V}.
 Strings and arrays slice by offset (experimental): `xs[a..b]`, `xs[a..]`, `xs[..b]`; bounds are never negative literals,
-and out of range panics. A slice is a value; one of 64 bytes or more shares its source and keeps all of it alive. `out.append(xs)` adds an array to a `mut` array; `push` adds one element.
+and out of range panics. A slice is a value; one of 64 bytes or more shares its source and keeps all of it alive. `out.append(xs)` adds an array to a `mut` array; `push` adds one element; `xs.truncate(n)` keeps the first `n` (experimental, ADR 0074; a negative `n` panics).
 Use named or positional record constructors. Do not mix them.
 Use catch for fallback from failed lookup.
 Use it or explicit lambda parameters in collection pipelines.
@@ -80,7 +80,27 @@ hi, ada true
   values take them by position only.
 - In a pattern, bare entries match by position and must list every field
   (`_` to ignore one). `Name(field: pat)` or `Name(field:)` matches by name
-  and may list some fields. The two don't mix.
+    and may list some fields. The two don't mix.
+- A `match` arm is `pattern => value` or `pattern => { statements }`, one
+  arm per line. An assignment needs the block: `Nl => { seen = true }`.
+  In a `match` used as a value, a block arm gives its last line or
+  leaves with `return`, `fail`, `break` or `continue` (experimental,
+  ADR 0074, `fastc examples match-values`); a `match` on a line of its
+  own ignores its arms' values. A block arm ending in a statement gives
+  no value, so binding that `match` is refused. A valued `match`:
+
+  ```
+  label = match s {
+      Circle(r) => {
+          d = r * 2
+          "across {d}"
+      }
+      Dot => "dot"
+  }
+  ```
+  Names unpacked from a tuple take their types from the value:
+  `(a, b) = pair()`, never `(a, b): (int, str) = …`.
+
 - `x.f(a)` calls `f(x, a)` when `f`'s first parameter is `x`'s type. That
   covers functions visible here, plus the exported functions of the module
   declaring `x`'s type, or a type inside it (`[Route]`, `Route?`), without
@@ -465,6 +485,15 @@ Constraint, ReadOnly, NotText, Other). std.net: `listen(addr, port) -> Listener`
 `watch_listener(p, l, token)`, `watch(p, c, token, write)`, `wait(p, timeout_ms) -> [Event]`; numeric
 addresses only; sockets are non-blocking and close when dropped; failures are `NetError`.
 `fastc docs std.net --json` lists the signatures.
+std.process (ADR 0073): `args() -> [str]`, the arguments after the program's name (`./app a.txt` gives
+`["a.txt"]`), failing with `ArgError` (`NotUtf8(index)`) for one that isn't UTF-8; empty under `fastc test`.
+std.fs (ADR 0073): `read(path) -> [byte]`, `read_text(path) -> str`, `write(path, bytes)`,
+`write_text(path, text)`, whole files only (`write` creates or empties the file; `"/dev/stdin"` reads a pipe);
+all fail with `FsError` (`NotFound(path)`, `Denied(path)`, `IsDirectory(path)`, `NotUtf8(path)`,
+`Other(path, code)`). `import std.fs.{FsError}` brings the variants for a `match`. POSIX only; no
+directories, streaming, environment or exit status yet. `fastc examples line-count` reads each file named
+on the command line and reports the errors.
+
 std.http: `serve(listener, handler)` runs an HTTP/1.1 server forever; `serve_count(l, n, handler)` returns
 after n answers. `serve_workers(address, port, workers, setup)` serves from worker processes (0: one per
 core); `setup: fn() -> fn(Request) -> Response` runs in each worker, so open databases there, not in main.
@@ -508,7 +537,7 @@ Loops (ADR 0067 O2, `fastc examples loops`):
 Moves (ADR 0067 O3, `fastc examples moves`):
 - Write ordinary code; there is no move syntax and no move semantics. A program means what it meant, and every binding can still be read until its last use. Only the counts change.
 - Where a local string, array or map (holding only strings, scalars, arrays and maps) is stored, returned or used as a map key for the last time (`return xs`, `out.push(Item(name: name))`, `ys = xs`, `m[key] = v`), the compiler hands its value over instead of retaining it and releasing the local later. The report shows a `move` operation (`"kind":"move"` in `--json`), and `--facts` lists each last use as `proven` or `not moved` with the reason.
-- No move for a parameter (the caller owns it; arguments to calls are always borrowed), a record, tuple, sum, optional or anything holding a handle, a binding a loop iterates or a pattern binds into, a binding used twice in the statement, or a use inside a loop the binding isn't defined in. The report gives the reason on the retain (`not moved: …`).
+- No move for a parameter (the caller owns it; arguments to calls are always borrowed, and a `mut` argument is passed by address, ADR 0072), a record, tuple, sum, optional or anything holding a handle, a binding a loop iterates or a pattern binds into, a binding used twice in the statement, or a use inside a loop the binding isn't defined in. The report gives the reason on the retain (`not moved: …`).
 - To compare, run the report as is and with `FASTC_OWNERSHIP_MOVE=0`, which keeps every retain and marks those O3 removes `[removable: O3]`. `--debug` builds check every read of a binding that may be moved; a failure there is a compiler bug.
 
 Pipelines (ADR 0067 RI1, `fastc examples chains`):
@@ -529,6 +558,29 @@ Borrowed parameters (ADR 0067 O2b, experimental, `fastc examples borrow`):
 - Refused positions: a record field, a function type (`fn(borrow T)`), a C parameter, an interface's function, and a type that is copied (`borrow int`, a record of scalars).
 - `fastc symbols --json` gives each parameter `"borrow": true|false`; `fastc explain resources` and `--facts` print `param xs: read (borrow)`, and `--json` adds `"borrow"` to each parameter.
 
+`mut` parameters (ADR 0072, experimental, `fastc examples mut-parameters`):
+```fastc
+type Parser(pos: int, nodes: [int])
+
+fn add(p: mut Parser, node: int) -> int {
+    p.nodes.push(node)
+    p.pos += 1
+    p.nodes.count() - 1
+}
+
+fn main() {
+    mut p = Parser(0, [])
+    add(p, 7)
+    last = add(p, 9)
+    print(p.pos, p.nodes, last)
+}
+```
+Expected output: 2 [7, 9] 1
+- `name: mut T` makes the parameter the caller's variable: the function reads it, changes it (fields, elements, `push`, or a whole new value) and the caller sees the change when the call returns, including changes made before the function fails. Nothing is copied, so state passed through many calls (a parser's position and node array) is changed in place instead of copied on every change.
+- The argument is a `mut` variable of the caller, written as a plain name (`add(p, 7)`, `p.add(7)`), or a `mut` parameter passed on. Values stay values: a copy taken before the call (`before = p`) keeps what it had.
+- Refused: an argument that isn't a variable (`add(b.items, 1)`, a literal), a variable that isn't `mut`, the same variable also given to another argument of the call (an argument reading it into an `int`, `float`, `bool` or field-free sum, like `p.pos` or `parse(p)?`, is fine: it is computed first), a lambda changing a captured variable, a function with a `mut` parameter used as a function value, a variable older than the region the call is in (the callee's new storage would be freed with the region), `mut` with a default, on a record field, in an interface's function, on an `async fn`, and on a `Block[T]` (use it up and return it instead).
+- `fastc symbols --json` gives each parameter `"mut": true|false`; `fastc explain resources` and `--facts` print `param p: read, mutated (mut)`, and `--json` adds `"mut"` to each parameter.
+
 Regions (ADR 0067 O5, experimental, `fastc examples region`):
 - `region name { … }` is a statement: every value made while it runs, in the block or in the functions it calls, comes from the region's memory and is freed at once when the block ends by any path (end, `return`, `break`, `continue`, a caught failure). Counts are still kept, because copy-on-write needs them; what goes away is the allocator call and the free for each value. `region` is a keyword only followed by a name and `{`; it stays an ordinary name elsewhere.
 - Values that need no freeing (`int`, `float`, `bool`, records of scalars) leave freely. `value.copy()` is the way to take anything else out: a deep copy, made outside the region the binding it is stored in is older than. `.copy()` works anywhere, and is refused on handles, function values and opaque C types (`a Db can't be copied: it holds a handle`).
@@ -538,7 +590,7 @@ Regions (ADR 0067 O5, experimental, `fastc examples region`):
 
 Owned blocks (ADR 0067 O6, experimental, `fastc examples blocks`):
 - `import std.memory` and `import std.memory.{Block}`. `memory.alloc(byte, 4096)` gives a `Block[byte]` of 4,096 zeroed elements; the element type is the first argument, an integer type of any width, `byte`, `float` or `bool`. A negative count panics; exhausting memory is fatal. `memory.free(b)` frees it. `b[i]`, `b[-1]` and `b[i] = v` (on a `mut` binding) are bounds-checked; `b.count()`, `for x in b`, `for (i, x) in b.enumerate()` (on a binding) and `memory.to_array(b)` (a new array; the block stays owned) read it. There is no count of references and no copying. `fastc docs std.memory --json` lists the module; `fastc docs Block --json` lists a block's methods.
-- Every path must use each block up exactly once: `memory.free(b)`, `return b`, assigning it to another binding (`mut c = b`, a move), or passing it to a parameter of type `Block[T]`. A `borrow Block[T]` parameter reads without taking it. Parameters are immutable: write `mut out = b` to change elements of a block you were given, then return `out`.
+- Every path must use each block up exactly once: `memory.free(b)`, `return b`, assigning it to another binding (`mut c = b`, a move), or passing it to a parameter of type `Block[T]`. A `borrow Block[T]` parameter reads without taking it. A block can't be a `mut` parameter (ADR 0072): write `mut out = b` to change elements of a block you were given, then return `out`.
 - Refused when compiling, naming the binding and the lines: a block still held when the function ends, returns, fails, `?` passes an error on, a loop is left, or its scope ends (`` `b` still holds a block when the function returns, at line 6: it would never be freed ``); held on some paths only (`` `b` may still hold a block … it is freed at line 6 on some paths only ``); using or freeing it again (`` `b` is used at line 6 after it was freed at line 5 ``); using it up inside a loop without giving it a new block before the loop repeats; assigning over a held block; freeing, moving or returning a borrowed one; a block made and dropped (`memory.alloc(byte, 4).count()`); a block chosen by `if`, `match` or `catch`; printing one or passing it to C.
 - Also refused: a block inside a record field, array, map, tuple, optional or function type; captured by a lambda; given to a generic function's type parameter; `.copy()`; elements other than integers, `float` or `bool`.
 - Blocks come from the heap, never a region, so a block made in a `region` may leave it.
@@ -574,14 +626,24 @@ is in progress. Other SC1 syntax proposals are not implied by this checkpoint.
 
 A `catch` handler is one expression: a value, or a jump (`return …`,
 `continue`, `break`, `fail …`). `catch e => { … }` with statements is refused
-("a `catch` handler is one expression, not a block"); move the statements into
-a function and call it. A `match` used as a value needs every arm to be one
-expression: an arm written as a `{ … }` block only runs statements, so binding
-that `match` or handing it to `catch` is refused ("this `match` gives no
-value"). `continue`, `break` and `return` are not values, so `2 => continue`
-inside a value `match` is refused too; jump from the handler instead
-(`v = f(x) catch _ => continue`). `{ … }` arms remain valid in a `match`
-written as its own statement.
+("a `catch` handler is one expression, not a block"). Call a function, or make
+the handler a `match` whose `{ … }` arms end with their value (ADR 0074):
+
+```fastc
+n = parse(t) catch e => match e {
+    Empty => 0
+    Bad(text) => {
+        print("bad input: {text}")
+        -1
+    }
+}
+```
+
+If that `match` gives no value it is refused ("this `match` gives no value, so
+it can't be the `catch` handler's value"). `continue`, `break` and `return` are
+not values: `2 => continue` is refused, while `2 => { continue }` (the jump on
+its own line inside the braces) skips to the next iteration from a value
+`match`.
 
 `fastc docs std.MODULE --json` lists every export with its full signature and,
 when the std source has one, the comment written above it as `doc` (for

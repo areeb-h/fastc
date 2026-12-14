@@ -1,0 +1,63 @@
+# Parses every fragment of a fragment file (a path, or stdin) 20 times and
+# prints how many parsed: the parse-only timing of
+# scripts/self-host-parser.sh --timing, against `parse_dump --bench 20 FILE`
+# on the Rust side (ADR 0071, SH2a). Lexing is included on both sides.
+
+import io.{read_source}
+import syntax.lexer.{lex}
+import syntax.parser.{parser, expr, type_or_union, pattern, block, finish}
+
+fn parses(kind: str, src: str) -> int {
+    mut p = parser(lex(src))
+    mut root = -1
+    if kind == "expr" {
+        root = expr(src, p) catch _ => -1
+    } else if kind == "type" {
+        root = type_or_union(src, p) catch _ => -1
+    } else if kind == "block" {
+        root = block(src, p) catch _ => -1
+    } else {
+        root = pattern(src, p) catch _ => -1
+    }
+    if root >= 0 {
+        root = finish(src, p, root) catch _ => -1
+    }
+    if root >= 0 then 1 else 0
+}
+
+fn main() {
+    file = read_source()
+    if not file.starts_with("%% ") {
+        return
+    }
+    chunks = file[3..].split("\n%% ")
+    mut kinds: [str] = []
+    mut texts: [str] = []
+    mut i = 0
+    for chunk in chunks {
+        nl = chunk.find("\n") catch -1
+        mut kind = chunk
+        mut text = ""
+        if nl >= 0 {
+            kind = chunk[..nl]
+            text = chunk[nl + 1..]
+        }
+        if i == chunks.count() - 1 and text.ends_with("\n") {
+            text = text[..text.byte_count() - 1]
+        }
+        kinds.push(kind)
+        texts.push(text)
+        i += 1
+    }
+    mut parsed = 0
+    mut pass = 0
+    while pass < 20 {
+        mut j = 0
+        while j < kinds.count() {
+            parsed += parses(kinds[j], texts[j])
+            j += 1
+        }
+        pass += 1
+    }
+    print(parsed)
+}

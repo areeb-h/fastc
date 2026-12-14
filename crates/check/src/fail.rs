@@ -247,10 +247,7 @@ fn inner_opt(t: &Ty) -> Option<&Ty> {
     }
 }
 
-/// A `catch` handler that leaves instead of giving a value: `panic(…)`,
-/// or a `match` whose every arm returns.
-/// A `match` with an arm written as a `{ … }` block: such a `match` runs
-/// statements and gives no value.
+/// A `match` with an arm written as a `{ … }` block, which may end without a value.
 pub(crate) fn has_block_arm(e: &Expr) -> bool {
     matches!(&e.kind, ExprKind::Match { arms, .. } if arms.iter().any(|a| matches!(a.body, ast::ArmBody::Block(_))))
 }
@@ -259,12 +256,14 @@ impl Checker<'_> {
     pub(crate) fn block_arms_give_nothing(&mut self, span: Span) {
         self.err(
             span,
-            "this `match` gives no value: an arm written as a `{ … }` block only runs statements",
-            "to use the `match` as a value, write every arm as one expression (`pattern => value`); move statements into a function, or handle the case with `catch e => return …` or `catch _ => continue`",
+            "this `match` gives no value, so it can't be the `catch` handler's value",
+            "a `{ … }` arm gives its last line: end each with the value it gives, or leave with `return`, `fail`, `break` or `continue`",
         );
     }
 }
 
+/// A `catch` handler that leaves instead of giving a value: `panic(…)`,
+/// or a `match` whose every arm returns.
 fn leaves(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Call { name, .. } => name == "panic",

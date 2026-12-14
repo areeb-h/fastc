@@ -156,7 +156,7 @@ impl Scan<'_> {
         let mut found = Vec::new();
         walk_expr(e, &mut |n| match n {
             Walked::Expr(x) => match &x.kind {
-                HExprKind::Push(p, _) | HExprKind::Append(p, _) | HExprKind::Pop(p) | HExprKind::Remove(p, _)
+                HExprKind::Push(p, _) | HExprKind::Append(p, _) | HExprKind::Pop(p) | HExprKind::Truncate(p, _) | HExprKind::Remove(p, _)
                 | HExprKind::WriteBytes { place: p, .. } if p.local == b => {
                     found.push(Keep::Written(line));
                 }
@@ -164,6 +164,9 @@ impl Scan<'_> {
                 HExprKind::Catch { bind: Some(id), .. } if *id == b => found.push(Keep::Written(line)),
                 HExprKind::ExternCall(..) => found.push(Keep::CallsC(line)),
                 HExprKind::CallFn(..) | HExprKind::CallParam(..) => found.push(Keep::MayInvalidate("a function value".into(), line)),
+                HExprKind::Call(g, args) if crate::hir::mut_args(self.prog, *g, args).any(|(_, id)| id == b) => {
+                    found.push(Keep::Written(line));
+                }
                 HExprKind::Call(g, _) if self.invalidates.get(*g).copied().unwrap_or(true) => {
                     found.push(Keep::MayInvalidate(super::dump::function_name(&self.prog.fns[*g]), line));
                 }

@@ -46,6 +46,7 @@ fn expr(e: &HExpr, calls: &mut Vec<usize>) -> bool {
                 && match &arm.body {
                     HArmBody::Expr(e) => expr(e, calls),
                     HArmBody::Block(body) => block(body, calls),
+                    HArmBody::Valued(body, e) => block(body, calls) && expr(e, calls),
                 }
         }),
         Try(value) => matches!(value.ty, Ty::Opt(_) | Ty::Fail(..)) && expr(value, calls),

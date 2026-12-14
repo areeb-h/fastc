@@ -145,6 +145,11 @@ impl Parser {
                     Tok::Sym(Sym::ShrEq) => Some(Some(BinOp::Shr)),
                     _ => None,
                 };
+                                if op.is_none() && matches!(e.kind, ExprKind::Tuple(_)) && self.is_sym(Sym::Colon) {
+                    let span = e.span.to(self.span());
+                    return self.error(span, "names unpacked from a tuple can't be given types",
+                        "write `(a, b) = …`: each name takes its type from the value");
+                }
                 match op {
                     None => StmtKind::Expr(e),
                     Some(op) => {

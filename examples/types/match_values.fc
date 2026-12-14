@@ -1,0 +1,45 @@
+# Values from `match` block arms (ADR 0074; experimental). When a `match`
+# is used as a value, a `{ … }` arm gives its last line, worked out in the
+# arm's own scope; an arm may leave with `return`, `fail`, `break` or
+# `continue` instead. `xs.truncate(n)` keeps the first `n` elements of a
+# `mut` array in place.
+type Token = Word(text: str) | Number(value: int) | Stop
+
+fn render(t: Token) -> str = match t {
+    Word(text) => {
+        loud = text.upper()
+        "word {loud}"
+    }
+    Number(value) => {
+        doubled = value * 2
+        "number {doubled}"
+    }
+    Stop => "stop"
+}
+
+# Refused: a block arm that ends in a statement gives no value.
+#
+#     label = match n {
+#         0 => "zero"
+#         _ => {
+#             mut k = n
+#             k += 1
+#         }
+#     }
+#
+# error: this `match` gives no value, so it can't be bound to a name
+fn main() {
+    mut out: [str] = []
+    for t in [Word("hi"), Number(21), Stop, Word("never")] {
+        line = match t {
+            Stop => {
+                break
+            }
+            _ => render(t)
+        }
+        out.push(line)
+    }
+    out.push("extra")
+    out.truncate(2)
+    print(out.join(", "))
+}

@@ -109,7 +109,7 @@ impl Effects {
                     self.may_fail = true;
                 }
             },
-            Push(p, _) | Append(p, _) | Pop(p) | Remove(p, _) | WriteBytes { place: p, .. } => self.place(p),
+            Push(p, _) | Append(p, _) | Pop(p) | Truncate(p, _) | Remove(p, _) | WriteBytes { place: p, .. } => self.place(p),
             Match { arms, .. } => {
                 self.control = true;
                 for arm in arms { self.pattern(&arm.pat); }

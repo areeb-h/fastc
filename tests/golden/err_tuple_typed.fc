@@ -1,0 +1,8 @@
+# Types on names unpacked from a tuple are refused with the fix.
+fn pair() -> (int, str) {
+    (1, "a")
+}
+fn main() {
+    (a, b): (int, str) = pair()
+    print(a, b)
+}

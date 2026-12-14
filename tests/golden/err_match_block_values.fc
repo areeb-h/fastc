@@ -1,0 +1,20 @@
+# ADR 0074: a `match` used as a value needs a value from every arm.
+fn main() {
+    x = 3
+    a = match x {
+        1 => {
+            y = 2
+        }
+        _ => 4
+    }
+    b = match x {
+        1 => {
+            "one"
+        }
+        _ => {
+            print("other")
+            2
+        }
+    }
+    print(a, b)
+}

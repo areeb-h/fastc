@@ -132,7 +132,8 @@ impl Checker<'_> {
         }
         if !cx.locals[local].mutable {
             let n = cx.locals[local].name.clone();
-            self.err(span, format!("`{n}` is immutable, so `.{method}()` can't change it"), format!("declare it with `mut {n} = …`"));
+            let help = if cx.locals[local].kind == crate::hir::LocalKind::Param { crate::stmt::param_help(&n, &cx.locals[local].ty) } else { format!("declare it with `mut {n} = …`") };
+            self.err(span, format!("`{n}` is immutable, so `.{method}()` can't change it"), help);
             return false;
         }
         cx.locals[local].used = true;
