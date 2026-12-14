@@ -21,8 +21,9 @@ Never interpret a failed check as permission to remove validation or change requ
 Bindings are inferred; use mut for reassignment. Comments start with #.
 Functions use fn, types use type, blocks use braces.
 Strings use double quotes. Arrays use [T], maps use {K: V}.
-`print(a, b)` writes its arguments, separated by spaces, as one line to stdout; each line is written when
-printed, also to a file or pipe. `eprint(…)` writes the line to stderr (experimental, ADR 0081).
+`print(a, b)` writes its arguments, separated by spaces, as one line to stdout: to a terminal at once; to a file or pipe
+before the program waits (input, a socket, a sleep) or exits, and within 10 ms while it computes. `eprint(…)` writes
+the line to stderr at once (experimental, ADR 0081). There is no `flush()`; `FASTC_STDOUT=line` writes every line at once.
 Strings and arrays slice by offset (experimental): `xs[a..b]`, `xs[a..]`, `xs[..b]`; bounds are never negative literals,
 and out of range panics. A slice is a value; one of 64 bytes or more shares its source and keeps all of it alive. `out.append(xs)` adds an array to a `mut` array; `push` adds one element; `xs.truncate(n)` keeps the first `n` (experimental, ADR 0075; a negative `n` panics).
 Use named or positional record constructors. Do not mix them.

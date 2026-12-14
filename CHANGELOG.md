@@ -11,12 +11,19 @@
   "expected an integer, found an empty value" (a 400 from `r.form()?`);
   optional fields already took an empty value as `none`. Affects v0.2.0
   and v0.2.1.
-- `print` to a file or pipe was buffered in blocks, so a server's lines
-  reached its log only after 4 KiB or at exit. stdout is now line-buffered
-  in every program (ADR 0081): each line is written when it is printed,
-  and lines from `print`, `eprint` and std.log keep their order in one
-  file. Printing millions of lines costs more: 2,000,000 lines to a file
-  took 0.17 s and now take 0.79 s, to a pipe 0.18 s and now 2.35 s.
+- `print` to a file or pipe was buffered in 4 KiB blocks by C's stdio,
+  so a server's lines reached its log only after 4 KiB or at exit, and
+  programs sharing a pipe split each other's lines. stdout is now written
+  by the runtime according to where it leads (ADR 0081): to a terminal,
+  each line when printed; to a file or pipe, in whole lines, before the
+  program waits for anything (a request, input, a sleep, a child), before
+  an `eprint` or a std.log event, at exit, and within 10 ms of running
+  time otherwise. A pipe gets whole lines in writes of at most 4 KiB, so
+  no line is torn. `FASTC_STDOUT=line` writes each line at once. Bulk
+  output is also faster: 2,000,000 lines to a file take 0.045 s (0.122 s
+  in v0.2.1) and to a pipe 0.068 s (0.184 s), with no allocation per
+  line (v0.2.1: one per interpolated line) and 549 syscalls instead of
+  8,045.
 
 ### Added
 

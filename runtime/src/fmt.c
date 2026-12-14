@@ -87,14 +87,6 @@ FcStr *fc_buf_finish(FcBuf *b) {
     return s;
 }
 
-/* One line, written whole: stdout is line-buffered (main sets it), and
- * stderr unbuffered, so the newline goes in the buffer and the line is one
- * write that another writer's line can't split. */
-void fc_buf_print(FcBuf *b, FILE *out) {
-    fc_buf_add(b, "\n", 1);
-    fwrite(b->ptr, 1, b->len, out);
-    fc_buf_drop(b);
-}
 
 /* ---------------------------------------------------------------- values */
 
@@ -224,12 +216,11 @@ static void fmt_repr_str(FcBuf *b, const FcStr *s) {
 
 /* An integer in decimal; `bits` is its two's-complement value when negative. */
 static void fmt_int(FcBuf *b, bool negative, u64 bits) {
-    char tmp[24];
-    char *p = tmp + sizeof tmp;
-    u64 v = negative ? 0u - bits : bits; /* INT64_MIN's magnitude fits a u64 */
-    do *--p = (char)('0' + v % 10); while (v /= 10);
-    if (negative) *--p = '-';
-    fc_buf_add(b, p, (usize)(tmp + sizeof tmp - p));
+    char tmp[21];
+    usize n = 0;
+    if (negative) tmp[n++] = '-';
+    n += fc_fmt_u64(tmp + n, negative ? 0u - bits : bits); /* INT64_MIN's magnitude fits a u64 */
+    fc_buf_add(b, tmp, n);
 }
 
 void fc_buf_int(FcBuf *b, i64 v) { fmt_int(b, v < 0, (u64)v); }

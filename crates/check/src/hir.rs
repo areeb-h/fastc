@@ -616,7 +616,7 @@ pub enum Cmp {
     Ge,
 }
 
-/// Where `print` (stdout, line-buffered) or `eprint` (stderr) writes.
+/// Where `print` (stdout, buffered by destination, ADR 0081) or `eprint` (stderr) writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Out {
     Stdout,

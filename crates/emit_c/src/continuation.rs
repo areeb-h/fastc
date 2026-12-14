@@ -200,7 +200,7 @@ fn emit_task(f: &HFn, timer: usize, support: Option<&values::Support>) -> Option
                 }
             }
             HStmtKind::Expr(HExpr { kind: HExprKind::Builtin(Builtin::Print(dest), args), ty: Ty::Unit }) => {
-                let stream = match dest { fastc_check::hir::Out::Stdout => "stdout", fastc_check::hir::Out::Stderr => "stderr" };
+                let fd = match dest { fastc_check::hir::Out::Stdout => 1, fastc_check::hir::Out::Stderr => 2 };
                 if let Some(s) = support {
                     writeln!(out, "    {};", s.call(statement, &slot)?).ok()?;
                     continue;
@@ -209,12 +209,12 @@ fn emit_task(f: &HFn, timer: usize, support: Option<&values::Support>) -> Option
                 if let HExprKind::Local(id) = &arg.kind {
                     if arg.ty == Ty::Str && initialized.contains(id) && f.locals.get(*id)?.ty == Ty::Str {
                         let src = slot(*id);
-                        writeln!(out, "    fwrite({src}->ptr, 1, {src}->len, {stream}); fputc('\\n', {stream});").ok()?;
+                        writeln!(out, "    fc_out_text_line({src}->ptr, {src}->len, {fd});").ok()?;
                         continue;
                     }
                 }
                 let value = integer(arg, &initialized, &slot)?;
-                writeln!(out, "    fprintf({stream}, \"%\" PRId64 \"\\n\", {value});").ok()?;
+                writeln!(out, "    fc_out_int_line({value}, {fd});").ok()?;
             }
             HStmtKind::Raise(error) => {
                 let s = support?;

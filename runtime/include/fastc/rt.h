@@ -750,8 +750,22 @@ void   fc_buf_int(FcBuf *b, i64 v); /* `{v}` for an int, without a spec */
 void   fc_fmt(FcBuf *b, const FcType *t, const void *val, const FcSpec *spec);
 void   fc_fmt_repr(FcBuf *b, const FcType *t, const void *val); /* strings quoted */
 FcStr *fc_buf_finish(FcBuf *b);  /* consumes b */
-void   fc_buf_print(FcBuf *b, FILE *out); /* writes b + newline as one write, consumes b */
 void   fc_buf_drop(FcBuf *b);
+
+/* ---------------------------------------------------------------- output */
+
+/* `print` and `eprint` (ADR 0081, out.c): fd 1 or 2. stdout is buffered
+ * by where it leads; fc_out_sync writes its pending lines, and is called
+ * before every call into C. */
+extern usize fc_out_pending;
+void   fc_out_init(void);   /* at the start of main */
+void   fc_out_flush(void);
+static inline void fc_out_sync(void) { if (fc_out_pending) fc_out_flush(); }
+void   fc_out_line(FcBuf *b, int fd);   /* b and a newline; consumes b */
+void   fc_out_int_line(i64 v, int fd);  /* `print(n)` for an int */
+void   fc_out_text_line(const char *p, usize n, int fd); /* n bytes and a newline */
+usize  fc_fmt_u64(char out[20], u64 v); /* decimal digits, no NUL */
+usize  fc_fmt_i64(char out[21], i64 v);
 
 /* ---------------------------------------------------------------- errors */
 

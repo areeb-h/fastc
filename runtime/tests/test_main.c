@@ -1063,6 +1063,30 @@ static void test_regions(void) {
     fc_rt_al = saved;
 }
 
+/* Integers formatted for output, against snprintf at every digit count's
+ * edges and at the ends of the range. */
+static void test_int_digits(void) {
+    char want[32], got[32];
+    u64 v = 1;
+    for (int k = 0; k < 20; k++) {
+        u64 edges[] = { v - 1, v, v + 1, v * 2 - 1 };
+        for (unsigned j = 0; j < 4; j++) {
+            usize n = fc_fmt_u64(got, edges[j]);
+            int m = snprintf(want, sizeof want, "%llu", (unsigned long long)edges[j]);
+            CHECK(n == (usize)m && memcmp(got, want, n) == 0);
+        }
+        if (k < 19) v *= 10;
+    }
+    i64 signed_cases[] = { 0, -1, 9, -10, 99, -100, INT64_MAX, INT64_MIN, INT64_MIN + 1 };
+    for (unsigned j = 0; j < sizeof signed_cases / sizeof signed_cases[0]; j++) {
+        usize n = fc_fmt_i64(got, signed_cases[j]);
+        int m = snprintf(want, sizeof want, "%lld", (long long)signed_cases[j]);
+        CHECK(n == (usize)m && memcmp(got, want, n) == 0);
+    }
+    usize n = fc_fmt_u64(got, UINT64_MAX);
+    CHECK(n == 20 && memcmp(got, "18446744073709551615", 20) == 0);
+}
+
 int main(void) {
     fc_rt_init(true);
     RUN(test_periodic_dot);
@@ -1089,6 +1113,7 @@ int main(void) {
     RUN(test_heap_big);
     RUN(test_fixed);
     RUN(test_format);
+    RUN(test_int_digits);
     RUN(test_float_shortest);
     RUN(test_json_plain_end);
     RUN(test_arrays);

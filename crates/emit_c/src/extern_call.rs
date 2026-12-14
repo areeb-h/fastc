@@ -55,6 +55,9 @@ impl Gen<'_> {
             }
         }
         let call = format!("{}({})", f.name, cargs.join(", "));
+        // C may wait, write to stdout or stderr itself, or fork: stdout's
+        // pending lines go first (ADR 0081).
+        self.line("fc_out_sync();");
         let mut parts = Vec::new();
         match &f.ret {
             None => self.line(format!("{call};")),

@@ -85,12 +85,17 @@ error, so a cascade can't return unnoticed.
 | 2.1 | `print` is block-buffered when stdout is a file, so a server's lines never appear. Line-buffer stdout or flush after each `print`, and add printing to stderr and/or `flush()`. | Runtime test with stdout redirected to a file while the program keeps running; benchmark of a print-heavy program before and after |
 | 2.2 | (Trial on v0.2.1.) `qty=` (an empty form value for a number) panics in `json.decode_form`, so `r.form()` ends a std.http server (exit 101). | Typed error at every field type, fuzzed; golden through `handle` |
 
-Done on `claude/b2-output`. 2.1 per ADR 0081: stdout line-buffered in
-every program (one `write` per line; 2,000,000 lines to a file 0.17 s to
-0.79 s, to a pipe 0.18 s to 2.35 s, as Java, Go and Rust pay), `eprint`
-for stderr, no `flush()` (nothing is ever waiting). `print_output.rs`
-reads the lines while the program is blocked on stdin, and fails without
-the change. 2.2: `number` in std/json.fc read a byte before checking one
+Done. 2.1 per ADR 0081 as amended: line buffering (the first fix, 6 to
+13 times slower for bulk output) was replaced before release by
+destination-aware output. A terminal gets each line when printed. A file
+or pipe gets whole lines before every wait (every `extern` call), at
+`eprint`, std.log, panic and exit, and within 10 ms of running time,
+in writes of at most `PIPE_BUF` to a pipe. 2,000,000 lines: file
+0.122 s to 0.045 s, pipe 0.184 s to 0.068 s (30 runs, `bench/output`),
+no allocation per line, no torn lines among programs sharing a pipe.
+`eprint` writes stderr at once; no `flush()`. `print_output.rs` reads
+the lines while the program is blocked on stdin, and through a pipe
+while it computes. 2.2: `number` in std/json.fc read a byte before checking one
 was there; it now takes any text. Each form field type was fed empty,
 sign-only, spaced, hex, NaN, overlong and non-ASCII values: no panic, each
 a typed error naming the field (`form_empty_fields` golden, which exits

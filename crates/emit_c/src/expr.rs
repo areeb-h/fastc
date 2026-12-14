@@ -424,25 +424,38 @@ impl Gen<'_> {
 
     pub(crate) fn builtin(&mut self, b: Builtin, args: &[HExpr], ty: &Ty) -> V {
         if let Builtin::Print(out) = b {
-            let stream = match out { fastc_check::hir::Out::Stdout => "stdout", fastc_check::hir::Out::Stderr => "stderr" };
-            // A single native int needs neither a type descriptor nor a heap
+            let fd = match out { fastc_check::hir::Out::Stdout => 1, fastc_check::hir::Out::Stderr => 2 };
+            // A single native int needs neither a type descriptor nor a
             // formatting buffer. Evaluate it once before writing any output.
             if args.len() == 1 && args[0].ty == Ty::Int {
                 let v = self.expr(&args[0]);
-                self.line(format!("fprintf({stream}, \"%lld\\n\", (long long)({}));", v.c));
+                self.line(format!("fc_out_int_line({}, {fd});", v.c));
                 return V::plain("/* nothing */");
             }
+            // The line is formatted once, in place: an interpolated
+            // argument's pieces go straight into it, not into a string of
+            // their own first.
             let buf = self.tmp();
-            self.line(format!("FcBuf {buf} = {{0}};"));
+            // Its inline bytes from the start: a short line never reaches
+            // the growing path.
+            self.line(format!("FcBuf {buf} = {{0}}; {buf}.ptr = {buf}.small; {buf}.cap = sizeof {buf}.small;"));
             self.pend_buf(&buf);
             for (i, a) in args.iter().enumerate() {
                 if i > 0 {
                     self.line(format!("fc_buf_add(&{buf}, \" \", 1);"));
                 }
-                self.fmt_into(&buf, a, None, true);
+                match &a.kind {
+                    HExprKind::Interp(pieces) => for p in pieces {
+                        match p {
+                            HPiece::Lit(s) => self.line(format!("fc_buf_add(&{buf}, {}, {});", c_str(s), s.len())),
+                            HPiece::Hole(h, spec) => self.fmt_into(&buf, h, spec.as_ref(), true),
+                        }
+                    },
+                    _ => self.fmt_into(&buf, a, None, true),
+                }
             }
             self.unpend_buf(&buf);
-            self.line(format!("fc_buf_print(&{buf}, {stream});"));
+            self.line(format!("fc_out_line(&{buf}, {fd});"));
             return V::plain("/* nothing */");
         }
         if let Builtin::Text(op) = b {

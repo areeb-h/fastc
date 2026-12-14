@@ -24,6 +24,7 @@ FcOwnershipMetrics fc_ownership_metrics;
 static void resources_report(void) {
     const FcAllocMetrics *a = &fc_alloc_metrics;
     const FcOwnershipMetrics *o = &fc_ownership_metrics;
+    fc_out_flush();
     fflush(stdout);
     fprintf(stderr, "fastc_resources {\"allocations\":%llu,\"resizes\":%llu,\"frees\":%llu,"
             "\"bytes_allocated\":%llu,\"peak_live_bytes\":%llu,\"retains\":%llu,\"releases\":%llu,"
@@ -51,6 +52,7 @@ void fc_rt_init_release(void) {
 }
 
 int fc_rt_finish_release(int code) {
+    fc_out_flush();
     fflush(stdout);
     return code;
 }
@@ -67,6 +69,7 @@ void fc_rt_init(bool debug) {
 }
 
 int fc_rt_finish(int code) {
+    fc_out_flush();
     fflush(stdout);
     if (debug_mode && tracker.live_count != 0) {
         fprintf(stderr, "fastc runtime: memory leak detected (this is a compiler bug)\n");
@@ -79,6 +82,7 @@ int fc_rt_finish(int code) {
 void (*fc_panic_hook)(const char *file, int line, const char *message);
 
 void fc_panic(const char *file, int line, const char *fmt, ...) {
+    fc_out_flush();
     fflush(stdout);
     va_list ap;
     va_start(ap, fmt);
@@ -742,6 +746,7 @@ _Thread_local FcFrame fc_trace[FC_TRACE_MAX];
 _Thread_local usize fc_trace_len;
 
 void fc_trace_fail(const FcType *t, const void *err) {
+    fc_out_flush();
     fflush(stdout);
     FcBuf b = { 0 };
     fc_fmt(&b, t, err, NULL);
