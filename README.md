@@ -40,16 +40,17 @@ checks arithmetic and bounds, and exposes resource decisions through inspection 
 
 ## Get started
 
-Linux x86-64 binary builds have passed CI. Check [Releases](https://github.com/areeb-h/fastc/releases)
-for published preview binaries. Binary users need a C compiler, but not Rust or Cargo.
+**[Download v0.1.0-preview.1](https://github.com/areeb-h/fastc/releases/tag/v0.1.0-preview.1)** · Linux x86-64 · 2.33 MB
 
-For installation from source:
+On Ubuntu 24.04 with GCC or Clang:
 
 ```sh
-git clone https://github.com/areeb-h/fastc.git
-cd fastc
-cargo install --path crates/cli --no-default-features --locked
+curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.1.0-preview.1/scripts/install.sh
+FASTC_VERSION=v0.1.0-preview.1 sh install.sh
+export PATH="$HOME/.local/bin:$PATH"
 ```
+
+[Compiler contributor instructions](docs/implementation-history.md).
 
 Create `main.fc`:
 
@@ -72,12 +73,12 @@ fastc build main.fc -o hello
 | Installed compiler | 5.62 MB |
 | Hello World executable | 25.66 KiB |
 | Shared runtime cache | 286.34 KiB |
-| Cold sample build | 2.23 s |
-| Warm sample build | 38.57 ms |
+| Cold sample build | 1.69 s |
+| Warm sample build | 39.25 ms |
 
-Linux x86-64, Ubuntu 24.04, GCC 13.3, revision `101a09c`.
+Linux x86-64, Ubuntu 24.04, GCC 13.3, revision `48ade43`.
 One cold/warm sample; excludes the system C toolchain.
-[Build evidence](https://github.com/areeb-h/fastc/actions/runs/49243145350) ·
+[Build evidence](https://github.com/areeb-h/fastc/actions/runs/49244694978) ·
 [HTTP qualification](https://github.com/areeb-h/fastc/blob/main/bench/http/exit-results.md)
 
 ## Explore
