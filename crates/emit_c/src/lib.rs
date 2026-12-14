@@ -404,6 +404,12 @@ struct Gen<'a> {
     frames: Vec<Vec<(String, Ty)>>,
     /// Scope depth and frame depth at which each enclosing loop body starts.
     loops: Vec<(usize, usize)>,
+    /// For each enclosing loop: the `switch`es open when its body began,
+    /// and the label a `break` from inside a later `switch` jumps to (a C
+    /// `break` there would only leave the `switch`), once one is needed.
+    loop_exits: Vec<(usize, Option<String>)>,
+    /// C `switch` statements open around the code being emitted.
+    switches: usize,
     /// Debug registrations of arrays loops read without a snapshot, with
     /// the scope depth whose exit ends each.
     borrows: Vec<(usize, String)>,
@@ -460,6 +466,8 @@ impl<'a> Gen<'a> {
             scopes: Vec::new(),
             frames: Vec::new(),
             loops: Vec::new(),
+            loop_exits: Vec::new(),
+            switches: 0,
             borrows: Vec::new(),
             regions: Vec::new(),
             regions_entered: 0,

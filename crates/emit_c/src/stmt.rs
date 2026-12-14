@@ -31,6 +31,8 @@ impl Gen<'_> {
         self.scopes = vec![Vec::new()];
         self.frames.clear();
         self.loops.clear();
+        self.loop_exits.clear();
+        self.switches = 0;
         self.borrows.clear();
         self.src_line(f.line);
         let into = self.into;
@@ -404,6 +406,7 @@ impl Gen<'_> {
         self.scopes.push(Vec::new());
         if loop_body {
             self.loops.push((self.scopes.len() - 1, self.frames.len()));
+            self.loop_exits.push((self.switches, None));
         }
         self.indent += 1;
         for s in &b.stmts {
@@ -411,6 +414,13 @@ impl Gen<'_> {
         }
         let depth = self.scopes.len() - 1;
         self.release_scopes_from(depth);
+        if loop_body {
+            // A `break` inside a `match`'s `switch` comes here, everything
+            // already released, and leaves the loop.
+            if let Some((_, Some(exit))) = self.loop_exits.pop() {
+                self.line(format!("if (0) {{ {exit}:; break; }}"));
+            }
+        }
         self.indent -= 1;
         if loop_body {
             self.loops.pop();
@@ -890,7 +900,21 @@ impl Gen<'_> {
                 let (depth, frames) = *self.loops.last().expect("checker rejects break outside loops");
                 self.release_frames_from(frames);
                 self.release_scopes_from(depth);
-                self.line(if matches!(s.kind, HStmtKind::Break) { "break;" } else { "continue;" });
+                let in_switch = self.loop_exits.last().is_some_and(|(open, _)| self.switches > *open);
+                if matches!(s.kind, HStmtKind::Break) && in_switch {
+                    // C's `break` would leave the `switch`, not the loop.
+                    let exit = match &self.loop_exits.last().expect("pushed with the loop").1 {
+                        Some(l) => l.clone(),
+                        None => {
+                            let l = format!("{}_break", self.tmp());
+                            self.loop_exits.last_mut().expect("pushed with the loop").1 = Some(l.clone());
+                            l
+                        }
+                    };
+                    self.line(format!("goto {exit};"));
+                } else {
+                    self.line(if matches!(s.kind, HStmtKind::Break) { "break;" } else { "continue;" });
+                }
             }
         }
     }

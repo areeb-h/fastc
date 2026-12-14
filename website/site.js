@@ -1,0 +1,57 @@
+/* Shared behaviour for the Fastc site: copy buttons, tabs, the mobile menu,
+ * the header and reveal-on-scroll. */
+(()=>{
+  const copyText=async(btn,text)=>{
+    const label=btn.lastChild;const old=label.textContent;
+    try{await navigator.clipboard.writeText(text);label.textContent='Copied';btn.classList.add('done')}
+    catch{label.textContent='Select to copy'}
+    setTimeout(()=>{label.textContent=old;btn.classList.remove('done')},1600);
+  };
+  // Copy buttons on code windows that hold a <pre>
+  document.querySelectorAll('.window').forEach(win=>{
+    const head=win.querySelector(':scope > .window-head');
+    if(!head||!win.querySelector(':scope > pre, :scope > .panel'))return;
+    const b=document.createElement('button');b.type='button';b.className='copy';b.setAttribute('aria-label','Copy code');
+    b.innerHTML='<svg width="13" height="13" aria-hidden="true"><use href="#i-copy"/></svg>';b.append('Copy');
+    b.addEventListener('click',()=>{
+      const code=win.querySelector(':scope > .panel:not([hidden]) pre code')||win.querySelector(':scope > pre code');
+      if(code)copyText(b,code.textContent.replace(/^\$ /gm,''));
+    });
+    head.append(b);
+  });
+  document.querySelectorAll('[data-copy]').forEach(b=>b.addEventListener('click',()=>copyText(b,document.querySelector(b.dataset.copy).textContent)));
+
+  // Tabs
+  document.querySelectorAll('[data-tabs]').forEach(box=>{
+    const tabs=[...box.querySelectorAll('[role=tab]')];
+    const select=t=>tabs.forEach(x=>{const on=x===t;x.setAttribute('aria-selected',on);x.tabIndex=on?0:-1;document.getElementById(x.getAttribute('aria-controls')).hidden=!on});
+    tabs.forEach((t,i)=>{
+      t.addEventListener('click',()=>select(t));
+      t.addEventListener('keydown',e=>{const d=e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:0;if(d){const n=tabs[(i+d+tabs.length)%tabs.length];select(n);n.focus()}});
+    });
+    select(tabs[0]);
+  });
+
+  // Header state, the menu on small screens, and the active section
+  const head=document.querySelector('.site-head');
+  const menu=head.querySelector('.menu-btn');
+  const setMenu=open=>{head.classList.toggle('open',open);menu.setAttribute('aria-expanded',open);menu.setAttribute('aria-label',open?'Close menu':'Open menu')};
+  if(menu){
+    menu.addEventListener('click',()=>setMenu(!head.classList.contains('open')));
+    head.querySelectorAll('.nav a').forEach(a=>a.addEventListener('click',()=>setMenu(false)));
+    addEventListener('keydown',e=>{if(e.key==='Escape'&&head.classList.contains('open')){setMenu(false);menu.focus()}});
+    matchMedia('(min-width:1061px)').addEventListener('change',e=>{if(e.matches)setMenu(false)});
+  }
+  const onScroll=()=>head.classList.toggle('scrolled',scrollY>8);
+  addEventListener('scroll',onScroll,{passive:true});onScroll();
+  if(!('IntersectionObserver' in window))return;
+  const links=[...document.querySelectorAll('.nav a')];
+  const spy=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting)links.forEach(l=>{if(l.getAttribute('href').startsWith('#'))l.classList.toggle('active',l.getAttribute('href')==='#'+e.target.id)})}),{rootMargin:'-45% 0px -50% 0px'});
+  document.querySelectorAll('section[id]').forEach(s=>spy.observe(s));
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  document.documentElement.classList.add('reveal-ready');
+  const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}}),{threshold:.1});
+  document.querySelectorAll('[data-reveal]').forEach(el=>io.observe(el));
+  const showAll=()=>document.querySelectorAll('[data-reveal]').forEach(el=>el.classList.add('in'));
+  addEventListener('beforeprint',showAll);
+})();

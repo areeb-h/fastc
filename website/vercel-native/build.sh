@@ -20,7 +20,12 @@ rm -rf native public .fastc
 mkdir -p native public .fastc
 "$fastc" build probe.fc -o native/probe
 test "$(native/probe)" = "Fastc native execution"
-cp ../index.html public/index.html
+cp ../index.html ../versions.html ../site.css ../site.js public/
+for page in index.html versions.html site.css site.js; do
+ test -s "public/$page"
+done
+grep -q 'href="site.css"' public/index.html
+grep -q 'id="v0-2-1"' public/versions.html
 # Machine-readable entry points for AI agents and crawlers. The
 # release-pinned files come from website/agent-resources.sh.
 cp "$root/llms.txt" public/llms.txt

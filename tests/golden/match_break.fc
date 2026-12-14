@@ -1,0 +1,70 @@
+# `break` in an arm of a `match` on a sum type leaves the loop, not just
+# the `switch` the arms compile to: in every kind of loop, from a `catch`
+# handler's `match` whose error owns a string, and from an inner loop
+# only (v0.2.1 and earlier went on with the loop).
+type Step = Go | Stop(why: str)
+type Slot = Busy(retry_in: int) | Gone(why: str)
+
+fn step(n: int) -> Step = if n == 3 then Stop("three") else Go
+
+fn reserve(n: int) -> int fails Slot {
+    if n == 2 {
+        fail Busy(retry_in: 5)
+    }
+    if n == 4 {
+        fail Gone(why: "sold out")
+    }
+    n * 10
+}
+
+fn main() {
+    for n in 0..6 {
+        match step(n) {
+            Go => print("go {n}")
+            Stop(why) => {
+                print("stop at {why}")
+                break
+            }
+        }
+    }
+    for s in ["a", "bb", "ccc"] {
+        match step(s.byte_count() + 1) {
+            Go => print("item {s}")
+            Stop(_) => { break }
+        }
+    }
+    mut i = 0
+    while i < 10 {
+        i = i + 1
+        match step(i) {
+            Go => { continue }
+            Stop(why) => {
+                print("while stopped at {i}: {why}")
+                break
+            }
+        }
+    }
+    for n in 1..7 {
+        seat = reserve(n) catch e => match e {
+            Busy(wait) => {
+                print("seat {n} busy, retry in {wait}s")
+                continue
+            }
+            Gone(why) => {
+                print("stopping: {why}")
+                break
+            }
+        }
+        print("reserved seat {seat}")
+    }
+    for outer in 0..3 {
+        for n in 0..6 {
+            match step(n) {
+                Go => {}
+                Stop(_) => { break }
+            }
+        }
+        print("outer {outer}")
+    }
+    print("done")
+}

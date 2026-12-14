@@ -1,0 +1,14 @@
+go 0
+go 1
+go 2
+stop at three
+item a
+while stopped at 3: three
+reserved seat 10
+seat 2 busy, retry in 5s
+reserved seat 30
+stopping: sold out
+outer 0
+outer 1
+outer 2
+done

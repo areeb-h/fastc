@@ -11,6 +11,14 @@
   "expected an integer, found an empty value" (a 400 from `r.form()?`);
   optional fields already took an empty value as `none`. Affects v0.2.0
   and v0.2.1.
+- `break` in an arm of a `match` on a sum type, inside a loop, left only
+  the `match`: the loop went on with the next iteration. The arms compile
+  to a C `switch`, and C's `break` there leaves the `switch`. From a
+  `catch` handler's `match`, the program also went on with a zero value
+  and released the error a second time. Such a `break` now jumps out of
+  the loop after releasing what the iteration owns
+  (`tests/golden/match_break.fc`: `for`, `while`, nested loops, and a
+  `catch` whose error holds a string). Affects v0.2.0 and v0.2.1.
 - `print` to a file or pipe was buffered in 4 KiB blocks by C's stdio,
   so a server's lines reached its log only after 4 KiB or at exit, and
   programs sharing a pipe split each other's lines. stdout is now written

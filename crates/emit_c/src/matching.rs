@@ -34,6 +34,7 @@ impl Gen<'_> {
         });
         if switched {
             self.line(format!("switch ({sn}.tag) {{"));
+            self.switches += 1;
         }
         for arm in arms {
             let mut binds = Vec::new();
@@ -110,6 +111,7 @@ impl Gen<'_> {
         }
         if switched {
             self.line("}");
+            self.switches -= 1;
         }
         if !arms.is_empty() {
             self.line(format!("{end}:;"));
