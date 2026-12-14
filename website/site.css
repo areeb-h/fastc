@@ -64,9 +64,9 @@ p{margin:0;color:var(--muted)}
 
 /* ---------- Hero ---------- */
 .hero{position:relative;text-align:center;padding:96px 0 0}
-.hero-bg{position:absolute;inset:0 0 auto;height:900px;pointer-events:none;z-index:-1;overflow:hidden}
+.hero-bg{position:absolute;top:0;left:50%;width:100vw;transform:translateX(-50%);height:900px;pointer-events:none;z-index:-1;overflow:hidden}
 .hero-bg::before{content:"";position:absolute;inset:0;background-image:linear-gradient(#ffffff08 1px,transparent 1px),linear-gradient(90deg,#ffffff08 1px,transparent 1px);background-size:56px 56px;background-position:center top;mask-image:radial-gradient(ellipse 60% 55% at 50% 30%,#000 20%,transparent 75%);-webkit-mask-image:radial-gradient(ellipse 60% 55% at 50% 30%,#000 20%,transparent 75%)}
-.hero-bg::after{content:"";position:absolute;left:50%;top:-180px;width:1100px;height:620px;transform:translateX(-50%);background:radial-gradient(closest-side,#c9f77a24,transparent 70%);filter:blur(10px)}
+.hero-bg::after{content:"";position:absolute;left:50%;top:-40px;width:min(1100px,170vw);height:620px;transform:translateX(-50%);background:radial-gradient(closest-side,#c9f77a24,transparent 70%);filter:blur(10px)}
 .badge{display:inline-flex;align-items:center;gap:10px;padding:5px 14px 5px 5px;border:1px solid var(--line-strong);border-radius:999px;background:#ffffff06;font-size:13px;color:var(--muted);text-decoration:none;margin-bottom:30px;transition:border-color .15s,background .15s}
 .badge:hover{border-color:var(--line-hover);background:#ffffff0a}
 .badge i{font:500 11px/1 var(--mono);font-style:normal;letter-spacing:.06em;background:var(--accent);color:var(--accent-ink);padding:5px 9px;border-radius:999px}
