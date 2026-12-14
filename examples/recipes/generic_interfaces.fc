@@ -1,0 +1,15 @@
+interface Shape {
+    fn area(self) -> float
+}
+
+type Circle(r: float)
+type Square(side: float)
+
+fn area(c: Circle) -> float = 3.0 * c.r * c.r
+fn area(s: Square) -> float = s.side * s.side
+
+fn total[T: Shape](xs: [T]) -> float = xs.map(s => s.area()).sum()
+
+fn main() {
+    print(total([Circle(r: 1.0)]), total([Square(side: 2.0), Square(side: 3.0)]))
+}

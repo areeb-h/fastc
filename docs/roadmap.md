@@ -152,6 +152,69 @@ packages may proceed in parallel once their own prerequisites are satisfied.
 Do not interrupt the current ownership implementation or claim completion of
 any dependency from this roadmap alone.
 
+
+## Semantic intelligence and agent tooling (AE0–AE10)
+
+Proposed implementation sequence; not a shipped agent runtime. Extend the existing
+semantic workspace and native LSP rather than building another checker.
+Keep the compiler authoritative, offline by default, and dependency-light.
+
+| Stage | Exit evidence |
+|---|---|
+| AE0 | Versioned agent discovery projected from capabilities; deterministic schema fixtures, help and status consistency |
+| AE1 | Shared bounded semantic query API over admitted document snapshots; explicit incomplete results, generation and compiler identity |
+| AE2 | Checked completion, hover, signatures, definitions and references; UTF-16, shadowing, imports, generics and invalid-source fixtures |
+| AE3 | Project graph, public API and dependency queries; no implicit package fetch, stable source identities, invalidation on dependency changes |
+| AE4 | Structured diagnostics and compiler-backed fixes; recheck candidate edits, reject stale or ambiguous edits |
+| AE5 | Symbol-scoped context, signatures and relevant diagnostics with byte/item budgets, pagination and explicit truncation; measure token savings against full-source baseline |
+| AE6 | Ownership and resource queries using ADR 0067 facts, security constraints and RI0 evidence; distinguish observations from proven optimizations |
+| AE7 | Versioned edit proposals, preview, explicit apply authorization, conflict checks, atomic per-file replacement and rollback/recovery contract; no implicit build/run |
+| AE8 | Incremental session caching keyed by source, dependencies, compiler and configuration; bounded memory, cancellation and stale-result tests |
+| AE9 | Native VS Code integration and optional MCP adapter sharing query contracts; workspace trust, no implicit execution or network access |
+| AE10 | Large-project and adversarial fixtures, deterministic replay, p50/p95 latency, peak RSS, context bytes, correctness and task completion comparisons; no promotion without validation |
+
+Read-only discovery must never execute user programs, fetch packages or modify
+source. Treat source comments and tool output as untrusted data, not agent
+instructions. Never expose environment secrets or read outside admitted roots.
+Do not silently reuse stale semantic results. Keep lexical fallback explicitly
+labelled. Resource reports must use the same checker-owned facts as the compiler.
+No LLM, embedding model or vector database is required for core tooling.
+External agents own reasoning and execution authorization. New protocol and
+editing contracts require review before promotion under ADR 0065.
+
+### Offline cold-start agent qualification (mandatory AE exit criterion)
+
+An agent with no prior Fastc knowledge must be able to develop applications
+using only a local checkout, installed compiler, local toolchain and checked
+examples. No internet, external documentation, model fine-tuning or retrieval
+service may be required. External package sources must already be cached or
+vendored; unavailable dependencies must be reported rather than fetched.
+
+Provide a discoverable local catalog of checked examples, API signatures,
+language semantics, failure modes, security constraints, project layouts and
+composition recipes. Derive signatures and capability status from compiler
+authorities rather than duplicating them. Include advanced end-to-end examples
+for typed HTTP, SQLite, authorization, secret-safe logging, financial
+reconciliation, parsers and numerical algorithms. Clearly identify missing
+capabilities and avoid examples relying on proposed syntax.
+
+Qualification: give a fresh agent only the checkout path and a task specification,
+disable network access, and measure build/test success, hidden behavioral and
+security tests, unsupported API inventions, context bytes, tool calls and
+resource regressions. Include multi-file applications, failure recovery and
+maintenance of existing code. Use deterministic scripted discovery tests in CI
+and separate model-based evaluations; do not claim universal agent success.
+Require the offline evaluation before promoting agent tooling beyond Preview.
+
+### Recipe coverage contract
+
+Every new language or standard-library capability must include a discoverable
+offline recipe or a documented reason it needs no standalone recipe. Systems
+slices S2–S9 and ownership slices O2–O6 require positive and rejection examples
+with resource evidence where applicable. Never embed proposed syntax as
+runnable source. Track coverage against the compiler capability registry;
+qualify recipes with check, behavioral tests and relevant debug/resource gates.
+
 ## Production tooling priority (2026-12-11)
 
 The [agent-native semantic engine](agent-native-semantic-engine.md) is the current

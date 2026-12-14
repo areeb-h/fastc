@@ -690,3 +690,8 @@ wasm-ld for wasm32), with local state that never enters the URL, `int`,
 `script-src 'wasm-unsafe-eval'` in the page's CSP. Use `fastc ui facts FILE
 --view NAME` for the compiler's facts about state, events, guards, bound
 fields and the boundary, rather than inferring them from the source.
+
+## Editor and resource analysis (experimental)
+Use `fastc lsp` for versioned unsaved-document diagnostics and lexical keyword completion on admitted open documents. Completion is not semantic API discovery. Use `fastc capabilities --json`, `fastc docs <receiver> --json --signatures` and `fastc symbols app.fc --json --locals` for compiler-backed discovery. Use `fastc explain resources app.fc --json` and `--facts` for ownership observations on saved source. O1 observations are not optimization guarantees; verify actual resource changes with RI0. Never infer availability of planned distributed packages from the roadmap.
+
+For compact machine-readable command discovery, use `fastc agent --json` (experimental schema `fastc.agent.v1`). It projects the embedded capability registry; it does not inspect or execute a project. The plain `fastc agent` reference remains available. Use `fastc agent query SECTION` for a single registry section: `commands`, `features`, `std_modules`, `formats`, `diagnostics`, or `status_levels`. The response schema is `fastc.agent.query.v1`; unknown sections exit 2. These queries do not inspect source.

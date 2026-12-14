@@ -1,0 +1,12 @@
+# A slice is a value, not an unrestricted pointer.
+fn main() {
+    xs = [1, 2, 3, 4]
+    ys = xs[1..3]
+    assert ys.count() == 2
+    assert ys[0] == 2
+    print(ys[0], ys[1])
+}
+test "bounds" panics "out of bounds" {
+    xs = [1, 2]
+    print(xs[xs.count()])
+}

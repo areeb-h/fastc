@@ -103,7 +103,7 @@ usage:
   fastc check-buffer <file>           check UTF-8 stdin as entry source (JSON v1) (experimental)\n  fastc symbols <file> --json [--locals] inspect checked standalone declarations (experimental)
   fastc examples [name]              list or print embedded source examples
   fastc lsp                          native stdio protocol foundation (experimental)
-  fastc agent                        offline coding reference for AI agents
+  fastc agent [--help]               offline agent discovery and recipes
   fastc ui facts|client|classes|assets  experimental view facts, browser code and assets
   fastc doctor                       inspect toolchain configuration
   fastc version (experimental)

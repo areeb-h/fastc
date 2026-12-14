@@ -1,0 +1,10 @@
+type Movement(sku: str, quantity: int)
+
+fn main() {
+    movements = [Movement("A", 20), Movement("B", 5), Movement("A", -7)]
+    mut stock: {str: int} = {}
+    for m in movements {
+        stock[m.sku] = (stock.get(m.sku) catch 0) + m.quantity
+    }
+    for (sku, quantity) in stock.pairs().sort_by(p => p.0) do print(sku, quantity)
+}

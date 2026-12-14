@@ -1,0 +1,16 @@
+type Entry(reference: str, amount: int)
+
+fn main() {
+    expected = [Entry("A", 1200), Entry("B", 800), Entry("C", 500)]
+    actual = [Entry("A", 1200), Entry("B", 700), Entry("D", 300)]
+    mut differences: {str: int} = {}
+    for e in expected {
+        differences[e.reference] = (differences.get(e.reference) catch 0) + e.amount
+    }
+    for e in actual {
+        differences[e.reference] = (differences.get(e.reference) catch 0) - e.amount
+    }
+    for (reference, amount) in differences.pairs().sort_by(p => p.0) {
+        if amount != 0 then print(reference, amount)
+    }
+}

@@ -1,0 +1,13 @@
+fn total(xs: [int]) -> int {
+    mut result = 0
+    for x in xs {
+        result += x
+    }
+    result
+}
+fn main() {
+    print(total([1, 2, 3, 4]))
+}
+test "sum" {
+    assert total([1, 2, 3]) == 6
+}

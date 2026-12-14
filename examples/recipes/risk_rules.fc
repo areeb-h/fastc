@@ -1,0 +1,13 @@
+type Application(id: int, income: int, debt: int, risk: int)
+
+fn decision(a: Application) -> str {
+    if a.income <= 0 then return "invalid"
+    if a.risk > 80 then return "reject"
+    if a.debt > a.income then return "review"
+    "approve"
+}
+
+fn main() {
+    applications = [Application(1, 100, 20, 10), Application(2, 100, 120, 20), Application(3, 100, 20, 90)]
+    for a in applications do print(a.id, decision(a))
+}

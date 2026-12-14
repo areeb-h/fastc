@@ -147,16 +147,33 @@ impl State {
                 }
                 None
             }
-            (Self::Running(..), "textDocument/completion") if request.id.is_some() => {
-                // Static vocabulary only: do not claim receiver or scope resolution.
-                let items = ["fn", "type", "interface", "import", "export", "mut", "if",
-                    "else", "then", "do", "while", "for", "match", "catch", "fail",
-                    "fails", "assert", "return", "break", "continue", "none", "true", "false"]
-                    .iter().map(|word| Json::Object(BTreeMap::from([
-                        ("label".into(), Json::String((*word).into())),
-                        ("kind".into(), Json::Number("14".into())),
-                    ]))).collect();
-                request.success(Json::Array(items))
+            (Self::Running(docs, workspace, ..), "textDocument/completion") if request.id.is_some() => {
+                use super::{lsp_documents, lsp_uri, lsp_position::Lines};
+                let items = (|| {
+                    let params = request.params.as_ref()?;
+                    let path = lsp_uri::file_path(lsp_documents::document_uri(params)?)?;
+                    let path = match workspace.as_ref() {
+                        Some(w) => w.document_path(&path).ok()?,
+                        None => path,
+                    };
+                    let source = docs.sources().get(&path)?;
+                    let pos = lsp_documents::position(lsp_documents::object(params)?.get("position")?)?;
+                    let offset = Lines::new(source).offset(&pos)?;
+                    let prefix = source[..offset].rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_').next()?;
+                    Some(Json::Array(["fn", "type", "interface", "import", "export", "mut",
+                        "if", "else", "then", "do", "while", "for", "in", "match", "catch",
+                        "fail", "fails", "assert", "return", "break", "continue", "none",
+                        "true", "false", "and", "or", "not"]
+                        .into_iter().filter(|word| word.starts_with(prefix)).map(|word|
+                            Json::Object(BTreeMap::from([
+                                ("label".into(), Json::String(word.into())),
+                                ("kind".into(), Json::Number("14".into())),
+                            ]))).collect()))
+                })();
+                match items {
+                    Some(items) => request.success(items),
+                    None => request.failure(RpcError::InvalidParams),
+                }
             }
             (Self::Running(..), _) => request.failure(RpcError::MethodNotFound),
         };
@@ -291,14 +308,20 @@ mod tests {
         std::fs::remove_dir(&root).unwrap();
     }
     #[test]
-    fn static_completion_is_available_after_initialize() {
+    fn completion_uses_current_document_and_valid_position() {
         let mut state = State::default();
         send(&mut state, "initialize", true, ",\"params\":{}");
-        let Action::Continue(Some(Json::Object(reply))) =
-            send(&mut state, "textDocument/completion", true, "") else { panic!("missing completion") };
-        let Some(Json::Array(items)) = reply.get("result") else { panic!("missing items") };
-        assert!(items.iter().any(|item| matches!(item, Json::Object(fields)
-            if fields.get("label") == Some(&Json::String("fails".into())))));
+        let uri = if cfg!(windows) { "file:///C:/completion.fc" } else { "file:///completion.fc" };
+        let open = format!(r#","params":{{"textDocument":{{"uri":"{uri}","languageId":"fastc","version":1,"text":"ret"}}}}"#);
+        send(&mut state, "textDocument/didOpen", false, &open);
+        let params = format!(r#","params":{{"textDocument":{{"uri":"{uri}"}},"position":{{"line":0,"character":3}}}}"#);
+        let Action::Continue(Some(Json::Object(reply))) = send(&mut state, "textDocument/completion", true, &params) else { panic!("missing completion") };
+        assert_eq!(reply["result"], Json::Array(vec![Json::Object(BTreeMap::from([
+            ("label".into(), Json::String("return".into())),
+            ("kind".into(), Json::Number("14".into())),
+        ]))]));
+        error(send(&mut state, "textDocument/completion", true, &params.replace("\"character\":3", "\"character\":4")), "-32602");
+        error(send(&mut state, "textDocument/completion", true, &params.replace("completion.fc", "missing.fc")), "-32602");
     }
     #[test]
     fn malformed_messages_do_not_advance_state() {

@@ -1,0 +1,9 @@
+# Fixed logical size, checked indexing; allocation is automatic.
+fn main() {
+    mut buffer: [byte] = [0].repeat(4096)
+    buffer[0] = 42
+    assert buffer.count() == 4096
+    assert buffer[0] == 42
+    assert buffer[4095] == 0
+    print(buffer.count())
+}

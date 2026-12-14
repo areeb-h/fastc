@@ -1,0 +1,16 @@
+# Value semantics: modifying a copy must not modify its source.
+fn main() {
+    original = [10, 20, 30]
+    mut changed = original
+    changed[0] = 99
+    assert original[0] == 10
+    assert changed[0] == 99
+    print(original[0], changed[0])
+}
+test "copy isolation" {
+    xs = [1, 2]
+    mut ys = xs
+    ys[1] = 7
+    assert xs[1] == 2
+    assert ys[1] == 7
+}

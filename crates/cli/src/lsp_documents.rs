@@ -16,7 +16,7 @@ fn version(value: &Json) -> Option<i64> {
 fn number(value: &Json) -> Option<usize> {
     match value { Json::Number(n) => n.parse::<u32>().ok().map(|n| n as usize), _ => None }
 }
-fn position(value: &Json) -> Option<super::lsp_position::Position> {
+pub(super) fn position(value: &Json) -> Option<super::lsp_position::Position> {
     let fields = object(value)?;
     Some(super::lsp_position::Position {
         line: number(fields.get("line")?)?,

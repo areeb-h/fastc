@@ -1,0 +1,23 @@
+import std.http.{get, handle, text, problem, Request, Response, Route}
+
+type Missing(id: int)
+type Db(name: str)
+
+fn show(db: Db, id: int) -> Response fails Missing {
+    if id > 10 {
+        fail Missing(id)
+    }
+    text(200, "task {id}")
+}
+
+fn search(db: Db, q: str, page: int = 1) -> Response = text(200, "{q} page {page}")
+
+fn routes() -> [Route[Db, Missing]] = [get("/{id}", show), get("/search", search)]
+
+fn main() {
+    for (path, query) in [("/tasks/3", ""), ("/tasks/42", ""), ("/tasks/search", "q=milk&page=2")] {
+        r = Request(method: "GET", path: path, query: query, headers: [], body: [])
+        res = handle(routes().mount("/tasks"), Db(name: "app"), e => problem(404, "no task {e.id}"), r)
+        print(res.status)
+    }
+}
