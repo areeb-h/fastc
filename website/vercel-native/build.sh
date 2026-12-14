@@ -21,6 +21,13 @@ mkdir -p native public .fastc
 "$fastc" build probe.fc -o native/probe
 test "$(native/probe)" = "Fastc native execution"
 cp ../index.html public/index.html
+cp "$root/llms.txt" public/llms.txt
+cp ../agent-guide.md ../capabilities.json ../llms-full.txt ../robots.txt ../sitemap.xml public/
+python3 -m json.tool public/capabilities.json >/dev/null
+for resource in llms.txt agent-guide.md capabilities.json llms-full.txt robots.txt sitemap.xml; do
+ test -s "public/$resource"
+done
+grep -q 'v0.1.0-preview.1' public/agent-guide.md
 
 # Styles: views -> class inventory -> Tailwind; ordinary CSS stays separate.
 "$fastc" ui classes views.fc -o .fastc/classes.txt
