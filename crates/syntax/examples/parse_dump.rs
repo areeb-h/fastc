@@ -150,6 +150,16 @@ impl Dump<'_> {
                     }
                 }
             }
+            ExprKind::Sql { database, parts } => {
+                self.open("Sql", s);
+                self.word(&database.as_deref().map_or("-".to_string(), q));
+                for p in parts {
+                    match p {
+                        SqlPart::Text(t, sp) => self.out.push_str(&format!(" (Text {} {} {})", sp.start, sp.end, q(t))),
+                        SqlPart::Value(x) => { self.out.push(' '); self.expr(x); }
+                    }
+                }
+            }
             ExprKind::Name(n) => { self.open("Name", s); self.word(&q(n)); }
             ExprKind::Array(items) => { self.open("Array", s); for x in items { self.out.push(' '); self.expr(x); } }
             ExprKind::Map(entries) => {

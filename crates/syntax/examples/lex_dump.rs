@@ -6,11 +6,13 @@
 //! One line per token: `start end Kind payload`. A float's payload is its
 //! source text without `_` (both lexers convert that same text). A string
 //! is followed by one indented line per piece, `L text` or `H offset text`.
+//! A `sql` block is `Sql NAME` (`-` for none), then one indented line per
+//! piece: `T offset text`, `P offset a.b` or `H offset text`.
 //! Each diagnostic is `D start end message`, then `  help text` if any.
 //! With `--bench N` it only lexes, N times, and prints the token count.
 //! Text escapes `\`, newline, tab, carriage return and NUL as `\\ \n \t \r \0`.
 
-use fastc_syntax::lexer::{lex, StrPiece, Tok};
+use fastc_syntax::lexer::{lex, SqlPiece, StrPiece, Tok};
 use std::io::Read;
 
 fn esc(s: &str) -> String {
@@ -56,6 +58,17 @@ fn main() {
                     match p {
                         StrPiece::Lit(text) => l.push_str(&format!("\n  L {}", esc(text))),
                         StrPiece::Hole { src, offset } => l.push_str(&format!("\n  H {offset} {}", esc(src))),
+                    }
+                }
+                l
+            }
+            Tok::Sql(name, pieces) => {
+                let mut l = format!("Sql {}", name.as_deref().unwrap_or("-"));
+                for p in pieces {
+                    match p {
+                        SqlPiece::Text { text, offset } => l.push_str(&format!("\n  T {offset} {}", esc(text))),
+                        SqlPiece::Path { names, offset } => l.push_str(&format!("\n  P {offset} {}", names.join("."))),
+                        SqlPiece::Hole { src, offset } => l.push_str(&format!("\n  H {offset} {}", esc(src))),
                     }
                 }
                 l

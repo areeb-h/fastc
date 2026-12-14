@@ -206,7 +206,7 @@ impl Checker<'_> {
             let text_first = matches!(self.types[id].variants.as_slice(), [v] if matches!(v.fields.first(), Some((_, Ty::Str))))
                 && matches!(&t.body, ast::TypeBody::Record(ps) if ps.iter().skip(1).all(|p| p.default.is_some()));
             if t.access.sealed.is_none() || !text_first || !t.generics.is_empty() {
-                self.err(span, "a `literal` type is sealed, with a `str` field first and a default for any other", format!("write `type {}(text: str) sealed literal`, so only its module makes one from text built at run time", t.name));
+                self.err(span, "a `literal` type is sealed, with a `str` field first and a default for every other field", format!("write `type {}(text: str) sealed literal`, so only its module makes one from text built at run time", t.name));
             } else {
                 self.type_literal.insert(id);
             }
