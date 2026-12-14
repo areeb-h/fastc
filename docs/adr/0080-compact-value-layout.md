@@ -210,6 +210,47 @@ way: interleaved medians of 9 decode runs were 600-637 ms before and
 table). L4 is kept because it reduces memory and instructions and
 shows no time cost that could be measured here.
 
+### Amendment: every byte of a value is declared (v0.2.1)
+
+Accepted and implemented 2026-12-14, after a trial's server crashed on
+its first 422 response in release builds of v0.2.0 and v0.1.0-preview.1.
+
+- **The fault.** A result is `{ uint32_t tag; union { T ok; E err; } u; }`.
+  GCC 13's scalar replacement of aggregates (SRA, `-O2` and up) copied
+  the union through `ok`'s fields and skipped `ok`'s implicit padding.
+  With `Page(items: [int], total: int, next: int?)`, `next`'s 4-byte tag
+  is followed by 4 bytes of padding that `Invalid(field: str, …)` uses
+  for the top half of its `field` pointer, so the error arrived with half
+  a pointer and `std.http.handle` released garbage. C11 6.2.6.1 keeps
+  those bytes, since they belong to the member last stored, so the
+  generated C was valid. Clang, `-O0`/`-O1` and debug builds were
+  unaffected, which is why `fastc test` passed.
+- **The rule.** Generated value types have no implicit padding. Each
+  struct is emitted twice: `NAME_nat` with the fields laid out naturally,
+  and `NAME` with a `char fc_padN[…]` after every field, sized with
+  `FC_GAP`/`FC_TAIL` (rt.h) from the twin's `offsetof` and `sizeof`, and
+  zero-length where there is no gap. Sums name their variant structs
+  (`T_V_vt`) and unions (`T_u`) so each is laid out the same way.
+- **What doesn't change.** Offsets, sizes and alignments are the
+  target's own: each struct asserts `sizeof` and `_Alignof` equal to its
+  twin's, on native targets and wasm32 alike, and `layout(c)` records keep
+  their offset assertions. `layout(packed)` records have no gaps and are
+  emitted as before. Values are built with designated initializers, which
+  zero the padding members, so the bytes are also deterministic.
+- **Tests.** `tests/golden/union_padding.fc` (results, error unions,
+  records with `bool`s, sums, tuples) runs in release and debug builds.
+  `crates/cli/tests/union_padding.rs` builds it in release mode under GCC
+  with AddressSanitizer, which crashed with v0.2.0, and compiles it with
+  `-Wpadded`, which flagged 76 generated structs from v0.2.0's C and
+  flags none now.
+- **Cost.** Binaries are the same size, and `k4_allpairs` and
+  `k7_wordcount` compile to identical machine code. `bench/errors.fc`
+  (10 million fallible calls, a fifth of them failing) executes 3.0% more
+  instructions (1,127,127,714 to 1,160,812,914, callgrind): building a
+  result now also zeroes its declared padding. Its wall time didn't
+  change beyond noise (interleaved medians of 25 runs: 99.7 ms before,
+  93.0 ms after).
+
 ### Order and measurement
 
 L4 first (emit_c only), then L1, L2 and L3. Each step is a commit of its

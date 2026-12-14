@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+## 0.2.1 — 2026-12-14
+
+### Fixed
+
+- Release builds made with GCC could corrupt an error passed up with
+  `?`, so a `std.http` server crashed (SIGSEGV) on the first request that
+  fails, such as a 422 for `?limit=0`. This affects v0.2.0 and
+  v0.1.0-preview.1. The handler returned a record, `Page(items: [int], total:
+  int, next: int?)`, and failed with an error union. GCC's `-O2` scalar
+  replacement copied the result through the record's fields and skipped
+  their padding, which held half of the error's string pointer. Debug
+  builds, `fastc test`, clang and `-O1` were unaffected. Generated structs
+  now declare every gap as a member, at the same offsets and size (each
+  asserted against the natural layout), so no byte of a value is padding
+  (ADR 0080 amendment). New tests: `tests/golden/union_padding.fc`, a
+  release build under GCC with AddressSanitizer, and a `-Wpadded` check
+  of the generated types.
+
 ## 0.2.0 — 2026-12-14
 
 The first release ([ADR 0070](docs/adr/0070-preview-and-the-road-to-stable.md),

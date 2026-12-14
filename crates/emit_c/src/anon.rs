@@ -2,11 +2,19 @@
 //! each given a C name the first time it is needed.
 //!
 //! ```c
-//! struct opt0_t  { uint32_t tag; int64_t v; };                          /* int? (tag 1: present) */
-//! struct errs1_t { uint32_t tag; union { NotFound_t m0; Denied_t m1; } u; };
-//! struct res2_t  { uint32_t tag; union { int64_t ok; errs1_t err; } u; }; /* tag 0: ok */
-//! struct tup3_t  { int64_t f0; FcStr *f1; };                              /* (int, str) */
+//! struct opt0_t  { uint32_t tag; int64_t v; };                       /* int? (tag 1: present) */
+//! union  errs1_u { NotFound_t m0; Denied_t m1; };
+//! struct errs1_t { uint32_t tag; union errs1_u u; };
+//! union  res2_u  { int64_t ok; errs1_t err; };
+//! struct res2_t  { uint32_t tag; union res2_u u; };                  /* tag 0: ok */
+//! struct tup3_t  { int64_t f0; FcStr *f1; };                         /* (int, str) */
 //! ```
+//!
+//! That is their shape. Each is emitted by `padded_struct`, which also
+//! writes `NAME_nat`, the same fields laid out naturally, and declares
+//! every gap after a field as `char fc_padN[…]` sized from it (ADR 0080,
+//! "every byte of a value is declared"), so `opt0_t` holds
+//! `char fc_pad0[FC_GAP(opt0_t_nat, tag, v)]` between its fields.
 //!
 //! A `T?` and an error union carry a runtime descriptor (they are printed,
 //! compared and released like sum types), and a tuple one like a record
@@ -242,31 +250,39 @@ impl Gen<'_> {
             Node::Anon(i) => {
                 let t = &anon[i];
                 let name = self.anon(t);
-                let body = match t {
-                    Ty::Opt(inner) if niche(t) => format!("{} v;", self.ctype(inner)),
-                    Ty::Opt(inner) => format!("uint32_t tag; {} v;", self.ctype(inner)),
+                let tag = ("uint32_t".to_string(), "tag".to_string());
+                let fields: Vec<(String, String)> = match t {
+                    Ty::Opt(inner) if niche(t) => vec![(self.ctype(inner), "v".into())],
+                    Ty::Opt(inner) => vec![tag, (self.ctype(inner), "v".into())],
                     Ty::Errs(ms) => {
                         let members: Vec<String> = ms.iter().enumerate().map(|(k, m)| format!("{} m{k};", self.ctype(m))).collect();
-                        format!("uint32_t tag; union {{ {} }} u;", members.join(" "))
+                        let _ = writeln!(out, "union {name}_u {{ {} }};", members.join(" "));
+                        vec![tag, (format!("union {name}_u"), "u".into())]
                     }
-                    Ty::Tuple(ts) => ts.iter().enumerate().map(|(i, t)| format!("{} f{i};", self.ctype(t))).collect::<Vec<_>>().join(" "),
+                    Ty::Tuple(ts) => ts.iter().enumerate().map(|(i, t)| (self.ctype(t), format!("f{i}"))).collect(),
                     Ty::Fail(ok, errs) => {
                         let ok = if **ok == Ty::Unit { String::new() } else { format!("{} ok; ", self.ctype(ok)) };
-                        format!("uint32_t tag; union {{ {ok}{} err; }} u;", self.ctype(&error_of(errs)))
+                        let _ = writeln!(out, "union {name}_u {{ {ok}{} err; }};", self.ctype(&error_of(errs)));
+                        vec![tag, (format!("union {name}_u"), "u".into())]
                     }
                     _ => unreachable!(),
                 };
-                let _ = writeln!(out, "struct {name}_t {{ {body} }};");
+                padded_struct(out, &format!("{name}_t"), &fields);
             }
         }
     }
 
     fn define_user(&self, t: &HType, out: &mut String) {
-        let fields = |v: &HVariant| v.fields.iter().map(|(name, ty)| format!("{} {};", self.ctype(ty), field_c(name))).collect::<Vec<_>>().join(" ");
+        let fields = |v: &HVariant| v.fields.iter().map(|(name, ty)| (self.ctype(ty), field_c(name))).collect::<Vec<_>>();
         if !t.sum {
             let packed = matches!(&t.layout, Some(l) if l.kind == fastc_syntax::ast::Layout::Packed);
-            let attr = if packed { " __attribute__((packed))" } else { "" };
-            let _ = writeln!(out, "struct{attr} {}_t {{ {} }};", t.c, fields(&t.variants[0]));
+            if packed {
+                // Packed: there are no gaps to declare.
+                let body: Vec<String> = fields(&t.variants[0]).iter().map(|(ty, name)| format!("{ty} {name};")).collect();
+                let _ = writeln!(out, "struct __attribute__((packed)) {}_t {{ {} }};", t.c, body.join(" "));
+            } else {
+                padded_struct(out, &format!("{}_t", t.c), &fields(&t.variants[0]));
+            }
             if let Some(l) = &t.layout {
                 // The checker's offsets, which `memory.size` and the
                 // byte-order methods rely on, are the C compiler's too.
@@ -278,12 +294,20 @@ impl Gen<'_> {
             }
             return;
         }
-        let members: Vec<String> = t.variants.iter().filter(|v| !v.fields.is_empty()).map(|v| format!("        struct {{ {} }} {}_v;", fields(v), v.c)).collect();
-        if members.is_empty() {
-            let _ = writeln!(out, "struct {}_t {{ uint32_t tag; }};", t.c);
-        } else {
-            let _ = writeln!(out, "struct {}_t {{\n    uint32_t tag;\n    union {{\n{}\n    }} u;\n}};", t.c, members.join("\n"));
+        let tag = ("uint32_t".to_string(), "tag".to_string());
+        let with_fields: Vec<&HVariant> = t.variants.iter().filter(|v| !v.fields.is_empty()).collect();
+        if with_fields.is_empty() {
+            padded_struct(out, &format!("{}_t", t.c), &[tag]);
+            return;
         }
+        let mut members = Vec::new();
+        for v in with_fields {
+            let vt = format!("{}_{}_vt", t.c, v.c);
+            padded_struct(out, &vt, &fields(v));
+            members.push(format!("        struct {vt} {}_v;", v.c));
+        }
+        let _ = writeln!(out, "union {}_u {{\n{}\n}};", t.c, members.join("\n"));
+        padded_struct(out, &format!("{}_t", t.c), &[tag, (format!("union {}_u", t.c), "u".into())]);
     }
 
     /// The descriptor and helpers of a `T?` or an error union. Both are sum
@@ -459,4 +483,32 @@ impl Gen<'_> {
             "static inline __attribute__((unused)) int {n}_cmp({n}_t a, {n}_t b, const char *f, int l) {{ int c; (void)f; (void)l;{body} return 0; }}"
         );
     }
+}
+
+/// `struct NAME { … }` with `fields` (C type, name) and every gap the C
+/// compiler would leave declared as a `char` array (`FC_GAP`, `FC_TAIL` in
+/// rt.h), zero-length where there is none, sized from `NAME_nat`, the same
+/// fields laid out naturally: the offsets, size and alignment are the
+/// target's own, and no byte of a value is implicit padding. GCC's SRA
+/// otherwise copies a union through one member's fields and drops the
+/// bytes that are that member's padding but another member's data.
+pub(crate) fn padded_struct(out: &mut String, name: &str, fields: &[(String, String)]) {
+    if fields.is_empty() {
+        let _ = writeln!(out, "struct {name} {{ }};");
+        return;
+    }
+    let nat = format!("{name}_nat");
+    let decls: Vec<String> = fields.iter().map(|(ty, f)| format!("{ty} {f};")).collect();
+    let _ = writeln!(out, "struct {nat} {{ {} }};", decls.join(" "));
+    let mut body = Vec::new();
+    for (i, (ty, f)) in fields.iter().enumerate() {
+        body.push(format!("{ty} {f};"));
+        let gap = match fields.get(i + 1) {
+            Some((_, next)) => format!("FC_GAP({nat}, {f}, {next})"),
+            None => format!("FC_TAIL({nat}, {f})"),
+        };
+        body.push(format!("char fc_pad{i}[{gap}];"));
+    }
+    let _ = writeln!(out, "struct {name} {{ {} }};", body.join(" "));
+    let _ = writeln!(out, "_Static_assert(sizeof(struct {name}) == sizeof(struct {nat}) && _Alignof(struct {name}) == _Alignof(struct {nat}), \"{name} keeps its natural layout\");");
 }

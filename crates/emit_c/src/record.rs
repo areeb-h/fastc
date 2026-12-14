@@ -6,8 +6,12 @@
 //! union with one struct per variant that has fields:
 //!
 //! ```c
-//! struct Shape_t { uint32_t tag; union { struct { double r_; } Circle_v; } u; };
+//! struct Shape_Circle_vt { double r_; };
+//! union  Shape_u { struct Shape_Circle_vt Circle_v; };
+//! struct Shape_t { uint32_t tag; union Shape_u u; };
 //! ```
+//!
+//! each with its gaps declared (`anon::padded_struct`).
 
 use super::*;
 

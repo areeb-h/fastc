@@ -1,0 +1,8 @@
+422 {"type":"about:blank","title":"bad limit","status":422,"detail":"must be 1..100"}
+200 {"items":[3],"total":1,"next":null}
+invalid n: zero
+f2 true 2 false
+invalid shape: negative
+false dot
+false box true
+true 7 pair -3

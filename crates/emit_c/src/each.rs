@@ -360,7 +360,7 @@ impl Gen<'_> {
         self.line(format!("FcArr *{r} = fc_arr_new({d}, {ta}->len);"));
         let x = format!("(({et} *){ta}->data)[{i}]");
         let kept = if elem.needs_drop() { self.retain(elem, &x) } else { x };
-        self.line(format!("for (size_t {i} = 0; {i} < {ta}->len; {i}++) FC_ARR_PUSH(&{r}, {pt}, (({pt}){{ (int64_t){i}, {kept} }}));"));
+        self.line(format!("for (size_t {i} = 0; {i} < {ta}->len; {i}++) FC_ARR_PUSH(&{r}, {pt}, (({pt}){{ .f0 = (int64_t){i}, .f1 = {kept} }}));"));
         self.pend(&r, ty);
         V { c: r, owned: true }
     }

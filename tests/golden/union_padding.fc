@@ -1,0 +1,86 @@
+# Values whose types have gaps the C compiler would pad, carried through
+# results and error unions. Before generated structs declared their padding,
+# GCC's release builds copied an error through the result's other member
+# and kept only half of a pointer (`Page.next`'s 4-byte tag sits where
+# `Invalid.field`'s pointer does), so `handle` released garbage.
+import std.http.{get, handle, problem, Request, Response, Route}
+import std.sqlite.{SqlError}
+
+type Page(items: [int], total: int, next: int?)
+type ApiError = NotFound(id: int) | Invalid(field: str, reason: str)
+type Flags(on: bool, name: str, count: int, done: bool)
+type Shape = Dot | Box(wide: bool, label: str) | Pair(a: byte, b: str, c: i32)
+
+fn check(limit: int) fails ApiError {
+    if limit < 1 {
+        fail Invalid(field: "limit", reason: "must be 1..100")
+    }
+}
+
+fn page(limit: int) -> Page fails ApiError | SqlError {
+    check(limit)?
+    Page(items: [limit], total: 1, next: none)
+}
+
+fn first(s: int, limit: int = 10) -> Page fails ApiError | SqlError {
+    page(limit)?
+}
+
+fn table() -> [Route[int, ApiError | SqlError]] = [get("/", first)]
+
+fn respond(e: ApiError | SqlError) -> Response = match e {
+    Invalid(field, reason) => problem(422, "bad {field}", detail: reason)
+    _ => problem(500, "other")
+}
+
+fn flags(n: int) -> Flags fails ApiError | SqlError {
+    if n == 0 {
+        fail Invalid(field: "n", reason: "zero")
+    }
+    Flags(on: true, name: "f{n}", count: n, done: false)
+}
+
+fn shape(n: int) -> Shape fails ApiError | SqlError {
+    if n < 0 {
+        fail Invalid(field: "shape", reason: "negative")
+    }
+    if n == 0 then Dot else if n == 1 then Box(wide: true, label: "box") else Pair(a: 7, b: "pair", c: -3)
+}
+
+fn shape_twice(n: int) -> (Shape, bool) fails ApiError | SqlError = (shape(n)?, n > 1)
+
+fn describe(e: ApiError | SqlError) -> str = match e {
+    Invalid(field, reason) => "invalid {field}: {reason}"
+    NotFound(id) => "missing {id}"
+    _ => "sql"
+}
+
+fn shown(s: Shape) -> str = match s {
+    Dot => "dot"
+    Box(wide, label) => "{label} {wide}"
+    Pair(a, b, c) => "{a} {b} {c}"
+}
+
+fn flags_text(n: int) -> str {
+    f = flags(n) catch e => return describe(e)
+    "{f.name} {f.on} {f.count} {f.done}"
+}
+
+fn shape_text(n: int) -> str {
+    (s, many) = shape_twice(n) catch e => return describe(e)
+    "{many} {shown(s)}"
+}
+
+fn main() {
+    for q in ["limit=0", "limit=3"] {
+        r = Request(method: "GET", path: "/", query: q, headers: [], body: [])
+        res = handle(table(), 0, respond, r)
+        print(res.status, res.body.to_str() catch "?")
+    }
+    for n in [0, 2] {
+        print(flags_text(n))
+    }
+    for n in [-1, 0, 1, 2] {
+        print(shape_text(n))
+    }
+}

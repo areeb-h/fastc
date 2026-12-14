@@ -51,6 +51,17 @@ static inline double fc_f64_from_f32(float value) { return (double)value; }
 
 /* ---------------------------------------------------------------- types */
 
+/* Generated structs have no implicit padding: each gap the C compiler
+ * would leave is a declared `char` array, zero-length where there is no
+ * gap, sized from the struct's natural twin `S` so that the offsets, size
+ * and alignment stay the target's own. A byte of a value is then never
+ * padding of one union member while holding data of another, which GCC's
+ * scalar replacement of aggregates (SRA) would otherwise drop when it
+ * copies the union through the first member (a release-build-only
+ * corruption of error values; see tests/golden/union_padding.fc). */
+#define FC_GAP(S, a, b) (offsetof(struct S, b) - offsetof(struct S, a) - sizeof(((struct S *)0)->a))
+#define FC_TAIL(S, a) (sizeof(struct S) - offsetof(struct S, a) - sizeof(((struct S *)0)->a))
+
 typedef enum { FC_T_INT, FC_T_FIXED, FC_T_FLOAT, FC_T_BOOL, FC_T_STR, FC_T_ARR, FC_T_REC, FC_T_SUM, FC_T_MAP, FC_T_HANDLE } FcKind;
 
 typedef struct FcField FcField;
