@@ -140,9 +140,9 @@ Read diagnostics closely: most carry a `help` field with the exact fix. `fastc a
 
 ## Machine-readable resources (generated from a release binary; each file names its release)
 
-- [Full context](https://fastc-native-lab.vercel.app/llms-full.txt): the agent guide, capabilities and standard library reference in one file. Mirror: https://raw.githubusercontent.com/areeb-h/fastc/1a637a2b398ff34fce1fd39b1c9675eb521ddeea/website/llms-full.txt
-- [Agent guide](https://fastc-native-lab.vercel.app/agent-guide.md): install header plus exactly what `fastc agent` prints for this release. Mirror: https://raw.githubusercontent.com/areeb-h/fastc/1a637a2b398ff34fce1fd39b1c9675eb521ddeea/website/agent-guide.md
-- [Capabilities](https://fastc-native-lab.vercel.app/capabilities.json): `fastc capabilities --json` for this release. Mirror: https://raw.githubusercontent.com/areeb-h/fastc/1a637a2b398ff34fce1fd39b1c9675eb521ddeea/website/capabilities.json
+- [Full context](https://fastc-native-lab.vercel.app/llms-full.txt): the agent guide, capabilities and standard library reference in one file. Mirror: https://raw.githubusercontent.com/areeb-h/fastc/main/website/llms-full.txt
+- [Agent guide](https://fastc-native-lab.vercel.app/agent-guide.md): install header plus exactly what `fastc agent` prints for this release. Mirror: https://raw.githubusercontent.com/areeb-h/fastc/main/website/agent-guide.md
+- [Capabilities](https://fastc-native-lab.vercel.app/capabilities.json): `fastc capabilities --json` for this release. Mirror: https://raw.githubusercontent.com/areeb-h/fastc/main/website/capabilities.json
 
 ## Docs (pinned to v0.2.0)
 

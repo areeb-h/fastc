@@ -15,9 +15,9 @@ parser's output changes its Fastc port in `compiler/` in the same batch
 
 | # | Item | Done when |
 | --- | --- | --- |
-| 0.1 | Regenerate the website's agent resources (`website/agent-resources.sh`) from the v0.2.0 binary, and point the site's download and install text at v0.2.0. | `website/vercel-native/build.sh` passes; `agent-guide.md` names v0.2.0 |
-| 0.2 | README size table from the release's `footprint.json`. | Figures match `footprint.json` |
-| 0.3 | The installer PATH note (done in README and `llms.txt`) on the website's three install copies. | Same sentence on the site |
+| 0.1 | Done 2026-12-14. Regenerate the website's agent resources (`website/agent-resources.sh`) from the v0.2.0 binary, and point the site's download and install text at v0.2.0. | `website/vercel-native/build.sh` passes; `agent-guide.md` names v0.2.0 |
+| 0.2 | Done 2026-12-14. README size table from the release's `footprint.json`. | Figures match `footprint.json` |
+| 0.3 | Done 2026-12-14. The installer PATH note (done in README and `llms.txt`) on the website's three install copies. | Same sentence on the site |
 | 0.4 | Owner: switch Vercel production to `main`; delete the merged branches. | Only `main` on the remote |
 
 ## B1. Diagnostics and quick fixes (no language change)
@@ -44,7 +44,7 @@ parser's output changes its Fastc port in `compiler/` in the same batch
 | --- | --- | --- |
 | 3.1 | Module files show a false "entry module has no main function" at 1:1. Check the project's entry and report diagnostics per file, or treat a file with exports and no `main` as a module. | Two-file project: no squiggle on the module, a real error still shown |
 | 3.2 | The release workflow builds the `.vsix` and attaches it with its checksum; the extension's `auto` compiler search also tries `~/.local/bin/fastc`; the installer prints the `code --install-extension` line when `code` exists (from WSL it installs into the WSL side). | A clean VS Code install in two commands; extension unit test for the search |
-| 3.3 | The extension version follows each release automatically (0.8.0 for 0.2.0, by hand). | Workflow or check fails on a stale version |
+| 3.3 | The extension version follows each release automatically (bumped to 0.8.0 by hand for 0.2.0). | Workflow or check fails on a stale version |
 | 3.4 | `fastc fmt` wraps lines past about 100 columns: sum types one case per line (`|`), call arguments, parameters, record fields, maps; never after `=` or before an operator; short guards stay on one line. | Idempotent on every example; golden tests |
 | 3.5 | Owner: a Marketplace / Open VSX publisher token as a repository secret, so releases publish the extension and VS Code updates it. | Extension installs from inside VS Code |
 | 3.6 | Note in the extension README that italic or "hand-drawn" code comes from the theme and font, not the grammar (no styles are set). | Note present |

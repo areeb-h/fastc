@@ -10,9 +10,9 @@
 # Usage: website/agent-resources.sh [--check]
 #   --check  regenerate into a temporary folder and fail if the committed
 #            files differ (run in CI or before a release bump).
-# Environment: FASTC_VERSION (default v0.1.0-preview.1).
+# Environment: FASTC_VERSION (default v0.2.0).
 set -Eeuo pipefail
-version="${FASTC_VERSION:-v0.1.0-preview.1}"
+version="${FASTC_VERSION:-v0.2.0}"
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="areeb-h/fastc"
 work="$(mktemp -d)"
@@ -56,6 +56,8 @@ export PATH="\$HOME/.local/bin:\$PATH"
 fastc --help
 fastc capabilities --json
 \`\`\`
+
+The \`export\` line lasts for the current shell only. If \`~/.local/bin\` is not on your PATH, the installer prints the line to add to your shell profile (\`~/.bashrc\`, \`~/.zshrc\` or \`~/.profile\`) so new shells find \`fastc\`.
 
 Create main.fc:
 

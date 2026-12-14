@@ -1,16 +1,18 @@
 # Fastc release onboarding
 
-Release: v0.1.0-preview.1. Source revision: 48ade43c1b84143c9424f8b4316f63bd745773f0.
+Release: v0.2.0. Source revision: 90d39f10116d84d6be1f6e8a170b78d4bad848c6.
 
 Ubuntu 24.04 x86-64, GCC or Clang required. Download and inspect the installer before running:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.1.0-preview.1/scripts/install.sh
-FASTC_VERSION=v0.1.0-preview.1 sh install.sh
+curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.0/scripts/install.sh
+FASTC_VERSION=v0.2.0 sh install.sh
 export PATH="$HOME/.local/bin:$PATH"
 fastc --help
 fastc capabilities --json
 ```
+
+The `export` line lasts for the current shell only. If `~/.local/bin` is not on your PATH, the installer prints the line to add to your shell profile (`~/.bashrc`, `~/.zshrc` or `~/.profile`) so new shells find `fastc`.
 
 Create main.fc:
 
@@ -25,6 +27,7 @@ The following reference is copied from the release tag. Compiler diagnostics are
 # Fastc agent quick reference (v1)
 
 Use the installed compiler as the authority. Do not assume Rust, Go or Python syntax.
+Run `fastc capabilities --json` first: `supported` means Preview, not Stable (ADR 0065); `experimental` can change; `in_progress` and `not_available` are not complete features. ADR 0064 is a roadmap with no tensor API yet; of ADR 0066 only the experimental memory features described in this guide exist (`borrow` and `mut` parameters, `region`, `std.memory` blocks, record layouts).
 Start with a standalone .fc file. No network or package installation is needed for these examples.
 
 ## Workflow
@@ -45,7 +48,7 @@ Bindings are inferred; use mut for reassignment. Comments start with #.
 Functions use fn, types use type, blocks use braces.
 Strings use double quotes. Arrays use [T], maps use {K: V}.
 Strings and arrays slice by offset (experimental): `xs[a..b]`, `xs[a..]`, `xs[..b]`; bounds are never negative literals,
-and out of range panics. A slice is a value; one of 64 bytes or more shares its source and keeps all of it alive. `out.append(xs)` adds an array to a `mut` array; `push` adds one element.
+and out of range panics. A slice is a value; one of 64 bytes or more shares its source and keeps all of it alive. `out.append(xs)` adds an array to a `mut` array; `push` adds one element; `xs.truncate(n)` keeps the first `n` (experimental, ADR 0075; a negative `n` panics).
 Use named or positional record constructors. Do not mix them.
 Use catch for fallback from failed lookup.
 Use it or explicit lambda parameters in collection pipelines.
@@ -104,7 +107,27 @@ hi, ada true
   values take them by position only.
 - In a pattern, bare entries match by position and must list every field
   (`_` to ignore one). `Name(field: pat)` or `Name(field:)` matches by name
-  and may list some fields. The two don't mix.
+    and may list some fields. The two don't mix.
+- A `match` arm is `pattern => value` or `pattern => { statements }`, one
+  arm per line. An assignment needs the block: `Nl => { seen = true }`.
+  In a `match` used as a value, a block arm gives its last line or
+  leaves with `return`, `fail`, `break` or `continue` (experimental,
+  ADR 0075, `fastc examples match-values`); a `match` on a line of its
+  own ignores its arms' values. A block arm ending in a statement gives
+  no value, so binding that `match` is refused. A valued `match`:
+
+  ```
+  label = match s {
+      Circle(r) => {
+          d = r * 2
+          "across {d}"
+      }
+      Dot => "dot"
+  }
+  ```
+  Names unpacked from a tuple take their types from the value:
+  `(a, b) = pair()`, never `(a, b): (int, str) = …`.
+
 - `x.f(a)` calls `f(x, a)` when `f`'s first parameter is `x`'s type. That
   covers functions visible here, plus the exported functions of the module
   declaring `x`'s type, or a type inside it (`[Route]`, `Route?`), without
@@ -133,11 +156,11 @@ Expected output: 9 pear
 Type parameters come in brackets after the name and are inferred from the arguments (what a lambda
 argument returns counts), or from the expected result type; each must appear in a parameter. Constraints: `Eq` (`==`), `Ordered` (`<`,
 implies `Eq`), `Hash` (map keys, implies `Eq`), `Show` (`print`, interpolation), `Encode` (written as
-JSON), `Decode` (read from JSON) and `Data` (both), joined with `+`. A type gives some up after its
+JSON), `Decode` (read from JSON) and `Data` (both), and `Log` (operational diagnostics, independently of Show), joined with `+`. A type gives some up after its
 fields: `type Hash(text: str) without(Encode, Eq)` can be decoded but not sent or compared, and a type
 holding one, `[Hash]` or a record with a `Hash` field, gives them up too (ADR 0062, experimental).
 A generic body may only do what its constraints allow; each call is compiled as a copy for its types.
-Not yet: interfaces you declare, explicit `f[int](…)`, and a generic function as a value (wrap it:
+Not yet: explicit `f[int](…)`, and a generic function as a value (wrap it:
 `x => first(x)`).
 
 ### Generic types (experimental)
@@ -310,6 +333,17 @@ query), and a missing one is 401. A `Bearer`'s `token` and a `Cookie`'s `value` 
 one, so a handler taking a `Viewer` knows this module's guard made it. `openapi` lists each guarded route's `security` and scheme. Guarded answers get
 `Cache-Control: no-store` and `Vary` unless the handler set them, and `serve` refuses to start if a
 cookie-guarded `POST`, `PUT`, `PATCH` or `DELETE` route isn't under `same_origin()`.
+
+HTML forms and server actions (experimental, ADR 0076 section 6) are library functions, not
+syntax. `input: NewTodo = r.form()?` (std.http) reads an `application/x-www-form-urlencoded`
+body as the type, with the decoders JSON uses: `check`s and `writable:` rules apply (`form_for(r, v)`
+gives the viewer; `form` refuses a type with rules at compile time), numbers use JSON's grammar,
+an unchecked box is `false`, a repeated name is an array, an empty optional is none, and errors are
+`FormError(field:, message:)`. `import std.action`: put `action.field(action.token(key, session.value))`
+in the form, then `action.read(r, key, session.value)` refuses another site's form and a missing,
+expired or other-session token before reading it. std.sqlite's `transaction(db, d => apply(d, input)?)`
+keeps all of an action's writes or none, and `claim(db, key)` inside it makes the action run once per
+key. Answer success with `redirect(path)` (303) and failure by showing the form again.
 
 ### Passwords, tokens and secrets (experimental)
 ```fastc
@@ -489,6 +523,15 @@ Constraint, ReadOnly, NotText, Other). std.net: `listen(addr, port) -> Listener`
 `watch_listener(p, l, token)`, `watch(p, c, token, write)`, `wait(p, timeout_ms) -> [Event]`; numeric
 addresses only; sockets are non-blocking and close when dropped; failures are `NetError`.
 `fastc docs std.net --json` lists the signatures.
+std.process (ADR 0074): `args() -> [str]`, the arguments after the program's name (`./app a.txt` gives
+`["a.txt"]`), failing with `ArgError` (`NotUtf8(index)`) for one that isn't UTF-8; empty under `fastc test`.
+std.fs (ADR 0074): `read(path) -> [byte]`, `read_text(path) -> str`, `write(path, bytes)`,
+`write_text(path, text)`, whole files only (`write` creates or empties the file; `"/dev/stdin"` reads a pipe);
+all fail with `FsError` (`NotFound(path)`, `Denied(path)`, `IsDirectory(path)`, `NotUtf8(path)`,
+`Other(path, code)`). `import std.fs.{FsError}` brings the variants for a `match`. POSIX only; no
+directories, streaming, environment or exit status yet. `fastc examples line-count` reads each file named
+on the command line and reports the errors.
+
 std.http: `serve(listener, handler)` runs an HTTP/1.1 server forever; `serve_count(l, n, handler)` returns
 after n answers. `serve_workers(address, port, workers, setup)` serves from worker processes (0: one per
 core); `setup: fn() -> fn(Request) -> Response` runs in each worker, so open databases there, not in main.
@@ -532,7 +575,7 @@ Loops (ADR 0067 O2, `fastc examples loops`):
 Moves (ADR 0067 O3, `fastc examples moves`):
 - Write ordinary code; there is no move syntax and no move semantics. A program means what it meant, and every binding can still be read until its last use. Only the counts change.
 - Where a local string, array or map (holding only strings, scalars, arrays and maps) is stored, returned or used as a map key for the last time (`return xs`, `out.push(Item(name: name))`, `ys = xs`, `m[key] = v`), the compiler hands its value over instead of retaining it and releasing the local later. The report shows a `move` operation (`"kind":"move"` in `--json`), and `--facts` lists each last use as `proven` or `not moved` with the reason.
-- No move for a parameter (the caller owns it; arguments to calls are always borrowed), a record, tuple, sum, optional or anything holding a handle, a binding a loop iterates or a pattern binds into, a binding used twice in the statement, or a use inside a loop the binding isn't defined in. The report gives the reason on the retain (`not moved: …`).
+- No move for a parameter (the caller owns it; arguments to calls are always borrowed, and a `mut` argument is passed by address, ADR 0073), a record, tuple, sum, optional or anything holding a handle, a binding a loop iterates or a pattern binds into, a binding used twice in the statement, or a use inside a loop the binding isn't defined in. The report gives the reason on the retain (`not moved: …`).
 - To compare, run the report as is and with `FASTC_OWNERSHIP_MOVE=0`, which keeps every retain and marks those O3 removes `[removable: O3]`. `--debug` builds check every read of a binding that may be moved; a failure there is a compiler bug.
 
 Pipelines (ADR 0067 RI1, `fastc examples chains`):
@@ -553,6 +596,29 @@ Borrowed parameters (ADR 0067 O2b, experimental, `fastc examples borrow`):
 - Refused positions: a record field, a function type (`fn(borrow T)`), a C parameter, an interface's function, and a type that is copied (`borrow int`, a record of scalars).
 - `fastc symbols --json` gives each parameter `"borrow": true|false`; `fastc explain resources` and `--facts` print `param xs: read (borrow)`, and `--json` adds `"borrow"` to each parameter.
 
+`mut` parameters (ADR 0073, experimental, `fastc examples mut-parameters`):
+```fastc
+type Parser(pos: int, nodes: [int])
+
+fn add(p: mut Parser, node: int) -> int {
+    p.nodes.push(node)
+    p.pos += 1
+    p.nodes.count() - 1
+}
+
+fn main() {
+    mut p = Parser(0, [])
+    add(p, 7)
+    last = add(p, 9)
+    print(p.pos, p.nodes, last)
+}
+```
+Expected output: 2 [7, 9] 1
+- `name: mut T` makes the parameter the caller's variable: the function reads it, changes it (fields, elements, `push`, or a whole new value) and the caller sees the change when the call returns, including changes made before the function fails. Nothing is copied, so state passed through many calls (a parser's position and node array) is changed in place instead of copied on every change.
+- The argument is a `mut` variable of the caller, written as a plain name (`add(p, 7)`, `p.add(7)`), or a `mut` parameter passed on. Values stay values: a copy taken before the call (`before = p`) keeps what it had.
+- Refused: an argument that isn't a variable (`add(b.items, 1)`, a literal), a variable that isn't `mut`, the same variable also given to another argument of the call (an argument reading it into an `int`, `float`, `bool` or field-free sum, like `p.pos` or `parse(p)?`, is fine: it is computed first), a lambda changing a captured variable, a function with a `mut` parameter used as a function value, a variable older than the region the call is in (the callee's new storage would be freed with the region), `mut` with a default, on a record field, in an interface's function, on an `async fn`, and on a `Block[T]` (use it up and return it instead).
+- `fastc symbols --json` gives each parameter `"mut": true|false`; `fastc explain resources` and `--facts` print `param p: read, mutated (mut)`, and `--json` adds `"mut"` to each parameter.
+
 Regions (ADR 0067 O5, experimental, `fastc examples region`):
 - `region name { … }` is a statement: every value made while it runs, in the block or in the functions it calls, comes from the region's memory and is freed at once when the block ends by any path (end, `return`, `break`, `continue`, a caught failure). Counts are still kept, because copy-on-write needs them; what goes away is the allocator call and the free for each value. `region` is a keyword only followed by a name and `{`; it stays an ordinary name elsewhere.
 - Values that need no freeing (`int`, `float`, `bool`, records of scalars) leave freely. `value.copy()` is the way to take anything else out: a deep copy, made outside the region the binding it is stored in is older than. `.copy()` works anywhere, and is refused on handles, function values and opaque C types (`a Db can't be copied: it holds a handle`).
@@ -562,7 +628,7 @@ Regions (ADR 0067 O5, experimental, `fastc examples region`):
 
 Owned blocks (ADR 0067 O6, experimental, `fastc examples blocks`):
 - `import std.memory` and `import std.memory.{Block}`. `memory.alloc(byte, 4096)` gives a `Block[byte]` of 4,096 zeroed elements; the element type is the first argument, an integer type of any width, `byte`, `float` or `bool`. A negative count panics; exhausting memory is fatal. `memory.free(b)` frees it. `b[i]`, `b[-1]` and `b[i] = v` (on a `mut` binding) are bounds-checked; `b.count()`, `for x in b`, `for (i, x) in b.enumerate()` (on a binding) and `memory.to_array(b)` (a new array; the block stays owned) read it. There is no count of references and no copying. `fastc docs std.memory --json` lists the module; `fastc docs Block --json` lists a block's methods.
-- Every path must use each block up exactly once: `memory.free(b)`, `return b`, assigning it to another binding (`mut c = b`, a move), or passing it to a parameter of type `Block[T]`. A `borrow Block[T]` parameter reads without taking it. Parameters are immutable: write `mut out = b` to change elements of a block you were given, then return `out`.
+- Every path must use each block up exactly once: `memory.free(b)`, `return b`, assigning it to another binding (`mut c = b`, a move), or passing it to a parameter of type `Block[T]`. A `borrow Block[T]` parameter reads without taking it. A block can't be a `mut` parameter (ADR 0073): write `mut out = b` to change elements of a block you were given, then return `out`.
 - Refused when compiling, naming the binding and the lines: a block still held when the function ends, returns, fails, `?` passes an error on, a loop is left, or its scope ends (`` `b` still holds a block when the function returns, at line 6: it would never be freed ``); held on some paths only (`` `b` may still hold a block … it is freed at line 6 on some paths only ``); using or freeing it again (`` `b` is used at line 6 after it was freed at line 5 ``); using it up inside a loop without giving it a new block before the loop repeats; assigning over a held block; freeing, moving or returning a borrowed one; a block made and dropped (`memory.alloc(byte, 4).count()`); a block chosen by `if`, `match` or `catch`; printing one or passing it to C.
 - Also refused: a block inside a record field, array, map, tuple, optional or function type; captured by a lambda; given to a generic function's type parameter; `.copy()`; elements other than integers, `float` or `bool`.
 - Blocks come from the heap, never a region, so a block made in a `region` may leave it.
@@ -596,6 +662,32 @@ These lower to the existing typed HIR and native ownership machinery. Legacy
 `!` and implicit error returns remain accepted only while SC1 source migration
 is in progress. Other SC1 syntax proposals are not implied by this checkpoint.
 
+A `catch` handler is one expression: a value, or a jump (`return …`,
+`continue`, `break`, `fail …`). `catch e => { … }` with statements is refused
+("a `catch` handler is one expression, not a block"). Call a function, or make
+the handler a `match` whose `{ … }` arms end with their value (ADR 0075):
+
+```fastc
+n = parse(t) catch e => match e {
+    Empty => 0
+    Bad(text) => {
+        print("bad input: {text}")
+        -1
+    }
+}
+```
+
+If that `match` gives no value it is refused ("this `match` gives no value, so
+it can't be the `catch` handler's value"). `continue`, `break` and `return` are
+not values: `2 => continue` is refused, while `2 => { continue }` (the jump on
+its own line inside the braces) skips to the next iteration from a value
+`match`.
+
+`fastc docs std.MODULE --json` lists every export with its full signature and,
+when the std source has one, the comment written above it as `doc` (for
+example, std.json's `encode` notes it fails only for a NaN or infinite float).
+`--signatures` is accepted for modules too and prints the same listing.
+
 ## Offline agent workflow
 
 Start with `fastc capabilities --json`, `fastc --help` and `fastc examples`.
@@ -606,6 +698,106 @@ its tests. Do not fetch dependencies or execute side-effecting programs without
 permission. For memory-sensitive code compare resource reports with canonical
 lowering; O2 removes proven-safe array snapshots, O3 proven-safe retains at a last use, RI1 the temporary arrays of proven-safe pipelines ending in a reduction, and O4 the new array of a `map` or `filter` that replaces a dead, unshared array, not arbitrary allocations.
 `borrow` parameters (ADR 0067 O2b), `region` blocks (O5), owned blocks from `std.memory` (O6), and record layouts with the byte-order methods (ADR 0069) are experimental.
+
+## Experimental: declarative views
+
+Views (`view Name(params) { … }`) are experimental; [ui-grammar.md](ui-grammar.md)
+describes the accepted grammar and its limits. Properties go in parentheses
+and children in a trailing block, one per line. Interactive views declare
+`state`, handle `on.click: { … }` on buttons and `bind` fields; their state
+travels in the URL and every handler runs natively on the server, so pages
+work without JavaScript. Render pages with `html.ui_document`, pass
+`request: html.ui_request(query)` to the top view, and redirect to
+`html.ui_settled_url(…)` after an event. A `client view` (ADR 0076) instead
+runs in the browser after the server's first rendering: the same program
+built for WebAssembly (`fastc ui assets --client FILE`, needing clang and
+wasm-ld for wasm32), with local state that never enters the URL, `int`,
+`bool` or `str` parameters written into the page, no output or C calls, and
+`script-src 'wasm-unsafe-eval'` in the page's CSP. Use `fastc ui facts FILE
+--view NAME` for the compiler's facts about state, events, guards, bound
+fields and the boundary, rather than inferring them from the source.
+
+## Editor and resource analysis (experimental)
+Use `fastc lsp` for versioned unsaved-document diagnostics and lexical keyword completion on admitted open documents. Completion is not semantic API discovery. Use `fastc capabilities --json`, `fastc docs <receiver> --json --signatures` and `fastc symbols app.fc --json --locals` for compiler-backed discovery. Use `fastc explain resources app.fc --json` and `--facts` for ownership observations on saved source. O1 observations are not optimization guarantees; verify actual resource changes with RI0. Never infer availability of planned distributed packages from the roadmap.
+
+For compact machine-readable command discovery, use `fastc agent --json` (experimental schema `fastc.agent.v1`). It projects the embedded capability registry; it does not inspect or execute a project. The plain `fastc agent` reference remains available. Use `fastc agent query SECTION` for a single registry section: `commands`, `features`, `std_modules`, `formats`, `diagnostics`, or `status_levels`. The response schema is `fastc.agent.query.v1`; unknown sections exit 2. These queries do not inspect source.
+
+
+Selective reference (experimental): `fastc agent topics` lists topic IDs; `fastc agent topic resources` retrieves only the resource inspection section. Other topics include syntax, boundaries, examples, symbols, apis, errors, workflow and offline. Unknown IDs fail with exit 2; no filesystem lookup or execution occurs. O3 remains proposed, not available.
+
+### Selective checked symbols (experimental)
+
+`fastc symbols app.fc --json --name reconcile` selects exact checked function
+and type names. Add `--locals` before `--name` to include inferred locals.
+The entire standalone file is checked; only the output is filtered. A missing
+name yields empty functions and types, not a source error. Multiple matches
+are preserved; tests are omitted in selected output. This is not lexical
+scope resolution, project-wide navigation, or a bound on compiler memory.
+The source revision remains the revision of the whole file.
+
+Exact capability lookup: `fastc agent query commands check` or `fastc agent query std_modules sqlite` returns only the selected registry entry, with its section and key. Unknown entries exit 2. Status is authoritative for the installed compiler; this is not an API signature query.
+
+`fastc agent topics --json` (experimental) returns schema
+`fastc.agent.topics.v1` with each topic ID, heading and UTF-8 section byte
+length. The length excludes the printed Markdown heading prefix and final
+newline; it is not a model token count. Use it to select relevant sections
+before retrieval. The catalog is derived from the same embedded guide.
+
+For bounded offline reference retrieval, `fastc agent context 8192 workflow resources`
+returns `fastc.agent.context.v1` JSON with complete selected guide sections in
+request order. Budget is 128–262144 UTF-8 bytes including the final newline and
+JSON escaping. Unknown or duplicate topics, empty requests and insufficient
+budgets exit 2 without partial stdout. It is experimental and does not inspect project source or estimate model tokens.
+
+### Related checked types (experimental)
+
+`fastc symbols app.fc --json --name reconcile --related-types` includes
+transitive record and sum definitions referenced by the selected signature,
+including typed failures. Add `--locals` before `--name` to include local
+variable types. Traversal follows checked type identities, not text matching.
+This is standalone-file type context, not a call graph, handle inventory,
+resource proof or project-wide dependency graph. No output budget is imposed
+by this flag. The ordinary exact-name query remains unchanged.
+
+### Checked call dependencies (experimental)
+
+`fastc symbols app.fc --json --name reconcile --related-types --calls`
+adds a `calls` array to the checked symbol response. Each row has a HIR
+function ID, name, specialization instance, direct target IDs, foreign
+function names and an indirect-call marker. Direct targets are followed
+transitively; recursive edges terminate through a visited set. IDs are
+local to this checked snapshot. Lambda bodies and conditional branches
+are included even if not executed. This is a static HIR dependency graph,
+not a runtime trace, complete indirect-target resolution or effect proof.
+Builtins are not graph nodes. Standalone files only; no output budget yet.
+
+`fastc symbols app.fc --json --locals --name reconcile --related-types --calls --budget 8192`
+requests checked semantic context with a final output limit (128–262144 UTF-8
+bytes including newline). Successful projections and source diagnostics that
+exceed the budget exit 2 with stderr and no partial stdout. Invocation and IO
+errors retain their existing small JSON responses. This limits output only,
+not checking time or peak memory. Call edges describe checked HIR references,
+not guaranteed runtime execution; indirect calls remain explicitly unknown.
+
+### Callee contracts (experimental)
+
+The `--calls` projection includes checked parameter names and types, return
+types and typed failure contracts for each reachable direct HIR callee,
+including specialized instances. `errors: null` denotes no declared typed
+failure, not freedom from panics or foreign effects. IDs are local to the
+checked program revision. Indirect calls remain unresolved; this is a static
+HIR dependency graph, not a runtime execution trace. Use `--budget` last to
+bound the serialized response, not the cost of checking or traversal.
+
+When `--related-types` and `--calls` are combined, related record and sum
+definitions also cover signatures of transitively reached checked functions.
+With `--locals`, their local types are included as well (not their local
+symbol listings). Indirect and foreign calls remain explicit boundaries;
+this is not a complete runtime call graph or an effects proof. Example:
+
+```sh
+fastc symbols app.fc --json --locals --name reconcile --related-types --calls --budget 16384
+```
 
 
 # Machine-readable capabilities
@@ -656,8 +848,18 @@ lowering; O2 removes proven-safe array snapshots, O3 proven-safe retains at a la
       "status": "supported"
     },
     "agent": {
-      "args": [],
+      "args": ["--json (experimental, fastc.agent.v1)", "topics [--json] (experimental, fastc.agent.topics.v1)", "topic NAME (experimental)", "query SECTION [KEY] (experimental, fastc.agent.query.v1)", "context BYTES TOPIC... (experimental, fastc.agent.context.v1)", "recipes [--json] (experimental)", "recipe NAME"],
       "status": "supported"
+    },
+    "ui": {
+      "args": [
+        "facts FILE [--view NAME] [--select sections]",
+        "client FILE [-o OUT.js]",
+        "classes FILE [-o OUT.txt]",
+        "assets --out-dir DIR --url-prefix /PREFIX/ --module OUT.fc [--client FILE] [--css FILE]..."
+      ],
+      "status": "experimental",
+      "scope": "views of one file and the modules it imports; every command checks the program first"
     },
     "doctor": {
       "args": [],
@@ -680,7 +882,11 @@ lowering; O2 removes proven-safe array snapshots, O3 proven-safe retains at a la
       "args": [
         "file",
         "--json",
-        "--locals (optional)"
+        "--locals (optional)",
+        "--name exact (experimental, optional; after --locals if present)",
+        "--related-types (experimental; after --name NAME)",
+        "--calls (experimental; last flag, requires --name)",
+        "--budget BYTES (experimental; last)"
       ],
       "status": "experimental",
       "scope": "checked standalone files"
@@ -806,6 +1012,9 @@ lowering; O2 removes proven-safe array snapshots, O3 proven-safe retains at a la
     "without_constraints": "experimental",
     "literal_types": "experimental",
     "borrow_parameters": "experimental",
+    "mut_parameters": "experimental",
+    "match_block_values": "experimental",
+    "array_truncate": "experimental",
     "regions": "experimental",
     "owned_blocks": "experimental",
     "record_layouts": "experimental",
@@ -830,13 +1039,18 @@ lowering; O2 removes proven-safe array snapshots, O3 proven-safe retains at a la
     "sc1_syntax_migration": "in_progress"
   },
   "std_modules": {
+    "action": "experimental",
     "auth": "experimental",
-    "crypto": "experimental",
+        "crypto": "experimental",
+    "fs": "experimental",
+    "html": "experimental",
     "http": "experimental",
+    "io": "experimental",
     "json": "experimental",
     "log": "experimental",
     "memory": "experimental",
-    "net": "experimental",
+        "net": "experimental",
+    "process": "experimental",
     "secret": "experimental",
     "sqlite": "experimental"
   },
@@ -907,4 +1121,6 @@ removing a parameter of one changes the registry too; the unit test
 | `std.crypto` | [0061](../docs/adr/0061-authorization.md) | experimental; random bytes, constant-time comparison, SHA-256, HMAC-SHA256, BLAKE2b, Argon2id; written from the specifications, tested against published vectors and against Python's hashlib, not yet independently reviewed |
 | `std.auth` | [0061](../docs/adr/0061-authorization.md) | experimental; tokens, values signed for a purpose with rotating keys, Argon2id passwords with bounded verification, keys as `Secret` |
 | `std.memory` | [0067](../docs/adr/0067-ownership-foundation.md) O6, [0069](../docs/adr/0069-record-layouts.md) | experimental; owned blocks, `Block[T]` with `alloc`, `free` and `to_array`, each block used up exactly once on every path, checked by the compiler; `size(T)`, a layout record's size in bytes |
+| `std.fs` | [0074](../docs/adr/0074-std-fs-process.md) | experimental; whole files read and written (`read`, `read_text`, `write`, `write_text`), errors carrying the path; POSIX only |
+| `std.process` | [0074](../docs/adr/0074-std-fs-process.md) | experimental; `args()`, the program's arguments, UTF-8 or a typed error; empty under `fastc test` |
 | `std.secret` | [0063](../docs/adr/0063-logging.md) | experimental; `Secret[T]` (`opaque without(Data, Eq, Hash, Log)`, ADR 0062 and 0063) and `reveal`, with no C, so std.http holds `Bearer` and `Cookie` values in it without std.auth's cryptography |

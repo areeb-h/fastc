@@ -44,8 +44,18 @@
       "status": "supported"
     },
     "agent": {
-      "args": [],
+      "args": ["--json (experimental, fastc.agent.v1)", "topics [--json] (experimental, fastc.agent.topics.v1)", "topic NAME (experimental)", "query SECTION [KEY] (experimental, fastc.agent.query.v1)", "context BYTES TOPIC... (experimental, fastc.agent.context.v1)", "recipes [--json] (experimental)", "recipe NAME"],
       "status": "supported"
+    },
+    "ui": {
+      "args": [
+        "facts FILE [--view NAME] [--select sections]",
+        "client FILE [-o OUT.js]",
+        "classes FILE [-o OUT.txt]",
+        "assets --out-dir DIR --url-prefix /PREFIX/ --module OUT.fc [--client FILE] [--css FILE]..."
+      ],
+      "status": "experimental",
+      "scope": "views of one file and the modules it imports; every command checks the program first"
     },
     "doctor": {
       "args": [],
@@ -68,7 +78,11 @@
       "args": [
         "file",
         "--json",
-        "--locals (optional)"
+        "--locals (optional)",
+        "--name exact (experimental, optional; after --locals if present)",
+        "--related-types (experimental; after --name NAME)",
+        "--calls (experimental; last flag, requires --name)",
+        "--budget BYTES (experimental; last)"
       ],
       "status": "experimental",
       "scope": "checked standalone files"
@@ -194,6 +208,9 @@
     "without_constraints": "experimental",
     "literal_types": "experimental",
     "borrow_parameters": "experimental",
+    "mut_parameters": "experimental",
+    "match_block_values": "experimental",
+    "array_truncate": "experimental",
     "regions": "experimental",
     "owned_blocks": "experimental",
     "record_layouts": "experimental",
@@ -218,13 +235,18 @@
     "sc1_syntax_migration": "in_progress"
   },
   "std_modules": {
+    "action": "experimental",
     "auth": "experimental",
-    "crypto": "experimental",
+        "crypto": "experimental",
+    "fs": "experimental",
+    "html": "experimental",
     "http": "experimental",
+    "io": "experimental",
     "json": "experimental",
     "log": "experimental",
     "memory": "experimental",
-    "net": "experimental",
+        "net": "experimental",
+    "process": "experimental",
     "secret": "experimental",
     "sqlite": "experimental"
   },
