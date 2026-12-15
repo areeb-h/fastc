@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Added (ADR 0102)
+
+- Tuple assignment (experimental): `(a, b) = (b, a + b)` assigns
+  existing `mut` names, and `(xs[i], xs[j]) = (xs[j], xs[i])`,
+  `(p.x, m[k]) = …` assign places; each part follows the rule of a
+  single `=`, so new names are still declared, `_` discards and nested
+  tuples unpack. The places' operands, then the right side, are
+  evaluated before anything is assigned, left to right. `mut (a, b) =
+  (0, 1)` declares mutable names. A name twice on the left, `mut` on an
+  existing name or a place, `(a, b) += …` and targets that can't be
+  assigned are refused with the fix. The self-hosted parser and the
+  SH4 skip rule follow; `compiler/check/bodies.fc` uses it.
+- `fastc explain resources` says "`a` takes a new value: its old one
+  ends" for the release a reassignment makes, instead of "end of
+  `a`'s scope", and no longer says there is nothing to release at the
+  end of a scope when only an earlier value of the variable was moved.
+
 ### Changed (ADR 0100 U5: std.uuid measured and made faster)
 
 - `bench/uuid/` compares std.uuid with Rust's `uuid`, Go's google/uuid and
@@ -127,7 +144,7 @@
 - Self-hosting SH3c, pure part (ADR 0091, 2026-12-15): `compiler/syntax/modules.fc` parses module paths, orders and invalidates import graphs, and applies the std and package path rules exactly as `module_path.rs`, `module_graph.rs`, `std_library.rs` and `packages.rs` do: every line and word of every repository source taken as a path, edge cases, and 3000 generated graphs; gate stage "Self-hosted module paths" (`scripts/self-host-modules.sh`). Symbol resolution and the loader followed (below).
 - Self-hosting SH3c, symbols (ADR 0091, 2026-12-15): `compiler/syntax/symbols.fc` resolves module-level names (definitions, overloads, exports, imports, lookups, stable keys) exactly as `module_symbols.rs` does, reading each module from the Fastc parser's tree with the hidden functions for defaults; gate stage "Self-hosted symbols" (`scripts/self-host-symbols.sh`) over every repository file's import graph and `tests/self-host/symbols`. Modules with views are skipped: view expansion is not ported.
 - Self-hosting SH3c, the module loader (ADR 0091, 2026-12-15): `compiler/syntax/loader.fc` loads a project's module graph exactly as `module_loader.rs` does, on ADR 0094's `std.fs` paths: canonical paths inside the root, overlays, packages, the embedded std modules, budgets, cycles, and every error's text and located diagnostics; gate stage "Self-hosted module loader" (`scripts/self-host-loader.sh`) over every repository file as an entry and 47 fixture trees. Graphs and errors with views are skipped: view expansion is not ported.
-- Self-hosting SH4, designed in ADR 0097 (2026-12-15): the type checker in seven sub-slices, with types interned as integers. SH4a, declarations: `compiler/check/decls.fc` collects one file's types and signatures exactly as the Rust checker does, every diagnostic in order; gate stage "Self-hosted declarations" (`scripts/self-host-decls.sh`) over every repository file and `tests/self-host/decls`. The checker's collection steps are now one function (`collected`) shared by `check_source` and a hidden `fastc_check::selfhost` dump; nothing it accepts or reports changes.
+- Self-hosting SH4, designed in ADR 0097 (2026-12-15): the type checker in seven sub-slices, with types interned as integers. SH4a, declarations: `compiler/check/decls.fc` collects one file's types and signatures exactly as the Rust checker does, every diagnostic in order; gate stage "Self-hosted declarations" (`scripts/self-host-decls.sh`) over every repository file and `tests/self-host/decls`. The checker's collection steps are now one function (`collected`) shared by `check_source` and a hidden `fastc_check::selfhost` dump; nothing it accepts or reports changes. SH4b, first step: `compiler/check/bodies.fc` checks the core of function bodies (literals, names, operators, `let`, changes, `if`, `while`, `for` over ranges, `return`, `print`, `eprint` and `panic`), giving the same typed bodies and diagnostics as the Rust checker. SH4b, second step: arrays, tuples, `none`, indexing (from the end, map keys), record and tuple field reads, assignment to places (`xs[i] = v`, `p.f = v`, `m[k] = v`, deeper paths), `for` over arrays and `if let`. SH4b, third step: building records and variants (positional with defaults, named, shorthand, spreads of the same or another record type, bare variants) and `with`, with every refusal; a function using anything later prints why it is skipped, on both sides by one rule (`compiler/check/slice.fc`). Gate stage "Self-hosted bodies" (`scripts/self-host-bodies.sh`) over every repository file and `tests/self-host/bodies`. The body rounds are now one checker method shared by `check_source` and the dump.
 
 ### Added (ADR 0084 PG1: std.postgres, experimental)
 

@@ -1,0 +1,37 @@
+//! The rule by which the checker's self-hosting dumps skip a whole file
+//! (ADR 0097 section 5), shared by `decls_dump.rs` and `bodies_dump.rs`.
+
+use fastc_syntax::ast::Program;
+
+/// Why a file is outside SH4a, checked in this order.
+pub fn skip(prog: &Program, imports: usize, exports: usize, diagnostics: usize) -> Option<&'static str> {
+    if !prog.views.is_empty() {
+        return Some("view");
+    }
+    if imports + exports > 0 {
+        return Some("module");
+    }
+    if diagnostics > 0 {
+        return Some("syntax");
+    }
+    if !prog.externs.is_empty() {
+        return Some("extern");
+    }
+    if prog.database.is_some() || !prog.predicates.is_empty() {
+        return Some("database");
+    }
+    if prog.types.iter().any(|t| matches!(t.body, fastc_syntax::ast::TypeBody::Interface(_))) {
+        return Some("interface");
+    }
+    if prog.fns.iter().any(|f| f.builtin.is_some()) || prog.types.iter().any(|t| t.builtin.is_some()) {
+        return Some("builtin");
+    }
+    let a = |t: &fastc_syntax::ast::TypeDecl| {
+        let x = &t.access;
+        x.sealed.is_some() || x.opaque.is_some() || x.literal.is_some() || x.without.is_some() || x.layout.is_some() || x.table.is_some() || !t.json.is_empty()
+    };
+    if prog.types.iter().any(a) {
+        return Some("clause");
+    }
+    None
+}

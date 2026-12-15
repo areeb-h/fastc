@@ -1,0 +1,454 @@
+# What the self-hosted checker covers so far (ADR 0097 section 5): the
+# rules by which its parity dumps skip a whole file or one function,
+# decided from the Fastc parser's tree alone. crates/check/examples/
+# shared/file_skip.rs and bodies_dump.rs hold the same rules for the
+# Rust dumps; a skip is printed and compared like any other line.
+
+import syntax.parser.{Parser, Node, N}
+import syntax.loader.{Parsed}
+
+fn kid(p: Parser, n: Node, i: int) -> Node = p.nodes[p.kids[n.first + i]]
+
+fn kid_id(p: Parser, n: Node, i: int) -> int = p.kids[n.first + i]
+
+# Why a file is outside SH4, checked in this order: a view, an import or
+# export, a syntax error, an `extern` block, a database or predicate, an
+# interface, a `builtin` mark, a type clause. Empty when it is in.
+export fn file_skip(parsed: Parsed) -> str {
+    p = parsed.p
+    top = p.nodes[parsed.root]
+    mut decls: [Node] = []
+    for i in 0..top.count {
+        decls.push(kid(p, top, i))
+    }
+    if decls.any(d => d.kind == View or (d.kind == Export and kid(p, d, 0).kind == View)) {
+        return "view"
+    }
+    if decls.any(d => d.kind == Import or d.kind == Export) {
+        return "module"
+    }
+    if parsed.diagnostics.count() > 0 {
+        return "syntax"
+    }
+    if decls.any(d => d.kind == Extern) {
+        return "extern"
+    }
+    if decls.any(d => d.kind == Database or d.kind == Predicate) {
+        return "database"
+    }
+    types = decls.filter(d => d.kind == TypeDecl)
+    if types.any(d => kid(p, d, 2).kind == Interface) {
+        return "interface"
+    }
+    if decls.any(d => d.kind == Fn and kid(p, d, 4).kind == At) or types.any(d => kid(p, d, 1).kind == At) {
+        return "builtin"
+    }
+    for d in types {
+        access = kid(p, d, 3)
+        for i in 0..access.count {
+            if kid(p, access, i).kind != Missing {
+                return "clause"
+            }
+        }
+        if kid(p, d, 4).count > 0 {
+            return "clause"
+        }
+    }
+    ""
+}
+
+# The names a body's constructs are judged by: the file's functions, and
+# its constructors (types, variants, and the prelude's `InvalidUtf8`),
+# sum types' own names, which build nothing, and the constructors of
+# types with type parameters (SH4c's). `fns` are all of Rust's
+# `Program.fns`, the hidden defaults included.
+export type Names(fns: [str], ctors: [str], sums: [str], generic: [str])
+
+export fn names_of(src: str, parsed: Parsed, fns: [str]) -> Names {
+    p = parsed.p
+    top = p.nodes[parsed.root]
+    mut ctors = ["InvalidUtf8"]
+    mut sums: [str] = []
+    mut generic: [str] = []
+    for i in 0..top.count {
+        d = kid(p, top, i)
+        if d.kind == TypeDecl {
+            nm = src[d.a..d.b]
+            params = kid(p, d, 0)
+            mut own = [nm]
+            body = kid(p, d, 2)
+            if body.kind == Sum {
+                sums.push(nm)
+                for k in 0..body.count {
+                    v = kid(p, body, k)
+                    own.push(src[v.start..v.end])
+                }
+            }
+            ctors.append(own)
+            if params.kind == TParams and params.count > 0 {
+                generic.append(own)
+            }
+        }
+    }
+    Names(fns: fns, ctors: ctors, sums: sums, generic: generic)
+}
+
+# The walk's state: the reasons found, sorted and once each.
+type W(src: str, p: Parser, names: Names, bound: [str], why: [str])
+
+fn add(w: mut W, reason: str) {
+    if not w.why.contains(reason) {
+        w.why.push(reason)
+    }
+}
+
+fn mentions_fn(p: Parser, id: int) -> bool {
+    n = p.nodes[id]
+    if n.kind == TFn {
+        return true
+    }
+    for i in 0..n.count {
+        if mentions_fn(p, kid_id(p, n, i)) {
+            return true
+        }
+    }
+    false
+}
+
+# Every name a statement binds, as Rust's `binders`: through `if`,
+# `while` and `for` only.
+fn binders(src: str, p: Parser, id: int, out: mut [str]) {
+    n = p.nodes[id]
+    match n.kind {
+        Let => out.push(src[n.a..n.b])
+        Set => {
+            t = kid(p, n, 0)
+            out.push(src[t.a..t.b])
+        }
+        If => {
+            block_binders(src, p, kid_id(p, n, 1), out)
+            e = kid(p, n, 2)
+            if e.kind == Block {
+                block_binders(src, p, kid_id(p, n, 2), out)
+            } else if e.kind == If {
+                binders(src, p, kid_id(p, n, 2), out)
+            }
+        }
+        While => block_binders(src, p, kid_id(p, n, 1), out)
+        IfLet => {
+            out.push(src[n.a..n.b])
+            block_binders(src, p, kid_id(p, n, 1), out)
+            if kid(p, n, 2).kind == Block {
+                block_binders(src, p, kid_id(p, n, 2), out)
+            }
+        }
+        For => {
+            pat = kid(p, n, 0)
+            if pat.kind == PBind {
+                out.push(src[pat.a..pat.b])
+            }
+            block_binders(src, p, kid_id(p, n, 2), out)
+        }
+        _ => {}
+    }
+}
+
+fn block_binders(src: str, p: Parser, id: int, out: mut [str]) {
+    b = p.nodes[id]
+    for i in 0..b.count {
+        binders(src, p, kid_id(p, b, i), out)
+    }
+}
+
+fn block(w: mut W, id: int) {
+    b = w.p.nodes[id]
+    for i in 0..b.count {
+        stmt(w, kid_id(w.p, b, i))
+    }
+}
+
+fn is_comparison(n: Node) -> bool = n.kind == Binary and n.value >= 6 and n.value <= 11
+
+fn stmt(w: mut W, id: int) {
+    p = w.p
+    n = p.nodes[id]
+    match n.kind {
+        Let => {
+            if kid(p, n, 0).kind != Missing and mentions_fn(p, kid_id(p, n, 0)) {
+                add(w, "fn-type")
+            } else {
+                expr(w, kid_id(p, n, 1))
+            }
+        }
+        Set => expr(w, kid_id(p, n, 1))
+        Assign => {
+            expr(w, kid_id(p, n, 0))
+            expr(w, kid_id(p, n, 1))
+        }
+        Do => expr(w, kid_id(p, n, 0))
+        If => {
+            expr(w, kid_id(p, n, 0))
+            block(w, kid_id(p, n, 1))
+            e = kid(p, n, 2)
+            if e.kind == Block {
+                block(w, kid_id(p, n, 2))
+            } else if e.kind == If {
+                stmt(w, kid_id(p, n, 2))
+            }
+        }
+        While => {
+            expr(w, kid_id(p, n, 0))
+            block(w, kid_id(p, n, 1))
+        }
+        For => {
+            pat = kid(p, n, 0)
+            iter = kid(p, n, 1)
+            if pat.kind == PBind or pat.kind == PWild {
+                if iter.kind == Range {
+                    expr(w, kid_id(p, iter, 0))
+                    expr(w, kid_id(p, iter, 1))
+                } else {
+                    expr(w, kid_id(p, n, 1))
+                }
+                block(w, kid_id(p, n, 2))
+            } else {
+                add(w, "for")
+            }
+        }
+        Return => {
+            if kid(p, n, 0).kind != Missing {
+                expr(w, kid_id(p, n, 0))
+            }
+        }
+        Break | Continue => {}
+        Destructure | TupleAssign => add(w, "destructure")
+        Fail => add(w, "fail")
+        IfLet => {
+            expr(w, kid_id(p, n, 0))
+            block(w, kid_id(p, n, 1))
+            if kid(p, n, 2).kind != Missing {
+                block(w, kid_id(p, n, 2))
+            }
+        }
+        Region => add(w, "region")
+        # Rust desugars `assert` in the parser (test_decl.rs): a check of
+        # the condition, whose report has holes when it has a message or
+        # compares two values (each bound once, then shown).
+        Assert => {
+            cond = kid(p, n, 0)
+            if is_comparison(cond) {
+                expr(w, kid_id(p, cond, 0))
+                expr(w, kid_id(p, cond, 1))
+                add(w, "panic-holes")
+            } else {
+                expr(w, kid_id(p, n, 0))
+                if kid(p, n, 1).kind != Missing {
+                    add(w, "panic-holes")
+                }
+            }
+        }
+        # `assert value fails [pattern] [, message]` (ADR 0093 T2): Rust
+        # makes it a loop once over `panic` of a report with holes.
+        AssertFails => add(w, "panic-holes")
+        _ => add(w, "statement")
+    }
+}
+
+fn has_holes(p: Parser, n: Node) -> bool {
+    if n.kind != StrLit {
+        return false
+    }
+    for i in 0..n.count {
+        if kid(p, n, i).kind == Hole {
+            return true
+        }
+    }
+    false
+}
+
+fn expr(w: mut W, id: int) {
+    p = w.p
+    n = p.nodes[id]
+    match n.kind {
+        IntLit | FloatLit | ByteLit | BoolLit => {}
+        StrLit => {
+            for i in 0..n.count {
+                part = kid(p, n, i)
+                if part.kind == Hole {
+                    expr(w, kid_id(p, part, 0))
+                }
+            }
+        }
+        Name => {
+            nm = w.src[n.a..n.b]
+            if w.names.fns.contains(nm) {
+                add(w, "fn-value")
+            } else if w.names.ctors.contains(nm) {
+                why = ctor_reason(w, nm)
+                if why != "" {
+                    add(w, why)
+                }
+            }
+        }
+        Unary => expr(w, kid_id(p, n, 0))
+        Binary => {
+            expr(w, kid_id(p, n, 0))
+            expr(w, kid_id(p, n, 1))
+        }
+        IfElse => {
+            expr(w, kid_id(p, n, 0))
+            expr(w, kid_id(p, n, 1))
+            expr(w, kid_id(p, n, 2))
+        }
+        Call => call(w, n)
+        # `m.Circle(…)`: Rust's call named `m.Circle`.
+        CallQualified => {
+            mut targs = false
+            for i in 1..n.count {
+                if kid(p, n, i).kind != Arg {
+                    targs = true
+                }
+            }
+            add(w, if targs then "targs" else "qualified")
+        }
+        Array | Tuple => {
+            for i in 0..n.count {
+                expr(w, kid_id(p, n, i))
+            }
+        }
+        Index => {
+            expr(w, kid_id(p, n, 0))
+            expr(w, kid_id(p, n, 1))
+        }
+        Field => {
+            base = kid(p, n, 0)
+            if base.kind == Name and w.names.ctors.contains(w.src[base.a..base.b]) and not w.bound.contains(w.src[base.a..base.b]) {
+                add(w, "qualified")
+            } else {
+                expr(w, kid_id(p, n, 0))
+            }
+        }
+        NoneLit => {}
+        Map => add(w, "map")
+        Lambda => add(w, "lambda")
+        Range => add(w, "range")
+        Method => add(w, "method")
+        Slice => add(w, "slice")
+        With => {
+            expr(w, kid_id(p, n, 0))
+            for i in 1..n.count {
+                expr(w, p.kids[kid(p, n, i).first])
+            }
+        }
+        Match => add(w, "match")
+        Try => add(w, "try")
+        Catch => add(w, "catch")
+        SqlBlock => add(w, "sql")
+        Transaction => add(w, "transaction")
+        _ => add(w, "expression")
+    }
+}
+
+# Why a constructor's name is skipped, if it is: a name the function
+# binds may be a local, a sum type's own name builds nothing, and a
+# generic type's constructors are SH4c's.
+fn ctor_reason(w: W, nm: str) -> str {
+    if w.bound.contains(nm) or w.names.sums.contains(nm) {
+        return "ctor"
+    }
+    if w.names.generic.contains(nm) then "generic" else ""
+}
+
+# The reason a call is skipped, "" when it is checked, and "args" when
+# only its arguments are walked.
+fn call_reason(w: W, nm: str, args: [Node], targs: bool) -> str {
+    p = w.p
+    builtin = nm == "print" or nm == "eprint" or nm == "panic"
+    if targs {
+        return "targs"
+    }
+    if nm.contains(".") {
+        return "qualified"
+    }
+    if w.names.ctors.contains(nm) {
+        why = ctor_reason(w, nm)
+        return if why == "" then "args" else why
+    }
+    if args.any(a => a.a >= 0 or a.value != 0) {
+        return "named"
+    }
+    if w.bound.contains(nm) {
+        return "call-local"
+    }
+    if nm == "panic" and args.any(a => has_holes(p, kid(p, a, 0))) {
+        return "panic-holes"
+    }
+    if not builtin and w.names.fns.contains(nm) {
+        return "call"
+    }
+    ""
+}
+
+fn call(w: mut W, n: Node) {
+    p = w.p
+    nm = w.src[n.a..n.b]
+    mut args: [Node] = []
+    mut targs = false
+    for i in 0..n.count {
+        a = kid(p, n, i)
+        if a.kind == Arg {
+            args.push(a)
+        } else {
+            targs = true
+        }
+    }
+    why = call_reason(w, nm, args, targs)
+    if why != "" and why != "args" {
+        add(w, why)
+        return
+    }
+    for a in args {
+        expr(w, p.kids[a.first])
+    }
+}
+
+# Why the function with these parts is outside SH4b so far: its
+# reasons, sorted and joined by commas; empty when it is checked.
+# `generics` is a `TParams` node or -1, `params` a `Params` node or -1,
+# `ret` and `fails` nodes or -1, `body` the body's node.
+export fn fn_skip(src: str, p: Parser, names: Names, generics: int, params: int, ret: int, fails: int, body: int) -> str {
+    mut bound: [str] = []
+    mut fn_type = ret >= 0 and mentions_fn(p, ret)
+    if params >= 0 {
+        ps = p.nodes[params]
+        for i in 0..ps.count {
+            q = kid(p, ps, i)
+            bound.push(src[q.start..q.end])
+            if mentions_fn(p, kid_id(p, q, 0)) {
+                fn_type = true
+            }
+        }
+    }
+    if p.nodes[body].kind == Block {
+        block_binders(src, p, body, bound)
+    }
+    mut w = W(src: src, p: p, names: names, bound: bound, why: [])
+    if generics >= 0 and p.nodes[generics].count > 0 {
+        add(w, "generic")
+    }
+    if fails >= 0 {
+        add(w, "fails")
+    }
+    if fn_type {
+        add(w, "fn-type")
+    }
+    b = p.nodes[body]
+    if b.kind == Block {
+        block(w, body)
+    } else if b.kind == BuiltinBody {
+        add(w, "builtin")
+    } else {
+        expr(w, body)
+    }
+    w.why.sort_by(x => x).join(",")
+}

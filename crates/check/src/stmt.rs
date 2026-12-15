@@ -19,23 +19,8 @@ impl Checker<'_> {
                 if name == "_" {
                     let v = self.expr(cx, value, None);
                     HStmtKind::Expr(v)
-                } else if let Some(id) = self.lookup(cx, name) {
-                    if self.captured(cx, id) {
-                        self.captured_err(*name_span, name);
-                        return None;
-                    }
-                    let l = &cx.locals[id];
-                    let ty = l.ty.clone();
-                    if !l.mutable {
-                        let help = match l.kind {
-                            LocalKind::Param => param_help(name, &ty),
-                            LocalKind::LoopVar => "loop variables can't be changed; use a new name".to_string(),
-                            LocalKind::Pattern | LocalKind::Caught => format!("names from a pattern can't be changed; copy it first: `mut {name}2 = {name}`"),
-                            LocalKind::Var => format!("to change it, declare it with `mut {name} = …`; for a new value, use a new name"),
-                        };
-                        self.err(*name_span, format!("`{name}` is immutable"), help);
-                        return None;
-                    }
+                } else if self.lookup(cx, name).is_some() {
+                    let (id, ty) = self.set_target(cx, name, *name_span)?;
                     let v = self.expr(cx, value, Some(&ty));
                     let v = self.fit(v, &ty, value.span, || format!("`{name}` holds {}", ty.name()));
                     HStmtKind::Assign { local: id, value: v }
@@ -100,7 +85,11 @@ impl Checker<'_> {
                 HStmtKind::While { cond: c, body: b }
             }
             StmtKind::For { pat, iter, body } => self.for_stmt(cx, pat, iter, body, line)?,
-            StmtKind::Destructure { pat, value } => self.destructure(cx, pat, value, line)?,
+            StmtKind::Destructure { pat, value, mutable: false } if self.assigns_existing(cx, pat) => {
+                self.tuple_assign(cx, crate::tuple_assign::Left::Pat(pat), value, line)?
+            }
+            StmtKind::Destructure { pat, value, mutable } => self.destructure(cx, pat, value, *mutable, line)?,
+            StmtKind::TupleAssign { target, value } => self.tuple_assign(cx, crate::tuple_assign::Left::Expr(target), value, line)?,
             StmtKind::Fail(_) if !cx.lambdas.is_empty() && cx.failing_lambda().is_none() => {
                 self.err(s.span, "`fail` can't leave a lambda", "give it a failing function type, like `fn(int) -> int fails E`, or write a named function");
                 return None;
@@ -175,12 +164,34 @@ impl Checker<'_> {
         cx.locals[id].used = true;
     }
 
-    /// `x op= v`, `xs[i] = v`, `p.field = v`, and deeper paths like `p.xs[i].y += 1`.
-    pub(crate) fn assign(&mut self, cx: &mut FnCx, target: &Expr, op: Option<BinOp>, value: &Expr, line: usize) -> Option<HStmt> {
-        let Some((place, slot_ty)) = self.place(cx, target) else {
-            self.expr(cx, value, None);
+    /// An existing variable `name = …` changes: it must be `mut` and not
+    /// one a lambda captured. Its id and type, or `None` after reporting.
+    pub(crate) fn set_target(&mut self, cx: &mut FnCx, name: &str, span: Span) -> Option<(LocalId, Ty)> {
+        let id = self.lookup(cx, name)?;
+        if self.captured(cx, id) {
+            self.captured_err(span, name);
             return None;
-        };
+        }
+        let l = &cx.locals[id];
+        let ty = l.ty.clone();
+        if !l.mutable {
+            let help = match l.kind {
+                LocalKind::Param => param_help(name, &ty),
+                LocalKind::LoopVar => "loop variables can't be changed; use a new name".to_string(),
+                LocalKind::Pattern | LocalKind::Caught => format!("names from a pattern can't be changed; copy it first: `mut {name}2 = {name}`"),
+                LocalKind::Var => format!("to change it, declare it with `mut {name} = …`; for a new value, use a new name"),
+            };
+            self.err(span, format!("`{name}` is immutable"), help);
+            return None;
+        }
+        Some((id, ty))
+    }
+
+    /// The place `xs[i] = …`, `p.field = …` or `x op= …` changes: its root
+    /// must be `mut` and not captured. The place and the type it holds, or
+    /// `None` after reporting.
+    pub(crate) fn place_target(&mut self, cx: &mut FnCx, target: &Expr) -> Option<(Place, Ty)> {
+        let (place, slot_ty) = self.place(cx, target)?;
         let id = place.local;
         let name = cx.locals[id].name.clone();
         if self.captured(cx, id) {
@@ -197,6 +208,16 @@ impl Checker<'_> {
         if !place.path.is_empty() {
             cx.locals[id].used = true;
         }
+        Some((place, slot_ty))
+    }
+
+    /// `x op= v`, `xs[i] = v`, `p.field = v`, and deeper paths like `p.xs[i].y += 1`.
+    pub(crate) fn assign(&mut self, cx: &mut FnCx, target: &Expr, op: Option<BinOp>, value: &Expr, line: usize) -> Option<HStmt> {
+        let Some((place, slot_ty)) = self.place_target(cx, target) else {
+            self.expr(cx, value, None);
+            return None;
+        };
+        let id = place.local;
         if slot_ty.has_error() {
             self.expr(cx, value, None);
             return None;

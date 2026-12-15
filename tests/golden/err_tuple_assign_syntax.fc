@@ -1,0 +1,6 @@
+# What tuple assignment refuses as written (ADR 0102).
+fn main() {
+    mut xs = [1]
+    mut b = 2
+    (xs[0], b) += (1, 2)
+}

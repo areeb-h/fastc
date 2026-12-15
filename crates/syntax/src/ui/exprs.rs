@@ -120,6 +120,29 @@ pub fn reads(e: &Expr, out: &mut BTreeSet<String>) {
     }
 }
 
+fn pat_writes(p: &Pat, writes: &mut BTreeSet<String>) {
+    match &p.kind {
+        PatKind::Bind(n) => {
+            writes.insert(n.clone());
+        }
+        PatKind::Tuple(items) => items.iter().for_each(|i| pat_writes(i, writes)),
+        _ => {}
+    }
+}
+
+/// A tuple's names are written; its places read their roots and
+/// operands, as `Assign` does.
+fn tuple_writes(e: &Expr, reads_out: &mut BTreeSet<String>, writes: &mut BTreeSet<String>) {
+    match &e.kind {
+        ExprKind::Name(n) if n == "_" => {}
+        ExprKind::Name(n) => {
+            writes.insert(n.clone());
+        }
+        ExprKind::Tuple(items) => items.iter().for_each(|i| tuple_writes(i, reads_out, writes)),
+        _ => reads(e, reads_out),
+    }
+}
+
 /// Names a handler's statements read and the names they assign.
 pub fn block_effects(b: &Block, reads_out: &mut BTreeSet<String>, writes: &mut BTreeSet<String>) {
     for s in &b.stmts {
@@ -160,7 +183,15 @@ pub fn block_effects(b: &Block, reads_out: &mut BTreeSet<String>, writes: &mut B
             // A handler that assigns state inside a region is refused by the
             // region check when the value escapes; the names still count.
             StmtKind::Region { body, .. } => block_effects(body, reads_out, writes),
-            StmtKind::Destructure { value, .. } => reads(value, reads_out),
+            // As `Set`: a name may be new or existing (ADR 0102).
+            StmtKind::Destructure { pat, value, .. } => {
+                pat_writes(pat, writes);
+                reads(value, reads_out);
+            }
+            StmtKind::TupleAssign { target, value } => {
+                tuple_writes(target, reads_out, writes);
+                reads(value, reads_out);
+            }
             StmtKind::Return(v) => {
                 if let Some(v) = v {
                     reads(v, reads_out);

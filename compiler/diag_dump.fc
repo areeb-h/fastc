@@ -11,7 +11,7 @@ import syntax.diag.{source_file, render, diagnostic_json, to_json, edit_distance
 
 # String literals have no `\x` escape, so byte 0x1F is spelled as a byte.
 fn messages() -> [str] {
-    unit = [0x1F.to(byte)].to_str() catch "?"
+    unit = ['\x1F'].to_str() catch "?"
     [
         "expected `)` to close the call",
         "a \"quoted\" \\ name\twith a tab\nand a new line",

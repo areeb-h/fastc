@@ -60,6 +60,9 @@ impl Parser {
         let kind = match self.peek().clone() {
             Tok::Kw(Kw::Mut) => {
                 self.bump();
+                if self.is_sym(Sym::LParen) {
+                    return self.mut_unpack(start);
+                }
                 let (name, name_span) = self.ident("a variable name")?;
                 let ty = if self.eat_sym(Sym::Colon) { Some(self.type_expr()?) } else { None };
                 self.expect_sym(Sym::Eq, "after the variable name")?;
@@ -157,9 +160,14 @@ impl Parser {
                         let value = self.expr()?;
                         match (&e.kind, op) {
                             (ExprKind::Tuple(_), None) => match destructure_pat(&e) {
-                                Some(pat) => StmtKind::Destructure { pat, value },
-                                None => return self.error(e.span, "can't unpack into this", "the left side lists names, `_` or tuples of them: `(a, (b, _)) = …`"),
+                                Some(pat) => StmtKind::Destructure { pat, value, mutable: false },
+                                None if assignable(&e) => StmtKind::TupleAssign { target: e, value },
+                                None => return self.error(e.span, "can't unpack into this", UNPACK_HELP),
                             },
+                            (ExprKind::Tuple(_), Some(_)) => {
+                                let sym = self.src.get(op_span.start as usize..op_span.end as usize).unwrap_or("op=").to_string();
+                                return self.error(op_span, format!("`{sym}` doesn't unpack tuples"), "write each part out: `(a, b) = (a + x, b + y)`");
+                            }
                             (ExprKind::Name(name), None) => StmtKind::Set { name: name.clone(), name_span: e.span, value },
                             (ExprKind::Name(_), Some(_)) | (ExprKind::Index(..) | ExprKind::Field { .. }, _) => StmtKind::Assign { target: e, op, value },
                             _ => return self.error(op_span, "can't assign to this", "the left side of `=` must be a variable, `xs[i]` or `p.field`"),
@@ -265,6 +273,51 @@ impl Parser {
         let b = self.expr()?;
         let span = start.to(b.span);
         Ok(Expr { kind: ExprKind::IfElse(Box::new(cond), Box::new(a), Box::new(b)), span })
+    }
+}
+
+const UNPACK_HELP: &str = "the left side lists names, `_`, `xs[i]`, `m[k]`, `p.field` or tuples of them: `(a, (xs[i], _)) = …`";
+
+impl Parser {
+    /// `mut (a, b) = value`, after `mut` (ADR 0102): every name declared
+    /// mutable.
+    fn mut_unpack(&mut self, start: Span) -> PResult<Stmt> {
+        let e = self.expr()?;
+        if self.is_sym(Sym::Colon) {
+            let span = e.span.to(self.span());
+            return self.error(span, "names unpacked from a tuple can't be given types", "write `mut (a, b) = …`: each name takes its type from the value");
+        }
+        let pat = match destructure_pat(&e) {
+            Some(pat) if matches!(pat.kind, PatKind::Tuple(_)) => pat,
+            _ => {
+                if let Some(place) = first_place(&e) {
+                    let text = self.src.get(place.span.start as usize..place.span.end as usize).unwrap_or("").to_string();
+                    return self.error(place.span, format!("`mut` declares names; `{text}` isn't one"), "drop `mut` to assign to it");
+                }
+                return self.error(e.span, "can't unpack into this", "`mut (…) = …` lists names, `_` or tuples of them: `mut (a, (b, _)) = …`");
+            }
+        };
+        self.expect_sym(Sym::Eq, "after the names")?;
+        let value = self.expr()?;
+        Ok(Stmt { kind: StmtKind::Destructure { pat, value, mutable: true }, span: start.to(self.prev_span()) })
+    }
+}
+
+/// Whether a tuple's leaves are all names, `_` or places (ADR 0102).
+fn assignable(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Name(_) | ExprKind::Index(..) | ExprKind::Field { .. } => true,
+        ExprKind::Tuple(items) => items.iter().all(assignable),
+        _ => false,
+    }
+}
+
+/// The first `xs[i]` or `p.field` among a tuple's leaves.
+fn first_place(e: &Expr) -> Option<&Expr> {
+    match &e.kind {
+        ExprKind::Index(..) | ExprKind::Field { .. } => Some(e),
+        ExprKind::Tuple(items) => items.iter().find_map(first_place),
+        _ => None,
     }
 }
 

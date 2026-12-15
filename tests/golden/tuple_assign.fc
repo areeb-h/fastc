@@ -1,0 +1,90 @@
+# Tuples assigned to existing variables and places (ADR 0102): each part
+# follows the rule of `target = part`, and every value is evaluated before
+# anything is assigned.
+type Point(x: int, y: int)
+
+fn at(i: int) -> int {
+    print("index {i}")
+    i
+}
+
+fn given(v: int) -> int {
+    print("value {v}")
+    v
+}
+
+fn divmod(n: int, d: int) -> (int, int) = (n // d, n % d)
+
+fn main() {
+    # Fibonacci and Euclid: both parts read the old values.
+    mut a = 0
+    mut b = 1
+    for _ in 0..10 {
+        (a, b) = (b, a + b)
+    }
+    print(a, b)
+    mut x = 48
+    mut y = 18
+    while y != 0 {
+        (x, y) = (y, x % y)
+    }
+    print(x)
+
+    # Swaps: array elements, record fields, strings, nested arrays.
+    mut xs = [1, 2, 3]
+    (xs[0], xs[2]) = (xs[2], xs[0])
+    print(xs)
+    mut p = Point(x: 1, y: 2)
+    (p.x, p.y) = (p.y, p.x)
+    print(p)
+    mut s = "left"
+    mut t = "right"
+    (s, t) = (t, s)
+    print(s, t)
+    mut grid = [[1, 2], [3, 4]]
+    (grid[0][1], grid[1][0]) = (grid[1][0], grid[0][1])
+    print(grid)
+    mut m: {str: int} = {}
+    (m["a"], m["b"]) = (1, 2)
+    print(m)
+
+    # New and existing names together; a value that isn't written out.
+    mut state = 1
+    (state, out) = divmod(state + 9, 4)
+    print(state, out)
+    (q, r) = divmod(17, 5)
+    print(q, r)
+
+    # `mut (…)` declares every name mutable.
+    mut (c, d) = (10, 20)
+    c += 1
+    d += 1
+    print(c, d)
+
+    # Each part fitted to its target: an `int` becomes an `int?`.
+    mut opt: int? = none
+    (opt, _) = (5, 6)
+    print(opt)
+    mut narrow: byte = 0
+    (narrow, _) = (200, 0)
+    print(narrow)
+
+    # Nested tuples.
+    mut u = 1
+    mut w = 2
+    (u, (w, n)) = (w, (u, 3))
+    print(u, w, n)
+
+    # The places' indexes come first, then the right side, then the
+    # assignments, left to right: `xs[i]` uses the old `i`.
+    mut i = 0
+    mut ys = [0, 0, 0]
+    (i, ys[i]) = (2, 7)
+    print(i, ys)
+    (ys[at(1)], ys[at(2)]) = (given(8), given(9))
+    print(ys)
+
+    # A part given to `_` is still evaluated, in its turn, and freed.
+    (_, ys[at(0)], _) = (given(1), given(2), "gone".repeat(2))
+    print(ys)
+}

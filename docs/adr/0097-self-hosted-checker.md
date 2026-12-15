@@ -191,6 +191,169 @@ is refused), and arrays have `sort_by` but no `sorted`. The port uses
 loops and `sort_by(x => x)`; neither is a defect, but both are noted
 for SH4b's larger bodies.
 
+### 8. SH4b: function bodies
+
+SH4b is taken a step at a time, because a function body may use any
+construct at all. Each function is checked or skipped on its own:
+
+- **Per-function skips.** A function that uses a construct a later step
+  or sub-slice ports prints `fn NAME skip REASONS`: the reasons of its
+  outermost such constructs (`method`, `map`, `match`, `call`,
+  `fails`, `generic`, …), sorted. The rule reads only the tree and the
+  file's names (its functions, types and variants), so each side
+  decides it alone: `compiler/check/slice.fc` for the port, and
+  `crates/check/examples/bodies_dump.rs` for Rust. A call whose callee
+  is a name the function binds anywhere is skipped as `call-local`,
+  since it may call a local, and a name that is also a function's or a
+  constructor's is skipped wherever it appears, so the rule does not
+  need scopes. The file-level rule of section 7 moved to
+  `crates/check/examples/shared/file_skip.rs` and `slice.fc`, shared
+  by both dumps.
+- **Diagnostics.** Collection's diagnostics are all printed. A body
+  diagnostic is printed unless it starts inside a skipped function.
+  Skipped functions don't change the others: none of the checked ones
+  calls a function that can fail, so the inferred-error rounds give
+  them the same diagnostics in every round.
+- **Typed bodies.** The port builds hir.rs's `HFn` as a flat arena (an
+  `HN` per expression, statement and block), and both dumps print each
+  function's line, parameters, locals and its body as nested
+  statements and `(kind parts… : type)` expressions, floats by their
+  bits. `fastc_check::selfhost::bodies` prints Rust's from the same
+  rounds `check_source` runs: they are now one checker method,
+  `bodies`.
+- **State.** Checking goes on from collection's state (`decls.fc`'s
+  `C`), so a `let` annotation is resolved by the same code that
+  resolves signatures, and diagnostics land in one list in Rust's
+  order.
+
+The first step covers literals (every integer width and its limits,
+floats, bytes), names, unary and binary operators with every refusal,
+`if … then … else`, interpolation and format specs, `let`, `mut`,
+changes and compound changes, `if`, `while`, `for` over a range,
+`break`, `continue`, `return` and a function's last value, unused
+names, `borrow` on copied values, `assert` without a message or
+comparison (as Rust's parser desugars it), and calls of `print`,
+`eprint`, `panic` and unknown names, with every help.
+
+- `scripts/self-host-bodies.sh` compares the dumps on every `.fc` file
+  plus `tests/self-host/bodies/` (5 files at the first step: literals,
+  operators, statements, strings, parameters), and is the gate's "Self-hosted
+  bodies" stage.
+
+**Evidence (2026-12-15, the same container; informal):**
+
+- Parity: 555 files (272 skipped), 200 functions checked and 602
+  skipped, 266 diagnostics, identical. The repository and the corpus
+  were both identical on their first run.
+- The harness fails when it should. Fourteen of fifteen changes, each
+  made alone, failed the comparison: an int literal's lower limit one
+  short; a signed width's limit off by one; a literal not taking its
+  type from the other operand; `_names` reported unused; the help for
+  mixing int and float swapped; bools ordered; a fixed integer
+  condition given the int help; a span one byte longer; a precision
+  refused on floats; the `borrow` span one byte shorter; a shift by the
+  width allowed; a name declared twice allowed; a value not made
+  optional where one is expected; loop variables never reported
+  unused. The two that first survived (the fixed integer condition and
+  the optional) were caught once the corpus gained a case for each. One
+  survives and must: a last line that returns on every path, which
+  only a `match` can be and which this step skips. All were reverted.
+- Time, the 555 files in one process (parse, collect, check, print):
+  Rust 98 ms, Fastc 52 ms.
+
+**Second step.** Arrays (literals, `[]` with and without an expected
+type, element refusals), tuples and their parts (`t.0`), `none`, indexing
+(negative literals count from the end and are stored negated, as Rust
+stores them, down to the smallest int; map keys; strings and other
+types refused), record field reads (with a function's, a near name's or
+the field list's help; a sum type's variant list; a builtin method's
+help from `methods_of`), assignment to places (`xs[i] = v`, `p.f = v`,
+`m[k] = v`, compound forms and deeper paths, an immutable root reported
+at the root), `for` over an array (refusals for maps, ints and other
+types, the loop name still declared after an error) and `if let` with
+its refusals and unused names. The skip rule no longer skips these
+constructs; a `for` with a tuple pattern still is.
+
+- The corpus gained 3 files (collections, places, iteration).
+
+**Evidence (2026-12-15, the same container; informal):**
+
+- Parity: 559 files (273 skipped), 245 functions checked and 569
+  skipped, 350 diagnostics, identical. After merging ADR 0093 T2
+  (`assert … fails`, skipped as `panic-holes`, as Rust makes it a
+  `panic` of a report with holes) and lib.rs's `err` reporting each
+  span and message once, now ported to `decls.fc`'s `err` and
+  `bodies.fc`'s `report`: 563 files, 247 checked and 579 skipped, 346
+  diagnostics, identical; declarations 563 files, 133 diagnostics. The repository was identical on
+  its first run; the corpus found one real difference, a negative index
+  stored as its magnitude where Rust stores the negated literal, fixed
+  in the port.
+- Twenty-one changes, each made alone: nineteen failed the comparison
+  at once (the smallest negative index, the immutable root's span, `/=`
+  on an int place, the map loop's span, the int loop's help, the loop
+  name after an error, `if let` on an error, the pattern's kind, `[]`
+  taking the expected type, tuples taking it, `none` against an error
+  type, string indexing, a function's help on a field, strings changed
+  in place, map keys checked, array elements checked, `copy` in the
+  string methods, and an index from the end lost in an expression and
+  in a place). One survived until the corpus gained a `mut` array
+  changed only through an index. The other survived because the code
+  it changed was redundant: a guard that a tuple part's name is all
+  digits before reading it as a number, which refuses nothing that
+  reading it does not; it was removed, matching Rust's
+  `parse::<usize>()`. All were reverted.
+- Time, the 559 files in one process: Rust 102 ms, Fastc 57 ms.
+
+**Found along the way:** `(x, y) = f()` couldn't assign to names
+already declared `mut`, so the port bound new names and copied them.
+[ADR 0102](0102-tuple-assignment.md) closed the gap, and `bodies.fc`
+now writes `(x, y) = operands(…)`.
+
+**Third step.** Building records and variants (record.rs's
+`construct`, `bare_ctor` and `with_fields`): positional construction
+with trailing defaults, named fields, shorthand (`Point(x:, y:)`), a
+spread of the same type (`Point(...p, y: 1)`) or of another record
+type (ADR 0060: its fields by name, made once in a hidden `_spread`
+local), defaults from the hidden functions of `defaults.rs`, a variant
+with no fields named bare (`Dot`), and `value with (field: v)`, each
+with its refusals: mixing positional and named fields, the wrong
+count, a missing, unknown or repeated field, `...` not first, `...` of
+a variant or of another type, a field of the spread's type that
+doesn't fit, `Dot(…)`, `Circle` without its fields, and `with` on
+anything but a record. The skip rule no longer skips these; it still
+skips a generic type's constructors (`generic`, SH4c's, as the
+binding of type arguments is), `Type.Variant` and `m.Circle(…)`
+(`qualified`, with modules), and a name the function binds or a sum
+type's own name (`ctor`). `fits` in the port is `generic::unify` for a
+pattern without type parameters (the same type, or a plain value where
+an optional is taken).
+
+- The corpus gained `records.fc`.
+
+**Evidence (2026-12-15, the same container; informal):**
+
+- Parity: 596 files (279 skipped), 292 functions checked and 595
+  skipped, 381 diagnostics, identical on the first run (from 277
+  functions checked).
+- Twelve changes, each made alone, all failed the comparison: defaults
+  left out of named construction; `...` allowed second; an `int`
+  field not fitting an `int?` one through a spread; the plural of
+  "missing fields" swapped; a repeated field allowed in `with`; a bare
+  variant given tag 0; a field taken from another type's spread not
+  marked given; positional construction ignoring defaults (written
+  first so that it didn't compile, which proves nothing, and then
+  rewritten); a positional field checked without its expected type;
+  and the hidden `_spread` local left in scope, which survived until
+  the corpus named `_spread` afterwards. All were reverted.
+- Time, the 596 files in one process: Rust 98 ms, Fastc 56 ms. **These
+  two numbers measure different work**, here and in the earlier
+  steps: the Rust dump runs the checker's rounds over every function of
+  each file, the 595 skipped ones included, and prints only those the
+  port checks, while the port checks only those 292. They show the
+  harness's cost, not that the port checks faster than Rust; a fair
+  comparison needs both sides to check the same functions, which they
+  will once SH4 covers every construct.
+
 ## Consequences
 
 - One more gate stage per sub-slice. Their corpora grow from the Rust

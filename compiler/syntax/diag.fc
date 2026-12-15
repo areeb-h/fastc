@@ -161,7 +161,7 @@ export fn json_str(s: str) -> str {
     out.to_str() catch ""
 }
 
-fn lower(b: byte) -> byte = if b >= 'A' and b <= 'Z' then b + 32 else b
+fn lower(b: byte) -> byte = if b >= 'A' and b <= 'Z' then b - 'A' + 'a' else b
 
 # The Levenshtein distance between two names, ignoring ASCII case.
 export fn edit_distance(a: str, b: str) -> int {

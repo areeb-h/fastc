@@ -1,0 +1,51 @@
+# `for` over arrays and `if let`.
+fn over(xs: [int], m: {str: int}, n: int, s: str) {
+    for x in xs {
+        print(x)
+    }
+    for _ in xs {
+        print(0)
+    }
+    for unused in xs {
+        print(1)
+    }
+    for x in [[1], [2]] {
+        print(x[0])
+    }
+    for k in m {
+        print(k)
+    }
+    for i in n {
+        print(i)
+    }
+    for c in s {
+        print(c)
+    }
+    for x in xs {
+        x = 1
+    }
+    for q in nothing_here {
+        print(q)
+    }
+}
+
+fn lets(a: int?, b: int) {
+    if let v = a {
+        print(v)
+    }
+    if let w = a {
+        print(1)
+    } else {
+        print(2)
+    }
+    if let u = b {
+        print(u)
+    }
+    if let z = nothing_here {
+        print(z)
+    }
+    if let v = a {
+        v = 3
+        print(v)
+    }
+}

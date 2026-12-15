@@ -1,0 +1,2023 @@
+# The checker's function bodies, written in Fastc (ADR 0097,
+# self-hosting slice SH4b): what crates/check/src/lib.rs's `function`,
+# stmt.rs, expr.rs and their helpers do for the bodies a sub-slice so far
+# covers (slice.fc says which). Each checked function gives its locals
+# and its typed body (hir.rs's `HFn`), and every diagnostic Rust reports,
+# in its order. scripts/self-host-bodies.sh compares the two.
+#
+# The typed body is a flat arena, as the parser's tree is (ADR 0072): an
+# `HN` per expression, statement and block, its children
+# `kids[first..first + count]`, its type an interned type (types.fc).
+# Checking goes on from collection's state (decls.fc's `C`), as Rust's one
+# `Checker` does, so diagnostics land in one list in Rust's order.
+
+import syntax.lexer.{Diag}
+import syntax.parser.{Parser, Node, N}
+import syntax.diag.{near_match}
+import check.types.{Types, TK, kind, kid, kids, name, user_of, array_of, tuple_of, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
+import check.decls.{C, Collected, FnDef, Member, err, reported, resolve_type}
+
+# What an `HN` is. Expressions first (hir.rs's `HExprKind`), then the
+# pieces of an interpolation, statements (`HStmtKind`) and blocks.
+export type HK = XInt
+    | XFloat
+    | XBool
+    | XStr
+    | XInterp
+    | XLocal
+    | XIntNeg
+    | XFloatNeg
+    | XBitNot
+    | XNot
+    | XArith
+    | XCmp
+    | XAnd
+    | XOr
+    | XBuiltin
+    | XIfElse
+    | XSome
+    | XArray
+    | XTuple
+    | XNone
+    | XField
+    | XIndex
+    | XKey
+    | XPlace
+    | StepField
+    | StepIndex
+    | StepKey
+    | PLit
+    | PHole
+    | SLet
+    | SAssign
+    | SCompound
+    | SExpr
+    | SIf
+    | SWhile
+    | SForRange
+    | SReturn
+    | SBreak
+    | SContinue
+    | SPlaceSet
+    | SPlaceCompound
+    | SForArray
+    | SIfLet
+    | XRecord
+    | XVariant
+    | XFieldVal
+    | XCall
+    | XInline
+    | XBlock
+
+# One node. `a`, `b` and `c` by kind: an int's value; a float's or a
+# string's entry in `strs`; a bool's 0 or 1; a local's number; the
+# operator of `XArith`, `XCmp` and `SCompound` (`arith_name`,
+# `cmp_name`); a builtin (0 print, 1 eprint, 2 panic); a hole's
+# alignment byte, width (-1 for none) and precision + 1 (0 for none),
+# with `ty` 1 when it has a format spec; a `let`'s or loop's local (-1
+# for `_`) and a loop's inclusiveness; a block's last line; a field's
+# number; whether an index counts from the end; a record's 1 when its
+# first kid is the value it copies (`with`); a variant's tag; a field
+# value's (`XFieldVal`, kid the value) field number; a call's function
+# (a field's default). `XInline` is a value made once before a record
+# that reads it (record.rs's spread of another type). A place (`XPlace`) is its
+# local and its steps, each a field's number or an index or key below it;
+# `SPlaceSet` and `SPlaceCompound` hold a place and the value. `line` is a
+# statement's line. Expressions have a type in `ty`.
+export type HN(kind: HK, ty: int, a: int, b: int, c: int, line: int, first: int, count: int)
+
+# A local (hir.rs's `Local`, and lib.rs's `LocalInfo` while checking):
+# its kind is 0 param, 1 var, 2 loop variable, 3 a pattern's name.
+export type Local(name: str, ty: int, kind: int, mutable: bool, used: bool, start: int, end: int, borrow: bool, by_ref: bool)
+
+# A checked function: its locals, parameters (by local number) and body.
+export type HFn(index: int, line: int, params: [int], locals: [Local], body: int)
+
+export type Bodies(fns: [HFn], nodes: [HN], kids: [int], strs: [str])
+
+# The state while checking one file's bodies.
+type B(
+    c: C,
+    col: Collected,
+    src: str,
+    p: Parser,
+    lines: [int],
+    nodes: [HN],
+    hkids: [int],
+    strs: [str],
+    locals: [Local],
+    scopes: [[int]],
+    loops: int,
+    index: int,
+    ret: int
+)
+
+fn node(b: B, id: int) -> Node = b.p.nodes[id]
+
+fn child(b: B, id: int, i: int) -> int = b.p.kids[b.p.nodes[id].first + i]
+
+fn text(b: B, start: int, end: int) -> str = b.src[start..end]
+
+# decls.fc's `err`, once per span and message.
+fn report(b: mut B, start: int, end: int, message: str, help: str) {
+    if not reported(b.c.diags, start, end, message) {
+        b.c.diags.push(Diag(start: start, end: end, message: message, help: help))
+    }
+}
+
+# `SourceFile::line_of`: the 1-based line holding byte `pos`.
+fn line(b: B, pos: int) -> int {
+    mut lo = 0
+    mut hi = b.lines.count() - 1
+    while lo < hi {
+        mid = (lo + hi + 1) // 2
+        if b.lines[mid] <= pos {
+            lo = mid
+        } else {
+            hi = mid - 1
+        }
+    }
+    lo + 1
+}
+
+fn line_starts(src: str) -> [int] {
+    mut out = [0]
+    n = src.byte_count()
+    mut i = 0
+    while i < n {
+        if src.byte_at(i) == '\n' {
+            out.push(i + 1)
+        }
+        i += 1
+    }
+    out
+}
+
+# ----------------------------------------------------------------- nodes
+
+fn mk(b: mut B, k: HK, ty: int, a: int, bb: int, c: int, ln: int, parts: [int]) -> int {
+    first = b.hkids.count()
+    b.hkids.append(parts)
+    b.nodes.push(HN(kind: k, ty: ty, a: a, b: bb, c: c, line: ln, first: first, count: parts.count()))
+    b.nodes.count() - 1
+}
+
+fn leaf(b: mut B, k: HK, ty: int, a: int) -> int = mk(b, k, ty, a, 0, 0, 0, [])
+
+fn ty_of(b: B, e: int) -> int = b.nodes[e].ty
+
+# The value of an expression with an error: Rust's `Int(0)` of type
+# `Error`.
+fn broken(b: mut B) -> int = leaf(b, XInt, t_error(), 0)
+
+fn string(b: mut B, s: str) -> int {
+    b.strs.push(s)
+    b.strs.count() - 1
+}
+
+fn is_int_lit(b: B, e: int, v: int) -> bool = b.nodes[e].kind == XInt and b.nodes[e].a == v
+
+# ----------------------------------------------------------------- types
+
+fn is_integer(t: Types, ty: int) -> bool = ty == t_int() or kind(t, ty) == KFixed
+
+fn fixed_bits(i: int) -> int = [8, 16, 32, 8, 16, 32, 64][i]
+
+fn fixed_signed(i: int) -> bool = i < 3
+
+fn bits(t: Types, ty: int) -> int = if kind(t, ty) == KFixed then fixed_bits(t.nodes[ty].a) else 64
+
+fn mentions_param(t: Types, ty: int) -> bool {
+    if kind(t, ty) == KParam {
+        return true
+    }
+    kids(t, ty).any(x => mentions_param(t, x))
+}
+
+# `Checker::holds_fn`: a function value somewhere inside, through the
+# fields of records and sums.
+fn holds_fn(b: B, t: mut Types, ty: int, seen: mut [int]) -> bool {
+    k = kind(t, ty)
+    if k == KFn {
+        return true
+    }
+    if k == KArray or k == KOpt or k == KMap or k == KTuple {
+        for x in kids(t, ty) {
+            if holds_fn(b, t, x, seen) {
+                return true
+            }
+        }
+        return false
+    }
+    if (k == KRecord or k == KSum) and not seen.contains(t.nodes[ty].a) {
+        id = t.nodes[ty].a
+        seen.push(id)
+        args = kids(t, ty)
+        for v in b.col.types[id].variants {
+            for f in v.fields {
+                ft = subst(t, f.ty, args)
+                if holds_fn(b, t, ft, seen) {
+                    return true
+                }
+            }
+        }
+    }
+    false
+}
+
+fn holds_any_fn(b: B, t: mut Types, ty: int) -> bool {
+    mut seen: [int] = []
+    holds_fn(b, t, ty, seen)
+}
+
+# expr.rs's `conversion_help`.
+fn conversion_help(t: Types, found: int, expected: int) -> str {
+    if kind(t, found) == KOpt and kid(t, found, 0) == expected {
+        return "it may be `none`: use `?`, `catch`, `if let` or `match`"
+    }
+    if found == t_int() and expected == t_float() {
+        return "convert with `.to_float()`"
+    }
+    if is_integer(t, found) and is_integer(t, expected) {
+        return "convert with `.to({name(t, expected)})`"
+    }
+    if found == t_float() and expected == t_int() {
+        return "convert with `.to_int()` (it truncates)"
+    }
+    if expected == t_str() and found != t_unit() {
+        return "use interpolation: \"{{x}}\""
+    }
+    ""
+}
+
+fn expect_ty(b: mut B, t: Types, found: int, expected: int, start: int, end: int, ctx: str) {
+    if found == expected or has_error(t, found) or has_error(t, expected) {
+        return
+    }
+    help = conversion_help(t, found, expected)
+    report(b, start, end, "expected {name(t, expected)}, found {name(t, found)} ({ctx})", help)
+}
+
+# fail.rs's `fit`: `v` where a `want` is expected.
+fn fit(b: mut B, t: mut Types, v: int, want: int, start: int, end: int, ctx: str) -> int {
+    vt = ty_of(b, v)
+    if kind(t, want) == KOpt and vt == kid(t, want, 0) {
+        return mk(b, XSome, want, 0, 0, 0, 0, [v])
+    }
+    if is_integer(t, want) and b.nodes[v].kind == XArith and b.nodes[v].a == 3 {
+        report(b, start, end, "expected {name(t, want)}, found float ({ctx}): `/` always gives a float", "for integer division, use `//` (ADR 0009)")
+        return v
+    }
+    if want == t_str() and vt == t_fixed(3) and b.nodes[v].kind == XInt {
+        report(b, start, end, "expected str, found byte ({ctx})", "single quotes make a byte; a string uses double quotes: \"a\"")
+        return v
+    }
+    expect_ty(b, t, vt, want, start, end, ctx)
+    v
+}
+
+# ---------------------------------------------------------------- locals
+
+fn declare(b: mut B, nm: str, start: int, end: int, ty: int, k: int, mutable: bool) -> int {
+    b.locals.push(Local(name: nm, ty: ty, kind: k, mutable: mutable, used: false, start: start, end: end, borrow: false, by_ref: false))
+    id = b.locals.count() - 1
+    b.scopes[b.scopes.count() - 1].push(id)
+    id
+}
+
+fn declare_broken(b: mut B, nm: str, start: int, end: int) {
+    id = declare(b, nm, start, end, t_error(), 1, false)
+    b.locals[id].used = true
+}
+
+fn lookup(b: B, nm: str) -> int {
+    mut s = b.scopes.count() - 1
+    while s >= 0 {
+        scope = b.scopes[s]
+        mut i = scope.count() - 1
+        while i >= 0 {
+            if b.locals[scope[i]].name == nm {
+                return scope[i]
+            }
+            i -= 1
+        }
+        s -= 1
+    }
+    -1
+}
+
+fn push_scope(b: mut B) {
+    b.scopes.push([])
+}
+
+fn pop_scope(b: mut B) {
+    scope = b.scopes[b.scopes.count() - 1]
+    b.scopes.pop()
+    for id in scope {
+        l = b.locals[id]
+        if not l.used and not l.name.starts_with("_") and l.kind != 0 {
+            help = if l.kind == 3 then "write `_` in its place" else "remove it, or rename it to `_{l.name}` to keep it"
+            report(b, l.start, l.end, "`{l.name}` is never used", help)
+        }
+    }
+}
+
+fn param_help(t: Types, nm: str, ty: int) -> str = "parameters can't be changed; copy it first, `mut {nm}2 = {nm}`, or write `{nm}: mut {name(t, ty)}` to change the caller's variable"
+
+# ------------------------------------------------------------ statements
+
+fn block(b: mut B, t: mut Types, id: int) -> int {
+    push_scope(b)
+    n = node(b, id)
+    mut stmts: [int] = []
+    for i in 0..n.count {
+        s = stmt(b, t, child(b, id, i))
+        if s >= 0 {
+            stmts.push(s)
+        }
+    }
+    pop_scope(b)
+    mk(b, XBlock, 0, line(b, n.end - 1), 0, 0, 0, stmts)
+}
+
+fn stmt_node(b: mut B, k: HK, a: int, bb: int, ln: int, parts: [int]) -> int = mk(b, k, 0, a, bb, 0, ln, parts)
+
+# stmt.rs's `stmt`: -1 where Rust gives no statement.
+fn stmt(b: mut B, t: mut Types, id: int) -> int {
+    n = node(b, id)
+    ln = line(b, n.start)
+    match n.kind {
+        Set => set_stmt(b, t, id, ln)
+        Let => let_stmt(b, t, id, ln)
+        Assign => assign(b, t, id, ln)
+        Do => {
+            v = expr(b, t, child(b, id, 0), -1)
+            stmt_node(b, SExpr, 0, 0, ln, [v])
+        }
+        If => {
+            c = cond(b, t, child(b, id, 0))
+            th = block(b, t, child(b, id, 1))
+            e = node(b, child(b, id, 2))
+            if e.kind == Block {
+                els = block(b, t, child(b, id, 2))
+                return stmt_node(b, SIf, 0, 0, ln, [c, th, els])
+            }
+            if e.kind == If {
+                inner = stmt(b, t, child(b, id, 2))
+                parts = if inner >= 0 then [inner] else []
+                els = mk(b, XBlock, 0, ln, 0, 0, 0, parts)
+                return stmt_node(b, SIf, 0, 0, ln, [c, th, els])
+            }
+            stmt_node(b, SIf, 0, 0, ln, [c, th])
+        }
+        While => {
+            c = cond(b, t, child(b, id, 0))
+            b.loops += 1
+            body = block(b, t, child(b, id, 1))
+            b.loops -= 1
+            stmt_node(b, SWhile, 0, 0, ln, [c, body])
+        }
+        For => for_stmt(b, t, id, ln)
+        IfLet => if_let(b, t, id, ln)
+        Return => {
+            v = child(b, id, 0)
+            if node(b, v).kind != Missing {
+                return returned(b, t, v, false, ln)
+            }
+            if b.ret != t_unit() and not has_error(t, b.ret) {
+                msg = "`return` needs a value of type {name(t, b.ret)}"
+                report(b, n.start, n.end, msg, "")
+            }
+            stmt_node(b, SReturn, 0, 0, ln, [])
+        }
+        Break | Continue => {
+            w = if n.kind == Break then "break" else "continue"
+            if b.loops == 0 {
+                report(b, n.start, n.end, "`{w}` outside of a loop", "")
+                return -1
+            }
+            stmt_node(b, if n.kind == Break then SBreak else SContinue, 0, 0, ln, [])
+        }
+        Assert => assert_stmt(b, t, id, ln)
+        _ => -1
+    }
+}
+
+# `name = value`: a new binding, or a change to a `mut` one.
+fn set_stmt(b: mut B, t: mut Types, id: int, ln: int) -> int {
+    target = node(b, child(b, id, 0))
+    value = child(b, id, 1)
+    vn = node(b, value)
+    nm = text(b, target.a, target.b)
+    if nm == "_" {
+        v = expr(b, t, value, -1)
+        return stmt_node(b, SExpr, 0, 0, ln, [v])
+    }
+    found = lookup(b, nm)
+    if found >= 0 {
+        l = b.locals[found]
+        if not l.mutable {
+            help = match l.kind {
+                0 => param_help(t, nm, l.ty)
+                2 => "loop variables can't be changed; use a new name"
+                1 => "to change it, declare it with `mut {nm} = …`; for a new value, use a new name"
+                _ => "names from a pattern can't be changed; copy it first: `mut {nm}2 = {nm}`"
+            }
+            report(b, target.a, target.b, "`{nm}` is immutable", help)
+            return -1
+        }
+        v = expr(b, t, value, l.ty)
+        ctx = "`{nm}` holds {name(t, l.ty)}"
+        fitted = fit(b, t, v, l.ty, vn.start, vn.end, ctx)
+        return stmt_node(b, SAssign, found, 0, ln, [fitted])
+    }
+    v = expr(b, t, value, -1)
+    ty = bindable(b, t, v, vn.start, vn.end)
+    if ty < 0 {
+        declare_broken(b, nm, target.a, target.b)
+        return -1
+    }
+    local = declare(b, nm, target.a, target.b, ty, 1, false)
+    stmt_node(b, SLet, local, 0, ln, [v])
+}
+
+# `mut name = value` and `name: T = value`.
+fn let_stmt(b: mut B, t: mut Types, id: int, ln: int) -> int {
+    n = node(b, id)
+    nm = text(b, n.a, n.b)
+    tnode = child(b, id, 0)
+    value = child(b, id, 1)
+    vn = node(b, value)
+    mut declared = -1
+    if node(b, tnode).kind != Missing {
+        mut c = b.c
+        declared = resolve_type(c, t, tnode)
+        b.c = c
+    }
+    if lookup(b, nm) >= 0 {
+        report(b, n.a, n.b, "`{nm}` is already declared", "use a new name; fastc doesn't shadow bindings")
+        return -1
+    }
+    mut v = expr(b, t, value, declared)
+    mut ty = declared
+    if declared >= 0 {
+        ctx = "`{nm}` is declared as {name(t, declared)}"
+        v = fit(b, t, v, declared, vn.start, vn.end, ctx)
+    } else {
+        ty = bindable(b, t, v, vn.start, vn.end)
+        if ty < 0 {
+            declare_broken(b, nm, n.a, n.b)
+            return -1
+        }
+    }
+    local = declare(b, nm, n.a, n.b, ty, 1, n.value == 1)
+    stmt_node(b, SLet, local, 0, ln, [v])
+}
+
+# stmt.rs's `bindable`: the type a new binding gets, or -1.
+fn bindable(b: mut B, t: Types, v: int, start: int, end: int) -> int {
+    ty = ty_of(b, v)
+    if ty == t_unit() {
+        report(b, start, end, "this returns nothing, so it can't be bound to a name", "call it on its own line")
+        return -1
+    }
+    if has_error(t, ty) {
+        return -1
+    }
+    ty
+}
+
+# The variable at the root of a place, for where errors point.
+fn root(b: B, id: int) -> Node {
+    n = node(b, id)
+    if n.kind == Field or n.kind == Index {
+        return root(b, child(b, id, 0))
+    }
+    n
+}
+
+# record.rs's `place`: an assignment's target, a variable and its
+# `.field` and `[index]` steps, and the type of what it names; -1 after
+# reporting why there is none.
+fn place(b: mut B, t: mut Types, id: int, steps: mut [int]) -> (int, int) {
+    n = node(b, id)
+    if n.kind == Name {
+        nm = text(b, n.a, n.b)
+        local = lookup(b, nm)
+        if local < 0 {
+            report(b, n.start, n.end, "`{nm}` is not defined", "declare it first: `mut {nm} = …`")
+            return (-1, t_error())
+        }
+        return (local, b.locals[local].ty)
+    }
+    if n.kind == Field {
+        (local, ty) = place(b, t, child(b, id, 0), steps)
+        if local < 0 {
+            return (-1, t_error())
+        }
+        fname = text(b, n.a, n.b)
+        (i, fty) = field_of(b, t, ty, fname, n.a, n.b)
+        if i < 0 {
+            return (-1, t_error())
+        }
+        steps.push(leaf(b, StepField, 0, i))
+        return (local, fty)
+    }
+    if n.kind == Index {
+        (local, ty) = place(b, t, child(b, id, 0), steps)
+        if local < 0 {
+            return (-1, t_error())
+        }
+        k = kind(t, ty)
+        idx = child(b, id, 1)
+        if k == KMap {
+            (kt, vt) = (kid(t, ty, 0), kid(t, ty, 1))
+            xn = node(b, idx)
+            key0 = expr(b, t, idx, kt)
+            key = fit(b, t, key0, kt, xn.start, xn.end, "map key")
+            steps.push(mk(b, StepKey, 0, 0, 0, 0, 0, [key]))
+            return (local, vt)
+        }
+        if k == KError {
+            return (-1, t_error())
+        }
+        if k != KArray and k != KBlock {
+            if ty == t_str() {
+                report(b, n.start, n.end, "strings can't be changed in place", "build a new one with interpolation")
+            } else {
+                report(b, n.start, n.end, "{name(t, ty)} can't be indexed", "")
+            }
+            return (-1, t_error())
+        }
+        elem = kid(t, ty, 0)
+        (i, from_end) = index_expr(b, t, idx)
+        steps.push(mk(b, StepIndex, 0, if from_end then 1 else 0, 0, 0, 0, [i]))
+        return (local, elem)
+    }
+    report(b, n.start, n.end, "can't change this", "only a variable, `xs[i]`, `m[k]` or `p.field` can be changed")
+    (-1, t_error())
+}
+
+# stmt.rs's `assign`: `x op= v`, `xs[i] = v`, `p.field = v`, and deeper
+# paths (`x = v` is `set_stmt`).
+fn assign(b: mut B, t: mut Types, id: int, ln: int) -> int {
+    n = node(b, id)
+    target = child(b, id, 0)
+    tn = node(b, target)
+    value = child(b, id, 1)
+    vn = node(b, value)
+    mut steps: [int] = []
+    (local, slot) = place(b, t, target, steps)
+    if local < 0 {
+        expr(b, t, value, -1)
+        return -1
+    }
+    l = b.locals[local]
+    nm = l.name
+    if not l.mutable {
+        r = if steps.count() == 0 then tn else root(b, target)
+        help = if l.kind == 0 then param_help(t, nm, l.ty) else "declare it with `mut {nm} = …` to change it"
+        report(b, r.start, r.end, "`{nm}` is immutable", help)
+        return -1
+    }
+    if steps.count() > 0 {
+        b.locals[local].used = true
+    }
+    if has_error(t, slot) {
+        expr(b, t, value, -1)
+        return -1
+    }
+    v = expr(b, t, value, slot)
+    if n.value == 0 {
+        ctx = "the target holds {name(t, slot)}"
+        fitted = fit(b, t, v, slot, vn.start, vn.end, ctx)
+        if steps.count() == 0 {
+            return stmt_node(b, SAssign, local, 0, ln, [fitted])
+        }
+        at = mk(b, XPlace, 0, local, 0, 0, 0, steps)
+        return stmt_node(b, SPlaceSet, 0, 0, ln, [at, fitted])
+    }
+    op = (n.value - 1).to(int)
+    arith = arith_op(b, t, op, slot, ty_of(b, v), tn.start, tn.end, vn.start, vn.end)
+    if arith < 0 {
+        return -1
+    }
+    if arith == 3 and slot == t_int() {
+        report(b, tn.start, tn.end, "`/=` on an int would make a float", "use `//=`-style integer division: `x = x // n`")
+        return -1
+    }
+    if steps.count() == 0 {
+        return mk(b, SCompound, 0, local, arith, 0, ln, [v])
+    }
+    at = mk(b, XPlace, 0, local, 0, 0, 0, steps)
+    mk(b, SPlaceCompound, 0, 0, arith, 0, ln, [at, v])
+}
+
+fn cond(b: mut B, t: mut Types, id: int) -> int {
+    v = expr(b, t, id, t_bool())
+    ty = ty_of(b, v)
+    if ty != t_bool() and not has_error(t, ty) {
+        help = cond_help(t, ty)
+        n = node(b, id)
+        report(b, n.start, n.end, "a condition must be a bool, found {name(t, ty)}", help)
+    }
+    v
+}
+
+fn cond_help(t: Types, ty: int) -> str {
+    if ty == t_int() or ty == t_float() {
+        return "compare explicitly, like `x != 0`"
+    }
+    if ty == t_str() {
+        return "compare explicitly, like `s.count() > 0`"
+    }
+    if kind(t, ty) == KArray {
+        return "compare explicitly, like `xs.count() > 0`"
+    }
+    if kind(t, ty) == KMap {
+        return "compare explicitly, like `m.count() > 0`"
+    }
+    ""
+}
+
+# matching.rs's `declare_as_error`, for a loop's one name.
+fn declare_as_error(b: mut B, pat: Node) {
+    if pat.kind != PBind {
+        return
+    }
+    nm = text(b, pat.a, pat.b)
+    scope = b.scopes[b.scopes.count() - 1]
+    if scope.any(id => b.locals[id].name == nm) {
+        return
+    }
+    id = declare(b, nm, pat.start, pat.end, t_error(), 3, false)
+    b.locals[id].used = true
+}
+
+# unpack.rs's `loop_var`: the variable of a loop over values of type `ty`.
+fn loop_var(b: mut B, pat: Node, ty: int) -> int {
+    if pat.kind != PBind {
+        return -1
+    }
+    nm = text(b, pat.a, pat.b)
+    declare(b, nm, pat.start, pat.end, ty, 2, false)
+}
+
+fn loop_body(b: mut B, t: mut Types, id: int) -> int {
+    b.loops += 1
+    body = block(b, t, id)
+    b.loops -= 1
+    body
+}
+
+# unpack.rs's `for_stmt`, for a loop with one name or `_`: over a range,
+# or over an array (slice.fc leaves the other loops to later).
+fn for_stmt(b: mut B, t: mut Types, id: int, ln: int) -> int {
+    push_scope(b)
+    out = for_kind(b, t, id, ln)
+    pop_scope(b)
+    out
+}
+
+fn for_kind(b: mut B, t: mut Types, id: int, ln: int) -> int {
+    pat = node(b, child(b, id, 0))
+    iter = child(b, id, 1)
+    rn = node(b, iter)
+    if rn.kind == Range {
+        sn = node(b, child(b, iter, 0))
+        en = node(b, child(b, iter, 1))
+        s = expr(b, t, child(b, iter, 0), t_int())
+        e = expr(b, t, child(b, iter, 1), t_int())
+        expect_ty(b, t, ty_of(b, s), t_int(), sn.start, sn.end, "ranges are made of ints")
+        expect_ty(b, t, ty_of(b, e), t_int(), en.start, en.end, "ranges are made of ints")
+        var = loop_var(b, pat, t_int())
+        body = loop_body(b, t, child(b, id, 2))
+        return mk(b, SForRange, 0, var, rn.value.to(int), 0, ln, [s, e, body])
+    }
+    a = expr(b, t, iter, -1)
+    ty = ty_of(b, a)
+    k = kind(t, ty)
+    if k == KError {
+        declare_as_error(b, pat)
+        return -1
+    }
+    if k == KMap {
+        report(b, rn.start, rn.end, "a `for` loop says what it walks in a map", "write `for k in m.keys()`, `for v in m.values()` or `for (k, v) in m.pairs()`")
+        declare_as_error(b, pat)
+        return -1
+    }
+    if k != KArray and k != KBlock {
+        help = if ty == t_int() then "use a range: `for i in 0..n`" else ""
+        report(b, rn.start, rn.end, "can't loop over {name(t, ty)}", help)
+        declare_as_error(b, pat)
+        return -1
+    }
+    var = loop_var(b, pat, kid(t, ty, 0))
+    body = loop_body(b, t, child(b, id, 2))
+    mk(b, SForArray, 0, var, 0, 0, ln, [a, body])
+}
+
+# fail.rs's `if_let`.
+fn if_let(b: mut B, t: mut Types, id: int, ln: int) -> int {
+    n = node(b, id)
+    value = child(b, id, 0)
+    vn = node(b, value)
+    nm = text(b, n.a, n.b)
+    v = expr(b, t, value, -1)
+    vt = ty_of(b, v)
+    mut inner = t_error()
+    if kind(t, vt) == KOpt {
+        inner = kid(t, vt, 0)
+    } else if vt != t_error() {
+        report(b, vn.start, vn.end, "`if let` takes a `T?`; this is {name(t, vt)}", "use a plain `if`, or `x = …` to name it")
+    }
+    if lookup(b, nm) >= 0 {
+        report(b, n.a, n.b, "`{nm}` is already declared", "use a new name; fastc doesn't shadow bindings")
+    }
+    push_scope(b)
+    local = declare(b, nm, n.a, n.b, inner, 3, false)
+    th = block(b, t, child(b, id, 1))
+    pop_scope(b)
+    mut parts = [v, th]
+    if node(b, child(b, id, 2)).kind != Missing {
+        parts.push(block(b, t, child(b, id, 2)))
+    }
+    if has_error(t, vt) or kind(t, vt) != KOpt {
+        return -1
+    }
+    stmt_node(b, SIfLet, local, 0, ln, parts)
+}
+
+# test_decl.rs's `assert_stmt`, for one with neither message nor
+# comparison (slice.fc leaves the others to a later sub-slice): a check
+# whose report is the condition's text.
+fn assert_stmt(b: mut B, t: mut Types, id: int, ln: int) -> int {
+    n = node(b, id)
+    cn = node(b, child(b, id, 0))
+    c = cond(b, t, child(b, id, 0))
+    push_scope(b)
+    pop_scope(b)
+    th = mk(b, XBlock, 0, line(b, n.end - 1), 0, 0, 0, [])
+    said = "assert {text(b, cn.start, cn.end)}"
+    entry = string(b, said)
+    report_text = leaf(b, XStr, t_str(), entry)
+    panic = mk(b, XBuiltin, t_unit(), 2, 0, 0, 0, [report_text])
+    push_scope(b)
+    pop_scope(b)
+    stop = stmt_node(b, SExpr, 0, 0, ln, [panic])
+    els = mk(b, XBlock, 0, line(b, n.end - 1), 0, 0, 0, [stop])
+    stmt_node(b, SIf, 0, 0, ln, [c, th, els])
+}
+
+# fail.rs's `returned`: `return v`, or a function's last line (`tail`).
+fn returned(b: mut B, t: mut Types, id: int, tail: bool, ln: int) -> int {
+    n = node(b, id)
+    v = expr(b, t, id, b.ret)
+    if b.ret == t_unit() and tail {
+        return stmt_node(b, SExpr, 0, 0, ln, [v])
+    }
+    if b.ret == t_unit() {
+        report(b, n.start, n.end, "this function doesn't return a value", "remove the value, or add `-> type` to the function")
+        return stmt_node(b, SReturn, 0, 0, ln, [v])
+    }
+    nm = b.col.fns[b.index].name
+    (ret, ctx) = (b.ret, "`{nm}` returns {name(t, b.ret)}")
+    fitted = fit(b, t, v, ret, n.start, n.end, ctx)
+    stmt_node(b, SReturn, 0, 0, ln, [fitted])
+}
+
+# stmt.rs's `block_returns`: every path ends in `return` or `fail`.
+fn block_returns(b: B, id: int) -> bool {
+    n = node(b, id)
+    if n.count == 0 {
+        return false
+    }
+    last = child(b, id, n.count - 1)
+    stmt_returns(b, last)
+}
+
+fn stmt_returns(b: B, s: int) -> bool {
+    l = node(b, s)
+    match l.kind {
+        Return | Fail => true
+        Region => block_returns(b, child(b, s, 0))
+        IfLet => node(b, child(b, s, 2)).kind != Missing and block_returns(b, child(b, s, 1)) and block_returns(b, child(b, s, 2))
+        Do => {
+            e = child(b, s, 0)
+            if node(b, e).kind != Match {
+                return false
+            }
+            for i in 1..node(b, e).count {
+                body = child(b, child(b, e, i), 2)
+                if node(b, body).kind != Block or not block_returns(b, body) {
+                    return false
+                }
+            }
+            true
+        }
+        If => {
+            e = child(b, s, 2)
+            k = node(b, e).kind
+            if k == Missing or not block_returns(b, child(b, s, 1)) {
+                return false
+            }
+            if k == Block then block_returns(b, e) else stmt_returns(b, e)
+        }
+        _ => false
+    }
+}
+
+# ----------------------------------------------------------- expressions
+
+fn arith_name(op: int) -> str = [
+    "IntAdd", "IntSub", "IntMul", "IntDivFloat", "IntDiv", "IntMod", "FloatAdd", "FloatSub", "FloatMul", "FloatDiv",
+    "BitAnd", "BitOr", "BitXor", "Shl", "Shr"
+][op]
+
+fn cmp_name(op: int) -> str = ["Eq", "Ne", "Lt", "Le", "Gt", "Ge"][op]
+
+# The parser's operator numbers (parser.fc's `op_name`) as written.
+fn op_text(op: int) -> str = [
+    "+", "-", "*", "/", "//", "%", "==", "!=", "<", "<=", ">", ">=", "and", "or", "&", "|", "^", "<<", ">>"
+][op]
+
+fn keeps_type(arith: int) -> bool = not (arith == 3 or (arith >= 6 and arith <= 9))
+
+# expr.rs's `arith_op`: the arithmetic for `op` on `l` and `r`, or -1
+# after reporting why there is none.
+fn arith_op(b: mut B, t: Types, op: int, l: int, r: int, ls: int, le: int, rs: int, re: int) -> int {
+    if has_error(t, l) or has_error(t, r) {
+        return -1
+    }
+    (s, e) = (ls.min(rs), le.max(re))
+    sym = op_text(op)
+    li = is_integer(t, l)
+    ri = is_integer(t, r)
+    if op == 17 and li and ri {
+        return 13
+    }
+    if op == 18 and li and ri {
+        return 14
+    }
+    if op >= 14 and op <= 16 and li and l == r {
+        return op - 4
+    }
+    if op >= 14 and op <= 16 and l == t_bool() and r == t_bool() {
+        help = if op == 14 then "for bools, use `and`" else if op == 15 then "for bools, use `or`" else "for bools, `a != b` is true when exactly one is"
+        report(b, s, e, "`{sym}` works on integers", help)
+        return -1
+    }
+    if op >= 14 and not (li and ri) {
+        other = if li then r else l
+        report(b, s, e, "`{sym}` works on integers, not {name(t, other)}", "")
+        return -1
+    }
+    if op <= 5 and li and l == r {
+        return op
+    }
+    if li and ri {
+        report(b, s, e, "can't mix {name(t, l)} and {name(t, r)} in `{sym}`", "convert one side: `x.to({name(t, l)})`")
+        return -1
+    }
+    if op <= 3 and l == t_float() and r == t_float() {
+        return op + 6
+    }
+    if (op == 4 or op == 5) and l == t_float() and r == t_float() {
+        report(b, s, e, "`{sym}` works on ints", "for floats use `/`")
+        return -1
+    }
+    if (l == t_int() and r == t_float()) or (l == t_float() and r == t_int()) {
+        help = if l == t_int() then "convert the int: `x.to_float()`" else "convert the int on the right: `n.to_float()`"
+        report(b, s, e, "can't mix int and float in `{sym}`", help)
+        return -1
+    }
+    if op == 0 and (l == t_str() or r == t_str()) {
+        report(b, s, e, "strings don't support `+`", "use interpolation: \"{{a}}{{b}}\"")
+        return -1
+    }
+    if op == 0 and kind(t, l) == KArray {
+        report(b, s, e, "arrays don't support `+`", "add elements with `xs.push(x)`")
+        return -1
+    }
+    help = if kind(t, l) == KOpt or kind(t, r) == KOpt then "it may be `none`: use `?`, `catch`, `if let` or `match`" else ""
+    report(b, s, e, "`{sym}` doesn't work on {name(t, l)} and {name(t, r)}", help)
+    -1
+}
+
+fn u64_text(neg: bool, mag: u64) -> str = if neg and mag != 0 then "-{mag}" else "{mag}"
+
+# The smallest and largest value of fixed integer `i`, as text.
+fn fixed_range(i: int) -> (str, str) = [
+    ("-128", "127"), ("-32768", "32767"), ("-2147483648", "2147483647"), ("0", "255"), ("0", "65535"), ("0", "4294967295"),
+    ("0", "18446744073709551615")
+][i]
+
+fn fixed_holds(i: int, neg: bool, mag: u64) -> bool {
+    w = fixed_bits(i)
+    if fixed_signed(i) {
+        limit: u64 = 1 << (w - 1)
+        return if neg then mag <= limit else mag < limit
+    }
+    if neg {
+        return mag == 0
+    }
+    w == 64 or mag < (1 << w)
+}
+
+# expr.rs's `int_literal`: `-mag` when `neg`.
+fn int_literal(b: mut B, t: Types, neg: bool, mag: u64, expected: int, start: int, end: int) -> int {
+    if expected >= 0 and kind(t, expected) == KFixed {
+        i = t.nodes[expected].a
+        if not fixed_holds(i, neg, mag) {
+            (lo, hi) = fixed_range(i)
+            f = fixed_names()[i]
+            report(b, start, end, "{u64_text(neg, mag)} doesn't fit in a {f}", "a {f} holds {lo} to {hi}")
+            return broken(b)
+        }
+        return leaf(b, XInt, expected, int_value(neg, mag))
+    }
+    limit: u64 = if neg then 9223372036854775808 else 9223372036854775807
+    if mag > limit {
+        report(b, start, end, "{u64_text(neg, mag)} doesn't fit in an int", "an int holds -9223372036854775808 to 9223372036854775807; for more, declare a `u64`")
+        return broken(b)
+    }
+    leaf(b, XInt, t_int(), int_value(neg, mag))
+}
+
+# The value as an `int`, wrapping as Rust's `v as i64` does.
+fn int_value(neg: bool, mag: u64) -> int {
+    top: u64 = 9223372036854775807
+    if mag <= top {
+        v = mag.to(int)
+        return if neg then 0 - v else v
+    }
+    # -2^63, or a u64 above the largest int, which wraps around.
+    (mag - top - 1).to(int) - 9223372036854775807 - 1
+}
+
+fn is_literal(b: B, id: int) -> bool {
+    n = node(b, id)
+    n.kind == IntLit or (n.kind == Unary and n.value == 19 and node(b, child(b, id, 0)).kind == IntLit)
+}
+
+# A value, given the type the context expects (-1 for none). A call
+# that can fail never gets here: slice.fc leaves them to SH4d.
+fn expr(b: mut B, t: mut Types, id: int, expected: int) -> int {
+    n = node(b, id)
+    match n.kind {
+        IntLit => int_literal(b, t, false, n.value, expected, n.start, n.end)
+        ByteLit => leaf(b, XInt, t_fixed(3), n.value.to(int))
+        FloatLit => {
+            bits_text = float_bits(b.src[n.start..n.end])
+            entry = string(b, bits_text)
+            leaf(b, XFloat, t_float(), entry)
+        }
+        BoolLit => leaf(b, XBool, t_bool(), n.value.to(int))
+        StrLit => string_expr(b, t, id)
+        Name => name_expr(b, t, id)
+        Unary => unary(b, t, id, expected)
+        Binary => binary(b, t, id, expected)
+        Call => call(b, t, id, expected)
+        Array => array(b, t, id, expected)
+        Tuple => tuple(b, t, id, expected)
+        NoneLit => none_expr(b, t, id, expected)
+        Index => index(b, t, id)
+        With => with_fields(b, t, id, expected)
+        Field => {
+            base = expr(b, t, child(b, id, 0), -1)
+            (bt, fname) = (ty_of(b, base), text(b, n.a, n.b))
+            (i, ty) = field_of(b, t, bt, fname, n.a, n.b)
+            if i < 0 {
+                return broken(b)
+            }
+            mk(b, XField, ty, i, 0, 0, 0, [base])
+        }
+        IfElse => {
+            c = cond(b, t, child(b, id, 0))
+            an = node(b, child(b, id, 1))
+            bn = node(b, child(b, id, 2))
+            a = expr(b, t, child(b, id, 1), expected)
+            ty = if expected >= 0 and kind(t, expected) == KOpt then expected else ty_of(b, a)
+            ctx = "both branches of `if … then … else` have one type"
+            av = fit(b, t, a, ty, an.start, an.end, ctx)
+            bv0 = expr(b, t, child(b, id, 2), ty)
+            bv = fit(b, t, bv0, ty, bn.start, bn.end, ctx)
+            mk(b, XIfElse, ty, 0, 0, 0, 0, [c, av, bv])
+        }
+        _ => broken(b)
+    }
+}
+
+fn array(b: mut B, t: mut Types, id: int, expected: int) -> int {
+    n = node(b, id)
+    want = if expected >= 0 and kind(t, expected) == KArray then kid(t, expected, 0) else -1
+    if n.count == 0 {
+        if want >= 0 {
+            return mk(b, XArray, expected, 0, 0, 0, 0, [])
+        }
+        report(b, n.start, n.end, "can't tell the element type of `[]`", "annotate it, like `mut xs: [int] = []`")
+        return mk(b, XArray, t_error(), 0, 0, 0, 0, [])
+    }
+    first_node = node(b, child(b, id, 0))
+    first = expr(b, t, child(b, id, 0), want)
+    elem = if want >= 0 then want else ty_of(b, first)
+    if elem == t_unit() {
+        report(b, first_node.start, first_node.end, "this returns nothing, so it can't be an array element", "")
+    }
+    mut rest: [int] = []
+    for i in 1..n.count {
+        xn = node(b, child(b, id, i))
+        v = expr(b, t, child(b, id, i), elem)
+        rest.push(fit(b, t, v, elem, xn.start, xn.end, "all elements of an array have one type"))
+    }
+    head = fit(b, t, first, elem, first_node.start, first_node.end, "array element")
+    mut items = [head]
+    items.append(rest)
+    ty = array_of(t, elem)
+    mk(b, XArray, ty, 0, 0, 0, 0, items)
+}
+
+fn tuple(b: mut B, t: mut Types, id: int, expected: int) -> int {
+    n = node(b, id)
+    fits = expected >= 0 and kind(t, expected) == KTuple and t.nodes[expected].count == n.count
+    mut items: [int] = []
+    mut tys: [int] = []
+    for i in 0..n.count {
+        xn = node(b, child(b, id, i))
+        w = if fits then kid(t, expected, i) else -1
+        v0 = expr(b, t, child(b, id, i), w)
+        v = if w >= 0 then fit(b, t, v0, w, xn.start, xn.end, "tuple element") else v0
+        if ty_of(b, v) == t_unit() {
+            report(b, xn.start, xn.end, "this returns nothing, so it can't be part of a tuple", "")
+        }
+        items.push(v)
+        tys.push(ty_of(b, v))
+    }
+    ty = tuple_of(t, tys)
+    mk(b, XTuple, ty, 0, 0, 0, 0, items)
+}
+
+fn none_expr(b: mut B, t: Types, id: int, expected: int) -> int {
+    n = node(b, id)
+    if expected >= 0 and kind(t, expected) == KOpt {
+        return leaf(b, XNone, expected, 0)
+    }
+    if expected >= 0 and has_error(t, expected) {
+        return broken(b)
+    }
+    if expected >= 0 {
+        en = name(t, expected)
+        report(b, n.start, n.end, "`none` isn't {en}", "only an optional can be `none`: declare it `{en}?`")
+        return broken(b)
+    }
+    report(b, n.start, n.end, "can't tell what `none` is missing", "say what it would hold: `x: int? = none`")
+    broken(b)
+}
+
+# expr.rs's `index_expr`: an index, and whether it counts from the end
+# (a negative literal, and only a literal).
+fn index_expr(b: mut B, t: mut Types, id: int) -> (int, bool) {
+    n = node(b, id)
+    if n.kind == Unary and n.value == 19 and node(b, child(b, id, 0)).kind == IntLit {
+        mag = node(b, child(b, id, 0)).value
+        # stored negated, as Rust's `i64::try_from(-n)`, down to the
+        # smallest int
+        top: u64 = 9223372036854775807
+        if mag <= top {
+            return (leaf(b, XInt, t_int(), 0 - mag.to(int)), true)
+        }
+        if mag == top + 1 {
+            return (leaf(b, XInt, t_int(), 0 - 9223372036854775807 - 1), true)
+        }
+    }
+    i = expr(b, t, id, t_int())
+    expect_ty(b, t, ty_of(b, i), t_int(), n.start, n.end, "indexes are ints")
+    (i, false)
+}
+
+fn index(b: mut B, t: mut Types, id: int) -> int {
+    n = node(b, id)
+    a = expr(b, t, child(b, id, 0), -1)
+    at = ty_of(b, a)
+    k = kind(t, at)
+    if k == KMap {
+        (kt, vt) = (kid(t, at, 0), kid(t, at, 1))
+        xn = node(b, child(b, id, 1))
+        key0 = expr(b, t, child(b, id, 1), kt)
+        key = fit(b, t, key0, kt, xn.start, xn.end, "map key")
+        return mk(b, XKey, vt, 0, 0, 0, 0, [a, key])
+    }
+    (i, from_end) = index_expr(b, t, child(b, id, 1))
+    if k == KArray or k == KBlock {
+        return mk(b, XIndex, kid(t, at, 0), if from_end then 1 else 0, 0, 0, 0, [a, i])
+    }
+    if k == KError {
+        return broken(b)
+    }
+    if at == t_str() {
+        report(b, n.start, n.end, "strings can't be indexed by position", "for a byte, use `s.byte_at(i)`; for characters, `s.chars()`; for text, a slice: `s[a..b]`")
+        return broken(b)
+    }
+    report(b, n.start, n.end, "{name(t, at)} can't be indexed", "")
+    broken(b)
+}
+
+# record.rs's `field_of`: the number and type of field `nm` of `ty`, or
+# -1 after reporting why there is none.
+fn field_of(b: mut B, t: mut Types, ty: int, nm: str, start: int, end: int) -> (int, int) {
+    k = kind(t, ty)
+    if k == KError {
+        return (-1, t_error())
+    }
+    if k == KRecord {
+        id = t.nodes[ty].a
+        args = kids(t, ty)
+        fields = b.col.types[id].variants[0].fields
+        for i in 0..fields.count() {
+            if fields[i].name == nm {
+                return (i, subst(t, fields[i].ty, args))
+            }
+        }
+        names = fields.map(f => f.name)
+        mut help = ""
+        if b.c.fn_index.contains(nm) {
+            help = "`{nm}` is a function: write `.{nm}()`"
+        } else {
+            help = match near_match(nm, names) {
+                none => "{t.names[id]} has {names.map(f => "`{f}`").join(", ")}"
+                m => "did you mean `{m}`?"
+            }
+        }
+        report(b, start, end, "{t.names[id]} has no field `{nm}`", help)
+        return (-1, t_error())
+    }
+    if k == KTuple {
+        parts = t.nodes[ty].count
+        at = nm.to_int() catch -1
+        if at >= 0 and at < parts {
+            return (at, kid(t, ty, at))
+        }
+        report(b, start, end, "{name(t, ty)} has no part `{nm}`", "its parts are `.0` to `.{parts - 1}`")
+        return (-1, t_error())
+    }
+    if k == KSum {
+        id = t.nodes[ty].a
+        list = b.col.types[id].variants.map(v => "`{v.name}`").join(", ")
+        report(b, start, end, "{t.names[id]} has no field `{nm}`: it's one of {list}", "use `match` to get at the fields of each variant")
+        return (-1, t_error())
+    }
+    help = if methods_of(t, ty).contains(nm) then "`{nm}` is a method: write `.{nm}()`" else ""
+    report(b, start, end, "{name(t, ty)} has no field `{nm}`", help)
+    (-1, t_error())
+}
+
+# call.rs's `methods_of`: the builtin methods of a receiver, for help.
+fn methods_of(t: Types, ty: int) -> [str] {
+    k = kind(t, ty)
+    if k == KArray {
+        e = kid(t, ty, 0)
+        if e == t_int() or e == t_float() {
+            return [
+                "all",
+                "any",
+                "append",
+                "contains",
+                "copy",
+                "count",
+                "enumerate",
+                "filter",
+                "find",
+                "map",
+                "pop",
+                "push",
+                "reduce",
+                "repeat",
+                "sort_by",
+                "sum",
+                "take",
+                "truncate"
+            ]
+        }
+        if e == t_fixed(3) {
+            return [
+                "all",
+                "any",
+                "append",
+                "contains",
+                "copy",
+                "count",
+                "enumerate",
+                "filter",
+                "find",
+                "map",
+                "pop",
+                "push",
+                "push_be",
+                "push_le",
+                "read_be",
+                "read_le",
+                "reduce",
+                "repeat",
+                "sort_by",
+                "take",
+                "to_str",
+                "truncate",
+                "write_be",
+                "write_le"
+            ]
+        }
+        if e == t_str() {
+            return [
+                "all",
+                "any",
+                "append",
+                "contains",
+                "copy",
+                "count",
+                "enumerate",
+                "filter",
+                "find",
+                "join",
+                "map",
+                "pop",
+                "push",
+                "reduce",
+                "repeat",
+                "sort_by",
+                "take",
+                "truncate"
+            ]
+        }
+        return [
+            "all",
+            "any",
+            "append",
+            "contains",
+            "copy",
+            "count",
+            "enumerate",
+            "filter",
+            "find",
+            "map",
+            "pop",
+            "push",
+            "reduce",
+            "repeat",
+            "sort_by",
+            "take",
+            "truncate"
+        ]
+    }
+    if k == KMap {
+        return ["contains", "copy", "count", "get", "keys", "pairs", "remove", "values"]
+    }
+    if k == KBlock {
+        return if kid(t, ty, 0) == t_fixed(3) then [
+            "count",
+            "enumerate",
+            "read_be",
+            "read_le",
+            "write_be",
+            "write_le"
+        ] else [
+            "count",
+            "enumerate"
+        ]
+    }
+    if ty == t_str() {
+        return [
+            "byte_at", "byte_count", "bytes", "chars", "contains", "copy", "count", "ends_with", "find", "find_from", "find_last", "lines", "lower", "push", "repeat",
+            "replace", "split", "split_once", "starts_with", "strip_prefix", "strip_suffix", "to_float", "to_int", "trim", "trim_end", "trim_start", "upper", "words"
+        ]
+    }
+    if ty == t_int() {
+        return ["abs", "max", "min", "to", "to_float", "wrap"]
+    }
+    if k == KFixed {
+        return ["max", "min", "to", "to_float", "wrap"]
+    }
+    if ty == t_float() {
+        return ["abs", "ceil", "floor", "max", "min", "round", "sqrt", "to_int", "trunc"]
+    }
+    []
+}
+
+# The bits of a float literal, as the Rust lexer reads it (`_` left
+# out), in decimal.
+fn float_bits(lit: str) -> str {
+    v = lit.replace("_", "").to_float() catch 0.0
+    mut bytes: [byte] = []
+    bytes.push_le(v)
+    "{bytes.read_le(u64, 0)}"
+}
+
+fn string_expr(b: mut B, t: mut Types, id: int) -> int {
+    n = node(b, id)
+    if n.count == 1 and node(b, child(b, id, 0)).kind == Lit {
+        lit = b.p.pieces[node(b, child(b, id, 0)).a].text
+        entry = string(b, lit)
+        return leaf(b, XStr, t_str(), entry)
+    }
+    mut pieces: [int] = []
+    for i in 0..n.count {
+        part = child(b, id, i)
+        pn = node(b, part)
+        if pn.kind == Lit {
+            lit = b.p.pieces[pn.a].text
+            entry = string(b, lit)
+            pieces.push(leaf(b, PLit, 0, entry))
+            continue
+        }
+        h = child(b, part, 0)
+        hn = node(b, h)
+        v = expr(b, t, h, -1)
+        printable(b, t, v, hn.start, hn.end)
+        vt = ty_of(b, v)
+        if pn.count == 2 {
+            sp = node(b, child(b, part, 1))
+            if vt != t_float() and not has_error(t, vt) and sp.value != 0 {
+                report(b, hn.start, hn.end, "a precision like `:.2` applies to floats, not {name(t, vt)}", "")
+            }
+            pieces.push(mk(b, PHole, 1, sp.a, sp.b, sp.value.to(int), 0, [v]))
+        } else {
+            pieces.push(mk(b, PHole, 0, -1, -1, 0, 0, [v]))
+        }
+    }
+    mk(b, XInterp, t_str(), 0, 0, 0, 0, pieces)
+}
+
+fn printable(b: mut B, t: Types, v: int, start: int, end: int) {
+    ty = ty_of(b, v)
+    if ty == t_unit() {
+        report(b, start, end, "this returns nothing, so there is nothing to show", "")
+    } else if lacks(t, ty, b_show()) {
+        report(b, start, end, "{name(t, ty)} can't be shown: a type parameter here has no `Show`", "add the constraint: `[T: Show]`")
+    }
+}
+
+fn name_expr(b: mut B, t: mut Types, id: int) -> int {
+    n = node(b, id)
+    nm = text(b, n.a, n.b)
+    local = lookup(b, nm)
+    if local >= 0 {
+        b.locals[local].used = true
+        return leaf(b, XLocal, b.locals[local].ty, local)
+    }
+    if b.c.ctor_type.contains(nm) {
+        return bare_ctor(b, t, nm, n.start, n.end)
+    }
+    help = unknown_name_help(b, nm)
+    report(b, n.start, n.end, "`{nm}` is not defined", help)
+    broken(b)
+}
+
+# expr.rs's `unknown_name_help`.
+fn unknown_name_help(b: B, nm: str) -> str {
+    match nm {
+        "null" | "nil" | "None" | "undefined" | "NULL" => return "an absent value is `none`, in a `T?`"
+        "True" | "TRUE" | "False" | "FALSE" => return "booleans are `true` and `false`"
+        "self" | "this" => return "fastc has no `self`; pass the value as a parameter"
+        _ => {}
+    }
+    mut names: [str] = []
+    for scope in b.scopes {
+        for id in scope {
+            names.push(b.locals[id].name)
+        }
+    }
+    match near_match(nm, names) {
+        none => ""
+        m => "did you mean `{m}`?"
+    }
+}
+
+fn unary(b: mut B, t: mut Types, id: int, expected: int) -> int {
+    n = node(b, id)
+    inner = child(b, id, 0)
+    op = n.value.to(int)
+    if op == 19 and node(b, inner).kind == IntLit {
+        return int_literal(b, t, true, node(b, inner).value, expected, n.start, n.end)
+    }
+    hint = if expected >= 0 and (is_integer(t, expected) or expected == t_float()) then expected else -1
+    v = expr(b, t, inner, hint)
+    ty = ty_of(b, v)
+    if ty == t_error() {
+        return broken(b)
+    }
+    if op == 19 {
+        if kind(t, ty) == KFixed and not fixed_signed(t.nodes[ty].a) {
+            report(b, n.start, n.end, "a {name(t, ty)} can't be negative", "subtract it from a larger value instead")
+            return broken(b)
+        }
+        if is_integer(t, ty) {
+            return mk(b, XIntNeg, ty, 0, 0, 0, 0, [v])
+        }
+        if ty == t_float() {
+            return mk(b, XFloatNeg, ty, 0, 0, 0, 0, [v])
+        }
+        report(b, n.start, n.end, "can't negate {name(t, ty)}", "")
+        return broken(b)
+    }
+    if op == 20 {
+        if ty == t_bool() {
+            return mk(b, XNot, ty, 0, 0, 0, 0, [v])
+        }
+        report(b, n.start, n.end, "`not` needs a bool, found {name(t, ty)}", "compare explicitly, like `x == 0`")
+        return broken(b)
+    }
+    if is_integer(t, ty) {
+        return mk(b, XBitNot, ty, 0, 0, 0, 0, [v])
+    }
+    if ty == t_bool() {
+        report(b, n.start, n.end, "`~` flips the bits of an integer", "for a bool, use `not`")
+        return broken(b)
+    }
+    report(b, n.start, n.end, "`~` works on integers, not {name(t, ty)}", "")
+    broken(b)
+}
+
+# expr.rs's `operands`: a literal takes its type from the other side.
+fn operands(b: mut B, t: mut Types, l: int, r: int, hint: int) -> (int, int) {
+    if is_literal(b, l) and not is_literal(b, r) {
+        y = expr(b, t, r, hint)
+        x = expr(b, t, l, ty_of(b, y))
+        return (x, y)
+    }
+    x = expr(b, t, l, hint)
+    y = expr(b, t, r, ty_of(b, x))
+    (x, y)
+}
+
+fn binary(b: mut B, t: mut Types, id: int, expected: int) -> int {
+    n = node(b, id)
+    op = n.value.to(int)
+    l = child(b, id, 0)
+    r = child(b, id, 1)
+    ln = node(b, l)
+    rn = node(b, r)
+    if op == 12 or op == 13 {
+        x = expr(b, t, l, t_bool())
+        y = expr(b, t, r, t_bool())
+        for (v, s, e) in [(x, ln.start, ln.end), (y, rn.start, rn.end)] {
+            vt = ty_of(b, v)
+            if vt != t_bool() and not has_error(t, vt) {
+                report(b, s, e, "`{op_text(op)}` needs bools on both sides, found {name(t, vt)}", "compare explicitly, like `x != 0`")
+            }
+        }
+        return mk(b, if op == 12 then XAnd else XOr, t_bool(), 0, 0, 0, 0, [x, y])
+    }
+    if op >= 6 and op <= 11 {
+        return compare(b, t, id, op - 6)
+    }
+    hint = if expected >= 0 and (is_integer(t, expected) or expected == t_float()) then expected else -1
+    mut x = -1
+    mut y = -1
+    if op == 17 or op == 18 {
+        x = expr(b, t, l, hint)
+        y = expr(b, t, r, -1)
+    } else {
+        (x, y) = operands(b, t, l, r, hint)
+    }
+    xt = ty_of(b, x)
+    arith = arith_op(b, t, op, xt, ty_of(b, y), ln.start, ln.end, rn.start, rn.end)
+    if (arith == 4 or arith == 5) and is_int_lit(b, y, 0) {
+        report(b, rn.start, rn.end, "`{op_text(op)}` by zero always panics", "")
+        return broken(b)
+    }
+    if (arith == 13 or arith == 14) and b.nodes[y].kind == XInt and (b.nodes[y].a < 0 or b.nodes[y].a >= bits(t, xt)) {
+        w = bits(t, xt)
+        report(b, rn.start, rn.end, "shifting {name(t, xt)} by this always panics", "{name(t, xt)} has {w} bits: shift by 0 to {w - 1}")
+        return broken(b)
+    }
+    if arith < 0 {
+        return broken(b)
+    }
+    ty = if keeps_type(arith) then xt else t_float()
+    mk(b, XArith, ty, arith, 0, 0, 0, [x, y])
+}
+
+fn compare(b: mut B, t: mut Types, id: int, cmp: int) -> int {
+    n = node(b, id)
+    (x, y) = operands(b, t, child(b, id, 0), child(b, id, 1), -1)
+    xt = ty_of(b, x)
+    yt = ty_of(b, y)
+    if has_error(t, xt) or has_error(t, yt) {
+        return broken(b)
+    }
+    if xt != yt {
+        report(b, n.start, n.end, "can't compare {name(t, xt)} with {name(t, yt)}", conversion_help(t, yt, xt))
+        return broken(b)
+    }
+    ordering = cmp >= 2
+    if xt == t_unit() {
+        report(b, n.start, n.end, "can't compare nothing", "")
+        return broken(b)
+    }
+    holds = holds_any_fn(b, t, xt)
+    if holds or (not ordering and lacks(t, xt, b_eq())) {
+        if holds {
+            report(b, n.start, n.end, "{name(t, xt)} values can't be compared", "two functions have no meaningful equality (ADR 0008)")
+        } else {
+            report(b, n.start, n.end, "{name(t, xt)} values can't be compared: a type parameter here has no `Eq`", "add the constraint: `[T: Eq]`")
+        }
+        return broken(b)
+    }
+    if ordering and lacks(t, xt, b_ordered()) {
+        report(b, n.start, n.end, "{name(t, xt)} values have no order: a type parameter here has no `Ordered`", "add the constraint: `[T: Ordered]`")
+        return broken(b)
+    }
+    if ordering and not ordered(t, xt) {
+        report(b, n.start, n.end, "{name(t, xt)} values have no order", "ints, floats, strs and tuples of them can be compared with `<`")
+        return broken(b)
+    }
+    mk(b, XCmp, t_bool(), cmp, 0, 0, 0, [x, y])
+}
+
+# call.rs's `call`, for the builtins and names known to no one
+# (slice.fc leaves calls of functions and constructors to SH4c).
+fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
+    n = node(b, id)
+    nm = text(b, n.a, n.b)
+    if b.c.ctor_type.contains(nm) {
+        return construct(b, t, id, nm)
+    }
+    mut args: [int] = []
+    for i in 0..n.count {
+        args.push(child(b, child(b, id, i), 0))
+    }
+    if nm == "panic" {
+        if args.count() != 1 {
+            report(b, n.start, n.end, "`panic` takes one message", "`panic(\"why it can't go on\")`")
+            for a in args {
+                expr(b, t, a, -1)
+            }
+            return broken(b)
+        }
+        an = node(b, args[0])
+        v = expr(b, t, args[0], t_str())
+        fitted = fit(b, t, v, t_str(), an.start, an.end, "`panic` takes a message")
+        return mk(b, XBuiltin, t_unit(), 2, 0, 0, 0, [fitted])
+    }
+    if nm == "print" or nm == "eprint" {
+        mut hargs: [int] = []
+        for a in args {
+            an = node(b, a)
+            v = expr(b, t, a, -1)
+            printable(b, t, v, an.start, an.end)
+            hargs.push(v)
+        }
+        return mk(b, XBuiltin, t_unit(), if nm == "print" then 0 else 1, 0, 0, 0, hargs)
+    }
+    for a in args {
+        expr(b, t, a, -1)
+    }
+    help = unknown_fn_help(b, nm)
+    report(b, n.a, n.b, "`{nm}` is not a known function", help)
+    broken(b)
+}
+
+fn unknown_fn_help(b: B, nm: str) -> str {
+    match nm {
+        "println" | "printf" | "puts" | "echo" | "log" | "console" | "printLn" => return "use `print(…)`"
+        "eprintln" | "eprintf" | "stderr" | "print_err" | "printErr" | "warn" => return "use `eprint(…)`, which writes the line to stderr"
+        "len" | "length" | "size" | "count" => return "it's a method: `xs.count()`"
+        "sum" | "abs" | "sqrt" | "push" | "pop" => return "`{nm}` is a method: `x.{nm}()`"
+        "min" | "max" => return "`{nm}` is a method: `a.{nm}(b)`"
+        "int" | "Int" | "parseInt" => return "convert with `x.to_int()`"
+        "float" | "Float" | "parseFloat" => return "convert with `x.to_float()`"
+        "str" | "string" | "String" | "toString" | "to_string" => return "use interpolation: \"{{x}}\""
+        _ => {}
+    }
+    mut cands: [str] = []
+    for (k, _) in b.c.fn_index {
+        cands.push(k)
+    }
+    cands.append(["print", "eprint", "panic"])
+    match near_match(nm, cands) {
+        none => ""
+        m => "did you mean `{m}`?"
+    }
+}
+
+# ---------------------------------------------------------- construction
+# record.rs, for types without type parameters: those of generic types
+# are SH4c's, and a single file has no sealed or opaque types.
+
+# The type a constructor names and its variant's number.
+fn ctor_of(b: B, nm: str) -> (int, int) {
+    id = b.c.ctor_type[nm]
+    vs = b.col.types[id].variants
+    mut tag = 0
+    for i in 0..vs.count() {
+        if vs[i].name == nm {
+            tag = i
+        }
+    }
+    (id, tag)
+}
+
+fn own_ty(b: B, t: mut Types, id: int) -> int = user_of(t, id, b.c.type_sum[id], [])
+
+# The hidden function giving field `fi`'s default, or -1 (args.rs's
+# `field_defaults`, named as defaults.rs names it).
+fn field_default(b: B, owner: str, fi: int) -> int = b.c.fn_index.get("__default_{owner}__{fi}") catch -1
+
+# A record type's fields, with its type arguments (decls.rs's `fields_at`).
+fn fields_at(b: B, t: mut Types, ty: int) -> [Member] {
+    targs = kids(t, ty)
+    mut out: [Member] = []
+    for f in b.col.types[t.nodes[ty].a].variants[0].fields {
+        out.push(Member(name: f.name, ty: subst(t, f.ty, targs)))
+    }
+    out
+}
+
+# A call argument's value.
+fn arg_value(b: B, a: Node) -> int = b.p.kids[a.first]
+
+fn field_val(b: mut B, fi: int, v: int) -> int = mk(b, XFieldVal, 0, fi, 0, 0, 0, [v])
+
+fn field_list(fields: [Member]) -> str = fields.map(f => "`{f.name}`").join(", ")
+
+# generic.rs's `unify` for a pattern without type parameters: the same
+# type, a plain value where an optional is taken, or an error.
+fn fits(t: Types, pattern: int, ty: int) -> bool {
+    if has_error(t, ty) {
+        return true
+    }
+    pk = kind(t, pattern)
+    tk = kind(t, ty)
+    if pk == KOpt {
+        return fits(t, kid(t, pattern, 0), if tk == KOpt then kid(t, ty, 0) else ty)
+    }
+    if pk != tk {
+        return false
+    }
+    if pk == KArray or pk == KMap or pk == KTuple or ((pk == KRecord or pk == KSum) and t.nodes[pattern].a == t.nodes[ty].a and t.nodes[pattern].count > 0) {
+        ps = kids(t, pattern)
+        ts = kids(t, ty)
+        if ps.count() != ts.count() {
+            return false
+        }
+        for i in 0..ps.count() {
+            if not fits(t, ps[i], ts[i]) {
+                return false
+            }
+        }
+        return true
+    }
+    pattern == ty
+}
+
+# A constructor named without parentheses (record.rs's `bare_ctor`).
+fn bare_ctor(b: mut B, t: mut Types, nm: str, start: int, end: int) -> int {
+    (id, tag) = ctor_of(b, nm)
+    fields = b.col.types[id].variants[tag].fields
+    if b.c.type_sum[id] and fields.count() == 0 {
+        return mk(b, XVariant, own_ty(b, t, id), tag, 0, 0, 0, [])
+    }
+    example = fields.map(f => "{f.name}: …").join(", ")
+    report(b, start, end, "`{nm}` needs its fields", "write `{nm}({example})`")
+    broken(b)
+}
+
+# `Point(x: 1.0, y: 2.0)`, `Point(1.0, 2.0)`, `Point(...p, y: 5.0)` or a
+# variant (record.rs's `construct`).
+fn construct(b: mut B, t: mut Types, id: int, nm: str) -> int {
+    n = node(b, id)
+    (tid, tag) = ctor_of(b, nm)
+    sum = b.c.type_sum[tid]
+    fields = b.col.types[tid].variants[tag].fields
+    mut args: [Node] = []
+    for i in 0..n.count {
+        args.push(node(b, child(b, id, i)))
+    }
+    if sum and fields.count() == 0 {
+        for a in args {
+            expr(b, t, arg_value(b, a), -1)
+        }
+        report(b, n.start, n.end, "`{nm}` has no fields", "write `{nm}` without parentheses")
+        return broken(b)
+    }
+    if args.any(a => a.a < 0 and a.value == 0) {
+        if args.any(a => a.a >= 0 or a.value != 0) {
+            report(b, n.start, n.end, "cannot mix positional fields with named fields or spread", "use all positional fields or all named fields")
+            return broken(b)
+        }
+        mut defaulted = true
+        for fi in args.count()..fields.count() {
+            if field_default(b, nm, fi) < 0 {
+                defaulted = false
+            }
+        }
+        if args.count() > fields.count() or not defaulted {
+            report(b, n.start, n.end, "{nm} expects {fields.count()} fields, found {args.count()}", "supply every field in declaration order")
+            return broken(b)
+        }
+        mut out: [int] = []
+        for i in 0..args.count() {
+            vn = node(b, arg_value(b, args[i]))
+            v = expr(b, t, arg_value(b, args[i]), fields[i].ty)
+            out.push(field_val(b, i, fit(b, t, v, fields[i].ty, vn.start, vn.end, "field `{fields[i].name}` of {nm}")))
+        }
+        for fi in args.count()..fields.count() {
+            out.push(field_val(b, fi, leaf(b, XCall, fields[fi].ty, field_default(b, nm, fi))))
+        }
+        return mk(b, if sum then XVariant else XRecord, own_ty(b, t, tid), if sum then tag else 0, 0, 0, 0, out)
+    }
+    mut spread = -1
+    mut source = -1
+    mut from: [Member] = []
+    mut given = fields.map(_ => false)
+    mut out: [int] = []
+    mut ok = true
+    for k in 0..args.count() {
+        a = args[k]
+        vn = node(b, arg_value(b, a))
+        if a.value != 0 {
+            if sum {
+                expr(b, t, arg_value(b, a), -1)
+                tname = b.col.types[tid].name
+                report(b, vn.start, vn.end, "`...` copies the fields of a record", "`{nm}` is a variant of {tname}: list its fields")
+                ok = false
+                continue
+            }
+            pattern = own_ty(b, t, tid)
+            v = expr(b, t, arg_value(b, a), pattern)
+            if k != 0 {
+                report(b, vn.start, vn.end, "`...` must come first", "write `{nm}(...value, field: …)`")
+                ok = false
+            }
+            vt = ty_of(b, v)
+            if kind(t, vt) == KRecord and t.nodes[vt].a != tid {
+                from = fields_at(b, t, vt)
+                source = v
+                continue
+            }
+            if not fits(t, pattern, vt) {
+                expect_ty(b, t, vt, pattern, vn.start, vn.end, "`...` copies the fields of a record, and this is {name(t, vt)}")
+            }
+            spread = v
+            continue
+        }
+        label = text(b, a.a, a.b)
+        mut fi = -1
+        for i in 0..fields.count() {
+            if fi < 0 and fields[i].name == label {
+                fi = i
+            }
+        }
+        if fi < 0 {
+            expr(b, t, arg_value(b, a), -1)
+            help = match near_match(label, fields.map(f => f.name)) {
+                none => "{nm} has {field_list(fields)}"
+                m => "did you mean `{m}`?"
+            }
+            report(b, a.a, a.b, "{nm} has no field `{label}`", help)
+            ok = false
+            continue
+        }
+        v = expr(b, t, arg_value(b, a), fields[fi].ty)
+        fitted = fit(b, t, v, fields[fi].ty, vn.start, vn.end, "field `{label}` of {nm}")
+        if given[fi] {
+            report(b, a.a, a.b, "field `{label}` is given twice", "remove one of them")
+            ok = false
+        }
+        given[fi] = true
+        out.push(field_val(b, fi, fitted))
+    }
+    mut taken: [(int, int, int)] = []
+    if source >= 0 {
+        sn = node(b, arg_value(b, args[0]))
+        shown = if sn.kind == Name then text(b, sn.a, sn.b) else "value"
+        st = ty_of(b, source)
+        for fi in 0..fields.count() {
+            if given[fi] {
+                continue
+            }
+            fname = fields[fi].name
+            mut j = -1
+            for x in 0..from.count() {
+                if j < 0 and from[x].name == fname {
+                    j = x
+                }
+            }
+            if j >= 0 and fits(t, fields[fi].ty, from[j].ty) {
+                taken.push((fi, j, from[j].ty))
+            } else if j >= 0 {
+                report(b, sn.start, sn.end, "`{fname}` of {name(t, st)} is {name(t, from[j].ty)}, but {nm}'s is {name(t, fields[fi].ty)}", "convert it: `{nm}(...{shown}, {fname}: …)`")
+                ok = false
+            } else if field_default(b, nm, fi) < 0 {
+                report(b, sn.start, sn.end, "{name(t, st)} has no field `{fname}` for {nm}", "give it: `{nm}(...{shown}, {fname}: …)`")
+                ok = false
+            }
+            given[fi] = taken.count() > 0 and taken[taken.count() - 1].0 == fi
+        }
+    }
+    mut missing: [str] = []
+    for fi in 0..fields.count() {
+        if not given[fi] and spread < 0 and field_default(b, nm, fi) < 0 {
+            missing.push(fields[fi].name)
+        }
+    }
+    if missing.count() > 0 and ok {
+        s = if missing.count() == 1 then "" else "s"
+        list = missing.map(m => "`{m}`").join(", ")
+        add = missing.map(m => "{m}: …").join(", ")
+        report(b, n.start, n.end, "{nm} is missing field{s} {list}", "add `{add}`")
+        ok = false
+    }
+    if not ok {
+        return broken(b)
+    }
+    ty = own_ty(b, t, tid)
+    if spread < 0 {
+        for fi in 0..fields.count() {
+            if not given[fi] {
+                out.push(field_val(b, fi, leaf(b, XCall, fields[fi].ty, field_default(b, nm, fi))))
+            }
+        }
+    }
+    if source >= 0 {
+        # The value is made once, before the fields written out.
+        sn = node(b, arg_value(b, args[0]))
+        local = declare(b, "_spread", sn.start, sn.end, ty_of(b, source), 1, false)
+        b.locals[local].used = true
+        last = b.scopes.count() - 1
+        b.scopes[last] = b.scopes[last].filter(l => l != local)
+        for (fi, j, fty) in taken {
+            from_local = leaf(b, XLocal, ty_of(b, source), local)
+            out.push(field_val(b, fi, mk(b, XField, fty, j, 0, 0, 0, [from_local])))
+        }
+        record = mk(b, XRecord, ty, 0, 0, 0, 0, out)
+        return mk(b, XInline, ty, local, 0, 0, 0, [source, record])
+    }
+    if sum {
+        return mk(b, XVariant, ty, tag, 0, 0, 0, out)
+    }
+    if spread >= 0 {
+        mut kids_of: [int] = [spread]
+        kids_of.append(out)
+        return mk(b, XRecord, ty, 1, 0, 0, 0, kids_of)
+    }
+    mk(b, XRecord, ty, 0, 0, 0, 0, out)
+}
+
+# `value with (field: v, …)` (record.rs's `with_fields`).
+fn with_fields(b: mut B, t: mut Types, id: int, expected: int) -> int {
+    n = node(b, id)
+    bn = node(b, child(b, id, 0))
+    base = expr(b, t, child(b, id, 0), expected)
+    bt = ty_of(b, base)
+    mut args: [Node] = []
+    for i in 1..n.count {
+        args.push(node(b, child(b, id, i)))
+    }
+    if kind(t, bt) != KRecord {
+        if not has_error(t, bt) {
+            help = if kind(t, bt) == KSum then "build the variant you want, inside the `match` arm that found it" else ""
+            report(b, bn.start, bn.end, "`with` changes a record's fields, but this is {name(t, bt)}", help)
+        }
+        for a in args {
+            expr(b, t, b.p.kids[a.first], -1)
+        }
+        return broken(b)
+    }
+    tid = t.nodes[bt].a
+    var = b.col.types[tid].variants[0]
+    fields = fields_at(b, t, bt)
+    mut out: [int] = []
+    mut done: [int] = []
+    mut ok = true
+    for a in args {
+        label = text(b, a.a, a.b)
+        v_id = b.p.kids[a.first]
+        vn = node(b, v_id)
+        mut fi = -1
+        for i in 0..fields.count() {
+            if fi < 0 and fields[i].name == label {
+                fi = i
+            }
+        }
+        if fi < 0 {
+            expr(b, t, v_id, -1)
+            help = match near_match(label, fields.map(f => f.name)) {
+                none => "{var.name} has {field_list(b.col.types[tid].variants[0].fields)}"
+                m => "did you mean `{m}`?"
+            }
+            report(b, a.a, a.b, "{var.name} has no field `{label}`", help)
+            ok = false
+            continue
+        }
+        if fi in done {
+            report(b, a.a, a.b, "field `{label}` is given twice", "remove one of them")
+            ok = false
+        }
+        v = expr(b, t, v_id, fields[fi].ty)
+        out.push(field_val(b, fi, fit(b, t, v, fields[fi].ty, vn.start, vn.end, "field `{label}` of {var.name}")))
+        done.push(fi)
+    }
+    if not ok {
+        return broken(b)
+    }
+    mut kids_of: [int] = [base]
+    kids_of.append(out)
+    mk(b, XRecord, bt, 1, 0, 0, 0, kids_of)
+}
+
+# ------------------------------------------------------------- functions
+
+# lib.rs's `function_body`, for function `index`.
+fn function_body(b: mut B, t: mut Types, index: int) -> HFn {
+    f = b.col.fns[index]
+    sig = b.col.sigs[index]
+    b.locals = []
+    b.scopes = [[]]
+    b.loops = 0
+    b.index = index
+    b.ret = sig.ret
+    mut params: [int] = []
+    if f.params >= 0 {
+        for i in 0..node(b, f.params).count {
+            fp = child(b, f.params, i)
+            q = node(b, fp)
+            ty = sig.params[i].ty
+            if q.a >= 0 {
+                if not needs_drop(t, ty) and not mentions_param(t, ty) and kind(t, ty) != KBlock and ty != t_error() {
+                    report(b, q.a, q.a + 6, "a value of type `{name(t, ty)}` is copied, so there is nothing to borrow", "remove `borrow`")
+                }
+            }
+            pn = text(b, q.start, q.end)
+            id = declare(b, pn, q.start, q.end, ty, 0, q.b >= 0)
+            b.locals[id].borrow = q.a >= 0
+            b.locals[id].by_ref = q.b >= 0
+            params.push(id)
+        }
+    }
+    body = node(b, f.body)
+    mut out = -1
+    if body.kind != Block {
+        ln = line(b, body.start)
+        s = returned(b, t, f.body, true, ln)
+        out = mk(b, XBlock, 0, ln, 0, 0, 0, [s])
+    } else {
+        n = body.count
+        mut stmts: [int] = []
+        mut ended = false
+        for i in 0..n {
+            s = child(b, f.body, i)
+            sn = node(b, s)
+            if i + 1 == n and b.ret != t_unit() and not stmt_returns(b, s) and sn.kind == Do {
+                st = returned(b, t, child(b, s, 0), true, line(b, sn.start))
+                ended = b.nodes[st].kind == SReturn
+                stmts.push(st)
+                continue
+            }
+            st = stmt(b, t, s)
+            if st >= 0 {
+                stmts.push(st)
+            }
+        }
+        if b.ret != t_unit() and not ended and not has_error(t, b.ret) and not block_returns(b, f.body) {
+            rn = name(t, b.ret)
+            report(b, body.end - 1, body.end, "`{f.name}` must end with a value of type {rn}", "make the last line an expression of type {rn}, or `return` one")
+        }
+        out = mk(b, XBlock, 0, line(b, body.end - 1), 0, 0, 0, stmts)
+    }
+    pop_scope(b)
+    HFn(index: index, line: line(b, f.from), params: params, locals: b.locals, body: out)
+}
+
+# Checks the bodies of the functions `skipped` gives no reason for; a
+# duplicate (already reported) is left out, as Rust does. The checked
+# functions, their bodies' arena, and the diagnostics: collection's,
+# then the bodies'.
+export fn check_bodies(src: str, p: Parser, c: C, col: Collected, t: mut Types, skipped: [str]) -> (Bodies, [Diag]) {
+    mut b = B(
+        c: c, col: col, src: src, p: p, lines: line_starts(src), nodes: [], hkids: [], strs: [], locals: [], scopes: [], loops: 0,
+        index: 0, ret: 0
+    )
+    mut fns: [HFn] = []
+    for i in 0..col.fns.count() {
+        if skipped[i] != "" or not checked(b.c, i, col.fns[i].name) {
+            continue
+        }
+        fns.push(function_body(b, t, i))
+    }
+    (Bodies(fns: fns, nodes: b.nodes, kids: b.hkids, strs: b.strs), b.c.diags)
+}
+
+# Whether function `i` is checked: the first of its name, or one of an
+# overload group (lib.rs's `bodies`).
+export fn checked(c: C, i: int, nm: str) -> bool {
+    first = c.fn_index.get(nm) catch -1
+    if first == i {
+        return true
+    }
+    for (_, group) in c.overloads {
+        if group.contains(i) {
+            return true
+        }
+    }
+    false
+}

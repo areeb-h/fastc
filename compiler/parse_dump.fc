@@ -359,7 +359,11 @@ fn branch(src: str, p: Parser, id: int, out: mut [str]) {
             rest(src, p, n, 0, out)
         }
         Destructure => {
-            out.push("(Destructure {head}")
+            out.push("(Destructure {head}{if n.value == 1 then " mut" else ""}")
+            rest(src, p, n, 0, out)
+        }
+        TupleAssign => {
+            out.push("(TupleAssign {head}")
             rest(src, p, n, 0, out)
         }
         Do => {
@@ -566,18 +570,18 @@ fn fragment(index: int, kind: str, src: str) {
     mut p = parser(lexed)
     mut root = -1
     if kind == "expr" {
-        root = expr(src, p) catch _ => -1
+        root = expr(src, p) catch -1
     } else if kind == "type" {
-        root = type_or_union(src, p) catch _ => -1
+        root = type_or_union(src, p) catch -1
     } else if kind == "block" {
-        root = block(src, p) catch _ => -1
+        root = block(src, p) catch -1
     } else if kind == "file" {
         root = file(src, p)
     } else {
-        root = pattern(src, p) catch _ => -1
+        root = pattern(src, p) catch -1
     }
     if root >= 0 and kind != "file" {
-        root = finish(src, p, root) catch _ => -1
+        root = finish(src, p, root) catch -1
     }
     if root < 0 {
         print("ERR")
@@ -623,7 +627,11 @@ fn main() {
         if i == chunks.count() - 1 and text.ends_with("\n") {
             text = text[..text.byte_count() - 1]
         }
-        fragment(i, kind, text)
+        # Everything a fragment makes is freed together when it ends
+        # (O5): parsing makes many small nodes and strings.
+        region frag {
+            fragment(i, kind, text)
+        }
         i += 1
     }
 }

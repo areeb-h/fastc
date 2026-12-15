@@ -90,6 +90,7 @@ export type N = IntLit
     | Set
     | Assign
     | Destructure
+    | TupleAssign
     | Do
     | If
     | IfLet
@@ -884,7 +885,7 @@ export fn expr(src: str, p: mut Parser) -> int fails Stop {
 # one that says so.
 fn braced_handler(src: str, p: mut Parser, after_arrow: bool) -> int fails Stop {
     (start, end, diags) = (cur_start(p), cur_end(p), p.diags.count())
-    e = expr_bp(src, p, 0) catch _ => -1
+    e = expr_bp(src, p, 0) catch -1
     if e >= 0 {
         return e
     }
@@ -1121,7 +1122,7 @@ fn type_args(src: str, p: mut Parser) -> int {
     bump(p)
     mut n = 0
     while true {
-        t = type_or_union(src, p) catch _ => -1
+        t = type_or_union(src, p) catch -1
         if t < 0 {
             break
         }
@@ -1353,7 +1354,7 @@ fn primary(src: str, p: mut Parser) -> int fails Stop {
     }
     if k == LBrace {
         bump(p)
-        n = map_entries(src, p) catch _ => skip_map(p)?
+        n = map_entries(src, p) catch skip_map(p)?
         return node(p, Map, start, prev_end(p), n, 0, 0, 0)
     }
     if k == KwMatch {
@@ -1465,7 +1466,7 @@ fn match_expr(src: str, p: mut Parser) -> int fails Stop {
         # the diagnostic stays, the `match` goes on.
         depth = p.depth
         height = p.stack.count()
-        arm = arm(src, p) catch _ => -1
+        arm = arm(src, p) catch -1
         if arm < 0 {
             p.depth = depth
             p.stack.truncate(height)
@@ -1563,7 +1564,7 @@ export fn block(src: str, p: mut Parser) -> int fails Stop {
         }
         depth = p.depth
         height = p.stack.count()
-        s = stmt(src, p) catch _ => -1
+        s = stmt(src, p) catch -1
         if s < 0 {
             # Undo what the failed statement left: its nesting and the
             # children it had pushed.
@@ -1659,6 +1660,9 @@ export fn stmt(src: str, p: mut Parser) -> int fails Stop {
     k = kind(p)
     if k == KwMut {
         bump(p)
+        if kind(p) == LParen {
+            return mut_unpack(src, p, start, end)?
+        }
         name = ident(src, p, "a variable name")?
         if eat(p, Colon) {
             push(p, type_expr(src, p)?)
@@ -1770,12 +1774,21 @@ export fn stmt(src: str, p: mut Parser) -> int fails Stop {
     v = expr(src, p)?
     if target.kind == Tuple and op == -1 {
         if not unpackable(p, e) {
-            return error(p, target.start, target.end, "can't unpack into this", "the left side lists names, `_` or tuples of them: `(a, (b, _)) = …`")?
+            # Places among the names (ADR 0102): the tuple stays as written.
+            if assignable(p, e) {
+                push(p, v)
+                return upto(p, TupleAssign, start, end, 2, 0, 0, 0)
+            }
+            return error(p, target.start, target.end, "can't unpack into this", unpack_help())?
         }
         p.stack.pop()
         push(p, unpack(src, p, e))
         push(p, v)
         return upto(p, Destructure, start, end, 2, 0, 0, 0)
+    }
+    if target.kind == Tuple {
+        sym = src[p.toks[t].start..p.toks[t].end]
+        return error(p, p.toks[t].start, p.toks[t].end, "`{sym}` doesn't unpack tuples", "write each part out: `(a, b) = (a + x, b + y)`")?
     }
     push(p, v)
     if target.kind == Name and op == -1 {
@@ -1785,6 +1798,65 @@ export fn stmt(src: str, p: mut Parser) -> int fails Stop {
         return upto(p, Assign, start, end, 2, 0, 0, (op + 1).to(u64))
     }
     error(p, p.toks[t].start, p.toks[t].end, "can't assign to this", "the left side of `=` must be a variable, `xs[i]` or `p.field`")?
+}
+
+fn unpack_help() -> str = "the left side lists names, `_`, `xs[i]`, `m[k]`, `p.field` or tuples of them: `(a, (xs[i], _)) = …`"
+
+# `mut (a, b) = value`, after `mut` (ADR 0102): a `Destructure` whose
+# `value` is 1, every name declared mutable.
+fn mut_unpack(src: str, p: mut Parser, start: int, end: int) -> int fails Stop {
+    e = expr(src, p)?
+    target = p.nodes[e]
+    if kind(p) == Colon {
+        return error(p, target.start.min(cur_start(p)), target.end.max(cur_end(p)), "names unpacked from a tuple can't be given types", "write `mut (a, b) = …`: each name takes its type from the value")?
+    }
+    if target.kind != Tuple or not unpackable(p, e) {
+        place = first_place(p, e)
+        if place >= 0 {
+            at = p.nodes[place]
+            return error(p, at.start, at.end, "`mut` declares names; `{src[at.start..at.end]}` isn't one", "drop `mut` to assign to it")?
+        }
+        return error(p, target.start, target.end, "can't unpack into this", "`mut (…) = …` lists names, `_` or tuples of them: `mut (a, (b, _)) = …`")?
+    }
+    expect(src, p, Eq, "after the names")?
+    v = expr(src, p)?
+    push(p, unpack(src, p, e))
+    push(p, v)
+    upto(p, Destructure, start, end, 2, 0, 0, 1)
+}
+
+# Whether a tuple's leaves are all names, `_` or places (ADR 0102).
+fn assignable(p: Parser, id: int) -> bool {
+    n = p.nodes[id]
+    if n.kind == Name or n.kind == Index or n.kind == Field {
+        return true
+    }
+    if n.kind != Tuple {
+        return false
+    }
+    for i in 0..n.count {
+        if not assignable(p, p.kids[n.first + i]) {
+            return false
+        }
+    }
+    true
+}
+
+# The first `xs[i]` or `p.field` among a tuple's leaves, or -1.
+fn first_place(p: Parser, id: int) -> int {
+    n = p.nodes[id]
+    if n.kind == Index or n.kind == Field {
+        return id
+    }
+    if n.kind == Tuple {
+        for i in 0..n.count {
+            found = first_place(p, p.kids[n.first + i])
+            if found >= 0 {
+                return found
+            }
+        }
+    }
+    -1
 }
 
 # Whether the left of `(a, b) = value` lists only names and tuples.
@@ -2194,7 +2266,7 @@ fn hole_part(src: str, p: mut Parser, start: int, end: int) -> int fails Stop {
     p.pos = 0
     p.diags = []
     mut ok = true
-    e = expr(src, p) catch _ => -1
+    e = expr(src, p) catch -1
     if e < 0 {
         ok = false
     } else if kind(p) != Eof {
@@ -2320,18 +2392,18 @@ fn synchronize_top(src: str, p: mut Parser) {
 export fn file(src: str, p: mut Parser) -> int {
     mut n = 0
     # Test names so far, for duplicates.
-    mut tests: [str] = []
+    mut tests: {str: bool} = {}
     # Whether a `database NAME` came already.
     mut has_database = false
     # Predicate names so far, for duplicates.
-    mut predicates: [str] = []
+    mut predicates: {str: bool} = {}
     while true {
         skip_newlines(p)
         if kind(p) == Eof {
             break
         }
         height = p.stack.count()
-        d = declaration(src, p, tests, has_database, predicates) catch _ => -1
+        d = declaration(src, p, tests, has_database, predicates) catch -1
         if d == -2 {
             # A test or predicate whose name another has, or a second
             # `database`: reported, left out.
@@ -2352,7 +2424,7 @@ export fn file(src: str, p: mut Parser) -> int {
 
 # One declaration, -2 for a test, predicate or `database` left out as a
 # duplicate.
-fn declaration(src: str, p: mut Parser, tests: mut [str], has_database: mut bool, predicates: mut [str]) -> int fails Stop {
+fn declaration(src: str, p: mut Parser, tests: mut {str: bool}, has_database: mut bool, predicates: mut {str: bool}) -> int fails Stop {
     if is_word(src, p, "extern") and kind_at(p, 1) == Str {
         return extern_block(src, p)?
     }
@@ -2360,11 +2432,11 @@ fn declaration(src: str, p: mut Parser, tests: mut [str], has_database: mut bool
         t = test_decl(src, p)?
         name_node = p.nodes[p.kids[p.nodes[t].first]]
         name = plain_text(p, name_node.a)
-        if tests.contains(name) {
+        if name in tests {
             report(p, name_node.start, name_node.end, "there is already a test named \"{name}\" in this file", "give each test its own name")
             return -2
         }
-        tests.push(name)
+        tests[name] = true
         return t
     }
     if is_word(src, p, "database") and kind_at(p, 1) == Ident {
@@ -2380,11 +2452,11 @@ fn declaration(src: str, p: mut Parser, tests: mut [str], has_database: mut bool
         d = predicate_decl(src, p)?
         name_node = p.nodes[p.kids[p.nodes[d].first]]
         name = src[name_node.start..name_node.end]
-        if predicates.contains(name) {
+        if name in predicates {
             report(p, name_node.start, name_node.end, "there is already a predicate named `{name}` in this module", "give each predicate its own name")
             return -2
         }
-        predicates.push(name)
+        predicates[name] = true
         return d
     }
     if is_word(src, p, "import") {
@@ -2400,7 +2472,7 @@ fn declaration(src: str, p: mut Parser, tests: mut [str], has_database: mut bool
             d = predicate_decl(src, p)?
             name_node = p.nodes[p.kids[p.nodes[d].first]]
             report(p, start, name_node.end, "a predicate is used only in its own module", "remove `export`; a module that needs the condition declares its own predicate")
-            predicates.push(src[name_node.start..name_node.end])
+            predicates[src[name_node.start..name_node.end]] = true
             return d
         }
         if at_builtin_decl(src, p) {
@@ -3393,7 +3465,7 @@ fn ui_block_inner(src: str, p: mut Parser) -> int fails Stop {
         }
         depth = p.depth
         height = p.stack.count()
-        item = ui_item(src, p) catch _ => -1
+        item = ui_item(src, p) catch -1
         if item < 0 {
             p.depth = depth
             p.stack.truncate(height)
@@ -3463,7 +3535,7 @@ fn ui_item(src: str, p: mut Parser) -> int fails Stop {
         saved_diags = p.diags.count()
         depth = p.depth
         height = p.stack.count()
-        nd = ui_node(src, p) catch _ => -1
+        nd = ui_node(src, p) catch -1
         if nd >= 0 {
             after = kind(p)
             if after == Newline or after == RBrace or after == Eof {

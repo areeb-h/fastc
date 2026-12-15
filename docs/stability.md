@@ -86,6 +86,7 @@ requirements, none of which the entry has been audited against yet.
 | `array_truncate` | Experimental | Preview checklist (ADR 0075) |
 | `array_contains` | Experimental | Preview checklist (ADR 0090) |
 | `number_min_max` | Experimental | Preview checklist (ADR 0092) |
+| `tuple_assignment` | Experimental | Preview checklist (ADR 0102) |
 | `stderr_print` | Experimental | Preview checklist (ADR 0081) |
 | `raw_strings` | Experimental | Preview checklist (docs/design.md: `"""…"""`, no escapes or interpolation) |
 | `byte_literals` | Experimental | Preview checklist (ADR 0082) |

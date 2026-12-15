@@ -85,8 +85,8 @@ offsets.
 checker): Fastc ports of compiler components, checked against the Rust ones by `scripts/self-host-lexer.sh`,
 `scripts/self-host-parser.sh`, `scripts/self-host-diag.sh`,
 `scripts/self-host-fmt.sh`, `scripts/self-host-modules.sh`,
-`scripts/self-host-symbols.sh`, `scripts/self-host-loader.sh` and
-`scripts/self-host-decls.sh`.
+`scripts/self-host-symbols.sh`, `scripts/self-host-loader.sh`,
+`scripts/self-host-decls.sh` and `scripts/self-host-bodies.sh`.
 `crates/nir` holds native-backend research (ADR 0096 NB0): an int-and-bool
 IR with checked proof facts, lowered back to C and compared against the C
 backend by `cargo test -p fastc_nir`; nothing in the shipped compiler uses it.
