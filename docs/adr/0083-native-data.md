@@ -2,8 +2,8 @@
 
 - **Status:** Accepted in direction 2026-12-14 by the owner, after
   three reviews (*Revisions 1 to 3* at the end). *Revision 4* (the
-  engine seam, DB-E) is implemented in part; its three public-API
-  decisions wait on the owner. DB0 is done
+  engine seam, DB-E) is implemented, and the owner accepted its three
+  decisions on 2026-12-15: std.sql holds `Sql` and `SqlError`. DB0 is done
   (`docs/native-data/db0.md`). DB1 and DB2 are implemented, experimental, as the
   capability `sql_blocks`, DB3 as `sql_schemas`, DB4 as
   `sql_predicates`, DB5 as `sql_transactions` and DB6 as
@@ -1349,9 +1349,10 @@ prepares on an empty database (syntax checked, names unresolved), as
   then stays inside the SQLite engine.
 - **C8, the transaction handle**, follows C5.
 
-### Decisions for the owner (C5 to C7)
+### Decisions (C5 to C7), accepted by the owner on 2026-12-15
 
-These are public API, so they are recorded here and not implemented:
+The owner accepted each recommendation. 1 and 2 are implemented (see
+*std.sql* below); 3 is the slice order.
 
 1. **Where `Sql` and its values live (C5, C6).** (a) A neutral
    `std.sql` holds `Sql` and an engine-neutral value representation;
@@ -1377,4 +1378,29 @@ A paper check of the trait against SQL Server (no read-only
 transactions) and MySQL (DDL commits implicitly) found §8's `read`
 transactions and §12's transactional migrations would need per-engine
 exceptions there; neither engine is planned (the review defers both).
+
+### std.sql (decisions 1 and 2, implemented)
+
+- **The module.** `std/sql.fc` holds `Sql`, `Value`, `SqlError`,
+  `trusted`, `contains` and `retryable`, and the builtins a block is
+  lowered to (`sql_block`, `param_*`, `refused*`). std.sqlite imports
+  them and keeps what runs statements: `Db`, `open`, `exec`, `one`,
+  `maybe`, `all`, `rows`, `run`, `query`, `last_id`, `claim`,
+  `transaction`, `migrate` and `require_schema`. A program imports
+  `std.sql.{Sql, SqlError}` beside `std.sqlite.{Db, open}`; importing a
+  moved name from std.sqlite is refused with help naming std.sql.
+- **One library.** An engine's module reads inside std.sql's opaque
+  `Sql`: the std modules are one library for `sealed` and `opaque`
+  (ADR 0062), so a std type is never outside std. A program sees no
+  change: outside std, the rules are as before.
+- **One error.** `SqlError` gains `SerializationFailure(message)` and
+  `Deadlock(message)`, and `Other(code: int, message)` becomes
+  `Engine(code: str, message)`, the engine's own code as text (SQLite's
+  extended result code, PostgreSQL's SQLSTATE). `retryable` is true for
+  `Busy`, `SerializationFailure` and `Deadlock`. `CommitUnknown` comes
+  with PostgreSQL's transactions (ADR 0084 PG3), the first engine that
+  can give it.
+- **Tests.** Every SQL golden test, recipe and CLI test imports from
+  std.sql; `std_docs` lists std.sql's exports and checks std.sqlite no
+  longer has `Value`.
 

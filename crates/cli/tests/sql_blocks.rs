@@ -112,3 +112,36 @@ fn a_direct_block_allocates_twice_per_query() {
     let (few, many) = (allocations(&d, 10), allocations(&d, 1010));
     assert_eq!(many - few, 2 * 1000, "{few} allocations for 10 queries, {many} for 1010");
 }
+
+#[test]
+fn what_every_engine_shares_is_std_sqls() {
+    // ADR 0083 Revision 4: `Sql`, `SqlError` and the rest moved to std.sql.
+    let d = dir("moved");
+    let app = d.join("moved.fc");
+    std::fs::write(&app, "import std.sqlite.{Db, SqlError}\n\nfn main() {}\n").unwrap();
+    let out = fastc(&["check", app.to_str().unwrap()], &[], &d);
+    let e = text(&out.stderr);
+    assert!(!out.status.success());
+    assert!(e.contains("std.sqlite has no `SqlError`: it is std.sql's, shared by every database engine"), "{e}");
+    assert!(e.contains("import it from std.sql: `import std.sql.{SqlError}`"), "{e}");
+    // An engine's own code is text, in `Engine`.
+    std::fs::write(&app, r#"import std.sqlite.{open, run}
+import std.sql.{SqlError}
+
+fn main() {
+    db = open(":memory:") catch _ {
+        return
+    }
+    _n = db.run(sql { SELECT nope }) catch e => match e {
+        Engine(code, message) => {
+            print(code, message)
+            0
+        }
+        _ => 0
+    }
+}
+"#).unwrap();
+    let out = fastc(&["run", app.to_str().unwrap()], &[], &d);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "1 no such column: nope\n");
+}

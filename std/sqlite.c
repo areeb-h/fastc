@@ -289,7 +289,11 @@ static inline __attribute__((unused)) int fastc_database_index(const char *name)
         if (strcmp(fastc_databases[i].name, name) == 0) return i;
     return -1;
 }
-static inline __attribute__((unused)) const char *fastc_database_name(int i) { return fastc_databases[i].name; }
+/* A statement's database is any index the program was built with, so the
+ * name is read only within the table; "" outside it. */
+static inline __attribute__((unused)) const char *fastc_database_name(int i) {
+    return i >= 0 && i < fastc_database_total ? fastc_databases[i].name : "";
+}
 static inline __attribute__((unused)) int fastc_database_minimum(int i) { return fastc_databases[i].minimum; }
 static inline __attribute__((unused)) int fastc_database_exclusive(int i) { return fastc_databases[i].exclusive; }
 static inline __attribute__((unused)) int fastc_database_migrations(int i) { return fastc_databases[i].migrations; }

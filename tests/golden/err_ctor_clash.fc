@@ -1,7 +1,7 @@
 # Two imported sum types with a case of the same name: the error points at
 # the second import and suggests importing one as a module (B1.2).
 import std.net.{NetError}
-import std.sql.{SqlError}
+import std.fs.{FsError}
 
 fn main() {
     print(1)
