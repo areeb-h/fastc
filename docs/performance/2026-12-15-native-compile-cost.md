@@ -77,6 +77,23 @@ CSE and combine; everything else): 0.53 s, 0.76 s, 0.23 s, 3.24 s and
 The generated C contains no `restrict`, `__builtin_assume`,
 `__builtin_unreachable` or `__builtin_expect`.
 
+## Upper bound of source-level simplification
+
+`compiler/parse_bench.fc`'s C (1,628,422 bytes) compiled with the release
+flags against three copies of `runtime/include`: unchanged; with
+`fc_add`, `fc_sub` and `fc_idx` reduced to the bare operation; and also
+with `fc_str_retain`, `fc_str_release`, `fc_arr_retain` and
+`fc_arr_release` reduced to nothing. Linked against the cached release
+runtime objects. Unsound variants, for measurement only. Output on the
+353 KB input is identical across all three.
+
+GCC `-O3` object compile, three rounds: unchanged 5.93 / 6.36 / 6.68 s;
+no checks 6.36 / 6.77 / 7.44 s; no checks and no reference counts
+5.62 / 5.75 / 6.20 s. `.text`: 318,941, 300,645 and 277,109 bytes.
+Run time, best of 8 interleaved: unchanged 0.353 s, no checks 0.336 s.
+The variant without reference counts never frees, so its run time
+(0.568 s, best of 5) measures memory growth, not code quality.
+
 ## What this shows and doesn't
 
 - It shows that on this program the build time is GCC's optimizer, not

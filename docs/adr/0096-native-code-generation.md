@@ -1,7 +1,8 @@
 # ADR 0096: Native code generation without GCC, measured first (NB)
 
 - **Status:** Proposed 2026-12-15; revised the same day after an outside
-  review (section 4). Research direction only: nothing is implemented, no
+  review (section 4) and again after its second round (section 5).
+  Research direction only: nothing is implemented, no
   command or flag exists, and the C backend stays the only backend.
   Numbered 0096 because 0094 (std.fs paths) and 0095 (measured
   meta-optimization) were taken on another branch first.
@@ -46,8 +47,8 @@ optimization, and Cranelift, the fastest optimizing design the proposal
 cites, does deliberately less than GCC or LLVM at their top levels (not
 measured here). A 500 ms backend gives a development build. A release
 build competitive with `-O3` needs most of the work that takes GCC 8 s;
-section 4 measures how much of it Fastc's own facts could replace (about
-15%), and writing the rest in Fastc would make it Fastc's, not free. And a faster
+sections 4 and 5 measure how much of it Fastc's own facts could replace
+(on this program, about 10–15%), and writing the rest in Fastc would make it Fastc's, not free. And a faster
 development build is already within reach without a new backend: a
 build at `-O0` without sanitizers takes 1.71 s cold today, against
 9.28 s, and no such build mode exists. `--debug` is `-O0` with ASan
@@ -123,8 +124,11 @@ What follows from it:
 - **The review is right that the facts are not used today.** The
   generated C has no `restrict` and no assumptions; GCC rediscovers what
   it can. NB-D tests the claim on the C backend, before any native code.
-- **The facts cover the 15%, at most.** Alias and range analysis is the
-  part ownership and checked ranges could stand in for. Liveness,
+- **The facts directly stand in for about 15%.** Alias and range
+  analysis is the part ownership and checked ranges could replace. This
+  is a share of pass time, not a bound on what a specialized compiler
+  could save by giving GCC, or its own code generator, less to do;
+  section 5 measures that separately. Liveness,
   register allocation, instruction selection, scheduling and CFG
   cleanup are about the machine, not the language, and every backend
   pays for them. Ownership facts also make code *better* (fewer reloads,
@@ -149,6 +153,46 @@ Acceptance numbers for each stage (section 2) are reported as: build time
 cold and cached, run time on the gate's workloads, peak compiler memory,
 binary size, and differential results, each against the C backend at
 the same policy.
+
+### 5. Second review: simpler input, measured
+
+The review's second round accepted the revision and challenged the 15%:
+a pass category's share does not bound what a specialized compiler could
+save by producing simpler input (fewer instructions before register
+allocation, fewer control-flow transformations, ownership-aware
+lowering). It asked for experiments rather than assumptions either way,
+and for NB0 design research to proceed alongside NB-A to NB-D.
+
+Measured on `compiler/parse_bench.fc` (1.6 MB of C), an upper bound for
+the simplification Fastc's facts could do at the source level: the
+runtime header was patched so the program's checked add and subtract
+and its bounds checks compile to the bare operation, and in a second
+variant so reference counts compile to nothing. Both are unsound, for
+measurement only; the output on 353 KB of fragments stays identical.
+
+| Variant | GCC `-O3` time (3 runs) | `.text` | Run time (best of 8, interleaved) |
+|---|---|---:|---:|
+| As shipped | 5.93, 6.36, 6.68 s | 318,941 B | 0.353 s |
+| No overflow or bounds checks | 6.36, 6.77, 7.44 s | 300,645 B | 0.336 s (5% faster) |
+| No checks, no reference counting | 5.62, 5.75, 6.20 s | 277,109 B | not comparable: it never frees |
+
+- **Removing every check** (497 bounds checks, 497 checked adds and
+  subtracts) changes GCC's time by less than the noise, and the parser
+  runs 5% faster.
+- **Removing every reference count too** (about 1,000 retain and release
+  calls) cuts GCC's time by about 8–10%.
+- So on this program, simplifying the input as far as the language's
+  facts could possibly allow saves GCC about a tenth of its work, which
+  agrees with section 4. It does not measure a native backend's own
+  data structures (a flat IR, cache locality, cheaper algorithms), which
+  remain unmeasured, nor numeric loops, where alias facts matter for
+  vectorization and NB-D may pay more than 5%.
+
+**NB0 design research may proceed alongside NB-A to NB-D**: the IR's
+shape, its fact records and how it lowers to C, written down and checked
+against the C backend. It doesn't start native code (NB1), and it
+doesn't touch the self-hosting slices beyond the SH7 dependency noted
+below.
 
 ## Consequences
 
