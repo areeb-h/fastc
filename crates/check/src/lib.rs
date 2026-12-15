@@ -12,6 +12,8 @@
 
 pub mod analysis;
 pub mod profile;
+#[doc(hidden)]
+pub mod selfhost;
 pub mod route_pattern;
 pub mod route_table;
 pub mod effects;
@@ -99,11 +101,13 @@ pub fn validate_source(prog: &ast::Program, file: &SourceFile) -> Result<(), Vec
     check_source(prog, file, false).map(|_| ())
 }
 
-fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> Result<HProgram, Vec<Diagnostic>> {
-    let collecting = profile::phase("check.collect");
-    let files = [file];
+/// A checker for one file with every declaration collected: types,
+/// signatures, externs, predicates, std's marked declarations and
+/// defaults, before any body is checked. `check_source` and the
+/// self-hosting dump (`selfhost.rs`) both start here.
+fn collected<'a>(prog: &ast::Program, files: &'a [&'a SourceFile]) -> Checker<'a> {
     let mut c = Checker {
-        files: &files,
+        files,
         diagnostic_files: Vec::new(),
         current_module: 0,
         rows_for: false,
@@ -171,6 +175,13 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
     c.link_defaults(prog.fns.iter().enumerate().map(|(i, f)| (i, f, 0)),
         prog.types.iter().filter_map(|t| type_ids.get(&t.name).map(|&id| (id, t, 0))),
         |_, name| index.get(name).copied());
+    c
+}
+
+fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> Result<HProgram, Vec<Diagnostic>> {
+    let collecting = profile::phase("check.collect");
+    let files = [file];
+    let mut c = collected(prog, &files);
     // A function declared `-> T fails` fails with whatever its body passes up.
     // Checking a body can grow its set, which callers then pass up too, so
     // all bodies are checked again until no set grows; only the last

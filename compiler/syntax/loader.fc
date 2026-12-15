@@ -193,8 +193,13 @@ fn by_start(diags: [Diag]) -> [Diag] {
     out
 }
 
-# `parse_module`: the module, or its syntax errors as Rust reports them.
-export fn parse_source(path: str, source: str) -> LoadedModule fails Cause {
+# A parsed file: the tree, its root, and the syntax diagnostics in the
+# order Rust's `parse_module` reports them.
+export type Parsed(p: Parser, root: int, diagnostics: [Diag])
+
+# `parse_module`'s tree and diagnostics: the lexer's and the parser's (at
+# most 129), or, when there are none, the structural budget's.
+export fn parse_module(source: str) -> Parsed {
     lexed = lex(source)
     mut p = parser(lexed)
     root = file(source, p)
@@ -210,9 +215,17 @@ export fn parse_source(path: str, source: str) -> LoadedModule fails Cause {
             diags.push(Diag(start: s, end: e, message: "syntax tree structural budget exceeded", help: ""))
         }
     }
-    if diags.count() > 0 {
-        fail Syntax(path: path, source: source, diagnostics: by_start(diags))
+    Parsed(p: p, root: root, diagnostics: by_start(diags))
+}
+
+# `parse_module`: the module, or its syntax errors as Rust reports them.
+export fn parse_source(path: str, source: str) -> LoadedModule fails Cause {
+    parsed = parse_module(source)
+    if parsed.diagnostics.count() > 0 {
+        fail Syntax(path: path, source: source, diagnostics: parsed.diagnostics)
     }
+    p = parsed.p
+    root = parsed.root
     top = p.nodes[root]
     mut imports: [ImportDecl] = []
     mut first_view = -1

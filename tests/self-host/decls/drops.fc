@@ -1,0 +1,14 @@
+# Which types hold reference-counted parts, through types declared later.
+type A(b: B)
+type B(c: C)
+type C(name: str)
+type D(x: int, y: float)
+type E = One(a: A) | Two(n: int)
+type F(f: fn(int) -> int)
+type G(xs: [int]?)
+type H(m: (int, str))
+type I(p: Page[int])
+type J(p: Page[str])
+type Page[T](items: [T])
+type K[T](x: T)
+fn main() {}

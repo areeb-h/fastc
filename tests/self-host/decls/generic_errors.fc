@@ -1,0 +1,9 @@
+# A generic error type with different arguments: Rust orders them by
+# their arguments' debug text.
+type Bad[T](x: T)
+type Plain(y: int)
+fn a() -> int fails Bad[str] | Bad[int] | Plain { 1 }
+fn b() -> int fails Bad[[int]] | Bad[bool] | Bad[Plain] | Bad[float] { 1 }
+fn c[T]() -> int fails Bad[T] | Bad[i8] | Bad[(int, str)] { 1 }
+fn d() -> int fails Bad[{str: int}] | Bad[int?] | Bad[Bad[int]] { 1 }
+fn main() {}

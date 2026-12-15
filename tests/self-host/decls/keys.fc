@@ -1,0 +1,22 @@
+# Map keys in fields (checked once every type is declared) and in
+# signatures (checked at once).
+type K1(m: {float: int})
+type K2(m: {Point: int})
+type K3(m: {Bad: int})
+type K4(m: {Shape: int})
+type K5(m: {int?: int})
+type K6(m: {[int]: int})
+type K7(m: {{str: int}: int})
+type K8(m: {(int, float): int})
+type K9(m: {(int, str): bool})
+type K10[T](m: {T: int})
+type K11[T: Hash](m: {T: int})
+type K12(m: {Outer: int})
+type Point(x: int, y: int)
+type Bad(x: float)
+type Outer(p: Bad)
+type Shape = Circle(r: float) | Dot
+fn f(m: {float: int}, n: {Bad: str}, o: {Point: int}) {}
+fn g[T](m: {T: int}) {}
+fn h(m: {fn(int) -> int: int}) {}
+fn main() {}

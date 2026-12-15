@@ -1,0 +1,12 @@
+# Types holding themselves by value, and through arrays.
+type Loop(next: Loop)
+type Maybe(next: Maybe?)
+type Pairs(p: (int, Pairs))
+type Fine(children: [Fine])
+type Ping(p: Pong)
+type Pong(p: Ping)
+type Tree = Leaf | Node(left: Tree, right: Tree)
+type Ok2 = Nil | Cons(rest: [Ok2])
+type Gen[T](x: T)
+type Wrap(g: Gen[Wrap])
+fn main() {}

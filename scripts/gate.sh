@@ -249,7 +249,7 @@ stage hygiene "Repository hygiene" hygiene
 stage benchmarks "Strict benchmark builds" benchmarks
 stage growth_work "Collection allocation work / n vs 4n" env CC=gcc bash scripts/growth-work.sh
 stage resources "Resource counts / RI0, plain and optimized" python3 bench/resources.py --counts-only
-stage format "Fastc source formatting" cargo run --quiet -p fastc -- fmt --check tests/golden/*.fc tests/growth/*.fc tests/ownership/*.fc tests/fusion/*.fc tests/reuse/*.fc bench/*.fc bench/resources/*.fc compiler/*.fc compiler/syntax/*.fc
+stage format "Fastc source formatting" cargo run --quiet -p fastc -- fmt --check tests/golden/*.fc tests/growth/*.fc tests/ownership/*.fc tests/fusion/*.fc tests/reuse/*.fc bench/*.fc bench/resources/*.fc compiler/*.fc compiler/syntax/*.fc compiler/check/*.fc
 editor_checks() {
     node --check editors/vscode/extension.js
     node --check editors/vscode/diagnostics.js
@@ -266,6 +266,7 @@ stage self_host_fmt "Self-hosted formatter / same text as Rust" bash scripts/sel
 stage self_host_modules "Self-hosted module paths / same answers as Rust" bash scripts/self-host-modules.sh
 stage self_host_symbols "Self-hosted symbols / same resolution as Rust" bash scripts/self-host-symbols.sh
 stage self_host_loader "Self-hosted module loader / same graphs and errors as Rust" bash scripts/self-host-loader.sh
+stage self_host_decls "Self-hosted declarations / same types and signatures as Rust" bash scripts/self-host-decls.sh
 stage growth "Collection latency / n vs 4n" env CC=gcc FASTC=target/release/fastc bash scripts/growth.sh
 # Statistical: an inconclusive verdict on a noisy machine doesn't fail.
 if command -v oha >/dev/null 2>&1 && command -v taskset >/dev/null 2>&1; then
