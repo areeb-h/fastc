@@ -40,9 +40,12 @@
 //! and released like arrays. Slice 6 adds records whose fields all have
 //! NIR types ([`nir_ty`]): building one ([`Op::RecNew`]), reading
 //! ([`Op::Field`]) and setting ([`Op::SetField`]) fields, `xs[i].f = v`,
-//! record parameters, results and locals, and arrays of records. Anything
-//! else is refused with a reason, and that function stays on the C
-//! backend.
+//! record parameters, results and locals, and arrays of records. Slice 7
+//! adds functions that can fail with one record error type: `fail`
+//! ([`Term::Fail`]), calls to them, `?`, and `catch` with a value, a
+//! jump or a block, on those calls and on `s.to_int()` ([`Term::Split`],
+//! [`Op::TakeOk`], [`Op::TakeErr`]). Anything else is refused with a
+//! reason, and that function stays on the C backend.
 //!
 //! # Ownership
 //!
@@ -103,6 +106,13 @@ pub enum NTy {
     /// An array of that record; an element read from it is a new owned
     /// record.
     ArrRec(u32),
+    /// The result of calling `HProgram::fns[index]`, a function that can
+    /// fail: an owned ok value or error, taken out by [`Op::TakeOk`] or
+    /// [`Op::TakeErr`] after a [`Term::Split`] on it.
+    Res(u32),
+    /// What `s.to_int()` gives: an int or nothing; [`Op::TakeOk`] takes
+    /// the int after a [`Term::Split`].
+    OptI64,
 }
 
 impl NTy {
@@ -122,9 +132,9 @@ impl NTy {
         self.elem().is_some()
     }
 
-    /// An owned value: an array, a string or a record.
+    /// An owned value: an array, a string, a record or a call's result.
     pub fn is_ref(self) -> bool {
-        self.is_arr() || matches!(self, NTy::Str | NTy::Rec(_))
+        self.is_arr() || matches!(self, NTy::Str | NTy::Rec(_) | NTy::Res(_))
     }
 
     /// The array of a scalar type.
@@ -366,6 +376,15 @@ pub enum Op {
     /// Sets an owned record's field; a string, array or record value is
     /// moved in, and the one it replaces released.
     SetField(Reg, usize, Reg),
+    /// `s.to_int()`: an [`NTy::OptI64`].
+    ToInt(Reg),
+    /// The ok value of a result ([`NTy::Res`], moved out; no register
+    /// for a unit result) or the int of an [`NTy::OptI64`]. Only as the
+    /// first instruction of the ok successor of a [`Term::Split`] on it.
+    TakeOk(Reg),
+    /// The error of a result, moved out. Only as the first instruction of
+    /// the error successor of a [`Term::Split`] on it.
+    TakeErr(Reg),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -385,6 +404,14 @@ pub enum Term {
     /// The checker proves control can't get here (the end of a function
     /// with a result). Lowered to a trap, never to an assumption.
     Unreachable,
+    /// On a result or an int-or-nothing: to the first block if it holds
+    /// an ok value, to the second if an error or nothing.
+    Split(Reg, Block, Block),
+    /// Returns the owned error in the register (of the function's error
+    /// type). The flag says whether the error starts here (`fail`, which
+    /// starts the error-return trace at the line) or is passed on (`?`,
+    /// which adds the line to the trace), as in the C backend.
+    Fail(Reg, bool, u32),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -405,6 +432,8 @@ pub struct NFn {
     /// The C parameter names, as the C backend spells them.
     pub param_names: Vec<String>,
     pub ret: Option<NTy>,
+    /// The error type of a function that can fail: one record.
+    pub err: Option<NTy>,
     pub blocks: Vec<BlockData>,
 }
 
@@ -421,8 +450,8 @@ impl NFn {
     pub fn succs(&self, b: Block) -> Vec<Block> {
         match self.block(b).term {
             Term::Jump(t) => vec![t],
-            Term::Branch(_, t, f) => vec![t, f],
-            Term::Ret(_) | Term::Unreachable => vec![],
+            Term::Branch(_, t, f) | Term::Split(_, t, f) => vec![t, f],
+            Term::Ret(_) | Term::Unreachable | Term::Fail(..) => vec![],
         }
     }
 
@@ -476,6 +505,8 @@ impl fmt::Display for NFn {
             NTy::ArrStr => "[str]",
             NTy::Rec(_) => "rec",
             NTy::ArrRec(_) => "[rec]",
+            NTy::Res(_) => "result",
+            NTy::OptI64 => "i64?",
         };
         let params: Vec<String> = self.params.iter().map(|&p| format!("{p}: {}", ty(self.ty(p)))).collect();
         let ret = self.ret.map_or("unit", ty);

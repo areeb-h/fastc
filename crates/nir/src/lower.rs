@@ -1,7 +1,7 @@
 //! Checked HIR to NIR, for the subset the crate docs describe.
 
 use crate::*;
-use fastc_check::hir::{Arith, Builtin, Cmp, HBlock, HExpr, HExprKind, HFn, HPiece, HProgram, HStmt, HStmtKind, LocalId, Out, Step, Ty};
+use fastc_check::hir::{Arith, Builtin, Cmp, HBlock, HExpr, HExprKind, HFn, HHandler, HPiece, HProgram, HStmt, HStmtKind, LocalId, Out, Step, Ty};
 use std::collections::HashMap;
 
 /// Why a function stays on the C backend.
@@ -38,10 +38,22 @@ pub fn param_ty(prog: &HProgram, t: &Ty) -> Option<NTy> {
     ret_ty(prog, t)
 }
 
+/// The error type of a function: None if it can't fail, `Some(None)` if
+/// it fails in a way NIR lacks (more than one error type, or one that
+/// isn't a record NIR has).
+pub fn err_ty(prog: &HProgram, f: &HFn) -> Option<Option<NTy>> {
+    let errs = f.errs.as_ref()?;
+    Some(match errs.as_slice() {
+        [e] => nir_ty(prog, e).filter(|t| matches!(t, NTy::Rec(_))),
+        _ => None,
+    })
+}
+
 /// Whether calls to `f` can be made from NIR: parameters of NIR types,
-/// none `mut`, a result of a NIR type or unit, and no failure.
+/// none `mut`, a result of a NIR type or unit, and no failure or one
+/// record error type.
 pub fn callable(prog: &HProgram, f: &HFn) -> bool {
-    f.errs.is_none()
+    !matches!(err_ty(prog, f), Some(None))
         && (f.ret == Ty::Unit || ret_ty(prog, &f.ret).is_some())
         && f.params.iter().all(|&p| !f.locals[p].by_ref && param_ty(prog, &f.locals[p].ty).is_some())
 }
@@ -99,9 +111,12 @@ struct Lower<'a> {
 /// Lower `prog.fns[index]`, or say why it is outside the subset.
 pub fn lower(prog: &HProgram, index: usize) -> R<NFn> {
     let f = &prog.fns[index];
-    if f.errs.is_some() {
-        return no("the function can fail");
-    }
+    let err = match err_ty(prog, f) {
+        None => None,
+        Some(None) => return no("the function can fail in more than one way, or with a non-record"),
+        Some(Some(_)) if index == prog.main => return no("a `main` that can fail"),
+        Some(e) => e,
+    };
     let ret = match &f.ret {
         Ty::Unit => None,
         t => Some(ret_ty(prog, t).ok_or_else(|| Unsupported(format!("result type {t:?}")))?),
@@ -109,7 +124,7 @@ pub fn lower(prog: &HProgram, index: usize) -> R<NFn> {
     let mut l = Lower {
         prog,
         f,
-        out: NFn { hir: index, name: f.name.clone(), regs: vec![], params: vec![], param_names: vec![], ret, blocks: vec![] },
+        out: NFn { hir: index, name: f.name.clone(), regs: vec![], params: vec![], param_names: vec![], ret, err, blocks: vec![] },
         locals: HashMap::new(),
         cur: None,
         loops: vec![],
@@ -273,6 +288,8 @@ impl Lower<'_> {
             HExprKind::Builtin(Builtin::Text(op), args) => temp(self.text(*op, args, t)?),
             HExprKind::Index { .. } => temp(self.index(e, t)?),
             HExprKind::Field(base, k) => temp(self.field(base, *k, t)?),
+            HExprKind::Try(inner) => temp(self.try_value(inner, Some(t))?.expect("a value")),
+            HExprKind::Catch { value, bind, handler } => temp(self.catch_value(value, *bind, handler, t)?),
             HExprKind::Record { spread: None, fields } => {
                 // Values in source order, placed by field.
                 let mut slots = vec![None; fields.len()];
@@ -502,6 +519,17 @@ impl Lower<'_> {
                 HExprKind::Call(..) => {
                     self.call(e, None)?;
                 }
+                HExprKind::Try(inner) if e.ty == Ty::Unit => {
+                    self.try_value(inner, None)?;
+                }
+                // A value thrown away: an owned one is released.
+                HExprKind::Try(_) | HExprKind::Catch { .. } if self.is_ref(&e.ty) => {
+                    let v = self.arr_expr(e)?;
+                    self.done(v);
+                }
+                HExprKind::Try(_) | HExprKind::Catch { .. } => {
+                    self.expr(e)?;
+                }
                 HExprKind::Push(place, v) => {
                     if !place.path.is_empty() || !nir_ty(self.prog, &self.f.locals[place.local].ty).is_some_and(NTy::is_arr) {
                         return no("a push other than onto an array local");
@@ -568,6 +596,17 @@ impl Lower<'_> {
                 self.term(Term::Jump(t));
             }
             HStmtKind::Seq(stmts) => stmts.iter().try_for_each(|s| self.stmt(s))?,
+            HStmtKind::Raise(e) => {
+                // The error is made, everything else released, then it
+                // starts the trace here.
+                if ref_ty(self.prog, &e.ty).is_none() || ref_ty(self.prog, &e.ty) != self.out.err {
+                    return no("a `fail` of a type other than the function's one error");
+                }
+                let v = self.arr_expr(e)?;
+                let r = self.owned(v);
+                self.release_from(0, None);
+                self.term(Term::Fail(r, true, s.line as u32));
+            }
             other => return no(format!("statement {}", variant(&format!("{other:?}")))),
         }
         Ok(())
@@ -822,8 +861,120 @@ impl Lower<'_> {
             }
             HExprKind::Index { .. } => self.index(e, t)?,
             HExprKind::Field(base, k) => self.field(base, *k, t)?,
+            HExprKind::Try(inner) => self.try_value(inner, Some(t))?.expect("a value"),
+            HExprKind::Catch { value, bind, handler } => self.catch_value(value, *bind, handler, t)?,
             other => return no(format!("expression {}", variant(&format!("{other:?}")))),
         })
+    }
+}
+
+impl Lower<'_> {
+    /// A call to a function that can fail, or `s.to_int()`, evaluated:
+    /// the result register, its ok type (None for unit) and its error
+    /// type (None for `to_int`, which gives nothing instead).
+    fn outcome(&mut self, value: &HExpr) -> R<(Reg, Option<NTy>, Option<NTy>)> {
+        match &value.kind {
+            HExprKind::Builtin(Builtin::Text(TextOp::ToInt), args) => {
+                let [s] = args.as_slice() else { return no("to_int with several arguments") };
+                let sv = self.arr_expr(s)?;
+                let r = self.def(NTy::OptI64, Op::ToInt(sv.reg));
+                self.done(sv);
+                Ok((r, Some(NTy::I64), None))
+            }
+            HExprKind::Call(index, _) => {
+                let callee = &self.prog.fns[*index];
+                let Some(Some(et)) = err_ty(self.prog, callee) else { return no(format!("a `?` or `catch` on a call to `{}`", callee.name)) };
+                let ok = if callee.ret == Ty::Unit { None } else { ret_ty(self.prog, &callee.ret) };
+                let r = self.call(value, Some(NTy::Res(*index as u32)))?.expect("a result");
+                Ok((r, ok, Some(et)))
+            }
+            other => no(format!("a `?` or `catch` on {}", variant(&format!("{other:?}")))),
+        }
+    }
+
+    /// `x?` on a call that can fail: its ok value (None for unit), or its
+    /// error passed on after releasing everything, adding this line to
+    /// the trace.
+    fn try_value(&mut self, inner: &HExpr, want: Option<NTy>) -> R<Option<Reg>> {
+        let (x, ok, err) = self.outcome(inner)?;
+        let Some(err) = err else { return no("`?` on something that gives nothing") };
+        if Some(err) != self.out.err {
+            return no("`?` passing on an error the function doesn't fail with");
+        }
+        if ok != want {
+            return no("`?` with an unexpected ok type");
+        }
+        let (good, bad) = (self.new_block(), self.new_block());
+        self.term(Term::Split(x, good, bad));
+        self.start(bad);
+        let e = self.def(err, Op::TakeErr(x));
+        self.release_from(0, None);
+        self.term(Term::Fail(e, false, self.line));
+        self.start(good);
+        Ok(match ok {
+            Some(t) => Some(self.def(t, Op::TakeOk(x))),
+            None => {
+                self.emit(None, Op::TakeOk(x));
+                None
+            }
+        })
+    }
+
+    /// `x catch handler` with a value of type `t`: the ok value, or the
+    /// handler's (a value, a jump, or statements then a value), with the
+    /// error named by `bind` and released when the handler ends.
+    fn catch_value(&mut self, value: &HExpr, bind: Option<LocalId>, handler: &HHandler, t: NTy) -> R<Reg> {
+        let (x, ok, err) = self.outcome(value)?;
+        if ok != Some(t) {
+            return no("`catch` with an unexpected ok type");
+        }
+        let r = self.reg(t);
+        let (good, bad, join) = (self.new_block(), self.new_block(), self.new_block());
+        self.term(Term::Split(x, good, bad));
+        self.start(bad);
+        let e = err.map(|et| self.def(et, Op::TakeErr(x)));
+        if let (Some(id), Some(e)) = (bind, e) {
+            self.locals.insert(id, e);
+        }
+        self.scopes.push(e.into_iter().collect());
+        match handler {
+            HHandler::Value(h) => {
+                let v = self.elem(h)?;
+                self.emit(Some(r), if t.is_ref() { Op::Move(v) } else { Op::Copy(v) });
+            }
+            HHandler::Jump(s) => self.stmt(s)?,
+            HHandler::Block(b, v) => {
+                self.scopes.push(vec![]);
+                b.stmts.iter().try_for_each(|s| self.stmt(s))?;
+                match v {
+                    Some(h) => {
+                        let v = self.elem(h)?;
+                        self.emit(Some(r), if t.is_ref() { Op::Move(v) } else { Op::Copy(v) });
+                    }
+                    None if self.cur.is_some() => return no("a `catch` block that gives no value"),
+                    None => {}
+                }
+                let scope = self.scopes.pop().expect("pushed above");
+                if self.cur.is_some() {
+                    for s in scope.into_iter().rev() {
+                        self.emit(None, Op::Release(s));
+                    }
+                }
+            }
+        }
+        let scope = self.scopes.pop().expect("pushed above");
+        if self.cur.is_some() {
+            for s in scope.into_iter().rev() {
+                self.emit(None, Op::Release(s));
+            }
+        }
+        self.term(Term::Jump(join));
+        self.start(good);
+        let v = self.def(t, Op::TakeOk(x));
+        self.emit(Some(r), if t.is_ref() { Op::Move(v) } else { Op::Copy(v) });
+        self.term(Term::Jump(join));
+        self.start(join);
+        Ok(r)
     }
 }
 

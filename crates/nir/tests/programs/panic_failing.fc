@@ -1,0 +1,16 @@
+# A panic inside a function that can fail, after an error was caught.
+
+type Oops(n: int)
+
+fn risky(n: int) -> int fails Oops {
+    if n < 0 {
+        fail Oops(n: n)
+    }
+    return 100 // n
+}
+
+fn main() {
+    print(risky(-1) catch e => e.n)
+    print(risky(4) catch 0)
+    print(risky(0) catch 0)
+}

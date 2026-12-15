@@ -28,7 +28,26 @@ fn c_ty(prog: &HProgram, t: NTy) -> String {
         NTy::ArrI64 | NTy::ArrF64 | NTy::ArrBool | NTy::ArrStr | NTy::ArrRec(_) => "FcArr *".into(),
         NTy::Str => "FcStr *".into(),
         NTy::Rec(id) => format!("{}_t", rec_c(prog, id)),
+        NTy::Res(index) => res_c(prog, index as usize),
+        NTy::OptI64 => "struct nir_opt_i64".into(),
     }
+}
+
+/// The C type of what `prog.fns[index]` (which can fail) returns: the C
+/// backend names it after the order it meets result types in, so it is
+/// written as the type of a call (never evaluated) to the function,
+/// declared earlier in the C backend's output.
+fn res_c(prog: &HProgram, index: usize) -> String {
+    let f = &prog.fns[index];
+    let zeros: Vec<String> = f
+        .params
+        .iter()
+        .map(|&p| match crate::lower::param_ty(prog, &f.locals[p].ty).expect("callable") {
+            t @ NTy::Rec(_) => format!("({}){{0}}", c_ty(prog, t)),
+            _ => "0".to_owned(),
+        })
+        .collect();
+    format!("__typeof__({}({}))", c_name(f), zeros.join(", "))
 }
 
 /// A record's C stem: `P` for `P_t`, `P_ret`, `P_rel` and `P_ty`.
@@ -127,15 +146,22 @@ fn c_float(v: f64) -> String {
 /// backend gives it.
 pub fn to_c(f: &NFn, prog: &HProgram) -> String {
     let hf = &prog.fns[f.hir];
-    let ret = f.ret.map_or("void".to_owned(), |t| c_ty(prog, t));
+    let res = f.err.map(|_| res_c(prog, f.hir));
+    let ret = match &res {
+        Some(r) => r.clone(),
+        None => f.ret.map_or("void".to_owned(), |t| c_ty(prog, t)),
+    };
     let params: Vec<String> = f.params.iter().zip(&f.param_names).map(|(&p, n)| format!("{} {n}", c_ty(prog, f.ty(p)))).collect();
     let params = if params.is_empty() { "void".to_owned() } else { params.join(", ") };
     let mut s = String::new();
     let _ = writeln!(s, "{ret} {}({params}) {{", c_name(hf));
+    if f.regs.contains(&NTy::OptI64) {
+        s.push_str("    struct nir_opt_i64 { bool some; int64_t v; };\n");
+    }
     // Every register starts at zero: the verifier proves each is assigned
     // before it is read, and this keeps a lowering bug from reading garbage.
     for (i, &t) in f.regs.iter().enumerate() {
-        let zero = if matches!(t, NTy::Rec(_)) { "{0}" } else { "0" };
+        let zero = if matches!(t, NTy::Rec(_) | NTy::Res(_) | NTy::OptI64) { "{0}" } else { "0" };
         let _ = writeln!(s, "    {} r{i} = {zero};", c_ty(prog, t));
     }
     for (&p, n) in f.params.iter().zip(&f.param_names) {
@@ -153,9 +179,22 @@ pub fn to_c(f: &NFn, prog: &HProgram) -> String {
         let t = match &b.term {
             Term::Jump(t) => format!("goto {t};"),
             Term::Branch(c, t, e) => format!("if ({c}) goto {t}; else goto {e};"),
-            Term::Ret(Some(r)) => format!("return {r};"),
-            Term::Ret(None) => "return;".to_owned(),
+            Term::Ret(Some(r)) => match &res {
+                Some(rt) => format!("return ({rt}){{ .tag = 0u, .u.ok = {r} }};"),
+                None => format!("return {r};"),
+            },
+            Term::Ret(None) => match &res {
+                Some(rt) => format!("return ({rt}){{ .tag = 0u }};"),
+                None => "return;".to_owned(),
+            },
             Term::Unreachable => "__builtin_trap();".to_owned(),
+            Term::Split(x, t, e) if f.ty(*x) == NTy::OptI64 => format!("if ({x}.some) goto {t}; else goto {e};"),
+            Term::Split(x, t, e) => format!("if ({x}.tag == 0u) goto {t}; else goto {e};"),
+            Term::Fail(r, start, line) => format!(
+                "fc_trace_{}(__FILE__, {line}); return ({}){{ .tag = 1u, .u.err = {r} }};",
+                if *start { "start" } else { "push" },
+                res.as_deref().expect("verified: the function can fail")
+            ),
         };
         let _ = writeln!(s, "    {t}");
     }
@@ -289,6 +328,11 @@ fn op(f: &NFn, inst: &Inst, prog: &HProgram) -> String {
         Op::ArrShare(a) => retain(prog, f.ty(*a), &a.to_string()),
         Op::Move(a) => a.to_string(),
         Op::Release(a) => release(prog, f.ty(*a), &a.to_string()),
+        Op::ToInt(a) => format!("({{ struct nir_opt_i64 o = {{0}}; o.some = fc_str_to_int({a}, &o.v); o; }})"),
+        Op::TakeOk(x) if inst.dst.is_none() => format!("(void){x}"),
+        Op::TakeOk(x) if f.ty(*x) == NTy::OptI64 => format!("{x}.v"),
+        Op::TakeOk(x) => format!("{x}.u.ok"),
+        Op::TakeErr(x) => format!("{x}.u.err"),
         Op::RecNew(vals) => {
             let NTy::Rec(id) = f.ty(inst.dst.expect("RecNew has a result")) else { unreachable!("verified") };
             let inits: Vec<String> = vals.iter().enumerate().map(|(k, v)| format!(".{} = {v}", field_c(prog, id, k))).collect();

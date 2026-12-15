@@ -791,3 +791,78 @@ fn the_verifier_refuses_record_errors() {
     g.blocks[b].insts.insert(i + 1, inst(c, Op::Cmp(fastc_nir::CmpOp::Eq, r, r)));
     refuse(g, "records compared", "comparing");
 }
+
+/// Failure is checked like the rest: a result's value is taken only on
+/// the edge that tested it, an error is released or passed on exactly
+/// once, a failing call's result is always split, and nothing owned is
+/// left behind when a function fails.
+#[test]
+fn the_verifier_refuses_failure_errors() {
+    let (_, source) = programs().into_iter().find(|(n, _)| n == "failures").unwrap();
+    let prog = front(&source, "failures.fc");
+    let lowered = |name: &str| {
+        let index = prog.fns.iter().position(|f| f.name == name).unwrap();
+        let f = lower(&prog, index).unwrap();
+        verify(&f, &prog).unwrap();
+        f
+    };
+    let refuse = |g: NFn, what: &str, says: &str| {
+        let e = verify(&g, &prog).expect_err(what);
+        assert!(e.0.contains(says), "{what}: {}", e.0);
+    };
+    let f = lowered("sum_all");
+
+    // The ok value taken after another instruction.
+    let (b, i) = find(&f, |op| matches!(op, Op::TakeOk(_)))[0];
+    assert_eq!(i, 0);
+    let mut g = f.clone();
+    let n = fresh(&mut g, fastc_nir::NTy::I64);
+    g.blocks[b].insts.insert(0, inst(n, Op::Const(0)));
+    refuse(g, "a take after another instruction", "takes from");
+
+    // The error taken on the ok edge.
+    let mut g = f.clone();
+    let Op::TakeOk(x) = g.blocks[b].insts[0].op else { unreachable!() };
+    let err = g.err.unwrap();
+    let e = fresh(&mut g, err);
+    g.blocks[b].insts[0] = inst(e, Op::TakeErr(x));
+    refuse(g, "an error taken on the ok edge", "takes from");
+
+    // Failing while the array the loop keeps is still held.
+    let mut g = f.clone();
+    let (fb, _) = (0..g.blocks.len()).map(|b| (b, 0)).find(|&(b, _)| matches!(g.blocks[b].term, fastc_nir::Term::Fail(..))).unwrap();
+    let r = g.blocks[fb].insts.iter().rposition(|i| matches!(i.op, Op::Release(_))).expect("a release before failing");
+    g.blocks[fb].insts.remove(r);
+    refuse(g, "an array leaked by `?`", "leak");
+
+    // Failing with something other than the error type.
+    let mut g = f.clone();
+    let n = fresh(&mut g, fastc_nir::NTy::I64);
+    g.blocks[fb].insts.push(inst(n, Op::Const(1)));
+    if let fastc_nir::Term::Fail(r, ..) = &mut g.blocks[fb].term {
+        *r = n;
+    }
+    refuse(g, "failing with an int", "fails with");
+
+    // A failing call's result kept in an int.
+    let mut g = f.clone();
+    let (cb, ci) = find(&g, |op| matches!(op, Op::Call(..)))[0];
+    let n = fresh(&mut g, fastc_nir::NTy::I64);
+    g.blocks[cb].insts[ci].dst = Some(n);
+    refuse(g, "a result not split", "isn't kept for a split");
+
+    // A result released instead of split.
+    let mut g = f.clone();
+    let x = g.blocks[cb].insts[ci].dst.unwrap();
+    g.blocks[cb].insts.insert(ci + 1, fastc_nir::Inst { dst: None, op: Op::Release(x), line: 0 });
+    refuse(g, "a result released", "expected an array");
+
+    // A caught error never released.
+    let f = lowered("first_bad");
+    let (b, _) = find(&f, |op| matches!(op, Op::TakeErr(_)))[0];
+    let Some(e) = f.blocks[b].insts[0].dst else { unreachable!() };
+    let mut g = f.clone();
+    let (rb, ri) = find(&g, |op| *op == Op::Release(e))[0];
+    g.blocks[rb].insts.remove(ri);
+    refuse(g, "a caught error leaked", "leak");
+}

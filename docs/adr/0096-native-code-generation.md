@@ -9,7 +9,8 @@
   parameters and a bounds proof, section 7) and slice 3 (owned `[int]`
   values with verified releases, section 10) and slice 4 (floats and
   arrays of floats and bools, section 11) and slice 5 (strings, section
-  12) and slice 6 (records, section 13) implemented the same way.
+  12) and slice 6 (records, section 13) and slice 7 (functions that can
+  fail, section 14) implemented the same way.
   NB-A implemented as `--fast` in
   [ADR 0103](0103-fast-builds.md) (experimental, `-O0`). NB-B
   implemented in [ADR 0104](0104-parallel-release-builds.md) as GCC's
@@ -562,6 +563,55 @@ type parameters refuse 4. Failure and maps are the next slices that
 would reach real code. (Counted before main's `std.process.env` change
 the same day; after it one more program imports a module, which the count
 skips: 39 of 128 functions in 73 programs.)
+
+### 14. NB0 slice 7: functions that can fail
+
+Section 13 left failure as the next refusal. Every function in the
+repository that can fail fails with records, all but two with one, so
+the seventh slice covers functions with one record error type, and
+their callers:
+
+- **`fail E(…)`** is a terminator, `Term::Fail`, taking the owned error
+  after everything else is released; it starts the error-return trace
+  at its line (`fc_trace_start`), as the C backend does.
+- **A call to a function that can fail** gives a result register
+  (`NTy::Res`, the callee's index), and **`s.to_int()`** an
+  int-or-nothing (`NTy::OptI64`). `Term::Split` branches on either;
+  `Op::TakeOk` and `Op::TakeErr` move the ok value or the error out. The
+  verifier allows a take only as the first instruction of a block whose
+  one predecessor splits on the same register, on the matching edge, so
+  the tag was tested on the way in and nothing ran since; a result must
+  be split (a failing call kept in anything else is refused), and the
+  ownership pass makes both edges take from it.
+- **`x?`** passes the error on: everything is released, the line is
+  added to the trace (`fc_trace_push`) and the function fails with it.
+  The error sets must be the same one type.
+- **`x catch handler`** with a value, a jump (`return`, `break`,
+  `continue`, `fail`) or statements then a value, the error named and
+  released when the handler ends, and a caught value thrown away
+  (`_ = f() catch continue`).
+- **The C types**: the C backend names result types after the order it
+  meets them in (`res0_t`), so NIR writes a result's type as the type of
+  a call to the callee, never evaluated
+  (`__typeof__(parse_fn(0, 0))`), and its own result type the same way.
+
+Not covered: two or more error types (`step` and `score` in
+`bench/errors.fc`), `?` on an optional, failing `main`, and tuple
+results. Results (GCC 13.3.0 and Clang 18.1.3): 32 programs (two new:
+`failures` and `panic_failing`), all lowered functions behaving as the C
+backend alone, in release and debug builds; in `failures.fc` all 8
+functions. The test refuses a take after another instruction, an error
+taken on the ok edge, an array left held when `?` fails, failing with an
+int, a failing call's result kept in an int, a result released instead
+of split and a caught error never released. The repository's 5 programs
+with failing functions that need no input were built both ways once (by
+hand): the same output in release and debug builds, with 8 functions
+lowered; `bench/errors.fc`, its `parse` and `limited` in NIR, ran in
+about 100 ms both ways (informal, no difference beyond noise). Reach:
+**47 of 128**, up from 39. The refusals left are led by maps (10),
+`map`/`filter`/`reduce` (10), builtins not yet lowered (12), `print` of
+several values (7), arrays of types NIR lacks (6), sum type parameters
+(4) and tuples (3).
 
 ## Consequences
 
