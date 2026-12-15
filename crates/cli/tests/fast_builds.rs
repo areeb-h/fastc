@@ -1,4 +1,4 @@
-//! ADR 0102 (NB-A, experimental): `--fast` builds quickest. The program
+//! ADR 0103 (NB-A, experimental): `--fast` builds quickest. The program
 //! behaves exactly as its release build does, panics and exit status
 //! included; it carries no sanitizer; it links the release runtime
 //! objects; and `--fast` with `--debug` is refused.

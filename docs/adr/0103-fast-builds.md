@@ -1,9 +1,9 @@
-# ADR 0102: Fast development builds (`--fast`, NB-A)
+# ADR 0103: Fast development builds (`--fast`, NB-A)
 
 - **Status:** Accepted 2026-12-15, experimental. Implemented: `fastc run
   --fast` and `fastc build --fast`. This is NB-A of
-  [ADR 0096](0096-native-code-generation.md). Numbered 0102 because 0099
-  is reserved for command-line options and 0101 is property tests.
+  [ADR 0096](0096-native-code-generation.md). Numbered 0103 because 0099
+  is command-line options, 0101 property tests and 0102 tuple assignment.
 - **Builds on:** [ADR 0096](0096-native-code-generation.md) (NB-A, and the
   measurements in
   [2026-12-15-native-compile-cost.md](../performance/2026-12-15-native-compile-cost.md)),

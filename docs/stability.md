@@ -27,8 +27,8 @@ requirements, none of which the entry has been audited against yet.
 |---|---|---|
 | `check` | Preview | Stable: a release, a second target |
 | `fmt` | Preview | Stable: a release, a second target |
-| `run` | Preview | Stable: a release, a second target; `--fast` is experimental (ADR 0102) |
-| `build` | Preview | Stable: a release, a second target; `--log` is experimental (ADR 0063), `--fast` is experimental (ADR 0102) |
+| `run` | Preview | Stable: a release, a second target; `--fast` is experimental (ADR 0103) |
+| `build` | Preview | Stable: a release, a second target; `--log` is experimental (ADR 0063), `--fast` is experimental (ADR 0103) |
 | `agent` | Preview | Stable: a release |
 | `doctor` | Preview | Stable: a release, a second target |
 | `examples` | Preview | Stable: a release |
