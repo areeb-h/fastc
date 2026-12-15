@@ -25,7 +25,7 @@ for page in index.html versions.html site.css site.js; do
  test -s "public/$page"
 done
 grep -q 'href="site.css"' public/index.html
-grep -q 'id="v0-2-4"' public/versions.html
+grep -q 'id="v0-2-5"' public/versions.html
 # Machine-readable entry points for AI agents and crawlers. The
 # release-pinned files come from website/agent-resources.sh.
 cp "$root/llms.txt" public/llms.txt
@@ -34,7 +34,7 @@ python3 -m json.tool public/capabilities.json >/dev/null
 for resource in llms.txt agent-guide.md capabilities.json llms-full.txt robots.txt sitemap.xml; do
  test -s "public/$resource"
 done
-grep -q 'v0.2.4' public/agent-guide.md
+grep -q 'v0.2.5' public/agent-guide.md
 # Every local resource llms.txt names must be published.
 for resource in $(grep -oE 'fastc-native-lab\.vercel\.app/[A-Za-z0-9._-]+\.(txt|md|json)' public/llms.txt | sed 's#.*/##' | sort -u); do
  test -s "public/$resource"

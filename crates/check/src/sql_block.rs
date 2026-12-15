@@ -8,7 +8,7 @@
 use crate::builtins::Known;
 use crate::hir::*;
 use crate::*;
-use fastc_data::engine::Described;
+use fastc_data::engine::{Described, Engine};
 use fastc_data::ir::{self as data_ir, Level};
 use fastc_data::levels::{self, ColumnFacts};
 use fastc_data::project::Database;
@@ -94,7 +94,7 @@ impl Checker<'_> {
                 }
             },
         };
-        let engine = fastc_data::engine("sqlite").expect("the SQLite engine");
+        let engine = databases.engine_of(db.map(|d| d.name.as_str()));
         let pieces: Vec<Piece> = parts.iter().map(|p| match p {
             SqlPart::Text(t, s) => Piece::Text(t, s.start as usize),
             SqlPart::Value(_) | SqlPart::Splice { .. } => Piece::Value,
@@ -160,7 +160,8 @@ impl Checker<'_> {
         if let Some(d) = self.data_type(&ty) {
             b.values.push((d, e.span, name.clone()));
         }
-        match self.bound(cx, at, &name, value_ty, e.span) {
+        let engine = fastc_data::project::get().engine_of(b.database.as_deref());
+        match self.bound(cx, engine, at, (&name, e.span), value_ty) {
             Some((param, refusal)) => {
                 b.params.push(param);
                 b.refusals.extend(refusal);
@@ -175,9 +176,10 @@ impl Checker<'_> {
 
     /// The `Value` a `$` value of type `at.ty` is bound as, and the check
     /// for a value the engine can't hold (a `u64` above 2^63-1, NaN), by
-    /// SQLite's table (ADR 0083 section 6); none, reported, for a type it
-    /// doesn't bind.
-    fn bound(&mut self, cx: &mut FnCx, at: HExpr, name: &str, value_ty: &Ty, span: Span) -> Option<(HExpr, Option<HExpr>)> {
+    /// the engine's table (ADR 0083 section 6); none, reported, for a type
+    /// it doesn't bind.
+    fn bound(&mut self, cx: &mut FnCx, engine: &'static dyn Engine, at: HExpr, (name, span): (&str, Span), value_ty: &Ty)
+        -> Option<(HExpr, Option<HExpr>)> {
         let call = |c: &Self, k: Known, args: Vec<HExpr>, ty: &Ty| c.known_call(k, args, ty.clone());
         let label = HExpr { kind: HExprKind::Str(name.to_string()), ty: Ty::Str };
         Some(match at.ty.clone() {
@@ -197,13 +199,13 @@ impl Checker<'_> {
             Ty::Bool => (call(self, Known::ParamBool, vec![at], value_ty), None),
             Ty::Str => (call(self, Known::ParamText, vec![at], value_ty), None),
             Ty::Array(x) if *x == Ty::Fixed(Fixed::Byte) => (call(self, Known::ParamBlob, vec![at], value_ty), None),
-            Ty::Opt(inner) if !matches!(*inner, Ty::Opt(_)) && self.data_type(&inner).is_some_and(|d| self.binds(&d)) => {
+            Ty::Opt(inner) if !matches!(*inner, Ty::Opt(_)) && self.data_type(&inner).is_some_and(|d| engine.bind(&d).is_ok()) => {
                 // `none` is NULL; a present value is bound as its type is.
                 let x = self.declare(cx, "_sql_present", span, (*inner).clone(), LocalKind::Var, false);
                 cx.locals[x].used = true;
                 cx.scopes.last_mut().expect("a scope").retain(|&id| id != x);
                 let present = HExpr { kind: HExprKind::Local(x), ty: (*inner).clone() };
-                let (param, check) = self.bound(cx, present, name, value_ty, span)?;
+                let (param, check) = self.bound(cx, engine, present, (name, span), value_ty)?;
                 let null = call(self, Known::ParamNull, vec![], value_ty);
                 let opt = |none: HExpr, some: HExpr, ty: Ty| HExpr {
                     kind: HExprKind::Match { scrut: Box::new(at.clone()), arms: vec![
@@ -217,9 +219,9 @@ impl Checker<'_> {
             }
             other => {
                 let message = match self.data_type(&other) {
-                    Some(d) => match fastc_data::engine("sqlite").expect("SQLite").bind(&d) {
+                    Some(d) => match engine.bind(&d) {
                         Err(r) => (format!("`{name}` is {}: {}", other.name(), r.message), r.help),
-                        Ok(_) => (format!("`{name}` is {}, which SQLite doesn't bind", other.name()), String::new()),
+                        Ok(_) => (format!("`{name}` is {}, which {} doesn't bind", other.name(), engine.title()), String::new()),
                     },
                     None => (format!("`{name}` is {}, which a `sql` block doesn't bind", other.name()),
                         "bind a field, or `$(json.encode(x))` for a value stored as JSON text".into()),
@@ -228,11 +230,6 @@ impl Checker<'_> {
                 return None;
             }
         })
-    }
-
-    /// Whether SQLite binds `d` as one value.
-    fn binds(&self, d: &DataType) -> bool {
-        fastc_data::engine("sqlite").expect("SQLite").bind(d).is_ok()
     }
 
     /// `t` as the engines see it, for their binding tables.
@@ -270,9 +267,10 @@ impl Checker<'_> {
             self.err(span, "this statement changes the database, inside a `read` transaction block",
                 "write it in a `transaction` block, or outside this one (transaction.read_only)");
         }
-        let mut facts = None;
+        let (mut facts, mut writes) = (None, None);
         let checked = match db.describe(text) {
             Described::Ok(desc) => {
+                writes = Some(!desc.read_only);
                 for (slot, table, column) in &shape.pairings {
                     let (Some(t), Some((value, at, name))) = (table, values.get(*slot as usize - 1)) else { continue };
                     if let Some((declared, _, strict)) = db.column(t, column) {
@@ -286,8 +284,12 @@ impl Checker<'_> {
                 if db.schema.is_some() { "described against the schema its migrations make".to_string() } else { "parsed: no schema".to_string() }
             }
             Described::SyntaxError { message, .. } => {
-                self.err(span, format!("SQLite refuses this statement: {message}"),
-                    format!("fix the SQL; the compiler checks it with SQLite {} (sql.syntax)", fastc_data::sqlite_schema::version().0));
+                let with = match db.engine.library_version() {
+                    Some(v) => format!("{} {v}", db.engine.title()),
+                    None => db.engine.title().to_string(),
+                };
+                self.err(span, format!("{} refuses this statement: {message}", db.engine.title()),
+                    format!("fix the SQL; the compiler checks it with {with} (sql.syntax)"));
                 "refused".to_string()
             }
             Described::Unresolved { name, message } if db.schema.is_some() => {
@@ -310,11 +312,11 @@ impl Checker<'_> {
         if known {
             return;
         }
-        let used = shape::sqlite_features(&toks);
+        let used = db.engine.features(text);
         if let Some(floor) = db.floor {
             for (feature, version) in used.iter().filter(|(_, v)| *v > floor) {
-                self.err(span, format!("this statement uses {feature}, which needs SQLite {}, but fastc.toml's sqlite_minimum for `{}` is {}",
-                    shape::version_text(*version), db.name, shape::version_text(floor)),
+                self.err(span, format!("this statement uses {feature}, which needs {} {}, but fastc.toml's sqlite_minimum for `{}` is {}",
+                    db.engine.title(), shape::version_text(*version), db.name, shape::version_text(floor)),
                     "raise sqlite_minimum, or write the statement without it (sql.engine_version)");
             }
         }
@@ -325,7 +327,14 @@ impl Checker<'_> {
             let (level, not_null) = (unknown_or(&c.class), match &c.not_null { Ok(()) => Level::Proven, Err(r) => Level::Unknown { reason: r.clone() } });
             data_ir::ResultColumn { name: c.name.clone(), field: None, target: None, level, not_null }
         }).collect()).unwrap_or_default();
-        let read_only = matches!(shape.kind, Some(shape::Kind::Select));
+        // What the engine says the statement does, else what its words say.
+        let effect = match writes {
+            Some(false) => data_ir::Effect::Read,
+            Some(true) => data_ir::Effect::Write,
+            None if matches!(shape.kind, Some(shape::Kind::Select)) => data_ir::Effect::Read,
+            None if matches!(shape.kind, Some(shape::Kind::Insert | shape::Kind::Update | shape::Kind::Delete)) => data_ir::Effect::Write,
+            None => data_ir::Effect::Unknown,
+        };
         let statement = fastc_data::Statement {
             database: db.name.clone(),
             engine: db.engine.kind(),
@@ -341,7 +350,7 @@ impl Checker<'_> {
             }).collect(),
             result,
             cardinality: None,
-            effect: if read_only { data_ir::Effect::Read } else { data_ir::Effect::Unknown },
+            effect,
             transaction,
             ownership: data_ir::Ownership::Value,
             contract: Default::default(),
@@ -575,6 +584,7 @@ pub(crate) fn database_facts(statements: &[fastc_data::Statement]) -> Vec<data_i
         }
         data_ir::DatabaseFacts {
             name: db.name.clone(),
+            engine: db.engine.kind(),
             minimum,
             minimum_reason: reason,
             exclusive: db.exclusive,

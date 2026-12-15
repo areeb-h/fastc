@@ -8,6 +8,10 @@ references are to `main` at `81fe792`. The working tree also had
 uncommitted DB6 work in `crates/data` when this was written (section 2.3);
 that work is noted but isn't part of `81fe792`.
 
+Since then (2026-12-15): DB6 is on `main`, and ADR 0083 *Revision 4*
+implements C1, C2, C4, C9, C14–C16, C19 and C20, defers C3 to PG1, and
+records C5–C7 for the owner. Line references below are historical.
+
 The two proposals were pasted by the owner, written by an outside
 assistant:
 

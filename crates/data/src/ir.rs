@@ -124,6 +124,7 @@ pub struct Statement {
 #[derive(Clone, Debug, Default)]
 pub struct DatabaseFacts {
     pub name: String,
+    pub engine: crate::engine::EngineKind,
     /// The oldest library `open` accepts, as SQLite numbers it: the
     /// newest feature the migrations and the program's statements use.
     pub minimum: i32,

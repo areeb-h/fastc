@@ -685,8 +685,8 @@ extensions, 10 s and 256 MiB) and describes every block against the schema they 
 column, a result column whose type the field can't hold (`title` TEXT into `int`), a missing, extra or repeated
 column and a value bound to a STRICT BLOB column are errors. What it can't prove (outer joins, UNION,
 expressions) is checked on every row; `fastc explain sql app.fc [--json]` shows each statement's parameters,
-columns with their level (proven, incompatible, unknown and why), the features it uses and each database's
-oldest accepted SQLite. With several databases, `open(path, database: "logs")` says which a handle holds, a
+columns with their level (proven, incompatible, unknown and why), the features it uses, its effect (read or
+write) and each database's engine and oldest accepted SQLite. With several databases, `open(path, database: "logs")` says which a handle holds, a
 module names its blocks' default with a top-level `database logs` line, and `sql main { … }` names another;
 a block run on a handle of another database fails with `WrongDatabase`. `open` refuses a library older than the
 newest feature the database's SQL uses (`EngineVersion`; `sqlite_minimum = "3.31"` in the table makes the

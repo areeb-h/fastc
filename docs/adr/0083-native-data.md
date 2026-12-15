@@ -1,7 +1,9 @@
 # ADR 0083: Native data: SQL blocks, typed rows, schema checking and transaction blocks
 
 - **Status:** Accepted in direction 2026-12-14 by the owner, after
-  three reviews (*Revisions 1 to 3* at the end). DB0 is done
+  three reviews (*Revisions 1 to 3* at the end). *Revision 4* (the
+  engine seam, DB-E) is implemented in part; its three public-API
+  decisions wait on the owner. DB0 is done
   (`docs/native-data/db0.md`). DB1 and DB2 are implemented, experimental, as the
   capability `sql_blocks`, DB3 as `sql_schemas`, DB4 as
   `sql_predicates`, DB5 as `sql_transactions` and DB6 as
@@ -1308,3 +1310,70 @@ Not adopted:
   vertical slice. It is meant to expose mistakes in that interface while
   they are cheap to fix. DB0 therefore stubs the PostgreSQL engine with
   enough detail to compile against.
+
+## Revision 4 (2026-12-15, the engine seam, DB-E)
+
+Proposed after `docs/research/data-foundation-review.md` (items C1 to
+C20). The language layer reaches an engine only through
+`fastc_data::Engine` and a schema object the engine builds; the checker
+never names an engine.
+
+### Implemented
+
+| Item | Change | Test |
+| --- | --- | --- |
+| C1 | The checker takes a block's, a predicate's and a value's engine from its database (`Databases::engine_of`): parameters, bindings, refusals and scanning. No `engine("sqlite")` is left in `crates/check` | `crates/check/tests/engine_seam.rs`: a PostgreSQL `main`, set directly because the manifest still refuses it (ADR 0084), gets `$1`/`$2` text, PostgreSQL's `SET SESSION` refusal and its native-parameter refusal |
+| C2 | `trait Schema` (`describe`, `table`, `column`); `Engine::build_schema(migrations, minimum)` builds it and the fingerprint; `Database.schema` is `Option<Mutex<Box<dyn Schema>>>`. SQLite's closed-off schema database implements it; PostgreSQL returns none, since its schema comes from the catalogue lock (PG5). The fingerprint query moved to `sqlite_schema.rs` | `crates/data/tests/engines.rs`, `schemas_are_built_by_their_engine` |
+| C4 | `Engine::features(text)` gives the versioned features a statement or migration uses; `project::build` and the checker call it, not `shape::sqlite_features` | the DB3 tests in `crates/cli/tests/databases.rs` |
+| C14 | `fastc explain sql --json` gives each database's `engine`, and each statement's `engine`, `effect` and `transaction` (`write`, `read`, `serializable` or null). Additive within `fastc.explain.sql.v1` | `explain_sql_gives_levels_and_minimum` |
+| C15 | Messages name `engine.title()`: "SQLite refuses this statement", "which SQLite doesn't bind", the feature-version error; `Engine::library_version` gives the checking library's version for the syntax help | existing message tests, unchanged text |
+| C16 | A statement's effect is the engine's description (`read_only`), else its leading words: `Read`, `Write` or `Unknown` (it was `Unknown` for every statement that isn't a `SELECT`) | as C14 |
+| C19 | Refusing `BEGIN` in SQLite points to `transaction db as tx { … }`, not std.sqlite's removed function form | `crates/data` unit tests |
+| C20 | `DataType::name` prints `byte` for the unsigned 8-bit integer, not `u8`, and "a 32-bit float" for ADR 0064's `f32`, which Fastc doesn't spell yet | `types_are_named_as_fastc_writes_them` |
+| C9 | A test reads `std/sqlite.c` and requires every statement of `Engine::transaction` and `savepoint` among its literals, so the C runtime and the engine can't drift | `std_sqlite_runs_the_engines_transaction_statements` |
+
+`Engine::describe` without a schema is now the engine's own: SQLite
+prepares on an empty database (syntax checked, names unresolved), as
+`Database::describe` already did; PostgreSQL still answers
+`NotAvailable`.
+
+### Deferred, with reasons
+
+- **C3, column facts as SQLite storage classes.** `levels` still
+  computes the three levels from SQLite's classes and affinity. Only
+  SQLite reaches the checker, so a neutral fact type would have one
+  implementation and no test that it fits PostgreSQL's catalogue types
+  (`int4`, `numeric(20,4)`). It is designed with PG1, whose catalogue
+  lock is its second implementation and its acceptance test; `Class`
+  then stays inside the SQLite engine.
+- **C8, the transaction handle**, follows C5.
+
+### Decisions for the owner (C5 to C7)
+
+These are public API, so they are recorded here and not implemented:
+
+1. **Where `Sql` and its values live (C5, C6).** (a) A neutral
+   `std.sql` holds `Sql` and an engine-neutral value representation;
+   each engine's std module (`std.sqlite`, later `std.postgres`)
+   provides the run, decode and transaction builtins, which the checker
+   picks by the handle's type. (b) Each engine keeps its own `Sql`
+   type, and a block's type depends on its database's engine.
+   *Recommendation: (a).* One `sql { }` meaning, one `predicate`
+   meaning, and the per-engine part is the runtime ABI ADR 0083 §1a
+   already describes (statement numbers and slot values).
+2. **The error type (C7).** (a) One neutral `SqlError`, with the kinds
+   of §8 (`Busy`, `Constraint`, `SerializationFailure`, `Deadlock`,
+   `CommitUnknown`, …) and `Engine(code, message)` for the rest,
+   classified by `Engine::classify`. (b) One error type per engine
+   (`SqlError`, `PgError`), as ADR 0084 §1 writes. *Recommendation:
+   (a)*, so a function written against `sql { }` and `transaction`
+   keeps its signature when its database's engine changes; §8's
+   examples already assume it, and ADR 0084 §1 would change.
+3. **Slice order.** DB-E, then PG1 as the proof that no SQLite
+   assumption remains in the language layer, then DB7.
+
+A paper check of the trait against SQL Server (no read-only
+transactions) and MySQL (DDL commits implicitly) found §8's `read`
+transactions and §12's transactional migrations would need per-engine
+exceptions there; neither engine is planned (the review defers both).
+

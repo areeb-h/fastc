@@ -1,13 +1,13 @@
 # Fastc release onboarding
 
-Release: v0.2.4. Source revision: v0.2.4^{commit}
-a9aad5ea6dba739ea0b166fdd046ca14f23acf01.
+Release: v0.2.5. Source revision: v0.2.5^{commit}
+ac2c2b526a52566d07f70b64b79b4b7585fb6541.
 
 Ubuntu 24.04 x86-64, GCC or Clang required. Download and inspect the installer before running:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.4/scripts/install.sh
-FASTC_VERSION=v0.2.4 sh install.sh
+curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.5/scripts/install.sh
+FASTC_VERSION=v0.2.5 sh install.sh
 export PATH="$HOME/.local/bin:$PATH"
 fastc --help
 fastc capabilities --json
@@ -49,7 +49,12 @@ Fastc is newer than your training data: discover before writing, and read before
 | Literal JSON or other text with quotes | a raw string, `"""{"title": "Emma"}"""`: no escapes, no `{…}` holes | `"{{\"title\": \"Emma\"}}"` |
 | Command-line options | `std.process.args()` parsed into a record whose fields have defaults; recipe `cli_options` | `extern` access to `argv` |
 | An HTTP API | a route table, state made per worker, `serve(routes: routes(), state: () => open_db(path)?, errors: respond, port: 8080)`; recipe `library_api` | `serve_workers` by hand when you have routes |
-| Worker processes | keep `workers: 0` (one per core) unless measured on the target machine with the load generator on other cores: each idle worker polls about 100 µs before sleeping, so a client on the same cores is slowed and the numbers mislead | change the count after one run of `ab` on a laptop |
+| Worker processes | keep `workers: 0` (one per core) unless measured on the target machine with the load generator on other cores: a generator on the same cores competes with the workers, and `ab` is one thread, so its own one-core limit looks like the server's | change the count after one run of `ab` on a laptop |
+| Query SQLite | `book: Book = one(db, sql { SELECT id, title FROM books WHERE id = $id })?`; `maybe`, `all` and `run` the same way; recipe `library_api` | build SQL text with `{…}` holes, or read `[[Value]]` rows by index |
+| A database schema | `[database.main] migrations = "migrations/main"` in fastc.toml, `0001_name.sql` files, `db.migrate()?` at start-up and `fastc explain sql app.fc` to see what the checker proved | `CREATE TABLE IF NOT EXISTS` in code, or columns guessed by index |
+| Read, add, change or remove one row by its key | `type Book(…) table books`, then `db.get[Book](id)?`, `db.insert[Book](title:, author:)?`, `db.update[Book](id, title:)?`, `db.delete[Book](id)?`; needs the database's migrations | a `SELECT *` block per row, or an update writing every field back |
+| Several writes that must all happen or none | `transaction db as tx { … }`, every statement through `tx`, errors passed on with `?` or `fail`; recipe `transfer` | `exec(db, "BEGIN")`, `return` from inside the block, or `catch` on a statement inside it |
+| One SQL condition in several queries | `predicate matching(s: Search, pattern: str) { … }` and `sql { … WHERE @{matching(s, pattern)} }` | copy the condition into each block, or build SQL text |
 | A secret | `Secret[str]`, `.reveal()` only where it's used, `std.crypto.same` to compare; load it with `std.fs.read_text` | log, print or `==` it |
 | Output | `print`: the program's results (stdout). `eprint`: messages for a person (usage, fatal errors in a command-line tool). `std.log`: events in services, as JSON lines with request IDs under `serve` (section Output and logging) | `print` diagnostics from a server |
 
@@ -77,13 +82,15 @@ escapes and no `{…}` holes, so JSON, regexes and paths are written as they are
 `print(a, b)` writes its arguments, separated by spaces, as one line to stdout: to a terminal at once; to a file or pipe
 before the program waits (input, a socket, a sleep) or exits, and within 10 ms while it computes. `eprint(…)` writes
 the line to stderr at once (experimental, ADR 0081). There is no `flush()`; `FASTC_STDOUT=line` writes every line at once.
-Strings and arrays slice by offset (experimental): `xs[a..b]`, `xs[a..]`, `xs[..b]`; bounds are never negative literals,
-and out of range panics. A slice is a value; one of 64 bytes or more shares its source and keeps all of it alive. `out.append(xs)` adds an array to a `mut` array; `push` adds one element; `xs.truncate(n)` keeps the first `n` (experimental, ADR 0075; a negative `n` panics).
+Strings and arrays slice by offset (Preview): `xs[a..b]`, `xs[a..]`, `xs[..b]`; bounds are never negative literals,
+and out of range panics. A slice is a value; one of 64 bytes or more shares its source and keeps all of it alive. `out.append(xs)` adds an array to a `mut` array; `push` adds one element; `xs.truncate(n)` keeps the first `n` (experimental, ADR 0075; a negative `n` panics). `x in xs`, `x not in xs` and `xs.contains(x)` test membership with `==` (experimental, ADR 0090), as for strings and maps; elements must support `==`, so generic code writes `[T: Eq]`.
 Single quotes make a byte, not a string (experimental, ADR 0082): `'a'` is a `byte`, compared with
 `s.byte_at(i)` or `data[i]` directly (`s.byte_at(i) == '{'`) and matched as a pattern, ranges included
 (`'0'..='9' => (c - '0').to(int)`). Escapes: `\n \t \r \0 \\ \'` and `\xNN`. One ASCII character only:
 `'é'` is two bytes in UTF-8 and refused, `''` and `'ab'` are refused, and there is no `char` type. Integer
 literals take their type from context, so `v: u64 = 0` and `v * 10` need no `.to(u64)`.
+Numbers have `a.min(b)` and `a.max(b)` (experimental, ADR 0092): methods, not functions, so
+`at.max(0).min(n)` clamps; the other value takes the receiver's type, ties give the receiver, NaN panics.
 Use named or positional record constructors. Do not mix them.
 Use catch for fallback from failed lookup.
 Use it or explicit lambda parameters in collection pipelines.
@@ -115,7 +122,10 @@ fn main() {
 ```
 Expected output: 24
 
-### Defaults, named arguments, `with` and patterns (experimental)
+### Defaults, named arguments, `with` and patterns
+
+Defaults, named arguments, `with` and positional construction are Preview (ADR 0070); positional
+patterns and methods from a type's module are experimental.
 ```fastc
 type Todo(id: int, title: str, done: bool = false)
 type Cell = Num(v: int) | Text(s: str)
@@ -189,13 +199,17 @@ fn main() {
 Expected output: 9 pear
 
 Type parameters come in brackets after the name and are inferred from the arguments (what a lambda
-argument returns counts), or from the expected result type; each must appear in a parameter. Constraints: `Eq` (`==`), `Ordered` (`<`,
+argument returns counts), or from the expected result type. Or name them in the call, the bracket touching
+the name (experimental, ADR 0058): `first[int]([])`, `xs.first[int]()`, `decode[Todo](text)?`. One used by
+neither the parameters nor the result must be named: `fn zero[T]() -> int`, called `zero[int]()`. Constructors,
+extern functions, function values and built-in methods take none (`Page[int](…)` is refused: annotate,
+`p: Page[int] = Page(items: [])`). Constraints: `Eq` (`==`), `Ordered` (`<`,
 implies `Eq`), `Hash` (map keys, implies `Eq`), `Show` (`print`, interpolation), `Encode` (written as
 JSON), `Decode` (read from JSON) and `Data` (both), and `Log` (operational diagnostics, independently of Show), joined with `+`. A type gives some up after its
 fields: `type Hash(text: str) without(Encode, Eq)` can be decoded but not sent or compared, and a type
 holding one, `[Hash]` or a record with a `Hash` field, gives them up too (ADR 0062, experimental).
 A generic body may only do what its constraints allow; each call is compiled as a copy for its types.
-Not yet: explicit `f[int](…)`, and a generic function as a value (wrap it:
+Not yet: a generic function as a value (wrap it:
 `x => first(x)`).
 
 ### Generic types (experimental)
@@ -224,7 +238,9 @@ Type arguments are inferred when a value is built; write them in a type (`Page[i
 else says, as for `Leaf` or `Page()`. Each type parameter must appear in a field. A type can't hold
 itself directly: put recursive parts in an array.
 
-### Interfaces and shared function names (experimental)
+### Interfaces and shared function names
+
+Interfaces are experimental; shared function names are Preview (ADR 0070).
 ```fastc
 interface Shape {
     fn area(self) -> float
@@ -376,8 +392,8 @@ gives the viewer; `form` refuses a type with rules at compile time), numbers use
 an unchecked box is `false`, a repeated name is an array, an empty optional is none, and errors are
 `FormError(field:, message:)`. `import std.action`: put `action.field(action.token(key, session.value))`
 in the form, then `action.read(r, key, session.value)` refuses another site's form and a missing,
-expired or other-session token before reading it. std.sqlite's `transaction(db, d => apply(d, input)?)`
-keeps all of an action's writes or none (the body may return a value or nothing), and `claim(db, key)`
+expired or other-session token before reading it. A `transaction db as tx { apply(tx, input)? }` block
+keeps all of an action's writes or none (its last line may be its value), and `claim(tx, key)`
 inside it makes the action run once per key. Answer success with `redirect(path)` (303) and failure by showing the form again.
 
 ### Passwords, tokens and secrets (experimental)
@@ -499,7 +515,7 @@ and `fail`. Calls through it need `?` or `catch`, like direct calls. Refused for
 as a value (`x => m.f(x)` instead), and a function holding another of its own type, like
 `x => f(x) + 1` with `f: fn(int) -> int`.
 
-## Tests (experimental)
+## Tests (Preview)
 ```fastc
 fn add(a: int, b: int) -> int = a + b
 
@@ -524,6 +540,9 @@ Expected output of fastc run: 5. fastc test app.fc prints `2 passed, 0 failed, i
 panics when false; for `==`, `!=`, `<`, `<=`, `>`, `>=` the report shows both sides' values. `?`
 works in a test: an error fails it. Each test runs in its own process, in debug mode (sanitizers
 and leak tracker) unless `--release`; `--filter text`, `--timeout seconds` (default 10) and `--json`.
+`--verbose` (`-v`) lists every test with its time, then the three slowest. A module name selects
+its file as `import` finds it: `fastc test geo.shapes` runs geo/shapes.fc. To test that a call
+fails, catch it into a value: `bad = parse_price("1.2") catch -1`, then `assert bad == -1`.
 Finding no tests is a failure. `assert` is a keyword; `test` and `panics` are not.
 Tests may live in their own file (`books_test.fc` importing `books.{routes, errors, Book}`, no `main`);
 `fastc test .` runs every file under the folder.
@@ -634,6 +653,20 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
   `headers: [(str, str)] = …`.
 - `argv.get(i)` on an array: arrays have no `get`; check `i < argv.count()`, then `argv[i]`.
 - Starting a server, or `curl`, to test a route: call `handle(routes(), state, errors, request)` in a `test`.
+- A predicate using a variable of the function that splices it: "predicate `p` sees only its parameters";
+  add a parameter and pass the value at the `@{…}`. `export predicate` is refused; declare it in each module.
+- `return` (or `break`) inside a `transaction` block: "`return` can't leave a `transaction` block"; give the
+  block a value, `x = transaction db as tx { … }`, and return after it. A `?` after the block is refused too:
+  the block passes its errors on by itself.
+- `db` inside `transaction db as tx { … }`: use `tx`; `db` is refused, and another binding of the same
+  connection fails with `InTransaction` when run.
+- `tx.run(…) catch …` inside a block: the failed statement aborted the transaction; let it pass on, or put it
+  in a nested `transaction tx as inner { … } catch e => …`, a savepoint.
+- `db.update[Book](id)` with no field: "`update[Book]` sets no field"; name what changes,
+  `db.update[Book](id, title: t)`. Naming the key or a generated column is refused too.
+- `db.insert[Book](title: t)` leaving out a nullable column: "`insert[Book]` doesn't give `note`"; write
+  `note: none`. Only columns with a `DEFAULT`, generated ones and the rowid key may be left out.
+- `type Book(…) table books` in a project without migrations: refused; a `table` record needs the schema.
 - Changing `workers:` after a benchmark run on the same machine as the server: 0, one process per core,
   is the default; measure on the target with the load generator elsewhere before changing it.
 
@@ -645,13 +678,78 @@ Reach exports through the last segment: `shapes.area(s)`, `x: shapes.Shape`, `sh
 Modules hold only fn and type definitions. Cycles, private names, conflicting imports and
 redefining print, eprint or panic are compile errors. The run-modules and check-modules commands are experimental.
 `import std.name` is reserved for standard library modules shipped inside the compiler; a project's own
-std folder can't be imported. Shipped (experimental): std.sqlite: `open(path) -> Db`, `exec(db, sql)`,
-`run(db, sql, [Value]) -> int` (rows changed), `query(db, sql, [Value]) -> [[Value]]`, `last_id(db)`;
-`sql` is an `Sql`: write a string literal without `{…}` holes, `query(db, "SELECT * FROM t WHERE id =
-?", [Int(v: id)])`, and a helper takes `sql: Sql`; text built at run time is refused unless passed
-through `trusted(text, reason: "why")` (ADR 0062: a `sealed literal` type takes source text);
-`Value = Null | Int(v) | Float(v) | Text(v) | Blob(v)`; all fail with `SqlError` (CantOpen, Busy,
-Constraint, ReadOnly, NotText, Other). std.net: `listen(addr, port) -> Listener`, `port(l)`,
+std folder can't be imported. Shipped (experimental): std.sqlite: `open(path, database: "") -> Db`, `exec(db, script)`,
+`last_id(db)`, `migrate(db)`, `require_schema(db)`. Write queries as `sql { … }` blocks (ADR 0083 DB1): `$name`, `$a.field` and `$(expr)`
+bind values, evaluated once where the block is written, so `sql { SELECT id, title FROM books WHERE id
+= $id }` is never spliced text. A block is an `Sql`: store it, return it from `fn by_genre(g: str) ->
+Sql = sql { … }`, pass it on. Run one with `one(db, sql) -> T` (exactly one row: `NoRow` and
+`TooManyRows` otherwise), `maybe` (`T?`), `all` (`[T]`) or `run(db, sql) -> int` (rows changed); `T`
+comes from the annotation (`books: [Book] = all(db, q)?`) or the call (`db.all[Book](q)?`) and is a record whose fields are columns, by name, or one scalar column (`count: int = one(db, sql {
+SELECT count(*) FROM t })`); an optional field takes NULL. The result's columns must match the record's
+fields exactly, checked before any row is read: a missing, extra or repeated column fails with
+`Column(name, message)` naming it, even for a field with a default (rename with `AS`). Each value is
+checked too, naming the column: NULL into a field that isn't optional, a value out of a fixed-width
+integer's range (300 into `byte`), text that isn't UTF-8. `for b in db.rows[Book](sql { … })? { … }`
+reads one row at a time with no array; `rows` is only a `for`'s iterable, the `?` also covers each row,
+the pattern is one name, and the statement is released on every way out of the loop (end, `break`,
+`return`, failure). A write or `exec` through the same connection inside the loop fails with
+`CursorOpen`; write after the loop. `contains(s)` gives `%s%` for `LIKE … ESCAPE '\'`, escaping `%`, `_` and
+`\` (`sql { … WHERE title LIKE $(contains(q)) ESCAPE '\' }`). Refused when compiling: a Secret
+(`$(x.reveal())`), a record, sum or array value (`$(json.encode(x))`), `?`/`:name`/`$1` parameters,
+two statements, `BEGIN`/`COMMIT` (use `transaction`), an empty block and SQL SQLite itself refuses
+(`sql.syntax`). A `u64` above the int range or a NaN fails with `Range` when run. In `if`, `while`,
+`for` and `match` heads and after `catch`, `sql` is a name. `query(db, sql) -> [[Value]]` reads untyped
+rows; a string literal without `{…}` holes is still an `Sql` (`query(db, "SELECT * FROM t WHERE id = ?",
+[Int(v: id)])`), and text built at run time is refused unless passed through `trusted(text, reason:
+"why")` (ADR 0062). `Value = Null | Int(v) | Float(v) | Text(v) | Blob(v)`; all fail with `SqlError`
+(CantOpen, Busy, Constraint, ReadOnly, NotText, Column(name, message), NoRow, TooManyRows, Range(name,
+value), CursorOpen(message), EngineVersion(found, needed), WrongDatabase(statement, handle),
+SchemaDrift(differences), Other).
+Databases (ADR 0083 DB3, experimental): `fastc.toml`'s `[database.NAME]` with `migrations = "migrations/NAME"`
+(files `0001_name.sql`, applied in order) names each database; without one a program has `main`, with no
+schema. The checker runs the migrations in a closed-off SQLite inside the compiler (no files, no ATTACH, no
+extensions, 10 s and 256 MiB) and describes every block against the schema they make: an unknown table or
+column, a result column whose type the field can't hold (`title` TEXT into `int`), a missing, extra or repeated
+column and a value bound to a STRICT BLOB column are errors. What it can't prove (outer joins, UNION,
+expressions) is checked on every row; `fastc explain sql app.fc [--json]` shows each statement's parameters,
+columns with their level (proven, incompatible, unknown and why), the features it uses and each database's
+oldest accepted SQLite. With several databases, `open(path, database: "logs")` says which a handle holds, a
+module names its blocks' default with a top-level `database logs` line, and `sql main { … }` names another;
+a block run on a handle of another database fails with `WrongDatabase`. `open` refuses a library older than the
+newest feature the database's SQL uses (`EngineVersion`; `sqlite_minimum = "3.31"` in the table makes the
+checker refuse anything newer). `db.migrate()?` applies the migrations built into the program, each under
+`BEGIN EXCLUSIVE` with a row in `fastc_migrations` (version, name, sha256, applied_at); `db.require_schema()?`
+changes nothing and fails with `SchemaDrift(differences)` naming a migration changed or missing, a column
+dropped by hand, an index missing (tables the migrations don't make are ignored unless `exclusive = true`).
+`DROP TABLE` and `DROP COLUMN` need `-- fastc: destructive (why)` in the file. `fastc db validate`,
+`fastc db schema NAME`, `fastc db status NAME FILE` and `fastc db migrate NAME FILE` manage them.
+Predicates (ADR 0083 DB4, experimental): a condition used by several blocks is declared once, at the top level,
+`predicate matching(s: Search, pattern: str) { ($s.text = '' OR title LIKE $pattern ESCAPE '\') AND ($s.genre = '' OR genre = $s.genre) }`,
+and spliced with `sql { SELECT count(*) FROM books WHERE @{matching(s, pattern)} }`. The splice is put in
+parentheses, so `a AND @{p(x)}` keeps an `OR` inside `p` together; arguments are positional and evaluated once,
+left to right; a body sees only its parameters (pass anything else as an argument), its `$` and `$(…)`
+values are checked and its columns resolved against the block's database where it is spliced, and a path used
+twice binds one parameter. A predicate is one condition (no `;`, balanced parentheses), isn't a value, may use
+other predicates but not itself, and belongs to its own module: `export predicate` is refused, so a module that
+needs it declares its own. `fastc explain sql` shows the spliced text; `fastc symbols` lists predicates.
+Transactions (ADR 0083 DB5, experimental): `transaction db as tx { … }` runs its body in one transaction through
+`tx` (every statement goes through `tx`, never `db`) and commits at the end; `fail`, a `?` passing an error or a
+failed commit rolls everything back and passes the error on, as if written with `?` (`catch` after the block
+handles it instead). Its last line is its value, `n = transaction db as tx { tx.run(…)? }`, unless the block is
+on a line of its own. `transaction read db as tx` refuses writes (`PRAGMA query_only`; a write written in it is
+refused when compiling); `transaction serializable` is `transaction` in SQLite (one writer). A block begun on
+`tx` is a savepoint: `transaction tx as inner { … } catch e => …` undoes only the inner block. Refused when
+compiling: `return`/`break`/`continue` leaving it, `?` on an optional in it, using `db`, `tx` escaping
+(stored outside, captured by a function value, returned as the value), `catch` on a statement's error inside it.
+When running: another handle on the connection fails with `InTransaction`, `exec(tx, "COMMIT")` too, and after a
+failure a helper caught, the commit fails with `TransactionAborted(first:)`. `retryable(e)` is true for `Busy`;
+Fastc never retries by itself. Table records (ADR 0083 DB6, experimental): `type Book(id: int, title: str)
+table books` binds a record to a table of its module's database, checked against the migrations' schema
+(every field a column, the key one column that can't be NULL, a field per key). `db.get[Book](id)?` gives
+`Book?`, `db.require[Book](id)?` a `Book` (`NoRow` when absent), `db.insert[Book](title:, …)?` the key (leave
+out only DEFAULT, generated and rowid-key columns; a nullable one is named, `note: none`),
+`db.update[Book](id, title: t)?` and `db.delete[Book](id)?` whether a row had the key; an update sets only the
+fields named. They work through `tx` in a transaction block and `explain sql` shows each statement. std.net: `listen(addr, port) -> Listener`, `port(l)`,
 `accept(l) -> Conn?` (none: nothing waiting), `connect(addr, port) -> Conn`, `read(c, max) -> [byte]?`
 (none: nothing yet; empty: peer closed), `write(c, bytes) -> int` (may be partial), `poller()`,
 `watch_listener(p, l, token)`, `watch(p, c, token, write)`, `wait(p, timeout_ms) -> [Event]`; numeric
@@ -670,7 +768,7 @@ std.http: `serve(listener, handler)` runs an HTTP/1.1 server forever; `serve_cou
 after n answers. `serve_workers(address, port, workers, setup)` serves from worker processes (0: one per
 core); `setup: fn() -> fn(Request) -> Response` runs in each worker, so open databases there, not in main.
 Workers share nothing: in-memory state is per worker. SIGTERM or SIGINT stops them and it returns.
-A port in use fails with `AddressInUse`, from `listen` or `serve_workers`; no other process can share the port. `handler: fn(Request) -> Response`, usually a lambda reading your state:
+A port in use fails with `AddressInUse`, from `listen` or `serve_workers`; no other process can share the port. To bind before serving, for example to learn the port chosen for port 0 or to report a taken port before opening anything, `w = listen_workers(address, port, workers: 0)?` binds the workers' sockets, `port(w)` gives the port, and `serve_workers_on(w, setup)` or `serve(routes: …, state: …, errors: …, listener: w)` serves them; don't probe a port by binding and closing it first, which races another process. `handler: fn(Request) -> Response`, usually a lambda reading your state:
 `serve(l, r => app(db, r))`. `Request(method, path, query, headers: [(str, str)], body: [byte])`, header
 names lowercase, `header(r, name) -> str?`; `Response(status, headers, body)`, or `text(status, s)` /
 `json(status, value, only: fields)` (any data value encoded; a `str` is JSON text; `only` keeps the named keys). Route with a table of `get(…)`, `post(…)` and the rest (see Routes, experimental), or
@@ -678,7 +776,8 @@ by matching `r.method` and `r.path.split("/")` in a plain handler, which can't f
 statuses. Use std.json for typed encoding and decoding; see the JSON examples above and discover signatures with `fastc docs std.json --json`. For an API,
 serve a route table: `serve(routes: …, state: …, errors: …, port: 8080, workers: 0, address: "0.0.0.0")`,
 `workers` 0 meaning one process per core, each making its own state; recipe `library_api` is a
-complete one with SQLite, options and tests, and `fastc docs std.http --source` shows how serving works.
+complete one with SQLite, options and tests (it sets `exec(db, "PRAGMA journal_mode=WAL")` once
+before serving, so workers read while one writes), and `fastc docs std.http --source` shows how serving works.
 C functions are declared in `extern "header.h" link "lib" { fn name(x: c_int) -> c_int }` blocks
 and called like fastc functions, by position. Boundary types: i8..u64, c_int, c_uint, c_long, c_ulong,
 size_t, ssize_t, c_double, bool, cstr (a str argument; a cstr result is [byte], cstr? gives none for NULL),
@@ -727,7 +826,7 @@ Reuse in place (ADR 0067 O4, `fastc examples reuse`):
 - Not reused: a parameter, strings, records or nested arrays, a different element type, a source that occurs again in the statement (`xs = xs.map(x => x + xs[0])`), a binding a loop or pattern defines, or a use that isn't the last. Chains ending in an array (`xs = xs.filter(p).map(f)`) aren't reused yet.
 - The report shows a `reuse` operation (`"kind":"reuse"` in `--json`), the array built only when the source is shared, and a rejected candidate's array as `a new array, not reused: …`. `--facts` lists each candidate as `reused` or `not reused` with the reason. Run with `FASTC_OWNERSHIP_REUSE=0` to build every new array; the report marks those O4 removes `[removable: O4]`. `--debug` builds check no loop is reading the array without a snapshot when it's reused; a failure there is a compiler bug.
 
-Borrowed parameters (ADR 0067 O2b, experimental, `fastc examples borrow`):
+Borrowed parameters (ADR 0067 O2b, Preview, `fastc examples borrow`):
 - `fn total(items: borrow [Expense], category: borrow str) -> int` asks the checker to prove the function only reads the parameter, which the compiler already infers. `borrow` changes no meaning and no generated C: removing it from a program that compiles changes nothing. There are no lifetimes; a value that must outlive the call is retained, as without `borrow`.
 - `borrow` is a keyword only starting a parameter's type with a type after it; `borrow` stays an ordinary name elsewhere. It goes on a function's or a type module's function's parameter, generic or not.
 - Refused when the function may return it or part of it (including a value built by a built-in from it, such as `xs.map(f)`, `xs.join(s)` or an element), raise it, capture it in a returned function, pass it to C or to a function that keeps it, change storage it may share (`mut ys = xs` then `ys.push(…)`), or call C at all (C may release what it depends on). The error is at `borrow` and names the line: `` `xs` may be part of the result returned at line 16, so the caller's value outlives the call through it ``. A generic function is checked in each copy the program uses, so `borrow T` may pass for `int` and be refused for `str`.
@@ -757,7 +856,7 @@ Expected output: 2 [7, 9] 1
 - Refused: an argument that isn't a variable (`add(b.items, 1)`, a literal), a variable that isn't `mut`, the same variable also given to another argument of the call (an argument reading it into an `int`, `float`, `bool` or field-free sum, like `p.pos` or `parse(p)?`, is fine: it is computed first), a lambda changing a captured variable, a function with a `mut` parameter used as a function value, a variable older than the region the call is in (the callee's new storage would be freed with the region), `mut` with a default, on a record field, in an interface's function, on an `async fn`, and on a `Block[T]` (use it up and return it instead).
 - `fastc symbols --json` gives each parameter `"mut": true|false`; `fastc explain resources` and `--facts` print `param p: read, mutated (mut)`, and `--json` adds `"mut"` to each parameter.
 
-Regions (ADR 0067 O5, experimental, `fastc examples region`):
+Regions (ADR 0067 O5, Preview, `fastc examples region`):
 - `region name { … }` is a statement: every value made while it runs, in the block or in the functions it calls, comes from the region's memory and is freed at once when the block ends by any path (end, `return`, `break`, `continue`, a caught failure). Counts are still kept, because copy-on-write needs them; what goes away is the allocator call and the free for each value. `region` is a keyword only followed by a name and `{`; it stays an ordinary name elsewhere.
 - Values that need no freeing (`int`, `float`, `bool`, records of scalars) leave freely. `value.copy()` is the way to take anything else out: a deep copy, made outside the region the binding it is stored in is older than. `.copy()` works anywhere, and is refused on handles, function values and opaque C types (`a Db can't be copied: it holds a handle`).
 - Refused, at the region's name with the line: changing a binding declared before the region whose type needs freeing (`x = …`, `x += …`, `x.f = …`, `x[i] = …`, `x.push(…)`, `x.pop()` …) unless the value is exactly `….copy()`; `return v` of such a value (write `return v.copy()`); `fail`, or `?` passing on, an error that needs freeing; passing such a value to C, to a function value, or to a function that keeps it; and any call that may suspend. Example: `` `longest` is older than region `step` and is changed at line 20: its new value would be freed with the region ``.
@@ -875,7 +974,7 @@ Check each edited entry point with `fastc check FILE --json-v1` before running
 its tests. Do not fetch dependencies or execute side-effecting programs without
 permission. For memory-sensitive code compare resource reports with canonical
 lowering; O2 removes proven-safe array snapshots, O3 proven-safe retains at a last use, RI1 the temporary arrays of proven-safe pipelines ending in a reduction, and O4 the new array of a `map` or `filter` that replaces a dead, unshared array, not arbitrary allocations.
-`borrow` parameters (ADR 0067 O2b), `region` blocks (O5), owned blocks from `std.memory` (O6), and record layouts with the byte-order methods (ADR 0069) are experimental.
+`borrow` parameters (ADR 0067 O2b) and `region` blocks (O5) are Preview; owned blocks from `std.memory` (O6) and record layouts with the byte-order methods (ADR 0069) are experimental.
 
 ## Experimental: declarative views
 
@@ -884,7 +983,10 @@ describes the accepted grammar and its limits. Properties go in parentheses
 and children in a trailing block, one per line. Interactive views declare
 `state`, handle `on.click: { … }` on buttons and `bind` fields; their state
 travels in the URL and every handler runs natively on the server, so pages
-work without JavaScript. Render pages with `html.ui_document`, pass
+work without JavaScript. Because of that, a server view refuses to `bind` the
+`value` of a `type: "password"` input (or one with `autocomplete:
+"current-password"`, `"new-password"` or `"one-time-code"`): bind it in a
+client view, or send it in a POST form or action. Render pages with `html.ui_document`, pass
 `request: html.ui_request(query)` to the top view, and redirect to
 `html.ui_settled_url(…)` after an event. A `client view` (ADR 0076) instead
 runs in the browser after the server's first rendering: the same program
