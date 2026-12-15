@@ -1,0 +1,203 @@
+//! Resumable functions (ADR 0107, slice C1): stackless frames.
+//!
+//! A function that can reach a suspension point (`fastc_check::suspension`)
+//! is emitted as:
+//!
+//! - `NAME__frame`: its parameters, its result, and every local that must
+//!   survive a suspension (`frame_c.rs` decides which);
+//! - `NAME__step`: its body, entered at the start or at a resume point,
+//!   returning `FC_DONE`, `FC_WAIT` or `FC_UNWOUND` (runtime/include/fastc/task.h);
+//! - `NAME__start`, `NAME__take` and `NAME__free`, which a resumable caller
+//!   uses to make, finish and discard a callee's frame;
+//! - `NAME` with its ordinary signature, for every caller that can't
+//!   suspend (direct functions, C callbacks, `main`'s entry): it runs the
+//!   frame as a task to its end.
+//!
+//! The body is the ordinary emitter's, unchanged except at suspension
+//! points: a call to a resumable function, and std.time's sleep. Each gets a
+//! resume point. Cancellation unwinds at each resume point with exactly the
+//! releases a `return` there would make (every pending temporary and every
+//! scope), so cleanup runs once, in the order of a normal return.
+
+use super::*;
+
+/// The research flag `FASTC_FORCE_RESUMABLE` (ADR 0107 section 10).
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum ForceResumable {
+    /// Only functions that can reach a suspension point are resumable.
+    #[default]
+    Off,
+    /// Every function is resumable.
+    Lower,
+    /// Every function is resumable, and every call to one suspends once
+    /// before it runs, so every resume point is taken.
+    Yield,
+}
+
+impl Gen<'_> {
+    /// Whether a call to function `idx` from the code being emitted goes
+    /// through the callee's frame.
+    pub(crate) fn suspends(&self, idx: usize) -> bool {
+        self.frame_mode && self.resumable.get(idx).copied().unwrap_or(false)
+    }
+
+    fn resume_point(&mut self) -> u32 {
+        self.resumes += 1;
+        self.resumes
+    }
+
+    /// Unwinds after cancellation: what a `return` here would release.
+    fn unwind(&mut self) {
+        self.release_all_frames();
+        self.release_scopes_from(0);
+        self.line("FC_UNWIND();");
+    }
+
+    /// A call to resumable function `idx` from a resumable function.
+    pub(crate) fn suspending_call(&mut self, idx: usize, args: &[HExpr], ty: &Ty) -> V {
+        let name = fn_name(&self.prog.fns[idx]);
+        let vals = self.call_args(idx, args);
+        let k = self.resume_point();
+        let child = format!("fc_c{k}");
+        let args = vals.iter().map(|v| v.c.as_str()).collect::<Vec<_>>().join(", ");
+        self.line(format!("void *{child} = {name}__start({args});"));
+        if self.force == ForceResumable::Yield {
+            self.line(format!("FC_SUSPEND({k});"));
+        }
+        self.line(format!("fc_resume_{k}:;"));
+        self.line(format!("fc_rc = {name}__step({child});"));
+        self.line("if (fc_rc != FC_DONE) {");
+        self.indent += 1;
+        self.line(format!("if (fc_rc == FC_WAIT) FC_SUSPEND({k});"));
+        self.line(format!("{name}__free({child});"));
+        self.unwind();
+        self.indent -= 1;
+        self.line("}");
+        if *ty == Ty::Unit {
+            self.line(format!("{name}__take({child});"));
+            V::plain("/* nothing */")
+        } else {
+            self.materialize(ty, format!("{name}__take({child})"), true)
+        }
+    }
+
+    /// std.time's sleep (`fastc_time_sleep(ns)`) in a resumable function:
+    /// the task waits for its timer instead of blocking the thread.
+    pub(crate) fn suspending_sleep(&mut self, args: &[HExpr]) -> V {
+        let [ns] = args else { unreachable!("the checker gave the sleep shim one argument") };
+        let v = self.expr(ns);
+        let ns = self.tmp();
+        self.line(format!("int64_t {ns} = {};", v.c));
+        let k = self.resume_point();
+        self.line(format!("if ({ns} > 0) {{"));
+        self.indent += 1;
+        self.line(format!("fc_task_sleep({ns});"));
+        self.line(format!("FC_SUSPEND({k});"));
+        self.line(format!("fc_resume_{k}:;"));
+        self.line("if (fc_task_cancelled()) {");
+        self.indent += 1;
+        self.unwind();
+        self.indent -= 1;
+        self.line("}");
+        self.indent -= 1;
+        self.line("}");
+        V::plain("/* nothing */")
+    }
+
+    /// The C parameters of `f` (type and name), as `signature` writes them.
+    fn c_params(&self, f: &HFn) -> Vec<(String, String)> {
+        f.params.iter().filter(|&&p| f.locals[p].ty != Ty::Unit)
+            .map(|&p| (format!("{}{}", self.ctype(&f.locals[p].ty), if f.locals[p].by_ref { " *" } else { "" }), local_name(f, p)))
+            .collect()
+    }
+
+    fn c_ret(&self, f: &HFn) -> String {
+        let ret = match &f.errs {
+            Some(errs) => Ty::Fail(Box::new(f.ret.clone()), errs.clone()),
+            None => f.ret.clone(),
+        };
+        self.ctype(&ret)
+    }
+
+    /// The prototypes a resumable caller uses.
+    pub(crate) fn frame_prototypes(&self, f: &HFn) -> String {
+        let name = fn_name(f);
+        let ret = self.c_ret(f);
+        let params = self.c_params(f).iter().map(|(t, n)| format!("{t} {n}")).collect::<Vec<_>>().join(", ");
+        let params = if params.is_empty() { "void".to_owned() } else { params };
+        format!("static __attribute__((unused)) int {name}__step(void *fc_p);\n\
+                 static __attribute__((unused)) void *{name}__start({params});\n\
+                 static __attribute__((unused)) {ret} {name}__take(void *fc_p);\n\
+                 static __attribute__((unused)) void {name}__free(void *fc_p);\n")
+    }
+
+    /// Emits resumable function `f`.
+    pub(crate) fn resumable_function(&mut self, f: &HFn) {
+        let saved = std::mem::take(&mut self.out);
+        self.frame_mode = true;
+        self.resumes = 0;
+        self.function(f);
+        self.frame_mode = false;
+        let text = std::mem::replace(&mut self.out, saved);
+        let head = format!("{} {{\n", self.signature(f));
+        let at = text.find(&head).expect("the function starts with its signature");
+        let body = text[at + head.len()..].strip_suffix("}\n\n").expect("the function ends with its brace");
+        let name = fn_name(f);
+        let ret = self.c_ret(f);
+        let has_ret = ret != "void";
+        let params = self.c_params(f);
+        let names: Vec<String> = params.iter().map(|(_, n)| n.clone()).collect();
+        let lowered = frame_c::lower(body, &names, has_ret)
+            .unwrap_or_else(|e| panic!("internal error: can't make `{}` resumable: {e}", f.name));
+        let wrap = |out: &mut String, conds: &[String], line: &str| {
+            if conds.is_empty() {
+                let _ = writeln!(out, "{line}");
+            } else {
+                let _ = writeln!(out, "#if {}\n{line}\n#endif", conds.iter().map(|c| format!("({c})")).collect::<Vec<_>>().join(" && "));
+            }
+        };
+        // What the ordinary emitter wrote before the signature (a helper
+        // such as a recurrence's worker, then `#line`) comes once; each
+        // later definition repeats only the `#line`.
+        let mut out = String::new();
+        out.push_str(&text[..at]);
+        let line = text[..at].lines().rev().find(|l| l.starts_with("#line")).map_or(String::new(), |l| format!("{l}\n"));
+        let _ = writeln!(out, "typedef struct {name}__frame {{\n    uint32_t pc;");
+        if has_ret { let _ = writeln!(out, "    {ret} ret;"); }
+        for (t, n) in &params { let _ = writeln!(out, "    {t} {n};"); }
+        for field in &lowered.fields { wrap(&mut out, &field.conds, &format!("    {}", field.decl)); }
+        let _ = writeln!(out, "}} {name}__frame;");
+        out.push_str(&line);
+        let _ = writeln!(out, "static int {name}__step(void *fc_p) {{\n    {name}__frame *fc_fr = fc_p;\n    int fc_rc; (void)fc_rc;\n    switch (fc_fr->pc) {{\n    case 0: break;");
+        for r in &lowered.resumes { wrap(&mut out, &r.conds, &format!("    case {0}: goto fc_resume_{0};", r.index)); }
+        let _ = writeln!(out, "    default: abort();\n    }}\n    if (fc_task_cancelled()) return FC_UNWOUND;");
+        out.push_str(&lowered.body);
+        let _ = writeln!(out, "    return FC_DONE;\n}}");
+        let plist = params.iter().map(|(t, n)| format!("{t} {n}")).collect::<Vec<_>>().join(", ");
+        let plist = if plist.is_empty() { "void".to_owned() } else { plist };
+        let stores: String = params.iter().map(|(_, n)| format!(" fc_fr->{n} = {n};")).collect();
+        let _ = writeln!(out, "static void *{name}__start({plist}) {{\n    {name}__frame *fc_fr = fc_frame_alloc(sizeof *fc_fr);\n    fc_fr->pc = 0;{stores}\n    return fc_fr;\n}}");
+        if has_ret {
+            let _ = writeln!(out, "static {ret} {name}__take(void *fc_p) {{\n    {name}__frame *fc_fr = fc_p;\n    {ret} fc_r = fc_fr->ret;\n    fc_frame_free(fc_fr, sizeof *fc_fr);\n    return fc_r;\n}}");
+        } else {
+            let _ = writeln!(out, "static void {name}__take(void *fc_p) {{\n    fc_frame_free(fc_p, sizeof({name}__frame));\n}}");
+        }
+        let _ = writeln!(out, "static void {name}__free(void *fc_p) {{\n    fc_frame_free(fc_p, sizeof({name}__frame));\n}}");
+        // The direct entry: the ordinary signature, running the frame as a
+        // task. Its frame is on the C stack, for the length of the call.
+        let stores: String = params.iter().map(|(_, n)| format!(" fc_f.{n} = {n};")).collect();
+        out.push_str(&line);
+        // The barrier tells the C compiler the frame may be written behind
+        // its back: it can't see that a resume point is only entered after
+        // the code before it ran, and would warn about fields it thinks
+        // uninitialized once the step is inlined here.
+        let _ = writeln!(out, "{} {{\n    {name}__frame fc_f;\n    fc_f.pc = 0;{stores}\n    __asm__(\"\" : : \"r\"(&fc_f) : \"memory\");", self.signature(f));
+        if has_ret {
+            let _ = writeln!(out, "    if (fc_task_run({name}__step, &fc_f) != FC_DONE) memset(&fc_f.ret, 0, sizeof fc_f.ret);\n    return fc_f.ret;");
+        } else {
+            let _ = writeln!(out, "    (void)fc_task_run({name}__step, &fc_f);");
+        }
+        out.push_str("}\n\n");
+        self.out.push_str(&out);
+    }
+}

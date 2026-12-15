@@ -139,6 +139,9 @@ impl Gen<'_> {
             HExprKind::IfElse(c, a, b) => self.if_else(&e.ty, c, a, b),
             HExprKind::Call(idx, args) => {
                 self.referenced_functions.insert(*idx);
+                if self.suspends(*idx) {
+                    return self.suspending_call(*idx, args, &e.ty);
+                }
                 if self.string_match && args.len() == 1
                     && self.read_only_views.get(*idx).copied().is_some_and(string_match::ViewDecision::eligible)
                 {

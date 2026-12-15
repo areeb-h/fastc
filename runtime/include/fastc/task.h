@@ -1,0 +1,154 @@
+/* Tasks that suspend (ADR 0107, slice C1).
+ *
+ * A function that can reach a suspension point is lowered to a stackless
+ * frame and a step function (crates/emit_c/src/frame.rs). A step runs until
+ * the function finishes (FC_DONE), suspends (FC_WAIT, with its resume point
+ * saved in its frame) or has unwound after cancellation (FC_UNWOUND, every
+ * owned value released). A resumable caller steps its callee's frame and
+ * suspends with it; a direct caller runs the callee as a task to completion
+ * with fc_task_run.
+ *
+ * C1 has one root task per thread and one suspension point that waits,
+ * std.time's sleep: when the root waits, nothing else can run, so the run
+ * loop sleeps until the timer is due. The scheduler with timers and epoll
+ * that runs many tasks is slice C2.
+ *
+ * This header is included only by programs that contain a function that can
+ * suspend, so a program that can't links none of it. Everything here is
+ * static: the state belongs to the one translation unit of the program.
+ */
+#ifndef FASTC_TASK_H
+#define FASTC_TASK_H
+
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+enum { FC_DONE = 0, FC_WAIT = 1, FC_UNWOUND = 2 };
+
+/* Frames up to this many 16-byte units are kept on a free list for reuse
+ * (release builds only: debug builds free each one, so AddressSanitizer
+ * sees any use after the frame is gone). */
+#define FC_FRAME_CLASSES 64
+
+static struct {
+    /* Nested run loops: 1 is the root task. A direct function that calls
+     * one that can suspend runs it to completion in a loop of its own. */
+    unsigned depth;
+    /* Set when the root task is cancelled: each frame unwinds at its
+     * resume point. */
+    bool cancelled;
+    /* The monotonic time a sleeping task is due, if one is. */
+    bool timer;
+    int64_t wake;
+    /* Frames allocated and not yet freed: debug builds check each run
+     * loop gives back every frame it took. */
+    size_t live;
+    void *free_frames[FC_FRAME_CLASSES];
+#ifdef FC_DEBUG
+    /* FASTC_CANCEL_AT=N (debug builds only) cancels the root task at its
+     * Nth suspension, so tests can check cleanup at every suspension
+     * point. */
+    uint64_t waits, cancel_at;
+    bool cancel_read;
+#endif
+} fc_task_state;
+
+/* Frames: one allocation per call that can suspend, with the frame's exact
+ * layout known at compile time. */
+static inline __attribute__((unused)) void *fc_frame_alloc(size_t size) {
+    size_t units = (size + 15) / 16;
+    fc_task_state.live++;
+#ifndef FC_DEBUG
+    if (units < FC_FRAME_CLASSES && fc_task_state.free_frames[units]) {
+        void *p = fc_task_state.free_frames[units];
+        fc_task_state.free_frames[units] = *(void **)p;
+        return p;
+    }
+#endif
+    void *p = malloc(units ? units * 16 : 16);
+    if (!p) fc_panic(__FILE__, __LINE__, "out of memory for a task frame of %zu bytes", size);
+    return p;
+}
+
+static inline __attribute__((unused)) void fc_frame_free(void *p, size_t size) {
+    size_t units = (size + 15) / 16;
+    fc_task_state.live--;
+#ifndef FC_DEBUG
+    if (units < FC_FRAME_CLASSES) {
+        *(void **)p = fc_task_state.free_frames[units];
+        fc_task_state.free_frames[units] = p;
+        return;
+    }
+#endif
+    (void)units;
+    free(p);
+}
+
+static inline __attribute__((unused)) bool fc_task_cancelled(void) {
+    return fc_task_state.cancelled;
+}
+
+static inline int64_t fc_task_now(void) {
+    struct timespec t;
+    if (clock_gettime(CLOCK_MONOTONIC, &t) != 0) fc_panic(__FILE__, __LINE__, "the monotonic clock failed");
+    return (int64_t)t.tv_sec * 1000000000 + (int64_t)t.tv_nsec;
+}
+
+/* std.time's sleep inside a task: due `ns` (> 0) nanoseconds from now. The
+ * caller suspends next. */
+static inline __attribute__((unused)) void fc_task_sleep(int64_t ns) {
+    int64_t now = fc_task_now();
+    fc_task_state.wake = ns > INT64_MAX - now ? INT64_MAX : now + ns;
+    fc_task_state.timer = true;
+}
+
+/* The root task, or a task run by a direct caller, is suspended: wait until
+ * it can run again. With one task that is when its timer is due. */
+static void fc_task_wait(void) {
+    if (fc_task_state.timer) {
+        fc_task_state.timer = false;
+        for (;;) {
+            int64_t left = fc_task_state.wake - fc_task_now();
+            if (left <= 0) break;
+            struct timespec t = { .tv_sec = (time_t)(left / 1000000000), .tv_nsec = (long)(left % 1000000000) };
+            nanosleep(&t, NULL);
+        }
+    }
+#ifdef FC_DEBUG
+    if (fc_task_state.depth == 1) {
+        if (!fc_task_state.cancel_read) {
+            fc_task_state.cancel_read = true;
+            const char *at = getenv("FASTC_CANCEL_AT");
+            fc_task_state.cancel_at = at ? strtoull(at, NULL, 10) : 0;
+        }
+        if (fc_task_state.cancel_at && ++fc_task_state.waits == fc_task_state.cancel_at) fc_task_state.cancelled = true;
+    }
+#endif
+}
+
+/* Runs a frame to its end: what a direct caller does with a function that
+ * can suspend. Returns FC_DONE, or FC_UNWOUND if the root task was
+ * cancelled. */
+static __attribute__((unused)) int fc_task_run(int (*step)(void *), void *frame) {
+    size_t live = fc_task_state.live;
+    fc_task_state.depth++;
+    int rc;
+    while ((rc = step(frame)) == FC_WAIT) fc_task_wait();
+    fc_task_state.depth--;
+#ifdef FC_DEBUG
+    if (fc_task_state.live != live)
+        fc_panic(__FILE__, __LINE__, "a task kept %zu frames after it ended (this is a compiler bug)", fc_task_state.live - live);
+#else
+    (void)live;
+#endif
+    return rc;
+}
+
+/* A step suspends at resume point `k`; it continues there when stepped. */
+#define FC_SUSPEND(k) do { fc_fr->pc = (k); return FC_WAIT; } while (0)
+/* A step has released everything after cancellation. */
+#define FC_UNWIND() return FC_UNWOUND
+
+#endif
