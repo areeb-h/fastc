@@ -22,6 +22,11 @@ pub(super) enum Node {
     Continue,
     /// Leaves the function: `return`, an error, a panic.
     Exit,
+    /// A fallible block: an error raised inside leaves it, not the
+    /// function, and goes on to what follows the block.
+    Attempt(Box<Node>),
+    /// An error raised inside a fallible block: leaves the innermost one.
+    Fail,
 }
 
 pub(super) struct Arm {
@@ -36,12 +41,12 @@ pub(super) fn defined(n: &Node, out: &mut [bool]) {
     match n {
         Node::Def(id) => out[*id] = true,
         Node::Seq(ns) | Node::Branch(ns) => ns.iter().for_each(|n| defined(n, out)),
-        Node::Loop(b) | Node::Repeat(b) => defined(b, out),
+        Node::Loop(b) | Node::Repeat(b) | Node::Attempt(b) => defined(b, out),
         Node::Arms(arms) => arms.iter().for_each(|a| {
             defined(&a.pre, out);
             defined(&a.body, out);
         }),
-        Node::Use(_) | Node::Break | Node::Continue | Node::Exit => {}
+        Node::Use(_) | Node::Break | Node::Continue | Node::Exit | Node::Fail => {}
     }
 }
 
@@ -75,6 +80,9 @@ pub(super) struct Lower<'a> {
     depth: usize,
     loops: Vec<usize>,
     next_loop: usize,
+    /// How many fallible blocks enclose the code being lowered, within
+    /// the current function or lambda body.
+    attempts: usize,
     pub error: Option<String>,
 }
 
@@ -82,7 +90,7 @@ impl<'a> Lower<'a> {
     pub fn new(f: &'a HFn, budget: &'a Budget) -> Self {
         Self {
             budget, uses: Vec::new(), definitions: Vec::new(), array_loops: Vec::new(), stmt: 0, next_stmt: 0,
-            occurrence: 0, line: f.line, depth: 0, loops: Vec::new(), next_loop: 0, error: None,
+            occurrence: 0, line: f.line, depth: 0, loops: Vec::new(), next_loop: 0, attempts: 0, error: None,
         }
     }
 
@@ -117,6 +125,12 @@ impl<'a> Lower<'a> {
 
     pub fn block(&mut self, b: &'a HBlock) -> Node {
         seq(b.stmts.iter().map(|s| self.stmt(s)).collect())
+    }
+
+    /// Where an error raised here goes: the end of the innermost fallible
+    /// block, or out of the function.
+    fn raised(&self) -> Node {
+        if self.attempts > 0 { Node::Fail } else { Node::Exit }
     }
 
     fn looped(&mut self, f: impl FnOnce(&mut Self) -> Node) -> Node {
@@ -190,7 +204,7 @@ impl<'a> Lower<'a> {
                 self.for_loop(vec![arr], *var, body)
             }
             HStmtKind::Return(e) => seq(vec![e.as_ref().map_or_else(nothing, |e| self.expr(e)), Node::Exit]),
-            HStmtKind::Raise(e) => seq(vec![self.expr(e), Node::Exit]),
+            HStmtKind::Raise(e) => seq(vec![self.expr(e), self.raised()]),
             HStmtKind::IfLet { local, value, then, els } => {
                 let value = self.expr(value);
                 let then = seq(vec![self.def(*local, false), self.block(then)]);
@@ -241,11 +255,14 @@ impl<'a> Lower<'a> {
 
     /// A lambda the callee runs any number of times.
     fn repeated(&mut self, l: &'a HLambda) -> Node {
-        self.looped(|s| {
+        let attempts = std::mem::take(&mut self.attempts);
+        let node = self.looped(|s| {
             let params: Vec<Node> = l.params.iter().map(|&p| s.def(p, false)).collect();
             let body = seq(params.into_iter().chain([s.expr(&l.body)]).collect());
             Node::Repeat(Box::new(body))
-        })
+        });
+        self.attempts = attempts;
+        node
     }
 
     pub fn expr(&mut self, e: &'a HExpr) -> Node {
@@ -371,7 +388,16 @@ impl<'a> Lower<'a> {
                 }).collect();
                 seq(vec![scrut, Node::Arms(arms)])
             }
-            HExprKind::Try(e) => seq(vec![self.expr(e), Node::Branch(vec![Node::Exit, nothing()])]),
+            HExprKind::Try(e) => seq(vec![self.expr(e), Node::Branch(vec![self.raised(), nothing()])]),
+            HExprKind::Fallible { body, value } => {
+                self.attempts += 1;
+                let mut nodes = vec![self.block(body)];
+                if let Some(v) = value {
+                    nodes.push(self.expr(v));
+                }
+                self.attempts -= 1;
+                Node::Attempt(Box::new(seq(nodes)))
+            }
             HExprKind::Catch { value, bind, handler } => {
                 let value = self.expr(value);
                 let mut caught: Vec<Node> = bind.iter().map(|&b| self.def(b, false)).collect();

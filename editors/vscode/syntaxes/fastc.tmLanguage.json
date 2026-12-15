@@ -337,6 +337,15 @@
           }
         },
         {
+          "comment": "`transaction` (ADR 0083 DB5) is a keyword only before a handle, `as` and a name with `{` after it; `read` and `serializable` only between it and the handle. All are names elsewhere.",
+          "match": "\\b(transaction)\\s+(?:(read|serializable)\\s+)?[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*\\s+(as)\\s+(?=[A-Za-z_][A-Za-z0-9_]*\\s*\\{)",
+          "captures": {
+            "1": { "name": "keyword.control.fastc" },
+            "2": { "name": "storage.modifier.fastc" },
+            "3": { "name": "keyword.control.fastc" }
+          }
+        },
+        {
           "comment": "Tests (ADR 0052): `test` and `panics` are keywords only in a test declaration.",
           "match": "^(test)\\s+(?=\")|(?<=\")\\s+(panics)\\s+(?=\")",
           "captures": {

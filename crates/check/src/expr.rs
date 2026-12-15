@@ -36,6 +36,9 @@ impl Checker<'_> {
     /// made, with `?` or `catch`; this is the one place that's enforced.
     pub(crate) fn expr(&mut self, cx: &mut FnCx, e: &Expr, expected: Option<&Ty>) -> HExpr {
         let v = self.expr_any(cx, e, expected);
+        if let (ExprKind::Transaction { .. }, Ty::Fail(..)) = (&e.kind, &v.ty) {
+            return self.passed_on_transaction(cx, v, e.span);
+        }
         if let Ty::Fail(..) = v.ty {
             self.err(e.span, "this can fail, so its result must be handled", "add `?` to pass the error up, or `catch` to handle it here");
             return HExpr { kind: HExprKind::Int(0), ty: Ty::Error };
@@ -73,6 +76,9 @@ impl Checker<'_> {
     }
 
     fn expr_unhoisted_plain(&mut self, cx: &mut FnCx, e: &Expr, expected: Option<&Ty>) -> HExpr {
+        if let Some(root) = transaction::unrelated_field(cx, e) {
+            cx.unrelated.push(root);
+        }
         let (kind, ty) = match &e.kind {
             ExprKind::Int(v) => self.int_literal(*v, expected, e.span),
             // Always a `byte`, whatever is expected: `'a'` is not a number.
@@ -107,8 +113,19 @@ impl Checker<'_> {
                 }
                 (HExprKind::Int(0), Ty::Error)
             }
-            ExprKind::Catch { value, bind, handler } => self.catch_expr(cx, value, bind, handler, expected),
+            ExprKind::Catch { value, bind, handler } => {
+                // A `transaction` block caught as a statement is one too:
+                // its last line is no value.
+                let outer = cx.statement_at;
+                if outer == Some(e.span) && matches!(value.kind, ExprKind::Transaction { .. }) {
+                    cx.statement_at = Some(value.span);
+                }
+                let r = self.catch_expr(cx, value, bind, handler, expected);
+                cx.statement_at = outer;
+                r
+            }
             ExprKind::Sql { database, parts } => self.sql_block(cx, database, parts, e.span),
+            ExprKind::Transaction { .. } => self.transaction_expr(cx, e, expected),
             ExprKind::Str(parts) => {
                 if let Some(literal) = self.literal_text(cx, parts, expected, e.span) {
                     literal
@@ -141,6 +158,10 @@ impl Checker<'_> {
                 }
                 Some(id) => {
                     cx.locals[id].used = true;
+                    if cx.transactions.iter().any(|t| t.outer == Some(id)) && !cx.unrelated.contains(&e.span) {
+                        self.err(e.span, format!("`{name}` is used inside a `transaction` block begun on it: the block's handle is the connection's only user"),
+                            "use the block's handle instead (transaction.outer_handle)");
+                    }
                     if matches!(cx.locals[id].ty, Ty::Block(_)) && self.captured(cx, id) {
                         self.err(e.span, format!("a lambda can't use the block `{name}`: a block has one owner, and a function value would hold it too"),
                             "use a loop, or copy the elements with `memory.to_array(b)` first");

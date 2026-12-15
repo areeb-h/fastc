@@ -27,7 +27,7 @@ pub(crate) enum Known {
     MemoryAlloc, MemoryFree, MemoryToArray, MemorySize,
     SqlBlock, ParamInt, ParamU64, ParamFloat, ParamBool, ParamText, ParamBlob, ParamNull,
     RefusedU64, RefusedFloat, Refused, FromRow, Shape, RowShape, ColumnIndex, ColumnOnly, RowNull, RowInt, RowRanged,
-    RowFloat, RowBool, RowStr, RowBytes, SqlOne, SqlMaybe, SqlAll, SqlRows, RowsNext, SqlRun, SqlOpen,
+    RowFloat, RowBool, RowStr, RowBytes, SqlOne, SqlMaybe, SqlAll, SqlRows, RowsNext, SqlRun, SqlOpen, TxBegin, TxHandle, TxCommit,
 }
 
 /// A std type the compiler knows.
@@ -51,7 +51,7 @@ struct Entry(Known, &'static str, &'static str, usize, Implementation);
 
 use Implementation::{Compiler, Std};
 
-const FUNCTIONS: [Entry; 168] = [
+const FUNCTIONS: [Entry; 171] = [
     Entry(Known::Encode, "json", "encode", 1, Compiler),
     Entry(Known::EncodeFor, "json", "encode_for", 2, Compiler),
     Entry(Known::EncodeOnly, "json", "encode_only", 2, Compiler),
@@ -202,6 +202,9 @@ const FUNCTIONS: [Entry; 168] = [
     Entry(Known::SqlRows, "sqlite", "rows", 2, Std),
     Entry(Known::SqlRun, "sqlite", "run", 3, Std),
     Entry(Known::SqlOpen, "sqlite", "open", 2, Std),
+    Entry(Known::TxBegin, "sqlite", "tx_begin", 2, Std),
+    Entry(Known::TxHandle, "sqlite", "tx_handle", 1, Std),
+    Entry(Known::TxCommit, "sqlite", "tx_commit", 1, Std),
     Entry(Known::RowsNext, "sqlite", "rows_next", 1, Std),
     Entry(Known::MemoryAlloc, "memory", "alloc", 2, Compiler),
     Entry(Known::MemoryFree, "memory", "free", 1, Compiler),

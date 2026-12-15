@@ -94,6 +94,7 @@ requirements, none of which the entry has been audited against yet.
 | `sql_blocks` | Experimental | Preview checklist (ADR 0083 DB1 and DB2); `sql { … }` with `$` values, typed rows through `one`, `maybe`, `all`, `run` and `for … in rows(…)?`, every column and value checked |
 | `sql_schemas` | Experimental | Preview checklist (ADR 0083 DB3); `[database.NAME]` with migrations, blocks described against their schema when compiling, `database NAME`, `sql NAME { … }`, `open(path, database:)`, `EngineVersion`, `WrongDatabase`, `migrate`, `require_schema` and `SchemaDrift`, `fastc explain sql`, `fastc db` |
 | `sql_predicates` | Experimental | Preview checklist (ADR 0083 DB4); module-local `predicate NAME(params) { condition }` declarations spliced into `sql` blocks with `@{NAME(args)}`: parenthesised, arguments evaluated once in order, columns resolved where spliced |
+| `sql_transactions` | Experimental | Preview checklist (ADR 0083 DB5); `transaction [read \| serializable] db as tx { … }`: commit at the end, rollback on `fail`, `?` or a failed commit, nested blocks as savepoints; early exits, the outer handle, the handle escaping, a caught statement and a write in `read` refused when compiling; InTransaction, TransactionAborted and query_only when running |
 | `regions` | Experimental | Preview checklist (ADR 0067 O5) |
 | `owned_blocks` | Experimental | Preview checklist (ADR 0067 O6) |
 | `record_layouts` | Experimental | Preview checklist and a second target, AArch64, checked (ADR 0069) |

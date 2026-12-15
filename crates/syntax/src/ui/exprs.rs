@@ -113,6 +113,8 @@ pub fn reads(e: &Expr, out: &mut BTreeSet<String>) {
                     work.push(x);
                 }
             }
+            // Like a `catch` block's, its body's statements are no view's.
+            ExprKind::Transaction { handle, .. } => work.push(handle),
             ExprKind::Int(_) | ExprKind::Byte(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::None | ExprKind::Error => {}
         }
     }

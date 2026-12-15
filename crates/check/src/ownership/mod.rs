@@ -24,6 +24,7 @@ pub use chains::{chain, Chain, ChainFact, Impure, Kept, Terminal};
 pub use loops::{root_binding, Keep, LoopFact};
 pub use moves::{movable_type, MoveFact, NoMove};
 pub use reuse::{candidate, Form, NoReuse, ReuseFact};
+pub(crate) use flow::free_locals;
 
 pub mod dump;
 
@@ -257,7 +258,7 @@ fn function(prog: &HProgram, f: &HFn, summaries: &Summaries, budget: &Budget) ->
     // this function's.
     let mut written = vec![false; f.locals.len()];
     lower::defined(&root, &mut written);
-    let mut live = live::Live { uses: &mut uses, locals: f.locals.len(), iterations: budget.iterations };
+    let mut live = live::Live { uses: &mut uses, locals: f.locals.len(), iterations: budget.iterations, fails: Vec::new() };
     let empty = live::Set::empty(f.locals.len());
     live.live(&root, &empty, &empty, &empty)?;
 

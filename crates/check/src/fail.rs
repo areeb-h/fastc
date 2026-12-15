@@ -44,7 +44,7 @@ impl Checker<'_> {
 
     /// Lets the current function fail with `err`: already declared, or
     /// added to an inferred set. Reports why not otherwise.
-    fn allow_error(&mut self, cx: &mut FnCx, err: &Ty, span: Span) -> bool {
+    pub(crate) fn allow_error(&mut self, cx: &mut FnCx, err: &Ty, span: Span) -> bool {
         if let Some(LambdaErrs { errs, open }) = cx.lambda_errs.last_mut().and_then(|e| e.as_mut()) {
             if errs.contains(err) {
                 return true;
@@ -134,13 +134,21 @@ impl Checker<'_> {
     /// `inner?`. A call is told the type expected of its ok value, which
     /// can give a type parameter used only by its result.
     pub(crate) fn try_expr(&mut self, cx: &mut FnCx, inner: &Expr, span: Span, expected: Option<&Ty>) -> (HExprKind, Ty) {
+        if matches!(inner.kind, ExprKind::Transaction { .. }) {
+            self.err(span, "a `transaction` block passes its errors on by itself", "remove the `?`");
+        }
         let hint = expected.filter(|_| matches!(inner.kind, ExprKind::Call { .. } | ExprKind::Method { .. }));
         let v = self.expr_any(cx, inner, hint);
         let fname = self.fn_names[cx.index].clone();
         let ty = match &v.ty {
             Ty::Error => return (HExprKind::Int(0), Ty::Error),
-            Ty::Opt(_) if !cx.lambdas.is_empty() => {
+            Ty::Opt(_) if !cx.lambdas.is_empty() && cx.open_transaction().is_none() => {
                 self.err(span, "`?` on an optional can't leave a lambda", "handle `none` here with `catch`");
+                return (HExprKind::Int(0), Ty::Error);
+            }
+            Ty::Opt(_) if cx.open_transaction().is_some() => {
+                self.err(span, "`?` on an optional would leave the `transaction` block early",
+                    "handle `none` here with `catch` or `if let`, or turn it into an error: `x catch fail NotFound` (transaction.early_exit)");
                 return (HExprKind::Int(0), Ty::Error);
             }
             Ty::Opt(t) => {
@@ -176,6 +184,7 @@ impl Checker<'_> {
     pub(crate) fn catch_expr(&mut self, cx: &mut FnCx, value: &Expr, bind: &Option<(String, Span)>, handler: &Handler, expected: Option<&Ty>) -> (HExprKind, Ty) {
         let want = expected.map(|t| Ty::Opt(Box::new(t.clone())));
         let v = self.expr_any(cx, value, want.as_ref());
+        self.check_caught_statement(cx, value, &v.ty);
         let (ok, err) = match &v.ty {
             Ty::Error => (Ty::Error, None),
             Ty::Opt(t) => ((**t).clone(), None),
@@ -321,7 +330,7 @@ impl Checker<'_> {
 /// A `catch` handler that leaves instead of giving a value: `panic(…)`,
 /// or a `match` whose every arm leaves (`return`, `fail`, `break` or
 /// `continue`).
-fn leaves(e: &Expr) -> bool {
+pub(crate) fn leaves(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Call { name, .. } => name == "panic",
         ExprKind::Match { .. } => block_leaves(&[Stmt { kind: StmtKind::Expr(e.clone()), span: e.span }]),

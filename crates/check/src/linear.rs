@@ -73,10 +73,18 @@ struct Loop {
     continues: Vec<State>,
 }
 
+/// A fallible block (a transaction's body): an error raised inside goes
+/// to its end, not out of the function.
+struct Attempt {
+    entry: State,
+    fails: Vec<State>,
+}
+
 struct Check<'a> {
     prog: &'a HProgram,
     f: &'a HFn,
     loops: Vec<Loop>,
+    attempts: Vec<Attempt>,
     found: Vec<(Option<LocalId>, String, String)>,
     facts: BlockFacts,
 }
@@ -111,7 +119,7 @@ fn run<'a>(prog: &'a HProgram, f: &'a HFn) -> Option<Check<'a>> {
     if f.is_generic() || !mentions_blocks(f) {
         return None;
     }
-    let mut check = Check { prog, f, loops: Vec::new(), found: Vec::new(), facts: BlockFacts::default() };
+    let mut check = Check { prog, f, loops: Vec::new(), attempts: Vec::new(), found: Vec::new(), facts: BlockFacts::default() };
     let mut st = State::new();
     for &p in &f.params {
         if matches!(f.locals[p].ty, Ty::Block(_)) {
@@ -178,6 +186,17 @@ impl Check<'_> {
         })).collect();
         self.facts.exits.push(Exit { line, way, held });
         self.leaks(st, line, None, when);
+    }
+
+    /// An error raised inside a fallible block, or out of the function:
+    /// blocks declared inside the block must be used up.
+    fn raise(&mut self, st: &State, line: usize, way: &'static str, when: &str) {
+        let Some(entry) = self.attempts.last().map(|a| a.entry.clone()) else {
+            return self.exit(st, line, way, when);
+        };
+        self.leaks(st, line, Some(&entry), "when the transaction fails");
+        let kept: State = st.iter().filter(|(k, _)| entry.contains_key(k)).map(|(k, v)| (*k, v.clone())).collect();
+        self.attempts.last_mut().expect("in a fallible block").fails.push(kept);
     }
 
     /// Blocks still owned where a path leaves the scope of `only` (all if
@@ -305,7 +324,7 @@ impl Check<'_> {
             }
             HStmtKind::Raise(e) => {
                 self.expr(e, &mut st, line, Pos::Other("an error"));
-                self.exit(&st, line, "fail", "when the function fails");
+                self.raise(&st, line, "fail", "when the function fails");
                 return None;
             }
             HStmtKind::Seq(stmts) => {
@@ -545,7 +564,17 @@ impl Check<'_> {
             HExprKind::Try(x) => {
                 self.expr(x, st, line, other);
                 let snapshot = st.clone();
-                self.exit(&snapshot, line, "?", "when `?` passes an error on");
+                self.raise(&snapshot, line, "?", "when `?` passes an error on");
+            }
+            HExprKind::Fallible { body, value } => {
+                self.attempts.push(Attempt { entry: st.clone(), fails: Vec::new() });
+                let through = match value {
+                    Some(v) => self.valued(body, v, st.clone(), line, pos),
+                    None => self.block(body, st.clone()),
+                };
+                let attempt = self.attempts.pop().expect("pushed above");
+                let out = attempt.fails.into_iter().fold(through, |a, b| merge(a, Some(b)));
+                if let Some(o) = out { *st = o; }
             }
             HExprKind::Catch { value, handler, .. } => {
                 self.expr(value, st, line, other);

@@ -4,6 +4,25 @@
 
 ### Added
 
+- Transaction blocks (ADR 0083 DB5, capability `sql_transactions`,
+  experimental): `transaction db as tx { … }` runs its body in a
+  transaction through the handle `tx` and commits at its end; `fail`, a
+  `?` passing an error or a failed commit rolls it back and passes the
+  error on. `transaction read db as tx` begins a deferred transaction
+  with `PRAGMA query_only` on, so the connection refuses writes;
+  `transaction serializable` is `transaction` in SQLite. A block is an
+  expression whose last line can be its value; one begun on a block's
+  handle is a savepoint, rolled back by a caught failure. Refused when
+  compiling: `return`, `break` and `continue` leaving a block, `?` on an
+  optional in it, using the handle it began on, the handle escaping,
+  catching a statement's error inside it (unless in a nested block), a
+  redundant `?` after it and a write in a `read` block. Refused when
+  running: a statement through any other handle on the connection
+  (`InTransaction`), manual `BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`
+  and `RELEASE` in a block (`InTransaction`), and anything after a
+  statement failed and was caught (`TransactionAborted(first:)`).
+  std.sqlite's `retryable(e)` is true for `Busy`, and its `transaction`
+  function now uses the same runtime.
 - Predicates (ADR 0083 DB4, capability `sql_predicates`, experimental):
   `predicate matching(s: Search, pattern: str) { … }` declares one SQL
   condition at the top level, and `@{matching(s, pattern)}` splices it

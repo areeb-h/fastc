@@ -3,9 +3,10 @@
 - **Status:** Accepted in direction 2026-12-14 by the owner, after
   three reviews (*Revisions 1 to 3* at the end). DB0 is done
   (`docs/native-data/db0.md`). DB1 and DB2 are implemented, experimental, as the
-  capability `sql_blocks`, DB3 as `sql_schemas` and DB4 as
-  `sql_predicates` (*Implementation status* below, which records where
-  DB3 and DB4 depart from this text); DB5 to DB7 are not.
+  capability `sql_blocks`, DB3 as `sql_schemas`, DB4 as
+  `sql_predicates` and DB5 as `sql_transactions` (*Implementation
+  status* below, which records where DB3 to DB5 depart from this text);
+  DB6 and DB7 are not.
 - **Date:** 2026-12-14
 - **Companions (all proposed 2026-12-14):**
   - [0084](0084-postgresql.md): PostgreSQL protocol and driver;
@@ -1026,6 +1027,108 @@ comment), `err_sql_predicates` (13 refusals when checking) and
 `predicates_resolve_columns_where_they_are_spliced` (an unknown column
 with a schema, a predicate of another database, several databases and
 none named); unit tests for the scan, the lexer and `fastc symbols`.
+
+**DB5 (2026-12-15, unreleased).** `transaction [read | serializable]
+HANDLE as NAME { … }` is a primary expression: the word `transaction`
+followed by a name, outside the head of `if`, `while`, `for` and
+`match` at the head's own nesting (so `transaction(db, f)` is still a
+call and `transaction = 3` a binding). `read` and `serializable` are a
+mode only when another name, not `as`, follows them, so a handle may be
+called `read`. The handle is a name or a field path (`app.db`). The
+Fastc parser port does the same; `tests/self-host/parser/transactions.frag`
+compares both, the three parse errors included. The formatter is
+token-based and needed no change.
+
+The checker writes the block as a new fallible expression,
+`Fallible { body, value }`, of type `T fails E`:
+
+```
+let _tx = tx_begin(db, kind)?      # kind: 0 write, 1 read, 2 serializable
+let tx = tx_handle(_tx)
+…the body…
+let _tx_value = the last line      # when the block has a value
+tx_commit(_tx)?
+```
+
+A `?` or `fail` inside the body goes to the end of the innermost
+fallible block, not out of the function; the C emitter jumps there,
+releasing what the body holds, and `_tx`'s drop rolls the transaction
+back unless the commit kept it. The block's errors are inferred as a
+lambda's are: an open set the body's `?`, `fail` and catches add to,
+always with `SqlError`. Where the block's value is used, its errors
+pass on, as with `?`; `catch` after it handles them instead. The
+liveness model (`ownership/lower.rs`) and the linear check of owned
+blocks follow the same edges: a failure inside the block leads to what
+follows the block, so a value read only by a `catch` handler after it
+stays live, and a block of memory made inside it must be freed before
+the failure. std.sqlite's `tx_begin`, `tx_handle` and `tx_commit` are
+`builtin` functions, and its `transaction` function is rewritten on
+them, so both forms share one runtime.
+
+The runtime (`std/sqlite.c`) keeps, per connection, the open block's
+depth, an owner token per depth, whether it is aborted and the first
+failure's message. `tx_begin` runs `BEGIN IMMEDIATE`, or `BEGIN
+DEFERRED` with `PRAGMA query_only = 1` for `read`, at depth 0, and
+`SAVEPOINT fastc_N` inside a block; commit runs `COMMIT` or `RELEASE`,
+and the guard's drop `ROLLBACK`, or `ROLLBACK TO` then `RELEASE`
+(the statements `fastc_data`'s SQLite engine lists). Every statement
+checks its handle's owner token first: a handle whose token isn't the
+innermost open one fails with `InTransaction`, and an authorizer
+installed by `open` refuses transaction statements written by the
+program while a block is open (`InTransaction`). A failure inside a
+block marks it aborted, and its commit then rolls back and fails with
+`TransactionAborted(first:)`.
+
+Refused when compiling (each help names its code):
+
+| Code | Refused |
+| --- | --- |
+| `transaction.early_exit` | `return`, `break` or `continue` leaving the block; `?` on an optional inside it |
+| `transaction.outer_handle` | the handle's root name, or a path through the same fields, used inside the block; `app.name` beside `app.db` is allowed |
+| `transaction.escape` | the handle, or a value holding it, assigned or stored in a variable declared before the block, captured by a function value, raised, or given as the block's value |
+| `transaction.caught_statement` | `catch` inside a block on what can fail with `SqlError`, unless it is a nested block |
+| `transaction.read_only` | a `sql` block that inserts, updates or deletes, written inside a `read` block |
+
+A redundant `?` after a block is refused too ("a `transaction` block
+passes its errors on by itself"). Each statement written inside a block
+records its kind in `Statement.transaction`.
+
+Where DB5 departs from or adds to section 8, and why:
+
+- **SQLite gives no `SerializationFailure`, `Deadlock` or
+  `CommitUnknown`.** With one writer and a local file, a transaction
+  never loses a serialization race and a commit's outcome is always
+  known. They arrive with PostgreSQL (ADR 0084); `retryable(e)` is true
+  for `Busy` now.
+- **Aliases are refused when running, not compiling.** The handle's own
+  name and any path through the same fields are refused when compiling;
+  another binding holding the same connection (`alias = db`) or one
+  reached through a call is refused by the owner token with
+  `InTransaction`, because ADR 0067's alias facts are per function and
+  don't follow a connection through records built elsewhere.
+- **Only engine errors abort a block.** A program's own `fail` inside a
+  nested block rolls back to its savepoint and leaves the outer block
+  usable; only a failed statement marks the connection aborted, as
+  PostgreSQL does.
+- **The read-only check when compiling is lexical.** A `sql` block that
+  writes, written inside a `read` block, is refused even if it is run
+  on another database's connection; one written elsewhere and run
+  through the handle is refused by `PRAGMA query_only` when running
+  (`ReadOnly`).
+- **A block caught on a line of its own is a statement**, so its last
+  line is no value: `transaction db as tx { tx.run(…)? } catch e => …`
+  needs no fallback value.
+- Not in DB5: `retry` (ADR 0085), pooled connections (ADR 0084), and
+  closing the connection in a block, which std.sqlite can't do (a
+  connection is closed when its last handle is dropped).
+
+Tests: goldens `sql_transactions` (commit, rollback by `fail` and by a
+failed statement, a value, a savepoint undone by a caught failure,
+`TransactionAborted` after a helper caught a failure, `InTransaction`
+through an alias and through `COMMIT`, `ReadOnly` through a `read`
+block, a failed statement in a nested block undone alone) and `err_sql_transactions` (10 refusals); the recipe `transfer`
+(an idempotency key with `claim`, two tests); the VS Code grammar test
+`transaction.test.js`; and the self-host parser cases.
 
 ## Open questions
 

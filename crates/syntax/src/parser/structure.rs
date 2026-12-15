@@ -83,6 +83,7 @@ pub(super) fn verify(program: &Program) -> Result<(), Span> {
                 ExprKind::IfElse(a,b,c) => { push(Node::Expr(a)); push(Node::Expr(b)); push(Node::Expr(c)); },
                 ExprKind::Match { scrut,arms } => { push(Node::Expr(scrut)); for a in arms { push(Node::Pat(&a.pat)); if let Some(e)=&a.guard { push(Node::Expr(e)); } match &a.body { ArmBody::Expr(e)=>push(Node::Expr(e)), ArmBody::Block(b)=>push(Node::Block(b)) } } },
                 ExprKind::Catch { value,handler,.. } => { push(Node::Expr(value)); match handler.as_ref() { Handler::Value(e)=>push(Node::Expr(e)), Handler::Jump(s)=>push(Node::Stmt(s)), Handler::Block(b)=>push(Node::Block(b)) } },
+                ExprKind::Transaction { handle,body,.. } => { push(Node::Expr(handle)); push(Node::Block(body)); },
             },
         }
     }

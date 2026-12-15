@@ -1,0 +1,78 @@
+# What a `transaction` block refuses when compiling (ADR 0083 section 8).
+import std.sqlite.{Db, SqlError, open, one, run}
+
+type App(db: Db, name: str)
+
+fn early(db: Db) -> int fails SqlError {
+    transaction db as tx {
+        n: int = one(tx, sql { SELECT 1 })?
+        if n > 0 {
+            return n
+        }
+    }
+    0
+}
+
+fn looped(db: Db) fails SqlError {
+    for i in 0..3 {
+        transaction db as tx {
+            run(tx, sql { INSERT INTO t (id) VALUES ($i) })?
+            if i == 1 {
+                break
+            }
+        }
+    }
+}
+
+fn optional(db: Db, xs: [int]) -> int? fails SqlError {
+    transaction db as tx {
+        run(tx, sql { INSERT INTO t (id) VALUES ($(xs.find(it > 0)?)) })?
+    }
+    1
+}
+
+fn outer(db: Db) fails SqlError {
+    transaction db as tx {
+        run(db, sql { INSERT INTO t (id) VALUES (1) })?
+        run(tx, sql { INSERT INTO t (id) VALUES (2) })?
+    }
+}
+
+fn field(app: App) fails SqlError {
+    transaction app.db as tx {
+        run(app.db, sql { INSERT INTO t (id) VALUES (1) })?
+        run(tx, sql { INSERT INTO t (name) VALUES ($app.name) })?
+        run(tx, sql { INSERT INTO t (id) VALUES (2) })?
+    }
+}
+
+fn escape(db: Db) -> App fails SqlError {
+    mut kept = db
+    transaction db as tx {
+        kept = tx
+        print(kept)
+        App(db: tx, name: "x")
+    }
+}
+
+fn caught(db: Db) fails SqlError {
+    transaction db as tx {
+        n = run(tx, sql { INSERT INTO t (id) VALUES (1) }) catch 0
+        print(n)
+    }
+}
+
+fn reading(db: Db) fails SqlError {
+    transaction read db as tx {
+        run(tx, sql { DELETE FROM t })?
+    }
+}
+
+fn twice(db: Db) fails SqlError {
+    transaction db as tx {
+        run(tx, sql { DELETE FROM t })?
+    }?
+}
+
+fn main() {
+}

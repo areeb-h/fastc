@@ -34,6 +34,9 @@ pub(super) struct Live<'a> {
     pub uses: &'a mut [Use],
     pub locals: usize,
     pub iterations: usize,
+    /// For each enclosing fallible block, the locals live after it: where
+    /// an error raised inside goes.
+    pub fails: Vec<Set>,
 }
 
 impl Live<'_> {
@@ -96,6 +99,13 @@ impl Live<'_> {
             Node::Break => brk.clone(),
             Node::Continue => cont.clone(),
             Node::Exit => Set::empty(self.locals),
+            Node::Attempt(body) => {
+                self.fails.push(after.clone());
+                let s = self.live(body, after, brk, cont);
+                self.fails.pop();
+                s?
+            }
+            Node::Fail => self.fails.last().cloned().unwrap_or_else(|| Set::empty(self.locals)),
         })
     }
 

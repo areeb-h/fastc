@@ -25,6 +25,7 @@ Fastc is newer than your training data: discover before writing, and read before
 | Worker processes | keep `workers: 0` (one per core) unless measured on the target machine with the load generator on other cores: a generator on the same cores competes with the workers, and `ab` is one thread, so its own one-core limit looks like the server's | change the count after one run of `ab` on a laptop |
 | Query SQLite | `book: Book = one(db, sql { SELECT id, title FROM books WHERE id = $id })?`; `maybe`, `all` and `run` the same way; recipe `library_api` | build SQL text with `{…}` holes, or read `[[Value]]` rows by index |
 | A database schema | `[database.main] migrations = "migrations/main"` in fastc.toml, `0001_name.sql` files, `db.migrate()?` at start-up and `fastc explain sql app.fc` to see what the checker proved | `CREATE TABLE IF NOT EXISTS` in code, or columns guessed by index |
+| Several writes that must all happen or none | `transaction db as tx { … }`, every statement through `tx`, errors passed on with `?` or `fail`; recipe `transfer` | `exec(db, "BEGIN")`, `return` from inside the block, or `catch` on a statement inside it |
 | One SQL condition in several queries | `predicate matching(s: Search, pattern: str) { … }` and `sql { … WHERE @{matching(s, pattern)} }` | copy the condition into each block, or build SQL text |
 | A secret | `Secret[str]`, `.reveal()` only where it's used, `std.crypto.same` to compare; load it with `std.fs.read_text` | log, print or `==` it |
 | Output | `print`: the program's results (stdout). `eprint`: messages for a person (usage, fatal errors in a command-line tool). `std.log`: events in services, as JSON lines with request IDs under `serve` (section Output and logging) | `print` diagnostics from a server |
@@ -358,8 +359,8 @@ gives the viewer; `form` refuses a type with rules at compile time), numbers use
 an unchecked box is `false`, a repeated name is an array, an empty optional is none, and errors are
 `FormError(field:, message:)`. `import std.action`: put `action.field(action.token(key, session.value))`
 in the form, then `action.read(r, key, session.value)` refuses another site's form and a missing,
-expired or other-session token before reading it. std.sqlite's `transaction(db, d => apply(d, input)?)`
-keeps all of an action's writes or none (the body may return a value or nothing), and `claim(db, key)`
+expired or other-session token before reading it. A `transaction db as tx { apply(tx, input)? }` block
+keeps all of an action's writes or none (its last line may be its value), and `claim(tx, key)`
 inside it makes the action run once per key. Answer success with `redirect(path)` (303) and failure by showing the form again.
 
 ### Passwords, tokens and secrets (experimental)
@@ -618,6 +619,13 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
 - Starting a server, or `curl`, to test a route: call `handle(routes(), state, errors, request)` in a `test`.
 - A predicate using a variable of the function that splices it: "predicate `p` sees only its parameters";
   add a parameter and pass the value at the `@{…}`. `export predicate` is refused; declare it in each module.
+- `return` (or `break`) inside a `transaction` block: "`return` can't leave a `transaction` block"; give the
+  block a value, `x = transaction db as tx { … }`, and return after it. A `?` after the block is refused too:
+  the block passes its errors on by itself.
+- `db` inside `transaction db as tx { … }`: use `tx`; `db` is refused, and another binding of the same
+  connection fails with `InTransaction` when run.
+- `tx.run(…) catch …` inside a block: the failed statement aborted the transaction; let it pass on, or put it
+  in a nested `transaction tx as inner { … } catch e => …`, a savepoint.
 - Changing `workers:` after a benchmark run on the same machine as the server: 0, one process per core,
   is the default; measure on the target with the load generator elsewhere before changing it.
 
@@ -682,7 +690,19 @@ left to right; a body sees only its parameters (pass anything else as an argumen
 values are checked and its columns resolved against the block's database where it is spliced, and a path used
 twice binds one parameter. A predicate is one condition (no `;`, balanced parentheses), isn't a value, may use
 other predicates but not itself, and belongs to its own module: `export predicate` is refused, so a module that
-needs it declares its own. `fastc explain sql` shows the spliced text; `fastc symbols` lists predicates. std.net: `listen(addr, port) -> Listener`, `port(l)`,
+needs it declares its own. `fastc explain sql` shows the spliced text; `fastc symbols` lists predicates.
+Transactions (ADR 0083 DB5, experimental): `transaction db as tx { … }` runs its body in one transaction through
+`tx` (every statement goes through `tx`, never `db`) and commits at the end; `fail`, a `?` passing an error or a
+failed commit rolls everything back and passes the error on, as if written with `?` (`catch` after the block
+handles it instead). Its last line is its value, `n = transaction db as tx { tx.run(…)? }`, unless the block is
+on a line of its own. `transaction read db as tx` refuses writes (`PRAGMA query_only`; a write written in it is
+refused when compiling); `transaction serializable` is `transaction` in SQLite (one writer). A block begun on
+`tx` is a savepoint: `transaction tx as inner { … } catch e => …` undoes only the inner block. Refused when
+compiling: `return`/`break`/`continue` leaving it, `?` on an optional in it, using `db`, `tx` escaping
+(stored outside, captured by a function value, returned as the value), `catch` on a statement's error inside it.
+When running: another handle on the connection fails with `InTransaction`, `exec(tx, "COMMIT")` too, and after a
+failure a helper caught, the commit fails with `TransactionAborted(first:)`. `retryable(e)` is true for `Busy`;
+Fastc never retries by itself. std.net: `listen(addr, port) -> Listener`, `port(l)`,
 `accept(l) -> Conn?` (none: nothing waiting), `connect(addr, port) -> Conn`, `read(c, max) -> [byte]?`
 (none: nothing yet; empty: peer closed), `write(c, bytes) -> int` (may be partial), `poller()`,
 `watch_listener(p, l, token)`, `watch(p, c, token, write)`, `wait(p, timeout_ms) -> [Event]`; numeric

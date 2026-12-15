@@ -1,0 +1,125 @@
+# `transaction` blocks (ADR 0083 section 8): commit at the end, rollback
+# on `fail` and `?`, nested blocks as savepoints, a block's value, and
+# what the runtime refuses: an aborted transaction's commit, the outer
+# connection, a write through a `read` block and manual transaction
+# statements.
+import std.sqlite.{Db, Sql, SqlError, open, exec, one, run, retryable}
+
+type Low(have: int)
+type Boom(n: int)
+
+fn transfer(db: Db, from: int, to: int, amount: int) fails Low | SqlError {
+    transaction db as tx {
+        changed = run(tx, sql { UPDATE accounts SET balance = balance - $amount WHERE id = $from AND balance >= $amount })?
+        if changed != 1 {
+            have: int = one(tx, sql { SELECT balance FROM accounts WHERE id = $from })?
+            fail Low(have:)
+        }
+        run(tx, sql { UPDATE accounts SET balance = balance + $amount WHERE id = $to })?
+    }
+}
+
+fn total(db: Db) -> int fails SqlError {
+    transaction read db as tx {
+        t: int = one(tx, sql { SELECT sum(balance) FROM accounts })?
+        t
+    }
+}
+
+fn balances(db: Db) -> str {
+    a: int = one(db, sql { SELECT balance FROM accounts WHERE id = 1 }) catch e => panic("{e}")
+    b: int = one(db, sql { SELECT balance FROM accounts WHERE id = 2 }) catch e => panic("{e}")
+    "{a} {b}"
+}
+
+fn count(db: Db) -> int {
+    n: int = one(db, sql { SELECT count(*) FROM t }) catch e => panic("{e}")
+    n
+}
+
+# Catches a statement's error outside any block: allowed, but a block
+# that calls it is aborted.
+fn swallow(db: Db) {
+    run(db, sql { INSERT INTO t (id) VALUES (1) }) catch e {
+        print("swallowed: {e}")
+        0
+    }
+}
+
+fn write(db: Db, q: Sql) -> int fails SqlError = run(db, q)?
+
+fn main() {
+    db = open(":memory:") catch e => panic("open: {e}")
+    exec(db, "CREATE TABLE accounts (id INTEGER PRIMARY KEY, balance INTEGER NOT NULL) STRICT") catch e => panic("{e}")
+    exec(db, "INSERT INTO accounts VALUES (1, 100), (2, 5)") catch e => panic("{e}")
+    transfer(db, 1, 2, 30) catch e => panic("{e}")
+    print(balances(db))
+    transfer(db, 1, 2, 500) catch e => print("refused: {e}")
+    print(balances(db))
+    print("total", total(db) catch e => panic("{e}"))
+
+    exec(db, "CREATE TABLE t (id INTEGER PRIMARY KEY)") catch e => panic("{e}")
+    alias = db
+
+    # A nested block whose failure is caught: a savepoint.
+    transaction db as tx {
+        run(tx, sql { INSERT INTO t (id) VALUES (1) })?
+        transaction tx as inner {
+            run(inner, sql { INSERT INTO t (id) VALUES (2) })?
+            fail Boom(n: 2)
+        } catch e => print("inner undone: {e}")
+        run(tx, sql { INSERT INTO t (id) VALUES (3) })?
+    } catch e => panic("{e}")
+    print("rows", count(db))
+
+    # A block's value.
+    n = transaction db as tx {
+        run(tx, sql { INSERT INTO t (id) VALUES (4) })?
+    } catch e => panic("{e}")
+    print("inserted", n)
+
+    # A failure rolls back what the block did.
+    transaction db as tx {
+        run(tx, sql { INSERT INTO t (id) VALUES (5) })?
+        run(tx, sql { INSERT INTO t (id) VALUES (1) })?
+    } catch e => print("rolled back: {e}", retryable(e))
+    print("rows", count(db))
+
+    # A statement failed and was caught, so the block can't commit.
+    transaction db as tx {
+        swallow(tx)
+        run(tx, sql { INSERT INTO t (id) VALUES (6) })?
+    } catch e => print("aborted: {e}")
+    print("rows", count(db))
+
+    # The outer connection, through another binding, is refused.
+    transaction db as _tx {
+        run(alias, sql { INSERT INTO t (id) VALUES (7) })?
+    } catch e => print("alias: {e}")
+
+    # A `read` block's connection refuses writes.
+    q = sql { INSERT INTO t (id) VALUES (8) }
+    transaction read db as tx {
+        write(tx, q)?
+    } catch e => print("read: {e}")
+
+    # A block's transaction is begun and ended by the block alone.
+    transaction db as tx {
+        exec(tx, "COMMIT")?
+    } catch e => print("manual: {e}")
+    print("rows", count(db))
+    run(db, sql { INSERT INTO t (id) VALUES (9) }) catch e => panic("{e}")
+    print("rows", count(db))
+
+    # A failed statement in a nested block rolls back to its savepoint
+    # only; the outer block goes on and commits.
+    transaction db as tx {
+        run(tx, sql { INSERT INTO t (id) VALUES (10) })?
+        transaction tx as inner {
+            run(inner, sql { INSERT INTO t (id) VALUES (11) })?
+            run(inner, sql { INSERT INTO t (id) VALUES (10) })?
+        } catch e => print("inner failed: {e}")
+        run(tx, sql { INSERT INTO t (id) VALUES (12) })?
+    } catch e => panic("{e}")
+    print("rows", count(db))
+}

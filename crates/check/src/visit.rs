@@ -175,6 +175,12 @@ macro_rules! walker {
                         }
                     }
                 }
+                HExprKind::Fallible { body, value } => {
+                    walk_block(body, f);
+                    if let Some(x) = value {
+                        walk_expr(x, f);
+                    }
+                }
                 HExprKind::Lambda(l) | HExprKind::MakeFn(l, _) => walk_expr(& $($m)? l.body, f),
                 HExprKind::CallFn(callee, xs) => {
                     walk_expr(callee, f);
