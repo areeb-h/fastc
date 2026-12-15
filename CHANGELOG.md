@@ -16,6 +16,13 @@
   builds the schema the migrations make; a test keeps std.sqlite's
   transaction statements equal to the engine's.
 
+### Added (map measurements)
+
+- `bench/maps`: memory and time of small and large maps against Rust's
+  `HashMap`, with results in `bench/maps/results.md` and the analysis in
+  `docs/performance/2026-12-15-maps.md`. Measurement only; no runtime
+  change.
+
 ## 0.2.5 — 2026-12-15
 
 ### Added (ADR 0093 T1)
