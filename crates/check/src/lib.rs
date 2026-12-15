@@ -183,31 +183,8 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
     let collecting = profile::phase("check.collect");
     let files = [file];
     let mut c = collected(prog, &files);
-    // A function declared `-> T fails` fails with whatever its body passes up.
-    // Checking a body can grow its set, which callers then pass up too, so
-    // all bodies are checked again until no set grows; only the last
-    // round's diagnostics count. Sets only grow and are bounded by the
-    // types, so this ends.
     drop(collecting);
-    let baseline = c.diags.len();
-    let fns = loop {
-        let _round = profile::phase("check.bodies");
-        c.grew = false;
-        c.diags.truncate(baseline);
-        c.diagnostic_files.truncate(baseline);
-        let mut fns = Vec::new();
-        for (i, f) in prog.fns.iter().enumerate() {
-            if c.fn_index.get(&f.name) == Some(&i) || c.overload_ok(i) {
-                fns.push(c.function(f, i));
-            } else {
-                // duplicate: already reported; keep indices aligned
-                fns.push(HFn { site: None, name: f.name.clone(), instance: 0, params: vec![], ret: Ty::Unit, errs: None, locals: vec![], body: HBlock::default(), line: 0 });
-            }
-        }
-        if !c.grew {
-            break fns;
-        }
-    };
+    let fns = c.bodies(prog);
     for (i, f) in prog.fns.iter().enumerate() {
         let sig = &c.sigs[i];
         if sig.infer && sig.errs.as_ref().is_some_and(|e| e.is_empty())
@@ -699,6 +676,33 @@ impl<'a> Checker<'a> {
     }
 
     // ------------------------------------------------------------ functions
+
+    /// Every body, checked. A function declared `-> T fails` fails with
+    /// whatever its body passes up. Checking a body can grow its set,
+    /// which callers then pass up too, so all bodies are checked again
+    /// until no set grows; only the last round's diagnostics count. Sets
+    /// only grow and are bounded by the types, so this ends.
+    fn bodies(&mut self, prog: &ast::Program) -> Vec<HFn> {
+        let baseline = self.diags.len();
+        loop {
+            let _round = profile::phase("check.bodies");
+            self.grew = false;
+            self.diags.truncate(baseline);
+            self.diagnostic_files.truncate(baseline);
+            let mut fns = Vec::new();
+            for (i, f) in prog.fns.iter().enumerate() {
+                if self.fn_index.get(&f.name) == Some(&i) || self.overload_ok(i) {
+                    fns.push(self.function(f, i));
+                } else {
+                    // duplicate: already reported; keep indices aligned
+                    fns.push(HFn { site: None, name: f.name.clone(), instance: 0, params: vec![], ret: Ty::Unit, errs: None, locals: vec![], body: HBlock::default(), line: 0 });
+                }
+            }
+            if !self.grew {
+                return fns;
+            }
+        }
+    }
 
     fn function(&mut self, f: &ast::FnDecl, index: usize) -> HFn {
         self.type_params = self.sigs[index].generics.clone();

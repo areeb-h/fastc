@@ -1,0 +1,32 @@
+# Strings, interpolation and what can be shown.
+fn shown(n: int, f: float, s: str) {
+    print("plain")
+    print("")
+    print("{n} and {f} and {s}")
+    print("{n:>8} {f:.2} {s:<4} {f:^10.3}")
+    print("{n:.2}")
+    print("{print(1)}")
+    print(print(2))
+    print("escapes: \t \" \\ {{braces}}")
+    eprint("to stderr {n}")
+    panic("stop")
+}
+
+fn panics(n: int) {
+    panic()
+    panic(1)
+    panic("a", "b")
+    panic(n)
+}
+
+fn unknown(n: int) {
+    printf("x")
+    eprintln("y")
+    len(n)
+    abs(n)
+    max(n)
+    parseInt("1")
+    toString(n)
+    shwn(n)
+    print(nul, True, self, nn)
+}

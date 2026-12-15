@@ -1,0 +1,271 @@
+//! Self-hosting reference dump for the checker's function bodies (ADR
+//! 0097, SH4b), in the form `compiler/bodies_dump.fc` prints for the port
+//! written in Fastc. `scripts/self-host-bodies.sh` compares the two. Not
+//! a public command.
+//!
+//! For each file named: `== PATH`, then `skip REASON` for a file outside
+//! SH4 so far (the rule `decls_dump.rs` follows), or each function's
+//! locals and typed body and the diagnostics. A function using a
+//! construct a later sub-slice ports prints `fn NAME skip REASONS`
+//! instead: the reasons of its outermost such constructs, sorted, decided
+//! from the tree alone by the rule `bodies_dump.fc` also follows.
+
+#[path = "shared/file_skip.rs"]
+mod file_skip;
+
+use std::collections::{BTreeSet, HashSet};
+
+use fastc_syntax::ast::{self, Else, Expr, ExprKind, FnBody, PatKind, Program, Stmt, StmtKind, StrPart, TypeBody, TypeExpr};
+use fastc_syntax::parser::parse_module;
+use fastc_syntax::SourceFile;
+
+/// The names a body's constructs are judged by.
+struct Names {
+    fns: HashSet<String>,
+    ctors: HashSet<String>,
+}
+
+/// Why function `f` is outside SH4b so far, as sorted reasons; empty
+/// when it is checked.
+fn reasons(f: &ast::FnDecl, names: &Names) -> String {
+    let mut why = BTreeSet::new();
+    if !f.generics.is_empty() {
+        why.insert("generic");
+    }
+    if f.fails.is_some() {
+        why.insert("fails");
+    }
+    if f.params.iter().map(|p| &p.ty).chain(f.ret.as_ref()).any(mentions_fn) {
+        why.insert("fn-type");
+    }
+    let mut bound: HashSet<&str> = f.params.iter().map(|p| p.name.as_str()).collect();
+    match &f.body {
+        FnBody::Block(b) => {
+            for s in &b.stmts {
+                binders(s, &mut bound);
+            }
+            let w = Walk { names, bound: &bound };
+            for s in &b.stmts {
+                w.stmt(s, &mut why);
+            }
+        }
+        FnBody::Expr(e) => Walk { names, bound: &bound }.expr(e, &mut why),
+        FnBody::Builtin(_) => {
+            why.insert("builtin");
+        }
+    }
+    why.into_iter().collect::<Vec<_>>().join(",")
+}
+
+fn mentions_fn(t: &TypeExpr) -> bool {
+    match t {
+        TypeExpr::Fn(..) => true,
+        TypeExpr::Name(..) => false,
+        TypeExpr::Applied(_, ts, _) | TypeExpr::Tuple(ts, _) | TypeExpr::Union(ts, _) => ts.iter().any(mentions_fn),
+        TypeExpr::Array(t, _) | TypeExpr::Opt(t, _) => mentions_fn(t),
+        TypeExpr::Map(k, v, _) => mentions_fn(k) || mentions_fn(v),
+    }
+}
+
+/// Every name a statement binds, at any depth: a call to one of them
+/// may call a local, which SH4b leaves to SH4c.
+fn binders<'a>(s: &'a Stmt, out: &mut HashSet<&'a str>) {
+    let block = |b: &'a ast::Block, out: &mut HashSet<&'a str>| b.stmts.iter().for_each(|s| binders(s, out));
+    match &s.kind {
+        StmtKind::Set { name, .. } | StmtKind::Let { name, .. } => {
+            out.insert(name);
+        }
+        StmtKind::If { then, els, .. } => {
+            block(then, out);
+            match els.as_deref() {
+                Some(Else::Block(b)) => block(b, out),
+                Some(Else::If(s)) => binders(s, out),
+                None => {}
+            }
+        }
+        StmtKind::While { body, .. } => block(body, out),
+        StmtKind::For { pat, body, .. } => {
+            if let PatKind::Bind(n) = &pat.kind {
+                out.insert(n);
+            }
+            block(body, out);
+        }
+        _ => {}
+    }
+}
+
+struct Walk<'a> {
+    names: &'a Names,
+    bound: &'a HashSet<&'a str>,
+}
+
+impl Walk<'_> {
+    fn block(&self, b: &ast::Block, why: &mut BTreeSet<&'static str>) {
+        for s in &b.stmts {
+            self.stmt(s, why);
+        }
+    }
+
+    fn stmt(&self, s: &Stmt, why: &mut BTreeSet<&'static str>) {
+        match &s.kind {
+            StmtKind::Let { ty: Some(t), .. } if mentions_fn(t) => {
+                why.insert("fn-type");
+            }
+            StmtKind::Set { value, .. } | StmtKind::Let { value, .. } => self.expr(value, why),
+            StmtKind::Assign { target, value, .. } => {
+                if !matches!(target.kind, ExprKind::Name(_)) {
+                    why.insert("place");
+                } else {
+                    self.expr(value, why);
+                }
+            }
+            StmtKind::Expr(e) => self.expr(e, why),
+            StmtKind::If { cond, then, els } => {
+                self.expr(cond, why);
+                self.block(then, why);
+                match els.as_deref() {
+                    Some(Else::Block(b)) => self.block(b, why),
+                    Some(Else::If(s)) => self.stmt(s, why),
+                    None => {}
+                }
+            }
+            StmtKind::While { cond, body } => {
+                self.expr(cond, why);
+                self.block(body, why);
+            }
+            StmtKind::For { pat, iter, body } => match &iter.kind {
+                ExprKind::Range { start, end, .. } if matches!(pat.kind, PatKind::Bind(_) | PatKind::Wild) => {
+                    self.expr(start, why);
+                    self.expr(end, why);
+                    self.block(body, why);
+                }
+                _ => {
+                    why.insert("for");
+                }
+            },
+            StmtKind::Return(v) => {
+                if let Some(v) = v {
+                    self.expr(v, why);
+                }
+            }
+            StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Destructure { .. } => {
+                why.insert("destructure");
+            }
+            StmtKind::Fail(_) => {
+                why.insert("fail");
+            }
+            StmtKind::IfLet { .. } => {
+                why.insert("if-let");
+            }
+            StmtKind::Region { .. } => {
+                why.insert("region");
+            }
+        }
+    }
+
+    fn expr(&self, e: &Expr, why: &mut BTreeSet<&'static str>) {
+        let later = match &e.kind {
+            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Byte(_) | ExprKind::Bool(_) | ExprKind::Error => return,
+            ExprKind::Str(parts) => {
+                for p in parts {
+                    if let StrPart::Hole(h, _) = p {
+                        self.expr(h, why);
+                    }
+                }
+                return;
+            }
+            ExprKind::Name(n) if self.names.fns.contains(n) => "fn-value",
+            ExprKind::Name(n) if self.names.ctors.contains(n) => "ctor",
+            ExprKind::Name(_) => return,
+            ExprKind::Unary(_, x) => return self.expr(x, why),
+            ExprKind::Binary(_, a, b) => {
+                self.expr(a, why);
+                return self.expr(b, why);
+            }
+            ExprKind::IfElse(c, a, b) => {
+                self.expr(c, why);
+                self.expr(a, why);
+                return self.expr(b, why);
+            }
+            ExprKind::Call { name, targs, args, .. } => {
+                if !targs.is_empty() {
+                    "targs"
+                } else if args.iter().any(|a| a.label.is_some() || a.spread) {
+                    "named"
+                } else if self.bound.contains(name.as_str()) {
+                    "call-local"
+                } else if name == "panic" && args.iter().any(|a| matches!(&a.value.kind, ExprKind::Str(ps) if ps.iter().any(|p| matches!(p, StrPart::Hole(..))))) {
+                    "panic-holes"
+                } else if name == "print" || name == "eprint" || name == "panic" {
+                    for a in args {
+                        self.expr(&a.value, why);
+                    }
+                    return;
+                } else if self.names.ctors.contains(name) || name.contains('.') {
+                    "ctor"
+                } else if self.names.fns.contains(name) {
+                    "call"
+                } else {
+                    for a in args {
+                        self.expr(&a.value, why);
+                    }
+                    return;
+                }
+            }
+            ExprKind::Array(_) => "array",
+            ExprKind::Map(_) => "map",
+            ExprKind::Tuple(_) => "tuple",
+            ExprKind::Lambda { .. } => "lambda",
+            ExprKind::Range { .. } => "range",
+            ExprKind::Method { .. } => "method",
+            ExprKind::Index(..) => "index",
+            ExprKind::Slice { .. } => "slice",
+            ExprKind::Field { .. } => "field",
+            ExprKind::With { .. } => "with",
+            ExprKind::Match { .. } => "match",
+            ExprKind::None => "none",
+            ExprKind::Try(_) => "try",
+            ExprKind::Catch { .. } => "catch",
+            ExprKind::Sql { .. } => "sql",
+            ExprKind::Transaction { .. } => "transaction",
+        };
+        why.insert(later);
+    }
+}
+
+fn main() {
+    let mut out = String::new();
+    for path in std::env::args().skip(1) {
+        out.push_str(&format!("== {path}\n"));
+        let Ok(src) = std::fs::read_to_string(&path) else {
+            out.push_str("skip unreadable\n");
+            continue;
+        };
+        let (prog, decls, diags) = parse_module(&src);
+        if let Some(why) = file_skip::skip(&prog, decls.imports.len(), decls.exports.len(), diags.len()) {
+            out.push_str(&format!("skip {why}\n"));
+            continue;
+        }
+        let names = names(&prog);
+        let skipped: Vec<String> = prog.fns.iter().map(|f| reasons(f, &names)).collect();
+        let file = SourceFile::new(path.clone(), src.clone());
+        out.push_str(&fastc_check::selfhost::bodies(&prog, &file, &skipped));
+    }
+    print!("{out}");
+}
+
+/// The file's function names and constructor names: its types', their
+/// variants', and the prelude's `InvalidUtf8`.
+fn names(prog: &Program) -> Names {
+    let mut ctors: HashSet<String> = HashSet::from(["InvalidUtf8".to_string()]);
+    for t in &prog.types {
+        ctors.insert(t.name.clone());
+        if let TypeBody::Sum(vs) = &t.body {
+            for v in vs {
+                ctors.insert(v.name.clone());
+            }
+        }
+    }
+    Names { fns: prog.fns.iter().map(|f| f.name.clone()).collect(), ctors }
+}

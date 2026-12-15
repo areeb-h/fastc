@@ -85,8 +85,8 @@ offsets.
 checker): Fastc ports of compiler components, checked against the Rust ones by `scripts/self-host-lexer.sh`,
 `scripts/self-host-parser.sh`, `scripts/self-host-diag.sh`,
 `scripts/self-host-fmt.sh`, `scripts/self-host-modules.sh`,
-`scripts/self-host-symbols.sh`, `scripts/self-host-loader.sh` and
-`scripts/self-host-decls.sh`.
+`scripts/self-host-symbols.sh`, `scripts/self-host-loader.sh`,
+`scripts/self-host-decls.sh` and `scripts/self-host-bodies.sh`.
 The Rust compiler in `crates/` is authoritative; a change to a ported Rust
 component's output must change its Fastc port in the same batch.
 Keep dependencies offline unless fetching is authorized. Inspect examples

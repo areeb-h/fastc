@@ -191,6 +191,80 @@ is refused), and arrays have `sort_by` but no `sorted`. The port uses
 loops and `sort_by(x => x)`; neither is a defect, but both are noted
 for SH4b's larger bodies.
 
+### 8. SH4b: function bodies
+
+SH4b is taken a step at a time, because a function body may use any
+construct at all. Each function is checked or skipped on its own:
+
+- **Per-function skips.** A function that uses a construct a later step
+  or sub-slice ports prints `fn NAME skip REASONS`: the reasons of its
+  outermost such constructs (`method`, `array`, `match`, `call`,
+  `fails`, `generic`, …), sorted. The rule reads only the tree and the
+  file's names (its functions, types and variants), so each side
+  decides it alone: `compiler/check/slice.fc` for the port, and
+  `crates/check/examples/bodies_dump.rs` for Rust. A call whose callee
+  is a name the function binds anywhere is skipped as `call-local`,
+  since it may call a local, and a name that is also a function's or a
+  constructor's is skipped wherever it appears, so the rule does not
+  need scopes. The file-level rule of section 7 moved to
+  `crates/check/examples/shared/file_skip.rs` and `slice.fc`, shared
+  by both dumps.
+- **Diagnostics.** Collection's diagnostics are all printed. A body
+  diagnostic is printed unless it starts inside a skipped function.
+  Skipped functions don't change the others: none of the checked ones
+  calls a function that can fail, so the inferred-error rounds give
+  them the same diagnostics in every round.
+- **Typed bodies.** The port builds hir.rs's `HFn` as a flat arena (an
+  `HN` per expression, statement and block), and both dumps print each
+  function's line, parameters, locals and its body as nested
+  statements and `(kind parts… : type)` expressions, floats by their
+  bits. `fastc_check::selfhost::bodies` prints Rust's from the same
+  rounds `check_source` runs: they are now one checker method,
+  `bodies`.
+- **State.** Checking goes on from collection's state (`decls.fc`'s
+  `C`), so a `let` annotation is resolved by the same code that
+  resolves signatures, and diagnostics land in one list in Rust's
+  order.
+
+The first step covers literals (every integer width and its limits,
+floats, bytes), names, unary and binary operators with every refusal,
+`if … then … else`, interpolation and format specs, `let`, `mut`,
+changes and compound changes, `if`, `while`, `for` over a range,
+`break`, `continue`, `return` and a function's last value, unused
+names, `borrow` on copied values, `assert` without a message or
+comparison (as Rust's parser desugars it), and calls of `print`,
+`eprint`, `panic` and unknown names, with every help.
+
+- `scripts/self-host-bodies.sh` compares the dumps on every `.fc` file
+  plus `tests/self-host/bodies/` (5 files: literals, operators,
+  statements, strings, parameters), and is the gate's "Self-hosted
+  bodies" stage.
+
+**Evidence (2026-12-15, the same container; informal):**
+
+- Parity: 555 files (272 skipped), 200 functions checked and 602
+  skipped, 266 diagnostics, identical. The repository and the corpus
+  were both identical on their first run.
+- The harness fails when it should. Fourteen of fifteen changes, each
+  made alone, failed the comparison: an int literal's lower limit one
+  short; a signed width's limit off by one; a literal not taking its
+  type from the other operand; `_names` reported unused; the help for
+  mixing int and float swapped; bools ordered; a fixed integer
+  condition given the int help; a span one byte longer; a precision
+  refused on floats; the `borrow` span one byte shorter; a shift by the
+  width allowed; a name declared twice allowed; a value not made
+  optional where one is expected; loop variables never reported
+  unused. The two that first survived (the fixed integer condition and
+  the optional) were caught once the corpus gained a case for each. One
+  survives and must: a last line that returns on every path, which
+  only a `match` can be and which this step skips. All were reverted.
+- Time, the 555 files in one process (parse, collect, check, print):
+  Rust 98 ms, Fastc 52 ms.
+
+**Found along the way:** `(x, y) = f()` can't assign to names already
+declared `mut`. The port binds new names and copies them; this is a
+language gap worth its own ADR.
+
 ## Consequences
 
 - One more gate stage per sub-slice. Their corpora grow from the Rust

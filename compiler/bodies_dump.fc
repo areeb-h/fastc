@@ -1,0 +1,223 @@
+# Self-hosting dump for the checker's function bodies (ADR 0097, SH4b):
+# the port's output in the form crates/check/examples/bodies_dump.rs
+# prints for the Rust checker. scripts/self-host-bodies.sh compares the
+# two.
+#
+# For each file named: `== PATH`, then `skip REASON` for a file outside
+# SH4 so far, or each function's locals and typed body (`fn NAME skip
+# REASONS` for one outside SH4b so far, `fn NAME duplicate` for one
+# already reported), then the diagnostics of collecting and checking the
+# bodies, sorted by start as `check_source` sorts them.
+
+import std.fs
+import std.process
+import syntax.lexer.{Diag}
+import syntax.parser.{Parser}
+import syntax.loader.{Parsed, parse_module}
+import check.types.{Types, dump}
+import check.decls.{C, Collected, FnDef, collected}
+import check.slice.{Names, file_skip, names_of, fn_skip}
+import check.bodies.{HK, HN, HFn, Bodies, Local, check_bodies, checked}
+
+fn esc(s: str) -> str = s.replace("\\", "\\\\").replace("\n", "\\n")
+
+fn esc_str(s: str) -> str = s.replace("\\", "\\\\").replace("\n", "\\n").replace("\"", "\\\"").replace("\t", "\\t").replace("\r", "\\r")
+
+fn kid(h: Bodies, n: HN, i: int) -> int = h.kids[n.first + i]
+
+fn arith_name(op: int) -> str = [
+    "IntAdd", "IntSub", "IntMul", "IntDivFloat", "IntDiv", "IntMod", "FloatAdd", "FloatSub", "FloatMul", "FloatDiv",
+    "BitAnd", "BitOr", "BitXor", "Shl", "Shr"
+][op]
+
+fn cmp_name(op: int) -> str = ["Eq", "Ne", "Lt", "Le", "Gt", "Ge"][op]
+
+fn builtin_name(b: int) -> str = ["Print(Stdout)", "Print(Stderr)", "Panic"][b]
+
+fn list(h: Bodies, t: Types, n: HN) -> str {
+    mut out: [str] = []
+    for i in 0..n.count {
+        out.push(expr(h, t, kid(h, n, i)))
+    }
+    out.join(" ")
+}
+
+# An expression as `(kind parts… : type)`, as selfhost.rs's `expr`.
+fn expr(h: Bodies, t: Types, id: int) -> str {
+    n = h.nodes[id]
+    inner = match n.kind {
+        XInt => "int {n.a}"
+        XFloat => "float {h.strs[n.a]}"
+        XBool => "bool {n.a == 1}"
+        XStr => "str \"{esc_str(h.strs[n.a])}\""
+        XInterp => {
+            mut parts: [str] = []
+            for i in 0..n.count {
+                parts.push(piece(h, t, kid(h, n, i)))
+            }
+            "interp {parts.join(" ")}"
+        }
+        XLocal => "local {n.a}"
+        XIntNeg => "int-neg {list(h, t, n)}"
+        XFloatNeg => "float-neg {list(h, t, n)}"
+        XBitNot => "bit-not {list(h, t, n)}"
+        XNot => "not {list(h, t, n)}"
+        XArith => "{arith_name(n.a)} {list(h, t, n)}"
+        XCmp => "{cmp_name(n.a)} {list(h, t, n)}"
+        XAnd => "and {list(h, t, n)}"
+        XOr => "or {list(h, t, n)}"
+        XBuiltin => "{builtin_name(n.a)} {list(h, t, n)}"
+        XIfElse => "if {list(h, t, n)}"
+        XSome => "some {list(h, t, n)}"
+        _ => "?"
+    }
+    "({inner} : {dump(t, n.ty)})"
+}
+
+fn piece(h: Bodies, t: Types, id: int) -> str {
+    n = h.nodes[id]
+    if n.kind == PLit {
+        return "\"{esc_str(h.strs[n.a])}\""
+    }
+    e = expr(h, t, kid(h, n, 0))
+    if n.ty == 0 {
+        return "{{{e}}}"
+    }
+    align = match n.a {
+        60 => "<"
+        62 => ">"
+        94 => "^"
+        _ => ""
+    }
+    width = if n.b >= 0 then "{n.b}" else ""
+    prec = if n.c > 0 then ".{n.c - 1}" else ""
+    "{{{e}:{align}{width}{prec}}}"
+}
+
+fn block(h: Bodies, t: Types, id: int, depth: int, out: mut [str]) {
+    n = h.nodes[id]
+    out.push("{"  ".repeat(depth)}block end {n.a}")
+    for i in 0..n.count {
+        stmt(h, t, kid(h, n, i), depth + 1, out)
+    }
+}
+
+fn opt_local(v: int) -> str = if v < 0 then "-" else "{v}"
+
+fn stmt(h: Bodies, t: Types, id: int, depth: int, out: mut [str]) {
+    n = h.nodes[id]
+    pad = "  ".repeat(depth)
+    head = "{pad}{n.line} "
+    match n.kind {
+        SLet => out.push("{head}let {n.a} {expr(h, t, kid(h, n, 0))}")
+        SAssign => out.push("{head}assign {n.a} {expr(h, t, kid(h, n, 0))}")
+        SCompound => out.push("{head}compound {n.a} {arith_name(n.b)} {expr(h, t, kid(h, n, 0))}")
+        SExpr => out.push("{head}expr {expr(h, t, kid(h, n, 0))}")
+        SIf => {
+            out.push("{head}if {expr(h, t, kid(h, n, 0))}")
+            block(h, t, kid(h, n, 1), depth + 1, out)
+            if n.count == 3 {
+                out.push("{pad}else")
+                block(h, t, kid(h, n, 2), depth + 1, out)
+            }
+        }
+        SWhile => {
+            out.push("{head}while {expr(h, t, kid(h, n, 0))}")
+            block(h, t, kid(h, n, 1), depth + 1, out)
+        }
+        SForRange => {
+            out.push("{head}for-range {opt_local(n.a)} {expr(h, t, kid(h, n, 0))} {expr(h, t, kid(h, n, 1))} {n.b == 1}")
+            block(h, t, kid(h, n, 2), depth + 1, out)
+        }
+        SReturn => {
+            v = if n.count == 0 then "-" else expr(h, t, kid(h, n, 0))
+            out.push("{head}return {v}")
+        }
+        SBreak => out.push("{head}break")
+        SContinue => out.push("{head}continue")
+        _ => out.push("{head}?")
+    }
+}
+
+fn kind_name(k: int) -> str = ["param", "var", "loop", "pattern", "caught"][k]
+
+fn function(h: Bodies, t: Types, f: HFn, nm: str, out: mut [str]) {
+    out.push("fn {nm} line {f.line} params {f.params.map(p => "{p}").join(",")}")
+    for id in 0..f.locals.count() {
+        l = f.locals[id]
+        flags = "{if l.mutable then " mut" else ""}{if l.borrow then " borrow" else ""}{if l.by_ref then " ref" else ""}"
+        out.push("  local {id} {l.name} {dump(t, l.ty)} {kind_name(l.kind)}{flags}")
+    }
+    block(h, t, f.body, 1, out)
+}
+
+fn bodies(source: str, parsed: Parsed, out: mut [str]) {
+    (c, col, t0) = collected(source, parsed.p, parsed.root)
+    mut t = t0
+    names = names_of(source, parsed, col.fns.map(f => f.name))
+    mut skipped: [str] = []
+    for f in col.fns {
+        skipped.push(fn_skip(source, parsed.p, names, f.generics, f.params, f.ret, f.fails, f.body))
+    }
+    (h, all) = check_bodies(source, parsed.p, c, col, t, skipped)
+    mut next = 0
+    for i in 0..col.fns.count() {
+        f = col.fns[i]
+        if skipped[i] != "" {
+            out.push("fn {f.name} skip {skipped[i]}")
+        } else if not checked(c, i, f.name) {
+            out.push("fn {f.name} duplicate")
+        } else {
+            function(h, t, h.fns[next], f.name, out)
+            next += 1
+        }
+    }
+    baseline = col.diags.count()
+    mut diags: [Diag] = []
+    for k in 0..all.count() {
+        d = all[k]
+        mut inside = false
+        if k >= baseline {
+            for i in 0..col.fns.count() {
+                if skipped[i] != "" and col.fns[i].from <= d.start and d.start < col.fns[i].to {
+                    inside = true
+                }
+            }
+        }
+        if inside {
+            continue
+        }
+        diags.push(d)
+        mut j = diags.count() - 1
+        while j > 0 and diags[j - 1].start > d.start {
+            diags[j] = diags[j - 1]
+            j -= 1
+        }
+        diags[j] = d
+    }
+    for d in diags {
+        out.push("diag {d.start} {d.end} {esc(d.message)} | {esc(d.help)}")
+    }
+}
+
+fn main() {
+    args = process.args() catch []
+    mut out: [str] = []
+    for path in args {
+        out.push("== {path}")
+        source = fs.read_text(path) catch _ {
+            out.push("skip unreadable")
+            continue
+        }
+        parsed = parse_module(source)
+        why = file_skip(parsed)
+        if why != "" {
+            out.push("skip {why}")
+            continue
+        }
+        bodies(source, parsed, out)
+    }
+    if out.count() > 0 {
+        print(out.join("\n"))
+    }
+}
