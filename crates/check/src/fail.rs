@@ -181,7 +181,7 @@ impl Checker<'_> {
     }
 
     /// `x catch fallback` / `x catch e => fallback`
-    pub(crate) fn catch_expr(&mut self, cx: &mut FnCx, value: &Expr, bind: &Option<(String, Span)>, handler: &Handler, expected: Option<&Ty>) -> (HExprKind, Ty) {
+    pub(crate) fn catch_expr(&mut self, cx: &mut FnCx, value: &Expr, bind: &Option<(String, Span)>, handler: &Handler, expected: Option<&Ty>, statement: bool) -> (HExprKind, Ty) {
         let want = expected.map(|t| Ty::Opt(Box::new(t.clone())));
         let v = self.expr_any(cx, value, want.as_ref());
         self.check_caught_statement(cx, value, &v.ty);
@@ -213,9 +213,10 @@ impl Checker<'_> {
         let h = match handler {
             Handler::Jump(s) => self.stmt(cx, s).map(|s| HHandler::Jump(Box::new(s))),
             // `catch e { … }` (ADR 0082): statements only when the block
-            // leaves or the expression gives nothing; otherwise its last
+            // leaves, the expression gives nothing or the whole is a
+            // statement, whose value nothing reads; otherwise its last
             // line is the value, in the block's scope.
-            Handler::Block(b) if matching::leaves(b) || ok == Ty::Unit => Some(HHandler::Block(self.block(cx, b), None)),
+            Handler::Block(b) if matching::leaves(b) || ok == Ty::Unit || statement => Some(HHandler::Block(self.block(cx, b), None)),
             Handler::Block(b) => match matching::block_value(b) {
                 Some(e) => {
                     cx.scopes.push(Vec::new());

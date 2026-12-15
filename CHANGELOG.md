@@ -33,7 +33,10 @@
   `fs.link_entry(path)` give an `Entry` (`RegularFile`, `Directory`,
   `SymbolicLink`, `Special`), following links or not; `fs.exists(path)`;
   `fs.canonical(path)` resolves links, `.` and `..` as `realpath`.
-  Failures are `FsError` with the path.
+  Failures are `FsError` with the path. `FsError` now has one variant
+  per errno: `NotDirectory` is new (`ENOTDIR`, which was `NotFound`), and
+  `EPERM` and `EROFS` are `Other` (they were `Denied`); `fs.code(e)` and
+  `fs.describe(e)` give the errno and the system's text.
 - Transaction blocks (ADR 0083 DB5, capability `sql_transactions`,
   experimental): `transaction db as tx { … }` runs its body in a
   transaction through the handle `tx` and commits at its end; `fail`, a
@@ -97,6 +100,8 @@
 - `x catch e { … }` on an expression that already failed to check (an
   unknown module or function) no longer also reports every use of `e` as
   undefined; only the real mistake is reported (ADR 0094).
+- `f() catch e { … }` as a statement, its value unread, no longer
+  requires the block to end with a value (ADR 0094).
 - Views: the enhancement script (`fastc-ui-enhance-3`) no longer drops
   clicks silently. At most 32 server events wait for a slow server; it
   used to accept more clicks and discard them. Now, while 32 wait, the

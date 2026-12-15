@@ -87,14 +87,42 @@ static inline __attribute__((unused)) ssize_t fastc_fs_canonical(const char *pat
     return (ssize_t)len;
 }
 
-/* The last failure: 1 not found, 2 denied, 3 a directory, 0 other. */
+/* The last failure, one errno per answer (ADR 0094): 1 ENOENT, 2 EACCES,
+ * 3 EISDIR, 4 ENOTDIR, 0 any other. */
 static inline __attribute__((unused)) int fastc_fs_reason(void) {
     switch (errno) {
-    case ENOENT: case ENOTDIR: return 1;
-    case EACCES: case EPERM: case EROFS: return 2;
+    case ENOENT: return 1;
+    case EACCES: return 2;
     case EISDIR: return 3;
+    case ENOTDIR: return 4;
     default: return 0;
     }
+}
+
+/* The errno each answer stands for, so std.fs needs no table of its own. */
+static inline __attribute__((unused)) int fastc_fs_code(int reason) {
+    switch (reason) {
+    case 1: return ENOENT;
+    case 2: return EACCES;
+    case 3: return EISDIR;
+    case 4: return ENOTDIR;
+    default: return 0;
+    }
+}
+
+/* The system's text for `code` (strerror_r), copied into `buf`: its
+ * length, cut at `n` bytes. */
+static inline __attribute__((unused)) ssize_t fastc_fs_describe(int code, void *buf, size_t n) {
+    char tmp[256];
+#if defined(__GLIBC__) && defined(_GNU_SOURCE)
+    const char *text = strerror_r(code, tmp, sizeof tmp);
+#else
+    const char *text = strerror_r(code, tmp, sizeof tmp) == 0 ? tmp : "Unknown error";
+#endif
+    size_t len = strlen(text);
+    if (len > n) len = n;
+    memcpy(buf, text, len);
+    return (ssize_t)len;
 }
 
 static inline __attribute__((unused)) int fastc_fs_error(void) {

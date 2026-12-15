@@ -1,4 +1,4 @@
-# ADR 0094: std.fs paths — what is at a path, and its canonical form
+# ADR 0094: std.fs paths — what is at a path, its canonical form, and errors
 
 - **Status:** Accepted 2026-12-15; implemented, experimental
 - **Date:** 2026-12-15
@@ -51,9 +51,8 @@ print(fs.canonical("./src/../src/app.fc") catch "")   # /home/me/project/src/app
   resolved. The path must exist. The result is read into 4096 bytes
   (`PATH_MAX` on Linux); a longer one is `Other(path, code)` with
   `ENAMETOOLONG`, and one that isn't UTF-8 is `NotUtf8(path)`.
-- **Errors are ADR 0074's `FsError`,** from `errno` with the path given:
-  `NotFound` (also for a path through a file, `ENOTDIR`), `Denied`,
-  `Other`.
+- **Errors are `FsError`,** from `errno` with the path given (see
+  "Errors, one errno each" below).
 - **A variant per answer, not booleans.** `is_file`, `is_dir` and
   `is_symlink` would each repeat the system call and invite asking two
   questions of a path that changed in between; one `match` on `Entry`
@@ -62,6 +61,37 @@ print(fs.canonical("./src/../src/app.fc") catch "")   # /home/me/project/src/app
   (`fastc_fs_entry`, `fastc_fs_canonical`), added to std.fs's existing
   extern block.
 
+## Errors, one errno each
+
+Porting the loader showed a second gap: its messages are Rust's
+`io::Error` text, "can't read a/b.fc: Not a directory (os error 20)",
+and ADR 0074's `FsError` folded several errnos into one variant
+(`ENOENT` and `ENOTDIR` into `NotFound`; `EACCES`, `EPERM` and `EROFS`
+into `Denied`), so a program could not say what had happened. Now:
+
+```fastc
+export type FsError =
+    NotFound(path: str) | NotDirectory(path: str) | Denied(path: str)
+    | IsDirectory(path: str) | NotUtf8(path: str) | Other(path: str, code: int)
+export fn code(e: FsError) -> int
+export fn describe(e: FsError) -> str
+```
+
+- **Each variant but `NotUtf8` and `Other` is one errno:** `NotFound`
+  `ENOENT`, `NotDirectory` `ENOTDIR` (a part of the path before the last
+  is a file), `Denied` `EACCES`, `IsDirectory` `EISDIR`. `EPERM`, `EROFS`
+  and everything else are `Other` with their number. A path through a
+  file was `NotFound`; it is `NotDirectory`, as POSIX and Rust's
+  `ErrorKind::NotADirectory` say.
+- **`code(e)`** is the errno (0 for `NotUtf8`, which is no system
+  error); **`describe(e)`** is the system's text (`strerror_r`), "not
+  UTF-8" for `NotUtf8`. Rust's `io::Error` prints the same text with
+  " (os error N)" after it.
+- **Adding a variant breaks an exhaustive `match`** without `_`;
+  `examples/io/line_count.fc` gains its `NotDirectory` arm and prints
+  `Other` with `describe`. std.fs is experimental (ADR 0043), so this is
+  allowed before its first release.
+
 ## Found along the way
 
 Writing the rejection cases showed `x catch e { … }` on an expression
@@ -69,6 +99,13 @@ that had already failed to check (an unknown module or function) also
 reported each use of `e` as undefined: the checker refused to name an
 error it couldn't see. It now names it with the error type, so only the
 real mistake is reported (`tests/golden/err_catch_unknown_value.fc`).
+
+Testing `describe` found a second: `f() catch e { print("{e}") }` as a
+statement was refused when `f` gives a value, "expected str, found
+nothing", though nothing reads the value and `f()?` may be a statement.
+A `catch` that is a statement now has a block of plain statements, like
+one on a call that gives nothing; the value is dropped
+(`tests/golden/catch_statement_block.fc`).
 
 ## Not decided here
 
@@ -88,6 +125,10 @@ real mistake is reported (`tests/golden/err_catch_unknown_value.fc`).
   a missing path, a path through a file and a dangling link are
   `NotFound`, and a dangling link is a `SymbolicLink` to `link_entry`
   while `exists` is `false`.
+- `std_files.rs` (`each_error_is_one_errno_with_the_systems_text`): a
+  missing path, a path through a file, a folder and a link loop give the
+  variant, `code` and `describe` that match Rust's `raw_os_error` and
+  `io::Error` text; a non-UTF-8 file is `NotUtf8` with code 0.
 - `fastc docs std.fs --json` lists the new signatures.
 
 ## Consequences

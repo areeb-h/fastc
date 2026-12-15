@@ -13,11 +13,17 @@ extern "unistd.h" {
     fn fastc_fs_error() -> c_int
     fn fastc_fs_entry(path: cstr, follow: c_int) -> c_int
     fn fastc_fs_canonical(path: cstr, buf: mut [byte]) -> ssize_t
+    fn fastc_fs_code(reason: c_int) -> c_int
+    fn fastc_fs_describe(code: c_int, buf: mut [byte]) -> ssize_t
 }
 
+# Each variant but `NotUtf8` and `Other` is one errno (ADR 0094):
+# `NotFound` ENOENT, `NotDirectory` ENOTDIR (a part of the path before
+# the last is not a folder), `Denied` EACCES, `IsDirectory` EISDIR.
+# `Other` carries any other errno.
 export type FsError =
-    NotFound(path: str) | Denied(path: str) | IsDirectory(path: str)
-    | NotUtf8(path: str) | Other(path: str, code: int)
+    NotFound(path: str) | NotDirectory(path: str) | Denied(path: str)
+    | IsDirectory(path: str) | NotUtf8(path: str) | Other(path: str, code: int)
 
 # The error for the shim's last failed call.
 fn error(path: str) -> FsError {
@@ -31,7 +37,32 @@ fn error(path: str) -> FsError {
     if reason == 3 {
         return IsDirectory(path: path)
     }
+    if reason == 4 {
+        return NotDirectory(path: path)
+    }
     Other(path: path, code: fastc_fs_error().to(int))
+}
+
+# The errno `e` stands for; 0 for `NotUtf8`, which is no system error.
+export fn code(e: FsError) -> int = match e {
+    NotFound(_) => fastc_fs_code(1).to(int)
+    Denied(_) => fastc_fs_code(2).to(int)
+    IsDirectory(_) => fastc_fs_code(3).to(int)
+    NotDirectory(_) => fastc_fs_code(4).to(int)
+    NotUtf8(_) => 0
+    Other(_, code) => code
+}
+
+# What went wrong, in the system's words (`strerror`): "No such file or
+# directory" for `NotFound`; "not UTF-8" for `NotUtf8`.
+export fn describe(e: FsError) -> str {
+    n = code(e)
+    if n == 0 {
+        return "not UTF-8"
+    }
+    mut buf: [byte] = [0].repeat(256)
+    got = fastc_fs_describe(n.to(i32), buf)
+    buf[..got.to(int)].to_str() catch "error {n}"
 }
 
 # The file's bytes. A regular file is read in one call into storage of
