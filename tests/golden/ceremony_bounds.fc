@@ -1,0 +1,20 @@
+# ADR 0055's boundaries: a default is evaluated on each call that leaves
+# it out, and `with` works inside the `match` arm that found the value.
+type Todo(id: int, title: str, done: bool = false)
+
+fn stamp() -> int {
+    print("default evaluated")
+    7
+}
+
+fn tag(n: int = stamp()) -> int = n
+
+fn mark(t: Todo) -> Todo = match t {
+    Todo(id: 1, title:, done: _) => t with (title: title.upper(), done: true)
+    other => other
+}
+
+fn main() {
+    print(tag(), tag(), tag(1))
+    print(mark(Todo(1, "milk")), mark(Todo(2, "eggs")))
+}

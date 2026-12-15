@@ -81,3 +81,89 @@ static void test_array_kinds(void) {
     fc_region_leave(&r);
     fc_rt_al = saved;
 }
+
+/* ADR 0080, L3: the decoder's scratch stack. Nested arrays open frames
+ * above their parent's elements and are taken first; each take makes an
+ * array of exactly its count, moving the elements (no retains), and a
+ * take that is dropped releases them. Past 64 KiB an array spills into
+ * an ordinary array that doubles. */
+static const FcType scratch_empty_rec = { .kind = FC_T_REC, .name = "E", .size = 0 };
+static void test_scratch_stack(void) {
+    FcAlloc saved = fc_rt_al;
+    FcTracker local = { .parent = fc_heap };
+    fc_rt_al = fc_tracker_alloc(&local);
+
+    usize outer = fc_scratch_mark();
+    for (i64 i = 0; i < 3; i++) fc_scratch_push(&fc_t_int, &i);
+    usize inner = fc_scratch_mark(); /* a nested array, above the three */
+    CHECK(inner == outer + 1);
+    for (i64 i = 10; i < 15; i++) fc_scratch_push(&fc_t_int, &i);
+    FcArr *in = fc_scratch_take(&fc_t_int, inner);
+    CHECK(in->len == 5 && in->cap == 5 && fc_arr_inline(in) && ((i64 *)in->data)[4] == 14);
+    i64 three = 3;
+    fc_scratch_push(&fc_t_int, &three); /* the parent goes on after it */
+    FcArr *out = fc_scratch_take(&fc_t_int, outer);
+    CHECK(out->len == 4 && out->cap == 4 && ((i64 *)out->data)[2] == 2 && ((i64 *)out->data)[3] == 3);
+    CHECK(local.live_count == 2 && local.live_bytes == 2 * sizeof(FcArr) + 9 * sizeof(i64));
+    fc_arr_release(in);
+    fc_arr_release(out);
+
+    /* Strings move in and out: no retain, and a dropped take frees them. */
+    usize m = fc_scratch_mark();
+    for (int i = 0; i < 3; i++) {
+        FcStr *s = fc_str_new("word", 4);
+        fc_scratch_push(&fc_t_str, &s);
+    }
+    FcArr *words = fc_scratch_take(&fc_t_str, m);
+    FcStr *w0 = ((FcStr **)words->data)[0];
+    CHECK(words->len == 3 && w0->h.rc == 1 && w0->len == 4);
+    fc_arr_release(words);
+    m = fc_scratch_mark();
+    FcStr *gone = fc_str_new("gone", 4);
+    fc_scratch_push(&fc_t_str, &gone);
+    fc_arr_release(fc_scratch_take(&fc_t_str, m)); /* a miss partway */
+    CHECK(local.live_bytes == 0 && local.live_count == 0);
+
+    /* Nothing pushed: an empty array. */
+    FcArr *none = fc_scratch_take(&fc_t_int, fc_scratch_mark());
+    CHECK(none->len == 0 && !none->data);
+    fc_arr_release(none);
+
+    /* Past 64 KiB of elements an array spills: they move to an array with
+     * room for twice as many, which doubles from there, while a nested
+     * array still uses the stack and the parent goes on in its spill. */
+    m = fc_scratch_mark();
+    for (i64 i = 0; i < 8192; i++) fc_scratch_push(&fc_t_int, &i); /* exactly 64 KiB: still on the stack */
+    CHECK(local.live_count == 0);
+    i64 next = 8192;
+    fc_scratch_push(&fc_t_int, &next); /* spills */
+    CHECK(local.live_count == 2 && local.live_bytes == sizeof(FcArr) + 2 * 8193 * sizeof(i64)); /* header and block */
+    usize nested = fc_scratch_mark();
+    FcStr *n0 = fc_str_new("nested", 6);
+    fc_scratch_push(&fc_t_str, &n0);
+    FcArr *na = fc_scratch_take(&fc_t_str, nested);
+    CHECK(na->len == 1 && fc_arr_inline(na));
+    fc_arr_release(na);
+    for (i64 i = 8193; i < 200000; i++) fc_scratch_push(&fc_t_int, &i);
+    FcArr *big = fc_scratch_take(&fc_t_int, m);
+    CHECK(big->len == 200000 && big->cap >= 200000 && !fc_arr_inline(big));
+    CHECK(((i64 *)big->data)[0] == 0 && ((i64 *)big->data)[8192] == 8192 && ((i64 *)big->data)[199999] == 199999);
+    fc_arr_release(big);
+
+    /* A spilled array of strings, dropped after a miss, frees them all. */
+    m = fc_scratch_mark();
+    for (int i = 0; i < 9000; i++) {
+        FcStr *s = fc_str_new("s", 1);
+        fc_scratch_push(&fc_t_str, &s);
+    }
+    fc_arr_release(fc_scratch_take(&fc_t_str, m));
+
+    /* Zero-sized elements are counted too. */
+    m = fc_scratch_mark();
+    for (int i = 0; i < 7; i++) fc_scratch_push(&scratch_empty_rec, NULL);
+    FcArr *zs = fc_scratch_take(&scratch_empty_rec, m);
+    CHECK(zs->len == 7);
+    fc_arr_release(zs);
+    CHECK(local.live_bytes == 0 && local.live_count == 0);
+    fc_rt_al = saved;
+}

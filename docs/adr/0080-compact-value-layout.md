@@ -1,8 +1,8 @@
 # ADR 0080: A smaller layout for strings, arrays and optionals
 
-- **Status:** Accepted. L4, L1 and L2 are implemented (see "L4 as
-  built", "L1 as built" and "L2 as built"); L3 is proposed and not
-  implemented.
+- **Status:** Accepted and implemented: L4, L1, L2 and L3 (see each
+  step's "as built" section). L3 spills large arrays, which the proposal
+  left open.
 - **Date:** 2026-12-14
 - **Builds on:** ADR 0010 (strings), ADR 0042 (C interop: no structs
   cross by value), ADR 0049 (array slices), ADR 0050 (string views),
@@ -432,6 +432,95 @@ second before and 102.2k, 100.1k and 121.8k after on `/orders`, and
 with p99 between 2.4 and 5.2 ms throughout: no difference that these
 runs resolve. The JSON output is byte-identical (md5 `4cbb07c7…`).
 
+### L3 as built
+
+Implemented 2026-12-15: a per-thread scratch stack in the runtime
+(`rt.c`), three std.json functions the compiler writes
+(`scratch_mark`, `scratch_push`, `scratch_take`, not exported), and
+`read_array` in `std/json.fc` rewritten to use them. Measuring the
+design as proposed showed one change was needed: large arrays spill.
+
+- **The stack.** `scratch_mark()` opens a frame for an array at the top
+  of the stack. `scratch_push(x)` moves an element onto it: the emitted
+  code retains a borrowed value, as `push` does, and the stack owns it
+  from then on. A nested array opens a frame above and is taken before
+  its parent pushes again, so each array's elements are contiguous.
+  `scratch_take(T, mark)` closes the frame and moves its elements into
+  an array of exactly their count (`fc_arr_new`, inline up to 1 KiB per
+  L2), without retaining them. On a miss, `read_array` takes the frame
+  into a binding it drops, which releases what was read. The stack
+  comes from the heap itself, not the program's allocator, so it
+  outlives regions and the tracker's scopes; arrays taken from it come
+  from the program's allocator as any array does. A panic ends the
+  process, so a frame is always closed.
+- **Spilling.** As first built, every array stayed on the stack. The
+  benchmark's top-level array of 20,000 orders (1.28 MB) then grew the
+  stack to 2 MiB and was copied out with both alive, so the decode run
+  allocated 0.35 MB more than before L3 and its peak live bytes rose
+  0.35 MB, although `tags` and `items` saved memory and 33,332
+  allocations. Now an array whose elements pass 64 KiB moves them into
+  an ordinary array with room for twice as many, and later pushes go
+  there, doubling as before L3. The stack then holds at most about
+  64 KiB per open array, and is freed whenever it empties holding more
+  than 1 MiB. This answers the open question below.
+- **Checks.** Taking a frame that isn't the innermost one, or one whose
+  bytes aren't whole elements, panics as a runtime bug. Zero-sized
+  elements take one byte each on the stack, so they're counted.
+- **Where it applies.** Only to arrays the direct decoder builds
+  (`read_array`). The tree path, `push` in user code and every other
+  array keep amortized doubling.
+- **`explain resources`.** `fc_scratch_take` returns a new array and is
+  classified as a constructor in `ops.rs`.
+- **Tests.** The runtime's `test_scratch_stack` (in
+  `runtime/tests/array_kinds.h`) checks nested frames, exact counts and
+  inline storage, strings moving without retains, a dropped take
+  releasing them, empty arrays, spilling at exactly 64 KiB with a nested
+  array on the stack above a spilled parent, a spilled array of strings
+  dropped after a miss, zero-sized elements, and exact live bytes under
+  the tracker; it passes with AddressSanitizer and UBSan and with
+  `FC_DEBUG`. `tests/golden/decoded_arrays.fc` decodes nested arrays
+  with empty ones at every level, arrays of 200,000 ints and strings
+  (which spill), the same document twice, arrays in records, optionals
+  and maps, documents that fail partway at every depth, a good document
+  after the failures, and arrays decoded in a `region`. Its output is
+  identical under the compiler from before L3 (322c45f), this one and
+  both debug builds, whose trackers report no leak. The JSON fuzzers ran
+  against 322c45f with no differences: seeds 91 and 92, both programs,
+  release and debug, 1,080 cases.
+
+Measured on the JSON benchmark, same machine, before (322c45f) and
+after:
+
+| | before | after L3 |
+|---|---:|---:|
+| allocations, decode | 272,867 | 239,534 |
+| bytes allocated, decode | 13,541,092 | 12,622,945 |
+| peak live bytes, decode run | 25,513,324 | 24,713,372 |
+| instructions, decode | 34,088,978 | 33,075,213 |
+| peak RSS, gen / encode / decode (MiB) | 13.0 / 19.6-19.8 / 30.6-30.7 | 13.0 / 19.6-19.7 / 29.4 |
+
+Encoding is unchanged. Decode instructions fell 3.0%. Wall time didn't
+change beyond noise: in five `run.py` runs of each, alternated, decode
+took 25.8 to 31.6 ms before and 24.8 to 32.4 ms after. The HTTP app's
+`/orders` (which decodes an order with an `items` array on every
+request) and `/db`, run alternately three times as for L1, served
+126.2k, 114.5k and 138.0k requests per second before and 111.8k,
+145.9k and 136.3k after on `/orders`, and 84.8k, 87.9k and 98.0k before
+and 95.8k, 82.9k and 107.8k after on `/db`, with p99 between 2.1 and
+3.9 ms: no difference that these runs resolve. The JSON output is
+byte-identical (md5 `4cbb07c7…`).
+
+### Outcome of L1-L4
+
+On the decode run, from before L4 to after L3: peak RSS 35.6 to 29.4 MiB
+(the estimate above was about 28.7; Rust's is 28.2), bytes allocated
+17.33 to 12.62 MB, peak live bytes 30.94 to 24.71 MB. (`run.py`
+measures peak RSS for its decode run differently, over its repeats, and
+reports 30.5 MiB now.) Instructions per decode went from 32.16M before L4 to 33.08M,
+but that span includes unrelated changes on main; no step here changed
+instructions by more than 3%, and each reduced them or left them as
+they were.
+
 ### Order and measurement
 
 L4 first (emit_c only), then L1, L2 and L3. Each step is a commit of its
@@ -500,8 +589,8 @@ with the process itself, takes about 19 MiB.
 
 - Maps (`FcMap`) weren't measured. Their entries may deserve the same
   review.
-- Whether L3's scratch stack should be capped, with large arrays built
-  as today. A document's array can't be larger than the text, so the
-  stack is bounded by the input's size.
+- ~~Whether L3's scratch stack should be capped, with large arrays built
+  as today.~~ Answered by measurement: it is, at 64 KiB per array (see
+  "L3 as built").
 - Whether `fastc explain layout` should also report the heap blocks a
   value owns, so the effect of each step can be seen per type.

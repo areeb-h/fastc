@@ -1,0 +1,32 @@
+left
+right
+third
+7
+arg 1
+arg 2
+2
+named y
+named x
+2
+field 1
+field 2
+Pair(a: 1, b: 2)
+field b
+field a
+Pair(a: 1, b: 2)
+spread
+after spread
+Pair(a: 1, b: 9)
+base
+change b
+change a
+Pair(a: 6, b: 7)
+low
+high
+[20, 30]
+element 1
+element 2
+value
+[1, 2] {"k": 3}
+before failure
+-1

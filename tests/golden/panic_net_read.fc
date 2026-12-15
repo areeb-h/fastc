@@ -1,0 +1,9 @@
+# std.net: reading at most 0 bytes has no meaning, so `read` panics.
+import std.net.{listen, port, connect, read}
+
+fn main() {
+    l = listen("127.0.0.1", 0) catch e => panic("listen: {e}")
+    c = connect("127.0.0.1", port(l)) catch e => panic("connect: {e}")
+    print("before")
+    _data = read(c, 0) catch none
+}

@@ -1,0 +1,8 @@
+# std.net: a timeout below -1 has no meaning, so `wait` panics.
+import std.net.{poller, wait}
+
+fn main() {
+    p = poller() catch e => panic("poller: {e}")
+    print("before")
+    _events = wait(p, -2) catch []
+}

@@ -1,0 +1,18 @@
+# A region past its first chunk (4 KiB, doubling to 1 MiB) and a request
+# over a quarter of the largest chunk, which gets a block of its own
+# (ADR 0067 O5). Both are freed when the region ends.
+fn main() {
+    mut total = 0
+    region work {
+        mut parts: [str] = []
+        for i in 0..2000 {
+            parts.push("item {i}")
+        }
+        total += parts.count()
+        big = [1].repeat(40000)
+        total += big.sum()
+        joined = parts.join(",")
+        total += joined.count()
+    }
+    print(total)
+}

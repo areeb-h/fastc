@@ -59,12 +59,17 @@ puts SQLite in packages, which conflicts with the phase 4 exit check.
    PostgreSQL and other integrations go in packages, as the standard
    library roadmap says. That roadmap's SL11 line is corrected to match.
 6. **Stability.**
-   - Until the first release, each std module is labeled experimental
-     everywhere: the capability manifest, `fastc agent` and the docs.
-   - At the first release, every shipped std name and exported signature
-     is frozen. A name never changes meaning after that. Removing one
-     takes a deprecation that lasts a full release, with a diagnostic
-     naming the replacement.
+   - Amended by ADR 0070 (2026-12-15): a std module's level is its entry
+     in `docs/capabilities-v1.json`, and it is promoted like any other
+     item (ADR 0065). It is labelled everywhere: the capability manifest,
+     `fastc agent` and the docs. The text this replaces kept every module
+     experimental "until the first release", whatever its evidence.
+   - From the first release in which a module is Preview, its exported
+     names and signatures are frozen. A name never changes meaning after
+     that. Removing one takes a deprecation that lasts a full release,
+     with a diagnostic naming the replacement. Releases `v0.2.0` to
+     `v0.2.4` shipped every module as experimental, so none is frozen
+     yet.
    - std has no version of its own; it is the compiler's.
 7. **Each std module gets its own ADR before code**, listing its exported
    types, functions and failures. This ADR settles only the rules. The

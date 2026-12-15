@@ -192,3 +192,22 @@ fn byte_order_reads_and_writes_allocate_nothing() {
         assert_eq!(counter(&err, "array_clones"), 0, "{err}");
     }
 }
+
+/// ADR 0049 as amended by ADR 0070: a slice of an array is a view, not a
+/// copy. A hundred slices take one header each (3 + 100 allocations) at
+/// a thousand elements and at a hundred thousand, and the bytes differ
+/// only by the larger base array's 99,000 extra elements.
+#[test]
+fn slices_share_their_array() {
+    let d = dir();
+    let mut bytes = vec![];
+    for n in [1000i64, 100000] {
+        let src = format!("fn main() {{\n    xs = [0].repeat({n})\n    mut total = 0\n    for i in 0..100 {{\n        total += xs[1 + i..{n}].count()\n    }}\n    print(total)\n}}\n");
+        let (out, err) = run(&d, &format!("slices-{n}"), &src, true);
+        assert_eq!(out, format!("{}\n", 100 * (n - 1) - 4950));
+        assert_eq!(counter(&err, "allocations"), 103, "n={n}: {err}");
+        assert_eq!(counter(&err, "array_clones"), 0, "{err}");
+        bytes.push(counter(&err, "bytes_allocated"));
+    }
+    assert_eq!(bytes[1] - bytes[0], 99000 * 8, "{bytes:?}");
+}

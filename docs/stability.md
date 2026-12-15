@@ -32,7 +32,7 @@ requirements, none of which the entry has been audited against yet.
 | `agent` | Preview | Stable: a release |
 | `doctor` | Preview | Stable: a release, a second target |
 | `examples` | Preview | Stable: a release |
-| `test` | Experimental | Preview checklist (ADR 0052) |
+| `test` | Preview | Stable: released at Preview, then a second target (ADR 0070) |
 | `check-modules` | Experimental | the module contract audit (language spec, Compatibility) |
 | `run-modules` | Experimental | the module contract audit |
 | `explain-modules` | Experimental | the module contract audit |
@@ -44,14 +44,14 @@ requirements, none of which the entry has been audited against yet.
 | `sync` | Experimental | packages (ADR 0051, 0053) |
 | `verify` | Experimental | packages (ADR 0051, 0053) |
 | `explain-c` | Experimental | none planned: the generated C has no compatibility promise |
-| `explain` | Experimental | ADR 0067's O4 and later slices, which act on what `explain resources` reports; `explain layout` with record layouts (ADR 0069); `explain sql` with databases (ADR 0083 DB3) |
+| `explain` | Experimental | One entry for every form: `explain resources` rests on ADR 0067 (O1–O6 implemented), `explain layout` on ADR 0069's record layouts, which wait on its read benchmark and a second target (ADR 0070 section 4); `explain sql` on databases (ADR 0083 DB3) |
 | `db` | Experimental | Preview checklist (ADR 0083 DB3); `schema_policy = "compatible"` (ADR 0088) and PostgreSQL (ADR 0084) not yet |
 | `export-classifier` | Experimental | Preview checklist (research export) |
-| `check-buffer` | Experimental | Preview checklist (editor protocol) |
+| `check-buffer` | Preview | Stable: released at Preview (ADR 0070); contract in ADR 0070 section 4 |
 | `lsp` | Experimental | Preview checklist: a protocol foundation, not a full server |
 | `ui` | Experimental | Preview checklist: the view grammar ([ui-grammar.md](ui-grammar.md)) and the client build (ADR 0076) are experimental |
-| `capabilities` | Experimental | Preview checklist |
-| `version` | Experimental | Preview checklist |
+| `capabilities` | Preview | Stable: released at Preview (ADR 0070) |
+| `version` | Preview | Stable: released at Preview (ADR 0070) |
 
 ## Language features
 
@@ -61,9 +61,9 @@ requirements, none of which the entry has been audited against yet.
 | `collection_pipelines` | Preview | Stable: a release |
 | `explicit_typed_fail` | Preview | Stable: a release |
 | `named_record_argument_shorthand` | Preview | Stable: a release |
-| `positional_records` | Experimental | the arity and type rejection audit (feature matrix) |
-| `array_slices` | Experimental | Preview checklist (ADR 0049) |
-| `string_views` | Experimental | Preview checklist (ADR 0050) |
+| `positional_records` | Preview | Stable: released at Preview (ADR 0070) |
+| `array_slices` | Preview | Stable: released at Preview, then a second target (ADR 0070) |
+| `string_views` | Preview | Stable: released at Preview, then a second target (ADR 0070) |
 | `local_modules` | Experimental | the module contract audit |
 | `function_values` | Experimental | ADR 0008's exit benchmark, which has no script |
 | `failing_function_values` | Experimental | function values first (ADR 0054) |
@@ -71,16 +71,16 @@ requirements, none of which the entry has been audited against yet.
 | `generic_types` | Experimental | Preview checklist (ADR 0058) |
 | `explicit_type_arguments` | Experimental | Preview checklist (ADR 0058, ADR 0083 DB2); `f[int](…)` and `x.f[int](…)` for generic functions |
 | `interfaces` | Experimental | Preview checklist (ADR 0058) |
-| `shared_function_names` | Experimental | Preview checklist (ADR 0058) |
-| `error_set_parameters` | Experimental | Preview checklist (ADR 0058) |
+| `shared_function_names` | Preview | Stable: released at Preview (ADR 0070); the export rule follows `local_modules` |
+| `error_set_parameters` | Experimental | generic functions and function values reaching Preview (ADR 0070) |
 | `routes` | Experimental | ADR 0057's remaining slices and its `bench/http` comparison |
 | `views` | Experimental | Preview checklist (ADR 0060) |
 | `guards` | Experimental | Preview checklist (ADR 0061) |
 | `field_rules` | Experimental | Preview checklist (ADR 0061) |
-| `sealed_and_opaque` | Experimental | Preview checklist (ADR 0062) |
-| `without_constraints` | Experimental | Preview checklist (ADR 0062, 0063) |
-| `literal_types` | Experimental | Preview checklist (ADR 0062) |
-| `borrow_parameters` | Experimental | Preview checklist (ADR 0067 O2b) |
+| `sealed_and_opaque` | Experimental | acts across modules: promotes with the module contract audit (ADR 0070) |
+| `without_constraints` | Preview | Stable: released at Preview (ADR 0070); `Encode`, `Decode` and `Data` act through generics and std.json, at their levels |
+| `literal_types` | Experimental | a literal type is sealed: promotes with `sealed_and_opaque` (ADR 0070) |
+| `borrow_parameters` | Preview | Stable: released at Preview (ADR 0070) |
 | `mut_parameters` | Experimental | Preview checklist (ADR 0073) |
 | `match_block_values` | Experimental | Preview checklist (ADR 0075) |
 | `array_truncate` | Experimental | Preview checklist (ADR 0075) |
@@ -95,19 +95,19 @@ requirements, none of which the entry has been audited against yet.
 | `sql_schemas` | Experimental | Preview checklist (ADR 0083 DB3); `[database.NAME]` with migrations, blocks described against their schema when compiling, `database NAME`, `sql NAME { … }`, `open(path, database:)`, `EngineVersion`, `WrongDatabase`, `migrate`, `require_schema` and `SchemaDrift`, `fastc explain sql`, `fastc db` |
 | `sql_predicates` | Experimental | Preview checklist (ADR 0083 DB4); module-local `predicate NAME(params) { condition }` declarations spliced into `sql` blocks with `@{NAME(args)}`: parenthesised, arguments evaluated once in order, columns resolved where spliced |
 | `sql_transactions` | Experimental | Preview checklist (ADR 0083 DB5); `transaction [read \| serializable] db as tx { … }`: commit at the end, rollback on `fail`, `?` or a failed commit, nested blocks as savepoints; early exits, the outer handle, the handle escaping, a caught statement and a write in `read` refused when compiling; InTransaction, TransactionAborted and query_only when running |
-| `regions` | Experimental | Preview checklist (ADR 0067 O5) |
-| `owned_blocks` | Experimental | Preview checklist (ADR 0067 O6) |
+| `regions` | Preview | Stable: released at Preview, then a second target (ADR 0070) |
+| `owned_blocks` | Experimental | `std.memory` also exports ADR 0069's `size`; promotes with record layouts or when `size` moves (ADR 0070) |
 | `record_layouts` | Experimental | Preview checklist and a second target, AArch64, checked (ADR 0069) |
 | `byte_order` | Experimental | Preview checklist and a second target, AArch64, checked (ADR 0069) |
-| `std_builtin_declarations` | Experimental | Preview checklist (ADR 0062) |
-| `static_api_model` | Experimental | Preview checklist (ADR 0062) |
+| `std_builtin_declarations` | Experimental | std-only: promotes with the first std module using it (ADR 0070) |
+| `static_api_model` | Experimental | its API is in `std.http` (ADR 0070) |
 | `checked_logging` | Experimental | Preview checklist (ADR 0063); the access log's cost measured on a controlled machine |
 | `packages` | Experimental | ADR 0053 (proposed) changes `fastc.lock` |
-| `tests_and_assert` | Experimental | Preview checklist (ADR 0052) |
-| `defaults_and_named_arguments` | Experimental | ADR 0055's exit check: `todo_server.fc` doesn't use all five |
-| `record_with` | Experimental | ADR 0055's exit check |
-| `positional_patterns` | Experimental | ADR 0055's exit check |
-| `methods_from_type_module` | Experimental | ADR 0055's exit check |
+| `tests_and_assert` | Preview | Stable: released at Preview, then a second target (ADR 0070) |
+| `defaults_and_named_arguments` | Preview | Stable: released at Preview (ADR 0070); named arguments through a module follow `local_modules` |
+| `record_with` | Preview | Stable: released at Preview (ADR 0070) |
+| `positional_patterns` | Experimental | patterns in `for` and destructuring aren't implemented (ADR 0055 as revised) |
+| `methods_from_type_module` | Experimental | acts across modules: promotes with the module contract audit (ADR 0070) |
 | `c_interop` | In progress | ADR 0042's remaining sections |
 | `sc1_syntax_migration` | In progress | the migration's remaining steps |
 | `package_registry` | Not available | ADR 0053 |
@@ -127,7 +127,7 @@ requirements, none of which the entry has been audited against yet.
 | `json` | Experimental | Preview checklist (ADR 0056) |
 | `log` | Experimental | Preview checklist (ADR 0063); a second target |
 | `memory` | Experimental | Preview checklist (ADR 0067 O6) |
-| `net` | Experimental | Preview checklist (ADR 0044); a second target |
+| `net` | Preview | Stable: released at Preview, then a second target (ADR 0070); the macOS branches have never been compiled |
 | `process` | Experimental | Preview checklist (ADR 0074); a second target |
 | `secret` | Experimental | Preview checklist (ADR 0063) |
 | `sqlite` | Experimental | Preview checklist (ADR 0045); a second target |

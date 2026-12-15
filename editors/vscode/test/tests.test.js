@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const grammar = require('../syntaxes/fastc.tmLanguage.json');
 const snippets = require('../snippets/fastc.json');
 const capabilities = require('../../../docs/capabilities-v1.json');
-test('tests and assert highlight, have snippets and are experimental', () => {
+test('tests and assert highlight, have snippets and are Preview', () => {
     const control = grammar.repository.code.patterns.find(p => p.name === 'keyword.control.fastc' && p.match.includes('continue'));
     assert.ok(new RegExp(control.match).test('assert'));
     const decl = grammar.repository.code.patterns.find(p => p.match && p.match.includes('(panics)'));
@@ -13,6 +13,6 @@ test('tests and assert highlight, have snippets and are experimental', () => {
     assert.equal(regex.test('test = 1'), false);
     assert.ok(snippets['Test'].body[0].startsWith('test "'));
     assert.ok(snippets['Test that panics'].body[0].includes(' panics "'));
-    assert.equal(capabilities.commands.test.status, 'experimental');
-    assert.equal(capabilities.features.tests_and_assert, 'experimental');
+    assert.equal(capabilities.commands.test.status, 'supported');
+    assert.equal(capabilities.features.tests_and_assert, 'supported');
 });

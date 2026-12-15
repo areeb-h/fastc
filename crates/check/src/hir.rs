@@ -683,6 +683,11 @@ pub enum Builtin {
     BlockFree,
     BlockToArray,
     BlockCount,
+    /// std.json's decoder scratch stack (ADR 0080, L3): `scratch_mark()`,
+    /// `scratch_push(x)` (moves x in) and `scratch_take(T, mark)`: `[T]`.
+    ScratchMark,
+    ScratchPush,
+    ScratchTake,
     /// `data.read_le(T, at)` on `[byte]` or `Block[byte]` (ADR 0069): a
     /// value of the expression's type from the bytes at `at`.
     ReadBytes(ByteOrder),

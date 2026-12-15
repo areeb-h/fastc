@@ -18,7 +18,7 @@ secure resource handling and compact agent-readable contracts.
 | M1 Compiler | Operational subset | Native execution, typed errors, deterministic cleanup |
 | M2 Semantic optimization | Targeted defaults validated | Full cross-compiler gate and matched workload measurements |
 | M3 Native I/O | Read validated; write pending validation | Fastc executable reads, processes and atomically writes a file with typed failures |
-| M4 Modules and packages | Local modules supported (qualified types and constructors, ADR 0041, 2026-12-11); packages not started | Provenance, locked offline dependencies |
+| M4 Modules and packages | Local modules implemented, experimental (qualified types and constructors, ADR 0041, 2026-12-11), pending the module contract audit; packages implemented, experimental (ADR 0051), pending a decision on ADR 0053 | Provenance, locked offline dependencies |
 | M5 Structured data | Pending | Bounded JSON parser, typed decoding, independent malformed-input oracle |
 | M6 Applications | HTTP prototypes | Real HTTP and database application, explicit resource lifetimes |
 | M7 Concurrency | Managed continuation research validated; production integration pending | Bounded tasks, cancellation, cleanup and race tests |

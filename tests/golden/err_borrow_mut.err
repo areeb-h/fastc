@@ -1,0 +1,3 @@
+error: `grow` changes `xs`, but `xs` isn't `mut`
+err_borrow_mut.fc:9:5
+error: `grow` changes a `mut` parameter, so it can't be a function value

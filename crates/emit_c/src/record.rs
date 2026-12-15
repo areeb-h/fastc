@@ -80,6 +80,11 @@ impl Gen<'_> {
                 format!(".{} = {value}", field_c(name))
             })
             .collect();
+        // Every field given: the base was still evaluated, for its effects,
+        // and is read nowhere.
+        if let Some(b) = base.as_ref().filter(|_| fields.len() == rec.fields().len()) {
+            self.line(format!("(void)({});", b.c));
+        }
         self.materialize(ty, format!("({}_t){{ {} }}", rec.c, inits.join(", ")), true)
     }
 

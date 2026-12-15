@@ -64,6 +64,17 @@ fn largest[T: Ordered](xs: borrow [T], start: T) -> T {
     return best
 }
 
+# A call through a function value reads its argument: a function with
+# a `mut` parameter can't be a function value, so the call can't change
+# what `xs` holds.
+fn stepped(xs: borrow [int], step: fn([int]) -> int) -> int {
+    mut s = 0
+    for x in xs {
+        s += x * step(xs)
+    }
+    return s
+}
+
 fn borrow(borrow: int) -> int {
     return borrow + 1
 }
@@ -79,4 +90,6 @@ fn main() {
     print(largest(xs, 0), largest([4, 9, 2], 0))
     note = Note(borrow: "kept")
     print(borrow(borrow(1)), note.borrow)
+    borrow = 4
+    print(stepped([1, 2], ys => ys.count()), borrow)
 }

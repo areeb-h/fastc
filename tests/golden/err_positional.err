@@ -1,0 +1,11 @@
+error: Pair expects 2 fields, found 1
+err_positional.fc:9:10
+error: cannot mix positional fields with named fields or spread
+err_positional.fc:10:10
+error: expected int, found str (field `a` of Pair)
+error: expected str, found int (field `b` of Pair)
+error: Pair expects 2 fields, found 3
+err_positional.fc:12:10
+err_positional.fc:13:10
+error: Circle is missing field `r`
+err_positional.fc:14:10

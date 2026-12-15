@@ -1,0 +1,17 @@
+# The API model's boundaries (ADR 0062 slice 5): a table with no routes,
+# and a route at the root, written as `/`.
+import std.http.{get, openapi, Route}
+
+type Db(name: str)
+
+fn home(_db: Db) {
+}
+
+fn empty() -> [Route[Db, str]] = []
+
+fn root() -> [Route[Db, str]] = [get("/", home)]
+
+fn main() {
+    print(openapi(empty(), title: "Empty", version: "0"))
+    print(openapi(root(), title: "Root", version: "1"))
+}
