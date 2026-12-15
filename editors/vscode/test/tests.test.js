@@ -16,3 +16,9 @@ test('tests and assert highlight, have snippets and are Preview', () => {
     assert.equal(capabilities.commands.test.status, 'supported');
     assert.equal(capabilities.features.tests_and_assert, 'supported');
 });
+test('v0.2.6 snippets: SQL query, transaction, UUID key and command-line options', () => {
+    assert.ok(snippets['SQL query'].body[0].includes('sql { SELECT'));
+    assert.ok(snippets['Transaction block'].body[0].startsWith('transaction '));
+    assert.ok(snippets['UUID key'].body[0].includes('std.uuid'));
+    assert.ok(snippets['Command-line options'].body.join('\n').includes('options()?'));
+});

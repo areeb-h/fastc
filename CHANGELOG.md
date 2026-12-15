@@ -1,6 +1,6 @@
 # Fastc changelog
 
-## Unreleased
+## 0.2.6 — 2026-12-15
 
 ### Added (ADR 0102)
 
@@ -132,7 +132,6 @@
   build of `compiler/parse_dump.fc` with the runtime cached takes about
   1.8 s instead of 8.6 s. Refused together with `--debug`.
 
-### Added
 
 - Phase profile (ADR 0095): with `FASTC_TIMING_FILE` set, the compiler
   also records its checking and emission phases (`check.collect`, one
