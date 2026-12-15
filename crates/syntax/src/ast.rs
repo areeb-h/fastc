@@ -360,8 +360,13 @@ pub enum StmtKind {
     While { cond: Expr, body: Block },
     /// `for x in …` or `for (k, v) in …`: the pattern can't fail.
     For { pat: Pat, iter: Expr, body: Block },
-    /// `(a, b) = value`: declares each name; the pattern can't fail.
-    Destructure { pat: Pat, value: Expr },
+    /// `(a, b) = value`: each new name is declared and each existing one
+    /// assigned (ADR 0102); the pattern can't fail. `mut (a, b) = value`
+    /// declares every name, mutable.
+    Destructure { pat: Pat, value: Expr, mutable: bool },
+    /// `(xs[i], p.f, a) = value`: a tuple whose targets include a place
+    /// (ADR 0102); `target` is the tuple as written.
+    TupleAssign { target: Expr, value: Expr },
     Return(Option<Expr>),
     /// `fail value`: explicitly leave with a typed error.
     Fail(Expr),

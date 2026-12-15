@@ -101,11 +101,11 @@ export fn module_info(src: str, p: Parser, file: int, path: str) -> ModuleInfo? 
     }
     # The defaults, functions first and then types (defaults.rs).
     mut defaults: [Def] = []
-    mut seen: [str] = []
+    mut seen: {str: int} = {}
     for f in fn_nodes {
         name = src[f.a..f.b]
-        nth = seen.filter(s => s == name).count()
-        seen.push(name)
+        nth = seen.get(name) catch 0
+        seen[name] = nth + 1
         ps = kid(p, f, 1)
         add_defaults(p, ps, 0, ps.count, name, nth, defaults)
     }
@@ -202,13 +202,9 @@ export fn resolve(modules: [ModuleInfo]) -> [Table] fails ResolveError {
             if count != 0 and count != overloads[name].count() {
                 mut start = 0
                 mut end = 0
-                found = m.exports.find(e => e.name == name)
-                match found {
-                    none => {}
-                    e => {
-                        start = e.start
-                        end = e.end
-                    }
+                if let e = m.exports.find(e => e.name == name) {
+                    start = e.start
+                    end = e.end
                 }
                 fail fail_at(module, start, end, "only some of the functions named `{name}` are exported", "functions sharing a name are exported together: export every `{name}`, or none")
             }

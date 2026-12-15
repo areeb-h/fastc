@@ -1,0 +1,9 @@
+line 5    move           `b`          hands over `b` at its last use
+line 5    move           `a`          hands over `a` at its last use
+line 5    move           `part1`      hands over `part1` at its last use
+line 5    release        `a`          `a` takes a new value: its old one ends; nothing to release on paths that moved it (line 5)
+line 5    move           `part2`      hands over `part2` at its last use
+line 5    release        `b`          `b` takes a new value: its old one ends; nothing to release on paths that moved it (line 5)
+line 7    release        `b`          end of `b`'s scope; last used at line 6
+line 7    release        `a`          end of `a`'s scope; last used at line 6
+0 retains, 6 releases, 2 new values, 0 copy-if-shared checks; loops without a snapshot: 0; moves: 4

@@ -146,7 +146,11 @@ hi, ada true
   }
   ```
   Names unpacked from a tuple take their types from the value:
-  `(a, b) = pair()`, never `(a, b): (int, str) = …`.
+  `(a, b) = pair()`, never `(a, b): (int, str) = …`. Experimentally
+  (ADR 0102) the same statement assigns existing `mut` names and places,
+  every value read before anything changes: `(a, b) = (b, a + b)`,
+  `(xs[i], xs[j]) = (xs[j], xs[i])`, `(state, out) = step(state)`; no
+  temporary is needed. `mut (a, b) = (0, 1)` declares both mutable.
 
 - `x.f(a)` calls `f(x, a)` when `f`'s first parameter is `x`'s type. That
   covers functions visible here, plus the exported functions of the module

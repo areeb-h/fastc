@@ -267,18 +267,15 @@ fn overlay_of(overlays: [Overlay], path: str) -> str? {
 # Reads the file at `real` as the module `path`: they differ for a
 # package's module, whose graph path is `<pkg>/name/…`.
 fn read_module_at(real: str, path: str, remaining: mut int, overlays: [Overlay]) -> LoadedModule fails Cause {
-    match overlay_of(overlays, real) {
-        none => {}
-        source => {
-            if source.byte_count() > remaining {
-                fail OverBudget
-            }
-            remaining -= source.byte_count()
-            if source.byte_count() >= 4294967295 {
-                fail OverBudget
-            }
-            return parse_source(path, source)?
+    if let source = overlay_of(overlays, real) {
+        if source.byte_count() > remaining {
+            fail OverBudget
         }
+        remaining -= source.byte_count()
+        if source.byte_count() >= 4294967295 {
+            fail OverBudget
+        }
+        return parse_source(path, source)?
     }
     what = fs.entry(real) catch e => fail io(path, e)
     if what != fs.RegularFile {
@@ -289,9 +286,8 @@ fn read_module_at(real: str, path: str, remaining: mut int, overlays: [Overlay])
         fail OverBudget
     }
     remaining -= bytes.count()
-    match utf8_error(bytes) {
-        none => {}
-        why => fail Io(path: path, code: 0, text: why)
+    if let why = utf8_error(bytes) {
+        fail Io(path: path, code: 0, text: why)
     }
     text = bytes.to_str() catch fail Io(path: path, code: 0, text: "not UTF-8")
     parse_source(path, text)?

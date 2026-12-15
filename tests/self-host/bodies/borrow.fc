@@ -1,0 +1,12 @@
+# Parameters: `borrow` on copied values, `mut` parameters.
+fn reads(a: borrow int, b: borrow str, c: borrow [int], d: borrow bool) -> int = a
+
+fn changes(n: mut int, s: mut str) {
+    n += 1
+    print(s)
+}
+
+fn assert_plain(flag: bool) {
+    assert flag
+    assert not flag
+}

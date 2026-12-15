@@ -1,0 +1,11 @@
+fn main
+  a: owned; aliases b, part1, part2; uses 5 last, 6 last
+  b: owned; aliases a, part1, part2; uses 5 last, 6 last
+  part1: owned; aliases a, b, part2; uses 5 last
+  part2: owned; aliases a, b, part1; uses 5 last
+  last use line 5 of b: proven, `b` isn't used again
+  last use line 5 of a: proven, `a` isn't used again
+  last use line 5 of part1: proven, `part1` isn't used again
+  last use line 5 of part2: proven, `part2` isn't used again
+  last use line 6 of a: proven, `a` isn't used again
+  last use line 6 of b: proven, `b` isn't used again

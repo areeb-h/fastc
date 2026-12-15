@@ -1,0 +1,2 @@
+error: `mut` declares names; `xs[0]` isn't one
+help: drop `mut` to assign to it

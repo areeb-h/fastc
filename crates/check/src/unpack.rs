@@ -12,14 +12,20 @@ type Binds = Vec<(LocalId, Vec<usize>)>;
 
 impl Checker<'_> {
     /// `(a, b) = value`
-    pub(crate) fn destructure(&mut self, cx: &mut FnCx, pat: &Pat, value: &Expr, line: usize) -> Option<HStmtKind> {
+    pub(crate) fn destructure(&mut self, cx: &mut FnCx, pat: &Pat, value: &Expr, mutable: bool, line: usize) -> Option<HStmtKind> {
+        if let Some((name, span)) = twice(pat, &mut Vec::new()) {
+            self.err(span, format!("`{name}` is assigned twice in one statement"), "each name appears once on the left");
+            self.expr(cx, value, None);
+            self.declare_as_error(cx, pat);
+            return None;
+        }
         let v = self.expr(cx, value, None);
         let Some(ty) = self.bindable(&v, value.span) else {
             self.declare_as_error(cx, pat);
             return None;
         };
         let held = self.hidden(cx, "held", ty.clone());
-        let binds = self.unpack(cx, pat, &ty, LocalKind::Var);
+        let binds = self.unpack(cx, pat, &ty, LocalKind::Var, mutable);
         let mut stmts = vec![HStmt { kind: HStmtKind::Let { local: held, value: v }, line }];
         stmts.extend(lets(local(held, ty), &binds, line));
         Some(HStmtKind::Seq(stmts))
@@ -101,7 +107,7 @@ impl Checker<'_> {
             PatKind::Bind(_) | PatKind::Wild => (self.loop_var(cx, pat, &elem), Vec::new()),
             _ => {
                 let held = self.hidden(cx, "item", elem.clone());
-                let binds = self.unpack(cx, pat, &elem, LocalKind::LoopVar);
+                let binds = self.unpack(cx, pat, &elem, LocalKind::LoopVar, false);
                 (Some(held), lets(local(held, elem), &binds, line))
             }
         };
@@ -174,7 +180,7 @@ impl Checker<'_> {
             Some(i) => i,
             None => self.hidden(cx, "i", Ty::Int),
         };
-        let binds = self.unpack(cx, item, elem, LocalKind::LoopVar);
+        let binds = self.unpack(cx, item, elem, LocalKind::LoopVar, false);
         let at = HExpr { kind: HExprKind::Index { arr: Box::new(local(items, arr_ty.clone())), index: Box::new(local(i, Ty::Int)), from_end: false }, ty: elem.clone() };
         let mut b = self.loop_body(cx, body);
         b.stmts.splice(0..0, lets(at, &binds, line));
@@ -210,28 +216,30 @@ impl Checker<'_> {
 
     /// Declares the names in `pat`, matched against a `ty` that it must
     /// always match.
-    fn unpack(&mut self, cx: &mut FnCx, pat: &Pat, ty: &Ty, kind: LocalKind) -> Binds {
+    fn unpack(&mut self, cx: &mut FnCx, pat: &Pat, ty: &Ty, kind: LocalKind, mutable: bool) -> Binds {
         let mut out = Vec::new();
-        self.unpack_into(cx, pat, ty, kind, &mut Vec::new(), &mut out);
+        self.unpack_into(cx, pat, ty, kind, mutable, &mut Vec::new(), &mut out);
         out
     }
 
-    fn unpack_into(&mut self, cx: &mut FnCx, pat: &Pat, ty: &Ty, kind: LocalKind, path: &mut Vec<usize>, out: &mut Binds) {
+    #[allow(clippy::too_many_arguments)]
+    fn unpack_into(&mut self, cx: &mut FnCx, pat: &Pat, ty: &Ty, kind: LocalKind, mutable: bool, path: &mut Vec<usize>, out: &mut Binds) {
         match (&pat.kind, ty) {
             (PatKind::Wild, _) => {}
             (PatKind::Bind(name), _) => {
                 if self.lookup(cx, name).is_some() {
-                    self.err(pat.span, format!("`{name}` is already declared"), "use a new name; fastc doesn't shadow bindings");
+                    let help = if mutable { format!("`mut (…) = …` declares new names; drop `mut` to change `{name}`") } else { "use a new name; fastc doesn't shadow bindings".to_string() };
+                    self.err(pat.span, format!("`{name}` is already declared"), help);
                     return;
                 }
-                let id = self.declare(cx, name, pat.span, ty.clone(), kind, false);
+                let id = self.declare(cx, name, pat.span, ty.clone(), kind, mutable);
                 out.push((id, path.clone()));
             }
             (_, Ty::Error) => self.declare_as_error(cx, pat),
             (PatKind::Tuple(items), Ty::Tuple(ts)) if items.len() == ts.len() => {
                 for (i, (sub, t)) in items.iter().zip(ts).enumerate() {
                     path.push(i);
-                    self.unpack_into(cx, sub, t, kind, path, out);
+                    self.unpack_into(cx, sub, t, kind, mutable, path, out);
                     path.pop();
                 }
             }
@@ -251,6 +259,19 @@ impl Checker<'_> {
         let id = cx.locals.len();
         cx.locals.push(LocalInfo { name: name.to_string(), ty, kind: LocalKind::Var, mutable: false, used: true, span: Span::new(0, 0), field: None });
         id
+    }
+}
+
+/// The first name a pattern binds twice.
+fn twice(pat: &Pat, seen: &mut Vec<String>) -> Option<(String, Span)> {
+    match &pat.kind {
+        PatKind::Bind(name) if seen.contains(name) => Some((name.clone(), pat.span)),
+        PatKind::Bind(name) => {
+            seen.push(name.clone());
+            None
+        }
+        PatKind::Tuple(items) => items.iter().find_map(|p| twice(p, seen)),
+        _ => None,
     }
 }
 

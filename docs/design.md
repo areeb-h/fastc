@@ -226,7 +226,9 @@ destructuring three times in a week (ADR 0046 and 0053).
 
 ```
 [first, ...rest] = xs            # wrong length panics; use match to branch instead
-(a, b) = pair
+(a, b) = pair                    # new names declare; existing `mut` ones and places assign
+(a, b) = (b, a + b)              # every value first, then the assignments (ADR 0102)
+mut (lo, hi) = (0, n)
 Person(name, age: years) = person   # fields by name, with rename
 for (i, x) in xs.enumerate() { }
 

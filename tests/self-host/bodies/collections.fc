@@ -1,0 +1,61 @@
+# Arrays, tuples, `none`, indexing and fields.
+type Point(x: int, y: int)
+
+type Shape = Circle(r: float) | Square(side: float)
+
+fn arrays() {
+    a = [1, 2, 3]
+    e: [int] = []
+    f = []
+    g = [1, "two"]
+    h: [str] = [1]
+    nested = [[1], [2, 3]]
+    print(a, e, f, g, h, nested)
+}
+
+fn tuples() {
+    t = (1, "a", true)
+    u: (int, str) = (1, 2)
+    print(t, u, t.0, t.2, t.3, t.x)
+}
+
+fn optionals() {
+    n = none
+    m: int? = none
+    k: str = none
+    print(n, m, k)
+}
+
+fn indexing(xs: [int], s: str, mp: {str: int}) {
+    print(xs[0], xs[-1], xs[1 + 1], xs["a"], xs[true])
+    print(mp["k"], mp[1])
+    print(xs[-9223372036854775808], xs[-9223372036854775809], xs[-0])
+    print(s[0])
+    n = 5
+    print(n[0])
+}
+
+fn fields(p: Point, sh: Shape, n: int) {
+    print(p.x, p.y, p.z, p.xx)
+    print(sh.r)
+    print(n.len, n.foo)
+    q = p
+    print(q.x)
+}
+
+fn helper() -> int = 1
+
+fn method_help(xs: [int], fs: [float], bs: [byte], ss: [str], ps: [Point], mp: {str: int}, s: str, n: int, f: float, w: i8, p: Point) {
+    print(xs.truncate, xs.sum, xs.copy, xs.all, fs.repeat)
+    print(bs.write_le, bs.to_str, bs.push_be)
+    print(ss.join, ss.find, ps.take, ps.sum, ps.join)
+    print(mp.values, mp.copy, mp.get, mp.push)
+    print(s.words, s.byte_at, s.copy, s.lines, s.sum)
+    print(n.wrap, n.abs, n.ceil, f.trunc, f.sqrt, f.wrap, w.wrap, w.abs, w.to_float)
+    print(p.helper, p.yy, p.helpr)
+}
+
+fn unknown_none() {
+    q: Unknown = none
+    print(q)
+}

@@ -354,7 +354,15 @@ impl Dump<'_> {
                 self.out.push(' ');
                 self.expr(value);
             }
-            StmtKind::Destructure { pat, value } => { self.open("Destructure", s); self.out.push(' '); self.pat(pat); self.out.push(' '); self.expr(value); }
+            StmtKind::Destructure { pat, value, mutable } => {
+                self.open("Destructure", s);
+                if *mutable { self.out.push_str(" mut"); }
+                self.out.push(' ');
+                self.pat(pat);
+                self.out.push(' ');
+                self.expr(value);
+            }
+            StmtKind::TupleAssign { target, value } => { self.open("TupleAssign", s); self.out.push(' '); self.expr(target); self.out.push(' '); self.expr(value); }
             StmtKind::Expr(x) => { self.open("Do", s); self.out.push(' '); self.expr(x); }
             StmtKind::If { cond, then, els } => {
                 self.open("If", s);
@@ -461,6 +469,7 @@ impl Harvest<'_> {
             StmtKind::While { cond, body } => { self.expr(cond); self.block(body); }
             StmtKind::For { pat, iter, body } => { self.put("pat", pat.span); self.expr(iter); self.block(body); }
             StmtKind::Destructure { value, .. } => self.expr(value),
+            StmtKind::TupleAssign { target, value } => { self.expr(target); self.expr(value); }
             StmtKind::IfLet { value, then, els, .. } => {
                 self.expr(value);
                 self.block(then);

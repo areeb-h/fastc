@@ -81,3 +81,222 @@ pub fn declarations(prog: &ast::Program, file: &SourceFile) -> String {
     }
     out
 }
+
+/// SH4b: each function's locals and typed body, then the diagnostics of
+/// collecting and checking the bodies (the last round's), in the order the
+/// checker reports them. A function with a reason in `skipped` (a
+/// construct a later sub-slice ports) prints that reason instead, and the
+/// body diagnostics inside it are left out.
+pub fn bodies(prog: &ast::Program, file: &SourceFile, skipped: &[String]) -> String {
+    let files = [file];
+    let mut c = collected(prog, &files);
+    let baseline = c.diags.len();
+    let fns = c.bodies(prog);
+    let mut out = String::new();
+    for (i, (f, h)) in prog.fns.iter().zip(&fns).enumerate() {
+        if !skipped[i].is_empty() {
+            out.push_str(&format!("fn {} skip {}\n", f.name, skipped[i]));
+            continue;
+        }
+        if !(c.fn_index.get(&f.name) == Some(&i) || c.overload_ok(i)) {
+            out.push_str(&format!("fn {} duplicate\n", f.name));
+            continue;
+        }
+        out.push_str(&format!("fn {} line {} params {}\n", f.name, h.line, h.params.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(",")));
+        for (id, l) in h.locals.iter().enumerate() {
+            let kind = match l.kind {
+                LocalKind::Param => "param",
+                LocalKind::Var => "var",
+                LocalKind::LoopVar => "loop",
+                LocalKind::Pattern => "pattern",
+                LocalKind::Caught => "caught",
+            };
+            let flags = format!("{}{}{}", if l.mutable { " mut" } else { "" }, if l.borrow.is_some() { " borrow" } else { "" }, if l.by_ref { " ref" } else { "" });
+            out.push_str(&format!("  local {id} {} {} {kind}{flags}\n", l.name, ty(&l.ty)));
+        }
+        block(&mut out, &h.body, 1);
+    }
+    let in_skipped = |at: u32| prog.fns.iter().enumerate().any(|(i, f)| !skipped[i].is_empty() && f.span.start <= at && at < f.span.end);
+    let mut diags: Vec<&Diagnostic> = c.diags.iter().enumerate().filter(|(n, d)| *n < baseline || !in_skipped(d.span.start)).map(|(_, d)| d).collect();
+    diags.sort_by_key(|d| d.span.start);
+    for d in diags {
+        out.push_str(&format!("diag {} {} {} | {}\n", d.span.start, d.span.end, esc(&d.message), esc(d.help.as_deref().unwrap_or(""))));
+    }
+    out
+}
+
+fn block(out: &mut String, b: &HBlock, depth: usize) {
+    out.push_str(&format!("{}block end {}\n", "  ".repeat(depth), b.end_line));
+    for s in &b.stmts {
+        stmt(out, s, depth + 1);
+    }
+}
+
+fn stmt(out: &mut String, s: &HStmt, depth: usize) {
+    let pad = "  ".repeat(depth);
+    let head = |what: String| format!("{pad}{} {what}\n", s.line);
+    match &s.kind {
+        HStmtKind::Let { local, value } => out.push_str(&head(format!("let {local} {}", expr(value)))),
+        HStmtKind::Assign { local, value } => out.push_str(&head(format!("assign {local} {}", expr(value)))),
+        HStmtKind::Compound { local, op, value } => out.push_str(&head(format!("compound {local} {op:?} {}", expr(value)))),
+        HStmtKind::PlaceSet { place, value } => out.push_str(&head(format!("set {} {}", place_text(place), expr(value)))),
+        HStmtKind::PlaceCompound { place, op, value } => out.push_str(&head(format!("compound-at {} {op:?} {}", place_text(place), expr(value)))),
+        HStmtKind::Expr(e) => out.push_str(&head(format!("expr {}", expr(e)))),
+        HStmtKind::If { cond, then, els } => {
+            out.push_str(&head(format!("if {}", expr(cond))));
+            block(out, then, depth + 1);
+            if let Some(e) = els {
+                out.push_str(&format!("{pad}else\n"));
+                block(out, e, depth + 1);
+            }
+        }
+        HStmtKind::While { cond, body } => {
+            out.push_str(&head(format!("while {}", expr(cond))));
+            block(out, body, depth + 1);
+        }
+        HStmtKind::ForRange { var, start, end, inclusive, body } => {
+            out.push_str(&head(format!("for-range {} {} {} {inclusive}", opt_local(*var), expr(start), expr(end))));
+            block(out, body, depth + 1);
+        }
+        HStmtKind::ForArray { var, arr, body } => {
+            out.push_str(&head(format!("for-array {} {}", opt_local(*var), expr(arr))));
+            block(out, body, depth + 1);
+        }
+        HStmtKind::Return(v) => out.push_str(&head(format!("return {}", v.as_ref().map_or("-".to_string(), expr)))),
+        HStmtKind::Raise(v) => out.push_str(&head(format!("raise {}", expr(v)))),
+        HStmtKind::IfLet { local, value, then, els } => {
+            out.push_str(&head(format!("if-let {local} {}", expr(value))));
+            block(out, then, depth + 1);
+            if let Some(e) = els {
+                out.push_str(&format!("{pad}else\n"));
+                block(out, e, depth + 1);
+            }
+        }
+        HStmtKind::Seq(stmts) => {
+            out.push_str(&head("seq".into()));
+            for s in stmts {
+                stmt(out, s, depth + 1);
+            }
+        }
+        HStmtKind::Break => out.push_str(&head("break".into())),
+        HStmtKind::Continue => out.push_str(&head("continue".into())),
+        HStmtKind::Region { name, body, .. } => {
+            out.push_str(&head(format!("region {name}")));
+            block(out, body, depth + 1);
+        }
+    }
+}
+
+fn opt_local(l: Option<LocalId>) -> String {
+    l.map_or("-".to_string(), |l| l.to_string())
+}
+
+fn place_text(p: &Place) -> String {
+    let mut s = format!("{}", p.local);
+    for step in &p.path {
+        match step {
+            Step::Field(f) => s.push_str(&format!(".{f}")),
+            Step::Index { index, from_end } => s.push_str(&format!("[{}{}]", if *from_end { "-" } else { "" }, expr(index))),
+            Step::Key(k) => s.push_str(&format!("{{{}}}", expr(k))),
+        }
+    }
+    s
+}
+
+fn list(es: &[HExpr]) -> String {
+    es.iter().map(expr).collect::<Vec<_>>().join(" ")
+}
+
+fn fields(fs: &[(usize, HExpr)]) -> String {
+    fs.iter().map(|(i, e)| format!("{i}={}", expr(e))).collect::<Vec<_>>().join(" ")
+}
+
+/// An expression as `(kind parts… : type)`.
+fn expr(e: &HExpr) -> String {
+    let inner = match &e.kind {
+        HExprKind::Int(v) => format!("int {v}"),
+        HExprKind::Float(v) => format!("float {}", v.to_bits()),
+        HExprKind::Bool(b) => format!("bool {b}"),
+        HExprKind::Str(s) => format!("str \"{}\"", esc_str(s)),
+        HExprKind::Interp(pieces) => format!("interp {}", pieces.iter().map(piece).collect::<Vec<_>>().join(" ")),
+        HExprKind::Local(id) => format!("local {id}"),
+        HExprKind::Array(xs) => format!("array {}", list(xs)),
+        HExprKind::Map(kvs) => format!("map {}", kvs.iter().map(|(k, v)| format!("{}={}", expr(k), expr(v))).collect::<Vec<_>>().join(" ")),
+        HExprKind::Tuple(xs) => format!("tuple {}", list(xs)),
+        HExprKind::IntNeg(x) => format!("int-neg {}", expr(x)),
+        HExprKind::FloatNeg(x) => format!("float-neg {}", expr(x)),
+        HExprKind::BitNot(x) => format!("bit-not {}", expr(x)),
+        HExprKind::Not(x) => format!("not {}", expr(x)),
+        HExprKind::Arith(op, a, b) => format!("{op:?} {} {}", expr(a), expr(b)),
+        HExprKind::Cmp(op, a, b) => format!("{op:?} {} {}", expr(a), expr(b)),
+        HExprKind::And(a, b) => format!("and {} {}", expr(a), expr(b)),
+        HExprKind::Or(a, b) => format!("or {} {}", expr(a), expr(b)),
+        HExprKind::Call(f, args) => format!("call {f} {}", list(args)),
+        HExprKind::Builtin(b, args) => format!("{b:?} {}", list(args)),
+        HExprKind::Record { spread, fields: fs } => format!("record {}{}", spread.as_ref().map_or(String::new(), |s| format!("...{} ", expr(s))), fields(fs)),
+        HExprKind::Variant { tag, fields: fs } => format!("variant {tag} {}", fields(fs)),
+        HExprKind::Match { scrut, arms } => format!("match {} {}", expr(scrut), arms.iter().map(arm).collect::<Vec<_>>().join(" ")),
+        HExprKind::None => "none".into(),
+        HExprKind::Some(x) => format!("some {}", expr(x)),
+        HExprKind::Field(x, f) => format!("field {} {f}", expr(x)),
+        HExprKind::Index { arr, index, from_end } => format!("index {} {}{}", expr(arr), if *from_end { "-" } else { "" }, expr(index)),
+        HExprKind::Key { map, key } => format!("key {} {}", expr(map), expr(key)),
+        HExprKind::IfElse(c, a, b) => format!("if {} {} {}", expr(c), expr(a), expr(b)),
+        HExprKind::Push(p, x) => format!("push {} {}", place_text(p), expr(x)),
+        HExprKind::Append(p, x) => format!("append {} {}", place_text(p), expr(x)),
+        HExprKind::Pop(p) => format!("pop {}", place_text(p)),
+        HExprKind::Truncate(p, x) => format!("truncate {} {}", place_text(p), expr(x)),
+        HExprKind::Remove(p, x) => format!("remove {} {}", place_text(p), expr(x)),
+        // Later sub-slices' forms: a function using them is skipped.
+        other => format!("later {}", format!("{other:?}").split(['(', ' ', '{']).next().unwrap_or("")),
+    };
+    format!("({inner} : {})", ty(&e.ty))
+}
+
+fn piece(p: &HPiece) -> String {
+    match p {
+        HPiece::Lit(s) => format!("\"{}\"", esc_str(s)),
+        HPiece::Hole(e, spec) => match spec {
+            None => format!("{{{}}}", expr(e)),
+            Some(s) => format!("{{{}:{}{}{}}}", expr(e), s.align.map_or(String::new(), |c| c.to_string()),
+                s.width.map_or(String::new(), |w| w.to_string()), s.prec.map_or(String::new(), |p| format!(".{p}"))),
+        },
+    }
+}
+
+fn arm(a: &HArm) -> String {
+    let guard = a.guard.as_ref().map_or(String::new(), |g| format!(" if {}", expr(g)));
+    let body = match &a.body {
+        HArmBody::Expr(e) => expr(e),
+        HArmBody::Block(b) => format!("{{{}}}", inline_block(b)),
+        HArmBody::Valued(b, e) => format!("{{{} => {}}}", inline_block(b), expr(e)),
+    };
+    format!("[{}{guard} -> {body}]", pat(&a.pat))
+}
+
+/// A block inside an expression, on one line.
+fn inline_block(b: &HBlock) -> String {
+    let mut s = String::new();
+    block(&mut s, b, 0);
+    s.trim_end().replace('\n', "; ")
+}
+
+fn pat(p: &HPat) -> String {
+    match p {
+        HPat::Wild => "_".into(),
+        HPat::Bind(id) => format!("bind {id}"),
+        HPat::Int(v) => v.to_string(),
+        HPat::Range { lo, hi, inclusive } => format!("{lo}{}{hi}", if *inclusive { "..=" } else { ".." }),
+        HPat::Bool(b) => b.to_string(),
+        HPat::Str(s) => format!("\"{}\"", esc_str(s)),
+        HPat::Variant { tag, fields } => format!("variant {tag}({})", fields.iter().map(|(i, p)| format!("{i}={}", pat(p))).collect::<Vec<_>>().join(" ")),
+        HPat::Or(ps) => format!("or({})", ps.iter().map(pat).collect::<Vec<_>>().join(" ")),
+        HPat::None => "none".into(),
+        HPat::Some(p) => format!("some {}", pat(p)),
+        HPat::Member(i, p) => format!("member {i} {}", pat(p)),
+    }
+}
+
+fn esc_str(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('\n', "\\n").replace('"', "\\\"").replace('\t', "\\t").replace('\r', "\\r")
+}

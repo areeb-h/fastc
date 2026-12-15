@@ -1,0 +1,34 @@
+# Integer and float literals, their widths and their limits.
+fn widths() {
+    a: i8 = 127
+    b: i8 = -128
+    c: i8 = 128
+    d: i8 = -129
+    e: u64 = 18446744073709551615
+    f: byte = 256
+    g: byte = -1
+    h: u16 = 65536
+    i: i32 = -2147483649
+    j = 9223372036854775807
+    k = -9223372036854775808
+    l = 9223372036854775808
+    m: u32 = 4294967295
+    n: i16 = 'a'
+    print(a, b, c, d, e, f, g, h, i, j, k, l, m, n)
+}
+
+fn floats() {
+    a = 0.1
+    b = 1_000.25
+    c = 1e100
+    d = 2.5e-7
+    e = -3.0
+    f = 1E3
+    print(a, b, c, d, e, f)
+}
+
+fn bytes() {
+    x = 'a'
+    y: str = 'b'
+    print(x, y)
+}

@@ -1,0 +1,22 @@
+# What tuple assignment refuses once parsed (ADR 0102).
+fn pair() -> (int, int) = (1, 2)
+
+fn main() {
+    a = 1
+    mut b = 2
+    (a, b) = (3, 4)
+    mut c = 0
+    (c, c) = (1, 2)
+    (d, d) = (1, 2)
+    mut (b, e) = (1, 2)
+    (b, c) = (1, 2, 3)
+    (b, c) = (1, "s")
+    (b, (c, g)) = (1, 2)
+    ys = [1]
+    (ys[0], b) = (1, 2)
+    (zz[0], b) = (1, 2)
+    mut opt: int? = 1
+    (opt, b) = (none, 1)
+    (b, opt) = pair()
+    print(a, b, c, d, e, g, ys, opt)
+}

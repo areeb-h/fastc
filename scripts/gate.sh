@@ -267,6 +267,7 @@ stage self_host_modules "Self-hosted module paths / same answers as Rust" bash s
 stage self_host_symbols "Self-hosted symbols / same resolution as Rust" bash scripts/self-host-symbols.sh
 stage self_host_loader "Self-hosted module loader / same graphs and errors as Rust" bash scripts/self-host-loader.sh
 stage self_host_decls "Self-hosted declarations / same types and signatures as Rust" bash scripts/self-host-decls.sh
+stage self_host_bodies "Self-hosted bodies / same typed bodies as Rust" bash scripts/self-host-bodies.sh
 stage growth "Collection latency / n vs 4n" env CC=gcc FASTC=target/release/fastc bash scripts/growth.sh
 # Statistical: an inconclusive verdict on a noisy machine doesn't fail.
 if command -v oha >/dev/null 2>&1 && command -v taskset >/dev/null 2>&1; then

@@ -302,6 +302,16 @@ Measured as in section 7, best of 5, informal, on a 4-core machine:
 Parsing stays about twice as fast as Rust's with fewer allocations, and
 on whole files the dump is now faster too; the peak heap remains behind.
 
+**Later (2026-12-15), regions in the drivers.** When `compiler/` was
+brought up to the current language, `parse_bench.fc` and
+`parse_dump.fc` began giving each fragment a `region` (ADR 0067 O5),
+which frees its nodes and strings together; the parser itself is
+unchanged. On the harvest of that day (28,952 fragments), the
+lex-and-parse bench, interleaved best of 7, went from 1,917 to 1,708 ms
+(Rust: 3,664 ms in the script's own run). The table above predates it
+and is kept as measured. The lexer bench was tried the same way and
+gained nothing (it makes a few large arrays), so it has no region.
+
 ## Not decided here
 
 - Incremental or parallel parsing.

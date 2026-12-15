@@ -16,53 +16,9 @@ import syntax.parser.{Parser, Node, N}
 import syntax.loader.{Parsed, parse_module}
 import check.types.{Types, dump, dump_param}
 import check.decls.{Collected, collect}
+import check.slice.{file_skip}
 
 fn esc(s: str) -> str = s.replace("\\", "\\\\").replace("\n", "\\n")
-
-fn kid(p: Parser, n: Node, i: int) -> Node = p.nodes[p.kids[n.first + i]]
-
-fn skip(parsed: Parsed) -> str {
-    p = parsed.p
-    top = p.nodes[parsed.root]
-    mut decls: [Node] = []
-    for i in 0..top.count {
-        decls.push(kid(p, top, i))
-    }
-    if decls.any(d => d.kind == View or (d.kind == Export and kid(p, d, 0).kind == View)) {
-        return "view"
-    }
-    if decls.any(d => d.kind == Import or d.kind == Export) {
-        return "module"
-    }
-    if parsed.diagnostics.count() > 0 {
-        return "syntax"
-    }
-    if decls.any(d => d.kind == Extern) {
-        return "extern"
-    }
-    if decls.any(d => d.kind == Database or d.kind == Predicate) {
-        return "database"
-    }
-    types = decls.filter(d => d.kind == TypeDecl)
-    if types.any(d => kid(p, d, 2).kind == Interface) {
-        return "interface"
-    }
-    if decls.any(d => d.kind == Fn and kid(p, d, 4).kind == At) or types.any(d => kid(p, d, 1).kind == At) {
-        return "builtin"
-    }
-    for d in types {
-        access = kid(p, d, 3)
-        for i in 0..access.count {
-            if kid(p, access, i).kind != Missing {
-                return "clause"
-            }
-        }
-        if kid(p, d, 4).count > 0 {
-            return "clause"
-        }
-    }
-    ""
-}
 
 fn declarations(c: Collected, t: Types, out: mut [str]) {
     for id in 0..c.types.count() {
@@ -121,7 +77,7 @@ fn main() {
             continue
         }
         parsed = parse_module(source)
-        why = skip(parsed)
+        why = file_skip(parsed)
         if why != "" {
             out.push("skip {why}")
             continue

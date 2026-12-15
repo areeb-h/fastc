@@ -1,0 +1,31 @@
+# Unary and binary operators, and what each refuses.
+fn unary(flag: bool, n: int, s: str, w: u8) {
+    print(-n, not flag, ~n, -1.5)
+    print(-s, not n, ~flag, ~s)
+    print(-w)
+}
+
+fn arithmetic(a: int, b: float, c: i32, d: u16, s: str) {
+    print(a + a, a - a, a * a, a / a, a // a, a % a)
+    print(b + b, b - b, b * b, b / b, b // b, b % b)
+    print(a + b, b + a, c + a, c + d, s + s, a + s)
+    print(a & a, a | a, a ^ a, a << 2, a >> 1, c << a)
+    print(true & false, true | false, true ^ false, b & b, a << b)
+    print(a // 0, a % 0, a << 64, c << 32, c << -1, d >> 16)
+    print(1 + c, c + 1, 2 * d)
+}
+
+fn logic(a: bool, n: int) {
+    print(a and a, a or a, n and a, a or n)
+}
+
+fn comparisons(a: int, b: float, s: str, f: bool) {
+    print(a == a, a != a, a < a, a <= a, a > a, a >= a)
+    print(s < s, f < f, f == f, a == b, b == 1.0, s == 3)
+    print(print(1) == print(2))
+}
+
+fn int_division(a: int) -> int {
+    x: int = a / 2
+    x
+}

@@ -30,8 +30,13 @@ export type Sig(params: [Member], ret: int, fails: bool, errs: [int], infer: boo
 # A function as collection sees it, written or hidden: its name, where
 # the name is, its type parameters (a `TParams` node, or -1), parameters
 # (a `Params` node, or -1), result and `fails` (nodes, or -1), whether it
-# may suspend, and where its first `mut` is (or -1).
-export type FnDef(name: str, start: int, end: int, generics: int, params: int, ret: int, fails: int, async: bool, first_mut: int)
+# may suspend, and where its first `mut` is (or -1); then its body (a
+# `Block`, an expression, or a `BuiltinBody`) and the span Rust's
+# `FnDecl` has: the `Fn` node's, or a default's expression's.
+export type FnDef(
+    name: str, start: int, end: int, generics: int, params: int, ret: int, fails: int, async: bool, first_mut: int,
+    body: int, from: int, to: int
+)
 
 # A type declaration: its name, where, its type parameters, and its body
 # (a `Record`, whose fields are its children, or a `Sum` of `Variant`s).
@@ -41,8 +46,9 @@ export type Collected(
     types: [HType], generics: [[TyParam]], sigs: [Sig], fns: [FnDef], overloads: {int: [int]}, diags: [Diag]
 )
 
-# The checker's state while collecting.
-type C(
+# The checker's state while collecting; checking bodies (bodies.fc)
+# goes on with it, as Rust's one `Checker` does.
+export type C(
     src: str,
     p: Parser,
     type_ids: {str: int},
@@ -66,9 +72,17 @@ fn child(c: C, id: int, i: int) -> int = c.p.kids[c.p.nodes[id].first + i]
 
 fn text(c: C, n: Node) -> str = c.src[n.start..n.end]
 
-fn err(c: mut C, start: int, end: int, message: str, help: str) {
-    c.diags.push(Diag(start: start, end: end, message: message, help: help))
+# lib.rs's `err`: an error is reported once, since code the parser
+# repeats (a pure side of an `assert` shown in its report) is checked
+# once per copy.
+export fn err(c: mut C, start: int, end: int, message: str, help: str) {
+    if not reported(c.diags, start, end, message) {
+        c.diags.push(Diag(start: start, end: end, message: message, help: help))
+    }
 }
+
+# Whether `diags` already holds an error with this span and message.
+export fn reported(diags: [Diag], start: int, end: int, message: str) -> bool = diags.any(d => d.start == start and d.end == end and d.message == message)
 
 # ---------------------------------------------------------- declarations
 
@@ -97,7 +111,7 @@ fn declarations(c: C, root: int, prelude: [TypeDef]) -> ([TypeDef], [FnDef]) {
             fns.push(FnDef(
                 name: c.src[n.a..n.b], start: n.a, end: n.b, generics: child(c, d, 0), params: ps,
                 ret: if node(c, ret).kind == Missing then -1 else ret, fails: if node(c, fails).kind == Missing then -1 else fails,
-                async: n.value & 2 != 0, first_mut: first_mut
+                async: n.value & 2 != 0, first_mut: first_mut, body: child(c, d, 5), from: n.start, to: n.end
             ))
         }
     }
@@ -132,7 +146,12 @@ fn add_defaults(c: C, owner: str, nth: int, holder: int, generics: int, out: mut
             continue
         }
         nm = if nth == 0 then "__default_{owner}__{i}" else "__default_{owner}__{nth}__{i}"
-        out.push(FnDef(name: nm, start: q.start, end: q.end, generics: generics, params: -1, ret: child(c, f, 0), fails: -1, async: false, first_mut: -1))
+        value = child(c, f, 1)
+        v = node(c, value)
+        out.push(FnDef(
+            name: nm, start: q.start, end: q.end, generics: generics, params: -1, ret: child(c, f, 0), fails: -1, async: false, first_mut: -1,
+            body: value, from: v.start, to: v.end
+        ))
     }
 }
 
@@ -493,7 +512,7 @@ fn error_list(c: mut C, t: mut Types, holder: int, from: int, ok: int) -> [int] 
 
 # `resolve_type`. No type here can hold a `Block` (std.memory is a
 # module), so `refuse_held_block` never refuses.
-fn resolve_type(c: mut C, t: mut Types, id: int) -> int {
+export fn resolve_type(c: mut C, t: mut Types, id: int) -> int {
     n = node(c, id)
     match n.kind {
         TFn => {
@@ -561,9 +580,8 @@ fn named_type(c: mut C, t: mut Types, n: Node) -> int {
         qualified_error(c, nm, n.start, n.end)
         return t_error()
     }
-    match type_param_named(c, nm) {
-        none => {}
-        p => return param_ty(t, p)
+    if let p = type_param_named(c, nm) {
+        return param_ty(t, p)
     }
     match nm {
         "int" => return t_int()
@@ -799,6 +817,12 @@ fn check_overloads(c: mut C, t: Types, group: [int], fns: [FnDef]) {
 # `type InvalidUtf8(at: int)`, is declared first, as Rust parses and
 # prepends it; its body is -1 here.
 export fn collect(src: str, p: Parser, root: int) -> (Collected, Types) {
+    (_, c, t) = collected(src, p, root)
+    (c, t)
+}
+
+# `collect`, with the checker's state for checking the bodies.
+export fn collected(src: str, p: Parser, root: int) -> (C, Collected, Types) {
     mut t = new_types()
     mut c = C(src: src, p: p, type_ids: {}, ctor_type: {}, type_names: [], type_sum: [], generics: [], types: [], sigs: [], fn_index: {}, overloads: {}, overload_firsts: [], scope: [], map_keys: [], diags: [])
     prelude = [TypeDef(name: "InvalidUtf8", start: 0, end: 0, generics: -1, body: -1)]
@@ -835,5 +859,5 @@ export fn collect(src: str, p: Parser, root: int) -> (Collected, Types) {
         group = c.overloads[first]
         check_overloads(c, t, group, fns)
     }
-    (Collected(types: c.types, generics: c.generics, sigs: c.sigs, fns: fns, overloads: c.overloads, diags: c.diags), t)
+    (c, Collected(types: c.types, generics: c.generics, sigs: c.sigs, fns: fns, overloads: c.overloads, diags: c.diags), t)
 }
