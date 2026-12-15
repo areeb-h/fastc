@@ -502,6 +502,222 @@ messages with holes, `assert` reports included, whose holes take the
 - Time, the 608 files in one process: Rust 101 ms, Fastc 61 ms,
   measuring different work as the third step explains.
 
+### 9. SH4c, first step: calls of the program's own functions
+
+`call` in bodies.fc now checks a call of one of the program's
+functions that is declared once and has no type parameters, `fails` or
+function types (slice.fc's `is_plain`, and `plain` in the Rust dump's
+names), as args.rs's `call_resolved` does: arguments by position and by
+name (ADR 0055), each checked against its parameter's type, parameter
+defaults called through their hidden functions, reordered named
+arguments bound first to `_argument` locals that no source name reaches
+(HIR `Inline`, a `mut` argument left in place), and `check_mut_args`
+for `mut` parameters (ADR 0073). Every refusal is ported: too many or
+too few arguments, a name given twice, an unknown parameter name (with
+the nearest name, or the list), the parameters still needed, an
+argument by position after a named one, `...` outside a record, labels
+on the builtins, an argument that isn't a `mut` variable, isn't `mut`,
+or is read by another argument that may share its storage. The
+arguments of a refused call are still checked.
+
+The dumps print `Inline` as `inline LOCAL=VALUE … BODY`, on both sides;
+the port's `XInline` now holds `XBind` kids, which `with`'s spread of
+another type also uses. The skip rule no longer has a `named` reason:
+labels and `...` are checked wherever they appear. A call of a function
+that isn't plain keeps the reason `call`: overloads, generic functions,
+failing ones and function types come with SH4c's later steps and SH4d.
+
+- The corpus gained `calls.fc`.
+
+**Evidence (2026-12-15, the same container; informal):**
+
+- Parity: 613 files (286 skipped), 462 functions checked and 501
+  skipped, 595 diagnostics, identical; 445 functions checked on the
+  first run (from 363), before the corpus file.
+- Thirty-two changes, each made alone, all failed the comparison in the
+  end. In the checker: labels allowed on the builtins; `...` taken for a
+  label; an argument by position after a named one allowed; the two
+  refusal helps swapped; the label's span not used; the arguments of a
+  refusal by position, of a refused count and of an unknown function's
+  labels not checked; too many arguments allowed; the singular
+  `argument`; a name given twice allowed; no nearest name; defaults
+  ignored, and ignored in the message; arguments checked without their
+  parameter's type; a named argument described by position; reordering
+  never noticed; a `mut` argument bound first; the bound local left in
+  scope; the default's function not called; the `mut` checks off; a
+  value that isn't a variable, or isn't `mut`, allowed; a scalar
+  counted as sharing; sharing looked for only at the top; the call
+  given the wrong type. In the skip rule: type parameters, `fails`, a
+  function result and function parameters each ignored; the plain list
+  unused; a name declared twice counted as plain. Seven survived until
+  the corpus gained a case each (one of them had first been written so
+  that it changed nothing, then rewritten; another first didn't
+  compile, then was rewritten). All were reverted.
+- Time, the 613 files in one process: Rust 154 ms, Fastc 75 ms,
+  measuring different work as the third step explains.
+
+### 10. SH4c, second step: method calls
+
+`method` in bodies.fc ports call.rs's `method` for every method name
+but those slice.fc's `later_method` leaves to later steps (the lambda
+methods `all`, `any`, `filter`, `find`, `map`, `reduce` and `sort_by`;
+`copy`, which regions need; `to_str`, which fails; `through`, for
+guards; std.bytes' reads and writes) and the names of fields that may
+hold a function (of function type, in a record or a variant, or of a
+type parameter), which `r.name(…)` calls. A method's name says nothing
+about its receiver's type, so a name that is ported is ported for every
+receiver, in call.rs's order:
+
+- `push`, `pop`, `append`, `truncate` and `remove` on a place, with
+  `changeable`'s refusals; on a value that isn't a variable, "changes
+  its array, so it needs a variable";
+- a receiver of the type a call returns (`[0].repeat(n)`, a function
+  returning its first parameter's type);
+- `to` and `wrap` (the type named, as decls.fc's new `type_named`
+  resolves it); a map's reads; `take`, `repeat` and `contains` on
+  arrays (with expr.rs's `eq_refusal`); `min` and `max`; text.rs's
+  whole table, `join` included; call.rs's `simple_method`s;
+- a function of the program called by its first argument (UFCS):
+  `call_resolved` now takes the receiver, with its own count message,
+  "the value before the dot" and parameter list;
+- otherwise "has no method", with every help: map.rs's `map_help`, the
+  misspellings, `.flatten()` for an array of arrays, the nearest name,
+  or the list of the receiver's methods and the program's functions
+  that take it. That list needs generic.rs's `unify` with bindings,
+  now in bodies.fc, as a generic function of the program taking `[T]`
+  first works on any array.
+
+`for (i, x) in xs.enumerate()` walks the array by index, as
+unpack.rs's `for_enumerate` does (an `items` local, the index and the
+element's `let`s). Two gaps of the port surfaced and were fixed at
+their cause: a parenthesized float literal, `(2.9)`, whose span takes
+in its parentheses, was read as 0; and a comparison with `none` lacked
+expr.rs's refusal. The dumps print `Push`, `Append`, `Pop`,
+`Truncate` and `Remove` as selfhost.rs did already, and every builtin
+by its `Debug` name from one list, `builtin_names`.
+
+- The corpus gained `methods.fc` and `method_skips.fc`.
+
+**Evidence (2026-12-15, the same container; informal):**
+
+- Parity: 620 files (287 skipped), 653 functions checked and 361
+  skipped, 767 diagnostics, identical; 628 functions checked on the
+  first run that compiled (from 472), before the corpus files.
+- Fifty-eight changes to the checker, each made alone: fifty-six failed
+  the comparison in the end, and two change nothing a program can show
+  (a hidden default function in the "has no method" list, which takes
+  no parameters and so never takes a receiver; and the early return for
+  `.enumerate()` on an error, after which the loop's own check of the
+  error gives the same result). Eleven survived until the corpus gained
+  a case (one had first been written so that it didn't compile, another
+  so that its pattern matched nothing). Nine changes to the skip rule
+  all failed it; five of them needed `method_skips.fc`. All were
+  reverted.
+- Time, the 620 files in one process: Rust 111 ms, Fastc 88 ms,
+  measuring different work as the third step explains.
+
+### 11. SH4c, third step: lambdas
+
+The array methods taking a function (lambda.rs's `EACH_METHODS`:
+`map`, `filter`, `reduce`, `any`, `all`, `find` and `sort_by`) are
+checked as lambda.rs's `each` does, with every refusal: the count of
+arguments, `reduce`'s starting value first, the parameters a lambda
+must have, its result fitted to `bool` or to the starting value's type,
+`.map()` without a value, `.sort_by()` with a key `<` can't compare.
+Their function is a lambda, whose parameters are declared in a scope
+of their own ("is already declared" for a name in use); an argument
+naming `it` (`implicit_it`, with "`it` already names an outer lambda's
+value" and "takes a function, not …"); or a function of the program by
+name (`named_fn`: `p => f(p)` over hidden `arg` locals, refused for a
+`mut` parameter or another type). A lambda's body sees no loop around
+it, and a local from outside it is captured: `push` and the others,
+`.remove()` and a `mut` argument refuse to change one. A function's
+name elsewhere is a value (`named_fn_value`, HIR `MakeFn`), and a
+lambda where no function type is expected is refused ("can't tell this
+lambda's type", "expected …, found a lambda").
+
+The skip rule takes, as an argument of a method of those names, a
+lambda (its parameters bound in its body), the name of a function whose
+calls are checked, or any other expression (which binds `it`); a lambda
+or a function's name anywhere else still skips the function. So no
+function value reaches a checked function's code but as such an
+argument, and lambda.rs's paths for values of function type
+(`hoist`, `call_through`, specialized parameters, `make_fn`'s
+lambdas, `widen_fn`) come with function types in SH4c's later steps.
+selfhost.rs prints `each OP ARR [START] fn(PARAMS) BODY` and
+`make-fn fn(PARAMS) BODY`.
+
+- The corpus gained `lambdas.fc` and `lambda_skips.fc`.
+
+**Evidence (2026-12-15, the same container; informal):**
+
+- Parity: 625 files (287 skipped), 728 functions checked and 323
+  skipped, 821 diagnostics, identical (722 checked on the first build
+  that compiled, before the corpus grew); functions skipped for a
+  method fell from 80 to 11, and for a lambda to 12.
+- Forty-eight changes to the checker, each made alone, all failed the
+  comparison in the end. Eleven survived until the corpus gained a case
+  (one had first been aimed at an identical line elsewhere in the file).
+  Nine changes to the skip rule all failed it; one had first been
+  written so that it didn't compile, and one needed `lambda_skips.fc`'s
+  receivers. All were reverted.
+- Time, the 625 files in one process: Rust 122 ms, Fastc 76 ms,
+  measuring different work as the third step explains.
+
+### 12. SH4d, first step: declared failure
+
+SH4d's first step comes before SH4c's last ones, as nothing in it needs
+generics or function types. A function declaring its errors, `-> T
+fails E | F`, is checked, and so are its calls, which `call_ty` gives
+the type `T fails E | F`: only `?` and `catch` take one, and `expr`
+refuses it anywhere else ("this can fail, so its result must be
+handled"). fail.rs is ported for such a set: `allow_error` ("can't fail
+with …", with the set it would need, or "doesn't fail, so it can't pass
+on …"); `fail` (a record, a sum type or a caught union, member by
+member); a function's `return` or last line raising a record or sum
+type other than its result, and a function giving nothing whose last
+line may raise; `?` on a call and on an optional (with both helps for a
+function that doesn't return one); and `catch` in all its forms, a
+fallback value, `e =>`, a jump (`return`, `fail`, `break`,
+`continue`), `panic(…)` or a `match` whose arms all leave, and a block
+that leaves, gives nothing, is a statement or ends with the value, with
+every refusal (the block without a value, a `match` handler of block
+arms giving nothing, `catch Item(…).name`, the name of an error `none`
+doesn't carry, and the help when `catch e {` in a condition makes `e`
+the fallback). A caught union is matched by its members (matching.rs's
+`HPat::Member`, with exhaustiveness and "isn't one of these errors"). A
+lambda can't leave by `?`, `fail` or `return` (the last, reachable since
+SH4c's third step through a `match` block arm, was a gap of the port);
+a failing function passed to an array method is refused, and one used
+as a value is a failing function type over `try`.
+
+An inferred `fails` still skips its function, and a call of it its
+caller (it isn't "plain"): its set grows in rounds over every body, the
+skipped ones included, which the port doesn't check. selfhost.rs
+prints `try`, `catch VALUE BIND HANDLER` and `member K PAT`.
+
+- The corpus gained `failure.fc`, `failure_skips.fc` and
+  `raw/tab_brace.fc`, which `fastc fmt` would rewrite: it holds the tab
+  between `catch x` and `{` in a condition, so it is left unformatted
+  in a directory of its own.
+
+**Evidence (2026-12-15, the same container; informal):**
+
+- Parity: 628 files (287 skipped), 907 functions checked and 180
+  skipped, 889 diagnostics, identical (880 checked and 841 diagnostics
+  before the corpus grew); functions skipped for `fails` fell from 120
+  to 7, and none is skipped any more for `catch`, `?` or `fail`.
+- Sixty changes to the checker, each made alone, all failed the
+  comparison in the end. Fifteen survived until the corpus gained a
+  case, one of them twice (a block handler giving nothing outside a
+  statement), and eight had first been written so that they didn't
+  compile. Eleven changes to the skip rule all failed it; one needed
+  the name of an error to end with its handler. All were reverted.
+- Time, the 628 files in one process: Rust 102 ms, Fastc 84 ms,
+  measuring different work as the third step explains.
+- A name of a function used as a value is a reason to skip even where
+  a local of that name shadows it (both sides); this only skips more.
+
 ## Consequences
 
 - One more gate stage per sub-slice. Their corpora grow from the Rust

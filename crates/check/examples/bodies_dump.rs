@@ -15,7 +15,7 @@ mod file_skip;
 
 use std::collections::{BTreeSet, HashSet};
 
-use fastc_syntax::ast::{self, ArmBody, Else, Expr, ExprKind, FnBody, PatKind, Program, Stmt, StmtKind, StrPart, TypeBody, TypeExpr};
+use fastc_syntax::ast::{self, ArmBody, Else, Expr, ExprKind, FnBody, Handler, PatKind, Program, Stmt, StmtKind, StrPart, TypeBody, TypeExpr};
 use fastc_syntax::parser::parse_module;
 use fastc_syntax::SourceFile;
 
@@ -27,6 +27,30 @@ struct Names {
     sums: HashSet<String>,
     /// Constructors of types with type parameters (SH4c).
     generic: HashSet<String>,
+    /// Functions whose calls SH4c's first step checks: declared once,
+    /// without type parameters, an inferred `fails` or function types.
+    plain: HashSet<String>,
+    /// Fields that may hold a function, which `r.name(…)` calls (SH4c's
+    /// later steps): a field of function type, or of a type parameter.
+    fn_fields: HashSet<String>,
+}
+
+/// Methods SH4c leaves to later steps: `copy` (regions), `to_str`
+/// (which fails), `through` (guards) and std.bytes' reads and writes.
+const LATER_METHODS: [&str; 9] = ["copy", "to_str", "through", "read_be", "read_le", "push_be", "push_le", "write_be", "write_le"];
+
+/// The array methods taking a function (lambda.rs's `EACH_METHODS`),
+/// whose arguments may be lambdas, `it` or a function's name (SH4c's
+/// third step).
+const EACH_METHODS: [&str; 7] = ["all", "any", "filter", "find", "map", "reduce", "sort_by"];
+
+impl Names {
+    /// Whether a call of method `name` is checked so far: any receiver's
+    /// method of that name, and a function of the program called by it
+    /// (UFCS), are ported.
+    fn method_ok(&self, name: &str) -> bool {
+        !LATER_METHODS.contains(&name) && !self.fn_fields.contains(name) && (!self.fns.contains(name) || self.plain.contains(name))
+    }
 }
 
 /// Why function `f` is outside SH4b so far, as sorted reasons; empty
@@ -36,7 +60,7 @@ fn reasons(f: &ast::FnDecl, names: &Names) -> String {
     if !f.generics.is_empty() {
         why.insert("generic");
     }
-    if f.fails.is_some() {
+    if inferred(f) {
         why.insert("fails");
     }
     if f.params.iter().map(|p| &p.ty).chain(f.ret.as_ref()).any(mentions_fn) {
@@ -59,6 +83,12 @@ fn reasons(f: &ast::FnDecl, names: &Names) -> String {
         }
     }
     why.into_iter().collect::<Vec<_>>().join(",")
+}
+
+/// `-> T fails`: its errors are inferred in rounds over every body,
+/// skipped ones included (SH4d's later steps). A declared list is fixed.
+fn inferred(f: &ast::FnDecl) -> bool {
+    f.fails.as_ref().is_some_and(|x| x.errs.is_empty())
 }
 
 fn mentions_fn(t: &TypeExpr) -> bool {
@@ -194,9 +224,7 @@ impl Walk<'_> {
                 self.expr(target, why);
                 self.expr(value, why);
             }
-            StmtKind::Fail(_) => {
-                why.insert("fail");
-            }
+            StmtKind::Fail(e) => self.expr(e, why),
             StmtKind::IfLet { value, then, els, .. } => {
                 self.expr(value, why);
                 self.block(then, why);
@@ -221,6 +249,25 @@ impl Walk<'_> {
         } else {
             None
         }
+    }
+
+    /// An argument of a method taking a function: a lambda, whose
+    /// parameters its body binds; the name of a function whose calls are
+    /// checked; or anything else, which may read `it`.
+    fn fn_arg(&self, e: &Expr, why: &mut BTreeSet<&'static str>) {
+        let mut bound: HashSet<&str> = self.bound.iter().copied().collect();
+        let body = match &e.kind {
+            ExprKind::Lambda { params, body } => {
+                bound.extend(params.iter().map(|(n, _)| n.as_str()));
+                body
+            }
+            ExprKind::Name(n) if self.names.plain.contains(n) => return,
+            _ => {
+                bound.insert("it");
+                e
+            }
+        };
+        Walk { names: self.names, bound: &bound }.expr(body, why);
     }
 
     fn expr(&self, e: &Expr, why: &mut BTreeSet<&'static str>) {
@@ -269,8 +316,6 @@ impl Walk<'_> {
                         }
                         return;
                     }
-                } else if args.iter().any(|a| a.label.is_some() || a.spread) {
-                    "named"
                 } else if self.bound.contains(name.as_str()) {
                     "call-local"
                 } else if name == "panic" && args.iter().any(|a| matches!(&a.value.kind, ExprKind::Str(ps) if ps.iter().any(|p| matches!(p, StrPart::Hole(..))))) {
@@ -280,7 +325,7 @@ impl Walk<'_> {
                         self.expr(&a.value, why);
                     }
                     return;
-                } else if self.names.fns.contains(name) {
+                } else if self.names.fns.contains(name) && !self.names.plain.contains(name) {
                     "call"
                 } else {
                     for a in args {
@@ -314,6 +359,18 @@ impl Walk<'_> {
             ExprKind::Lambda { .. } => "lambda",
             // Refused without checking its bounds.
             ExprKind::Range { .. } => return,
+            ExprKind::Method { recv, name, targs, args, named, .. } if targs.is_empty() && self.names.method_ok(name) => {
+                self.expr(recv, why);
+                let each = EACH_METHODS.contains(&name.as_str());
+                for a in args.iter().chain(named.iter().map(|(_, _, v)| v)) {
+                    if each {
+                        self.fn_arg(a, why);
+                    } else {
+                        self.expr(a, why);
+                    }
+                }
+                return;
+            }
             ExprKind::Method { .. } => "method",
             ExprKind::Slice { base, start, end } => {
                 self.expr(base, why);
@@ -349,8 +406,26 @@ impl Walk<'_> {
                 }
                 return;
             }
-            ExprKind::Try(_) => "try",
-            ExprKind::Catch { .. } => "catch",
+            ExprKind::Try(inner) => return self.expr(inner, why),
+            ExprKind::Catch { value, bind, handler } => {
+                self.expr(value, why);
+                // The error's name, and the names a handler block binds,
+                // are bound in the handler.
+                let mut bound: HashSet<&str> = self.bound.iter().copied().collect();
+                if let Some((n, _)) = bind {
+                    bound.insert(n);
+                }
+                if let Handler::Block(b) = &**handler {
+                    b.stmts.iter().for_each(|s| binders(s, &mut bound));
+                }
+                let w = Walk { names: self.names, bound: &bound };
+                match &**handler {
+                    Handler::Value(e) => w.expr(e, why),
+                    Handler::Jump(s) => w.stmt(s, why),
+                    Handler::Block(b) => w.block(b, why),
+                }
+                return;
+            }
             ExprKind::Sql { .. } => "sql",
             ExprKind::Transaction { .. } => "transaction",
         };
@@ -400,5 +475,24 @@ fn names(prog: &Program) -> Names {
         }
         add(&t.name);
     }
-    Names { fns: prog.fns.iter().map(|f| f.name.clone()).collect(), ctors, sums, generic }
+    let mut fn_fields = HashSet::new();
+    for t in &prog.types {
+        let fields: Vec<&ast::Param> = match &t.body {
+            TypeBody::Record(fs) => fs.iter().collect(),
+            TypeBody::Sum(vs) => vs.iter().flat_map(|v| v.fields.iter()).collect(),
+            TypeBody::Interface(_) => Vec::new(),
+        };
+        for f in fields {
+            let param = matches!(&f.ty, TypeExpr::Name(n, _) if t.generics.iter().any(|g| &g.name == n));
+            if matches!(f.ty, TypeExpr::Fn(..)) || param {
+                fn_fields.insert(f.name.clone());
+            }
+        }
+    }
+    let declared = |n: &str| prog.fns.iter().filter(|f| f.name == n).count();
+    let plain = prog.fns.iter()
+        .filter(|f| f.generics.is_empty() && !inferred(f) && declared(&f.name) == 1 && matches!(f.body, FnBody::Block(_) | FnBody::Expr(_)))
+        .filter(|f| !f.params.iter().map(|p| &p.ty).chain(f.ret.as_ref()).any(mentions_fn))
+        .map(|f| f.name.clone()).collect();
+    Names { fns: prog.fns.iter().map(|f| f.name.clone()).collect(), ctors, sums, generic, plain, fn_fields }
 }

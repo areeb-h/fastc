@@ -1,0 +1,265 @@
+# Failure (fail.rs): declared error sets, `fail`, errors returned, `?` on
+# calls and optionals, every form of `catch`, matching a caught error
+# union, a failing function passed or used as a value, and every refusal
+# with its help.
+type NotFound(key: str)
+
+type Bad(code: int)
+
+type Shape = Circle(r: int) | Square(side: int)
+
+type Other(n: int)
+
+type ParseErr = Empty | Long(n: int)
+
+fn find(key: str) -> int fails NotFound {
+    if key == "" {
+        fail NotFound(key: key)
+    }
+    key.count()
+}
+
+fn check(n: int) -> int fails NotFound | Bad {
+    if n < 0 {
+        fail Bad(code: n)
+    }
+    if n == 0 {
+        return NotFound(key: "zero")
+    }
+    n
+}
+
+fn tail_error(n: int) -> int fails Bad {
+    if n > 0 {
+        return n
+    }
+    Bad(code: n)
+}
+
+fn nothing(n: int) fails Bad {
+    if n < 0 {
+        fail Bad(code: n)
+    }
+    print(n)
+}
+
+fn passes(key: str) -> int fails NotFound | Bad {
+    a = find(key)?
+    b = check(a)?
+    a + b
+}
+
+fn optional(xs: [int]) -> int? {
+    head = first(xs)?
+    head + 1
+}
+
+fn shape_result(n: int) -> Shape? fails Bad {
+    if n < 0 {
+        fail Bad(code: n)
+    }
+    Circle(r: n)
+}
+
+fn caught(key: str) -> int {
+    a = find(key) catch 0
+    b = find(key) catch e => e.key.count()
+    c = find(key) catch return 1
+    d = find(key) catch panic("lost")
+    e = find(key) catch err {
+        print(err.key)
+        5
+    }
+    f = find(key) catch _ {
+        return 2
+    }
+    g = check(a) catch err => match err {
+        NotFound(key: k) => k.count()
+        Bad(code) => code
+    }
+    find(key) catch _ {
+        print("statement")
+    }
+    nothing(a) catch err {
+        print(err.code)
+    }
+    h = first([1, 2]) catch 9
+    mut total = 0
+    for x in [1, 2] {
+        y = find("{x}") catch continue
+        z = find("{x}") catch break
+        total += y + z
+    }
+    i = check(a) catch err => match err {
+        NotFound(_) => {
+            return 3
+        }
+        Bad(_) => {
+            return 4
+        }
+    }
+    a + b + c + d + e + f + g + h + total + i
+}
+
+fn caught_union(n: int) -> int fails NotFound {
+    v = check(n) catch err {
+        match err {
+            Bad(code) => code
+            NotFound(key: k) => {
+                fail NotFound(key: k)
+            }
+        }
+    }
+    w = check(n) catch err {
+        fail err
+    }
+    v + w
+}
+
+fn refused(key: str) -> int {
+    a = find(key)
+    b = find(key)?
+    c = find(key) catch e => e.code
+    d = key.count() catch 0
+    e = first([1]) catch e => 0
+    f = key.count()?
+    g = first([1])?
+    h = find(key) catch "no"
+    i = find(key) catch err {
+        print(err.key)
+    }
+    j = check(1) catch err => match err {
+        NotFound(_) => 1
+    }
+    k = check(1) catch err => match err {
+        Circle(_) => 1
+        _ => 2
+    }
+    l = find(key) catch match key {
+        "a" => {
+            print(1)
+        }
+        _ => {
+            print(2)
+        }
+    }
+    m = find(key) catch Other(n: 1).n.to_float()
+    fail Bad(code: 1)
+    return Bad(code: 2)
+}
+
+fn narrow(key: str) -> int fails NotFound {
+    a = check(1)?
+    if a > 3 {
+        fail Bad(code: a)
+    }
+    fail 5
+}
+
+fn shown(key: str) -> int {
+    if find(key) catch x {
+        print(1)
+    }
+    0
+}
+
+fn shown_struct(key: str) -> int {
+    r = find(key) catch Other(n: 1).n
+    r
+}
+
+fn lambdas(xs: [int]) -> [int] fails Bad {
+    a = xs.map(x => check(x)?)
+    b = xs.map(x => match x {
+        0 => {
+            fail Bad(code: 0)
+        }
+        _ => x
+    })
+    c = xs.map(x => check(x) catch 0)
+    d = ["a"].map(find)
+    e = [1].map(x => match x {
+        0 => {
+            return 1
+        }
+        _ => x
+    })
+    f = xs.map(x => first([x])?)
+    a
+}
+
+fn values(p: Other) -> int {
+    a = p.map(find)
+    a
+}
+
+fn map(p: Other, f: str) -> int = p.n
+
+fn first(xs: [int]) -> int? {
+    if xs.count() == 0 {
+        return none
+    }
+    xs[0]
+}
+
+fn parse(s: str) -> int fails ParseErr | NotFound {
+    if s == "" {
+        return Empty
+    }
+    if s.count() > 9 {
+        return Long(n: s.count())
+    }
+    s.count()
+}
+
+fn unit_tail(n: int) fails Bad {
+    print(n)
+    Bad(code: n)
+}
+
+fn unit_narrow() fails NotFound {
+    fail Bad(code: 1)
+}
+
+fn other_fails() -> int fails Other {
+    a = check(1)?
+    if a > 1 {
+        return Bad(code: a)
+    }
+    fail undefined_thing
+}
+
+fn more_refused(key: str) -> int {
+    a = nope?
+    n: int = none catch 5
+    u = nothing(1) catch err {
+        print(err.code)
+    }
+    v = parse(key) catch err => match err {
+        NotFound(_) => 1
+    }
+    w = find(key) catch NotFound(key: "x").key
+    a + n + v + w
+}
+
+fn grow(xs: [int]) -> [int] fails Bad {
+    if xs.count() > 9 {
+        fail Bad(code: 9)
+    }
+    xs
+}
+
+fn grows() -> int fails Bad {
+    ys: [int] = [].grow()?
+    (nothing(1) catch err {
+        print(err.code)
+    })
+    mut total = 0
+    match ys.count() {
+        0 => nothing(1) catch err {
+            total = err.code
+        }
+        _ => print(0)
+    }
+    ys.count() + total
+}

@@ -61,15 +61,101 @@ export fn file_skip(parsed: Parsed) -> str {
 # its constructors (types, variants, and the prelude's `InvalidUtf8`),
 # sum types' own names, which build nothing, and the constructors of
 # types with type parameters (SH4c's). `fns` are all of Rust's
-# `Program.fns`, the hidden defaults included.
-export type Names(fns: [str], ctors: [str], sums: [str], generic: [str])
+# `Program.fns`, the hidden defaults included; `plain` those whose calls
+# SH4c's first step checks (see `is_plain`).
+# `fn_fields` are fields that may hold a function, which `r.name(…)`
+# calls (SH4c's later steps): of function type, or of a type parameter.
+export type Names(fns: [str], ctors: [str], sums: [str], generic: [str], plain: [str], fn_fields: [str])
 
-export fn names_of(src: str, parsed: Parsed, fns: [str]) -> Names {
+# Methods SH4c leaves to later steps: `copy` (regions), `to_str` (which
+# fails), `through` (guards) and std.bytes' reads and writes.
+fn later_method(nm: str) -> bool = [
+    "copy",
+    "to_str",
+    "through",
+    "read_be",
+    "read_le",
+    "push_be",
+    "push_le",
+    "write_be",
+    "write_le"
+].contains(nm)
+
+# The array methods taking a function (lambda.rs's `EACH_METHODS`),
+# whose arguments may be lambdas, `it` or a function's name (SH4c's
+# third step).
+fn each_method(nm: str) -> bool = [
+    "all",
+    "any",
+    "filter",
+    "find",
+    "map",
+    "reduce",
+    "sort_by"
+].contains(nm)
+
+# Whether a call of method `nm` is checked so far: any receiver's method
+# of that name, and a function of the program called by it (UFCS).
+fn method_ok(w: W, nm: str) -> bool {
+    if later_method(nm) or w.names.fn_fields.contains(nm) {
+        return false
+    }
+    not w.names.fns.contains(nm) or w.names.plain.contains(nm)
+}
+
+fn is_type(k: N) -> bool = k == TName or k == TApplied or k == TArray or k == TOpt or k == TTuple or k == TMap or k == TFn or k == TUnion
+
+# A field's type that may be a function: a function type, or one of the
+# declaring type's parameters.
+fn may_hold_fn(src: str, p: Parser, ty: Node, params: Node) -> bool {
+    if ty.kind == TFn {
+        return true
+    }
+    if ty.kind != TName or ty.value != 0 or params.kind != TParams {
+        return false
+    }
+    nm = src[ty.a..ty.b]
+    for i in 0..params.count {
+        q = kid(p, params, i)
+        if src[q.start..q.end] == nm {
+            return true
+        }
+    }
+    false
+}
+
+# `-> T fails`: its errors are inferred in rounds over every body,
+# skipped ones included (SH4d's later steps). A declared list is fixed.
+fn inferred(p: Parser, fails: int) -> bool = fails >= 0 and p.nodes[fails].count == 0
+
+# Whether a function's calls are checked so far: it has no type
+# parameters, inferred `fails` or function types, and a body written out
+# (the caller also asks that its name is declared once).
+export fn is_plain(p: Parser, generics: int, params: int, ret: int, fails: int, body: int) -> bool {
+    if (generics >= 0 and p.nodes[generics].count > 0) or inferred(p, fails) or p.nodes[body].kind == BuiltinBody {
+        return false
+    }
+    if ret >= 0 and mentions_fn(p, ret) {
+        return false
+    }
+    if params >= 0 {
+        ps = p.nodes[params]
+        for i in 0..ps.count {
+            if mentions_fn(p, kid_id(p, kid(p, ps, i), 0)) {
+                return false
+            }
+        }
+    }
+    true
+}
+
+export fn names_of(src: str, parsed: Parsed, fns: [str], plain: [str]) -> Names {
     p = parsed.p
     top = p.nodes[parsed.root]
     mut ctors = ["InvalidUtf8"]
     mut sums: [str] = []
     mut generic: [str] = []
+    mut fn_fields: [str] = []
     for i in 0..top.count {
         d = kid(p, top, i)
         if d.kind == TypeDecl {
@@ -88,9 +174,25 @@ export fn names_of(src: str, parsed: Parsed, fns: [str]) -> Names {
             if params.kind == TParams and params.count > 0 {
                 generic.append(own)
             }
+            mut holders: [Node] = []
+            if body.kind == Record {
+                holders.push(body)
+            } else if body.kind == Sum {
+                for k in 0..body.count {
+                    holders.push(kid(p, body, k))
+                }
+            }
+            for h in holders {
+                for k in 0..h.count {
+                    f = kid(p, h, k)
+                    if may_hold_fn(src, p, kid(p, f, 0), params) {
+                        fn_fields.push(src[f.start..f.end])
+                    }
+                }
+            }
         }
     }
-    Names(fns: fns, ctors: ctors, sums: sums, generic: generic)
+    Names(fns: fns, ctors: ctors, sums: sums, generic: generic, plain: plain, fn_fields: fn_fields)
 }
 
 # The walk's state: the reasons found, sorted and once each.
@@ -256,7 +358,7 @@ fn stmt(w: mut W, id: int) {
             expr(w, kid_id(p, n, 0))
             expr(w, kid_id(p, n, 1))
         }
-        Fail => add(w, "fail")
+        Fail => expr(w, kid_id(p, n, 0))
         IfLet => {
             expr(w, kid_id(p, n, 0))
             block(w, kid_id(p, n, 1))
@@ -298,6 +400,32 @@ fn has_holes(p: Parser, n: Node) -> bool {
         }
     }
     false
+}
+
+# An argument of a method taking a function: a lambda, whose parameters
+# its body binds; the name of a function whose calls are checked; or
+# anything else, which may read `it`.
+fn fn_arg(w: mut W, id: int) {
+    p = w.p
+    n = p.nodes[id]
+    if n.kind == Name and w.names.plain.contains(w.src[n.a..n.b]) {
+        return
+    }
+    outer = w.bound
+    mut more = w.bound
+    mut body = id
+    if n.kind == Lambda {
+        for i in 0..n.count - 1 {
+            q = kid(p, n, i)
+            more.push(w.src[q.start..q.end])
+        }
+        body = kid_id(p, n, n.count - 1)
+    } else {
+        more.push("it")
+    }
+    w.bound = more
+    expr(w, body)
+    w.bound = outer
 }
 
 fn expr(w: mut W, id: int) {
@@ -373,7 +501,30 @@ fn expr(w: mut W, id: int) {
         Lambda => add(w, "lambda")
         # Refused without checking its bounds.
         Range => {}
-        Method => add(w, "method")
+        Method => {
+            # The receiver, any type arguments, the arguments by position,
+            # then the `Named` ones; `x in xs` is `xs.contains(x)`.
+            nm = if n.value & 1 == 1 then "contains" else w.src[n.a..n.b]
+            mut targs = false
+            for i in 1..n.count {
+                targs = targs or is_type(kid(p, n, i).kind)
+            }
+            if targs or not method_ok(w, nm) {
+                add(w, "method")
+            } else {
+                expr(w, kid_id(p, n, 0))
+                each = each_method(nm)
+                for i in 1..n.count {
+                    k = kid(p, n, i)
+                    a = if k.kind == Named then kid_id(p, k, 0) else kid_id(p, n, i)
+                    if each {
+                        fn_arg(w, a)
+                    } else {
+                        expr(w, a)
+                    }
+                }
+            }
+        }
         Slice => {
             expr(w, kid_id(p, n, 0))
             for i in 1..3 {
@@ -412,8 +563,33 @@ fn expr(w: mut W, id: int) {
                 w.bound = outer
             }
         }
-        Try => add(w, "try")
-        Catch => add(w, "catch")
+        Try => expr(w, kid_id(p, n, 0))
+        Catch => {
+            expr(w, kid_id(p, n, 0))
+            # The error's name, and the names a handler block binds, are
+            # bound in the handler.
+            src = w.src
+            outer = w.bound
+            mut more = w.bound
+            bind = kid(p, n, 1)
+            if bind.kind == Param {
+                more.push(src[bind.start..bind.end])
+            }
+            h = kid_id(p, n, 2)
+            hk = p.nodes[h].kind
+            if hk == Block {
+                block_binders(src, p, h, more)
+            }
+            w.bound = more
+            if hk == Block {
+                block(w, h)
+            } else if hk == Return or hk == Fail or hk == Break or hk == Continue {
+                stmt(w, h)
+            } else {
+                expr(w, h)
+            }
+            w.bound = outer
+        }
         SqlBlock => add(w, "sql")
         Transaction => add(w, "transaction")
         _ => add(w, "expression")
@@ -445,16 +621,13 @@ fn call_reason(w: W, nm: str, args: [Node], targs: bool) -> str {
         why = ctor_reason(w, nm)
         return if why == "" then "args" else why
     }
-    if args.any(a => a.a >= 0 or a.value != 0) {
-        return "named"
-    }
     if w.bound.contains(nm) {
         return "call-local"
     }
     if nm == "panic" and args.any(a => has_holes(p, kid(p, a, 0))) {
         return "panic-holes"
     }
-    if not builtin and w.names.fns.contains(nm) {
+    if not builtin and w.names.fns.contains(nm) and not w.names.plain.contains(nm) {
         return "call"
     }
     ""
@@ -507,7 +680,7 @@ export fn fn_skip(src: str, p: Parser, names: Names, generics: int, params: int,
     if generics >= 0 and p.nodes[generics].count > 0 {
         add(w, "generic")
     }
-    if fails >= 0 {
+    if inferred(p, fails) {
         add(w, "fails")
     }
     if fn_type {

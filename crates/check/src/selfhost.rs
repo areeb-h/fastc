@@ -247,10 +247,25 @@ fn expr(e: &HExpr) -> String {
         HExprKind::Pop(p) => format!("pop {}", place_text(p)),
         HExprKind::Truncate(p, x) => format!("truncate {} {}", place_text(p), expr(x)),
         HExprKind::Remove(p, x) => format!("remove {} {}", place_text(p), expr(x)),
+        HExprKind::Inline { binds, body } => format!("inline {} {}", binds.iter().map(|(l, v)| format!("{l}={}", expr(v))).collect::<Vec<_>>().join(" "), expr(body)),
+        HExprKind::Each { op, arr, init, lambda: l } => format!("each {op:?} {}{} {}", expr(arr), init.as_ref().map_or(String::new(), |i| format!(" {}", expr(i))), lambda(l)),
+        HExprKind::MakeFn(l, _) => format!("make-fn {}", lambda(l)),
+        HExprKind::Try(x) => format!("try {}", expr(x)),
+        HExprKind::Catch { value, bind, handler } => format!("catch {} {} {}", expr(value), opt_local(*bind), match &**handler {
+            HHandler::Value(e) => format!("value {}", expr(e)),
+            HHandler::Jump(s) => format!("jump {{{}}}", inline_stmt(s)),
+            HHandler::Block(b, None) => format!("{{{}}}", inline_block(b)),
+            HHandler::Block(b, Some(v)) => format!("{{{} => {}}}", inline_block(b), expr(v)),
+        }),
         // Later sub-slices' forms: a function using them is skipped.
         other => format!("later {}", format!("{other:?}").split(['(', ' ', '{']).next().unwrap_or("")),
     };
     format!("({inner} : {})", ty(&e.ty))
+}
+
+/// A lambda: its parameters' locals, then its body.
+fn lambda(l: &HLambda) -> String {
+    format!("fn({}) {}", l.params.iter().map(ToString::to_string).collect::<Vec<_>>().join(" "), expr(&l.body))
 }
 
 fn piece(p: &HPiece) -> String {
@@ -278,6 +293,13 @@ fn arm(a: &HArm) -> String {
 fn inline_block(b: &HBlock) -> String {
     let mut s = String::new();
     block(&mut s, b, 0);
+    s.trim_end().replace('\n', "; ")
+}
+
+/// A statement inside an expression, on one line.
+fn inline_stmt(st: &HStmt) -> String {
+    let mut s = String::new();
+    stmt(&mut s, st, 0);
     s.trim_end().replace('\n', "; ")
 }
 

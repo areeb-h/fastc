@@ -78,6 +78,28 @@
   SH4b's constructs; a `panic` message with holes (and so an `assert`
   report) still skips, as its holes take the `Log` checks of SH4f's
   logs.
+- Self-hosting SH4c, first step: calls of the program's own functions
+  (declared once, without type parameters, `fails` or function types),
+  with arguments by name, parameter defaults, reordered names bound
+  first and `mut` arguments, and every refusal, as the Rust checker
+  gives them. The parity dumps print HIR `Inline`.
+- Self-hosting SH4c, second step: method calls, for every method but
+  those taking a lambda, `copy`, `to_str`, `through` and std.bytes'
+  reads and writes: changing places, map reads, arrays, numbers, text,
+  `to` and `wrap`, UFCS calls of the program's functions, "has no
+  method" with every help, and `for (i, x) in xs.enumerate()`. Two
+  gaps of the port found on the way are fixed: a parenthesized float
+  literal and comparing with `none`.
+- Self-hosting SH4c, third step: lambdas, for the array methods taking
+  a function (`map`, `filter`, `reduce`, `any`, `all`, `find`,
+  `sort_by`), with a lambda, `it` or a function's name; captured
+  variables a lambda can't change; a function's name as a value; and
+  every refusal.
+- Self-hosting SH4d, first step: functions declaring their errors
+  (`fails E | F`) and their calls, with `fail`, errors returned, `?` on
+  calls and optionals, every form of `catch`, matching a caught error
+  union, and every refusal; an inferred `fails` is still skipped. The
+  port now refuses a lambda's `return`, as Rust does.
 
 ### Documentation
 

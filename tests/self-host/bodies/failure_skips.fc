@@ -1,0 +1,44 @@
+# Failure SH4d's first step leaves to later steps, on both sides: an
+# inferred `fails`, whose set grows in rounds over every body, skipped
+# ones included, and a call of such a function, from `?`, `catch` or
+# `fail`. The error's name and a handler block's names are bound in the
+# handler: a call of one may call a local.
+type Bad(code: int)
+
+fn inferred(n: int) -> int fails {
+    if n < 0 {
+        fail Bad(code: n)
+    }
+    n
+}
+
+fn declared(n: int) -> int fails Bad = inferred(n)?
+
+fn caught(n: int) -> int = inferred(n) catch 0
+
+fn handler_calls(n: int) -> int = declared(n) catch (inferred(n) catch 1)
+
+fn jump_calls(n: int) -> int = declared(n) catch return (inferred(n) catch 2)
+
+fn fail_calls(n: int) -> int fails Bad {
+    fail Bad(code: inferred(n) catch 3)
+}
+
+fn calls_error(n: int) -> int = declared(n) catch e => e(1)
+
+fn calls_block_local(n: int) -> int = declared(n) catch err {
+    f = err.code
+    f(2)
+}
+
+fn block_local_ok(n: int) -> int = declared(n) catch err {
+    g = err.code
+    g + 1
+}
+
+# The error's name ends with the handler: `inferred` after it is the
+# function again, which skips this one.
+fn name_ends(n: int) -> int {
+    a = declared(n) catch inferred => inferred.code
+    a + inferred(n)
+}
