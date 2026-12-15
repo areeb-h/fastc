@@ -6,7 +6,7 @@
 //! SQLite is built single-threaded, so every call into it holds
 //! [`LOCK`]; a [`SchemaDb`] may still move between threads.
 
-use crate::engine::{ColumnDescription, Described, Description, EngineType};
+use crate::engine::{ColumnDescription, Described, Description, EngineType, TableColumn, TableDescription};
 use std::ffi::{CStr, CString, c_char, c_double, c_int, c_void};
 use std::sync::Mutex;
 
@@ -253,6 +253,29 @@ impl SchemaDb {
             let (null_free, strict) = self.column_facts(table, column);
             Some((declared, null_free, strict))
         }
+    }
+
+    /// A table's columns, key, defaults and generated columns, or None
+    /// when no table (a view, say) has that name (ADR 0083 section 10).
+    pub fn table(&self, table: &str) -> Option<TableDescription> {
+        let quoted = table.replace('\'', "''");
+        let kind = self.rows(&format!("SELECT strict, wr FROM pragma_table_list WHERE schema = 'main' AND type = 'table' AND name = '{quoted}'")).ok()?;
+        let [row] = kind.as_slice() else { return None };
+        let enforced = row[0].as_deref() == Some("1");
+        let without_rowid = row[1].as_deref() == Some("1");
+        let columns = self.rows(&format!("SELECT name, type, \"notnull\", dflt_value IS NOT NULL, pk, hidden FROM pragma_table_xinfo('{quoted}') ORDER BY cid")).ok()?;
+        let keys = columns.iter().filter(|c| c[4].as_deref() != Some("0")).count();
+        let out = columns.into_iter().map(|c| {
+            let get = |i: usize| c[i].clone().unwrap_or_default();
+            let (name, declared) = (get(0), get(1));
+            let key: u32 = get(4).parse().unwrap_or(0);
+            let generated = matches!(get(5).as_str(), "2" | "3");
+            // The rowid: a lone INTEGER PRIMARY KEY of a rowid table.
+            let assigned = key == 1 && keys == 1 && declared.eq_ignore_ascii_case("INTEGER") && !without_rowid;
+            let key_not_null = key > 0 && (enforced || without_rowid || assigned);
+            TableColumn { not_null: get(2) == "1" || key_not_null, key, default: get(3) == "1", generated, assigned, name, declared: EngineType(declared) }
+        }).collect();
+        Some(TableDescription { name: table.to_string(), columns: out, enforced })
     }
 
     /// Rows of a query run on the schema database, each column as text

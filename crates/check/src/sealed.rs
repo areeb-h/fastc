@@ -224,6 +224,7 @@ impl Checker<'_> {
             }
         }
         self.declare_layout(id, t);
+        self.declare_table(id, t, module);
         self.current_module = saved;
     }
 }

@@ -27,7 +27,7 @@ pub(crate) struct SqlState {
     /// it, in the order first met.
     pub statements: Vec<fastc_data::Statement>,
     /// A block's statement and result facts, by its file and start.
-    by_site: HashMap<(usize, u32), SiteFacts>,
+    pub(crate) by_site: HashMap<(usize, u32), SiteFacts>,
     /// Statements numbered so far, per database.
     numbered: HashMap<String, u32>,
     /// Each module's `database NAME` declaration.
@@ -39,6 +39,14 @@ pub(crate) struct SqlState {
     /// Modules of dependency packages, which never take the
     /// application's only database (DB0, section 2.4).
     pub(crate) packages: std::collections::HashSet<usize>,
+    /// Each `table` record, by type (ADR 0083 section 10).
+    pub(crate) tables: HashMap<usize, crate::table::TableRecord>,
+    /// Key operations whose last value, the key, is written first in the
+    /// source but bound last (`update`): evaluated first all the same.
+    pub(crate) key_first: std::collections::HashSet<(usize, u32)>,
+    /// The type a key operation's value must have, and what it is, by
+    /// the value's module and span.
+    pub(crate) value_types: HashMap<(usize, u32, u32), (Ty, String)>,
 }
 
 impl Checker<'_> {
@@ -99,7 +107,12 @@ impl Checker<'_> {
         let value_ty = self.sigs[self.known(Known::ParamInt).expect("std.sqlite's params")].ret.clone();
         let mut b = Built { database: db.map(|d| d.name.clone()), ..Built::default() };
         self.sql_parts(cx, parts, &mut b, &value_ty, None);
-        let Built { text, binds, params, mut refusals, values, failed, spliced, .. } = b;
+        let Built { text, mut binds, params, mut refusals, values, failed, spliced, .. } = b;
+        if self.sql.key_first.contains(&(self.current_module, span.start)) {
+            if let Some(key) = binds.pop() {
+                binds.insert(0, key);
+            }
+        }
         if failed {
             return (HExprKind::Int(0), Ty::Error);
         }
@@ -129,7 +142,10 @@ impl Checker<'_> {
     /// One `$` value: evaluated once, into a local, and bound as the next
     /// numbered parameter, whose number it gives.
     pub(crate) fn sql_value(&mut self, cx: &mut FnCx, e: &Expr, b: &mut Built, value_ty: &Ty) -> Option<usize> {
-        let v = self.expr(cx, e, None);
+        let v = match self.sql.value_types.get(&(self.current_module, e.span.start, e.span.end)).cloned() {
+            Some((want, what)) => self.arg_for(cx, e, &want, || what.clone()),
+            None => self.expr(cx, e, None),
+        };
         if v.ty.has_error() {
             b.failed = true;
             return None;

@@ -146,7 +146,8 @@ pub struct TypeDecl {
 /// declaring it (ADR 0062 section 1): the words' spans when written; and
 /// the constraints it gives up, `without(Encode, Eq)` (section 2); and
 /// `literal`, taking text written in the source (section 3); and
-/// `layout(c)` or `layout(packed)`, fixing its bytes (ADR 0069).
+/// `layout(c)` or `layout(packed)`, fixing its bytes (ADR 0069); and
+/// `table NAME`, binding a record to a table (ADR 0083 section 10).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Access {
     pub sealed: Option<Span>,
@@ -155,6 +156,9 @@ pub struct Access {
     pub literal: Option<Span>,
     pub without: Option<(Vec<(String, Span)>, Span)>,
     pub layout: Option<(Layout, Span)>,
+    /// `table NAME`: the record is a row of table NAME of its module's
+    /// database (ADR 0083 section 10); the name and its span.
+    pub table: Option<(String, Span)>,
 }
 
 /// A record's layout, when the type asks for one (ADR 0069).

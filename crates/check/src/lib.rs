@@ -65,6 +65,7 @@ mod region;
 mod sealed;
 mod predicate;
 mod sql_block;
+mod table;
 mod transaction;
 mod specialize;
 mod stmt;

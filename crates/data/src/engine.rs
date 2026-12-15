@@ -128,6 +128,48 @@ pub struct ColumnDescription {
     pub enforced: bool,
 }
 
+/// A table as the schema describes it, for a `table` record and its key
+/// operations (ADR 0083 section 10). Each engine fills it from its own
+/// catalogue: SQLite's `pragma_table_xinfo`, PostgreSQL's `pg_attribute`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TableDescription {
+    pub name: String,
+    pub columns: Vec<TableColumn>,
+    /// Every column's type is enforced (`STRICT` in SQLite).
+    pub enforced: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TableColumn {
+    pub name: String,
+    pub declared: EngineType,
+    /// It can't hold `NULL`: declared `NOT NULL`, or a primary key the
+    /// engine keeps from being `NULL`.
+    pub not_null: bool,
+    /// Its place in the primary key, from 1; 0 outside it.
+    pub key: u32,
+    /// It has a `DEFAULT`, so an insert may leave it out.
+    pub default: bool,
+    /// Computed by the engine (`GENERATED ALWAYS AS`): never written.
+    pub generated: bool,
+    /// The engine gives it a value when an insert leaves it out: SQLite's
+    /// `INTEGER PRIMARY KEY` (the rowid), PostgreSQL's identity columns.
+    pub assigned: bool,
+}
+
+impl TableDescription {
+    /// The primary key's columns, in key order.
+    pub fn key(&self) -> Vec<&TableColumn> {
+        let mut key: Vec<&TableColumn> = self.columns.iter().filter(|c| c.key > 0).collect();
+        key.sort_by_key(|c| c.key);
+        key
+    }
+
+    pub fn column(&self, name: &str) -> Option<&TableColumn> {
+        self.columns.iter().find(|c| c.name == name)
+    }
+}
+
 /// Every engine's answers. Each method is pure: the same question gives
 /// the same answer, so the checker can cache them.
 pub trait Engine: Sync {
