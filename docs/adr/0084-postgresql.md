@@ -537,7 +537,8 @@ text is the program's own, as on SQLite.
 - **The runtime's rules are SQLite's** (ADR 0083 section 8): while a
   block is open only its handle runs statements (`InTransaction`), a
   failure caught by a helper aborts the block (`TransactionAborted` at
-  the next statement or at the end), and SQL written to begin, end or
+  the next statement or at the end, its `first` shown as section 8
+  shows an error: a data exception's quoted values blanked), and SQL written to begin, end or
   split a transaction (`BEGIN`, `START`, `COMMIT`, `END`, `ROLLBACK`,
   `ABORT`, `SAVEPOINT`, `RELEASE`, `PREPARE TRANSACTION`, first in any
   statement of `exec` or `run` text, outside quotes and comments) is

@@ -572,6 +572,34 @@ static inline void fastc_pg_tx_fail(FcPgState *s, const char *message) {
     s->first = strdup(message ? message : "");
 }
 
+/* A data exception's message (SQLSTATE class 22) as an error shows it:
+ * each quoted part, which may be a bound value, blanked to "…", and the
+ * bytes after `: 0x` left out, as without_values in postgres.fc does
+ * (ADR 0084 section 8). NULL when memory ran out. */
+static inline char *fastc_pg_without_values(const char *m) {
+    const char *cut = strstr(m, ": 0x");
+    size_t n = cut ? (size_t)(cut - m) : strlen(m);
+    /* An opening quote becomes 5 bytes ("…" is 3), anything else 1 or 0. */
+    if (n > (SIZE_MAX - 1) / 5) return NULL;
+    char *out = malloc(n * 5 + 1);
+    if (!out) return NULL;
+    size_t o = 0;
+    int quoted = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (m[i] == '"') {
+            if (!quoted) {
+                memcpy(out + o, "\"\xe2\x80\xa6\"", 5);
+                o += 5;
+            }
+            quoted = !quoted;
+        } else if (!quoted) {
+            out[o++] = m[i];
+        }
+    }
+    out[o] = 0;
+    return out;
+}
+
 static inline int fastc_pg_in_block(PGconn *c) {
     FcPgState *s = fastc_pg_state(c, 0);
     return s && s->depth > 0;
@@ -582,7 +610,14 @@ static inline int fastc_pg_after(PGconn *c, int status, FcPgResult *r) {
     if (!s || s->depth == 0) return status;
     if (status != PGRES_COMMAND_OK && status != PGRES_TUPLES_OK && status != PGRES_EMPTY_QUERY) {
         const char *m = r ? PQresultErrorField(r->res, PG_DIAG_MESSAGE_PRIMARY) : NULL;
-        fastc_pg_tx_fail(s, m ? m : "the connection was lost");
+        const char *state = r ? PQresultErrorField(r->res, PG_DIAG_SQLSTATE) : NULL;
+        if (m && state && strncmp(state, "22", 2) == 0) {
+            char *blank = fastc_pg_without_values(m);
+            fastc_pg_tx_fail(s, blank ? blank : "a data exception");
+            free(blank);
+        } else {
+            fastc_pg_tx_fail(s, m ? m : "the connection was lost");
+        }
     } else if (PQtransactionStatus(c) != PQTRANS_INTRANS) {
         fastc_pg_tx_fail(s, "the SQL ended the block's transaction: a `transaction` block begins, keeps and undoes it, not BEGIN, COMMIT or ROLLBACK");
     }
