@@ -306,7 +306,8 @@ constructs; a `for` with a tuple pattern still is.
 
 **Found along the way:** `(x, y) = f()` can't assign to names already
 declared `mut`. The port binds new names and copies them; this is a
-language gap worth its own ADR.
+language gap, proposed to be closed by
+[ADR 0099](0099-tuple-assignment.md).
 
 ## Consequences
 
