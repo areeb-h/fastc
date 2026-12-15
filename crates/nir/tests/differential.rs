@@ -620,3 +620,44 @@ fn the_verifier_refuses_unproven_stores() {
     let e = verify(&g, &prog).expect_err("a new array before the store");
     assert!(e.0.contains("fact not proven") && e.0.contains("without taking its count"), "{}", e.0);
 }
+
+/// Element types are checked: a float pushed into a `[bool]`, an int
+/// stored into a `[float]` and an int printed through the float printer
+/// are refused.
+#[test]
+fn the_verifier_refuses_mixed_element_types() {
+    let (_, source) = programs().into_iter().find(|(n, _)| n == "floats").unwrap();
+    let prog = front(&source, "floats.fc");
+    let lowered = |name: &str| {
+        let index = prog.fns.iter().position(|f| f.name == name).unwrap();
+        let f = lower(&prog, index).unwrap();
+        verify(&f, &prog).unwrap();
+        f
+    };
+    let refuse = |g: NFn, what: &str| {
+        let e = verify(&g, &prog).expect_err(what);
+        assert!(e.0.contains("expected") || e.0.contains("print of"), "{what}: {}", e.0);
+    };
+
+    let f = lowered("sieve");
+    let mut g = f.clone();
+    let (b, i) = find(&g, |op| matches!(op, Op::ArrPush(..)))[0];
+    let Op::ArrPush(a, _) = g.blocks[b].insts[i].op else { unreachable!() };
+    let x = fresh(&mut g, fastc_nir::NTy::F64);
+    g.blocks[b].insts.splice(i..=i, [inst(x, Op::Float(1.0)), fastc_nir::Inst { dst: None, op: Op::ArrPush(a, x), line: 0 }]);
+    refuse(g, "a float pushed into a [bool]");
+
+    let f = lowered("scale");
+    let mut g = f.clone();
+    let (b, i) = find(&g, |op| matches!(op, Op::ArrSet(..)))[0];
+    let Op::ArrSet(a, ix, _, fe, c) = g.blocks[b].insts[i].op else { unreachable!() };
+    let n = fresh(&mut g, fastc_nir::NTy::I64);
+    g.blocks[b].insts.splice(i..=i, [inst(n, Op::Const(3)), fastc_nir::Inst { dst: None, op: Op::ArrSet(a, ix, n, fe, c), line: 0 }]);
+    refuse(g, "an int stored into a [float]");
+
+    let mut g = f.clone();
+    let n = fresh(&mut g, fastc_nir::NTy::I64);
+    g.blocks[0].insts.insert(0, inst(n, Op::Const(3)));
+    g.blocks[0].insts.insert(1, fastc_nir::Inst { dst: None, op: Op::Print(1, n), line: 0 });
+    refuse(g, "an int through the float printer");
+}

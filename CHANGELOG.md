@@ -17,6 +17,8 @@
   as a `Secret[str]`. `todo_server` and the JSON and map benchmarks use
   it instead of declaring C's `getenv` (ADR 0042's count: 41).
 
+## 0.2.7 — 2026-12-15
+
 ### Added (ADR 0106)
 
 - `std.time` (experimental): `now()` reads the wall clock as a `Time`

@@ -22,7 +22,7 @@ test('v0.2.6 snippets: SQL query, transaction, UUID key and command-line options
     assert.ok(snippets['UUID key'].body[0].includes('std.uuid'));
     assert.ok(snippets['Command-line options'].body.join('\n').includes('options()?'));
 });
-test('Unreleased snippets: elapsed time on the monotonic clock', () => {
+test('v0.2.7 snippets: elapsed time on the monotonic clock', () => {
     const body = snippets['Measure elapsed time'].body.join('\n');
     assert.ok(body.includes('std.time') && body.includes('monotonic()') && body.includes('elapsed(start)'));
 });

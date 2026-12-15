@@ -1,0 +1,8 @@
+fn whole(x: float) -> int {
+    return x.to_int()
+}
+
+fn main() {
+    print(whole(1e18))
+    print(whole(1e19))
+}
