@@ -70,20 +70,18 @@ fastc build main.fc -o hello
 
 ## Small by design
 
-<!-- TODO(v0.2.7 footprint): replace these figures, the release line below and the build evidence link with v0.2.7's footprint.json; until then they are v0.2.6's measurements. -->
-
 | Metric | Measured |
 | --- | ---: |
-| Compiler download | 3.69 MB |
-| Installed compiler | 8.88 MB |
+| Compiler download | 3.68 MB |
+| Installed compiler | 8.81 MB |
 | Hello World executable | 22.04 KiB |
 | Shared runtime cache | 376.74 KiB |
-| Cold sample build | 1.06 s |
-| Warm sample build | 51.77 ms |
+| Cold sample build | 0.76 s |
+| Warm sample build | 42.16 ms |
 
-Linux x86-64, Ubuntu 24.04, GCC 13.3, release v0.2.6, revision `0b9f8c3`.
+Linux x86-64, Ubuntu 24.04, GCC 13.3, release v0.2.7, revision `dd91a98`.
 One cold/warm sample; excludes the system C toolchain.
-[Build evidence](https://github.com/areeb-h/fastc/actions/runs/49600456151) ·
+[Build evidence](https://github.com/areeb-h/fastc/actions/runs/49647039966) ·
 [HTTP qualification](https://github.com/areeb-h/fastc/blob/main/bench/http/exit-results.md)
 
 ## Building with an AI agent

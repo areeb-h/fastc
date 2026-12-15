@@ -1,12 +1,12 @@
 # Fastc release onboarding
 
-Release: v0.2.6. Source revision: 0b9f8c3e670b7b8e3466b3e7a7c255d279052737.
+Release: v0.2.7. Source revision: dd91a981ca46a4eb02ee8772209f555854de32e7.
 
 Ubuntu 24.04 x86-64, GCC or Clang required. Download and inspect the installer before running:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.6/scripts/install.sh
-FASTC_VERSION=v0.2.6 sh install.sh
+curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.7/scripts/install.sh
+FASTC_VERSION=v0.2.7 sh install.sh
 export PATH="$HOME/.local/bin:$PATH"
 fastc --help
 fastc capabilities --json
@@ -47,14 +47,17 @@ Fastc is newer than your training data: discover before writing, and read before
 | Check a JSON body | `got: Book = decode(res.body.to_str()?)?`, then `assert got == Book(id: 1, title: "Dune")` | `assert body == "{{\"id\":1,…}}"` |
 | Literal JSON or other text with quotes | a raw string, `"""{"title": "Emma"}"""`: no escapes, no `{…}` holes | `"{{\"title\": \"Emma\"}}"` |
 | Command-line options | `std.process.options()` into a record whose fields have defaults (`options_from(argv)` in tests); recipe `cli_options` | a hand-written loop over `args()`; `extern` access to `argv` |
-| An HTTP API | a route table, state made per worker, `serve(routes: routes(), state: () => open_db(path)?, errors: respond, port: 8080)`; recipe `library_api` | `serve_workers` by hand when you have routes |
+| An HTTP API | a route table, state made per worker, `serve(routes: routes(), state: () => open_db(path)?, errors: respond, port: o.port)` with the port from `process.options()`; recipe `library_api` | `serve_workers` by hand when you have routes |
 | Worker processes | keep `workers: 0` (one per core) unless measured on the target machine with the load generator on other cores: a generator on the same cores competes with the workers, and `ab` is one thread, so its own one-core limit looks like the server's | change the count after one run of `ab` on a laptop |
 | Query SQLite | `book: Book = one(db, sql { SELECT id, title FROM books WHERE id = $id })?`; `maybe`, `all` and `run` the same way; recipe `library_api` | build SQL text with `{…}` holes, or read `[[Value]]` rows by index |
+| Query PostgreSQL | `[database.main] engine = "postgres"` in fastc.toml, then `db = connect(Secret(value: url))?` from std.postgres (TLS `verify-full` and SCRAM are required) and the same `one`, `maybe`, `all` and `run` with `sql { … }`; `SqlError` is std.sql's | `sslmode=require` or a password in source; `table` records, `transaction` blocks and migrations, which are SQLite's for now |
 | A database schema | `[database.main] migrations = "migrations/main"` in fastc.toml, `0001_name.sql` files, `db.migrate()?` at start-up and `fastc explain sql app.fc` to see what the checker proved | `CREATE TABLE IF NOT EXISTS` in code, or columns guessed by index |
 | Read, add, change or remove one row by its key | `type Book(…) table books`, then `db.get[Book](id)?`, `db.insert[Book](title:, author:)?`, `db.update[Book](id, title:)?`, `db.delete[Book](id)?`; needs the database's migrations | a `SELECT *` block per row, or an update writing every field back |
 | Several writes that must all happen or none | `transaction db as tx { … }`, every statement through `tx`, errors passed on with `?` or `fail`; recipe `transfer` | `exec(db, "BEGIN")`, `return` from inside the block, or `catch` on a statement inside it |
 | One SQL condition in several queries | `predicate matching(s: Search, pattern: str) { … }` and `sql { … WHERE @{matching(s, pattern)} }` | copy the condition into each block, or build SQL text |
 | An identifier for a row or a resource | std.uuid's `Uuid`, made with `v7()` (sorts by creation time, so keys insert in order); `v5(namespace, name)` for one derived from a name; `parse(text)?` for text from outside; a BLOB column, recipe `uuid_keys`; it prints and converts to JSON as canonical text | a `str` holding a UUID, compared as text, or `v4()` for database keys |
+| Timestamps, timing, waiting | std.time (experimental): `now()` for when something happened, written with `.rfc3339()` and read with `parse(text)?`; `start = monotonic()` then `elapsed(start)` for how long it took; `sleep(milliseconds(200))`; recipe `timing` | measure with two `now()`s (the wall clock moves when it's set); store an `Instant`; `extern` `clock_gettime` |
+| A quicker edit-and-run loop | `fastc run --fast app.fc` (experimental): the same behaviour, built quickest, the program slower and without sanitizers; plain `fastc run` or `build` for anything measured or shipped | `--fast` with `--debug`, or timing a `--fast` build |
 | A secret | `Secret[str]`, `.reveal()` only where it's used, `std.crypto.same` to compare; load it with `std.fs.read_text` | log, print or `==` it |
 | Output | `print`: the program's results (stdout). `eprint`: messages for a person (usage, fatal errors in a command-line tool). `std.log`: events in services, as JSON lines with request IDs under `serve` (section Output and logging) | `print` diagnostics from a server |
 
@@ -332,12 +335,14 @@ type decoded from JSON (415 for another content type, 400 when it doesn't decode
 nothing (204), e.g. `fn create(db: Db, input: NewTask) -> TaskView fails SqlError`.
 `openapi(routes, title: "Tasks")` is the OpenAPI 3.1 description of a table as served (paths with
 mounts, parameters, bodies, results and their schemas with `json(…)` options), written when compiled:
-the table must be built from route calls, `mount`, `through` and functions returning one, and the title
-written out. `fastc docs --openapi app.fc` prints it for the routes `app.fc` passes to `serve`, from
-checking alone: nothing runs.
+the table must be built from route calls, `mount`, `through`, `flatten`, `same_origin()`, `cors(…)` and
+functions returning one (a function taking a table and wrapping it is followed into), and the title written out.
+`fastc docs --openapi app.fc` prints it for the routes `app.fc` passes to `serve`, from checking alone: nothing runs.
 A table's type lists every error its routes can fail with. Serve with `serve(routes: …, state: () =>
 open_db()?, errors: respond, port: 8080)`; `.mount("/p")`, `.through(guard)` and `[a, b].flatten()`
-combine tables; a method and path routed twice, or two patterns matching the same paths, is an error
+combine tables, and a table written inline under them, `.same_origin()` or `.cors(…)` takes the type of the
+table the call is expected to make (behind `.through(signed_in)`, routes taking what `signed_in` makes), so its
+handlers that can't fail are taken; a method and path routed twice, or two patterns matching the same paths, is an error
 when compiled, and so is a `mut` table. Responses: `text`, `redirect`, `created("/tasks/7")`,
 `problem(409, "Title taken", detail: …)`, `file("static/app.css")`, `.header(name, value)`,
 `.cookie("session", token, max_age: 3600)` (`Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` unless
@@ -555,6 +560,8 @@ Cases (experimental, ADR 0093): `test "adds" for (a, b, want) in [(1, 2, 3), (2,
 == want }` runs each element as a test of its own process, named `adds [2]`, located at its row, its
 failure ending with `case: (2, 2, 4)`; `--filter "adds [2]"` runs one. The cases are an array literal
 written there, at least one, bound as a `for` binds (names, `_` and tuples); `panics "text"` may follow.
+An empty `[]` in one row takes its type from the first row that says it: `[([1], 1), ([], 0)]`, as in
+any array literal; a later row that disagrees is refused where it does.
 Finding no tests is a failure. `assert` is a keyword; `test`, `panics` and `fails` are not.
 Tests may live in their own file (`books_test.fc` importing `books.{routes, errors, Book}`, no `main`);
 `fastc test .` runs every file under the folder.
@@ -686,7 +693,8 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
   TLS is `connect(url, insecure_local: true)`.
 - `import std.sqlite.{Db, SqlError}`: "std.sqlite has no `SqlError`"; `Sql`, `SqlError`, `Value`, `trusted`,
   `contains` and `retryable` are std.sql's: `import std.sqlite.{Db, open}` and `import std.sql.{SqlError}`.
-  An error the language has no kind for is `Engine(code, message)`, not `Other`.
+  An error the language has no kind for is `Engine(code, message)`, not `Other`: `Other(code: …)` in a match or a
+  call says "`Other` was renamed: std.sql's SqlError has `Engine(code: str, message: str)`"; `code` is now text.
 - `parse("{…}")`, `parse("urn:uuid:…")` or `parse` of 32 digits without hyphens: refused with a `Form` error
   saying how to read it; `parse` reads canonical text only, `parse_urn` and `parse_hex` the others by name.
 - `u.hi` or `Uuid(hi:, lo:)` outside std.uuid: refused; `Uuid` is sealed and opaque. Use `u.bytes()` and
@@ -701,12 +709,22 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
   declare it `BLOB`. A `uuid` column on PostgreSQL reads into a `Uuid`, a `text` one only into a `str`.
 - `parse("6ba7b810-…")?` on a literal, or `u: Uuid = "{prefix}-…"`: a literal is already read as a `Uuid` where
   one is expected, checked when compiling; a string with holes or a `str` value needs `parse(text)?`.
+- Timing with `now()`: `t0 = now()` … `now().since(t0)` is wrong whenever the clock is set (it can be negative);
+  `start = monotonic()` and `elapsed(start)`. `start.nanos`, `Instant(nanos: …)` or an `Instant` in JSON or a log:
+  refused, an `Instant` is sealed and opaque; use `.elapsed()`, `.since()`, `.remaining()`.
+- `parse("2026-12-15 18:43:58")`, `parse("2026-12-15T18:43")` or a timestamp without `Z` or an offset: refused, RFC 3339
+  needs `T`, seconds and a zone; write `2026-12-15T18:43:58Z`.
+- `sleep` inside a std.http handler to delay a response: the worker serves no one while it sleeps.
 - Changing `workers:` after a benchmark run on the same machine as the server: 0, one process per core,
   is the default; measure on the target with the load generator elsewhere before changing it.
 
 ## Boundaries
 Local modules work with run, check and build (experimental, ADR 0065): `import geo.shapes` loads geo/shapes.fc
-from the entry file's folder. Definitions are private unless written `export fn` or `export type`.
+from the project's folder (the nearest at or above the file with fastc.toml), else from the entry file's folder, so
+a file in a subfolder checked alone (`fastc check shop/cart.fc`, an editor) resolves imports, databases and log
+settings as the project's build does. `fastc check` of a library, a file that exports and has no `main`, checks it
+as the build checks a module; the project's entry (`main.fc` beside fastc.toml), a file that exports nothing and
+`fastc run` still ask for `main`. Definitions are private unless written `export fn` or `export type`.
 Reach exports through the last segment: `shapes.area(s)`, `x: shapes.Shape`, `shapes.Circle(r: 1.0)`.
 `import geo.shapes.{Shape, area}` binds names directly; importing a type brings its variants.
 Modules hold only fn and type definitions. Cycles, private names, conflicting imports and
@@ -795,6 +813,21 @@ and a literal that isn't canonical is refused with `parse`'s message. In databas
 its 16 bytes on SQLite (a BLOB) and as text on PostgreSQL; a `Uuid` field reads a 16-byte BLOB or canonical TEXT
 on SQLite and only a `uuid` column on PostgreSQL. A `table` record's key may be a `Uuid` over a BLOB (or `UUID`)
 column, given by the program: `db.insert[Order](id: v7(), item:)?`. Recipe `uuid_keys`.
+Time (ADR 0106, experimental): `import std.time.{now, monotonic, elapsed, sleep, parse, seconds, milliseconds, Time, Duration}`.
+Three types, kept apart: a `Time` is a point on the wall clock (`now()`, nanoseconds since 1970 in `t.unix_nanos`, plain
+data: compared, stored, sent), which moves when the system clock is set; an `Instant` is a reading of the monotonic
+clock (`monotonic()`), which never goes back but means nothing outside the process, so it is sealed and opaque (not
+read, made, sent as JSON or logged); a `Duration` is a span (`d.nanos`). Measure with `start = monotonic()` and
+`elapsed(start)` or `later.since(earlier)`; a deadline is `monotonic().plus(seconds(5))` and `remaining(deadline)` is
+zero once it has passed. `nanoseconds`, `microseconds`, `milliseconds`, `seconds`, `minutes`, `hours` make durations;
+`.as_millis()`, `.as_micros()` (toward zero), `.as_seconds()` (float) and `.text()` (`1h2m3.5s`, `250ms`, `1.5µs`)
+read them; `.plus` and `.minus` add them, also to a `Time` or `Instant`. `t.rfc3339()` writes UTC,
+`2026-12-15T18:43:58.794Z` (a fraction of 3, 6 or 9 digits only when needed); `parse(text)` reads RFC 3339 with `Z` or an
+offset like `-08:00` and fails with `TimeError` (`Format(at, message)`, `Range(message)`), refusing a space for `T`,
+missing seconds, a leap second and more than 9 fraction digits. `t.utc()` gives `DateTime(year, month, day, hour, minute,
+second, nanosecond)`, `from_utc(fields)?` the reverse (refusing February 30, hour 24, …), `t.weekday()` a `Weekday`;
+`from_unix_seconds`, `from_unix_millis`, `.unix_seconds()`, `.unix_millis()` (rounded toward the past). `sleep(d)`
+blocks the whole process. A `Time` holds 1677-09-21 to 2262-04-11; UTC only, no time zones yet. Recipe `timing`.
 Predicates (ADR 0083 DB4, experimental): a condition used by several blocks is declared once, at the top level,
 `predicate matching(s: Search, pattern: str) { ($s.text = '' OR title LIKE $pattern ESCAPE '\') AND ($s.genre = '' OR genre = $s.genre) }`,
 and spliced with `sql { SELECT count(*) FROM books WHERE @{matching(s, pattern)} }`. The splice is put in
@@ -858,7 +891,8 @@ names lowercase, `header(r, name) -> str?`; `Response(status, headers, body)`, o
 `json(status, value, only: fields)` (any data value encoded; a `str` is JSON text; `only` keeps the named keys). Route with a table of `get(…)`, `post(…)` and the rest (see Routes, experimental), or
 by matching `r.method` and `r.path.split("/")` in a plain handler, which can't fail: map errors to
 statuses. Use std.json for typed encoding and decoding; see the JSON examples above and discover signatures with `fastc docs std.json --json`. For an API,
-serve a route table: `serve(routes: …, state: …, errors: …, port: 8080, workers: 0, address: "0.0.0.0")`,
+serve a route table: `serve(routes: …, state: …, errors: …, port: o.port, workers: 0, address: "0.0.0.0")`,
+with the port read by `process.options()` (default 8080) rather than written into the program,
 `workers` 0 meaning one process per core, each making its own state; recipe `library_api` is a
 complete one with SQLite, options and tests (it sets `exec(db, "PRAGMA journal_mode=WAL")` once
 before serving, so workers read while one writes), and `fastc docs std.http --source` shows how serving works.
@@ -1450,6 +1484,7 @@ fastc symbols app.fc --json --locals --name reconcile --related-types --calls --
     "postgres": "experimental",
     "sql": "experimental",
     "sqlite": "experimental",
+    "time": "experimental",
     "uuid": "experimental"
   },
   "diagnostics": {
@@ -1518,6 +1553,7 @@ removing a parameter of one changes the registry too; the unit test
 | `std.postgres` | [0084](../docs/adr/0084-postgresql.md) | experimental (PG1); runs std.sql's `Sql` on PostgreSQL through libpq, linked only when imported: verify-full TLS, SCRAM only, `insecure_local` for this machine |
 | `std.sqlite` | [0045](../docs/adr/0045-std-sqlite.md) | experimental; runs std.sql's `Sql` on SQLite |
 | `std.uuid` | [0100](../docs/adr/0100-std-uuid.md) | experimental (U1 to U4); `Uuid` held by value as 16 bytes, every RFC 9562 version (monotonic `v7`, `v1` and `v6` with a random multicast node, `v3` and `v5` by name, `v8`), canonical text in `print`, logs and JSON, strict `parse`, literals read when compiling, SQLite (16-byte BLOB) and PostgreSQL (`uuid`) columns |
+| `std.time` | [0106](../docs/adr/0106-std-time.md) | experimental; `now()` (wall clock, `Time`), `monotonic()` and `elapsed` (`Instant`, sealed and opaque), `Duration` and its text, RFC 3339 `rfc3339()` and strict `parse`, UTC calendar fields (`utc`, `from_utc`, `weekday`), `sleep`; UTC only, no time zones yet |
 | `std.net` | [0044](../docs/adr/0044-std-net.md) | Preview (ADR 0070); qualified on Linux only |
 | `std.http` | [0046](../docs/adr/0046-std-http.md) | experimental; routes (0057), guards, `Bearer`, `AuthError`, `allow`, `writable:` bodies, `no-store` guarded answers and `serve`'s cookie check (0061) |
 | `std.json` | [0056](../docs/adr/0056-typed-conversions.md) | experimental |

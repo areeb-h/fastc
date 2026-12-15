@@ -82,7 +82,7 @@
     </div>
     <div class="hero-meta">
       <span><svg><use href="#i-check"/></svg>Free and open source</span>
-      <span><svg><use href="#i-check"/></svg>Linux · 3.69 MB download</span>
+      <span><svg><use href="#i-check"/></svg>Linux · 3.68 MB download</span>
       <span><svg><use href="#i-check"/></svg>Works fully offline</span>
     </div>
 
@@ -363,7 +363,6 @@ ADA</code></pre></div></div>
   </section>
 
   <!-- 04 Footprint -->
-  <!-- TODO(v0.2.7 footprint): the sizes and timings in this section, the download size and "built by v0.2.6" are v0.2.6's measurements until v0.2.7's footprint.json replaces them. -->
   <section id="footprint">
     <div class="sec-head" data-reveal>
       <div><span class="label"><b>04</b>Footprint</span><h2>Tiny to install.<br>Tiny to ship.</h2></div>
@@ -374,13 +373,13 @@ ADA</code></pre></div></div>
       <div class="card">
         <div class="card-head"><div><h3>The compiler</h3><p>Not counting the C compiler you already have</p></div></div>
         <div class="big-stats">
-          <div><strong>3.69 MB</strong><p>Download</p></div>
-          <div><strong>8.88 MB</strong><p>Installed</p></div>
-          <div><strong>9.29 MB</strong><p>With your first project</p></div>
+          <div><strong>3.68 MB</strong><p>Download</p></div>
+          <div><strong>8.81 MB</strong><p>Installed</p></div>
+          <div><strong>9.22 MB</strong><p>With your first project</p></div>
         </div>
         <div class="build-times">
-          <div><strong>51.77 ms</strong><p>To rebuild Hello World</p></div>
-          <div><strong>1.055 s</strong><p>First build</p></div>
+          <div><strong>42.16 ms</strong><p>To rebuild Hello World</p></div>
+          <div><strong>0.758 s</strong><p>First build</p></div>
         </div>
       </div>
       <div class="card">
@@ -390,7 +389,7 @@ ADA</code></pre></div></div>
           <div class="row"><div class="row-head"><span>Web server</span><b>124.22 KiB</b></div><div class="track"><div class="fill" style="--w:77.83%;--c:var(--accent)"></div></div></div>
           <div class="row"><div class="row-head"><span>Web server, fully self-contained</span><b>159.59 KiB</b></div><div class="track"><div class="fill" style="--w:100%;--c:var(--accent)"></div></div></div>
         </div>
-        <p class="note" style="margin-top:24px">Web servers are stripped (<code>bench/http/fastc/plain.fc</code>): built by v0.2.6 with GCC, and self-contained with <code>musl-gcc -static</code>.</p>
+        <p class="note" style="margin-top:24px">Web servers are stripped (<code>bench/http/fastc/plain.fc</code>): built by v0.2.7 with GCC, and self-contained with <code>musl-gcc -static</code>.</p>
       </div>
     </div>
 
@@ -401,7 +400,7 @@ ADA</code></pre></div></div>
         <table>
           <thead><tr><th>Language</th><th>Required development components</th><th>Installed size</th><th>Project storage</th></tr></thead>
           <tbody>
-            <tr class="us"><td>Fastc</td><td class="wrap-cell">Compiler + system C toolchain</td><td class="wrap-cell">8.88 MB compiler; C toolchain excluded</td><td class="wrap-cell">22,605 B sample; shared cache 385,781 B</td></tr>
+            <tr class="us"><td>Fastc</td><td class="wrap-cell">Compiler + system C toolchain</td><td class="wrap-cell">8.81 MB compiler; C toolchain excluded</td><td class="wrap-cell">22,605 B sample; shared cache 385,781 B</td></tr>
             <tr><td>Go</td><td class="wrap-cell">Go SDK</td><td>Not yet measured</td><td class="wrap-cell">Source, executable, shared build/module caches</td></tr>
             <tr><td>Rust</td><td class="wrap-cell">Rust compiler, Cargo, standard library, linker</td><td>Not yet measured</td><td class="wrap-cell">Source, target artifacts, shared dependency cache</td></tr>
             <tr><td>Python</td><td class="wrap-cell">Interpreter and standard library</td><td>Not yet measured</td><td class="wrap-cell">Source, optional virtual environment and dependencies</td></tr>
@@ -421,17 +420,17 @@ ADA</code></pre></div></div>
             <tr><td>Hello World source</td><td class="r">37 bytes</td></tr>
             <tr><td>Final executable</td><td class="r">22,568 bytes</td></tr>
             <tr><td>Entire sample project</td><td class="r">22,605 bytes</td></tr>
-            <tr><td>Compiler development artifacts</td><td class="r">222.37 MB</td></tr>
-            <tr><td>Cold build</td><td class="r">1.055 s</td></tr>
-            <tr><td>Warm build</td><td class="r">51.770 ms</td></tr>
+            <tr><td>Compiler development artifacts</td><td class="r">223.75 MB</td></tr>
+            <tr><td>Cold build</td><td class="r">0.758 s</td></tr>
+            <tr><td>Warm build</td><td class="r">42.159 ms</td></tr>
             <tr><td>Additional retained bytes after rebuild</td><td class="r">0</td></tr>
           </tbody>
         </table>
       </div>
-      <p class="note detail-note">Minimal compiler + cache + sample project: 9.29 MB, excluding system C toolchain.</p>
+      <p class="note detail-note">Minimal compiler + cache + sample project: 9.22 MB, excluding system C toolchain.</p>
     </details>
     </div>
-    <p class="note" style="margin-top:18px">Fastc measurements: Ubuntu 24.04 x86-64, GCC 13.3, release v0.2.5 (revision ac2c2b5). Logical file sizes, not allocated filesystem blocks. <a href="https://github.com/areeb-h/fastc/actions/runs/49538152855">Compiler evidence ↗</a> · <a href="https://github.com/areeb-h/fastc/blob/main/bench/http/exit-results.md">HTTP evidence ↗</a></p>
+    <p class="note" style="margin-top:18px">Fastc measurements: Ubuntu 24.04 x86-64, GCC 13.3, release v0.2.7 (revision dd91a98). Logical file sizes, not allocated filesystem blocks. <a href="https://github.com/areeb-h/fastc/actions/runs/49647039966">Compiler evidence ↗</a> · <a href="https://github.com/areeb-h/fastc/blob/main/bench/http/exit-results.md">HTTP evidence ↗</a></p>
   </section>
 
   <!-- 05 Architecture -->
@@ -483,7 +482,7 @@ ADA</code></pre></div></div>
           <li><svg><use href="#i-check"/></svg>Docs, formatter and tests included</li>
         </ul>
         <div class="actions">
-          <a class="btn primary" href="https://github.com/areeb-h/fastc/releases/download/v0.2.7/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download <span class="meta">3.69 MB</span></a>
+          <a class="btn primary" href="https://github.com/areeb-h/fastc/releases/download/v0.2.7/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download <span class="meta">3.68 MB</span></a>
           <a class="btn" href="https://github.com/areeb-h/fastc/releases/download/v0.2.7/fastc-linux-x86_64.tar.gz.sha256">SHA-256</a>
           <a class="btn" href="https://github.com/areeb-h/fastc/releases/download/v0.2.7/footprint.json">Size report</a>
         </div>
