@@ -124,7 +124,7 @@ requirements, none of which the entry has been audited against yet.
 | `action` | Experimental | Preview checklist (ADR 0076 section 6) |
 | `auth` | Experimental | Preview checklist (ADR 0061); a second target |
 | `crypto` | Experimental | Preview checklist (ADR 0061); a second target |
-| `fs` | Experimental | Preview checklist (ADR 0074); a second target |
+| `fs` | Experimental | Preview checklist (ADRs 0074, 0094); a second target |
 | `html` | Experimental | Preview checklist (ADR 0076); region-backed rendering, measured |
 | `http` | Experimental | Preview checklist (ADR 0046, 0048, 0057); a second target |
 | `io` | Experimental | Preview checklist; blocking, one reader |

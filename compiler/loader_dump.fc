@@ -1,0 +1,155 @@
+# For each case in the file named, loads the module graph with the
+# loader written in Fastc (compiler/syntax/loader.fc) and prints it, or
+# the error with its located diagnostics, in the form
+# crates/syntax/examples/loader_dump.rs prints for the Rust loader
+# (ADR 0091, SH3c). scripts/self-host-loader.sh compares the two.
+#
+# A case is lines up to `end`: `case NAME`, `root DIR`, `entry PATH`,
+# `limits NODES EDGES DEPTH BYTES`, `stddir DIR` and `std NAME…` (the std
+# sources; Rust uses its embedded ones), `dependencies NAME…`,
+# `package NAME ROOT DEPENDENCY…` and `overlay PATH FILE`, whose
+# contents stand for PATH.
+#
+# View expansion is not ported, so a graph that loads with a view in it,
+# or an error located in a file with views, prints `skip view`.
+
+import std.fs
+import std.process
+import syntax.lexer.{lex, Diag}
+import syntax.parser.{N, parser, file}
+import syntax.modules.{GraphLimits}
+import syntax.loader.{Package, Packages, LoadLimits, Overlay, StdSource, LoadedGraph, LoadError, load, load_overlays, display, located}
+
+fn esc(s: str) -> str = s.replace("\\", "\\\\").replace("\n", "\\n")
+
+# Whether the file's top level declares a view, as Rust's `prog.views`.
+fn has_views(source: str) -> bool {
+    lexed = lex(source)
+    mut p = parser(lexed)
+    root = file(source, p)
+    top = p.nodes[root]
+    for i in 0..top.count {
+        mut d = p.nodes[p.kids[top.first + i]]
+        if d.kind == Export {
+            d = p.nodes[p.kids[d.first]]
+        }
+        if d.kind == View {
+            return true
+        }
+    }
+    false
+}
+
+type Case(
+    name: str, root: str, entry: str, limits: LoadLimits, stddir: str, std: [str],
+    dependencies: [str], packages: [Package], overlays: [Overlay]
+)
+
+fn number(s: str) -> int = s.to_int() catch 0
+
+fn graph_lines(g: LoadedGraph, out: mut [str]) {
+    if g.modules.any(m => m.views) {
+        out.push("skip view")
+        return
+    }
+    out.push("ok")
+    for i in 0..g.modules.count() {
+        m = g.modules[i]
+        out.push("module {i} {esc(m.path)} bytes={m.source.byte_count()}")
+        for k in 0..m.imports.count() {
+            imp = m.imports[k]
+            whole = if imp.whole then "whole" else "names"
+            out.push("  import {imp.segments.join(".")} {whole} {imp.start} {imp.end} -> {m.dependencies[k]}")
+        }
+    }
+    out.push("order {g.order.map(o => "{o}").join(",")}")
+}
+
+fn error_lines(e: LoadError, out: mut [str]) {
+    match located(e) {
+        none => {
+            out.push("error {esc(display(e))}")
+            out.push("located none")
+        }
+        l => {
+            if has_views(l.source) {
+                out.push("skip view")
+                return
+            }
+            out.push("error {esc(display(e))}")
+            out.push("located {esc(l.path)}")
+            for d in l.diagnostics {
+                out.push("  diag {d.start} {d.end} {esc(d.message)} | {esc(d.help)}")
+            }
+        }
+    }
+}
+
+fn run(c: Case, out: mut [str]) {
+    out.push("case {c.name}")
+    mut std: [StdSource] = []
+    for n in c.std {
+        source = fs.read_text("{c.stddir}/{n}.fc") catch ""
+        std.push(StdSource(name: n, source: source))
+    }
+    packages = Packages(dependencies: c.dependencies, list: c.packages)
+    if c.overlays.count() > 0 {
+        g = load_overlays(c.root, c.entry, c.limits, c.overlays, std, packages) catch e {
+            error_lines(e, out)
+            return
+        }
+        graph_lines(g, out)
+    } else {
+        g = load(c.root, c.entry, c.limits, std, packages) catch e {
+            error_lines(e, out)
+            return
+        }
+        graph_lines(g, out)
+    }
+}
+
+fn blank() -> Case = Case(
+    name: "", root: ".", entry: "", limits: LoadLimits(graph: GraphLimits(nodes: 64, edges: 256, depth: 64), source_bytes: 16777216),
+    stddir: "std", std: [], dependencies: [], packages: [], overlays: []
+)
+
+fn main() {
+    args = process.args() catch []
+    if args.count() != 1 {
+        eprint("usage: loader_dump CASES")
+        return
+    }
+    text = fs.read_text(args[0]) catch e {
+        eprint("{e}")
+        return
+    }
+    mut out: [str] = []
+    mut c = blank()
+    for line in text.split("\n") {
+        words = line.split(" ").filter(w => w != "")
+        if words.count() == 0 {
+            continue
+        }
+        rest = words[1..]
+        match words[0] {
+            "case" => { c.name = rest.join(" ") }
+            "root" => { c.root = rest.join(" ") }
+            "entry" => { c.entry = rest.join(" ") }
+            "limits" => { c.limits = LoadLimits(graph: GraphLimits(nodes: number(rest[0]), edges: number(rest[1]), depth: number(rest[2])), source_bytes: number(rest[3])) }
+            "stddir" => { c.stddir = rest.join(" ") }
+            "std" => { c.std = rest }
+            "dependencies" => { c.dependencies = rest }
+            "package" => { c.packages.push(Package(name: rest[0], root: rest[1], dependencies: rest[2..])) }
+            "overlay" => {
+                source = fs.read_text(rest[1]) catch ""
+                c.overlays.push(Overlay(path: rest[0], source: source))
+            }
+            "end" => {
+                run(c, out)
+                c = blank()
+            }
+            _ => {}
+        }
+    }
+    print(out.join("\n"))
+}

@@ -5,6 +5,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -56,14 +58,71 @@ static inline __attribute__((unused)) ssize_t fastc_fs_write(int fd, const void 
     return (ssize_t)done;
 }
 
-/* The last failure: 1 not found, 2 denied, 3 a directory, 0 other. */
+/* What is at `path` (ADR 0094): 1 a regular file, 2 a directory, 3 a
+ * symbolic link (only when `follow` is 0), 0 anything else; -1 when
+ * stat or lstat fails. */
+static inline __attribute__((unused)) int fastc_fs_entry(const char *path, int follow) {
+    struct stat st;
+    if ((follow ? stat(path, &st) : lstat(path, &st)) != 0) return -1;
+    if (S_ISREG(st.st_mode)) return 1;
+    if (S_ISDIR(st.st_mode)) return 2;
+    if (S_ISLNK(st.st_mode)) return 3;
+    return 0;
+}
+
+/* `path` made absolute, with every symbolic link, `.` and `..` resolved,
+ * copied into `buf` (ADR 0094): its length, or -1. A result longer than
+ * `n` bytes fails with ENAMETOOLONG. */
+static inline __attribute__((unused)) ssize_t fastc_fs_canonical(const char *path, void *buf, size_t n) {
+    char *real = realpath(path, NULL);
+    if (!real) return -1;
+    size_t len = strlen(real);
+    if (len > n) {
+        free(real);
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    memcpy(buf, real, len);
+    free(real);
+    return (ssize_t)len;
+}
+
+/* The last failure, one errno per answer (ADR 0094): 1 ENOENT, 2 EACCES,
+ * 3 EISDIR, 4 ENOTDIR, 0 any other. */
 static inline __attribute__((unused)) int fastc_fs_reason(void) {
     switch (errno) {
-    case ENOENT: case ENOTDIR: return 1;
-    case EACCES: case EPERM: case EROFS: return 2;
+    case ENOENT: return 1;
+    case EACCES: return 2;
     case EISDIR: return 3;
+    case ENOTDIR: return 4;
     default: return 0;
     }
+}
+
+/* The errno each answer stands for, so std.fs needs no table of its own. */
+static inline __attribute__((unused)) int fastc_fs_code(int reason) {
+    switch (reason) {
+    case 1: return ENOENT;
+    case 2: return EACCES;
+    case 3: return EISDIR;
+    case 4: return ENOTDIR;
+    default: return 0;
+    }
+}
+
+/* The system's text for `code` (strerror_r), copied into `buf`: its
+ * length, cut at `n` bytes. */
+static inline __attribute__((unused)) ssize_t fastc_fs_describe(int code, void *buf, size_t n) {
+    char tmp[256];
+#if defined(__GLIBC__) && defined(_GNU_SOURCE)
+    const char *text = strerror_r(code, tmp, sizeof tmp);
+#else
+    const char *text = strerror_r(code, tmp, sizeof tmp) == 0 ? tmp : "Unknown error";
+#endif
+    size_t len = strlen(text);
+    if (len > n) len = n;
+    memcpy(buf, text, len);
+    return (ssize_t)len;
 }
 
 static inline __attribute__((unused)) int fastc_fs_error(void) {

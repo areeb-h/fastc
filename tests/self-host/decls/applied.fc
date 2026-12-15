@@ -1,0 +1,28 @@
+# Generic types given type arguments.
+type Page[T](items: [T])
+type Two[A, B](a: A, b: B)
+type Plain(x: int)
+type Sorted[T: Ordered](xs: [T])
+type Keyed[K: Hash](xs: [K])
+type Shown[T: Show](x: T)
+type Same[T: Eq](x: T)
+type Stored[T: Data](x: T)
+type Logged[T: Log](x: T)
+type Written[T: Encode](x: T)
+type Read[T: Decode](x: T)
+fn a(x: Nope[int]) {}
+fn b(x: geo.Page[int]) {}
+fn c(x: Plain[int]) {}
+fn d(x: Page[int, str]) {}
+fn e(x: Two[int]) {}
+fn f(x: Page[Nope]) {}
+fn g(x: Sorted[bool], y: Sorted[(int, str)], z: Sorted[Plain]) {}
+fn h(x: Keyed[float], y: Keyed[Plain], z: Keyed[[int]]) {}
+fn i(x: Same[fn(int) -> int], y: Same[[fn() -> int]]) {}
+fn j(x: Stored[{int: str}], y: Stored[fn() -> int], z: Stored[{str: int}]) {}
+fn k(x: Logged[fn() -> int], y: Written[fn() -> int], z: Read[{int: int}]) {}
+fn l[T](x: Sorted[T], y: Keyed[T], z: Same[T], w: Shown[T]) {}
+fn m[T: Ordered + Hash](x: Sorted[T], y: Keyed[T], z: Same[T]) {}
+fn n(x: Page) {}
+fn o(x: Page[Page[int]]) -> Two[str, Page[bool]] = Two(a: "", b: Page(items: []))
+fn main() {}

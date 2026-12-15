@@ -73,7 +73,7 @@ const STD_ROOT: &str = "<std>";
 /// The std module an import names, when its first segment is `std`:
 /// `Some(Some(name))` for `std.net`, and `Some(None)` for a path that is
 /// `std` alone or nested deeper, which can't name a std module.
-pub(crate) fn std_import(path: &ModulePath) -> Option<Option<&str>> {
+pub fn std_import(path: &ModulePath) -> Option<Option<&str>> {
     match path.segments() {
         [first, name] if first == "std" => Some(Some(name)),
         [first, ..] if first == "std" => Some(None),
@@ -99,7 +99,7 @@ pub fn module_key<'a>(root: &Path, path: &'a Path) -> Option<&'a Path> {
 }
 
 /// The help for `import std.name` when no such module ships.
-pub(crate) fn missing_help(name: &str, sources: &[StdSource]) -> String {
+pub fn missing_help(name: &str, sources: &[StdSource]) -> String {
     if sources.is_empty() {
         return "this compiler ships no std modules yet".into();
     }

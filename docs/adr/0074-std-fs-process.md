@@ -60,7 +60,10 @@ export fn write_text(path: str, text: str) fails FsError
   atomically.
 - Each error carries the path. `ENOENT` and `ENOTDIR` are `NotFound`;
   `EACCES`, `EPERM` and `EROFS` are `Denied`; anything else is
-  `Other` with its `errno`.
+  `Other` with its `errno`. (Superseded by [ADR 0094](0094-fs-paths.md):
+  each variant is now one `errno`, with `NotDirectory` for `ENOTDIR`,
+  and `fs.code` and `fs.describe` give the number and the system's
+  text.)
 - The descriptor is a handle type (`c_int drop close`): it is closed
   when the function returns by any path, failures included.
 
@@ -84,7 +87,9 @@ export fn write_text(path: str, text: str) fails FsError
 
 - Streaming (open, read some, seek), directories, metadata, removing and
   renaming files, environment variables, and the exit status. Each
-  comes when a program needs it, with its own decision.
+  comes when a program needs it, with its own decision. (What is at a
+  path and its canonical form came with
+  [ADR 0094](0094-fs-paths.md).)
 - Windows. The shims are POSIX; nothing has been tried elsewhere.
 - Paths as their own type. A path is a `str`, so a file name that isn't
   UTF-8 can't be named.

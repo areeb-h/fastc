@@ -24,6 +24,29 @@
 - An error in a `panic` message's hole, or in a pure side of an
   `assert`, is reported once instead of twice or three times.
 
+### Added
+
+- Phase profile (ADR 0095): with `FASTC_TIMING_FILE` set, the compiler
+  also records its checking and emission phases (`check.collect`, one
+  `check.bodies` per error-set round, `check.generic`, `check.specialize`,
+  `check.defunc`, `check.refusals`, `ownership.analyze`, `emit.proofs`,
+  `emit.functions` and others), and module programs record
+  `module_load`, `frontend` and `emit`. Off, nothing changes; on, the
+  generated C is the same. Measurements and the staged plan are in
+  `docs/research/meta-optimization.md`.
+- `std.fs` paths (ADR 0094, experimental): `fs.entry(path)` and
+  `fs.link_entry(path)` give an `Entry` (`RegularFile`, `Directory`,
+  `SymbolicLink`, `Special`), following links or not; `fs.exists(path)`;
+  `fs.canonical(path)` resolves links, `.` and `..` as `realpath`.
+  Failures are `FsError` with the path. `FsError` now has one variant
+  per errno: `NotDirectory` is new (`ENOTDIR`, which was `NotFound`), and
+  `EPERM` and `EROFS` are `Other` (they were `Denied`); `fs.code(e)` and
+  `fs.describe(e)` give the errno and the system's text.
+- Self-hosting SH3c, pure part (ADR 0091, 2026-12-15): `compiler/syntax/modules.fc` parses module paths, orders and invalidates import graphs, and applies the std and package path rules exactly as `module_path.rs`, `module_graph.rs`, `std_library.rs` and `packages.rs` do: every line and word of every repository source taken as a path, edge cases, and 3000 generated graphs; gate stage "Self-hosted module paths" (`scripts/self-host-modules.sh`). Symbol resolution and the loader followed (below).
+- Self-hosting SH3c, symbols (ADR 0091, 2026-12-15): `compiler/syntax/symbols.fc` resolves module-level names (definitions, overloads, exports, imports, lookups, stable keys) exactly as `module_symbols.rs` does, reading each module from the Fastc parser's tree with the hidden functions for defaults; gate stage "Self-hosted symbols" (`scripts/self-host-symbols.sh`) over every repository file's import graph and `tests/self-host/symbols`. Modules with views are skipped: view expansion is not ported.
+- Self-hosting SH3c, the module loader (ADR 0091, 2026-12-15): `compiler/syntax/loader.fc` loads a project's module graph exactly as `module_loader.rs` does, on ADR 0094's `std.fs` paths: canonical paths inside the root, overlays, packages, the embedded std modules, budgets, cycles, and every error's text and located diagnostics; gate stage "Self-hosted module loader" (`scripts/self-host-loader.sh`) over every repository file as an entry and 47 fixture trees. Graphs and errors with views are skipped: view expansion is not ported.
+- Self-hosting SH4, designed in ADR 0097 (2026-12-15): the type checker in seven sub-slices, with types interned as integers. SH4a, declarations: `compiler/check/decls.fc` collects one file's types and signatures exactly as the Rust checker does, every diagnostic in order; gate stage "Self-hosted declarations" (`scripts/self-host-decls.sh`) over every repository file and `tests/self-host/decls`. The checker's collection steps are now one function (`collected`) shared by `check_source` and a hidden `fastc_check::selfhost` dump; nothing it accepts or reports changes.
+
 ### Added (ADR 0084 PG1: std.postgres, experimental)
 
 - `[database.NAME] engine = "postgres"` in fastc.toml, and std.postgres:
@@ -40,6 +63,8 @@
   other host. No message repeats the URL or its password.
 - SQLSTATEs map to `Constraint`, `SerializationFailure`, `Deadlock`,
   `ReadOnly` and `Busy`, and anything else to `Engine(code, message)`.
+  A data exception's message (SQLSTATE class 22) has the value it quotes
+  blanked, since that may be a bound value.
   Columns decode by their PostgreSQL type, and `numeric` is refused as a
   `float`.
 - Refused when compiling: `connect` on a SQLite database (including the
@@ -52,6 +77,11 @@
 
 ### Fixed
 
+- `x catch e { … }` on an expression that already failed to check (an
+  unknown module or function) no longer also reports every use of `e` as
+  undefined; only the real mistake is reported (ADR 0094).
+- `f() catch e { … }` as a statement, its value unread, no longer
+  requires the block to end with a value (ADR 0094).
 - Under `FASTC_STRICT=1`, a program running a `sql` block failed to
   compile its C: GCC warned that the database-name lookup could index
   outside the table. The lookup is now bounded.

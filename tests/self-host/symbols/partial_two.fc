@@ -1,0 +1,5 @@
+# Two overload groups exported in part: the first in name order is reported.
+export fn b(x: int) -> int = 1
+fn b(x: str) -> int = 2
+export fn a(x: int) -> int = 3
+fn a(x: str) -> int = 4

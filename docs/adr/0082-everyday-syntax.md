@@ -67,7 +67,9 @@ refusal of `s[i]` already explains both.
 ### 2. Block `catch` handlers: `catch e { … }`
 
 Without `=>`, a block follows. It ends with the value the expression
-takes, like a `match` block arm (ADR 0075), or leaves:
+takes, like a `match` block arm (ADR 0075), or leaves. (Since ADR 0094,
+a `catch` that is a statement, whose value nothing reads, has a block of
+plain statements.)
 
 ```fastc
 o: Order = decode_form(fields) catch e {

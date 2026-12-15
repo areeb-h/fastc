@@ -123,7 +123,10 @@ fn automatic_graph(path: &str, source: &str, parsed: ParsedEntry) -> Option<Resu
         Ok(found) => found.unwrap_or_default(),
         Err((message, help)) => return Some(Err(LoadError::Package { message, help })),
     };
-    Some(load_project(root, Path::new(name), LIMITS, Some((source.to_owned(), program, declarations)), &packages))
+    let started = std::time::Instant::now();
+    let graph = load_project(root, Path::new(name), LIMITS, Some((source.to_owned(), program, declarations)), &packages);
+    super::timing("module_load", started);
+    Some(graph)
 }
 
 pub(super) struct ModuleProgram {
@@ -138,7 +141,10 @@ pub(super) fn emit_tests(prog: &ModuleProgram) -> String {
 }
 
 fn emit(prog: &ModuleProgram) -> String {
-    fastc_emit_c::emit_with_function_paths(&prog.hir, "<module graph>", super::emit_options(), &prog.paths)
+    let started = std::time::Instant::now();
+    let c = fastc_emit_c::emit_with_function_paths(&prog.hir, "<module graph>", super::emit_options(), &prog.paths);
+    super::timing("emit", started);
+    c
 }
 
 // Stable development policy: amortize native startup for tiny modules,
@@ -322,7 +328,10 @@ fn check_graph(result: Result<LoadedGraph, LoadError>) -> Result<ModuleProgram, 
 }
 
 fn check_loaded_graph(graph: &LoadedGraph) -> Result<ModuleProgram, i32> {
-    match fastc_check::check_modules(graph) {
+    let started = std::time::Instant::now();
+    let checked = fastc_check::check_modules(graph);
+    super::timing("frontend", started);
+    match checked {
         Ok(prog) => {
             let paths = graph.modules.iter().flat_map(|m| {
                 m.program.fns.iter().map(move |_| m.path.to_string_lossy().into_owned())
