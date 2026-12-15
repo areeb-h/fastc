@@ -38,6 +38,10 @@ enum St {
     Maybe(usize, How),
     /// A `borrow Block[T]` parameter: read only, never used up.
     Borrowed,
+    /// Looped over by the `for` loop at this line: its elements can be
+    /// read and written, but the loop holds its storage, so it can't be
+    /// used up or given a new block until the loop ends.
+    Lent(usize),
 }
 
 fn join(a: &St, b: &St) -> St {
@@ -183,6 +187,7 @@ impl Check<'_> {
             St::Gone(at, how) => format!("{} at line {at}", how.past()),
             St::Maybe(at, how) => format!("maybe {} at line {at}", how.past()),
             St::Borrowed => "borrowed".to_string(),
+            St::Lent(at) => format!("looped over at line {at}"),
         })).collect();
         self.facts.exits.push(Exit { line, way, held });
         self.leaks(st, line, None, when);
@@ -208,7 +213,7 @@ impl Check<'_> {
             }
             let name = self.name(l).to_string();
             match s {
-                St::Owned => self.refuse(Some(l), format!("`{name}` still holds a block {when}, at line {line}: it would never be freed"),
+                St::Owned | St::Lent(_) => self.refuse(Some(l), format!("`{name}` still holds a block {when}, at line {line}: it would never be freed"),
                     format!("free it with `memory.free({name})`, return it or hand it on before line {line}")),
                 St::Maybe(at, how) => self.refuse(Some(l), format!("`{name}` may still hold a block {when}, at line {line}: it is {} at line {at} on some paths only", how.past()),
                     format!("free it, return it or hand it on on every path before line {line}")),
@@ -265,6 +270,8 @@ impl Check<'_> {
                         format!("free it first: `memory.free({to})`")),
                     Some(St::Maybe(at, how)) => self.refuse(Some(*local), format!("`{to}` may still hold a block at line {line}, which this assignment would leak: it is {} at line {at} on some paths only", how.past()),
                         "free it on every path before assigning"),
+                    Some(St::Lent(at)) => self.refuse(Some(*local), format!("`{to}` is looped over by the loop at line {at}, so it can't be given a new block inside it, at line {line}"),
+                        "change its elements inside the loop, or replace the block after the loop ends"),
                     _ => {}
                 }
                 st.insert(*local, St::Owned);
@@ -303,17 +310,37 @@ impl Check<'_> {
                 return merge(a, b);
             }
             HStmtKind::While { cond, body } => {
+                // The condition runs before every iteration, and once more
+                // when the loop ends: the body starts from its effects, must
+                // bring every block back to the state the condition first
+                // found, and the loop ends with the condition's effects.
+                let entry = st.clone();
                 self.expr(cond, &mut st, line, Pos::Other("a condition"));
-                return Some(self.looped(body, st, line));
+                return Some(self.looped(body, entry, st, line));
             }
             HStmtKind::ForRange { start, end, body, .. } => {
                 self.expr(start, &mut st, line, Pos::Other("a range"));
                 self.expr(end, &mut st, line, Pos::Other("a range"));
-                return Some(self.looped(body, st, line));
+                return Some(self.looped(body, st.clone(), st, line));
             }
             HStmtKind::ForArray { arr, body, .. } => {
                 self.expr(arr, &mut st, line, Pos::Read);
-                return Some(self.looped(body, st, line));
+                // The loop reads the block's storage until it ends: the body
+                // can't free it, hand it on or replace it.
+                let lent = match &arr.kind {
+                    HExprKind::Local(b) if matches!(st.get(b), Some(St::Owned)) => Some(*b),
+                    _ => None,
+                };
+                if let Some(b) = lent {
+                    st.insert(b, St::Lent(line));
+                }
+                let mut out = self.looped(body, st.clone(), st, line);
+                if let Some(b) = lent {
+                    if let Some(s @ St::Lent(_)) = out.get_mut(&b) {
+                        *s = St::Owned;
+                    }
+                }
+                return Some(out);
             }
             HStmtKind::Return(v) => {
                 if let Some(v) = v {
@@ -346,12 +373,16 @@ impl Check<'_> {
         Some(st)
     }
 
-    /// A loop's body, from `entry`. Each block from before the loop must be
-    /// in the same state at the end of every iteration as at its start, so
-    /// the next iteration finds what the first did.
-    fn looped(&mut self, body: &HBlock, entry: State, line: usize) -> State {
+    /// A loop's body, run from `start`. Each block from before the loop must
+    /// be in the same state at the end of every iteration (and at each
+    /// `continue`) as in `entry`, the state where each iteration begins, so
+    /// the next iteration finds what the first did. For a `while` loop,
+    /// `start` is `entry` after the condition ran; for a `for` loop they are
+    /// the same. The loop ends from `start` (the condition false, or the
+    /// sequence done) or from a `break`.
+    fn looped(&mut self, body: &HBlock, entry: State, start: State, line: usize) -> State {
         self.loops.push(Loop { entry: entry.clone(), breaks: Vec::new(), continues: Vec::new() });
-        let end = self.block(body, entry.clone());
+        let end = self.block(body, start.clone());
         let l = self.loops.pop().expect("pushed");
         for repeat in end.iter().chain(&l.continues) {
             for (&b, s) in repeat {
@@ -367,7 +398,7 @@ impl Check<'_> {
                 self.refuse(Some(b), message, "free it after the loop, or give it a new block before the loop repeats");
             }
         }
-        l.breaks.iter().fold(entry, |acc, b| join_states(&acc, b))
+        l.breaks.iter().fold(start, |acc, b| join_states(&acc, b))
     }
 
     fn steps(&mut self, path: &[Step], st: &mut State, line: usize) {
@@ -399,7 +430,18 @@ impl Check<'_> {
                 "a block can't be used once it is freed or handed on"),
             St::Maybe(at, how) => self.refuse(Some(b), format!("`{name}` is used at line {line}, but it may have been {} at line {at}", how.past()),
                 "use it only on paths where it is still held"),
-            St::Owned | St::Borrowed => {}
+            St::Owned | St::Borrowed | St::Lent(_) => {}
+        }
+    }
+
+    /// A node that reads block `b` does so after all its parts ran: `b[i]`
+    /// reads the storage after `i`, a call's lent argument is read by the
+    /// callee after every argument. So `b` must still be held then.
+    fn reread(&mut self, e: &HExpr, st: &State, line: usize) {
+        if let (HExprKind::Local(b), Ty::Block(_)) = (&e.kind, &e.ty) {
+            if let Some(s) = st.get(b).cloned() {
+                self.used(*b, s, line);
+            }
         }
     }
 
@@ -448,6 +490,7 @@ impl Check<'_> {
             }
             HExprKind::Builtin(Builtin::BlockCount | Builtin::BlockToArray | Builtin::ReadBytes(_), args) => {
                 for a in args { self.expr(a, st, line, Pos::Read); }
+                for a in args { self.reread(a, st, line); }
             }
             HExprKind::Builtin(Builtin::Print(_), args) => {
                 for a in args { self.expr(a, st, line, Pos::Printed); }
@@ -469,6 +512,11 @@ impl Check<'_> {
                         self.expr(a, st, line, if lent { Pos::Read } else { other });
                     }
                 }
+                for (i, a) in args.iter().enumerate() {
+                    if callee.params.get(i).is_some_and(|&p| callee.locals[p].borrow.is_some()) {
+                        self.reread(a, st, line);
+                    }
+                }
             }
             HExprKind::CallFn(f, args) => {
                 self.expr(f, st, line, other);
@@ -477,6 +525,7 @@ impl Check<'_> {
             HExprKind::Index { arr, index, .. } => {
                 self.expr(arr, st, line, if matches!(arr.ty, Ty::Block(_)) { Pos::Read } else { other });
                 self.expr(index, st, line, other);
+                self.reread(arr, st, line);
             }
             HExprKind::Interp(pieces) => {
                 for p in pieces {
@@ -545,10 +594,17 @@ impl Check<'_> {
             }
             HExprKind::Match { scrut, arms } => {
                 self.expr(scrut, st, line, other);
+                // An arm is reached when every arm before it failed: by its
+                // pattern, or by its guard after that guard ran. So each
+                // guard's effects carry on to the arms after it.
+                let mut fall = st.clone();
                 let mut out: Option<State> = None;
                 for arm in arms {
-                    let mut a = st.clone();
-                    if let Some(g) = &arm.guard { self.expr(g, &mut a, line, other); }
+                    let mut a = fall.clone();
+                    if let Some(g) = &arm.guard {
+                        self.expr(g, &mut a, line, other);
+                        fall = join_states(&fall, &a);
+                    }
                     let after = match &arm.body {
                         HArmBody::Expr(x) => {
                             self.expr(x, &mut a, line, other);
@@ -618,6 +674,8 @@ impl Check<'_> {
                     }
                     St::Borrowed => self.refuse(Some(b), format!("`{name}` is borrowed: the caller still owns it, so it can't be {} at line {line}", how.past()),
                         "take the block instead: drop `borrow` from the parameter"),
+                    St::Lent(at) => self.refuse(Some(b), format!("`{name}` is looped over by the loop at line {at}, so it can't be {} inside it, at line {line}", how.past()),
+                        "use it up after the loop ends, or `break` first and use it up after the loop"),
                     St::Gone(at, was) => self.refuse(Some(b), format!("`{name}` is {} at line {line} after it was already {} at line {at}", how.past(), was.past()),
                         "a block is used up once: free it, return it or hand it on on one path only"),
                     St::Maybe(at, was) => self.refuse(Some(b), format!("`{name}` is {} at line {line}, but it may already have been {} at line {at}", how.past(), was.past()),
