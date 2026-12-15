@@ -1,6 +1,6 @@
 # Where a cold build's time goes (2026-12-15)
 
-Evidence for [ADR 0094](../adr/0094-native-code-generation.md). One
+Evidence for [ADR 0096](../adr/0096-native-code-generation.md). One
 program, one machine, informal: a shared 4-CPU cloud VM (Intel Xeon
 @ 2.10 GHz), GCC 13.3.0, Clang 18.1.3, compiler built at `f27c7c9`
 (`cargo build --release -p fastc --no-default-features`).
@@ -59,6 +59,23 @@ identical output.
 | `-O3` (today's release) | 8.55 s | 0.363 s | 1.00× |
 | `-O1` | — | 0.463 s | 1.27× slower |
 | `-O0` (no sanitizers) | 1.71 s | 0.960 s | 2.64× slower |
+
+## GCC `-O3` by pass
+
+`gcc -O3 -ftime-report` on the same C (flags as above), user time:
+8.38 s across leaf passes, 8.44 s total, 0.21 s parsing. No pass takes
+more than 0.53 s. The largest: register liveness (`df live regs`) 0.53,
+integrated register allocation 0.49, dominator optimization 0.32, tree
+FRE 0.23, reload CSE 0.22, `df live&initialized regs` 0.22, alias
+statement walking 0.22, tree PRE 0.21, tree PTA 0.20, scheduling 0.20.
+
+Grouped by name (alias and points-to; VRP, FRE, CCP, DCE and DSE;
+inlining and IPA; liveness, register allocation, scheduling, expansion,
+CSE and combine; everything else): 0.53 s, 0.76 s, 0.23 s, 3.24 s and
+3.62 s. The grouping is by pass name and approximate.
+
+The generated C contains no `restrict`, `__builtin_assume`,
+`__builtin_unreachable` or `__builtin_expect`.
 
 ## What this shows and doesn't
 
