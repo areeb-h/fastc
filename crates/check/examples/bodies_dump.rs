@@ -15,7 +15,7 @@ mod file_skip;
 
 use std::collections::{BTreeSet, HashSet};
 
-use fastc_syntax::ast::{self, Else, Expr, ExprKind, FnBody, PatKind, Program, Stmt, StmtKind, StrPart, TypeBody, TypeExpr};
+use fastc_syntax::ast::{self, ArmBody, Else, Expr, ExprKind, FnBody, PatKind, Program, Stmt, StmtKind, StrPart, TypeBody, TypeExpr};
 use fastc_syntax::parser::parse_module;
 use fastc_syntax::SourceFile;
 
@@ -100,6 +100,27 @@ fn binders<'a>(s: &'a Stmt, out: &mut HashSet<&'a str>) {
                 out.insert(n);
             }
             block(body, out);
+        }
+        _ => {}
+    }
+}
+
+/// Every name a pattern binds.
+fn pattern_binders<'a>(p: &'a ast::Pat, out: &mut HashSet<&'a str>) {
+    match &p.kind {
+        PatKind::Bind(n) => {
+            out.insert(n);
+        }
+        PatKind::Or(alts) | PatKind::Tuple(alts) => alts.iter().for_each(|a| pattern_binders(a, out)),
+        PatKind::Variant { fields, .. } => {
+            for f in fields {
+                match &f.pat {
+                    None => {
+                        out.insert(&f.name);
+                    }
+                    Some(sub) => pattern_binders(sub, out),
+                }
+            }
         }
         _ => {}
     }
@@ -283,7 +304,26 @@ impl Walk<'_> {
                 }
                 return;
             }
-            ExprKind::Match { .. } => "match",
+            ExprKind::Match { scrut, arms } => {
+                self.expr(scrut, why);
+                for a in arms {
+                    // The arm's pattern names and its block's are bound in it.
+                    let mut bound: HashSet<&str> = self.bound.iter().copied().collect();
+                    pattern_binders(&a.pat, &mut bound);
+                    if let ArmBody::Block(b) = &a.body {
+                        b.stmts.iter().for_each(|s| binders(s, &mut bound));
+                    }
+                    let w = Walk { names: self.names, bound: &bound };
+                    if let Some(g) = &a.guard {
+                        w.expr(g, why);
+                    }
+                    match &a.body {
+                        ArmBody::Expr(e) => w.expr(e, why),
+                        ArmBody::Block(b) => w.block(b, why),
+                    }
+                }
+                return;
+            }
             ExprKind::Try(_) => "try",
             ExprKind::Catch { .. } => "catch",
             ExprKind::Sql { .. } => "sql",

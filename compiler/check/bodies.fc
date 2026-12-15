@@ -67,6 +67,18 @@ export type HK = XInt
     | XFieldVal
     | XCall
     | XInline
+    | XMatch
+    | XArm
+    | PtWild
+    | PtBind
+    | PtInt
+    | PtRange
+    | PtBool
+    | PtStr
+    | PtVariant
+    | PtOr
+    | PtNone
+    | PtSome
     | XBlock
 
 # One node. `a`, `b` and `c` by kind: an int's value; a float's or a
@@ -80,7 +92,13 @@ export type HK = XInt
 # first kid is the value it copies (`with`); a variant's tag; a field
 # value's (`XFieldVal`, kid the value) field number; a call's function
 # (a field's default). `XInline` is a value made once before a record
-# that reads it (record.rs's spread of another type). A place (`XPlace`) is its
+# that reads it (record.rs's spread of another type). A `match`
+# (`XMatch`) is its scrutinee and its arms; an arm (`XArm`) its pattern,
+# its guard when `a` is 1, and its body: an expression (`b` 0), a block
+# (1), or a block and its value (2). Patterns (hir.rs's `HPat`, `Pt…`):
+# a name's local; an int's value; a range's low, high and inclusiveness;
+# a bool's 0 or 1; a string's entry in `strs`; a variant's tag, its kids
+# `XFieldVal`s; `|`'s alternatives; a present value's pattern. A place (`XPlace`) is its
 # local and its steps, each a field's number or an index or key below it;
 # `SPlaceSet` and `SPlaceCompound` hold a place and the value. `line` is a
 # statement's line. Expressions have a type in `ty`.
@@ -88,7 +106,7 @@ export type HN(kind: HK, ty: int, a: int, b: int, c: int, line: int, first: int,
 
 # A local (hir.rs's `Local`, and lib.rs's `LocalInfo` while checking):
 # its kind is 0 param, 1 var, 2 loop variable, 3 a pattern's name.
-export type Local(name: str, ty: int, kind: int, mutable: bool, used: bool, start: int, end: int, borrow: bool, by_ref: bool)
+export type Local(name: str, ty: int, kind: int, mutable: bool, used: bool, start: int, end: int, borrow: bool, by_ref: bool, field: str)
 
 # A checked function: its locals, parameters (by local number) and body.
 export type HFn(index: int, line: int, params: [int], locals: [Local], body: int)
@@ -109,7 +127,12 @@ type B(
     scopes: [[int]],
     loops: int,
     index: int,
-    ret: int
+    ret: int,
+    # The span of the expression a statement is made of (lib.rs's
+    # `statement_at`), and the one `_` the usefulness check shares.
+    stmt_start: int,
+    stmt_end: int,
+    wild: int
 )
 
 fn node(b: B, id: int) -> Node = b.p.nodes[id]
@@ -279,7 +302,7 @@ fn fit(b: mut B, t: mut Types, v: int, want: int, start: int, end: int, ctx: str
 # ---------------------------------------------------------------- locals
 
 fn declare(b: mut B, nm: str, start: int, end: int, ty: int, k: int, mutable: bool) -> int {
-    b.locals.push(Local(name: nm, ty: ty, kind: k, mutable: mutable, used: false, start: start, end: end, borrow: false, by_ref: false))
+    b.locals.push(Local(name: nm, ty: ty, kind: k, mutable: mutable, used: false, start: start, end: end, borrow: false, by_ref: false, field: ""))
     id = b.locals.count() - 1
     b.scopes[b.scopes.count() - 1].push(id)
     id
@@ -316,7 +339,7 @@ fn pop_scope(b: mut B) {
     for id in scope {
         l = b.locals[id]
         if not l.used and not l.name.starts_with("_") and l.kind != 0 {
-            help = if l.kind == 3 then "write `_` in its place" else "remove it, or rename it to `_{l.name}` to keep it"
+            help = if l.field != "" then "leave `{l.field}` out of the pattern: fields left out aren't checked" else if l.kind == 3 then "write `_` in its place" else "remove it, or rename it to `_{l.name}` to keep it"
             report(b, l.start, l.end, "`{l.name}` is never used", help)
         }
     }
@@ -351,7 +374,13 @@ fn stmt(b: mut B, t: mut Types, id: int) -> int {
         Let => let_stmt(b, t, id, ln)
         Assign => assign(b, t, id, ln)
         Do => {
+            e = node(b, child(b, id, 0))
+            (outer_start, outer_end) = (b.stmt_start, b.stmt_end)
+            b.stmt_start = e.start
+            b.stmt_end = e.end
             v = expr(b, t, child(b, id, 0), -1)
+            b.stmt_start = outer_start
+            b.stmt_end = outer_end
             stmt_node(b, SExpr, 0, 0, ln, [v])
         }
         If => {
@@ -477,6 +506,11 @@ fn let_stmt(b: mut B, t: mut Types, id: int, ln: int) -> int {
 # stmt.rs's `bindable`: the type a new binding gets, or -1.
 fn bindable(b: mut B, t: Types, v: int, start: int, end: int) -> int {
     ty = ty_of(b, v)
+    # A `match` whose block arm ends without a value (ADR 0075).
+    if ty == t_unit() and b.nodes[v].kind == XMatch and arm_has_block(b, v) {
+        report(b, start, end, "this `match` gives no value, so it can't be bound to a name", "a `{{ … }}` arm gives its last line: end each with the value it gives, or leave with `return`, `fail`, `break` or `continue`")
+        return -1
+    }
     if ty == t_unit() {
         report(b, start, end, "this returns nothing, so it can't be bound to a name", "call it on its own line")
         return -1
@@ -640,20 +674,6 @@ fn cond_help(t: Types, ty: int) -> str {
     ""
 }
 
-# matching.rs's `declare_as_error`, for a loop's one name.
-fn declare_as_error(b: mut B, pat: Node) {
-    if pat.kind != PBind {
-        return
-    }
-    nm = text(b, pat.a, pat.b)
-    scope = b.scopes[b.scopes.count() - 1]
-    if scope.any(id => b.locals[id].name == nm) {
-        return
-    }
-    id = declare(b, nm, pat.start, pat.end, t_error(), 3, false)
-    b.locals[id].used = true
-}
-
 # unpack.rs's `loop_var`: the variable of a loop over values of type `ty`.
 fn loop_var(b: mut B, pat: Node, ty: int) -> int {
     if pat.kind != PBind {
@@ -698,18 +718,18 @@ fn for_kind(b: mut B, t: mut Types, id: int, ln: int) -> int {
     ty = ty_of(b, a)
     k = kind(t, ty)
     if k == KError {
-        declare_as_error(b, pat)
+        declare_as_error(b, child(b, id, 0))
         return -1
     }
     if k == KMap {
         report(b, rn.start, rn.end, "a `for` loop says what it walks in a map", "write `for k in m.keys()`, `for v in m.values()` or `for (k, v) in m.pairs()`")
-        declare_as_error(b, pat)
+        declare_as_error(b, child(b, id, 0))
         return -1
     }
     if k != KArray and k != KBlock {
         help = if ty == t_int() then "use a range: `for i in 0..n`" else ""
         report(b, rn.start, rn.end, "can't loop over {name(t, ty)}", help)
-        declare_as_error(b, pat)
+        declare_as_error(b, child(b, id, 0))
         return -1
     }
     var = loop_var(b, pat, kid(t, ty, 0))
@@ -983,6 +1003,7 @@ fn expr(b: mut B, t: mut Types, id: int, expected: int) -> int {
         NoneLit => none_expr(b, t, id, expected)
         Index => index(b, t, id)
         With => with_fields(b, t, id, expected)
+        Match => match_expr(b, t, id, expected)
         Field => {
             base = expr(b, t, child(b, id, 0), -1)
             (bt, fname) = (ty_of(b, base), text(b, n.a, n.b))
@@ -1599,6 +1620,795 @@ fn unknown_fn_help(b: B, nm: str) -> str {
     }
 }
 
+# ---------------------------------------------------------------- match
+# matching.rs: patterns, arm types, and the exhaustiveness and
+# reachability checks, both asking whether a pattern is useful after
+# some rows (Maranget, "Warnings for pattern matching"). Error-union
+# members are SH4d's: only a `catch` handler matches them.
+
+# stmt.rs's `block_leaves`: every path ends in `return`, `fail`,
+# `break` or `continue`.
+fn block_leaves(b: B, id: int) -> bool {
+    n = node(b, id)
+    if n.count == 0 {
+        return false
+    }
+    s = child(b, id, n.count - 1)
+    l = node(b, s)
+    match l.kind {
+        Return | Fail | Break | Continue => true
+        Region => block_leaves(b, child(b, s, 0))
+        IfLet => node(b, child(b, s, 2)).kind != Missing and block_leaves(b, child(b, s, 1)) and block_leaves(b, child(b, s, 2))
+        Do => {
+            e = child(b, s, 0)
+            if node(b, e).kind != Match {
+                return false
+            }
+            for i in 1..node(b, e).count {
+                body = child(b, child(b, e, i), 2)
+                if node(b, body).kind != Block or not block_leaves(b, body) {
+                    return false
+                }
+            }
+            true
+        }
+        If => {
+            e = child(b, s, 2)
+            k = node(b, e).kind
+            if k == Missing or not block_leaves(b, child(b, s, 1)) {
+                return false
+            }
+            if k == Block then block_leaves(b, e) else block_leaves_one(b, e)
+        }
+        _ => false
+    }
+}
+
+# `block_leaves` of an `else if`, a statement on its own.
+fn block_leaves_one(b: B, s: int) -> bool {
+    l = node(b, s)
+    if l.kind != If {
+        return false
+    }
+    e = child(b, s, 2)
+    k = node(b, e).kind
+    if k == Missing or not block_leaves(b, child(b, s, 1)) {
+        return false
+    }
+    if k == Block then block_leaves(b, e) else block_leaves_one(b, e)
+}
+
+# matching.rs's `block_value`: a block arm's last line, when that is an
+# expression; -1 otherwise.
+fn block_value(b: B, id: int) -> int {
+    n = node(b, id)
+    if n.count == 0 {
+        return -1
+    }
+    last = child(b, id, n.count - 1)
+    if node(b, last).kind == Do then child(b, last, 0) else -1
+}
+
+fn match_expr(b: mut B, t: mut Types, id: int, expected: int) -> int {
+    n = node(b, id)
+    sn = node(b, child(b, id, 0))
+    s = expr(b, t, child(b, id, 0), -1)
+    sty = ty_of(b, s)
+    if sty == t_unit() {
+        report(b, sn.start, sn.end, "this returns nothing, so there is nothing to match", "")
+    }
+    in_statement = b.stmt_start == n.start and b.stmt_end == n.end
+    b.stmt_start = -1
+    b.stmt_end = -1
+    mut arms: [int] = []
+    for i in 1..n.count {
+        arms.push(child(b, id, i))
+    }
+    mut blocks: [int] = []
+    mut gives = false
+    for a in arms {
+        body = child(b, a, 2)
+        if node(b, body).kind == Block {
+            blocks.push(body)
+            if not block_leaves(b, body) and block_value(b, body) >= 0 {
+                gives = true
+            }
+        } else {
+            gives = true
+        }
+    }
+    valued = blocks.count() > 0 and not in_statement and expected != t_unit() and gives and blocks.all(x => block_leaves(b, x) or block_value(b, x) >= 0)
+    statement = blocks.count() > 0 and not valued
+    mut ty = -1
+    if statement {
+        ty = t_unit()
+    } else if expected >= 0 and kind(t, expected) == KOpt {
+        ty = expected
+    }
+    mut rows: [int] = []
+    mut harms: [int] = []
+    mut sound = not has_error(t, sty)
+    for a in arms {
+        push_scope(b)
+        before = b.c.diags.count()
+        pn = node(b, child(b, a, 0))
+        pat = pattern(b, t, child(b, a, 0), sty)
+        sound = sound and b.c.diags.count() == before
+        if sound and not useful(b, t, rows, pat, sty) {
+            report(b, pn.start, pn.end, "this arm can never match", "the arms above already match everything it would; remove it or move it up")
+        }
+        mut parts = [pat]
+        has_guard = node(b, child(b, a, 1)).kind != Missing
+        if has_guard {
+            parts.push(cond(b, t, child(b, a, 1)))
+        }
+        body = child(b, a, 2)
+        bn = node(b, body)
+        mut how = 0
+        if bn.kind == Block and (statement or block_leaves(b, body)) {
+            parts.push(block(b, t, body))
+            how = 1
+        } else if bn.kind == Block {
+            # The statements, then the last line as the arm's value, in the
+            # block's scope.
+            push_scope(b)
+            mut stmts: [int] = []
+            for k in 0..bn.count - 1 {
+                st = stmt(b, t, child(b, body, k))
+                if st >= 0 {
+                    stmts.push(st)
+                }
+            }
+            v = arm_value(b, t, block_value(b, body), expected, ty)
+            ty = v.1
+            pop_scope(b)
+            parts.push(mk(b, XBlock, 0, line(b, bn.end - 1), 0, 0, 0, stmts))
+            parts.push(v.0)
+            how = 2
+        } else if statement {
+            parts.push(expr(b, t, body, -1))
+        } else {
+            v = arm_value(b, t, body, expected, ty)
+            ty = v.1
+            parts.push(v.0)
+        }
+        pop_scope(b)
+        if not has_guard {
+            rows.push(pat)
+        }
+        harms.push(mk(b, XArm, 0, if has_guard then 1 else 0, how, 0, 0, parts))
+    }
+    if sound and useful(b, t, rows, b.wild, sty) {
+        (msg, help) = missing(b, t, rows, sty)
+        report(b, n.start, n.end, msg, help)
+    }
+    mut kids_of = [s]
+    kids_of.append(harms)
+    mk(b, XMatch, if ty < 0 then t_error() else ty, 0, 0, 0, 0, kids_of)
+}
+
+fn arm_has_block(b: B, m: int) -> bool {
+    n = b.nodes[m]
+    for i in 1..n.count {
+        if b.nodes[b.hkids[n.first + i]].b == 1 {
+            return true
+        }
+    }
+    false
+}
+
+# An arm's value: of the type the arms before it gave, or of the expected
+# type, or setting the type for the arms after it. Gives the value and
+# the arms' type so far.
+fn arm_value(b: mut B, t: mut Types, e: int, expected: int, ty: int) -> (int, int) {
+    en = node(b, e)
+    want = if ty >= 0 then ty else expected
+    v = expr(b, t, e, want)
+    if ty >= 0 {
+        return (fit(b, t, v, ty, en.start, en.end, "every arm of a `match` gives one type"), ty)
+    }
+    vt = ty_of(b, v)
+    (v, if has_error(t, vt) then ty else vt)
+}
+
+# ------------------------------------------------------------- patterns
+
+fn pat_node(b: mut B, k: HK, a: int, bb: int, c: int, parts: [int]) -> int = mk(b, k, 0, a, bb, c, 0, parts)
+
+fn pattern(b: mut B, t: mut Types, id: int, ty: int) -> int {
+    p = node(b, id)
+    tk = kind(t, ty)
+    if p.kind != PWild and p.kind != POr and tk == KOpt {
+        if p.kind == PNone {
+            return pat_node(b, PtNone, 0, 0, 0, [])
+        }
+        # Any other pattern on a `T?` matches a present value.
+        inner = pattern(b, t, id, kid(t, ty, 0))
+        return pat_node(b, PtSome, 0, 0, 0, [inner])
+    }
+    match p.kind {
+        PNone => {
+            if not has_error(t, ty) {
+                report(b, p.start, p.end, "`none` can't match {name(t, ty)}", "only a `T?` can be `none`")
+            }
+            b.wild
+        }
+        PWild => b.wild
+        PBind => {
+            nm = text(b, p.a, p.b)
+            bind(b, nm, p.start, p.end, ty)
+        }
+        PInt => {
+            int_pattern_ty(b, t, p, ty, [p.a], "a number")
+            pat_node(b, PtInt, p.a, 0, 0, [])
+        }
+        PByte => {
+            pattern_ty(b, t, p, ty, t_fixed(3), "a byte")
+            pat_node(b, PtInt, p.a, 0, 0, [])
+        }
+        PByteRange => {
+            pattern_ty(b, t, p, ty, t_fixed(3), "a range of bytes")
+            inclusive = p.value != 0
+            if p.a > p.b or (p.a == p.b and not inclusive) {
+                op = if inclusive then "..=" else ".."
+                report(b, p.start, p.end, "`{shown_byte(p.a)}{op}{shown_byte(p.b)}` matches nothing", "a range goes from low to high; `a..b` stops before `b`")
+            }
+            pat_node(b, PtRange, p.a, p.b, p.value.to(int), [])
+        }
+        PRange => {
+            inclusive = p.value != 0
+            int_pattern_ty(b, t, p, ty, [p.a, if inclusive then p.b else p.b - 1], "a range")
+            if p.a > p.b or (p.a == p.b and not inclusive) {
+                op = if inclusive then "..=" else ".."
+                report(b, p.start, p.end, "`{p.a}{op}{p.b}` matches nothing", "a range goes from low to high; `a..b` stops before `b`")
+            }
+            pat_node(b, PtRange, p.a, p.b, p.value.to(int), [])
+        }
+        PBool => {
+            pattern_ty(b, t, p, ty, t_bool(), "a bool")
+            pat_node(b, PtBool, p.value.to(int), 0, 0, [])
+        }
+        PStr => {
+            pattern_ty(b, t, p, ty, t_str(), "a string")
+            mut text_of = ""
+            for i in p.a..p.a + p.b {
+                text_of = "{text_of}{b.p.pieces[i].text}"
+            }
+            entry = string(b, text_of)
+            pat_node(b, PtStr, entry, 0, 0, [])
+        }
+        POr => {
+            at = binds_name(b, id)
+            if at >= 0 {
+                an = node(b, at)
+                report(b, an.start, an.end, "a `|` pattern can't name values", "split it into one arm per alternative")
+                declare_as_error(b, id)
+                return b.wild
+            }
+            mut alts: [int] = []
+            for i in 0..p.count {
+                alts.push(pattern(b, t, child(b, id, i), ty))
+            }
+            pat_node(b, PtOr, 0, 0, 0, alts)
+        }
+        PVariant => variant_pattern(b, t, id, ty)
+        PTuple => {
+            if tk == KTuple and t.nodes[ty].count == p.count {
+                mut fields: [int] = []
+                for i in 0..p.count {
+                    fields.push(field_val(b, i, pattern(b, t, child(b, id, i), kid(t, ty, i))))
+                }
+                return pat_node(b, PtVariant, 0, 0, 0, fields)
+            }
+            if not has_error(t, ty) {
+                report(b, p.start, p.end, "a tuple of {p.count} can't match {name(t, ty)}", "")
+            }
+            declare_as_error(b, id)
+            b.wild
+        }
+        _ => b.wild
+    }
+}
+
+# How a byte is shown in a message: itself when printable, else `\xNN`.
+fn shown_byte(v: int) -> str {
+    if v >= 33 and v <= 126 or v == 32 {
+        return "'{[v.to(byte)].to_str() catch "?"}'"
+    }
+    digits = "0123456789abcdef"
+    "'\\x{digits[v // 16..v // 16 + 1]}{digits[v % 16..v % 16 + 1]}'"
+}
+
+# A name in a pattern: matches anything and names it.
+fn bind(b: mut B, nm: str, start: int, end: int, ty: int) -> int {
+    if lookup(b, nm) >= 0 {
+        report(b, start, end, "`{nm}` is already declared", "a name in a pattern makes a new variable; to compare with `{nm}`, use a guard: `v if v == {nm} => …`")
+        return b.wild
+    }
+    pat_node(b, PtBind, declare(b, nm, start, end, ty, 3, false), 0, 0, [])
+}
+
+# An integer pattern: matches any integer type its values fit.
+fn int_pattern_ty(b: mut B, t: Types, p: Node, found: int, values: [int], what: str) {
+    if kind(t, found) == KFixed {
+        i = t.nodes[found].a
+        for v in values {
+            neg = v < 0
+            mag = if neg then (-(v + 1)).to(u64) + 1 else v.to(u64)
+            if not fixed_holds(i, neg, mag) {
+                report(b, p.start, p.end, "{v} doesn't fit in a {fixed_names()[i]}", "")
+                return
+            }
+        }
+        return
+    }
+    pattern_ty(b, t, p, found, t_int(), what)
+}
+
+fn pattern_ty(b: mut B, t: Types, p: Node, found: int, want: int, what: str) {
+    if found != want and not has_error(t, found) {
+        report(b, p.start, p.end, "{what} can't match {name(t, found)}", "")
+    }
+}
+
+# The fields of variant `tag` of a record or sum type, with its type
+# arguments.
+fn fields_of_tag(b: B, t: mut Types, ty: int, tag: int) -> [Member] {
+    targs = kids(t, ty)
+    mut out: [Member] = []
+    for f in b.col.types[t.nodes[ty].a].variants[tag].fields {
+        out.push(Member(name: f.name, ty: subst(t, f.ty, targs)))
+    }
+    out
+}
+
+fn variant_pattern(b: mut B, t: mut Types, id: int, ty: int) -> int {
+    p = node(b, id)
+    nm = text(b, p.a, p.b)
+    tk = kind(t, ty)
+    own = if tk == KRecord or tk == KSum then t.nodes[ty].a else -1
+    if not b.c.ctor_type.contains(nm) {
+        mut help = ""
+        if own >= 0 {
+            vs = b.col.types[own].variants
+            help = match near_match(nm, vs.map(v => v.name)) {
+                none => if b.col.types[own].sum then "{name(t, ty)} is one of {vs.map(v => "`{v.name}`").join(", ")}" else ""
+                m => "did you mean `{m}`?"
+            }
+        }
+        report(b, p.start, p.end, "`{nm}` is not a variant or a record", help)
+        declare_as_error(b, id)
+        return b.wild
+    }
+    (tid, tag) = ctor_of(b, nm)
+    if own != tid {
+        if not has_error(t, ty) {
+            what = if b.col.types[tid].sum then "a variant of {b.col.types[tid].name}" else "a record"
+            report(b, p.start, p.end, "`{nm}` is {what}, but this is {name(t, ty)}", "")
+        }
+        declare_as_error(b, id)
+        return b.wild
+    }
+    fields = fields_of_tag(b, t, ty, tag)
+    mut entries: [Node] = []
+    for i in 0..p.count {
+        entries.push(node(b, child(b, id, i)))
+    }
+    # An entry without a field name makes the pattern positional (ADR 0055).
+    if entries.any(f => f.value == 0) {
+        return positional_pattern(b, t, id, nm, tag, fields)
+    }
+    mut out: [int] = []
+    mut done: [int] = []
+    for i in 0..p.count {
+        f = entries[i]
+        fname = text(b, f.start, f.end)
+        mut fi = -1
+        for k in 0..fields.count() {
+            if fi < 0 and fields[k].name == fname {
+                fi = k
+            }
+        }
+        if fi < 0 {
+            help = match near_match(fname, fields.map(x => x.name)) {
+                none => if fields.count() == 0 then "write `{nm}`" else "{nm} has {field_list(b.col.types[tid].variants[tag].fields)}"
+                m => "did you mean `{m}`?"
+            }
+            report(b, f.start, f.end, "{nm} has no field `{fname}`", help)
+            continue
+        }
+        if fi in done {
+            report(b, f.start, f.end, "field `{fname}` is listed twice", "remove one of them")
+            continue
+        }
+        sub_id = child(b, child(b, id, i), 0)
+        sub = if node(b, sub_id).kind == Missing then bind(b, fname, f.start, f.end, fields[fi].ty) else pattern(b, t, sub_id, fields[fi].ty)
+        if b.nodes[sub].kind == PtBind {
+            b.locals[b.nodes[sub].a].field = fname
+        }
+        out.push(field_val(b, fi, sub))
+        done.push(fi)
+    }
+    pat_node(b, PtVariant, tag, 0, 0, out)
+}
+
+# `Int(id)`, `Pair(_, Some(x))`: each entry matches the field in its place.
+fn positional_pattern(b: mut B, t: mut Types, id: int, nm: str, tag: int, fields: [Member]) -> int {
+    p = node(b, id)
+    for i in 0..p.count {
+        f = node(b, child(b, id, i))
+        if f.value != 0 {
+            report(b, f.start, f.end, "fields by name and by position can't be mixed", "name every field, or none: `{nm}(…)`")
+            declare_as_error(b, id)
+            return b.wild
+        }
+    }
+    if p.count != fields.count() {
+        has = if fields.count() == 1 then "1 field" else "{fields.count()} fields"
+        example = if fields.count() > 0 then ": `{nm}({fields[0].name}:)`" else ""
+        report(b, p.start, p.end, "`{nm}` has {has}, and a pattern by position lists each one", "write `_` for a field you ignore, or name the ones you want{example}")
+        declare_as_error(b, id)
+        return b.wild
+    }
+    mut out: [int] = []
+    for i in 0..p.count {
+        sub_id = child(b, child(b, id, i), 0)
+        sp = node(b, sub_id)
+        # A name that is another field's would read as that field.
+        if sp.kind == PBind {
+            n2 = text(b, sp.a, sp.b)
+            for j in 0..fields.count() {
+                if j != i and fields[j].name == n2 {
+                    report(b, sp.start, sp.end, "`{n2}` is `{nm}`'s {ordinal(j)} field, not its {ordinal(i)}", "name the fields you want: `{nm}({n2}:)`")
+                    break
+                }
+            }
+        }
+        out.push(field_val(b, i, pattern(b, t, sub_id, fields[i].ty)))
+    }
+    pat_node(b, PtVariant, tag, 0, 0, out)
+}
+
+fn ordinal(i: int) -> str {
+    words = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth"]
+    if i < words.count() then words[i] else "{i + 1}th"
+}
+
+# Where a pattern names a value: the node that does, or -1.
+fn binds_name(b: B, id: int) -> int {
+    p = node(b, id)
+    match p.kind {
+        PBind => id
+        POr | PTuple => {
+            for i in 0..p.count {
+                at = binds_name(b, child(b, id, i))
+                if at >= 0 {
+                    return at
+                }
+            }
+            -1
+        }
+        PVariant => {
+            for i in 0..p.count {
+                f = child(b, id, i)
+                sub = child(b, f, 0)
+                if node(b, sub).kind == Missing {
+                    return f
+                }
+                at = binds_name(b, sub)
+                if at >= 0 {
+                    return at
+                }
+            }
+            -1
+        }
+        _ => -1
+    }
+}
+
+# matching.rs's `declare_as_error`: after an error in a pattern, still
+# declare the names it binds, so their uses don't report "not defined".
+fn declare_as_error(b: mut B, id: int) {
+    mut names: [(str, int, int)] = []
+    bound_names(b, id, names)
+    for (nm, start, end) in names {
+        scope = b.scopes[b.scopes.count() - 1]
+        if not scope.any(l => b.locals[l].name == nm) {
+            l = declare(b, nm, start, end, t_error(), 3, false)
+            b.locals[l].used = true
+        }
+    }
+}
+
+fn bound_names(b: B, id: int, out: mut [(str, int, int)]) {
+    p = node(b, id)
+    match p.kind {
+        PBind => out.push((text(b, p.a, p.b), p.start, p.end))
+        POr | PTuple => {
+            for i in 0..p.count {
+                bound_names(b, child(b, id, i), out)
+            }
+        }
+        PVariant => {
+            for i in 0..p.count {
+                f = child(b, id, i)
+                sub = child(b, f, 0)
+                if node(b, sub).kind == Missing {
+                    fnode = node(b, f)
+                    out.push((text(b, fnode.start, fnode.end), fnode.start, fnode.end))
+                } else {
+                    bound_names(b, sub, out)
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+# ----------------------------------------------------------- usefulness
+
+# The head of a pattern: a variant's tag (0), a bool (1), an int (2), a
+# string (3), a range (4), `none` (5) or a present value (6).
+type Ctor(k: int, a: int, bb: int, c: int, s: str)
+
+fn ctor_of_pat(b: B, p: int) -> Ctor? {
+    n = b.nodes[p]
+    match n.kind {
+        PtVariant => Ctor(k: 0, a: n.a, bb: 0, c: 0, s: "")
+        PtBool => Ctor(k: 1, a: n.a, bb: 0, c: 0, s: "")
+        PtInt => Ctor(k: 2, a: n.a, bb: 0, c: 0, s: "")
+        PtStr => Ctor(k: 3, a: 0, bb: 0, c: 0, s: b.strs[n.a])
+        PtRange => Ctor(k: 4, a: n.a, bb: n.b, c: n.c, s: "")
+        PtNone => Ctor(k: 5, a: 0, bb: 0, c: 0, s: "")
+        PtSome => Ctor(k: 6, a: 0, bb: 0, c: 0, s: "")
+        _ => none
+    }
+}
+
+fn is_wild(b: B, p: int) -> bool = b.nodes[p].kind == PtWild or b.nodes[p].kind == PtBind
+
+# Does `p` match some value of type `ty` that no row matches?
+fn useful(b: mut B, t: mut Types, rows: [int], p: int, ty: int) -> bool {
+    mut table: [[int]] = []
+    for r in rows {
+        table.push([r])
+    }
+    useful_vec(b, t, table, [p], [ty])
+}
+
+fn useful_vec(b: mut B, t: mut Types, rows: [[int]], q: [int], tys: [int]) -> bool {
+    if q.count() == 0 {
+        return rows.count() == 0
+    }
+    head = q[0]
+    hn = b.nodes[head]
+    if hn.kind == PtOr {
+        for i in 0..hn.count {
+            mut q2 = [kid_of(b, hn, i)]
+            q2.append(q[1..])
+            if useful_vec(b, t, rows, q2, tys) {
+                return true
+            }
+        }
+        return false
+    }
+    if is_wild(b, head) {
+        seen = head_ctors(b, rows)
+        all = all_ctors(b, t, tys[0])
+        if all.count() > 0 and all.all(c => c in seen) {
+            for c in all {
+                rows2 = specialize(b, t, rows, c, tys[0])
+                q2 = spec_row(b, t, q, c, tys[0]).0
+                tys2 = spec_tys(b, t, tys, c)
+                if useful_vec(b, t, rows2, q2, tys2) {
+                    return true
+                }
+            }
+            return false
+        }
+        mut rest: [[int]] = []
+        for r in rows {
+            for e in expand_or(b, r) {
+                if is_wild(b, e[0]) {
+                    rest.push(e[1..])
+                }
+            }
+        }
+        return useful_vec(b, t, rest, q[1..], tys[1..])
+    }
+    c = ctor_of_pat(b, head) catch Ctor(k: -1, a: 0, bb: 0, c: 0, s: "")
+    rows2 = specialize(b, t, rows, c, tys[0])
+    q2 = spec_row(b, t, q, c, tys[0]).0
+    tys2 = spec_tys(b, t, tys, c)
+    useful_vec(b, t, rows2, q2, tys2)
+}
+
+fn kid_of(b: B, n: HN, i: int) -> int = b.hkids[n.first + i]
+
+# The rows that can match constructor `c`, with `c`'s fields as new
+# columns.
+fn specialize(b: mut B, t: mut Types, rows: [[int]], c: Ctor, ty: int) -> [[int]] {
+    mut out: [[int]] = []
+    for r in rows {
+        for e in expand_or(b, r) {
+            (row, ok) = spec_row(b, t, e, c, ty)
+            if ok {
+                out.push(row)
+            }
+        }
+    }
+    out
+}
+
+fn spec_row(b: mut B, t: mut Types, r: [int], c: Ctor, ty: int) -> ([int], bool) {
+    n = arity(b, t, c, ty)
+    head = b.nodes[r[0]]
+    mut out: [int] = []
+    if is_wild(b, r[0]) {
+        for _ in 0..n {
+            out.push(b.wild)
+        }
+    } else if head.kind == PtVariant and c.k == 0 and c.a == head.a {
+        for _ in 0..n {
+            out.push(b.wild)
+        }
+        for i in 0..head.count {
+            fv = b.nodes[kid_of(b, head, i)]
+            out[fv.a] = kid_of(b, fv, 0)
+        }
+    } else if head.kind == PtSome and c.k == 6 {
+        out.push(kid_of(b, head, 0))
+    } else {
+        same = match ctor_of_pat(b, r[0]) {
+            none => false
+            h => h == c
+        }
+        if not same {
+            return ([], false)
+        }
+    }
+    out.append(r[1..])
+    (out, true)
+}
+
+fn spec_tys(b: B, t: mut Types, tys: [int], c: Ctor) -> [int] {
+    ty = tys[0]
+    k = kind(t, ty)
+    mut out: [int] = []
+    if c.k == 0 and (k == KRecord or k == KSum) {
+        out = fields_of_tag(b, t, ty, c.a).map(f => f.ty)
+    } else if c.k == 0 and c.a == 0 and k == KTuple {
+        out = kids(t, ty)
+    } else if c.k == 6 and k == KOpt {
+        out = [kid(t, ty, 0)]
+    }
+    out.append(tys[1..])
+    out
+}
+
+fn arity(b: B, t: Types, c: Ctor, ty: int) -> int {
+    k = kind(t, ty)
+    if c.k == 0 and (k == KRecord or k == KSum) {
+        return b.col.types[t.nodes[ty].a].variants[c.a].fields.count()
+    }
+    if c.k == 0 and c.a == 0 and k == KTuple {
+        return t.nodes[ty].count
+    }
+    if c.k == 6 then 1 else 0
+}
+
+# Every constructor of a type with finitely many; empty for ints and
+# strings.
+fn all_ctors(b: B, t: Types, ty: int) -> [Ctor] {
+    k = kind(t, ty)
+    if k == KBool {
+        return [Ctor(k: 1, a: 0, bb: 0, c: 0, s: ""), Ctor(k: 1, a: 1, bb: 0, c: 0, s: "")]
+    }
+    if k == KRecord or k == KSum {
+        mut out: [Ctor] = []
+        for i in 0..b.col.types[t.nodes[ty].a].variants.count() {
+            out.push(Ctor(k: 0, a: i, bb: 0, c: 0, s: ""))
+        }
+        return out
+    }
+    if k == KOpt {
+        return [Ctor(k: 5, a: 0, bb: 0, c: 0, s: ""), Ctor(k: 6, a: 0, bb: 0, c: 0, s: "")]
+    }
+    if k == KTuple {
+        return [Ctor(k: 0, a: 0, bb: 0, c: 0, s: "")]
+    }
+    []
+}
+
+# A row whose head is `a | b` becomes one row per alternative.
+fn expand_or(b: B, r: [int]) -> [[int]] {
+    head = b.nodes[r[0]]
+    if head.kind != PtOr {
+        return [r]
+    }
+    mut out: [[int]] = []
+    for i in 0..head.count {
+        mut row = [kid_of(b, head, i)]
+        row.append(r[1..])
+        out.append(expand_or(b, row))
+    }
+    out
+}
+
+fn head_ctors(b: B, rows: [[int]]) -> [Ctor] {
+    mut out: [Ctor] = []
+    for r in rows {
+        for e in expand_or(b, r) {
+            if let c = ctor_of_pat(b, e[0]) {
+                out.push(c)
+            }
+        }
+    }
+    out
+}
+
+# The error for a `match` that misses values, naming what to add.
+fn missing(b: mut B, t: mut Types, rows: [int], ty: int) -> (str, str) {
+    all = all_ctors(b, t, ty)
+    if all.count() == 0 {
+        return ("this `match` doesn't handle every {name(t, ty)}", "add `_ => …` as the last arm for the rest")
+    }
+    mut table: [[int]] = []
+    for r in rows {
+        table.push([r])
+    }
+    seen = head_ctors(b, table)
+    mut absent: [str] = []
+    mut partial: [str] = []
+    for c in all {
+        probe = match c.k {
+            0 => pat_node(b, PtVariant, c.a, 0, 0, [])
+            1 => pat_node(b, PtBool, c.a, 0, 0, [])
+            5 => pat_node(b, PtNone, 0, 0, 0, [])
+            6 => {
+                w = b.wild
+                pat_node(b, PtSome, 0, 0, 0, [w])
+            }
+            _ => b.wild
+        }
+        if useful(b, t, rows, probe, ty) {
+            text_of = ctor_text(b, t, c, ty)
+            if c in seen {
+                partial.push(text_of)
+            } else {
+                absent.push(text_of)
+            }
+        }
+    }
+    if absent.count() > 0 {
+        arms = absent.map(a => "`{a} => …`").join(", ")
+        return ("this `match` doesn't handle {absent.map(x => "`{x}`").join(", ")}", "add {arms}, or `_ => …` for the rest")
+    }
+    ("this `match` doesn't handle every {partial.map(x => "`{x}`").join(", ")}", "add an arm for the remaining cases, or `_ => …`")
+}
+
+# How a constructor is written, with its fields as a hint: `Rect(w, h)`.
+fn ctor_text(b: B, t: Types, c: Ctor, ty: int) -> str {
+    k = kind(t, ty)
+    if c.k == 0 and (k == KRecord or k == KSum) {
+        v = b.col.types[t.nodes[ty].a].variants[c.a]
+        return if v.fields.count() == 0 then v.name else "{v.name}({v.fields.map(f => f.name).join(", ")})"
+    }
+    if c.k == 0 and c.a == 0 and k == KTuple {
+        mut blanks: [str] = []
+        for _ in 0..t.nodes[ty].count {
+            blanks.push("_")
+        }
+        return "({blanks.join(", ")})"
+    }
+    match c.k {
+        1 => if c.a == 1 then "true" else "false"
+        5 => "none"
+        6 => "value"
+        _ => "_"
+    }
+}
+
 # ---------------------------------------------------------- construction
 # record.rs, for types without type parameters: those of generic types
 # are SH4c's, and a single file has no sealed or opaque types.
@@ -1995,8 +2805,9 @@ fn function_body(b: mut B, t: mut Types, index: int) -> HFn {
 export fn check_bodies(src: str, p: Parser, c: C, col: Collected, t: mut Types, skipped: [str]) -> (Bodies, [Diag]) {
     mut b = B(
         c: c, col: col, src: src, p: p, lines: line_starts(src), nodes: [], hkids: [], strs: [], locals: [], scopes: [], loops: 0,
-        index: 0, ret: 0
+        index: 0, ret: 0, stmt_start: -1, stmt_end: -1, wild: 0
     )
+    b.wild = leaf(b, PtWild, 0, 0)
     mut fns: [HFn] = []
     for i in 0..col.fns.count() {
         if skipped[i] != "" or not checked(b.c, i, col.fns[i].name) {

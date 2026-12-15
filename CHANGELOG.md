@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added (ADR 0097)
+
+- Self-hosting SH4b, fourth step: `compiler/check/bodies.fc` checks
+  `match` and every pattern form (names, integers, ranges, bytes, bools,
+  strings, `none`, variants and records by name, shorthand and position,
+  nested, `|`, tuples), guards, arm types, valued and statement
+  matches, and reports unreachable arms and the values a `match`
+  misses, each refusal and help as the Rust checker gives it. The SH4
+  skip rule walks a `match` instead of skipping it, on both sides.
+
 ### Changed
 
 - `fastc agent topic start`'s task table gains rows for querying

@@ -160,6 +160,30 @@ fn block_binders(src: str, p: Parser, id: int, out: mut [str]) {
     }
 }
 
+# Every name a pattern binds.
+fn pattern_binders(src: str, p: Parser, id: int, out: mut [str]) {
+    n = p.nodes[id]
+    match n.kind {
+        PBind => out.push(src[n.a..n.b])
+        POr | PTuple => {
+            for i in 0..n.count {
+                pattern_binders(src, p, kid_id(p, n, i), out)
+            }
+        }
+        PVariant => {
+            for i in 0..n.count {
+                f = kid(p, n, i)
+                if kid(p, f, 0).kind == Missing {
+                    out.push(src[f.start..f.end])
+                } else {
+                    pattern_binders(src, p, kid_id(p, f, 0), out)
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 fn block(w: mut W, id: int) {
     b = w.p.nodes[id]
     for i in 0..b.count {
@@ -340,7 +364,30 @@ fn expr(w: mut W, id: int) {
                 expr(w, p.kids[kid(p, n, i).first])
             }
         }
-        Match => add(w, "match")
+        Match => {
+            expr(w, kid_id(p, n, 0))
+            src = w.src
+            for i in 1..n.count {
+                arm = kid(p, n, i)
+                # The arm's pattern names and its block's are bound in it.
+                outer = w.bound
+                mut more = w.bound
+                pattern_binders(src, p, kid_id(p, arm, 0), more)
+                if kid(p, arm, 2).kind == Block {
+                    block_binders(src, p, kid_id(p, arm, 2), more)
+                }
+                w.bound = more
+                if kid(p, arm, 1).kind != Missing {
+                    expr(w, kid_id(p, arm, 1))
+                }
+                if kid(p, arm, 2).kind == Block {
+                    block(w, kid_id(p, arm, 2))
+                } else {
+                    expr(w, kid_id(p, arm, 2))
+                }
+                w.bound = outer
+            }
+        }
         Try => add(w, "try")
         Catch => add(w, "catch")
         SqlBlock => add(w, "sql")

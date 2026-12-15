@@ -93,11 +93,68 @@ fn expr(h: Bodies, t: Types, id: int) -> str {
             "variant {n.a} {parts.join(" ")}"
         }
         XCall => "call {n.a} {list(h, t, n)}"
+        XMatch => {
+            mut arms: [str] = []
+            for i in 1..n.count {
+                arms.push(arm(h, t, kid(h, n, i)))
+            }
+            "match {expr(h, t, kid(h, n, 0))} {arms.join(" ")}"
+        }
         # Later sub-slices' forms, as selfhost.rs prints them.
         XInline => "later Inline"
         _ => "?"
     }
     "({inner} : {dump(t, n.ty)})"
+}
+
+# An arm as `[PAT{ if GUARD} -> BODY]`, as selfhost.rs's `arm`.
+fn arm(h: Bodies, t: Types, id: int) -> str {
+    n = h.nodes[id]
+    guard = if n.a == 1 then " if {expr(h, t, kid(h, n, 1))}" else ""
+    at = 1 + n.a
+    body = match n.b {
+        0 => expr(h, t, kid(h, n, at))
+        1 => "{{{inline_block(h, t, kid(h, n, at))}}}"
+        _ => "{{{inline_block(h, t, kid(h, n, at))} => {expr(h, t, kid(h, n, at + 1))}}}"
+    }
+    "[{pat(h, kid(h, n, 0))}{guard} -> {body}]"
+}
+
+# A block inside an expression, on one line.
+fn inline_block(h: Bodies, t: Types, id: int) -> str {
+    mut lines: [str] = []
+    block(h, t, id, 0, lines)
+    lines.join("\n").trim_end().replace("\n", "; ")
+}
+
+fn pat(h: Bodies, id: int) -> str {
+    n = h.nodes[id]
+    match n.kind {
+        PtWild => "_"
+        PtBind => "bind {n.a}"
+        PtInt => "{n.a}"
+        PtRange => "{n.a}{if n.c == 1 then "..=" else ".."}{n.b}"
+        PtBool => "{n.a == 1}"
+        PtStr => "\"{esc_str(h.strs[n.a])}\""
+        PtVariant => {
+            mut parts: [str] = []
+            for i in 0..n.count {
+                fv = h.nodes[kid(h, n, i)]
+                parts.push("{fv.a}={pat(h, kid(h, fv, 0))}")
+            }
+            "variant {n.a}({parts.join(" ")})"
+        }
+        PtOr => {
+            mut parts: [str] = []
+            for i in 0..n.count {
+                parts.push(pat(h, kid(h, n, i)))
+            }
+            "or({parts.join(" ")})"
+        }
+        PtNone => "none"
+        PtSome => "some {pat(h, kid(h, n, 0))}"
+        _ => "?"
+    }
 }
 
 fn piece(h: Bodies, t: Types, id: int) -> str {
