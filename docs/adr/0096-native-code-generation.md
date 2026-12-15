@@ -8,7 +8,10 @@
   backend stays the only backend. NB0 slice 2 (read-only `[int]`
   parameters and a bounds proof, section 7) implemented the same way.
   NB-A implemented as `--fast` in
-  [ADR 0103](0103-fast-builds.md) (experimental, `-O0`); NB-B to NB-D not
+  [ADR 0103](0103-fast-builds.md) (experimental, `-O0`). NB-B
+  implemented in [ADR 0104](0104-parallel-release-builds.md) as GCC's
+  parallel link-time optimization for large release builds, after
+  splitting the C into units measured slower to run. NB-C and NB-D not
   started.
   Numbered 0096 because 0094 (std.fs paths) and 0095 (measured
   meta-optimization) were taken on another branch first.
@@ -320,7 +323,8 @@ NB0's.
 
 - No user-visible change from this ADR. NB-A and NB-B each need an
   accepted ADR or change of their own before anything ships; NB-A's is
-  [ADR 0103](0103-fast-builds.md).
+  [ADR 0103](0103-fast-builds.md), NB-B's
+  [ADR 0104](0104-parallel-release-builds.md).
 - The proposal's development and release split is adopted as a
   direction, but development builds come from the C backend first.
 - ADR 0071 is unchanged: replacing Rust and replacing GCC remain
@@ -337,8 +341,11 @@ NB0's.
 
 ## Open questions
 
-- Whether NB-B's parallel units make the release build fast enough that
-  NB1–NB9 are only worth doing for development builds.
+- Whether NB-B makes the release build fast enough that NB1–NB9 are
+  only worth doing for development builds. Measured so far
+  ([ADR 0104](0104-parallel-release-builds.md)): 2.3–2.5× faster from
+  1.8 MB of function C on four cores, run time unchanged; programs under
+  0.5 MB are not helped.
 - ~~Whether NB-A should be `-O0` or `-O1`~~: settled by
   [ADR 0103](0103-fast-builds.md), `-O0` after measuring `-O1` and `-Og`.
 - How a fact's rule should be written down for facts the checker proves

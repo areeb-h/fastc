@@ -321,6 +321,11 @@ the release runtime, the same behaviour; the parser's build drops from about
 `[int]` parameters and a bounds proof (`InBounds`, re-proved by the verifier,
 whose loop reads then skip `fc_idx`); it reaches 12 of the repository's 134
 single-file functions, up from 9, because most array code builds arrays.
+NB-B ([ADR 0104](adr/0104-parallel-release-builds.md)) measured splitting a
+program's C into parallel units (3.2 s at four units, but its programs ran
+5–8% slower) against GCC's own parallel link-time optimization (2.65 s, no
+run-time cost), and kept the second for release builds with at least 1 MiB of
+function C: the self-hosted parser builds in 3.5 s instead of 8.2 s.
 
 ## Where we were (2026-12-09)
 

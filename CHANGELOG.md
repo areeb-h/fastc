@@ -4,6 +4,16 @@
 
 ### Changed
 
+- Large release builds use every core (ADR 0104, NB-B of ADR 0096): when a
+  program's own functions come to at least 1 MiB of C and the compiler is
+  GCC, `fastc build` and `fastc run` optimize at link time with
+  `-flto=auto`, which GCC spreads over the cores. The self-hosted parser
+  builds in 3.5 s instead of 8.2 s on four cores and runs as fast as
+  before; smaller programs, `--fast` and `--debug` are built as before.
+  If the link-time build fails, the plain build runs and its result is
+  reported. Splitting the C into parallel units was measured first and
+  not kept: its programs ran 5–8% slower.
+
 - `fastc agent topic start`'s task table gains rows for querying
   PostgreSQL (std.postgres, with what it refuses) and for `run --fast`.
 
