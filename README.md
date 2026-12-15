@@ -7,7 +7,7 @@
 An expressive, native-compiled programming language with checked types,
 automatic ownership and tooling designed for humans and AI agents.
 
-[Website](https://fastc-native-lab.vercel.app) · [For AI agents](llms.txt) · [Language guide](docs/agent-quickstart.md) · [Specification](docs/language-spec.md) · [Releases](https://github.com/areeb-h/fastc/releases)
+[Website](https://fastc-native-lab.vercel.app) · [For AI agents](llms.txt) · [Language guide](docs/agent-quickstart.md) · [Specification](docs/language-spec.md) · [Releases](https://github.com/areeb-h/fastc/releases) · [Security](SECURITY.md)
 
 [![Distribution](https://github.com/areeb-h/fastc/actions/workflows/distribution.yml/badge.svg?branch=main)](https://github.com/areeb-h/fastc/actions/workflows/distribution.yml)
 ![Status: experimental](https://img.shields.io/badge/status-experimental-orange)
