@@ -1,5 +1,8 @@
-# std.process (ADR 0074): the program's arguments. Experimental until the
+# std.process (ADR 0074): the program's arguments, and its options read
+# into a record (ADR 0099). Experimental until the
 # first release (ADR 0043).
+
+import std.json.{decode_form, JsonError}
 
 extern "stddef.h" {
     fn fastc_process_count() -> c_int
@@ -23,3 +26,107 @@ export fn args() -> [str] fails ArgError {
     }
     out
 }
+
+# An option the command line can't give (ADR 0099): `option` is the option
+# as written (`--port`), or "" for a positional argument or the command
+# line as a whole.
+export type OptionError(option: str, message: str)
+
+# The program's options, read into record `T` (ADR 0099): `--name value`
+# or `--name=value`, a `bool` field a flag (`--verbose`, or
+# `--verbose=false`), an array field given once per item, and `--` ending
+# the options. Positional arguments go to a field `args: [str]`. A field
+# `max_workers` is `--max-workers`; fields not given take their defaults.
+# Values are converted as `decode_form` converts a form's.
+export fn options[T: Decode]() -> T fails OptionError {
+    argv = args() catch e => match e {
+        NotUtf8(index:) => fail OptionError(option: "", message: "argument {index + 1} isn't UTF-8")
+    }
+    options_from(argv)?
+}
+
+# `options` reading `argv` instead of the program's arguments, as a test
+# passes them.
+export fn options_from[T: Decode](argv: [str]) -> T fails OptionError {
+    if argv.count() > argument_limit() {
+        fail OptionError(option: "", message: "at most {argument_limit()} arguments are read")
+    }
+    hint: T? = none
+    fields = option_fields(hint)
+    if fields.any(f => f.1 < 0) {
+        fail OptionError(option: "", message: "options are read into a record type")
+    }
+    has_args = fields.any(f => f.0 == "args" and listed(f.1))
+    mut pairs: [(str, str)] = []
+    mut i = 0
+    mut rest = false
+    while i < argv.count() {
+        a = argv[i]
+        i += 1
+        if rest or not a.starts_with("-") or a == "-" or negative(a) {
+            if not has_args {
+                fail OptionError(option: "", message: "unexpected argument `{a}`")
+            }
+            pairs.push(("args", a))
+            continue
+        }
+        if a == "--" {
+            rest = true
+            continue
+        }
+        if not a.starts_with("--") {
+            fail OptionError(option: "", message: "short options aren't supported: write the long form, like `--name`")
+        }
+        mut written = a
+        mut given: str? = none
+        if let pair = a.split_once("=") {
+            written = pair.0
+            given = pair.1
+        }
+        field = fields.find(f => f.0 != "args" and option_name(f.0) == written) catch fail OptionError(option: written, message: "unknown option `{written}`")
+        mut value = ""
+        if flag(field.1) {
+            value = given catch "true"
+        } else if let v = given {
+            value = v
+        } else {
+            if i >= argv.count() {
+                fail OptionError(option: written, message: "`{written}` needs a value")
+            }
+            value = argv[i]
+            i += 1
+        }
+        if not listed(field.1) and pairs.any(p => p.0 == field.0) {
+            fail OptionError(option: written, message: "`{written}` is given more than once")
+        }
+        pairs.push((field.0, value))
+    }
+    decode_form(pairs) catch e => fail refused(e)
+}
+
+# The option a key is written as: `max_workers` is `--max-workers`.
+fn option_name(key: str) -> str = "--{key.replace("_", "-")}"
+
+# `-5` and `-0.5` read as negative numbers: values, not options.
+fn negative(a: str) -> bool = a.byte_count() > 1 and a.byte_at(1) >= '0' and a.byte_at(1) <= '9'
+
+# At most this many arguments, as `decode_form` reads at most 1,000 fields.
+fn argument_limit() -> int = 1000
+
+# A decoding error as an option error, the key written as its option.
+fn refused(e: JsonError) -> OptionError {
+    if e.field == "" or e.field == "args" {
+        return OptionError(option: "", message: e.message)
+    }
+    name = option_name(e.field)
+    OptionError(option: name, message: e.message.replace("`{e.field}`", "`{name}`"))
+}
+
+# What kind of option a key is, as `option_fields` gives it: 1 a flag,
+# 2 an array, 0 any other.
+fn flag(kind: int) -> bool = kind == 1
+fn listed(kind: int) -> bool = kind == 2
+
+# Each key of record `T` and its kind of option; written by the compiler
+# (ADR 0099).
+fn option_fields[T: Decode](_hint: T?) -> [(str, int)] = builtin

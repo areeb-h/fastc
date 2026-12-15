@@ -50,6 +50,17 @@
   other versions; `time_v7(ms)?`, `time_v1(t)?` and `time_v6(t)?` make
   one for a given instant, for backfills and tests.
 
+### Added (ADR 0099)
+
+- `std.process.options()` and `options_from(argv)` (experimental) read
+  command-line options into a record: `--port 9000` or `--port=9000`,
+  `bool` fields as flags, array fields repeatable, other arguments into
+  a field `args: [str]`, `--` ending the options, defaults and `check`s
+  as in `decode_form`. Unknown, repeated or valueless options, short
+  options and stray arguments fail with `OptionError(option, message)`.
+  A record holding a `Secret` is refused at compile time. The
+  `cli_options` recipe uses it.
+
 ### Added (ADR 0100 U1: std.uuid, experimental)
 
 - `std.uuid`: `Uuid`, 16 bytes held by value (no allocation), `==` and

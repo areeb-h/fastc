@@ -9,7 +9,7 @@ use super::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Known {
     UuidJson, UuidJsonValue, UuidJsonRefusal, UuidParamBytes, UuidParamText, UuidFromRow, RowUuid,
-    Encode, EncodeFor, EncodeOnly, EncodeOnlyFor, JsonText, JsonKeys, JsonKeysFor, RefusedKeys,
+    Encode, EncodeFor, EncodeOnly, EncodeOnlyFor, JsonText, JsonKeys, JsonKeysFor, RefusedKeys, OptionFields,
     FromNode, Decode, DecodeFor, FloatJson, Quote, BytesJson, ItemsJson, Wanted, ShownKeys, NodeInt,
     NodeFloat, NodeBool, NodeStr, NodeBytes, NodeArray, NodeOptional, NodeMap, NodeItems,
     NodeChecked, NodeTag, NodeVariant, NodeKnownFields, NodeFields, NodeFieldOrNull, NodeField,
@@ -52,7 +52,7 @@ struct Entry(Known, &'static str, &'static str, usize, Implementation);
 
 use Implementation::{Compiler, Std};
 
-const FUNCTIONS: [Entry; 200] = [
+const FUNCTIONS: [Entry; 201] = [
     Entry(Known::Encode, "json", "encode", 1, Compiler),
     Entry(Known::EncodeFor, "json", "encode_for", 2, Compiler),
     Entry(Known::EncodeOnly, "json", "encode_only", 2, Compiler),
@@ -61,6 +61,7 @@ const FUNCTIONS: [Entry; 200] = [
     Entry(Known::JsonKeys, "json", "json_keys", 1, Compiler),
     Entry(Known::JsonKeysFor, "json", "json_keys_for", 2, Compiler),
     Entry(Known::RefusedKeys, "json", "refused_keys", 2, Compiler),
+    Entry(Known::OptionFields, "process", "option_fields", 1, Compiler),
     Entry(Known::FromNode, "json", "from_node", 1, Compiler),
     Entry(Known::ReadValue, "json", "read_value", 3, Compiler),
     Entry(Known::ReadInt, "json", "read_int", 3, Std),

@@ -1,0 +1,11 @@
+# A secret doesn't belong on a command line, where other users can see a
+# program's arguments: options can't be read into a record holding one.
+import std.process.{options_from}
+import std.secret.{Secret}
+
+type Login(user: str, token: Secret[str])
+
+fn main() {
+    l: Login = options_from(["--user", "ann"]) catch Login(user: "", token: Secret(value: ""))
+    print(l.user)
+}

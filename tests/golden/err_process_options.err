@@ -1,0 +1,2 @@
+error: `options_from` needs `T` to be Decode, and Login isn't
+help: Login holds Secret, and Secret is declared `without(Decode)`: use its module's functions, like `.reveal()`

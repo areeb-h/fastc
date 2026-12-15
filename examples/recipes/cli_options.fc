@@ -1,38 +1,19 @@
-# Command-line options parsed into a record whose fields have defaults,
-# with a usage message on stderr. `parse` is tested without running the
-# program; `fastc run cli_options.fc --port 9000` (or a build) runs it.
-import std.process.{args, ArgError}
+# Command-line options read into a record whose fields have defaults
+# (ADR 0099), with a usage message on stderr. Tests pass argument lists
+# to `options_from`; `fastc run cli_options.fc --port 9000` (or a build)
+# reads the program's own. `--port 9000` and `--port=9000` both work,
+# `--verbose` is a flag, and anything else is refused, naming the option.
+import std.process.{options, options_from, OptionError}
 
-type Options(port: int = 8080, db: str = "library.db", workers: int = 0)
-type Usage(message: str)
+type Options(port: int = 8080, db: str = "library.db", workers: int = 0, verbose: bool = false)
 
-fn parse(argv: [str]) -> Options fails Usage {
-    mut o = Options()
-    mut i = 0
-    while i < argv.count() {
-        flag = argv[i]
-        if i + 1 >= argv.count() {
-            fail Usage("{flag} needs a value")
-        }
-        value = argv[i + 1]
-        match flag {
-            "--port" => { o = o with (port: value.to_int() catch fail Usage("--port takes a number, not {value}")) }
-            "--db" => { o = o with (db: value) }
-            "--workers" => { o = o with (workers: value.to_int() catch fail Usage("--workers takes a number")) }
-            _ => fail Usage("unknown option {flag}")
-        }
-        i = i + 2
-    }
-    o
-}
-
-fn usage(e: Usage) -> Options {
-    eprint("usage: app [--port N] [--db PATH] [--workers N]: {e.message}")
+fn usage(e: OptionError) -> Options {
+    eprint("usage: app [--port N] [--db PATH] [--workers N] [--verbose]: {e.message}")
     Options(port: -1)
 }
 
-fn main() fails ArgError {
-    o = parse(args()?) catch e => usage(e)
+fn main() {
+    o: Options = options() catch e => usage(e)
     if o.port < 0 {
         return
     }
@@ -40,14 +21,18 @@ fn main() fails ArgError {
 }
 
 test "defaults" {
-    assert parse([])? == Options()
+    o: Options = options_from([])?
+    assert o == Options()
 }
 
 test "overrides" {
-    assert parse(["--port", "9000", "--db", "t.db"])? == Options(port: 9000, db: "t.db")
+    o: Options = options_from(["--port", "9000", "--db=t.db", "--verbose"])?
+    assert o == Options(port: 9000, db: "t.db", verbose: true)
 }
 
-test "bad number" {
-    bad = parse(["--port", "x"]) catch Options(port: -1)
-    assert bad.port == -1
+test "refusals name the option" {
+    bad: Options = options_from(["--port", "x"]) catch e => Options(db: e.option)
+    assert bad.db == "--port"
+    unknown: Options = options_from(["--prot", "1"]) catch e => Options(db: e.message)
+    assert unknown.db == "unknown option `--prot`"
 }
