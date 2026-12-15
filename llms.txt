@@ -44,7 +44,7 @@ You probably have little or no training data about Fastc. Do not assume Rust, Go
 
 - `fastc --help` lists the real commands and their arguments.
 - `fastc capabilities --json` lists commands with a `supported` or `experimental` status.
-- `fastc docs RECEIVER --json [--signatures]` lists methods. Receivers: `str`, `int`, `float`, `byte`, `array`, `[int]`, `[float]`, `[str]`, `[byte]`, `map`; modules: `std.action`, `std.auth`, `std.crypto`, `std.fs`, `std.html`, `std.http`, `std.io`, `std.json`, `std.log`, `std.memory`, `std.net`, `std.postgres`, `std.process`, `std.secret`, `std.sql`, `std.sqlite`. An unknown receiver answers with this list.
+- `fastc docs RECEIVER --json [--signatures]` lists methods. Receivers: `str`, `int`, `float`, `byte`, `array`, `[int]`, `[float]`, `[str]`, `[byte]`, `map`; modules: `std.action`, `std.auth`, `std.crypto`, `std.fs`, `std.html`, `std.http`, `std.io`, `std.json`, `std.log`, `std.memory`, `std.net`, `std.postgres`, `std.process`, `std.secret`, `std.sql`, `std.sqlite`, `std.uuid`. An unknown receiver answers with this list.
 - `fastc examples` lists built-in example programs; `fastc examples NAME` prints one.
 - `fastc symbols app.fc --json [--locals]` shows checked declarations and inferred local types.
 - `fastc explain resources app.fc --facts` shows ownership observations (experimental).

@@ -1,0 +1,226 @@
+# std.uuid (ADR 0100): RFC 9562 UUIDs held by value as 16 bytes,
+# compared and hashed by their bits, ordered as unsigned bytes, printed,
+# logged and sent as JSON in canonical text. Experimental.
+#
+# Slice U1: `nil`, `max`, `v4`, `v7`, reading and writing text and
+# bytes, and the accessors. v1, v3, v5, v6, v8, the namespaces and
+# `time_ms` are slice U2.
+
+extern "stdint.h" {
+    fn fastc_uuid_random() -> u64
+    fn fastc_uuid_v7_high() -> u64
+}
+
+# A UUID: 16 bytes in RFC 9562's order, held by value. It prints, logs and
+# converts to JSON as `8-4-4-4-12` lowercase hexadecimal, `==` compares its
+# bits and `<` its bytes, so v7 values sort by the time they were made. Its
+# bytes are read with `.bytes()`, and `from_bytes` makes one from them.
+# (Inside this module: the first eight bytes are `hi` and the last eight
+# `lo`, each a big-endian number.)
+export builtin type Uuid(hi: u64, lo: u64) sealed opaque
+
+# Text or bytes that aren't a UUID. `at` is a byte offset into the text.
+export type UuidError = Length(found: int) | Character(at: int) | Form(message: str)
+
+# The layout of a UUID's bits, from its variant field (RFC 9562 section
+# 4.1). Every UUID this module makes is `Rfc9562`.
+export type Variant = Ncs | Rfc9562 | Microsoft | Future
+
+# The nil UUID, all 128 bits zero.
+export fn nil() -> Uuid = Uuid(hi: 0, lo: 0)
+
+# The max UUID, all 128 bits one.
+export fn max() -> Uuid = Uuid(hi: 0xffffffffffffffff, lo: 0xffffffffffffffff)
+
+# A version 4 UUID: 122 bits from the operating system's cryptographic
+# random source.
+export fn v4() -> Uuid {
+    hi = fastc_uuid_random() & 0xffffffffffff0fff | 0x4000
+    Uuid(hi: hi, lo: rfc_variant(fastc_uuid_random()))
+}
+
+# A version 7 UUID: the Unix time in milliseconds, then a counter and
+# random bits. Each `v7()` a process makes is greater than the one before,
+# also within one millisecond and when the clock is set back, so they make
+# database keys that insert in order. The usual choice for new keys.
+export fn v7() -> Uuid = Uuid(hi: fastc_uuid_v7_high(), lo: rfc_variant(fastc_uuid_random()))
+
+fn rfc_variant(bits: u64) -> u64 = bits & 0x3fffffffffffffff | 0x8000000000000000
+
+# A UUID from its canonical text: 36 characters, hexadecimal digits in
+# either case with hyphens after the 8th, 12th, 16th and 20th. Braces,
+# `urn:uuid:` and text without hyphens are refused, each saying how to
+# read it.
+export fn parse(text: str) -> Uuid fails UuidError {
+    size = text.byte_count()
+    if size == 36 {
+        return canonical(text, 0)?
+    }
+    if size == 38 and text.starts_with("{{") and text.ends_with("}}") {
+        fail Form(message: "this UUID is in braces, which `parse` doesn't read: take them off with `text[1..37]`")
+    }
+    if text.lower().starts_with("urn:uuid:") {
+        fail Form(message: "this is a UUID's URN, which `parse` doesn't read: read it with `parse_urn`")
+    }
+    if size == 32 and all_hex(text) {
+        fail Form(message: "this UUID has no hyphens, which `parse` doesn't read: read it with `parse_hex`")
+    }
+    fail Length(found: size)
+}
+
+# A UUID from its URN, `urn:uuid:` and canonical text (RFC 9562 section 4).
+export fn parse_urn(text: str) -> Uuid fails UuidError {
+    if text.byte_count() != 45 {
+        fail Length(found: text.byte_count())
+    }
+    if text[0..9].lower() != "urn:uuid:" {
+        fail Form(message: "a UUID's URN starts with `urn:uuid:`")
+    }
+    canonical(text, 9)?
+}
+
+# A UUID from 32 hexadecimal digits, in either case, without hyphens.
+export fn parse_hex(text: str) -> Uuid fails UuidError {
+    if text.byte_count() != 32 {
+        fail Length(found: text.byte_count())
+    }
+    mut hi: u64 = 0
+    mut lo: u64 = 0
+    for i in 0..32 {
+        d = digit(text.byte_at(i))
+        if d < 0 {
+            fail Character(at: i)
+        }
+        if i < 16 {
+            hi = hi << 4 | d.to(u64)
+        } else {
+            lo = lo << 4 | d.to(u64)
+        }
+    }
+    Uuid(hi: hi, lo: lo)
+}
+
+# The canonical text at `start`, which the caller has checked is 36 bytes.
+fn canonical(text: str, start: int) -> Uuid fails UuidError {
+    mut hi: u64 = 0
+    mut lo: u64 = 0
+    mut n = 0
+    for i in start..start + 36 {
+        c = text.byte_at(i)
+        k = i - start
+        if k == 8 or k == 13 or k == 18 or k == 23 {
+            if c != '-' {
+                fail Character(at: i)
+            }
+            continue
+        }
+        d = digit(c)
+        if d < 0 {
+            fail Character(at: i)
+        }
+        if n < 16 {
+            hi = hi << 4 | d.to(u64)
+        } else {
+            lo = lo << 4 | d.to(u64)
+        }
+        n += 1
+    }
+    Uuid(hi: hi, lo: lo)
+}
+
+fn digit(c: byte) -> int {
+    if c >= '0' and c <= '9' {
+        return (c - '0').to(int)
+    }
+    if c >= 'a' and c <= 'f' {
+        return (c - 'a').to(int) + 10
+    }
+    if c >= 'A' and c <= 'F' {
+        return (c - 'A').to(int) + 10
+    }
+    -1
+}
+
+fn all_hex(text: str) -> bool {
+    for i in 0..text.byte_count() {
+        if digit(text.byte_at(i)) < 0 {
+            return false
+        }
+    }
+    true
+}
+
+# A UUID from its 16 bytes, in RFC 9562's order.
+export fn from_bytes(b: [byte]) -> Uuid fails UuidError {
+    if b.count() != 16 {
+        fail Length(found: b.count())
+    }
+    mut hi: u64 = 0
+    mut lo: u64 = 0
+    for i in 0..8 {
+        hi = hi << 8 | b[i].to(u64)
+        lo = lo << 8 | b[i + 8].to(u64)
+    }
+    Uuid(hi: hi, lo: lo)
+}
+
+# The 16 bytes, in RFC 9562's order.
+export fn bytes(u: Uuid) -> [byte] {
+    mut out: [byte] = []
+    for i in 0..16 {
+        half = if i < 8 then u.hi else u.lo
+        out.push((half >> (56 - 8 * (i % 8)) & 0xff).to(byte))
+    }
+    out
+}
+
+# The version field, 0 to 15, as its bits say: 4 for `v4()`, 7 for `v7()`.
+export fn version(u: Uuid) -> int = (u.hi >> 12 & 0xf).to(int)
+
+# The variant field (RFC 9562 section 4.1).
+export fn variant(u: Uuid) -> Variant {
+    top = (u.lo >> 61).to(int)
+    if top < 4 {
+        return Ncs
+    }
+    if top < 6 {
+        return Rfc9562
+    }
+    if top == 6 then Microsoft else Future
+}
+
+export fn is_nil(u: Uuid) -> bool = u.hi == 0 and u.lo == 0
+
+export fn is_max(u: Uuid) -> bool = u == max()
+
+# The canonical text, `8-4-4-4-12` lowercase hexadecimal: what `print`
+# and interpolation write.
+export fn to_str(u: Uuid) -> str = "{u}"
+
+# The URN, `urn:uuid:` and the canonical text.
+export fn urn(u: Uuid) -> str = "urn:uuid:{u}"
+
+# 32 lowercase hexadecimal digits, without hyphens.
+export fn hex(u: Uuid) -> str = "{u}".replace("-", "")
+
+# What went wrong, in a sentence.
+export fn message(e: UuidError) -> str = match e {
+    Length(found) => "a UUID is 36 characters, `8-4-4-4-12` hexadecimal digits, not {found}"
+    Character(at) => "the character at byte {at} isn't where a UUID has it: hexadecimal digits with hyphens after the 8th, 12th, 16th and 20th"
+    Form(message) => message
+}
+
+# std.json's text for a `Uuid`, written by the compiler's conversions: a
+# string of the canonical text, which needs no escaping.
+builtin fn json_quoted(u: Uuid) -> str = "\"{u}\""
+
+# std.json's reading of a string as a `Uuid`: canonical text only, in
+# either case. `json_refusal` says why a string isn't one.
+builtin fn json_value(text: str) -> Uuid = parse(text) catch nil()
+
+builtin fn json_refusal(text: str) -> str? {
+    parse(text) catch _ {
+        return "expected a UUID, `8-4-4-4-12` hexadecimal digits"
+    }
+    none
+}

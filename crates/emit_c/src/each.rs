@@ -377,6 +377,7 @@ impl Gen<'_> {
             Ty::Float => format!("fc_fcmp({x}, {y}, f, l)"),
             Ty::Str => format!("fc_str_cmp({x}, {y})"),
             Ty::Tuple(_) => format!("{}_cmp({x}, {y}, f, l)", self.anon(k)),
+            Ty::Record(r) => format!("{}_cmp({x}, {y}, f, l)", r.c),
             _ => format!("({x} > {y}) - ({x} < {y})"),
         };
         let _ = writeln!(

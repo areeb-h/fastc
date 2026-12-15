@@ -69,6 +69,7 @@ Initial inventory from README, principles, recent measurements and observed test
 | `transaction` blocks (experimental, ADR 0083 DB5) | O | sql_transactions.fc, err_sql_transactions.fc; self-host parser transactions.frag |
 | `table` records and key operations (experimental, ADR 0083 DB6) | O | crates/cli/tests/table_records.rs (key operations, two concurrent field updates surviving, the key evaluated first, transactions, `explain sql`, refused declarations and calls); self-host parser tables.frag; VS Code tables.test.js |
 | std.sqlite (experimental, ADR 0045) | O | std_sqlite.fc, std_sqlite_cache.fc |
+| std.uuid (experimental, ADR 0100 U1): `Uuid`, `nil`, `max`, `v4`, `v7`, `parse`, `parse_urn`, `parse_hex`, `from_bytes`, accessors, order, JSON | O | crates/cli/tests/uuid.rs (RFC 9562 Appendix A examples, 10 million `v7` in order, the v7 state with a clock set back and after `fork` in tests/uuid/v7_state.c, each refused form, JSON both ways) |
 | std.postgres (experimental, ADR 0084 PG1): `connect` with verify-full TLS and SCRAM only, `exec`, `one`, `maybe`, `all`, `run` | O | crates/cli/tests/postgres.rs (a private PostgreSQL server) |
 | std.net (Preview, ADR 0044, 0070; Linux) | O | Positive: tests/golden/std_net.fc. Negative: tests/golden/std_net.fc (`Refused`, `BadAddress`, `AddressInUse`), panic_net_read.fc, panic_net_wait.fc. Boundary: crates/cli/tests/std_net.rs (descriptors closed, `TooManyFiles`) |
 | std.fs and std.process (experimental, ADR 0074; paths ADR 0094) | O | std_files.rs; `line-count` in embedded_examples.rs |

@@ -1,0 +1,42 @@
+# `{}` is one shared empty map per map type (ADR 0098): changing one
+# variable that holds it leaves every other `{}` empty.
+type Point(x: int, y: int)
+
+fn fill(m: mut {str: int}, n: int) {
+    for i in 0..n {
+        m["k{i}"] = i
+    }
+}
+
+fn fresh() -> {str: int} = {}
+
+fn main() {
+    mut a: {str: int} = {}
+    b: {str: int} = {}
+    a["x"] = 1
+    print(a, b, fresh(), a.count(), b.count())
+
+    # Reading an empty map changes nothing.
+    print(b.get("x") catch -1, b.contains("x"), b.keys(), b.values(), b.pairs(), b == fresh())
+    for k in b.keys() {
+        print("never", k)
+    }
+
+    # Other key and value types, each with its own empty map.
+    mut flags: {bool: Point} = {}
+    mut ids: {int: [str]} = {}
+    print(flags, ids)
+    flags[true] = Point(x: 1, y: 2)
+    ids[7] = ["seven"]
+    ids[7].push("sieben")
+    print(flags, ids)
+
+    # Filled through a `mut` parameter, past the 8 entries found by
+    # comparing keys and into the index.
+    mut c: {str: int} = {}
+    fill(c, 12)
+    print(c.count(), c["k0"], c["k8"], c["k11"], fresh().count())
+    mut d = c
+    d.remove("k3")
+    print(c.count(), d.count(), d.contains("k3"), c.contains("k3"))
+}

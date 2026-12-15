@@ -25,6 +25,7 @@ pub const STD_SOURCES: &[StdSource] = &[
     ("secret", include_str!("../../../std/secret.fc")),
     ("sql", include_str!("../../../std/sql.fc")),
     ("sqlite", include_str!("../../../std/sqlite.fc")),
+    ("uuid", include_str!("../../../std/uuid.fc")),
 ];
 
 /// The C shims std modules carry (ADR 0042, section 8), by module name:
@@ -39,6 +40,7 @@ const STD_SHIMS: &[(&str, &str)] = &[
     ("log", include_str!("../../../std/log.c")),
         ("net", include_str!("../../../std/net.c")),
     ("process", include_str!("../../../std/process.c")),
+    ("uuid", include_str!("../../../std/uuid.c")),
 
     ("sqlite", include_str!("../../../std/sqlite.c")),
     ("postgres", include_str!("../../../std/postgres.c")),

@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Added (ADR 0100 U1: std.uuid, experimental)
+
+- `std.uuid`: `Uuid`, 16 bytes held by value (no allocation), `==` and
+  map keys by its bits, `<` and `sort_by` by its bytes. `v7()` is
+  monotonic within a process (RFC 9562 section 6.2, method 1: a counter
+  seeded at random each millisecond, the timestamp moved ahead when it
+  fills, and kept when the clock goes back); `v4()` is 122 random bits.
+  Both draw from the operating system's random source in 256-byte
+  batches, and a process made by `fork` starts its own state.
+- `print`, interpolation, std.log and JSON write a `Uuid` as canonical
+  text straight into their buffer; JSON reads only a string of canonical
+  text, in either case. `parse` reads canonical text only, refusing
+  braces, URNs and hyphenless text with a `Form` error naming
+  `parse_urn` or `parse_hex`; also `from_bytes`, `nil`, `max`,
+  `.version()`, `.variant()`, `.bytes()`, `.urn()`, `.hex()`.
+- The runtime's type descriptors can name a C function that writes a
+  value's text (`FcType.show`), and a record type the compiler knows can
+  be ordered by its fields; `Uuid` is the only one of each.
+
 ### Added (ADR 0093 T3)
 
 - Test cases (experimental): `test "adds" for (a, b, want) in [ … ] { … }`
@@ -131,6 +150,12 @@
   135). Large maps use the same memory; operations on them run about
   10 more instructions each, with no resolved difference in time.
   Measurements in ADR 0098.
+- `{}` allocates nothing: each map type's empty map is one shared static,
+  and the first change gives a map its own (ADR 0098, second step). Maps
+  find up to 8 entries by comparing keys and get their index at the 9th
+  entry, where it was the 5th: a `{str: int}` of 5 to 8 entries takes 295
+  bytes (was 375), of 9 to 16 entries 632 (was 695), an empty one only
+  its 8-byte slot (was 88).
 
 ## 0.2.5 — 2026-12-15
 
