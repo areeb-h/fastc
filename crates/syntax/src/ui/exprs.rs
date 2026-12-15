@@ -51,7 +51,7 @@ pub fn reads(e: &Expr, out: &mut BTreeSet<String>) {
                     }
                 }
             }
-            ExprKind::Array(xs) | ExprKind::Tuple(xs) => work.extend(xs),
+            ExprKind::Array(xs) | ExprKind::Tuple(xs) | ExprKind::CaseRow { rows: xs, .. } => work.extend(xs),
             ExprKind::Map(kv) => {
                 for (k, v) in kv {
                     work.push(k);
