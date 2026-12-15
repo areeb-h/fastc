@@ -81,7 +81,8 @@ export builtin fn connect(url: Secret[str], database: str = "", insecure_local: 
 # the primary message only, since the detail can show a row's values.
 fn failure(r: Result) -> SqlError {
     state = fastc_pg_sqlstate(r).to_str() catch ""
-    message = fastc_pg_message(r).to_str() catch "(not UTF-8)"
+    primary = fastc_pg_message(r).to_str() catch "(not UTF-8)"
+    message = if state.starts_with("22") then without_values(primary) else primary
     if state.starts_with("23") {
         return Constraint(message:)
     }
@@ -98,6 +99,28 @@ fn failure(r: Result) -> SqlError {
         return Busy(message:)
     }
     Engine(code: state, message:)
+}
+
+# A data exception's message (SQLSTATE class 22) quotes the value it
+# couldn't take, `invalid input syntax for type integer: "…"` or
+# `value "…" is out of range`, and that value may be a bound one, which
+# an error never shows (ADR 0084 section 8): each quoted part is
+# blanked, and bytes after `: 0x` are left out.
+fn without_values(message: str) -> str {
+    text = message.split(": 0x")[0]
+    mut out = ""
+    mut quoted = false
+    for ch in text.chars() {
+        if ch == "\"" {
+            if not quoted {
+                out.push("\"…\"")
+            }
+            quoted = not quoted
+        } else if not quoted {
+            out.push(ch)
+        }
+    }
+    out
 }
 
 # Without a result: the connection is gone, or memory ran out.
