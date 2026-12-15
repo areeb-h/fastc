@@ -1,6 +1,7 @@
 # ADR 0093: Tests that expect a failure, tests with cases, and the runner's output (T1–T3)
 
-- **Status:** Proposed 2026-12-15.
+- **Status:** Accepted 2026-12-15. T1 implemented 2026-12-15 (see
+  Implementation status); T2 and T3 not yet.
 - **Revises:** [ADR 0052](0052-tests.md) (`fastc test`), whose
   `tests_and_assert` and `test` entries are Preview since
   [ADR 0070](0070-preview-and-the-road-to-stable.md). Every change here is
@@ -199,6 +200,29 @@ test "adds" for (a, b, want) in [
   isn't an array literal.
 - The formatter, the self-hosted parser, `fastc symbols`, the agent
   topic.
+
+## Implementation status
+
+**T1, implemented 2026-12-15:**
+- `--verbose` or `-v` prints `ok    FILE:LINE name (time)` or
+  `FAIL  FILE:LINE name (time)` for each test in file and line order, then
+  `slowest:` with up to three tests, slowest first, when more than one
+  ran. A time is shown in tenths of a millisecond below 10 ms, whole
+  milliseconds below a second, then seconds. `--json` ignores it.
+- An argument that isn't an existing path and doesn't end in `.fc` is
+  read as a module name with the same rule as `import`
+  (`ModulePath::parse`, `relative_file`), from the current folder. A name
+  with no file is a usage error: "`geo.shape` is not a file, a folder or
+  a module (no geo/shape.fc)", exit 2.
+- ADR 0052 §1 is corrected, and its example is run by
+  `crates/cli/tests/testing.rs`'s `the_adr_example_passes_as_written`,
+  which reads it from the document. It uses today's form, `catch -1`;
+  T2 replaces it with `assert … fails`. The test found two more errors
+  the ADR had: two calls without `?`.
+- Tests: `verbose_lists_every_test_with_its_time_and_the_slowest` and
+  `a_module_name_selects_its_file` in `crates/cli/tests/testing.rs`; the
+  default output is pinned by `failures_are_reported_in_file_and_line_order`,
+  which is unchanged.
 
 ## Later slices (not decided here)
 

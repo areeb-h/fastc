@@ -217,3 +217,97 @@ fn programs_leave_tests_out() {
     let (code, out, _) = f.fastc(".", &["run", "app.fc"]);
     assert_eq!((code, out.as_str()), (0, "hi"));
 }
+
+/// Every time, `(0.6 ms)` or `(1.20 s)`, as `(t)`.
+fn times(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find(" (") {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i + 2..];
+        match tail.find(')') {
+            Some(j) if (tail[..j].ends_with(" ms") || tail[..j].ends_with(" s"))
+                && tail[..j].split(' ').next().is_some_and(|n| n.parse::<f64>().is_ok()) => {
+                out.push_str(" (t)");
+                rest = &tail[j + 1..];
+            }
+            _ => {
+                out.push_str(" (");
+                rest = tail;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+#[test]
+fn verbose_lists_every_test_with_its_time_and_the_slowest() {
+    let f = Fixture::new("verbose");
+    f.write("prices.fc", PRICES);
+    f.write("add.fc", "fn add(a: int, b: int) -> int = a + b\n\ntest \"adds\" {\n    assert add(1, 2) == 3\n}\n");
+    for flag in ["--verbose", "-v"] {
+        let (code, out, err) = f.fastc(".", &["test", flag]);
+        assert_eq!(code, 1, "{err}");
+        let out = times(&out);
+        let (body, slowest) = out.rsplit_once("\nslowest: ").expect("a slowest line");
+        assert_eq!(body, "\
+ok    add.fc:3 adds (t)
+FAIL  prices.fc:10 reads whole euros (t)
+  panic at prices.fc:11: assert parse_price(\"12\")? == 1200
+    left:  120
+    right: 1200
+FAIL  prices.fc:14 rejects dots (t)
+  failed with an error
+  error: BadPrice(text: \"1.5\")
+    at prices.fc:5
+    at prices.fc:15
+ok    prices.fc:19 reading past the end panics (t)
+FAIL  prices.fc:24 should have panicked (t)
+  finished, but should have panicked with \"boom\"");
+        let (named, summary) = slowest.split_once('\n').unwrap();
+        assert_eq!(summary, "2 passed, 3 failed, in 2 files (…)");
+        let named: Vec<&str> = named.split(", ").collect();
+        assert_eq!(named.len(), 3, "{named:?}");
+        for n in named {
+            assert!(n.ends_with(" (t)") && ["add.fc:3 adds", "prices.fc:10 reads whole euros", "prices.fc:14 rejects dots",
+                "prices.fc:19 reading past the end panics", "prices.fc:24 should have panicked"].contains(&&n[..n.len() - 4]), "{n}");
+        }
+    }
+    // One test has no slowest line; --json ignores --verbose.
+    let (code, out, _) = f.fastc(".", &["test", "-v", "add.fc"]);
+    assert_eq!((code, times(&out).as_str()), (0, "ok    add.fc:3 adds (t)\n1 passed, 0 failed, in 1 file (…)"));
+    let (_, out, _) = f.fastc(".", &["test", "--json", "--verbose", "add.fc"]);
+    assert!(out.starts_with("{\"schema_version\":1,"), "{out}");
+}
+
+#[test]
+fn a_module_name_selects_its_file() {
+    let f = Fixture::new("module");
+    f.write("geo/shapes.fc", "fn area(w: int, h: int) -> int = w * h\n\ntest \"area\" {\n    assert area(2, 3) == 6\n}\n");
+    f.write("other.fc", "test \"other\" {\n    assert false\n}\n");
+    let (code, out, err) = f.fastc(".", &["test", "geo.shapes"]);
+    assert_eq!((code, out.as_str()), (0, "1 passed, 0 failed, in 1 file (…)"), "{err}");
+    let (code, out, _) = f.fastc(".", &["test", "-v", "geo.shapes"]);
+    assert_eq!((code, times(&out).as_str()), (0, "ok    geo/shapes.fc:3 area (t)\n1 passed, 0 failed, in 1 file (…)"));
+    let (code, out, err) = f.fastc(".", &["test", "geo.shape"]);
+    assert_eq!((code, out.as_str()), (2, ""));
+    assert_eq!(err, "error: `geo.shape` is not a file, a folder or a module (no geo/shape.fc)\n");
+    let (code, _, err) = f.fastc(".", &["test", "geo/missing.fc"]);
+    assert_eq!(code, 2);
+    assert!(err.starts_with("error: can't read geo/missing.fc:"), "{err}");
+}
+
+/// ADR 0052 §1's example, read from the document, with the function body
+/// it leaves out filled in, passes as written.
+#[test]
+fn the_adr_example_passes_as_written() {
+    let adr = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/adr/0052-tests.md")).unwrap();
+    let example = adr.split("```fastc\n").nth(1).unwrap().split("```").next().unwrap();
+    let body = "fn parse_price(s: str) -> int fails BadPrice {\n    if s.contains(\"..\") or s.split(\".\").count() > 2 {\n        fail BadPrice(text: s)\n    }\n    (whole, part) = s.split_once(\".\") catch (s, \"00\")\n    return (whole.to_int() catch fail BadPrice(text: s)) * 100 + (part.to_int() catch fail BadPrice(text: s))\n}";
+    assert!(example.contains("fn parse_price(s: str) -> int fails BadPrice { … }"), "{example}");
+    let f = Fixture::new("adr");
+    f.write("prices.fc", &format!("type BadPrice(text: str)\n\n{}", example.replace("fn parse_price(s: str) -> int fails BadPrice { … }", body)));
+    let (code, out, err) = f.fastc(".", &["test"]);
+    assert_eq!((code, out.as_str()), (0, "4 passed, 0 failed, in 1 file (…)"), "{err}");
+}

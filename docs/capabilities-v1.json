@@ -10,10 +10,11 @@
     },
     "test": {
       "args": [
-        "file or folder (optional, repeatable)",
+        "file, folder or module name (optional, repeatable)",
         "--filter text (optional)",
         "--release (optional)",
         "--timeout seconds (optional)",
+        "--verbose or -v (optional)",
         "--json (optional)"
       ],
       "status": "supported",

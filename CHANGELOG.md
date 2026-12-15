@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added (ADR 0093 T1)
+
+- `fastc test --verbose` (`-v`) lists every test with its time, then the
+  three slowest. Without it the output is unchanged.
+- `fastc test geo.shapes` runs a module's file, found as `import` finds
+  it.
+- ADR 0052's example compiles, and a test runs it from the document.
+
 ### Changed
 
 - 15 items are Preview, the first (ADR 0070):
