@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+### Added
+
+- Phase profile (ADR 0095): with `FASTC_TIMING_FILE` set, the compiler
+  also records its checking and emission phases (`check.collect`, one
+  `check.bodies` per error-set round, `check.generic`, `check.specialize`,
+  `check.defunc`, `check.refusals`, `ownership.analyze`, `emit.proofs`,
+  `emit.functions` and others), and module programs record
+  `module_load`, `frontend` and `emit`. Off, nothing changes; on, the
+  generated C is the same. Measurements and the staged plan are in
+  `docs/research/meta-optimization.md`.
+- `std.fs` paths (ADR 0094, experimental): `fs.entry(path)` and
+  `fs.link_entry(path)` give an `Entry` (`RegularFile`, `Directory`,
+  `SymbolicLink`, `Special`), following links or not; `fs.exists(path)`;
+  `fs.canonical(path)` resolves links, `.` and `..` as `realpath`.
+  Failures are `FsError` with the path. `FsError` now has one variant
+  per errno: `NotDirectory` is new (`ENOTDIR`, which was `NotFound`), and
+  `EPERM` and `EROFS` are `Other` (they were `Denied`); `fs.code(e)` and
+  `fs.describe(e)` give the errno and the system's text.
+- Self-hosting SH3c, pure part (ADR 0091, 2026-12-15): `compiler/syntax/modules.fc` parses module paths, orders and invalidates import graphs, and applies the std and package path rules exactly as `module_path.rs`, `module_graph.rs`, `std_library.rs` and `packages.rs` do: every line and word of every repository source taken as a path, edge cases, and 3000 generated graphs; gate stage "Self-hosted module paths" (`scripts/self-host-modules.sh`). Symbol resolution and the file-reading loader are not ported.
+- Self-hosting SH3c, symbols (ADR 0091, 2026-12-15): `compiler/syntax/symbols.fc` resolves module-level names (definitions, overloads, exports, imports, lookups, stable keys) exactly as `module_symbols.rs` does, reading each module from the Fastc parser's tree with the hidden functions for defaults; gate stage "Self-hosted symbols" (`scripts/self-host-symbols.sh`) over every repository file's import graph and `tests/self-host/symbols`. Modules with views are skipped: view expansion is not ported.
+
+### Fixed
+
+- `x catch e { … }` on an expression that already failed to check (an
+  unknown module or function) no longer also reports every use of `e` as
+  undefined; only the real mistake is reported (ADR 0094).
+- `f() catch e { … }` as a statement, its value unread, no longer
+  requires the block to end with a value (ADR 0094).
+
+## 0.2.5 — 2026-12-15
+
 ### Added (ADR 0093 T1)
 
 - `fastc test --verbose` (`-v`) lists every test with its time, then the
@@ -29,22 +60,18 @@
 
 ### Added
 
-- Phase profile (ADR 0095): with `FASTC_TIMING_FILE` set, the compiler
-  also records its checking and emission phases (`check.collect`, one
-  `check.bodies` per error-set round, `check.generic`, `check.specialize`,
-  `check.defunc`, `check.refusals`, `ownership.analyze`, `emit.proofs`,
-  `emit.functions` and others), and module programs record
-  `module_load`, `frontend` and `emit`. Off, nothing changes; on, the
-  generated C is the same. Measurements and the staged plan are in
-  `docs/research/meta-optimization.md`.
-- `std.fs` paths (ADR 0094, experimental): `fs.entry(path)` and
-  `fs.link_entry(path)` give an `Entry` (`RegularFile`, `Directory`,
-  `SymbolicLink`, `Special`), following links or not; `fs.exists(path)`;
-  `fs.canonical(path)` resolves links, `.` and `..` as `realpath`.
-  Failures are `FsError` with the path. `FsError` now has one variant
-  per errno: `NotDirectory` is new (`ENOTDIR`, which was `NotFound`), and
-  `EPERM` and `EROFS` are `Other` (they were `Denied`); `fs.code(e)` and
-  `fs.describe(e)` give the errno and the system's text.
+- `table` records (ADR 0083 DB6, capability `sql_table_records`,
+  experimental): `type Book(…) table books` binds a record to a table
+  its migrations make, checked when compiling (every field a column, a
+  single key column that can't be `NULL`). `db.get[Book](id)` gives a
+  `Book?`, `db.require[Book](id)` a `Book` or `NoRow`,
+  `db.insert[Book](title:, author:, …)` the new key,
+  `db.update[Book](id, title: …)` and `db.delete[Book](id)` whether a
+  row had the key. Each is a statement the compiler writes, shown by
+  `fastc explain sql`; an update sets only the fields it names, so two
+  updates of different fields both survive. Refused when compiling: an
+  update naming no field, the key or a generated column, an insert
+  leaving out a column it must give, and a value of the wrong type.
 - Transaction blocks (ADR 0083 DB5, capability `sql_transactions`,
   experimental): `transaction db as tx { … }` runs its body in a
   transaction through the handle `tx` and commits at its end; `fail`, a
@@ -105,11 +132,6 @@
 
 ### Fixed
 
-- `x catch e { … }` on an expression that already failed to check (an
-  unknown module or function) no longer also reports every use of `e` as
-  undefined; only the real mistake is reported (ADR 0094).
-- `f() catch e { … }` as a statement, its value unread, no longer
-  requires the block to end with a value (ADR 0094).
 - Views: the enhancement script (`fastc-ui-enhance-3`) no longer drops
   clicks silently. At most 32 server events wait for a slow server; it
   used to accept more clicks and discard them. Now, while 32 wait, the
@@ -458,8 +480,6 @@ Initial consolidated record; not an exhaustive historical changelog.
 - Self-hosting SH2c (ADR 0072, 2026-12-14): the Fastc parser parses whole files: functions, records and sum types with every clause, interfaces, `extern` blocks, tests, `builtin`, `import`, `export` and views, with the Rust parser's trees, diagnostics, recovery and structural budget, before views are expanded. The gate compares 20,835 fragments, 508 of them whole files; on whole files it lexes and parses in 355 ms against Rust's 743 for 20 passes (informal).
 - Self-hosting SH3a (ADR 0091, 2026-12-15): `compiler/syntax/diag.fc` renders diagnostics, their v1 JSON and "did you mean" suggestions exactly as `crates/syntax/src/diag.rs` does, on every repository source plus hand-written cases (tabs, CRLF, lone `\r`, multi-byte text, spans past the end); gate stage "Self-hosted diagnostics" (`scripts/self-host-diag.sh`). It is slower than Rust (931 ms against 582 for the whole dump, informal). The Rust edit distance now lowercases ASCII only, which changes no suggestion: names are ASCII.
 - Self-hosting SH3b (ADR 0091, 2026-12-15): `compiler/syntax/fmt.fc` formats exactly as `crates/syntax/src/fmt.rs` does, on every repository source formatted as written, twice, and in three unformatted variants, plus hand-written cases (long and nested lists, clause words, `sql` blocks, trailing Unicode white space, CRLF, invalid source); gate stage "Self-hosted formatter" (`scripts/self-host-fmt.sh`). Faster than Rust, 363 against 508 ms (informal). The shipped compiler doesn't use it.
-- Self-hosting SH3c, pure part (ADR 0091, 2026-12-15): `compiler/syntax/modules.fc` parses module paths, orders and invalidates import graphs, and applies the std and package path rules exactly as `module_path.rs`, `module_graph.rs`, `std_library.rs` and `packages.rs` do: every line and word of every repository source taken as a path, edge cases, and 3000 generated graphs; gate stage "Self-hosted module paths" (`scripts/self-host-modules.sh`). Symbol resolution and the file-reading loader are not ported.
-- Self-hosting SH3c, symbols (ADR 0091, 2026-12-15): `compiler/syntax/symbols.fc` resolves module-level names (definitions, overloads, exports, imports, lookups, stable keys) exactly as `module_symbols.rs` does, reading each module from the Fastc parser's tree with the hidden functions for defaults; gate stage "Self-hosted symbols" (`scripts/self-host-symbols.sh`) over every repository file's import graph and `tests/self-host/symbols`. Modules with views are skipped: view expansion is not ported.
 - Values from `match` block arms (ADR 0075, experimental, 2026-12-14): in a `match` used as a value, a `{ … }` arm gives its last line, or leaves with `return`, `fail`, `break` or `continue`; binding a `match` whose block arm gives nothing is refused with the fix. `fastc examples match-values`.
 - `xs.truncate(n)` (ADR 0075, experimental, 2026-12-14) keeps the first `n` elements of a `mut` array in place; a negative `n` panics.
 - Fixed: with `mut` parameters, a value assigned into an indexed place was read after the index in C but before it in the ownership facts; the facts now follow C's order.

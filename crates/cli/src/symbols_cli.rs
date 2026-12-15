@@ -99,9 +99,12 @@ fn projection_context(p: &HProgram, include_locals: bool, tests: &str, selected:
         } else { String::new() };
         format!("{{\"name\":{},\"line\":{},\"parameters\":[{}],\"return\":{},\"errors\":{}{locals}}}", quote(&f.name), f.line, params, quote(&f.ret.name()), errors)
     }).collect::<Vec<_>>().join(",");
-    let types = p.types.iter().enumerate().filter(|(i, t)| ids.contains(i) || selected.is_none_or(|name| t.name == name)).map(|(_, t)| {
+    let types = p.types.iter().enumerate().filter(|(i, t)| ids.contains(i) || selected.is_none_or(|name| t.name == name)).map(|(i, t)| {
         let variants = t.variants.iter().map(|v| format!("{{\"name\":{},\"fields\":[{}]}}", quote(&v.name), fields(v.fields.iter().map(|(n,t)| (n.as_str(),t))))).collect::<Vec<_>>().join(",");
-        format!("{{\"name\":{},\"sum\":{},\"variants\":[{}]}}", quote(&t.name), t.sum, variants)
+        // A `table` record (ADR 0083 section 10) names its table.
+        let table = p.tables.iter().find(|r| r.ty == i).map_or_else(String::new, |r|
+            format!(",\"table\":{{\"database\":{},\"name\":{},\"key\":{}}}", quote(&r.database), quote(&r.table), quote(&r.key)));
+        format!("{{\"name\":{},\"sum\":{},\"variants\":[{}]{table}}}", quote(&t.name), t.sum, variants)
     }).collect::<Vec<_>>().join(",");
     let predicates = p.predicates.iter().filter(|d| selected.is_none_or(|name| d.name == name)).map(|d| {
         let params = fields(d.params.iter().map(|(n, t)| (n.as_str(), t)));

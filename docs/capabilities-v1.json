@@ -232,6 +232,7 @@
     "sql_schemas": "experimental",
     "sql_predicates": "experimental",
     "sql_transactions": "experimental",
+    "sql_table_records": "experimental",
     "regions": "supported",
     "owned_blocks": "experimental",
     "record_layouts": "experimental",

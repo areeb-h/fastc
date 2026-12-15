@@ -66,6 +66,7 @@ mod region;
 mod sealed;
 mod predicate;
 mod sql_block;
+mod table;
 mod transaction;
 mod specialize;
 mod stmt;
@@ -251,7 +252,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
     };
     if c.diags.is_empty() {
         c.record_layouts();
-        let mut program = HProgram { fns, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links, shims: Vec::new(), served, log_events: c.log_sites, databases: sql_block::database_facts(&c.sql.statements), predicates: crate::predicate::predicate_facts(&c.sql.predicates), statements: c.sql.statements };
+        let mut program = HProgram { fns, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links, shims: Vec::new(), served, log_events: c.log_sites, databases: sql_block::database_facts(&c.sql.statements), predicates: crate::predicate::predicate_facts(&c.sql.predicates), tables: crate::table::table_facts(&c.sql.tables), statements: c.sql.statements };
         let defunctionalizing = profile::phase("check.defunc");
         if let Err(refused) = defunc::run(&mut program) {
             return Err(refused.into_iter().map(|r| Diagnostic::new(r.site.span, r.message).help(r.help)).collect());

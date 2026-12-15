@@ -6,7 +6,7 @@
 //! database's oldest accepted SQLite with the feature that sets it.
 //! Sources, never values.
 use crate::symbols_cli::quote;
-use fastc_data::ir::{Cardinality, DatabaseFacts, Level, Statement};
+use fastc_data::ir::{Cardinality, DatabaseFacts, KeyOperation, Level, Statement};
 use fastc_syntax::SourceFile;
 use std::fmt::Write;
 
@@ -58,7 +58,11 @@ fn cardinality(c: Option<Cardinality>) -> &'static str {
         Some(Cardinality::Rows) => "rows",
         Some(Cardinality::Count) => "run",
         Some(Cardinality::Columns) => "columns",
-        Some(Cardinality::Key(_)) => "key",
+        Some(Cardinality::Key(KeyOperation::Get)) => "get",
+        Some(Cardinality::Key(KeyOperation::Require)) => "require",
+        Some(Cardinality::Key(KeyOperation::Insert)) => "insert",
+        Some(Cardinality::Key(KeyOperation::Update)) => "update",
+        Some(Cardinality::Key(KeyOperation::Delete)) => "delete",
         None => "an Sql value",
     }
 }
