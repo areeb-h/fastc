@@ -509,6 +509,15 @@ fn swallow(db: Db) {
     }
 }
 
+fn bad_value(db: Db) {
+    marker = "zq-marker-7"
+    n: int = db.one(sql { SELECT $marker::smallint }) catch e {
+        print("value: {e}")
+        0
+    }
+    print("value read: {n}")
+}
+
 fn work(db: Db) fails SqlError {
     db.exec(sql { DROP TABLE IF EXISTS kept })?
     db.exec(sql { CREATE TABLE kept (n int PRIMARY KEY) })?
@@ -546,6 +555,11 @@ fn work(db: Db) fails SqlError {
     } catch e {
         print("alias: {e}")
     }
+    transaction db as tx {
+        bad_value(tx)
+    } catch e {
+        print("value aborted: {e}")
+    }
     print("after: {count(db)?}")
 }"#;
     let out = program_with("blocks", &s.tls("scram", "ca.crt", ""), "", "SqlError, trusted", work);
@@ -562,8 +576,12 @@ fn work(db: Db) fails SqlError {
         "swallowed: Constraint(message: \"duplicate key value violates unique constraint \\\"kept_pkey\\\"\")",
         "aborted: TransactionAborted(first: \"duplicate key value violates unique constraint \\\"kept_pkey\\\"\")",
         "alias: InTransaction(message: \"a `transaction` block is open on this connection: run the statement through the block's handle\")",
+        "value: Engine(code: \"22P02\", message: \"invalid input syntax for type smallint: \\\"…\\\"\")",
+        "value read: 0",
+        "value aborted: TransactionAborted(first: \"invalid input syntax for type smallint: \\\"…\\\"\")",
         "after: 3",
     ], "{out}");
+    assert!(!out.contains("zq-marker-7"), "{out}");
 }
 
 /// Write skew: two doctors on call, each transaction sees both and takes
