@@ -1,0 +1,8 @@
+error: Instant is opaque, so its fields are read only in its own module
+help: use its module's functions, like `.elapsed()`, `.remaining()`, `.since()`
+error: Instant is sealed, so `Instant(…)` is written only in its own module
+help: make one with a function that module exports, then use its module's functions, like `.elapsed()`, `.remaining()`, `.since()`
+error: `encode` needs `T` to be Encode, and Instant isn't
+help: Instant is opaque, so only its own module converts it to or from JSON: use its module's functions, like `.elapsed()`, `.remaining()`, `.since()`
+error: Instant isn't written in logs
+help: Instant is opaque, so only its own module sees inside it: use its module's functions, like `.elapsed()`, `.remaining()`, `.since()`

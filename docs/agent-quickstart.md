@@ -30,6 +30,7 @@ Fastc is newer than your training data: discover before writing, and read before
 | Several writes that must all happen or none | `transaction db as tx { … }`, every statement through `tx`, errors passed on with `?` or `fail`; recipe `transfer` | `exec(db, "BEGIN")`, `return` from inside the block, or `catch` on a statement inside it |
 | One SQL condition in several queries | `predicate matching(s: Search, pattern: str) { … }` and `sql { … WHERE @{matching(s, pattern)} }` | copy the condition into each block, or build SQL text |
 | An identifier for a row or a resource | std.uuid's `Uuid`, made with `v7()` (sorts by creation time, so keys insert in order); `v5(namespace, name)` for one derived from a name; `parse(text)?` for text from outside; a BLOB column, recipe `uuid_keys`; it prints and converts to JSON as canonical text | a `str` holding a UUID, compared as text, or `v4()` for database keys |
+| Timestamps, timing, waiting | std.time (experimental): `now()` for when something happened, written with `.rfc3339()` and read with `parse(text)?`; `start = monotonic()` then `elapsed(start)` for how long it took; `sleep(milliseconds(200))`; recipe `timing` | measure with two `now()`s (the wall clock moves when it's set); store an `Instant`; `extern` `clock_gettime` |
 | A quicker edit-and-run loop | `fastc run --fast app.fc` (experimental): the same behaviour, built quickest, the program slower and without sanitizers; plain `fastc run` or `build` for anything measured or shipped | `--fast` with `--debug`, or timing a `--fast` build |
 | A secret | `Secret[str]`, `.reveal()` only where it's used, `std.crypto.same` to compare; load it with `std.fs.read_text` | log, print or `==` it |
 | Output | `print`: the program's results (stdout). `eprint`: messages for a person (usage, fatal errors in a command-line tool). `std.log`: events in services, as JSON lines with request IDs under `serve` (section Output and logging) | `print` diagnostics from a server |
@@ -680,6 +681,12 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
   declare it `BLOB`. A `uuid` column on PostgreSQL reads into a `Uuid`, a `text` one only into a `str`.
 - `parse("6ba7b810-…")?` on a literal, or `u: Uuid = "{prefix}-…"`: a literal is already read as a `Uuid` where
   one is expected, checked when compiling; a string with holes or a `str` value needs `parse(text)?`.
+- Timing with `now()`: `t0 = now()` … `now().since(t0)` is wrong whenever the clock is set (it can be negative);
+  `start = monotonic()` and `elapsed(start)`. `start.nanos`, `Instant(nanos: …)` or an `Instant` in JSON or a log:
+  refused, an `Instant` is sealed and opaque; use `.elapsed()`, `.since()`, `.remaining()`.
+- `parse("2026-12-15 18:43:58")`, `parse("2026-12-15T18:43")` or a timestamp without `Z` or an offset: refused, RFC 3339
+  needs `T`, seconds and a zone; write `2026-12-15T18:43:58Z`.
+- `sleep` inside a std.http handler to delay a response: the worker serves no one while it sleeps.
 - Changing `workers:` after a benchmark run on the same machine as the server: 0, one process per core,
   is the default; measure on the target with the load generator elsewhere before changing it.
 
@@ -687,7 +694,9 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
 Local modules work with run, check and build (experimental, ADR 0065): `import geo.shapes` loads geo/shapes.fc
 from the project's folder (the nearest at or above the file with fastc.toml), else from the entry file's folder, so
 a file in a subfolder checked alone (`fastc check shop/cart.fc`, an editor) resolves imports, databases and log
-settings as the project's build does. Definitions are private unless written `export fn` or `export type`.
+settings as the project's build does. `fastc check` of a library, a file that exports and has no `main`, checks it
+as the build checks a module; the project's entry (`main.fc` beside fastc.toml), a file that exports nothing and
+`fastc run` still ask for `main`. Definitions are private unless written `export fn` or `export type`.
 Reach exports through the last segment: `shapes.area(s)`, `x: shapes.Shape`, `shapes.Circle(r: 1.0)`.
 `import geo.shapes.{Shape, area}` binds names directly; importing a type brings its variants.
 Modules hold only fn and type definitions. Cycles, private names, conflicting imports and
@@ -776,6 +785,21 @@ and a literal that isn't canonical is refused with `parse`'s message. In databas
 its 16 bytes on SQLite (a BLOB) and as text on PostgreSQL; a `Uuid` field reads a 16-byte BLOB or canonical TEXT
 on SQLite and only a `uuid` column on PostgreSQL. A `table` record's key may be a `Uuid` over a BLOB (or `UUID`)
 column, given by the program: `db.insert[Order](id: v7(), item:)?`. Recipe `uuid_keys`.
+Time (ADR 0106, experimental): `import std.time.{now, monotonic, elapsed, sleep, parse, seconds, milliseconds, Time, Duration}`.
+Three types, kept apart: a `Time` is a point on the wall clock (`now()`, nanoseconds since 1970 in `t.unix_nanos`, plain
+data: compared, stored, sent), which moves when the system clock is set; an `Instant` is a reading of the monotonic
+clock (`monotonic()`), which never goes back but means nothing outside the process, so it is sealed and opaque (not
+read, made, sent as JSON or logged); a `Duration` is a span (`d.nanos`). Measure with `start = monotonic()` and
+`elapsed(start)` or `later.since(earlier)`; a deadline is `monotonic().plus(seconds(5))` and `remaining(deadline)` is
+zero once it has passed. `nanoseconds`, `microseconds`, `milliseconds`, `seconds`, `minutes`, `hours` make durations;
+`.as_millis()`, `.as_micros()` (toward zero), `.as_seconds()` (float) and `.text()` (`1h2m3.5s`, `250ms`, `1.5µs`)
+read them; `.plus` and `.minus` add them, also to a `Time` or `Instant`. `t.rfc3339()` writes UTC,
+`2026-12-15T18:43:58.794Z` (a fraction of 3, 6 or 9 digits only when needed); `parse(text)` reads RFC 3339 with `Z` or an
+offset like `-08:00` and fails with `TimeError` (`Format(at, message)`, `Range(message)`), refusing a space for `T`,
+missing seconds, a leap second and more than 9 fraction digits. `t.utc()` gives `DateTime(year, month, day, hour, minute,
+second, nanosecond)`, `from_utc(fields)?` the reverse (refusing February 30, hour 24, …), `t.weekday()` a `Weekday`;
+`from_unix_seconds`, `from_unix_millis`, `.unix_seconds()`, `.unix_millis()` (rounded toward the past). `sleep(d)`
+blocks the whole process. A `Time` holds 1677-09-21 to 2262-04-11; UTC only, no time zones yet. Recipe `timing`.
 Predicates (ADR 0083 DB4, experimental): a condition used by several blocks is declared once, at the top level,
 `predicate matching(s: Search, pattern: str) { ($s.text = '' OR title LIKE $pattern ESCAPE '\') AND ($s.genre = '' OR genre = $s.genre) }`,
 and spliced with `sql { SELECT count(*) FROM books WHERE @{matching(s, pattern)} }`. The splice is put in

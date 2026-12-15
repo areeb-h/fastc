@@ -25,6 +25,7 @@ removing a parameter of one changes the registry too; the unit test
 | `std.postgres` | [0084](../docs/adr/0084-postgresql.md) | experimental (PG1); runs std.sql's `Sql` on PostgreSQL through libpq, linked only when imported: verify-full TLS, SCRAM only, `insecure_local` for this machine |
 | `std.sqlite` | [0045](../docs/adr/0045-std-sqlite.md) | experimental; runs std.sql's `Sql` on SQLite |
 | `std.uuid` | [0100](../docs/adr/0100-std-uuid.md) | experimental (U1 to U4); `Uuid` held by value as 16 bytes, every RFC 9562 version (monotonic `v7`, `v1` and `v6` with a random multicast node, `v3` and `v5` by name, `v8`), canonical text in `print`, logs and JSON, strict `parse`, literals read when compiling, SQLite (16-byte BLOB) and PostgreSQL (`uuid`) columns |
+| `std.time` | [0106](../docs/adr/0106-std-time.md) | experimental; `now()` (wall clock, `Time`), `monotonic()` and `elapsed` (`Instant`, sealed and opaque), `Duration` and its text, RFC 3339 `rfc3339()` and strict `parse`, UTC calendar fields (`utc`, `from_utc`, `weekday`), `sleep`; UTC only, no time zones yet |
 | `std.net` | [0044](../docs/adr/0044-std-net.md) | Preview (ADR 0070); qualified on Linux only |
 | `std.http` | [0046](../docs/adr/0046-std-http.md) | experimental; routes (0057), guards, `Bearer`, `AuthError`, `allow`, `writable:` bodies, `no-store` guarded answers and `serve`'s cookie check (0061) |
 | `std.json` | [0056](../docs/adr/0056-typed-conversions.md) | experimental |

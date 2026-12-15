@@ -23,6 +23,7 @@ const RECIPES: &[(&str, &str)] = &[
     ("library_api", include_str!("../../../examples/recipes/library_api.fc")),
     ("transfer", include_str!("../../../examples/recipes/transfer.fc")),
     ("uuid_keys", include_str!("../../../examples/recipes/uuid_keys.fc")),
+    ("timing", include_str!("../../../examples/recipes/timing.fc")),
     ("expense_report", include_str!("../../../examples/applications/expense_report.fc")),
     ("pipelines", include_str!("../../../examples/collections/pipelines.fc")),
 ];

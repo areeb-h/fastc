@@ -130,3 +130,48 @@ fn check_of_a_subfolder_file_uses_its_project_root() {
     assert_eq!(String::from_utf8_lossy(&out.stdout), "8\n", "{}", String::from_utf8_lossy(&out.stderr));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+fn fastc_in(cwd: &std::path::Path, args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_fastc")).current_dir(cwd).args(args).output().unwrap()
+}
+
+/// `fastc check` of a library, a file that exports declarations and has
+/// no `main`, checks it as the project's build checks its modules; the
+/// project's entry, a file exporting nothing and `fastc run` still ask
+/// for `main`.
+#[test]
+fn check_of_a_library_file_needs_no_main() {
+    let dir = shop_project();
+    let ok = r#"{"schema_version":1,"status":"ok","diagnostics":[]}"#;
+    for (cwd, file) in [(dir.clone(), "shop/cart.fc"), (dir.join("shop"), "cart.fc"), (dir.join("shop"), "price.fc")] {
+        let out = fastc_in(&cwd, &["check", file]);
+        assert!(out.status.success(), "{file}: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&fastc_in(&cwd, &["check", "--json-v1", file]).stdout).trim(), ok);
+        assert_eq!(String::from_utf8_lossy(&fastc_in(&cwd, &["check", "--json", file]).stdout).trim(), "[]");
+    }
+    // A library's own errors are still reported.
+    std::fs::write(dir.join("shop/price.fc"), "export fn double(x: int) -> int = x * two\n").unwrap();
+    let out = fastc_in(&dir, &["check", "shop/cart.fc"]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("two"), "{}", String::from_utf8_lossy(&out.stderr));
+    std::fs::write(dir.join("shop/price.fc"), "export fn double(x: int) -> int = x * 2\n").unwrap();
+    // Running a library still needs `main`.
+    let out = fastc_in(&dir, &["run", "shop/cart.fc"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("has no `fn main()`"), "{}", String::from_utf8_lossy(&out.stderr));
+    // So do the project's entry, even exporting, and a file exporting nothing.
+    std::fs::write(dir.join("main.fc"), "import shop.cart.{total}\n\nexport fn all() -> int = total([1])\n").unwrap();
+    std::fs::write(dir.join("shop/loose.fc"), "fn helper() -> int = 1\n").unwrap();
+    for (cwd, file) in [(dir.clone(), "main.fc"), (dir.join("shop"), "../main.fc"), (dir.clone(), "shop/loose.fc")] {
+        let out = fastc_in(&cwd, &["check", "--json-v1", file]);
+        assert_eq!(out.status.code(), Some(1), "{file}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("has no `fn main()`"), "{file}: {}", String::from_utf8_lossy(&out.stdout));
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    // Outside a project too: an exporting file is a library.
+    let alone = std::env::temp_dir().join(format!("fastc-editor-library-{}", std::process::id()));
+    std::fs::create_dir_all(&alone).unwrap();
+    std::fs::write(alone.join("lib.fc"), "export fn add(a: int, b: int) -> int = a + b\n").unwrap();
+    let out = fastc_in(&alone, &["check", "lib.fc"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    std::fs::remove_dir_all(alone).unwrap();
+}

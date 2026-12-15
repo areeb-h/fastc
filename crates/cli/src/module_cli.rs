@@ -369,10 +369,36 @@ fn report_module_diagnostics(graph: &LoadedGraph, diagnostics: &[fastc_check::Mo
     }
 }
 
+/// Whether `fastc check` holds a file to a program's rule that it has
+/// `fn main()`. A file that exports declarations and has no `main` is a
+/// library, checked as the project's build checks its modules, unless
+/// it is its project's entry (`main.fc` beside `fastc.toml`). A file
+/// that exports nothing is a program: nothing could import it. A file
+/// with `test` blocks has a `main` once `testing::include` has run.
+/// `check-buffer` never asks for `main`: it checks a file as it is
+/// being written.
+pub(super) fn needs_main(path: &str, parsed: &ParsedEntry) -> bool {
+    parsed.0.fns.iter().any(|f| f.name == "main") || parsed.1.exports.is_empty() || project_entry(Path::new(path))
+}
+
+/// `main.fc` in the folder of the nearest `fastc.toml`.
+fn project_entry(path: &Path) -> bool {
+    let folder = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    path.file_name() == Some("main.fc".as_ref())
+        && fastc_syntax::packages::project_root(folder, None)
+            .is_some_and(|root| std::fs::canonicalize(folder).is_ok_and(|f| f == root))
+}
+
 /// Check a whole module graph from an entry file that may be a library:
 /// `main` is required only when the entry declares one.
 pub(super) fn automatic_validate(path: &str, source: &str, parsed: ParsedEntry) -> Option<Result<(), i32>> {
     let has_main = parsed.0.fns.iter().any(|f| f.name == "main");
+    automatic_check(path, source, parsed, has_main)
+}
+
+/// Check a whole module graph from an entry file, holding it to having
+/// `main` when `require_main` says so.
+pub(super) fn automatic_check(path: &str, source: &str, parsed: ParsedEntry, require_main: bool) -> Option<Result<(), i32>> {
     let graph = match automatic_graph(path, source, parsed)? {
         Ok(graph) => graph,
         Err(error) => {
@@ -380,7 +406,7 @@ pub(super) fn automatic_validate(path: &str, source: &str, parsed: ParsedEntry) 
             return Some(Err(1));
         }
     };
-    let result = if has_main { fastc_check::check_modules(&graph).map(|_| ()) } else { fastc_check::validate_modules(&graph) };
+    let result = if require_main { fastc_check::check_modules(&graph).map(|_| ()) } else { fastc_check::validate_modules(&graph) };
     Some(result.map_err(|diagnostics| {
         report_module_diagnostics(&graph, &diagnostics);
         1
@@ -392,10 +418,6 @@ fn report_load(error: &LoadError) {
         Some((path, source, diagnostics)) => super::report(&SourceFile::new(path.to_string_lossy(), &source), &diagnostics),
         None => eprintln!("error: {error}"),
     }
-}
-
-pub(super) fn automatic_json(path: &str, source: &str, versioned: bool, parsed: ParsedEntry) -> Option<i32> {
-    diagnostic_json(path, source, versioned, parsed, true)
 }
 
 pub(super) fn diagnostic_json(path: &str, source: &str, versioned: bool, parsed: ParsedEntry, require_main: bool) -> Option<i32> {

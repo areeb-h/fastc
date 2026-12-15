@@ -16,6 +16,7 @@ network or external packages are needed.
 | library_api | A route table over SQLite in WAL mode (set once before the workers start), `sql { … }` queries read as typed rows with `one` and `run`, `serve(routes:, state:, errors:, port:, workers:)` with options from the command line, a `log.info` start event, and route tests on an in-memory database | serves until stopped, so only checked and tested; three tests pass |
 | transfer | Two updates in one `transaction db as tx { … }` block, kept together or not at all; `fail` rolling it back; `claim(tx, key)` so a request sent twice moves money once | prints `true 70 35`, `false 70 35`, `refused: InsufficientFunds(have: 70)`, `false 70 35`; two tests pass |
 | uuid_keys | Rows keyed by `v7()` UUIDs stored as 16-byte BLOBs, sorting in the order they were made; a `Uuid` bound with `$id` and read back as a field; a literal read as a `Uuid` when compiling; `parse` for text from a request | prints `milk eggs bread true`, `milk not a UUID no order`, `true`; two tests pass |
+| timing | A record stamped with `now().rfc3339()`, its run measured with `monotonic()` and `elapsed`, a retry loop that sleeps with growing waits until a deadline's `remaining()` is zero, and the age of a stored timestamp read with `parse` | prints `sum true` and `2026-12-15T08:00:00Z 30m0s`; three tests pass |
 
 Tests may live beside the code or in their own file: `books_test.fc` importing
 `books.{routes, errors, Book}`, with no `main`, is run by `fastc test .`.

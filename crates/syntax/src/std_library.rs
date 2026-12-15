@@ -25,6 +25,7 @@ pub const STD_SOURCES: &[StdSource] = &[
     ("secret", include_str!("../../../std/secret.fc")),
     ("sql", include_str!("../../../std/sql.fc")),
     ("sqlite", include_str!("../../../std/sqlite.fc")),
+    ("time", include_str!("../../../std/time.fc")),
     ("uuid", include_str!("../../../std/uuid.fc")),
 ];
 
@@ -40,6 +41,7 @@ const STD_SHIMS: &[(&str, &str)] = &[
     ("log", include_str!("../../../std/log.c")),
         ("net", include_str!("../../../std/net.c")),
     ("process", include_str!("../../../std/process.c")),
+    ("time", include_str!("../../../std/time.c")),
     ("uuid", include_str!("../../../std/uuid.c")),
 
     ("sqlite", include_str!("../../../std/sqlite.c")),

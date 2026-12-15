@@ -1,0 +1,64 @@
+# Timestamps, timing and retrying with std.time (ADR 0106): a job record
+# stamped with the wall clock as RFC 3339 text, its run measured with the
+# monotonic clock, and a retry loop that waits between attempts until a
+# deadline. `fastc test timing.fc` runs the tests.
+import std.time.{Time, Duration, TimeError, now, monotonic, elapsed, sleep, parse, milliseconds, seconds}
+
+type Job(name: str, started: str, took_ms: int)
+type Flaky(tries_left: int)
+
+# The record of one run: when it started, as text a person or another
+# program reads, and how long it took, measured on the monotonic clock
+# (two `now()`s would be wrong whenever the clock is set).
+fn run(name: str, work: fn() -> int) -> Job {
+    started = now()
+    start = monotonic()
+    work()
+    Job(name:, started: started.rfc3339(), took_ms: elapsed(start).as_millis())
+}
+
+# Calls `attempt` until it succeeds or `limit` has passed, waiting longer
+# after each failure: 10 ms, then 20, 40, … at most a second.
+fn retry(limit: Duration, attempt: fn() -> bool) -> bool {
+    deadline = monotonic().plus(limit)
+    mut wait = milliseconds(10)
+    while true {
+        if attempt() {
+            return true
+        }
+        left = deadline.remaining()
+        if left.nanos == 0 {
+            return false
+        }
+        sleep(if wait.nanos < left.nanos then wait else left)
+        wait = if wait.nanos < 500000000 then wait.plus(wait) else seconds(1)
+    }
+    false
+}
+
+# How long ago a stored timestamp was, or the error reading it.
+fn age(stamp: str, at: Time) -> Duration fails TimeError = at.since(parse(stamp)?)
+
+fn main() {
+    job = run("sum", () => [1, 2, 3].reduce(0, (a, b) => a + b))
+    print(job.name, job.took_ms >= 0)
+    morning = parse("2026-12-15T09:00:00+01:00") catch Time(unix_nanos: 0)
+    print(morning.rfc3339(), (age("2026-12-15T07:30:00Z", morning) catch milliseconds(0)).text())
+}
+
+test "a stamp is RFC 3339 text that reads back" {
+    job = run("noop", () => 0)
+    assert parse(job.started)?.unix_seconds() <= now().unix_seconds()
+}
+
+test "the age of a stamp" {
+    at = parse("2026-12-15T08:00:00Z")?
+    assert age("2026-12-15T07:58:30Z", at)?.text() == "1m30s"
+    assert age("not a time", at) fails Format
+}
+
+test "retry gives up at its deadline" {
+    start = monotonic()
+    assert not retry(milliseconds(50), () => false)
+    assert elapsed(start).as_millis() >= 50
+}
