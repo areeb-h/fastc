@@ -866,3 +866,22 @@ fn the_verifier_refuses_failure_errors() {
     g.blocks[rb].insts.remove(ri);
     refuse(g, "a caught error leaked", "leak");
 }
+
+/// `any` and `all` leave their loop early: the element they hold is
+/// released on that path too, or the verifier refuses the function.
+#[test]
+fn the_verifier_refuses_an_early_exit_that_leaks() {
+    let (_, source) = programs().into_iter().find(|(n, _)| n == "each").unwrap();
+    let prog = front(&source, "each.fc");
+    let index = prog.fns.iter().position(|f| f.name == "has").unwrap();
+    let f = lower(&prog, index).unwrap();
+    verify(&f, &prog).unwrap();
+    // The decided path: sets the result to true, releases the element,
+    // leaves the loop.
+    let (b, i) = find(&f, |op| *op == Op::Bool(true))[0];
+    let r = f.blocks[b].insts[i + 2..].iter().position(|i| matches!(i.op, Op::Release(_))).expect("a release before leaving") + i + 2;
+    let mut g = f.clone();
+    g.blocks[b].insts.remove(r);
+    let e = verify(&g, &prog).expect_err("an element leaked by `any`");
+    assert!(e.0.contains("holding"), "{}", e.0);
+}

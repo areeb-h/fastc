@@ -1,0 +1,10 @@
+# A panic inside a lambda, part way through a map, as in the C backend.
+
+fn shrink(xs: [int], d: int) -> [int] {
+    return xs.map(x => x // (x - d))
+}
+
+fn main() {
+    print(shrink([5, 6, 7], 1).count())
+    print(shrink([5, 6, 7], 6).count())
+}

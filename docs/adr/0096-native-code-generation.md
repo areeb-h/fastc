@@ -10,7 +10,9 @@
   values with verified releases, section 10) and slice 4 (floats and
   arrays of floats and bools, section 11) and slice 5 (strings, section
   12) and slice 6 (records, section 13) and slice 7 (functions that can
-  fail, section 14) implemented the same way.
+  fail, section 14) and slice 8 (`map`, `filter`, `reduce`, `any`,
+  `all` and `print` of several values, section 15) implemented the same
+  way.
   NB-A implemented as `--fast` in
   [ADR 0103](0103-fast-builds.md) (experimental, `-O0`). NB-B
   implemented in [ADR 0104](0104-parallel-release-builds.md) as GCC's
@@ -612,6 +614,46 @@ about 100 ms both ways (informal, no difference beyond noise). Reach:
 `map`/`filter`/`reduce` (10), builtins not yet lowered (12), `print` of
 several values (7), arrays of types NIR lacks (6), sum type parameters
 (4) and tuples (3).
+
+### 15. NB0 slice 8: lambdas over arrays, and `print` of several values
+
+Section 14 left `map`/`filter`/`reduce` and `print` of several values
+among the larger refusals. The eighth slice lowers:
+
+- **`xs.map(f)`, `filter`, `reduce`, `any` and `all`** with a lambda, as
+  the loop `for x in xs` already is (the loop is now one helper for
+  both): each element read carries the `InBounds` fact and the step the
+  `RangeStep` fact, an owned array is shared first so the loop sees the
+  elements it started with, and a string or record element is released
+  at the end of each turn. A lambda's parameters are locals and its body
+  an expression; `break` and `continue` inside it are refused. `filter`
+  shares the element it keeps; `reduce`'s accumulator is a local, moved
+  out as the result; `any` and `all` leave at the first element that
+  decides, releasing the element they hold (the test refuses that path
+  without the release). `find` and `sort_by` are not lowered.
+- **`print(a, b, …)`** of ints, floats, bools and strings, as one
+  interpolation of the values separated by spaces, printed and released:
+  the bytes the C backend writes.
+
+No new operation or rule was needed. NIR's loops are the C backend's
+unfused ones: the C backend's RI1 fusion (ADR 0067) and O4 reuse in
+place are optimizations NIR doesn't have, so where they apply NIR is
+slower, with the same output. Measured once (informal, GCC `-O3`,
+variants of the benchmarks that avoid builtins NIR lacks): a million
+floats remapped 1,000 times by `xs = xs.map(…)`, about 1.9 s by the C
+backend and 2.8–3.2 s by NIR; a `filter`, `map` and `reduce` over
+100,000 records 20 times, about 19 ms and 23 ms.
+
+Results (GCC 13.3.0 and Clang 18.1.3): 34 programs (two new: `each` and
+`panic_each`), all lowered functions behaving as the C backend alone, in
+release and debug builds; in `each.fc` all 9 functions, with 36 checks
+proven and 8 kept. The repository's 27 examples that use these and need
+no input were built both ways once (by hand): the 10 with a function
+lowered gave the same output in release and debug builds, 19 functions
+in all. Reach: **61 of 128**, up from 47. The refusals left are led by
+maps (10), builtins not yet lowered (13: `repeat`, `sum`, `sort` and
+others), arrays of types NIR lacks (6), sum type parameters (4),
+`print` of an array (4), tuples (3) and regions (3).
 
 ## Consequences
 

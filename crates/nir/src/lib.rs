@@ -44,8 +44,10 @@
 //! adds functions that can fail with one record error type: `fail`
 //! ([`Term::Fail`]), calls to them, `?`, and `catch` with a value, a
 //! jump or a block, on those calls and on `s.to_int()` ([`Term::Split`],
-//! [`Op::TakeOk`], [`Op::TakeErr`]). Anything else is refused with a
-//! reason, and that function stays on the C backend.
+//! [`Op::TakeOk`], [`Op::TakeErr`]). Slice 8 adds `map`, `filter`,
+//! `reduce`, `any` and `all` with a lambda, as checked loops, and `print`
+//! of several values. Anything else is refused with a reason, and that
+//! function stays on the C backend.
 //!
 //! # Ownership
 //!

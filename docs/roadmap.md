@@ -360,7 +360,11 @@ field (`xs[i].f = v` included), released through the C backend's own
 release functions; 40 of the 134. The seventh (section 14) adds functions
 that fail with one record error type, `fail`, `?` and `catch`, with the
 error-return trace written as the C backend writes it; 47 of 128 (one
-program left the count when it began importing a module).
+program left the count when it began importing a module). The eighth
+(section 15) adds `map`, `filter`, `reduce`, `any` and `all` as checked
+loops and `print` of several values; 61 of 128. Without the C backend's
+fusion and reuse in place, NIR's loops ran up to about 1.5× slower where
+those apply (informal).
 NB-B ([ADR 0104](adr/0104-parallel-release-builds.md)) measured splitting a
 program's C into parallel units (3.2 s at four units, but its programs ran
 5–8% slower) against GCC's own parallel link-time optimization (2.65 s, no

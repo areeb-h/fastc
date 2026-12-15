@@ -1,7 +1,7 @@
 //! Checked HIR to NIR, for the subset the crate docs describe.
 
 use crate::*;
-use fastc_check::hir::{Arith, Builtin, Cmp, HBlock, HExpr, HExprKind, HFn, HHandler, HPiece, HProgram, HStmt, HStmtKind, LocalId, Out, Step, Ty};
+use fastc_check::hir::{Arith, Builtin, Cmp, Each, HBlock, HExpr, HExprKind, HFn, HHandler, HLambda, HPiece, HProgram, HStmt, HStmtKind, LocalId, Out, Step, Ty};
 use std::collections::HashMap;
 
 /// Why a function stays on the C backend.
@@ -66,6 +66,7 @@ pub fn c_name(f: &HFn) -> String {
     }
 }
 
+#[derive(Clone, Copy)]
 struct Loop {
     /// Where `continue` goes.
     next: Block,
@@ -290,6 +291,7 @@ impl Lower<'_> {
             HExprKind::Field(base, k) => temp(self.field(base, *k, t)?),
             HExprKind::Try(inner) => temp(self.try_value(inner, Some(t))?.expect("a value")),
             HExprKind::Catch { value, bind, handler } => temp(self.catch_value(value, *bind, handler, t)?),
+            HExprKind::Each { op, arr, init, lambda } => temp(self.each_value(*op, arr, init.as_deref(), lambda, t)?),
             HExprKind::Record { spread: None, fields } => {
                 // Values in source order, placed by field.
                 let mut slots = vec![None; fields.len()];
@@ -498,8 +500,36 @@ impl Lower<'_> {
             }
             HStmtKind::Expr(e) => match &e.kind {
                 HExprKind::Builtin(Builtin::Print(out), args) => {
-                    let [a] = args.as_slice() else { return no("print of several values") };
                     let fd = match out { Out::Stdout => 1, Out::Stderr => 2 };
+                    if args.len() > 1 {
+                        // The C backend's line: each value as `print` writes
+                        // it, separated by spaces.
+                        let mut pieces = vec![];
+                        let mut held = vec![];
+                        for (k, a) in args.iter().enumerate() {
+                            if k > 0 {
+                                pieces.push(Piece::Lit(" ".into()));
+                            }
+                            let r = if a.ty == Ty::Str {
+                                let v = self.arr_expr(a)?;
+                                held.push(v);
+                                v.reg
+                            } else if matches!(a.ty, Ty::Int | Ty::Float | Ty::Bool) {
+                                self.expr(a)?
+                            } else {
+                                return no(format!("print of {:?}", a.ty));
+                            };
+                            pieces.push(Piece::Val(r, None));
+                        }
+                        let line = self.def(NTy::Str, Op::Interp(pieces));
+                        for v in held {
+                            self.done(v);
+                        }
+                        self.emit(None, Op::Print(fd, line));
+                        self.emit(None, Op::Release(line));
+                        return Ok(());
+                    }
+                    let [a] = args.as_slice() else { return no("print of nothing") };
                     if a.ty == Ty::Str {
                         let v = self.arr_expr(a)?;
                         self.emit(None, Op::Print(fd, v.reg));
@@ -697,6 +727,17 @@ impl Lower<'_> {
     /// latch:  v = v + 1 [proven]       jump head
     /// ```
     fn for_array(&mut self, var: Option<LocalId>, arr: &HExpr, body: &HBlock) -> R<()> {
+        self.elements(arr, var, &mut |l, lp| {
+            l.loops.push(lp);
+            l.block(body)?;
+            l.loops.pop();
+            Ok(())
+        })
+    }
+
+    /// The loop of [`Self::for_array`] with `body` lowering each turn: it
+    /// gets where `continue` and `break` go and the scopes they release.
+    fn elements(&mut self, arr: &HExpr, var: Option<LocalId>, body: &mut dyn FnMut(&mut Self, Loop) -> R<()>) -> R<()> {
         let v0 = self.arr_expr(arr)?;
         if !self.out.ty(v0.reg).is_arr() {
             return no("a loop over a string");
@@ -730,9 +771,7 @@ impl Lower<'_> {
         if let Some(x) = held {
             self.scopes.push(vec![x]);
         }
-        self.loops.push(Loop { next: latch, exit, depth });
-        self.block(body)?;
-        self.loops.pop();
+        body(self, Loop { next: latch, exit, depth })?;
         if let Some(x) = held {
             self.scopes.pop();
             if self.cur.is_some() {
@@ -863,12 +902,107 @@ impl Lower<'_> {
             HExprKind::Field(base, k) => self.field(base, *k, t)?,
             HExprKind::Try(inner) => self.try_value(inner, Some(t))?.expect("a value"),
             HExprKind::Catch { value, bind, handler } => self.catch_value(value, *bind, handler, t)?,
+            HExprKind::Each { op, arr, init, lambda } => self.each_value(*op, arr, init.as_deref(), lambda, t)?,
             other => return no(format!("expression {}", variant(&format!("{other:?}")))),
         })
     }
 }
 
 impl Lower<'_> {
+    /// `xs.map(f)`, `filter`, `reduce`, `any` and `all` with a lambda, as
+    /// the loop of [`Self::elements`] (the C backend's unfused loop: each
+    /// lambda runs on every element in order, and `any` and `all` stop at
+    /// the first that decides). A lambda's parameters are locals; its body
+    /// can't `break` or `continue` this loop.
+    fn each_value(&mut self, op: Each, arr: &HExpr, init: Option<&HExpr>, lambda: &HLambda, t: NTy) -> R<Reg> {
+        let saved = std::mem::take(&mut self.loops);
+        let r = self.each_loop(op, arr, init, lambda, t);
+        self.loops = saved;
+        r
+    }
+
+    fn each_loop(&mut self, op: Each, arr: &HExpr, init: Option<&HExpr>, lambda: &HLambda, t: NTy) -> R<Reg> {
+        let body = &lambda.body;
+        match (op, lambda.params.as_slice()) {
+            (Each::Map | Each::Filter, &[x]) => {
+                if !t.is_arr() {
+                    return no("a map or filter that doesn't give an array");
+                }
+                let out = self.def(t, Op::ArrNew);
+                // Released by a `return` or `?` inside the lambda.
+                self.scopes.push(vec![out]);
+                self.elements(arr, Some(x), &mut |l, _| {
+                    let xr = l.locals[&x];
+                    if op == Each::Map {
+                        let v = l.elem(body)?;
+                        l.emit(None, Op::ArrPush(out, v));
+                    } else {
+                        let c = l.expr(body)?;
+                        let (yes, join) = (l.new_block(), l.new_block());
+                        l.term(Term::Branch(c, yes, join));
+                        l.start(yes);
+                        let v = if l.out.ty(xr).is_ref() { l.def(l.out.ty(xr), Op::ArrShare(xr)) } else { xr };
+                        l.emit(None, Op::ArrPush(out, v));
+                        l.term(Term::Jump(join));
+                        l.start(join);
+                    }
+                    Ok(())
+                })?;
+                self.scopes.pop();
+                Ok(out)
+            }
+            (Each::Reduce, &[acc, x]) => {
+                let init = init.ok_or_else(|| Unsupported("a reduce without a start".into()))?;
+                let v = self.elem(init)?;
+                let a = self.local(acc)?;
+                if self.out.ty(a) != t {
+                    return no("a reduce whose accumulator isn't its result");
+                }
+                self.emit(Some(a), if t.is_ref() { Op::Move(v) } else { Op::Copy(v) });
+                self.scopes.push(vec![a].into_iter().filter(|_| t.is_ref()).collect());
+                self.elements(arr, Some(x), &mut |l, _| {
+                    let v = l.elem(body)?;
+                    if t.is_ref() {
+                        l.emit(None, Op::Release(a));
+                        l.emit(Some(a), Op::Move(v));
+                    } else {
+                        l.emit(Some(a), Op::Copy(v));
+                    }
+                    Ok(())
+                })?;
+                self.scopes.pop();
+                if t.is_ref() {
+                    // The accumulator itself becomes the owned result.
+                    let r = self.reg(t);
+                    self.emit(Some(r), Op::Move(a));
+                    Ok(r)
+                } else {
+                    Ok(self.def(t, Op::Copy(a)))
+                }
+            }
+            (Each::Any | Each::All, &[x]) => {
+                let any = op == Each::Any;
+                let r = self.reg(NTy::Bool);
+                let start = self.def(NTy::Bool, Op::Bool(!any));
+                self.emit(Some(r), Op::Copy(start));
+                self.elements(arr, Some(x), &mut |l, lp| {
+                    let c = l.expr(body)?;
+                    let (decided, go_on) = (l.new_block(), l.new_block());
+                    l.term(if any { Term::Branch(c, decided, go_on) } else { Term::Branch(c, go_on, decided) });
+                    l.start(decided);
+                    let k = l.def(NTy::Bool, Op::Bool(any));
+                    l.emit(Some(r), Op::Copy(k));
+                    l.release_from(lp.depth, None);
+                    l.term(Term::Jump(lp.exit));
+                    l.start(go_on);
+                    Ok(())
+                })?;
+                Ok(r)
+            }
+            _ => no(format!("{op:?} with a lambda")),
+        }
+    }
+
     /// A call to a function that can fail, or `s.to_int()`, evaluated:
     /// the result register, its ok type (None for unit) and its error
     /// type (None for `to_int`, which gives nothing instead).
