@@ -311,3 +311,84 @@ fn the_adr_example_passes_as_written() {
     let (code, out, err) = f.fastc(".", &["test"]);
     assert_eq!((code, out.as_str()), (0, "4 passed, 0 failed, in 1 file (…)"), "{err}");
 }
+
+/// `assert … fails` (ADR 0093 T2): a failure passes, and the report says
+/// what happened instead: the value returned, `nothing`, the type of a
+/// value that can't be shown, or the error that didn't match.
+#[test]
+fn assert_fails_reports_what_happened_instead() {
+    let f = Fixture::new("fails");
+    f.write("queue.fc", r#"type Busy(waiting: int)
+type Gone(why: str)
+type Token(text: str) without (Log)
+
+fn reserve(n: int) -> int fails Busy | Gone {
+    if n > 5 {
+        fail Busy(waiting: n)
+    }
+    if n < 0 {
+        fail Gone(why: "negative")
+    }
+    return n
+}
+
+fn close(n: int) fails Busy {
+    if n > 0 {
+        fail Busy(waiting: n)
+    }
+}
+
+fn issue(n: int) -> Token fails Busy {
+    if n > 5 {
+        fail Busy(waiting: n)
+    }
+    return Token(text: "s3cret")
+}
+
+test "fails as expected" {
+    assert reserve(9) fails Busy(9)
+    assert close(1) fails
+    assert issue(6) fails Busy(_)
+}
+
+test "returned a value" {
+    assert reserve(2) fails, "two is free"
+}
+
+test "returned nothing" {
+    assert close(0) fails Busy(_)
+}
+
+test "returned a secret" {
+    assert issue(1) fails
+}
+
+test "another error" {
+    assert reserve(8) fails Busy(9) | Gone(_)
+}
+"#);
+    let (code, out, err) = f.fastc(".", &["test"]);
+    assert_eq!(code, 1, "{err}");
+    assert_eq!(out, "\
+FAIL queue.fc:34 returned a value
+  panic at queue.fc:35: two is free
+    assert reserve(2) fails
+    returned: 2
+FAIL queue.fc:38 returned nothing
+  panic at queue.fc:39: assert close(0) fails Busy(_)
+    returned: nothing
+FAIL queue.fc:42 returned a secret
+  panic at queue.fc:43: assert issue(1) fails
+    returned: a value of type Token, which can't be shown
+FAIL queue.fc:46 another error
+  panic at queue.fc:47: assert reserve(8) fails Busy(9) | Gone(_)
+    failed with: Busy(waiting: 8)
+1 passed, 4 failed, in 1 file (…)");
+    assert!(!out.contains("s3cret"));
+    // An error in the message is reported once, though the report holds
+    // the message twice.
+    f.write("bad.fc", "type Busy(waiting: int)\n\nfn reserve(n: int) -> int fails Busy {\n    if n > 5 {\n        fail Busy(waiting: n)\n    }\n    return n\n}\n\ntest \"bad\" {\n    assert reserve(9) fails Busy(_), \"{nope}\"\n}\n");
+    let (code, _, err) = f.fastc(".", &["check", "bad.fc"]);
+    assert_eq!(code, 1);
+    assert_eq!(err.matches("`nope` is not defined").count(), 1, "{err}");
+}

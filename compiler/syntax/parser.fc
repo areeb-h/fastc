@@ -97,6 +97,7 @@ export type N = IntLit
     | For
     | Region
     | Assert
+    | AssertFails
     | File
     | Import
     | Database
@@ -1693,6 +1694,24 @@ export fn stmt(src: str, p: mut Parser) -> int fails Stop {
     if k == KwAssert {
         bump(p)
         push(p, expr(src, p)?)
+        if is_word(src, p, "fails") {
+            # `assert value fails [pattern] [, message]` (ADR 0093 T2);
+            # `a` is where the asserted text ends, before the message.
+            bump(p)
+            k2 = kind(p)
+            if k2 == Comma or k2 == Newline or k2 == RBrace or k2 == Eof {
+                push(p, missing(p))
+            } else {
+                push(p, pattern(src, p)?)
+            }
+            text_end = prev_end(p)
+            if eat(p, Comma) {
+                push(p, expr(src, p)?)
+            } else {
+                push(p, missing(p))
+            }
+            return upto(p, AssertFails, start, end, 3, text_end, 0, 0)
+        }
         if eat(p, Comma) {
             push(p, expr(src, p)?)
         } else {
@@ -3660,9 +3679,12 @@ export fn pure(p: Parser, id: int) -> bool {
 }
 
 # What a work item is. The first five are tree nodes; `VLeaf` is a node
-# with no children whose span is `id..aux`; the rest are the nodes of an
-# `assert`'s rewriting, `id` the `assert`.
+# with no children whose span is `id..aux`; the `V` rest are the nodes of
+# an `assert`'s rewriting, `id` the `assert`, and the `F` ones those of an
+# `assert … fails` (see `assert_failed` in compiler/parse_dump.fc), `aux`
+# 0 for the report of a value returned and 1 for an error that differs.
 type V = VExpr | VStmt | VBlock | VPat | VTy | VLeaf | VCheck | VCond | VSets | VSet | VElse | VDo | VCall | VReport
+    | FRange | FBody | FDo | FCall | FStr | FShown | FCatch | FHandler | FDoMatch | FMatch | FArm
 
 type Work(v: V, id: int, aux: int, depth: int)
 
@@ -3897,6 +3919,51 @@ fn children(p: Parser, w: Work, work: mut [Work]) {
                 side(p, p.kids[c.first + 1], depth, work)
             }
         }
+        _ => failing_children(p, w, n, depth, work)
+    }
+}
+
+# The next node of the same `assert … fails` rewriting, one level down.
+fn follow(w: Work, v: V, depth: int) -> Work = Work(v: v, id: w.id, aux: w.aux, depth: depth)
+
+# The nodes of an `assert … fails`'s rewriting: every one is spanned by
+# the `assert`, except the value, pattern and message it was written with.
+fn failing_children(p: Parser, w: Work, n: Node, depth: int, work: mut [Work]) {
+    leaf = Work(v: VLeaf, id: n.start, aux: n.end, depth: depth)
+    match w.v {
+        FRange => {
+            work.push(leaf)
+            work.push(leaf)
+        }
+        FBody => work.push(follow(w, FDo, depth))
+        FDo => work.push(follow(w, FCall, depth))
+        FCall => work.push(follow(w, FStr, depth))
+        FStr => {
+            item(p, VExpr, p.kids[n.first + 2], depth, work)
+            work.push(follow(w, FShown, depth))
+        }
+        FShown => work.push(if w.aux == 0 then follow(w, FCatch, depth) else leaf)
+        FCatch => {
+            item(p, VExpr, p.kids[n.first], depth, work)
+            work.push(if p.nodes[p.kids[n.first + 1]].kind == Missing then leaf else follow(w, FHandler, depth))
+        }
+        FHandler => {
+            work.push(follow(w, FDoMatch, depth))
+            work.push(leaf)
+        }
+        FDoMatch => work.push(follow(w, FMatch, depth))
+        FMatch => {
+            # The caught error; the pattern, its guard and empty body; then
+            # `_` and the body reporting the error.
+            work.push(leaf)
+            item(p, VPat, p.kids[n.first + 1], depth, work)
+            work.push(leaf)
+            work.push(leaf)
+            work.push(leaf)
+            work.push(Work(v: FArm, id: w.id, aux: 1, depth: depth))
+        }
+        FArm => work.push(Work(v: FDo, id: w.id, aux: 1, depth: depth))
+        _ => {}
     }
 }
 
@@ -3930,6 +3997,12 @@ fn stmt_children(p: Parser, id: int, n: Node, depth: int, work: mut [Work]) {
                 # The `if` itself: as `VCheck`, one level up.
                 children(p, Work(v: VCheck, id: id, aux: 0, depth: depth - 1), work)
             }
+        }
+        AssertFails => {
+            # The `for`: its pattern, range and body.
+            work.push(Work(v: VLeaf, id: n.start, aux: n.end, depth: depth))
+            work.push(Work(v: FRange, id: id, aux: 0, depth: depth))
+            work.push(Work(v: FBody, id: id, aux: 0, depth: depth))
         }
         Set => item(p, VExpr, p.kids[n.first + 1], depth, work)
         Let => {

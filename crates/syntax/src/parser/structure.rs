@@ -73,7 +73,7 @@ pub(super) fn verify(program: &Program) -> Result<(), Span> {
                 ExprKind::Sql { parts, .. } => for p in parts { sql_part(p, &mut push); },
                 ExprKind::Array(es) | ExprKind::Tuple(es) => for e in es { push(Node::Expr(e)); },
                 ExprKind::Map(es) => for (k,v) in es { push(Node::Expr(k)); push(Node::Expr(v)); },
-                ExprKind::Lambda { body,.. } | ExprKind::Unary(_,body) | ExprKind::Try(body) | ExprKind::Field { base:body,.. } => push(Node::Expr(body)),
+                ExprKind::Lambda { body,.. } | ExprKind::Unary(_,body) | ExprKind::Try(body) | ExprKind::Shown { value:body,.. } | ExprKind::Field { base:body,.. } => push(Node::Expr(body)),
                 ExprKind::Binary(_,a,b) | ExprKind::Index(a,b) | ExprKind::Range { start:a,end:b,.. } => { push(Node::Expr(a)); push(Node::Expr(b)); },
                 ExprKind::Call { args,.. } => for a in args { push(Node::Expr(&a.value)); },
                 ExprKind::Method { recv,args,named,.. } => { push(Node::Expr(recv)); for a in args { push(Node::Expr(a)); } for (_, _, a) in named { push(Node::Expr(a)); } },

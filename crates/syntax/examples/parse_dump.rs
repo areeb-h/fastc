@@ -295,6 +295,12 @@ impl Dump<'_> {
             }
             ExprKind::None => self.open("None", s),
             ExprKind::Try(x) => { self.open("Try", s); self.out.push(' '); self.expr(x); }
+            ExprKind::Shown { value, must_fail } => {
+                self.open("Shown", s);
+                self.word(if *must_fail { "true" } else { "false" });
+                self.out.push(' ');
+                self.expr(value);
+            }
             ExprKind::Catch { value, bind, handler } => {
                 self.open("Catch", s);
                 self.out.push(' ');
@@ -428,7 +434,7 @@ impl Harvest<'_> {
             ExprKind::Array(xs) | ExprKind::Tuple(xs) => for x in xs { self.inner_blocks(x) },
             ExprKind::Call { args, .. } => for a in args { self.inner_blocks(&a.value) },
             ExprKind::Method { recv, args, .. } => { self.inner_blocks(recv); for a in args { self.inner_blocks(a) } }
-            ExprKind::Lambda { body, .. } | ExprKind::Unary(_, body) | ExprKind::Try(body) => self.inner_blocks(body),
+            ExprKind::Lambda { body, .. } | ExprKind::Unary(_, body) | ExprKind::Try(body) | ExprKind::Shown { value: body, .. } => self.inner_blocks(body),
             ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => { self.inner_blocks(a); self.inner_blocks(b) }
             ExprKind::Catch { value, .. } => self.inner_blocks(value),
             ExprKind::Transaction { body, .. } => self.block(body),

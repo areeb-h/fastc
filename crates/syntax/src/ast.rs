@@ -415,6 +415,11 @@ pub enum ExprKind {
     /// section 8): `handle` is a name or a field path, `name` the handle
     /// the body uses; the block's last line may be its value.
     Transaction { mode: TxMode, handle: Box<Expr>, name: String, name_span: Span, body: Block },
+    /// What an `assert … fails` report shows (ADR 0093 T2), as a `str`:
+    /// the value as `print` shows it, `nothing` when it is nothing, or its
+    /// type's name when it can't be shown or isn't `Log`. With `must_fail`, `value` is
+    /// the `catch` of the asserted call, which must be a call that can fail.
+    Shown { value: Box<Expr>, must_fail: bool },
     Error,
 }
 

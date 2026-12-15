@@ -1,0 +1,3 @@
+panic_assert_fails.fc:17: three of 9 is free
+  assert reserve(3) fails Busy(_)
+  returned: 3

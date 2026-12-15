@@ -1,0 +1,19 @@
+type Busy(waiting: int)
+type Gone(why: str)
+
+fn reserve(n: int) -> int fails Busy | Gone {
+    if n > 5 {
+        fail Busy(waiting: n)
+    }
+    if n < 0 {
+        fail Gone(why: "negative")
+    }
+    return n
+}
+
+fn main() {
+    assert reserve(9) fails Busy(9)
+    print("nine waits")
+    assert reserve(3) fails Busy(_), "three of {9} is free"
+    print("not reached")
+}
