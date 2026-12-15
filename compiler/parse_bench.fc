@@ -20,16 +20,16 @@ fn parses(kind: str, src: str) -> int {
         return 1
     }
     if kind == "expr" {
-        root = expr(src, p) catch _ => -1
+        root = expr(src, p) catch -1
     } else if kind == "type" {
-        root = type_or_union(src, p) catch _ => -1
+        root = type_or_union(src, p) catch -1
     } else if kind == "block" {
-        root = block(src, p) catch _ => -1
+        root = block(src, p) catch -1
     } else {
-        root = pattern(src, p) catch _ => -1
+        root = pattern(src, p) catch -1
     }
     if root >= 0 {
-        root = finish(src, p, root) catch _ => -1
+        root = finish(src, p, root) catch -1
     }
     if root >= 0 then 1 else 0
 }
@@ -63,7 +63,10 @@ fn main() {
     while pass < 20 {
         mut j = 0
         while j < kinds.count() {
-            parsed += parses(kinds[j], texts[j])
+            # As parse_dump.fc: one region per fragment (O5).
+            region frag {
+                parsed += parses(kinds[j], texts[j])
+            }
             j += 1
         }
         pass += 1

@@ -580,9 +580,8 @@ fn named_type(c: mut C, t: mut Types, n: Node) -> int {
         qualified_error(c, nm, n.start, n.end)
         return t_error()
     }
-    match type_param_named(c, nm) {
-        none => {}
-        p => return param_ty(t, p)
+    if let p = type_param_named(c, nm) {
+        return param_ty(t, p)
     }
     match nm {
         "int" => return t_int()

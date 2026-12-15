@@ -89,12 +89,7 @@ fn piece(h: Bodies, t: Types, id: int) -> str {
     if n.ty == 0 {
         return "{{{e}}}"
     }
-    align = match n.a {
-        60 => "<"
-        62 => ">"
-        94 => "^"
-        _ => ""
-    }
+    align = if n.a < 0 then "" else [n.a.to(byte)].to_str() catch ""
     width = if n.b >= 0 then "{n.b}" else ""
     prec = if n.c > 0 then ".{n.c - 1}" else ""
     "{{{e}:{align}{width}{prec}}}"
