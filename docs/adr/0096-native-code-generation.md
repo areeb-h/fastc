@@ -11,7 +11,8 @@
   [ADR 0103](0103-fast-builds.md) (experimental, `-O0`). NB-B
   implemented in [ADR 0104](0104-parallel-release-builds.md) as GCC's
   parallel link-time optimization for large release builds, after
-  splitting the C into units measured slower to run. NB-C and NB-D not
+  splitting the C into units measured slower to run. NB-C measured
+  (section 8): no function, pass or construct dominates. NB-D not
   started.
   Numbered 0096 because 0094 (std.fs paths) and 0095 (measured
   meta-optimization) were taken on another branch first.
@@ -318,6 +319,36 @@ reading `[int]`. So the next slice that would reach real code is owned
 array values (an allocation, reference counts and the runtime's
 `fc_arr_push`), and that is NB3's runtime-integration work as much as
 NB0's.
+
+### 8. NB-C: where the release build's time goes, by function and by construct
+
+Section 4 split GCC's `-O3` time by pass: no pass dominates. NB-C asked
+the other half: does a function, or a construct in the C Fastc emits,
+dominate? `compiler/parse_dump.fc` at the release flags, 2026-12-15:
+
+- **No function dominates.** The object holds 296 functions and
+  337,123 bytes of machine code: the largest function is 5% of it, the
+  top 10 are 31%, the top 20 are 52% and it takes the top 50 to reach
+  79%. Machine-code size is the proxy for the register allocation,
+  scheduling and expansion passes that take 38% of the time (section 4).
+- **Reading the C is not the cost.** The program's own function
+  definitions are 1,816,597 bytes in 27,247 lines, about 5.4 bytes of C
+  per byte of machine code, but `gcc -fsyntax-only` takes 0.18 s of the
+  8 s (section 4's measurements).
+- **What the bytes are.** 14% of the function C is mangled module names:
+  each function's name carries its module's absolute path, hex-encoded.
+  Runtime checks are a small share of the lines (606 lines of `fc_add`,
+  `fc_sub` and `fc_mul`, 525 of `fc_idx`, 1,242 retaining or releasing),
+  and section 5 measured removing them all: no change to GCC's time, 5%
+  faster programs. Removing reference counting saved 8–10% of GCC's time.
+
+So emitting less or different C has no cheap build-time win: the time is
+spread over the passes and the functions. The large win was using the
+idle cores, NB-B ([ADR 0104](0104-parallel-release-builds.md)). Two
+ideas from section 4 remain, both bigger than NB-C: compiling cold
+functions at a lower level (which needs a profile to know which are
+cold), and NB-D's facts, which section 5 bounds at about 5% of run time
+for the checks.
 
 ## Consequences
 

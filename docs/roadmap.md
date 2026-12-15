@@ -326,6 +326,9 @@ program's C into parallel units (3.2 s at four units, but its programs ran
 5–8% slower) against GCC's own parallel link-time optimization (2.65 s, no
 run-time cost), and kept the second for release builds with at least 1 MiB of
 function C: the self-hosted parser builds in 3.5 s instead of 8.2 s.
+NB-C (ADR 0096 section 8) found nothing that dominates the release build: the
+largest function is 5% of the machine code and reading the C is 0.18 s, so
+emitting less C would not make it much faster.
 
 ## Where we were (2026-12-09)
 
