@@ -8,6 +8,8 @@
   `fastc run`, `build` and `check` use when given none (`main.fc`
   without it). It must be a `.fc` file inside the project.
 
+## 0.2.7 — 2026-12-15
+
 ### Fixed (ADR 0052, amended)
 
 - `fastc test main.fc` tests the project modules `main.fc` imports,
@@ -22,8 +24,6 @@
   `ValueNotUtf8`) without quoting the value; `env_secret(name)` gives it
   as a `Secret[str]`. `todo_server` and the JSON and map benchmarks use
   it instead of declaring C's `getenv` (ADR 0042's count: 41).
-
-## 0.2.7 — 2026-12-15
 
 ### Added (ADR 0106)
 
