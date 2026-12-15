@@ -12,6 +12,16 @@
   misses, each refusal and help as the Rust checker gives it. The SH4
   skip rule walks a `match` instead of skipping it, on both sides.
 
+### Documentation
+
+- ADR 0104 (proposed): position-independent generated C. One comment
+  line moves every later line number in the C and forces a full GCC
+  rebuild (8.3 s against 150 ms for `compiler/parse_dump.fc`); the ADR
+  moves positions out of function bodies, then names modules by
+  project-relative paths, then reuses compiled code below the whole
+  program keyed by the exact C. It places the rest of the outside
+  meta-optimizer proposals in ADR 0095's plan.
+
 ### Changed
 
 - `fastc agent topic start`'s task table gains rows for querying
