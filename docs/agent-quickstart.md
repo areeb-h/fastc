@@ -20,7 +20,7 @@ Fastc is newer than your training data: discover before writing, and read before
 | Test HTTP routes | In a `test` block, `handle(routes(), state, errors, Request(…))`, decode the body and compare with `==`; recipe `route_tests` | start a server, use curl, or compare JSON text |
 | Check a JSON body | `got: Book = decode(res.body.to_str()?)?`, then `assert got == Book(id: 1, title: "Dune")` | `assert body == "{{\"id\":1,…}}"` |
 | Literal JSON or other text with quotes | a raw string, `"""{"title": "Emma"}"""`: no escapes, no `{…}` holes | `"{{\"title\": \"Emma\"}}"` |
-| Command-line options | `std.process.args()` parsed into a record whose fields have defaults; recipe `cli_options` | `extern` access to `argv` |
+| Command-line options | `std.process.options()` into a record whose fields have defaults (`options_from(argv)` in tests); recipe `cli_options` | a hand-written loop over `args()`; `extern` access to `argv` |
 | An HTTP API | a route table, state made per worker, `serve(routes: routes(), state: () => open_db(path)?, errors: respond, port: 8080)`; recipe `library_api` | `serve_workers` by hand when you have routes |
 | Worker processes | keep `workers: 0` (one per core) unless measured on the target machine with the load generator on other cores: a generator on the same cores competes with the workers, and `ab` is one thread, so its own one-core limit looks like the server's | change the count after one run of `ab` on a laptop |
 | Query SQLite | `book: Book = one(db, sql { SELECT id, title FROM books WHERE id = $id })?`; `maybe`, `all` and `run` the same way; recipe `library_api` | build SQL text with `{…}` holes, or read `[[Value]]` rows by index |
@@ -789,6 +789,13 @@ addresses only; sockets are non-blocking and close when dropped; failures are `N
 `fastc docs std.net --json` lists the signatures.
 std.process (ADR 0074): `args() -> [str]`, the arguments after the program's name (`./app a.txt` gives
 `["a.txt"]`), failing with `ArgError` (`NotUtf8(index)`) for one that isn't UTF-8; empty under `fastc test`.
+ADR 0099: `o: Options = options()?` reads them into a record (`options_from(argv)` reads a list, for tests):
+`--port 9000` or `--port=9000` for field `port` (`max_workers` is `--max-workers`, a `json(rename …)` key is
+used), a `bool` field is a flag (`--verbose`, `--verbose=false`), an array field may repeat (`--tag a --tag b`),
+other arguments go to a field `args: [str]`, `--` ends the options; defaults and `check`s apply as in
+`decode_form`. Unknown, repeated or valueless options, short options (`-v`) and stray arguments fail with
+`OptionError(option, message)`, `option` as written (`--port`) or `""`. A record holding a `Secret` is refused at
+compile time: arguments are visible to other users, so secrets come from the environment or a file.
 std.fs (ADR 0074): `read(path) -> [byte]`, `read_text(path) -> str`, `write(path, bytes)`,
 `write_text(path, text)`, whole files only (`write` creates or empties the file; `"/dev/stdin"` reads a pipe);
 all fail with `FsError` (`NotFound(path)` ENOENT, `NotDirectory(path)` ENOTDIR, `Denied(path)` EACCES,

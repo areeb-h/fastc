@@ -99,6 +99,8 @@ impl Derive {
             w.keys_for(t)
         } else if is(Known::RefusedKeys) {
             w.refused(t)
+        } else if is(Known::OptionFields) {
+            w.option_fields(t)
         } else if is(Known::JsonKeys) {
             let keys = w.keys(t).iter().map(|k| text(k)).collect();
             HExpr { kind: HExprKind::Array(keys), ty: Ty::Array(Box::new(Ty::Str)) }
@@ -886,6 +888,38 @@ fn json_quote(s: &str) -> String {
     }
     out.push('"');
     out
+}
+
+impl Writer<'_> {
+    /// std.process's `option_fields` (ADR 0099): each key of record `t`
+    /// with what kind of option it is: 1 a flag (`bool`), 2 an array, 0
+    /// any other. Any type but a record is one entry, kind -1, which
+    /// `options` refuses.
+    fn option_fields(&mut self, t: &Ty) -> HExpr {
+        let pair = Ty::Tuple(vec![Ty::Str, Ty::Int]);
+        let entry = |key: &str, kind: i64| HExpr { kind: HExprKind::Tuple(vec![text(key), HExpr { kind: HExprKind::Int(kind), ty: Ty::Int }]), ty: pair.clone() };
+        let Ty::Record(r) = t else {
+            return HExpr { kind: HExprKind::Array(vec![entry("", -1)]), ty: Ty::Array(Box::new(pair.clone())) };
+        };
+        let shape = self.d.shapes.get(&r.id).cloned();
+        let mut out = Vec::new();
+        for (i, (name, ft)) in self.fields(r, 0).into_iter().enumerate() {
+            let key = match &shape {
+                Some(s) => match s.keys[0].get(i).cloned().flatten() {
+                    Some(k) => k,
+                    None => continue, // skipped by `json(skip …)`
+                },
+                None => name,
+            };
+            let kind = match &ft {
+                Ty::Bool => 1,
+                Ty::Array(x) if **x != Ty::Fixed(Fixed::Byte) => 2,
+                _ => 0,
+            };
+            out.push(entry(&key, kind));
+        }
+        HExpr { kind: HExprKind::Array(out), ty: Ty::Array(Box::new(pair)) }
+    }
 }
 
 fn text(s: &str) -> HExpr {

@@ -12,7 +12,7 @@ network or external packages are needed.
 | Name | What it shows | Expected behavior |
 |---|---|---|
 | route_tests | Testing routes in process with `handle`: the body decoded into its record and compared with `==`, request bodies as raw strings | prints 200; four tests pass |
-| cli_options | `std.process.args()` parsed into a record with defaults; usage on stderr with `eprint` | prints `8080 library.db 0`; three tests pass |
+| cli_options | `std.process.options()` into a record with defaults; usage on stderr with `eprint`; tests call `options_from` | prints `8080 library.db 0`; three tests pass |
 | library_api | A route table over SQLite in WAL mode (set once before the workers start), `sql { … }` queries read as typed rows with `one` and `run`, `serve(routes:, state:, errors:, port:, workers:)` with options from the command line, a `log.info` start event, and route tests on an in-memory database | serves until stopped, so only checked and tested; three tests pass |
 | transfer | Two updates in one `transaction db as tx { … }` block, kept together or not at all; `fail` rolling it back; `claim(tx, key)` so a request sent twice moves money once | prints `true 70 35`, `false 70 35`, `refused: InsufficientFunds(have: 70)`, `false 70 35`; two tests pass |
 
