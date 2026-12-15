@@ -115,8 +115,8 @@ measurement on the corpus above and its correctness evidence.
 |---|---|---|---|
 | P0 | Phase profile of check and emit | — | Done (ADR 0095) |
 | P1 | Native build: measure C size per construct; compare `-O2`/`-O3` on all benchmarks; carry M10.18's partition grouping to single-file builds where it wins | P0 | Proposed |
-| P2 | Path-independent generated names (root-relative module paths), then a stage 1 / 2 / 3 rebuild check on the parts already self-hosted | — | Proposed; [ADR 0104](../adr/0104-position-independent-code.md) S2 |
-| P2a | Position-independent C: source positions out of function bodies, then reuse below the whole program keyed by the exact C (ADR 0104 S1, S3) | — | Proposed ([ADR 0104](../adr/0104-position-independent-code.md)) |
+| P2 | Path-independent generated names (root-relative module paths), then a stage 1 / 2 / 3 rebuild check on the parts already self-hosted | — | Proposed; [ADR 0105](../adr/0105-position-independent-code.md) S2 |
+| P2a | Position-independent C: source positions out of function bodies, then reuse below the whole program keyed by the exact C (ADR 0105 S1, S3) | — | Proposed ([ADR 0105](../adr/0105-position-independent-code.md)) |
 | P3 | PGO and LTO experiments: the Rust compiler binary first, then generated programs; record build cost against gain | P1 | Proposed |
 | P4 | Self-hosted checker (SH4) profiled with the same phase names; worklist or shared facts only where its profile shows them | SH4, P0 | Waiting |
 | P5 | Rule format with exhaustive small-domain checks and randomized differential tests, starting with integer and boolean identities; SMT as an optional development tool | measured need | Waiting |
@@ -125,7 +125,7 @@ measurement on the corpus above and its correctness evidence.
 
 ### Positions in the generated C (2026-12-15)
 
-Measured for [ADR 0104](../adr/0104-position-independent-code.md):
+Measured for [ADR 0105](../adr/0105-position-independent-code.md):
 one comment line at the top of `syntax/parser.fc` makes `fastc run
 compiler/parse_dump.fc` take 8.3 s instead of 150 ms, because 7,536 lines
 of its 31,118-line C carry line numbers; with them replaced, the C is

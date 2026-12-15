@@ -37,7 +37,7 @@
 
 ### Documentation
 
-- ADR 0104 (proposed): position-independent generated C. One comment
+- ADR 0105 (proposed): position-independent generated C. One comment
   line moves every later line number in the C and forces a full GCC
   rebuild (8.3 s against 150 ms for `compiler/parse_dump.fc`); the ADR
   moves positions out of function bodies, then names modules by

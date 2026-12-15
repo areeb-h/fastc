@@ -1,4 +1,4 @@
-# ADR 0104: Position-independent generated C, the meta-optimizer's first stage
+# ADR 0105: Position-independent generated C, the meta-optimizer's first stage
 
 - **Status:** Proposed 2026-12-15 (research; nothing implemented)
 - **Date:** 2026-12-15

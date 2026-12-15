@@ -106,7 +106,7 @@ speed is GCC's to win today.
   defeats sharing native caches across checkouts and a stage 2 / stage 3
   bootstrap comparison in different directories. It is recorded as the
   first bootstrap prerequisite in the research document, not changed
-  here; [ADR 0104](0104-position-independent-code.md) proposes the
+  here; [ADR 0105](0105-position-independent-code.md) proposes the
   change, with line numbers, which defeat reuse the same way.
 
 ## Not decided here

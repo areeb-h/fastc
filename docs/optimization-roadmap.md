@@ -43,7 +43,7 @@ developer requirement. Existing defaults are unchanged by this document.
 - [ ] Establish independent reference semantics and generated differential tests.
 - [ ] Audit exact failure order, overflow, ownership, aliasing, and allocation
   exhaustion semantics; decide resource-failure policy in an ADR.
-- [ ] Establish per-pass engagement/rejection tests and sabotage checks. Phase timings of check and emit exist (ADR 0095, `FASTC_TIMING_FILE`); measured priorities are in [research/meta-optimization.md](research/meta-optimization.md); position-independent C for reuse below the whole program is proposed in [ADR 0104](adr/0104-position-independent-code.md).
+- [ ] Establish per-pass engagement/rejection tests and sabotage checks. Phase timings of check and emit exist (ADR 0095, `FASTC_TIMING_FILE`); measured priorities are in [research/meta-optimization.md](research/meta-optimization.md); position-independent C for reuse below the whole program is proposed in [ADR 0105](adr/0105-position-independent-code.md).
 - [ ] Compare default candidate against explicit disabled/reference paths in
   GCC/Clang, debug/release, sanitizers and supported target architectures.
 - [ ] Promote eligible fusion, virtual collections, periodic and polynomial
