@@ -10,13 +10,14 @@
     },
     "test": {
       "args": [
-        "file or folder (optional, repeatable)",
+        "file, folder or module name (optional, repeatable)",
         "--filter text (optional)",
         "--release (optional)",
         "--timeout seconds (optional)",
+        "--verbose or -v (optional)",
         "--json (optional)"
       ],
-      "status": "experimental",
+      "status": "supported",
       "scope": "test blocks of the files named, or of every .fc file under the folder"
     },
     "fmt": {
@@ -50,7 +51,8 @@
     "ui": {
       "args": [
         "facts FILE [--view NAME] [--select sections]",
-        "client FILE [-o OUT.js]",
+        "client FILE [-o OUT.js] [--wasm-url /PATH.wasm]",
+        "wasm FILE -o OUT.wasm",
         "classes FILE [-o OUT.txt]",
         "assets --out-dir DIR --url-prefix /PREFIX/ --module OUT.fc [--client FILE] [--css FILE]..."
       ],
@@ -152,13 +154,20 @@
     },
     "explain": {
       "args": [
-        "resources | layout",
+        "resources | layout | sql",
         "file",
         "Type (optional, layout)",
         "--json | --facts (optional; --facts for resources)"
       ],
       "status": "experimental",
-      "scope": "ownership facts and the retains, releases, copies, moves, loops without a snapshot, fused or kept pipelines and arrays reused in place of the generated C, with reasons; JSON schema fastc.resources.v1 (ADR 0067 O1, O2, O3, RI1, O4); `layout`: each record's field offsets, sizes and padding, JSON schema fastc.layout.v1 (ADR 0069)"
+      "scope": "ownership facts and the retains, releases, copies, moves, loops without a snapshot, fused or kept pipelines and arrays reused in place of the generated C, with reasons; JSON schema fastc.resources.v1 (ADR 0067 O1, O2, O3, RI1, O4); `layout`: each record's field offsets, sizes and padding, JSON schema fastc.layout.v1 (ADR 0069); `sql`: each sql block's database, number, text, parameters and their sources, result columns with their levels and reasons, the features it uses and each database's oldest accepted SQLite, JSON schema fastc.explain.sql.v1 (ADR 0083 DB3)"
+    },
+    "db": {
+      "args": [
+        "validate | schema DATABASE | status DATABASE FILE | migrate DATABASE FILE"
+      ],
+      "status": "experimental",
+      "scope": "the databases of fastc.toml: build each schema from its migrations, print it, list a file's applied and pending migrations and drift, or apply the pending ones through std.sqlite (ADR 0083 DB3)"
     },
     "export-classifier": {
       "args": [
@@ -171,7 +180,7 @@
       "args": [
         "file"
       ],
-      "status": "experimental",
+      "status": "supported",
       "scope": "source on stdin, checked as `file`; json-v1 results"
     },
     "lsp": {
@@ -182,55 +191,63 @@
       "args": [
         "--json"
       ],
-      "status": "experimental"
+      "status": "supported"
     },
     "version": {
       "args": [],
-      "status": "experimental"
+      "status": "supported"
     }
   },
   "features": {
-    "positional_records": "experimental",
+    "positional_records": "supported",
     "named_records": "supported",
     "collection_pipelines": "supported",
     "function_values": "experimental",
     "failing_function_values": "experimental",
     "generic_functions": "experimental",
     "generic_types": "experimental",
+    "explicit_type_arguments": "experimental",
     "interfaces": "experimental",
-    "shared_function_names": "experimental",
+    "shared_function_names": "supported",
     "error_set_parameters": "experimental",
     "routes": "experimental",
     "views": "experimental",
     "guards": "experimental",
     "field_rules": "experimental",
     "sealed_and_opaque": "experimental",
-    "without_constraints": "experimental",
+    "without_constraints": "supported",
     "literal_types": "experimental",
-    "borrow_parameters": "experimental",
+    "borrow_parameters": "supported",
     "mut_parameters": "experimental",
     "match_block_values": "experimental",
     "array_truncate": "experimental",
+    "array_contains": "experimental",
+    "number_min_max": "experimental",
     "stderr_print": "experimental",
     "raw_strings": "experimental",
     "byte_literals": "experimental",
     "catch_blocks": "experimental",
     "match_arm_jumps": "experimental",
-    "regions": "experimental",
+    "sql_blocks": "experimental",
+    "sql_schemas": "experimental",
+    "sql_predicates": "experimental",
+    "sql_transactions": "experimental",
+    "sql_table_records": "experimental",
+    "regions": "supported",
     "owned_blocks": "experimental",
     "record_layouts": "experimental",
     "byte_order": "experimental",
     "std_builtin_declarations": "experimental",
     "static_api_model": "experimental",
     "checked_logging": "experimental",
-    "array_slices": "experimental",
-    "string_views": "experimental",
+    "array_slices": "supported",
+    "string_views": "supported",
     "local_modules": "experimental",
     "c_interop": "in_progress",
     "packages": "experimental",
-    "tests_and_assert": "experimental",
-    "defaults_and_named_arguments": "experimental",
-    "record_with": "experimental",
+    "tests_and_assert": "supported",
+    "defaults_and_named_arguments": "supported",
+    "record_with": "supported",
     "positional_patterns": "experimental",
     "methods_from_type_module": "experimental",
     "package_registry": "not_available",
@@ -250,7 +267,7 @@
     "json": "experimental",
     "log": "experimental",
     "memory": "experimental",
-        "net": "experimental",
+        "net": "supported",
     "process": "experimental",
     "secret": "experimental",
     "sqlite": "experimental"
@@ -272,6 +289,9 @@
     "cookies": { "version": "RFC 6265", "files": ["std/http.fc"] },
     "password_hashes": { "version": "PHC string, argon2id v=19", "files": ["std/auth.fc", "std/crypto.c"] },
     "log": { "version": "fastc.log/1", "files": ["std/log.fc", "std/log.c", "crates/check/src/log.rs"] },
+    "symbols": { "version": "fastc.symbols.v1", "doc": "docs/formats.md", "files": ["crates/cli/src/symbols_cli.rs"] },
+    "docs": { "version": "fastc.docs.v1", "versions": ["fastc.docs.v1", "fastc.docs.signatures.v1", "fastc.docs.module.v1"], "doc": "docs/formats.md", "files": ["crates/cli/src/docs_cli.rs"] },
+    "layout": { "version": "fastc.layout.v1", "doc": "docs/formats.md", "files": ["crates/cli/src/explain_resources/layout.rs"] },
     "log_catalog": { "version": "fastc.log-catalog/1", "files": ["crates/cli/src/docs_logs.rs"] }
   },
   "status_levels": {

@@ -68,8 +68,9 @@ puts SQLite in packages, which conflicts with the phase 4 exit check.
      names and signatures are frozen. A name never changes meaning after
      that. Removing one takes a deprecation that lasts a full release,
      with a diagnostic naming the replacement. Releases `v0.2.0` to
-     `v0.2.4` shipped every module as experimental, so none is frozen
-     yet.
+     `v0.2.4` shipped every module as experimental; `v0.2.5` made
+     `std.net` Preview (on Linux), so its names are frozen from that
+     release and the other modules' are not yet.
    - std has no version of its own; it is the compiler's.
 7. **Each std module gets its own ADR before code**, listing its exported
    types, functions and failures. This ADR settles only the rules. The
