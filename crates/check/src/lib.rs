@@ -78,6 +78,7 @@ mod types;
 mod viewer;
 mod unpack;
 mod tuple_assign;
+mod rows;
 mod unread;
 mod uuid_literal;
 mod unit_args;
