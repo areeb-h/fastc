@@ -14,6 +14,11 @@
   compiling. SQLite accepts the new words (`snapshot` runs as
   `transaction`, `read serializable` as `read`). `explain sql` shows the
   statement that begins each statement's block (`isolation` in JSON).
+- Row locks on PostgreSQL (ADR 0084 PG3b): `SELECT … FOR UPDATE`, `FOR
+  NO KEY UPDATE`, `FOR SHARE` and `FOR KEY SHARE`, with `NOWAIT` or
+  `SKIP LOCKED`, are accepted only inside a write `transaction` block,
+  written in the block; refused outside one, in a `read` block and on
+  SQLite. `explain sql` lists each statement's locks (`locks` in JSON).
 - std.sql's `SqlError` gains `CommitUnknown(message:)`: the connection
   was lost during COMMIT, so whether the transaction was kept isn't
   known. It isn't `retryable`.

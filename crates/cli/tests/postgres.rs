@@ -661,3 +661,57 @@ fn transaction_blocks_are_checked_when_compiling() {
     let out = check("read_write", MANIFEST, write);
     assert!(out.contains("this statement changes the database, inside a `read` transaction block"), "{out}");
 }
+
+/// ADR 0084 Revision 2's row locks: `FOR UPDATE` holds a row until its
+/// block ends (a second connection's `NOWAIT` is `Busy` until then), and
+/// `SKIP LOCKED` lets two consumers take different jobs.
+#[test]
+fn row_locks_last_until_the_block_ends() {
+    let s = server();
+    let url = s.tls("scram", "ca.crt", "");
+    let work = format!(r#"fn work(db: Db) fails SqlError {{
+    other = connect(Secret(value: "{url}"))?
+    db.exec(sql {{ DROP TABLE IF EXISTS jobs }})?
+    db.exec(sql {{ CREATE TABLE jobs (id int PRIMARY KEY, done boolean NOT NULL DEFAULT false) }})?
+    db.exec(sql {{ INSERT INTO jobs (id) VALUES (1), (2) }})?
+    transaction db as a {{
+        mine: int = a.one(sql {{ SELECT id FROM jobs WHERE id = 1 FOR UPDATE }})?
+        print("a holds {{mine}}")
+        transaction other as b {{
+            _theirs: int = b.one(sql {{ SELECT id FROM jobs WHERE id = 1 FOR UPDATE NOWAIT }})?
+        }} catch e {{
+            print("b while a holds it: {{e}}")
+        }}
+    }}
+    transaction other as b {{
+        got: int = b.one(sql {{ SELECT id FROM jobs WHERE id = 1 FOR NO KEY UPDATE NOWAIT }})?
+        print("b after a ended: {{got}}")
+    }}
+    transaction db as a {{
+        first: int = a.one(sql {{ SELECT id FROM jobs WHERE done = false ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED }})?
+        transaction other as b {{
+            second: int = b.one(sql {{ SELECT id FROM jobs WHERE done = false ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED }})?
+            print("consumers took {{first}} and {{second}}")
+        }}
+    }}
+}}"#);
+    let out = program("locks", &url, "", &work);
+    assert_eq!(out.lines().collect::<Vec<_>>(), [
+        "a holds 1",
+        "b while a holds it: Busy(message: \"could not obtain lock on row in relation \\\"jobs\\\"\")",
+        "b after a ended: 1",
+        "consumers took 1 and 2",
+    ], "{out}");
+}
+
+#[test]
+fn row_locks_are_refused_where_they_wouldnt_hold() {
+    let app = |body: &str| format!("import std.postgres.{{Db}}\nimport std.sql.{{SqlError}}\n\nfn work(db: Db) fails SqlError {{\n{body}\n}}\n\nfn main() {{}}\n");
+    let out = check("lock_outside", MANIFEST, &app("    _n: int = db.one(sql { SELECT id FROM jobs FOR UPDATE })?"));
+    assert!(out.contains("`FOR UPDATE` outside a `transaction` block would release its lock as soon as the statement ends"), "{out}");
+    let out = check("lock_read", MANIFEST, &app("    transaction read db as tx {\n        _n: int = tx.one(sql { SELECT id FROM jobs FOR SHARE })?\n    }"));
+    assert!(out.contains("`FOR SHARE` in a `read` block: PostgreSQL refuses row locks in a read-only transaction"), "{out}");
+    let sqlite = "import std.sqlite.{Db}\nimport std.sql.{SqlError}\n\nfn work(db: Db) fails SqlError {\n    transaction db as tx {\n        _n: int = tx.one(sql { SELECT id FROM jobs FOR UPDATE })?\n    }\n}\n\nfn main() {}\n";
+    let out = check("lock_sqlite", "", sqlite);
+    assert!(out.contains("`FOR UPDATE` locks rows, which SQLite doesn't have"), "{out}");
+}

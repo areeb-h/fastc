@@ -441,8 +441,8 @@ fn transfer(db: Db, t: Transfer) fails TransferError | SqlError {
 `read` and `serializable` are contextual after `transaction`. ADR 0084's
 *Revision 2* adds `snapshot` and `read serializable` (implemented
 2026-12-15, on both engines: see ADR 0084's *PG3a as built*), a
-per-transaction `lock_timeout`, and row locks (`FOR UPDATE` and the
-others) checked to be inside a write transaction (both not yet).
+per-transaction `lock_timeout` (not yet), and row locks (`FOR UPDATE`
+and the others) checked to be inside a write transaction (PG3b).
 
 **Exits.**
 

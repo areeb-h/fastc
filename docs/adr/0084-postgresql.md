@@ -5,7 +5,8 @@
   row locking, proposed 2026-12-15). PG1 is implemented (2026-12-15,
   experimental): see *PG1 as built*. PG3's first slice, transaction
   blocks with Revision 2's isolation forms, is implemented (2026-12-15,
-  experimental): see *PG3a as built*.
+  experimental): see *PG3a as built*; its second, checked row locks, in
+  *PG3b as built*.
 - **Date:** 2026-12-14
 - **Builds on:**
   - ADR 0083 (the language layer, the Native Data IR, named databases,
@@ -353,7 +354,8 @@ Proposed at the owner's request, after an outside review suggested
 `transaction db as tx isolation serializable` and locking for financial
 programs. Section 7 already maps three forms; this revision completes the
 set and adds row locks, as part of PG3. The isolation forms are
-implemented (*PG3a as built*); `lock_timeout` and row locks are not.
+implemented (*PG3a as built*), and so are row locks (*PG3b as built*);
+`lock_timeout` is not.
 
 **Isolation stays a word after `transaction`, not a trailing clause.**
 `read` and `serializable` are already contextual words there (ADR 0083
@@ -564,6 +566,37 @@ text is the program's own, as on SQLite.
 reset between users), which wait on ADR 0087's scheduler: a worker runs
 one statement at a time today, so a pool of more than one connection
 per worker would hold connections nothing can use. Per-transaction
-`lock_timeout` and `statement_timeout`, checked row locks, single-row
-mode with `max_result`, and cancellation are later slices of PG3.
+`lock_timeout` and `statement_timeout`, single-row mode with
+`max_result`, and cancellation are later slices of PG3. (Row locks
+followed in PG3b.)
+
+## PG3b as built (2026-12-15)
+
+Row locks are written in the SQL and checked, as Revision 2 decided.
+Experimental.
+
+- **Found by the statement's shape** (`crates/data/src/shape.rs`):
+  `FOR UPDATE`, `FOR NO KEY UPDATE`, `FOR SHARE` and `FOR KEY SHARE`, in
+  a subquery too, with their `OF` tables and `NOWAIT` or `SKIP LOCKED`.
+  `FOR` followed by anything else (`substring(x FROM 1 FOR 2)`) isn't a
+  lock.
+- **Refused when compiling** (`sql.row_lock`): on SQLite, by name; on
+  PostgreSQL outside a `transaction` block, since the lock would end
+  with the statement; in `read` and `read serializable` blocks, which
+  PostgreSQL refuses. The rule is lexical: the statement must be written
+  inside the block. A helper function that takes a `Db` and locks is
+  refused, since nothing shows it is called with a block's handle; the
+  locking read goes in the block itself. Relaxing this with a check when
+  running is possible later without breaking a program.
+- **`explain sql`** lists each statement's locks ("locks rows: FOR
+  UPDATE SKIP LOCKED (of every table it reads, until the block ends)";
+  `locks` in `--json`, each with `strength`, `of` and `wait`), so a
+  review finds every place a program locks rows.
+- **Tests:** `row_locks_last_until_the_block_ends` in
+  `crates/cli/tests/postgres.rs`: a row held with `FOR UPDATE` makes a
+  second connection's `NOWAIT` fail with `Busy` until the holding block
+  ends, then succeed; two consumers using `SKIP LOCKED` take different
+  jobs. `row_locks_are_refused_where_they_wouldnt_hold` checks the three
+  refusals. A unit test covers the shapes. A lock that waits is shown
+  through `NOWAIT`, since a test program runs one statement at a time.
 

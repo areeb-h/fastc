@@ -113,6 +113,8 @@ pub struct Statement {
     pub cardinality: Option<Cardinality>,
     pub effect: Effect,
     pub transaction: Option<TransactionKind>,
+    /// The row locks it takes (ADR 0084 Revision 2), as written.
+    pub locks: Vec<crate::shape::Lock>,
     pub ownership: Ownership,
     pub contract: Contract,
     pub site: Site,
