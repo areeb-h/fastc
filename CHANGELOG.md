@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Added (ADR 0093 T2)
+
+- `assert value fails [pattern] [, message]` (experimental): passes when
+  the call fails with an error matching the pattern, and otherwise
+  reports what it returned (`returned: 3`, `returned: nothing`) or the
+  error it failed with.
+
+### Fixed
+
+- A valued `match` whose arms are all `_`, and every `fastc test`, no
+  longer fail the C compiler under `FASTC_STRICT=1`.
+- An error in a `panic` message's hole, or in a pure side of an
+  `assert`, is reported once instead of twice or three times.
+
 ### Added (ADR 0093 T1)
 
 - `fastc test --verbose` (`-v`) lists every test with its time, then the

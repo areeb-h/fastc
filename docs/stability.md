@@ -104,6 +104,7 @@ requirements, none of which the entry has been audited against yet.
 | `checked_logging` | Experimental | Preview checklist (ADR 0063); the access log's cost measured on a controlled machine |
 | `packages` | Experimental | ADR 0053 (proposed) changes `fastc.lock` |
 | `tests_and_assert` | Preview | Stable: released at Preview, then a second target (ADR 0070) |
+| `assert_fails` | Experimental | `assert value fails [pattern]` (ADR 0093 T2): the Preview checklist |
 | `defaults_and_named_arguments` | Preview | Stable: released at Preview (ADR 0070); named arguments through a module follow `local_modules` |
 | `record_with` | Preview | Stable: released at Preview (ADR 0070) |
 | `positional_patterns` | Experimental | patterns in `for` and destructuring aren't implemented (ADR 0055 as revised) |

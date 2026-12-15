@@ -245,6 +245,7 @@
     "c_interop": "in_progress",
     "packages": "experimental",
     "tests_and_assert": "supported",
+    "assert_fails": "experimental",
     "defaults_and_named_arguments": "supported",
     "record_with": "supported",
     "positional_patterns": "experimental",
