@@ -1,12 +1,15 @@
-# std.process (ADR 0074): the program's arguments, and its options read
-# into a record (ADR 0099). Experimental until the
+# std.process (ADR 0074): the program's arguments, its environment
+# variables (ADR 0074, amended), and its options read into a record
+# (ADR 0099). Experimental until the
 # first release (ADR 0043).
 
 import std.json.{decode_form, JsonError}
+import std.secret.{Secret}
 
 extern "stddef.h" {
     fn fastc_process_count() -> c_int
     fn fastc_process_arg(i: c_int) -> cstr?
+    fn fastc_process_env(name: cstr) -> cstr?
 }
 
 # Argument `index` (counted from 0, after the program's name) isn't UTF-8.
@@ -25,6 +28,30 @@ export fn args() -> [str] fails ArgError {
         i += 1
     }
     out
+}
+
+# An environment variable that can't be read: a name the system can't
+# look up (empty, or holding `=` or a NUL byte), or a value that isn't
+# UTF-8. Neither quotes the value.
+export type EnvError = InvalidName(name: str) | ValueNotUtf8(name: str)
+
+# Environment variable `name`, or `none` when it isn't set; a variable set
+# to nothing is `""`. Under `fastc test` this is the environment the test
+# runs in.
+export fn env(name: str) -> str? fails EnvError {
+    if name == "" or name.contains("=") or name.bytes().contains(0) {
+        fail InvalidName(name)
+    }
+    bytes = fastc_process_env(name) catch return none
+    bytes.to_str() catch fail ValueNotUtf8(name)
+}
+
+# `env(name)` as a `Secret`, for a password, token or key: it isn't
+# printed, logged or compared with `==` (std.secret), and is read with
+# `.reveal()` where it is used.
+export fn env_secret(name: str) -> Secret[str]? fails EnvError {
+    value = env(name)? catch return none
+    Secret(value:)
 }
 
 # An option the command line can't give (ADR 0099): `option` is the option

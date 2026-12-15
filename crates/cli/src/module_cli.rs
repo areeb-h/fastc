@@ -104,6 +104,19 @@ pub(super) fn automatic_explained(path: &str, source: &str, parsed: ParsedEntry)
     }))
 }
 
+/// The files of the project's own modules that the file at `path` imports,
+/// directly or not: no std module, no package's. Empty when it imports
+/// nothing or its imports don't load; building it reports why.
+pub(super) fn project_imports(path: &str, source: &str, parsed: ParsedEntry) -> Vec<std::path::PathBuf> {
+    match automatic_graph(path, source, parsed) {
+        Some(Ok(graph)) => graph.modules.into_iter().skip(1)
+            .map(|m| m.path)
+            .filter(|p| !fastc_syntax::std_library::is_std(p) && !fastc_syntax::packages::is_package(p))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 pub(super) type ParsedEntry = (fastc_syntax::ast::Program, fastc_syntax::module_decl::ModuleDeclarations, Vec<fastc_syntax::Diagnostic>);
 
 fn automatic_graph(path: &str, source: &str, parsed: ParsedEntry) -> Option<Result<LoadedGraph, LoadError>> {

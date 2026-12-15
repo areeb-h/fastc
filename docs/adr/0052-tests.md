@@ -198,6 +198,16 @@ those.
 - **A crash through C:** the test calls `abort` (signal 6), not a
   segfault; the runner treats any signal alike.
 
+**Amended (2026-12-15): a file named is tested with the modules it imports.**
+§3 said `fastc test prices.fc` tests "one file and the modules it
+imports", but the runner tested the file alone, so `fastc test main.fc`
+passed without running a module's failing test. Now every file named or
+found brings the files of the project modules it imports, directly or
+not, each counted once and tested as its own file. std modules and
+packages' modules stay out (§4). `--filter` applies to them as to any
+file. Test: `a_file_is_tested_with_the_modules_it_imports` in
+`crates/cli/tests/testing.rs`.
+
 **Revised by ADR 0093 (2026-12-15):** §1's example didn't compile. Its
 first two tests called `parse_price` without `?`, and a call that can
 fail must be handled; they now use `?`. §2's report now shows the

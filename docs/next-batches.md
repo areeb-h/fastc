@@ -125,7 +125,7 @@ a v0.2.0 or v0.2.1 server that reads a form with a number field.
 | --- | --- | --- |
 | 4.1 | Done: a file checked alone resolves imports from its project's root, the nearest folder with `fastc.toml` (CLI, `check-buffer` and the language server); databases and `[log]` come from the same project. | `crates/cli/tests/editor_buffer.rs` checks a project's subfolder files from the root and from the subfolder |
 | 4.2 | `fastc.toml` accepts only `name` and `version`; allow `entry = "src/main.fc"`. | `fastc run` with no file uses it |
-| 4.3 | `fastc test main.fc` silently skips other modules' tests. Run imported modules' tests, or say how many were skipped and point to `fastc test`. | Test output names the count |
+| 4.3 | Done 2026-12-15 (ADR 0052, amended): a file named is tested with the project modules it imports, as §3 said; the count line counts their files and tests. Was: `fastc test main.fc` silently skips other modules' tests. Run imported modules' tests, or say how many were skipped and point to `fastc test`. | Test output names the count |
 
 ## B5. Docs for small apps
 
@@ -144,7 +144,7 @@ after where speed is claimed.
 
 | # | Item | Notes |
 | --- | --- | --- |
-| 6.1 | `std.process.env(name) -> str?` | Today's example calls C `getenv` through `extern` |
+| 6.1 | Done 2026-12-15. `std.process.env(name) -> str? fails EnvError` and `env_secret(name)` (ADR 0074, amended); `todo_server` and the benchmarks no longer declare `getenv` | Today's example calls C `getenv` through `extern` |
 | 6.2 | Replaced by [ADR 0083](adr/0083-native-data.md) (accepted; DB1 implemented, experimental): `sql { … }` blocks with `$x` bound parameters, not `{x}` holes in string literals | `{x}` splices text everywhere else in Fastc; binding needs its own syntax |
 | 6.3 | Replaced by [ADR 0083](adr/0083-native-data.md): rows decoded into records by column name (DB1, experimental: `one`, `maybe`, `all`), checked against the migrations when compiling (DB3, experimental: `[database.NAME]`, `fastc explain sql`, `require_schema`) | Errors name the column; no hand decoding of `[[Value]]` |
 | 6.4 | `.first()` and `.last()` on arrays, giving `T?`; `flatten()` on `[[T]]` (only route tables have it) | The v0.2.0 trial looked for both |
@@ -152,7 +152,7 @@ after where speed is claimed.
 | 6.7 | Unicode case mapping for `upper()` and `lower()` | `"straße émile".upper()` gives `STRAßE éMILE` today (ASCII only) |
 | 6.8 | A message for stack overflow in release builds | 10 million nested calls end in a bare SIGSEGV; debug builds name the overflow |
 | 6.9 | `fastc symbols` over a whole project | Today it takes one file |
-| 6.10 | A command-line options module: `--port 9000` and `--port=9000`, typed values with defaults, unknown options refused, errors naming the option, generated `--help` | A trial wrote its own parser: `json.decode_form` over `args()` ignores unknown names and needs its own pairing loop |
+| 6.10 | Partly done 2026-12-15 by `std.process.options()` (ADR 0099): `--port 9000` and `--port=9000`, typed values with defaults, unknown options refused, errors naming the option. Open: generated `--help` | A trial wrote its own parser: `json.decode_form` over `args()` ignores unknown names and needs its own pairing loop |
 | 6.11 | A `json(check:)` refusal names no field (`field: ""`), so a form error can't say which input was wrong | The check names the field it refuses, or field-level checks |
 | 6.12 | A panic in one request handler ends the whole std.http server | Answer that request with a 500, log the panic, keep serving; design with ADR 0048 workers |
 | 6.13 | Done 2026-12-14 by ADR 0082: the help after "a `catch` handler is one expression" suggested `catch e => return report(e)`, refused in a function returning nothing. `catch e => { … }` now says "a `catch` handler after `=>` is one expression, not a block" and points to `catch e { … }` | The suggestion checks where it is given |

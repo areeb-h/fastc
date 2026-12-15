@@ -1,5 +1,6 @@
 //! std.fs and std.process (ADR 0074): a program built by fastc reads its
-//! arguments and reads and writes files, with typed errors.
+//! arguments and environment variables and reads and writes files, with
+//! typed errors.
 use std::{fs, os::unix::ffi::OsStrExt, process::Command};
 
 struct Dir(std::path::PathBuf);
@@ -122,4 +123,39 @@ fn each_error_is_one_errno_with_the_systems_text() {
     }
     let out = Command::new(&exe).arg(root.join("bad")).output().unwrap();
     assert_eq!(String::from_utf8(out.stdout).unwrap(), format!("NotUtf8(path: \"{}\") 0 not UTF-8\n", root.join("bad").display()));
+}
+
+#[test]
+fn environment_variables_are_read_with_typed_errors_and_secrets_stay_hidden() {
+    let dir = temp("env");
+    let exe = build(&dir, "env", r#"import std.process.{env, env_secret, EnvError}
+import std.log
+
+fn show(name: str) {
+    v = env(name) catch e {
+        print("{name.bytes()}: {e}")
+        return
+    }
+    print("{name}: {v}")
+}
+
+fn main() {
+    for name in ["SET", "EMPTY", "MISSING", "", "A=B", "NUL\0", "BAD"] {
+        show(name)
+    }
+    token = env_secret("TOKEN") catch none
+    if let t = token {
+        size = t.reveal().count()
+        print(t, size)
+        log.info("token of {size} bytes")
+    }
+    print(env_secret("MISSING") catch none, env_secret("BAD") catch none)
+}
+"#);
+    let out = Command::new(&exe).env_clear().env("SET", "héllo").env("EMPTY", "").env("TOKEN", "hunter2")
+        .env("BAD", std::ffi::OsStr::from_bytes(&[0x61, 0xff])).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(stdout, "SET: héllo\nEMPTY: \nMISSING: none\n[]: InvalidName(name: \"\")\n[65, 61, 66]: InvalidName(name: \"A=B\")\n[78, 85, 76, 0]: InvalidName(name: \"NUL\0\")\n[66, 65, 68]: ValueNotUtf8(name: \"BAD\")\nSecret(…) 7\nnone none\n");
+    assert!(!stdout.contains("hunter2") && !String::from_utf8_lossy(&out.stderr).contains("hunter2"), "{stdout}");
 }
