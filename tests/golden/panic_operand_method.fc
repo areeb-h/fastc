@@ -1,0 +1,11 @@
+# A builtin method's receiver runs before its argument.
+fn noisy(v: int) -> int {
+    print(v)
+    return v
+}
+
+fn main() {
+    big = 4000000000
+    print("before")
+    print((big * big).min(noisy(7)))
+}

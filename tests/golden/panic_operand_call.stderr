@@ -1,0 +1,1 @@
+panic_operand_call.fc:10: integer overflow: 4000000000 * 4000000000

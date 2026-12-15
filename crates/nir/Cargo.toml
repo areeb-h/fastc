@@ -1,0 +1,15 @@
+[package]
+name = "fastc_nir"
+description = "Research (ADR 0096 NB0): a typed, fact-carrying low-level IR, lowered from checked HIR and back to C. Not used by the shipped compiler."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+fastc_check = { path = "../check" }
+
+[dev-dependencies]
+fastc_syntax = { path = "../syntax" }
+fastc_emit_c = { path = "../emit_c" }

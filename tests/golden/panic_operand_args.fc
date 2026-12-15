@@ -1,0 +1,15 @@
+# Arguments run left to right: the first one's panic stops the second.
+fn noisy(v: int) -> int {
+    print(v)
+    return v
+}
+
+fn two(a: int, b: int) -> int {
+    return a + b
+}
+
+fn main() {
+    zero = 0
+    print("before")
+    print(two(10 // zero, noisy(7)))
+}

@@ -1,0 +1,26 @@
+# Range loops at the edges of int: the step's proof must hold at MAX.
+fn main() {
+    max = 9223372036854775807
+    min = -9223372036854775807 - 1
+    mut n = 0
+    for i in max - 3..=max {
+        n += 1
+        print(i)
+    }
+    for i in max - 2..max {
+        print(i)
+    }
+    for i in min..min + 2 {
+        print(i)
+    }
+    for _ in 5..5 {
+        print(0)
+    }
+    for i in 3..=2 {
+        print(i)
+    }
+    for _ in 0..3 {
+        n += 10
+    }
+    print(n)
+}

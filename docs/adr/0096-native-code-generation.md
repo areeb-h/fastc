@@ -1,0 +1,303 @@
+# ADR 0096: Native code generation without GCC, measured first (NB)
+
+- **Status:** Proposed 2026-12-15; revised the same day after an outside
+  review (section 4) and its second round (section 5); accepted
+  2026-12-15 as a research direction at the owner's direction. NB0's
+  first prototype implemented (section 6), as research: no command or
+  flag exists, nothing in the shipped compiler calls it, and the C
+  backend stays the only backend. NB-A to NB-D not started.
+  Numbered 0096 because 0094 (std.fs paths) and 0095 (measured
+  meta-optimization) were taken on another branch first.
+- **Builds on:** [ADR 0071](0071-self-hosting.md) (self-hosting, whose
+  section 1 keeps the C backend and GCC out of scope),
+  [ADR 0032](0032-independent-integer-oracle.md) (an independent
+  oracle), [ADR 0065](0065-stability-contract.md) (what `fastc build`
+  promises), and the measurements in
+  [2026-12-15-native-compile-cost.md](../performance/2026-12-15-native-compile-cost.md).
+
+## Context
+
+An owner's proposal (2026-12-15) asks Fastc to replace GCC with its own
+native backend, staged NB0–NB9: a typed low-level IR, x86-64 integer
+code, calling conventions and C interop, runtime integration, linear-scan
+register allocation, ELF objects and linking, scheduling and peephole
+work, SIMD and floats, ARM64, then native self-hosting. Its case is
+that a cold build of the self-hosted parser takes about 8.8 s with
+Fastc's own phases at about 100 ms, and that a 500 ms native backend
+would make that build about 15× faster. It also proposes two policies,
+a fast development build and a deeper release build, and keeping GCC as
+the reference until the native backend earns its place.
+
+That was measured before deciding anything. The numbers are in the
+performance note. In short, for `compiler/parse_dump.fc` (1.9 MB of
+generated C):
+
+- **The 8.8 s is reproduced:** 9.28 s cold, 8.29 s of it in one `cc -O3`
+  compile and link, 0.85 s compiling the runtime (cached after the first
+  build), under 0.1 s for Fastc.
+- **Reading the C costs 0.18 s.** `gcc -fsyntax-only` parses and
+  type-checks all of it in 0.18 s. Removing the C step removes at most
+  that; it is not where the time goes.
+- **The time is GCC's optimizer.** The same C takes 1.33 s at `-O0`,
+  4.45 s at `-O1` and 8.38 s at `-O3`.
+- **The optimizer is worth what it costs.** The parser runs 1.27× slower
+  at `-O1` and 2.64× slower at `-O0` than at `-O3`.
+
+So the proposal's 15× holds for one kind of build only. Backends that
+compile this fast buy the speed with code quality: TinyCC does almost no
+optimization, and Cranelift, the fastest optimizing design the proposal
+cites, does deliberately less than GCC or LLVM at their top levels (not
+measured here). A 500 ms backend gives a development build. A release
+build competitive with `-O3` needs most of the work that takes GCC 8 s;
+sections 4 and 5 measure how much of it Fastc's own facts could replace
+(on this program, about 10–15%), and writing the rest in Fastc would make it Fastc's, not free. And a faster
+development build is already within reach without a new backend: a
+build at `-O0` without sanitizers takes 1.71 s cold today, against
+9.28 s, and no such build mode exists. `--debug` is `-O0` with ASan
+and UBSan, and a cold `--debug` build takes 4.74 s.
+
+## Decision
+
+### 1. Order the work by what was measured
+
+| Stage | Work | Why now, or why later |
+|---|---|---|
+| NB-A | A fast, unsanitized development build mode on the C backend (`-O0` or `-O1`, its runtime objects cached like the others) | Most of the proposal's development-build win (9.3 s → about 1.7 s on this program) for days of work. Needs its own ADR for the flag: `fastc build` meaning release is a Preview promise (ADR 0065), so the proposal's swap of the default is not available without one. |
+| NB-B | Split one program's C into units compiled in parallel, and measure | The release build is one `cc` process on one core of four. Unmeasured; the gain depends on how evenly the 246 functions split. |
+| NB-C | Profile the release build (`-ftime-report`) and the C Fastc emits | If a few functions or one pass dominate, emitting less or different C is cheaper than a backend. |
+| NB-D | Emit facts Fastc has proven into the C (`restrict` for parameters the ownership checker proves unaliased, `__builtin_unreachable` or `__builtin_assume` for proven ranges and removed checks) and measure run time and GCC time | The cheapest test of whether Fastc's facts buy machine-code quality (section 4). The generated parser's C carries none today. |
+| NB0 | A typed low-level IR, research only, produced beside the C and checked against it | Kept from the proposal. It is the precondition for any native backend. It must be decided before SH7 (porting C generation to Fastc) starts, so SH7 ports the right target. |
+| NB0 scope | The IR carries the facts the checker proves (types and layouts, ownership and aliasing, ranges, removed bounds and overflow checks), each with the rule that proved it, so a later stage can use them without recomputing them | Section 4. Facts are dropped, never trusted, when the transformation that would invalidate them runs. |
+| NB1–NB9 | The proposal's native stages, unchanged in content | Each starts only when the stage before it passes section 2, and NB1 only after NB-A exists to compare against. |
+
+### 2. What accepts a native stage
+
+The same rules as ADR 0071's slices, plus run time:
+
+- **Differential parity with the C backend**: identical output on every
+  program the gate runs, and on the R0 oracle's generated programs
+  (ADR 0032), with GCC kept as the reference until NB9 at least.
+- **The comparison is shown to fail** on a deliberate miscompile.
+- **Both times are measured and recorded**, against the C backend at the
+  same policy: build time against NB-A for a development build, and run
+  time against `-O3` for a release build. A native release build replaces
+  `-O3` only when its run time is within a stated bound on the gate's
+  workloads. A native development build replaces NB-A only when it is
+  faster to build and no slower to run.
+- **No change to what a program means.** Float rounding
+  (`-ffp-contract=off`, numerical-semantics.md), overflow checks,
+  bounds checks, the runtime's ABI and C interop (ADR 0042) behave
+  exactly as on the C backend.
+
+### 3. What stays out of scope
+
+- Removing GCC or Clang from release builds. That needs `-O3`-class run
+  time, and the measurement says that is most of GCC's cost.
+- Replacing the C runtime. It keeps building with a C compiler, or ships
+  prebuilt; a native backend links against it.
+- The proposal's long-term targets (20 ms small builds, `-O3`-competitive
+  code, a 10 MB installation, zero external compilers) are recorded as
+  research targets, not commitments, and none is claimed.
+
+### 4. The outside review: what Fastc's facts can replace
+
+An outside review (2026-12-15) accepted NB-A to NB-C and argued that the
+ADR undersold a Fastc-specific backend: Fastc already knows ownership,
+aliasing, lifetimes, layouts, numeric ranges and which checks it removed,
+so it could reach GCC-class code with less optimization work instead of
+reimplementing GCC's passes. It asked for that to be investigated, with
+a shared IR for native code, C and eventually wasm, selective
+optimization, function-level caching and measurable criteria.
+
+Measured: `gcc -O3 -ftime-report` on the same 1.9 MB of C (8.38 s of
+pass time, over a hundred passes, none above 0.53 s; detail in the
+performance note):
+
+| Kind of pass | Time | Share |
+|---|---:|---:|
+| Alias and points-to analysis | 0.53 s | 6% |
+| Range and redundancy (VRP, FRE, CCP, DCE, DSE) | 0.76 s | 9% |
+| Inlining and IPA | 0.23 s | 2% |
+| Liveness, register allocation, scheduling, expansion, CSE, combine | 3.24 s | 38% |
+| Everything else (jump threading, dominators, CFG cleanup, PRE, loop and vector passes, …) | 3.62 s | 43% |
+
+What follows from it:
+
+- **The review is right that the facts are not used today.** The
+  generated C has no `restrict` and no assumptions; GCC rediscovers what
+  it can. NB-D tests the claim on the C backend, before any native code.
+- **The facts directly stand in for about 15%.** Alias and range
+  analysis is the part ownership and checked ranges could replace. This
+  is a share of pass time, not a bound on what a specialized compiler
+  could save by giving GCC, or its own code generator, less to do;
+  section 5 measures that separately. Liveness,
+  register allocation, instruction selection, scheduling and CFG
+  cleanup are about the machine, not the language, and every backend
+  pays for them. Ownership facts also make code *better* (fewer reloads,
+  more vectorization) more often than they make a compiler *faster*.
+- **The time is spread thin.** No pass or function dominates, so
+  selective optimization has to work per function. It can be tried on
+  the C backend first: compile cold functions at `-O1` and hot ones at
+  `-O3` (GCC's `optimize` attribute, or separate units under NB-B),
+  chosen by profile or by function size, and measure both times.
+- **A shared IR is adopted as NB0's goal**, lowering to C (required: the
+  reference, and today's wasm path) and to machine code. Emitting wasm
+  directly is a later research stage, not a commitment.
+- **Function-level caching already has a start**: the experimental
+  module build caches one object per partition
+  (`crates/cli/src/module_cli.rs`, `partition-object-v1`). NB-B extends
+  that, rather than a native backend introducing it.
+- **Studying QBE, Cranelift, TinyCC, LuaJIT, MIR and Go's compiler** is
+  research for NB0 and NB1 (their IR shapes, register allocators and
+  instruction selection), done when those stages start.
+
+Acceptance numbers for each stage (section 2) are reported as: build time
+cold and cached, run time on the gate's workloads, peak compiler memory,
+binary size, and differential results, each against the C backend at
+the same policy.
+
+### 5. Second review: simpler input, measured
+
+The review's second round accepted the revision and challenged the 15%:
+a pass category's share does not bound what a specialized compiler could
+save by producing simpler input (fewer instructions before register
+allocation, fewer control-flow transformations, ownership-aware
+lowering). It asked for experiments rather than assumptions either way,
+and for NB0 design research to proceed alongside NB-A to NB-D.
+
+Measured on `compiler/parse_bench.fc` (1.6 MB of C), an upper bound for
+the simplification Fastc's facts could do at the source level: the
+runtime header was patched so the program's checked add and subtract
+and its bounds checks compile to the bare operation, and in a second
+variant so reference counts compile to nothing. Both are unsound, for
+measurement only; the output on 353 KB of fragments stays identical.
+
+| Variant | GCC `-O3` time (3 runs) | `.text` | Run time (best of 8, interleaved) |
+|---|---|---:|---:|
+| As shipped | 5.93, 6.36, 6.68 s | 318,941 B | 0.353 s |
+| No overflow or bounds checks | 6.36, 6.77, 7.44 s | 300,645 B | 0.336 s (5% faster) |
+| No checks, no reference counting | 5.62, 5.75, 6.20 s | 277,109 B | not comparable: it never frees |
+
+- **Removing every check** (497 bounds checks, 497 checked adds and
+  subtracts) changes GCC's time by less than the noise, and the parser
+  runs 5% faster.
+- **Removing every reference count too** (about 1,000 retain and release
+  calls) cuts GCC's time by about 8–10%.
+- So on this program, simplifying the input as far as the language's
+  facts could possibly allow saves GCC about a tenth of its work, which
+  agrees with section 4. It does not measure a native backend's own
+  data structures (a flat IR, cache locality, cheaper algorithms), which
+  remain unmeasured, nor numeric loops, where alias facts matter for
+  vectorization and NB-D may pay more than 5%.
+
+**NB0 design research may proceed alongside NB-A to NB-D**: the IR's
+shape, its fact records and how it lowers to C, written down and checked
+against the C backend. It doesn't start native code (NB1), and it
+doesn't touch the self-hosting slices beyond the SH7 dependency noted
+below.
+
+### 6. NB0 prototype 1: an int-and-bool IR, checked against the C backend
+
+`crates/nir` (`fastc_nir`, research, not a dependency of anything)
+holds the first slice of NB0:
+
+- **The IR.** Numbered registers, one type each (`i64` or `bool`; not
+  SSA), basic blocks ending in one jump, branch, return or trap. Every
+  operation that can panic carries `Checked` or `Proven(rule)`.
+- **Lowering** from checked HIR, for functions whose values are all
+  `int` or `bool`: assignment, compound assignment, `if`, `while`,
+  `for` over `a..b` and `a..=b`, `break`, `continue`, `return`, integer
+  and bitwise operators, comparisons, `and`, `or`, `not`, calls to
+  functions of that kind, and `print` of one `int`. Anything else is
+  refused with a reason, and the function stays on the C backend.
+- **One proof rule**, `RangeStep`: a range loop's counter step can't
+  overflow, because the counter was below a bound that nothing in the
+  loop changes. The C backend relies on the same fact (its `i++`).
+- **A verifier** that checks the IR alone: types, block structure, call
+  signatures, that every register is assigned on every path before it
+  is read, and each fact re-proved from its rule (the guard's `v < e`
+  edge, dominance of the step, the definitions of `v`, `e` and the
+  constant). Facts aren't trusted.
+- **Lowering to C** with the C backend's runtime checks and lines, and a
+  proven check as wrapping unsigned arithmetic, never an assumption the
+  C compiler may exploit: a wrong fact gives a wrong value, which the
+  differential test sees, and no undefined behaviour.
+
+`crates/nir/tests/differential.rs` splices each lowered function into
+the C backend's own output in place of that backend's definition, so a
+program runs part on NIR and part on the C backend, the way a native
+backend would be introduced one function at a time, and compares
+stdout, stderr and exit status with the C backend alone. Results
+(GCC 13.3.0 and Clang 18.1.3, `RUSTFLAGS="-D warnings"`):
+
+- 17 programs, 35 functions, all lowered: arithmetic, Euclidean `//`
+  and `%` on every sign, recursion, short-circuit `and` and `or` with
+  printing operands, `break` and `continue`, range loops ending at
+  `i64::MAX` and starting at `i64::MIN`, and one program per panic
+  (overflow of `+`, `-`, `*` and unary `-`, division and remainder by
+  zero, `MIN // -1`, shifts out of range, an overflow inside a range
+  loop). All 17 now behave identically; when written, 16 did.
+- **The 17th found a C backend bug.** `a * a + b * b` with both products
+  overflowing: the language spec evaluates operands left to right and
+  stops at the first panic, so the left product must be reported. The
+  C backend emits `fc_add(fc_mul(a, a, …), fc_mul(b, b, …), …)`, and C
+  leaves the order of arguments unspecified: a GCC 13 build reported the
+  right product, a Clang 18 build the left (checked with `fastc run` and
+  `CC=gcc` and `CC=clang`). NIR follows the spec. `tests/golden/evaluation_order.fc`
+  covers operands that are calls and failures, which the C backend
+  hoists into temporaries, but not two panicking arithmetic operands.
+  **Fixed the same day** in the C backend: an operand that can panic is
+  held in a temporary before the next one that can panic or act. Looking
+  for more of the same found that `a * a + noisy(7)`, a function's
+  arguments and a builtin method's receiver let a later call run, and
+  print, before the panic that should stop it, under both compilers;
+  these are fixed too (golden tests `panic_operand_*`), and the NIR test
+  now compares this program like the others.
+- **A deliberate miscompile is caught** (one checked add turned into a
+  subtract), and the verifier refuses five corrupted facts (a checked
+  add marked proven, a `<=` guard, the counter or the bound assigned in
+  the body, a step of 2), a read before assignment and a mistyped
+  constant.
+- **Reach over the repository is small, as expected:** of the 73
+  single-file programs under `examples/`, `tests/programs/` and `bench/`
+  that check on their own (128 functions), 9 functions are in the
+  subset; their mixed C compiles. Refusals are led by arrays (57 of
+  them across values, parameters and results), then failing functions
+  (9), floats and strings. Arrays, with bounds checks, are where a
+  second slice and a second proof rule would reach most code.
+
+What it doesn't show: anything about build time or code quality, since
+its C goes through GCC like the C backend's; native code is NB1's.
+
+## Consequences
+
+- No user-visible change from this ADR. NB-A and NB-B each need an
+  accepted ADR or change of their own before anything ships.
+- The proposal's development and release split is adopted as a
+  direction, but development builds come from the C backend first.
+- ADR 0071 is unchanged: replacing Rust and replacing GCC remain
+  separate problems. NB0's design is a dependency of SH7.
+- The C backend has a second consumer: `client view` code runs in the
+  browser as the same generated C compiled for wasm32
+  ([ADR 0076](0076-ui-execution-boundaries.md)). A native x86-64 or ARM64
+  backend does not serve it, so the C backend stays maintained beside any
+  native one, and NB0's IR must lower to C as well as to machine code.
+- This follows the earlier research rule in
+  [semantic-execution-contract.md](../research/semantic-execution-contract.md)
+  item 7: keep C as the reference backend, and consider a fast
+  development backend only after measuring the C builds.
+
+## Open questions
+
+- Whether NB-B's parallel units make the release build fast enough that
+  NB1–NB9 are only worth doing for development builds.
+- Whether NB-A should be `-O0` (fastest build) or `-O1` (1.27× rather
+  than 2.64× slower code, at 2.6× the build time of `-O0` on this
+  program).
+- How a fact's rule should be written down for facts the checker proves
+  (ownership, ranges from ADR 0012) rather than the IR's own shape:
+  prototype 1's only rule is re-proved from the IR itself.
+- Whether NB-D's facts change run time measurably on real workloads, or
+  GCC already finds most of them.
+- Whether NB0's IR should be written in Rust first, or in Fastc as part
+  of the self-hosting work.
