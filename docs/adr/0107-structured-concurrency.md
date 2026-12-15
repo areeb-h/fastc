@@ -1,10 +1,11 @@
 # ADR 0107: Structured concurrency: tasks that suspend, scopes that join
 
-- **Status:** Proposed 2026-12-15, revised the same day after the owner's
-  design review (see *Revision 1* at the end). Nothing is implemented beyond
-  the research continuation emitter it builds on. The owner kept the syntax
-  of section 3 (`parallel`, `limit`, `timeout`, `deadline`); the ADR awaits
-  final acceptance before C1 starts.
+- **Status:** Accepted 2026-12-15 by the owner, after two design reviews
+  the same day (*Revision 1* and *Revision 2* at the end). The owner kept
+  the syntax of section 3 (`parallel`, `limit`, `timeout`, `deadline`).
+  Nothing is implemented beyond the research continuation emitter it builds
+  on; slice C1 is next. No concurrency capability is promoted until its
+  slice's acceptance gate (sections 11 and *Slices*) passes.
 - **Date:** 2026-12-15
 - **Builds on:**
   - the [concurrency contract](../concurrency-contract.md): one calling
@@ -155,11 +156,12 @@ fn thumbnails(urls: [str]) -> [Image] fails FetchError {
 
 - **`parallel { a  b  c }`** runs each line as a child task and is a tuple
   of their values, in the order written (one line: that value). Its type is
-  `(A, B, C) fails EA | EB | EC`.
+  `(A, B, C) fails EA | EB | EC | BudgetExceeded` (see *Admission in the
+  type* below).
 - **`parallel for x in xs limit n { … }`** runs the body once per element
   with at most `n` children at a time, and is an array in `xs`'s order:
-  `[T] fails E`. `limit` is required and must be a positive `int`; there is
-  no unbounded form. `n` is a request, capped by the enclosing budget
+  `[T] fails E | BudgetExceeded`. `limit` is required; there is no
+  unbounded form. `n` is a request, capped by the enclosing budget
   (section 6).
 - **`timeout(d) { … }`** runs its body as one child with a deadline `d`
   (a `Duration`) from now; **`deadline(i) { … }`** takes an `Instant`. If
@@ -170,6 +172,32 @@ fn thumbnails(urls: [str]) -> [Image] fails FetchError {
   work is being abandoned). Deadlines nest: the effective one is the
   earliest of the scope's and all enclosing ones. Section 5.3 defines
   exactly what a deadline guarantees.
+
+**Admission in the type.** Admission can fail (section 6), and concurrency
+adds no hidden failure: `std.task.BudgetExceeded` is part of a scope's
+checked error type unless the checker proves the scope can't fail
+admission. The proof holds when the scope's nesting depth is within the
+depth limit and its worst-case reservation (section 6: its children's
+chain reserves, from compile-time frame sizes) fits the **minimum budget**
+std.task and std.http accept (64 KiB of frames and 16 tasks; a setting
+below the minimum is refused when the program starts, with the setting's
+name). Then `BudgetExceeded` is left out of the type, and `fastc explain
+resources` says which scopes carry it and why. `timeout` and `deadline` add
+no admission of their own beyond their body's one child, which the
+enclosing reservation already covers.
+
+**Invalid limits and expired deadlines.**
+
+- `limit` must have type `int`; any other type is refused when checking. A
+  constant `limit` of 0 or less is refused when checking ("`limit 0` runs
+  nothing; the least is 1"). A computed `limit` of 0 or less is a contract
+  violation found at run time and panics with the value and the line, like
+  an index out of bounds; it is not an error value, so it doesn't widen the
+  type.
+- `deadline(i)` with `i` at or before now, and `timeout(d)` with `d` zero
+  or negative, admit no child: the body doesn't start, and the scope fails
+  with `Timeout` at once, without suspending. An enclosing deadline that has
+  already passed does the same to every scope inside it.
 
 A `race { … }` (first success wins, the rest are cancelled), channels, and
 dynamic task counts other than `parallel for` are out of scope here.
@@ -233,6 +261,39 @@ A `parallel for` body counts as one child per iteration: a body writing a
 place that doesn't depend on the loop variable through a provably distinct
 index is refused.
 
+**Disjoint places inside shared storage.** Fastc arrays and records are
+reference-counted and copied on write, so "distinct places" needs more than
+distinct paths. When children write disjoint fields or indexes of one
+container, the checker and the scope also require:
+
+- **Unique before forking.** Every container on a written path (`xs` for
+  `xs[0]`, `s` and `s.items` for `s.items[2]`) is made uniquely owned
+  *before* the first child starts: the scope copies it once if its count is
+  above one. No copy-on-write can then happen inside a child, so children
+  never race to replace the same storage.
+- **Metadata untouched.** No child may change a written container's length
+  or capacity or replace it whole: `push`, `pop`, `insert`, `remove`,
+  slicing assignment, assigning the container itself, or passing it (or a
+  prefix place) as a `mut` argument to a function that may do any of these
+  is refused. Reading the length is allowed, since it can't change.
+- **No retain while written.** Taking the whole container (copying `xs`
+  into a variable, passing `xs` by value) in one child while another writes
+  `xs[k]` is refused already by the prefix rule above: `xs` overlaps
+  `xs[k]`. This is what keeps the count at one through the scope.
+- **Maps and strings:** writing a map inserts or rehashes, and a `str` is
+  immutable, so any write to a map in one child conflicts with every use of
+  that map in another; there are no disjoint-key writes here.
+- **Conservative.** When uniqueness, the indexes or the absence of resizing
+  can't be proven, the program is refused, with help to give each child its
+  own result and combine them after the scope.
+- **Future CPU parallelism (C6).** Disjoint element writes on one thread
+  only release the old elements' counts on that thread. On several threads
+  two old elements may share a value whose count isn't atomic, so C6
+  accepts disjoint writes only for elements of plain types or of types
+  marked shared, and otherwise defers the releases of replaced elements to
+  the join, where they run on the owning thread. C6 can't relax the rules
+  above, only add to them.
+
 #### 4.2 Other properties
 
 | Property | How | Refused with |
@@ -257,14 +318,38 @@ index is refused.
   index among the failures actually observed** (`Cancelled` is not a
   failure for this rule). For `parallel { … }` the index is the line; for
   `parallel for` it is the element's index in `xs`.
+- **`CommitUnknown` is never masked.** An unknown outcome of a write
+  (section 8.2) outranks every other error at every enclosing scope:
+  - a scope in which any child, at any depth, observed `CommitUnknown`
+    fails with `CommitUnknown`, whatever else happened: a lower-index
+    sibling's error, `Timeout`, `BudgetExceeded`, or the scope itself being
+    cancelled by an enclosing scope or a request deadline;
+  - if several were observed, the scope reports the one with the lowest
+    source index, and the runtime logs every other one at error level
+    (statement's source line, database name, request id) before the scope
+    returns, so none is lost;
+  - a scope's error type includes `CommitUnknown` whenever any child's does,
+    and `timeout` keeps it in `T fails E | Timeout` rather than replacing
+    it;
+  - at a root task (`main`, a request handler) a `CommitUnknown` that the
+    program doesn't handle is logged at error level before the task ends,
+    including when the request was cancelled because the client left.
 - **What is guaranteed:**
+  - *Deterministic positions.* A scope's results are in source or input
+    order, whatever finishes first.
   - *Same-seed reproducibility.* Under the deterministic scheduler
-    (section 10), with the same seed and the same simulated I/O, a scope
-    gives the same value or the same error every run.
-  - *Schedule independence* holds only for the value of a scope in which no
-    child fails (results are in source or input order, whatever finishes
-    first), and for a scope in which exactly one child can fail on the given
-    inputs.
+    (section 10), with the same seed and the same simulated environment
+    (I/O, timers, database), a scope gives the same values or the same error
+    every run.
+  - *Schedule-independent values* only when the children's own effects are
+    schedule-independent. Ordered results don't make values deterministic:
+    two children that write and then read the same database row can each
+    see the other's write or not, depending on which ran first, and their
+    results differ across schedules though their positions don't. The same
+    holds for any shared external state (files, the clock, a server).
+  - *Schedule-independent errors* only for a scope in which exactly one
+    child can fail on the given inputs (and, by the rule above, whenever a
+    `CommitUnknown` is observed it is reported).
   - *Not guaranteed:* which error a scope reports, across schedules, when
     two or more children can fail. A sibling may be cancelled before it
     reaches its own failure, so the set of observed failures depends on
@@ -308,6 +393,42 @@ foreign call) runs to its end, and the scope completes after it, late.
 Section 4.2's warning flags bodies that can't observe cancellation at all.
 The cancellation latency of suspended tasks is a C2 target (section 11).
 
+#### 5.4 Cleanup after a scope exits
+
+A scope completes only when its children's cleanup is complete or has been
+handed to the runtime; user code never runs after its scope has returned.
+
+- **Who owns pending cleanup.** Cleanup that waits (closing a socket,
+  `ROLLBACK`, waiting for a `CancelRequest` answer) runs in the cancelled
+  task, under the cleanup allowance (default 1 s, a std.task setting, at
+  least 10 ms and at most 30 s). If it hasn't finished when the allowance
+  ends, the resource itself, not the task, moves to the worker's
+  **background close list**, and the task finishes. The list is owned by the
+  worker's scheduler, holds only runtime-owned resources (sockets, database
+  connections, foreign handles with a declared close function), and never
+  calls user code.
+- **Bounded.** Each entry has a hard limit (default 5 s): a socket is
+  aborted (closed with an immediate reset), a database connection is closed
+  by closing its socket (the server rolls back an open transaction on
+  disconnect), a foreign handle's close function is called once. The list
+  holds at most 256 entries per worker (a std.task setting); while it is
+  full, the worker admits no new request (503 with `Retry-After`, section 7)
+  and admission inside requests waits.
+- **Accounting.** A pending cleanup's memory and its resource stay charged
+  to the request's budget until the allowance ends; on moving to the list
+  they are charged to the **worker budget** (section 6) until closed, so a
+  finished request leaves nothing uncounted. `fastc explain resources` and
+  the debug log report background closes.
+- **Blocking foreign calls (C5).** A blocking call can't be interrupted.
+  When the task that waits on it is cancelled, the task stops waiting and
+  unwinds; the scope doesn't wait for the call. The call finishes on its
+  pool thread; its result is dropped by the runtime on the owning thread;
+  values moved into the call (section 8.3) are released there too; buffers
+  the bridge copied are freed with the call. Until it returns, its thread
+  stays occupied and counts against the C5 pool, and its memory counts
+  against the worker budget; a debug build logs calls abandoned longer than
+  the allowance.
+
 ### 6. Budgets: bounded across nesting and requests
 
 A mandatory `limit` bounds one scope; nested scopes would still multiply
@@ -322,34 +443,84 @@ instead of creating their own.
   defaults are std.task settings; for a server request they come from
   std.http's options (`max_tasks_per_request`, `max_frame_bytes_per_request`,
   defaults 256 tasks and 1 MiB), and a worker admits at most
-  `max_in_flight` requests (section 7).
+  `max_in_flight` requests (section 7). Request budgets are drawn from the
+  **worker budget** (below), so the per-request numbers are ceilings, not
+  allocations.
+- **Runnable permits versus allocated tasks.** A budget counts two things
+  for tasks: *runnable permits*, held only by tasks that can run (not
+  suspended at a join), and *allocated tasks and frames*, every live task
+  and frame including parents waiting at a join. Limits apply to both: a
+  joining parent gives up its permit (lent to its first child) but keeps its
+  frame.
 - **Drawing, not multiplying.** A scope's children are admitted only while
   the budget has room. `limit n` is the most the scope *asks* for; the
   budget decides how many run. So `parallel for c in customers limit 100 {
   parallel for o in c.orders limit 100 { … } }` runs at most the request's
   256 live tasks in total, however the two limits multiply.
-- **No admission deadlock.** A task waiting at a join holds no permit: when
-  a parent suspends to join its scope, its own task permit is **lent to its
-  children** (the first child admitted runs on it) and returned when the
-  scope ends. Permits are held only by tasks that can run, i.e. counted per
-  leaf of the task tree, so a parent can never hold the permits its children
-  need. Frame memory can't be lent (a joining parent's frame still holds its
-  live values), so admission of frame bytes waits only on frames that will be
-  released: if the frames of the asking scope's ancestors plus one child
-  frame don't fit in the budget, waiting can't help, and the scope fails at
-  once with `BudgetExceeded` instead of waiting (below). `fastc explain
-  resources` reports this chain's bytes, so the case is visible before it
-  runs.
+- **No admission deadlock: chain reserves.** Lending task permits isn't
+  enough for frame memory: a joining parent's frame still holds its live
+  values. With 100 bytes of frames, two parents of 40 bytes each, each
+  waiting for a 20-byte child, neither child fits in the 20 bytes left and
+  neither parent can finish; every ancestor chain fits alone, yet nothing
+  moves. Admission therefore reserves progress up front:
+  - Every function has a static **chain reserve**: its own frame bytes plus
+    the largest chain reserve among the first children of the scopes it can
+    reach, one child per scope, along one path (the maximum over paths, not
+    the sum). It comes from compile-time frame sizes and the call graph; a
+    cycle through a scope is bounded by the depth limit, and `fastc explain
+    resources` prints each reserve.
+  - A task is **admitted only by reserving its whole chain reserve** from
+    its budget at once, in one step; it never acquires frame bytes
+    piecemeal. A parent's reserve therefore already contains the bytes for
+    the first child of each scope it opens, and the first child of a scope
+    runs on that part of its parent's reservation (as it runs on its lent
+    permit).
+  - Further children of a scope (the second line of `parallel`, the next
+    elements of `parallel for`) are *extra*: each reserves its own chain
+    reserve from the budget, waiting (back-pressure) until it fits.
+  - **Invariant:** every admitted task holds enough reserved bytes and one
+    permit for a single chain of descendants down to a leaf. **Progress:**
+    by induction on the height of the task tree, an admitted task either
+    can run, or is at a join whose first child was admitted from its own
+    reservation; so the tree of admitted tasks always contains a runnable
+    leaf, and every leaf finishes (or suspends on I/O or a timer that
+    completes or is cancelled by a deadline), returning its reservation.
+    Waiting for extra children never blocks a reserved chain, so waits
+    can't form a cycle. In the example, the first parent is admitted with
+    40 + 20 = 60 bytes; the second needs 60 and waits *before it starts*
+    rather than after.
+  - **When progress is impossible** (a root's chain reserve exceeds its
+    budget, or nesting passes the depth limit), admission fails at once with
+    `BudgetExceeded`; it never waits for something that can't happen. A
+    scope's static proof (section 3, *Admission in the type*) covers exactly
+    this case.
 - **When a budget is full:**
   - *Back-pressure* (default): admission suspends the asking scope until a
     permit or frame bytes are free. Children of one scope are admitted in
     source or input order, first come first served.
-  - *Error* when waiting can't help: if a child's frame plus its
-    ancestors' frames exceed the budget, or nesting passes the depth limit
-    (default 16), the scope fails at once with
-    `std.task.BudgetExceeded(kind:, limit:)`.
+  - *Error* when waiting can't help: if a chain reserve exceeds the
+    budget, or nesting passes the depth limit (default 16), the scope fails
+    at once with `std.task.BudgetExceeded(kind:, limit:)`, where `kind` is
+    `tasks`, `frames`, `io`, `connections`, `queue`, `depth` or `worker`.
   - A request that can't be admitted at all gets 503 with `Retry-After`
     (section 7).
+- **Worker budget.** Per-request ceilings alone would let 1,024 requests ×
+  1 MiB promise 1 GiB of frames per worker, and four workers 4 GiB. Each
+  worker therefore also has one aggregate budget that every request budget
+  and the background close list (section 5.4) draw from:
+  - `max_worker_frame_bytes` (default 64 MiB) and `max_worker_tasks`
+    (default 16,384 allocated tasks; runnable permits default to the same),
+    std.http options, with std.task settings for programs that aren't
+    servers;
+  - a request is admitted only when its root's chain reserve fits in the
+    worker budget; otherwise its connection gets 503 with `Retry-After` at
+    once, before any handler code runs;
+  - inside an admitted request, extra children wait while the worker budget
+    is full (back-pressure); its reserved chain is already counted, so it
+    always makes progress and a busy worker never fails an admitted request
+    with `BudgetExceeded` unless that request's own chain can't fit;
+  - the worker budget is what bounds a worker's memory for tasks; the
+    per-request options only stop one request from taking all of it.
 - **Diagnostics.** `fastc explain resources` reports each scope's `limit`,
   the worst-case frame bytes per child and per nesting chain, and flags a
   chain whose product of limits exceeds the default budget ("these nested
@@ -378,7 +549,9 @@ instead of creating their own.
   not instrumented, so a CPU-bound direct function runs to completion
   (section 5.3); `yield_now()` exists for it.
 - **Request admission:** a server's worker holds at most `max_in_flight`
-  request tasks (default 1024, a std.http option); the next connection gets
+  request tasks (default 1024, a std.http option), and only while their
+  chain reserves fit in the worker budget (section 6) and the background
+  close list isn't full (section 5.4); otherwise the next connection gets
   503 with `Retry-After` at once.
 
 ### 8. Interaction with existing features
@@ -416,8 +589,20 @@ with fault injection (section 10):
 | Statement executing (including a row-lock wait) | `CancelRequest` sent on a separate connection (ADR 0084); the task waits, within the cleanup allowance, for the server's error or completion | `Cancelled` | returned if the server answered and the protocol is in sync; otherwise discarded and replaced |
 | Transaction open, before `COMMIT` | `ROLLBACK` sent; if it can't finish within the cleanup allowance the connection is discarded (the server rolls back on disconnect) | `Cancelled` | returned after a confirmed rollback, else discarded |
 | `COMMIT` sent, outcome confirmed | The committed outcome stands; cancellation doesn't undo it | none for the transaction (its value is kept); the child unwinds with `Cancelled` at its next suspension point | returned |
-| `COMMIT` sent, outcome unknown (connection lost or cancelled in flight) | Nothing is retried | `CommitUnknown` (ADR 0084), which takes precedence over `Cancelled` for that child and counts as an observed failure under section 5.1 | discarded |
+| `COMMIT` sent, outcome unknown (connection lost or cancelled in flight) | Nothing is retried | `CommitUnknown` (ADR 0084), which takes precedence over `Cancelled` for that child and over every other error at every enclosing scope (section 5.1) | discarded |
+| A write outside a transaction (autocommit) sent, answer lost (connection lost, or `CancelRequest` raced with completion and the answer can't be read) | Nothing is retried | `CommitUnknown`, as above; a statement the checker's SQL shape analysis (ADR 0083) knows to be read-only gets `Cancelled` instead | discarded |
 
+- **Reusing a connection after cancellation.** A connection goes back to
+  its pool only when the server has confirmed its state: after the
+  cancelled statement's error or completion, the client reads to the next
+  `ReadyForQuery`, and that message's status is idle (`I`). Status `T` (in a
+  transaction) or `E` (failed transaction) gets a `ROLLBACK`, and the
+  connection is returned only on a following `ReadyForQuery` with status
+  `I`. A protocol error, a lost connection, a `CommitUnknown`, or no
+  `ReadyForQuery` within the cleanup allowance means the connection is
+  discarded (closed and replaced), never returned. A connection with a
+  pending `CancelRequest` is never handed to another task before this
+  check, so a late cancellation can't hit the next task's statement.
 - **Never retried automatically.** No layer of the runtime or std retries a
   statement or transaction whose outcome is unknown. A program may retry a
   write after `CommitUnknown` only with an idempotency key, so a second
@@ -458,15 +643,20 @@ Everything else is refused at the call: "`conn` can't be passed to a
 directly, or pass the values it needs." Thread-affine resources (sockets the
 scheduler polls, database connections, values with non-atomic counts shared
 elsewhere) are refused even when the function is declared `blocking`.
+Cancelling a task waiting on a blocking call follows section 5.4: the call
+runs to its end on its thread, the runtime drops its result and releases
+what was moved into it, and its thread counts against the pool until then.
 
 ### 9. std.task
 
 A new experimental std module holding what isn't syntax: `Cancelled`,
 `Timeout`, `BudgetExceeded`, `yield_now()`, `in_task() -> bool` for
 libraries that choose between blocking and suspending, and the settings for
-`main`'s budget and the cleanup allowance. std.time's `sleep` and std.http's
-server options (`max_in_flight`, `max_tasks_per_request`,
-`max_frame_bytes_per_request`) change as described; no other std API
+`main`'s budget, the worker budget of programs that aren't servers, the
+cleanup allowance and the background close list. std.time's `sleep` and
+std.http's server options (`max_in_flight`, `max_tasks_per_request`,
+`max_frame_bytes_per_request`, `max_worker_frame_bytes`,
+`max_worker_tasks`) change as described; no other std API
 changes signature.
 
 ### 10. Testing races
@@ -493,6 +683,26 @@ changes signature.
 - **Stress runs.** Long runs (30 minutes in the nightly gate, 8 hours before
   C7) of mixed request loads with random cancellations and faults, checking
   that RSS, file descriptors, frames and pool connections don't grow.
+- **Admission and `CommitUnknown` regressions.** Fixed fixtures, run under
+  the 200 seeds and in exhaustive mode where small enough:
+  - sibling frame admission (section 6's 100-byte example and wider
+    variants) completes, with the second parent waiting before it starts;
+  - a chain larger than its budget fails with `BudgetExceeded` at once and
+    never hangs; a worker at its cap answers 503 while admitted requests
+    finish;
+  - `CommitUnknown` in one child with a lower-index sibling failing, under
+    an expiring `timeout`, under an enclosing scope's cancellation, under a
+    client disconnect, and for an autocommit write: every case reports
+    `CommitUnknown` (or logs it at a root), and multiple unknowns log all
+    but the reported one;
+  - a cancelled connection returns to its pool only after `ReadyForQuery`
+    with status `I`; a late `CancelRequest` never reaches the next task's
+    statement;
+  - disjoint writes to a shared array: the copy happens before the fork,
+    resizing in a child is refused, and the result matches the sequential
+    program;
+  - background closes stay bounded under a server that never answers, and
+    their memory is charged to the worker budget.
 - **Forced resumable lowering.** A research flag lowers every function as
   Resumable; the whole golden suite must give identical output under GCC
   and Clang. This is the differential oracle for C1.
@@ -541,8 +751,8 @@ C5; C7 on all of them.
 | --- | --- | --- |
 | C0 | This ADR | Accepted by the owner |
 | C1 | Production resumable lowering: loops, early returns, `?`, calls nested in expressions, `match`; one root task; `sleep` suspends inside it | Golden suite identical under forced resumable lowering (GCC, Clang; ASan, UBSan); cancellation at every suspension point of every fixture cleans up once; Hello World 22,568 bytes and HTTP server sizes unchanged; minimal frame under 256 bytes |
-| C2 | Scheduler with `epoll` and timers; std.net and std.http suspend; request tasks; budgets and admission (section 6); `max_in_flight` and 503; request deadlines and client-disconnect cancellation | Non-suspending HTTP throughput within 2% of v0.2.7; idle CPU effectively zero; suspended-task cancellation under 1 ms p99; with a handler sleeping 100 ms, 4 workers serve about `max_in_flight` × 4 requests at once; memory per suspended request reported; no unbounded queue |
-| C4 | PostgreSQL statements and pool waits suspend; section 8.2's state table; `CancelRequest` on deadline and disconnect (ADR 0087 CC1, CC2); pools versus exclusive connections in the checker | Every row of section 8.2 tested with fault injection; zero leaked connections after 10,000 cancellations; ADR 0087's CC1 and CC2 acceptance |
+| C2 | Scheduler with `epoll` and timers; std.net and std.http suspend; request tasks; budgets, chain reserves and the worker budget (section 6); background closes (section 5.4); `max_in_flight` and 503; request deadlines and client-disconnect cancellation | Non-suspending HTTP throughput within 2% of v0.2.7; idle CPU effectively zero; suspended-task cancellation under 1 ms p99; with a handler sleeping 100 ms, 4 workers serve about `max_in_flight` × 4 requests at once; memory per suspended request reported; no unbounded queue; section 10's admission regressions pass |
+| C4 | PostgreSQL statements and pool waits suspend; section 8.2's state table; `CancelRequest` on deadline and disconnect (ADR 0087 CC1, CC2); pools versus exclusive connections in the checker | Every row of section 8.2 tested with fault injection; `CommitUnknown` never masked (section 10's regressions); connections reused only after `ReadyForQuery` idle; zero leaked connections after 10,000 cancellations; ADR 0087's CC1 and CC2 acceptance |
 | C3 | `parallel`, `parallel for … limit`, `timeout`, `deadline`; std.task; section 4's checks; section 5's failure selection and deadline semantics | A golden for every refusal and warning in section 4; 200-seed runs reproducible per seed and within the permitted results; exhaustive exploration of the small fixtures; guide topic and recipes checked by `embedded_examples` |
 | C5 | `blocking` foreign calls on a bounded thread pool with section 8.3's verified transfer | A blocking call in a request doesn't stall other requests; every refused transfer has a golden; pool bounds enforced and reported; zero atomic counts |
 | C6 | CPU parallelism in one process: shared marking at the boundary, atomic counts only for marked values | TSan clean; determinism at 1, 2 and N threads; a parallel kernel beats single-threaded C with its %CPU shown; decrement overhead under 3% (roadmap phase 5) |
@@ -585,6 +795,9 @@ tasks, before any new syntax exists; C3 then exposes the validated model.
 - **Waiting for every child before choosing an error** (to make the error
   schedule-independent). It gives up fail-fast cancellation: a failing
   request would keep its siblings running to the end.
+- **Lending frame memory or acquiring it piecemeal.** A joining parent's
+  frame is still live, and piecemeal admission lets siblings deadlock
+  (section 6's example); chain reserves taken whole at admission don't.
 - **Isolation by variable names.** Misses aliases, fields, `mut` parameters,
   closures and resources reached through copies; section 4.1 checks places
   and identities.
@@ -631,3 +844,45 @@ for these changes before acceptance, all made in the body above:
 
 Section 11 adds acceptance targets per slice, labelled as targets, not
 measurements.
+
+## Revision 2 (2026-12-15): final review
+
+The owner accepted the direction, the syntax and Revision 1, asked for
+these corrections, and accepted the ADR once they were made in the body
+above:
+
+1. **Frame admission across siblings (section 6).** Lending permits doesn't
+   stop sibling scopes deadlocking on frame memory. Admission now reserves a
+   task's whole static chain reserve at once; the first child of each scope
+   runs on its parent's reservation, extra children wait for their own.
+   The invariant and a progress proof are stated; when progress is
+   impossible admission fails with `BudgetExceeded` at once.
+2. **Worker budgets (section 6, section 7).** An aggregate worker budget
+   (`max_worker_frame_bytes`, default 64 MiB; `max_worker_tasks`, default
+   16,384) bounds every request and background close together; runnable
+   permits are distinguished from allocated tasks and frames; a full worker
+   answers 503 before running a handler, and admitted requests keep their
+   reserved chain.
+3. **`CommitUnknown` never masked (sections 5.1, 8.2, 10).** It outranks
+   every other error at every enclosing scope, including `Timeout`,
+   cancellation and sibling errors; extra unknowns are logged; autocommit
+   writes are covered; a cancelled connection is reused only after
+   `ReadyForQuery` with status idle; regression tests listed.
+4. **`BudgetExceeded` in the type (section 3).** Part of every scope's
+   error type unless the checker proves admission can't fail against the
+   minimum budget; invalid `limit` values and already-expired deadlines are
+   defined.
+5. **Schedule independence (section 5.1).** Positions are deterministic and
+   same-seed runs reproduce; values are schedule-independent only when the
+   children's effects are.
+6. **Disjoint places in shared storage (section 4.1).** Written containers
+   are made unique before the fork, children can't resize or retain them,
+   maps have no disjoint writes, unproven cases are refused, and C6 may only
+   add rules.
+7. **Cleanup after exit (section 5.4).** Pending cleanup runs under the
+   allowance, then moves to a bounded, runtime-owned background close list
+   charged to the worker budget; cancelled blocking calls finish on their
+   thread with their result dropped and their resources released by the
+   runtime.
+
+No syntax was added and the scope of the ADR didn't grow.
