@@ -236,6 +236,9 @@ fn stmt(w: mut W, id: int) {
                 }
             }
         }
+        # `assert value fails [pattern] [, message]` (ADR 0093 T2): Rust
+        # makes it a loop once over `panic` of a report with holes.
+        AssertFails => add(w, "panic-holes")
         _ => add(w, "statement")
     }
 }

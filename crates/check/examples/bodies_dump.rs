@@ -189,6 +189,9 @@ impl Walk<'_> {
             ExprKind::Name(n) if self.names.fns.contains(n) => "fn-value",
             ExprKind::Name(n) if self.names.ctors.contains(n) => "ctor",
             ExprKind::Name(_) => return,
+            // Only `assert … fails` makes one (ADR 0093 T2), inside a
+            // `panic` report with holes, which is not walked.
+            ExprKind::Shown { .. } => "assert-fails",
             ExprKind::Unary(_, x) => return self.expr(x, why),
             ExprKind::Binary(_, a, b) => {
                 self.expr(a, why);

@@ -279,7 +279,12 @@ constructs; a `for` with a tuple pattern still is.
 **Evidence (2026-12-15, the same container; informal):**
 
 - Parity: 559 files (273 skipped), 245 functions checked and 569
-  skipped, 350 diagnostics, identical. The repository was identical on
+  skipped, 350 diagnostics, identical. After merging ADR 0093 T2
+  (`assert … fails`, skipped as `panic-holes`, as Rust makes it a
+  `panic` of a report with holes) and lib.rs's `err` reporting each
+  span and message once, now ported to `decls.fc`'s `err` and
+  `bodies.fc`'s `report`: 563 files, 247 checked and 579 skipped, 346
+  diagnostics, identical; declarations 563 files, 133 diagnostics. The repository was identical on
   its first run; the corpus found one real difference, a negative index
   stored as its magnitude where Rust stores the negated literal, fixed
   in the port.
