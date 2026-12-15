@@ -60,3 +60,66 @@ fn an_argument_that_is_not_utf8_is_a_typed_error() {
     let out = Command::new(&exe).arg("a b").arg("").output().unwrap();
     assert_eq!(String::from_utf8(out.stdout).unwrap(), "[\"a b\", \"\"]\n");
 }
+
+#[test]
+fn entries_and_canonical_paths_match_the_file_system() {
+    // ADR 0094: what is at a path, with and without following links, and
+    // its canonical form, against Rust's own answers.
+    let dir = temp("paths");
+    let exe = build(&dir, "paths", "import std.fs\nimport std.fs.{Entry, FsError}\nimport std.process\n\nfn show(e: Entry) -> str = match e {\n    RegularFile => \"file\"\n    Directory => \"dir\"\n    SymbolicLink => \"link\"\n    Special => \"special\"\n}\n\nfn describe(p: str) -> str fails FsError {\n    e = show(fs.entry(p)?)\n    l = show(fs.link_entry(p)?)\n    \"{e} {l} {fs.exists(p)} {fs.canonical(p)?}\"\n}\n\nfn main() {\n    for p in process.args() catch [] {\n        print(describe(p) catch e => \"{e}\")\n    }\n}\n");
+    let root = fs::canonicalize(&dir.0).unwrap();
+    fs::create_dir(root.join("sub")).unwrap();
+    fs::write(root.join("sub/f.txt"), "x").unwrap();
+    std::os::unix::fs::symlink(root.join("sub/f.txt"), root.join("to_file")).unwrap();
+    std::os::unix::fs::symlink(root.join("sub"), root.join("to_dir")).unwrap();
+    std::os::unix::fs::symlink(root.join("nowhere"), root.join("dangling")).unwrap();
+    let cases = ["sub", "sub/f.txt", "to_file", "to_dir", "to_dir/f.txt", "sub/../sub/./f.txt", "/dev/null"];
+    for case in cases {
+        let path = if case.starts_with('/') { case.into() } else { root.join(case) };
+        let out = Command::new(&exe).arg(&path).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let followed = fs::metadata(&path).unwrap();
+        let own = fs::symlink_metadata(&path).unwrap();
+        let name = |m: &fs::Metadata| if m.is_file() { "file" } else if m.is_dir() { "dir" } else if m.file_type().is_symlink() { "link" } else { "special" };
+        let expected = format!("{} {} true {}\n", name(&followed), name(&own), fs::canonicalize(&path).unwrap().display());
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), expected, "{case}");
+    }
+    // A missing path and a link to nothing (missing when followed) are
+    // NotFound; a path through a file is NotDirectory.
+    for (case, expected) in [("missing", "NotFound"), ("sub/f.txt/inner", "NotDirectory")] {
+        let path = root.join(case);
+        let out = Command::new(&exe).arg(&path).output().unwrap();
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), format!("{expected}(path: \"{}\")\n", path.display()), "{case}");
+    }
+    let dangling = root.join("dangling");
+    let out = Command::new(&exe).arg(&dangling).output().unwrap();
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), format!("NotFound(path: \"{}\")\n", dangling.display()));
+    let probe = build(&dir, "probe", "import std.fs\nimport std.fs.{Entry}\nimport std.process\n\nfn main() {\n    for p in process.args() catch [] {\n        print((fs.link_entry(p) catch Special) == SymbolicLink, fs.exists(p))\n    }\n}\n");
+    let out = Command::new(&probe).arg(&dangling).output().unwrap();
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "true false\n");
+}
+
+#[test]
+fn each_error_is_one_errno_with_the_systems_text() {
+    // ADR 0094: `fs.code` and `fs.describe` give what Rust's io::Error
+    // gives for the same failure: its raw errno and the system's text.
+    let dir = temp("errno");
+    let exe = build(&dir, "errno", "import std.fs\nimport std.fs.{FsError}\nimport std.process\n\nfn main() {\n    for p in process.args() catch [] {\n        fs.read_text(p) catch e { print(\"{e} {fs.code(e)} {fs.describe(e)}\") }\n    }\n}\n");
+    let root = &dir.0;
+    fs::write(root.join("file"), "x").unwrap();
+    fs::create_dir(root.join("folder")).unwrap();
+    fs::write(root.join("bad"), [0xff]).unwrap();
+    std::os::unix::fs::symlink("loop", root.join("loop")).unwrap();
+    for (case, variant) in [("missing", "NotFound"), ("file/inner", "NotDirectory"), ("folder", "IsDirectory"), ("loop", "Other")] {
+        let path = root.join(case);
+        let out = Command::new(&exe).arg(&path).output().unwrap();
+        let error = fs::read(&path).err().unwrap_or_else(|| fs::File::open(&path).and_then(|mut f| std::io::Read::read_to_end(&mut f, &mut Vec::new())).unwrap_err());
+        let code = error.raw_os_error().unwrap();
+        let text = error.to_string();
+        let text = text.strip_suffix(&format!(" (os error {code})")).unwrap();
+        let shown = if variant == "Other" { format!("Other(path: \"{}\", code: {code})", path.display()) } else { format!("{variant}(path: \"{}\")", path.display()) };
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), format!("{shown} {code} {text}\n"), "{case}");
+    }
+    let out = Command::new(&exe).arg(root.join("bad")).output().unwrap();
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), format!("NotUtf8(path: \"{}\") 0 not UTF-8\n", root.join("bad").display()));
+}

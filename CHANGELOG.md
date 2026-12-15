@@ -14,6 +14,110 @@
   one that can panic or act. Found by ADR 0096's NB0 prototype; golden
   tests `panic_operand_*`.
 
+### Added
+
+- Phase profile (ADR 0095): with `FASTC_TIMING_FILE` set, the compiler
+  also records its checking and emission phases (`check.collect`, one
+  `check.bodies` per error-set round, `check.generic`, `check.specialize`,
+  `check.defunc`, `check.refusals`, `ownership.analyze`, `emit.proofs`,
+  `emit.functions` and others), and module programs record
+  `module_load`, `frontend` and `emit`. Off, nothing changes; on, the
+  generated C is the same. Measurements and the staged plan are in
+  `docs/research/meta-optimization.md`.
+- `std.fs` paths (ADR 0094, experimental): `fs.entry(path)` and
+  `fs.link_entry(path)` give an `Entry` (`RegularFile`, `Directory`,
+  `SymbolicLink`, `Special`), following links or not; `fs.exists(path)`;
+  `fs.canonical(path)` resolves links, `.` and `..` as `realpath`.
+  Failures are `FsError` with the path. `FsError` now has one variant
+  per errno: `NotDirectory` is new (`ENOTDIR`, which was `NotFound`), and
+  `EPERM` and `EROFS` are `Other` (they were `Denied`); `fs.code(e)` and
+  `fs.describe(e)` give the errno and the system's text.
+- Self-hosting SH3c, pure part (ADR 0091, 2026-12-15): `compiler/syntax/modules.fc` parses module paths, orders and invalidates import graphs, and applies the std and package path rules exactly as `module_path.rs`, `module_graph.rs`, `std_library.rs` and `packages.rs` do: every line and word of every repository source taken as a path, edge cases, and 3000 generated graphs; gate stage "Self-hosted module paths" (`scripts/self-host-modules.sh`). Symbol resolution and the loader followed (below).
+- Self-hosting SH3c, symbols (ADR 0091, 2026-12-15): `compiler/syntax/symbols.fc` resolves module-level names (definitions, overloads, exports, imports, lookups, stable keys) exactly as `module_symbols.rs` does, reading each module from the Fastc parser's tree with the hidden functions for defaults; gate stage "Self-hosted symbols" (`scripts/self-host-symbols.sh`) over every repository file's import graph and `tests/self-host/symbols`. Modules with views are skipped: view expansion is not ported.
+- Self-hosting SH3c, the module loader (ADR 0091, 2026-12-15): `compiler/syntax/loader.fc` loads a project's module graph exactly as `module_loader.rs` does, on ADR 0094's `std.fs` paths: canonical paths inside the root, overlays, packages, the embedded std modules, budgets, cycles, and every error's text and located diagnostics; gate stage "Self-hosted module loader" (`scripts/self-host-loader.sh`) over every repository file as an entry and 47 fixture trees. Graphs and errors with views are skipped: view expansion is not ported.
+- Self-hosting SH4, designed in ADR 0097 (2026-12-15): the type checker in seven sub-slices, with types interned as integers. SH4a, declarations: `compiler/check/decls.fc` collects one file's types and signatures exactly as the Rust checker does, every diagnostic in order; gate stage "Self-hosted declarations" (`scripts/self-host-decls.sh`) over every repository file and `tests/self-host/decls`. The checker's collection steps are now one function (`collected`) shared by `check_source` and a hidden `fastc_check::selfhost` dump; nothing it accepts or reports changes.
+
+### Added (ADR 0084 PG1: std.postgres, experimental)
+
+- `[database.NAME] engine = "postgres"` in fastc.toml, and std.postgres:
+  `connect(url: Secret[str], database: "", insecure_local: false)`, then
+  `exec`, `one`, `maybe`, `all` and `run`. The same `sql { … }` blocks
+  run there, with `$1`, `$2`… parameters, and fail with std.sql's
+  `SqlError`. libpq is linked only into programs that import it; its
+  headers are found with `pg_config`.
+- `connect` verifies the server (`sslmode=verify-full`, the only mode
+  accepted) and logs in with SCRAM-SHA-256 only, so a server asking for
+  `md5` or `password` is refused. `require_auth` and
+  `channel_binding=disable` in the URL are refused. `insecure_local`
+  allows a Unix socket or localhost without TLS and is refused for any
+  other host. No message repeats the URL or its password.
+- SQLSTATEs map to `Constraint`, `SerializationFailure`, `Deadlock`,
+  `ReadOnly` and `Busy`, and anything else to `Engine(code, message)`.
+  A data exception's message (SQLSTATE class 22) has the value it quotes
+  blanked, since that may be a bound value.
+  Columns decode by their PostgreSQL type, and `numeric` is refused as a
+  `float`.
+- Refused when compiling: `connect` on a SQLite database (including the
+  implicit `main`), `open` on a PostgreSQL one, `table` records and
+  `transaction` blocks on PostgreSQL, and `migrations`,
+  `sqlite_minimum` or `exclusive` for a PostgreSQL database.
+- Tested against a private PostgreSQL server with TLS and SCRAM, md5 and
+  password roles (crates/cli/tests/postgres.rs); CI's full gate installs
+  `postgresql` and `libpq-dev`.
+
+### Fixed
+
+- `x catch e { … }` on an expression that already failed to check (an
+  unknown module or function) no longer also reports every use of `e` as
+  undefined; only the real mistake is reported (ADR 0094).
+- `f() catch e { … }` as a statement, its value unread, no longer
+  requires the block to end with a value (ADR 0094).
+- Under `FASTC_STRICT=1`, a program running a `sql` block failed to
+  compile its C: GCC warned that the database-name lookup could index
+  outside the table. The lookup is now bounded.
+
+### Changed (ADR 0083 Revision 4: std.sql)
+
+- `Sql`, `Value`, `SqlError`, `trusted`, `contains` and `retryable` are
+  in the new module std.sql, shared by every database engine:
+  `import std.sql.{Sql, SqlError}` beside `import std.sqlite.{Db, open}`.
+  Importing them from std.sqlite is refused with help naming std.sql.
+- `SqlError`'s `Other(code: int, message)` is now `Engine(code: str,
+  message)`, the engine's own code as text; it gains
+  `SerializationFailure` and `Deadlock`, which `retryable` accepts.
+
+### Changed (ADR 0083 Revision 4, the engine seam)
+
+- `fastc explain sql --json` gives each database's `engine`, and each
+  statement's `engine`, `effect` (`read`, `write` or `unknown`, as the
+  engine describes the statement) and `transaction`.
+- A statement that changes the database is recorded as a write; it was
+  `unknown` unless it was a `SELECT`.
+- Refusing `BEGIN` in a block points to `transaction db as tx { … }`.
+- Types in data messages are named as Fastc writes them: `byte`, not
+  `u8`.
+- Inside the compiler, blocks reach their database's engine, which
+  builds the schema the migrations make; a test keeps std.sqlite's
+  transaction statements equal to the engine's.
+
+### Changed (ADR 0098)
+
+- Smaller small maps: the map header is 64 bytes (was 112) and a map's
+  first entry block holds 2 entries (was 8), growing to 4, 8 and on. A
+  `{str: int}` of 1 or 2 entries takes 151 bytes (was 343), `{}` 88 (was
+  135). Large maps use the same memory; operations on them run about
+  10 more instructions each, with no resolved difference in time.
+  Measurements in ADR 0098.
+
+### Added (map measurements)
+
+- `bench/maps`: memory and time of small and large maps against Rust's
+  `HashMap`, with results in `bench/maps/results.md` and the analysis in
+  `docs/performance/2026-12-15-maps.md`. Measurement only; no runtime
+  change.
+
+## 0.2.5 — 2026-12-15
+
 ### Added (ADR 0093 T1)
 
 - `fastc test --verbose` (`-v`) lists every test with its time, then the
@@ -41,6 +145,18 @@
 
 ### Added
 
+- `table` records (ADR 0083 DB6, capability `sql_table_records`,
+  experimental): `type Book(…) table books` binds a record to a table
+  its migrations make, checked when compiling (every field a column, a
+  single key column that can't be `NULL`). `db.get[Book](id)` gives a
+  `Book?`, `db.require[Book](id)` a `Book` or `NoRow`,
+  `db.insert[Book](title:, author:, …)` the new key,
+  `db.update[Book](id, title: …)` and `db.delete[Book](id)` whether a
+  row had the key. Each is a statement the compiler writes, shown by
+  `fastc explain sql`; an update sets only the fields it names, so two
+  updates of different fields both survive. Refused when compiling: an
+  update naming no field, the key or a generated column, an insert
+  leaving out a column it must give, and a value of the wrong type.
 - Transaction blocks (ADR 0083 DB5, capability `sql_transactions`,
   experimental): `transaction db as tx { … }` runs its body in a
   transaction through the handle `tx` and commits at its end; `fail`, a

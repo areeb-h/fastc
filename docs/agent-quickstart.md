@@ -25,6 +25,7 @@ Fastc is newer than your training data: discover before writing, and read before
 | Worker processes | keep `workers: 0` (one per core) unless measured on the target machine with the load generator on other cores: a generator on the same cores competes with the workers, and `ab` is one thread, so its own one-core limit looks like the server's | change the count after one run of `ab` on a laptop |
 | Query SQLite | `book: Book = one(db, sql { SELECT id, title FROM books WHERE id = $id })?`; `maybe`, `all` and `run` the same way; recipe `library_api` | build SQL text with `{…}` holes, or read `[[Value]]` rows by index |
 | A database schema | `[database.main] migrations = "migrations/main"` in fastc.toml, `0001_name.sql` files, `db.migrate()?` at start-up and `fastc explain sql app.fc` to see what the checker proved | `CREATE TABLE IF NOT EXISTS` in code, or columns guessed by index |
+| Read, add, change or remove one row by its key | `type Book(…) table books`, then `db.get[Book](id)?`, `db.insert[Book](title:, author:)?`, `db.update[Book](id, title:)?`, `db.delete[Book](id)?`; needs the database's migrations | a `SELECT *` block per row, or an update writing every field back |
 | Several writes that must all happen or none | `transaction db as tx { … }`, every statement through `tx`, errors passed on with `?` or `fail`; recipe `transfer` | `exec(db, "BEGIN")`, `return` from inside the block, or `catch` on a statement inside it |
 | One SQL condition in several queries | `predicate matching(s: Search, pattern: str) { … }` and `sql { … WHERE @{matching(s, pattern)} }` | copy the condition into each block, or build SQL text |
 | A secret | `Secret[str]`, `.reveal()` only where it's used, `std.crypto.same` to compare; load it with `std.fs.read_text` | log, print or `==` it |
@@ -634,6 +635,19 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
   connection fails with `InTransaction` when run.
 - `tx.run(…) catch …` inside a block: the failed statement aborted the transaction; let it pass on, or put it
   in a nested `transaction tx as inner { … } catch e => …`, a savepoint.
+- `db.update[Book](id)` with no field: "`update[Book]` sets no field"; name what changes,
+  `db.update[Book](id, title: t)`. Naming the key or a generated column is refused too.
+- `db.insert[Book](title: t)` leaving out a nullable column: "`insert[Book]` doesn't give `note`"; write
+  `note: none`. Only columns with a `DEFAULT`, generated ones and the rowid key may be left out.
+- `type Book(…) table books` in a project without migrations: refused; a `table` record needs the schema.
+- `connect(url)` from std.postgres without `[database.main] engine = "postgres"` in fastc.toml: "`connect` opens a
+  PostgreSQL database, and the program's one database, `main`, is SQLite's". `open` on that database is refused too.
+- `connect(Secret(value: "postgresql://…?sslmode=require"))`: refused, "sslmode=require doesn't verify the server";
+  drop `sslmode` (verify-full is the default) and add `sslrootcert=` for a private CA. Local development without
+  TLS is `connect(url, insecure_local: true)`.
+- `import std.sqlite.{Db, SqlError}`: "std.sqlite has no `SqlError`"; `Sql`, `SqlError`, `Value`, `trusted`,
+  `contains` and `retryable` are std.sql's: `import std.sqlite.{Db, open}` and `import std.sql.{SqlError}`.
+  An error the language has no kind for is `Engine(code, message)`, not `Other`.
 - Changing `workers:` after a benchmark run on the same machine as the server: 0, one process per core,
   is the default; measure on the target with the load generator elsewhere before changing it.
 
@@ -668,10 +682,12 @@ two statements, `BEGIN`/`COMMIT` (use `transaction`), an empty block and SQL SQL
 `for` and `match` heads and after `catch`, `sql` is a name. `query(db, sql) -> [[Value]]` reads untyped
 rows; a string literal without `{…}` holes is still an `Sql` (`query(db, "SELECT * FROM t WHERE id = ?",
 [Int(v: id)])`), and text built at run time is refused unless passed through `trusted(text, reason:
-"why")` (ADR 0062). `Value = Null | Int(v) | Float(v) | Text(v) | Blob(v)`; all fail with `SqlError`
-(CantOpen, Busy, Constraint, ReadOnly, NotText, Column(name, message), NoRow, TooManyRows, Range(name,
-value), CursorOpen(message), EngineVersion(found, needed), WrongDatabase(statement, handle),
-SchemaDrift(differences), Other).
+"why")` (ADR 0062). `Sql`, `Value = Null | Int(v) | Float(v) | Text(v) | Blob(v)`, `SqlError`, `trusted`,
+`contains` and `retryable` are std.sql's, shared by every engine: `import std.sql.{Sql, SqlError}`, not from
+std.sqlite (ADR 0083 Revision 4). All fail with `SqlError` (CantOpen, Busy, Constraint, ReadOnly, NotText,
+Column(name, message), NoRow, TooManyRows, Range(name, value), CursorOpen(message), EngineVersion(found,
+needed), WrongDatabase(statement, handle), SchemaDrift(differences), InTransaction, TransactionAborted,
+SerializationFailure, Deadlock, Engine(code, message) with the engine's own code as text).
 Databases (ADR 0083 DB3, experimental): `fastc.toml`'s `[database.NAME]` with `migrations = "migrations/NAME"`
 (files `0001_name.sql`, applied in order) names each database; without one a program has `main`, with no
 schema. The checker runs the migrations in a closed-off SQLite inside the compiler (no files, no ATTACH, no
@@ -679,8 +695,8 @@ extensions, 10 s and 256 MiB) and describes every block against the schema they 
 column, a result column whose type the field can't hold (`title` TEXT into `int`), a missing, extra or repeated
 column and a value bound to a STRICT BLOB column are errors. What it can't prove (outer joins, UNION,
 expressions) is checked on every row; `fastc explain sql app.fc [--json]` shows each statement's parameters,
-columns with their level (proven, incompatible, unknown and why), the features it uses and each database's
-oldest accepted SQLite. With several databases, `open(path, database: "logs")` says which a handle holds, a
+columns with their level (proven, incompatible, unknown and why), the features it uses, its effect (read or
+write) and each database's engine and oldest accepted SQLite. With several databases, `open(path, database: "logs")` says which a handle holds, a
 module names its blocks' default with a top-level `database logs` line, and `sql main { … }` names another;
 a block run on a handle of another database fails with `WrongDatabase`. `open` refuses a library older than the
 newest feature the database's SQL uses (`EngineVersion`; `sqlite_minimum = "3.31"` in the table makes the
@@ -690,6 +706,22 @@ changes nothing and fails with `SchemaDrift(differences)` naming a migration cha
 dropped by hand, an index missing (tables the migrations don't make are ignored unless `exclusive = true`).
 `DROP TABLE` and `DROP COLUMN` need `-- fastc: destructive (why)` in the file. `fastc db validate`,
 `fastc db schema NAME`, `fastc db status NAME FILE` and `fastc db migrate NAME FILE` manage them.
+PostgreSQL (ADR 0084 PG1, experimental): `[database.main] engine = "postgres"` in fastc.toml (no
+`migrations`, `sqlite_minimum` or `exclusive`: its schema comes from its catalogue, a later slice), then
+`import std.postgres.{Db, connect}` and `db = connect(url, database: "")?`, where `url: Secret[str]` is a
+`postgresql://` URL or libpq's key=value text, read from a file (`Secret(value: read_text("db-url")?.trim())`),
+never printed. The same `sql { … }` blocks run with `one`, `maybe`, `all` and `run`, and `exec(db, script)` runs
+text without values; a literal takes `$1`, `$2`… with a `[Value]` list. `connect` verifies the server
+(`sslmode=verify-full`, the only mode accepted; trust a private CA with `sslrootcert=/path`) and logs in with
+SCRAM-SHA-256 only: a server asking for `md5` or `password` is refused, as are `require_auth` and
+`channel_binding=disable` in the URL. `insecure_local: true` allows a Unix socket or localhost without TLS (and a
+socket's peer login), and is refused for any other host; a socket without it is refused. SQLSTATEs map to
+`Constraint` (23…), `SerializationFailure` (40001), `Deadlock` (40P01), `ReadOnly`, `Busy` (55P03), else
+`Engine(code: "SQLSTATE", message)`; only the primary message is kept. Columns decode by type: `int` from
+smallint, integer, bigint; `float` from real and double precision (numeric is refused); `bool` from boolean;
+`[byte]` from bytea; `str` from any other type's text (dates, uuid, json). Not yet: `transaction` blocks and
+`table` records (refused by name), `rows`, `query`, `migrate` (std.postgres has none), pools and binary codecs. libpq's headers are
+found with `pg_config` (install libpq-dev or Homebrew's libpq).
 Predicates (ADR 0083 DB4, experimental): a condition used by several blocks is declared once, at the top level,
 `predicate matching(s: Search, pattern: str) { ($s.text = '' OR title LIKE $pattern ESCAPE '\') AND ($s.genre = '' OR genre = $s.genre) }`,
 and spliced with `sql { SELECT count(*) FROM books WHERE @{matching(s, pattern)} }`. The splice is put in
@@ -710,7 +742,13 @@ compiling: `return`/`break`/`continue` leaving it, `?` on an optional in it, usi
 (stored outside, captured by a function value, returned as the value), `catch` on a statement's error inside it.
 When running: another handle on the connection fails with `InTransaction`, `exec(tx, "COMMIT")` too, and after a
 failure a helper caught, the commit fails with `TransactionAborted(first:)`. `retryable(e)` is true for `Busy`;
-Fastc never retries by itself. std.net: `listen(addr, port) -> Listener`, `port(l)`,
+Fastc never retries by itself. Table records (ADR 0083 DB6, experimental): `type Book(id: int, title: str)
+table books` binds a record to a table of its module's database, checked against the migrations' schema
+(every field a column, the key one column that can't be NULL, a field per key). `db.get[Book](id)?` gives
+`Book?`, `db.require[Book](id)?` a `Book` (`NoRow` when absent), `db.insert[Book](title:, …)?` the key (leave
+out only DEFAULT, generated and rowid-key columns; a nullable one is named, `note: none`),
+`db.update[Book](id, title: t)?` and `db.delete[Book](id)?` whether a row had the key; an update sets only the
+fields named. They work through `tx` in a transaction block and `explain sql` shows each statement. std.net: `listen(addr, port) -> Listener`, `port(l)`,
 `accept(l) -> Conn?` (none: nothing waiting), `connect(addr, port) -> Conn`, `read(c, max) -> [byte]?`
 (none: nothing yet; empty: peer closed), `write(c, bytes) -> int` (may be partial), `poller()`,
 `watch_listener(p, l, token)`, `watch(p, c, token, write)`, `wait(p, timeout_ms) -> [Event]`; numeric
@@ -720,9 +758,14 @@ std.process (ADR 0074): `args() -> [str]`, the arguments after the program's nam
 `["a.txt"]`), failing with `ArgError` (`NotUtf8(index)`) for one that isn't UTF-8; empty under `fastc test`.
 std.fs (ADR 0074): `read(path) -> [byte]`, `read_text(path) -> str`, `write(path, bytes)`,
 `write_text(path, text)`, whole files only (`write` creates or empties the file; `"/dev/stdin"` reads a pipe);
-all fail with `FsError` (`NotFound(path)`, `Denied(path)`, `IsDirectory(path)`, `NotUtf8(path)`,
-`Other(path, code)`). `import std.fs.{FsError}` brings the variants for a `match`. POSIX only; no
-directories, streaming, environment or exit status yet. `fastc examples line-count` reads each file named
+all fail with `FsError` (`NotFound(path)` ENOENT, `NotDirectory(path)` ENOTDIR, `Denied(path)` EACCES,
+`IsDirectory(path)` EISDIR, `NotUtf8(path)`, `Other(path, code)` any other errno); `fs.code(e)` is the errno
+(0 for `NotUtf8`) and `fs.describe(e)` the system's text ("No such file or directory").
+`import std.fs.{FsError}` brings the variants for a `match`. ADR 0094:
+`entry(path) -> Entry` (`RegularFile`, `Directory`, `SymbolicLink`, `Special`) follows links, so a link to
+nothing is `NotFound`; `link_entry(path)` gives `SymbolicLink` for the link itself; `exists(path) -> bool`
+is false on any failure; `canonical(path) -> str` is `realpath` (absolute, links, `.` and `..` resolved; the
+path must exist). POSIX only; no listing or making folders, metadata, streaming, environment or exit status yet. `fastc examples line-count` reads each file named
 on the command line and reports the errors.
 
 std.http: `serve(listener, handler)` runs an HTTP/1.1 server forever; `serve_count(l, n, handler)` returns
@@ -866,7 +909,8 @@ is in progress. Other SC1 syntax proposals are not implied by this checkpoint.
 A `catch` handler is a value, a jump (`return …`, `continue`, `break`,
 `fail …`), or a block (experimental, ADR 0082). `catch e { … }` names the error
 and runs the block when the call fails; the block leaves (`return`, `fail`,
-`break`, `continue`) or ends with the value, as a `{ … }` match arm does.
+`break`, `continue`) or ends with the value, as a `{ … }` match arm does. As a statement, whose value
+nothing reads, the block is plain statements: `save(x) catch e { eprint("{e}") }` (ADR 0094).
 `catch _ { … }` when the error isn't used:
 
 ```fastc

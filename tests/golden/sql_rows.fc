@@ -3,7 +3,8 @@
 # connection freed for writes on every way out: the end, `break`,
 # `return` and a failed row; a write inside the loop fails with
 # `CursorOpen`.
-import std.sqlite.{Db, SqlError, open, exec, one, all, run, rows}
+import std.sqlite.{Db, open, exec, one, all, run, rows}
+import std.sql.{SqlError}
 
 type Book(id: int, title: str)
 

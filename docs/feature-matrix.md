@@ -36,7 +36,7 @@ Initial inventory from README, principles, recent measurements and observed test
 | std.log tooling: `fastc build --log level` and `[log] remove_below` leave calls below the level out after checking them; `fastc.toml`'s `[log]` sets `level`, `format` and limits, overridden by the environment; `fastc docs --logs` (`fastc.log-catalog/1`) and `--check-index`, from checking alone; workers write whole lines (at most `PIPE_BUF` per write to a pipe) and write their queue and dropped count when stopped by SIGTERM (experimental, ADR 0063 slice 4) | O | log_tooling, std_log_workers |
 | std.log resources: no allocation per enabled event (allocator calls counted), limits from `FASTC_LOG_BUFFER`, `FASTC_LOG_MAX_EVENT` and `FASTC_LOG_MAX_FIELD`, a queue per worker written when it idles, pipes polled and lines dropped whole with a `dropped` count; the access log's throughput cost measured by `bench/http/log_overhead.sh` (experimental, ADR 0063 slice 5) | O | std_log; gate `log_cost` |
 | std's compiler-known declarations marked `builtin fn`, `builtin type` and `= builtin`, resolved through one typed registry; qualified `http.get(…)` routes checked (experimental, ADR 0062 slice 4) | O | std_qualified.fc; err_builtin; builtins.rs unit test |
-| `literal` types: std.sqlite's `Sql` from string literals without holes, `trusted(text, reason:)` (experimental, ADR 0062 slice 3) | O | literal.fc; err_literal; std_sqlite_cache |
+| `literal` types: std.sql's `Sql` from string literals without holes, `trusted(text, reason:)` (experimental, ADR 0062 slice 3) | O | literal.fc; err_literal; std_sqlite_cache |
 | `without(…)`, `Encode` and `Decode` constraints given up outward, `Secret` declared with them and its compiler rules removed (experimental, ADR 0062 slice 2) | O | without.fc; err_without; err_auth |
 | `writable:` refused with 403, `decode` with `viewer:`, `no-store` and `Vary` on guarded answers, `serve` refusing cookie-guarded unsafe routes outside `same_origin()` (experimental, ADR 0061 slice 4) | O | writable.fc; err_writable; std_http.rs |
 | RC/COW and ownership transfer | D/R | aliasing, nested mutation, leaks, failure cleanup |
@@ -67,9 +67,11 @@ Initial inventory from README, principles, recent measurements and observed test
 | Databases, migrations and schema-checked statements (experimental, ADR 0083 DB3) | O | crates/cli/tests/databases.rs (the four DB3 acceptance cases, `fastc db`, `explain sql`); crates/data/tests/schema.rs (the closed-off schema database); shape and feature unit tests in fastc_data; err_sql_blocks.fc |
 | `predicate` declarations and `@{…}` splices (experimental, ADR 0083 DB4) | O | sql_predicates.fc, err_sql_predicates.fc, err_sql_predicate_syntax.fc; crates/cli/tests/databases.rs (columns resolved where spliced); self-host lexer sql_predicates.fc, parser files.frag |
 | `transaction` blocks (experimental, ADR 0083 DB5) | O | sql_transactions.fc, err_sql_transactions.fc; self-host parser transactions.frag |
+| `table` records and key operations (experimental, ADR 0083 DB6) | O | crates/cli/tests/table_records.rs (key operations, two concurrent field updates surviving, the key evaluated first, transactions, `explain sql`, refused declarations and calls); self-host parser tables.frag; VS Code tables.test.js |
 | std.sqlite (experimental, ADR 0045) | O | std_sqlite.fc, std_sqlite_cache.fc |
+| std.postgres (experimental, ADR 0084 PG1): `connect` with verify-full TLS and SCRAM only, `exec`, `one`, `maybe`, `all`, `run` | O | crates/cli/tests/postgres.rs (a private PostgreSQL server) |
 | std.net (Preview, ADR 0044, 0070; Linux) | O | Positive: tests/golden/std_net.fc. Negative: tests/golden/std_net.fc (`Refused`, `BadAddress`, `AddressInUse`), panic_net_read.fc, panic_net_wait.fc. Boundary: crates/cli/tests/std_net.rs (descriptors closed, `TooManyFiles`) |
-| std.fs and std.process (experimental, ADR 0074) | O | std_files.rs; `line-count` in embedded_examples.rs |
+| std.fs and std.process (experimental, ADR 0074; paths ADR 0094) | O | std_files.rs; `line-count` in embedded_examples.rs |
 | std.http's server and workers (experimental, ADRs 0046, 0048) | O | std_http.rs, std_http_workers.rs |
 | CLI, formatter, JSON diagnostics | D | token preservation, diagnostics, invocation |
 | Native runtime and sanitizer modes | D | GCC/Clang, ASan/UBSan, tracker |

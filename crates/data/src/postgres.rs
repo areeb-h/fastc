@@ -126,8 +126,23 @@ impl Engine for Postgres {
         }
     }
 
+    fn library_version(&self) -> Option<String> {
+        None
+    }
+
     fn describe(&self, _text: &str) -> Described {
         // PG5: from the catalogue lock (ADR 0084 section 5).
         Described::NotAvailable
+    }
+
+    fn features(&self, _text: &str) -> Vec<(String, i32)> {
+        // PG2: the server's version is checked at `connect` (ADR 0084).
+        Vec::new()
+    }
+
+    fn build_schema(&self, _migrations: &[crate::project::Migration], _minimum: i32)
+        -> Result<Option<BuiltSchema>, crate::project::LoadError> {
+        // PG5: the schema comes from the catalogue lock, not the migrations.
+        Ok(None)
     }
 }

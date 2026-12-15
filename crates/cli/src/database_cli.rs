@@ -100,7 +100,8 @@ pub(super) fn run(args: &[String]) -> i32 {
 /// its argument as `database`, migrates it if asked, and prints what it
 /// has applied and what `require_schema` finds, one tagged line each.
 fn program(database: &str, migrate: bool) -> String {
-    format!(r#"import std.sqlite.{{SqlError, open, one, all, migrate, require_schema}}
+    format!(r#"import std.sqlite.{{open, one, all, migrate, require_schema}}
+import std.sql.{{SqlError}}
 import std.process.{{args}}
 
 type Applied(version: int, name: str, sha256: str)

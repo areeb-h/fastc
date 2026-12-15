@@ -323,6 +323,14 @@
           }
         },
         {
+          "comment": "`table NAME` (ADR 0083 section 10) is a keyword only after a record's fields or clauses, or starting the next line, with the table's name after it.",
+          "match": "(?:(?<=\\))\\s*|^\\s+|(?<=\\bsealed|\\bopaque|\\bliteral)\\s+)(table)\\s+([A-Za-z_][A-Za-z0-9_]*)\\b",
+          "captures": {
+            "1": { "name": "storage.modifier.fastc" },
+            "2": { "name": "entity.name.type.fastc" }
+          }
+        },
+        {
           "comment": "`borrow` (ADR 0067 O2b) is a keyword only starting a parameter's type, with a type after it; it is a name elsewhere.",
           "match": "(?<=[(,]|^)\\s*[a-z_][A-Za-z0-9_]*\\s*:\\s*(borrow)(?=\\s+(?:[A-Za-z_\\[{(]))",
           "captures": {

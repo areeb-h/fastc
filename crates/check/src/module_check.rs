@@ -60,6 +60,7 @@ pub fn validate_modules(graph: &LoadedGraph) -> Result<(), Vec<ModuleDiagnostic>
 }
 
 fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<ModuleDiagnostic>> {
+    let collecting = crate::profile::phase("check.collect");
     if graph.modules.is_empty() {
         return Err(error(0, Span::default(), "empty module graph"));
     }
@@ -90,9 +91,10 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         grew: false, fn_index: HashMap::new(), modules: HashMap::new(),
         externs: Vec::new(), extern_index: HashMap::new(), handles: Vec::new(), links: Vec::new(), type_ids: HashMap::new(),
         ctors: HashMap::new(), type_names: Vec::new(), type_c: Vec::new(), type_drop: Vec::new(),
-        type_sum: Vec::new(), type_access: Vec::new(), type_without: Vec::new(), type_literal: Default::default(), known_fns: HashMap::new(), known_idx: HashMap::new(), known_types: HashMap::new(), operations: HashMap::new(), api_docs: Vec::new(), log_events: HashMap::new(), log_sites: Vec::new(), types: Vec::new(), map_keys: Vec::new(), diags: Vec::new(), unit_calls: Vec::new(),
+        type_sum: Vec::new(), type_access: Vec::new(), type_without: Vec::new(), type_literal: Default::default(), known_fns: HashMap::new(), known_idx: HashMap::new(), known_in: HashMap::new(), known_std: HashMap::new(), known_types: HashMap::new(), operations: HashMap::new(), api_docs: Vec::new(), log_events: HashMap::new(), log_sites: Vec::new(), types: Vec::new(), map_keys: Vec::new(), diags: Vec::new(), unit_calls: Vec::new(),
         param_defaults: HashMap::new(), field_defaults: HashMap::new(), type_methods: HashMap::new(), handle_methods: HashMap::new(),
         type_params: Vec::new(), instances: Default::default(), type_generics: Vec::new(), overloads: HashMap::new(), type_iface: Vec::new(), type_modules: Vec::new(), json_shapes: HashMap::new(), ifaces: HashMap::new(),
+        std_modules: graph.modules.iter().map(|m| fastc_syntax::std_library::is_std(&m.path)).collect(),
         impls: HashMap::new(), module_fns: Vec::new(), pending_conformance: Vec::new(),
     };
     let mut type_scopes = Vec::new();
@@ -238,8 +240,10 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         c.collect_externs(&m.program, module);
         extern_scopes.push(std::mem::take(&mut c.extern_index));
     }
+    drop(collecting);
     let baseline = c.diags.len();
     let mut fns = loop {
+        let _round = crate::profile::phase("check.bodies");
         c.grew = false;
         c.diags.truncate(baseline);
         c.diagnostic_files.truncate(baseline);
@@ -301,6 +305,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
                 v.c = format!("FCModuleVariant{}_{tag}_{}", t.c, v.name);
             }
         }
+        let generics = crate::profile::phase("check.generic");
         let templates: Vec<bool> = c.sigs.iter().map(|s| !s.generics.is_empty()).collect();
         let derive = c.derive();
         let base = templates.len();
@@ -320,17 +325,23 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
                 return Err(module_diagnostics(c));
             }
         };
+        drop(generics);
+        let specializing = crate::profile::phase("check.specialize");
         match specialize::run(fns) {
             Ok(result) => {
+                drop(specializing);
                 c.record_layouts();
                 let mut program = HProgram { fns: result, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links,
-                    shims: graph.modules.iter().filter_map(|m| fastc_syntax::std_library::std_shim(&m.path)).collect(), served, log_events: c.log_sites, databases: crate::sql_block::database_facts(&c.sql.statements), predicates: crate::predicate::predicate_facts(&c.sql.predicates), statements: c.sql.statements };
+                    shims: fastc_syntax::std_library::std_shims(graph.modules.iter().map(|m| m.path.as_path())), served, log_events: c.log_sites, databases: crate::sql_block::database_facts(&c.sql.statements), predicates: crate::predicate::predicate_facts(&c.sql.predicates), tables: crate::table::table_facts(&c.sql.tables), statements: c.sql.statements };
+                let defunctionalizing = crate::profile::phase("check.defunc");
                 if let Err(refused) = defunc::run(&mut program) {
                     return Err(refused.into_iter().map(|r| ModuleDiagnostic {
                         module: r.site.module,
                         diagnostic: Diagnostic::new(r.site.span, r.message).help(r.help),
                     }).collect());
                 }
+                drop(defunctionalizing);
+                let _refusals = crate::profile::phase("check.refusals");
                 let handlers = effects::ui_handler_violations(&program);
                 if !handlers.is_empty() {
                     return Err(handlers.into_iter().map(|(name, why)| {

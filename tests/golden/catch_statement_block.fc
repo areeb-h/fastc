@@ -1,0 +1,21 @@
+# A `catch e { … }` whose value nothing reads, a statement, may end
+# without a value: its block is statements, like a call that gives
+# nothing.
+type Missing(key: str)
+
+fn look(key: str) -> str fails Missing {
+    if key == "" {
+        fail Missing(key)
+    }
+    "found {key}"
+}
+
+fn main() {
+    look("") catch e {
+        print("no {e.key}")
+    }
+    look("a") catch e {
+        print("unreached {e.key}")
+    }
+    print(look("b") catch e { "fallback {e.key}" })
+}

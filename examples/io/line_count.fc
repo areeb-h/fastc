@@ -8,10 +8,11 @@ import std.process
 fn report(e: FsError) -> int {
     reason = match e {
         NotFound(path) => "{path}: not found"
+        NotDirectory(path) => "{path}: a part of it is not a folder"
         Denied(path) => "{path}: permission denied"
         IsDirectory(path) => "{path}: a directory"
         NotUtf8(path) => "{path}: not UTF-8"
-        Other(path, code) => "{path}: error {code}"
+        Other(path, _) => "{path}: {fs.describe(e)}"
     }
     print(reason)
     0

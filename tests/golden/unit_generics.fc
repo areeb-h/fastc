@@ -2,7 +2,8 @@
 # returns nothing passed where `fn() -> T` is expected, like a std.sqlite
 # `transaction` with nothing to return. Nothing is passed, bound and
 # returned without a value; each call still runs, in order.
-import std.sqlite.{Db, Value, SqlError, open, exec, run, query, transaction}
+import std.sqlite.{Db, open, exec, run, query, transaction}
+import std.sql.{Value, SqlError}
 
 type Oops(n: int)
 

@@ -1,4 +1,5 @@
-import std.sqlite.{Db, Sql, open, one, all}
+import std.sqlite.{Db, open, one, all}
+import std.sql.{Sql}
 
 type Book(id: int, title: str)
 

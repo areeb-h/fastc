@@ -1,0 +1,10 @@
+# Unknown types and the help for each.
+type Point(x: int)
+type Shape = Circle(r: float) | Dot
+fn a(x: string, y: String, z: number, w: integer, v: i64, u: isize, t: long) {}
+fn b(x: u8, y: uint8_t, z: char, w: usize, v: double, u: f64, t: f32) {}
+fn c(x: boolean, y: Bool, z: void, w: None, v: unit, u: Unit) {}
+fn d(x: Array, y: Vec, z: list, w: List) {}
+fn e(x: Circle, y: Dot, z: Pont, w: Shap, v: flaot, u: strr, t: Zebra) {}
+fn f(x: geo.Point, y: shapes.Shape) {}
+fn main() {}

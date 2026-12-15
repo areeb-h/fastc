@@ -6,7 +6,7 @@
 //! SQLite is built single-threaded, so every call into it holds
 //! [`LOCK`]; a [`SchemaDb`] may still move between threads.
 
-use crate::engine::{ColumnDescription, Described, Description, EngineType};
+use crate::engine::{ColumnDescription, Described, Description, EngineType, TableColumn, TableDescription};
 use std::ffi::{CStr, CString, c_char, c_double, c_int, c_void};
 use std::sync::Mutex;
 
@@ -107,6 +107,20 @@ pub struct SchemaDb {
 
 // SAFETY: the handle is only used while holding LOCK.
 unsafe impl Send for SchemaDb {}
+
+impl crate::engine::Schema for SchemaDb {
+    fn describe(&self, text: &str) -> Described {
+        SchemaDb::describe(self, text)
+    }
+
+    fn table(&self, name: &str) -> Option<TableDescription> {
+        SchemaDb::table(self, name)
+    }
+
+    fn column(&self, table: &str, column: &str) -> Option<(String, bool, bool)> {
+        SchemaDb::column(self, table, column)
+    }
+}
 
 impl SchemaDb {
     /// A new, empty schema database.
@@ -255,6 +269,29 @@ impl SchemaDb {
         }
     }
 
+    /// A table's columns, key, defaults and generated columns, or None
+    /// when no table (a view, say) has that name (ADR 0083 section 10).
+    pub fn table(&self, table: &str) -> Option<TableDescription> {
+        let quoted = table.replace('\'', "''");
+        let kind = self.rows(&format!("SELECT strict, wr FROM pragma_table_list WHERE schema = 'main' AND type = 'table' AND name = '{quoted}'")).ok()?;
+        let [row] = kind.as_slice() else { return None };
+        let enforced = row[0].as_deref() == Some("1");
+        let without_rowid = row[1].as_deref() == Some("1");
+        let columns = self.rows(&format!("SELECT name, type, \"notnull\", dflt_value IS NOT NULL, pk, hidden FROM pragma_table_xinfo('{quoted}') ORDER BY cid")).ok()?;
+        let keys = columns.iter().filter(|c| c[4].as_deref() != Some("0")).count();
+        let out = columns.into_iter().map(|c| {
+            let get = |i: usize| c[i].clone().unwrap_or_default();
+            let (name, declared) = (get(0), get(1));
+            let key: u32 = get(4).parse().unwrap_or(0);
+            let generated = matches!(get(5).as_str(), "2" | "3");
+            // The rowid: a lone INTEGER PRIMARY KEY of a rowid table.
+            let assigned = key == 1 && keys == 1 && declared.eq_ignore_ascii_case("INTEGER") && !without_rowid;
+            let key_not_null = key > 0 && (enforced || without_rowid || assigned);
+            TableColumn { not_null: get(2) == "1" || key_not_null, key, default: get(3) == "1", generated, assigned, name, declared: EngineType(declared) }
+        }).collect();
+        Some(TableDescription { name: table.to_string(), columns: out, enforced })
+    }
+
     /// Rows of a query run on the schema database, each column as text
     /// (NULL as None): for the schema fingerprint.
     pub fn rows(&self, sql: &str) -> Result<Vec<Vec<Option<String>>>, String> {
@@ -296,6 +333,52 @@ impl Drop for SchemaDb {
         // SAFETY: the connection is closed once.
         unsafe { fastc_schema_close(self.db) }
     }
+}
+
+/// The query, run on the schema database when compiling and on the live
+/// database by `require_schema`, whose rows are the schema's normalized
+/// description (section 12), each the table it belongs to and a line:
+/// each table, its columns (name, declared type, not-null, default,
+/// primary key, hidden or generated), its indexes with their columns and
+/// uniqueness, and its foreign keys. `sqlite_` and `fastc_` tables are
+/// left out. `modern` (a minimum of 3.37 or newer) reads
+/// `pragma_table_list`, which also tells STRICT and WITHOUT ROWID tables;
+/// older libraries lack it, so their fingerprint can't see those two.
+pub fn fingerprint_sql(modern: bool) -> String {
+    let tables = if modern {
+        "(SELECT name, strict, wr FROM pragma_table_list WHERE schema = 'main' AND type = 'table')"
+    } else {
+        "(SELECT name, 0 AS strict, 0 AS wr FROM sqlite_master WHERE type = 'table')"
+    };
+    let own = "t.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND t.name NOT LIKE 'fastc\\_%' ESCAPE '\\'";
+    format!("\
+SELECT t.name AS owner, 'table ' || t.name || CASE WHEN t.strict THEN ' strict' ELSE '' END || CASE WHEN t.wr THEN ' without rowid' ELSE '' END AS line \
+  FROM {tables} t WHERE {own} \
+UNION ALL \
+SELECT t.name, 'column ' || t.name || '.' || c.name || ' ' || c.type || CASE WHEN c.\"notnull\" THEN ' not null' ELSE '' END \
+  || CASE WHEN c.dflt_value IS NOT NULL THEN ' default ' || c.dflt_value ELSE '' END \
+  || CASE WHEN c.pk > 0 THEN ' key ' || c.pk ELSE '' END || CASE WHEN c.hidden > 0 THEN ' generated ' || c.hidden ELSE '' END \
+  FROM {tables} t, pragma_table_xinfo(t.name) c WHERE {own} \
+UNION ALL \
+SELECT t.name, 'index ' || t.name || '.' || i.name || CASE WHEN i.\"unique\" THEN ' unique' ELSE '' END || ' ' || i.origin || ' (' \
+  || (SELECT group_concat(coalesce(x.name, '<expr>'), ', ') FROM pragma_index_info(i.name) x) || ')' \
+  FROM {tables} t, pragma_index_list(t.name) i WHERE {own} \
+UNION ALL \
+SELECT t.name, 'foreign key ' || t.name || '.' || f.\"from\" || ' -> ' || f.\"table\" || '.' || coalesce(f.\"to\", '') \
+  || ' on update ' || f.on_update || ' on delete ' || f.on_delete \
+  FROM {tables} t, pragma_foreign_key_list(t.name) f WHERE {own} \
+ORDER BY 2")
+}
+
+/// The fingerprint: the query's rows, one `table<TAB>line` per line.
+pub fn fingerprint(db: &SchemaDb, modern: bool) -> Result<String, String> {
+    let rows = db.rows(&fingerprint_sql(modern))?;
+    Ok(rows.into_iter().map(|r| {
+        let mut r = r.into_iter();
+        let table = r.next().flatten().unwrap_or_default();
+        let line = r.next().flatten().unwrap_or_default();
+        format!("{table}\t{line}\n")
+    }).collect())
 }
 
 /// The table, column or other name SQLite couldn't resolve, when that is

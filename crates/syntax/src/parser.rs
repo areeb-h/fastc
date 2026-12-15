@@ -630,16 +630,26 @@ impl Parser {
     }
 
     /// `sealed`, `opaque`, `literal` and `without(…)` after a type's fields or
-    /// variants (ADR 0062), and `layout(c)` or `layout(packed)` (ADR
-    /// 0069); they are names anywhere else.
+    /// variants (ADR 0062), `layout(c)` or `layout(packed)` (ADR 0069),
+    /// and `table NAME` (ADR 0083 section 10); they are names anywhere else.
     fn access(&mut self) -> PResult<Access> {
         let mut access = Access::default();
         let word = |t: &Tok| matches!(t, Tok::Ident(w) if ["sealed", "opaque", "literal", "without", "layout"].contains(&w.as_str()));
-        if *self.peek() == Tok::Newline && word(self.peek_at(1)) {
+        let table = |t: &Tok, next: &Tok| matches!(t, Tok::Ident(w) if w == "table") && matches!(next, Tok::Ident(_));
+        if *self.peek() == Tok::Newline && (word(self.peek_at(1)) || table(self.peek_at(1), self.peek_at(2))) {
             self.bump();
         }
         while let Tok::Ident(w) = self.peek() {
             let span = self.span();
+            if w == "table" && matches!(self.peek_at(1), Tok::Ident(_)) {
+                if access.table.is_some() {
+                    return self.error(span, "`table` is written once", "a record is a row of one table");
+                }
+                self.bump();
+                let (name, name_span) = self.ident("the table's name")?;
+                access.table = Some((name, name_span));
+                continue;
+            }
             if w == "without" {
                 if access.without.is_some() {
                     return self.error(span, "`without` is written once", "list everything in one: `without(Encode, Eq)`");

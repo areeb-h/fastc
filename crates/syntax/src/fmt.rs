@@ -77,7 +77,7 @@ fn indent(src: &str) -> String {
         let still_open = &at_start[..at_start.len().saturating_sub(leading_closers)];
         // At the top level, a line starting with one of a type's clause
         // words continues its declaration.
-        let clause = still_open.is_empty() && matches!(&first, Tok::Ident(w) if ["json", "sealed", "opaque", "literal", "without", "layout"].contains(&w.as_str()));
+        let clause = still_open.is_empty() && matches!(&first, Tok::Ident(w) if ["json", "sealed", "opaque", "literal", "without", "layout", "table"].contains(&w.as_str()));
         let continues = matches!(first, Tok::Sym(Sym::Dot | Sym::Bar)) || prev_last == Some(Tok::Sym(Sym::Eq)) || clause;
         level[line] = open_lines(still_open) + continues as i32;
         prev_last = last;

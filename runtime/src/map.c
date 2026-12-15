@@ -14,6 +14,8 @@
 #define DEAD UINT64_MAX
 #define TINY_LIMIT 4u
 #define MAP_MAX (UINT32_MAX - 1u)
+/* Room in a map's first entry block; it doubles from there (ADR 0098). */
+#define FIRST_CAP 2u
 
 /* ---------------------------------------------------------------- hashing */
 
@@ -125,29 +127,47 @@ static u64 entry_hash(const char *e) {
     return *(const u64 *)e;
 }
 
+/* The index's slots: a power of two, or 0 for a map small enough to be
+ * scanned (at most TINY_LIMIT live entries). */
+static usize nidx(const FcMap *m) {
+    return m->ibits ? (usize)1 << m->ibits : 0;
+}
+
+/* A key's and a value's own sizes: their parts of an entry less padding. */
+static usize ksize(const FcMap *m) {
+    return m->voff - 8u - (m->pads & 15u);
+}
+
+static usize vsize(const FcMap *m) {
+    return m->esize - m->voff - (m->pads >> 4);
+}
+
 FcMap *fc_map_new(const FcType *kt, const FcType *vt) {
     if (!seeded) seed();
     FcMap *m = fc_alloc(fc_rt_al, sizeof(FcMap));
     m->h.rc = 1;
     m->kt = kt;
     m->vt = vt;
-    m->ksize = fc_type_size(kt);
-    m->vsize = fc_type_size(vt);
+    usize ks = fc_type_size(kt), vs = fc_type_size(vt);
+    /* The entry's size is kept in 4 bytes. No real type comes near. */
+    if (ks > UINT32_MAX / 4 || vs > UINT32_MAX / 4) fc_panic(FC_LOC, "a map's key or value type is too large");
     m->kdrop = fc_type_drops(kt);
     m->vdrop = fc_type_drops(vt);
-    m->voff = 8 + round8(m->ksize);
-    m->esize = m->voff + round8(m->vsize);
+    m->voff = (uint32_t)(8 + round8(ks));
+    m->esize = (uint32_t)(m->voff + round8(vs));
+    m->pads = (uint8_t)((round8(ks) - ks) | (round8(vs) - vs) << 4);
     return m;
 }
 
 /* Rebuilds the index for the entries, with room for `cap` of them. */
 static void reindex(FcMap *m, bool promote) {
-    if (!promote && !m->nidx && m->len <= TINY_LIMIT) return;
-    usize n = 16;
-    while (n < 2 * m->cap) n *= 2;
-    fc_free(fc_rt_al, m->index, m->nidx * sizeof(uint32_t));
-    m->index = fc_alloc(fc_rt_al, n * sizeof(uint32_t));
-    m->nidx = n;
+    if (!promote && !m->ibits && m->len <= TINY_LIMIT) return;
+    uint8_t bits = 4;
+    while (((u64)1 << bits) < 2 * (u64)m->cap) bits++;
+    usize n = (usize)1 << bits;
+    fc_free(fc_rt_al, m->index, nidx(m) * sizeof(uint32_t));
+    m->index = fc_alloc(fc_rt_al, fc_mul_size(n, sizeof(uint32_t)));
+    m->ibits = bits;
     for (usize i = 0; i < m->used; i++) {
         u64 h = entry_hash(entry(m, i));
         if (h == DEAD) continue;
@@ -178,23 +198,23 @@ static void make_room(FcMap *m, const char *f, int l) {
         return;
     }
     if (m->used >= MAP_MAX) fc_panic(f, l, "a map can hold at most %u entries", MAP_MAX);
-    usize cap = m->cap ? fc_mul_size(m->cap, 2) : 8;
-    m->entries = fc_grow(fc_rt_al, m->entries, m->cap * m->esize, fc_mul_size(cap, m->esize));
-    m->cap = cap;
+    usize cap = !m->cap ? FIRST_CAP : m->cap > MAP_MAX / 2 ? MAP_MAX : (usize)m->cap * 2;
+    m->entries = fc_grow(fc_rt_al, m->entries, (usize)m->cap * m->esize, fc_mul_size(cap, m->esize));
+    m->cap = (uint32_t)cap;
     reindex(m, false);
 }
 
 /* Where `key` is: its entry position, or SIZE_MAX. *at gets the index
  * slot that holds it, or where it would go. */
 static usize lookup(const FcMap *m, const void *key, u64 h, usize *at) {
-    if (!m->nidx) {
+    if (!m->ibits) {
         for (usize i = 0; i < m->used; i++) {
             const char *e = entry(m, i);
             if (entry_hash(e) != DEAD && key_eq(m->kt, e + 8, key)) return i;
         }
         return SIZE_MAX;
     }
-    usize mask = m->nidx - 1, j = h & mask, free = SIZE_MAX;
+    usize mask = ((usize)1 << m->ibits) - 1, j = h & mask, free = SIZE_MAX;
     for (;; j = (j + 1) & mask) {
         uint32_t e = m->index[j];
         if (!e) {
@@ -222,15 +242,15 @@ void fc_map_free(FcMap *m) {
         if (kd) fc_val_release(m->kt, e + 8);
         if (vd) fc_val_release(m->vt, e + m->voff);
     }
-    fc_free(fc_rt_al, m->entries, m->cap * m->esize);
-    fc_free(fc_rt_al, m->index, m->nidx * sizeof(uint32_t));
+    fc_free(fc_rt_al, m->entries, (usize)m->cap * m->esize);
+    fc_free(fc_rt_al, m->index, nidx(m) * sizeof(uint32_t));
     fc_free(fc_rt_al, m, sizeof(FcMap));
 }
 
 void fc_map_unique_slow(FcMap **slot) {
     FcMap *m = *slot;
     FcMap *c = fc_map_new(m->kt, m->vt);
-    c->cap = m->len < 8 ? 8 : m->len;
+    c->cap = m->len < FIRST_CAP ? FIRST_CAP : m->len;
     c->entries = fc_grow(fc_rt_al, NULL, 0, fc_mul_size(c->cap, c->esize));
     for (usize i = 0; i < m->used; i++) {
         char *e = entry(m, i);
@@ -252,7 +272,7 @@ void fc_map_unique_slow(FcMap **slot) {
 FcMap *fc_map_copy(const FcMap *m) {
     FcMap *c = fc_map_new(m->kt, m->vt);
     if (!m->len) return c;
-    c->cap = m->len < 8 ? 8 : m->len;
+    c->cap = m->len < FIRST_CAP ? FIRST_CAP : m->len;
     c->entries = fc_grow(fc_rt_al, NULL, 0, fc_mul_size(c->cap, c->esize));
     for (usize i = 0; i < m->used; i++) {
         char *e = entry(m, i);
@@ -269,7 +289,7 @@ FcMap *fc_map_copy(const FcMap *m) {
 
 const void *fc_map_find(const FcMap *m, const void *key) {
     usize at = 0;
-    usize i = lookup(m, key, m->nidx ? hash_key(m->kt, key) : 0, &at);
+    usize i = lookup(m, key, m->ibits ? hash_key(m->kt, key) : 0, &at);
     return i == SIZE_MAX ? NULL : entry(m, i) + m->voff;
 }
 
@@ -295,7 +315,13 @@ void *fc_map_at(FcMap **slot, const void *key, const char *f, int l) {
 /* Insert a key already known absent; re-probe only after layout changes.
  * The map takes a count of the key, unless the caller hands it one. */
 static void insert_absent(FcMap *m, const void *key, bool owned_key, const void *owned_value, u64 h, usize at, const char *f, int l) {
-    if (!m->nidx && m->len == TINY_LIMIT) {
+    /* Room first: a map still scanned grows without building an index,
+     * so promoting it below builds the index once, for the new room. */
+    if (m->used == m->cap) {
+        make_room(m, f, l);
+        if (m->ibits) lookup(m, key, h, &at); /* the index changed */
+    }
+    if (!m->ibits && m->len == TINY_LIMIT) {
         /* Promote before inserting. Rebuild hashes for every live entry.
          * The explicit promotion flag forces index allocation. */
         for (usize j = 0; j < m->used; j++) {
@@ -307,16 +333,12 @@ static void insert_absent(FcMap *m, const void *key, bool owned_key, const void 
         h = hash_key(m->kt, key);
         lookup(m, key, h, &at);
     }
-    if (m->used == m->cap) {
-        make_room(m, f, l);
-        lookup(m, key, h, &at); /* the index changed */
-    }
     char *e = entry(m, m->used);
     *(u64 *)e = h;
-    memcpy(e + 8, key, m->ksize);
+    memcpy(e + 8, key, ksize(m));
     if (m->kdrop && !owned_key) fc_val_retain(m->kt, e + 8);
-    memcpy(e + m->voff, owned_value, m->vsize);
-    if (m->nidx) m->index[at] = (uint32_t)(m->used + 1);
+    memcpy(e + m->voff, owned_value, vsize(m));
+    if (m->ibits) m->index[at] = m->used + 1;
     m->used++;
     m->len++;
 }
@@ -324,13 +346,13 @@ static void insert_absent(FcMap *m, const void *key, bool owned_key, const void 
 static void set(FcMap **slot, const void *key, bool owned_key, const void *owned_value, const char *f, int l) {
     fc_map_unique(slot);
     FcMap *m = *slot;
-    u64 h = m->nidx ? hash_key(m->kt, key) : 0;
+    u64 h = m->ibits ? hash_key(m->kt, key) : 0;
     usize at = 0;
     usize i = lookup(m, key, h, &at);
     if (i != SIZE_MAX) {
         char *v = entry(m, i) + m->voff;
         if (m->vdrop) fc_val_release(m->vt, v);
-        memcpy(v, owned_value, m->vsize);
+        memcpy(v, owned_value, vsize(m));
         /* The entry keeps the key it has; the one handed over is dropped.
          * Keys are nearly always strings: release those without dispatch. */
         if (owned_key && m->kt->kind == FC_T_STR) fc_str_release(*(FcStr *const *)key);
@@ -358,7 +380,7 @@ void fc_map_accumulate_int(FcMap **slot, const void *key, i64 fallback, i64 delt
         fc_map_set(slot, key, &value, f, l);
         return;
     }
-    u64 h = m->nidx ? hash_key(m->kt, key) : 0;
+    u64 h = m->ibits ? hash_key(m->kt, key) : 0;
     usize at = 0;
     usize i = lookup(m, key, h, &at);
     if (i != SIZE_MAX) {
@@ -373,7 +395,7 @@ void fc_map_accumulate_int(FcMap **slot, const void *key, i64 fallback, i64 delt
 bool fc_map_get(const FcMap *m, const void *key, void *out) {
     const void *v = fc_map_find(m, key);
     if (!v) return false;
-    memcpy(out, v, m->vsize);
+    memcpy(out, v, vsize(m));
     if (m->vdrop) fc_val_retain(m->vt, out);
     return true;
 }
@@ -387,13 +409,13 @@ bool fc_map_remove(FcMap **slot, const void *key, void *out) {
     fc_map_unique(slot);
     FcMap *m = *slot;
     usize at = 0;
-    usize i = lookup(m, key, m->nidx ? hash_key(m->kt, key) : 0, &at);
+    usize i = lookup(m, key, m->ibits ? hash_key(m->kt, key) : 0, &at);
     char *e = entry(m, i);
     if (m->kdrop) fc_val_release(m->kt, e + 8);
-    memcpy(out, e + m->voff, m->vsize); /* ownership moves to out */
+    memcpy(out, e + m->voff, vsize(m)); /* ownership moves to out */
     *(u64 *)e = DEAD;
     m->len--;
-    if (!m->nidx || (m->used >= 16 && m->len <= m->used / 2)) compact(m);
+    if (!m->ibits || (m->used >= 16 && m->len <= m->used / 2)) compact(m);
     return true;
 }
 

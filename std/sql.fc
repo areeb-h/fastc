@@ -1,0 +1,88 @@
+# std.sql (ADR 0083 Revision 4): what every database engine shares. A
+# `sql { … }` block is an `Sql`, whichever engine its database has; each
+# engine's module (std.sqlite) runs it, and every engine fails with
+# `SqlError`. Experimental.
+
+# A statement written in the source with the values bound to it: a
+# `sql { … }` block (ADR 0083), whose `$x` values are evaluated once, when
+# the block is, and held here; or a string literal without `{…}` holes
+# (ADR 0062), whose values are `?` parameters given separately. Text built
+# at run time becomes one only through `trusted`, which says why, and a
+# search finds every use. `refused` names a value that can't be bound
+# (a `u64` above the largest INTEGER, or NaN): running fails with `Range`.
+# A block's `database` is the one it was checked against, so running it on
+# a handle opened as another fails with `WrongDatabase`; -1, any, for text.
+export type Sql(text: str, params: [Value] = [], refused: str = "", database: i32 = -1) sealed opaque literal
+
+# Text built at run time, trusted as SQL for the reason given: never
+# with a value from a request in it.
+export fn trusted(text: str, reason: str) -> Sql = Sql(text:)
+
+# A LIKE pattern for text containing `text` anywhere: its `%`, `_` and
+# `\` are escaped with `\`, so write `LIKE $pattern ESCAPE '\'`. With a
+# value bound, a request can still choose what to look for, but not a
+# pattern of its own.
+export fn contains(text: str) -> str {
+    mut out = "%"
+    for ch in text.chars() {
+        if ch == "%" or ch == "_" or ch == "\\" {
+            out.push("\\")
+        }
+        out.push(ch)
+    }
+    out.push("%")
+    out
+}
+
+export type Value = Null | Int(v: int) | Float(v: float) | Text(v: str) | Blob(v: [byte])
+
+# What running a statement fails with, whatever the engine (ADR 0083
+# Revision 4): the kinds the language knows, and `Engine` for the rest,
+# with the engine's own code (SQLite's extended result code, PostgreSQL's
+# SQLSTATE) and message.
+export type SqlError =
+    CantOpen(message: str) | Busy(message: str) | Constraint(message: str)
+    | ReadOnly(message: str) | NotText(column: int)
+    | Column(name: str, message: str) | NoRow | TooManyRows | Range(name: str, value: str)
+    | CursorOpen(message: str)
+    | EngineVersion(found: str, needed: str)
+    | WrongDatabase(statement: str, handle: str)
+    | SchemaDrift(differences: [str])
+    | InTransaction(message: str) | TransactionAborted(first: str)
+    | SerializationFailure(message: str) | Deadlock(message: str)
+    | Engine(code: str, message: str)
+
+# What a `sql { … }` block is made of (ADR 0083 sections 4 to 6): the
+# compiler writes these calls, one per `$` value, in order.
+builtin fn sql_block(text: str, params: [Value], refused: str, database: int) -> Sql = Sql(text:, params:, refused:, database: database.to(i32))
+builtin fn param_int(v: int) -> Value = Int(v:)
+builtin fn param_u64(v: u64) -> Value = Int(v: v.wrap(int))
+builtin fn param_float(v: float) -> Value = Float(v:)
+builtin fn param_bool(v: bool) -> Value = Int(v: if v then 1 else 0)
+builtin fn param_text(v: str) -> Value = Text(v:)
+builtin fn param_blob(v: [byte]) -> Value = Blob(v:)
+builtin fn param_null() -> Value = Null
+
+# A `u64` above 2^63-1, which SQLite's INTEGER and PostgreSQL's bigint
+# can't hold, as the value `Range`
+# reports; "" when it fits.
+builtin fn refused_u64(v: u64, name: str) -> str = if v > 9223372036854775807 then "{name}\n{v}" else ""
+
+# NaN, which SQLite would store as NULL and PostgreSQL's integer and
+# numeric columns can't hold; "" for any other float.
+builtin fn refused_float(v: float, name: str) -> str = if v != v then "{name}\nNaN" else ""
+
+# The first value refused, or "".
+builtin fn refused(reasons: [str]) -> str = reasons.find(it != "") catch ""
+
+# Whether running the transaction again may succeed: it failed before
+# changing anything because another connection held the lock (`Busy`),
+# or the engine undid it to keep transactions apart
+# (`SerializationFailure`, `Deadlock`).
+# Fastc never retries by itself, since a body may have done something
+# outside the database; a program's own loop can (ADR 0083 section 8).
+export fn retryable(e: SqlError) -> bool = match e {
+    Busy(_) | SerializationFailure(_) | Deadlock(_) => true
+    _ => false
+}
+

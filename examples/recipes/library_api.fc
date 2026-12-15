@@ -6,7 +6,8 @@
 # exit-status API yet, so a usage error prints to stderr and exits 0.
 import std.http.{get, post, handle, json, problem, serve, Request, Response, Route}
 import std.json.{decode}
-import std.sqlite.{Db, SqlError, open, exec, one, run, last_id}
+import std.sqlite.{Db, open, exec, one, run, last_id}
+import std.sql.{SqlError}
 import std.process.{args, ArgError}
 import std.log
 

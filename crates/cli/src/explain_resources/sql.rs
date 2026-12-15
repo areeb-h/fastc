@@ -3,10 +3,12 @@
 //! number, its text with numbered parameters and their sources, how far
 //! it was checked, its result columns with the level of what is known
 //! about each and why, and the versioned features it uses; and each
-//! database's oldest accepted SQLite with the feature that sets it.
+//! database's engine and oldest accepted SQLite with the feature that
+//! sets it; in JSON, each statement's engine, effect and transaction.
 //! Sources, never values.
 use crate::symbols_cli::quote;
-use fastc_data::ir::{Cardinality, DatabaseFacts, Level, Statement};
+use fastc_data::engine::TransactionKind;
+use fastc_data::ir::{Cardinality, DatabaseFacts, Effect, KeyOperation, Level, Statement};
 use fastc_syntax::SourceFile;
 use std::fmt::Write;
 
@@ -58,8 +60,31 @@ fn cardinality(c: Option<Cardinality>) -> &'static str {
         Some(Cardinality::Rows) => "rows",
         Some(Cardinality::Count) => "run",
         Some(Cardinality::Columns) => "columns",
-        Some(Cardinality::Key(_)) => "key",
+        Some(Cardinality::Key(KeyOperation::Get)) => "get",
+        Some(Cardinality::Key(KeyOperation::Require)) => "require",
+        Some(Cardinality::Key(KeyOperation::Insert)) => "insert",
+        Some(Cardinality::Key(KeyOperation::Update)) => "update",
+        Some(Cardinality::Key(KeyOperation::Delete)) => "delete",
         None => "an Sql value",
+    }
+}
+
+fn effect(e: &Effect) -> &'static str {
+    match e {
+        Effect::Read => "read",
+        Effect::Write => "write",
+        Effect::Schema => "schema",
+        Effect::Unknown => "unknown",
+    }
+}
+
+/// The block a statement runs in: `transaction`, `transaction read` or
+/// `transaction serializable`.
+fn transaction(t: TransactionKind) -> &'static str {
+    match t {
+        TransactionKind::Write => "write",
+        TransactionKind::Read => "read",
+        TransactionKind::Serializable => "serializable",
     }
 }
 
@@ -121,8 +146,8 @@ fn to_text(sf: &SourceFile, statements: &[Statement], databases: &[DatabaseFacts
 fn to_json(path: &str, sf: &SourceFile, statements: &[Statement], databases: &[DatabaseFacts]) -> String {
     let dbs: Vec<String> = databases.iter().map(|d| {
         let reason = d.minimum_reason.as_ref().map_or("null".into(), |(f, at)| format!("{{\"feature\":{},\"at\":{}}}", quote(f), quote(at)));
-        format!("{{\"name\":{},\"minimum\":{},\"minimum_reason\":{reason},\"migrations\":{},\"exclusive\":{}}}",
-            quote(&d.name), quote(&fastc_data::shape::version_text(d.minimum)), d.migrations.len(), d.exclusive)
+        format!("{{\"name\":{},\"engine\":{},\"minimum\":{},\"minimum_reason\":{reason},\"migrations\":{},\"exclusive\":{}}}",
+            quote(&d.name), quote(d.engine.name()), quote(&fastc_data::shape::version_text(d.minimum)), d.migrations.len(), d.exclusive)
     }).collect();
     let items: Vec<String> = statements.iter().map(|s| {
         let (line, _) = place(sf, s.site.file, s.site.start);
@@ -134,8 +159,9 @@ fn to_json(path: &str, sf: &SourceFile, statements: &[Statement], databases: &[D
             quote(&c.name), c.field.as_deref().map_or("null".into(), quote), c.target.as_ref().map_or("null".into(), |t| quote(&t.name())),
             level_json(&c.level), level_json(&c.not_null))).collect();
         let features: Vec<String> = s.features.iter().map(|(f, v)| format!("{{\"feature\":{},\"needs\":{}}}", quote(f), quote(v))).collect();
-        format!("{{\"database\":{},\"number\":{},\"line\":{},\"run_as\":{},\"text\":{},\"checked\":{},\"parameters\":[{}],\"result\":[{}],\"features\":[{}]}}",
-            quote(&s.database), s.number, line.map_or("null".into(), |l| l.to_string()), quote(cardinality(s.cardinality)), quote(&s.text),
+        format!("{{\"database\":{},\"engine\":{},\"number\":{},\"line\":{},\"run_as\":{},\"effect\":{},\"transaction\":{},\"text\":{},\"checked\":{},\"parameters\":[{}],\"result\":[{}],\"features\":[{}]}}",
+            quote(&s.database), quote(s.engine.name()), s.number, line.map_or("null".into(), |l| l.to_string()), quote(cardinality(s.cardinality)),
+            quote(effect(&s.effect)), s.transaction.map_or("null".into(), |t| quote(transaction(t))), quote(&s.text),
             quote(&s.checked), params.join(","), result.join(","), features.join(","))
     }).collect();
     format!("{{\"schema\":\"fastc.explain.sql.v1\",\"file\":{},\"databases\":[{}],\"statements\":[{}]}}\n", quote(path), dbs.join(","), items.join(","))

@@ -147,9 +147,8 @@ fn read_database(name: &str, section: &Section, file: &str) -> Result<DatabaseTa
     for e in &section.entries {
         let at = |message: String| format!("{file}:{}: {message}", e.line);
         match (e.key.as_str(), &e.value) {
-            ("engine", Value::Str(s)) if s == "sqlite" => {}
-            ("engine", Value::Str(s)) if s == "postgres" => return Err(at("PostgreSQL databases arrive with ADR 0084; `engine` is \"sqlite\" for now".into())),
-            ("engine", _) => return Err(at("`engine` is \"sqlite\"".into())),
+            ("engine", Value::Str(s)) if s == "sqlite" || s == "postgres" => t.engine = s.clone(),
+            ("engine", _) => return Err(at("`engine` is \"sqlite\" or \"postgres\"".into())),
             ("migrations", Value::Str(s)) => t.migrations = Some(relative_dir(s).map_err(|m| at(m.into()))?),
             ("sqlite_minimum", Value::Str(s)) => {
                 let n = fastc_data::shape::version_number(s).filter(|n| *n >= 3_000_000)
@@ -167,6 +166,17 @@ fn read_database(name: &str, section: &Section, file: &str) -> Result<DatabaseTa
             (k, _) if DATABASE_KEYS.contains(&k) => return Err(at(format!("`{k}` is a string"))),
             (k, _) => return Err(at(format!("`{k}` isn't a setting of [database.{name}]; the settings are {}",
                 DATABASE_KEYS.iter().map(|k| format!("`{k}`")).collect::<Vec<_>>().join(", ")))),
+        }
+    }
+    if t.engine == "postgres" {
+        // ADR 0084 PG1: a PostgreSQL schema comes from its catalogue (PG5),
+        // not from migrations the compiler runs.
+        let refused = [(t.migrations.is_some(), "migrations", "a PostgreSQL database's schema is read from its catalogue (ADR 0084 PG5), not built from migrations; leave `migrations` out"),
+            (t.sqlite_minimum.is_some(), "sqlite_minimum", "`sqlite_minimum` is for a SQLite database"),
+            (t.exclusive, "exclusive", "`exclusive` compares a schema the migrations make, which a PostgreSQL database doesn't have yet (ADR 0084 PG5)")];
+        if let Some((_, key, why)) = refused.iter().find(|r| r.0) {
+            let line = section.entries.iter().find(|e| e.key == *key).map_or(section.line, |e| e.line);
+            return Err(format!("{file}:{line}: {why}"));
         }
     }
     Ok(t)

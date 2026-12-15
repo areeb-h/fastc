@@ -124,6 +124,11 @@ fn main() {
     let j = String::from_utf8_lossy(&json.stdout);
     assert!(j.starts_with("{\"schema\":\"fastc.explain.sql.v1\""), "{j}");
     assert!(j.contains("\"minimum\":\"3.37.0\""), "{j}");
+    // The engine, and what each statement does as the engine reports it.
+    assert!(j.contains("{\"name\":\"main\",\"engine\":\"sqlite\","), "{j}");
+    assert!(j.contains("\"engine\":\"sqlite\",\"number\":1,"), "{j}");
+    assert!(j.contains("\"run_as\":\"all\",\"effect\":\"read\",\"transaction\":null"), "{j}");
+    assert!(j.contains("\"effect\":\"write\",\"transaction\":null,\"text\":\"INSERT"), "{j}");
 }
 
 #[test]
@@ -151,7 +156,8 @@ fn migrations_that_reach_outside_fail_within_the_limits() {
 
 /// A program that migrates the file it is given, checks the schema, or
 /// drops a column by hand, by its second argument.
-const APP: &str = r#"import std.sqlite.{SqlError, open, exec, migrate, require_schema, trusted}
+const APP: &str = r#"import std.sqlite.{open, exec, migrate, require_schema}
+import std.sql.{SqlError, trusted}
 import std.process.{args}
 
 fn go(path: str, mode: str) fails SqlError {

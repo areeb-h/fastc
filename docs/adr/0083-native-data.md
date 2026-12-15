@@ -1,12 +1,14 @@
 # ADR 0083: Native data: SQL blocks, typed rows, schema checking and transaction blocks
 
 - **Status:** Accepted in direction 2026-12-14 by the owner, after
-  three reviews (*Revisions 1 to 3* at the end). DB0 is done
+  three reviews (*Revisions 1 to 3* at the end). *Revision 4* (the
+  engine seam, DB-E) is implemented, and the owner accepted its three
+  decisions on 2026-12-15: std.sql holds `Sql` and `SqlError`. DB0 is done
   (`docs/native-data/db0.md`). DB1 and DB2 are implemented, experimental, as the
   capability `sql_blocks`, DB3 as `sql_schemas`, DB4 as
-  `sql_predicates` and DB5 as `sql_transactions` (*Implementation
-  status* below, which records where DB3 to DB5 depart from this text);
-  DB6 and DB7 are not.
+  `sql_predicates`, DB5 as `sql_transactions` and DB6 as
+  `sql_table_records` (*Implementation status* below, which records
+  where DB3 to DB6 depart from this text); DB7 is not.
 - **Date:** 2026-12-14
 - **Companions (all proposed 2026-12-14):**
   - [0084](0084-postgresql.md): PostgreSQL protocol and driver;
@@ -686,7 +688,8 @@ found = db.delete[Book](id)?
 ## Worked example
 
 ```fastc
-import std.sqlite.{Db, SqlError, contains}
+import std.sqlite.{Db}
+import std.sql.{SqlError, contains}
 
 type Book(id: int, title: str, author: str, year: int, genre: str) table books
 
@@ -1130,6 +1133,68 @@ block, a failed statement in a nested block undone alone) and `err_sql_transacti
 (an idempotency key with `claim`, two tests); the VS Code grammar test
 `transaction.test.js`; and the self-host parser cases.
 
+**DB6 (2026-12-15, unreleased).** `type Book(…) table books` follows a
+record's fields like `sealed`; `table` is a word only there, followed by
+a name, in the Rust parser and its Fastc port. The checker reads the
+table from the schema database (an engine-neutral `TableDescription`:
+each column's declared type, `NOT NULL`, place in the key, `DEFAULT`,
+generated, and whether the engine assigns it) and refuses: a sum type
+or generic record; no schema; no such table (a view included); no
+primary key; a key of several columns; a key that may be `NULL`; a
+field that isn't a column; a field whose column's enforced type it
+can't be read as or written from; and a record without the key as a
+field. Each key operation is a `sql` block the compiler writes and
+runs through the existing paths, so binding, description, decoding and
+`explain sql` are a block's:
+
+| Call | Statement | Run as | Gives |
+| --- | --- | --- | --- |
+| `db.get[Book](id)` | `SELECT` the fields `WHERE` key `= $id` | `maybe` | `Book?` |
+| `db.require[Book](id)` | the same | `one` | `Book`, `NoRow` when absent |
+| `db.insert[Book](title:, …)` | `INSERT … RETURNING` the key | `one` | the key |
+| `db.update[Book](id, title:)` | `UPDATE … SET` the fields named `WHERE` key | changed rows | whether a row had the key |
+| `db.delete[Book](id)` | `DELETE … WHERE` key | changed rows | whether a row had the key |
+
+Refused when compiling, with codes in the help: an update naming no
+field (`sql.empty_update`), the key (`sql.key_column`) or a generated
+column (`sql.generated_column`, in `insert` too); a field named twice or
+not in the record; an `insert` leaving out a column it must give
+(`sql.missing_column`); arguments in the wrong form; a value of the
+wrong type for its field or key; a type argument that isn't a `table`
+record (`sql.table`); and, through the block's own check, an `insert`,
+`update` or `delete` written inside a `read` transaction block. `explain
+sql` names each (`run as insert`), and `fastc symbols --json` gives a
+`table` record's `table: {database, name, key}`.
+
+Where DB6 departs from or adds to section 10, and why:
+
+- **A `table` record needs its database's schema.** Without migrations
+  the compiler can't know the key, the generated columns or the
+  defaults, so it refuses the record rather than guess.
+- **A nullable column without a `DEFAULT` is named in `insert`**, as
+  `note: none`: leaving it out would write `NULL` without the program
+  saying so. Columns with a `DEFAULT`, generated columns and SQLite's
+  `INTEGER PRIMARY KEY` may be left out.
+- **`insert` uses `RETURNING`,** so a program using it needs SQLite
+  3.35, which `explain sql` and the database's minimum show; a key the
+  engine assigns comes back the same way as one the program gives, and
+  PostgreSQL has the same clause.
+- **`update` evaluates its key first,** as written, although the key is
+  bound after the fields in the statement.
+- **Names are always quoted** in the statements the compiler writes, so
+  a column called `order` or `group` works.
+- Not in DB6: composite keys (refused, as section 10 planned), the
+  predicates over a record's columns mentioned in DB4's notes, and an
+  embedded recipe: recipes are single files, without the migrations a
+  `table` record needs, so DB6's examples are its tests.
+
+Tests: `crates/cli/tests/table_records.rs` (the five operations; two
+connections updating different fields of one row both keeping their
+change, DB6's acceptance; the key evaluated first; operations in
+transaction blocks; `explain sql`; 8 refused declarations, 15 refused
+calls and the record without a schema); the VS Code grammar test
+`tables.test.js`; and the self-host parser cases `tables.frag`.
+
 ## Open questions
 
 1. **`IN` lists in SQLite:** `json_each($(json.encode(ids)))`, or refuse.
@@ -1246,3 +1311,96 @@ Not adopted:
   vertical slice. It is meant to expose mistakes in that interface while
   they are cheap to fix. DB0 therefore stubs the PostgreSQL engine with
   enough detail to compile against.
+
+## Revision 4 (2026-12-15, the engine seam, DB-E)
+
+Proposed after `docs/research/data-foundation-review.md` (items C1 to
+C20). The language layer reaches an engine only through
+`fastc_data::Engine` and a schema object the engine builds; the checker
+never names an engine.
+
+### Implemented
+
+| Item | Change | Test |
+| --- | --- | --- |
+| C1 | The checker takes a block's, a predicate's and a value's engine from its database (`Databases::engine_of`): parameters, bindings, refusals and scanning. No `engine("sqlite")` is left in `crates/check` | `crates/check/tests/engine_seam.rs`: a PostgreSQL `main`, set directly because the manifest still refuses it (ADR 0084), gets `$1`/`$2` text, PostgreSQL's `SET SESSION` refusal and its native-parameter refusal |
+| C2 | `trait Schema` (`describe`, `table`, `column`); `Engine::build_schema(migrations, minimum)` builds it and the fingerprint; `Database.schema` is `Option<Mutex<Box<dyn Schema>>>`. SQLite's closed-off schema database implements it; PostgreSQL returns none, since its schema comes from the catalogue lock (PG5). The fingerprint query moved to `sqlite_schema.rs` | `crates/data/tests/engines.rs`, `schemas_are_built_by_their_engine` |
+| C4 | `Engine::features(text)` gives the versioned features a statement or migration uses; `project::build` and the checker call it, not `shape::sqlite_features` | the DB3 tests in `crates/cli/tests/databases.rs` |
+| C14 | `fastc explain sql --json` gives each database's `engine`, and each statement's `engine`, `effect` and `transaction` (`write`, `read`, `serializable` or null). Additive within `fastc.explain.sql.v1` | `explain_sql_gives_levels_and_minimum` |
+| C15 | Messages name `engine.title()`: "SQLite refuses this statement", "which SQLite doesn't bind", the feature-version error; `Engine::library_version` gives the checking library's version for the syntax help | existing message tests, unchanged text |
+| C16 | A statement's effect is the engine's description (`read_only`), else its leading words: `Read`, `Write` or `Unknown` (it was `Unknown` for every statement that isn't a `SELECT`) | as C14 |
+| C19 | Refusing `BEGIN` in SQLite points to `transaction db as tx { … }`, not std.sqlite's removed function form | `crates/data` unit tests |
+| C20 | `DataType::name` prints `byte` for the unsigned 8-bit integer, not `u8`, and "a 32-bit float" for ADR 0064's `f32`, which Fastc doesn't spell yet | `types_are_named_as_fastc_writes_them` |
+| C9 | A test reads `std/sqlite.c` and requires every statement of `Engine::transaction` and `savepoint` among its literals, so the C runtime and the engine can't drift | `std_sqlite_runs_the_engines_transaction_statements` |
+
+`Engine::describe` without a schema is now the engine's own: SQLite
+prepares on an empty database (syntax checked, names unresolved), as
+`Database::describe` already did; PostgreSQL still answers
+`NotAvailable`.
+
+### Deferred, with reasons
+
+- **C3, column facts as SQLite storage classes.** `levels` still
+  computes the three levels from SQLite's classes and affinity. Only
+  SQLite reaches the checker, so a neutral fact type would have one
+  implementation and no test that it fits PostgreSQL's catalogue types
+  (`int4`, `numeric(20,4)`). It is designed with PG1, whose catalogue
+  lock is its second implementation and its acceptance test; `Class`
+  then stays inside the SQLite engine.
+- **C8, the transaction handle**, follows C5.
+
+### Decisions (C5 to C7), accepted by the owner on 2026-12-15
+
+The owner accepted each recommendation. 1 and 2 are implemented (see
+*std.sql* below); 3 is the slice order.
+
+1. **Where `Sql` and its values live (C5, C6).** (a) A neutral
+   `std.sql` holds `Sql` and an engine-neutral value representation;
+   each engine's std module (`std.sqlite`, later `std.postgres`)
+   provides the run, decode and transaction builtins, which the checker
+   picks by the handle's type. (b) Each engine keeps its own `Sql`
+   type, and a block's type depends on its database's engine.
+   *Recommendation: (a).* One `sql { }` meaning, one `predicate`
+   meaning, and the per-engine part is the runtime ABI ADR 0083 §1a
+   already describes (statement numbers and slot values).
+2. **The error type (C7).** (a) One neutral `SqlError`, with the kinds
+   of §8 (`Busy`, `Constraint`, `SerializationFailure`, `Deadlock`,
+   `CommitUnknown`, …) and `Engine(code, message)` for the rest,
+   classified by `Engine::classify`. (b) One error type per engine
+   (`SqlError`, `PgError`), as ADR 0084 §1 writes. *Recommendation:
+   (a)*, so a function written against `sql { }` and `transaction`
+   keeps its signature when its database's engine changes; §8's
+   examples already assume it, and ADR 0084 §1 would change.
+3. **Slice order.** DB-E, then PG1 as the proof that no SQLite
+   assumption remains in the language layer, then DB7.
+
+A paper check of the trait against SQL Server (no read-only
+transactions) and MySQL (DDL commits implicitly) found §8's `read`
+transactions and §12's transactional migrations would need per-engine
+exceptions there; neither engine is planned (the review defers both).
+
+### std.sql (decisions 1 and 2, implemented)
+
+- **The module.** `std/sql.fc` holds `Sql`, `Value`, `SqlError`,
+  `trusted`, `contains` and `retryable`, and the builtins a block is
+  lowered to (`sql_block`, `param_*`, `refused*`). std.sqlite imports
+  them and keeps what runs statements: `Db`, `open`, `exec`, `one`,
+  `maybe`, `all`, `rows`, `run`, `query`, `last_id`, `claim`,
+  `transaction`, `migrate` and `require_schema`. A program imports
+  `std.sql.{Sql, SqlError}` beside `std.sqlite.{Db, open}`; importing a
+  moved name from std.sqlite is refused with help naming std.sql.
+- **One library.** An engine's module reads inside std.sql's opaque
+  `Sql`: the std modules are one library for `sealed` and `opaque`
+  (ADR 0062), so a std type is never outside std. A program sees no
+  change: outside std, the rules are as before.
+- **One error.** `SqlError` gains `SerializationFailure(message)` and
+  `Deadlock(message)`, and `Other(code: int, message)` becomes
+  `Engine(code: str, message)`, the engine's own code as text (SQLite's
+  extended result code, PostgreSQL's SQLSTATE). `retryable` is true for
+  `Busy`, `SerializationFailure` and `Deadlock`. `CommitUnknown` comes
+  with PostgreSQL's transactions (ADR 0084 PG3), the first engine that
+  can give it.
+- **Tests.** Every SQL golden test, recipe and CLI test imports from
+  std.sql; `std_docs` lists std.sql's exports and checks std.sqlite no
+  longer has `Value`.
+

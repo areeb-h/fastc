@@ -1,0 +1,9 @@
+# Type and variant names: lowercase, taken twice, the prelude's.
+type point(x: int)
+type Shape = circle(r: float) | Square(s: float)
+type Shape(x: int)
+type Dot(x: int)
+type Other = Dot | Ring(r: int)
+type Pair = Left | Left
+type InvalidUtf8(at: int)
+fn main() {}

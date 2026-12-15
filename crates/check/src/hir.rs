@@ -339,6 +339,18 @@ pub struct HProgram {
     /// Every `predicate` declaration, by module and line (ADR 0083
     /// section 9), as `fastc symbols` lists them.
     pub predicates: Vec<HPredicate>,
+    /// Every `table` record (ADR 0083 section 10), as `fastc symbols`
+    /// lists them.
+    pub tables: Vec<HTable>,
+}
+
+/// A record bound to a table: its type, database, table and key column.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HTable {
+    pub ty: usize,
+    pub database: String,
+    pub table: String,
+    pub key: String,
 }
 
 /// A declared predicate. It isn't a value, so nothing else in the

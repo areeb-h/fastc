@@ -1,0 +1,7 @@
+# Function types failing, unions as fields, optional functions.
+type Err1(x: int)
+type Err2(y: int)
+type Holder(f: fn(int) -> int fails Err1, g: (fn() -> str)?, u: Err1 | Err2, v: Err1 | Err1)
+type Callback = OnOk(f: fn(str)) | OnErr(f: fn(Err1) fails Err2)
+fn uses(h: Holder, c: Callback) -> fn(int) -> int fails Err1 | Err2 = h.f
+fn main() {}

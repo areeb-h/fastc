@@ -11,6 +11,9 @@
 //! of other languages' spellings, never a guess.
 
 pub mod analysis;
+pub mod profile;
+#[doc(hidden)]
+pub mod selfhost;
 pub mod route_pattern;
 pub mod route_table;
 pub mod effects;
@@ -65,6 +68,7 @@ mod region;
 mod sealed;
 mod predicate;
 mod sql_block;
+mod table;
 mod transaction;
 mod specialize;
 mod stmt;
@@ -97,10 +101,13 @@ pub fn validate_source(prog: &ast::Program, file: &SourceFile) -> Result<(), Vec
     check_source(prog, file, false).map(|_| ())
 }
 
-fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> Result<HProgram, Vec<Diagnostic>> {
-    let files = [file];
+/// A checker for one file with every declaration collected: types,
+/// signatures, externs, predicates, std's marked declarations and
+/// defaults, before any body is checked. `check_source` and the
+/// self-hosting dump (`selfhost.rs`) both start here.
+fn collected<'a>(prog: &ast::Program, files: &'a [&'a SourceFile]) -> Checker<'a> {
     let mut c = Checker {
-        files: &files,
+        files,
         diagnostic_files: Vec::new(),
         current_module: 0,
         rows_for: false,
@@ -125,6 +132,8 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         type_literal: HashSet::new(),
         known_fns: HashMap::new(),
         known_idx: HashMap::new(),
+        known_in: HashMap::new(),
+        known_std: HashMap::new(),
         known_types: HashMap::new(),
         operations: HashMap::new(),
         api_docs: Vec::new(),
@@ -142,6 +151,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         overloads: HashMap::new(),
         type_iface: Vec::new(),
         type_modules: Vec::new(),
+        std_modules: Vec::new(),
         json_shapes: HashMap::new(),
         ifaces: HashMap::new(),
         impls: HashMap::new(),
@@ -168,13 +178,22 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
     c.link_defaults(prog.fns.iter().enumerate().map(|(i, f)| (i, f, 0)),
         prog.types.iter().filter_map(|t| type_ids.get(&t.name).map(|&id| (id, t, 0))),
         |_, name| index.get(name).copied());
+    c
+}
+
+fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> Result<HProgram, Vec<Diagnostic>> {
+    let collecting = profile::phase("check.collect");
+    let files = [file];
+    let mut c = collected(prog, &files);
     // A function declared `-> T fails` fails with whatever its body passes up.
     // Checking a body can grow its set, which callers then pass up too, so
     // all bodies are checked again until no set grows; only the last
     // round's diagnostics count. Sets only grow and are bounded by the
     // types, so this ends.
+    drop(collecting);
     let baseline = c.diags.len();
     let fns = loop {
+        let _round = profile::phase("check.bodies");
         c.grew = false;
         c.diags.truncate(baseline);
         c.diagnostic_files.truncate(baseline);
@@ -214,6 +233,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
     let served = c.write_api(&mut fns);
     c.name_overloads(&mut fns);
     let fns = if c.diags.is_empty() {
+        let _p = profile::phase("check.generic");
         let templates: Vec<bool> = c.sigs.iter().map(|s| !s.generics.is_empty()).collect();
         let base = templates.len();
         match generic::instantiate(fns, &templates, std::mem::take(&mut c.instances), &c.impls, None) {
@@ -232,6 +252,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         fns
     };
     let fns = if c.diags.is_empty() {
+        let _p = profile::phase("check.specialize");
         match specialize::run(fns) {
             Ok(fns) => fns,
             Err(i) => {
@@ -245,10 +266,13 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
     };
     if c.diags.is_empty() {
         c.record_layouts();
-        let mut program = HProgram { fns, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links, shims: Vec::new(), served, log_events: c.log_sites, databases: sql_block::database_facts(&c.sql.statements), predicates: crate::predicate::predicate_facts(&c.sql.predicates), statements: c.sql.statements };
+        let mut program = HProgram { fns, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links, shims: Vec::new(), served, log_events: c.log_sites, databases: sql_block::database_facts(&c.sql.statements), predicates: crate::predicate::predicate_facts(&c.sql.predicates), tables: crate::table::table_facts(&c.sql.tables), statements: c.sql.statements };
+        let defunctionalizing = profile::phase("check.defunc");
         if let Err(refused) = defunc::run(&mut program) {
             return Err(refused.into_iter().map(|r| Diagnostic::new(r.site.span, r.message).help(r.help)).collect());
         }
+        drop(defunctionalizing);
+        let _refusals = profile::phase("check.refusals");
         let handlers = effects::ui_handler_violations(&program);
         if !handlers.is_empty() {
             return Err(handlers.into_iter().map(|(name, why)| {
@@ -346,6 +370,12 @@ struct Checker<'a> {
     /// std's marked declarations by identity (ADR 0062 section 4).
     known_fns: HashMap<usize, builtins::Known>,
     known_idx: HashMap<builtins::Known, usize>,
+    /// Each module's own, for what every database engine declares
+    /// (std.sqlite's and std.postgres's `from_row`, ADR 0084 PG1).
+    known_in: HashMap<(builtins::Known, usize), usize>,
+    /// The std module (`"sqlite"`, `"postgres"`) each known function is
+    /// registered in.
+    known_std: HashMap<usize, &'static str>,
     known_types: HashMap<builtins::KnownType, usize>,
     /// Each checked route's operation, by the site of the call making it.
     operations: HashMap<(usize, u32, u32), api::Operation>,
@@ -381,6 +411,8 @@ struct Checker<'a> {
     type_iface: Vec<bool>,
     /// The module declaring each type.
     type_modules: Vec<usize>,
+    /// Which modules are std's.
+    std_modules: Vec<bool>,
     /// Types with a `json(…)` clause: their keys and options (ADR 0060).
     json_shapes: HashMap<usize, json_options::JsonShape>,
     /// Each interface's functions, by its type number.

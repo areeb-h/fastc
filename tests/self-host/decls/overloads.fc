@@ -1,0 +1,23 @@
+# Functions sharing a name: told apart by their first parameter's type.
+type Circle(r: float)
+type Square(s: float)
+type Page[T](items: [T])
+fn area(c: Circle) -> float = c.r
+fn area(s: Square) -> float = s.s
+fn area(c: Circle) -> float = 0.0
+fn none_first() {}
+fn none_first() {}
+fn generic_first[T](x: T) {}
+fn generic_first(x: int) {}
+fn kinds(x: [int]) {}
+fn kinds(x: [str]) {}
+fn kinds(x: {str: int}) {}
+fn kinds(x: (int, int)) {}
+fn kinds(x: int?) {}
+fn kinds(x: fn(int)) {}
+fn kinds(x: int) {}
+fn kinds(x: i8) {}
+fn kinds(x: str) {}
+fn pages(x: Page[int]) {}
+fn pages(x: Page[str]) {}
+fn main() {}

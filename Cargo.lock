@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "fastc"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "fastc_check",
  "fastc_data",
@@ -14,7 +14,7 @@ dependencies = [
 
 [[package]]
 name = "fastc_check"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "fastc_data",
  "fastc_syntax",
@@ -22,11 +22,11 @@ dependencies = [
 
 [[package]]
 name = "fastc_data"
-version = "0.2.4"
+version = "0.2.5"
 
 [[package]]
 name = "fastc_emit_c"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "fastc_check",
  "fastc_syntax",
@@ -43,4 +43,4 @@ dependencies = [
 
 [[package]]
 name = "fastc_syntax"
-version = "0.2.4"
+version = "0.2.5"

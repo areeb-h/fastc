@@ -3,8 +3,8 @@ error: `break` can't leave a `transaction` block
 error: `?` on an optional would leave the `transaction` block early
 error: `db` is used inside a `transaction` block begun on it: the block's handle is the connection's only user
 error: `app` is used inside a `transaction` block begun on it: the block's handle is the connection's only user
-error: the transaction's handle `tx` escapes the block at line 52: assigned to a variable declared before the block
-error: the transaction's handle `tx` escapes the block at line 55: it is the block's value
+error: the transaction's handle `tx` escapes the block at line 53: assigned to a variable declared before the block
+error: the transaction's handle `tx` escapes the block at line 56: it is the block's value
 error: a statement's error can't be caught inside a `transaction` block: the failure aborted the transaction
 error: this statement changes the database, inside a `read` transaction block
 error: a `transaction` block passes its errors on by itself

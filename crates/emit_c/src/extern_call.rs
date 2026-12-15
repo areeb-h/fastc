@@ -204,7 +204,7 @@ fn database_table(databases: &[DatabaseFacts]) -> String {
     out.push_str("const struct fastc_database fastc_databases[] = {\n");
     for (i, d) in databases.iter().enumerate() {
         let migration = if d.migrations.is_empty() { "NULL".to_string() } else { format!("fastc_migrations_{i}") };
-        let _ = writeln!(out, "    {{ {}, {}, {}, {}, {migration}, {}, {} }},", c_str(&d.name), d.minimum, i32::from(d.exclusive),
+        let _ = writeln!(out, "    {{ {}, {}, {}, {}, {}, {migration}, {}, {} }},", c_str(&d.name), c_str(d.engine.name()), d.minimum, i32::from(d.exclusive),
             d.migrations.len(), c_str(&d.fingerprint), c_str(&d.fingerprint_sql));
     }
     let _ = writeln!(out, "}};\nconst int fastc_database_total = {};", databases.len());

@@ -1,0 +1,8 @@
+# The caught call doesn't check (`fs` isn't imported): the error's name
+# is still defined, so only the real mistake is reported.
+fn kind(p: str) -> str = fs.read_text(p) catch e => "{e}"
+
+fn main() {
+    print(kind("x"))
+    print(nothing() catch e { "{e}" })
+}
