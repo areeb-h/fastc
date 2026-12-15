@@ -1,0 +1,362 @@
+//! ADR 0084 PG1: std.postgres over libpq. One private PostgreSQL server
+//! is started for these tests, with TLS on 127.0.0.1 (a CA and a
+//! `localhost` certificate made with openssl) and a Unix socket, and a
+//! role for each login method: SCRAM-SHA-256, md5 and a plain password.
+//! The connection policy (verify-full TLS, SCRAM only, `insecure_local`
+//! for this machine only) is checked against the real server, and no
+//! output may repeat a password. It needs PostgreSQL's server programs
+//! (`pg_config --bindir`), libpq's headers and openssl: without them the
+//! tests fail, saying what is missing, rather than pass unchecked.
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+const PASSWORD: &str = "s3cret-Pa55-word";
+
+struct Server {
+    dir: PathBuf,
+    port: u16,
+    /// The watchdog running the server: it stops the server and removes
+    /// its folder once this process has ended, so it is never waited on.
+    _watchdog: std::process::Child,
+}
+
+fn run(cmd: &mut Command) -> Output {
+    let out = cmd.output().unwrap_or_else(|e| panic!("can't run {cmd:?}: {e}"));
+    assert!(out.status.success(), "{cmd:?} failed:\n{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    out
+}
+
+fn root() -> bool {
+    Command::new("id").arg("-u").output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "0")
+}
+
+/// A command run as the server's owner: `postgres` when the tests run as
+/// root, which PostgreSQL refuses to run as.
+fn as_owner(program: &Path) -> Command {
+    if root() {
+        let mut c = Command::new("runuser");
+        c.args(["-u", "postgres", "--"]).arg(program);
+        c
+    } else {
+        Command::new(program)
+    }
+}
+
+fn server() -> &'static Server {
+    static SERVER: OnceLock<Server> = OnceLock::new();
+    SERVER.get_or_init(start)
+}
+
+fn start() -> Server {
+    let bin = Command::new("pg_config").arg("--bindir").output().ok().filter(|o| o.status.success())
+        .map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()))
+        .expect("std.postgres's tests need PostgreSQL's server programs: install postgresql and libpq-dev (pg_config wasn't found)");
+    assert!(bin.join("initdb").exists(), "std.postgres's tests need PostgreSQL's server programs: {} has no initdb", bin.display());
+    let dir = std::env::temp_dir().join(format!("fastc-postgres-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+
+    // A CA, and a certificate for localhost and 127.0.0.1 it signs.
+    let ssl = |args: &[&str]| run(Command::new("openssl").current_dir(&dir).args(args));
+    ssl(&["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=fastc test CA", "-keyout", "ca.key", "-out", "ca.crt"]);
+    ssl(&["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=other CA", "-keyout", "other.key", "-out", "other.crt"]);
+    ssl(&["req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=localhost", "-keyout", "server.key", "-out", "server.csr"]);
+    std::fs::write(dir.join("san.ext"), "subjectAltName=DNS:localhost,IP:127.0.0.1\n").unwrap();
+    ssl(&["x509", "-req", "-in", "server.csr", "-CA", "ca.crt", "-CAkey", "ca.key", "-CAcreateserial", "-days", "2", "-extfile", "san.ext", "-out", "server.crt"]);
+
+    let data = dir.join("data");
+    if root() {
+        run(Command::new("chown").arg("-R").arg("postgres").arg(&dir));
+    }
+    run(Command::new("chmod").arg("711").arg(&dir));
+    run(Command::new("chmod").arg("600").arg(dir.join("server.key")));
+    run(as_owner(&bin.join("initdb")).arg("-D").arg(&data).args(["-U", "admin", "--auth=trust", "-E", "UTF8"]));
+    let conf = format!("listen_addresses = '127.0.0.1'\nport = {port}\nunix_socket_directories = '{d}'\nssl = on\nssl_cert_file = '{d}/server.crt'\nssl_key_file = '{d}/server.key'\n",
+        d = dir.display());
+    let mut c = std::fs::read_to_string(data.join("postgresql.conf")).unwrap();
+    c.push_str(&conf);
+    std::fs::write(data.join("postgresql.conf"), c).unwrap();
+    std::fs::write(data.join("pg_hba.conf"), "local all admin trust
+local all scram scram-sha-256
+hostssl all scram 127.0.0.1/32 scram-sha-256
+hostssl all md5 127.0.0.1/32 md5
+hostssl all plain 127.0.0.1/32 password
+").unwrap();
+
+    // The server, stopped by a watchdog when this test process ends.
+    let watch = format!("{} -D '{}' & p=$!; while [ -d /proc/{} ]; do sleep 0.2; done; kill -INT $p; wait $p; rm -rf '{}'",
+        bin.join("postgres").display(), data.display(), std::process::id(), dir.display());
+    let mut sh = if root() {
+        let mut c = Command::new("runuser");
+        c.args(["-u", "postgres", "--", "sh", "-c", &watch]);
+        c
+    } else {
+        let mut c = Command::new("sh");
+        c.args(["-c", &watch]);
+        c
+    };
+    let watchdog = sh.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+    let ready = Instant::now();
+    while !Command::new(bin.join("pg_isready")).arg("-h").arg(&dir).arg("-p").arg(port.to_string()).output().is_ok_and(|o| o.status.success()) {
+        assert!(ready.elapsed() < Duration::from_secs(30), "the test server didn't start");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let sql = format!("CREATE ROLE scram LOGIN PASSWORD '{PASSWORD}';
+SET password_encryption = 'md5';
+CREATE ROLE md5 LOGIN PASSWORD '{PASSWORD}';
+RESET password_encryption;
+CREATE ROLE plain LOGIN PASSWORD '{PASSWORD}';
+");
+    run(Command::new(bin.join("psql")).arg("-h").arg(&dir).arg("-p").arg(port.to_string())
+        .args(["-U", "admin", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-q", "-c", &sql, "-c", "CREATE DATABASE shelf OWNER scram"]));
+    Server { dir, port, _watchdog: watchdog }
+}
+
+impl Server {
+    /// A URL over TLS to 127.0.0.1 as `user`, trusting `ca`.
+    fn tls(&self, user: &str, ca: &str, extra: &str) -> String {
+        format!("postgresql://{user}:{PASSWORD}@localhost:{}/shelf?sslrootcert={}{extra}", self.port, self.dir.join(ca).display())
+    }
+
+    /// The server's Unix socket, as `user`.
+    fn socket(&self, user: &str) -> String {
+        format!("host={} port={} user={user} password={PASSWORD} dbname=shelf", self.dir.display(), self.port)
+    }
+}
+
+const MANIFEST: &str = "[package]\nname = \"shelf\"\n\n[database.main]\nengine = \"postgres\"\n";
+
+/// Builds and runs a program connecting to `url` with `args` after it
+/// and then running `work`; gives everything it printed.
+fn program(name: &str, url: &str, args: &str, work: &str) -> String {
+    program_with(name, url, args, "SqlError", work)
+}
+
+fn program_with(name: &str, url: &str, args: &str, sql: &str, work: &str) -> String {
+    let app = format!(r#"import std.postgres.{{Db, connect}}
+import std.sql.{{{sql}}}
+import std.secret.{{Secret}}
+import std.fs.{{read_text}}
+
+fn main() {{
+    url = read_text("url.txt") catch _e {{
+        print("no url")
+        return
+    }}
+    db = connect(Secret(value: url.trim()){args}) catch e {{
+        print("refused: {{e}}")
+        return
+    }}
+    work(db) catch e => print("failed: {{e}}")
+}}
+
+{work}
+"#);
+    let dir = std::env::temp_dir().join(format!("fastc-postgres-app-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("fastc.toml"), MANIFEST).unwrap();
+    std::fs::write(dir.join("app.fc"), app).unwrap();
+    std::fs::write(dir.join("url.txt"), url).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_fastc")).env_remove("FASTC_STRICT").env_remove("PGSSLMODE").env_remove("PGREQUIREAUTH")
+        .current_dir(&dir).args(["run", "app.fc"]).output().unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "{name}: {text}");
+    assert!(!text.contains(PASSWORD), "{name}: the output repeats the password:\n{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+    text
+}
+
+const PING: &str = "fn work(db: Db) fails SqlError {
+    n: int = db.one(sql { SELECT 41 + 1 })?
+    print(\"answer {n}\")
+}";
+
+#[test]
+fn scram_over_verified_tls_connects() {
+    let s = server();
+    let out = program("scram", &s.tls("scram", "ca.crt", ""), "", PING);
+    assert_eq!(out.trim(), "answer 42");
+    // sslmode=verify-full written out is the same.
+    let out = program("scram-written", &s.tls("scram", "ca.crt", "&sslmode=verify-full"), "", PING);
+    assert_eq!(out.trim(), "answer 42");
+}
+
+#[test]
+fn md5_and_plain_passwords_are_refused() {
+    let s = server();
+    for user in ["md5", "plain"] {
+        let out = program(&format!("login-{user}"), &s.tls(user, "ca.crt", ""), "", PING);
+        assert!(out.starts_with("refused: CantOpen"), "{user}: {out}");
+        assert!(out.contains("scram-sha-256"), "{user}: {out}");
+    }
+}
+
+#[test]
+fn tls_that_doesnt_verify_the_server_is_refused() {
+    let s = server();
+    for mode in ["require", "verify-ca", "prefer", "disable"] {
+        let out = program(&format!("mode-{mode}"), &s.tls("scram", "ca.crt", &format!("&sslmode={mode}")), "", PING);
+        assert!(out.contains(&format!("refused: CantOpen(message: \"sslmode={mode} doesn't verify the server")), "{mode}: {out}");
+    }
+    // A certificate from a CA the client doesn't trust.
+    let out = program("other-ca", &s.tls("scram", "other.crt", ""), "", PING);
+    assert!(out.starts_with("refused: CantOpen"), "{out}");
+    assert!(out.contains("certificate"), "{out}");
+}
+
+#[test]
+fn the_login_policy_cant_be_loosened_in_the_url() {
+    let s = server();
+    let out = program("require-auth", &s.tls("scram", "ca.crt", "&require_auth=md5"), "", PING);
+    assert!(out.contains("require_auth is set by connect"), "{out}");
+    let out = program("binding", &s.tls("scram", "ca.crt", "&channel_binding=disable"), "", PING);
+    assert!(out.contains("channel_binding=disable is refused"), "{out}");
+    let out = program("not-a-url", "postgresql://[nope", "", PING);
+    assert!(out.contains("the URL isn't one libpq reads"), "{out}");
+}
+
+#[test]
+fn insecure_local_is_for_this_machine_only() {
+    let s = server();
+    let out = program("socket", &s.socket("scram"), ", insecure_local: true", PING);
+    assert_eq!(out.trim(), "answer 42");
+    // Without it a socket is refused: libpq never uses TLS on one.
+    let out = program("socket-strict", &s.socket("scram"), "", PING);
+    assert!(out.contains("a Unix socket has no TLS: pass `insecure_local: true`"), "{out}");
+    let out = program("remote", &format!("postgresql://scram:{PASSWORD}@db.example.com/shelf"), ", insecure_local: true", PING);
+    assert!(out.contains("`insecure_local` is for a Unix socket or localhost"), "{out}");
+    let out = program("wrong-password", &s.socket("scram").replace(PASSWORD, "wrong-guess-123"), ", insecure_local: true", PING);
+    assert!(out.starts_with("refused: CantOpen") && !out.contains("wrong-guess-123"), "{out}");
+}
+
+#[test]
+fn statements_run_and_rows_decode() {
+    let s = server();
+    let work = r#"type Book(id: int, title: str, price: float?, cover: [byte]?, kept: bool, year: i16, added: str)
+type Short(id: int)
+
+fn work(db: Db) fails SqlError {
+    db.exec("DROP TABLE IF EXISTS book; CREATE TABLE book (id bigint PRIMARY KEY, title text NOT NULL, price double precision, cover bytea, kept boolean NOT NULL, year smallint NOT NULL, added date NOT NULL, cost numeric)")?
+    title = "Dune"
+    cover = "hi".bytes()
+    n = db.run(sql { INSERT INTO book VALUES (1, $title, 9.5, $cover, true, 1965, '2026-01-02', 1.25), (2, 'Emma', NULL, NULL, false, 1815, '2026-01-03', NULL) })?
+    print("inserted {n}")
+    b: Book = db.one(sql { SELECT id, title, price, cover, kept, year, added FROM book WHERE id = $(1) })?
+    print("{b.title} {b.price} {b.cover} {b.kept} {b.year} {b.added}")
+    rows: [Book] = db.all(sql { SELECT id, title, price, cover, kept, year, added FROM book ORDER BY id })?
+    print("{rows.count()} {rows[1].price} {rows[1].cover}")
+    missing: Short? = db.maybe(sql { SELECT id FROM book WHERE id = $(9) })?
+    print("{missing}")
+    changed = db.run("UPDATE book SET kept = $1 WHERE id > $2", [Int(v: 1), Int(v: 0)])?
+    print("changed {changed}")
+    _cost: float = db.one(sql { SELECT cost FROM book WHERE id = 1 }) catch e {
+        print("cost: {e}")
+        0.0
+    }
+    _many: Short = db.one(sql { SELECT id FROM book }) catch e {
+        print("many: {e}")
+        Short(id: 0)
+    }
+    _dup = db.run(sql { INSERT INTO book VALUES (1, 'again', NULL, NULL, false, 1, '2026-01-01', NULL) }) catch e {
+        print("dup: {e}")
+        0
+    }
+    _big = db.run(sql { UPDATE book SET year = 40000 }) catch e {
+        print("big: {e}")
+        0
+    }
+}"#;
+    let out = program_with("rows", &s.tls("scram", "ca.crt", ""), "", "SqlError, Value", work);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines, [
+        "inserted 2",
+        "Dune 9.5 [104, 105] true 1965 2026-01-02",
+        "2 none none",
+        "none",
+        "changed 2",
+        "cost: Column(name: \"cost\", message: \"is numeric, not a float\")",
+        "many: TooManyRows",
+        "dup: Constraint(message: \"duplicate key value violates unique constraint \\\"book_pkey\\\"\")",
+        "big: Engine(code: \"22003\", message: \"smallint out of range\")",
+    ], "{out}");
+}
+
+#[test]
+fn sqlstates_map_to_the_kinds_every_engine_shares() {
+    let s = server();
+    let work = r#"fn raise(db: Db, code: str) {
+    db.exec(trusted_raise(code)) catch e {
+        print("{code}: {e}")
+    }
+}
+
+fn trusted_raise(code: str) -> Sql = trusted("DO $$ BEGIN RAISE EXCEPTION 'raised %', 1 USING ERRCODE = '{code}'; END $$", "a test's fixed codes")
+
+fn work(db: Db) fails SqlError {
+    for code in ["40001", "40P01", "25006", "55P03", "23505", "P0001"] {
+        raise(db, code)
+    }
+    a = retryable(SerializationFailure(message: "x"))
+    b = retryable(Deadlock(message: "x"))
+    c = retryable(Engine(code: "P0001", message: "x"))
+    print("retryable {a} {b} {c}")
+}"#;
+    let out = program_with("sqlstate", &s.tls("scram", "ca.crt", ""), "", "SqlError, Sql, trusted, retryable", work);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines, [
+        "40001: SerializationFailure(message: \"raised 1\")",
+        "40P01: Deadlock(message: \"raised 1\")",
+        "25006: ReadOnly(message: \"raised 1\")",
+        "55P03: Busy(message: \"raised 1\")",
+        "23505: Constraint(message: \"raised 1\")",
+        "P0001: Engine(code: \"P0001\", message: \"raised 1\")",
+        "retryable true true false",
+    ], "{out}");
+}
+
+/// `fastc check` on `app` in a project with `manifest` (none when empty):
+/// the diagnostics it prints.
+fn check(name: &str, manifest: &str, app: &str) -> String {
+    let dir = std::env::temp_dir().join(format!("fastc-postgres-check-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    if !manifest.is_empty() {
+        std::fs::write(dir.join("fastc.toml"), manifest).unwrap();
+    }
+    std::fs::write(dir.join("app.fc"), app).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_fastc")).current_dir(&dir).args(["check", "app.fc"]).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(!out.status.success(), "{name}: expected errors:\n{text}");
+    text
+}
+
+#[test]
+fn each_engine_opens_only_its_own_databases() {
+    let connect = "import std.postgres.{connect}\nimport std.secret.{Secret}\n\nfn main() {\n    _db = connect(Secret(value: \"\")) catch _ {\n        return\n    }\n}\n";
+    let out = check("implicit", "", connect);
+    assert!(out.contains("`connect` opens a PostgreSQL database, and the program's one database, `main`, is SQLite's: no fastc.toml declares it"), "{out}");
+    assert!(out.contains("[database.main] engine = \"postgres\""), "{out}");
+    let open = "import std.sqlite.{open}\n\nfn main() {\n    _db = open(\":memory:\") catch _ {\n        return\n    }\n}\n";
+    let out = check("open", MANIFEST, open);
+    assert!(out.contains("database `main` is a PostgreSQL database, which `open` doesn't open"), "{out}");
+    assert!(out.contains("std.postgres's `connect(url)`"), "{out}");
+}
+
+#[test]
+fn what_postgresql_doesnt_have_yet_is_refused_by_name() {
+    let table = "import std.postgres.{Db}\n\ntype Book(id: int, title: str) table books\n\nfn main() {}\n";
+    let out = check("table", MANIFEST, table);
+    assert!(out.contains("a PostgreSQL database, and `table` records are SQLite's for now"), "{out}");
+    let tx = "import std.postgres.{Db}\nimport std.sql.{SqlError}\n\nfn work(db: Db) fails SqlError {\n    transaction db as tx {\n        _n = tx.run(sql { SELECT 1 })?\n    }\n}\n\nfn main() {}\n";
+    let out = check("transaction", MANIFEST, tx);
+    assert!(out.contains("a `transaction` block on std.postgres's `Db` isn't there yet"), "{out}");
+    let migrations = "[package]\nname = \"shelf\"\n\n[database.main]\nengine = \"postgres\"\nmigrations = \"migrations/main\"\n";
+    let out = check("migrations", migrations, "fn main() {}\n");
+    assert!(out.contains("a PostgreSQL database's schema is read from its catalogue"), "{out}");
+}

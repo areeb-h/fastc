@@ -90,9 +90,10 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         grew: false, fn_index: HashMap::new(), modules: HashMap::new(),
         externs: Vec::new(), extern_index: HashMap::new(), handles: Vec::new(), links: Vec::new(), type_ids: HashMap::new(),
         ctors: HashMap::new(), type_names: Vec::new(), type_c: Vec::new(), type_drop: Vec::new(),
-        type_sum: Vec::new(), type_access: Vec::new(), type_without: Vec::new(), type_literal: Default::default(), known_fns: HashMap::new(), known_idx: HashMap::new(), known_types: HashMap::new(), operations: HashMap::new(), api_docs: Vec::new(), log_events: HashMap::new(), log_sites: Vec::new(), types: Vec::new(), map_keys: Vec::new(), diags: Vec::new(), unit_calls: Vec::new(),
+        type_sum: Vec::new(), type_access: Vec::new(), type_without: Vec::new(), type_literal: Default::default(), known_fns: HashMap::new(), known_idx: HashMap::new(), known_in: HashMap::new(), known_std: HashMap::new(), known_types: HashMap::new(), operations: HashMap::new(), api_docs: Vec::new(), log_events: HashMap::new(), log_sites: Vec::new(), types: Vec::new(), map_keys: Vec::new(), diags: Vec::new(), unit_calls: Vec::new(),
         param_defaults: HashMap::new(), field_defaults: HashMap::new(), type_methods: HashMap::new(), handle_methods: HashMap::new(),
         type_params: Vec::new(), instances: Default::default(), type_generics: Vec::new(), overloads: HashMap::new(), type_iface: Vec::new(), type_modules: Vec::new(), json_shapes: HashMap::new(), ifaces: HashMap::new(),
+        std_modules: graph.modules.iter().map(|m| fastc_syntax::std_library::is_std(&m.path)).collect(),
         impls: HashMap::new(), module_fns: Vec::new(), pending_conformance: Vec::new(),
     };
     let mut type_scopes = Vec::new();
@@ -324,7 +325,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
             Ok(result) => {
                 c.record_layouts();
                 let mut program = HProgram { fns: result, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links,
-                    shims: graph.modules.iter().filter_map(|m| fastc_syntax::std_library::std_shim(&m.path)).collect(), served, log_events: c.log_sites, databases: crate::sql_block::database_facts(&c.sql.statements), predicates: crate::predicate::predicate_facts(&c.sql.predicates), tables: crate::table::table_facts(&c.sql.tables), statements: c.sql.statements };
+                    shims: fastc_syntax::std_library::std_shims(graph.modules.iter().map(|m| m.path.as_path())), served, log_events: c.log_sites, databases: crate::sql_block::database_facts(&c.sql.statements), predicates: crate::predicate::predicate_facts(&c.sql.predicates), tables: crate::table::table_facts(&c.sql.tables), statements: c.sql.statements };
                 if let Err(refused) = defunc::run(&mut program) {
                     return Err(refused.into_iter().map(|r| ModuleDiagnostic {
                         module: r.site.module,

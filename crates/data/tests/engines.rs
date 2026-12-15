@@ -135,10 +135,31 @@ fn failures_are_classified() {
 }
 
 #[test]
-fn describing_is_not_available_until_db3_and_pg5() {
-    for e in both() {
-        assert_eq!(e.describe("SELECT 1"), Described::NotAvailable);
-    }
+fn describing_without_a_schema_is_the_engines_own() {
+    // SQLite prepares on an empty database: syntax is still checked, and
+    // a table is unresolved rather than an error.
+    let s = engine("sqlite").unwrap();
+    assert!(matches!(s.describe("SELECT 1"), Described::Ok(_)));
+    assert!(matches!(s.describe("SELEC 1"), Described::SyntaxError { .. }));
+    assert!(matches!(s.describe("SELECT title FROM books"), Described::Unresolved { .. }));
+    // PostgreSQL describes from the catalogue lock (PG5), not yet built.
+    assert_eq!(engine("postgres").unwrap().describe("SELECT 1"), Described::NotAvailable);
+}
+
+#[test]
+fn schemas_are_built_by_their_engine() {
+    use fastc_data::project::Migration;
+    let m = Migration { version: 1, name: "books".into(), file: "migrations/main/0001_books.sql".into(),
+        text: "CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT NOT NULL) STRICT;".into(),
+        sha256: String::new(), destructive: None };
+    let built = engine("sqlite").unwrap().build_schema(std::slice::from_ref(&m), 3_037_000).unwrap().unwrap();
+    assert!(built.fingerprint.contains("books"));
+    assert_eq!(built.schema.column("books", "title"), Some(("TEXT".into(), true, true)));
+    assert_eq!(built.schema.table("books").unwrap().key().iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["id"]);
+    assert!(engine("sqlite").unwrap().build_schema(&[], 3_037_000).unwrap().is_none());
+    // A PostgreSQL schema comes from its catalogue lock (PG5).
+    assert!(engine("postgres").unwrap().build_schema(&[m], 0).unwrap().is_none());
+    assert!(engine("postgres").unwrap().features("SELECT 1 RETURNING x").is_empty());
 }
 
 #[test]
@@ -150,4 +171,35 @@ fn quoting_differs_where_the_engines_do() {
     assert!(p.nested_block_comments && !s.nested_block_comments);
     assert!(engine("postgres").unwrap().native_parameters().contains(&NativeParameter::DollarNumber));
     assert!(engine("sqlite").unwrap().native_parameters().contains(&NativeParameter::Colon));
+}
+
+#[test]
+fn std_sqlite_runs_the_engines_transaction_statements() {
+    // std/sqlite.c writes the statements in C; each must be the engine's
+    // (ADR 0083 section 8), or a block would run what the checker didn't.
+    let c = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../std/sqlite.c")).unwrap();
+    let literal = |s: &str| format!("\"{s}\"");
+    let s = engine("sqlite").unwrap();
+    for kind in [TransactionKind::Write, TransactionKind::Read, TransactionKind::Serializable] {
+        let t = s.transaction(kind);
+        for statement in t.begin.iter().chain(&t.commit).chain(&t.rollback) {
+            assert!(c.contains(&literal(statement)), "std/sqlite.c doesn't run `{statement}` ({kind:?})");
+        }
+    }
+    // A savepoint's depth is printed with `%d`; its rollback is one call.
+    let p = s.savepoint(7);
+    let numbered = |v: &[String]| v.join("; ").replace('7', "%d");
+    for statements in [&p.begin, &p.commit, &p.rollback] {
+        let text = numbered(statements);
+        assert!(c.contains(&literal(&text)), "std/sqlite.c doesn't run `{text}`");
+    }
+}
+
+#[test]
+fn types_are_named_as_fastc_writes_them() {
+    assert_eq!(DataType::Int { bits: 8, signed: false }.name(), "byte");
+    assert_eq!(DataType::Int { bits: 16, signed: false }.name(), "u16");
+    assert_eq!(DataType::INT.name(), "int");
+    assert_eq!(DataType::FLOAT.name(), "float");
+    assert_eq!(DataType::optional(DataType::Bytes).name(), "[byte]?");
 }

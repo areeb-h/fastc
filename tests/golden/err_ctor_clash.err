@@ -1,3 +1,3 @@
-error: `Other` is a case of both `NetError` and `SqlError`, so they can't both be imported by name here
-help: import one of them as a module instead: `import std.sqlite`, then write `sqlite.SqlError` and `sqlite.Other(…)`
+error: `Denied` is a case of both `NetError` and `FsError`, so they can't both be imported by name here
+help: import one of them as a module instead: `import std.fs`, then write `fs.FsError` and `fs.Denied(…)`
 (no other errors)

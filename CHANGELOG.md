@@ -16,6 +16,69 @@
 - An error in a `panic` message's hole, or in a pure side of an
   `assert`, is reported once instead of twice or three times.
 
+### Added (ADR 0084 PG1: std.postgres, experimental)
+
+- `[database.NAME] engine = "postgres"` in fastc.toml, and std.postgres:
+  `connect(url: Secret[str], database: "", insecure_local: false)`, then
+  `exec`, `one`, `maybe`, `all` and `run`. The same `sql { … }` blocks
+  run there, with `$1`, `$2`… parameters, and fail with std.sql's
+  `SqlError`. libpq is linked only into programs that import it; its
+  headers are found with `pg_config`.
+- `connect` verifies the server (`sslmode=verify-full`, the only mode
+  accepted) and logs in with SCRAM-SHA-256 only, so a server asking for
+  `md5` or `password` is refused. `require_auth` and
+  `channel_binding=disable` in the URL are refused. `insecure_local`
+  allows a Unix socket or localhost without TLS and is refused for any
+  other host. No message repeats the URL or its password.
+- SQLSTATEs map to `Constraint`, `SerializationFailure`, `Deadlock`,
+  `ReadOnly` and `Busy`, and anything else to `Engine(code, message)`.
+  Columns decode by their PostgreSQL type, and `numeric` is refused as a
+  `float`.
+- Refused when compiling: `connect` on a SQLite database (including the
+  implicit `main`), `open` on a PostgreSQL one, `table` records and
+  `transaction` blocks on PostgreSQL, and `migrations`,
+  `sqlite_minimum` or `exclusive` for a PostgreSQL database.
+- Tested against a private PostgreSQL server with TLS and SCRAM, md5 and
+  password roles (crates/cli/tests/postgres.rs); CI's full gate installs
+  `postgresql` and `libpq-dev`.
+
+### Fixed
+
+- Under `FASTC_STRICT=1`, a program running a `sql` block failed to
+  compile its C: GCC warned that the database-name lookup could index
+  outside the table. The lookup is now bounded.
+
+### Changed (ADR 0083 Revision 4: std.sql)
+
+- `Sql`, `Value`, `SqlError`, `trusted`, `contains` and `retryable` are
+  in the new module std.sql, shared by every database engine:
+  `import std.sql.{Sql, SqlError}` beside `import std.sqlite.{Db, open}`.
+  Importing them from std.sqlite is refused with help naming std.sql.
+- `SqlError`'s `Other(code: int, message)` is now `Engine(code: str,
+  message)`, the engine's own code as text; it gains
+  `SerializationFailure` and `Deadlock`, which `retryable` accepts.
+
+### Changed (ADR 0083 Revision 4, the engine seam)
+
+- `fastc explain sql --json` gives each database's `engine`, and each
+  statement's `engine`, `effect` (`read`, `write` or `unknown`, as the
+  engine describes the statement) and `transaction`.
+- A statement that changes the database is recorded as a write; it was
+  `unknown` unless it was a `SELECT`.
+- Refusing `BEGIN` in a block points to `transaction db as tx { … }`.
+- Types in data messages are named as Fastc writes them: `byte`, not
+  `u8`.
+- Inside the compiler, blocks reach their database's engine, which
+  builds the schema the migrations make; a test keeps std.sqlite's
+  transaction statements equal to the engine's.
+
+### Added (map measurements)
+
+- `bench/maps`: memory and time of small and large maps against Rust's
+  `HashMap`, with results in `bench/maps/results.md` and the analysis in
+  `docs/performance/2026-12-15-maps.md`. Measurement only; no runtime
+  change.
+
 ## 0.2.5 — 2026-12-15
 
 ### Added (ADR 0093 T1)

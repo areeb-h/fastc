@@ -156,8 +156,16 @@ fn not_importable(graph: &LoadedGraph, target: usize, table: &ModuleSymbols, pat
     if table.local.contains_key(name) {
         return (format!("`{name}` is in {path} but isn't exported"), Some(format!("write `export` before it in {file}")));
     }
+    // ADR 0083 Revision 4 moved what every engine shares into std.sql.
+    if path == "std.sqlite" && MOVED_TO_SQL.contains(&name) {
+        return (format!("std.sqlite has no `{name}`: it is std.sql's, shared by every database engine"),
+            Some(format!("import it from std.sql: `import std.sql.{{{name}}}`")));
+    }
     (format!("{path} has no `{name}`"), None)
 }
+
+/// What std.sqlite exported before std.sql held it (ADR 0083 Revision 4).
+const MOVED_TO_SQL: [&str; 6] = ["Sql", "SqlError", "Value", "trusted", "contains", "retryable"];
 
 /// Lookup only module-level names. The checker must resolve lexical locals first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

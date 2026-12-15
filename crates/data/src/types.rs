@@ -48,10 +48,13 @@ impl DataType {
     /// The Fastc spelling, for diagnostics.
     pub fn name(&self) -> String {
         match self {
+            // As Fastc writes them: `byte`, not `u8`.
             DataType::Int { bits: 64, signed: true } => "int".into(),
+            DataType::Int { bits: 8, signed: false } => "byte".into(),
             DataType::Int { bits, signed } => format!("{}{bits}", if *signed { 'i' } else { 'u' }),
             DataType::Float { bits: 64 } => "float".into(),
-            DataType::Float { bits } => format!("f{bits}"),
+            // ADR 0064's narrow float, which Fastc doesn't spell yet.
+            DataType::Float { bits } => format!("a {bits}-bit float"),
             DataType::Bool => "bool".into(),
             DataType::Str => "str".into(),
             DataType::Bytes => "[byte]".into(),

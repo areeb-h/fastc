@@ -4,7 +4,7 @@ error: `xs` is [int]: SQLite can't bind an array
 error: `?` is SQLite's own parameter form, which a `sql` block doesn't take
 error: `:b` is SQLite's own parameter form, which a `sql` block doesn't take
 error: a `sql` block holds one statement
-error: `BEGIN` controls the transaction, which std.sqlite's `transaction` does
+error: `BEGIN` controls the transaction, which a `transaction` block does
 error: there is no database `other`: a program has one database, `main`, until `fastc.toml` names others
 error: `nothing` is not defined
 error: this `sql` block holds no statement

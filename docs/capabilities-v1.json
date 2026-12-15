@@ -233,6 +233,7 @@
     "sql_predicates": "experimental",
     "sql_transactions": "experimental",
     "sql_table_records": "experimental",
+    "sql_postgres": "experimental",
     "regions": "supported",
     "owned_blocks": "experimental",
     "record_layouts": "experimental",
@@ -271,6 +272,8 @@
         "net": "supported",
     "process": "experimental",
     "secret": "experimental",
+    "postgres": "experimental",
+    "sql": "experimental",
     "sqlite": "experimental"
   },
   "diagnostics": {

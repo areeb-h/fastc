@@ -20,14 +20,18 @@ pub const STD_SOURCES: &[StdSource] = &[
     ("log", include_str!("../../../std/log.fc")),
     ("memory", include_str!("../../../std/memory.fc")),
         ("net", include_str!("../../../std/net.fc")),
+    ("postgres", include_str!("../../../std/postgres.fc")),
     ("process", include_str!("../../../std/process.fc")),
     ("secret", include_str!("../../../std/secret.fc")),
+    ("sql", include_str!("../../../std/sql.fc")),
     ("sqlite", include_str!("../../../std/sqlite.fc")),
 ];
 
 /// The C shims std modules carry (ADR 0042, section 8), by module name:
 /// pasted into the generated C of a program that imports the module.
+/// In the order they are pasted: std.sql's first, since the engines' use it.
 const STD_SHIMS: &[(&str, &str)] = &[
+    ("sql", include_str!("../../../std/sql.c")),
     ("auth", include_str!("../../../std/auth.c")),
         ("crypto", include_str!("../../../std/crypto.c")),
     ("fs", include_str!("../../../std/fs.c")),
@@ -37,12 +41,19 @@ const STD_SHIMS: &[(&str, &str)] = &[
     ("process", include_str!("../../../std/process.c")),
 
     ("sqlite", include_str!("../../../std/sqlite.c")),
+    ("postgres", include_str!("../../../std/postgres.c")),
 ];
 
 /// The C shim of the std module `name` (the part after `std.`), if it
 /// has one.
 pub fn std_shim_named(name: &str) -> Option<&'static str> {
     STD_SHIMS.iter().find(|(n, _)| *n == name).map(|(_, c)| *c)
+}
+
+/// The C shims of the std modules at `paths`, in the order they are pasted.
+pub fn std_shims<'a>(paths: impl Iterator<Item = &'a Path>) -> Vec<&'static str> {
+    let names: Vec<&str> = paths.filter(|p| is_std(p)).filter_map(|p| p.file_stem()?.to_str()).collect();
+    STD_SHIMS.iter().filter(|(n, _)| names.contains(n)).map(|(_, c)| *c).collect()
 }
 
 /// The C shim of the std module at `path`, if it has one.

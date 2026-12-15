@@ -1,6 +1,8 @@
 //! SQLite's answers (ADR 0083 sections 3, 4, 6 and 8).
 
 use crate::engine::*;
+use crate::project::{LoadError, Migration};
+use crate::sqlite_schema::{fingerprint, fingerprint_sql, MigrationError, SchemaDb};
 use crate::types::DataType;
 
 pub struct Sqlite;
@@ -81,8 +83,8 @@ impl Engine for Sqlite {
         let second = leading.get(1).copied().unwrap_or("");
         match first {
             "BEGIN" | "COMMIT" | "END" | "ROLLBACK" | "SAVEPOINT" | "RELEASE" => Some(refuse(
-                format!("`{first}` controls the transaction, which std.sqlite's `transaction` does"),
-                "run the statements in `transaction(db, d => …)`: its writes are kept when the body returns and undone when it fails",
+                format!("`{first}` controls the transaction, which a `transaction` block does"),
+                "write `transaction db as tx { … }`: its writes are kept when the block ends and undone when it fails",
             )),
             "ATTACH" | "DETACH" => Some(refuse(format!("`{first}` reaches another database file"), "open it as its own database")),
             "VACUUM" if second == "INTO" => Some(refuse("`VACUUM INTO` writes another file", "run it from `exec` with `trusted`")),
@@ -119,9 +121,38 @@ impl Engine for Sqlite {
         }
     }
 
-    fn describe(&self, _text: &str) -> Described {
-        // A statement is described on its database's schema database
-        // (`project::Database::describe`), which this has no handle to.
-        Described::NotAvailable
+    fn library_version(&self) -> Option<String> {
+        Some(crate::sqlite_schema::version().0)
+    }
+
+    fn describe(&self, text: &str) -> Described {
+        // Without a schema, prepared on an empty schema database: SQLite
+        // still refuses its syntax, and every name is unresolved.
+        match SchemaDb::open() {
+            Ok(empty) => empty.describe(text),
+            Err(_) => Described::NotAvailable,
+        }
+    }
+
+    fn features(&self, text: &str) -> Vec<(String, i32)> {
+        crate::shape::sqlite_features(&crate::shape::tokens(text, &self.quoting()))
+    }
+
+    fn build_schema(&self, migrations: &[Migration], minimum: i32) -> Result<Option<BuiltSchema>, LoadError> {
+        if migrations.is_empty() {
+            return Ok(None);
+        }
+        let mut db = SchemaDb::open().map_err(|m| LoadError { file: String::new(), message: m })?;
+        for m in migrations {
+            db.migrate(&m.text).map_err(|e| LoadError { file: m.file.clone(), message: match e {
+                MigrationError::Sql(s) => s,
+                other => other.to_string(),
+            } })?;
+        }
+        // `pragma_table_list`, which tells STRICT and WITHOUT ROWID
+        // tables, is in SQLite 3.37 and newer.
+        let modern = minimum >= 3_037_000;
+        let fingerprint = fingerprint(&db, modern).map_err(|m| LoadError { file: String::new(), message: m })?;
+        Ok(Some(BuiltSchema { schema: Box::new(db), fingerprint, fingerprint_sql: fingerprint_sql(modern) }))
     }
 }

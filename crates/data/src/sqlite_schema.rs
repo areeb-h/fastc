@@ -108,6 +108,20 @@ pub struct SchemaDb {
 // SAFETY: the handle is only used while holding LOCK.
 unsafe impl Send for SchemaDb {}
 
+impl crate::engine::Schema for SchemaDb {
+    fn describe(&self, text: &str) -> Described {
+        SchemaDb::describe(self, text)
+    }
+
+    fn table(&self, name: &str) -> Option<TableDescription> {
+        SchemaDb::table(self, name)
+    }
+
+    fn column(&self, table: &str, column: &str) -> Option<(String, bool, bool)> {
+        SchemaDb::column(self, table, column)
+    }
+}
+
 impl SchemaDb {
     /// A new, empty schema database.
     pub fn open() -> Result<SchemaDb, String> {
@@ -319,6 +333,52 @@ impl Drop for SchemaDb {
         // SAFETY: the connection is closed once.
         unsafe { fastc_schema_close(self.db) }
     }
+}
+
+/// The query, run on the schema database when compiling and on the live
+/// database by `require_schema`, whose rows are the schema's normalized
+/// description (section 12), each the table it belongs to and a line:
+/// each table, its columns (name, declared type, not-null, default,
+/// primary key, hidden or generated), its indexes with their columns and
+/// uniqueness, and its foreign keys. `sqlite_` and `fastc_` tables are
+/// left out. `modern` (a minimum of 3.37 or newer) reads
+/// `pragma_table_list`, which also tells STRICT and WITHOUT ROWID tables;
+/// older libraries lack it, so their fingerprint can't see those two.
+pub fn fingerprint_sql(modern: bool) -> String {
+    let tables = if modern {
+        "(SELECT name, strict, wr FROM pragma_table_list WHERE schema = 'main' AND type = 'table')"
+    } else {
+        "(SELECT name, 0 AS strict, 0 AS wr FROM sqlite_master WHERE type = 'table')"
+    };
+    let own = "t.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND t.name NOT LIKE 'fastc\\_%' ESCAPE '\\'";
+    format!("\
+SELECT t.name AS owner, 'table ' || t.name || CASE WHEN t.strict THEN ' strict' ELSE '' END || CASE WHEN t.wr THEN ' without rowid' ELSE '' END AS line \
+  FROM {tables} t WHERE {own} \
+UNION ALL \
+SELECT t.name, 'column ' || t.name || '.' || c.name || ' ' || c.type || CASE WHEN c.\"notnull\" THEN ' not null' ELSE '' END \
+  || CASE WHEN c.dflt_value IS NOT NULL THEN ' default ' || c.dflt_value ELSE '' END \
+  || CASE WHEN c.pk > 0 THEN ' key ' || c.pk ELSE '' END || CASE WHEN c.hidden > 0 THEN ' generated ' || c.hidden ELSE '' END \
+  FROM {tables} t, pragma_table_xinfo(t.name) c WHERE {own} \
+UNION ALL \
+SELECT t.name, 'index ' || t.name || '.' || i.name || CASE WHEN i.\"unique\" THEN ' unique' ELSE '' END || ' ' || i.origin || ' (' \
+  || (SELECT group_concat(coalesce(x.name, '<expr>'), ', ') FROM pragma_index_info(i.name) x) || ')' \
+  FROM {tables} t, pragma_index_list(t.name) i WHERE {own} \
+UNION ALL \
+SELECT t.name, 'foreign key ' || t.name || '.' || f.\"from\" || ' -> ' || f.\"table\" || '.' || coalesce(f.\"to\", '') \
+  || ' on update ' || f.on_update || ' on delete ' || f.on_delete \
+  FROM {tables} t, pragma_foreign_key_list(t.name) f WHERE {own} \
+ORDER BY 2")
+}
+
+/// The fingerprint: the query's rows, one `table<TAB>line` per line.
+pub fn fingerprint(db: &SchemaDb, modern: bool) -> Result<String, String> {
+    let rows = db.rows(&fingerprint_sql(modern))?;
+    Ok(rows.into_iter().map(|r| {
+        let mut r = r.into_iter();
+        let table = r.next().flatten().unwrap_or_default();
+        let line = r.next().flatten().unwrap_or_default();
+        format!("{table}\t{line}\n")
+    }).collect())
 }
 
 /// The table, column or other name SQLite couldn't resolve, when that is

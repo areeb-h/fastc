@@ -126,6 +126,8 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         type_literal: HashSet::new(),
         known_fns: HashMap::new(),
         known_idx: HashMap::new(),
+        known_in: HashMap::new(),
+        known_std: HashMap::new(),
         known_types: HashMap::new(),
         operations: HashMap::new(),
         api_docs: Vec::new(),
@@ -143,6 +145,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         overloads: HashMap::new(),
         type_iface: Vec::new(),
         type_modules: Vec::new(),
+        std_modules: Vec::new(),
         json_shapes: HashMap::new(),
         ifaces: HashMap::new(),
         impls: HashMap::new(),
@@ -347,6 +350,12 @@ struct Checker<'a> {
     /// std's marked declarations by identity (ADR 0062 section 4).
     known_fns: HashMap<usize, builtins::Known>,
     known_idx: HashMap<builtins::Known, usize>,
+    /// Each module's own, for what every database engine declares
+    /// (std.sqlite's and std.postgres's `from_row`, ADR 0084 PG1).
+    known_in: HashMap<(builtins::Known, usize), usize>,
+    /// The std module (`"sqlite"`, `"postgres"`) each known function is
+    /// registered in.
+    known_std: HashMap<usize, &'static str>,
     known_types: HashMap<builtins::KnownType, usize>,
     /// Each checked route's operation, by the site of the call making it.
     operations: HashMap<(usize, u32, u32), api::Operation>,
@@ -382,6 +391,8 @@ struct Checker<'a> {
     type_iface: Vec<bool>,
     /// The module declaring each type.
     type_modules: Vec<usize>,
+    /// Which modules are std's.
+    std_modules: Vec<bool>,
     /// Types with a `json(…)` clause: their keys and options (ADR 0060).
     json_shapes: HashMap<usize, json_options::JsonShape>,
     /// Each interface's functions, by its type number.

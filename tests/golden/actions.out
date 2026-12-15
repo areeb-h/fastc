@@ -18,4 +18,4 @@ balance 20
 422  amount: expected an integer, found `lots`
 20
 [[Text(v: "ada"), Int(v: 30)], [Text(v: "bob"), Int(v: 50)]]
-Other(code: 25, message: "a claim key is 1 to 200 bytes") false true
+Engine(code: "25", message: "a claim key is 1 to 200 bytes") false true

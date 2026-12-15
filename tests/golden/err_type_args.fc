@@ -1,7 +1,8 @@
 # ADR 0058: type arguments name a generic function's type parameters in
 # a call; each misuse is refused, and so is std.sqlite's `rows` outside a
 # `for`, without `?`, or with a pattern that isn't one name.
-import std.sqlite.{Db, SqlError, rows}
+import std.sqlite.{Db, rows}
+import std.sql.{SqlError}
 
 type Book(id: int, title: str)
 type Box[T](value: T)
