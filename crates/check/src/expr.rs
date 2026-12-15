@@ -593,7 +593,7 @@ impl Checker<'_> {
                         return err;
                     }
                     t if ordering && !t.ordered_in(&self.types) => {
-                        self.err(span, format!("{} values have no order", t.name()), "ints, floats, strs, UUIDs and tuples of them can be compared with `<`");
+                        self.err(span, format!("{} values have no order", t.name()), "ints, floats, strs and tuples of them can be compared with `<`");
                         return err;
                     }
                     _ => {}
