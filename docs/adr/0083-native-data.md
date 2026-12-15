@@ -3,9 +3,9 @@
 - **Status:** Accepted in direction 2026-12-14 by the owner, after
   three reviews (*Revisions 1 to 3* at the end). DB0 is done
   (`docs/native-data/db0.md`). DB1 and DB2 are implemented, experimental, as the
-  capability `sql_blocks`, and DB3 as `sql_schemas` (*Implementation
-  status* below, which records where DB3 departs from this text); DB4
-  to DB7 are not.
+  capability `sql_blocks`, DB3 as `sql_schemas` and DB4 as
+  `sql_predicates` (*Implementation status* below, which records where
+  DB3 and DB4 depart from this text); DB5 to DB7 are not.
 - **Date:** 2026-12-14
 - **Companions (all proposed 2026-12-14):**
   - [0084](0084-postgresql.md): PostgreSQL protocol and driver;
@@ -958,6 +958,74 @@ the database needs refused at `open`), plus checksums, `sqlite_minimum`,
 destructive migrations, several databases, `fastc db` and a migration
 changed after a cached build; `crates/data/tests/schema.rs`; shape and
 feature unit tests.
+
+**DB4 (2026-12-15, unreleased).** A top-level `predicate NAME(params)`
+starting its line makes the lexer read the following `{ … }` in SQL
+mode, as a block's body is read, and `@{…}` in SQL text is a splice
+piece; the Fastc lexer and parser ports (ADR 0072) do the same, and
+`tests/self-host` compares both (`lexer/sql_predicates.fc`, two
+unclosed cases, five `parser/files.frag` cases). The parser keeps
+`Program.predicates`; a parameter with a default, `borrow` or `mut`, an
+empty body, a second declaration of a name and text after the closing
+`}` are refused there.
+
+When a module's declarations are collected, the checker resolves each
+predicate's parameter types; runs `fastc_data::scan::predicate`, which
+refuses what a block refuses plus a `;` and a parenthesis closing one
+the body didn't open or left open, so the text can't escape the
+parentheses it is spliced in; requires every `$` path to start at a
+parameter; checks that each nested `@{…}` names a predicate of the
+module with the right number of arguments; refuses a predicate that
+uses itself, through any chain (`a → b → a`), naming the chain; and
+fixes its database: the module's `database NAME`, or the project's only
+database, else an error at the first predicate, as for a block.
+
+At `@{name(args)}`, in a block or in another predicate's expansion, the
+arguments are evaluated once, left to right, into locals named after
+the parameters (`sql_predicates` traces this), and the body is checked
+with the function's scopes replaced by those locals alone, so a
+predicate sees nothing of the function using it ("predicate `p` sees
+only its parameters"). Its text is added as `(` body `\n)`: the closing
+parenthesis starts a line, so a `--` comment ending the body can't
+swallow it. Within one expansion an identical `$path` binds one
+numbered parameter, as section 9 says; `fastc explain sql` shows the
+spliced text with its slots. The statement is then described against
+the block's database like any other, so an unknown column is an error at
+the `@{…}`, with the note "the statement includes predicate `x` (line
+N)"; a predicate's database must be the block's. `fastc symbols` lists
+predicates (`predicates` in `fastc.symbols.v1`: name, line, parameters,
+database); the VS Code grammar embeds SQL in a predicate's body and
+highlights `@{…}` as Fastc.
+
+Where DB4 departs from or adds to section 9, and why:
+
+- **A predicate is local to its module; `export predicate` is
+  refused.** Section 9 ties a predicate to its module's database but
+  says nothing of other modules. Exporting one would make a module's
+  SQL depend on another module's columns and database without either
+  saying so; a module that needs the condition declares its own. It
+  can be allowed later without breaking a program.
+- **`$(…)` values in a body are checked where it is spliced**, since
+  their types come from the parameters' arguments there; an unused
+  predicate gets the declaration checks only, as an unused function
+  is allowed. A diagnostic that a later splice of the same predicate
+  would repeat is reported once.
+- **The parenthesis and `;` check** is what makes "precedence kept"
+  hold for every body, not only well-written ones: without it,
+  `a = 1) OR (b = 2` would turn `x AND @{p()}` into `x AND (a = 1) OR
+  (b = 2)`.
+- Not in DB4: predicates over a `table` record's columns (DB6), and a
+  predicate's own diagnostic code; its errors use the block codes
+  (`sql.syntax`, `sql.unknown_column`, `sql.database`, …).
+
+Tests: goldens `sql_predicates` (precedence kept, arguments once and in
+order, a reused slot, nesting, a `$(…)` value, a trailing `--`
+comment), `err_sql_predicates` (13 refusals when checking) and
+`err_sql_predicate_syntax` (6 when parsing);
+`crates/cli/tests/databases.rs`'s
+`predicates_resolve_columns_where_they_are_spliced` (an unknown column
+with a schema, a predicate of another database, several databases and
+none named); unit tests for the scan, the lexer and `fastc symbols`.
 
 ## Open questions
 

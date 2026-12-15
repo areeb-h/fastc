@@ -227,6 +227,7 @@
     "match_arm_jumps": "experimental",
     "sql_blocks": "experimental",
     "sql_schemas": "experimental",
+    "sql_predicates": "experimental",
     "regions": "experimental",
     "owned_blocks": "experimental",
     "record_layouts": "experimental",

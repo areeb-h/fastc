@@ -64,6 +64,7 @@ Initial inventory from README, principles, recent measurements and observed test
 | Tests and `assert`, `fastc test` (experimental, ADR 0052) | O | assert.fc, err_assert.fc, err_test_names.fc; testing.rs |
 | Packages: `new`, `add`, `sync`, `verify` (experimental, ADR 0051) | O | packages.rs |
 | Databases, migrations and schema-checked statements (experimental, ADR 0083 DB3) | O | crates/cli/tests/databases.rs (the four DB3 acceptance cases, `fastc db`, `explain sql`); crates/data/tests/schema.rs (the closed-off schema database); shape and feature unit tests in fastc_data; err_sql_blocks.fc |
+| `predicate` declarations and `@{…}` splices (experimental, ADR 0083 DB4) | O | sql_predicates.fc, err_sql_predicates.fc, err_sql_predicate_syntax.fc; crates/cli/tests/databases.rs (columns resolved where spliced); self-host lexer sql_predicates.fc, parser files.frag |
 | std.sqlite (experimental, ADR 0045) | O | std_sqlite.fc, std_sqlite_cache.fc |
 | std.net (experimental, ADR 0044) | O | std_net.rs |
 | std.fs and std.process (experimental, ADR 0074) | O | std_files.rs; `line-count` in embedded_examples.rs |

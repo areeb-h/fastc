@@ -20,6 +20,42 @@
       "patterns": [
         {
           "name": "meta.embedded.block.sql.fastc",
+          "begin": "^\\s*(?:(export)\\s+)?(predicate)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(\\((?:[^()]|\\([^()]*\\))*\\))\\s*(\\{)",
+          "end": "\\}",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.modifier.fastc"
+            },
+            "2": {
+              "name": "keyword.other.predicate.fastc"
+            },
+            "3": {
+              "name": "entity.name.function.predicate.fastc"
+            },
+            "4": {
+              "patterns": [
+                {
+                  "include": "#code"
+                }
+              ]
+            },
+            "5": {
+              "name": "punctuation.section.embedded.begin.fastc"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.section.embedded.end.fastc"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#sql-body"
+            }
+          ]
+        },
+        {
+          "name": "meta.embedded.block.sql.fastc",
           "begin": "(?<!\\b(?:if|while|match|in|catch)\\s)\\b(sql)(?:\\s+([A-Za-z_][A-Za-z0-9_]*))?\\s*(\\{)",
           "end": "\\}",
           "beginCaptures": {
@@ -76,6 +112,35 @@
           "name": "string.unquoted.dollar.sql.fastc",
           "begin": "(\\$[A-Za-z_]?[A-Za-z0-9_]*\\$)",
           "end": "\\1"
+        },
+        {
+          "name": "meta.interpolation.splice.fastc",
+          "begin": "(@\\{)\\s*([A-Za-z_][A-Za-z0-9_]*)?",
+          "end": "\\}",
+          "beginCaptures": {
+            "1": {
+              "name": "punctuation.section.embedded.begin.fastc"
+            },
+            "2": {
+              "name": "entity.name.function.predicate.fastc"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.section.embedded.end.fastc"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#parens"
+            },
+            {
+              "include": "#strings"
+            },
+            {
+              "include": "#code"
+            }
+          ]
         },
         {
           "name": "meta.interpolation.fastc",

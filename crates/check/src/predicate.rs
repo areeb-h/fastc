@@ -294,3 +294,16 @@ fn predicate_cycle(decls: &[PredicateDecl], path: &mut Vec<String>, acyclic: &mu
     acyclic.insert(current);
     None
 }
+
+/// The predicates `fastc symbols` lists, by module and line.
+pub(crate) fn predicate_facts(predicates: &std::collections::HashMap<(usize, String), Predicate>) -> Vec<HPredicate> {
+    let mut facts: Vec<HPredicate> = predicates.iter().map(|((module, name), p)| HPredicate {
+        name: name.clone(),
+        module: *module,
+        line: p.line,
+        params: p.params.iter().map(|(n, ty, _)| (n.clone(), ty.clone())).collect(),
+        database: p.database.clone(),
+    }).collect();
+    facts.sort_by(|a, b| (a.module, a.line, &a.name).cmp(&(b.module, b.line, &b.name)));
+    facts
+}

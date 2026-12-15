@@ -333,6 +333,20 @@ pub struct HProgram {
     pub statements: Vec<fastc_data::Statement>,
     /// Each database's run-time facts, in fastc.toml's order (ADR 0083).
     pub databases: Vec<DatabaseFacts>,
+    /// Every `predicate` declaration, by module and line (ADR 0083
+    /// section 9), as `fastc symbols` lists them.
+    pub predicates: Vec<HPredicate>,
+}
+
+/// A declared predicate. It isn't a value, so nothing else in the
+/// program refers to it once its splices are expanded.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HPredicate {
+    pub name: String,
+    pub module: usize,
+    pub line: usize,
+    pub params: Vec<(String, Ty)>,
+    pub database: Option<String>,
 }
 
 /// A std.log call as `fastc docs --logs` lists it.

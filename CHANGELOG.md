@@ -4,6 +4,17 @@
 
 ### Added
 
+- Predicates (ADR 0083 DB4, capability `sql_predicates`, experimental):
+  `predicate matching(s: Search, pattern: str) { … }` declares one SQL
+  condition at the top level, and `@{matching(s, pattern)}` splices it
+  into a `sql` block or another predicate, in parentheses, so its
+  `OR`s stay together. Arguments are evaluated once, left to right; the
+  body sees only its parameters; its values are checked and its columns
+  resolved against the block's database where it is spliced. A `;`, a
+  parenthesis that doesn't balance, a predicate using itself, an unknown
+  or wrongly called predicate and `export predicate` (a predicate is
+  used only in its own module) are errors. `fastc symbols` lists
+  predicates, and the VS Code grammar highlights their bodies as SQL.
 - Databases (ADR 0083 DB3, capability `sql_schemas`, experimental):
   `[database.NAME]` in `fastc.toml` with a `migrations` folder. The
   checker runs the migrations in a closed-off SQLite inside the compiler
