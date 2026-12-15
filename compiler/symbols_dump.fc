@@ -1,0 +1,207 @@
+# For each file named, builds its import graph with the small loader the
+# two dumps share, summarizes each module from the Fastc parser's tree and
+# resolves names with the port written in Fastc
+# (compiler/syntax/symbols.fc), in the form
+# crates/syntax/examples/symbols_dump.rs prints for the Rust resolver
+# (ADR 0091, SH3c). scripts/self-host-symbols.sh compares the two; the
+# loader, names and qualifiers here must stay those of the Rust dump.
+
+import std.fs
+import std.process
+import syntax.lexer.{lex}
+import syntax.parser.{parser, file, verify}
+import syntax.symbols.{ModuleInfo, DefId, Binding, Table, LookupError, module_info, resolve, lookup, stable_key}
+
+fn id(d: DefId) -> str = "{d.kind}:{d.module}:{d.index}"
+
+fn key_of(real: str) -> str = "/repo/{real.strip_prefix("./") catch real}"
+
+type Loaded(modules: [ModuleInfo], root: str, skip: str)
+
+fn skipped(why: str) -> Loaded = Loaded(modules: [], root: "", skip: why)
+
+# The graph of `entry`, or why it was skipped.
+fn load(entry: str) -> Loaded {
+    cut = entry.find_last("/") catch -1
+    dir = if cut < 0 then "." else entry[..cut]
+    mut keys = [key_of(entry)]
+    mut reals = [entry]
+    mut modules: [ModuleInfo] = []
+    mut index = 0
+    while index < keys.count() {
+        source = fs.read_text(reals[index]) catch _ {
+            return skipped("skip missing {reals[index]}")
+        }
+        lexed = lex(source)
+        mut p = parser(lexed)
+        root = file(source, p)
+        mut clean = lexed.diags.count() == 0 and p.diags.count() == 0
+        if clean {
+            (s, _) = verify(p, root)
+            clean = s < 0
+        }
+        if not clean {
+            return skipped("skip {keys[index]}")
+        }
+        info = module_info(source, p, root, keys[index])
+        mut m = match info {
+            none => return skipped("skip {keys[index]}")
+            i => i
+        }
+        from_std = keys[index].starts_with("<std>/")
+        for imp in m.imports {
+            segs = imp.segments
+            mut key = ""
+            mut real = ""
+            if segs[0] == "std" {
+                if segs.count() != 2 {
+                    return skipped("skip std path {segs.join(".")}")
+                }
+                key = "<std>/{segs[1]}.fc"
+                real = "std/{segs[1]}.fc"
+            } else {
+                if from_std {
+                    return skipped("skip std import {segs.join(".")}")
+                }
+                real = "{dir}/{segs.join("/")}.fc"
+                key = key_of(real)
+            }
+            mut target = -1
+            for k in 0..keys.count() {
+                if target < 0 and keys[k] == key {
+                    target = k
+                }
+            }
+            if target < 0 {
+                if keys.count() >= 64 {
+                    return skipped("skip budget")
+                }
+                keys.push(key)
+                reals.push(real)
+                target = keys.count() - 1
+            }
+            m.dependencies.push(target)
+        }
+        modules.push(m)
+        index += 1
+    }
+    Loaded(modules: modules, root: key_of(dir), skip: "")
+}
+
+fn error_name(e: LookupError) -> str = match e {
+    InvalidModule => "InvalidModule"
+    UnknownName => "UnknownName"
+    NotModule => "NotModule"
+    NotExported => "NotExported"
+    WrongKind => "WrongKind"
+}
+
+fn look(tables: [Table], module: int, q: str, name: str, kind: int) -> str {
+    d = lookup(tables, module, q, name, kind) catch e {
+        return error_name(e)
+    }
+    id(d)
+}
+
+fn sorted(names: [str]) -> [str] = names.sort_by(n => n)
+
+fn table_lines(i: int, t: Table, out: mut [str]) {
+    out.push("table {i}\n")
+    for n in sorted(t.local_names) {
+        out.push("local {n} {id(t.local[n])}\n")
+    }
+    for n in sorted(t.overload_names) {
+        out.push("overload {n} {t.overloads[n].map(d => id(d)).join(" ")}\n")
+    }
+    for n in sorted(t.export_names) {
+        out.push("export {n} {id(t.exports[n])}\n")
+    }
+    for n in sorted(t.import_names) {
+        match t.imports[n] {
+            Definition(d) => out.push("import {n} def {id(d)}\n")
+            Module(m) => out.push("import {n} module {m}\n")
+        }
+    }
+}
+
+fn dump(entry: str, out: mut [str]) {
+    out.push("== {entry}\n")
+    g = load(entry)
+    if g.skip != "" {
+        out.push("{g.skip}\n")
+        return
+    }
+    modules = g.modules
+    for i in 0..modules.count() {
+        m = modules[i]
+        mut selections: [str] = []
+        for imp in m.imports {
+            selections.push(if imp.whole then "whole" else imp.names.map(n => n.0).join(","))
+        }
+        out.push("module {i} {m.path} deps [{m.dependencies.map(d => "{d}").join(" ")}] imports [{selections.join(" ")}] fns {m.fns.count()} types {m.types.count()}\n")
+    }
+    tables = resolve(modules) catch e {
+        help = if e.help == "" then "-" else e.help
+        out.push("error {e.module} {e.start} {e.end} {e.message} | {help}\n")
+        return
+    }
+    mut names: [str] = []
+    for t in tables {
+        for n in t.local_names {
+            if n not in names {
+                names.push(n)
+            }
+        }
+        for n in t.export_names {
+            if n not in names {
+                names.push(n)
+            }
+        }
+        for n in t.import_names {
+            if n not in names {
+                names.push(n)
+            }
+        }
+    }
+    mut wanted = sorted(names).take(25)
+    wanted.push("nope")
+    for i in 0..tables.count() {
+        t = tables[i]
+        table_lines(i, t, out)
+        mut qualifiers = [""]
+        qualifiers.append(sorted(t.import_names))
+        locals = sorted(t.local_names)
+        if locals.count() > 0 {
+            qualifiers.push(locals[0])
+        }
+        qualifiers.push("zzz")
+        for q in qualifiers {
+            for n in wanted {
+                out.push("look {i} [{q}] {n} fn={look(tables, i, q, n, 0)} type={look(tables, i, q, n, 1)}\n")
+            }
+        }
+        for n in locals {
+            k = match stable_key(g.root, modules, t.local[n]) {
+                none => "-"
+                s => "{s.module} {s.kind} {s.name}"
+            }
+            out.push("key {n} {k}\n")
+        }
+    }
+    out.push("look bad {look(tables, tables.count(), "", "x", 0)}\n")
+    missing = stable_key(g.root, modules, DefId(module: 0, kind: 0, index: 9999))
+    gone = match missing {
+        none => true
+        _ => false
+    }
+    out.push("key bad {gone}\n")
+}
+
+fn main() {
+    paths = process.args() catch panic("arguments must be UTF-8")
+    mut out: [str] = []
+    for path in paths {
+        dump(path, out)
+    }
+    print(out.join("").strip_suffix("\n") catch out.join(""))
+}

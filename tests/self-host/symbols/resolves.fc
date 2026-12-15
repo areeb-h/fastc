@@ -1,0 +1,8 @@
+# Overloads with defaults, a whole module, names and qualified lookups.
+import lib
+import lib.{Shape, area, Point}
+fn scale(x: int, by: int = 2) -> int = x * by
+fn scale(x: float, by: float = 2.0) -> float = x * by
+fn main() {
+    print(scale(1), lib.value(), area(3))
+}

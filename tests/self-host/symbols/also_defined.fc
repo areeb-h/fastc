@@ -1,0 +1,2 @@
+import lib.{value}
+fn value() -> int = 3

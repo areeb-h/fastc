@@ -3,8 +3,9 @@
 - **Status:** Proposed 2026-12-15. SH3a (diagnostics rendering) and
   SH3b (the formatter) are implemented and at parity (sections 3 and 4);
   so is SH3c's pure part, module paths, the import graph and the std and
-  package path rules (section 5). Symbol resolution and the loader are
-  not started. The prerequisite it found, `min`
+  package path rules (section 5), and symbol resolution (section 6).
+  The loader is not started; it waits on `std.fs` paths
+  ([ADR 0093](0093-fs-paths.md)). The prerequisite it found, `min`
   and `max`, is accepted and implemented as [ADR 0092](0092-min-max.md).
 - **Date:** 2026-12-15
 - **Builds on:** ADR 0071 (self-hosting slices and what accepts one),
@@ -40,7 +41,7 @@ are three sub-slices, in order of size and of what they need.
 |---|---|---|
 | SH3a | `diag.rs`: rendering, JSON, edit distance, near matches | implemented, parity on 487 files, gate stage (section 3) |
 | SH3b | `fmt.rs`: the formatter, on every repository source and on unformatted variants of them | implemented, parity on 487 files in five forms each, gate stage, faster than Rust (section 4) |
-| SH3c | Module paths, graph, std and package path rules (pure); then symbols, and the loader with `std.fs` and packages | pure part implemented, parity on 490 files, 3000 generated graphs and edge cases, gate stage (section 5); symbols and loader not started |
+| SH3c | Module paths, graph, std and package path rules (pure); then symbols, and the loader with `std.fs` and packages | paths and graph at parity on 490 files, 3000 generated graphs and edge cases (section 5); symbols at parity on 507 import graphs (section 6); gate stages; the loader waits on ADR 0093 |
 
 Each is accepted on ADR 0071 section 2's evidence: exact parity of a
 canonical dump on every `.fc` file in the repository plus hand-written
@@ -224,18 +225,73 @@ in the Rust code changed.
   survived, as it must: they are the same node. All were reverted.
 - Time, the 443 non-case files in one process: Rust 53 ms, Fastc 76 ms.
 
-### 6. SH3c, the rest, planned
+### 6. SH3c: symbol resolution
 
-- **Symbols** (`module_symbols.rs`): definitions, overloads, exports and
-  imports over a loaded graph, with their diagnostics. It reads the
-  parsed program (function and type names and spans, import and export
-  declarations), so it builds on SH2's Fastc tree.
+`compiler/syntax/symbols.fc` ports `module_symbols.rs`: `resolve` (local
+definitions and overloads, exports and their counts, the partial-export
+check in name order, imports whole or by name, with every error message
+and help, including `not_importable`'s variant and not-exported cases),
+`lookup` (plain and qualified, all five errors) and `stable_key`. The
+tables are maps with their key lists beside them; the dump sorts the
+keys, as Rust's `BTreeMap` iterates (Fastc sorts strings by bytes).
+
+The resolver reads a parsed module, so the port also reads one:
+`module_info` takes functions, types, sum variants, imports and exports
+from the Fastc parser's tree (ADR 0072), and adds the hidden function
+for every parameter and field default (`defaults.rs`: functions first,
+with the `nth` of functions sharing a name, then records and variants).
+View expansion (`ui::expand`) is not ported, so a module with a view is
+not summarized and its graph is skipped on both sides.
+
+- `crates/syntax/examples/symbols_dump.rs` and `compiler/symbols_dump.fc`
+  build each file's import graph with a small loader they share
+  (imports from the file's folder, `std.X` from `std/X.fc`; no canonical
+  paths, packages or overlays, which are the loader's to port), print
+  each module's summary counts, then `resolve`'s first error or the
+  tables in name order, `lookup` of up to 25 names under every
+  qualifier and kind, and stable keys.
+- `scripts/self-host-symbols.sh` compares them on every `.fc` file plus
+  the cases in `tests/self-host/symbols/` (a name defined twice, an
+  import clashing with a definition, a variant of an exported and an
+  unexported type, a missing name, a module imported twice, two partly
+  exported overload groups, overloads and variants with defaults), and
+  is the gate's "Self-hosted symbols" stage.
+
+**Evidence (2026-12-15, the same container; informal):**
+
+- Parity: 507 of 507 files identical (6 MB a side; first run on 499
+  files identical too). Of the graphs, 437 resolve, 126 of them across
+  modules; 61 are skipped for a syntax error or a view; 9 for a module
+  that isn't there.
+- The harness fails when it should. Each change below, made alone to
+  `symbols.fc`, failed the comparison: a default's `nth` dropped from
+  its name or always 0; every parameter given a default function;
+  variant and record defaults left out; overload groups checked in
+  declaration order rather than name order (this first survived; the
+  `partial_two.fc` case was added and it then failed); the
+  partial-export, builtin, defined-here, imported-twice and variant
+  checks removed; the variant help always naming the type as exported;
+  a qualifier that names a local accepted; a module where a definition
+  was wanted reported as unknown; the kind check removed; whole and
+  listed imports swapped; an export listed twice. Three changes
+  survived and must: treating any function after a local as an
+  overload (functions always precede types), and two checks on import
+  targets that a loaded graph always satisfies. All were reverted.
+- Unreachable from parsed source, and so not compared: `exported but
+  not defined`, `exported twice`, `invalid import graph` and `invalid
+  import target` guard graphs built by hand; the parser always pairs an
+  export with its definition.
+- Time, the 448 non-case files in one process (load, parse, resolve,
+  print): Rust 487 ms, Fastc 369 ms.
+
+### 7. SH3c, the loader, planned
+
 - **The loader** (`module_loader.rs`): reading files, canonical paths
   inside the project root, overlays, packages and the embedded std
   sources, budgets and the cycle message. Canonicalizing a path and
-  asking whether one is a file or a folder are not in `std.fs` yet
-  (ADR 0074 has whole files only); they are the next gap to close in
-  the language, by an ADR, before the loader is ported.
+  asking whether one is a file or a folder were not in `std.fs`
+  (ADR 0074 has whole files only); [ADR 0093](0093-fs-paths.md) adds
+  them, and the loader is ported on it.
 
 ## Consequences
 
