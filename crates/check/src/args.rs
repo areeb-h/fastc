@@ -257,7 +257,7 @@ impl Checker<'_> {
         self.check_row_type(idx, &binding, span, block);
         if self.is_known(idx, crate::builtins::Known::SqlOpen) {
             let database = (0..sources.len()).find(|&k| slot_of[k] == 1).map(|k| sources[k]);
-            self.check_open_database(database, span);
+            self.check_open_database(idx, database, span);
         }
         if self.known_type(KnownType::AuthError).is_some() {
             self.check_value_guard(idx, &binding, span);

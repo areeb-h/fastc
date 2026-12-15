@@ -1,0 +1,8 @@
+# Shared by the other cases in this folder.
+export type Shape = Circle(r: float = 1.0) | Square(side: float)
+type Hidden = Open | Shut
+export fn value() -> int = 1
+fn secret() -> int = 2
+export fn area(s: Shape) -> float = 0.0
+export fn area(n: int, scale: int = 2) -> float = 1.0
+export type Point(x: int = 0, y: int = 0)

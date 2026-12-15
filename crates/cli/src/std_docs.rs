@@ -105,8 +105,13 @@ mod tests {
         assert!(docs.contains(r#""name":"open","signature":"fn open(path: str, database: str = \"\") -> Db fails SqlError""#), "{docs}");
         assert!(docs.contains(r#""name":"require_schema","signature":"fn require_schema(db: Db) fails SqlError""#), "{docs}");
         assert!(docs.contains(r#""signature":"fn last_id(db: Db) -> int""#), "{docs}");
-        assert!(docs.contains(r#""kind":"type","name":"Value""#), "{docs}");
+        assert!(!docs.contains(r#""name":"Value""#), "std.sql holds Value: {docs}");
         assert!(!docs.contains("prepare") && !docs.contains("Stmt"), "private names leak: {docs}");
+        let shared = module_docs("std.sql").unwrap();
+        assert!(shared.contains(r#""kind":"type","name":"Value""#), "{shared}");
+        assert!(shared.contains(r#""kind":"type","name":"SqlError""#), "{shared}");
+        assert!(shared.contains(r#""signature":"fn trusted(text: str, reason: str) -> Sql""#), "{shared}");
+        assert!(!shared.contains("param_int"), "builtins the compiler calls leak: {shared}");
         assert_eq!(module_docs("std.nope"), None);
         assert_eq!(module_docs("sqlite"), None);
     }

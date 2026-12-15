@@ -1,0 +1,84 @@
+# Map benchmark (bench/maps/README.md). BENCH_MODE picks the work:
+#   keys   only the 32 shared keys: the baseline the others subtract
+#   small  BENCH_N maps of BENCH_K entries each, {str: int}, keys shared
+#   ints   one {int: int} of BENCH_N entries
+#   strs   one {str: int} of BENCH_N distinct keys
+# Each builds its maps, keeps them alive, looks every entry up once and
+# prints a checksum that the Rust program must match.
+
+extern "stdlib.h" {
+    fn getenv(name: cstr) -> cstr?
+}
+
+fn env(name: str, default: str) -> str {
+    if let raw = getenv(name) {
+        return raw.to_str() catch default
+    }
+    default
+}
+
+fn shared_keys() -> [str] {
+    mut keys: [str] = []
+    for i in 0..32 {
+        keys.push("key{i}")
+    }
+    keys
+}
+
+fn small(n: int, k: int, keys: [str]) -> int {
+    mut maps: [{str: int}] = []
+    for i in 0..n {
+        mut m: {str: int} = {}
+        for j in 0..k {
+            m[keys[j]] = i + j
+        }
+        maps.push(m)
+    }
+    mut sum = 0
+    for m in maps {
+        for j in 0..k {
+            sum += m[keys[j]]
+        }
+        sum += m.count()
+    }
+    sum
+}
+
+fn ints(n: int) -> int {
+    mut m: {int: int} = {}
+    for i in 0..n {
+        m[i * 7 + 1] = i
+    }
+    mut sum = 0
+    for i in 0..n {
+        sum += m[i * 7 + 1]
+    }
+    sum + m.count()
+}
+
+fn strs(n: int) -> int {
+    mut m: {str: int} = {}
+    for i in 0..n {
+        m["s{i}"] = i
+    }
+    mut sum = 0
+    for i in 0..n {
+        sum += m["s{i}"]
+    }
+    sum + m.count()
+}
+
+fn main() {
+    mode = env("BENCH_MODE", "small")
+    n = env("BENCH_N", "100000").to_int() catch 100000
+    k = env("BENCH_K", "4").to_int() catch 4
+    keys = shared_keys()
+    result = match mode {
+        "keys" => keys.count()
+        "small" => small(n, k, keys)
+        "ints" => ints(n)
+        "strs" => strs(n)
+        _ => -1
+    }
+    print(result)
+}

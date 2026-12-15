@@ -1,6 +1,8 @@
 # std.sqlite (ADR 0045): an embedded database. Experimental until the
 # first release (ADR 0043).
 
+import std.sql.{Sql, Value, SqlError, trusted}
+
 extern "sqlite3.h" link "sqlite3" {
     type Conn = ptr sqlite3 drop fastc_sqlite_close
     type Stmt = ptr sqlite3_stmt drop fastc_sqlite_release
@@ -62,6 +64,7 @@ extern "sqlite3.h" link "sqlite3" {
     fn sqlite3_libversion_number() -> c_int
     fn fastc_database_index(name: cstr) -> c_int
     fn fastc_database_name(i: c_int) -> cstr
+    fn fastc_database_engine(i: c_int) -> cstr
     fn fastc_database_minimum(i: c_int) -> c_int
     fn fastc_database_exclusive(i: c_int) -> c_int
     fn fastc_database_migrations(i: c_int) -> c_int
@@ -79,71 +82,6 @@ extern "sqlite3.h" link "sqlite3" {
 # block whose handle this is (ADR 0083 section 8): while a block is open,
 # only its handle runs statements.
 export type Db(conn: Conn, database: i32, owner: int = 0)
-
-# A statement written in the source with the values bound to it: a
-# `sql { … }` block (ADR 0083), whose `$x` values are evaluated once, when
-# the block is, and held here; or a string literal without `{…}` holes
-# (ADR 0062), whose values are `?` parameters given separately. Text built
-# at run time becomes one only through `trusted`, which says why, and a
-# search finds every use. `refused` names a value that can't be bound
-# (a `u64` above the largest INTEGER, or NaN): running fails with `Range`.
-# A block's `database` is the one it was checked against, so running it on
-# a handle opened as another fails with `WrongDatabase`; -1, any, for text.
-export type Sql(text: str, params: [Value] = [], refused: str = "", database: i32 = -1) sealed opaque literal
-
-# Text built at run time, trusted as SQL for the reason given: never
-# with a value from a request in it.
-export fn trusted(text: str, reason: str) -> Sql = Sql(text:)
-
-# A LIKE pattern for text containing `text` anywhere: its `%`, `_` and
-# `\` are escaped with `\`, so write `LIKE $pattern ESCAPE '\'`. With a
-# value bound, a request can still choose what to look for, but not a
-# pattern of its own.
-export fn contains(text: str) -> str {
-    mut out = "%"
-    for ch in text.chars() {
-        if ch == "%" or ch == "_" or ch == "\\" {
-            out.push("\\")
-        }
-        out.push(ch)
-    }
-    out.push("%")
-    out
-}
-
-export type Value = Null | Int(v: int) | Float(v: float) | Text(v: str) | Blob(v: [byte])
-
-export type SqlError =
-    CantOpen(message: str) | Busy(message: str) | Constraint(message: str)
-    | ReadOnly(message: str) | NotText(column: int)
-    | Column(name: str, message: str) | NoRow | TooManyRows | Range(name: str, value: str)
-    | CursorOpen(message: str)
-    | EngineVersion(found: str, needed: str)
-    | WrongDatabase(statement: str, handle: str)
-    | SchemaDrift(differences: [str])
-    | InTransaction(message: str) | TransactionAborted(first: str)
-    | Other(code: int, message: str)
-
-# What a `sql { … }` block is made of (ADR 0083 sections 4 to 6): the
-# compiler writes these calls, one per `$` value, in order.
-builtin fn sql_block(text: str, params: [Value], refused: str, database: int) -> Sql = Sql(text:, params:, refused:, database: database.to(i32))
-builtin fn param_int(v: int) -> Value = Int(v:)
-builtin fn param_u64(v: u64) -> Value = Int(v: v.wrap(int))
-builtin fn param_float(v: float) -> Value = Float(v:)
-builtin fn param_bool(v: bool) -> Value = Int(v: if v then 1 else 0)
-builtin fn param_text(v: str) -> Value = Text(v:)
-builtin fn param_blob(v: [byte]) -> Value = Blob(v:)
-builtin fn param_null() -> Value = Null
-
-# A `u64` above 2^63-1, which an INTEGER can't hold, as the value `Range`
-# reports; "" when it fits.
-builtin fn refused_u64(v: u64, name: str) -> str = if v > 9223372036854775807 then "{name}\n{v}" else ""
-
-# NaN, which SQLite would store as NULL; "" for any other float.
-builtin fn refused_float(v: float, name: str) -> str = if v != v then "{name}\nNaN" else ""
-
-# The first value refused, or "".
-builtin fn refused(reasons: [str]) -> str = reasons.find(it != "") catch ""
 
 # The error for a failed call, from SQLite's primary result code.
 # A failure SQLite reported on `conn`. Inside a `transaction` block it
@@ -172,7 +110,7 @@ fn failure(code: i32, message: str) -> SqlError {
     if primary == SQLITE_READONLY {
         return ReadOnly(message: message)
     }
-    Other(code: code.to(int), message: message)
+    Engine(code: "{code}", message: message)
 }
 
 # Opens or creates a database file read-write; ":memory:" is a private
@@ -188,13 +126,17 @@ export builtin fn open(path: str, database: str = "") -> Db fails SqlError {
     if index < 0 {
         fail CantOpen(message: "the program has no database `{database}`")
     }
+    engine = fastc_database_engine(index).to_str() catch ""
+    if engine != "sqlite" {
+        fail CantOpen(message: "database `{fastc_database_name(index).to_str() catch ""}` is a {engine} database: open it with its engine's module")
+    }
     found = sqlite3_libversion_number()
     needed = fastc_database_minimum(index)
     if found < needed {
         fail EngineVersion(found: version_text(found), needed: version_text(needed))
     }
     (code, conn) = fastc_sqlite_open(path)
-    c = conn catch fail Other(code: SQLITE_NOMEM.to(int), message: "out of memory")
+    c = conn catch fail Engine(code: "{SQLITE_NOMEM}", message: "out of memory")
     if code != SQLITE_OK {
         fail error(c, code)
     }
@@ -241,7 +183,7 @@ fn prepare(db: Db, sql: Sql, given: [Value]) -> Stmt fails SqlError {
         return prepare_block(db, sql)?
     }
     if sql.params.count() > 0 {
-        fail Other(code: SQLITE_MISUSE.to(int), message: "a `sql` block binds its own `$` values: give it no list of values")
+        fail Engine(code: "{SQLITE_MISUSE}", message: "a `sql` block binds its own `$` values: give it no list of values")
     }
     s = statement(db, sql.text)?
     bind(db, s, given)?
@@ -267,12 +209,12 @@ fn statement(db: Db, text: str) -> Stmt fails SqlError {
     admit(db)?
     (code, stmt) = fastc_sqlite_prepare_cached(db.conn, text)
     if code == -1 {
-        fail Other(code: SQLITE_MISUSE.to(int), message: "run and query take one statement; use exec for several")
+        fail Engine(code: "{SQLITE_MISUSE}", message: "run and query take one statement; use exec for several")
     }
     if code != SQLITE_OK {
         fail error(db.conn, code)
     }
-    s = stmt catch fail Other(code: SQLITE_MISUSE.to(int), message: "the SQL holds no statement")
+    s = stmt catch fail Engine(code: "{SQLITE_MISUSE}", message: "the SQL holds no statement")
     # A write while a `rows` loop reads the same connection could change
     # the rows it hasn't read yet (ADR 0083 section 10).
     if sqlite3_stmt_readonly(s) == 0 and fastc_sqlite_cursors(db.conn) > 0 {
@@ -286,7 +228,7 @@ fn cursor_open() -> SqlError = CursorOpen(message: "a `rows` loop is still readi
 fn bind(db: Db, s: Stmt, params: [Value]) fails SqlError {
     wanted = sqlite3_bind_parameter_count(s).to(int)
     if wanted != params.count() {
-        fail Other(code: SQLITE_RANGE.to(int), message: "values given: {params.count()}, `?` placeholders in the statement: {wanted}")
+        fail Engine(code: "{SQLITE_RANGE}", message: "values given: {params.count()}, `?` placeholders in the statement: {wanted}")
     }
     for (i, p) in params.enumerate() {
         n = (i + 1).to(i32)
@@ -556,6 +498,17 @@ export builtin fn run(db: Db, sql: Sql, params: [Value] = []) -> int fails SqlEr
     sqlite3_changes(db.conn).to(int)
 }
 
+# A `table` record's `update` or `delete` (ADR 0083 section 10): whether
+# a row had the key.
+builtin fn key_changed(db: Db, sql: Sql) -> bool fails SqlError {
+    s = prepare_block(db, sql)?
+    code = sqlite3_step(s)
+    if code != SQLITE_DONE {
+        fail error(db.conn, code)
+    }
+    sqlite3_changes(db.conn) > 0
+}
+
 # Runs one statement and gives every row, each a list of its columns: for
 # results whose shape is known only at run time.
 export fn query(db: Db, sql: Sql, params: [Value] = []) -> [[Value]] fails SqlError {
@@ -615,15 +568,6 @@ export fn transaction[T, E](db: Db, body: fn(Db) -> T fails E) -> T fails E | Sq
     value
 }
 
-# Whether running the transaction again may succeed: it failed before
-# changing anything because another connection held the lock (`Busy`).
-# Fastc never retries by itself, since a body may have done something
-# outside the database; a program's own loop can (ADR 0083 section 8).
-export fn retryable(e: SqlError) -> bool = match e {
-    Busy(_) => true
-    _ => false
-}
-
 # An open `transaction` block (ADR 0083 section 8): its guard, whose drop
 # undoes the block unless it was kept, and its handle.
 type Tx(open: TxOpen, db: Db)
@@ -639,12 +583,12 @@ builtin fn tx_begin(db: Db, kind: int) -> Tx fails SqlError {
         admit(db)?
     }
     if code == -3 {
-        fail Other(code: SQLITE_MISUSE.to(int), message: "`transaction` blocks nest at most 64 deep")
+        fail Engine(code: "{SQLITE_MISUSE}", message: "`transaction` blocks nest at most 64 deep")
     }
     if code != SQLITE_OK {
         fail error(db.conn, code)
     }
-    open = guard catch fail Other(code: SQLITE_MISUSE.to(int), message: "no transaction guard")
+    open = guard catch fail Engine(code: "{SQLITE_MISUSE}", message: "no transaction guard")
     Tx(open:, db: Db(conn: db.conn, database: db.database, owner: fastc_sqlite_tx_owner(db.conn)))
 }
 
@@ -668,7 +612,7 @@ builtin fn tx_commit(t: Tx) fails SqlError {
 # `fastc_claims`, kept until the application deletes them.
 export fn claim(db: Db, key: str) -> bool fails SqlError {
     if key == "" or key.byte_count() > 200 {
-        fail Other(code: SQLITE_RANGE.to(int), message: "a claim key is 1 to 200 bytes")
+        fail Engine(code: "{SQLITE_RANGE}", message: "a claim key is 1 to 200 bytes")
     }
     exec(db, "CREATE TABLE IF NOT EXISTS fastc_claims (key TEXT PRIMARY KEY, at INTEGER NOT NULL) WITHOUT ROWID")?
     run(db, "INSERT OR IGNORE INTO fastc_claims (key, at) VALUES (?, CAST(strftime('%s', 'now') AS INTEGER))", [Text(v: key)])? == 1

@@ -7,7 +7,8 @@ import std.action
 import std.html
 import std.auth.{key_of}
 import std.secret.{Secret}
-import std.sqlite.{Db, Value, SqlError, open, exec, run, query, transaction, claim}
+import std.sqlite.{Db, open, exec, run, query, transaction, claim}
+import std.sql.{Value, SqlError}
 
 type App(db: Db, key: Secret[[byte]])
 

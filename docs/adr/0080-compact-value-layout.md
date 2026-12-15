@@ -587,8 +587,12 @@ with the process itself, takes about 19 MiB.
 
 ## Open questions
 
-- Maps (`FcMap`) weren't measured. Their entries may deserve the same
-  review.
+- ~~Maps (`FcMap`) weren't measured.~~ Measured in
+  `docs/performance/2026-12-15-maps.md` (`bench/maps`): a map of 1 to
+  4 entries costs about 343 bytes against Rust's 174 to 270, mostly the
+  112-byte header and the 8-entry first block; a map of 1M entries uses
+  less memory than Rust's `HashMap`. Changing the layout is left to its
+  own ADR.
 - ~~Whether L3's scratch stack should be capped, with large arrays built
   as today.~~ Answered by measurement: it is, at 64 KiB per array (see
   "L3 as built").

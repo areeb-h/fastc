@@ -55,7 +55,15 @@ fn opener(k: K) -> bool = k == LParen or k == LBracket or k == LBrace
 fn closer(k: K) -> bool = k == RParen or k == RBracket or k == RBrace
 
 # A word that starts one of a type's clauses on its own line.
-fn clause_word(w: str) -> bool = w in ["json", "sealed", "opaque", "literal", "without", "layout"]
+fn clause_word(w: str) -> bool = w in [
+    "json",
+    "sealed",
+    "opaque",
+    "literal",
+    "without",
+    "layout",
+    "table"
+]
 
 # The length of the Unicode white space character at byte `i`, or 0: the
 # characters Rust's `str::trim` removes.

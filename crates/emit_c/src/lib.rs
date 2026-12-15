@@ -112,8 +112,14 @@ pub fn emit_with_options(prog: &HProgram, src_path: &str, options: EmitOptions) 
 
 /// Function declaration paths, keyed by HIR name (including specialized copies).
 pub fn emit_with_function_paths(prog: &HProgram, src_path: &str, options: EmitOptions, paths: &HashMap<String, String>) -> String {
+    let deciding = fastc_check::profile::phase("emit.string_match");
     let views = if options.string_match { string_match::read_only_decisions(prog) } else { Vec::new() };
-    emit_partition(prog, src_path, options, paths, None, &views, &Proofs::of(prog, options))
+    drop(deciding);
+    let proving = fastc_check::profile::phase("emit.proofs");
+    let proofs = Proofs::of(prog, options);
+    drop(proving);
+    let _p = fastc_check::profile::phase("emit.functions");
+    emit_partition(prog, src_path, options, paths, None, &views, &proofs)
 }
 
 /// What the ownership facts, computed once per emission for this program,

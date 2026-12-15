@@ -120,7 +120,7 @@ impl Checker<'_> {
                 if outer == Some(e.span) && matches!(value.kind, ExprKind::Transaction { .. }) {
                     cx.statement_at = Some(value.span);
                 }
-                let r = self.catch_expr(cx, value, bind, handler, expected);
+                let r = self.catch_expr(cx, value, bind, handler, expected, outer == Some(e.span));
                 cx.statement_at = outer;
                 r
             }

@@ -1,0 +1,20 @@
+# Error sets: the ok value, twice, not a record or sum, canonical order.
+type Shape = Circle(r: float) | Dot
+type NotFound(path: str)
+type Denied(path: str)
+type Point(x: int)
+fn a() -> Point fails Point { fail Point(x: 1) }
+fn b() -> int fails NotFound | NotFound { 1 }
+fn c() -> int fails int | str { 1 }
+fn d() -> int fails Denied | NotFound | Shape { 1 }
+fn e() -> int fails { 1 }
+fn f() fails Denied { }
+fn g[E]() -> int fails E | E { 1 }
+fn h[E, F]() -> int fails F | Denied | E { 1 }
+fn i[E: Eq]() -> int fails E { 1 }
+fn j[E: Show](x: fn() -> int fails E) -> int = 1
+fn k(x: fn(int) -> str fails NotFound | Denied, y: fn() fails Shape) {}
+fn l(x: fn() -> Point fails Point | int) {}
+fn m(x: NotFound | Denied, y: Point | int, z: NotFound | NotFound) {}
+fn n[E](x: E | Denied) {}
+fn main() {}

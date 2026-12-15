@@ -1,0 +1,554 @@
+# The checker's types, written in Fastc (ADR 0097, self-hosting slice
+# SH4): crates/check/src/hir.rs's `Ty`, and the questions the checker asks
+# of one.
+#
+# Types are interned (ADR 0097 section 3): a type is an `int`, an index
+# into one table of nodes, and each distinct type is stored once, found
+# through its key. Two types are equal exactly when their numbers are.
+# A record's name and whether it needs dropping are looked up from its
+# declaration, in `names` and `drops`, rather than carried in each use.
+
+export type TK = KInt
+    | KFixed
+    | KFloat
+    | KBool
+    | KStr
+    | KUnit
+    | KArray
+    | KMap
+    | KRecord
+    | KSum
+    | KOpt
+    | KTuple
+    | KErrs
+    | KFail
+    | KHandle
+    | KBlock
+    | KFn
+    | KParam
+    | KError
+
+# One type: its kind, a number (the width of a fixed integer, a record's
+# declaration, a type parameter's entry in `params`) and its parts,
+# `kids[first..first + count]`. A function type's parts are its
+# parameters and then its result; a failure's, its ok type and then its
+# errors.
+export type TyNode(kind: TK, a: int, first: int, count: int)
+
+# A type parameter: its position, name, builtin constraints (`bound`
+# bits) and the interfaces it requires, by type number.
+export type TyParam(index: int, name: str, bounds: int, ifaces: [int])
+
+export type Types(nodes: [TyNode], kids: [int], keys: {str: int}, params: [TyParam], names: [str], drops: [bool])
+
+# The builtin constraints (hir.rs's `bound`).
+export fn b_eq() -> int = 1
+export fn b_ordered() -> int = 2
+export fn b_hash() -> int = 4
+export fn b_show() -> int = 8
+export fn b_encode() -> int = 16
+export fn b_decode() -> int = 32
+export fn b_data() -> int = 48
+export fn b_log() -> int = 64
+
+export fn bound_named(name: str) -> int = match name {
+    "Eq" => 1
+    "Ordered" => 2
+    "Hash" => 4
+    "Show" => 8
+    "Encode" => 16
+    "Decode" => 32
+    "Data" => 48
+    "Log" => 64
+    _ => 0
+}
+
+# The names of the constraints in `bits`, `Data` for both its halves.
+export fn bound_names(bits: int) -> [str] {
+    halves = if bits & 48 == 48 then 48 else 0
+    mut out: [str] = []
+    for (b, n) in [
+        (1, "Eq"),
+        (2, "Ordered"),
+        (4, "Hash"),
+        (8, "Show"),
+        (48, "Data"),
+        (16, "Encode"),
+        (32, "Decode"),
+        (64, "Log")
+    ] {
+        keep = if b == 48 then halves == 48 else bits & b != 0 and halves & b == 0
+        if keep {
+            out.push(n)
+        }
+    }
+    out
+}
+
+export fn fixed_names() -> [str] = ["i8", "i16", "i32", "byte", "u16", "u32", "u64"]
+
+# The types every table starts with, at these numbers.
+export fn t_int() -> int = 0
+export fn t_float() -> int = 1
+export fn t_bool() -> int = 2
+export fn t_str() -> int = 3
+export fn t_unit() -> int = 4
+export fn t_error() -> int = 5
+# `i8` is 6, through `u64` at 12.
+export fn t_fixed(i: int) -> int = 6 + i
+
+fn code(k: TK) -> int = match k {
+    KInt => 0
+    KFixed => 1
+    KFloat => 2
+    KBool => 3
+    KStr => 4
+    KUnit => 5
+    KArray => 6
+    KMap => 7
+    KRecord => 8
+    KSum => 9
+    KOpt => 10
+    KTuple => 11
+    KErrs => 12
+    KFail => 13
+    KHandle => 14
+    KBlock => 15
+    KFn => 16
+    KParam => 17
+    KError => 18
+}
+
+# The number of the type `kind` with `a` and `parts`, stored if new.
+export fn intern(t: mut Types, kind: TK, a: int, parts: [int]) -> int {
+    key = "{code(kind)}:{a}:{parts.map(x => "{x}").join(",")}"
+    match t.keys.get(key) {
+        none => {
+            id = t.nodes.count()
+            t.nodes.push(TyNode(kind: kind, a: a, first: t.kids.count(), count: parts.count()))
+            t.kids.append(parts)
+            t.keys[key] = id
+            id
+        }
+        found => found
+    }
+}
+
+export fn new_types() -> Types {
+    mut t = Types(nodes: [], kids: [], keys: {}, params: [], names: [], drops: [])
+    for k in [KInt, KFloat, KBool, KStr, KUnit, KError] {
+        intern(t, k, 0, [])
+    }
+    for i in 0..7 {
+        intern(t, KFixed, i, [])
+    }
+    t
+}
+
+export fn param_ty(t: mut Types, p: TyParam) -> int {
+    key = "P:{p.index}:{p.name}:{p.bounds}:{p.ifaces.map(x => "{x}").join(",")}"
+    match t.keys.get(key) {
+        none => {
+            t.params.push(p)
+            id = intern(t, KParam, t.params.count() - 1, [])
+            t.keys[key] = id
+            id
+        }
+        found => found
+    }
+}
+
+export fn array_of(t: mut Types, e: int) -> int = intern(t, KArray, 0, [e])
+
+export fn opt_of(t: mut Types, e: int) -> int = intern(t, KOpt, 0, [e])
+
+export fn map_of(t: mut Types, k: int, v: int) -> int = intern(t, KMap, 0, [k, v])
+
+export fn tuple_of(t: mut Types, items: [int]) -> int = intern(t, KTuple, 0, items)
+
+# `fn(ps) -> r`.
+export fn fn_of(t: mut Types, ps: [int], r: int) -> int {
+    mut parts = ps
+    parts.push(r)
+    intern(t, KFn, 0, parts)
+}
+
+export fn fail_of(t: mut Types, ok: int, errs: [int]) -> int {
+    mut parts = [ok]
+    parts.append(errs)
+    intern(t, KFail, 0, parts)
+}
+
+# A user type: a sum or a record, with its type arguments.
+export fn user_of(t: mut Types, id: int, sum: bool, args: [int]) -> int = intern(t, if sum then KSum else KRecord, id, args)
+
+export fn kind(t: Types, id: int) -> TK = t.nodes[id].kind
+
+export fn kid(t: Types, id: int, i: int) -> int = t.kids[t.nodes[id].first + i]
+
+export fn kids(t: Types, id: int) -> [int] {
+    n = t.nodes[id]
+    t.kids[n.first..n.first + n.count]
+}
+
+export fn param_of(t: Types, id: int) -> TyParam = t.params[t.nodes[id].a]
+
+export fn is_user(t: Types, id: int) -> bool {
+    k = t.nodes[id].kind
+    k == KRecord or k == KSum
+}
+
+# `Ty::needs_drop`.
+export fn needs_drop(t: Types, id: int) -> bool {
+    n = t.nodes[id]
+    match n.kind {
+        KStr => true
+        KArray => true
+        KMap => true
+        KHandle => true
+        KFn => true
+        KRecord => t.drops[n.a] or kids(t, id).any(x => needs_drop(t, x))
+        KSum => t.drops[n.a] or kids(t, id).any(x => needs_drop(t, x))
+        KOpt => needs_drop(t, kid(t, id, 0))
+        KErrs => kids(t, id).any(x => needs_drop(t, x))
+        KTuple => kids(t, id).any(x => needs_drop(t, x))
+        _ => false
+    }
+}
+
+fn joined(t: Types, ids: [int], sep: str) -> str = ids.map(x => name(t, x)).join(sep)
+
+# `Ty::name`: the type as messages show it.
+export fn name(t: Types, id: int) -> str {
+    n = t.nodes[id]
+    match n.kind {
+        KInt => "int"
+        KFixed => fixed_names()[n.a]
+        KFloat => "float"
+        KBool => "bool"
+        KStr => "str"
+        KUnit => "nothing"
+        KArray => "[{name(t, kid(t, id, 0))}]"
+        KBlock => "Block[{name(t, kid(t, id, 0))}]"
+        KMap => "{{{name(t, kid(t, id, 0))}: {name(t, kid(t, id, 1))}}}"
+        KRecord => user_name(t, id)
+        KSum => user_name(t, id)
+        KHandle => t.names[n.a]
+        KOpt => "{name(t, kid(t, id, 0))}?"
+        KTuple => "({joined(t, kids(t, id), ", ")})"
+        KErrs => joined(t, kids(t, id), " | ")
+        KFail => {
+            all = kids(t, id)
+            errs = joined(t, all[1..], " | ")
+            if all[0] == t_unit() {
+                return "fails {errs}"
+            }
+            "{name(t, all[0])} fails {errs}"
+        }
+        KFn => {
+            all = kids(t, id)
+            r = all[all.count() - 1]
+            ps = joined(t, all[..all.count() - 1], ", ")
+            if r == t_unit() {
+                return "fn({ps})"
+            }
+            if kind(t, r) == KFail and kid(t, r, 0) == t_unit() {
+                return "fn({ps}) {name(t, r)}"
+            }
+            "fn({ps}) -> {name(t, r)}"
+        }
+        KParam => param_of(t, id).name
+        KError => "?"
+    }
+}
+
+fn user_name(t: Types, id: int) -> str {
+    n = t.nodes[id]
+    if n.count == 0 {
+        return t.names[n.a]
+    }
+    "{t.names[n.a]}[{joined(t, kids(t, id), ", ")}]"
+}
+
+# `Ty::has_error`.
+export fn has_error(t: Types, id: int) -> bool = match t.nodes[id].kind {
+    KError => true
+    KArray => has_error(t, kid(t, id, 0))
+    KOpt => has_error(t, kid(t, id, 0))
+    KBlock => has_error(t, kid(t, id, 0))
+    KMap => has_error(t, kid(t, id, 0)) or has_error(t, kid(t, id, 1))
+    KTuple => kids(t, id).any(x => has_error(t, x))
+    _ => false
+}
+
+# `Ty::ordered`.
+export fn ordered(t: Types, id: int) -> bool = match t.nodes[id].kind {
+    KInt => true
+    KFixed => true
+    KFloat => true
+    KStr => true
+    KTuple => kids(t, id).all(x => ordered(t, x))
+    KParam => param_of(t, id).bounds & 2 != 0
+    _ => false
+}
+
+# `generic::mentions`: names type parameter `index` anywhere inside.
+export fn mentions(t: Types, id: int, index: int) -> bool = match t.nodes[id].kind {
+    KParam => param_of(t, id).index == index
+    KArray => mentions(t, kid(t, id, 0), index)
+    KOpt => mentions(t, kid(t, id, 0), index)
+    KBlock => mentions(t, kid(t, id, 0), index)
+    KMap => mentions(t, kid(t, id, 0), index) or mentions(t, kid(t, id, 1), index)
+    KTuple => kids(t, id).any(x => mentions(t, x, index))
+    KErrs => kids(t, id).any(x => mentions(t, x, index))
+    KFn => kids(t, id).any(x => mentions(t, x, index))
+    KFail => kids(t, id).any(x => mentions(t, x, index))
+    KRecord => kids(t, id).any(x => mentions(t, x, index))
+    KSum => kids(t, id).any(x => mentions(t, x, index))
+    _ => false
+}
+
+fn is_param(t: Types, id: int, index: int) -> bool = kind(t, id) == KParam and param_of(t, id).index == index
+
+# lib.rs's `in_errors`: type parameter `index` stands for errors inside.
+export fn in_errors(t: Types, id: int, index: int) -> bool = match t.nodes[id].kind {
+    KArray => in_errors(t, kid(t, id, 0), index)
+    KOpt => in_errors(t, kid(t, id, 0), index)
+    KMap => in_errors(t, kid(t, id, 0), index) or in_errors(t, kid(t, id, 1), index)
+    KTuple => kids(t, id).any(x => in_errors(t, x, index))
+    KErrs => kids(t, id).any(x => is_param(t, x, index))
+    KFn => kids(t, id).any(x => in_errors(t, x, index))
+    KFail => {
+        all = kids(t, id)
+        in_errors(t, all[0], index) or all[1..].any(x => is_param(t, x, index))
+    }
+    KRecord => kids(t, id).any(x => in_errors(t, x, index))
+    KSum => kids(t, id).any(x => in_errors(t, x, index))
+    _ => false
+}
+
+# `args::lacks`: holds a type parameter without the constraints in `bits`.
+export fn lacks(t: Types, id: int, bits: int) -> bool = match t.nodes[id].kind {
+    KParam => param_of(t, id).bounds & bits != bits
+    KArray => lacks(t, kid(t, id, 0), bits)
+    KOpt => lacks(t, kid(t, id, 0), bits)
+    KMap => lacks(t, kid(t, id, 0), bits) or lacks(t, kid(t, id, 1), bits)
+    KTuple => kids(t, id).any(x => lacks(t, x, bits))
+    KRecord => kids(t, id).any(x => lacks(t, x, bits))
+    KSum => kids(t, id).any(x => lacks(t, x, bits))
+    _ => false
+}
+
+# The user types a value holds inline (`types::held_by_value`).
+export fn held_by_value(t: Types, id: int) -> [int] = match t.nodes[id].kind {
+    KRecord => [t.nodes[id].a]
+    KSum => [t.nodes[id].a]
+    KOpt => held_by_value(t, kid(t, id, 0))
+    KTuple => {
+        mut out: [int] = []
+        for x in kids(t, id) {
+            out.append(held_by_value(t, x))
+        }
+        out
+    }
+    _ => []
+}
+
+# `overload::head`: what tells functions sharing a name apart, or "" for
+# none.
+export fn head(t: Types, id: int) -> str = match t.nodes[id].kind {
+    KRecord => "type {t.nodes[id].a}"
+    KSum => "type {t.nodes[id].a}"
+    KHandle => "handle {t.nodes[id].a}"
+    KArray => "array"
+    KMap => "map"
+    KTuple => "tuple"
+    KOpt => "optional"
+    KFn => "function"
+    KParam => ""
+    KUnit => ""
+    KError => ""
+    KErrs => ""
+    KFail => ""
+    _ => name(t, id)
+}
+
+# Rust's `{:?}` of a type, which orders a generic error's arguments
+# (`generic::canonical_errors`).
+fn debug(t: Types, id: int) -> str {
+    n = t.nodes[id]
+    list = kids(t, id).map(x => debug(t, x)).join(", ")
+    match n.kind {
+        KInt => "Int"
+        KFixed => "Fixed({["I8", "I16", "I32", "Byte", "U16", "U32", "U64"][n.a]})"
+        KFloat => "Float"
+        KBool => "Bool"
+        KStr => "Str"
+        KUnit => "Unit"
+        KArray => "Array({list})"
+        KBlock => "Block({list})"
+        KMap => "Map({list})"
+        KOpt => "Opt({list})"
+        KTuple => "Tuple([{list}])"
+        KErrs => "Errs([{list}])"
+        KRecord => "Record({tyref(t, id, list)})"
+        KSum => "Sum({tyref(t, id, list)})"
+        KHandle => "Handle({tyref(t, id, list)})"
+        KParam => {
+            p = param_of(t, id)
+            "Param(TyParam {{ index: {p.index}, name: \"{p.name}\", bounds: {p.bounds}, ifaces: [{p.ifaces.map(x => "{x}").join(", ")}] }})"
+        }
+        KError => "Error"
+        KFn => {
+            all = kids(t, id)
+            r = all[all.count() - 1]
+            "Fn([{all[..all.count() - 1].map(x => debug(t, x)).join(", ")}], {debug(t, r)})"
+        }
+        KFail => {
+            all = kids(t, id)
+            "Fail({debug(t, all[0])}, [{all[1..].map(x => debug(t, x)).join(", ")}])"
+        }
+    }
+}
+
+fn tyref(t: Types, id: int, list: str) -> str {
+    n = t.nodes[id]
+    nm = t.names[n.a]
+    "TyRef {{ id: {n.a}, name: \"{nm}\", c: \"{nm}\", drop: {needs_drop(t, id)}, args: [{list}] }}"
+}
+
+fn error_key(t: Types, id: int) -> (int, int, str) = match t.nodes[id].kind {
+    KRecord => (0, t.nodes[id].a, "[{kids(t, id).map(x => debug(t, x)).join(", ")}]")
+    KSum => (0, t.nodes[id].a, "[{kids(t, id).map(x => debug(t, x)).join(", ")}]")
+    KParam => (1, param_of(t, id).index, "")
+    _ => (2, 0, "")
+}
+
+fn before(a: (int, int, str), b: (int, int, str)) -> bool {
+    (a0, a1, a2) = a
+    (b0, b1, b2) = b
+    if a0 != b0 {
+        return a0 < b0
+    }
+    if a1 != b1 {
+        return a1 < b1
+    }
+    a2 < b2
+}
+
+# `generic::canonical_errors`: by type, type parameters last, each once.
+export fn canonical_errors(t: Types, set: [int]) -> [int] {
+    mut out: [int] = []
+    mut keys: [(int, int, str)] = []
+    for e in set {
+        k = error_key(t, e)
+        out.push(e)
+        keys.push(k)
+        mut i = out.count() - 1
+        while i > 0 and before(k, keys[i - 1]) {
+            out[i] = out[i - 1]
+            keys[i] = keys[i - 1]
+            i -= 1
+        }
+        out[i] = e
+        keys[i] = k
+    }
+    mut once: [int] = []
+    for e in out {
+        if once.count() == 0 or once[once.count() - 1] != e {
+            once.push(e)
+        }
+    }
+    once
+}
+
+# `generic::error_set`: one error is itself, more an `Errs`.
+export fn error_set(t: mut Types, set: [int]) -> int {
+    sorted = canonical_errors(t, set)
+    if sorted.count() == 1 {
+        return sorted[0]
+    }
+    intern(t, KErrs, 0, sorted)
+}
+
+fn members(t: Types, id: int) -> [int] = if kind(t, id) == KErrs then kids(t, id) else [id]
+
+fn subst_errors(t: mut Types, es: [int], binding: [int]) -> [int] {
+    mut set: [int] = []
+    for e in es {
+        if kind(t, e) == KParam {
+            i = param_of(t, e).index
+            if i < binding.count() and binding[i] >= 0 {
+                set.append(members(t, binding[i]))
+            } else {
+                set.push(e)
+            }
+        } else {
+            set.push(subst(t, e, binding))
+        }
+    }
+    canonical_errors(t, set)
+}
+
+# `generic::subst`: type parameter `i` replaced by `binding[i]` (or kept
+# where that is -1).
+export fn subst(t: mut Types, id: int, binding: [int]) -> int {
+    n = t.nodes[id]
+    if n.kind == KParam {
+        i = param_of(t, id).index
+        return if i < binding.count() and binding[i] >= 0 then binding[i] else id
+    }
+    if n.count == 0 {
+        return id
+    }
+    parts = kids(t, id)
+    if n.kind == KErrs {
+        errs = subst_errors(t, parts, binding)
+        return error_set(t, errs)
+    }
+    if n.kind == KFail {
+        ok = subst(t, parts[0], binding)
+        errs = subst_errors(t, parts[1..], binding)
+        return fail_of(t, ok, errs)
+    }
+    mut out: [int] = []
+    for x in parts {
+        out.push(subst(t, x, binding))
+    }
+    intern(t, n.kind, n.a, out)
+}
+
+# The type as the parity dumps print it (`selfhost.rs`'s `ty`).
+export fn dump(t: Types, id: int) -> str {
+    n = t.nodes[id]
+    list = kids(t, id).map(x => dump(t, x)).join(",")
+    match n.kind {
+        KInt => "int"
+        KFixed => fixed_names()[n.a]
+        KFloat => "float"
+        KBool => "bool"
+        KStr => "str"
+        KUnit => "unit"
+        KArray => "[{list}]"
+        KMap => "{{{dump(t, kid(t, id, 0))}:{dump(t, kid(t, id, 1))}}}"
+        KRecord => "R{n.a}{if needs_drop(t, id) then "d" else ""}<{list}>"
+        KSum => "S{n.a}{if needs_drop(t, id) then "d" else ""}<{list}>"
+        KOpt => "{list}?"
+        KTuple => "({list})"
+        KErrs => "errs({list})"
+        KFail => {
+            all = kids(t, id)
+            "fail({dump(t, all[0])};{all[1..].map(x => dump(t, x)).join(",")})"
+        }
+        KHandle => "H{n.a}"
+        KBlock => "block[{list}]"
+        KFn => {
+            all = kids(t, id)
+            "fn({all[..all.count() - 1].map(x => dump(t, x)).join(",")})->{dump(t, all[all.count() - 1])}"
+        }
+        KParam => dump_param(param_of(t, id))
+        KError => "!"
+    }
+}
+
+export fn dump_param(p: TyParam) -> str = "${p.index}{p.name}:{p.bounds}:{p.ifaces.map(x => "{x}").join(",")}"

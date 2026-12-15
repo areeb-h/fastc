@@ -69,7 +69,8 @@ variable, changed in place; pass a plain `mut` variable name.
 The experimental `std.process` (`args()`) and `std.fs` (`read_text`,
 `write_text` and their byte forms) modules (ADR 0074) give programs their
 arguments and whole files; an `extern` declaration of `read` is no
-longer needed.
+longer needed. `fs.entry`, `link_entry`, `exists` and `canonical`
+(ADR 0094) say what is at a path and resolve it.
 The Preview `region name { … }` statement (O5) frees every value
 made inside it when it ends; the checker refuses values escaping it,
 and `.copy()` takes one out.
@@ -80,10 +81,12 @@ The experimental `layout(c)` and `layout(packed)` clauses (ADR 0069) fix
 a record's bytes; `read_le`, `write_be`, `push_le` and the others read
 and write values in `[byte]`, and `fastc explain layout FILE` shows the
 offsets.
-`compiler/` holds self-hosting research (ADR 0071): Fastc ports of compiler
-components, checked against the Rust ones by `scripts/self-host-lexer.sh`,
-`scripts/self-host-parser.sh`, `scripts/self-host-diag.sh` and
-`scripts/self-host-fmt.sh`.
+`compiler/` holds self-hosting research (ADR 0071, ADR 0097 for the
+checker): Fastc ports of compiler components, checked against the Rust ones by `scripts/self-host-lexer.sh`,
+`scripts/self-host-parser.sh`, `scripts/self-host-diag.sh`,
+`scripts/self-host-fmt.sh`, `scripts/self-host-modules.sh`,
+`scripts/self-host-symbols.sh`, `scripts/self-host-loader.sh` and
+`scripts/self-host-decls.sh`.
 `crates/nir` holds native-backend research (ADR 0096 NB0): an int-and-bool
 IR with checked proof facts, lowered back to C and compared against the C
 backend by `cargo test -p fastc_nir`; nothing in the shipped compiler uses it.

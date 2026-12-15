@@ -7,7 +7,8 @@
 # One worker process per core serves it (ADR 0048), each with its own
 # database connection.
 import std.http.{Request, Response, text, json, serve_workers}
-import std.sqlite.{Db, SqlError, Sql, open, all, maybe, run}
+import std.sqlite.{Db, open, all, maybe, run}
+import std.sql.{SqlError, Sql}
 
 extern "stdlib.h" {
     fn getenv(name: cstr) -> cstr?

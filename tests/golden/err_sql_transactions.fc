@@ -1,5 +1,6 @@
 # What a `transaction` block refuses when compiling (ADR 0083 section 8).
-import std.sqlite.{Db, SqlError, open, one, run}
+import std.sqlite.{Db, open, one, run}
+import std.sql.{SqlError}
 
 type App(db: Db, name: str)
 

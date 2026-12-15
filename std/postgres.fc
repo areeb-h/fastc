@@ -1,0 +1,393 @@
+# std.postgres (ADR 0084 PG1): a PostgreSQL client over libpq, linked
+# only into programs that import it. A `sql { … }` block on a database
+# whose fastc.toml engine is "postgres" runs here, with std.sql's `Sql`,
+# `Value` and `SqlError`. Experimental.
+
+import std.sql.{Sql, Value, SqlError}
+import std.secret.{Secret}
+
+extern "libpq-fe.h" link "pq" {
+    type Conn = ptr PGconn drop fastc_pg_close
+    type Params = ptr FcPgParams drop fastc_pg_params_free
+    type Result = ptr FcPgResult drop fastc_pg_result_free
+    fn fastc_pg_connect(url: cstr, insecure_local: c_int, conn: out Conn?) -> c_int
+    fn fastc_pg_refusal() -> cstr
+    fn fastc_pg_conn_error(conn: Conn) -> cstr
+    fn fastc_pg_params(n: c_int, params: out Params?) -> c_int
+    fn fastc_pg_param_text(p: Params, i: c_int, v: [byte]) -> c_int
+    fn fastc_pg_param_bytes(p: Params, i: c_int, v: [byte]) -> c_int
+    fn fastc_pg_param_int(p: Params, i: c_int, v: i64) -> c_int
+    fn fastc_pg_param_float(p: Params, i: c_int, v: c_double) -> c_int
+    fn fastc_pg_exec(conn: Conn, text: cstr, result: out Result?) -> c_int
+    fn fastc_pg_run(conn: Conn, text: cstr, p: Params, result: out Result?) -> c_int
+    fn fastc_pg_ok(status: c_int) -> c_int
+    fn fastc_pg_sqlstate(r: Result) -> cstr
+    fn fastc_pg_message(r: Result) -> cstr
+    fn fastc_pg_next(r: Result) -> c_int
+    fn fastc_pg_changed(r: Result) -> c_int
+    fn fastc_pg_columns(r: Result) -> c_int
+    fn fastc_pg_column_name(r: Result, c: c_int) -> cstr
+    fn fastc_pg_column_type(r: Result, c: c_int) -> c_int
+    fn fastc_pg_null(r: Result, c: c_int) -> c_int
+    fn fastc_pg_value_length(r: Result, c: c_int) -> c_int
+    fn fastc_pg_value_copy(r: Result, c: c_int, buf: mut [byte])
+    fn fastc_pg_int_ok(r: Result, c: c_int) -> c_int
+    fn fastc_pg_int(r: Result, c: c_int) -> i64
+    fn fastc_pg_float(r: Result, c: c_int) -> c_double
+    fn fastc_pg_bytes_length(r: Result, c: c_int) -> c_int
+    fn fastc_pg_bytes_copy(r: Result, c: c_int, buf: mut [byte]) -> c_int
+    fn fastc_pg_shape(r: Result, names: cstr) -> c_int
+    fn fastc_pg_column_index(r: Result, name: cstr, guess: c_int) -> c_int
+    fn fastc_database_index(name: cstr) -> c_int
+    fn fastc_database_name(i: c_int) -> cstr
+    fn fastc_database_engine(i: c_int) -> cstr
+}
+
+# A connection, closed when dropped, to one of the program's databases:
+# `database` is its place in fastc.toml.
+export type Db(conn: Conn, database: i32)
+
+# Connects to the PostgreSQL server `url` names (a postgresql:// URL or
+# libpq's key=value text), held as a `Secret` since it may carry a
+# password; no message repeats it. By ADR 0083 section 8 and ADR 0084
+# section 8: the server's certificate is verified (`sslmode=verify-full`,
+# the only one accepted) and the login is SCRAM-SHA-256, so a server
+# asking for `password` or `md5` is refused. `insecure_local` allows a
+# Unix socket or localhost without TLS, and then also no authentication
+# (a socket's peer); it is refused for any other host. `database` names
+# which of fastc.toml's databases it is, written as text the compiler
+# checks; it may be left out when there is one.
+export builtin fn connect(url: Secret[str], database: str = "", insecure_local: bool = false) -> Db fails SqlError {
+    index = fastc_database_index(database)
+    if index < 0 {
+        fail CantOpen(message: "the program has no database `{database}`")
+    }
+    engine = fastc_database_engine(index).to_str() catch ""
+    if engine != "postgres" {
+        fail CantOpen(message: "database `{fastc_database_name(index).to_str() catch ""}` is a {engine} database: open it with its engine's module")
+    }
+    (code, conn) = fastc_pg_connect(url.reveal(), if insecure_local then 1 else 0)
+    if code == 1 {
+        fail CantOpen(message: fastc_pg_refusal().to_str() catch "the connection was refused")
+    }
+    c = conn catch fail CantOpen(message: "out of memory")
+    if code != 0 {
+        fail CantOpen(message: fastc_pg_conn_error(c).to_str() catch "the connection failed")
+    }
+    Db(conn: c, database: index)
+}
+
+# The error for a failed result, from its SQLSTATE (ADR 0083 Revision 4):
+# the primary message only, since the detail can show a row's values.
+fn failure(r: Result) -> SqlError {
+    state = fastc_pg_sqlstate(r).to_str() catch ""
+    primary = fastc_pg_message(r).to_str() catch "(not UTF-8)"
+    message = if state.starts_with("22") then without_values(primary) else primary
+    if state.starts_with("23") {
+        return Constraint(message:)
+    }
+    if state == "40001" {
+        return SerializationFailure(message:)
+    }
+    if state == "40P01" {
+        return Deadlock(message:)
+    }
+    if state == "25006" {
+        return ReadOnly(message:)
+    }
+    if state == "55P03" {
+        return Busy(message:)
+    }
+    Engine(code: state, message:)
+}
+
+# A data exception's message (SQLSTATE class 22) quotes the value it
+# couldn't take, `invalid input syntax for type integer: "…"` or
+# `value "…" is out of range`, and that value may be a bound one, which
+# an error never shows (ADR 0084 section 8): each quoted part is
+# blanked, and bytes after `: 0x` are left out.
+fn without_values(message: str) -> str {
+    text = message.split(": 0x")[0]
+    mut out = ""
+    mut quoted = false
+    for ch in text.chars() {
+        if ch == "\"" {
+            if not quoted {
+                out.push("\"…\"")
+            }
+            quoted = not quoted
+        } else if not quoted {
+            out.push(ch)
+        }
+    }
+    out
+}
+
+# Without a result: the connection is gone, or memory ran out.
+fn lost(db: Db) -> SqlError = Engine(code: "08006", message: fastc_pg_conn_error(db.conn).to_str() catch "the connection was lost")
+
+# Runs SQL without parameters, which may hold several statements.
+export fn exec(db: Db, sql: Sql) fails SqlError {
+    if sql.params.count() > 0 or sql.refused != "" {
+        fail Engine(code: "42P02", message: "exec runs SQL without values: run a statement with `$` values with `run`")
+    }
+    check_database(db, sql)?
+    (status, result) = fastc_pg_exec(db.conn, sql.text)
+    r = result catch fail lost(db)
+    if fastc_pg_ok(status) == 0 {
+        fail failure(r)
+    }
+}
+
+fn check_database(db: Db, sql: Sql) fails SqlError {
+    if sql.database >= 0 and sql.database != db.database {
+        fail WrongDatabase(statement: fastc_database_name(sql.database).to_str() catch "", handle: fastc_database_name(db.database).to_str() catch "")
+    }
+}
+
+# Runs one statement with its values: a `sql { … }` block's own, or the
+# `$1`, `$2`… values given for a string literal. Gives its result, before
+# the first row.
+fn execute(db: Db, sql: Sql, given: [Value]) -> Result fails SqlError {
+    if given.count() > 0 and sql.params.count() > 0 {
+        fail Engine(code: "42P02", message: "a `sql` block binds its own `$` values: give it no list of values")
+    }
+    check_database(db, sql)?
+    if sql.refused != "" {
+        parts = sql.refused.split("\n")
+        fail Range(name: parts[0], value: parts[1])
+    }
+    values = if given.count() > 0 then given else sql.params
+    (made, params) = fastc_pg_params(values.count().to(i32))
+    p = params catch fail Engine(code: "53200", message: "out of memory")
+    if made != 0 {
+        fail Engine(code: "53200", message: "out of memory")
+    }
+    for (i, v) in values.enumerate() {
+        at = i.to(i32)
+        put = match v {
+            Null => 0.to(i32)
+            Int(n) => fastc_pg_param_int(p, at, n)
+            Float(f) => fastc_pg_param_float(p, at, f)
+            Text(t) => fastc_pg_param_text(p, at, t.bytes())
+            Blob(b) => fastc_pg_param_bytes(p, at, b)
+        }
+        if put != 0 {
+            fail Engine(code: "53200", message: "out of memory")
+        }
+    }
+    (status, result) = fastc_pg_run(db.conn, sql.text, p)
+    r = result catch fail lost(db)
+    if fastc_pg_ok(status) == 0 {
+        fail failure(r)
+    }
+    r
+}
+
+# The one row a `sql { … }` statement gives, as the type it goes to: a
+# record, its fields matched to columns by name, or a scalar from a
+# one-column result. No row fails with `NoRow`, more than one with
+# `TooManyRows`.
+export builtin fn one[T: Decode](db: Db, sql: Sql) -> T fails SqlError {
+    r = execute(db, sql, [])?
+    shape[T](r)?
+    if fastc_pg_next(r) == 0 {
+        fail NoRow
+    }
+    value: T = from_row(r)?
+    if fastc_pg_next(r) != 0 {
+        fail TooManyRows
+    }
+    value
+}
+
+# The row a `sql { … }` statement gives, or none; more than one fails with
+# `TooManyRows`.
+export builtin fn maybe[T: Decode](db: Db, sql: Sql) -> T? fails SqlError {
+    r = execute(db, sql, [])?
+    shape[T](r)?
+    if fastc_pg_next(r) == 0 {
+        return none
+    }
+    value: T = from_row(r)?
+    if fastc_pg_next(r) != 0 {
+        fail TooManyRows
+    }
+    value
+}
+
+# Every row a `sql { … }` statement gives, each as the type it goes to.
+export builtin fn all[T: Decode](db: Db, sql: Sql) -> [T] fails SqlError {
+    r = execute(db, sql, [])?
+    shape[T](r)?
+    mut rows: [T] = []
+    while fastc_pg_next(r) != 0 {
+        row: T = from_row(r)?
+        rows.push(row)
+    }
+    rows
+}
+
+# Runs one statement and gives how many rows it changed: a `sql { … }`
+# block, or a string literal with its `$1`, `$2`… values.
+export builtin fn run(db: Db, sql: Sql, params: [Value] = []) -> int fails SqlError {
+    r = execute(db, sql, params)?
+    fastc_pg_changed(r).to(int)
+}
+
+# Whether the result fits a `T`, checked once, before any row is read: a
+# record's fields match the columns by name, exactly, and a scalar reads
+# a result of one column. Written by the compiler for each type.
+fn shape[T: Decode](r: Result) -> int fails SqlError = builtin
+
+# The current row as a `T`, once `shape[T]` has passed: written by the
+# compiler for each type, reading each field's column with the readers
+# below.
+fn from_row[T: Decode](r: Result) -> T fails SqlError = builtin
+
+builtin fn row_shape(r: Result, names: str) -> int fails SqlError {
+    found = fastc_pg_shape(r, names).to(int)
+    if found == 0 {
+        return fastc_pg_columns(r).to(int)
+    }
+    at = found // 4
+    kind = found % 4
+    if kind == 3 {
+        fail Column(name: column_name(r, at), message: "is a column with no field: add a field of that name, or leave the column out of the query")
+    }
+    field = names.split("\n")[at]
+    if kind == 1 {
+        fail Column(name: field, message: "is a field the result has no column for: name a column `{field}`, with AS if needed")
+    }
+    fail Column(name: field, message: "names two columns of the result: rename one with AS")
+}
+
+builtin fn column_only(r: Result) -> int fails SqlError {
+    columns = fastc_pg_columns(r).to(int)
+    if columns == 0 {
+        fail Column(name: "", message: "the statement gives no result: a scalar reads a result of one column")
+    }
+    if columns > 1 {
+        fail Column(name: column_name(r, 1), message: "is a second column: a scalar reads a result of one column")
+    }
+    1
+}
+
+fn column_name(r: Result, at: int) -> str = fastc_pg_column_name(r, at.to(i32)).to_str() catch "column {at + 1}"
+
+builtin fn column_index(r: Result, name: str, guess: int) -> int = fastc_pg_column_index(r, name, guess.to(i32)).to(int)
+
+# PostgreSQL's type numbers (pg_type's OIDs) for the columns a row reads.
+fn integer_type(oid: i32) -> bool = oid == 20 or oid == 21 or oid == 23 or oid == 26
+fn float_type(oid: i32) -> bool = oid == 700 or oid == 701
+fn type_name(oid: i32) -> str = match oid {
+    16 => "boolean"
+    17 => "bytea"
+    20 => "bigint"
+    21 => "smallint"
+    23 => "integer"
+    25 => "text"
+    26 => "oid"
+    700 => "real"
+    701 => "double precision"
+    1043 => "varchar"
+    1700 => "numeric"
+    _ => "type {oid}"
+}
+
+# What a column holds, for messages: its type, and the value of a number.
+fn held(r: Result, c: i32) -> str {
+    oid = fastc_pg_column_type(r, c)
+    if fastc_pg_null(r, c) != 0 {
+        return "NULL"
+    }
+    if integer_type(oid) or float_type(oid) {
+        return "{type_name(oid)} {text(r, c)}"
+    }
+    type_name(oid)
+}
+
+fn text(r: Result, c: i32) -> str {
+    mut buf: [byte] = [0].repeat(fastc_pg_value_length(r, c).to(int))
+    fastc_pg_value_copy(r, c, buf)
+    buf.to_str() catch ""
+}
+
+fn wrong(r: Result, c: i32, name: str, wanted: str) -> SqlError = Column(name: label(r, c, name), message: "is {held(r, c)}, not {wanted}")
+
+fn label(r: Result, c: i32, name: str) -> str = if name == "" then column_name(r, c.to(int)) else name
+
+builtin fn row_null(r: Result, c: int) -> bool = fastc_pg_null(r, c.to(i32)) != 0
+
+fn integer(r: Result, at: i32, name: str, wanted: str) -> int fails SqlError {
+    if fastc_pg_null(r, at) != 0 or not integer_type(fastc_pg_column_type(r, at)) or fastc_pg_int_ok(r, at) == 0 {
+        fail wrong(r, at, name, wanted)
+    }
+    fastc_pg_int(r, at)
+}
+
+builtin fn row_int(r: Result, c: int, name: str) -> int fails SqlError = integer(r, c.to(i32), name, "an int")?
+
+# An integer in `lo..=hi`, for an integer type narrower than `int`.
+builtin fn row_ranged(r: Result, c: int, name: str, lo: int, hi: int, wanted: str) -> int fails SqlError {
+    at = c.to(i32)
+    v = integer(r, at, name, "an integer")?
+    if v < lo or v > hi {
+        fail Column(name: label(r, at, name), message: "is {type_name(fastc_pg_column_type(r, at))} {v}, outside {wanted}")
+    }
+    v
+}
+
+# real or double precision, or an integer a float holds exactly (at most
+# 2^53 from zero). numeric is refused: a float can't hold it exactly.
+builtin fn row_float(r: Result, c: int, name: str) -> float fails SqlError {
+    at = c.to(i32)
+    oid = fastc_pg_column_type(r, at)
+    if fastc_pg_null(r, at) == 0 and float_type(oid) {
+        return fastc_pg_float(r, at)
+    }
+    if fastc_pg_null(r, at) == 0 and integer_type(oid) and fastc_pg_int_ok(r, at) != 0 {
+        v = fastc_pg_int(r, at)
+        if v >= -9007199254740992 and v <= 9007199254740992 {
+            return v.to_float()
+        }
+    }
+    fail wrong(r, at, name, "a float")
+}
+
+builtin fn row_bool(r: Result, c: int, name: str) -> bool fails SqlError {
+    at = c.to(i32)
+    if fastc_pg_null(r, at) != 0 or fastc_pg_column_type(r, at) != 16 {
+        fail wrong(r, at, name, "a bool (boolean)")
+    }
+    text(r, at) == "t"
+}
+
+# Any column but a number, a boolean or bytea, as its text: text,
+# varchar, a date, uuid, json and the rest.
+builtin fn row_str(r: Result, c: int, name: str) -> str fails SqlError {
+    at = c.to(i32)
+    oid = fastc_pg_column_type(r, at)
+    if fastc_pg_null(r, at) != 0 or integer_type(oid) or float_type(oid) or oid == 16 or oid == 17 or oid == 1700 {
+        fail wrong(r, at, name, "a str")
+    }
+    mut buf: [byte] = [0].repeat(fastc_pg_value_length(r, at).to(int))
+    fastc_pg_value_copy(r, at, buf)
+    buf.to_str() catch fail Column(name: label(r, at, name), message: "is text that isn't valid UTF-8")
+}
+
+builtin fn row_bytes(r: Result, c: int, name: str) -> [byte] fails SqlError {
+    at = c.to(i32)
+    if fastc_pg_null(r, at) != 0 or fastc_pg_column_type(r, at) != 17 {
+        fail wrong(r, at, name, "[byte] (bytea)")
+    }
+    n = fastc_pg_bytes_length(r, at)
+    if n < 0 {
+        fail Column(name: label(r, at, name), message: "is bytea in a form other than hex")
+    }
+    mut buf: [byte] = [0].repeat(n.to(int))
+    if fastc_pg_bytes_copy(r, at, buf) != 0 {
+        fail Column(name: label(r, at, name), message: "is bytea in a form other than hex")
+    }
+    buf
+}

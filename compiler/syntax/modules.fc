@@ -1,0 +1,248 @@
+# Module paths, the import graph, and where std and package modules sit,
+# written in Fastc (ADR 0091, self-hosting slice SH3c, its pure part).
+#
+# A port of crates/syntax/src/module_path.rs, module_graph.rs and the
+# path rules of std_library.rs and packages.rs that must give the same
+# answers: scripts/self-host-modules.sh compares the two. Paths are
+# strings joined with `/`, as the Rust `Path`s print on Unix; the
+# loader, which reads and canonicalizes files, is not ported here.
+
+import syntax.lexer.{is_keyword}
+import syntax.diag.{near_match}
+
+export type PathError = Empty | TooLong | InvalidSegment
+
+fn letter(b: byte) -> bool = (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z')
+
+fn digit(b: byte) -> bool = b >= '0' and b <= '9'
+
+# A segment is an ASCII identifier that is not a keyword, `import` or
+# `export`.
+fn valid_segment(s: str) -> bool {
+    n = s.byte_count()
+    if n == 0 {
+        return false
+    }
+    first = s.byte_at(0)
+    if first != '_' and not letter(first) {
+        return false
+    }
+    mut i = 1
+    while i < n {
+        b = s.byte_at(i)
+        if b != '_' and not letter(b) and not digit(b) {
+            return false
+        }
+        i += 1
+    }
+    not is_keyword(s) and s != "import" and s != "export"
+}
+
+# The segments of a module path such as `geo.shapes`. The bounds, 4096
+# bytes and 64 segments, are provisional limits, not language guarantees.
+export fn parse_path(name: str) -> [str] fails PathError {
+    if name == "" {
+        fail Empty
+    }
+    if name.byte_count() > 4096 {
+        fail TooLong
+    }
+    mut segments: [str] = []
+    for segment in name.split(".") {
+        if segments.count() == 64 {
+            fail TooLong
+        }
+        if not valid_segment(segment) {
+            fail InvalidSegment
+        }
+        segments.push(segment)
+    }
+    segments
+}
+
+export fn qualified(segments: [str]) -> str = segments.join(".")
+
+# The module's file relative to the folder its path starts from.
+export fn relative_file(segments: [str]) -> str = "{segments.join("/")}.fc"
+
+export type GraphLimits(nodes: int, edges: int, depth: int)
+
+export type GraphError = Budget | InvalidTarget(from: int, to: int) | Cycle(nodes: [int])
+
+# Every node once, each after the nodes it depends on. `edges[n]` lists
+# node n's direct dependencies in source order. Fails on a cycle, an edge
+# to no node, or a graph past its limits.
+export fn dependency_order(edges: [[int]], limits: GraphLimits) -> [int] fails GraphError {
+    n = edges.count()
+    if n > limits.nodes {
+        fail Budget
+    }
+    mut remaining = limits.edges
+    for from in 0..n {
+        deps = edges[from]
+        if deps.count() > remaining {
+            fail Budget
+        }
+        remaining -= deps.count()
+        for to in deps {
+            if to >= n {
+                fail InvalidTarget(from: from, to: to)
+            }
+        }
+    }
+    # 0 unvisited, 1 on the stack, 2 done.
+    mut state = [0].repeat(n)
+    mut height = [0].repeat(n)
+    mut order: [int] = []
+    mut nodes: [int] = []
+    mut nexts: [int] = []
+    for root in 0..n {
+        if state[root] != 0 {
+            continue
+        }
+        if limits.depth == 0 {
+            fail Budget
+        }
+        state[root] = 1
+        nodes.push(root)
+        nexts.push(0)
+        while nodes.count() > 0 {
+            top = nodes.count() - 1
+            node = nodes[top]
+            next = nexts[top]
+            if next == edges[node].count() {
+                mut h = 0
+                for d in edges[node] {
+                    h = h.max(height[d])
+                }
+                height[node] = h + 1
+                if height[node] > limits.depth {
+                    fail Budget
+                }
+                state[node] = 2
+                order.push(node)
+                nodes.pop()
+                nexts.pop()
+                continue
+            }
+            nexts[top] = next + 1
+            dep = edges[node][next]
+            if state[dep] == 0 {
+                if nodes.count() >= limits.depth {
+                    fail Budget
+                }
+                state[dep] = 1
+                nodes.push(dep)
+                nexts.push(0)
+            } else if state[dep] == 1 {
+                mut k = 0
+                while nodes[k] != dep {
+                    k += 1
+                }
+                mut cycle = nodes[k..]
+                cycle.push(dep)
+                fail Cycle(cycle)
+            }
+        }
+    }
+    order
+}
+
+# Which modules a change reaches: the changed ones and every module that
+# imports one of them, directly or not.
+export fn affected_modules(edges: [[int]], changed: [bool], limits: GraphLimits) -> [bool] fails GraphError {
+    order = dependency_order(edges, limits)?
+    if changed.count() != edges.count() {
+        fail Budget
+    }
+    mut affected = changed
+    for node in order {
+        if not affected[node] {
+            affected[node] = edges[node].any(d => affected[d])
+        }
+    }
+    affected
+}
+
+# Whether an import names the standard library: its first segment is `std`.
+export fn is_std_import(segments: [str]) -> bool = segments[0] == "std"
+
+# The std module an import names: `net` for `std.net`, none for `std`
+# alone or a deeper path, which can't name one.
+export fn std_name(segments: [str]) -> str? {
+    if segments.count() == 2 and segments[0] == "std" {
+        return segments[1]
+    }
+    none
+}
+
+# Where a std module's source sits in a loaded graph. `<std>` is no real
+# folder, so it can't name a project file.
+export fn std_path(name: str) -> str = "<std>/{name}.fc"
+
+# Whether `path` is `prefix` or under it, a whole component at a time.
+fn under(path: str, prefix: str) -> bool = path == prefix or path.starts_with("{prefix}/")
+
+export fn is_std(path: str) -> bool = under(path, "<std>")
+
+export fn is_package(path: str) -> bool = under(path, "<pkg>")
+
+# The help for `import std.name` when no such module ships.
+export fn missing_help(name: str, sources: [str]) -> str {
+    if sources.count() == 0 {
+        return "this compiler ships no std modules yet"
+    }
+    match near_match(name, sources) {
+        none => {
+            mut quoted: [str] = []
+            for s in sources {
+                quoted.push("`std.{s}`")
+            }
+            "the std modules are {quoted.join(", ")}"
+        }
+        m => "did you mean `std.{m}`?"
+    }
+}
+
+# A package's root module, imported by the package's name alone.
+export fn root_module() -> str = "lib.fc"
+
+# Where module `relative` of package `name` sits in a loaded graph.
+export fn package_path(name: str, relative: str) -> str = "<pkg>/{name}/{relative}"
+
+# The package a module belongs to, or none for a project or std module.
+export fn package_of(path: str) -> str? {
+    if not path.starts_with("<pkg>/") {
+        return none
+    }
+    rest = path[6..]
+    name = rest.split("/")[0]
+    if name == "" {
+        return none
+    }
+    name
+}
+
+# The file a module imported as `qualified` is in, as messages name it:
+# `geo/shapes.fc` in the project, ``lib.fc in package `json` `` in one.
+export fn source_name(qualified_name: str, path: str) -> str {
+    match package_of(path) {
+        none => "{qualified_name.replace(".", "/")}.fc"
+        name => "{path[(7 + name.byte_count()).min(path.byte_count())..]} in package `{name}`"
+    }
+}
+
+# A module's path relative to the project root, or its std or package
+# path, already relative: how snapshots and caches key a module.
+export fn module_key(root: str, path: str) -> str? {
+    if is_std(path) or is_package(path) {
+        return path
+    }
+    if path == root {
+        return ""
+    }
+    if path.starts_with("{root}/") {
+        return path[root.byte_count() + 1..]
+    }
+    none
+}

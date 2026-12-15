@@ -7,9 +7,8 @@
 //! `sqlite`, with no schema: every column is unknown, and a statement
 //! is checked up to the first name it can't resolve.
 
-use crate::engine::{Described, Engine};
+use crate::engine::{Described, Engine, Schema};
 use crate::shape;
-use crate::sqlite_schema::{MigrationError, SchemaDb};
 use std::sync::Mutex;
 
 /// One migration file: `migrations/main/0001_create_books.sql`.
@@ -32,7 +31,7 @@ pub struct Database {
     pub engine: &'static dyn Engine,
     pub migrations: Vec<Migration>,
     /// Built from the migrations; None without any.
-    pub schema: Option<Mutex<SchemaDb>>,
+    pub schema: Option<Mutex<Box<dyn Schema>>>,
     /// The normalized schema the migrations make (section 12), one
     /// `table<TAB>line` per line, and the query that reads it.
     pub fingerprint: String,
@@ -67,16 +66,19 @@ impl Database {
         }
     }
 
-    /// Describes a statement on the schema database, or without one on an
-    /// empty database (so names are unresolved, not errors).
+    /// Describes a statement on the schema, or without one as its engine
+    /// can (for SQLite, on an empty database: names are unresolved).
     pub fn describe(&self, text: &str) -> Described {
         match &self.schema {
             Some(s) => s.lock().unwrap_or_else(|e| e.into_inner()).describe(text),
-            None => match SchemaDb::open() {
-                Ok(empty) => empty.describe(text),
-                Err(_) => Described::NotAvailable,
-            },
+            None => self.engine.describe(text),
         }
+    }
+
+    /// A table of the schema, for a `table` record (ADR 0083 section 10);
+    /// None without a schema or without that table.
+    pub fn table(&self, name: &str) -> Option<crate::engine::TableDescription> {
+        self.schema.as_ref()?.lock().unwrap_or_else(|e| e.into_inner()).table(name)
     }
 
     /// A column's declared type, whether it can't be NULL, and whether
@@ -100,6 +102,12 @@ impl Default for Databases {
 }
 
 impl Databases {
+    /// The engine of the database named `name`; SQLite, the implicit
+    /// `main` database's, when there is none of that name.
+    pub fn engine_of(&self, name: Option<&str>) -> &'static dyn Engine {
+        name.and_then(|n| self.named(n)).map_or(&crate::sqlite::Sqlite as &'static dyn Engine, |d| d.engine)
+    }
+
     pub fn named(&self, name: &str) -> Option<&Database> {
         self.list.iter().find(|d| d.name == name)
     }
@@ -171,8 +179,7 @@ pub fn build(name: &str, engine: &'static dyn Engine, migrations: Vec<Migration>
     -> Result<Database, LoadError> {
     let mut features = Vec::new();
     for m in &migrations {
-        let toks = crate::shape::tokens(&m.text, &engine.quoting());
-        for (feature, version) in crate::shape::sqlite_features(&toks) {
+        for (feature, version) in engine.features(&m.text) {
             if let Some(floor) = floor.filter(|f| version > *f) {
                 return Err(LoadError { file: m.file.clone(), message: format!(
                     "it uses {feature}, which needs SQLite {}, but fastc.toml's sqlite_minimum is {} (sql.engine_version)",
@@ -187,67 +194,20 @@ pub fn build(name: &str, engine: &'static dyn Engine, migrations: Vec<Migration>
             fingerprint_sql: String::new(), minimum, floor, features, exclusive });
     }
     minimum = minimum.max(crate::shape::MIGRATIONS_MINIMUM);
-    let mut db = SchemaDb::open().map_err(|m| LoadError { file: name.into(), message: m })?;
     for m in &migrations {
         if let (Some(what), None) = (destructive_statement(m, engine), &m.destructive) {
             return Err(LoadError { file: m.file.clone(), message: format!(
                 "`{what}` destroys data: mark the file `-- fastc: destructive (why)` (migration.destructive)") });
         }
-        db.migrate(&m.text).map_err(|e| LoadError { file: m.file.clone(), message: match e {
-            MigrationError::Sql(s) => s,
-            other => other.to_string(),
-        } })?;
     }
-    let modern = minimum >= 3_037_000;
-    let fingerprint = fingerprint(&db, modern).map_err(|m| LoadError { file: name.into(), message: m })?;
-    Ok(Database { name: name.into(), engine, migrations, schema: Some(Mutex::new(db)), fingerprint,
-        fingerprint_sql: fingerprint_sql(modern), minimum, floor, features, exclusive })
-}
-
-/// The query, run on the schema database when compiling and on the live
-/// database by `require_schema`, whose rows are the schema's normalized
-/// description (section 12), each the table it belongs to and a line:
-/// each table, its columns (name, declared type, not-null, default,
-/// primary key, hidden or generated), its indexes with their columns and
-/// uniqueness, and its foreign keys. `sqlite_` and `fastc_` tables are
-/// left out. `modern` (a minimum of 3.37 or newer) reads
-/// `pragma_table_list`, which also tells STRICT and WITHOUT ROWID tables;
-/// older libraries lack it, so their fingerprint can't see those two.
-pub fn fingerprint_sql(modern: bool) -> String {
-    let tables = if modern {
-        "(SELECT name, strict, wr FROM pragma_table_list WHERE schema = 'main' AND type = 'table')"
-    } else {
-        "(SELECT name, 0 AS strict, 0 AS wr FROM sqlite_master WHERE type = 'table')"
+    let built = engine.build_schema(&migrations, minimum)
+        .map_err(|e| LoadError { file: if e.file.is_empty() { name.into() } else { e.file }, message: e.message })?;
+    let (schema, fingerprint, fingerprint_sql) = match built {
+        Some(b) => (Some(Mutex::new(b.schema)), b.fingerprint, b.fingerprint_sql),
+        None => (None, String::new(), String::new()),
     };
-    let own = "t.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND t.name NOT LIKE 'fastc\\_%' ESCAPE '\\'";
-    format!("\
-SELECT t.name AS owner, 'table ' || t.name || CASE WHEN t.strict THEN ' strict' ELSE '' END || CASE WHEN t.wr THEN ' without rowid' ELSE '' END AS line \
-  FROM {tables} t WHERE {own} \
-UNION ALL \
-SELECT t.name, 'column ' || t.name || '.' || c.name || ' ' || c.type || CASE WHEN c.\"notnull\" THEN ' not null' ELSE '' END \
-  || CASE WHEN c.dflt_value IS NOT NULL THEN ' default ' || c.dflt_value ELSE '' END \
-  || CASE WHEN c.pk > 0 THEN ' key ' || c.pk ELSE '' END || CASE WHEN c.hidden > 0 THEN ' generated ' || c.hidden ELSE '' END \
-  FROM {tables} t, pragma_table_xinfo(t.name) c WHERE {own} \
-UNION ALL \
-SELECT t.name, 'index ' || t.name || '.' || i.name || CASE WHEN i.\"unique\" THEN ' unique' ELSE '' END || ' ' || i.origin || ' (' \
-  || (SELECT group_concat(coalesce(x.name, '<expr>'), ', ') FROM pragma_index_info(i.name) x) || ')' \
-  FROM {tables} t, pragma_index_list(t.name) i WHERE {own} \
-UNION ALL \
-SELECT t.name, 'foreign key ' || t.name || '.' || f.\"from\" || ' -> ' || f.\"table\" || '.' || coalesce(f.\"to\", '') \
-  || ' on update ' || f.on_update || ' on delete ' || f.on_delete \
-  FROM {tables} t, pragma_foreign_key_list(t.name) f WHERE {own} \
-ORDER BY 2")
-}
-
-/// The fingerprint: the query's rows, one `table<TAB>line` per line.
-pub fn fingerprint(db: &SchemaDb, modern: bool) -> Result<String, String> {
-    let rows = db.rows(&fingerprint_sql(modern))?;
-    Ok(rows.into_iter().map(|r| {
-        let mut r = r.into_iter();
-        let table = r.next().flatten().unwrap_or_default();
-        let line = r.next().flatten().unwrap_or_default();
-        format!("{table}\t{line}\n")
-    }).collect())
+    Ok(Database { name: name.into(), engine, migrations, schema, fingerprint, fingerprint_sql, minimum, floor,
+        features, exclusive })
 }
 
 static PROJECT: std::sync::OnceLock<Databases> = std::sync::OnceLock::new();

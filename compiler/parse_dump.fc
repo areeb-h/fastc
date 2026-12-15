@@ -774,6 +774,12 @@ fn type_decl(src: str, p: Parser, id: int, out: mut [str]) {
         which = if l.a == 0 then "c" else "packed"
         out.push(" (Layout {which} {l.start} {l.end})")
     }
+    tb = kid(p, a, 5)
+    if p.nodes[tb].kind == Missing {
+        out.push(" -")
+    } else {
+        out.push(" (Table{nmd(src, p, tb)})")
+    }
     out.push(") (Json")
     j = p.nodes[kid(p, t, 4)]
     mut i = 0

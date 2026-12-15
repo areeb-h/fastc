@@ -1,0 +1,10 @@
+# Defaults become hidden functions: the nth of a shared name, a generic
+# type's type parameters (constraints included), fields of variants.
+type Circle(r: float = 1.0)
+type Square(s: float)
+type Box[T: Nope](x: T, label: str = "box", n: int = 2)
+type Shape = Round(r: float = 0.5) | Flat(w: int = 1, h: Nope = 2)
+fn area(c: Circle, scale: float = 1.0) -> float = c.r
+fn area(s: Square, scale: float = 2.0, unit: Missing = 0) -> float = s.s
+fn greet(name: str = "you", times: int = 1) {}
+fn main() {}

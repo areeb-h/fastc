@@ -1,0 +1,2 @@
+fn shape() -> int = 1
+type shape(x: int)

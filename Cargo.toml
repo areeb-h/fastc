@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/syntax", "crates/check", "crates/emit_c", "crates/cli", "crates/data", "crates/nir"]
 
 [workspace.package]
-version = "0.2.4"
+version = "0.2.5"
 edition = "2021"
 license = "Apache-2.0 WITH Swift-exception"
 repository = "https://github.com/areeb-h/fastc"
