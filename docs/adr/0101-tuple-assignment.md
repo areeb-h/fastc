@@ -1,4 +1,4 @@
-# ADR 0099: Assigning tuples to existing variables and places
+# ADR 0101: Assigning tuples to existing variables and places
 
 - **Status:** Proposed 2026-12-15
 - **Date:** 2026-12-15
