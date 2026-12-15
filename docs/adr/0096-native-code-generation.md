@@ -559,7 +559,9 @@ release and debug builds, 16 functions lowered. Reach: **40 of the
 yet lowered (12), arrays of types NIR lacks (7: bytes, maps, sum types,
 a record with a map), `print` of several values (7) and `catch` (6); sum
 type parameters refuse 4. Failure and maps are the next slices that
-would reach real code.
+would reach real code. (Counted before main's `std.process.env` change
+the same day; after it one more program imports a module, which the count
+skips: 39 of 128 functions in 73 programs.)
 
 ## Consequences
 
