@@ -355,8 +355,8 @@
           }
         },
         {
-          "comment": "`transaction` (ADR 0083 DB5) is a keyword only before a handle, `as` and a name with `{` after it; `read`, `serializable`, `snapshot` and `read serializable` only between it and the handle. All are names elsewhere.",
-          "match": "\\b(transaction)\\s+(?:(read\\s+serializable|read|serializable|snapshot)\\s+)?[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*\\s+(as)\\s+(?=[A-Za-z_][A-Za-z0-9_]*\\s*\\{)",
+          "comment": "`transaction` (ADR 0083 DB5) is a keyword only before a handle, `as` and a name with `{` after it; `read`, `serializable`, `snapshot` and `read serializable` only between it and the handle; `lock_timeout 2s` and `statement_timeout 30s` may follow the name (ADR 0084 PG3c). All are names elsewhere.",
+          "match": "\\b(transaction)\\s+(?:(read\\s+serializable|read|serializable|snapshot)\\s+)?[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*\\s+(as)\\s+(?=[A-Za-z_][A-Za-z0-9_]*\\s*(?:(?:lock_timeout|statement_timeout)\\s+[0-9][0-9_]*(?:ms|s|m|h)\\s*)*\\{)",
           "captures": {
             "1": { "name": "keyword.control.fastc" },
             "2": { "name": "storage.modifier.fastc" },

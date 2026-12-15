@@ -824,7 +824,11 @@ write skew), `transaction serializable` SERIALIZABLE (fails a conflicting one wi
 (waits for a safe snapshot, then can't fail); SQLite runs `snapshot` as `transaction` and `read serializable` as
 `read`. A connection lost during COMMIT fails with `CommitUnknown` (not retryable: it may have been kept). Row locks
 (PG3b) are written in the SQL, `SELECT … FOR UPDATE [SKIP LOCKED | NOWAIT]`, and only inside a write `transaction` block
-on PostgreSQL, written in the block itself (a helper taking `Db` can't lock); `NOWAIT` on a taken row is `Busy`. A block begun on
+on PostgreSQL, written in the block itself (a helper taking `Db` can't lock); `NOWAIT` on a taken row is `Busy`. Limits
+(PG3c) follow the handle's name: `transaction db as tx lock_timeout 2s statement_timeout 30s { … }`, a whole number
+and `ms`, `s`, `m` or `h` with no space, 1ms to `24h`; PostgreSQL runs `SET LOCAL` (a lock wait past it is `Busy`, a
+statement past it `Engine(code: "57014")`), and a nested block's are put back as the outer block had them when it ends;
+SQLite takes `lock_timeout` as its busy timeout while the block is open and refuses `statement_timeout`. A block begun on
 `tx` is a savepoint: `transaction tx as inner { … } catch e => …` undoes only the inner block. Refused when
 compiling: `return`/`break`/`continue` leaving it, `?` on an optional in it, using `db`, `tx` escaping
 (stored outside, captured by a function value, returned as the value), `catch` on a statement's error inside it.

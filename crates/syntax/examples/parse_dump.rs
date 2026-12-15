@@ -314,12 +314,18 @@ impl Dump<'_> {
                     Handler::Block(b) => self.block(b),
                 }
             }
-            ExprKind::Transaction { mode, handle, name, name_span, body } => {
+            ExprKind::Transaction { mode, handle, name, name_span, limits, body } => {
                 self.open("Transaction", s);
                 self.word(match mode { TxMode::Write => "write", TxMode::Read => "read", TxMode::Serializable => "serializable", TxMode::Snapshot => "snapshot", TxMode::ReadSerializable => "read serializable" });
                 self.out.push(' ');
                 self.expr(handle);
                 self.name(name, *name_span);
+                if let Some(l) = limits.lock {
+                    self.out.push_str(&format!(" lock_timeout={}", l.ms));
+                }
+                if let Some(l) = limits.statement {
+                    self.out.push_str(&format!(" statement_timeout={}", l.ms));
+                }
                 self.out.push(' ');
                 self.block(body);
             }
