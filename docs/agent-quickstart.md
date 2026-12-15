@@ -313,7 +313,9 @@ functions returning one (a function taking a table and wrapping it is followed i
 `fastc docs --openapi app.fc` prints it for the routes `app.fc` passes to `serve`, from checking alone: nothing runs.
 A table's type lists every error its routes can fail with. Serve with `serve(routes: …, state: () =>
 open_db()?, errors: respond, port: 8080)`; `.mount("/p")`, `.through(guard)` and `[a, b].flatten()`
-combine tables; a method and path routed twice, or two patterns matching the same paths, is an error
+combine tables, and a table written inline under them, `.same_origin()` or `.cors(…)` takes the type of the
+table the call is expected to make (behind `.through(signed_in)`, routes taking what `signed_in` makes), so its
+handlers that can't fail are taken; a method and path routed twice, or two patterns matching the same paths, is an error
 when compiled, and so is a `mut` table. Responses: `text`, `redirect`, `created("/tasks/7")`,
 `problem(409, "Title taken", detail: …)`, `file("static/app.css")`, `.header(name, value)`,
 `.cookie("session", token, max_age: 3600)` (`Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/` unless

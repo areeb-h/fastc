@@ -114,6 +114,7 @@ fn collected<'a>(prog: &ast::Program, files: &'a [&'a SourceFile]) -> Checker<'a
         diagnostic_files: Vec::new(),
         current_module: 0,
         rows_for: false,
+        through_tables: Vec::new(),
         sql: Default::default(),
         sigs: Vec::new(),
         fn_names: prog.fns.iter().map(|f| f.name.clone()).collect(),
@@ -315,6 +316,9 @@ struct Checker<'a> {
     /// Set while a `for` checks its iterable, the one place a call to
     /// std.sqlite's `rows` is allowed (ADR 0083 section 10).
     rows_for: bool,
+    /// Tables checked as `through`'s, by the route type they were given
+    /// and the state of the table `through` makes, which is the one written.
+    through_tables: Vec<(Ty, Ty)>,
     /// What `sql` blocks told the checker, and the statements for
     /// `fastc explain sql` (ADR 0083 DB3).
     sql: sql_block::SqlState,

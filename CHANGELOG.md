@@ -38,6 +38,14 @@
   its first parameter's type gives its receiver the type the call is
   expected to have.
 
+- A table written inline behind a guard named in `through`
+  (`[get("/a", list)].through(signed_in)`, `through([…], signed_in)`)
+  takes `[Route[T, E]]`, with `T` what the guard makes and `E` the
+  errors of the table `through` is expected to make, so a handler that
+  can't fail is taken instead of refused with "its route's errors
+  aren't known". A handler failing otherwise is refused, its help naming
+  the table that's written (`Route[Db, Missing | Gone]`).
+
 - `fastc docs --openapi` and `openapi(…)` follow route tables through
   `same_origin()` and `cors(…)`, which keep the routes as they are, and
   into the program's own functions taking a table and returning one built

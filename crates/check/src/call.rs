@@ -195,7 +195,7 @@ impl Checker<'_> {
 
     /// The exported functions of every module that declares a type named in
     /// `ty`: `[Route]` and `Route?` reach `Route`'s module.
-    fn owning_modules(&self, ty: &Ty) -> Vec<&HashMap<String, usize>> {
+    pub(crate) fn owning_modules(&self, ty: &Ty) -> Vec<&HashMap<String, usize>> {
         let mut out = Vec::new();
         let mut stack = vec![ty];
         while let Some(t) = stack.pop() {
@@ -278,8 +278,14 @@ impl Checker<'_> {
         // makes the 0 a byte; so does a call of a function returning its
         // first parameter's type, as `same_origin([…])` gives its argument
         // the type it's expected to have.
-        let hint = expected.filter(|t| (name == "repeat" && matches!(t, Ty::Array(_))) || self.returns_receiver(name, t));
-        let r = self.expr(cx, recv, hint);
+        let hint = expected.filter(|t| (name == "repeat" && matches!(t, Ty::Array(_))) || self.returns_receiver(name, t)).cloned();
+        // `[get("/a", list)].through(signed_in)`: routes taking what the
+        // guard makes, failing as the table it's expected to make does.
+        let hint = hint.or_else(|| match (args, named.is_empty()) {
+            ([guard], true) if self.names_through(name, expected) => self.through_table(cx, guard, expected),
+            _ => None,
+        });
+        let r = if name == "through" { self.through_expr(cx, recv, hint, expected) } else { self.expr(cx, recv, hint.as_ref()) };
         if r.ty.has_error() {
             for a in args {
                 self.expr(cx, a, None);
