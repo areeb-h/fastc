@@ -243,5 +243,5 @@ fn run_build_and_check_with_no_file_use_the_entry() {
     let refused = "error: fastc.toml:3: `entry` is a file inside the project, from its folder, like \"src/main.fc\", not `../other.fc`\n";
     assert_eq!(f.fastc("app", &["run"]), (1, String::new(), refused.into()));
     assert_eq!(f.fastc("app", &["build", "-o", "app"]), (1, String::new(), refused.into()));
-    assert_eq!(f.fastc("app", &["check"]), (2, String::new(), refused.into()));
+    assert_eq!(f.fastc("app", &["check"]), (1, String::new(), refused.into()));
 }

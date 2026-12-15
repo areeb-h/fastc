@@ -223,7 +223,7 @@ entry = "src/main.fc"
 - It must be a `.fc` file inside the project: a path of plain folder
   names, with no `..` and not absolute, so a manifest can't point a
   build at a file elsewhere. Anything else is an error naming the
-  line, and so is a broken `fastc.toml` when no file is given.
+  line (exit 1, as for any broken `fastc.toml`).
 - Imports from the entry resolve from the project's folder, as for any
   file in it (batch item 4.1), so `src/main.fc` imports `src.words`.
 
