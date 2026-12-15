@@ -23,8 +23,26 @@ fn c_ty(t: NTy) -> &'static str {
     match t {
         NTy::I64 => "int64_t",
         NTy::Bool => "bool",
-        NTy::ArrI64 => "FcArr *",
+        NTy::F64 => "double",
+        NTy::ArrI64 | NTy::ArrF64 | NTy::ArrBool => "FcArr *",
     }
+}
+
+/// The runtime's type descriptor for a scalar.
+fn desc(t: NTy) -> &'static str {
+    match t {
+        NTy::I64 => "&fc_t_int",
+        NTy::F64 => "&fc_t_float",
+        NTy::Bool => "&fc_t_bool",
+        _ => unreachable!("a scalar"),
+    }
+}
+
+/// A float literal as the C backend writes it (`fastc_emit_c`'s
+/// `c_float`): the shortest decimal that reads back as the same double.
+fn c_float(v: f64) -> String {
+    let s = format!("{v:?}");
+    if s.contains(['.', 'e', 'E']) || s.contains("inf") || s.contains("NaN") { s } else { format!("{s}.0") }
 }
 
 /// The function's C definition, signature included, under the name the C
@@ -47,7 +65,7 @@ pub fn to_c(f: &NFn, prog: &HProgram) -> String {
     for (bi, b) in f.blocks.iter().enumerate() {
         let _ = writeln!(s, "b{bi}:;");
         for i in &b.insts {
-            let rhs = op(&i.op, i.line, prog);
+            let rhs = op(f, i, prog);
             match i.dst {
                 Some(d) => { let _ = writeln!(s, "    {d} = {rhs};"); }
                 None => { let _ = writeln!(s, "    {rhs};"); }
@@ -66,9 +84,32 @@ pub fn to_c(f: &NFn, prog: &HProgram) -> String {
     s
 }
 
-fn op(op: &Op, line: u32, prog: &HProgram) -> String {
+fn op(f: &NFn, inst: &Inst, prog: &HProgram) -> String {
+    let (op, line) = (&inst.op, inst.line);
     let at = format!("__FILE__, {line}");
+    // The element type of an array register, as C.
+    let et = |a: &Reg| c_ty(f.ty(*a).elem().expect("an array"));
     match op {
+        Op::Float(v) => c_float(*v),
+        Op::FBin(o, a, b) => {
+            let o = match o { FOp::Add => "+", FOp::Sub => "-", FOp::Mul => "*", FOp::Div => "/" };
+            format!("(({a}) {o} ({b}))")
+        }
+        Op::FNeg(a) => format!("(-({a}))"),
+        Op::IntToFloat(a) => format!("((double)({a}))"),
+        Op::FloatToInt(a) => format!("fc_to_int({a}, {at})"),
+        Op::FAbs(a) => format!("fabs({a})"),
+        Op::FSqrt(a) => format!("sqrt({a})"),
+        Op::Print(fd, a) => format!(
+            "{{ FcBuf pb = {{0}}; pb.ptr = pb.small; pb.cap = sizeof pb.small; {} pv = {a}; fc_fmt(&pb, {}, &pv, NULL); fc_out_line(&pb, {fd}); }}",
+            c_ty(f.ty(*a)),
+            desc(f.ty(*a))
+        ),
+        Op::Cmp(o, a, b) if f.ty(*a) == NTy::F64 && !matches!(o, CmpOp::Eq | CmpOp::Ne) => {
+            // An ordering comparison panics on NaN, as in the C backend.
+            let name = match o { CmpOp::Lt => "flt", CmpOp::Le => "fle", CmpOp::Gt => "fgt", _ => "fge" };
+            format!("fc_{name}({a}, {b}, {at})")
+        }
         Op::Const(v) if *v == i64::MIN => "INT64_MIN".to_owned(),
         Op::Const(v) => format!("INT64_C({v})"),
         Op::Bool(b) => b.to_string(),
@@ -102,14 +143,17 @@ fn op(op: &Op, line: u32, prog: &HProgram) -> String {
         }
         Op::PrintInt(fd, a) => format!("fc_out_int_line({a}, {fd})"),
         Op::ArrLen(a) => format!("(int64_t){a}->len"),
-        Op::ArrGet(a, i, _, Check::Proven(_)) => format!("((int64_t *){a}->data)[{i}]"),
-        Op::ArrGet(a, i, from_end, Check::Checked) => format!("((int64_t *){a}->data)[fc_idx({a}, {i}, {from_end}, {at})]"),
-        Op::ArrNew => "fc_arr_new(&fc_t_int, 0)".to_owned(),
-        Op::ArrPush(a, v) => format!("FC_ARR_PUSH(&{a}, int64_t, {v})"),
+        Op::ArrGet(a, i, _, Check::Proven(_)) => format!("(({} *){a}->data)[{i}]", et(a)),
+        Op::ArrGet(a, i, from_end, Check::Checked) => format!("(({} *){a}->data)[fc_idx({a}, {i}, {from_end}, {at})]", et(a)),
+        Op::ArrNew => {
+            let t = f.ty(inst.dst.expect("ArrNew has a result")).elem().expect("an array");
+            format!("fc_arr_new({}, 0)", desc(t))
+        }
+        Op::ArrPush(a, v) => format!("FC_ARR_PUSH(&{a}, {}, {v})", et(a)),
         // The order of the C backend's store: the check, then the copy.
-        Op::ArrSet(a, i, v, _, Check::Proven(_)) => format!("{{ fc_arr_unique(&{a}); ((int64_t *){a}->data)[{i}] = {v}; }}"),
+        Op::ArrSet(a, i, v, _, Check::Proven(_)) => format!("{{ fc_arr_unique(&{a}); (({} *){a}->data)[{i}] = {v}; }}", et(a)),
         Op::ArrSet(a, i, v, from_end, Check::Checked) => {
-            format!("{{ usize p = fc_idx({a}, {i}, {from_end}, {at}); fc_arr_unique(&{a}); ((int64_t *){a}->data)[p] = {v}; }}")
+            format!("{{ usize p = fc_idx({a}, {i}, {from_end}, {at}); fc_arr_unique(&{a}); (({} *){a}->data)[p] = {v}; }}", et(a))
         }
         Op::ArrShare(a) => format!("fc_arr_retain({a})"),
         Op::Move(a) => a.to_string(),
