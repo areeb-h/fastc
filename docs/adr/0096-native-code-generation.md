@@ -8,8 +8,14 @@
   backend stays the only backend. NB0 slice 2 (read-only `[int]`
   parameters and a bounds proof, section 7) implemented the same way.
   NB-A implemented as `--fast` in
-  [ADR 0103](0103-fast-builds.md) (experimental, `-O0`); NB-B to NB-D not
-  started.
+  [ADR 0103](0103-fast-builds.md) (experimental, `-O0`). NB-B
+  implemented in [ADR 0104](0104-parallel-release-builds.md) as GCC's
+  parallel link-time optimization for large release builds, after
+  splitting the C into units measured slower to run. NB-C measured
+  (section 8): no function, pass or construct dominates. NB-D
+  measured (section 9): `restrict` changed nothing; the one gap found,
+  a bounds check left on stores in range loops whose reads were already
+  unchecked, is closed in the C backend.
   Numbered 0096 because 0094 (std.fs paths) and 0095 (measured
   meta-optimization) were taken on another branch first.
 - **Builds on:** [ADR 0071](0071-self-hosting.md) (self-hosting, whose
@@ -316,11 +322,86 @@ array values (an allocation, reference counts and the runtime's
 `fc_arr_push`), and that is NB3's runtime-integration work as much as
 NB0's.
 
+### 8. NB-C: where the release build's time goes, by function and by construct
+
+Section 4 split GCC's `-O3` time by pass: no pass dominates. NB-C asked
+the other half: does a function, or a construct in the C Fastc emits,
+dominate? `compiler/parse_dump.fc` at the release flags, 2026-12-15:
+
+- **No function dominates.** The object holds 296 functions and
+  337,123 bytes of machine code: the largest function is 5% of it, the
+  top 10 are 31%, the top 20 are 52% and it takes the top 50 to reach
+  79%. Machine-code size is the proxy for the register allocation,
+  scheduling and expansion passes that take 38% of the time (section 4).
+- **Reading the C is not the cost.** The program's own function
+  definitions are 1,816,597 bytes in 27,247 lines, about 5.4 bytes of C
+  per byte of machine code, but `gcc -fsyntax-only` takes 0.18 s of the
+  8 s (section 4's measurements).
+- **What the bytes are.** 14% of the function C is mangled module names:
+  each function's name carries its module's absolute path, hex-encoded.
+  Runtime checks are a small share of the lines (606 lines of `fc_add`,
+  `fc_sub` and `fc_mul`, 525 of `fc_idx`, 1,242 retaining or releasing),
+  and section 5 measured removing them all: no change to GCC's time, 5%
+  faster programs. Removing reference counting saved 8–10% of GCC's time.
+
+So emitting less or different C has no cheap build-time win: the time is
+spread over the passes and the functions. The large win was using the
+idle cores, NB-B ([ADR 0104](0104-parallel-release-builds.md)). Two
+ideas from section 4 remain, both bigger than NB-C: compiling cold
+functions at a lower level (which needs a profile to know which are
+cold), and NB-D's facts, which section 5 bounds at about 5% of run time
+for the checks.
+
+### 9. NB-D: emitting proven facts into the C
+
+NB-D asked whether facts Fastc proves, written into the C, change the
+machine code GCC makes. Measured 2026-12-15 at the release flags, best
+of 11 runs:
+
+- **`restrict` changes nothing measurable.** Added by hand to all 14
+  `FcArr *` parameters of `bench/parse_bench.fc` that the checker
+  proves unaliased, and to a vector kernel's two array parameters
+  (`fn axpy(ys: mut [float], xs: [float], a: float)` over 4,096
+  elements, 40,000 times): both within noise (axpy 0.082–0.087 s
+  without, 0.082–0.085 s with). GCC already sees that the loads and
+  stores go through different pointers' `data`, or the loop is bound by
+  something else.
+- **The gap was a check, not an alias.** The C backend's range-loop
+  copy without checks (ADR 0012, `crates/emit_c/src/bounds.rs`) left
+  out the check on `ys[i]` and `xs[i]` *reads*, but a *store*
+  `ys[i] = …` still called `fc_idx`, and only arrays the loop read were
+  in the guard. The call on the store keeps GCC from vectorizing the
+  loop. Removing it by hand: 0.082 s → 0.043 s, 1.9× faster, the same
+  output.
+
+So the C backend now treats a store's first index like a read: an
+`xs[i] = v` or `xs[i] += v` in a range loop, where `xs` is an array
+declared before the loop that the loop doesn't grow, shrink or
+reassign, and `i` is the loop variable or an immutable `int` declared
+before it, puts `xs`'s length in the loop's guard, and the copy without
+checks indexes directly. Copy-on-write (`fc_arr_unique`) is unchanged,
+and the copy with every check still runs when the guard fails, so a
+store past the end panics at the same index, after the same writes
+(`tests/golden/store_bounds.fc`). Measured with the shipped compiler:
+axpy 0.082 s → 0.043 s; `bench/resources/buffers.fc`, whose store loop
+is bound by its checked `*` and `%`, unchanged (0.084–0.088 s). Of the
+37 bench programs, the golden tests and the examples, only that bench
+and two golden tests (`hoisting.fc`, `wordfreq_pairs.fc`) emit
+different C, and their output is unchanged.
+
+`__builtin_assume` and `__builtin_unreachable` for proven ranges were
+not tried: where the C backend proves a range it already removes the
+check (ADR 0012), which leaves GCC nothing to assume. What NB-D leaves
+for NB0 is the same as section 7's: facts written with the rule that
+proved them, which matters for a backend that has no GCC to rediscover
+them, not for this one.
+
 ## Consequences
 
 - No user-visible change from this ADR. NB-A and NB-B each need an
   accepted ADR or change of their own before anything ships; NB-A's is
-  [ADR 0103](0103-fast-builds.md).
+  [ADR 0103](0103-fast-builds.md), NB-B's
+  [ADR 0104](0104-parallel-release-builds.md).
 - The proposal's development and release split is adopted as a
   direction, but development builds come from the C backend first.
 - ADR 0071 is unchanged: replacing Rust and replacing GCC remain
@@ -337,14 +418,18 @@ NB0's.
 
 ## Open questions
 
-- Whether NB-B's parallel units make the release build fast enough that
-  NB1–NB9 are only worth doing for development builds.
+- Whether NB-B makes the release build fast enough that NB1–NB9 are
+  only worth doing for development builds. Measured so far
+  ([ADR 0104](0104-parallel-release-builds.md)): 2.3–2.5× faster from
+  1.8 MB of function C on four cores, run time unchanged; programs under
+  0.5 MB are not helped.
 - ~~Whether NB-A should be `-O0` or `-O1`~~: settled by
   [ADR 0103](0103-fast-builds.md), `-O0` after measuring `-O1` and `-Og`.
 - How a fact's rule should be written down for facts the checker proves
   (ownership, ranges from ADR 0012) rather than the IR's own shape:
   prototype 1's only rule is re-proved from the IR itself.
-- Whether NB-D's facts change run time measurably on real workloads, or
-  GCC already finds most of them.
+- ~~Whether NB-D's facts change run time measurably on real workloads, or
+  GCC already finds most of them~~: section 9, `restrict` no; one
+  missing check removal, on stores, 1.9× on a vector kernel.
 - Whether NB0's IR should be written in Rust first, or in Fastc as part
   of the self-hosting work.

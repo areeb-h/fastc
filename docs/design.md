@@ -654,7 +654,8 @@ of values that can't be NaN, and counters checked once before their loop.
 k7 (word count, phase 2) runs at 1.49×: building each word and two map
 lookups per word, with C's 2.2 MB peak (`bench/hashing.md`).
 Bounds checks are hoisted by emitting the innermost qualifying range loop
-twice behind one guard; loops that call functions are left alone, since
+twice behind one guard, for an array's reads and its stores
+(`xs[i] = v`, ADR 0096 section 9); loops that call functions are left alone, since
 the copy cost gcc's inlining more than the checks (30% on errors).
 Copy-on-write checks are hoisted for arrays a loop can't share. On Linux,
 blocks of 2 MiB and more are huge-page mappings that grow by `mremap` to a

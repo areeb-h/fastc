@@ -5,6 +5,13 @@ program, one machine, informal: a shared 4-CPU cloud VM (Intel Xeon
 @ 2.10 GHz), GCC 13.3.0, Clang 18.1.3, compiler built at `f27c7c9`
 (`cargo build --release -p fastc --no-default-features`).
 
+These are the builds before NB-A and NB-B. Since
+[ADR 0103](../adr/0103-fast-builds.md) (`--fast`) and
+[ADR 0104](../adr/0104-parallel-release-builds.md) (parallel link-time
+optimization for large release builds), this program's cold release build
+takes about 3.5 s; the single-process figures below are kept as the record
+those decisions were made from.
+
 ## The program
 
 `compiler/parse_dump.fc`, the self-hosted parser's driver (ADR 0072).

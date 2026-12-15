@@ -51,11 +51,18 @@ impl Gen<'_> {
                     lv = format!("({lv}).{member}");
                     ty = fty;
                 }
-                (Step::Index { from_end, .. }, Ty::Array(et)) => {
+                (Step::Index { index, from_end }, Ty::Array(et)) => {
                     let et = (**et).clone();
                     let i = next.next().expect("one temporary per index");
                     let p = self.tmp();
-                    self.line(format!("usize {p} = fc_idx({lv}, {i}, {from_end}, FC_LOC);"));
+                    // In a range loop's copy without checks, the guard has
+                    // already shown this index in bounds (see bounds.rs).
+                    let proven = root && !*from_end && matches!(index.kind, HExprKind::Local(x) if self.trusted.contains(&(place.local, x)));
+                    if proven {
+                        self.line(format!("usize {p} = (usize){i};"));
+                    } else {
+                        self.line(format!("usize {p} = fc_idx({lv}, {i}, {from_end}, FC_LOC);"));
+                    }
                     if !(root && self.unique.contains(&place.local)) {
                         self.line(format!("fc_arr_unique(&({lv}));"));
                     }
