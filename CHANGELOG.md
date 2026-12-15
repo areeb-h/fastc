@@ -1,6 +1,6 @@
 # Fastc changelog
 
-## Unreleased
+## 0.2.5 — 2026-12-15
 
 ### Added (ADR 0093 T1)
 
