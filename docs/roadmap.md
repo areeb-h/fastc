@@ -253,8 +253,30 @@ formatter, diagnostics and module loading, is designed in
 [ADR 0091](adr/0091-self-hosted-syntax-services.md) (proposed); SH3a renders
 diagnostics, their JSON and suggestions as Rust does on every source (gate
 stage, slower than Rust), and SH3b formats every source and four unformatted
-variants of it as Rust does (gate stage, faster, informal); it led to `a.min(b)` and `a.max(b)`
+variants of it as Rust does (gate stage, faster, informal), and SH3c's pure part
+parses module paths, orders import graphs and resolves module-level names as
+Rust does, and its loader reads a project's module graph as Rust does (gate
+stages); SH4, the type checker, is designed in
+[ADR 0097](adr/0097-self-hosted-checker.md) and SH4a collects declarations
+as Rust does (gate stage); it led to `a.min(b)` and `a.max(b)`
 ([ADR 0092](adr/0092-min-max.md), experimental).
+
+A proposal to replace GCC with a native backend (NB0–NB9) was measured
+first: on the self-hosted parser, 8.3 s of a 9.3 s cold build is GCC's
+optimizer at `-O3`, and reading the generated C is 0.18 s of it.
+[ADR 0096](adr/0096-native-code-generation.md) (accepted as research; at first nothing
+implemented) orders a fast unsanitized development build and parallel C
+units ahead of a typed low-level IR (NB0) and native code; the C backend
+and GCC stay. A review asked whether Fastc's facts could replace GCC's
+work: alias and range analysis is about 15% of GCC's `-O3` time on that
+program, so NB-D first emits those facts into the C and measures them. ADR 0096 was accepted as a research
+direction the same day. NB0's first prototype (`crates/nir`, research) lowers
+int-and-bool functions to a fact-carrying IR, verifies its one proof rule and
+runs them spliced into the C backend's output on 17 programs under GCC and
+Clang. It found that the C backend reported the wrong one of two overflowing
+operands under GCC (C's unspecified argument order, against the spec's
+left-to-right rule) and let a call run before a panic to its left; both are
+fixed (golden tests `panic_operand_*`).
 
 ## Where we were (2026-12-09)
 

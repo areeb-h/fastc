@@ -36,8 +36,7 @@ test "reads cents" {
 }
 
 test "rejects two dots" {
-    bad = parse_price("1.2.3") catch -1
-    assert bad == -1
+    assert parse_price("1.2.3") fails BadPrice
 }
 
 test "reading past the end panics" panics "out of bounds" {
@@ -206,9 +205,8 @@ runner's real format. The
 "rejects two dots" test was written as `e = parse_price("1.2.3") catch e => e` and
 `assert e == BadPrice`, which never compiled. A `catch` arm gives the
 value the call would have had, and a record compares only with a whole
-record. It now uses that rule, and `crates/cli/tests/testing.rs` runs
-this section's example. ADR 0093's T2 (`assert … fails`) gives the direct
-form.
+record. It now uses ADR 0093's T2, `assert … fails`, and
+`crates/cli/tests/testing.rs` runs this section's example.
 
 ## Not decided here
 

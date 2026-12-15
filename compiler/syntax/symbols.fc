@@ -1,0 +1,352 @@
+# Declaration-level name resolution across modules, written in Fastc
+# (ADR 0091, self-hosting slice SH3c).
+#
+# A port of crates/syntax/src/module_symbols.rs that must give the same
+# tables and the same first error: scripts/self-host-symbols.sh compares
+# the two. It also ports what the resolver reads from a parsed module:
+# its functions (with the hidden ones for parameter and field defaults,
+# crates/syntax/src/defaults.rs), types, sum variants, imports and
+# exports, taken from the Fastc parser's tree (ADR 0072). View expansion
+# is not ported, so a module with a view is not summarized.
+
+import syntax.parser.{Parser, Node, N}
+import syntax.modules.{source_name, module_key}
+
+# A function or type: its name, the span of its name, and for a type the
+# names of its variants (none for a record or interface).
+export type Def(name: str, start: int, end: int, sum: bool, variants: [str])
+
+# `import a.b` (whole) or `import a.b.{x, y}`: the path, the names with
+# their spans, and the declaration's span.
+export type ImportInfo(segments: [str], whole: bool, names: [(str, int, int)], start: int, end: int)
+
+# `export fn …` (kind 0) or `export type …` (kind 1), spanning the whole
+# declaration.
+export type ExportInfo(kind: int, name: str, start: int, end: int)
+
+# What resolution reads of a module. `dependencies` holds one module per
+# import, in source order.
+export type ModuleInfo(path: str, fns: [Def], types: [Def], imports: [ImportInfo], exports: [ExportInfo], dependencies: [int])
+
+# The hidden function for the default of parameter or field `index` of
+# `owner`; `nth` tells apart the functions of one module sharing a name.
+export fn default_function(owner: str, nth: int, index: int) -> str = if nth == 0 then "__default_{owner}__{index}" else "__default_{owner}__{nth}__{index}"
+
+fn kid(p: Parser, n: Node, i: int) -> Node = p.nodes[p.kids[n.first + i]]
+
+fn text(src: str, n: Node) -> str = src[n.start..n.end]
+
+# A hidden function for each parameter of `params` (FParam nodes, as
+# children `from..from + count` of `holder`) that has a default.
+fn add_defaults(p: Parser, holder: Node, from: int, count: int, owner: str, nth: int, out: mut [Def]) {
+    for i in 0..count {
+        fp = kid(p, holder, from + i)
+        if kid(p, fp, 1).kind != Missing {
+            out.push(Def(name: default_function(owner, nth, i), start: fp.start, end: fp.end, sum: false, variants: []))
+        }
+    }
+}
+
+# The declarations of a parsed file, or none when it holds a view, whose
+# expansion into functions is not ported.
+export fn module_info(src: str, p: Parser, file: int, path: str) -> ModuleInfo? {
+    root = p.nodes[file]
+    mut fn_nodes: [Node] = []
+    mut type_nodes: [Node] = []
+    mut imports: [ImportInfo] = []
+    mut exports: [ExportInfo] = []
+    for i in 0..root.count {
+        mut d = kid(p, root, i)
+        if d.kind == Export {
+            inner = kid(p, d, 0)
+            if inner.kind == View {
+                return none
+            }
+            exports.push(ExportInfo(kind: d.a, name: src[inner.a..inner.b], start: d.start, end: d.end))
+            d = inner
+        }
+        match d.kind {
+            Fn => fn_nodes.push(d)
+            TypeDecl => type_nodes.push(d)
+            View => return none
+            Import => {
+                mut segments: [str] = []
+                for s in 0..d.a {
+                    segments.push(text(src, kid(p, d, s)))
+                }
+                mut names: [(str, int, int)] = []
+                for s in d.a..d.count {
+                    nm = kid(p, d, s)
+                    names.push((text(src, nm), nm.start, nm.end))
+                }
+                imports.push(ImportInfo(segments: segments, whole: d.value == 0, names: names, start: d.start, end: d.end))
+            }
+            _ => {}
+        }
+    }
+    mut fns: [Def] = []
+    for f in fn_nodes {
+        fns.push(Def(name: src[f.a..f.b], start: f.a, end: f.b, sum: false, variants: []))
+    }
+    mut types: [Def] = []
+    for t in type_nodes {
+        body = kid(p, t, 2)
+        mut variants: [str] = []
+        if body.kind == Sum {
+            for v in 0..body.count {
+                variants.push(text(src, kid(p, body, v)))
+            }
+        }
+        types.push(Def(name: src[t.a..t.b], start: t.a, end: t.b, sum: body.kind == Sum, variants: variants))
+    }
+    # The defaults, functions first and then types (defaults.rs).
+    mut defaults: [Def] = []
+    mut seen: [str] = []
+    for f in fn_nodes {
+        name = src[f.a..f.b]
+        nth = seen.filter(s => s == name).count()
+        seen.push(name)
+        ps = kid(p, f, 1)
+        add_defaults(p, ps, 0, ps.count, name, nth, defaults)
+    }
+    for t in type_nodes {
+        body = kid(p, t, 2)
+        if body.kind == Record {
+            add_defaults(p, body, 0, body.count, src[t.a..t.b], 0, defaults)
+        } else if body.kind == Sum {
+            for v in 0..body.count {
+                variant = kid(p, body, v)
+                add_defaults(p, variant, 0, variant.count, text(src, variant), 0, defaults)
+            }
+        }
+    }
+    fns.append(defaults)
+    ModuleInfo(path: path, fns: fns, types: types, imports: imports, exports: exports, dependencies: [])
+}
+
+# A definition in a graph: its module, kind (0 function, 1 type) and
+# index among that module's functions or types.
+export type DefId(module: int, kind: int, index: int)
+
+export type Binding = Definition(id: DefId) | Module(target: int)
+
+# One module's names. Each map has a list of its keys beside it in the
+# order they were added; callers that want Rust's order sort them.
+export type Table(local: {str: DefId}, local_names: [str], overloads: {str: [DefId]}, overload_names: [str], exports: {str: DefId}, export_names: [str], imports: {str: Binding}, import_names: [str])
+
+export type ResolveError(module: int, start: int, end: int, message: str, help: str)
+
+# The functions every program has. No definition or import may take their
+# names (ADR 0041).
+export fn builtin_functions() -> [str] = ["print", "eprint", "panic"]
+
+fn fail_at(module: int, start: int, end: int, message: str, help: str) -> ResolveError = ResolveError(module: module, start: start, end: end, message: message, help: help)
+
+fn sorted(names: [str]) -> [str] = names.sort_by(n => n)
+
+# Every module's local names, overloads, exports and imports, or the
+# first error, as `module_symbols::resolve`. An empty help is none.
+export fn resolve(modules: [ModuleInfo]) -> [Table] fails ResolveError {
+    mut tables: [Table] = []
+    for module in 0..modules.count() {
+        m = modules[module]
+        mut local: {str: DefId} = {}
+        mut local_names: [str] = []
+        mut overloads: {str: [DefId]} = {}
+        mut overload_names: [str] = []
+        mut defs: [(Def, int, int)] = []
+        for index in 0..m.fns.count() {
+            defs.push((m.fns[index], 0, index))
+        }
+        for index in 0..m.types.count() {
+            defs.push((m.types[index], 1, index))
+        }
+        for (d, kind, index) in defs {
+            id = DefId(module: module, kind: kind, index: index)
+            if d.name not in local {
+                local[d.name] = id
+                local_names.push(d.name)
+            } else if local[d.name].kind == 0 and kind == 0 {
+                if d.name not in overloads {
+                    overloads[d.name] = [local[d.name]]
+                    overload_names.push(d.name)
+                }
+                mut members = overloads[d.name]
+                members.push(id)
+                overloads[d.name] = members
+            } else {
+                fail fail_at(module, d.start, d.end, "`{d.name}` is defined twice", "rename one of them")
+            }
+        }
+        mut exported: {str: int} = {}
+        mut exports: {str: DefId} = {}
+        mut export_names: [str] = []
+        for e in m.exports {
+            if e.name not in local {
+                fail fail_at(module, e.start, e.end, "`{e.name}` is exported but not defined", "")
+            }
+            id = local[e.name]
+            count = (exported.get(e.name) catch 0) + 1
+            exported[e.name] = count
+            shared = if e.name in overloads then overloads[e.name].count() else 1
+            if id.kind != e.kind or count > shared {
+                fail fail_at(module, e.start, e.end, "`{e.name}` is exported twice", "")
+            }
+            if e.name not in exports {
+                export_names.push(e.name)
+            }
+            exports[e.name] = id
+        }
+        for name in sorted(overload_names) {
+            count = exported.get(name) catch 0
+            if count != 0 and count != overloads[name].count() {
+                mut start = 0
+                mut end = 0
+                found = m.exports.find(e => e.name == name)
+                match found {
+                    none => {}
+                    e => {
+                        start = e.start
+                        end = e.end
+                    }
+                }
+                fail fail_at(module, start, end, "only some of the functions named `{name}` are exported", "functions sharing a name are exported together: export every `{name}`, or none")
+            }
+        }
+        tables.push(Table(local: local, local_names: local_names, overloads: overloads, overload_names: overload_names, exports: exports, export_names: export_names, imports: {}, import_names: []))
+    }
+    for module in 0..modules.count() {
+        m = modules[module]
+        if m.dependencies.count() != m.imports.count() {
+            fail fail_at(module, 0, 0, "invalid import graph", "")
+        }
+        mut origins: {str: str} = {}
+        for i in 0..m.imports.count() {
+            imp = m.imports[i]
+            target = m.dependencies[i]
+            if target < 0 or target >= tables.count() {
+                fail fail_at(module, imp.start, imp.end, "invalid import target", "")
+            }
+            target_table = tables[target]
+            path = imp.segments.join(".")
+            mut bindings: [(str, int, int, Binding)] = []
+            if imp.whole {
+                bindings.push((imp.segments[imp.segments.count() - 1], imp.start, imp.end, Module(target)))
+            } else {
+                for (name, s, e) in imp.names {
+                    if name not in target_table.exports {
+                        (message, help) = not_importable(modules, target, target_table, path, name)
+                        fail fail_at(module, s, e, message, help)
+                    }
+                    bindings.push((name, s, e, Definition(target_table.exports[name])))
+                }
+            }
+            mut table = tables[module]
+            for (name, s, e, binding) in bindings {
+                if name in builtin_functions() {
+                    fail fail_at(module, s, e, "this import would hide the builtin `{name}`", "rename `{name}` in {path.replace(".", "/")}.fc")
+                }
+                if name in table.local {
+                    fail fail_at(module, s, e, "`{name}` is imported from {path} but also defined here", "rename the definition, or import the module whole and write the qualified name")
+                }
+                if name in origins {
+                    fail fail_at(module, s, e, "`{name}` is imported from both {origins[name]} and {path}", "import one of the modules whole and write the qualified name")
+                }
+                origins[name] = path
+                if name not in table.imports {
+                    table.import_names.push(name)
+                }
+                table.imports[name] = binding
+            }
+            tables[module] = table
+        }
+    }
+    tables
+}
+
+# Why `name` can't be imported from `path`, and what to write instead.
+fn not_importable(modules: [ModuleInfo], target: int, table: Table, path: str, name: str) -> (str, str) {
+    file = source_name(path, modules[target].path)
+    for t in modules[target].types {
+        if t.sum and name in t.variants {
+            help = if t.name in table.exports then "import its type, which brings its variants: `import {path}.{{{t.name}}}`" else "export `{t.name}` from {file}, then import it"
+            return ("`{name}` is a variant of `{t.name}`, so it can't be imported by itself", help)
+        }
+    }
+    if name in table.local {
+        return ("`{name}` is in {path} but isn't exported", "write `export` before it in {file}")
+    }
+    ("{path} has no `{name}`", "")
+}
+
+export type LookupError = InvalidModule | UnknownName | NotModule | NotExported | WrongKind
+
+# A module-level name, plain (`qualifier` empty) or qualified by an
+# imported module, of the kind wanted. Lexical locals come first, in the
+# checker.
+export fn lookup(tables: [Table], module: int, qualifier: str, name: str, kind: int) -> DefId fails LookupError {
+    if module < 0 or module >= tables.count() {
+        fail InvalidModule
+    }
+    scope = tables[module]
+    mut id = DefId(module: 0, kind: 0, index: 0)
+    if qualifier != "" {
+        mut target = -1
+        if qualifier in scope.imports {
+            match scope.imports[qualifier] {
+                Module(t) => {
+                    target = t
+                }
+                Definition(_) => fail NotModule
+            }
+        } else if qualifier in scope.local {
+            fail NotModule
+        } else {
+            fail UnknownName
+        }
+        if target >= tables.count() {
+            fail InvalidModule
+        }
+        if name not in tables[target].exports {
+            fail NotExported
+        }
+        id = tables[target].exports[name]
+    } else if name in scope.local {
+        id = scope.local[name]
+    } else if name in scope.imports {
+        match scope.imports[name] {
+            Definition(d) => {
+                id = d
+            }
+            Module(_) => fail WrongKind
+        }
+    } else {
+        fail UnknownName
+    }
+    if id.kind != kind {
+        fail WrongKind
+    }
+    id
+}
+
+# A definition's identity independent of graph order: its module's key
+# under `root` and its name, as `stable_definition_key`.
+export type StableKey(module: str, kind: int, name: str)
+
+export fn stable_key(root: str, modules: [ModuleInfo], id: DefId) -> StableKey? {
+    if id.module < 0 or id.module >= modules.count() {
+        return none
+    }
+    m = modules[id.module]
+    relative = module_key(root, m.path)
+    match relative {
+        none => none
+        r => {
+            defs = if id.kind == 0 then m.fns else m.types
+            if id.index < 0 or id.index >= defs.count() {
+                return none
+            }
+            StableKey(module: r, kind: id.kind, name: defs[id.index].name)
+        }
+    }
+}

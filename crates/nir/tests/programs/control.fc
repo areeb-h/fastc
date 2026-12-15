@@ -1,0 +1,55 @@
+# break, continue, nested loops, early return, and/or short-circuit.
+fn is_prime(n: int) -> bool {
+    if n < 2 {
+        return false
+    }
+    mut d = 2
+    while d * d <= n {
+        if n % d == 0 {
+            return false
+        }
+        d += 1
+    }
+    return true
+}
+
+fn noisy(v: bool, tag: int) -> bool {
+    print(tag)
+    return v
+}
+
+fn first_over(limit: int) -> int {
+    for i in 0..1000000 {
+        if i * i > limit {
+            return i
+        }
+    }
+    return -1
+}
+
+fn main() {
+    mut count = 0
+    mut sum = 0
+    for n in 0..200 {
+        if not is_prime(n) {
+            continue
+        }
+        count += 1
+        sum += n
+        if count == 30 {
+            break
+        }
+    }
+    print(count)
+    print(sum)
+    print(first_over(5000))
+    if noisy(false, 1) and noisy(true, 2) {
+        print(100)
+    }
+    if noisy(true, 3) or noisy(true, 4) {
+        print(200)
+    }
+    if noisy(true, 5) and (noisy(false, 6) or noisy(true, 7)) {
+        print(300)
+    }
+}

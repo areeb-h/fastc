@@ -1,0 +1,12 @@
+# Builtins redefined, parameters twice, `mut` in a function that may
+# suspend, constraints.
+fn print(x: str) {}
+fn eprint(x: str) {}
+fn panic(x: str) {}
+fn twice(x: int, x: str, y: int, y: bool) {}
+async fn later(x: mut int) {}
+async fn fine(x: int) -> int = x
+fn changes(x: mut [int], y: int) {}
+fn bounds[A: Eq, B: Ordered, C: Hash, D: Show, E: Data, F: Log, G: Encode + Decode, H: Ordered + Hash]() {}
+fn unknown[T: Comparable, U: Eq + Nope]() {}
+fn main() {}

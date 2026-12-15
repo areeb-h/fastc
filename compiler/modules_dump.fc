@@ -1,0 +1,255 @@
+# For each file named, parses candidate module paths and answers where
+# their files, std modules and package modules are, then orders and
+# invalidates generated import graphs, with the port written in Fastc
+# (compiler/syntax/modules.fc), in the form
+# crates/syntax/examples/modules_dump.rs prints for the Rust code
+# (ADR 0091, SH3c). scripts/self-host-modules.sh compares the two; the
+# candidates, graphs and std names here must stay those of the Rust dump.
+
+import std.fs
+import std.process
+import syntax.modules.{parse_path, qualified, relative_file, PathError, GraphLimits, GraphError, dependency_order, affected_modules, is_std_import, std_name, std_path, is_std, is_package, missing_help, root_module, package_path, package_of, source_name, module_key}
+
+fn std_names() -> [str] = [
+    "action",
+    "auth",
+    "crypto",
+    "fs",
+    "html",
+    "http",
+    "io",
+    "json",
+    "log",
+    "memory",
+    "net",
+    "process",
+    "secret",
+    "sqlite"
+]
+
+# `s` without spaces, tabs and `\r` at either end.
+fn trim(s: str) -> str {
+    mut start = 0
+    mut end = s.byte_count()
+    while start < end and (s.byte_at(start) == ' ' or s.byte_at(start) == '\t' or s.byte_at(start) == '\r') {
+        start += 1
+    }
+    while end > start and (s.byte_at(end - 1) == ' ' or s.byte_at(end - 1) == '\t' or s.byte_at(end - 1) == '\r') {
+        end -= 1
+    }
+    s[start..end]
+}
+
+fn opt(p: str?) -> str = match p {
+    none => "-"
+    v => "[{v}]"
+}
+
+fn describe(c: str, out: mut [str]) {
+    segs = parse_path(c) catch e {
+        kind = match e {
+            Empty => "Empty"
+            TooLong => "TooLong"
+            InvalidSegment => "InvalidSegment"
+        }
+        out.push("bad [{c}] {kind}\n")
+        return
+    }
+    q = qualified(segs)
+    file = relative_file(segs)
+    out.push("ok {q} {file}\n")
+    if is_std_import(segs) {
+        match std_name(segs) {
+            none => out.push("std none\n")
+            name => out.push("std {name} {std_path(name)} help={missing_help(name, std_names())} none={missing_help(name, [])}\n")
+        }
+    } else {
+        out.push("std -\n")
+    }
+    inside = if segs.count() == 1 then root_module() else relative_file(segs[1..])
+    pkg = package_path(segs[0], inside)
+    root = "/home/project"
+    project = "{root}/{file}"
+    last = segs[segs.count() - 1]
+    elsewhere = "/elsewhere/{file}"
+    out.push("pkg {pkg} of={package_of(pkg) catch "-"} src={source_name(q, pkg)} proj={source_name(q, project)} key={opt(module_key(root, project))} keystd={opt(module_key(root, std_path(last)))} keyout={opt(module_key(root, elsewhere))} isstd={is_std(pkg)} ispkg={is_package(pkg)}\n")
+}
+
+type Rng(state: int)
+
+fn next(r: mut Rng) -> int {
+    r.state = (r.state * 1103515245 + 12345) % 2147483648
+    r.state // 65536
+}
+
+fn ints(xs: [int], sep: str) -> str = xs.map(x => "{x}").join(sep)
+
+fn graph_error(e: GraphError) -> str = match e {
+    Budget => "budget"
+    InvalidTarget(from, to) => "invalid {from} {to}"
+    Cycle(nodes) => "cycle {ints(nodes, " ")}"
+}
+
+fn order_line(edges: [[int]], limits: GraphLimits) -> str {
+    order = dependency_order(edges, limits) catch e {
+        return "{graph_error(e)}\n"
+    }
+    "order {ints(order, " ")}\n"
+}
+
+fn affected_line(edges: [[int]], changed: [bool], limits: GraphLimits) -> str {
+    a = affected_modules(edges, changed, limits) catch e {
+        return "affected {graph_error(e)}\n"
+    }
+    "affected {a.map(b => if b then "1" else "0").join("")}\n"
+}
+
+fn graphs(out: mut [str]) {
+    mut r = Rng(1)
+    for g in 0..3000 {
+        n = next(r) % 9
+        acyclic = g % 3 != 0
+        m = n + (if g % 7 == 0 then 1 else 0)
+        mut edges: [[int]] = []
+        for node in 0..n {
+            deg = next(r) % 4
+            mut deps: [int] = []
+            for _ in 0..deg {
+                t = next(r)
+                if acyclic {
+                    if node > 0 {
+                        deps.push(t % node)
+                    }
+                } else {
+                    deps.push(t % m)
+                }
+            }
+            edges.push(deps)
+        }
+        nodes = 3 + next(r) % 8
+        budget = next(r) % 20
+        depth = next(r) % 9
+        limits = GraphLimits(nodes: nodes, edges: budget, depth: depth)
+        mut changed: [bool] = []
+        for _ in 0..n {
+            changed.push(next(r) % 3 == 0)
+        }
+        if g % 11 == 0 {
+            changed.push(false)
+        }
+        shown = edges.map(d => ints(d, ",")).join("|")
+        out.push("graph {g} limits {nodes} {budget} {depth} edges [{shown}]\n")
+        out.push(order_line(edges, limits))
+        out.push(affected_line(edges, changed, limits))
+    }
+}
+
+fn main() {
+    paths = process.args() catch panic("arguments must be UTF-8")
+    mut out: [str] = []
+    for path in paths {
+        src = fs.read_text(path) catch e => panic("can't read {path}: {e}")
+        out.push("== {path}\n")
+        mut seen: [str] = []
+        for line in src.split("\n") {
+            mut candidates = [trim(line)]
+            for w in line.split(" ") {
+                candidates.push(trim(w))
+            }
+            for c in candidates {
+                if seen.count() < 400 and c not in seen {
+                    seen.push(c)
+                }
+            }
+        }
+        for c in seen {
+            describe(c, out)
+        }
+    }
+    out.push("== generated\n")
+    mut edge = [
+        "",
+        ".",
+        "..",
+        "a..b",
+        ".a",
+        "a.",
+        "/a",
+        "a/b",
+        "a\\b",
+        "C:a",
+        "a.2b",
+        "a.fn",
+        "a.import",
+        "a.export",
+        "a.é",
+        "a\0b",
+        "std",
+        "std.net",
+        "std.net.tcp",
+        "geo.std",
+        "std.gret",
+        "std.sqlit",
+        "std.zzzz",
+        "std.htm",
+        "std.htmp",
+        "std.lo",
+        "std.nett",
+        "_",
+        "_9",
+        "9a",
+        "A_b.C9",
+        "fn",
+        "type",
+        "mut",
+        "if",
+        "then",
+        "else",
+        "match",
+        "catch",
+        "none",
+        "while",
+        "for",
+        "in",
+        "return",
+        "fail",
+        "break",
+        "continue",
+        "true",
+        "false",
+        "and",
+        "or",
+        "not",
+        "assert",
+        "import",
+        "export",
+        "sql",
+        "region"
+    ]
+    edge.push("a.".repeat(64))
+    edge.push("{"a.".repeat(63)}a")
+    edge.push("{"a.".repeat(64)}a")
+    edge.push("a".repeat(4096))
+    edge.push("a".repeat(4097))
+    for c in edge {
+        describe(c, out)
+    }
+    root = "/home/project"
+    for p in [
+        "<std>",
+        "<std>x",
+        "<std>/",
+        "<pkg>",
+        "<pkg>x",
+        "<pkg>/",
+        "<pkg>/a",
+        "<pkg>/a/b.fc",
+        root,
+        "/home/projectx/a.fc",
+        "/home"
+    ] {
+        out.push("path [{p}] std={is_std(p)} pkg={is_package(p)} of={package_of(p) catch "-"} key={opt(module_key(root, p))}\n")
+    }
+    graphs(out)
+    print(out.join("").strip_suffix("\n") catch out.join(""))
+}

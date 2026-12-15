@@ -46,7 +46,7 @@ impl Packages {
 }
 
 /// Where module `relative` of package `name` sits in a loaded graph.
-pub(crate) fn package_path(name: &str, relative: &Path) -> PathBuf {
+pub fn package_path(name: &str, relative: &Path) -> PathBuf {
     Path::new(PKG_ROOT).join(name).join(relative)
 }
 

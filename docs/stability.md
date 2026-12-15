@@ -106,6 +106,8 @@ requirements, none of which the entry has been audited against yet.
 | `checked_logging` | Experimental | Preview checklist (ADR 0063); the access log's cost measured on a controlled machine |
 | `packages` | Experimental | ADR 0053 (proposed) changes `fastc.lock` |
 | `tests_and_assert` | Preview | Stable: released at Preview, then a second target (ADR 0070) |
+| `assert_fails` | Experimental | `assert value fails [pattern]` (ADR 0093 T2): the Preview checklist |
+| `test_cases` | Experimental | `test "name" for pattern in [ … ]` (ADR 0093 T3): the Preview checklist |
 | `defaults_and_named_arguments` | Preview | Stable: released at Preview (ADR 0070); named arguments through a module follow `local_modules` |
 | `record_with` | Preview | Stable: released at Preview (ADR 0070) |
 | `positional_patterns` | Experimental | patterns in `for` and destructuring aren't implemented (ADR 0055 as revised) |
@@ -122,7 +124,7 @@ requirements, none of which the entry has been audited against yet.
 | `action` | Experimental | Preview checklist (ADR 0076 section 6) |
 | `auth` | Experimental | Preview checklist (ADR 0061); a second target |
 | `crypto` | Experimental | Preview checklist (ADR 0061); a second target |
-| `fs` | Experimental | Preview checklist (ADR 0074); a second target |
+| `fs` | Experimental | Preview checklist (ADRs 0074, 0094); a second target |
 | `html` | Experimental | Preview checklist (ADR 0076); region-backed rendering, measured |
 | `http` | Experimental | Preview checklist (ADR 0046, 0048, 0057); a second target |
 | `io` | Experimental | Preview checklist; blocking, one reader |

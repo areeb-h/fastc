@@ -1,0 +1,6 @@
+# Every integer width, tuples, optionals, maps and function types.
+type Wide(a: i8, b: i16, c: i32, d: byte, e: u16, f: u32, g: u64, h: int)
+fn widths(a: i8, b: i16, c: i32, d: byte, e: u16, f: u32, g: u64) -> (i8, u64) = (a, g)
+fn parts(t: (int, str, bool), o: float?, m: {str: [int]}, f: fn(int, str) -> bool, g: fn()) {}
+fn nested(x: [[{str: (int, float?)}]]) -> {int: [str?]}? = none
+fn main() {}

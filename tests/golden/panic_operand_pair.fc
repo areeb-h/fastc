@@ -1,0 +1,10 @@
+# Both products overflow: operands run left to right, so the left one's
+# panic is the one reported (language spec, "Evaluation order").
+fn squares(a: int, b: int) -> int {
+    return a * a + b * b
+}
+
+fn main() {
+    print("before")
+    print(squares(4000000000, 5000000000))
+}

@@ -181,12 +181,26 @@ impl Checker<'_> {
     }
 
     /// `x catch fallback` / `x catch e => fallback`
-    pub(crate) fn catch_expr(&mut self, cx: &mut FnCx, value: &Expr, bind: &Option<(String, Span)>, handler: &Handler, expected: Option<&Ty>) -> (HExprKind, Ty) {
+    pub(crate) fn catch_expr(&mut self, cx: &mut FnCx, value: &Expr, bind: &Option<(String, Span)>, handler: &Handler, expected: Option<&Ty>, statement: bool) -> (HExprKind, Ty) {
+        let asserted = cx.must_fail == Some(value.span);
+        if asserted {
+            cx.must_fail = None;
+        }
         let want = expected.map(|t| Ty::Opt(Box::new(t.clone())));
         let v = self.expr_any(cx, value, want.as_ref());
         self.check_caught_statement(cx, value, &v.ty);
         let (ok, err) = match &v.ty {
             Ty::Error => (Ty::Error, None),
+            other if asserted && !matches!(other, Ty::Fail(..)) => {
+                let text = self.files[self.current_module].text.get(value.span.start as usize..value.span.end as usize).unwrap_or("").to_string();
+                let help = match other {
+                    Ty::Opt(_) => format!("`{text}` is a `T?`, and `none` isn't an error; test it with `assert {text} == none`"),
+                    _ if text.ends_with('?') => "remove the `?`: `assert … fails` catches the error itself".to_string(),
+                    _ => format!("assert its value instead: `assert {text} == …`"),
+                };
+                self.err(value.span, format!("`{text}` can't fail, so `assert … fails` would never pass; it is {}", other.name()), help);
+                (Ty::Error, None)
+            }
             Ty::Opt(t) => ((**t).clone(), None),
             Ty::Fail(ok, errs) => ((**ok).clone(), Some(error_of(errs))),
             other => {
@@ -200,17 +214,23 @@ impl Checker<'_> {
             (Some((n, s)), None) => {
                 if !ok.has_error() {
                     self.err(*s, format!("there is no error to name: `none` carries nothing, so `{n}` would be empty"), "write `catch fallback`");
+                    None
+                } else {
+                    // The expression already failed to check: name the
+                    // error anyway, so its uses don't each report it
+                    // undefined on top of the real mistake.
+                    Some(self.declare(cx, n, *s, Ty::Error, LocalKind::Caught, false))
                 }
-                None
             }
             (None, _) => None,
         };
         let h = match handler {
             Handler::Jump(s) => self.stmt(cx, s).map(|s| HHandler::Jump(Box::new(s))),
             // `catch e { … }` (ADR 0082): statements only when the block
-            // leaves or the expression gives nothing; otherwise its last
+            // leaves, the expression gives nothing or the whole is a
+            // statement, whose value nothing reads; otherwise its last
             // line is the value, in the block's scope.
-            Handler::Block(b) if matching::leaves(b) || ok == Ty::Unit => Some(HHandler::Block(self.block(cx, b), None)),
+            Handler::Block(b) if matching::leaves(b) || ok == Ty::Unit || statement => Some(HHandler::Block(self.block(cx, b), None)),
             Handler::Block(b) => match matching::block_value(b) {
                 Some(e) => {
                     cx.scopes.push(Vec::new());

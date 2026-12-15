@@ -18,6 +18,10 @@ impl Gen<'_> {
         }
         let st = scrut.ty.clone();
         let sn = self.held(scrut);
+        // No pattern reads it: it was evaluated for its effects.
+        if arms.iter().all(|a| matches!(a.pat, HPat::Wild)) {
+            self.line(format!("(void)({sn});"));
+        }
 
         let result = (*ty != Ty::Unit).then(|| self.tmp());
         if let Some(r) = &result {

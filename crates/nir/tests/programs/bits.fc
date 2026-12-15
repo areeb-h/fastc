@@ -1,0 +1,26 @@
+fn popcount(x: int) -> int {
+    mut v = x
+    mut n = 0
+    while v != 0 {
+        v = v & (v - 1)
+        n += 1
+    }
+    return n
+}
+
+fn main() {
+    print(popcount(255))
+    print(popcount(-1))
+    print(1 << 62)
+    print(-16 >> 2)
+    print(12 ^ 10)
+    print(12 | 3)
+    print(~0)
+    print(-(5))
+    mut h = 7
+    for i in 0..50 {
+        h = (h << 5) ^ (h >> 3) ^ i
+        h = h & 0xFFFFFFFF
+    }
+    print(h)
+}

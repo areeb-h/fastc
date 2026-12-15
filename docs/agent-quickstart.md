@@ -515,8 +515,15 @@ works in a test: an error fails it. Each test runs in its own process, in debug 
 and leak tracker) unless `--release`; `--filter text`, `--timeout seconds` (default 10) and `--json`.
 `--verbose` (`-v`) lists every test with its time, then the three slowest. A module name selects
 its file as `import` finds it: `fastc test geo.shapes` runs geo/shapes.fc. To test that a call
-fails, catch it into a value: `bad = parse_price("1.2") catch -1`, then `assert bad == -1`.
-Finding no tests is a failure. `assert` is a keyword; `test` and `panics` are not.
+fails (experimental, ADR 0093): `assert parse_price("1.2.3") fails BadPrice`, `assert reserve(9) fails
+Busy(9)`, or a bare `fails` for any error, with an optional `, message`. The pattern is a `match`
+pattern for the error (bind nothing: write `_`); the call must be one that can fail, with no `?`. The
+report says what happened instead: `returned: 120`, `returned: nothing`, or `failed with: Gone(…)`.
+Cases (experimental, ADR 0093): `test "adds" for (a, b, want) in [(1, 2, 3), (2, 2, 4)] { assert add(a, b)
+== want }` runs each element as a test of its own process, named `adds [2]`, located at its row, its
+failure ending with `case: (2, 2, 4)`; `--filter "adds [2]"` runs one. The cases are an array literal
+written there, at least one, bound as a `for` binds (names, `_` and tuples); `panics "text"` may follow.
+Finding no tests is a failure. `assert` is a keyword; `test`, `panics` and `fails` are not.
 Tests may live in their own file (`books_test.fc` importing `books.{routes, errors, Book}`, no `main`);
 `fastc test .` runs every file under the folder.
 
@@ -758,9 +765,14 @@ std.process (ADR 0074): `args() -> [str]`, the arguments after the program's nam
 `["a.txt"]`), failing with `ArgError` (`NotUtf8(index)`) for one that isn't UTF-8; empty under `fastc test`.
 std.fs (ADR 0074): `read(path) -> [byte]`, `read_text(path) -> str`, `write(path, bytes)`,
 `write_text(path, text)`, whole files only (`write` creates or empties the file; `"/dev/stdin"` reads a pipe);
-all fail with `FsError` (`NotFound(path)`, `Denied(path)`, `IsDirectory(path)`, `NotUtf8(path)`,
-`Other(path, code)`). `import std.fs.{FsError}` brings the variants for a `match`. POSIX only; no
-directories, streaming, environment or exit status yet. `fastc examples line-count` reads each file named
+all fail with `FsError` (`NotFound(path)` ENOENT, `NotDirectory(path)` ENOTDIR, `Denied(path)` EACCES,
+`IsDirectory(path)` EISDIR, `NotUtf8(path)`, `Other(path, code)` any other errno); `fs.code(e)` is the errno
+(0 for `NotUtf8`) and `fs.describe(e)` the system's text ("No such file or directory").
+`import std.fs.{FsError}` brings the variants for a `match`. ADR 0094:
+`entry(path) -> Entry` (`RegularFile`, `Directory`, `SymbolicLink`, `Special`) follows links, so a link to
+nothing is `NotFound`; `link_entry(path)` gives `SymbolicLink` for the link itself; `exists(path) -> bool`
+is false on any failure; `canonical(path) -> str` is `realpath` (absolute, links, `.` and `..` resolved; the
+path must exist). POSIX only; no listing or making folders, metadata, streaming, environment or exit status yet. `fastc examples line-count` reads each file named
 on the command line and reports the errors.
 
 std.http: `serve(listener, handler)` runs an HTTP/1.1 server forever; `serve_count(l, n, handler)` returns
@@ -904,7 +916,8 @@ is in progress. Other SC1 syntax proposals are not implied by this checkpoint.
 A `catch` handler is a value, a jump (`return …`, `continue`, `break`,
 `fail …`), or a block (experimental, ADR 0082). `catch e { … }` names the error
 and runs the block when the call fails; the block leaves (`return`, `fail`,
-`break`, `continue`) or ends with the value, as a `{ … }` match arm does.
+`break`, `continue`) or ends with the value, as a `{ … }` match arm does. As a statement, whose value
+nothing reads, the block is plain statements: `save(x) catch e { eprint("{e}") }` (ADR 0094).
 `catch _ { … }` when the error isn't used:
 
 ```fastc

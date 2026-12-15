@@ -154,15 +154,20 @@ impl Checker<'_> {
         true
     }
 
-    /// A `panic` message written out, already checked: its holes go to
-    /// operational diagnostics, so each must be `Log` (section 9).
-    pub(crate) fn check_panic_holes(&mut self, cx: &mut FnCx, message: &Expr) {
-        let ExprKind::Str(parts) = &message.kind else { return };
-        for p in parts {
-            if let StrPart::Hole(h, _) = p {
-                let v = self.expr(cx, h, None);
-                self.loggable(cx, h, &v);
-            }
+    /// A `panic` message written out, checked as `checked`: its holes go
+    /// to operational diagnostics, so each must be `Log` (section 9).
+    pub(crate) fn check_panic_holes(&mut self, cx: &mut FnCx, message: &Expr, checked: &HExpr) {
+        let (ExprKind::Str(parts), HExprKind::Interp(pieces)) = (&message.kind, &checked.kind) else { return };
+        let holes = parts.iter().filter_map(|p| match p {
+            StrPart::Hole(h, _) => Some(&**h),
+            StrPart::Lit(_) => None,
+        });
+        let values = pieces.iter().filter_map(|p| match p {
+            HPiece::Hole(v, _) => Some(v),
+            HPiece::Lit(_) => None,
+        });
+        for (h, v) in holes.zip(values) {
+            self.loggable(cx, h, v);
         }
     }
 

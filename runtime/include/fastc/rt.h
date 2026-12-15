@@ -671,19 +671,24 @@ static inline void fc_arr_release(FcArr *a) {
 
 /* ---------------------------------------------------------------- maps */
 
-/* Entries in insertion order plus an open-addressing index (map.c). */
+/* Entries in insertion order plus an open-addressing index (map.c).
+ * 64 bytes on 64-bit targets (ADR 0098): a map holds at most 2^32 - 2
+ * entries, so the counts are 4 bytes; the key's and value's own sizes
+ * are voff and esize less their padding to 8 bytes, kept in pads. */
 typedef struct {
     FcObj h;
     const FcType *kt, *vt;
-    usize len;          /* live entries */
-    usize used, cap;    /* entries written (live or dead), and room */
-    usize esize, voff;  /* an entry's size, and where its value starts */
-    usize ksize, vsize; /* the key's and value's own sizes */
-    bool kdrop, vdrop;  /* whether keys and values hold references */
     char *entries;
-    uint32_t *index;    /* nidx slots: entry position + 1, or 0 */
-    usize nidx;
+    uint32_t *index;     /* 1 << ibits slots: entry position + 1, or 0 */
+    uint32_t len;        /* live entries */
+    uint32_t used, cap;  /* entries written (live or dead), and room */
+    uint32_t esize, voff;/* an entry's size, and where its value starts */
+    uint8_t kdrop, vdrop;/* whether keys and values hold references */
+    uint8_t ibits;       /* log2 of the index's slots; 0: no index */
+    uint8_t pads;        /* the key's padding to 8 bytes, and the value's << 4 */
 } FcMap;
+_Static_assert(sizeof(FcMap) <= 8 + 5 * sizeof(void *) + 24, "FcMap grew");
+_Static_assert(sizeof(void *) != 8 || sizeof(FcMap) == 64, "FcMap is 64 bytes on 64-bit targets");
 
 FcMap *fc_map_new(const FcType *kt, const FcType *vt);
 void   fc_map_free(FcMap *m);

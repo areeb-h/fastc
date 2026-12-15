@@ -113,6 +113,7 @@ impl Checker<'_> {
                 }
                 (HExprKind::Int(0), Ty::Error)
             }
+            ExprKind::Shown { value, must_fail } => self.shown(cx, value, *must_fail),
             ExprKind::Catch { value, bind, handler } => {
                 // A `transaction` block caught as a statement is one too:
                 // its last line is no value.
@@ -120,7 +121,7 @@ impl Checker<'_> {
                 if outer == Some(e.span) && matches!(value.kind, ExprKind::Transaction { .. }) {
                     cx.statement_at = Some(value.span);
                 }
-                let r = self.catch_expr(cx, value, bind, handler, expected);
+                let r = self.catch_expr(cx, value, bind, handler, expected, outer == Some(e.span));
                 cx.statement_at = outer;
                 r
             }
@@ -393,6 +394,31 @@ impl Checker<'_> {
         } else if self.gives_up(&v.ty, bound::SHOW).is_some() {
             self.err(span, format!("{} can't be shown", v.ty.name()), self.missing_help(&v.ty, bound::SHOW));
         }
+    }
+
+    /// What an `assert … fails` report shows, as a `str` (ADR 0093 T2):
+    /// the value, `nothing`, or the name of a type that can't be shown.
+    fn shown(&mut self, cx: &mut FnCx, value: &Expr, must_fail: bool) -> (HExprKind, Ty) {
+        if let (true, ExprKind::Catch { value: call, .. }) = (must_fail, &value.kind) {
+            cx.must_fail = Some(call.span);
+        }
+        let v = self.expr(cx, value, None);
+        let instead = if v.ty == Ty::Unit {
+            "nothing".to_string()
+        } else if crate::args::lacks(&v.ty, bound::SHOW) || self.gives_up(&v.ty, bound::SHOW).is_some()
+            || self.missing_bounds(&v.ty, bound::LOG).is_some() {
+            // A panic's report is an operational diagnostic: what isn't
+            // `Log` is named by its type, never written out.
+            format!("a value of type {}, which can't be shown", v.ty.name())
+        } else {
+            return (HExprKind::Interp(vec![HPiece::Hole(v, None)]), Ty::Str);
+        };
+        // Evaluated for its effects, then the text.
+        let line = self.line(value.span);
+        let body = HArmBody::Valued(HBlock { stmts: vec![HStmt { kind: HStmtKind::Expr(v), line }], end_line: line },
+            Box::new(HExpr { kind: HExprKind::Str(instead), ty: Ty::Str }));
+        let truth = HExpr { kind: HExprKind::Bool(true), ty: Ty::Bool };
+        (HExprKind::Match { scrut: Box::new(truth), arms: vec![HArm { pat: HPat::Wild, guard: None, body }] }, Ty::Str)
     }
 
     pub(crate) fn unknown_name_help(&self, cx: &FnCx, name: &str) -> String {

@@ -1,0 +1,6 @@
+# Records without fields, fields twice, unused type parameters.
+type Twice(x: int, x: str, y: int, y: int)
+type Unused[T, U](x: T)
+type Sum[T] = Left(x: int) | Right(y: int)
+type Used[T] = None2 | Some2(v: T)
+fn main() {}

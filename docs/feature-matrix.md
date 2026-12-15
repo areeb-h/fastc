@@ -71,7 +71,7 @@ Initial inventory from README, principles, recent measurements and observed test
 | std.sqlite (experimental, ADR 0045) | O | std_sqlite.fc, std_sqlite_cache.fc |
 | std.postgres (experimental, ADR 0084 PG1): `connect` with verify-full TLS and SCRAM only, `exec`, `one`, `maybe`, `all`, `run` | O | crates/cli/tests/postgres.rs (a private PostgreSQL server) |
 | std.net (Preview, ADR 0044, 0070; Linux) | O | Positive: tests/golden/std_net.fc. Negative: tests/golden/std_net.fc (`Refused`, `BadAddress`, `AddressInUse`), panic_net_read.fc, panic_net_wait.fc. Boundary: crates/cli/tests/std_net.rs (descriptors closed, `TooManyFiles`) |
-| std.fs and std.process (experimental, ADR 0074) | O | std_files.rs; `line-count` in embedded_examples.rs |
+| std.fs and std.process (experimental, ADR 0074; paths ADR 0094) | O | std_files.rs; `line-count` in embedded_examples.rs |
 | std.http's server and workers (experimental, ADRs 0046, 0048) | O | std_http.rs, std_http_workers.rs |
 | CLI, formatter, JSON diagnostics | D | token preservation, diagnostics, invocation |
 | Native runtime and sanitizer modes | D | GCC/Clang, ASan/UBSan, tracker |

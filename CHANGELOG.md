@@ -2,6 +2,44 @@
 
 ## Unreleased
 
+### Added (ADR 0093 T3)
+
+- Test cases (experimental): `test "adds" for (a, b, want) in [ … ] { … }`
+  runs each element as a test of its own, named `adds [2]` and located at
+  its row; a failing case shows `case: (2, 2, 4)`. `--filter` selects a
+  test's cases or one case, `--json` adds `"case"`, and `fastc symbols`
+  gives each test's `cases` count.
+
+### Added (ADR 0093 T2)
+
+- `assert value fails [pattern] [, message]` (experimental): passes when
+  the call fails with an error matching the pattern, and otherwise
+  reports what it returned (`returned: 3`, `returned: nothing`) or the
+  error it failed with.
+
+### Added
+
+- Phase profile (ADR 0095): with `FASTC_TIMING_FILE` set, the compiler
+  also records its checking and emission phases (`check.collect`, one
+  `check.bodies` per error-set round, `check.generic`, `check.specialize`,
+  `check.defunc`, `check.refusals`, `ownership.analyze`, `emit.proofs`,
+  `emit.functions` and others), and module programs record
+  `module_load`, `frontend` and `emit`. Off, nothing changes; on, the
+  generated C is the same. Measurements and the staged plan are in
+  `docs/research/meta-optimization.md`.
+- `std.fs` paths (ADR 0094, experimental): `fs.entry(path)` and
+  `fs.link_entry(path)` give an `Entry` (`RegularFile`, `Directory`,
+  `SymbolicLink`, `Special`), following links or not; `fs.exists(path)`;
+  `fs.canonical(path)` resolves links, `.` and `..` as `realpath`.
+  Failures are `FsError` with the path. `FsError` now has one variant
+  per errno: `NotDirectory` is new (`ENOTDIR`, which was `NotFound`), and
+  `EPERM` and `EROFS` are `Other` (they were `Denied`); `fs.code(e)` and
+  `fs.describe(e)` give the errno and the system's text.
+- Self-hosting SH3c, pure part (ADR 0091, 2026-12-15): `compiler/syntax/modules.fc` parses module paths, orders and invalidates import graphs, and applies the std and package path rules exactly as `module_path.rs`, `module_graph.rs`, `std_library.rs` and `packages.rs` do: every line and word of every repository source taken as a path, edge cases, and 3000 generated graphs; gate stage "Self-hosted module paths" (`scripts/self-host-modules.sh`). Symbol resolution and the loader followed (below).
+- Self-hosting SH3c, symbols (ADR 0091, 2026-12-15): `compiler/syntax/symbols.fc` resolves module-level names (definitions, overloads, exports, imports, lookups, stable keys) exactly as `module_symbols.rs` does, reading each module from the Fastc parser's tree with the hidden functions for defaults; gate stage "Self-hosted symbols" (`scripts/self-host-symbols.sh`) over every repository file's import graph and `tests/self-host/symbols`. Modules with views are skipped: view expansion is not ported.
+- Self-hosting SH3c, the module loader (ADR 0091, 2026-12-15): `compiler/syntax/loader.fc` loads a project's module graph exactly as `module_loader.rs` does, on ADR 0094's `std.fs` paths: canonical paths inside the root, overlays, packages, the embedded std modules, budgets, cycles, and every error's text and located diagnostics; gate stage "Self-hosted module loader" (`scripts/self-host-loader.sh`) over every repository file as an entry and 47 fixture trees. Graphs and errors with views are skipped: view expansion is not ported.
+- Self-hosting SH4, designed in ADR 0097 (2026-12-15): the type checker in seven sub-slices, with types interned as integers. SH4a, declarations: `compiler/check/decls.fc` collects one file's types and signatures exactly as the Rust checker does, every diagnostic in order; gate stage "Self-hosted declarations" (`scripts/self-host-decls.sh`) over every repository file and `tests/self-host/decls`. The checker's collection steps are now one function (`collected`) shared by `check_source` and a hidden `fastc_check::selfhost` dump; nothing it accepts or reports changes.
+
 ### Added (ADR 0084 PG1: std.postgres, experimental)
 
 - `[database.NAME] engine = "postgres"` in fastc.toml, and std.postgres:
@@ -18,6 +56,8 @@
   other host. No message repeats the URL or its password.
 - SQLSTATEs map to `Constraint`, `SerializationFailure`, `Deadlock`,
   `ReadOnly` and `Busy`, and anything else to `Engine(code, message)`.
+  A data exception's message (SQLSTATE class 22) has the value it quotes
+  blanked, since that may be a bound value.
   Columns decode by their PostgreSQL type, and `numeric` is refused as a
   `float`.
 - Refused when compiling: `connect` on a SQLite database (including the
@@ -28,8 +68,33 @@
   password roles (crates/cli/tests/postgres.rs); CI's full gate installs
   `postgresql` and `libpq-dev`.
 
+### Added (map measurements)
+
+- `bench/maps`: memory and time of small and large maps against Rust's
+  `HashMap`, with results in `bench/maps/results.md` and the analysis in
+  `docs/performance/2026-12-15-maps.md`. Measurement only; no runtime
+  change.
+
 ### Fixed
 
+- Operands and arguments are evaluated left to right when the first can
+  panic, as the language spec says. Before, in `a * a + b * b` with both
+  products overflowing, a GCC build reported `b * b` and a Clang build
+  `a * a`; and in `a * a + noisy(7)`, a function argument's
+  `two(10 // zero, noisy(7))` or a method's `(a * a).min(noisy(7))`,
+  `noisy` ran, and printed, before the panic that should have stopped it.
+  An operand that can panic is now held in a temporary before the next
+  one that can panic or act. Found by ADR 0096's NB0 prototype; golden
+  tests `panic_operand_*`.
+- A valued `match` whose arms are all `_`, and every `fastc test`, no
+  longer fail the C compiler under `FASTC_STRICT=1`.
+- An error in a `panic` message's hole, or in a pure side of an
+  `assert`, is reported once instead of twice or three times.
+- `x catch e { … }` on an expression that already failed to check (an
+  unknown module or function) no longer also reports every use of `e` as
+  undefined; only the real mistake is reported (ADR 0094).
+- `f() catch e { … }` as a statement, its value unread, no longer
+  requires the block to end with a value (ADR 0094).
 - Under `FASTC_STRICT=1`, a program running a `sql` block failed to
   compile its C: GCC warned that the database-name lookup could index
   outside the table. The lookup is now bounded.
@@ -58,12 +123,14 @@
   builds the schema the migrations make; a test keeps std.sqlite's
   transaction statements equal to the engine's.
 
-### Added (map measurements)
+### Changed (ADR 0098)
 
-- `bench/maps`: memory and time of small and large maps against Rust's
-  `HashMap`, with results in `bench/maps/results.md` and the analysis in
-  `docs/performance/2026-12-15-maps.md`. Measurement only; no runtime
-  change.
+- Smaller small maps: the map header is 64 bytes (was 112) and a map's
+  first entry block holds 2 entries (was 8), growing to 4, 8 and on. A
+  `{str: int}` of 1 or 2 entries takes 151 bytes (was 343), `{}` 88 (was
+  135). Large maps use the same memory; operations on them run about
+  10 more instructions each, with no resolved difference in time.
+  Measurements in ADR 0098.
 
 ## 0.2.5 — 2026-12-15
 
