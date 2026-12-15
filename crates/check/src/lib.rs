@@ -77,6 +77,7 @@ pub use text::text_signature;
 mod types;
 mod viewer;
 mod unpack;
+mod tuple_assign;
 mod unread;
 mod unit_args;
 

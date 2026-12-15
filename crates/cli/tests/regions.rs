@@ -81,7 +81,7 @@ fn the_report_shows_each_region_and_copy() {
     assert!(out.contains("line 16   region         `step`"), "{out}");
     assert!(out.contains("line 20   copy           temporary    a deep copy, made outside region `step`"), "{out}");
     assert!(out.contains("line 8    release        `fields`     end of `fields`'s scope; its memory goes back when region `parse` ends"), "{out}");
-    assert!(out.contains("line 20   release        `longest`    end of `longest`'s scope\n"), "{out}");
+    assert!(out.contains("line 20   release        `longest`    `longest` takes a new value: its old one ends\n"), "{out}");
     assert!(out.contains("; regions: 2; copies: 1"), "{out}");
 }
 

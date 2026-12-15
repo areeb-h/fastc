@@ -55,7 +55,7 @@ pub fn include(prog: &mut Program) {
                     PatKind::Bind(name) => StmtKind::Set { name: name.clone(), name_span: c.pat.span, value },
                     // As the parser reads `_ = value`.
                     PatKind::Wild => StmtKind::Set { name: "_".into(), name_span: c.pat.span, value },
-                    _ => StmtKind::Destructure { pat: c.pat.clone(), value },
+                    _ => StmtKind::Destructure { pat: c.pat.clone(), value, mutable: false },
                 };
                 let mut stmts = vec![Stmt { kind: bind, span }];
                 stmts.extend(t.body.stmts.iter().cloned());

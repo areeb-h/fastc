@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Added (ADR 0102)
+
+- Tuple assignment (experimental): `(a, b) = (b, a + b)` assigns
+  existing `mut` names, and `(xs[i], xs[j]) = (xs[j], xs[i])`,
+  `(p.x, m[k]) = …` assign places; each part follows the rule of a
+  single `=`, so new names are still declared, `_` discards and nested
+  tuples unpack. The places' operands, then the right side, are
+  evaluated before anything is assigned, left to right. `mut (a, b) =
+  (0, 1)` declares mutable names. A name twice on the left, `mut` on an
+  existing name or a place, `(a, b) += …` and targets that can't be
+  assigned are refused with the fix. The self-hosted parser and the
+  SH4 skip rule follow; `compiler/check/bodies.fc` uses it.
+- `fastc explain resources` says "`a` takes a new value: its old one
+  ends" for the release a reassignment makes, instead of "end of
+  `a`'s scope", and no longer says there is nothing to release at the
+  end of a scope when only an earlier value of the variable was moved.
+
 ### Added (ADR 0100 U1: std.uuid, experimental)
 
 - `std.uuid`: `Uuid`, 16 bytes held by value (no allocation), `==` and

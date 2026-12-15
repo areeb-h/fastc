@@ -375,15 +375,28 @@ fn reason<'o>(f: &HFn, ff: &FnFacts, ops: &[&'o Op], i: usize, stages: &HashMap<
             if matches!(f.locals[id].ty, Ty::Handle(_)) {
                 return (format!("`{name}` holds a handle, released where its scope ends"), None);
             }
-            let moved: Vec<String> = ops.iter().filter(|o| o.kind == OpKind::Move && binding_of(f, &o.operand) == Some(id))
+            // A release on a line assigning `name` frees the value it held
+            // before; the moves that matter are those of the value freed,
+            // made since the release that ended the value before it.
+            let mut assigned = Vec::new();
+            walk_block(&f.body, &mut |n| if let Node::Stmt(s) = n {
+                if matches!(s.kind, HStmtKind::Assign { local, .. } if local == id) { assigned.push(s.line) }
+            });
+            let replaced = |o: &Op| o.kind == OpKind::Release && binding_of(f, &o.operand) == Some(id) && assigned.contains(&o.line);
+            let start = ops[..i].iter().rposition(|o| replaced(o)).map_or(0, |k| k + 1);
+            let moved: Vec<String> = ops[start..i].iter().filter(|o| o.kind == OpKind::Move && binding_of(f, &o.operand) == Some(id))
                 .map(|o| o.line.to_string()).collect();
+            let what = if replaced(op) { format!("`{name}` takes a new value: its old one ends") } else { format!("end of `{name}`'s scope") };
             if !moved.is_empty() {
-                return (format!("end of `{name}`'s scope; nothing to release on paths that moved it (line {})", moved.join(", ")), None);
+                return (format!("{what}; nothing to release on paths that moved it (line {})", moved.join(", ")), None);
+            }
+            if replaced(op) {
+                return (what, None);
             }
             match uses(id).map(|u| u.line).max() {
-                Some(last) if last < op.line => (format!("end of `{name}`'s scope; last used at line {last}"), None),
-                Some(_) => (format!("end of `{name}`'s scope"), None),
-                None => (format!("end of `{name}`'s scope; never read"), None),
+                Some(last) if last < op.line => (format!("{what}; last used at line {last}"), None),
+                Some(_) => (what, None),
+                None => (format!("{what}; never read"), None),
             }
         }
         OpKind::CopyIfShared => match binding {

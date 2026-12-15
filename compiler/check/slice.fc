@@ -210,7 +210,7 @@ fn stmt(w: mut W, id: int) {
             }
         }
         Break | Continue => {}
-        Destructure => add(w, "destructure")
+        Destructure | TupleAssign => add(w, "destructure")
         Fail => add(w, "fail")
         IfLet => {
             expr(w, kid_id(p, n, 0))

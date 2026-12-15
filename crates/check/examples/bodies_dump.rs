@@ -156,7 +156,7 @@ impl Walk<'_> {
                 }
             }
             StmtKind::Break | StmtKind::Continue => {}
-            StmtKind::Destructure { .. } => {
+            StmtKind::Destructure { .. } | StmtKind::TupleAssign { .. } => {
                 why.insert("destructure");
             }
             StmtKind::Fail(_) => {

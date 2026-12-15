@@ -1,0 +1,14 @@
+error: `a` is immutable
+help: to change it, declare it with `mut a = …`; for a new value, use a new name
+error: `c` is assigned twice in one statement
+help: each name appears once on the left
+error: `d` is assigned twice in one statement
+error: `b` is already declared
+help: `mut (…) = …` declares new names; drop `mut` to change `b`
+error: a tuple of 2 can't match (int, int, int)
+error: expected int, found str (`c` holds int)
+error: a tuple of 2 can't match int
+error: `ys` is immutable
+help: declare it with `mut ys = …` to change it
+error: `zz` is not defined
+(no other errors)

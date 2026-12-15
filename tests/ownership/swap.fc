@@ -1,0 +1,7 @@
+# A tuple assignment swaps two strings by moving each value, with no copies (ADR 0102).
+fn main() {
+    mut a = "left".repeat(2)
+    mut b = "right".repeat(2)
+    (a, b) = (b, a)
+    print(a, b)
+}

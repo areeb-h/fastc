@@ -262,7 +262,9 @@ as Rust does, and SH4b's first two steps check the core of function bodies
 (statements, operators, literals, `print` and `panic`; then arrays,
 tuples, indexing, fields, places, `for` over arrays and `if let`) as Rust does (gate
 stages); it led to `a.min(b)` and `a.max(b)`
-([ADR 0092](adr/0092-min-max.md), experimental).
+([ADR 0092](adr/0092-min-max.md), experimental) and to assigning
+tuples to existing variables and places, `(a, b) = (b, a + b)`
+([ADR 0102](adr/0102-tuple-assignment.md), experimental).
 
 A proposal to replace GCC with a native backend (NB0–NB9) was measured
 first: on the self-hosted parser, 8.3 s of a 9.3 s cold build is GCC's

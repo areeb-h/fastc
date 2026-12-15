@@ -1,6 +1,6 @@
 # ADR 0102: Assigning tuples to existing variables and places
 
-- **Status:** Proposed 2026-12-15
+- **Status:** Implemented 2026-12-15, experimental (`tuple_assignment`)
 - **Date:** 2026-12-15
 - **Builds on:** ADR 0005 (tuples and destructuring: "fastc declares by
   `=`"), ADR 0073 (`mut` parameters, whose callers' variables are places
@@ -221,9 +221,49 @@ value]`. The formatter works on tokens and needs no change beyond
 - Experimental (`tuple_assignment` in `docs/capabilities-v1.json` and
   `docs/stability.md`) until it has been used outside the compiler.
 
+## Completion record (2026-12-15)
+
+Done as planned, with these details:
+
+- The checker's code is `crates/check/src/tuple_assign.rs`, beside
+  `unpack.rs`; `set_target` and `place_target` were split out of
+  `stmt.rs` so a part and a single assignment share their checks. Hidden
+  locals hold each place operand (`operand`) and each part (`part1`,
+  `part2`, …, numbered so `fastc explain resources` tells them apart).
+  An integer literal operand is not held.
+  A written-out part given to `_` is evaluated as a statement in its
+  turn and held by nothing (a held one was an unused C variable, which
+  the strict build refuses).
+- `(a, b) = (b, a)` on two strings moves all four values and copies
+  nothing (`tests/ownership/swap.fc`, its `.facts` and `.resources`).
+  Writing that fixture showed `fastc explain resources` describing a
+  release made by reassignment as "end of `a`'s scope", and counting
+  moves of a value the variable no longer held ("nothing to release on
+  paths that moved it" at the end of a scope where it held a new
+  value). It now says "`a` takes a new value: its old one ends" and
+  counts only moves of the value released; `crates/cli/tests/regions.rs`
+  expected the old text for one such release and was corrected.
+- Golden: `tuple_assign.fc` (Fibonacci, Euclid, swaps of ints, strings,
+  array elements, record fields and map keys, mixed new and existing
+  names, nested tuples, `mut (…)`, an `int` into an `int?` and a literal into a `byte`, and the
+  evaluation order shown by prints), `err_tuple_assign.fc`,
+  `err_tuple_assign_mut.fc` and `err_tuple_assign_syntax.fc` (every
+  refusal in section 5).
+- Self-hosted: `tests/self-host/parser/tuple_assign.frag` checks the
+  Fastc parser's `TupleAssign` and `mut` `Destructure` nodes and its
+  errors against Rust; `compiler/check/bodies.fc` uses the feature for
+  `(x, y) = operands(…)`.
+- The formatter keeps `mut (a, b)` with no change.
+- Not affected: the C emitter and runtime (the statement lowers to
+  existing HIR), the VS Code grammar (no new token or keyword), `fastc
+  docs` (no API), the website's generated copies of the capabilities
+  (regenerated at release). The repository-wide search found no advice
+  to work around the gap outside this ADR and no temporary-variable
+  swaps in examples, recipes or std.
+
 ## Completion plan (language change contract)
 
-To be done in the implementing batch and recorded here:
+As planned before implementing:
 
 - Parser (`stmt.rs`), AST, `structure.rs`, `testing.rs`, `ui/exprs.rs`;
   checker (`unpack.rs`, `stmt.rs`); parse dump; Fastc parser port and

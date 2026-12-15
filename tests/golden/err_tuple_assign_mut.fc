@@ -1,0 +1,5 @@
+# `mut (…)` declares names, so a place is refused (ADR 0102).
+fn main() {
+    mut xs = [1]
+    mut (xs[0], b) = (1, 2)
+}

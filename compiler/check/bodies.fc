@@ -1463,9 +1463,7 @@ fn binary(b: mut B, t: mut Types, id: int, expected: int) -> int {
         x = expr(b, t, l, hint)
         y = expr(b, t, r, -1)
     } else {
-        (x0, y0) = operands(b, t, l, r, hint)
-        x = x0
-        y = y0
+        (x, y) = operands(b, t, l, r, hint)
     }
     xt = ty_of(b, x)
     arith = arith_op(b, t, op, xt, ty_of(b, y), ln.start, ln.end, rn.start, rn.end)

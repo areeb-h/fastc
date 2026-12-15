@@ -90,6 +90,7 @@ export type N = IntLit
     | Set
     | Assign
     | Destructure
+    | TupleAssign
     | Do
     | If
     | IfLet
@@ -1659,6 +1660,9 @@ export fn stmt(src: str, p: mut Parser) -> int fails Stop {
     k = kind(p)
     if k == KwMut {
         bump(p)
+        if kind(p) == LParen {
+            return mut_unpack(src, p, start, end)?
+        }
         name = ident(src, p, "a variable name")?
         if eat(p, Colon) {
             push(p, type_expr(src, p)?)
@@ -1770,12 +1774,21 @@ export fn stmt(src: str, p: mut Parser) -> int fails Stop {
     v = expr(src, p)?
     if target.kind == Tuple and op == -1 {
         if not unpackable(p, e) {
-            return error(p, target.start, target.end, "can't unpack into this", "the left side lists names, `_` or tuples of them: `(a, (b, _)) = …`")?
+            # Places among the names (ADR 0102): the tuple stays as written.
+            if assignable(p, e) {
+                push(p, v)
+                return upto(p, TupleAssign, start, end, 2, 0, 0, 0)
+            }
+            return error(p, target.start, target.end, "can't unpack into this", unpack_help())?
         }
         p.stack.pop()
         push(p, unpack(src, p, e))
         push(p, v)
         return upto(p, Destructure, start, end, 2, 0, 0, 0)
+    }
+    if target.kind == Tuple {
+        sym = src[p.toks[t].start..p.toks[t].end]
+        return error(p, p.toks[t].start, p.toks[t].end, "`{sym}` doesn't unpack tuples", "write each part out: `(a, b) = (a + x, b + y)`")?
     }
     push(p, v)
     if target.kind == Name and op == -1 {
@@ -1785,6 +1798,65 @@ export fn stmt(src: str, p: mut Parser) -> int fails Stop {
         return upto(p, Assign, start, end, 2, 0, 0, (op + 1).to(u64))
     }
     error(p, p.toks[t].start, p.toks[t].end, "can't assign to this", "the left side of `=` must be a variable, `xs[i]` or `p.field`")?
+}
+
+fn unpack_help() -> str = "the left side lists names, `_`, `xs[i]`, `m[k]`, `p.field` or tuples of them: `(a, (xs[i], _)) = …`"
+
+# `mut (a, b) = value`, after `mut` (ADR 0102): a `Destructure` whose
+# `value` is 1, every name declared mutable.
+fn mut_unpack(src: str, p: mut Parser, start: int, end: int) -> int fails Stop {
+    e = expr(src, p)?
+    target = p.nodes[e]
+    if kind(p) == Colon {
+        return error(p, target.start.min(cur_start(p)), target.end.max(cur_end(p)), "names unpacked from a tuple can't be given types", "write `mut (a, b) = …`: each name takes its type from the value")?
+    }
+    if target.kind != Tuple or not unpackable(p, e) {
+        place = first_place(p, e)
+        if place >= 0 {
+            at = p.nodes[place]
+            return error(p, at.start, at.end, "`mut` declares names; `{src[at.start..at.end]}` isn't one", "drop `mut` to assign to it")?
+        }
+        return error(p, target.start, target.end, "can't unpack into this", "`mut (…) = …` lists names, `_` or tuples of them: `mut (a, (b, _)) = …`")?
+    }
+    expect(src, p, Eq, "after the names")?
+    v = expr(src, p)?
+    push(p, unpack(src, p, e))
+    push(p, v)
+    upto(p, Destructure, start, end, 2, 0, 0, 1)
+}
+
+# Whether a tuple's leaves are all names, `_` or places (ADR 0102).
+fn assignable(p: Parser, id: int) -> bool {
+    n = p.nodes[id]
+    if n.kind == Name or n.kind == Index or n.kind == Field {
+        return true
+    }
+    if n.kind != Tuple {
+        return false
+    }
+    for i in 0..n.count {
+        if not assignable(p, p.kids[n.first + i]) {
+            return false
+        }
+    }
+    true
+}
+
+# The first `xs[i]` or `p.field` among a tuple's leaves, or -1.
+fn first_place(p: Parser, id: int) -> int {
+    n = p.nodes[id]
+    if n.kind == Index or n.kind == Field {
+        return id
+    }
+    if n.kind == Tuple {
+        for i in 0..n.count {
+            found = first_place(p, p.kids[n.first + i])
+            if found >= 0 {
+                return found
+            }
+        }
+    }
+    -1
 }
 
 # Whether the left of `(a, b) = value` lists only names and tuples.

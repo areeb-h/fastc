@@ -359,7 +359,11 @@ fn branch(src: str, p: Parser, id: int, out: mut [str]) {
             rest(src, p, n, 0, out)
         }
         Destructure => {
-            out.push("(Destructure {head}")
+            out.push("(Destructure {head}{if n.value == 1 then " mut" else ""}")
+            rest(src, p, n, 0, out)
+        }
+        TupleAssign => {
+            out.push("(TupleAssign {head}")
             rest(src, p, n, 0, out)
         }
         Do => {
