@@ -18,6 +18,8 @@
   other host. No message repeats the URL or its password.
 - SQLSTATEs map to `Constraint`, `SerializationFailure`, `Deadlock`,
   `ReadOnly` and `Busy`, and anything else to `Engine(code, message)`.
+  A data exception's message (SQLSTATE class 22) has the value it quotes
+  blanked, since that may be a bound value.
   Columns decode by their PostgreSQL type, and `numeric` is refused as a
   `float`.
 - Refused when compiling: `connect` on a SQLite database (including the
