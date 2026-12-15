@@ -380,12 +380,19 @@ on both sides, so calling a function value taken out of a record
 (`Handler(run:) => run(1)`) is skipped as `call-local`, as other local
 calls are.
 
+Not ported: the help for a std variant's old name (qualified.rs's
+`renamed_variant`, `Other` for std.sql's `Engine`), which applies only
+to a type from a std module; SH4 skips every file that imports one, so
+no checked function can reach it. It comes with SH4e's modules.
+
 - The corpus gained `matching.fc`.
 
 **Evidence (2026-12-15, the same container; informal):**
 
 - Parity: 601 files (280 skipped), 342 functions checked and 581
-  skipped, 448 diagnostics, identical (from 292 functions checked).
+  skipped, 448 diagnostics, identical (from 292 functions checked);
+  after merging main (a new golden file): 602 files (281 skipped), 342
+  checked and 582 skipped, 448 diagnostics, identical.
   The repository was identical on its first run; the corpus found two
   real differences, both fixed in the port: the help for an unused
   name bound by a field (`leave `r` out of the pattern …`, which
