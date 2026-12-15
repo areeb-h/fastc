@@ -216,6 +216,17 @@
     ],
     "description": "A time-ordered UUID from std.uuid, the recommended database key (experimental)"
   },
+  "Measure elapsed time": {
+    "prefix": "elapsed",
+    "body": [
+      "import std.time.{monotonic, elapsed}",
+      "",
+      "start = monotonic()",
+      "$0",
+      "took = elapsed(start)"
+    ],
+    "description": "How long something took, on std.time's monotonic clock (experimental)"
+  },
   "Command-line options": {
     "prefix": "options",
     "body": [

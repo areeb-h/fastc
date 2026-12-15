@@ -1,5 +1,10 @@
 # Fastc for VS Code: changelog
 
+## Unreleased
+
+- Snippet `elapsed`: how long something took, with std.time's monotonic
+  clock (ADR 0104).
+
 ## 0.10.0 (with Fastc 0.2.6)
 
 - `view` and `client view` declarations are highlighted (ADR 0060, 0076).

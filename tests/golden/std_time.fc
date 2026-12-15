@@ -1,0 +1,103 @@
+# std.time (ADR 0104): durations, RFC 3339 text both ways, UTC calendar
+# fields, the edges of what a Time holds, every refusal, and the clocks.
+import std.time.{Duration, Time, DateTime, TimeError, now, monotonic, elapsed, sleep, parse, from_utc, from_unix_seconds, from_unix_millis, nanoseconds, microseconds, milliseconds, seconds, minutes, hours}
+
+fn show(text: str) {
+    t = parse(text) catch e {
+        match e {
+            Format(at:, message:) => print("{text} -> refused at {at}: {message}")
+            Range(message) => print("{text} -> refused: {message}")
+        }
+        return
+    }
+    print("{text} -> {t.unix_nanos} {t.rfc3339()}")
+}
+
+fn fields(f: DateTime) {
+    t = from_utc(f) catch e {
+        match e {
+            Range(message) => print("{f} -> refused: {message}")
+            Format(message:) => print("{f} -> {message}")
+        }
+        return
+    }
+    print("{f} -> {t.rfc3339()}")
+}
+
+fn main() {
+    # Durations and their text.
+    for d in [
+        nanoseconds(0),
+        nanoseconds(40),
+        microseconds(1),
+        nanoseconds(1500),
+        milliseconds(250),
+        nanoseconds(1500000),
+        seconds(1),
+        milliseconds(1500),
+        minutes(2),
+        seconds(3723).plus(milliseconds(500)),
+        hours(-1),
+        nanoseconds(-9223372036854775807 - 1)
+    ] {
+        print(d.nanos, d.text())
+    }
+    print(milliseconds(-1999).as_millis(), milliseconds(-1999).as_micros(), milliseconds(1999).as_seconds(), hours(1).minus(minutes(1)).text())
+
+    # The wall clock's text, both ways.
+    print(from_unix_seconds(0).rfc3339(), from_unix_millis(-1).rfc3339(), from_unix_millis(1).rfc3339())
+    print(Time(unix_nanos: 1000).rfc3339(), Time(unix_nanos: 1).rfc3339(), from_unix_seconds(951782400).rfc3339())
+    print(Time(unix_nanos: -9223372036854775807 - 1).rfc3339(), Time(unix_nanos: 9223372036854775807).rfc3339())
+    show("1985-04-12T23:20:50.52Z")
+    show("1996-12-19T16:39:57-08:00")
+    show("1990-12-31T23:59:59z")
+    show("1937-01-01t12:00:27.87+00:20")
+    show("2026-12-15T18:43:58.123456789Z")
+    show("2026-12-15T18:43:58.1-00:00")
+    show("1677-09-21T00:12:43.145224192Z")
+    show("2262-04-11T23:47:16.854775807Z")
+    show("2262-04-12T00:47:16+01:00")
+
+    # Each refusal.
+    show("1677-09-21T00:12:43.145224191Z")
+    show("2262-04-11T23:47:16.854775808Z")
+    show("2262-04-11T23:47:16.854775807-00:01")
+    show("1990-12-31T23:59:60Z")
+    show("2026-02-29T00:00:00Z")
+    show("2026-13-01T00:00:00Z")
+    show("2026-12-15 18:43:58Z")
+    show("2026-12-15T18:43Z")
+    show("2026-12-15T18:43:58")
+    show("2026-12-15T18:43:58.Z")
+    show("2026-12-15T18:43:58.1234567891Z")
+    show("2026-12-15T18:43:58+24:00")
+    show("2026-12-15T18:43:58+0200")
+    show("2026-12-15T18:43:58Z ")
+    show("26-12-15T18:43:58Z")
+    show("")
+
+    # Calendar fields.
+    t = parse("2000-02-29T13:14:15.5+01:00") catch Time(unix_nanos: 0)
+    print(t.utc(), t.weekday(), from_unix_seconds(0).weekday(), from_unix_seconds(-1).utc())
+    fields(DateTime(year: 2024, month: 2, day: 29))
+    fields(DateTime(year: 1900, month: 2, day: 29))
+    fields(DateTime(year: 2026, month: 4, day: 31))
+    fields(DateTime(year: 2026, month: 1, day: 1, hour: 24))
+    fields(DateTime(year: 2026, month: 1, day: 1, second: 60))
+    fields(DateTime(year: 2026, month: 1, day: 1, nanosecond: 1000000000))
+    fields(DateTime(year: 1600, month: 1, day: 1))
+    fields(DateTime(year: 1677, month: 1, day: 1))
+    print(t.plus(hours(24)).rfc3339(), t.minus(seconds(1)).unix_seconds(), from_unix_millis(-1).unix_millis(), from_unix_millis(-1).unix_seconds())
+
+    # The clocks: what holds on any machine.
+    start = monotonic()
+    sleep(milliseconds(20))
+    took = elapsed(start)
+    print("slept at least 20ms:", took.nanos >= 20000000, "and under 2s:", took.nanos < 2000000000)
+    deadline = start.plus(hours(1))
+    print("an hour left:", deadline.remaining().as_seconds() > 3500.0, "a passed deadline:", start.remaining().nanos == 0)
+    later = monotonic()
+    print("monotonic never goes back:", later.since(start).nanos >= took.nanos)
+    sleep(seconds(-1))
+    print("after 2026-01-01:", now().unix_seconds() > 1767225600)
+}
