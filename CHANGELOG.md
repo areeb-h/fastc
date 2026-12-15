@@ -1,5 +1,21 @@
 # Fastc changelog
 
+## Unreleased
+
+### Changed (ADR 0083 Revision 4, the engine seam)
+
+- `fastc explain sql --json` gives each database's `engine`, and each
+  statement's `engine`, `effect` (`read`, `write` or `unknown`, as the
+  engine describes the statement) and `transaction`.
+- A statement that changes the database is recorded as a write; it was
+  `unknown` unless it was a `SELECT`.
+- Refusing `BEGIN` in a block points to `transaction db as tx { … }`.
+- Types in data messages are named as Fastc writes them: `byte`, not
+  `u8`.
+- Inside the compiler, blocks reach their database's engine, which
+  builds the schema the migrations make; a test keeps std.sqlite's
+  transaction statements equal to the engine's.
+
 ## 0.2.5 — 2026-12-15
 
 ### Added (ADR 0093 T1)

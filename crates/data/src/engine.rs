@@ -5,10 +5,21 @@
 
 use crate::types::DataType;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum EngineKind {
+    #[default]
     Sqlite,
     Postgres,
+}
+
+impl EngineKind {
+    /// The name used in `fastc.toml` (`engine = "…"`).
+    pub fn name(self) -> &'static str {
+        match self {
+            EngineKind::Sqlite => "sqlite",
+            EngineKind::Postgres => "postgres",
+        }
+    }
 }
 
 /// How the SQL-mode lexer (ADR 0083 section 3) reads an engine's text.
@@ -170,6 +181,29 @@ impl TableDescription {
     }
 }
 
+/// A database's schema as its engine knows it when compiling: SQLite's
+/// closed-off schema database built from the migrations (DB3), and
+/// PostgreSQL's catalogue file (ADR 0084, PG5). The checker asks it, never
+/// an engine's own database type.
+pub trait Schema: Send {
+    /// Describes a statement against the schema (ADR 0083 section 7).
+    fn describe(&self, text: &str) -> Described;
+    /// A table, or None when no table (a view, say) has that name.
+    fn table(&self, name: &str) -> Option<TableDescription>;
+    /// A table column's type as its declaration writes it, whether it
+    /// can't be NULL, and whether its table enforces column types.
+    fn column(&self, table: &str, column: &str) -> Option<(String, bool, bool)>;
+}
+
+/// What building a database's schema from its migrations gives.
+pub struct BuiltSchema {
+    pub schema: Box<dyn Schema>,
+    /// The normalized schema (section 12), one `table<TAB>line` per line,
+    /// and the query that reads the same from the live database.
+    pub fingerprint: String,
+    pub fingerprint_sql: String,
+}
+
 /// Every engine's answers. Each method is pure: the same question gives
 /// the same answer, so the checker can cache them.
 pub trait Engine: Sync {
@@ -194,6 +228,20 @@ pub trait Engine: Sync {
     /// Classify an engine error code: SQLite's extended result code as
     /// text (`"SQLITE_BUSY"`), PostgreSQL's SQLSTATE (`"40001"`).
     fn classify(&self, code: &str) -> FailureKind;
-    /// Describe a statement against the database's schema.
+    /// The engine library the compiler checks statements with, for
+    /// messages; None when it checks without one.
+    fn library_version(&self) -> Option<String>;
+    /// Describe a statement without a schema: its syntax only, every
+    /// name unresolved, or not at all (ADR 0083 section 7).
     fn describe(&self, text: &str) -> Described;
+    /// The features a statement or migration uses that only newer
+    /// versions of the engine have, each with the version it needs, as
+    /// the engine numbers its versions (ADR 0083 section 7).
+    fn features(&self, text: &str) -> Vec<(String, i32)>;
+    /// Builds the schema a database's migrations make, when compiling,
+    /// running each migration within the engine's limits; `minimum` is
+    /// the oldest engine version the program accepts. None for an engine
+    /// whose schema comes from elsewhere (PostgreSQL's catalogue).
+    fn build_schema(&self, migrations: &[crate::project::Migration], minimum: i32)
+        -> Result<Option<BuiltSchema>, crate::project::LoadError>;
 }

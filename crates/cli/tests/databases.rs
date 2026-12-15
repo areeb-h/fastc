@@ -124,6 +124,11 @@ fn main() {
     let j = String::from_utf8_lossy(&json.stdout);
     assert!(j.starts_with("{\"schema\":\"fastc.explain.sql.v1\""), "{j}");
     assert!(j.contains("\"minimum\":\"3.37.0\""), "{j}");
+    // The engine, and what each statement does as the engine reports it.
+    assert!(j.contains("{\"name\":\"main\",\"engine\":\"sqlite\","), "{j}");
+    assert!(j.contains("\"engine\":\"sqlite\",\"number\":1,"), "{j}");
+    assert!(j.contains("\"run_as\":\"all\",\"effect\":\"read\",\"transaction\":null"), "{j}");
+    assert!(j.contains("\"effect\":\"write\",\"transaction\":null,\"text\":\"INSERT"), "{j}");
 }
 
 #[test]

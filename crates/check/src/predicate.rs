@@ -56,7 +56,7 @@ impl Checker<'_> {
                 let ty = self.resolve_type(&p.ty);
                 params.push((p.name.clone(), ty, p.span));
             }
-            let engine = fastc_data::engine("sqlite").expect("the SQLite engine");
+            let engine = fastc_data::project::get().engine_of(database.as_deref());
             let pieces: Vec<Piece> = d.body.iter().map(|p| match p {
                 SqlPart::Text(t, s) => Piece::Text(t, s.start as usize),
                 _ => Piece::Value,
@@ -219,7 +219,7 @@ impl Checker<'_> {
     /// The text and values of a block's or a predicate's parts, in order.
     /// Inside a predicate, `seen` gives each path its one parameter.
     pub(crate) fn sql_parts(&mut self, cx: &mut FnCx, parts: &[SqlPart], b: &mut Built, value_ty: &Ty, mut seen: Option<&mut HashMap<String, usize>>) {
-        let engine = fastc_data::engine("sqlite").expect("the SQLite engine");
+        let engine = fastc_data::project::get().engine_of(b.database.as_deref());
         for p in parts {
             match p {
                 SqlPart::Text(t, _) => b.text.push_str(t),
