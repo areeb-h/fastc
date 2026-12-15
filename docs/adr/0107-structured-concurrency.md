@@ -886,3 +886,60 @@ above:
    runtime.
 
 No syntax was added and the scope of the ADR didn't grow.
+
+## C1 implementation record (2026-12-15)
+
+Slice C1 is implemented, with no new syntax. What was built:
+
+- **Classification** (`crates/check/src/suspension.rs`). A function is
+  Resumable when it reaches std.time's `sleep` (its shim
+  `fastc_time_sleep`, the one suspension point C1 has) through direct calls.
+  Function values are already plain calls after defunctionalization, so
+  they are followed too. `sync fn` contracts are seeded with the same
+  suspension point, so a `sync fn` is refused exactly when it would be
+  lowered as Resumable; the refusal names the calls.
+- **Lowering** (`crates/emit_c/src/frame.rs`, `frame_c.rs`). The ordinary
+  emitter writes the body; each call to a Resumable function and each sleep
+  becomes a resume point. A second pass moves every local of a block that
+  contains a resume point, and every parameter, into the frame, and turns
+  returns into stores. Loops, early returns, `?`, `match`, `catch`, calls
+  nested in expressions, recursion, regions and owned blocks all go
+  through the ordinary emitter unchanged. Each function gets a frame, a
+  step function, start, take and free helpers, and a direct entry with its
+  ordinary signature for callers that can't suspend (direct code, C
+  callbacks, `main`'s entry), which runs it as a task to its end.
+- **Cancellation.** At each resume point a cancelled task unwinds with the
+  releases a `return` there would make (pending temporaries, every scope,
+  borrows, regions), frees the owned blocks the linear check says are
+  still held there (ADR 0067 O6), and closes the std.json scratch arrays
+  the function opened. A callee cancelled before its first step frees the
+  blocks handed to it.
+- **Runtime** (`runtime/include/fastc/task.h`). One root task per thread;
+  frames from a size-class free list (release builds); the run loop sleeps
+  until the timer when the root waits; debug builds check every run loop
+  gives back every frame it took. Included only by programs with a
+  Resumable function.
+- **Tools.** `fastc explain resources` gives each Resumable function's
+  execution class, the call chain and its frame's bytes (the C compiler's
+  `sizeof`, from a probe that runs none of the program), and marks the
+  releases that run only on cancellation. The research flag
+  `FASTC_FORCE_RESUMABLE=1|yield` lowers every function, `yield` also
+  suspending once at every call; debug builds read `FASTC_CANCEL_AT=N` and
+  `FASTC_CANCEL_SITE=N` to cancel the root task for the tests.
+
+Validation, on Linux x86-64 with GCC 13 and Clang 18:
+
+| C1 gate (section *Slices*) | Result |
+| --- | --- |
+| Golden suite identical under forced lowering, GCC and Clang, ASan and UBSan | `FASTC_FORCE_RESUMABLE=yield`: all 170 golden programs that run (the other 128 goldens are compile errors) print exactly their expected output with GCC and with Clang, in debug (ASan, UBSan, leak tracker, `-Wall -Wextra -Werror`) and release (`-O3`) builds (`crates/cli/tests/resumable.rs`) |
+| Cancellation at every suspension point of every fixture cleans up once | every golden, with every call a resume point, and the two programs that sleep as shipped: cancelled once at each of the 5,529 resume-point sites they reach (172 programs; `decoded_arrays`' 252 in an explicitly run test, as they take 15 minutes), each run exiting cleanly under ASan, UBSan, the leak tracker and the frame count, with GCC and Clang; the run found and fixed three leaks (std.json's scratch stack, owned blocks held at a call, blocks handed to a callee cancelled before it starts) |
+| Hello World 22,568 bytes; HTTP server sizes unchanged | Hello World 22,568 bytes before and after; `todo_server` 230,312 bytes before and after; the generated C of every golden that doesn't sleep is byte-identical to the compiler before C1 |
+| Minimal frame under 256 bytes | a function that only sleeps: 24 bytes; `main` calling it: 16 bytes |
+
+Limits carried to later slices, none of them visible in C1 because one root
+task runs at a time: the region allocator (O5) and std.json's scratch stack
+are per thread, not per task, so C2 must give each task its own or forbid a
+suspension inside them; a sleeping function called from C (a std.http
+handler) still blocks its worker, as section 8.1 expects until C2; an
+`__into` writer is not generated for a Resumable function; the experimental
+split translation units keep the direct lowering.

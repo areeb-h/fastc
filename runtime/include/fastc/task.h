@@ -57,8 +57,9 @@ static struct {
     uint64_t waits, cancel_at, cancel_site;
     bool cancel_read;
     /* The resume points of the frames that suspended since the last
-     * wait, innermost first, and every one seen so far. */
-    struct FcSite { const char *fn; uint32_t pc; } chain[64], seen[4096];
+     * wait, innermost first, and every one seen so far (an open-addressed
+     * set: a function's name and a resume point). */
+    struct FcSite { const char *fn; uint32_t pc; } chain[64], seen[8192];
     size_t nchain, nseen;
     uint64_t sites;
 #endif
@@ -140,12 +141,16 @@ static void fc_task_wait(void) {
         bool cancel = fc_task_state.cancel_at && fc_task_state.waits == fc_task_state.cancel_at;
         if (fc_task_state.cancel_site) {
             bool fresh = false;
+            const size_t slots = sizeof fc_task_state.seen / sizeof fc_task_state.seen[0];
             for (size_t c = 0; c < nchain; c++) {
-                size_t i = 0;
-                while (i < fc_task_state.nseen && !(fc_task_state.seen[i].fn == fc_task_state.chain[c].fn
-                       && fc_task_state.seen[i].pc == fc_task_state.chain[c].pc)) i++;
-                if (i == fc_task_state.nseen && i < sizeof fc_task_state.seen / sizeof fc_task_state.seen[0]) {
-                    fc_task_state.seen[fc_task_state.nseen++] = fc_task_state.chain[c];
+                struct FcSite s = fc_task_state.chain[c];
+                size_t i = (size_t)((((uint64_t)(uintptr_t)s.fn >> 4) ^ ((uint64_t)s.pc * 0x9e3779b97f4a7c15ull)) % slots);
+                while (fc_task_state.seen[i].fn && !(fc_task_state.seen[i].fn == s.fn && fc_task_state.seen[i].pc == s.pc))
+                    i = (i + 1) % slots;
+                /* A full set (more resume points than slots) stops counting. */
+                if (!fc_task_state.seen[i].fn && fc_task_state.nseen + 1 < slots) {
+                    fc_task_state.seen[i] = s;
+                    fc_task_state.nseen++;
                     fresh = true;
                 }
             }

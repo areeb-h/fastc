@@ -47,19 +47,27 @@ impl Gen<'_> {
     }
 
     /// Unwinds after cancellation: what a `return` here would release,
-    /// and the std.json scratch arrays the function left open (its own
-    /// source closes them only on the paths it returns by).
-    fn unwind(&mut self) {
+    /// the owned blocks still held (`blocks`: the program frees those
+    /// itself on the paths it returns by, ADR 0067 O6), and the std.json
+    /// scratch arrays the function left open (the same, for its source).
+    fn unwind(&mut self, blocks: &[LocalId]) {
         self.release_all_frames();
         self.release_scopes_from(0);
+        for &b in blocks.iter().rev() {
+            let Ty::Block(et) = &self.local_tys[b] else { unreachable!("the linear check lists blocks") };
+            let free = format!("fc_block_free({}, sizeof({}), FC_LOC);", self.names[b], self.ctype(et));
+            self.line(free);
+        }
         if self.scratch_unwind {
             self.line("fc_scratch_unwind(fc_scratch0);");
         }
         self.line("FC_UNWIND();");
     }
 
-    /// A call to resumable function `idx` from a resumable function.
-    pub(crate) fn suspending_call(&mut self, idx: usize, args: &[HExpr], ty: &Ty) -> V {
+    /// A call `e` to resumable function `idx` from a resumable function.
+    pub(crate) fn suspending_call(&mut self, e: &HExpr, idx: usize, args: &[HExpr]) -> V {
+        let ty = &e.ty;
+        let blocks = self.owned_blocks.get(&(e as *const HExpr as usize)).cloned().unwrap_or_default();
         let name = fn_name(&self.prog.fns[idx]);
         let vals = self.call_args(idx, args);
         let k = self.resume_point();
@@ -75,7 +83,7 @@ impl Gen<'_> {
         self.indent += 1;
         self.line(format!("if (fc_rc == FC_WAIT) FC_SUSPEND({k});"));
         self.line(format!("{name}__free({child});"));
-        self.unwind();
+        self.unwind(&blocks);
         self.indent -= 1;
         self.line("}");
         if *ty == Ty::Unit {
@@ -101,7 +109,7 @@ impl Gen<'_> {
         self.line(format!("fc_resume_{k}:;"));
         self.line("if (fc_task_cancelled()) {");
         self.indent += 1;
-        self.unwind();
+        self.unwind(&[]);
         self.indent -= 1;
         self.line("}");
         self.indent -= 1;
@@ -146,7 +154,10 @@ impl Gen<'_> {
             scratch |= matches!(n, fastc_check::visit::by_ref::Node::Expr(HExpr { kind: HExprKind::Builtin(Builtin::ScratchMark, _), .. }));
         });
         self.scratch_unwind = scratch;
+        self.owned_blocks = fastc_check::linear::facts_of(self.prog, f)
+            .map_or_else(HashMap::new, |b| b.owned_at_calls.into_iter().collect());
         self.function(f);
+        self.owned_blocks.clear();
         self.frame_mode = false;
         self.scratch_unwind = false;
         let text = std::mem::replace(&mut self.out, saved);
@@ -181,7 +192,14 @@ impl Gen<'_> {
         out.push_str(&line);
         let _ = writeln!(out, "static int {name}__step(void *fc_p) {{\n    {name}__frame *fc_fr = fc_p;\n    int fc_rc; (void)fc_rc;\n    switch (fc_fr->pc) {{\n    case 0: break;");
         for r in &lowered.resumes { wrap(&mut out, &r.conds, &format!("    case {0}: goto fc_resume_{0};", r.index)); }
-        let _ = writeln!(out, "    default: abort();\n    }}\n    if (fc_task_cancelled()) return FC_UNWOUND;");
+        // Cancelled before its first step, it owns only the blocks handed
+        // to it (ADR 0067 O6), which it frees.
+        let frees: String = f.params.iter().filter(|&&p| matches!(f.locals[p].ty, Ty::Block(_)) && f.locals[p].borrow.is_none())
+            .map(|&p| {
+                let Ty::Block(et) = &f.locals[p].ty else { unreachable!() };
+                format!(" fc_block_free(fc_fr->{}, sizeof({}), __FILE__, {});", local_name(f, p), self.ctype(et), f.line)
+            }).collect();
+        let _ = writeln!(out, "    default: abort();\n    }}\n    if (fc_task_cancelled()) {{{frees} return FC_UNWOUND; }}");
         out.push_str(&lowered.body);
         let _ = writeln!(out, "    return FC_DONE;\n}}");
         let plist = params.iter().map(|(t, n)| format!("{t} {n}")).collect::<Vec<_>>().join(", ");

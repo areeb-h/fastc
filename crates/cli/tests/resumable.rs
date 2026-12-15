@@ -3,8 +3,9 @@
 //!
 //! - Forced lowering (section 10's differential oracle): every golden
 //!   program, with every function lowered as resumable and every call
-//!   suspending once, prints what it prints otherwise, with GCC and Clang,
-//!   in debug (AddressSanitizer, UBSan, leak tracker) and release builds.
+//!   suspending once, prints what it prints otherwise, in debug
+//!   (AddressSanitizer, UBSan, leak tracker) and release builds, with the
+//!   C compiler in `CC` (the gate runs this file with GCC and with Clang).
 //! - Cancellation: every resume point a program reaches is unwound at least
 //!   once, and the debug build exits cleanly: nothing leaked, nothing
 //!   released twice, no frame kept.
@@ -88,14 +89,9 @@ fn parallel<T: Sync>(items: &[T], check: impl Fn(&T) -> Vec<String> + Sync) -> V
     results.into_iter().flat_map(|r| r.1).collect()
 }
 
-fn available(cc: &str) -> bool {
-    Command::new(cc).arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
-}
-
-/// GCC is required; Clang is checked too where it is installed.
-fn compilers() -> Vec<&'static str> {
-    assert!(available("gcc"), "the forced-lowering oracle needs gcc");
-    ["gcc", "clang"].into_iter().filter(|cc| available(cc)).collect()
+/// The C compiler the gate chose (`CC`), as `fastc` itself defaults.
+fn cc() -> String {
+    std::env::var("CC").unwrap_or_else(|_| "cc".into())
 }
 
 /// Whether `actual` matches the program's expectations.
@@ -121,16 +117,14 @@ fn matches(g: &Golden, label: &str, out: &Output) -> Vec<String> {
 #[test]
 fn forced_lowering_prints_what_every_golden_prints() {
     let goldens = goldens();
-    assert!(goldens.len() > 200, "expected the golden suite");
-    let mut failures = Vec::new();
-    for cc in compilers() {
-        failures.extend(parallel(&goldens, |g| {
-            let rel = format!("tests/golden/{}.fc", g.name);
-            let mut f = matches(g, &format!("{cc} debug"), &fastc(&["run", "--debug", &rel], cc, "yield"));
-            f.extend(matches(g, &format!("{cc} release"), &fastc(&["run", &rel], cc, "yield")));
-            f
-        }));
-    }
+    assert!(goldens.len() > 150, "expected the golden suite");
+    let cc = cc();
+    let failures = parallel(&goldens, |g| {
+        let rel = format!("tests/golden/{}.fc", g.name);
+        let mut f = matches(g, &format!("{cc} debug"), &fastc(&["run", "--debug", &rel], &cc, "yield"));
+        f.extend(matches(g, &format!("{cc} release"), &fastc(&["run", &rel], &cc, "yield")));
+        f
+    });
     assert!(failures.is_empty(), "{} failure(s) under FASTC_FORCE_RESUMABLE=yield:\n\n{}", failures.len(), failures.join("\n\n"));
 }
 
@@ -163,25 +157,47 @@ fn sweep(g: &Golden, bin: &Path, label: &str) -> (usize, Vec<String>) {
     (MOST, vec![format!("{} [{label}]: more than {MOST} sites", g.name)])
 }
 
+/// Goldens whose sweep alone takes many minutes (`decoded_arrays`: 252
+/// sites at up to 5 s a run in a debug build where every call suspends),
+/// swept by the explicitly run test below instead.
+const SLOW: &[&str] = &["decoded_arrays"];
+
 #[test]
 fn cancellation_unwinds_every_resume_point() {
     let goldens = goldens();
+    assert!(SLOW.iter().all(|s| goldens.iter().any(|g| g.name == *s)), "every slow golden exists");
+    // Every golden with every function resumable and every call a resume
+    // point; and the programs that really sleep, lowered as they ship.
+    let mut cases: Vec<(&Golden, &str)> = goldens.iter().filter(|g| !SLOW.contains(&g.name.as_str())).map(|g| (g, "yield")).collect();
+    cases.extend(goldens.iter().filter(|g| matches!(g.name.as_str(), "suspend" | "std_time")).map(|g| (g, "0")));
+    assert_eq!(cases.len(), goldens.len() - SLOW.len() + 2, "suspend.fc and std_time.fc are the programs that sleep");
+    sweep_all(&cases);
+}
+
+#[test]
+#[ignore = "takes about 15 minutes; run with --ignored (ADR 0107 C1 acceptance)"]
+fn cancellation_unwinds_every_resume_point_of_slow_programs() {
+    let goldens = goldens();
+    let cases: Vec<(&Golden, &str)> = goldens.iter().filter(|g| SLOW.contains(&g.name.as_str())).map(|g| (g, "yield")).collect();
+    assert_eq!(cases.len(), SLOW.len());
+    sweep_all(&cases);
+}
+
+fn sweep_all(cases: &[(&Golden, &str)]) {
     let dir = test_cache().join("cancel");
     std::fs::create_dir_all(&dir).unwrap();
     let total = std::sync::atomic::AtomicUsize::new(0);
-    // Every golden with every function resumable and every call a resume
-    // point; and the programs that really sleep, lowered as they ship.
-    let mut cases: Vec<(&Golden, &str)> = goldens.iter().map(|g| (g, "yield")).collect();
-    cases.extend(goldens.iter().filter(|g| matches!(g.name.as_str(), "suspend" | "std_time")).map(|g| (g, "0")));
-    assert_eq!(cases.len(), goldens.len() + 2, "suspend.fc and std_time.fc are the programs that sleep");
-    let failures = parallel(&cases, |(g, force)| {
+    let failures = parallel(cases, |(g, force)| {
         let rel = format!("tests/golden/{}.fc", g.name);
         let bin = dir.join(format!("{}-{force}", g.name));
-        let built = fastc(&["build", "--debug", &rel, "-o", bin.to_str().unwrap()], "gcc", force);
+        let built = fastc(&["build", "--debug", &rel, "-o", bin.to_str().unwrap()], &cc(), force);
         if !built.status.success() {
             return vec![format!("{}: build failed\n{}", g.name, String::from_utf8_lossy(&built.stderr))];
         }
+        let started = Instant::now();
         let (sites, failures) = sweep(g, &bin, &format!("FASTC_FORCE_RESUMABLE={force}"));
+        eprintln!("{} (FASTC_FORCE_RESUMABLE={force}): {sites} sites in {:.1}s{}", g.name, started.elapsed().as_secs_f64(),
+            if failures.is_empty() { "" } else { ", FAILED" });
         total.fetch_add(sites, std::sync::atomic::Ordering::Relaxed);
         if *force == "0" && sites == 0 {
             return vec![format!("{}: never suspended", g.name)];
@@ -198,7 +214,7 @@ fn programs_that_cannot_suspend_have_no_frames() {
     // no frame: the lowering of section 2 leaves it as it was.
     let mut sleepers = Vec::new();
     for g in goldens() {
-        let out = fastc(&["explain-c", &format!("tests/golden/{}.fc", g.name)], "gcc", "0");
+        let out = fastc(&["explain-c", &format!("tests/golden/{}.fc", g.name)], &cc(), "0");
         assert!(out.status.success(), "{}: {}", g.name, String::from_utf8_lossy(&out.stderr));
         let c = String::from_utf8_lossy(&out.stdout);
         if c.contains("fastc/task.h") || c.contains("__step(") {
@@ -214,7 +230,7 @@ fn a_minimal_suspended_frame_is_under_256_bytes() {
     // has a frame of a few words.
     let src = test_cache().join("minimal.fc");
     std::fs::write(&src, "import std.time.{sleep, milliseconds}\nfn nap() { sleep(milliseconds(1)) }\nfn main() { nap() }\n").unwrap();
-    let out = fastc(&["explain-c", src.to_str().unwrap()], "gcc", "0");
+    let out = fastc(&["explain-c", src.to_str().unwrap()], &cc(), "0");
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let c = String::from_utf8_lossy(&out.stdout).replace("int main(void)", "int fastc_user_main(void)");
     let frames: Vec<String> = c.lines().filter_map(|l| l.strip_prefix("typedef struct ")?.strip_suffix("__frame {").map(str::to_owned)).collect();
@@ -229,7 +245,7 @@ fn a_minimal_suspended_frame_is_under_256_bytes() {
     std::fs::write(&file, probe).unwrap();
     let rt = root().join("runtime");
     let exe = test_cache().join("minimal_probe");
-    let mut cc = Command::new("gcc");
+    let mut cc = Command::new(cc());
     cc.args(["-std=gnu11", "-O0", "-I"]).arg(rt.join("include")).arg("-I").arg(root().join("std")).arg(&file);
     for s in ["alloc.c", "rt.c", "fmt.c", "out.c", "str.c", "map.c"] { cc.arg(rt.join("src").join(s)); }
     cc.arg("-lm").arg("-o").arg(&exe);

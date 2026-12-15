@@ -470,6 +470,9 @@ struct Gen<'a> {
     /// The resumable function being emitted uses std.json's scratch
     /// stack: unwinding closes what it opened.
     scratch_unwind: bool,
+    /// The resumable function being emitted: at each call, by address, the
+    /// owned blocks to free if it is cancelled there.
+    owned_blocks: HashMap<usize, Vec<LocalId>>,
     force: ForceResumable,
 }
 
@@ -531,6 +534,7 @@ impl<'a> Gen<'a> {
             frame_mode: false,
             resumes: 0,
             scratch_unwind: false,
+            owned_blocks: HashMap::new(),
             force: options.force_resumable,
         }
     }
