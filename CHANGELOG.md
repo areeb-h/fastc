@@ -1,5 +1,12 @@
 # Fastc changelog
 
+## Unreleased
+
+### Changed
+
+- `fastc agent topic start`'s task table gains rows for querying
+  PostgreSQL (std.postgres, with what it refuses) and for `run --fast`.
+
 ## 0.2.6 — 2026-12-15
 
 ### Added (ADR 0102)
