@@ -699,6 +699,17 @@ impl Dump<'_> {
         self.name(&t.name, t.name_span);
         match &t.panics { Some(p) => self.word(&q(p)), None => self.word("-") }
         self.out.push(' ');
+        match &t.cases {
+            Some(c) => {
+                self.open("Cases", c.span);
+                self.out.push(' ');
+                self.pat(&c.pat);
+                for e in &c.items { self.out.push(' '); self.expr(e); }
+                self.close();
+            }
+            None => self.out.push('-'),
+        }
+        self.out.push(' ');
         self.block(&t.body);
         self.close();
     }

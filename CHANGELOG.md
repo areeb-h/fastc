@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added (ADR 0093 T3)
+
+- Test cases (experimental): `test "adds" for (a, b, want) in [ … ] { … }`
+  runs each element as a test of its own, named `adds [2]` and located at
+  its row; a failing case shows `case: (2, 2, 4)`. `--filter` selects a
+  test's cases or one case, `--json` adds `"case"`, and `fastc symbols`
+  gives each test's `cases` count.
+
 ### Added (ADR 0093 T2)
 
 - `assert value fails [pattern] [, message]` (experimental): passes when

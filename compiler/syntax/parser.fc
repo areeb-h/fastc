@@ -135,6 +135,7 @@ export type N = IntLit
     | EFn
     | EParam
     | Test
+    | Cases
     | PlainStr
     | Nm
     | At
@@ -3206,8 +3207,10 @@ fn extern_const(src: str, p: mut Parser) -> int fails Stop {
 
 # ------------------------------------------------------ tests, imports
 
-# `test "name" { … }` or `test "name" panics "text" { … }`: children
-# the name, the panic text or missing, the body.
+# `test "name" { … }` or `test "name" panics "text" { … }`, with
+# `for pattern in [ … ]` after the name for a test with cases (ADR 0093
+# T3): children the name, the panic text or missing, the cases or missing,
+# the body.
 fn test_decl(src: str, p: mut Parser) -> int fails Stop {
     start = cur_start(p)
     bump(p)
@@ -3216,6 +3219,7 @@ fn test_decl(src: str, p: mut Parser) -> int fails Stop {
         return error(p, ns(p, name), ne(p, name), "a test needs a name", "test \"adds two numbers\" {{ … }}")?
     }
     push(p, name)
+    cases = if kind(p) == KwFor then test_cases(src, p)? else missing(p)
     if is_word(src, p, "panics") {
         bump(p)
         push(p, plain_string(src, p, "the text the panic must contain")?)
@@ -3225,9 +3229,39 @@ fn test_decl(src: str, p: mut Parser) -> int fails Stop {
     if kind(p) != LBrace {
         return error(p, cur_start(p), cur_end(p), "expected `{{` to start the test", "test \"name\" {{ … }} or test \"name\" panics \"text\" {{ … }}")?
     }
+    push(p, cases)
     body = block(src, p)?
     push(p, body)
-    node(p, Test, start.min(ns(p, body)), start.max(ne(p, body)), 3, 0, 0, 0)
+    node(p, Test, start.min(ns(p, body)), start.max(ne(p, body)), 4, 0, 0, 0)
+}
+
+# A test's cases: the pattern, then each element of the array literal,
+# spanned by the array.
+fn test_cases(src: str, p: mut Parser) -> int fails Stop {
+    bump(p)
+    pat = pattern(src, p)?
+    if not eat(p, KwIn) {
+        return error(p, cur_start(p), cur_end(p), "expected `in` after the cases' pattern", "test \"adds\" for (a, b, sum) in [(1, 2, 3), (2, 2, 4)] {{ … }}")?
+    }
+    help = "list them: `for (a, b) in [(1, 2), (3, 4)]`"
+    if kind(p) != LBracket {
+        return error(p, cur_start(p), cur_end(p), "a test's cases are an array literal written here", help)?
+    }
+    list = head_expr(src, p)?
+    l = p.nodes[list]
+    if l.kind != Array {
+        return error(p, l.start, l.end, "a test's cases are an array literal written here", help)?
+    }
+    if l.count == 0 {
+        return error(p, l.start, l.end, "a test needs at least one case", help)?
+    }
+    push(p, pat)
+    mut i = 0
+    while i < l.count {
+        push(p, p.kids[l.first + i])
+        i += 1
+    }
+    node(p, Cases, l.start, l.end, l.count + 1, 0, 0, 0)
 }
 
 # Can `s` be a module path's segment? As ModulePath::parse: ASCII, a

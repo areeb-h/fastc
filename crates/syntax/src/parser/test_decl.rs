@@ -3,7 +3,7 @@
 use super::{PResult, Parser};
 use crate::ast::*;
 use crate::diag::Span;
-use crate::lexer::{Sym, Tok};
+use crate::lexer::{Kw, Sym, Tok};
 
 /// Names an `assert` binds for a side it must not evaluate twice.
 const LEFT: &str = "_assert_left";
@@ -22,6 +22,7 @@ impl Parser {
         if name.trim().is_empty() {
             return self.error(name_span, "a test needs a name", "test \"adds two numbers\" { … }");
         }
+        let cases = if self.eat_kw(Kw::For) { Some(self.test_cases()?) } else { None };
         let panics = if matches!(self.peek(), Tok::Ident(n) if n == "panics") {
             self.bump();
             Some(self.plain_string("the text the panic must contain")?.0)
@@ -33,7 +34,27 @@ impl Parser {
             return self.error(span, "expected `{` to start the test", "test \"name\" { … } or test \"name\" panics \"text\" { … }");
         }
         let body = self.block()?;
-        Ok(TestDecl { name, name_span, panics, span: start.to(body.span), body })
+        Ok(TestDecl { name, name_span, panics, cases, span: start.to(body.span), body })
+    }
+
+    /// `for pattern in [ … ]` after a test's name (ADR 0093 T3): an array
+    /// literal, so the cases are known without running anything.
+    fn test_cases(&mut self) -> PResult<Cases> {
+        let pat = self.pattern()?;
+        if !self.eat_kw(Kw::In) {
+            let span = self.span();
+            return self.error(span, "expected `in` after the cases' pattern", "test \"adds\" for (a, b, sum) in [(1, 2, 3), (2, 2, 4)] { … }");
+        }
+        if !self.is_sym(Sym::LBracket) {
+            let span = self.span();
+            return self.error(span, "a test's cases are an array literal written here", "list them: `for (a, b) in [(1, 2), (3, 4)]`");
+        }
+        let list = self.head_expr()?;
+        match list.kind {
+            ExprKind::Array(items) if items.is_empty() => self.error(list.span, "a test needs at least one case", "list them: `for (a, b) in [(1, 2), (3, 4)]`"),
+            ExprKind::Array(items) => Ok(Cases { pat, items, span: list.span }),
+            _ => self.error(list.span, "a test's cases are an array literal written here", "list them: `for (a, b) in [(1, 2), (3, 4)]`"),
+        }
     }
 
     /// `assert cond` or `assert cond, message`. It becomes

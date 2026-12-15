@@ -47,7 +47,19 @@ pub struct TestDecl {
     pub name_span: Span,
     /// The text the panic's message must contain.
     pub panics: Option<String>,
+    /// `for pattern in [ … ]`: each element is a case run as a test of its
+    /// own (ADR 0093 T3).
+    pub cases: Option<Cases>,
     pub body: Block,
+    pub span: Span,
+}
+
+/// A test's cases: the pattern each element is bound to, and the elements
+/// of the array literal written after `in`, at least one.
+#[derive(Clone, Debug)]
+pub struct Cases {
+    pub pat: Pat,
+    pub items: Vec<Expr>,
     pub span: Span,
 }
 

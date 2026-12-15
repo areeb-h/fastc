@@ -134,6 +134,17 @@
     ],
     "description": "Test that must panic with a message containing the text (Preview)"
   },
+  "Test with cases": {
+    "prefix": "testcases",
+    "body": [
+      "test \"${1:what it checks}\" for (${2:input}, ${3:want}) in [",
+      "    (${4:1}, ${5:2}),",
+      "] {",
+      "    assert ${0:f($2) == $3}",
+      "}"
+    ],
+    "description": "Test run once per case, each in its own process (experimental, ADR 0093)"
+  },
   "Assert a failure": {
     "prefix": "assertfails",
     "body": [

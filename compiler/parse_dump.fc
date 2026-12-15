@@ -932,7 +932,20 @@ fn test_decl(src: str, p: Parser, id: int, out: mut [str]) {
     } else {
         out.push(" {q(plain_text(p, panics.a))}")
     }
-    opt(src, p, kid(p, t, 2), out)
+    cases = p.nodes[kid(p, t, 2)]
+    if cases.kind == Missing {
+        out.push(" -")
+    } else {
+        out.push(" (Cases {cases.start} {cases.end}")
+        mut i = 0
+        while i < cases.count {
+            out.push(" ")
+            dump(src, p, kid(p, cases, i), out)
+            i += 1
+        }
+        out.push(")")
+    }
+    opt(src, p, kid(p, t, 3), out)
     out.push(")")
 }
 

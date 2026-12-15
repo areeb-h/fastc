@@ -1,7 +1,7 @@
 # ADR 0093: Tests that expect a failure, tests with cases, and the runner's output (T1–T3)
 
-- **Status:** Accepted 2026-12-15. T1 and T2 implemented 2026-12-15
-  (see Implementation status); T3 not yet.
+- **Status:** Accepted 2026-12-15. T1, T2 and T3 implemented 2026-12-15
+  (see Implementation status).
 - **Revises:** [ADR 0052](0052-tests.md) (`fastc test`), whose
   `tests_and_assert` and `test` entries are Preview since
   [ADR 0070](0070-preview-and-the-road-to-stable.md). Every change here is
@@ -142,14 +142,15 @@ test "adds" for (a, b, want) in [
   the row:
 
   ```
-  FAIL math.fc:4 adds [3]
-    assert add(a, b) == want
-    left:  -1
-    right: 0
-    case:  (-1, 1, 0)
+  FAIL math.fc:3 adds [2]
+    panic at math.fc:7: assert add(a, b) == want
+      left:  4
+      right: 5
+    case: (2, 2, 5)
   ```
 
-  The `case:` line is shown when the element can be printed.
+  The `case:` line shows the element as written (see Implementation
+  status).
 - `--filter` matches against the full name: `--filter adds` runs every
   case, `--filter "adds [3]"` runs one. The counts count cases.
 - `--json` lists each case as one entry with an added `"case"` key (its
@@ -257,6 +258,29 @@ test "adds" for (a, b, want) in [
   `panic_assert_fails_error`, `err_assert_fails`;
   `assert_fails_reports_what_happened_instead` in
   `crates/cli/tests/testing.rs`; `tests/self-host/parser/assert_fails.frag`.
+
+**T3, implemented 2026-12-15:**
+- `TestDecl` holds its cases (the pattern and the array literal's
+  elements). `fastc_syntax::testing::runs` lists what runs as one process
+  each, a test or one case, and both the runner and the test functions
+  follow it, so their numbering can't disagree. A case's function binds
+  the pattern to its element (a name or `_` as `name = value`, a tuple as
+  a destructuring), then runs the body. One more function, never called,
+  holds the cases as the array they were written as, so the elements are
+  checked to share a type, as in a `for` over that array; an element's
+  error is reported once (T2's rule).
+- The `case:` line shows the element **as written**, its whitespace
+  collapsed, after the failure's output, rather than its value: the
+  runner knows the text without running the case, and the row is what
+  the reader edits. A value printed by the case's process would add a
+  protocol for a line the source already gives.
+- The pattern is refused where a `for` refuses it: only names, `_` and
+  tuples of them ("this pattern might not match").
+- `fastc symbols --json` gives each test a `cases` count, or `null`
+  (`docs/formats.md`).
+- Tests: `each_case_is_a_test_of_its_own` and
+  `cases_are_an_array_literal_of_one_type` in
+  `crates/cli/tests/testing.rs`; `tests/self-host/parser/test_cases.frag`.
 
 ## Later slices (not decided here)
 

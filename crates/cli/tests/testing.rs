@@ -392,3 +392,80 @@ FAIL queue.fc:46 another error
     assert_eq!(code, 1);
     assert_eq!(err.matches("`nope` is not defined").count(), 1, "{err}");
 }
+
+/// Test cases (ADR 0093 T3): each element runs as a test of its own, named
+/// by its position and located at its row.
+#[test]
+fn each_case_is_a_test_of_its_own() {
+    let f = Fixture::new("cases");
+    f.write("math.fc", r#"fn add(a: int, b: int) -> int = a + b
+
+fn pick(xs: [int], i: int) -> int = xs[i]
+
+test "adds" for (a, b, want) in [
+    (1, 2, 3),
+    (2, 2, 5),
+    (-1, 1, 0),
+] {
+    assert add(a, b) == want
+}
+
+test "picks" for i in [0, 3, 1] {
+    assert pick([10, 20], i) > 0
+}
+
+test "out of range" for i in [2, 9] panics "out of bounds" {
+    print(pick([1], i))
+}
+"#);
+    let (code, out, err) = f.fastc(".", &["test"]);
+    assert_eq!(code, 1, "{err}");
+    assert_eq!(out, "\
+FAIL math.fc:7 adds [2]
+  panic at math.fc:10: assert add(a, b) == want
+    left:  4
+    right: 5
+  case: (2, 2, 5)
+FAIL math.fc:13 picks [2]
+  panic at math.fc:3: index 3 out of bounds (count 2)
+  case: 3
+6 passed, 2 failed, in 1 file (…)");
+    let (code, out, _) = f.fastc(".", &["test", "--filter", "adds [3]"]);
+    assert_eq!((code, out.as_str()), (0, "1 passed, 0 failed, in 1 file (…)"));
+    let (code, out, _) = f.fastc(".", &["test", "--filter", "out of range"]);
+    assert_eq!((code, out.as_str()), (0, "2 passed, 0 failed, in 1 file (…)"));
+    let (code, out, _) = f.fastc(".", &["test", "-v", "--filter", "out of range"]);
+    assert_eq!((code, times(&out).as_str()), (0, "ok    math.fc:17 out of range [1] (t)\nok    math.fc:17 out of range [2] (t)\nslowest: math.fc:17 out of range [1] (t), math.fc:17 out of range [2] (t)\n2 passed, 0 failed, in 1 file (…)").clone());
+    let (_, out, _) = f.fastc(".", &["test", "--json", "--filter", "adds"]);
+    assert!(out.contains("{\"file\":\"math.fc\",\"line\":8,\"name\":\"adds [3]\",\"case\":3,\"result\":\"pass\""), "{out}");
+    let (_, out, _) = f.fastc(".", &["symbols", "math.fc", "--json"]);
+    assert!(out.contains("{\"name\":\"adds\",\"line\":5,\"panics\":null,\"cases\":3}"), "{out}");
+    assert!(out.contains("{\"name\":\"out of range\",\"line\":17,\"panics\":\"out of bounds\",\"cases\":2}"), "{out}");
+    // A test without cases has no "case" key.
+    f.write("plain.fc", "test \"plain\" {\n    assert true\n}\n");
+    let (_, out, _) = f.fastc(".", &["test", "--json", "plain.fc"]);
+    assert!(out.contains("\"name\":\"plain\",\"result\":\"pass\""), "{out}");
+    // `_` and nested tuples bind as in a `for`.
+    f.write("forms.fc", "test \"wild\" for _ in [1, 2] {\n    assert true\n}\n\ntest \"nested\" for (a, (b, c)) in [(1, (2, \"x\"))] {\n    assert a + b == 3 and c == \"x\"\n}\n");
+    let (code, out, err) = f.fastc(".", &["test", "forms.fc"]);
+    assert_eq!((code, out.as_str()), (0, "3 passed, 0 failed, in 1 file (…)"), "{err}");
+}
+
+#[test]
+fn cases_are_an_array_literal_of_one_type() {
+    let f = Fixture::new("badcases");
+    let check = |src: &str| {
+        f.write("t.fc", src);
+        let (code, _, err) = f.fastc(".", &["check", "t.fc"]);
+        assert_eq!(code, 1, "{src}");
+        err
+    };
+    let err = check("test \"none\" for x in [] {\n    assert x == 1\n}\n");
+    assert!(err.starts_with("error: a test needs at least one case"), "{err}");
+    let err = check("fn rows() -> [int] = [1]\n\ntest \"called\" for x in rows() {\n    assert x == 1\n}\n");
+    assert!(err.starts_with("error: a test's cases are an array literal written here"), "{err}");
+    let err = check("test \"mixed\" for x in [1, \"two\"] {\n    assert x != 0\n}\n");
+    assert!(err.contains("expected int, found str"), "{err}");
+    let err = check("test \"shape\" for (a, b) in [(1, 2), (3, 4)] {\n    assert a == 1\n}\n");
+    assert!(err.contains("`b` is never used"), "{err}");
+}
