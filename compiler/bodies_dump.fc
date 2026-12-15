@@ -16,7 +16,7 @@ import syntax.parser.{Parser}
 import syntax.loader.{Parsed, parse_module}
 import check.types.{Types, dump}
 import check.decls.{C, Collected, FnDef, collected}
-import check.slice.{Names, file_skip, names_of, fn_skip}
+import check.slice.{Names, file_skip, names_of, fn_skip, is_plain}
 import check.bodies.{HK, HN, HFn, Bodies, Local, check_bodies, checked}
 
 fn esc(s: str) -> str = s.replace("\\", "\\\\").replace("\n", "\\n")
@@ -119,8 +119,14 @@ fn expr(h: Bodies, t: Types, id: int) -> str {
             }
             "match {expr(h, t, kid(h, n, 0))} {arms.join(" ")}"
         }
-        # Later sub-slices' forms, as selfhost.rs prints them.
-        XInline => "later Inline"
+        XInline => {
+            mut parts: [str] = []
+            for i in 0..n.count - 1 {
+                bind = h.nodes[kid(h, n, i)]
+                parts.push("{bind.a}={expr(h, t, kid(h, bind, 0))}")
+            }
+            "inline {parts.join(" ")} {expr(h, t, kid(h, n, n.count - 1))}"
+        }
         _ => "?"
     }
     "({inner} : {dump(t, n.ty)})"
@@ -287,7 +293,14 @@ fn function(h: Bodies, t: Types, f: HFn, nm: str, out: mut [str]) {
 fn bodies(source: str, parsed: Parsed, out: mut [str]) {
     (c, col, t0) = collected(source, parsed.p, parsed.root)
     mut t = t0
-    names = names_of(source, parsed, col.fns.map(f => f.name))
+    all_names = col.fns.map(f => f.name)
+    mut plain: [str] = []
+    for f in col.fns {
+        if all_names.filter(n => n == f.name).count() == 1 and is_plain(parsed.p, f.generics, f.params, f.ret, f.fails, f.body) {
+            plain.push(f.name)
+        }
+    }
+    names = names_of(source, parsed, all_names, plain)
     mut skipped: [str] = []
     for f in col.fns {
         skipped.push(fn_skip(source, parsed.p, names, f.generics, f.params, f.ret, f.fails, f.body))

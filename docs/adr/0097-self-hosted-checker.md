@@ -502,6 +502,60 @@ messages with holes, `assert` reports included, whose holes take the
 - Time, the 608 files in one process: Rust 101 ms, Fastc 61 ms,
   measuring different work as the third step explains.
 
+### 9. SH4c, first step: calls of the program's own functions
+
+`call` in bodies.fc now checks a call of one of the program's
+functions that is declared once and has no type parameters, `fails` or
+function types (slice.fc's `is_plain`, and `plain` in the Rust dump's
+names), as args.rs's `call_resolved` does: arguments by position and by
+name (ADR 0055), each checked against its parameter's type, parameter
+defaults called through their hidden functions, reordered named
+arguments bound first to `_argument` locals that no source name reaches
+(HIR `Inline`, a `mut` argument left in place), and `check_mut_args`
+for `mut` parameters (ADR 0073). Every refusal is ported: too many or
+too few arguments, a name given twice, an unknown parameter name (with
+the nearest name, or the list), the parameters still needed, an
+argument by position after a named one, `...` outside a record, labels
+on the builtins, an argument that isn't a `mut` variable, isn't `mut`,
+or is read by another argument that may share its storage. The
+arguments of a refused call are still checked.
+
+The dumps print `Inline` as `inline LOCAL=VALUE … BODY`, on both sides;
+the port's `XInline` now holds `XBind` kids, which `with`'s spread of
+another type also uses. The skip rule no longer has a `named` reason:
+labels and `...` are checked wherever they appear. A call of a function
+that isn't plain keeps the reason `call`: overloads, generic functions,
+failing ones and function types come with SH4c's later steps and SH4d.
+
+- The corpus gained `calls.fc`.
+
+**Evidence (2026-12-15, the same container; informal):**
+
+- Parity: 613 files (286 skipped), 462 functions checked and 501
+  skipped, 595 diagnostics, identical; 445 functions checked on the
+  first run (from 363), before the corpus file.
+- Thirty-two changes, each made alone, all failed the comparison in the
+  end. In the checker: labels allowed on the builtins; `...` taken for a
+  label; an argument by position after a named one allowed; the two
+  refusal helps swapped; the label's span not used; the arguments of a
+  refusal by position, of a refused count and of an unknown function's
+  labels not checked; too many arguments allowed; the singular
+  `argument`; a name given twice allowed; no nearest name; defaults
+  ignored, and ignored in the message; arguments checked without their
+  parameter's type; a named argument described by position; reordering
+  never noticed; a `mut` argument bound first; the bound local left in
+  scope; the default's function not called; the `mut` checks off; a
+  value that isn't a variable, or isn't `mut`, allowed; a scalar
+  counted as sharing; sharing looked for only at the top; the call
+  given the wrong type. In the skip rule: type parameters, `fails`, a
+  function result and function parameters each ignored; the plain list
+  unused; a name declared twice counted as plain. Seven survived until
+  the corpus gained a case each (one of them had first been written so
+  that it changed nothing, then rewritten; another first didn't
+  compile, then was rewritten). All were reverted.
+- Time, the 613 files in one process: Rust 154 ms, Fastc 75 ms,
+  measuring different work as the third step explains.
+
 ## Consequences
 
 - One more gate stage per sub-slice. Their corpora grow from the Rust

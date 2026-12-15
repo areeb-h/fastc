@@ -255,7 +255,8 @@ Next:
 - DB7, prepared statement slots, which must beat the text cache;
 - T4, property tests ([ADR 0101](adr/0101-property-tests.md)), pending
   acceptance;
-- SH4c, calls, starting with calls of the program's own functions;
+- SH4c's next steps: calls of overloaded, generic and function-typed
+  functions, then method calls;
 - the remaining map slices.
 
 ## Self-hosting (SH0–SH10, research)
@@ -294,7 +295,9 @@ as Rust does, and SH4b checks the core of function bodies
 tuples, indexing, fields, places, `for` over arrays and `if let`; then
 building records and variants and `with`; then `match` and patterns,
 with exhaustiveness and unreachable arms; then unpacking and tuple
-assignment; then map literals and slices) as Rust does (gate
+assignment; then map literals and slices) as Rust does, and SH4c's
+first step checks calls of the program's own functions, with named
+arguments, defaults and `mut` arguments, as Rust does (gate
 stages); it led to `a.min(b)` and `a.max(b)`
 ([ADR 0092](adr/0092-min-max.md), experimental) and to assigning
 tuples to existing variables and places, `(a, b) = (b, a + b)`

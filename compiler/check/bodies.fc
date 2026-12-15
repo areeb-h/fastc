@@ -82,6 +82,7 @@ export type HK = XInt
     | PtNone
     | PtSome
     | XBlock
+    | XBind
 
 # One node. `a`, `b` and `c` by kind: an int's value; a float's or a
 # string's entry in `strs`; a bool's 0 or 1; a local's number; the
@@ -93,8 +94,10 @@ export type HK = XInt
 # number; whether an index counts from the end; a record's 1 when its
 # first kid is the value it copies (`with`); a variant's tag; a field
 # value's (`XFieldVal`, kid the value) field number; a call's function
-# (a field's default). `XInline` is a value made once before a record
-# that reads it (record.rs's spread of another type). A `match`
+# (kids its arguments; none for a default). `XInline` is values made
+# once before the expression that reads them (record.rs's spread of
+# another type, args.rs's reordered named arguments): its kids are
+# `XBind`s (`a` the local, kid the value) and then that expression. A `match`
 # (`XMatch`) is its scrutinee and its arms; an arm (`XArm`) its pattern,
 # its guard when `a` is 1, and its body: an expression (`b` 0), a block
 # (1), or a block and its value (2). Patterns (hir.rs's `HPat`, `Pt…`):
@@ -2272,17 +2275,52 @@ fn compare(b: mut B, t: mut Types, id: int, cmp: int) -> int {
     mk(b, XCmp, t_bool(), cmp, 0, 0, 0, [x, y])
 }
 
-# call.rs's `call`, for the builtins and names known to no one
-# (slice.fc leaves calls of functions and constructors to SH4c).
+# call.rs's `call`, for constructors, the builtins, names known to no
+# one, and the program's functions slice.fc lets through (`is_plain`:
+# no type parameters, `fails` or function types, declared once).
 fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
     n = node(b, id)
     nm = text(b, n.a, n.b)
     if b.c.ctor_type.contains(nm) {
         return construct(b, t, id, nm)
     }
+    builtin = nm == "print" or nm == "eprint" or nm == "panic"
+    declared = b.c.fn_index.contains(nm)
+    # Functions declared with `fn` take arguments by name too (ADR 0055);
+    # an unknown name's labels are read, and the error says it's unknown.
+    named_ok = declared or not builtin
+    mut by_position = true
     mut args: [int] = []
+    mut named: [NamedArg] = []
     for i in 0..n.count {
-        args.push(child(b, child(b, id, i), 0))
+        an = node(b, child(b, id, i))
+        v = child(b, child(b, id, i), 0)
+        spread = an.value != 0
+        if an.a >= 0 and named_ok and not spread {
+            named.push(NamedArg(label: text(b, an.a, an.b), start: an.a, end: an.b, value: v))
+        } else if an.a < 0 and not spread and named.count() == 0 {
+            args.push(v)
+        } else if an.a < 0 and not spread {
+            report(b, an.start, an.end, "an argument by position can't follow a named one", "put the arguments by position first")
+            by_position = false
+        } else {
+            why = if spread then "`...` is for building records" else "built-in functions take their arguments by position"
+            (at, to) = if an.a >= 0 then (an.a, an.b) else (an.start, an.end)
+            report(b, at, to, "`{nm}` takes its arguments by position", why)
+            by_position = false
+        }
+    }
+    if not by_position {
+        for a in args {
+            expr(b, t, a, -1)
+        }
+        for a in named {
+            expr(b, t, a.value, -1)
+        }
+        return broken(b)
+    }
+    if declared and not builtin {
+        return call_resolved(b, t, b.c.fn_index[nm], nm, args, named, n.start, n.end)
     }
     if nm == "panic" {
         if args.count() != 1 {
@@ -2310,9 +2348,218 @@ fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
     for a in args {
         expr(b, t, a, -1)
     }
+    for a in named {
+        expr(b, t, a.value, -1)
+    }
     help = unknown_fn_help(b, nm)
     report(b, n.a, n.b, "`{nm}` is not a known function", help)
     broken(b)
+}
+
+# An argument given by name: its label, where the label is, its value.
+type NamedArg(label: str, start: int, end: int, value: int)
+
+# args.rs's `count_message`, for a call without a receiver.
+fn count_message(nm: str, want: int, given: int) -> str {
+    s = if want == 1 then "" else "s"
+    were = if given == 1 then "was" else "were"
+    "`{nm}` takes {want} argument{s}, but {given} {were} given"
+}
+
+# The hidden function giving parameter `j`'s default, or -1 (args.rs's
+# `param_defaults`, named as defaults.rs names it: the function is
+# declared once, so it is the first of its name).
+fn param_default(b: B, idx: int, j: int) -> int {
+    f = b.col.fns[idx]
+    if f.params < 0 or node(b, child(b, child(b, f.params, j), 1)).kind == Missing {
+        return -1
+    }
+    b.c.fn_index.get("__default_{f.name}__{j}") catch -1
+}
+
+# args.rs's `call_resolved` for a function without type parameters,
+# `fails` or function types (slice.fc's `is_plain`), called by name.
+fn call_resolved(b: mut B, t: mut Types, idx: int, nm: str, args: [int], named: [NamedArg], start: int, end: int) -> int {
+    sig = b.col.sigs[idx]
+    params = sig.params
+    mut slots: [int] = []
+    for _ in 0..params.count() {
+        slots.push(-1)
+    }
+    mut ok = true
+    if args.count() > params.count() {
+        report(b, start, end, count_message(nm, params.count(), args.count()), "")
+        ok = false
+    } else {
+        for k in 0..args.count() {
+            slots[k] = k
+        }
+    }
+    for i in 0..named.count() {
+        a = named[i]
+        mut j = -1
+        for q in 0..params.count() {
+            if j < 0 and params[q].name == a.label {
+                j = q
+            }
+        }
+        if j >= 0 and slots[j] >= 0 {
+            report(b, a.start, a.end, "`{a.label}` is given twice", "give each argument once")
+            ok = false
+        } else if j >= 0 {
+            slots[j] = args.count() + i
+        } else {
+            names = params.map(q => q.name)
+            help = match near_match(a.label, names) {
+                none => "its parameters are {names.map(q => "`{q}`").join(", ")}"
+                m => "did you mean `{m}`?"
+            }
+            report(b, a.start, a.end, "`{nm}` has no parameter `{a.label}`", help)
+            ok = false
+        }
+    }
+    mut missing: [int] = []
+    mut has_defaults = false
+    for j in 0..params.count() {
+        d = param_default(b, idx, j)
+        has_defaults = has_defaults or d >= 0
+        if slots[j] < 0 and d < 0 {
+            missing.push(j)
+        }
+    }
+    if ok and missing.count() > 0 {
+        if named.count() == 0 and not has_defaults {
+            report(b, start, end, count_message(nm, params.count(), args.count()), "")
+        } else {
+            list = missing.map(j => "`{params[j].name}`").join(", ")
+            add = missing.map(j => "{params[j].name}: …").join(", ")
+            report(b, start, end, "`{nm}` needs {list}", "add `{add}`")
+        }
+        ok = false
+    }
+    if not ok {
+        for a in args {
+            expr(b, t, a, -1)
+        }
+        for a in named {
+            expr(b, t, a.value, -1)
+        }
+        return broken(b)
+    }
+    mut sources = args
+    sources.append(named.map(a => a.value))
+    mut slot_of: [int] = []
+    for k in 0..sources.count() {
+        mut at = -1
+        for j in 0..slots.count() {
+            if at < 0 and slots[j] == k {
+                at = j
+            }
+        }
+        slot_of.push(at)
+    }
+    mut checked: [int] = []
+    for k in 0..sources.count() {
+        j = slot_of[k]
+        what = if k < args.count() then "argument {j + 1} of `{nm}`" else "argument `{params[j].name}` of `{nm}`"
+        an = node(b, sources[k])
+        v = expr(b, t, sources[k], params[j].ty)
+        checked.push(fit(b, t, v, params[j].ty, an.start, an.end, what))
+    }
+    # Reordered named arguments are bound first, in the order written; a
+    # `mut` argument is the caller's variable itself (ADR 0073).
+    mut binds: [int] = []
+    mut reordered = false
+    for k in 1..slot_of.count() {
+        reordered = reordered or slot_of[k - 1] > slot_of[k]
+    }
+    if reordered {
+        for k in 0..checked.count() {
+            j = slot_of[k]
+            if sig.muts[j] {
+                continue
+            }
+            ty = params[j].ty
+            sn = node(b, sources[k])
+            local = declare(b, "_argument", sn.start, sn.end, ty, 1, false)
+            b.locals[local].used = true
+            last = b.scopes.count() - 1
+            b.scopes[last] = b.scopes[last].filter(l => l != local)
+            binds.push(mk(b, XBind, ty, local, 0, 0, 0, [checked[k]]))
+            checked[k] = leaf(b, XLocal, ty, local)
+        }
+    }
+    mut hargs: [int] = []
+    for j in 0..params.count() {
+        if slots[j] >= 0 {
+            hargs.push(checked[slots[j]])
+        } else {
+            hargs.push(leaf(b, XCall, params[j].ty, param_default(b, idx, j)))
+        }
+    }
+    if not mut_args_ok(b, t, idx, nm, hargs, start, end) {
+        return broken(b)
+    }
+    call = mk(b, XCall, sig.ret, idx, 0, 0, 0, hargs)
+    if binds.count() == 0 {
+        return call
+    }
+    binds.push(call)
+    mk(b, XInline, sig.ret, 0, 0, 0, 0, binds)
+}
+
+# args.rs's `check_mut_args`: each argument for a `mut` parameter is a
+# `mut` variable, and no other argument that may share storage reads it.
+fn mut_args_ok(b: mut B, t: Types, idx: int, nm: str, hargs: [int], start: int, end: int) -> bool {
+    sig = b.col.sigs[idx]
+    mut ok = true
+    for j in 0..hargs.count() {
+        a = b.nodes[hargs[j]]
+        if not sig.muts[j] or has_error(t, a.ty) {
+            continue
+        }
+        pname = sig.params[j].name
+        if a.kind != XLocal {
+            report(b, start, end, "`{nm}` changes its `mut` parameter `{pname}`, so it must be given a `mut` variable", "put the value in a variable first, `mut x = …`, and pass `x`")
+            ok = false
+            continue
+        }
+        var = b.locals[a.a].name
+        if not b.locals[a.a].mutable {
+            report(b, start, end, "`{nm}` changes `{var}`, but `{var}` isn't `mut`", "declare it `mut {var} = …`")
+            ok = false
+            continue
+        }
+        mut shared = false
+        for k in 0..hargs.count() {
+            if k != j and may_share(t, b.nodes[hargs[k]].ty) and mentions_local(b, hargs[k], a.a) {
+                shared = true
+            }
+        }
+        if shared {
+            report(b, start, end, "`{var}` is given to `{nm}`'s `mut` parameter `{pname}` and to another of its parameters", "a call that changes `{var}` can't also read it; copy what the other argument needs into a variable of its own first")
+            ok = false
+        }
+    }
+    ok
+}
+
+# args.rs's `may_share`: a value that may share storage with a variable
+# it reads (a scalar is computed before the call and shares nothing).
+fn may_share(t: Types, ty: int) -> bool = needs_drop(t, ty) or mentions_param(t, ty) or kind(t, ty) == KBlock
+
+# Whether HIR node `id` reads local `local` anywhere.
+fn mentions_local(b: B, id: int, local: int) -> bool {
+    n = b.nodes[id]
+    if n.kind == XLocal and n.a == local {
+        return true
+    }
+    for i in 0..n.count {
+        if mentions_local(b, b.hkids[n.first + i], local) {
+            return true
+        }
+    }
+    false
 }
 
 fn unknown_fn_help(b: B, nm: str) -> str {
@@ -3378,7 +3625,8 @@ fn construct(b: mut B, t: mut Types, id: int, nm: str) -> int {
             out.push(field_val(b, fi, mk(b, XField, fty, j, 0, 0, 0, [from_local])))
         }
         record = mk(b, XRecord, ty, 0, 0, 0, 0, out)
-        return mk(b, XInline, ty, local, 0, 0, 0, [source, record])
+        bind = mk(b, XBind, ty_of(b, source), local, 0, 0, 0, [source])
+        return mk(b, XInline, ty, 0, 0, 0, 0, [bind, record])
     }
     if sum {
         return mk(b, XVariant, ty, tag, 0, 0, 0, out)

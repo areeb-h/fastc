@@ -34,6 +34,11 @@
   SH4b's constructs; a `panic` message with holes (and so an `assert`
   report) still skips, as its holes take the `Log` checks of SH4f's
   logs.
+- Self-hosting SH4c, first step: calls of the program's own functions
+  (declared once, without type parameters, `fails` or function types),
+  with arguments by name, parameter defaults, reordered names bound
+  first and `mut` arguments, and every refusal, as the Rust checker
+  gives them. The parity dumps print HIR `Inline`.
 
 ### Documentation
 

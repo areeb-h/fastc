@@ -61,10 +61,32 @@ export fn file_skip(parsed: Parsed) -> str {
 # its constructors (types, variants, and the prelude's `InvalidUtf8`),
 # sum types' own names, which build nothing, and the constructors of
 # types with type parameters (SH4c's). `fns` are all of Rust's
-# `Program.fns`, the hidden defaults included.
-export type Names(fns: [str], ctors: [str], sums: [str], generic: [str])
+# `Program.fns`, the hidden defaults included; `plain` those whose calls
+# SH4c's first step checks (see `is_plain`).
+export type Names(fns: [str], ctors: [str], sums: [str], generic: [str], plain: [str])
 
-export fn names_of(src: str, parsed: Parsed, fns: [str]) -> Names {
+# Whether a function's calls are checked so far: it has no type
+# parameters, `fails` or function types, and a body written out (the
+# caller also asks that its name is declared once).
+export fn is_plain(p: Parser, generics: int, params: int, ret: int, fails: int, body: int) -> bool {
+    if (generics >= 0 and p.nodes[generics].count > 0) or fails >= 0 or p.nodes[body].kind == BuiltinBody {
+        return false
+    }
+    if ret >= 0 and mentions_fn(p, ret) {
+        return false
+    }
+    if params >= 0 {
+        ps = p.nodes[params]
+        for i in 0..ps.count {
+            if mentions_fn(p, kid_id(p, kid(p, ps, i), 0)) {
+                return false
+            }
+        }
+    }
+    true
+}
+
+export fn names_of(src: str, parsed: Parsed, fns: [str], plain: [str]) -> Names {
     p = parsed.p
     top = p.nodes[parsed.root]
     mut ctors = ["InvalidUtf8"]
@@ -90,7 +112,7 @@ export fn names_of(src: str, parsed: Parsed, fns: [str]) -> Names {
             }
         }
     }
-    Names(fns: fns, ctors: ctors, sums: sums, generic: generic)
+    Names(fns: fns, ctors: ctors, sums: sums, generic: generic, plain: plain)
 }
 
 # The walk's state: the reasons found, sorted and once each.
@@ -445,16 +467,13 @@ fn call_reason(w: W, nm: str, args: [Node], targs: bool) -> str {
         why = ctor_reason(w, nm)
         return if why == "" then "args" else why
     }
-    if args.any(a => a.a >= 0 or a.value != 0) {
-        return "named"
-    }
     if w.bound.contains(nm) {
         return "call-local"
     }
     if nm == "panic" and args.any(a => has_holes(p, kid(p, a, 0))) {
         return "panic-holes"
     }
-    if not builtin and w.names.fns.contains(nm) {
+    if not builtin and w.names.fns.contains(nm) and not w.names.plain.contains(nm) {
         return "call"
     }
     ""

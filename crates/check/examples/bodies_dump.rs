@@ -27,6 +27,9 @@ struct Names {
     sums: HashSet<String>,
     /// Constructors of types with type parameters (SH4c).
     generic: HashSet<String>,
+    /// Functions whose calls SH4c's first step checks: declared once,
+    /// without type parameters, `fails` or function types.
+    plain: HashSet<String>,
 }
 
 /// Why function `f` is outside SH4b so far, as sorted reasons; empty
@@ -269,8 +272,6 @@ impl Walk<'_> {
                         }
                         return;
                     }
-                } else if args.iter().any(|a| a.label.is_some() || a.spread) {
-                    "named"
                 } else if self.bound.contains(name.as_str()) {
                     "call-local"
                 } else if name == "panic" && args.iter().any(|a| matches!(&a.value.kind, ExprKind::Str(ps) if ps.iter().any(|p| matches!(p, StrPart::Hole(..))))) {
@@ -280,7 +281,7 @@ impl Walk<'_> {
                         self.expr(&a.value, why);
                     }
                     return;
-                } else if self.names.fns.contains(name) {
+                } else if self.names.fns.contains(name) && !self.names.plain.contains(name) {
                     "call"
                 } else {
                     for a in args {
@@ -400,5 +401,10 @@ fn names(prog: &Program) -> Names {
         }
         add(&t.name);
     }
-    Names { fns: prog.fns.iter().map(|f| f.name.clone()).collect(), ctors, sums, generic }
+    let declared = |n: &str| prog.fns.iter().filter(|f| f.name == n).count();
+    let plain = prog.fns.iter()
+        .filter(|f| f.generics.is_empty() && f.fails.is_none() && declared(&f.name) == 1 && matches!(f.body, FnBody::Block(_) | FnBody::Expr(_)))
+        .filter(|f| !f.params.iter().map(|p| &p.ty).chain(f.ret.as_ref()).any(mentions_fn))
+        .map(|f| f.name.clone()).collect();
+    Names { fns: prog.fns.iter().map(|f| f.name.clone()).collect(), ctors, sums, generic, plain }
 }

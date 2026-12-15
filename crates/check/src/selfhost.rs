@@ -247,6 +247,7 @@ fn expr(e: &HExpr) -> String {
         HExprKind::Pop(p) => format!("pop {}", place_text(p)),
         HExprKind::Truncate(p, x) => format!("truncate {} {}", place_text(p), expr(x)),
         HExprKind::Remove(p, x) => format!("remove {} {}", place_text(p), expr(x)),
+        HExprKind::Inline { binds, body } => format!("inline {} {}", binds.iter().map(|(l, v)| format!("{l}={}", expr(v))).collect::<Vec<_>>().join(" "), expr(body)),
         // Later sub-slices' forms: a function using them is skipped.
         other => format!("later {}", format!("{other:?}").split(['(', ' ', '{']).next().unwrap_or("")),
     };
