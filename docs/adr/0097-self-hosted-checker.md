@@ -304,10 +304,55 @@ constructs; a `for` with a tuple pattern still is.
   `parse::<usize>()`. All were reverted.
 - Time, the 559 files in one process: Rust 102 ms, Fastc 57 ms.
 
-**Found along the way:** `(x, y) = f()` can't assign to names already
-declared `mut`. The port binds new names and copies them; this is a
-language gap, proposed to be closed by
-[ADR 0102](0102-tuple-assignment.md).
+**Found along the way:** `(x, y) = f()` couldn't assign to names
+already declared `mut`, so the port bound new names and copied them.
+[ADR 0102](0102-tuple-assignment.md) closed the gap, and `bodies.fc`
+now writes `(x, y) = operands(…)`.
+
+**Third step.** Building records and variants (record.rs's
+`construct`, `bare_ctor` and `with_fields`): positional construction
+with trailing defaults, named fields, shorthand (`Point(x:, y:)`), a
+spread of the same type (`Point(...p, y: 1)`) or of another record
+type (ADR 0060: its fields by name, made once in a hidden `_spread`
+local), defaults from the hidden functions of `defaults.rs`, a variant
+with no fields named bare (`Dot`), and `value with (field: v)`, each
+with its refusals: mixing positional and named fields, the wrong
+count, a missing, unknown or repeated field, `...` not first, `...` of
+a variant or of another type, a field of the spread's type that
+doesn't fit, `Dot(…)`, `Circle` without its fields, and `with` on
+anything but a record. The skip rule no longer skips these; it still
+skips a generic type's constructors (`generic`, SH4c's, as the
+binding of type arguments is), `Type.Variant` and `m.Circle(…)`
+(`qualified`, with modules), and a name the function binds or a sum
+type's own name (`ctor`). `fits` in the port is `generic::unify` for a
+pattern without type parameters (the same type, or a plain value where
+an optional is taken).
+
+- The corpus gained `records.fc`.
+
+**Evidence (2026-12-15, the same container; informal):**
+
+- Parity: 596 files (279 skipped), 292 functions checked and 595
+  skipped, 381 diagnostics, identical on the first run (from 277
+  functions checked).
+- Twelve changes, each made alone, all failed the comparison: defaults
+  left out of named construction; `...` allowed second; an `int`
+  field not fitting an `int?` one through a spread; the plural of
+  "missing fields" swapped; a repeated field allowed in `with`; a bare
+  variant given tag 0; a field taken from another type's spread not
+  marked given; positional construction ignoring defaults (written
+  first so that it didn't compile, which proves nothing, and then
+  rewritten); a positional field checked without its expected type;
+  and the hidden `_spread` local left in scope, which survived until
+  the corpus named `_spread` afterwards. All were reverted.
+- Time, the 596 files in one process: Rust 98 ms, Fastc 56 ms. **These
+  two numbers measure different work**, here and in the earlier
+  steps: the Rust dump runs the checker's rounds over every function of
+  each file, the 595 skipped ones included, and prints only those the
+  port checks, while the port checks only those 292. They show the
+  harness's cost, not that the port checks faster than Rust; a fair
+  comparison needs both sides to check the same functions, which they
+  will once SH4 covers every construct.
 
 ## Consequences
 

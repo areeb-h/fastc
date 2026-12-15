@@ -14,8 +14,8 @@
 import syntax.lexer.{Diag}
 import syntax.parser.{Parser, Node, N}
 import syntax.diag.{near_match}
-import check.types.{Types, TK, kind, kid, kids, name, array_of, tuple_of, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
-import check.decls.{C, Collected, FnDef, err, reported, resolve_type}
+import check.types.{Types, TK, kind, kid, kids, name, user_of, array_of, tuple_of, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
+import check.decls.{C, Collected, FnDef, Member, err, reported, resolve_type}
 
 # What an `HN` is. Expressions first (hir.rs's `HExprKind`), then the
 # pieces of an interpolation, statements (`HStmtKind`) and blocks.
@@ -62,6 +62,11 @@ export type HK = XInt
     | SPlaceCompound
     | SForArray
     | SIfLet
+    | XRecord
+    | XVariant
+    | XFieldVal
+    | XCall
+    | XInline
     | XBlock
 
 # One node. `a`, `b` and `c` by kind: an int's value; a float's or a
@@ -71,7 +76,11 @@ export type HK = XInt
 # alignment byte, width (-1 for none) and precision + 1 (0 for none),
 # with `ty` 1 when it has a format spec; a `let`'s or loop's local (-1
 # for `_`) and a loop's inclusiveness; a block's last line; a field's
-# number; whether an index counts from the end. A place (`XPlace`) is its
+# number; whether an index counts from the end; a record's 1 when its
+# first kid is the value it copies (`with`); a variant's tag; a field
+# value's (`XFieldVal`, kid the value) field number; a call's function
+# (a field's default). `XInline` is a value made once before a record
+# that reads it (record.rs's spread of another type). A place (`XPlace`) is its
 # local and its steps, each a field's number or an index or key below it;
 # `SPlaceSet` and `SPlaceCompound` hold a place and the value. `line` is a
 # statement's line. Expressions have a type in `ty`.
@@ -973,6 +982,7 @@ fn expr(b: mut B, t: mut Types, id: int, expected: int) -> int {
         Tuple => tuple(b, t, id, expected)
         NoneLit => none_expr(b, t, id, expected)
         Index => index(b, t, id)
+        With => with_fields(b, t, id, expected)
         Field => {
             base = expr(b, t, child(b, id, 0), -1)
             (bt, fname) = (ty_of(b, base), text(b, n.a, n.b))
@@ -1345,13 +1355,16 @@ fn printable(b: mut B, t: Types, v: int, start: int, end: int) {
     }
 }
 
-fn name_expr(b: mut B, t: Types, id: int) -> int {
+fn name_expr(b: mut B, t: mut Types, id: int) -> int {
     n = node(b, id)
     nm = text(b, n.a, n.b)
     local = lookup(b, nm)
     if local >= 0 {
         b.locals[local].used = true
         return leaf(b, XLocal, b.locals[local].ty, local)
+    }
+    if b.c.ctor_type.contains(nm) {
+        return bare_ctor(b, t, nm, n.start, n.end)
     }
     help = unknown_name_help(b, nm)
     report(b, n.start, n.end, "`{nm}` is not defined", help)
@@ -1525,6 +1538,9 @@ fn compare(b: mut B, t: mut Types, id: int, cmp: int) -> int {
 fn call(b: mut B, t: mut Types, id: int, expected: int) -> int {
     n = node(b, id)
     nm = text(b, n.a, n.b)
+    if b.c.ctor_type.contains(nm) {
+        return construct(b, t, id, nm)
+    }
     mut args: [int] = []
     for i in 0..n.count {
         args.push(child(b, child(b, id, i), 0))
@@ -1581,6 +1597,332 @@ fn unknown_fn_help(b: B, nm: str) -> str {
         none => ""
         m => "did you mean `{m}`?"
     }
+}
+
+# ---------------------------------------------------------- construction
+# record.rs, for types without type parameters: those of generic types
+# are SH4c's, and a single file has no sealed or opaque types.
+
+# The type a constructor names and its variant's number.
+fn ctor_of(b: B, nm: str) -> (int, int) {
+    id = b.c.ctor_type[nm]
+    vs = b.col.types[id].variants
+    mut tag = 0
+    for i in 0..vs.count() {
+        if vs[i].name == nm {
+            tag = i
+        }
+    }
+    (id, tag)
+}
+
+fn own_ty(b: B, t: mut Types, id: int) -> int = user_of(t, id, b.c.type_sum[id], [])
+
+# The hidden function giving field `fi`'s default, or -1 (args.rs's
+# `field_defaults`, named as defaults.rs names it).
+fn field_default(b: B, owner: str, fi: int) -> int = b.c.fn_index.get("__default_{owner}__{fi}") catch -1
+
+# A record type's fields, with its type arguments (decls.rs's `fields_at`).
+fn fields_at(b: B, t: mut Types, ty: int) -> [Member] {
+    targs = kids(t, ty)
+    mut out: [Member] = []
+    for f in b.col.types[t.nodes[ty].a].variants[0].fields {
+        out.push(Member(name: f.name, ty: subst(t, f.ty, targs)))
+    }
+    out
+}
+
+# A call argument's value.
+fn arg_value(b: B, a: Node) -> int = b.p.kids[a.first]
+
+fn field_val(b: mut B, fi: int, v: int) -> int = mk(b, XFieldVal, 0, fi, 0, 0, 0, [v])
+
+fn field_list(fields: [Member]) -> str = fields.map(f => "`{f.name}`").join(", ")
+
+# generic.rs's `unify` for a pattern without type parameters: the same
+# type, a plain value where an optional is taken, or an error.
+fn fits(t: Types, pattern: int, ty: int) -> bool {
+    if has_error(t, ty) {
+        return true
+    }
+    pk = kind(t, pattern)
+    tk = kind(t, ty)
+    if pk == KOpt {
+        return fits(t, kid(t, pattern, 0), if tk == KOpt then kid(t, ty, 0) else ty)
+    }
+    if pk != tk {
+        return false
+    }
+    if pk == KArray or pk == KMap or pk == KTuple or ((pk == KRecord or pk == KSum) and t.nodes[pattern].a == t.nodes[ty].a and t.nodes[pattern].count > 0) {
+        ps = kids(t, pattern)
+        ts = kids(t, ty)
+        if ps.count() != ts.count() {
+            return false
+        }
+        for i in 0..ps.count() {
+            if not fits(t, ps[i], ts[i]) {
+                return false
+            }
+        }
+        return true
+    }
+    pattern == ty
+}
+
+# A constructor named without parentheses (record.rs's `bare_ctor`).
+fn bare_ctor(b: mut B, t: mut Types, nm: str, start: int, end: int) -> int {
+    (id, tag) = ctor_of(b, nm)
+    fields = b.col.types[id].variants[tag].fields
+    if b.c.type_sum[id] and fields.count() == 0 {
+        return mk(b, XVariant, own_ty(b, t, id), tag, 0, 0, 0, [])
+    }
+    example = fields.map(f => "{f.name}: …").join(", ")
+    report(b, start, end, "`{nm}` needs its fields", "write `{nm}({example})`")
+    broken(b)
+}
+
+# `Point(x: 1.0, y: 2.0)`, `Point(1.0, 2.0)`, `Point(...p, y: 5.0)` or a
+# variant (record.rs's `construct`).
+fn construct(b: mut B, t: mut Types, id: int, nm: str) -> int {
+    n = node(b, id)
+    (tid, tag) = ctor_of(b, nm)
+    sum = b.c.type_sum[tid]
+    fields = b.col.types[tid].variants[tag].fields
+    mut args: [Node] = []
+    for i in 0..n.count {
+        args.push(node(b, child(b, id, i)))
+    }
+    if sum and fields.count() == 0 {
+        for a in args {
+            expr(b, t, arg_value(b, a), -1)
+        }
+        report(b, n.start, n.end, "`{nm}` has no fields", "write `{nm}` without parentheses")
+        return broken(b)
+    }
+    if args.any(a => a.a < 0 and a.value == 0) {
+        if args.any(a => a.a >= 0 or a.value != 0) {
+            report(b, n.start, n.end, "cannot mix positional fields with named fields or spread", "use all positional fields or all named fields")
+            return broken(b)
+        }
+        mut defaulted = true
+        for fi in args.count()..fields.count() {
+            if field_default(b, nm, fi) < 0 {
+                defaulted = false
+            }
+        }
+        if args.count() > fields.count() or not defaulted {
+            report(b, n.start, n.end, "{nm} expects {fields.count()} fields, found {args.count()}", "supply every field in declaration order")
+            return broken(b)
+        }
+        mut out: [int] = []
+        for i in 0..args.count() {
+            vn = node(b, arg_value(b, args[i]))
+            v = expr(b, t, arg_value(b, args[i]), fields[i].ty)
+            out.push(field_val(b, i, fit(b, t, v, fields[i].ty, vn.start, vn.end, "field `{fields[i].name}` of {nm}")))
+        }
+        for fi in args.count()..fields.count() {
+            out.push(field_val(b, fi, leaf(b, XCall, fields[fi].ty, field_default(b, nm, fi))))
+        }
+        return mk(b, if sum then XVariant else XRecord, own_ty(b, t, tid), if sum then tag else 0, 0, 0, 0, out)
+    }
+    mut spread = -1
+    mut source = -1
+    mut from: [Member] = []
+    mut given = fields.map(_ => false)
+    mut out: [int] = []
+    mut ok = true
+    for k in 0..args.count() {
+        a = args[k]
+        vn = node(b, arg_value(b, a))
+        if a.value != 0 {
+            if sum {
+                expr(b, t, arg_value(b, a), -1)
+                tname = b.col.types[tid].name
+                report(b, vn.start, vn.end, "`...` copies the fields of a record", "`{nm}` is a variant of {tname}: list its fields")
+                ok = false
+                continue
+            }
+            pattern = own_ty(b, t, tid)
+            v = expr(b, t, arg_value(b, a), pattern)
+            if k != 0 {
+                report(b, vn.start, vn.end, "`...` must come first", "write `{nm}(...value, field: …)`")
+                ok = false
+            }
+            vt = ty_of(b, v)
+            if kind(t, vt) == KRecord and t.nodes[vt].a != tid {
+                from = fields_at(b, t, vt)
+                source = v
+                continue
+            }
+            if not fits(t, pattern, vt) {
+                expect_ty(b, t, vt, pattern, vn.start, vn.end, "`...` copies the fields of a record, and this is {name(t, vt)}")
+            }
+            spread = v
+            continue
+        }
+        label = text(b, a.a, a.b)
+        mut fi = -1
+        for i in 0..fields.count() {
+            if fi < 0 and fields[i].name == label {
+                fi = i
+            }
+        }
+        if fi < 0 {
+            expr(b, t, arg_value(b, a), -1)
+            help = match near_match(label, fields.map(f => f.name)) {
+                none => "{nm} has {field_list(fields)}"
+                m => "did you mean `{m}`?"
+            }
+            report(b, a.a, a.b, "{nm} has no field `{label}`", help)
+            ok = false
+            continue
+        }
+        v = expr(b, t, arg_value(b, a), fields[fi].ty)
+        fitted = fit(b, t, v, fields[fi].ty, vn.start, vn.end, "field `{label}` of {nm}")
+        if given[fi] {
+            report(b, a.a, a.b, "field `{label}` is given twice", "remove one of them")
+            ok = false
+        }
+        given[fi] = true
+        out.push(field_val(b, fi, fitted))
+    }
+    mut taken: [(int, int, int)] = []
+    if source >= 0 {
+        sn = node(b, arg_value(b, args[0]))
+        shown = if sn.kind == Name then text(b, sn.a, sn.b) else "value"
+        st = ty_of(b, source)
+        for fi in 0..fields.count() {
+            if given[fi] {
+                continue
+            }
+            fname = fields[fi].name
+            mut j = -1
+            for x in 0..from.count() {
+                if j < 0 and from[x].name == fname {
+                    j = x
+                }
+            }
+            if j >= 0 and fits(t, fields[fi].ty, from[j].ty) {
+                taken.push((fi, j, from[j].ty))
+            } else if j >= 0 {
+                report(b, sn.start, sn.end, "`{fname}` of {name(t, st)} is {name(t, from[j].ty)}, but {nm}'s is {name(t, fields[fi].ty)}", "convert it: `{nm}(...{shown}, {fname}: …)`")
+                ok = false
+            } else if field_default(b, nm, fi) < 0 {
+                report(b, sn.start, sn.end, "{name(t, st)} has no field `{fname}` for {nm}", "give it: `{nm}(...{shown}, {fname}: …)`")
+                ok = false
+            }
+            given[fi] = taken.count() > 0 and taken[taken.count() - 1].0 == fi
+        }
+    }
+    mut missing: [str] = []
+    for fi in 0..fields.count() {
+        if not given[fi] and spread < 0 and field_default(b, nm, fi) < 0 {
+            missing.push(fields[fi].name)
+        }
+    }
+    if missing.count() > 0 and ok {
+        s = if missing.count() == 1 then "" else "s"
+        list = missing.map(m => "`{m}`").join(", ")
+        add = missing.map(m => "{m}: …").join(", ")
+        report(b, n.start, n.end, "{nm} is missing field{s} {list}", "add `{add}`")
+        ok = false
+    }
+    if not ok {
+        return broken(b)
+    }
+    ty = own_ty(b, t, tid)
+    if spread < 0 {
+        for fi in 0..fields.count() {
+            if not given[fi] {
+                out.push(field_val(b, fi, leaf(b, XCall, fields[fi].ty, field_default(b, nm, fi))))
+            }
+        }
+    }
+    if source >= 0 {
+        # The value is made once, before the fields written out.
+        sn = node(b, arg_value(b, args[0]))
+        local = declare(b, "_spread", sn.start, sn.end, ty_of(b, source), 1, false)
+        b.locals[local].used = true
+        last = b.scopes.count() - 1
+        b.scopes[last] = b.scopes[last].filter(l => l != local)
+        for (fi, j, fty) in taken {
+            from_local = leaf(b, XLocal, ty_of(b, source), local)
+            out.push(field_val(b, fi, mk(b, XField, fty, j, 0, 0, 0, [from_local])))
+        }
+        record = mk(b, XRecord, ty, 0, 0, 0, 0, out)
+        return mk(b, XInline, ty, local, 0, 0, 0, [source, record])
+    }
+    if sum {
+        return mk(b, XVariant, ty, tag, 0, 0, 0, out)
+    }
+    if spread >= 0 {
+        mut kids_of: [int] = [spread]
+        kids_of.append(out)
+        return mk(b, XRecord, ty, 1, 0, 0, 0, kids_of)
+    }
+    mk(b, XRecord, ty, 0, 0, 0, 0, out)
+}
+
+# `value with (field: v, …)` (record.rs's `with_fields`).
+fn with_fields(b: mut B, t: mut Types, id: int, expected: int) -> int {
+    n = node(b, id)
+    bn = node(b, child(b, id, 0))
+    base = expr(b, t, child(b, id, 0), expected)
+    bt = ty_of(b, base)
+    mut args: [Node] = []
+    for i in 1..n.count {
+        args.push(node(b, child(b, id, i)))
+    }
+    if kind(t, bt) != KRecord {
+        if not has_error(t, bt) {
+            help = if kind(t, bt) == KSum then "build the variant you want, inside the `match` arm that found it" else ""
+            report(b, bn.start, bn.end, "`with` changes a record's fields, but this is {name(t, bt)}", help)
+        }
+        for a in args {
+            expr(b, t, b.p.kids[a.first], -1)
+        }
+        return broken(b)
+    }
+    tid = t.nodes[bt].a
+    var = b.col.types[tid].variants[0]
+    fields = fields_at(b, t, bt)
+    mut out: [int] = []
+    mut done: [int] = []
+    mut ok = true
+    for a in args {
+        label = text(b, a.a, a.b)
+        v_id = b.p.kids[a.first]
+        vn = node(b, v_id)
+        mut fi = -1
+        for i in 0..fields.count() {
+            if fi < 0 and fields[i].name == label {
+                fi = i
+            }
+        }
+        if fi < 0 {
+            expr(b, t, v_id, -1)
+            help = match near_match(label, fields.map(f => f.name)) {
+                none => "{var.name} has {field_list(b.col.types[tid].variants[0].fields)}"
+                m => "did you mean `{m}`?"
+            }
+            report(b, a.a, a.b, "{var.name} has no field `{label}`", help)
+            ok = false
+            continue
+        }
+        if fi in done {
+            report(b, a.a, a.b, "field `{label}` is given twice", "remove one of them")
+            ok = false
+        }
+        v = expr(b, t, v_id, fields[fi].ty)
+        out.push(field_val(b, fi, fit(b, t, v, fields[fi].ty, vn.start, vn.end, "field `{label}` of {var.name}")))
+        done.push(fi)
+    }
+    if not ok {
+        return broken(b)
+    }
+    mut kids_of: [int] = [base]
+    kids_of.append(out)
+    mk(b, XRecord, bt, 1, 0, 0, 0, kids_of)
 }
 
 # ------------------------------------------------------------- functions

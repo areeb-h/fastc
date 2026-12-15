@@ -23,6 +23,10 @@ use fastc_syntax::SourceFile;
 struct Names {
     fns: HashSet<String>,
     ctors: HashSet<String>,
+    /// Sum types' own names, which build nothing.
+    sums: HashSet<String>,
+    /// Constructors of types with type parameters (SH4c).
+    generic: HashSet<String>,
 }
 
 /// Why function `f` is outside SH4b so far, as sorted reasons; empty
@@ -175,6 +179,19 @@ impl Walk<'_> {
         }
     }
 
+    /// Why a constructor's name is skipped, if it is: a name the
+    /// function binds may be a local, a sum type's own name builds
+    /// nothing, and a generic type's constructors are SH4c's.
+    fn ctor_reason(&self, name: &str) -> Option<&'static str> {
+        if self.bound.contains(name) || self.names.sums.contains(name) {
+            Some("ctor")
+        } else if self.names.generic.contains(name) {
+            Some("generic")
+        } else {
+            None
+        }
+    }
+
     fn expr(&self, e: &Expr, why: &mut BTreeSet<&'static str>) {
         let later = match &e.kind {
             ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Byte(_) | ExprKind::Bool(_) | ExprKind::Error => return,
@@ -187,7 +204,10 @@ impl Walk<'_> {
                 return;
             }
             ExprKind::Name(n) if self.names.fns.contains(n) => "fn-value",
-            ExprKind::Name(n) if self.names.ctors.contains(n) => "ctor",
+            ExprKind::Name(n) if self.names.ctors.contains(n) => match self.ctor_reason(n) {
+                Some(why) => why,
+                None => return,
+            },
             ExprKind::Name(_) => return,
             // Only `assert … fails` makes one (ADR 0093 T2), inside a
             // `panic` report with holes, which is not walked.
@@ -205,6 +225,17 @@ impl Walk<'_> {
             ExprKind::Call { name, targs, args, .. } => {
                 if !targs.is_empty() {
                     "targs"
+                } else if name.contains('.') {
+                    "qualified"
+                } else if self.names.ctors.contains(name) {
+                    if let Some(why) = self.ctor_reason(name) {
+                        why
+                    } else {
+                        for a in args {
+                            self.expr(&a.value, why);
+                        }
+                        return;
+                    }
                 } else if args.iter().any(|a| a.label.is_some() || a.spread) {
                     "named"
                 } else if self.bound.contains(name.as_str()) {
@@ -216,8 +247,6 @@ impl Walk<'_> {
                         self.expr(&a.value, why);
                     }
                     return;
-                } else if self.names.ctors.contains(name) || name.contains('.') {
-                    "ctor"
                 } else if self.names.fns.contains(name) {
                     "call"
                 } else {
@@ -237,14 +266,23 @@ impl Walk<'_> {
                 self.expr(a, why);
                 return self.expr(b, why);
             }
-            ExprKind::Field { base, .. } => return self.expr(base, why),
+            ExprKind::Field { base, .. } => match &base.kind {
+                ExprKind::Name(n) if self.names.ctors.contains(n) && !self.bound.contains(n.as_str()) => "qualified",
+                _ => return self.expr(base, why),
+            },
             ExprKind::None => return,
             ExprKind::Map(_) => "map",
             ExprKind::Lambda { .. } => "lambda",
             ExprKind::Range { .. } => "range",
             ExprKind::Method { .. } => "method",
             ExprKind::Slice { .. } => "slice",
-            ExprKind::With { .. } => "with",
+            ExprKind::With { base, fields } => {
+                self.expr(base, why);
+                for (_, _, v) in fields {
+                    self.expr(v, why);
+                }
+                return;
+            }
             ExprKind::Match { .. } => "match",
             ExprKind::Try(_) => "try",
             ExprKind::Catch { .. } => "catch",
@@ -280,13 +318,22 @@ fn main() {
 /// variants', and the prelude's `InvalidUtf8`.
 fn names(prog: &Program) -> Names {
     let mut ctors: HashSet<String> = HashSet::from(["InvalidUtf8".to_string()]);
+    let mut sums = HashSet::new();
+    let mut generic = HashSet::new();
     for t in &prog.types {
-        ctors.insert(t.name.clone());
+        let mut add = |n: &str| {
+            ctors.insert(n.to_string());
+            if !t.generics.is_empty() {
+                generic.insert(n.to_string());
+            }
+        };
         if let TypeBody::Sum(vs) = &t.body {
+            sums.insert(t.name.clone());
             for v in vs {
-                ctors.insert(v.name.clone());
+                add(&v.name);
             }
         }
+        add(&t.name);
     }
-    Names { fns: prog.fns.iter().map(|f| f.name.clone()).collect(), ctors }
+    Names { fns: prog.fns.iter().map(|f| f.name.clone()).collect(), ctors, sums, generic }
 }

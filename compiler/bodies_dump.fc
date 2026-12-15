@@ -75,6 +75,26 @@ fn expr(h: Bodies, t: Types, id: int) -> str {
         XField => "field {expr(h, t, kid(h, n, 0))} {n.a}"
         XIndex => "index {expr(h, t, kid(h, n, 0))} {if n.a == 1 then "-" else ""}{expr(h, t, kid(h, n, 1))}"
         XKey => "key {list(h, t, n)}"
+        XRecord => {
+            mut parts: [str] = []
+            for i in n.a..n.count {
+                fv = h.nodes[kid(h, n, i)]
+                parts.push("{fv.a}={expr(h, t, kid(h, fv, 0))}")
+            }
+            spread = if n.a == 1 then "...{expr(h, t, kid(h, n, 0))} " else ""
+            "record {spread}{parts.join(" ")}"
+        }
+        XVariant => {
+            mut parts: [str] = []
+            for i in 0..n.count {
+                fv = h.nodes[kid(h, n, i)]
+                parts.push("{fv.a}={expr(h, t, kid(h, fv, 0))}")
+            }
+            "variant {n.a} {parts.join(" ")}"
+        }
+        XCall => "call {n.a} {list(h, t, n)}"
+        # Later sub-slices' forms, as selfhost.rs prints them.
+        XInline => "later Inline"
         _ => "?"
     }
     "({inner} : {dump(t, n.ty)})"

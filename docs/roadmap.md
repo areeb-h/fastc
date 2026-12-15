@@ -258,9 +258,10 @@ parses module paths, orders import graphs and resolves module-level names as
 Rust does, and its loader reads a project's module graph as Rust does (gate
 stages); SH4, the type checker, is designed in
 [ADR 0097](adr/0097-self-hosted-checker.md), SH4a collects declarations
-as Rust does, and SH4b's first two steps check the core of function bodies
+as Rust does, and SH4b's first three steps check the core of function bodies
 (statements, operators, literals, `print` and `panic`; then arrays,
-tuples, indexing, fields, places, `for` over arrays and `if let`) as Rust does (gate
+tuples, indexing, fields, places, `for` over arrays and `if let`; then
+building records and variants and `with`) as Rust does (gate
 stages); it led to `a.min(b)` and `a.max(b)`
 ([ADR 0092](adr/0092-min-max.md), experimental) and to assigning
 tuples to existing variables and places, `(a, b) = (b, a + b)`

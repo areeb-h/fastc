@@ -1,0 +1,67 @@
+# Building records and variants: positional, named, shorthand, spread,
+# defaults, a spread of another record type, bare variants and `with`.
+type Point(x: int, y: int)
+
+type Named(x: int, y: int, label: str = "p", seen: bool = false)
+
+type Wide(x: int, y: int, z: int?)
+
+type Shape = Circle(r: float) | Rect(w: float, h: float) | Dot
+
+type Pair(a: Point, b: Point)
+
+type Texty(x: str, y: int)
+
+type Maybe(x: int?, y: int)
+
+fn build(p: Point, n: Named) {
+    a = Point(1, 2)
+    b = Point(x: 3, y: 4)
+    x = 5
+    y = 6
+    c = Point(x:, y:)
+    d = Point(...p, y: 7)
+    e = Named(1, 2)
+    f = Named(x: 1, y: 2, seen: true)
+    g = Named(...p)
+    print(_spread)
+    h = Named(...p, label: "q")
+    w = Maybe(...p)
+    i = Circle(r: 1.0)
+    j = Rect(1.0, 2.0)
+    k = Dot
+    l = Pair(a: Point(1, 2), b: p with (x: 0))
+    m = n with (label: "z", seen: true)
+    o: Shape = Circle(2.0)
+    print(a, b, c, d, e, f, g, h, w, i, j, k, l, m, o)
+}
+
+fn refused(p: Point, s: Shape, n: Named) {
+    print(Point(1))
+    print(Point(1, 2, 3))
+    print(Point(1, y: 2))
+    print(Point(x: 1))
+    print(Point(x: 1, z: 2))
+    print(Point(x: 1, y: 2, x: 3))
+    print(Point(x: "one", y: 2))
+    print(Point(y: 1, ...p))
+    print(Point(...s))
+    print(Point(...3))
+    print(Circle(...p))
+    print(Dot(1))
+    print(Circle)
+    print(Point)
+    print(Named(1))
+    print(Wide(...n))
+    print(Point(...n, x: 1))
+    print(Pair(...p, b: p))
+    print(p with (z: 1))
+    print(p with (x: 1, x: 2))
+    print(p with (x: "s"))
+    print(s with (r: 1.0))
+    print(3 with (x: 1))
+    print(Point(xx: 1, y: 2))
+    print(Rect(w: 1.0))
+    print(Texty(...p))
+    print(Wide(...p))
+}

@@ -58,28 +58,39 @@ export fn file_skip(parsed: Parsed) -> str {
 }
 
 # The names a body's constructs are judged by: the file's functions, and
-# its constructors (types, variants, and the prelude's `InvalidUtf8`).
-# `fns` are all of Rust's `Program.fns`, the hidden defaults included.
-export type Names(fns: [str], ctors: [str])
+# its constructors (types, variants, and the prelude's `InvalidUtf8`),
+# sum types' own names, which build nothing, and the constructors of
+# types with type parameters (SH4c's). `fns` are all of Rust's
+# `Program.fns`, the hidden defaults included.
+export type Names(fns: [str], ctors: [str], sums: [str], generic: [str])
 
 export fn names_of(src: str, parsed: Parsed, fns: [str]) -> Names {
     p = parsed.p
     top = p.nodes[parsed.root]
     mut ctors = ["InvalidUtf8"]
+    mut sums: [str] = []
+    mut generic: [str] = []
     for i in 0..top.count {
         d = kid(p, top, i)
         if d.kind == TypeDecl {
-            ctors.push(src[d.a..d.b])
+            nm = src[d.a..d.b]
+            params = kid(p, d, 0)
+            mut own = [nm]
             body = kid(p, d, 2)
             if body.kind == Sum {
+                sums.push(nm)
                 for k in 0..body.count {
                     v = kid(p, body, k)
-                    ctors.push(src[v.start..v.end])
+                    own.push(src[v.start..v.end])
                 }
+            }
+            ctors.append(own)
+            if params.kind == TParams and params.count > 0 {
+                generic.append(own)
             }
         }
     }
-    Names(fns: fns, ctors: ctors)
+    Names(fns: fns, ctors: ctors, sums: sums, generic: generic)
 }
 
 # The walk's state: the reasons found, sorted and once each.
@@ -273,7 +284,10 @@ fn expr(w: mut W, id: int) {
             if w.names.fns.contains(nm) {
                 add(w, "fn-value")
             } else if w.names.ctors.contains(nm) {
-                add(w, "ctor")
+                why = ctor_reason(w, nm)
+                if why != "" {
+                    add(w, why)
+                }
             }
         }
         Unary => expr(w, kid_id(p, n, 0))
@@ -290,16 +304,12 @@ fn expr(w: mut W, id: int) {
         # `m.Circle(…)`: Rust's call named `m.Circle`.
         CallQualified => {
             mut targs = false
-            mut named = false
             for i in 1..n.count {
-                a = kid(p, n, i)
-                if a.kind != Arg {
+                if kid(p, n, i).kind != Arg {
                     targs = true
-                } else if a.a >= 0 or a.value != 0 {
-                    named = true
                 }
             }
-            add(w, if targs then "targs" else if named then "named" else "ctor")
+            add(w, if targs then "targs" else "qualified")
         }
         Array | Tuple => {
             for i in 0..n.count {
@@ -310,14 +320,26 @@ fn expr(w: mut W, id: int) {
             expr(w, kid_id(p, n, 0))
             expr(w, kid_id(p, n, 1))
         }
-        Field => expr(w, kid_id(p, n, 0))
+        Field => {
+            base = kid(p, n, 0)
+            if base.kind == Name and w.names.ctors.contains(w.src[base.a..base.b]) and not w.bound.contains(w.src[base.a..base.b]) {
+                add(w, "qualified")
+            } else {
+                expr(w, kid_id(p, n, 0))
+            }
+        }
         NoneLit => {}
         Map => add(w, "map")
         Lambda => add(w, "lambda")
         Range => add(w, "range")
         Method => add(w, "method")
         Slice => add(w, "slice")
-        With => add(w, "with")
+        With => {
+            expr(w, kid_id(p, n, 0))
+            for i in 1..n.count {
+                expr(w, p.kids[kid(p, n, i).first])
+            }
+        }
         Match => add(w, "match")
         Try => add(w, "try")
         Catch => add(w, "catch")
@@ -327,11 +349,30 @@ fn expr(w: mut W, id: int) {
     }
 }
 
+# Why a constructor's name is skipped, if it is: a name the function
+# binds may be a local, a sum type's own name builds nothing, and a
+# generic type's constructors are SH4c's.
+fn ctor_reason(w: W, nm: str) -> str {
+    if w.bound.contains(nm) or w.names.sums.contains(nm) {
+        return "ctor"
+    }
+    if w.names.generic.contains(nm) then "generic" else ""
+}
+
+# The reason a call is skipped, "" when it is checked, and "args" when
+# only its arguments are walked.
 fn call_reason(w: W, nm: str, args: [Node], targs: bool) -> str {
     p = w.p
     builtin = nm == "print" or nm == "eprint" or nm == "panic"
     if targs {
         return "targs"
+    }
+    if nm.contains(".") {
+        return "qualified"
+    }
+    if w.names.ctors.contains(nm) {
+        why = ctor_reason(w, nm)
+        return if why == "" then "args" else why
     }
     if args.any(a => a.a >= 0 or a.value != 0) {
         return "named"
@@ -341,9 +382,6 @@ fn call_reason(w: W, nm: str, args: [Node], targs: bool) -> str {
     }
     if nm == "panic" and args.any(a => has_holes(p, kid(p, a, 0))) {
         return "panic-holes"
-    }
-    if not builtin and (w.names.ctors.contains(nm) or nm.contains(".")) {
-        return "ctor"
     }
     if not builtin and w.names.fns.contains(nm) {
         return "call"
@@ -365,7 +403,7 @@ fn call(w: mut W, n: Node) {
         }
     }
     why = call_reason(w, nm, args, targs)
-    if why != "" {
+    if why != "" and why != "args" {
         add(w, why)
         return
     }
