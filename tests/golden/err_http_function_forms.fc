@@ -11,7 +11,10 @@ fn app() -> [Route[Db, Missing]] = [get("/a", scoped), get("/b", page)]
 
 fn open() -> [Route[Db, Missing]] = cors(app(), ["*"], true)
 
-fn local_dev() -> [Route[Db, Missing]] = cors(app(), ["http://localhost:5173", "https://app.example/"])
+fn local_dev() -> [Route[Db, Missing]] = cors(app(), [
+    "http://localhost:5173",
+    "https://app.example/"
+])
 
 fn listed() -> [Route[Db, Missing]] = cors(app(), ["https://app.example"], credentials: true)
 
