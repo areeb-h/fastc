@@ -399,5 +399,23 @@ The decode run's peak RSS is now 3.7 MiB above Rust's 28.2 MiB, from
 in ADR 0080's "L1 as built". The JSON output is byte-identical (md5
 `4cbb07c7…`).
 
-L2 (a 40-byte array header) and L3 (decoded arrays allocated once at
-their final size) are next.
+## Arrays with a 40-byte header (ADR 0080, L2)
+
+Every array's header went from 56 to 40 bytes: `room` and `owner` now
+live only in slices and in arrays whose inline elements outgrew their
+room. Two low bits of the type pointer record which kind an array is.
+Against 0ed2c88, same machine:
+
+- decode allocates 13.54 MB instead of 14.53 MB (16 bytes less per
+  array), with the same 272,867 allocations;
+- peak live bytes: decode run 26.79 to 25.51 MB, encode run 16.90 to
+  16.26 MB;
+- peak RSS: gen 13.6 to 13.0 MiB, encode 20.3 to 19.6, decode 31.8-31.9
+  to 30.5-30.6 (Rust: 28.2);
+- decode instructions 34.75M to 34.07M; encode unchanged.
+
+Wall time and HTTP throughput showed no difference beyond noise, which
+was larger on this run's machine than for L1. Details are in ADR 0080's
+"L2 as built". The JSON output is byte-identical (md5 `4cbb07c7…`).
+
+L3 (decoded arrays allocated once at their final size) is next.

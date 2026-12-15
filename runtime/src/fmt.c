@@ -247,11 +247,11 @@ static void fmt_plain(FcBuf *b, const FcType *t, const void *val, int prec, bool
     }
     case FC_T_ARR: {
         const FcArr *a = *(FcArr *const *)val;
-        usize es = fc_type_size(a->et);
+        usize es = fc_type_size(fc_arr_et(a));
         add_char(b, '[');
         for (usize i = 0; i < a->len; i++) {
             if (i) add_cstr(b, ", ");
-            fmt_plain(b, a->et, (char *)a->data + i * es, prec, true);
+            fmt_plain(b, fc_arr_et(a), (char *)a->data + i * es, prec, true);
         }
         add_char(b, ']');
         break;

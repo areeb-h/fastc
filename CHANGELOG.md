@@ -29,6 +29,7 @@
 
 ### Fixed
 
+- Generated C compiles again under Clang with `FASTC_STRICT=1` (`-Wall -Wextra -Werror`), as the golden suite's debug runs and `scripts/gate.sh` use it. Tests of whether an optional is empty, since the one-pointer optionals of ADR 0080 L4, and array membership loops wrapped a comparison in two pairs of parentheses, which Clang's `-Wparentheses-equality` rejects; GCC accepts it. 312 of the gate's Clang golden runs failed.
 - A binding the program never reads, `_x = f()`, made the generated C
   fail under `FASTC_STRICT=1` (`-Werror` refused the unused variable),
   which the golden tests use. Ordinary builds only compiled it with a
@@ -93,6 +94,7 @@
 
 ### Changed
 
+- Arrays have a 40-byte header (ADR 0080 L2): `FcArr` is `{ h, et_tagged, len, cap, data }`, and `room` and `owner` move to a 56-byte `FcArrX` that only slices and arrays whose inline elements outgrew their room use; two low bits of the type pointer record the kind. `bench/json`: decode allocates 14.53 to 13.54 MB, peak live bytes 26.79 to 25.51 MB, peak RSS 31.9 to 30.6 MiB (Rust 28.2), decode instructions 34.75M to 34.07M. Wall time and HTTP `/orders` and `/db` unchanged within noise. New `tests/golden/array_kinds.fc` and runtime `test_array_kinds`.
 - `fastc docs std.NAME` lists an opaque type without its fields, which
   are hidden outside its module (`type Sql sealed opaque literal`).
 - A field with a default no longer stands in for a missing column when

@@ -891,6 +891,7 @@ static void test_resource_metrics(void) {
 
 #include "string_views.h"
 #include "regions.h"
+#include "array_kinds.h"
 
 /* Integers formatted for output, against snprintf at every digit count's
  * edges and at the ends of the range. */
@@ -947,6 +948,7 @@ int main(void) {
     RUN(test_float_shortest);
     RUN(test_json_plain_end);
     RUN(test_arrays);
+    RUN(test_array_kinds);
     RUN(test_array_slices);
     RUN(test_string_views);
     RUN(test_records);

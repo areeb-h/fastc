@@ -151,18 +151,44 @@ static inline FcStr *fc_str_owner(const FcStr *s) {
  * FcStr. */
 #define FC_STR_FIXED(n, p, own) ((FcStrX){ { { -1 }, (n), (p) }, 0, (own) })
 
+/* An array (ADR 0080, L2). The low bits of `et_tagged` say which kind it
+ * is; FcType is at least 8-byte aligned (asserted in rt.c), so they're
+ * free:
+ * - plain, elements inline: they follow the header in its block, which
+ *   is FC_ARR_INLINE (bit 1); the block is `sizeof(FcArr) + cap * size`;
+ * - plain, no inline room: `data` is a block of its own, or NULL;
+ * - extended (FC_ARR_EXT, bit 0): an FcArrX, a slice or an array whose
+ *   inline room it has outgrown.
+ * Kinds are recorded, never inferred from addresses, so they don't depend
+ * on where an allocator (the heap, a region's bump allocator) puts blocks. */
 typedef struct FcArr {
     FcObj h;
-    const FcType *et;
+    uintptr_t et_tagged; /* const FcType *, with FC_ARR_EXT and FC_ARR_INLINE */
     usize len, cap;
     void *data;
-    usize room;          /* bytes of element space allocated with the header;
-                          * data points there until the array outgrows it */
+} FcArr;                 /* 40 bytes */
+
+typedef struct FcArrX {
+    FcArr a;
+    usize room;          /* bytes of the header's block past the FcArr, which
+                          * held the elements before they outgrew it (at least
+                          * 16, the size of these two fields); 0 for a slice */
     struct FcArr *owner; /* a slice's root (ADR 0049): data points into the
-                          * root's elements, which the root keeps. A view's
+                          * root's elements, which the root keeps. A slice's
                           * cap equals its len, so paths that check for room
-                          * decline it; NULL for an array owning its data */
-} FcArr;
+                          * decline it; NULL for an outgrown array */
+} FcArrX;                /* 56 bytes */
+
+#define FC_ARR_EXT ((uintptr_t)1)
+#define FC_ARR_INLINE ((uintptr_t)2)
+#define FC_ARR_TAGS (FC_ARR_EXT | FC_ARR_INLINE)
+
+static inline const FcType *fc_arr_et(const FcArr *a) { return (const FcType *)(a->et_tagged & ~FC_ARR_TAGS); }
+static inline bool fc_arr_ext(const FcArr *a) { return (a->et_tagged & FC_ARR_EXT) != 0; }
+static inline bool fc_arr_inline(const FcArr *a) { return (a->et_tagged & FC_ARR_INLINE) != 0; }
+/* A slice's root, without a new reference; NULL for an array owning its elements. */
+static inline FcArr *fc_arr_owner(const FcArr *a) { return fc_arr_ext(a) ? ((const FcArrX *)a)->owner : NULL; }
+static inline bool fc_arr_is_slice(const FcArr *a) { return fc_arr_owner(a) != NULL; }
 
 /* ---------------------------------------------------------------- lifecycle */
 
@@ -544,7 +570,7 @@ __attribute__((noreturn, cold)) void fc_borrow_violated(const FcArr *a, const ch
 #define FC_BORROW_CHECK(a, what) ((void)0)
 #endif
 static inline void fc_arr_unique(FcArr **slot) {       /* copy-on-write */
-    if ((*slot)->h.rc != 1 || (*slot)->owner) fc_arr_unique_slow(slot);
+    if ((*slot)->h.rc != 1 || fc_arr_is_slice(*slot)) fc_arr_unique_slow(slot);
     else FC_BORROW_CHECK(*slot, "changed in place");
 }
 __attribute__((noreturn, cold)) void fc_bounds_panic(const FcArr *a, i64 index, const char *f, int l);

@@ -1,7 +1,8 @@
 # ADR 0080: A smaller layout for strings, arrays and optionals
 
-- **Status:** Accepted. L4 and L1 are implemented (see "L4 as built"
-  and "L1 as built"); L2 and L3 are proposed and not implemented.
+- **Status:** Accepted. L4, L1 and L2 are implemented (see "L4 as
+  built", "L1 as built" and "L2 as built"); L3 is proposed and not
+  implemented.
 - **Date:** 2026-12-14
 - **Builds on:** ADR 0010 (strings), ADR 0042 (C interop: no structs
   cross by value), ADR 0049 (array slices), ADR 0050 (string views),
@@ -330,6 +331,106 @@ per second before and 139.2k, 133.1k and 127.5k after on `/orders`, and
 101.0k, 104.8k and 105.0k before and 109.8k, 108.3k and 100.0k after on
 `/db`, with p99 between 1.8 and 2.8 ms throughout: no difference that
 these runs resolve.
+
+### L2 as built
+
+Implemented 2026-12-15 in the runtime (`rt.h`, `rt.c`, `fmt.c`) and one
+line of emit_c (`reuse.rs`), as decided above, with one change: the
+kind is recorded in the type pointer, never inferred from addresses.
+
+- **Layout.** `FcArr` is `{ h, et_tagged, len, cap, data }`, 40 bytes
+  (24 on wasm32). `FcArrX` is `{ FcArr a; room; owner }`, 56 bytes.
+  `len`, `cap` and `data` keep their offsets, so std's C files and the
+  generated code that read them are unchanged.
+- **Two tag bits, not an address test.** Bit 0 of `et_tagged`
+  (`FC_ARR_EXT`) marks an `FcArrX`; bit 1 (`FC_ARR_INLINE`) marks
+  elements that follow the header in its block. The proposal above
+  recognised inline elements by `data == a + 1`. That depends on no
+  allocator ever placing a separate element block right after a 40-byte
+  header, which the heap and today's region allocator (16-byte rounding)
+  don't do but nothing guarantees. A recorded bit costs nothing at run
+  time. `FcType` is at least 4-byte aligned, which a static assertion
+  checks; `fc_arr_et(a)` masks the bits off.
+- **Kinds.** An array created with up to 1 KiB of elements is plain with
+  them inline, in a block of `40 + cap * size`. Its inline room is at
+  least 16 bytes (`cap` is rounded up to whole elements: a one-element
+  `[int]` gets room for 2, a byte array for 16); glibc's block is the
+  same size. Larger arrays, and empty ones, are plain with a separate
+  block (or none) and a 40-byte header.
+- **Outgrowing inline room** moves the elements to a block of their own,
+  as before. The room they leave, which starts right after the 40-byte
+  header, now holds the `FcArrX` fields: the header stays where it is,
+  `room` records the inline bytes, and the array becomes extended. This
+  is why the room is at least 16 bytes.
+- **Slices** of 64 bytes or more are 56-byte `FcArrX`s with `room` 0 and
+  `owner` set. `fc_arr_owner(a)` and `fc_arr_is_slice(a)` replace every
+  read of `owner`: in `fc_arr_unique` and its slow path, `fc_arr_slice`,
+  `fc_arr_reserve`, and the reuse check that emit_c generates
+  (`src->h.rc == 1 && !fc_arr_is_slice(src)`).
+- **Freeing.** `fc_arr_free` computes the header's block from the kind:
+  `40 + cap * size` inline, `56` for a slice, `40 + room` outgrown, `40`
+  otherwise, plus the separate element block. Debug builds check that a
+  slice has no room and `cap == len`, that an outgrown array has at
+  least 16 bytes of room, that no array is both inline and extended, and
+  that inline elements sit right after the header. The tracker checks
+  every free's size.
+- **`explain resources`.** `fc_arr_owner` returns a pointer without a
+  new reference, so `ops.rs`'s check skips it by name, as it does
+  `fc_str_owner`.
+- **Tests.** The runtime's `test_array_kinds` (in
+  `runtime/tests/array_kinds.h`) checks the header sizes, each kind,
+  the minimum room for `[int]` and byte arrays, elements surviving the
+  move out of inline room with the header in place, a large array's
+  separate block, slices and slices of slices keeping their root alive,
+  copy-on-write of a slice, exact live bytes and block counts under the
+  tracker, and arrays growing inside a region. The runtime suite passes
+  with AddressSanitizer and UBSan, and once with `FC_DEBUG` added to
+  them. `tests/golden/array_kinds.fc` grows arrays of every kind (empty,
+  one element, literal, bytes, strings, records, large) past their room,
+  slices them, compares and appends across kinds, reuses them in place
+  with other holders alive, pops, truncates and takes, round-trips
+  nested arrays and arrays in records through JSON, decodes documents
+  that fail partway, and builds arrays in a `region`. Its output is
+  identical under the compiler from before L2 (0ed2c88), this one and
+  this one's debug build. The browser build (`ui_views`) compiles the
+  same runtime for wasm32. The JSON fuzzers ran against 0ed2c88 with no
+  differences: seeds 91 and 92, both programs, release and debug, 1,080
+  cases.
+
+Measured on the JSON benchmark, same machine, before (0ed2c88) and
+after (`bench/json/results.md`, `FC_RESOURCE_METRICS`, callgrind, and
+peak RSS of the benchmark's stages, three runs each):
+
+| | before | after L2 |
+|---|---:|---:|
+| bytes allocated, decode | 14,528,130 | 13,541,092 |
+| peak live bytes, decode run | 26,793,356 | 25,513,324 |
+| bytes allocated, encode | 7,033,804 | 7,033,803 |
+| peak live bytes, encode run | 16,896,069 | 16,256,053 |
+| allocations, decode | 272,867 | 272,867 |
+| instructions, decode | 34,753,384 | 34,072,989 |
+| instructions, encode | 7,127,458 | 7,127,458 |
+| peak RSS, gen / encode / decode (MiB) | 13.6 / 20.3 / 31.8-31.9 | 13.0 / 19.6 / 30.5-30.6 |
+
+Decode allocates 16 bytes less for each array it makes: 987,038 bytes,
+about 3.1 arrays per order. Peak live bytes fell by 16 bytes for each of
+the 80,002 arrays alive at the decode run's peak (two copies of 20,000
+orders with `tags` and `items` each, and the two top-level arrays), and
+by the 40,001 of the encode run's. The model above estimated 32 bytes of
+glibc blocks per order; peak RSS fell 1.2-1.3 MiB on the decode run,
+about 31 bytes per order for its 40,000 orders. Decode instructions
+fell 2%. Wall time didn't change beyond noise, which on this day's
+machine was larger than the day before: in four `run.py` runs of each,
+alternated, decode took 33.8 to 41.8 ms before and 37.2 to 42.0 ms
+after. Encode took 9.5 to 11.5 ms before and 8.5 to 9.4 ms after; those
+ranges don't overlap, but encoding runs the same instructions before and
+after, so this isn't counted as a gain. The HTTP
+app's `/orders` and `/db`, built by each compiler and run alternately
+three times as for L1, served 101.5k, 84.7k and 99.4k requests per
+second before and 102.2k, 100.1k and 121.8k after on `/orders`, and
+70.3k, 77.0k and 58.0k before and 65.7k, 63.9k and 76.0k after on `/db`,
+with p99 between 2.4 and 5.2 ms throughout: no difference that these
+runs resolve. The JSON output is byte-identical (md5 `4cbb07c7…`).
 
 ### Order and measurement
 
