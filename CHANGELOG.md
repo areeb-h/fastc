@@ -131,6 +131,12 @@
   135). Large maps use the same memory; operations on them run about
   10 more instructions each, with no resolved difference in time.
   Measurements in ADR 0098.
+- `{}` allocates nothing: each map type's empty map is one shared static,
+  and the first change gives a map its own (ADR 0098, second step). Maps
+  find up to 8 entries by comparing keys and get their index at the 9th
+  entry, where it was the 5th: a `{str: int}` of 5 to 8 entries takes 295
+  bytes (was 375), of 9 to 16 entries 632 (was 695), an empty one only
+  its 8-byte slot (was 88).
 
 ## 0.2.5 — 2026-12-15
 
