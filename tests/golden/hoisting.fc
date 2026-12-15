@@ -1,5 +1,11 @@
 # Checks the compiler moves out of loops must not change what a program does.
 
+fn scale(ys: mut [float], xs: [float], a: float) {
+    for i in 0..xs.count() {
+        ys[i] = a * xs[i]
+    }
+}
+
 fn main() {
     # A shared array written in a loop is still copied before the first write.
     mut a = [1, 2, 3]
@@ -52,4 +58,14 @@ fn main() {
         j += 2
     }
     print(flags)
+
+    # Writes the loop doesn't read are checked by the same test, here
+    # through a `mut` parameter and through a local.
+    mut zs = [0.0, 0.0, 0.0]
+    scale(zs, [1.0, 2.0, 3.0], 2.0)
+    mut squares = [0, 0, 0, 0]
+    for i in 0..4 {
+        squares[i] = i * i
+    }
+    print(zs, squares)
 }

@@ -329,6 +329,9 @@ function C: the self-hosted parser builds in 3.5 s instead of 8.2 s.
 NB-C (ADR 0096 section 8) found nothing that dominates the release build: the
 largest function is 5% of the machine code and reading the C is 0.18 s, so
 emitting less C would not make it much faster.
+NB-D (ADR 0096 section 9) found `restrict` changes nothing, but that stores in
+range loops kept a bounds check their reads had lost; the C backend now drops
+it the same way, and a vector kernel runs 1.9× faster.
 
 ## Where we were (2026-12-09)
 

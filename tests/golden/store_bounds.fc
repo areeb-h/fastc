@@ -1,0 +1,18 @@
+# A write in a range loop that runs past the end panics at the first index
+# out of bounds, after the writes before it, as without the hoisted check.
+fn fill(ys: mut [int], n: int) {
+    for i in 0..n {
+        ys[i] = i + 1
+    }
+}
+
+fn main() {
+    mut ys = [0, 0, 0]
+    fill(ys, 3)
+    print(ys)
+    mut zs = [0, 0, 0]
+    for i in 0..5 {
+        print(i)
+        zs[i] = 7
+    }
+}

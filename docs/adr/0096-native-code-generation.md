@@ -12,8 +12,10 @@
   implemented in [ADR 0104](0104-parallel-release-builds.md) as GCC's
   parallel link-time optimization for large release builds, after
   splitting the C into units measured slower to run. NB-C measured
-  (section 8): no function, pass or construct dominates. NB-D not
-  started.
+  (section 8): no function, pass or construct dominates. NB-D
+  measured (section 9): `restrict` changed nothing; the one gap found,
+  a bounds check left on stores in range loops whose reads were already
+  unchecked, is closed in the C backend.
   Numbered 0096 because 0094 (std.fs paths) and 0095 (measured
   meta-optimization) were taken on another branch first.
 - **Builds on:** [ADR 0071](0071-self-hosting.md) (self-hosting, whose
@@ -350,6 +352,50 @@ functions at a lower level (which needs a profile to know which are
 cold), and NB-D's facts, which section 5 bounds at about 5% of run time
 for the checks.
 
+### 9. NB-D: emitting proven facts into the C
+
+NB-D asked whether facts Fastc proves, written into the C, change the
+machine code GCC makes. Measured 2026-12-15 at the release flags, best
+of 11 runs:
+
+- **`restrict` changes nothing measurable.** Added by hand to all 14
+  `FcArr *` parameters of `bench/parse_bench.fc` that the checker
+  proves unaliased, and to a vector kernel's two array parameters
+  (`fn axpy(ys: mut [float], xs: [float], a: float)` over 4,096
+  elements, 40,000 times): both within noise (axpy 0.082–0.087 s
+  without, 0.082–0.085 s with). GCC already sees that the loads and
+  stores go through different pointers' `data`, or the loop is bound by
+  something else.
+- **The gap was a check, not an alias.** The C backend's range-loop
+  copy without checks (ADR 0012, `crates/emit_c/src/bounds.rs`) left
+  out the check on `ys[i]` and `xs[i]` *reads*, but a *store*
+  `ys[i] = …` still called `fc_idx`, and only arrays the loop read were
+  in the guard. The call on the store keeps GCC from vectorizing the
+  loop. Removing it by hand: 0.082 s → 0.043 s, 1.9× faster, the same
+  output.
+
+So the C backend now treats a store's first index like a read: an
+`xs[i] = v` or `xs[i] += v` in a range loop, where `xs` is an array
+declared before the loop that the loop doesn't grow, shrink or
+reassign, and `i` is the loop variable or an immutable `int` declared
+before it, puts `xs`'s length in the loop's guard, and the copy without
+checks indexes directly. Copy-on-write (`fc_arr_unique`) is unchanged,
+and the copy with every check still runs when the guard fails, so a
+store past the end panics at the same index, after the same writes
+(`tests/golden/store_bounds.fc`). Measured with the shipped compiler:
+axpy 0.082 s → 0.043 s; `bench/resources/buffers.fc`, whose store loop
+is bound by its checked `*` and `%`, unchanged (0.084–0.088 s). Of the
+37 bench programs, the golden tests and the examples, only that bench
+and two golden tests (`hoisting.fc`, `wordfreq_pairs.fc`) emit
+different C, and their output is unchanged.
+
+`__builtin_assume` and `__builtin_unreachable` for proven ranges were
+not tried: where the C backend proves a range it already removes the
+check (ADR 0012), which leaves GCC nothing to assume. What NB-D leaves
+for NB0 is the same as section 7's: facts written with the rule that
+proved them, which matters for a backend that has no GCC to rediscover
+them, not for this one.
+
 ## Consequences
 
 - No user-visible change from this ADR. NB-A and NB-B each need an
@@ -382,7 +428,8 @@ for the checks.
 - How a fact's rule should be written down for facts the checker proves
   (ownership, ranges from ADR 0012) rather than the IR's own shape:
   prototype 1's only rule is re-proved from the IR itself.
-- Whether NB-D's facts change run time measurably on real workloads, or
-  GCC already finds most of them.
+- ~~Whether NB-D's facts change run time measurably on real workloads, or
+  GCC already finds most of them~~: section 9, `restrict` no; one
+  missing check removal, on stores, 1.9× on a vector kernel.
 - Whether NB0's IR should be written in Rust first, or in Fastc as part
   of the self-hosting work.

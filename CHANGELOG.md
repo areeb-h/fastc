@@ -4,6 +4,13 @@
 
 ### Changed
 
+- Stores into an array in a range loop, `ys[i] = v` and `ys[i] += v`, lose
+  their bounds check in the loop's copy without checks, as reads already
+  did (NB-D of ADR 0096, section 9). The loop's single test before it now
+  covers the arrays it writes as well as those it reads; when the test
+  fails, the copy with every check runs, so a store past the end panics
+  as before. A loop computing `ys[i] = ys[i] + a * xs[i]` over floats runs
+  1.9× faster because GCC can now vectorize it.
 - Large release builds use every core (ADR 0104, NB-B of ADR 0096): when a
   program's own functions come to at least 1 MiB of C and the compiler is
   GCC, `fastc build` and `fastc run` optimize at link time with
