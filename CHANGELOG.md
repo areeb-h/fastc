@@ -25,6 +25,32 @@
 - Self-hosting SH3c, the module loader (ADR 0091, 2026-12-15): `compiler/syntax/loader.fc` loads a project's module graph exactly as `module_loader.rs` does, on ADR 0094's `std.fs` paths: canonical paths inside the root, overlays, packages, the embedded std modules, budgets, cycles, and every error's text and located diagnostics; gate stage "Self-hosted module loader" (`scripts/self-host-loader.sh`) over every repository file as an entry and 47 fixture trees. Graphs and errors with views are skipped: view expansion is not ported.
 - Self-hosting SH4, designed in ADR 0097 (2026-12-15): the type checker in seven sub-slices, with types interned as integers. SH4a, declarations: `compiler/check/decls.fc` collects one file's types and signatures exactly as the Rust checker does, every diagnostic in order; gate stage "Self-hosted declarations" (`scripts/self-host-decls.sh`) over every repository file and `tests/self-host/decls`. The checker's collection steps are now one function (`collected`) shared by `check_source` and a hidden `fastc_check::selfhost` dump; nothing it accepts or reports changes. SH4b, first step: `compiler/check/bodies.fc` checks the core of function bodies (literals, names, operators, `let`, changes, `if`, `while`, `for` over ranges, `return`, `print`, `eprint` and `panic`), giving the same typed bodies and diagnostics as the Rust checker; a function using anything later prints why it is skipped, on both sides by one rule (`compiler/check/slice.fc`). Gate stage "Self-hosted bodies" (`scripts/self-host-bodies.sh`) over every repository file and `tests/self-host/bodies`. The body rounds are now one checker method shared by `check_source` and the dump.
 
+### Added (ADR 0084 PG1: std.postgres, experimental)
+
+- `[database.NAME] engine = "postgres"` in fastc.toml, and std.postgres:
+  `connect(url: Secret[str], database: "", insecure_local: false)`, then
+  `exec`, `one`, `maybe`, `all` and `run`. The same `sql { … }` blocks
+  run there, with `$1`, `$2`… parameters, and fail with std.sql's
+  `SqlError`. libpq is linked only into programs that import it; its
+  headers are found with `pg_config`.
+- `connect` verifies the server (`sslmode=verify-full`, the only mode
+  accepted) and logs in with SCRAM-SHA-256 only, so a server asking for
+  `md5` or `password` is refused. `require_auth` and
+  `channel_binding=disable` in the URL are refused. `insecure_local`
+  allows a Unix socket or localhost without TLS and is refused for any
+  other host. No message repeats the URL or its password.
+- SQLSTATEs map to `Constraint`, `SerializationFailure`, `Deadlock`,
+  `ReadOnly` and `Busy`, and anything else to `Engine(code, message)`.
+  Columns decode by their PostgreSQL type, and `numeric` is refused as a
+  `float`.
+- Refused when compiling: `connect` on a SQLite database (including the
+  implicit `main`), `open` on a PostgreSQL one, `table` records and
+  `transaction` blocks on PostgreSQL, and `migrations`,
+  `sqlite_minimum` or `exclusive` for a PostgreSQL database.
+- Tested against a private PostgreSQL server with TLS and SCRAM, md5 and
+  password roles (crates/cli/tests/postgres.rs); CI's full gate installs
+  `postgresql` and `libpq-dev`.
+
 ### Fixed
 
 - `x catch e { … }` on an expression that already failed to check (an

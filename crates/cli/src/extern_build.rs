@@ -11,6 +11,26 @@ pub(super) fn c_links(c: &str) -> Vec<&str> {
         .collect()
 }
 
+/// Where the libraries the C links keep their headers (`-I`) and
+/// themselves (`-L`), when outside the C compiler's own paths: libpq's
+/// (`pq`, std.postgres's), as `pg_config` reports them; Debian and
+/// Homebrew keep `libpq-fe.h` in a directory of its own.
+pub(super) fn library_dirs(c: &str) -> (Vec<String>, Vec<String>) {
+    static PQ: std::sync::OnceLock<(Vec<String>, Vec<String>)> = std::sync::OnceLock::new();
+    if !c_links(c).contains(&"pq") {
+        return (Vec::new(), Vec::new());
+    }
+    PQ.get_or_init(|| {
+        let ask = |flag: &str| std::process::Command::new("pg_config").arg(flag).output().ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && std::path::Path::new(s).is_dir());
+        (ask("--includedir").map(|d| vec![format!("-I{d}")]).unwrap_or_default(),
+         ask("--libdir").map(|d| vec![format!("-L{d}")]).unwrap_or_default())
+    }).clone()
+}
+
 /// A C function the program declares: its name, header and `path:line`.
 struct Declared<'a> {
     name: &'a str,

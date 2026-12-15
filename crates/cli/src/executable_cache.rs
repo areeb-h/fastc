@@ -337,6 +337,7 @@ pub(super) fn compile_partition_object(c: &str, mode: Mode, job: ObjectJob) -> R
     let started = std::time::Instant::now();
     let output = std::process::Command::new(cc()).args(cflags(mode))
         .arg("-I").arg(super::runtime_dir().join("include"))
+        .args(super::extern_build::library_dirs(c).0)
         .arg("-c").arg(&source).arg("-o").arg(stage.path.join("artifact"))
         .output().map_err(report)?;
     if !output.status.success() {

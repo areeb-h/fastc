@@ -64,6 +64,7 @@ extern "sqlite3.h" link "sqlite3" {
     fn sqlite3_libversion_number() -> c_int
     fn fastc_database_index(name: cstr) -> c_int
     fn fastc_database_name(i: c_int) -> cstr
+    fn fastc_database_engine(i: c_int) -> cstr
     fn fastc_database_minimum(i: c_int) -> c_int
     fn fastc_database_exclusive(i: c_int) -> c_int
     fn fastc_database_migrations(i: c_int) -> c_int
@@ -124,6 +125,10 @@ export builtin fn open(path: str, database: str = "") -> Db fails SqlError {
     index = fastc_database_index(database)
     if index < 0 {
         fail CantOpen(message: "the program has no database `{database}`")
+    }
+    engine = fastc_database_engine(index).to_str() catch ""
+    if engine != "sqlite" {
+        fail CantOpen(message: "database `{fastc_database_name(index).to_str() catch ""}` is a {engine} database: open it with its engine's module")
     }
     found = sqlite3_libversion_number()
     needed = fastc_database_minimum(index)

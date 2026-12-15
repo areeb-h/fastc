@@ -1,7 +1,8 @@
 # ADR 0084: PostgreSQL: protocol, driver, types, catalogue and security
 
 - **Status:** Accepted in direction 2026-12-14 (the owner's review),
-  with *Revision 1* as acceptance tests. Nothing is implemented.
+  with *Revision 1* as acceptance tests. PG1 is implemented (2026-12-15,
+  experimental): see *PG1 as built*.
 - **Date:** 2026-12-14
 - **Builds on:**
   - ADR 0083 (the language layer, the Native Data IR, named databases,
@@ -339,3 +340,84 @@ Later work, each in its own ADR when designed:
   happens before the connection can be used again.
 
 Each item is an acceptance test in PG1 to PG4.
+
+## PG1 as built (2026-12-15)
+
+PG1 ships as `std.postgres` (section 1's amendment): `std/postgres.fc`
+and its libpq shim `std/postgres.c`, linked with `-lpq` only into
+programs that import it. The compiler finds libpq's headers and library
+with `pg_config --includedir` and `--libdir`, so Debian's
+`/usr/include/postgresql` and Homebrew's keg work without flags.
+
+- **API.** `connect(url: Secret[str], database: str = "", insecure_local:
+  bool = false) -> Db fails SqlError`, then `exec` (text without values,
+  several statements allowed), `one`, `maybe`, `all` and `run` (a
+  `sql { … }` block, or a literal with `$1`, `$2`… values). Errors are
+  std.sql's `SqlError` (ADR 0083 Revision 4).
+- **Checking.** `fastc.toml` takes `engine = "postgres"`. `connect` must
+  name a PostgreSQL database and `open` a SQLite one; a program with no
+  manifest has an implicit SQLite `main`, so `connect` there is an error
+  naming `[database.main] engine = "postgres"`. A PostgreSQL database
+  refuses `migrations`, `sqlite_minimum` and `exclusive`, since its schema
+  comes from the catalogue (PG5). The checker knows each engine's own
+  `one`, `from_row` and row readers per module, so a record's decoder is
+  written with the readers of the module that runs it.
+- **The connection policy (section 8), enforced before libpq is asked:**
+  - `sslmode` must be `verify-full` or absent; it is then set to
+    `verify-full` explicitly, so `PGSSLMODE` can't weaken it;
+  - `require_auth` is set by `connect` to `scram-sha-256`, so a server
+    asking for `password` or `md5` is refused; a `require_auth` in the
+    URL is refused;
+  - `channel_binding=disable` is refused. libpq's default, `prefer`, binds
+    the login to the TLS session whenever the server offers
+    SCRAM-SHA-256-PLUS;
+  - `insecure_local` is accepted only when every host is a Unix socket,
+    `localhost`, `127.0.0.1` or `::1`. It allows no TLS, and also no
+    authentication (`require_auth=scram-sha-256,none`, for a socket's
+    peer or trust);
+  - without `insecure_local`, a Unix socket is refused, since libpq never
+    uses TLS on one whatever `sslmode` says;
+  - a URL libpq can't parse is refused with a generic message: libpq's
+    own can quote the text, which can hold the password.
+- **Errors.** The SQLSTATE and the primary message only; the detail,
+  which can show a row's values, is never read. `23xxx` is `Constraint`,
+  `40001` `SerializationFailure`, `40P01` `Deadlock`, `25006` `ReadOnly`,
+  `55P03` `Busy`, anything else `Engine(code: SQLSTATE, message)`. Server
+  notices aren't printed.
+- **Decoding, in text format.** `int` and the fixed integers read
+  `smallint`, `integer`, `bigint` and `oid` (range-checked for narrower
+  types); `float` reads `real` and `double precision`, and integers it
+  holds exactly; `numeric` is refused as `float` (PG2 decodes it);
+  `bool` reads `boolean`; `[byte]` reads `bytea` (hex); `str` reads any
+  other type's text (`text`, `varchar`, dates, `uuid`, `json`…). Columns
+  match fields by exact name.
+- **Values** are sent in text format, except `[byte]`, sent as binary
+  `bytea`. A `bool` is sent as `1` or `0`, which `boolean` accepts.
+- **Acceptance (crates/cli/tests/postgres.rs).** A private PostgreSQL
+  server is started with TLS (an openssl CA and a `localhost`
+  certificate) and roles for SCRAM, md5 and plain passwords. Tested:
+  SCRAM over `verify-full` connects; md5 and `password` are refused;
+  `require`, `verify-ca`, `prefer`, `disable` and an untrusted CA are
+  refused; `require_auth` and `channel_binding=disable` in the URL are
+  refused; `insecure_local` works on the socket and is refused for a
+  remote host; a socket without it is refused; rows decode (optional,
+  `bytea`, `boolean`, `smallint`, `date`) with `NoRow`, `TooManyRows` and
+  out-of-range errors; each SQLSTATE maps to its kind. No program's output
+  contains the password, including a failed login. The tests fail,
+  naming what is missing, when PostgreSQL's server programs aren't
+  installed; CI's full gate installs `postgresql` and `libpq-dev`.
+
+**Not yet, and where it lands:** libpq's synchronous calls
+(`PQexecParams`) block the program while a statement runs; the
+asynchronous API and pipelining are PG3 and PG4. A result is held whole
+in its `PGresult`; single-row mode, `rows` and `max_result` come with
+PG3. Transactions (`transaction` blocks are refused on std.postgres's
+`Db`, naming PG3), pools, binary codecs (PG2), the catalogue and `table`
+records (PG5, refused by name today) are later slices. PG0's measurements
+(libpq's size, static linking) weren't taken before PG1. The `sql { … }`
+lexer still ends a `/* … */` comment at its first `*/`, where PostgreSQL
+nests them (review finding C18): a `}` inside a nested comment in a
+block would end the block early. Fixing it changes the Rust lexer and its
+Fastc port together, so it is a slice of its own. A hand-written `BEGIN`
+or `COMMIT` is refused in a block when compiling, as on SQLite; `exec`
+text is the program's own, as on SQLite.

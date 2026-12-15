@@ -132,6 +132,8 @@ fn collected<'a>(prog: &ast::Program, files: &'a [&'a SourceFile]) -> Checker<'a
         type_literal: HashSet::new(),
         known_fns: HashMap::new(),
         known_idx: HashMap::new(),
+        known_in: HashMap::new(),
+        known_std: HashMap::new(),
         known_types: HashMap::new(),
         operations: HashMap::new(),
         api_docs: Vec::new(),
@@ -345,6 +347,12 @@ struct Checker<'a> {
     /// std's marked declarations by identity (ADR 0062 section 4).
     known_fns: HashMap<usize, builtins::Known>,
     known_idx: HashMap<builtins::Known, usize>,
+    /// Each module's own, for what every database engine declares
+    /// (std.sqlite's and std.postgres's `from_row`, ADR 0084 PG1).
+    known_in: HashMap<(builtins::Known, usize), usize>,
+    /// The std module (`"sqlite"`, `"postgres"`) each known function is
+    /// registered in.
+    known_std: HashMap<usize, &'static str>,
     known_types: HashMap<builtins::KnownType, usize>,
     /// Each checked route's operation, by the site of the call making it.
     operations: HashMap<(usize, u32, u32), api::Operation>,

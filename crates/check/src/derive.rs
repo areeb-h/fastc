@@ -11,6 +11,10 @@ use std::collections::HashMap;
 pub(crate) struct Derive {
     /// std's known functions (ADR 0062 section 4).
     pub fns: HashMap<Known, usize>,
+    /// Each module's own, where several engines declare one (`from_row`).
+    pub by_module: HashMap<(Known, usize), usize>,
+    /// The module of each of those.
+    pub module_of: HashMap<usize, usize>,
     /// Each of those functions' result type and errors.
     pub sigs: HashMap<usize, (Ty, Option<Vec<Ty>>)>,
     pub types: Vec<HType>,
@@ -50,9 +54,11 @@ impl crate::Checker<'_> {
             return None;
         }
         let fns = self.known_idx.clone();
-        let sigs = fns.values().map(|&i| (i, (self.sigs[i].ret.clone(), self.sigs[i].errs.clone()))).collect();
+        let by_module = self.known_in.clone();
+        let module_of = by_module.iter().map(|(&(_, m), &i)| (i, m)).collect();
+        let sigs = fns.values().chain(by_module.values()).map(|&i| (i, (self.sigs[i].ret.clone(), self.sigs[i].errs.clone()))).collect();
         let generic_defaults = self.field_defaults.values().copied().filter(|&d| !self.sigs[d].generics.is_empty()).collect();
-        Some(Derive { fns, sigs, types: self.types.clone(), defaults: self.field_defaults.clone(), generic_defaults, base: self.sigs.len(), shapes: self.json_shapes.clone(), unread: Default::default() })
+        Some(Derive { fns, by_module, module_of, sigs, types: self.types.clone(), defaults: self.field_defaults.clone(), generic_defaults, base: self.sigs.len(), shapes: self.json_shapes.clone(), unread: Default::default() })
     }
 }
 
@@ -62,13 +68,16 @@ impl Derive {
         let t = args.first()?;
         let param = HExpr { kind: HExprKind::Local(*f.params.first()?), ty: f.locals[f.params[0]].ty.clone() };
         let only = f.params.get(1).map(|&id| HExpr { kind: HExprKind::Local(id), ty: Ty::Array(Box::new(Ty::Str)) });
-        let is = |k: Known| Some(&template) == self.fns.get(&k);
+        // Several engines declare `from_row`: the copy decodes with its
+        // own module's column functions.
+        let module = self.module_of.get(&template).copied();
+        let is = |k: Known| Some(&template) == self.fns.get(&k) || module.and_then(|m| self.by_module.get(&(k, m))) == Some(&template);
         // The copies taking a viewer have it last.
         let viewer = (is(Known::EncodeFor) || is(Known::EncodeOnlyFor) || is(Known::JsonKeysFor) || is(Known::RefusedKeys)).then(|| {
             let &id = f.params.last().expect("a viewer");
             HExpr { kind: HExprKind::Local(id), ty: f.locals[id].ty.clone() }
         });
-        let mut w = Writer { d: self, locals: &mut f.locals, instances, viewer };
+        let mut w = Writer { d: self, locals: &mut f.locals, instances, viewer, module };
         if is(Known::ReadValue) || is(Known::ReadSkip) {
             let p = |i: usize| HExpr { kind: HExprKind::Local(f.params[i]), ty: [Ty::Str, Ty::Int, Ty::Int][i].clone() };
             let stmts = if is(Known::ReadValue) { w.direct(t, p(0), p(1), p(2), f.line) } else { w.skip(t, p(0), p(1), p(2), f.line) };
@@ -107,6 +116,9 @@ struct Writer<'a> {
     /// The viewer fields' rules are asked about (ADR 0061 section 4).
     /// Without one, a field with a rule is left out.
     viewer: Option<HExpr>,
+    /// The module of the function being written: its own known
+    /// functions come first.
+    module: Option<usize>,
 }
 
 impl Derive {
@@ -814,7 +826,7 @@ impl Writer<'_> {
     /// A call to std.json's `name`, a copy for `targs` when generic, its
     /// errors passed up.
     fn helper(&mut self, k: Known, args: Vec<HExpr>, targs: Vec<Ty>) -> HExpr {
-        let idx = self.d.fns[&k];
+        let idx = self.module.and_then(|m| self.d.by_module.get(&(k, m))).copied().unwrap_or(self.d.fns[&k]);
         let (ret, errs) = &self.d.sigs[&idx];
         let binding: Vec<Option<Ty>> = targs.iter().cloned().map(Some).collect();
         let ret = subst(ret, &binding);
