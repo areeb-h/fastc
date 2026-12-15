@@ -702,7 +702,20 @@ changes signature.
     resizing in a child is refused, and the result matches the sequential
     program;
   - background closes stay bounded under a server that never answers, and
-    their memory is charged to the worker budget.
+    their memory is charged to the worker budget;
+  - **(C2)** the chain reserve reserves allocated-task slots as well as
+    frame bytes, and progress holds across every bounded resource (tasks,
+    frames, pending I/O, connections, queues): a fixture where siblings
+    contend for task slots, not only frame bytes, completes, with the
+    later sibling waiting before it starts;
+  - **(C4)** a connection whose statement was cancelled is reused only
+    after the `CancelRequest` has settled: the cancelled statement's own
+    response (`ErrorResponse` with SQLSTATE 57014, or its completion) has
+    been read, then `ReadyForQuery` with status `I`. A bare idle
+    `ReadyForQuery` is not proof against a late cancel reaching the next
+    statement; without the settled response the connection is discarded.
+    Test: a cancel that arrives late never cancels a later statement on a
+    reused connection.
 - **Forced resumable lowering.** A research flag lowers every function as
   Resumable; the whole golden suite must give identical output under GCC
   and Clang. This is the differential oracle for C1.
