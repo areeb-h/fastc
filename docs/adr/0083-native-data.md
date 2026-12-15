@@ -438,7 +438,10 @@ fn transfer(db: Db, t: Transfer) fails TransferError | SqlError {
 | `transaction read db as tx` | `BEGIN DEFERRED` with `PRAGMA query_only = 1` until it ends | `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY` |
 | `transaction serializable db as tx` | as `transaction` | `BEGIN ISOLATION LEVEL SERIALIZABLE` |
 
-`read` and `serializable` are contextual after `transaction`.
+`read` and `serializable` are contextual after `transaction`. ADR 0084's
+*Revision 2* (proposed) adds `snapshot` and `read serializable`, a
+per-transaction `lock_timeout`, and row locks (`FOR UPDATE` and the
+others) checked to be inside a write transaction.
 
 **Exits.**
 
