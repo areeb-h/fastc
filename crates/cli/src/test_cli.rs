@@ -258,6 +258,25 @@ fn find_files(paths: &[String]) -> Result<Vec<(String, PathBuf)>, String> {
             files.push((shown, f));
         }
     }
+    let mut imported = Vec::new();
+    for (_, f) in &files {
+        let Ok(source) = read_bounded_source(f) else { continue };
+        let parsed = fastc_syntax::parser::parse_module(&source);
+        if parsed.1.imports.is_empty() {
+            continue;
+        }
+        imported.extend(module_cli::project_imports(&f.display().to_string(), &source, parsed));
+    }
+    // The modules a file imports are tested with it (ADR 0052 §3), so
+    // `fastc test main.fc` doesn't pass by skipping the rest of the project.
+    let here = std::env::current_dir().ok().and_then(|d| fs::canonicalize(d).ok());
+    for f in imported {
+        let Ok(real) = fs::canonicalize(&f) else { continue };
+        if seen.insert(real.clone()) {
+            let shown = here.as_ref().and_then(|h| real.strip_prefix(h).ok()).unwrap_or(&real).display().to_string();
+            files.push((shown, real));
+        }
+    }
     files.sort();
     Ok(files)
 }

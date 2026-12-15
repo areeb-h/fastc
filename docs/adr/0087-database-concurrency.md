@@ -112,7 +112,7 @@ changes meaning either way.
 
 | Slice | What | Acceptance |
 | --- | --- | --- |
-| CC0 | The concurrency design's ADR, meeting section 1 | Accepted separately |
+| CC0 | The concurrency design's ADR, meeting section 1: [ADR 0107](0107-structured-concurrency.md), accepted 2026-12-15 (its section 8.2 and slice C4 deliver CC1 and CC2) | Done: accepted 2026-12-15 |
 | CC1 | PostgreSQL calls suspend; bounded frames and queues; 503 when full | With 4 workers and 100 ms queries, throughput scales with frames, not workers; memory per frame reported |
 | CC2 | Deadlines and client-disconnect cancellation reach `CancelRequest` | Cancellation latency measured; no leaked connection after 10,000 cancellations |
 | CC3 | Pipelining of independent reads, if PG4's numbers justify it | Results identical to sequential runs on every test; latency measured |
