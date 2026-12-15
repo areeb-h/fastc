@@ -1,5 +1,6 @@
-//! `transaction [read|serializable] db as tx { … }` blocks (ADR 0083
-//! section 8). A block is a fallible expression: std.sqlite's `tx_begin`,
+//! `transaction [read|serializable|snapshot|read serializable] db as tx
+//! { … }` blocks (ADR 0083 section 8, ADR 0084 Revision 2). A block is a
+//! fallible expression: the engine's (std.sqlite's or std.postgres's) `tx_begin`,
 //! the handle bound to `tx_handle`, the body, then `tx_commit`. An error
 //! raised inside, by `fail`, `?` or the commit, goes to the block's end,
 //! where the guard's drop rolls the transaction back, and on to the
@@ -26,6 +27,8 @@ pub(crate) struct TxScope {
     /// the connection.
     pub path: Vec<String>,
     pub kind: TransactionKind,
+    /// The block's own handle, `tx` in `transaction db as tx`.
+    pub handle: LocalId,
 }
 
 impl FnCx {
@@ -47,12 +50,11 @@ impl Checker<'_> {
         let ExprKind::Transaction { mode, handle, name, name_span, body } = &e.kind else { unreachable!("a transaction block") };
         let (mode, name_span, span) = (*mode, *name_span, e.span);
         let h = self.expr(cx, handle, None);
-        if self.is_engine_handle(&h.ty, "postgres") {
-            self.err(handle.span, "a `transaction` block on std.postgres's `Db` isn't there yet: PostgreSQL transactions come with ADR 0084's PG3",
-                "run each statement on its own for now; a `transaction` block begins on std.sqlite's `Db`");
-            return (HExprKind::Int(0), Ty::Error);
-        }
-        let (Some(begin), Some(bind), Some(commit)) = (self.known(Known::TxBegin), self.known(Known::TxHandle), self.known(Known::TxCommit)) else {
+        // The engine is the handle's: std.postgres's `Db` begins on
+        // PostgreSQL, anything else on std.sqlite (whose message names a
+        // wrong handle).
+        let engine = if self.is_engine_handle(&h.ty, "postgres") { "postgres" } else { "sqlite" };
+        let (Some(begin), Some(bind), Some(commit)) = (self.known_for(Known::TxBegin, engine), self.known_for(Known::TxHandle, engine), self.known_for(Known::TxCommit, engine)) else {
             self.err(span, "a `transaction` block needs std.sqlite", "import it: `import std.sqlite.{Db, open}`");
             return (HExprKind::Int(0), Ty::Error);
         };
@@ -61,23 +63,31 @@ impl Checker<'_> {
         let begin_errs = self.sigs[begin].errs.clone().unwrap_or_default();
         if !h.ty.has_error() && h.ty != db_ty {
             self.err(handle.span, format!("a `transaction` block begins on a {}; this is {}", db_ty.name(), h.ty.name()),
-                "write `transaction db as tx { … }`, where `db` is std.sqlite's `Db`");
+                "write `transaction db as tx { … }`, where `db` is std.sqlite's or std.postgres's `Db`");
         }
         let kind = match mode {
             TxMode::Write => TransactionKind::Write,
             TxMode::Read => TransactionKind::Read,
             TxMode::Serializable => TransactionKind::Serializable,
+            TxMode::Snapshot => TransactionKind::Snapshot,
+            TxMode::ReadSerializable => TransactionKind::ReadSerializable,
         };
-        let code = match kind {
-            TransactionKind::Write => 0,
-            TransactionKind::Read => 1,
-            TransactionKind::Serializable => 2,
-        };
+        let code = kind.code();
+        // A block begun on an enclosing block's handle is a savepoint in
+        // that transaction. PostgreSQL sets the isolation once, at BEGIN,
+        // so a savepoint can't be stronger or read-only: refused rather
+        // than run weaker than written.
+        let enclosing = root_local(&h).and_then(|l| cx.transactions.iter().rev().find(|t| t.handle == l)).map(|t| t.kind);
+        if let Some(outer) = enclosing.filter(|o| engine == "postgres" && kind != TransactionKind::Write && kind != *o) {
+            self.err(e.span, format!("`transaction {}` is nested in a `transaction{}{}` block on the same connection, so it would be a savepoint at the outer block's isolation",
+                kind.words(), if outer.words().is_empty() { "" } else { " " }, outer.words()),
+                "write the outer block with this isolation, or nest a plain `transaction` block, a savepoint (transaction.nested_isolation)");
+        }
         let guard = self.hidden(cx, "_tx", tx_ty.clone());
         let first = cx.locals.len();
         cx.scopes.push(Vec::new());
         let handle_local = self.declare(cx, name, name_span, db_ty.clone(), LocalKind::Var, false);
-        cx.transactions.push(TxScope { lambdas: cx.lambdas.len(), outer: root_local(&h), path: ast_path(handle).unwrap_or_default(), kind });
+        cx.transactions.push(TxScope { lambdas: cx.lambdas.len(), outer: root_local(&h), path: ast_path(handle).unwrap_or_default(), kind, handle: handle_local });
         cx.lambda_errs.push(Some(LambdaErrs { errs: begin_errs.clone(), open: true }));
         let loops = std::mem::replace(&mut cx.loops, 0);
 

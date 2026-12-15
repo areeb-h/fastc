@@ -50,6 +50,7 @@ export type SqlError =
     | SchemaDrift(differences: [str])
     | InTransaction(message: str) | TransactionAborted(first: str)
     | SerializationFailure(message: str) | Deadlock(message: str)
+    | CommitUnknown(message: str)
     | Engine(code: str, message: str)
 
 # What a `sql { … }` block is made of (ADR 0083 sections 4 to 6): the

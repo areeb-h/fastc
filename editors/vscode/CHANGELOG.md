@@ -1,5 +1,10 @@
 # Fastc for VS Code: changelog
 
+## Unreleased
+
+- `transaction snapshot` and `transaction read serializable` are
+  highlighted (ADR 0084 Revision 2).
+
 ## 0.11.0 (with Fastc 0.2.7)
 
 - Snippet `elapsed`: how long something took, with std.time's monotonic

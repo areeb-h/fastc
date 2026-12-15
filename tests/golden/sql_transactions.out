@@ -17,3 +17,5 @@ rows 3
 rows 4
 inner failed: Constraint(message: "UNIQUE constraint failed: t.id")
 rows 6
+rows 8
+read serializable: ReadOnly(message: "attempt to write a readonly database")

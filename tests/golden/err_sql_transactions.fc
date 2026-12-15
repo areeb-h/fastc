@@ -69,6 +69,12 @@ fn reading(db: Db) fails SqlError {
     }
 }
 
+fn reading_serializable(db: Db) fails SqlError {
+    transaction read serializable db as tx {
+        run(tx, sql { DELETE FROM t })?
+    }
+}
+
 fn twice(db: Db) fails SqlError {
     transaction db as tx {
         run(tx, sql { DELETE FROM t })?

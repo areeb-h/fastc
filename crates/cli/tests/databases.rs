@@ -108,6 +108,11 @@ fn main() {
     _c = db.run(sql { INSERT INTO books (title, year) VALUES ($title, 1965) RETURNING id }) catch _ {
         return
     }
+    transaction snapshot db as tx {
+        _d = tx.run(sql { DELETE FROM books WHERE year < 1900 })?
+    } catch _ {
+        return
+    }
 }
 "#;
     let dir = project("explain", &[("fastc.toml", MANIFEST), ("migrations/main/0001_books.sql", BOOKS), ("app.fc", app)]);
@@ -128,7 +133,11 @@ fn main() {
     assert!(j.contains("{\"name\":\"main\",\"engine\":\"sqlite\","), "{j}");
     assert!(j.contains("\"engine\":\"sqlite\",\"number\":1,"), "{j}");
     assert!(j.contains("\"run_as\":\"all\",\"effect\":\"read\",\"transaction\":null"), "{j}");
-    assert!(j.contains("\"effect\":\"write\",\"transaction\":null,\"text\":\"INSERT"), "{j}");
+    assert!(j.contains("\"effect\":\"write\",\"transaction\":null,\"isolation\":null,\"text\":\"INSERT"), "{j}");
+    // A block's form, and what the engine runs for it (ADR 0084 Revision 2):
+    // SQLite has one writer, so `snapshot` begins as `transaction` does.
+    assert!(t.contains("  in a `transaction snapshot` block, begun with BEGIN IMMEDIATE"), "{t}");
+    assert!(j.contains("\"transaction\":\"snapshot\",\"isolation\":\"BEGIN IMMEDIATE\",\"text\":\"DELETE"), "{j}");
 }
 
 #[test]
