@@ -77,7 +77,8 @@ fn metered(d: &Path, program: &str, name: &str, expect: &str) -> u64 {
 /// ADR 0083 DB2: a `rows` loop decodes each row straight into the record,
 /// with no `Value` per row, so a record of ints costs the same
 /// allocations however many rows the loop reads.
-const ROWS: &str = r#"import std.sqlite.{Db, SqlError, open, exec, run, rows}
+const ROWS: &str = r#"import std.sqlite.{Db, open, exec, run, rows}
+import std.sql.{SqlError}
 
 type Pair(a: int, b: int)
 

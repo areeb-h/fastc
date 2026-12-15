@@ -1,4 +1,5 @@
-import std.sqlite.{Db, Value, SqlError, Sql, open, exec, run, query, trusted}
+import std.sqlite.{Db, open, exec, run, query}
+import std.sql.{Value, SqlError, Sql, trusted}
 
 fn count(db: Db, sql: Sql) -> int fails SqlError {
     rows = query(db, sql, [])?

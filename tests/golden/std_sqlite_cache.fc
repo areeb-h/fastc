@@ -2,7 +2,8 @@
 # statements than it holds, reuse after a failure, two connections, and
 # connections closed with statements still cached (the leak tracker
 # checks they are finalized).
-import std.sqlite.{Db, Value, SqlError, open, exec, run, query, trusted}
+import std.sqlite.{Db, open, exec, run, query}
+import std.sql.{Value, SqlError, trusted}
 
 fn count(db: Db) -> int {
     rows = query(db, "SELECT count(*) FROM t", []) catch e => panic("{e}")

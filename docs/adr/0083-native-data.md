@@ -688,7 +688,8 @@ found = db.delete[Book](id)?
 ## Worked example
 
 ```fastc
-import std.sqlite.{Db, SqlError, contains}
+import std.sqlite.{Db}
+import std.sql.{SqlError, contains}
 
 type Book(id: int, title: str, author: str, year: int, genre: str) table books
 

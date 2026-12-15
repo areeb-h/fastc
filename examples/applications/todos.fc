@@ -1,6 +1,7 @@
 # A todo list stored in SQLite: create, read, update and delete, with a
 # duplicate title answered the way an API would answer it.
-import std.sqlite.{Db, SqlError, open, exec, run, all, last_id}
+import std.sqlite.{Db, open, exec, run, all, last_id}
+import std.sql.{SqlError}
 
 type Todo(id: int, title: str, done: bool)
 

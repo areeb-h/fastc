@@ -1,4 +1,5 @@
-import std.sqlite.{Db, Sql, SqlError, open, exec, one, maybe, all, run}
+import std.sqlite.{Db, open, exec, one, maybe, all, run}
+import std.sql.{Sql, SqlError}
 
 type Book(id: int, title: str, year: int, rating: float?)
 
