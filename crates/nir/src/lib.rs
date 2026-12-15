@@ -31,9 +31,11 @@
 //! the function owns: locals, literals, `xs.push(v)`, `xs[i] = v` and
 //! `xs[i] += v`, copies, array results and calls returning them, with
 //! explicit [`Op::Release`]s that [`verify`] checks (no leak, no second
-//! release, no use after release) and the same proof for stores. Anything
-//! else is refused with a reason, and that function stays on the C
-//! backend.
+//! release, no use after release) and the same proof for stores. Slice 4
+//! adds `float` (`+ - * /`, unary `-`, comparisons, `to_float`,
+//! `to_int`, `abs`, `sqrt`, `print`) and arrays of `float` and `bool`
+//! beside `[int]`. Anything else is refused with a reason, and that
+//! function stays on the C backend.
 //!
 //! # Ownership
 //!
@@ -69,9 +71,50 @@ pub struct Block(pub u32);
 pub enum NTy {
     I64,
     Bool,
+    /// A C `double`, rounded as the C backend's (`-ffp-contract=off`).
+    F64,
     /// An `[int]`: borrowed when the register is a parameter (never
     /// assigned or changed), owned otherwise (see "Ownership" above).
     ArrI64,
+    /// A `[float]`, the same way.
+    ArrF64,
+    /// A `[bool]`, the same way.
+    ArrBool,
+}
+
+impl NTy {
+    /// An array's element type; None for a scalar.
+    pub fn elem(self) -> Option<NTy> {
+        match self {
+            NTy::ArrI64 => Some(NTy::I64),
+            NTy::ArrF64 => Some(NTy::F64),
+            NTy::ArrBool => Some(NTy::Bool),
+            _ => None,
+        }
+    }
+
+    pub fn is_arr(self) -> bool {
+        self.elem().is_some()
+    }
+
+    /// The array of a scalar type.
+    pub fn array_of(self) -> Option<NTy> {
+        match self {
+            NTy::I64 => Some(NTy::ArrI64),
+            NTy::F64 => Some(NTy::ArrF64),
+            NTy::Bool => Some(NTy::ArrBool),
+            _ => None,
+        }
+    }
+}
+
+/// Float arithmetic: never panics; infinities and NaN are values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,6 +192,16 @@ pub enum Rule {
 pub enum Op {
     Const(i64),
     Bool(bool),
+    /// A float literal, written in C exactly as the C backend writes it.
+    Float(f64),
+    FBin(FOp, Reg, Reg),
+    FNeg(Reg),
+    /// `(double)n`.
+    IntToFloat(Reg),
+    /// `x.to_int()`: panics on NaN and on values outside `int`.
+    FloatToInt(Reg),
+    FAbs(Reg),
+    FSqrt(Reg),
     Copy(Reg),
     Bin(BinOp, Reg, Reg, Check),
     /// `-x`; checked for `i64::MIN`.
@@ -160,14 +213,16 @@ pub enum Op {
     Call(usize, Vec<Reg>),
     /// `print(n)` to stdout (1) or stderr (2).
     PrintInt(u8, Reg),
+    /// `print(x)` of one float or bool, formatted as the C backend does.
+    Print(u8, Reg),
     /// An array's count.
     ArrLen(Reg),
     /// `arr[i]`, or `arr[-i]` counted from the end when the flag is set;
     /// checked against the count.
     ArrGet(Reg, Reg, bool, Check),
-    /// A new, empty, owned `[int]`.
+    /// A new, empty, owned array of the result register's type.
     ArrNew,
-    /// Appends an int to an owned array (copying it first if shared).
+    /// Appends an element to an owned array (copying it first if shared).
     ArrPush(Reg, Reg),
     /// `arr[i] = v` on an owned array, `arr[-i]` with the flag; checked
     /// like [`Op::ArrGet`], then the array is copied first if shared.
@@ -239,12 +294,16 @@ impl NFn {
         }
     }
 
-    /// Operations that can panic, and how many of them are proven.
+    /// Operations that can panic, and how many of them are proven. A
+    /// float's ordering comparison (NaN panics) and `to_int` are always
+    /// checked.
     pub fn check_counts(&self) -> (usize, usize) {
         let mut checked = 0;
         let mut proven = 0;
         for i in self.blocks.iter().flat_map(|b| &b.insts) {
             let c = match &i.op {
+                Op::FloatToInt(_) => &Check::Checked,
+                Op::Cmp(op, a, _) if self.ty(*a) == NTy::F64 && !matches!(op, CmpOp::Eq | CmpOp::Ne) => &Check::Checked,
                 Op::Bin(op, _, _, c) if op.can_panic() => c,
                 Op::Neg(_, c) | Op::ArrGet(_, _, _, c) | Op::ArrSet(_, _, _, _, c) => c,
                 _ => continue,
@@ -273,7 +332,14 @@ impl fmt::Display for Block {
 /// A readable dump, one instruction per line, for tests and reports.
 impl fmt::Display for NFn {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let ty = |t: NTy| match t { NTy::I64 => "i64", NTy::Bool => "bool", NTy::ArrI64 => "[i64]" };
+        let ty = |t: NTy| match t {
+            NTy::I64 => "i64",
+            NTy::Bool => "bool",
+            NTy::F64 => "f64",
+            NTy::ArrI64 => "[i64]",
+            NTy::ArrF64 => "[f64]",
+            NTy::ArrBool => "[bool]",
+        };
         let params: Vec<String> = self.params.iter().map(|&p| format!("{p}: {}", ty(self.ty(p)))).collect();
         let ret = self.ret.map_or("unit", ty);
         writeln!(f, "fn {}({}) -> {ret}", self.name, params.join(", "))?;

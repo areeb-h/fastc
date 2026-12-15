@@ -37,17 +37,17 @@ checks arithmetic and bounds, and exposes resource decisions through inspection 
 - **Resource-aware:** value semantics, copy-on-write and compiler-checked ownership.
 - **Inspectable:** embedded documentation, diagnostics and semantic tooling.
 - **Practical:** experimental HTTP, JSON, SQL checked against your schema (SQLite, and PostgreSQL),
-  UUIDs, command-line options and native interoperability.
+  UUIDs, time and clocks, command-line options and native interoperability.
 
 ## Get started
 
-**[Download v0.2.6](https://github.com/areeb-h/fastc/releases/tag/v0.2.6)** · Linux x86-64
+**[Download v0.2.7](https://github.com/areeb-h/fastc/releases/tag/v0.2.7)** · Linux x86-64
 
 On Ubuntu 24.04 with GCC or Clang:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.6/scripts/install.sh
-FASTC_VERSION=v0.2.6 sh install.sh
+curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.7/scripts/install.sh
+FASTC_VERSION=v0.2.7 sh install.sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
@@ -69,6 +69,8 @@ fastc build main.fc -o hello
 ```
 
 ## Small by design
+
+<!-- TODO(v0.2.7 footprint): replace these figures, the release line below and the build evidence link with v0.2.7's footprint.json; until then they are v0.2.6's measurements. -->
 
 | Metric | Measured |
 | --- | ---: |

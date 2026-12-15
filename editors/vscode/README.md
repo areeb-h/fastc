@@ -8,7 +8,7 @@ Install locally from this directory:
 
 ```sh
 npx --yes @vscode/vsce package
-code --install-extension fastc-language-0.10.0.vsix
+code --install-extension fastc-language-0.11.0.vsix
 ```
 
 For WSL, install in the remote WSL extension host and set fastc.compilerPath
@@ -42,6 +42,8 @@ declarations, `region` statements, `borrow` and `mut` parameters, `test` with
 declarations are keywords only where the compiler reads them as such. Snippets
 `sqlone`, `transaction`, `uuidv7` and `options` write a query, a transaction
 block, a time-ordered UUID key and command-line options read into a record.
+In 0.11.0 the `elapsed` snippet measures how long something took with
+std.time's monotonic clock (ADR 0106, experimental).
 See [CHANGELOG.md](CHANGELOG.md).
 
 ## Current compiler features (experimental)

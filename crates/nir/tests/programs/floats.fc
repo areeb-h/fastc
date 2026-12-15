@@ -1,0 +1,80 @@
+# NB0 slice 4: floats, and arrays of floats and bools.
+
+fn mean(xs: [float]) -> float {
+    mut t = 0.0
+    for x in xs {
+        t += x
+    }
+    return t / xs.count().to_float()
+}
+
+fn axpy(ys: [float], xs: [float], a: float) -> [float] {
+    mut out = ys
+    for i in 0..out.count() {
+        out[i] = out[i] + a * xs[i]
+    }
+    return out
+}
+
+fn scale(xs: [float], k: float) -> [float] {
+    mut out: [float] = []
+    for x in xs {
+        out.push(x * k)
+    }
+    for i in 0..out.count() {
+        out[i] -= 0.5
+    }
+    return out
+}
+
+fn mix(a: float, b: float, n: int) -> float {
+    c = a * b - a / b + -a
+    if a < b and c >= 0.0 or a == b {
+        return c + n.to_float() + n / 3
+    }
+    return a.abs() + b.sqrt() + 1e300 * 1e300
+}
+
+fn sieve(n: int) -> [bool] {
+    mut composite: [bool] = []
+    for _ in 0..n {
+        composite.push(false)
+    }
+    for i in 2..n {
+        if not composite[i] {
+            mut j = i * i
+            while j < n {
+                composite[j] = true
+                j += i
+            }
+        }
+    }
+    return composite
+}
+
+fn primes(n: int) -> int {
+    flags = sieve(n)
+    mut count = 0
+    for i in 2..flags.count() {
+        if not flags[i] {
+            count += 1
+        }
+    }
+    return count
+}
+
+fn main() {
+    print(mean([1.0, 2.0, 4.5]))
+    print(mean(axpy([1.0, 2.0, 3.0], [0.5, 0.25, 0.125], 2.0)))
+    print(mean(scale([1.5, -2.0, 1e10], 3.0)))
+    print(mix(3.0, 2.0, 4))
+    print(mix(1.0, -2.0, 4))
+    print(mix(2.0, 3.0, 7))
+    print(0.1 + 0.2)
+    print(1.0 / 0.0)
+    print(-0.0)
+    print((7.9).to_int() + (-7.9).to_int())
+    print(primes(100))
+    print(sieve(5)[4])
+    print(2.5 < 2.5)
+}

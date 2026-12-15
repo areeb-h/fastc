@@ -1,16 +1,16 @@
 # Fastc
 
-> Fastc is an experimental, statically typed programming language that compiles through C to small native executables. It has value semantics with automatic ownership, typed failures (`fails`, `fail`, `catch`), and an experimental web stack (typed HTTP routes, JSON, SQLite, views). The compiler carries its own documentation, so a coding agent can learn the language offline from the installed `fastc` binary. Current release: v0.2.6 (still experimental outside its Preview items; see "New in v0.2.6" below), for Linux x86-64 that needs GCC or Clang.
+> Fastc is an experimental, statically typed programming language that compiles through C to small native executables. It has value semantics with automatic ownership, typed failures (`fails`, `fail`, `catch`), and an experimental web stack (typed HTTP routes, JSON, SQLite, views). The compiler carries its own documentation, so a coding agent can learn the language offline from the installed `fastc` binary. Current release: v0.2.7 (still experimental outside its Preview items; see "New in v0.2.7" below), for Linux x86-64 that needs GCC or Clang.
 
 You probably have little or no training data about Fastc. Do not assume Rust, Go, Python or TypeScript syntax or library names. The installed compiler is the authority: when this file, a web page and the compiler disagree, believe the compiler.
 
 ## Start here (for AI agents)
 
-1. Install (Ubuntu 24.04 x86-64 with GCC or Clang; other platforms are not yet qualified). Do this even when a `fastc` is already installed, unless `fastc --version` prints `fastc 0.2.6` or later: an older one (such as 0.1.0 from `cargo install`, in `~/.cargo/bin`) lacks most of what this file describes, including `fastc agent`. Never fall back to an older compiler or to a checkout's build.
+1. Install (Ubuntu 24.04 x86-64 with GCC or Clang; other platforms are not yet qualified). Do this even when a `fastc` is already installed, unless `fastc --version` prints `fastc 0.2.7` or later: an older one (such as 0.1.0 from `cargo install`, in `~/.cargo/bin`) lacks most of what this file describes, including `fastc agent`. Never fall back to an older compiler or to a checkout's build.
 
    ```sh
-   curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.6/scripts/install.sh
-   FASTC_VERSION=v0.2.6 sh install.sh
+   curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.7/scripts/install.sh
+   FASTC_VERSION=v0.2.7 sh install.sh
    export PATH="$HOME/.local/bin:$PATH"
    ```
 
@@ -18,15 +18,15 @@ You probably have little or no training data about Fastc. Do not assume Rust, Go
 
    Then confirm the one your shell runs: `command -v fastc` and `fastc --version` must show the new one. The installer warns when another `fastc` comes first on PATH; remove that one (`cargo uninstall fastc` for `~/.cargo/bin`) or call `~/.local/bin/fastc` by its full path.
 
-   The installer verifies the archive checksum. Release: https://github.com/areeb-h/fastc/releases/tag/v0.2.6
+   The installer verifies the archive checksum. Release: https://github.com/areeb-h/fastc/releases/tag/v0.2.7
 
-2. Read the whole language reference once, from the compiler (about 89 KB of Markdown at v0.2.6, with checked examples and expected output):
+2. Read the whole language reference once, from the compiler (about 93 KB of Markdown at v0.2.7, with checked examples and expected output):
 
    ```sh
    fastc agent
    ```
 
-   If you cannot run the compiler yet, the same text for this release is at https://raw.githubusercontent.com/areeb-h/fastc/v0.2.6/docs/agent-quickstart.md
+   If you cannot run the compiler yet, the same text for this release is at https://raw.githubusercontent.com/areeb-h/fastc/v0.2.7/docs/agent-quickstart.md
 
 3. Write code, then loop until the check is clean:
 
@@ -125,7 +125,9 @@ fn main() {
 
 Output: `5`, `clamped: TooBig`, `100`, `3`, then `rejected ok 7`. Use `?` to pass the error up, or `catch e => fail Other` to translate it.
 
-New in v0.2.6 (experimental): std.uuid with every RFC 9562 version (`v4()`, the time-ordered `v7()` recommended for keys, `v1`, `v3`, `v5`, `v6`, `v8`), strict `parse`, canonical text in print, logs and JSON, literals checked when compiling, and `Uuid` columns in SQLite (16-byte BLOB) and PostgreSQL (`uuid`); std.postgres, `connect(url: Secret[str])` over verified TLS and SCRAM only, with `sql { … }` blocks, `one`, `maybe`, `all` and `run`, for a database declared `engine = "postgres"` (table records, transactions and migrations there come later); std.sql holds the engine-neutral `Sql`, values and `SqlError`; `std.process.options()` reads `--name value` options into a record; tests run each element of a table as its own case (`test "adds" for (a, b, want) in [ … ] { … }`) and `assert call fails Pattern` checks a failure; tuple assignment `(a, b) = (b, a + b)`; `fastc run --fast` and `build --fast` for quick iteration builds. Operands are now evaluated left to right even when an earlier one can panic.
+New in v0.2.7: std.time (ADR 0106, experimental): `now()` for the wall clock as a `Time`, written with `.rfc3339()` and read strictly with `parse`; `monotonic()` then `elapsed(start)` for how long something took, with `Duration`s made by `milliseconds`, `seconds` … and `sleep(d)`; UTC calendar fields with `utc`; recipe `timing`. Large release builds use every core (ADR 0104): from 1 MiB of a program's own C, GCC optimizes at link time with `-flto=auto`. Stores in range loops lose their bounds check like reads did. Fixed: a file in a project's subfolder checked alone (as VS Code does) resolves imports from the project root; `fastc check` of a library file without `main` checks it; `fastc docs --openapi` follows tables through `same_origin()`, `cors(…)` and the program's own wrapping functions; inline tables under `.same_origin()`, `.cors(…)`, `.mount(…)` and `.through(guard)` accept handlers that can't fail; `cors(routes, origins)` and `cookie(res, …)` work as functions; an empty `[]` in test cases takes its type from the other rows; `SqlError`'s old `Other(code: …)` says it was renamed to `Engine(code:, message:)`.
+
+In v0.2.6 (experimental): std.uuid with every RFC 9562 version (`v4()`, the time-ordered `v7()` recommended for keys, `v1`, `v3`, `v5`, `v6`, `v8`), strict `parse`, canonical text in print, logs and JSON, literals checked when compiling, and `Uuid` columns in SQLite (16-byte BLOB) and PostgreSQL (`uuid`); std.postgres, `connect(url: Secret[str])` over verified TLS and SCRAM only, with `sql { … }` blocks, `one`, `maybe`, `all` and `run`, for a database declared `engine = "postgres"` (table records, transactions and migrations there come later); std.sql holds the engine-neutral `Sql`, values and `SqlError`; `std.process.options()` reads `--name value` options into a record; tests run each element of a table as its own case (`test "adds" for (a, b, want) in [ … ] { … }`) and `assert call fails Pattern` checks a failure; tuple assignment `(a, b) = (b, a + b)`; `fastc run --fast` and `build --fast` for quick iteration builds. Operands are now evaluated left to right even when an earlier one can panic.
 
 In v0.2.5: native data (ADR 0083, experimental): `sql { … }` blocks with `$` values bound once and checked against their columns; rows decoded into records whose fields must match the result's columns exactly; `[database.NAME]` in fastc.toml with migrations, so every block is checked against the schema they make, and `fastc explain sql` and `fastc db`; `predicate` declarations spliced with `@{…}`; `transaction db as tx { … }` blocks that commit at their end and roll back on any failure; and `table` records with `db.get[T](id)`, `insert`, `update` (only the fields named) and `delete`. Also: 15 items are Preview (ADR 0070); `fastc test --verbose` and `fastc test module.name`; `a.min(b)`, `a.max(b)` and `x in xs`; explicit type arguments `f[int](…)`; arrays use less memory (ADR 0080).
 
@@ -160,20 +162,20 @@ Read diagnostics closely: most carry a `help` field with the exact fix. `fastc a
 - [Agent guide](https://fastc-native-lab.vercel.app/agent-guide.md): install header plus exactly what `fastc agent` prints for this release. Mirror: https://raw.githubusercontent.com/areeb-h/fastc/main/website/agent-guide.md
 - [Capabilities](https://fastc-native-lab.vercel.app/capabilities.json): `fastc capabilities --json` for this release. Mirror: https://raw.githubusercontent.com/areeb-h/fastc/main/website/capabilities.json
 
-## Docs (pinned to v0.2.6)
+## Docs (pinned to v0.2.7)
 
-- [Agent quick reference](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.6/docs/agent-quickstart.md): the text `fastc agent` prints: workflow, syntax, routes, JSON, views, tests, boundaries.
-- [Language specification](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.6/docs/language-spec.md)
-- [Canonical syntax and migration status](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.6/docs/syntax-consolidation.md)
-- [Standard library](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.6/std/README.md)
-- [Examples index](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.6/examples/README.md)
-- [README](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.6/README.md)
+- [Agent quick reference](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.7/docs/agent-quickstart.md): the text `fastc agent` prints: workflow, syntax, routes, JSON, views, tests, boundaries.
+- [Language specification](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.7/docs/language-spec.md)
+- [Canonical syntax and migration status](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.7/docs/syntax-consolidation.md)
+- [Standard library](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.7/std/README.md)
+- [Examples index](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.7/examples/README.md)
+- [README](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.7/README.md)
 
 ## Example applications
 
-- [Todo HTTP server](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.6/examples/applications/todo_server.fc)
-- [Ledger](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.6/examples/applications/ledger.fc)
-- [Expense report](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.6/examples/applications/expense_report.fc)
+- [Todo HTTP server](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.7/examples/applications/todo_server.fc)
+- [Ledger](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.7/examples/applications/ledger.fc)
+- [Expense report](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.7/examples/applications/expense_report.fc)
 
 ## License
 
