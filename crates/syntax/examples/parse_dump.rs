@@ -57,6 +57,19 @@ impl Dump<'_> {
     fn open(&mut self, kind: &str, span: fastc_syntax::Span) {
         self.out.push_str(&format!("({kind} {} {}", span.start, span.end));
     }
+    fn sql_part(&mut self, p: &SqlPart) {
+        match p {
+            SqlPart::Text(t, sp) => self.out.push_str(&format!(" (Text {} {} {})", sp.start, sp.end, q(t))),
+            SqlPart::Value(x) => { self.out.push(' '); self.expr(x); }
+            SqlPart::Splice { name, name_span, args, span } => {
+                self.out.push(' ');
+                self.open("Splice", *span);
+                self.name(name, *name_span);
+                for a in args { self.out.push(' '); self.expr(a); }
+                self.close();
+            }
+        }
+    }
     fn word(&mut self, w: &str) {
         self.out.push(' ');
         self.out.push_str(w);
@@ -174,12 +187,7 @@ impl Dump<'_> {
             ExprKind::Sql { database, parts } => {
                 self.open("Sql", s);
                 self.word(&database.as_deref().map_or("-".to_string(), q));
-                for p in parts {
-                    match p {
-                        SqlPart::Text(t, sp) => self.out.push_str(&format!(" (Text {} {} {})", sp.start, sp.end, q(t))),
-                        SqlPart::Value(x) => { self.out.push(' '); self.expr(x); }
-                    }
-                }
+                for p in parts { self.sql_part(p); }
             }
             ExprKind::Name(n) => { self.open("Name", s); self.word(&q(n)); }
             ExprKind::Array(items) => { self.open("Array", s); for x in items { self.out.push(' '); self.expr(x); } }
@@ -790,6 +798,14 @@ impl Dump<'_> {
             self.out.push('\n');
             self.open("Database", d.span);
             self.name(&d.name, d.name_span);
+            self.close();
+        }
+        for d in &prog.predicates {
+            self.out.push('\n');
+            self.open("Predicate", d.span);
+            self.name(&d.name, d.name_span);
+            self.params_list(&d.params);
+            for p in &d.body { self.sql_part(p); }
             self.close();
         }
         self.out.push_str("\n)");

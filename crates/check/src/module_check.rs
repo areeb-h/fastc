@@ -183,6 +183,16 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
             }
         }
     }
+    for (module, m) in graph.modules.iter().enumerate() {
+        if m.program.predicates.is_empty() {
+            continue;
+        }
+        c.current_module = module;
+        c.type_ids.clone_from(&type_scopes[module]);
+        c.ctors.clone_from(&ctor_scopes[module]);
+        c.modules.clone_from(&qualified[module]);
+        c.collect_predicates(module, &m.program.predicates);
+    }
     for table in &tables {
         for members in table.overloads.values() {
             let members: Vec<usize> = members.iter().filter_map(|d| indices.index(*d)).collect();

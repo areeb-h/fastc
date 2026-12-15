@@ -31,6 +31,7 @@ export type N = IntLit
     | Hole
     | SqlBlock
     | SqlText
+    | SqlSplice
     | Spec
     | Name
     | Array
@@ -98,6 +99,7 @@ export type N = IntLit
     | File
     | Import
     | Database
+    | Predicate
     | Export
     | Fn
     | TParams
@@ -2020,6 +2022,8 @@ fn sql_parts(src: str, p: mut Parser, t: int) -> int fails Stop {
                 x = node(p, Field, piece.start, e, 1, s, e, 0)
             }
             push(p, x)
+        } else if piece.text == "@" {
+            splice(src, p, piece)?
         } else {
             if blank(src[piece.start..piece.end]) {
                 error(p, piece.start - 2, piece.end + 1, "empty `$()` in a `sql` block", "put a Fastc expression inside, like `$(year - 1)`")?
@@ -2033,6 +2037,47 @@ fn sql_parts(src: str, p: mut Parser, t: int) -> int fails Stop {
         n += 1
     }
     n
+}
+
+# `@{name(args)}` (ADR 0083 section 9): a `SqlSplice` on the stack, its
+# children the arguments, `a..b` the predicate's name. Only a call with
+# positional arguments and no type arguments is one.
+fn splice(src: str, p: mut Parser, piece: Piece) fails Stop {
+    shape = "write a predicate's call: `@{{matching(s, pattern)}}`"
+    start = piece.start - 2
+    end = piece.end + 1
+    if blank(src[piece.start..piece.end]) {
+        error(p, start, end, "empty `@{{}}` in a `sql` block", shape)?
+    }
+    h = hole_part(src, p, piece.start, piece.end)?
+    if p.nodes[h].count > 1 {
+        error(p, start, end, "`@{{…}}` takes a predicate's call", shape)?
+    }
+    call = p.nodes[p.kids[p.nodes[h].first]]
+    mut j = 0
+    while j < call.count and call.kind == Call {
+        if p.nodes[p.kids[call.first + j]].kind != Arg {
+            break
+        }
+        j += 1
+    }
+    if call.kind != Call or j < call.count {
+        error(p, call.start, call.end, "`@{{…}}` takes a predicate's call", shape)?
+    }
+    j = 0
+    while j < call.count {
+        a = p.nodes[p.kids[call.first + j]]
+        if a.a >= 0 or a.value == 1 {
+            error(p, a.start, a.end, "a predicate's arguments are positional", "pass each argument in order, without a name")?
+        }
+        j += 1
+    }
+    j = 0
+    while j < call.count {
+        push(p, p.kids[p.nodes[p.kids[call.first + j]].first])
+        j += 1
+    }
+    push(p, node(p, SqlSplice, start, end, call.count, call.a, call.b, 0))
 }
 
 # The hole `src[start..end]` of a string, lexed and parsed as an
@@ -2196,6 +2241,8 @@ fn at_interface_decl(src: str, p: Parser) -> bool = is_word(src, p, "interface")
 
 fn at_test_decl(src: str, p: Parser) -> bool = is_word(src, p, "test") and kind_at(p, 1) == Str
 
+fn at_predicate_decl(src: str, p: Parser) -> bool = is_word(src, p, "predicate") and kind_at(p, 1) == Ident
+
 fn at_view_decl(src: str, p: Parser) -> bool {
     if word_at(src, p, 0, "view") and kind_at(p, 1) == Ident {
         return true
@@ -2206,7 +2253,7 @@ fn at_view_decl(src: str, p: Parser) -> bool {
 # Skips to the next line that starts a declaration.
 fn synchronize_top(src: str, p: mut Parser) {
     while kind(p) != Eof {
-        starts = at_function_decl(src, p) or kind(p) == KwType or at_test_decl(src, p) or at_interface_decl(src, p) or at_view_decl(src, p)
+        starts = at_function_decl(src, p) or kind(p) == KwType or at_test_decl(src, p) or at_interface_decl(src, p) or at_view_decl(src, p) or at_predicate_decl(src, p)
         if starts and (p.pos == 0 or p.toks[p.pos - 1].kind == Newline) {
             return
         }
@@ -2221,16 +2268,18 @@ export fn file(src: str, p: mut Parser) -> int {
     mut tests: [str] = []
     # Whether a `database NAME` came already.
     mut has_database = false
+    # Predicate names so far, for duplicates.
+    mut predicates: [str] = []
     while true {
         skip_newlines(p)
         if kind(p) == Eof {
             break
         }
         height = p.stack.count()
-        d = declaration(src, p, tests, has_database) catch _ => -1
+        d = declaration(src, p, tests, has_database, predicates) catch _ => -1
         if d == -2 {
-            # A test whose name another has, or a second `database`:
-            # reported, left out.
+            # A test or predicate whose name another has, or a second
+            # `database`: reported, left out.
             continue
         }
         if d < 0 {
@@ -2246,8 +2295,9 @@ export fn file(src: str, p: mut Parser) -> int {
     node(p, File, 0, 0, n, 0, 0, 0)
 }
 
-# One declaration, -2 for a test or `database` left out as a duplicate.
-fn declaration(src: str, p: mut Parser, tests: mut [str], has_database: mut bool) -> int fails Stop {
+# One declaration, -2 for a test, predicate or `database` left out as a
+# duplicate.
+fn declaration(src: str, p: mut Parser, tests: mut [str], has_database: mut bool, predicates: mut [str]) -> int fails Stop {
     if is_word(src, p, "extern") and kind_at(p, 1) == Str {
         return extern_block(src, p)?
     }
@@ -2271,6 +2321,17 @@ fn declaration(src: str, p: mut Parser, tests: mut [str], has_database: mut bool
         has_database = true
         return d
     }
+    if at_predicate_decl(src, p) {
+        d = predicate_decl(src, p)?
+        name_node = p.nodes[p.kids[p.nodes[d].first]]
+        name = src[name_node.start..name_node.end]
+        if predicates.contains(name) {
+            report(p, name_node.start, name_node.end, "there is already a predicate named `{name}` in this module", "give each predicate its own name")
+            return -2
+        }
+        predicates.push(name)
+        return d
+    }
     if is_word(src, p, "import") {
         return import_decl(src, p)?
     }
@@ -2279,6 +2340,14 @@ fn declaration(src: str, p: mut Parser, tests: mut [str], has_database: mut bool
         bump(p)
         mut d = -1
         mut kind_of = 0
+        if at_predicate_decl(src, p) {
+            # Refused, and kept: the Rust parser keeps it too.
+            d = predicate_decl(src, p)?
+            name_node = p.nodes[p.kids[p.nodes[d].first]]
+            report(p, start, name_node.end, "a predicate is used only in its own module", "remove `export`; a module that needs the condition declares its own predicate")
+            predicates.push(src[name_node.start..name_node.end])
+            return d
+        }
         if at_builtin_decl(src, p) {
             d = builtin_decl(src, p)?
             if p.nodes[d].kind == TypeDecl {
@@ -2335,6 +2404,59 @@ fn database_decl(src: str, p: mut Parser) -> int fails Stop {
     }
     push(p, nm(p, name))
     node(p, Database, start, p.toks[name].end, 1, 0, 0, 0)
+}
+
+# `predicate name(params) { SQL }` (ADR 0083 section 9): a `Predicate`
+# whose children are its name, its `Params` and its body's pieces. The
+# lexer reads the body as one `sql` token.
+fn predicate_decl(src: str, p: mut Parser) -> int fails Stop {
+    start = cur_start(p)
+    bump(p)
+    name = ident(src, p, "the predicate's name")?
+    expect(src, p, LParen, "after the predicate's name")?
+    ps = params(src, p, "parameter")?
+    expect(src, p, RParen, "to close the parameter list")?
+    help = "give each parameter a plain type; every argument is passed at the `@{{…}}`"
+    pn = p.nodes[ps]
+    mut i = 0
+    while i < pn.count {
+        f = p.nodes[p.kids[pn.first + i]]
+        d = p.nodes[p.kids[f.first + 1]]
+        if d.kind != Missing {
+            return error(p, d.start, d.end, "a predicate's parameter can't have a default value", help)?
+        }
+        if f.a >= 0 {
+            return error(p, f.a, f.a + 6, "a predicate's parameter can't be `borrow`", help)?
+        }
+        if f.b >= 0 {
+            return error(p, f.b, f.b + 3, "a predicate's parameter can't be `mut`", help)?
+        }
+        i += 1
+    }
+    if kind(p) != Sql or sql_name(src, p.toks[p.pos]) != "" {
+        return error(p, cur_start(p), cur_end(p), "expected `{{` and the predicate's SQL", "write the condition in braces: `predicate open_books(year: int) {{ year >= $year }}`")?
+    }
+    t = bump(p)
+    body = p.toks[t]
+    push(p, nm(p, name))
+    push(p, ps)
+    n = sql_parts(src, p, t)?
+    mut filled = false
+    mut j = p.stack.count() - n
+    while j < p.stack.count() {
+        part = p.nodes[p.stack[j]]
+        if part.kind != SqlText or not blank(src[part.start..part.end]) {
+            filled = true
+        }
+        j += 1
+    }
+    if not filled {
+        return error(p, body.start, body.end, "a predicate's body is empty", "write one SQL condition, like `year >= $year`")?
+    }
+    if kind(p) != Newline and kind(p) != Eof {
+        return error(p, cur_start(p), cur_end(p), "expected the end of the line after the predicate's `}}`", "start the next declaration on its own line")?
+    }
+    node(p, Predicate, start, body.end, n + 2, 0, 0, 0)
 }
 
 # `interface Shape { fn area(self) -> float … }`.
@@ -3551,7 +3673,7 @@ fn work_span(p: Parser, w: Work) -> (int, int) {
 export fn verify(p: Parser, file: int) -> (int, int) {
     mut work: [Work] = []
     f = p.nodes[file]
-    for pass in 0..2 {
+    for pass in 0..3 {
         mut i = 0
         while i < f.count {
             mut d = p.nodes[p.kids[f.first + i]]
@@ -3562,6 +3684,13 @@ export fn verify(p: Parser, file: int) -> (int, int) {
                 roots_fn(p, d, work)
             } else if pass == 1 and d.kind == TypeDecl {
                 roots_type(p, d, work)
+            } else if pass == 2 and d.kind == Predicate {
+                param_types(p, p.kids[d.first + 1], work)
+                mut k = 2
+                while k < d.count {
+                    sql_value(p, p.kids[d.first + k], 1, work)
+                    k += 1
+                }
             }
             i += 1
         }
@@ -3576,6 +3705,20 @@ export fn verify(p: Parser, file: int) -> (int, int) {
         children(p, w, work)
     }
     (-1, -1)
+}
+
+# A `sql` part's values: a `$` value, or a splice's arguments.
+fn sql_value(p: Parser, id: int, depth: int, work: mut [Work]) {
+    k = p.nodes[id]
+    if k.kind == SqlSplice {
+        mut i = 0
+        while i < k.count {
+            item(p, VExpr, p.kids[k.first + i], depth, work)
+            i += 1
+        }
+    } else if k.kind != SqlText {
+        item(p, VExpr, id, depth, work)
+    }
 }
 
 fn param_types(p: Parser, params: int, work: mut [Work]) {
@@ -3794,10 +3937,7 @@ fn expr_children(p: Parser, n: Node, depth: int, work: mut [Work]) {
         SqlBlock => {
             mut i = 0
             while i < n.count {
-                k = p.kids[n.first + i]
-                if p.nodes[k].kind != SqlText {
-                    item(p, VExpr, k, depth, work)
-                }
+                sql_value(p, p.kids[n.first + i], depth, work)
                 i += 1
             }
         }

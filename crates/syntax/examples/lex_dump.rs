@@ -7,7 +7,8 @@
 //! source text without `_` (both lexers convert that same text). A string
 //! is followed by one indented line per piece, `L text` or `H offset text`.
 //! A `sql` block is `Sql NAME` (`-` for none), then one indented line per
-//! piece: `T offset text`, `P offset a.b` or `H offset text`.
+//! piece: `T offset text`, `P offset a.b`, `H offset text` or `S offset
+//! text` (`@{…}`).
 //! Each diagnostic is `D start end message`, then `  help text` if any.
 //! With `--bench N` it only lexes, N times, and prints the token count.
 //! Text escapes `\`, newline, tab, carriage return and NUL as `\\ \n \t \r \0`.
@@ -69,6 +70,7 @@ fn main() {
                         SqlPiece::Text { text, offset } => l.push_str(&format!("\n  T {offset} {}", esc(text))),
                         SqlPiece::Path { names, offset } => l.push_str(&format!("\n  P {offset} {}", names.join("."))),
                         SqlPiece::Hole { src, offset } => l.push_str(&format!("\n  H {offset} {}", esc(src))),
+                        SqlPiece::Splice { src, offset } => l.push_str(&format!("\n  S {offset} {}", esc(src))),
                     }
                 }
                 l

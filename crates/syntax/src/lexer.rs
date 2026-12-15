@@ -42,6 +42,9 @@ pub enum SqlPiece {
     Path { names: Vec<String>, offset: usize },
     /// `$(expr)`: the expression's source and its offset in the file.
     Hole { src: String, offset: usize },
+    /// `@{pred(args)}`: a predicate spliced in (ADR 0083 section 9), the
+    /// call's source and its offset in the file.
+    Splice { src: String, offset: usize },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -272,6 +275,22 @@ impl<'a> Lexer<'a> {
                         }
                     }
                 }
+                b'@' if self.peek(1) == b'{' => {
+                    let at = self.pos;
+                    flush(self, &mut pieces, text_start, at);
+                    let src_start = at + 2;
+                    match self.fastc_until(src_start, b'}') {
+                        Some(e) => {
+                            pieces.push(SqlPiece::Splice { src: self.src[src_start..e].to_string(), offset: self.base + src_start });
+                            self.pos = e + 1;
+                        }
+                        None => {
+                            self.err(at, at + 2, "unclosed `@{` in a `sql` block", "close the predicate's call with `}`");
+                            self.pos = self.bytes.len();
+                        }
+                    }
+                    text_start = self.pos;
+                }
                 b'$' => {
                     let at = self.pos;
                     let next = self.peek(1);
@@ -342,12 +361,17 @@ impl<'a> Lexer<'a> {
     /// The offset of the `)` closing a Fastc expression that starts at
     /// `from`, passing over strings, byte literals and nested brackets.
     fn fastc_parens(&self, from: usize) -> Option<usize> {
+        self.fastc_until(from, b')')
+    }
+
+    /// Where Fastc source from `from` ends at an unnested `close`.
+    fn fastc_until(&self, from: usize, close: u8) -> Option<usize> {
         let mut depth = 0usize;
         let mut p = from;
         while p < self.bytes.len() {
             match self.bytes[p] {
+                c if c == close && depth == 0 => return Some(p),
                 b'(' | b'[' | b'{' => depth += 1,
-                b')' if depth == 0 => return Some(p),
                 b')' | b']' | b'}' => depth = depth.saturating_sub(1),
                 b'"' => {
                     p += 1;
@@ -705,10 +729,48 @@ impl<'a> Lexer<'a> {
         self.push(Tok::Byte(0), start);
     }
 
+    /// After a top-level `predicate NAME(…)` (ADR 0083 section 9), whose
+    /// `{ … }` body is SQL, read as a `sql` block's is.
+    fn predicate_head(&self) -> bool {
+        if !self.delims.is_empty() || !matches!(self.toks.last(), Some(Token { tok: Tok::Sym(Sym::RParen), .. })) {
+            return false;
+        }
+        let mut depth = 0usize;
+        let mut i = self.toks.len();
+        while i > 0 {
+            i -= 1;
+            match self.toks[i].tok {
+                Tok::Sym(Sym::RParen) => depth += 1,
+                Tok::Sym(Sym::LParen) => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                Tok::Newline => return false,
+                _ => {}
+            }
+        }
+        let word = |j: usize, w: &str| matches!(&self.toks.get(j).map(|t| &t.tok), Some(Tok::Ident(x)) if x == w);
+        if depth != 0 || i < 2 || !matches!(self.toks[i - 1].tok, Tok::Ident(_)) || !word(i - 2, "predicate") {
+            return false;
+        }
+        match i.checked_sub(3) {
+            None => true,
+            Some(j) => matches!(self.toks[j].tok, Tok::Newline) || (word(j, "export") && (j == 0 || matches!(self.toks[j - 1].tok, Tok::Newline))),
+        }
+    }
+
     fn symbol(&mut self) {
         use Sym::*;
         let start = self.pos;
         let rest = &self.src[self.pos..];
+        if rest.starts_with('{') && self.predicate_head() {
+            self.pos += 1;
+            let pieces = self.sql_body(start);
+            self.push(Tok::Sql(None, pieces), start);
+            return;
+        }
         let table: &[(&str, Option<Sym>)] = &[
             ("...", Some(Ellipsis)),
             ("..=", Some(DotDotEq)),
@@ -893,12 +955,41 @@ mod resource_tests {
         let values: Vec<String> = pieces.iter().filter_map(|p| match p {
             SqlPiece::Path { names, .. } => Some(names.join(".")),
             SqlPiece::Hole { src, .. } => Some(format!("({src})")),
+            SqlPiece::Splice { src, .. } => Some(format!("@{{{src}}}")),
             SqlPiece::Text { .. } => None,
         }).collect();
         assert_eq!(values, ["d.e", "(g + 1)"]);
+        let (tokens, diagnostics) = lex("sql { SELECT 1 WHERE @{p(a, f(b))} AND '@{q}' }", 0);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let Tok::Sql(None, pieces) = &tokens[0].tok else { panic!("{:?}", tokens[0].tok) };
+        let splices: Vec<&str> = pieces.iter().filter_map(|p| match p {
+            SqlPiece::Splice { src, .. } => Some(src.as_str()),
+            _ => None,
+        }).collect();
+        // Inside a quoted string `@{q}` is text.
+        assert_eq!(splices, ["p(a, f(b))"]);
         // Found by the self-hosted lexer port: a backslash ending the file
         // inside `E'…'` used to slice past the end.
         let (_, diagnostics) = lex("x = sql { E'a\\", 0);
         assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
+    }
+
+    #[test]
+    fn predicate_bodies_are_sql() {
+        let (tokens, diagnostics) = lex("predicate cheap(max: int) { price < $max }
+export predicate x() { 1 = 1 }
+", 0);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let bodies = tokens.iter().filter(|t| matches!(t.tok, Tok::Sql(None, _))).count();
+        assert_eq!(bodies, 2);
+        // Only a declaration at the start of a line reads its body as SQL.
+        let (tokens, _) = lex("f = g(predicate) { }
+x = predicate(a) {}
+", 0);
+        assert!(!tokens.iter().any(|t| matches!(t.tok, Tok::Sql(..))));
+        // An unclosed body is reported.
+        let (_, diagnostics) = lex("predicate p() { a = 1
+", 0);
+        assert!(!diagnostics.is_empty());
     }
 }

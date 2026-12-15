@@ -1,0 +1,49 @@
+import std.sqlite.{Db, Sql, open, one, all}
+
+type Book(id: int, title: str)
+
+predicate stray(year: int) {
+    year > $since
+}
+
+predicate unbalanced(year: int) {
+    year > $year) OR (1 = 1
+}
+
+predicate two(year: int) {
+    year > $year; DELETE FROM books
+}
+
+predicate ping(n: int) {
+    id > $n OR @{pong(n)}
+}
+
+predicate pong(n: int) {
+    id < $n AND @{ping(n)}
+}
+
+predicate missing_inner(n: int) {
+    id > $n AND @{nowhere(n)}
+}
+
+predicate leaky(n: int) {
+    id > $(n + outside)
+}
+
+predicate fine(year: int) {
+    year >= $year
+}
+
+fn helper(n: int) -> int = n
+
+fn main() {
+    db = open(":memory:") catch e => panic("{e}")
+    outside = 2
+    a: int = one(db, sql { SELECT count(*) FROM books WHERE @{nope(1)} }) catch 0
+    b: int = one(db, sql { SELECT count(*) FROM books WHERE @{helper(1)} }) catch 0
+    c: int = one(db, sql { SELECT count(*) FROM books WHERE @{fine(1, 2)} }) catch 0
+    d: int = one(db, sql { SELECT count(*) FROM books WHERE @{fine("1965")} }) catch 0
+    f: int = one(db, sql { SELECT count(*) FROM books WHERE @{leaky(1)} OR @{leaky(2)} }) catch 0
+    g = fine(1965)
+    print(a, b, c, d, f, g, outside)
+}

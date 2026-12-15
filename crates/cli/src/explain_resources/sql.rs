@@ -82,7 +82,15 @@ fn to_text(sf: &SourceFile, statements: &[Statement], databases: &[DatabaseFacts
         let (line, at) = place(sf, s.site.file, s.site.start);
         let place = line.map_or(format!("offset {at}"), |l| format!("line {l}"));
         let _ = writeln!(out, "{} #{} ({place}), run as {}", s.database, s.number, cardinality(s.cardinality));
-        let _ = writeln!(out, "  {}", s.text.split_whitespace().collect::<Vec<_>>().join(" "));
+        // On one line, unless a `--` comment would then hide what follows it.
+        let lines: Vec<String> = s.text.lines().map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|l| !l.is_empty()).collect();
+        if lines.iter().any(|l| l.contains("--")) {
+            for line in &lines {
+                let _ = writeln!(out, "  {line}");
+            }
+        } else {
+            let _ = writeln!(out, "  {}", lines.join(" "));
+        }
         let _ = writeln!(out, "  checked: {}", s.checked);
         for p in &s.parameters {
             let (line, _) = self::place(sf, p.source.file, p.source.start);

@@ -385,6 +385,9 @@ impl Checker<'_> {
         if let Some(h) = table {
             return h.to_string();
         }
+        if let Some(p) = self.sql.splicing.last() {
+            return format!("predicate `{p}` sees only its parameters: add `{name}` to them and pass it at the `@{{…}}`");
+        }
         let names: Vec<&str> = cx.scopes.iter().flatten().map(|&id| cx.locals[id].name.as_str()).collect();
         near_match(name, names).map(|m| format!("did you mean `{m}`?")).unwrap_or_default()
     }

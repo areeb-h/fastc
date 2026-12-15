@@ -27,6 +27,10 @@ pub(super) fn verify(program: &Program) -> Result<(), Span> {
             },
         }
     }
+    for d in &program.predicates {
+        for p in &d.params { work.push((Node::Ty(&p.ty), 1)); }
+        for p in &d.body { sql_part(p, &mut |n| work.push((n, 1))); }
+    }
     let mut count = 0;
     while let Some((node, depth)) = work.pop() {
         count += 1;
@@ -66,7 +70,7 @@ pub(super) fn verify(program: &Program) -> Result<(), Span> {
             Node::Expr(e) => match &e.kind {
                 ExprKind::Int(_) | ExprKind::Byte(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Name(_) | ExprKind::None | ExprKind::Error => {},
                 ExprKind::Str(ps) => for p in ps { if let StrPart::Hole(e,_) = p { push(Node::Expr(e)); } },
-                ExprKind::Sql { parts, .. } => for p in parts { if let SqlPart::Value(e) = p { push(Node::Expr(e)); } },
+                ExprKind::Sql { parts, .. } => for p in parts { sql_part(p, &mut push); },
                 ExprKind::Array(es) | ExprKind::Tuple(es) => for e in es { push(Node::Expr(e)); },
                 ExprKind::Map(es) => for (k,v) in es { push(Node::Expr(k)); push(Node::Expr(v)); },
                 ExprKind::Lambda { body,.. } | ExprKind::Unary(_,body) | ExprKind::Try(body) | ExprKind::Field { base:body,.. } => push(Node::Expr(body)),
@@ -91,4 +95,13 @@ fn composed_chains_are_bounded() {
     for _ in 0..3 { e = format!("({e}){}", ".field".repeat(60)); }
     let (_, diagnostics) = parse(&format!("fn main() = {e}"));
     assert!(!diagnostics.is_empty());
+}
+
+/// A `sql` part's values: a `$` value, or a splice's arguments.
+fn sql_part<'a>(p: &'a SqlPart, push: &mut impl FnMut(Node<'a>)) {
+    match p {
+        SqlPart::Value(e) => push(Node::Expr(e)),
+        SqlPart::Splice { args, .. } => for a in args { push(Node::Expr(a)); },
+        SqlPart::Text(..) => {}
+    }
 }

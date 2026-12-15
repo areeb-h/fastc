@@ -339,6 +339,69 @@ fn main() {
 }
 
 #[test]
+fn predicates_resolve_columns_where_they_are_spliced() {
+    let app = r#"import std.sqlite.{open, one, migrate}
+
+predicate long(pages: int) {
+    pages > $pages
+}
+
+predicate titled(t: str) {
+    title = $t
+}
+
+fn main() {
+    db = open(":memory:") catch _ {
+        return
+    }
+    migrate(db) catch _ {
+        return
+    }
+    _a: int = db.one(sql { SELECT count(*) FROM books WHERE @{long(300)} }) catch _ {
+        return
+    }
+    n: int = db.one(sql { SELECT count(*) FROM books WHERE @{titled("Dune")} AND year > $(1900) }) catch _ {
+        return
+    }
+    print(n)
+}
+"#;
+    let dir = project("predicates", &[("fastc.toml", MANIFEST), ("migrations/main/0001_books.sql", BOOKS), ("app.fc", app)]);
+    let t = text(&fastc(&dir, &["check", "app.fc"]));
+    assert!(t.contains("no such column: pages: the migrations of database `main` make no `pages`"), "{t}");
+    assert!(t.contains("the statement includes predicate `long` (line 3)"), "{t}");
+    assert!(!t.contains("titled"), "{t}");
+    let two = r#"import std.sqlite.{open, one}
+
+database logs
+
+predicate started(what: str) {
+    what = $what
+}
+
+predicate recent(day: int) {
+    day > $day
+}
+
+fn main() {
+    db = open(":memory:") catch _ {
+        return
+    }
+    _n: int = db.one(sql main { SELECT count(*) FROM books WHERE @{started("x")} }) catch _ {
+        return
+    }
+}
+"#;
+    let none = "predicate any(n: int) {\n    id > $n\n}\n\nfn main() {\n}\n";
+    let dir = project("predicates-two", &[("fastc.toml", TWO), ("m/main/0001_books.sql", "CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT NOT NULL);\n"),
+        ("m/logs/0001_events.sql", "CREATE TABLE events (id INTEGER PRIMARY KEY, what TEXT NOT NULL);\n"), ("two.fc", two), ("none.fc", none)]);
+    let t = text(&fastc(&dir, &["check", "two.fc"]));
+    assert!(t.contains("predicate `started` belongs to database `logs`, but this block runs on `main`"), "{t}");
+    let t = text(&fastc(&dir, &["check", "none.fc"]));
+    assert!(t.contains("this module's predicates have no database, and the project has several"), "{t}");
+}
+
+#[test]
 fn fastc_db_validates_shows_and_migrates() {
     let dir = project("db-command", &[("fastc.toml", MANIFEST), ("migrations/main/0001_books.sql", BOOKS)]);
     let validate = fastc(&dir, &["db", "validate"]);
