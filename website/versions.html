@@ -61,14 +61,18 @@
   </div>
 
   <nav class="vindex" aria-label="Versions">
+    <a href="#v0-2-7">
+      <span class="vnum">0.2.7</span>
+      <span class="pill latest">Latest</span>
+      <span class="vsum"><code>std.time</code>, large builds on every core, editor and route fixes</span>
+    </a>
     <a href="#v0-2-6">
       <span class="vnum">0.2.6</span>
-      <span class="pill latest">Latest</span>
+      <span class="pill">Previous</span>
       <span class="vsum">UUIDs, PostgreSQL, test cases, command-line options, <code>--fast</code></span>
     </a>
     <a href="#v0-2-5">
       <span class="vnum">0.2.5</span>
-      <span class="pill">Previous</span>
       <span class="vsum">Transaction blocks, table records, SQL checked against your schema</span>
     </a>
     <a href="#v0-2-4">
@@ -94,11 +98,122 @@
     </a>
   </nav>
 
+  <!-- 0.2.7 -->
+  <section class="release" id="v0-2-7" aria-labelledby="v0-2-7-title">
+    <div class="release-meta">
+      <h2 id="v0-2-7-title">0.2.7</h2>
+      <span class="pill latest">Latest</span>
+      <p>Released December 15, 2026.</p>
+      <div class="meta-actions">
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.7/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
+        <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.7">Release notes</a>
+      </div>
+      <p class="upgrade"><b>Upgrading:</b> nothing in your code needs to change.</p>
+      <p class="upgrade">The download is 3.68 MB (was 3.69 MB); a stripped web server is 127,200 bytes, and 163,424 built with <code>musl-gcc -static</code>, both unchanged.</p>
+    </div>
+    <div class="changes">
+
+      <article class="change">
+        <div class="change-head"><span class="kind new">New</span><h3>Clocks, durations and timestamps</h3></div>
+        <p>std.time’s <code>now()</code> reads the wall clock as a <code>Time</code>, written as RFC 3339 with <code>.rfc3339()</code> and read strictly with <code>parse</code>. <code>monotonic()</code> and <code>elapsed(start)</code> measure how long something took on a clock that never goes back. <code>Duration</code>s are made with <code>milliseconds</code>, <code>seconds</code>, <code>minutes</code> … and print as <code>1h30m15s</code>; <code>sleep(d)</code> waits, and <code>utc</code> and <code>weekday</code> give calendar fields in UTC. Other time zones come later. Recipe <code>timing</code>. Experimental (ADR 0106).</p>
+        <div class="window"><div class="window-head"><span class="window-title file">clock.fc</span></div>
+<pre tabindex="0"><code><span class="kw">import</span> std.time.{<span class="ty">TimeError</span>, now, monotonic, elapsed, parse, seconds, minutes, utc}
+
+<span class="kw">fn</span> main() <span class="kw">fails</span> <span class="ty">TimeError</span> {
+    start = monotonic()
+    meeting = parse(<span class="str">"2026-12-15T09:30:00+05:00"</span>)?
+    print(meeting.rfc3339(), meeting.weekday(), utc(meeting).hour)
+    later = meeting.plus(minutes(<span class="num">90</span>).plus(seconds(<span class="num">15</span>)))
+    print(later.rfc3339(), later.since(meeting).text())
+    print(now().unix_seconds() &gt; meeting.unix_seconds(), elapsed(start).as_millis() &lt; <span class="num">1000</span>)
+    late = parse(<span class="str">"2026-12-15 09:30"</span>) <span class="kw">catch</span> e {
+        print(<span class="str">"refused: {e}"</span>)
+        <span class="kw">return</span>
+    }
+    print(late)
+}</code></pre></div>
+        <div class="ba">
+          <div class="ba-pane after"><span class="ba-label">Output</span><pre class="wrapped" tabindex="0"><code>2026-12-15T04:30:00Z Tuesday 4
+2026-12-15T06:00:15Z 1h30m15s
+true true
+refused: Format(at: 10, message: "expected `T` between the date and the time")</code></pre></div>
+        </div>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind fixed">Fixed</span><h3>A file in a subfolder checks on its own, as VS Code checks it</h3></div>
+        <p>Checking one file in a project’s subfolder (<code>fastc check cart/total.fc</code>, and the checks VS Code runs as you type) looked for its imports beside the file, so every import of a module at the project’s root was a false “no module” error. Imports now start from the project’s root, the nearest folder above the file with <code>fastc.toml</code>, as the build does. A library file with no <code>main</code> is checked as a library instead of being asked for one. Affects 0.2.6 and earlier.</p>
+        <div class="window"><div class="window-head"><span class="window-title file">cart/total.fc</span></div>
+<pre tabindex="0"><code><span class="kw">import</span> prices.{with_tax}
+
+<span class="kw">export</span> <span class="kw">fn</span> total(items: [<span class="ty">int</span>]) -&gt; <span class="ty">int</span> = with_tax(items.reduce(<span class="num">0</span>, (a, b) =&gt; a + b))</code></pre></div>
+        <div class="ba">
+          <div class="ba-pane before"><span class="ba-label">0.2.6, in cart/: fastc check total.fc</span><pre class="wrapped" tabindex="0"><code>error: no module `prices`: there is no prices.fc
+help: module paths start from the entry file's folder; check the spelling, or create the file</code></pre></div>
+          <div class="ba-pane after"><span class="ba-label">0.2.7</span><pre class="wrapped" tabindex="0"><code>(no errors; exit 0)</code></pre></div>
+        </div>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind fixed">Fixed</span><h3>Route tables through <code>same_origin()</code>, <code>cors</code> and <code>through</code></h3></div>
+        <p>A table written inline before <code>.same_origin()</code>, <code>.cors(…)</code>, <code>.mount(…)</code> or <code>.through(guard)</code> now takes the type its function declares, so handlers that can’t fail are accepted. <code>fastc docs --openapi</code> follows tables through these and through your own functions that wrap a table, instead of leaving their routes out. <code>cors(routes, origins)</code> and <code>cookie(res, …)</code> also work written as functions. Affects 0.2.6 and the earlier releases that have these functions.</p>
+        <div class="window"><div class="window-head"><span class="window-title file">notes.fc</span></div>
+<pre tabindex="0"><code><span class="kw">import</span> std.http.{get, post, serve, problem, <span class="ty">Route</span>}
+
+<span class="kw">type</span> <span class="ty">Db</span>(name: <span class="ty">str</span>)
+<span class="kw">type</span> <span class="ty">Missing</span>(id: <span class="ty">int</span>)
+<span class="kw">type</span> <span class="ty">Note</span>(id: <span class="ty">int</span>, text: <span class="ty">str</span>)
+
+<span class="kw">fn</span> list(_db: <span class="ty">Db</span>) -&gt; [<span class="ty">Note</span>] = []
+
+<span class="kw">fn</span> create(_db: <span class="ty">Db</span>, input: <span class="ty">Note</span>) -&gt; <span class="ty">Note</span> = input
+
+<span class="kw">fn</span> notes() -&gt; [<span class="ty">Route</span>[<span class="ty">Db</span>, <span class="ty">Missing</span>]] = [get(<span class="str">"/notes"</span>, list), post(<span class="str">"/notes"</span>, create)].same_origin()
+
+<span class="kw">fn</span> db() -&gt; <span class="ty">Db</span> <span class="kw">fails</span> <span class="ty">Missing</span> = <span class="ty">Db</span>(name: <span class="str">"app"</span>)
+
+<span class="kw">fn</span> main() {
+    serve(notes(), db, e =&gt; problem(<span class="num">500</span>, <span class="str">"no note {e.id}"</span>)) <span class="kw">catch</span> _ =&gt; print(<span class="str">"can't serve"</span>)
+}</code></pre></div>
+        <div class="ba">
+          <div class="ba-pane before"><span class="ba-label">0.2.6</span><pre class="wrapped" tabindex="0"><code>error: `list` can't fail, so its route's errors aren't known
+help: give the table a type, like `-&gt; [Route[Db, SqlError]]`</code></pre></div>
+          <div class="ba-pane after"><span class="ba-label">0.2.7: fastc docs --openapi notes.fc</span><pre class="wrapped" tabindex="0"><code>/notes: get, post</code></pre></div>
+        </div>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind fixed">Fixed</span><span class="kind better">Better</span><h3>Empty <code>[]</code> in test cases, and the renamed <code>Other</code></h3></div>
+        <p>An empty <code>[]</code> in a test’s cases, or any array literal, takes its type from the other elements; 0.2.6 refused it with “can’t tell the element type”. Code still matching std.sql’s old <code>Other(code: …)</code> is told it was renamed, with the new form.</p>
+        <div class="window"><div class="window-head"><span class="window-title file">total.fc</span></div>
+<pre tabindex="0"><code><span class="kw">fn</span> total(xs: [<span class="ty">int</span>]) -&gt; <span class="ty">int</span> = xs.reduce(<span class="num">0</span>, (a, b) =&gt; a + b)
+
+<span class="kw">test</span> <span class="str">"totals"</span> <span class="kw">for</span> (xs, want) <span class="kw">in</span> [([<span class="num">1</span>, <span class="num">2</span>, <span class="num">3</span>], <span class="num">6</span>), ([], <span class="num">0</span>), ([-<span class="num">4</span>, <span class="num">4</span>], <span class="num">0</span>)] {
+    <span class="kw">assert</span> total(xs) == want
+}</code></pre></div>
+        <div class="ba">
+          <div class="ba-pane after"><span class="ba-label">fastc test total.fc</span><pre class="wrapped" tabindex="0"><code>3 passed, 0 failed, in 1 file</code></pre></div>
+          <div class="ba-pane "><span class="ba-label">match e { Other(code: c) =&gt; … }</span><pre class="wrapped" tabindex="0"><code>error: `Other` was renamed: std.sql's SqlError has `Engine(code: str, message: str)`
+help: write `Engine(code: c, message: m)`; `code` is now the engine's own code as text (SQLite's number, PostgreSQL's SQLSTATE)</code></pre></div>
+        </div>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind better">Better</span><h3>Large programs build on every core</h3></div>
+        <ul class="ticks">
+          <li>A release build whose own functions come to 1 MiB of C or more is optimized at link time over every core when the compiler is GCC: the self-hosted parser builds in 3.5 s instead of 8.2 s on four cores and runs as fast (ADR 0104). Smaller programs, <code>--fast</code> and <code>--debug</code> build as before.</li>
+          <li>Stores into an array in a range loop, <code>ys[i] = v</code>, lose their bounds check as reads already had, behind one test before the loop; a store past the end still panics. A loop computing <code>ys[i] = ys[i] + a * xs[i]</code> over floats runs 1.9× faster because GCC can vectorize it.</li>
+        </ul>
+      </article>
+    </div>
+  </section>
+
+
   <!-- 0.2.6 -->
   <section class="release" id="v0-2-6" aria-labelledby="v0-2-6-title">
     <div class="release-meta">
       <h2 id="v0-2-6-title">0.2.6</h2>
-      <span class="pill latest">Latest</span>
+      <span class="pill">Previous</span>
       <p>Released December 15, 2026.</p>
       <div class="meta-actions">
         <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.6/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
@@ -222,7 +337,6 @@ help: byte 35 is `g`; write the canonical text, as `"6ba7b810-9dad-11d1-80b4-00c
   <section class="release" id="v0-2-5" aria-labelledby="v0-2-5-title">
     <div class="release-meta">
       <h2 id="v0-2-5-title">0.2.5</h2>
-      <span class="pill">Previous</span>
       <p>Released December 15, 2026.</p>
       <div class="meta-actions">
         <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.5/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>

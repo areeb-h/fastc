@@ -227,6 +227,38 @@ Start with immutable snapshots and source providers; retain existing CLI and
 editor fallback until parity. The application and concurrency roadmap remains
 open; historical priorities below are not the immediate execution order.
 
+## Progress at v0.2.7 (2026-12-15)
+
+Released in v0.2.7 (all experimental):
+
+- **Time** ([ADR 0106](adr/0106-std-time.md)): `std.time`, the wall clock,
+  a monotonic clock, durations, RFC 3339 and UTC calendar fields; time
+  zones other than UTC are not included yet.
+- **Native code generation** ([ADR 0096](adr/0096-native-code-generation.md)):
+  NB-B, large release builds optimized at link time over every core
+  ([ADR 0104](adr/0104-parallel-release-builds.md)); NB-C measured; NB-D,
+  stores in range loops without bounds checks; NB0 slices 3 and 4 in
+  `crates/nir` (research, unused by the shipped compiler).
+- **Self-hosting** ([ADR 0097](adr/0097-self-hosted-checker.md)): SH4b's
+  fourth to sixth steps, `match` and patterns, unpacking and tuple
+  assignment, map literals and slices; [ADR 0105](adr/0105-position-independent-code.md)
+  (proposed) for position-independent generated C.
+- **Fixes** from application use: subfolder files checked alone resolve
+  imports from the project root; `fastc check` of a library without
+  `main`; route tables and OpenAPI through `same_origin`, `cors`, `mount`,
+  `through` and wrapping functions; empty `[]` in test cases; the renamed
+  `SqlError` variant.
+
+Next:
+
+- PG2 and PG3, PostgreSQL's remaining slices;
+- DB7, prepared statement slots, which must beat the text cache;
+- T4, property tests ([ADR 0101](adr/0101-property-tests.md)), pending
+  acceptance;
+- SH4c, calls, starting with calls of the program's own functions;
+- time zones for std.time;
+- the remaining map slices.
+
 ## Progress at v0.2.6 (2026-12-15)
 
 Released in v0.2.6 (all experimental):
@@ -242,21 +274,12 @@ Released in v0.2.6 (all experimental):
 - **Tests** ([ADR 0093](adr/0093-test-failures-cases-output.md)): T1–T3,
   failure messages, test cases and test output.
 - **Self-hosting** ([ADR 0097](adr/0097-self-hosted-checker.md)): SH4a and
-  SH4b (see below).
+  SH4b's first three steps (see below).
 - **Native code generation** ([ADR 0096](adr/0096-native-code-generation.md)):
   NB0's first two slices, and NB-A as `--fast`
   ([ADR 0103](adr/0103-fast-builds.md)).
 - **Maps** ([ADR 0098](adr/0098-map-header.md)): the first slices of the new
   map header.
-
-Next:
-
-- PG2 and PG3, PostgreSQL's remaining slices;
-- DB7, prepared statement slots, which must beat the text cache;
-- T4, property tests ([ADR 0101](adr/0101-property-tests.md)), pending
-  acceptance;
-- SH4c, calls, starting with calls of the program's own functions;
-- the remaining map slices.
 
 ## Self-hosting (SH0–SH10, research)
 

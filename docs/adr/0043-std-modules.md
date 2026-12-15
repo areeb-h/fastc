@@ -73,7 +73,8 @@ puts SQLite in packages, which conflicts with the phase 4 exit check.
      release and the other modules' are not yet. `v0.2.6` added std.sql,
      std.postgres and std.uuid, all experimental, and moved `SqlError` and
      the other engine-neutral names from std.sqlite to std.sql, which the
-     rule allows because std.sqlite was experimental.
+     rule allows because std.sqlite was experimental. `v0.2.7` added
+     std.time ([ADR 0106](0106-std-time.md)), experimental.
    - std has no version of its own; it is the compiler's.
 7. **Each std module gets its own ADR before code**, listing its exported
    types, functions and failures. This ADR settles only the rules. The

@@ -1,6 +1,6 @@
 # Fastc for VS Code: changelog
 
-## Unreleased
+## 0.11.0 (with Fastc 0.2.7)
 
 - Snippet `elapsed`: how long something took, with std.time's monotonic
   clock (ADR 0106).
