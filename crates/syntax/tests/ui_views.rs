@@ -243,6 +243,8 @@ fn misuse_gets_specific_diagnostics() {
         ("view V {\n    state on = false\n    input(checked: bind on)\n}\n", "needs `type: \"checkbox\"`"),
         ("view V {\n    state on = false\n    input(type: \"checkbox\", value: \"y\", checked: bind on)\n}\n", "can't also set `value`"),
         ("view V {\n    state q = \"\"\n    input(type: \"checkbox\", value: bind q)\n}\n", "can't bind `value`"),
+        ("view V {\n    state pw = \"\"\n    input(type: \"password\", value: bind pw)\n}\n", "can't bind `value` of a password field: its state travels in the page's URL"),
+        ("view V {\n    state pw = \"\"\n    input(autocomplete: \"current-password\", value: bind pw)\n}\n", "`autocomplete: \"current-password\"`"),
         ("view V {\n    state q = \"\"\n    select(value: bind q) { option(value: \"a\") { \"A\" } }\n}\n", "binding a `select`"),
         ("view V {\n    state q = \"\"\n    textarea(value: bind q) { \"x\" }\n}\n", "can't have children"),
         ("view V {\n    state q = \"\"\n    input(value: bind q)\n    textarea(value: bind q)\n}\n", "already bound"),
@@ -454,4 +456,11 @@ fn the_browser_entry_decodes_each_parameter_by_type() {
     let js = ui::client::javascript(&m, Some("/assets/a.wasm")).unwrap();
     assert!(js.contains("W=\"/assets/a.wasm\"") && js.starts_with("/* fastc-ui-enhance-2"), "{}", &js[..200]);
     assert!(ui::client::javascript(&module(COUNTER), None).unwrap().contains("W=null"));
+}
+
+#[test]
+fn a_client_view_may_bind_a_password_field() {
+    // Its fields stay in the browser: never in the URL or the state form.
+    let m = module("client view Login {\n    state pw = \"\"\n    input(type: \"password\", value: bind pw)\n    button(on.click: { pw = \"\" }) { \"Clear\" }\n}\n");
+    assert_eq!(m.views[0].binds.len(), 1);
 }

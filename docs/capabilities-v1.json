@@ -50,7 +50,8 @@
     "ui": {
       "args": [
         "facts FILE [--view NAME] [--select sections]",
-        "client FILE [-o OUT.js]",
+        "client FILE [-o OUT.js] [--wasm-url /PATH.wasm]",
+        "wasm FILE -o OUT.wasm",
         "classes FILE [-o OUT.txt]",
         "assets --out-dir DIR --url-prefix /PREFIX/ --module OUT.fc [--client FILE] [--css FILE]..."
       ],

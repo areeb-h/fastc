@@ -916,7 +916,10 @@ describes the accepted grammar and its limits. Properties go in parentheses
 and children in a trailing block, one per line. Interactive views declare
 `state`, handle `on.click: { … }` on buttons and `bind` fields; their state
 travels in the URL and every handler runs natively on the server, so pages
-work without JavaScript. Render pages with `html.ui_document`, pass
+work without JavaScript. Because of that, a server view refuses to `bind` the
+`value` of a `type: "password"` input (or one with `autocomplete:
+"current-password"`, `"new-password"` or `"one-time-code"`): bind it in a
+client view, or send it in a POST form or action. Render pages with `html.ui_document`, pass
 `request: html.ui_request(query)` to the top view, and redirect to
 `html.ui_settled_url(…)` after an event. A `client view` (ADR 0076) instead
 runs in the browser after the server's first rendering: the same program

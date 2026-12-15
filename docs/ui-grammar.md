@@ -116,12 +116,18 @@ never moves across the boundary implicitly.
   that may, transitively, write output, call C (files, network, databases,
   processes) or call a function value it can't resolve. Pure Fastc
   functions and lambdas are fine. Changes to stored data belong in server
-  actions (not implemented yet).
+  actions: ordinary POST routes (see Current limitations and ADR 0076
+  section 6).
 - **Bindings.** `bind state` names a field after its state, so submitting
   sends the edited value: `value` of text-like inputs and textareas,
   `checked` of `type: "checkbox"` inputs (a hidden `false` precedes the
   box). A field that may not be submitted (inside `if`, a view's children,
   or with `disabled:`) is backed by a hidden copy of the value.
+  Because a server view's state travels in the URL, it can't bind `value`
+  of a `type: "password"` input, or of one whose `autocomplete:` is
+  `"current-password"`, `"new-password"` or `"one-time-code"`: the typed
+  secret would reach the address bar, history, server logs and `Referer`
+  headers. Bind it in a client view, or send it in a POST form or action.
 - **Structure over state.** `if`, `for` and `match` may read state and
   derived values: the server renders them again on every interaction.
 - **Settled URLs.** After a request that fired an event,
@@ -166,7 +172,8 @@ strings, identical float formatting.
   validate it as with URL state.
 - **Events and bindings.** As in server views: `on.click` on buttons (no
   form submission; guards are re-checked), `bind` on inputs and textareas,
-  which re-render the view on each keystroke without a request.
+  which re-render the view on each keystroke without a request. A client
+  view may bind a password field: its fields never leave the page.
 - **Parameters** must be `int`, `bool` or `str`. They are written into the
   page in the open (`data-fc-params`), so never pass anything secret.
 - **Effects.** The whole view, handlers included, may not write output or

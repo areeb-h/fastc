@@ -715,6 +715,24 @@ impl Cx<'_> {
                 self.err(*span, format!("an input of type `{}` can't bind `value`", ty.unwrap_or_default()), "bind a text-like input, or `checked` of a checkbox");
                 return None;
             }
+            // A server view's state travels in the page's URL (the state
+            // form is a GET form, and the enhancer writes the settled state
+            // to the address bar), so a bound password would land in
+            // history, server logs and Referer headers. A client view's
+            // fields stay in the browser (ADR 0076 §4, §7).
+            if *prop == "value" && !self.view.client() {
+                let auto = attrs.iter().find(|a| a.name == "autocomplete").and_then(literal);
+                let secret = if ty.as_deref() == Some("password") {
+                    Some("a password field".to_string())
+                } else {
+                    auto.filter(|a| matches!(a.as_str(), "current-password" | "new-password" | "one-time-code")).map(|a| format!("a field with `autocomplete: \"{a}\"`"))
+                };
+                if let Some(what) = secret {
+                    self.err(*span, format!("a server view can't bind `value` of {what}: its state travels in the page's URL"),
+                        "bind it in a client view, or send it in a POST form or action instead");
+                    return None;
+                }
+            }
         }
         let children = match &n.block {
             Some(b) if el.void => {
