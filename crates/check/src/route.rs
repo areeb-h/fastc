@@ -159,25 +159,31 @@ impl Checker<'_> {
 
     /// What browsers refuse, checked when written out: a `__Host-` cookie
     /// with a domain, another path or without `secure`; `partitioned`
-    /// without `secure`; CORS allowing `"*"` with credentials.
-    pub(crate) fn check_http_literals(&mut self, idx: usize, given: &Args, span: Span) {
+    /// without `secure`; CORS allowing `"*"` with credentials. `method`
+    /// says the call is `x.f(…)`, so its first parameter is the receiver
+    /// and the positional arguments start at the second.
+    pub(crate) fn check_http_literals(&mut self, idx: usize, given: &Args, method: bool, span: Span) {
         let named = |label: &str| given.named.iter().find(|a| a.label == label).map(|a| a.value);
+        // The argument for a parameter, by its label or its place.
+        let places: Vec<String> = self.sigs[idx].params.iter().map(|(n, _)| n.clone()).collect();
+        let param = |label: &str| named(label).or_else(|| places.iter().position(|n| n == label)
+            .and_then(|at| at.checked_sub(usize::from(method))).and_then(|i| given.positional.get(i).copied()));
         let is = |e: Option<&Expr>, v: bool| matches!(e.map(|e| &e.kind), Some(ExprKind::Bool(b)) if *b == v);
         if self.is_known(idx, Known::Cookie) {
-            let name = given.positional.first().and_then(|e| literal(e)).unwrap_or_default();
+            let name = param("name").and_then(literal).unwrap_or_default();
             if name.starts_with("__Host-") {
-                let path = named("path").and_then(literal);
-                if named("domain").is_some() || path.is_some_and(|p| p != "/") || is(named("secure"), false) {
+                let path = param("path").and_then(literal);
+                if param("domain").is_some() || path.is_some_and(|p| p != "/") || is(param("secure"), false) {
                     self.err(span, format!("`{name}` is a `__Host-` cookie, so it has no `domain`, its path is `/` and it's `secure`"),
                         "browsers ignore one set otherwise: remove those arguments");
                 }
             }
-            if is(named("partitioned"), true) && is(named("secure"), false) {
+            if is(param("partitioned"), true) && is(param("secure"), false) {
                 self.err(span, "a partitioned cookie must be `secure`", "browsers ignore it otherwise: remove `secure: false`");
             }
         }
         if self.is_known(idx, Known::Cors) {
-            let origins = named("origins").or(given.positional.first().copied());
+            let origins = param("origins");
             let Some(ExprKind::Array(items)) = origins.map(|e| &e.kind) else {
                 self.err(span, "`cors` origins are written out", "like `origins: [\"https://app.example\"]`");
                 return;
@@ -191,7 +197,7 @@ impl Checker<'_> {
                 }
             }
             let any = items.iter().any(|i| literal(i).as_deref() == Some("*"));
-            if any && is(named("credentials"), true) {
+            if any && is(param("credentials"), true) {
                 self.err(span, "browsers refuse `\"*\"` with credentials", "list the origins: `origins: [\"https://app.example\"]`");
             }
         }

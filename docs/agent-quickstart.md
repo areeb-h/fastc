@@ -687,7 +687,9 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
 Local modules work with run, check and build (experimental, ADR 0065): `import geo.shapes` loads geo/shapes.fc
 from the project's folder (the nearest at or above the file with fastc.toml), else from the entry file's folder, so
 a file in a subfolder checked alone (`fastc check shop/cart.fc`, an editor) resolves imports, databases and log
-settings as the project's build does. Definitions are private unless written `export fn` or `export type`.
+settings as the project's build does. `fastc check` of a library, a file that exports and has no `main`, checks it
+as the build checks a module; the project's entry (`main.fc` beside fastc.toml), a file that exports nothing and
+`fastc run` still ask for `main`. Definitions are private unless written `export fn` or `export type`.
 Reach exports through the last segment: `shapes.area(s)`, `x: shapes.Shape`, `shapes.Circle(r: 1.0)`.
 `import geo.shapes.{Shape, area}` binds names directly; importing a type brings its variants.
 Modules hold only fn and type definitions. Cycles, private names, conflicting imports and

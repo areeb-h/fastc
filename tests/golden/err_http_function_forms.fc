@@ -1,0 +1,23 @@
+import std.http.{get, text, cookie, cors, Response, Route}
+
+type Missing(id: int)
+type Db(name: str)
+
+fn page(db: Db) -> Response = text(200, "x")
+
+fn scoped(db: Db) -> Response = cookie(page(db), "__Host-s", "1", path: "/app")
+
+fn app() -> [Route[Db, Missing]] = [get("/a", scoped), get("/b", page)]
+
+fn open() -> [Route[Db, Missing]] = cors(app(), ["*"], true)
+
+fn local_dev() -> [Route[Db, Missing]] = cors(app(), [
+    "http://localhost:5173",
+    "https://app.example/"
+])
+
+fn listed() -> [Route[Db, Missing]] = cors(app(), ["https://app.example"], credentials: true)
+
+fn main() {
+    print(open().count(), local_dev().count(), listed().count())
+}

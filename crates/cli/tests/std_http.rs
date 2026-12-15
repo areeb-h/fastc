@@ -312,6 +312,51 @@ fn main() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A table written inline under `.same_origin()`, `.cors(…)` or
+/// `.mount(…)` has the type the function returning it declares, as it
+/// has under `same_origin([…])`, so a handler that can't fail is taken;
+/// `cors(routes, origins)` reads its arguments as `routes.cors(origins)`.
+#[test]
+fn inline_tables_under_table_methods_take_the_declared_type() {
+    let app = r#"import std.http.{get, post, serve, same_origin, cors, problem, Route}
+
+type Db(name: str)
+
+type Missing(id: int)
+
+type Note(id: int, text: str)
+
+fn list(_db: Db) -> [Note] = []
+
+fn create(_db: Db, input: Note) -> Note = input
+
+fn notes() -> [Route[Db, Missing]] = [get("/notes", list), post("/notes", create)].same_origin()
+
+fn shared() -> [Route[Db, Missing]] = [get("/shared", list)].cors(["https://app.example"]).mount("/v1")
+
+fn open() -> [Route[Db, Missing]] = cors([get("/open", list)], ["https://app.example"], credentials: true)
+
+fn db() -> Db fails Missing = Db(name: "app")
+
+fn main() {
+    serve([notes(), shared(), open()].flatten(), db, e => problem(500, "no {e.id}")) catch _ => print("net")
+}
+"#;
+    let dir = std::env::temp_dir().join(format!("fastc-inline-table-methods-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("app.fc");
+    std::fs::write(&src, app).unwrap();
+    let check = Command::new(env!("CARGO_BIN_EXE_fastc")).env_remove("FASTC_STRICT").arg("check").arg(&src).output().unwrap();
+    assert!(check.status.success(), "{}", String::from_utf8_lossy(&check.stderr));
+    let out = Command::new(env!("CARGO_BIN_EXE_fastc")).env_remove("FASTC_STRICT").args(["docs", "--openapi"]).arg(&src).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let doc = String::from_utf8_lossy(&out.stdout);
+    for needle in [r#""/notes":{"get":{"operationId":"list""#, r#""/v1/shared":{"get""#, r#""/open":{"get""#] {
+        assert!(doc.contains(needle), "{needle} in {doc}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `fastc docs --openapi` checks the program and writes what it serves:
 /// nothing runs, so `open`, which would print, is never called (ADR 0062
 /// sections 4 and 5).

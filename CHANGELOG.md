@@ -40,6 +40,28 @@
 
 ### Fixed
 
+- `fastc check` of a library, a file that exports declarations and has
+  no `main` (`fastc check shop/cart.fc`), checks it as the project's
+  build checks its modules, in text, `--json` and `--json-v1`, instead
+  of asking for `fn main()`. The project's entry (`main.fc` beside
+  `fastc.toml`), a file exporting nothing and `fastc run` still ask for
+  it; `check-buffer` never does.
+
+- `cors(routes, origins)` called as a function reads its routes and
+  origins as `routes.cors(origins)` does, instead of refusing the
+  routes as origins; `cookie(res, name, …)` called as a function has
+  its `__Host-` and `partitioned` attributes checked as
+  `res.cookie(name, …)` does. Both read their arguments by the
+  parameters' names and places.
+
+- A table written inline under `.same_origin()`, `.cors(…)` or
+  `.mount(…)` (`[get("/a", list)].same_origin()`) has the type the
+  function returning it declares, as `same_origin([…])` does, so a
+  handler that can't fail is taken instead of refused with "its
+  route's errors aren't known". A method call of a function returning
+  its first parameter's type gives its receiver the type the call is
+  expected to have.
+
 - `fastc docs --openapi` and `openapi(…)` follow route tables through
   `same_origin()` and `cors(…)`, which keep the routes as they are, and
   into the program's own functions taking a table and returning one built

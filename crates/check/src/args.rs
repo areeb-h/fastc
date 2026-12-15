@@ -59,7 +59,7 @@ impl Checker<'_> {
             self.err(span, "`rows` is only the iterable of a `for`",
                 "write `for x in db.rows[Row](sql { … })? { … }`, or read every row at once with `all`");
         }
-        self.check_http_literals(idx, given, span);
+        self.check_http_literals(idx, given, recv.is_some(), span);
         let params = self.sigs[idx].params.clone();
         let generics = self.sigs[idx].generics.clone();
         let mut binding: Vec<Option<Ty>> = vec![None; generics.len()];

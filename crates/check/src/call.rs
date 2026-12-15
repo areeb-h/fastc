@@ -211,6 +211,20 @@ impl Checker<'_> {
         out
     }
 
+    /// Whether every function `.name()` could call on a receiver of type
+    /// `t` (the call's expected type) returns its first parameter's type
+    /// and takes `t` there: `[get("/a", list)].same_origin()` in a
+    /// `-> [Route[Db, Missing]]` function is a table of that type, which
+    /// says what `list`'s route can fail with.
+    fn returns_receiver(&self, name: &str, t: &Ty) -> bool {
+        let mut found: Vec<usize> = self.fn_index.get(name).map(|&i| self.members(i)).unwrap_or_default();
+        found.extend(self.owning_modules(t).iter().filter_map(|m| m.get(name).copied()).flat_map(|i| self.members(i)));
+        let takes = |i: &usize| self.sigs[*i].params.first()
+            .is_some_and(|(_, p)| generic::unify(p, t, &mut vec![None; self.sigs[*i].generics.len()]));
+        found.retain(takes);
+        !found.is_empty() && found.iter().all(|&i| self.sigs[i].params[0].1 == self.sigs[i].ret)
+    }
+
     /// `recv.name(args…)`; `method` is the name and its span.
     /// `args` holds the arguments by position and by name.
     pub(crate) fn method(&mut self, cx: &mut FnCx, recv: &Expr, method: (&str, Span, &[TypeExpr]), args: (&[Expr], &[(String, Span, Expr)]),
@@ -261,8 +275,10 @@ impl Checker<'_> {
             }
         }
         // `[0].repeat(n)` has its receiver's type, so `buf: [byte] = …`
-        // makes the 0 a byte.
-        let hint = expected.filter(|t| name == "repeat" && matches!(t, Ty::Array(_)));
+        // makes the 0 a byte; so does a call of a function returning its
+        // first parameter's type, as `same_origin([…])` gives its argument
+        // the type it's expected to have.
+        let hint = expected.filter(|t| (name == "repeat" && matches!(t, Ty::Array(_))) || self.returns_receiver(name, t));
         let r = self.expr(cx, recv, hint);
         if r.ty.has_error() {
             for a in args {

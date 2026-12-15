@@ -1,0 +1,6 @@
+error: `__Host-s` is a `__Host-` cookie, so it has no `domain`, its path is `/` and it's `secure`
+help: browsers ignore one set otherwise: remove those arguments
+error: browsers refuse `"*"` with credentials
+help: list the origins: `origins: ["https://app.example"]`
+error: `https://app.example/` isn't an origin
+help: an origin is a scheme and host, maybe a port, without a path: `https://app.example`

@@ -450,17 +450,19 @@ fn cmd_check(args: &[String]) -> i32 {
     };
     let mut parsed = fastc_syntax::parser::parse_module(&src);
     fastc_syntax::testing::include(&mut parsed.0);
+    let require_main = module_cli::needs_main(&path, &parsed);
     if has_modules(&parsed) {
         return if json == CheckOutput::Human {
-            module_cli::automatic_frontend(&path, &src, parsed).expect("module entry").map_or_else(|code| code, |_| 0)
+            module_cli::automatic_check(&path, &src, parsed, require_main).expect("module entry").map_or_else(|code| code, |_| 0)
         } else {
-            module_cli::automatic_json(&path, &src, json == CheckOutput::JsonV1, parsed).expect("module entry")
+            module_cli::diagnostic_json(&path, &src, json == CheckOutput::JsonV1, parsed, require_main).expect("module entry")
         };
     }
     let sf = SourceFile::new(path, src);
-    let diags = match check_parsed(&sf, parsed) {
-        Ok(_) => Vec::new(),
-        Err(d) => d,
+    let diags = if require_main {
+        check_parsed(&sf, parsed).err().unwrap_or_default()
+    } else {
+        validate_parsed(&sf, parsed)
     };
     match json {
         CheckOutput::Human => report(&sf, &diags),
@@ -570,6 +572,15 @@ fn check_parsed(sf: &SourceFile, (ast, _, diags): module_cli::ParsedEntry) -> Re
         return Err(diags);
     }
     fastc_check::check(&ast, sf)
+}
+
+/// A library file's diagnostics: everything `check_parsed` reports but
+/// a missing `main`.
+fn validate_parsed(sf: &SourceFile, (ast, _, diags): module_cli::ParsedEntry) -> Vec<fastc_syntax::Diagnostic> {
+    if !diags.is_empty() {
+        return diags;
+    }
+    fastc_check::validate_source(&ast, sf).err().unwrap_or_default()
 }
 
 fn report(sf: &SourceFile, diags: &[fastc_syntax::Diagnostic]) {
