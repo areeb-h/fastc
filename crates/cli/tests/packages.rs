@@ -218,3 +218,30 @@ fn outside_a_project_nothing_changes() {
         "error: there's no fastc.toml in this folder\nhelp: start a project with `fastc new <name>`\n".into()));
     assert!(Path::new(&f.0.join("solo")).is_dir());
 }
+
+/// `[package] entry` names the file `run`, `build` and `check` use when
+/// given none; without it they use `main.fc`.
+#[test]
+fn run_build_and_check_with_no_file_use_the_entry() {
+    let f = Fixture::new("entry");
+    f.write("app/fastc.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\nentry = \"src/main.fc\"\n");
+    f.write("app/src/main.fc", "import src.words.{greeting}\n\nfn main() {\n    print(greeting())\n}\n");
+    f.write("app/src/words.fc", "export fn greeting() -> str = \"from src\"\n");
+    f.write("app/main.fc", "fn main() {\n    print(\"from the root\")\n}\n");
+    assert_eq!(f.fastc("app", &["run"]), (0, "from src\n".into(), String::new()));
+    assert_eq!(f.fastc("app", &["check"]).0, 0);
+    let (code, _, err) = f.fastc("app", &["build", "-o", "app"]);
+    assert_eq!(code, 0, "{err}");
+    let out = Command::new(f.0.join("app/app")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "from src\n");
+    assert_eq!(f.fastc("app", &["run", "main.fc"]), (0, "from the root\n".into(), String::new()));
+
+    f.write("app/fastc.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n");
+    assert_eq!(f.fastc("app", &["run"]), (0, "from the root\n".into(), String::new()));
+
+    f.write("app/fastc.toml", "[package]\nname = \"app\"\nentry = \"../other.fc\"\n");
+    let refused = "error: fastc.toml:3: `entry` is a file inside the project, from its folder, like \"src/main.fc\", not `../other.fc`\n";
+    assert_eq!(f.fastc("app", &["run"]), (1, String::new(), refused.into()));
+    assert_eq!(f.fastc("app", &["build", "-o", "app"]), (1, String::new(), refused.into()));
+    assert_eq!(f.fastc("app", &["check"]), (2, String::new(), refused.into()));
+}

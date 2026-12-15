@@ -38,6 +38,9 @@ pub(super) struct Dependency {
 }
 
 pub(super) struct Manifest {
+    /// `[package] entry`: the file `fastc run`, `build` and `check` use
+    /// when given none, relative to the project; `main.fc` when unset.
+    pub entry: Option<String>,
     pub dependencies: Vec<Dependency>,
     pub log: LogTable,
     pub databases: Vec<DatabaseTable>,
@@ -107,10 +110,14 @@ pub(super) fn read_manifest(text: &str, file: &str) -> Result<Manifest, String> 
     let mut log = LogTable::default();
     let mut databases: Vec<DatabaseTable> = Vec::new();
     let mut named = false;
+    let mut entry = None;
     for section in parse(text, file)? {
         match (section.name.as_str(), section.many) {
             ("package", false) => {
-                let values = strings(&section, file, &["name", "version"])?;
+                let values = strings(&section, file, &["name", "version", "entry"])?;
+                if let Some(e) = section.entries.iter().find(|e| e.key == "entry") {
+                    entry = Some(read_entry(values[2].unwrap_or_default(), file, e.line)?);
+                }
                 let name = values[0].ok_or_else(|| format!("{file}:{}: [package] needs `name = \"…\"`", section.line))?;
                 if !valid_name(name) {
                     return Err(format!("{file}:{}: `{name}` can't name a package: use letters, digits and `_`, \
@@ -137,7 +144,20 @@ pub(super) fn read_manifest(text: &str, file: &str) -> Result<Manifest, String> 
             return Err(format!("{file}:{}: database `{}` is named twice: [database] is [database.main]", d.line, d.name));
         }
     }
-    Ok(Manifest { dependencies, log, databases })
+    Ok(Manifest { entry, dependencies, log, databases })
+}
+
+/// `entry = "src/main.fc"`: a `.fc` file inside the project, written as a
+/// path from its folder, so it can't name a file elsewhere.
+fn read_entry(path: &str, file: &str, line: usize) -> Result<String, String> {
+    let inside = !path.is_empty() && Path::new(path).components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+    if !inside {
+        return Err(format!("{file}:{line}: `entry` is a file inside the project, from its folder, like \"src/main.fc\", not `{path}`"));
+    }
+    if !path.ends_with(".fc") {
+        return Err(format!("{file}:{line}: `entry` names a .fc file, not `{path}`"));
+    }
+    Ok(path.to_string())
 }
 
 const DATABASE_KEYS: [&str; 5] = ["engine", "migrations", "sqlite_minimum", "exclusive", "schema_policy"];
@@ -395,6 +415,20 @@ mod tests {
         assert!(read_manifest("[package]\nname = \"app\"\nedition = \"1\"\n", "f").err().unwrap()
             .contains("`edition` isn't a setting of [package]"));
         assert_eq!(read_manifest("[package]\nname = \"app\"\nversion = 1\n", "f").err().unwrap(), "f:3: `version` is a string: write `version = \"1\"`");
+    }
+
+    #[test]
+    fn the_entry_is_a_fc_file_inside_the_project() {
+        let entry = |value: &str| read_manifest(&format!("[package]\nname = \"app\"\nentry = {value}\n"), "f").map(|m| m.entry);
+        assert_eq!(read_manifest("[package]\nname = \"app\"\n", "f").unwrap().entry, None);
+        assert_eq!(entry("\"src/main.fc\""), Ok(Some("src/main.fc".into())));
+        assert_eq!(entry("\"./app.fc\""), Ok(Some("./app.fc".into())));
+        for outside in ["../main.fc", "/etc/main.fc", "src/../../main.fc", ""] {
+            assert_eq!(entry(&format!("\"{outside}\"")).err().unwrap(),
+                format!("f:3: `entry` is a file inside the project, from its folder, like \"src/main.fc\", not `{outside}`"));
+        }
+        assert_eq!(entry("\"src/main.rs\"").err().unwrap(), "f:3: `entry` names a .fc file, not `src/main.rs`");
+        assert_eq!(entry("1").err().unwrap(), "f:3: `entry` is a string: write `entry = \"1\"`");
     }
 
     #[test]

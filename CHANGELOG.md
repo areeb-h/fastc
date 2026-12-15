@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added (ADR 0051, amended)
+
+- `[package] entry = "src/main.fc"` in `fastc.toml` names the file
+  `fastc run`, `build` and `check` use when given none (`main.fc`
+  without it). It must be a `.fc` file inside the project.
+
 ### Fixed (ADR 0052, amended)
 
 - `fastc test main.fc` tests the project modules `main.fc` imports,
