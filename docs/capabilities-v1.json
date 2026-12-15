@@ -281,6 +281,7 @@
     "postgres": "experimental",
     "sql": "experimental",
     "sqlite": "experimental",
+    "time": "experimental",
     "uuid": "experimental"
   },
   "diagnostics": {

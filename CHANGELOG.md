@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Added (ADR 0106)
+
+- `std.time` (experimental): `now()` reads the wall clock as a `Time`
+  (nanoseconds since 1970, plain data), `monotonic()` the monotonic clock
+  as an `Instant` (sealed and opaque: not read, made, sent as JSON or
+  logged outside std.time), and `elapsed`, `since`, `plus` and
+  `remaining` measure and set deadlines with a `Duration`. Durations are
+  made with `nanoseconds` … `hours` and read with `as_millis`,
+  `as_seconds` and `text` (`1h2m3.5s`). `t.rfc3339()` writes RFC 3339 in
+  UTC and `parse` reads it strictly, with `Z` or an offset, failing with
+  `TimeError`; `utc`, `from_utc` and `weekday` give UTC calendar fields;
+  `sleep(d)` waits. Time zones other than UTC aren't included yet. Recipe
+  `timing`; VS Code snippet `elapsed`.
+
 ### Added (ADR 0097)
 
 - Self-hosting SH4b, fourth step: `compiler/check/bodies.fc` checks
