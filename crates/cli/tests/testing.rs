@@ -435,7 +435,13 @@ FAIL math.fc:13 picks [2]
     let (code, out, _) = f.fastc(".", &["test", "--filter", "out of range"]);
     assert_eq!((code, out.as_str()), (0, "2 passed, 0 failed, in 1 file (…)"));
     let (code, out, _) = f.fastc(".", &["test", "-v", "--filter", "out of range"]);
-    assert_eq!((code, times(&out).as_str()), (0, "ok    math.fc:17 out of range [1] (t)\nok    math.fc:17 out of range [2] (t)\nslowest: math.fc:17 out of range [1] (t), math.fc:17 out of range [2] (t)\n2 passed, 0 failed, in 1 file (…)").clone());
+    // `slowest` orders by measured time, so two cases this quick may come
+    // in either order.
+    let (one, two) = ("math.fc:17 out of range [1] (t)", "math.fc:17 out of range [2] (t)");
+    let shown = times(&out);
+    assert_eq!(code, 0, "{out}");
+    assert!([format!("slowest: {one}, {two}"), format!("slowest: {two}, {one}")].iter()
+        .any(|slowest| shown == format!("ok    {one}\nok    {two}\n{slowest}\n2 passed, 0 failed, in 1 file (…)")), "{shown}");
     let (_, out, _) = f.fastc(".", &["test", "--json", "--filter", "adds"]);
     assert!(out.contains("{\"file\":\"math.fc\",\"line\":8,\"name\":\"adds [3]\",\"case\":3,\"result\":\"pass\""), "{out}");
     let (_, out, _) = f.fastc(".", &["symbols", "math.fc", "--json"]);
