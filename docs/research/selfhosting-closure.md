@@ -39,7 +39,8 @@ types, patterns and expressions at exact parity on harvested fragments, also
 gated (ADR 0072 SH2a, 2026-12-14), then statements and blocks (SH2b) and
 declarations and views as whole files (SH2c); view expansion not ported.
 Diagnostics rendering (SH3a), the formatter (SH3b) and module paths, the
-import graph and symbol resolution (SH3c) at exact parity, gated (ADR 0091,
+import graph, symbol resolution and the module loader (SH3c) at exact
+parity, gated (ADR 0091,
 2026-12-15).
 P1: semantic analysis/emitter: exact types, errors, source locations,
 ownership and generated behavior; independent oracle.

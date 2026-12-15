@@ -1,0 +1,606 @@
+# The module loader (ADR 0091, SH3c): follows an entry file's imports
+# through the file system, the std sources and packages, with budgets,
+# exactly as crates/syntax/src/module_loader.rs does. It reads files with
+# std.fs (ADR 0074) and resolves paths with its `entry` and `canonical`
+# (ADR 0094); an error carries what Rust's `io::Error` prints, from
+# `fs.code` and `fs.describe`.
+#
+# Not ported: view expansion. A module's views are taken as valid, and the
+# `std.html` import that expansion adds is added; the diagnostics view
+# analysis would give are not.
+
+import std.fs
+import std.fs.{FsError}
+import syntax.lexer.{lex, Diag}
+import syntax.parser.{Parser, Node, N, parser, file, verify}
+import syntax.modules.{GraphLimits, GraphError, dependency_order, qualified, relative_file, std_name, std_path, is_std, missing_help, root_module, package_path, package_of, module_key}
+
+export type Package(name: str, root: str, dependencies: [str])
+
+# The project's own dependencies and every package in the locked tree.
+export type Packages(dependencies: [str], list: [Package])
+
+export type LoadLimits(graph: GraphLimits, source_bytes: int)
+
+# An editor's source for a path, in place of the file's.
+export type Overlay(path: str, source: str)
+
+export type StdSource(name: str, source: str)
+
+# An import as written: its segments and the span of the declaration.
+export type ImportDecl(segments: [str], whole: bool, start: int, end: int)
+
+export type LoadedModule(path: str, source: str, imports: [ImportDecl], dependencies: [int], views: bool)
+
+export type LoadedGraph(modules: [LoadedModule], order: [int])
+
+# Why reading one module failed. `Io` carries the errno (0 for text that
+# isn't UTF-8) and the text Rust's `io::Error` prints.
+export type Cause =
+    Io(path: str, code: int, text: str) | OutsideRoot(path: str) | NotFile(path: str)
+    | OverBudget | Syntax(path: str, source: str, diagnostics: [Diag])
+    | StdRule(message: str, help: str) | PackageRule(message: str, help: str) | BadGraph
+
+export type LoadError =
+    Plain(cause: Cause)
+    | InImport(path: str, source: str, start: int, end: int, module: str, cause: Cause)
+    | ImportCycle(path: str, source: str, start: int, end: int, message: str)
+
+# ---- paths, as std::path does them -------------------------------------
+
+# `a.join(b)`: `b` alone when it is absolute.
+export fn join(a: str, b: str) -> str {
+    if b.starts_with("/") or a == "" {
+        return b
+    }
+    if a.ends_with("/") {
+        return "{a}{b}"
+    }
+    "{a}/{b}"
+}
+
+# Component-wise prefix: `/a/bc` is not under `/a/b`.
+fn under(path: str, root: str) -> bool {
+    if root == "/" {
+        return path.starts_with("/")
+    }
+    path == root or path.starts_with("{root}/")
+}
+
+# The path without its trailing separators and `.` components.
+fn trimmed(path: str) -> str {
+    mut p = path
+    while p.byte_count() > 1 and (p.ends_with("/") or p.ends_with("/.")) {
+        p = if p.ends_with("/") then p[..p.byte_count() - 1] else p[..p.byte_count() - 2]
+    }
+    p
+}
+
+# `Path::file_name`: the last component, none for `..` or a root.
+fn file_name(path: str) -> str? {
+    p = trimmed(path)
+    cut = p.find_last("/") catch -1
+    name = p[cut + 1..]
+    if name == "" or name == ".." or name == "." {
+        return none
+    }
+    name
+}
+
+# `Path::parent`: none for a root or an empty path.
+fn parent(path: str) -> str? {
+    p = trimmed(path)
+    if p == "/" or p == "" {
+        return none
+    }
+    cut = p.find_last("/") catch -1
+    if cut < 0 {
+        return ""
+    }
+    if cut == 0 {
+        return "/"
+    }
+    p[..cut]
+}
+
+fn io(path: str, e: FsError) -> Cause {
+    code = fs.code(e)
+    Io(path: path, code: code, text: "{fs.describe(e)} (os error {code})")
+}
+
+fn canonical(path: str) -> str fails Cause {
+    fs.canonical(path) catch e => fail io(path, e)
+}
+
+fn exists(path: str) -> bool = fs.exists(path)
+
+# Nothing at all is at `path`, not even a link to nothing.
+fn absent(path: str) -> bool {
+    fs.link_entry(path) catch e => return fs.code(e) == 2
+    false
+}
+
+fn is_dir(path: str) -> bool = (fs.entry(path) catch fs.Special) == fs.Directory
+
+fn is_file(path: str) -> bool = (fs.entry(path) catch fs.Special) == fs.RegularFile
+
+# ---- UTF-8, as Rust's `from_utf8` reports it ----------------------------
+
+fn cont(b: byte) -> bool = b >= 0x80 and b <= 0xBF
+
+# What `String::from_utf8` says about `bytes`, or none when they are text.
+export fn utf8_error(bytes: [byte]) -> str? {
+    n = bytes.count()
+    mut i = 0
+    while i < n {
+        b = bytes[i]
+        if b < 0x80 {
+            i += 1
+            continue
+        }
+        mut width = 0
+        mut lo: byte = 0x80
+        mut hi: byte = 0xBF
+        if b >= 0xC2 and b <= 0xDF {
+            width = 2
+        } else if b >= 0xE0 and b <= 0xEF {
+            width = 3
+            if b == 0xE0 {
+                lo = 0xA0
+            } else if b == 0xED {
+                hi = 0x9F
+            }
+        } else if b >= 0xF0 and b <= 0xF4 {
+            width = 4
+            if b == 0xF0 {
+                lo = 0x90
+            } else if b == 0xF4 {
+                hi = 0x8F
+            }
+        } else {
+            return "invalid utf-8 sequence of 1 bytes from index {i}"
+        }
+        for k in 1..width {
+            if i + k >= n {
+                return "incomplete utf-8 byte sequence from index {i}"
+            }
+            c = bytes[i + k]
+            good = if k == 1 then c >= lo and c <= hi else cont(c)
+            if not good {
+                return "invalid utf-8 sequence of {k} bytes from index {i}"
+            }
+        }
+        i += width
+    }
+    none
+}
+
+# ---- reading and parsing one module ------------------------------------
+
+fn kid(p: Parser, n: Node, i: int) -> Node = p.nodes[p.kids[n.first + i]]
+
+fn by_start(diags: [Diag]) -> [Diag] {
+    mut out: [Diag] = []
+    for d in diags {
+        out.push(d)
+        mut i = out.count() - 1
+        while i > 0 and out[i - 1].start > d.start {
+            out[i] = out[i - 1]
+            i -= 1
+        }
+        out[i] = d
+    }
+    out
+}
+
+# `parse_module`: the module, or its syntax errors as Rust reports them.
+export fn parse_source(path: str, source: str) -> LoadedModule fails Cause {
+    lexed = lex(source)
+    mut p = parser(lexed)
+    root = file(source, p)
+    mut diags = lexed.diags
+    for d in p.diags {
+        if diags.count() < 129 {
+            diags.push(d)
+        }
+    }
+    if diags.count() == 0 {
+        (s, e) = verify(p, root)
+        if s >= 0 {
+            diags.push(Diag(start: s, end: e, message: "syntax tree structural budget exceeded", help: ""))
+        }
+    }
+    if diags.count() > 0 {
+        fail Syntax(path: path, source: source, diagnostics: by_start(diags))
+    }
+    top = p.nodes[root]
+    mut imports: [ImportDecl] = []
+    mut first_view = -1
+    for i in 0..top.count {
+        mut d = kid(p, top, i)
+        if d.kind == Export {
+            d = kid(p, d, 0)
+        }
+        if d.kind == View and first_view < 0 {
+            first_view = d.start
+        }
+        if d.kind == Import {
+            mut segments: [str] = []
+            for s in 0..d.a {
+                k = kid(p, d, s)
+                segments.push(source[k.start..k.end])
+            }
+            imports.push(ImportDecl(segments: segments, whole: d.value == 0, start: d.start, end: d.end))
+        }
+    }
+    # View expansion imports std.html for the markup it writes (ui/mod.rs),
+    # with an empty span at the first view.
+    if first_view >= 0 and not imports.any(i => i.whole and qualified(i.segments) == "std.html") {
+        html = ["std", "html"]
+        imports.push(ImportDecl(segments: html, whole: true, start: first_view, end: first_view))
+    }
+    LoadedModule(path: path, source: source, imports: imports, dependencies: [], views: first_view >= 0)
+}
+
+fn overlay_of(overlays: [Overlay], path: str) -> str? {
+    for o in overlays {
+        if o.path == path {
+            return o.source
+        }
+    }
+    none
+}
+
+# Reads the file at `real` as the module `path`: they differ for a
+# package's module, whose graph path is `<pkg>/name/…`.
+fn read_module_at(real: str, path: str, remaining: mut int, overlays: [Overlay]) -> LoadedModule fails Cause {
+    match overlay_of(overlays, real) {
+        none => {}
+        source => {
+            if source.byte_count() > remaining {
+                fail OverBudget
+            }
+            remaining -= source.byte_count()
+            if source.byte_count() >= 4294967295 {
+                fail OverBudget
+            }
+            return parse_source(path, source)?
+        }
+    }
+    what = fs.entry(real) catch e => fail io(path, e)
+    if what != fs.RegularFile {
+        fail NotFile(path: path)
+    }
+    bytes = fs.read(real) catch e => fail io(path, e)
+    if bytes.count() > remaining or bytes.count() == 4294967295 {
+        fail OverBudget
+    }
+    remaining -= bytes.count()
+    match utf8_error(bytes) {
+        none => {}
+        why => fail Io(path: path, code: 0, text: why)
+    }
+    text = bytes.to_str() catch fail Io(path: path, code: 0, text: "not UTF-8")
+    parse_source(path, text)?
+}
+
+# `entry` resolved inside `root`, canonical. With `allow_missing`, a path
+# that names nothing (not a dangling link) resolves through its folder.
+export fn resolve_source(root: str, entry: str, allow_missing: bool) -> str fails Cause {
+    requested = join(root, entry)
+    path = fs.canonical(requested) catch e {
+        # Only a genuinely absent entry may use an in-memory snapshot.
+        # A dangling symlink must not bypass canonical containment.
+        if not allow_missing or fs.code(e) != 2 or not absent(requested) {
+            fail io(requested, e)
+        }
+        up = match parent(requested) {
+            none => fail OutsideRoot(path: requested)
+            u => u
+        }
+        name = match file_name(requested) {
+            none => fail OutsideRoot(path: requested)
+            n => n
+        }
+        join(canonical(up)?, name)
+    }
+    if not under(path, root) {
+        fail OutsideRoot(path: path)
+    }
+    if exists(path) and not is_file(path) {
+        fail NotFile(path: path)
+    }
+    path
+}
+
+# ---- following imports -------------------------------------------------
+
+fn package_named(packages: Packages, name: str) -> Package? {
+    for p in packages.list {
+        if p.name == name {
+            return p
+        }
+    }
+    none
+}
+
+fn has_package(packages: Packages, name: str) -> bool = packages.list.any(p => p.name == name)
+
+fn visible(packages: Packages, context: str?) -> [str] = match context {
+    none => packages.dependencies
+    name => match package_named(packages, name) {
+        none => []
+        p => p.dependencies
+    }
+}
+
+# Where an import from the module at `from` leads when packages are
+# involved: the file to read and its graph path; none for a plain project
+# module.
+fn package_target(root: str, packages: Packages, from: str, segments: [str], relative: str) -> (str, str)? fails Cause {
+    context = package_of(from)
+    first = segments[0]
+    home = match context {
+        none => root
+        name => match package_named(packages, name) {
+            none => fail OutsideRoot(path: from)
+            p => p.root
+        }
+    }
+    local = exists(join(home, "{first}.fc")) or is_dir(join(home, first))
+    if visible(packages, context).any(d => d == first) {
+        if local {
+            fail PackageRule(message: "`{first}` names both a dependency and a module in this folder", help: "rename the module, or the dependency in fastc.toml")
+        }
+        package = match package_named(packages, first) {
+            none => fail OutsideRoot(path: from)
+            p => p
+        }
+        inside = if segments.count() == 1 then root_module() else "{segments[1..].join("/")}.fc"
+        real = resolve_source(package.root, inside, false)?
+        return (real, package_path(first, inside))
+    }
+    if not local and has_package(packages, first) {
+        match context {
+            none => fail PackageRule(message: "the project doesn't depend on `{first}`; one of its packages does", help: "to use it here too: fastc add {first}")
+            name => fail PackageRule(message: "package `{name}` doesn't depend on `{first}`", help: "a package imports only its own dependencies, listed in its fastc.toml")
+        }
+    }
+    name = match context {
+        none => return none
+        n => n
+    }
+    real = resolve_source(home, relative, false)?
+    (real, package_path(name, relative))
+}
+
+# The path and source of the std module `name`, refusing a project file
+# that would sit where it does (ADR 0043).
+fn std_module(root: str, overlays: [Overlay], std: [StdSource], module: str, name: str?) -> (str, str) fails Cause {
+    n = match name {
+        none => fail StdRule(message: "`{module}` can't name a std module", help: "std modules have one-level names, like `std.net`")
+        x => x
+    }
+    local = join(join(root, "std"), "{n}.fc")
+    if exists(local) or overlays.any(o => o.path == local) {
+        fail StdRule(message: "`std` is reserved for the standard library, so std/{n}.fc can't be imported", help: "rename the project's std folder")
+    }
+    for s in std {
+        if s.name == n {
+            return (std_path(n), s.source)
+        }
+    }
+    fail StdRule(message: "no std module `{n}`", help: missing_help(n, std.map(s => s.name)))
+}
+
+fn id_of(paths: [str], path: str) -> int {
+    for i in 0..paths.count() {
+        if paths[i] == path {
+            return i
+        }
+    }
+    -1
+}
+
+# The target of import `imp` of module `index`, loading it if new.
+fn target(root: str, limits: LoadLimits, overlays: [Overlay], std: [StdSource], packages: Packages, modules: mut [LoadedModule], paths: mut [str], remaining: mut int, index: int, imp: ImportDecl) -> int fails Cause {
+    segments = imp.segments
+    module = qualified(segments)
+    if segments[0] == "std" {
+        (path, source) = std_module(root, overlays, std, module, std_name(segments))?
+        found = id_of(paths, path)
+        if found >= 0 {
+            return found
+        }
+        if modules.count() >= limits.graph.nodes {
+            fail OverBudget
+        }
+        if source.byte_count() > remaining {
+            fail OverBudget
+        }
+        remaining -= source.byte_count()
+        modules.push(parse_source(path, source)?)
+        paths.push(path)
+        return modules.count() - 1
+    }
+    if is_std(modules[index].path) {
+        fail StdRule(message: "a std module can't import `{module}`", help: "std modules import only other std modules")
+    }
+    relative = relative_file(segments)
+    mut real = ""
+    mut path = ""
+    match package_target(root, packages, modules[index].path, segments, relative)? {
+        none => {
+            path = resolve_source(root, relative, overlays.count() > 0)?
+            real = path
+        }
+        found => {
+            (r, p) = found
+            real = r
+            path = p
+        }
+    }
+    found = id_of(paths, path)
+    if found >= 0 {
+        return found
+    }
+    if modules.count() >= limits.graph.nodes {
+        fail OverBudget
+    }
+    modules.push(read_module_at(real, path, remaining, overlays)?)
+    paths.push(path)
+    modules.count() - 1
+}
+
+fn line_of(source: str, at: int) -> int = source[..at].split("\n").count()
+
+# `a.fc:1 imports b, b.fc:2 imports a`: each import on the loop, located
+# at the first.
+fn cycle_error(root: str, modules: [LoadedModule], cycle: [int]) -> LoadError {
+    mut steps: [str] = []
+    mut first = -1
+    mut start = 0
+    mut end = 0
+    for k in 0..cycle.count() - 1 {
+        from = modules[cycle[k]]
+        mut i = -1
+        for d in 0..from.dependencies.count() {
+            if i < 0 and from.dependencies[d] == cycle[k + 1] {
+                i = d
+            }
+        }
+        if i < 0 {
+            continue
+        }
+        imp = from.imports[i]
+        file_shown = module_key(root, from.path) catch from.path
+        steps.push("{file_shown}:{line_of(from.source, imp.start)} imports {qualified(imp.segments)}")
+        if first < 0 {
+            first = cycle[k]
+            start = imp.start
+            end = imp.end
+        }
+    }
+    if first < 0 {
+        first = cycle[0]
+    }
+    ImportCycle(path: modules[first].path, source: modules[first].source, start: start, end: end, message: "these imports form a cycle: {steps.join(", ")}")
+}
+
+fn load_inner(root_given: str, entry: str, limits: LoadLimits, overlays: [Overlay], std: [StdSource], packages: Packages) -> LoadedGraph fails LoadError {
+    root = canonical(root_given) catch c => fail Plain(cause: c)
+    entry_path = resolve_source(root, entry, overlays.count() > 0) catch c => fail Plain(cause: c)
+    if limits.graph.nodes == 0 {
+        fail Plain(cause: OverBudget)
+    }
+    mut remaining = limits.source_bytes
+    mut edge_budget = limits.graph.edges
+    mut paths = [entry_path]
+    first = read_module_at(entry_path, entry_path, remaining, overlays) catch c => fail Plain(cause: c)
+    mut modules = [first]
+    mut index = 0
+    while index < modules.count() {
+        count = modules[index].imports.count()
+        if count > edge_budget {
+            fail Plain(cause: OverBudget)
+        }
+        edge_budget -= count
+        for i in 0..count {
+            imp = modules[index].imports[i]
+            t = target(root, limits, overlays, std, packages, modules, paths, remaining, index, imp) catch c {
+                m = modules[index]
+                fail InImport(path: m.path, source: m.source, start: imp.start, end: imp.end, module: qualified(imp.segments), cause: c)
+            }
+            modules[index].dependencies.push(t)
+        }
+        index += 1
+    }
+    edges = modules.map(m => m.dependencies)
+    order = dependency_order(edges, limits.graph) catch e {
+        match e {
+            Cycle(nodes) => fail cycle_error(root, modules, nodes)
+            _ => fail Plain(cause: BadGraph)
+        }
+    }
+    LoadedGraph(modules: modules, order: order)
+}
+
+# `load_project`: the graph of `entry` inside `root`.
+export fn load(root: str, entry: str, limits: LoadLimits, std: [StdSource], packages: Packages) -> LoadedGraph fails LoadError {
+    load_inner(root, entry, limits, [], std, packages)?
+}
+
+# `load_overlays`: the graph with editor sources in place of files.
+export fn load_overlays(root_given: str, entry: str, limits: LoadLimits, sources: [Overlay], std: [StdSource], packages: Packages) -> LoadedGraph fails LoadError {
+    root = canonical(root_given) catch c => fail Plain(cause: c)
+    if sources.count() > limits.graph.nodes {
+        fail Plain(cause: OverBudget)
+    }
+    mut remaining = limits.source_bytes
+    mut overlays: [Overlay] = []
+    for s in sources {
+        if s.source.byte_count() > remaining {
+            fail Plain(cause: OverBudget)
+        }
+        remaining -= s.source.byte_count()
+        path = resolve_source(root, s.path, true) catch c => fail Plain(cause: c)
+        if overlays.any(o => o.path == path) {
+            fail Plain(cause: OverBudget)
+        }
+        overlays.push(Overlay(path: path, source: s.source))
+    }
+    load_inner(root, entry, limits, overlays, std, packages)?
+}
+
+# ---- what an error says ------------------------------------------------
+
+fn cause_text(c: Cause) -> str = match c {
+    Io(path, _, text) => "can't read {path}: {text}"
+    OutsideRoot(path) => "{path} is outside the project folder"
+    NotFile(path) => "{path} is not a file"
+    OverBudget => "too many modules or too much source to load"
+    BadGraph => "too many modules or too much source to load"
+    Syntax(path, _, _) => "syntax errors in {path}"
+    StdRule(message, _) => message
+    PackageRule(message, help) => if help == "" then message else "{message}\nhelp: {help}"
+}
+
+# The error as Rust's `Display` prints it.
+export fn display(e: LoadError) -> str = match e {
+    Plain(c) => cause_text(c)
+    InImport(_, _, _, _, _, c) => cause_text(c)
+    ImportCycle(_, _, _, _, message) => message
+}
+
+# Where the error belongs: the file, its source and the diagnostics in
+# it, as Rust's `located`; none for errors before any file is read.
+export type Located(path: str, source: str, diagnostics: [Diag])
+
+fn at_import(path: str, source: str, start: int, end: int, message: str, help: str) -> Located =
+    Located(path: path, source: source, diagnostics: [Diag(start: start, end: end, message: message, help: help)])
+
+export fn located(e: LoadError) -> Located? = match e {
+    Plain(c) => match c {
+        Syntax(path, source, diagnostics) => Located(path: path, source: source, diagnostics: diagnostics)
+        _ => none
+    }
+    ImportCycle(path, source, start, end, message) => at_import(path, source, start, end, message, "move what the modules share into one that none of them imports")
+    InImport(path, source, start, end, module, c) => {
+        file_named = "{module.replace(".", "/")}.fc"
+        match c {
+            Syntax(p, s, diagnostics) => Located(path: p, source: s, diagnostics: diagnostics)
+            StdRule(message, help) => at_import(path, source, start, end, message, help)
+            PackageRule(message, help) => at_import(path, source, start, end, message, help)
+            Io(_, code, text) => {
+                if code == 2 {
+                    return at_import(path, source, start, end, "no module `{module}`: there is no {file_named}", "module paths start from the entry file's folder; check the spelling, or create the file")
+                }
+                at_import(path, source, start, end, "can't read {file_named}: {text}", "")
+            }
+            OutsideRoot(_) => at_import(path, source, start, end, "`{module}` leads outside the project folder", "modules must be inside the entry file's folder")
+            NotFile(_) => at_import(path, source, start, end, "{file_named} is not a file", "")
+            OverBudget => at_import(path, source, start, end, "too many modules or too much source to load", "split the program into fewer, larger modules")
+            BadGraph => at_import(path, source, start, end, "too many modules or too much source to load", "split the program into fewer, larger modules")
+        }
+    }
+}

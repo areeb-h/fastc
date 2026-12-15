@@ -3,9 +3,9 @@
 - **Status:** Proposed 2026-12-15. SH3a (diagnostics rendering) and
   SH3b (the formatter) are implemented and at parity (sections 3 and 4);
   so is SH3c's pure part, module paths, the import graph and the std and
-  package path rules (section 5), and symbol resolution (section 6).
-  The loader is not started; it waits on `std.fs` paths
-  ([ADR 0094](0094-fs-paths.md)). The prerequisite it found, `min`
+  package path rules (section 5), symbol resolution (section 6) and
+  the module loader (section 7), on `std.fs` paths
+  ([ADR 0094](0094-fs-paths.md)). The prerequisite SH3a found, `min`
   and `max`, is accepted and implemented as [ADR 0092](0092-min-max.md).
 - **Date:** 2026-12-15
 - **Builds on:** ADR 0071 (self-hosting slices and what accepts one),
@@ -41,7 +41,7 @@ are three sub-slices, in order of size and of what they need.
 |---|---|---|
 | SH3a | `diag.rs`: rendering, JSON, edit distance, near matches | implemented, parity on 487 files, gate stage (section 3) |
 | SH3b | `fmt.rs`: the formatter, on every repository source and on unformatted variants of them | implemented, parity on 487 files in five forms each, gate stage, faster than Rust (section 4) |
-| SH3c | Module paths, graph, std and package path rules (pure); then symbols, and the loader with `std.fs` and packages | paths and graph at parity on 490 files, 3000 generated graphs and edge cases (section 5); symbols at parity on 507 import graphs (section 6); gate stages; the loader waits on ADR 0094 |
+| SH3c | Module paths, graph, std and package path rules (pure); then symbols, and the loader with `std.fs` and packages | paths and graph at parity on 490 files, 3000 generated graphs and edge cases (section 5); symbols at parity on 507 import graphs (section 6); the loader at parity on 575 cases, 47 of them fixture trees (section 7); gate stages |
 
 Each is accepted on ADR 0071 section 2's evidence: exact parity of a
 canonical dump on every `.fc` file in the repository plus hand-written
@@ -284,14 +284,67 @@ not summarized and its graph is skipped on both sides.
 - Time, the 448 non-case files in one process (load, parse, resolve,
   print): Rust 487 ms, Fastc 369 ms.
 
-### 7. SH3c, the loader, planned
+### 7. SH3c: the module loader
 
-- **The loader** (`module_loader.rs`): reading files, canonical paths
-  inside the project root, overlays, packages and the embedded std
-  sources, budgets and the cycle message. Canonicalizing a path and
-  asking whether one is a file or a folder were not in `std.fs`
-  (ADR 0074 has whole files only); [ADR 0094](0094-fs-paths.md) adds
-  them, and the loader is ported on it.
+`compiler/syntax/loader.fc` ports `module_loader.rs`: `load` and
+`load_overlays`, reading each module (overlays first, then the file's
+kind, its bytes, the source budget and UTF-8 with Rust's error text),
+`resolve_source` (canonical paths, the in-memory entry beside a missing
+file and its refusal of dangling links, containment by component, not
+a file), the edge and node budgets, std modules (one-level names, the
+reserved project `std/` folder, near-match help), packages (their
+roots and graph paths under `<pkg>`, the clash, undeclared and
+package-to-package rules), the cycle message with its line numbers,
+and `Display` and `located` with every message and help. It stands on
+ADR 0094: `fs.entry`, `fs.link_entry`, `fs.canonical`, and `fs.code`
+and `fs.describe` for `"{text} (os error N)"`. Rust paths are mirrored
+by string helpers: `join` (an absolute path replaces), component-wise
+`starts_with`, `parent` and `file_name`.
+
+Modules are parsed by the Fastc parser; its lexer and parser
+diagnostics, capped and sorted by start as `parse_module` does, make
+the syntax error. View expansion is not ported, but the import it adds
+(`std.html`, whole, with an empty span at the first view) is, so the
+graph has the same edges.
+
+- `crates/syntax/examples/loader_dump.rs` and `compiler/loader_dump.fc`
+  read the same case file (root, entry, limits, dependencies, packages,
+  overlays) and print each module's path, size and imports (whole or by
+  name, span, target) and the order, or the error's `Display`, where it
+  is located and its diagnostics. The Fastc dump is given the embedded
+  std modules' names and reads their sources from `std/`, the files
+  `STD_SOURCES` embeds. A graph with a view, or an error located in a
+  file with one, prints `skip view` on both sides: expansion can add
+  diagnostics the port does not make.
+- `scripts/self-host-loader.sh` takes every repository `.fc` file as an
+  entry from its own folder, and builds 47 fixture trees: missing
+  modules and entries, a missing root, a link out of the project, a
+  dangling link (also under an overlay), invalid and incomplete UTF-8,
+  a folder where a module or an overlay is wanted, a path through a
+  file (`ENOTDIR`), cycles, the node, edge, depth and byte budgets
+  (also the edge budget ahead of a failing import), syntax errors, std
+  misuse, packages with their rules, and overlays (an unsaved entry, a
+  replaced module, duplicates, outside the root, over the count and
+  byte budgets). An unreadable file is a case only when not run as
+  root. It is the gate's "Self-hosted module loader" stage.
+
+**Evidence (2026-12-15, the same container; informal):**
+
+- Parity: 575 of 575 cases identical (528 repository files, 47
+  fixtures; 2 skipped for views), on the first run of the first 45
+  fixtures once the dump compiled.
+- The harness fails when it should. Each change below, made alone to
+  `loader.fc`, failed the comparison: `errno` for `os error`; the
+  incomplete UTF-8 index one later; containment not checked; a
+  duplicate overlay accepted; cycle lines one later; a missing module
+  reported as unreadable. Three first survived, all for want of a case:
+  the folder check (only an overlay at a folder's path reaches it), the
+  edge budget one larger (only an import failing after the budget shows
+  it) and every import taken as whole (the dump didn't print it). The
+  fixtures and the dump field were added and all three then failed. All
+  were reverted.
+- Time, the 575 cases in one process (load, read, parse, print): Rust
+  494 ms, Fastc 288 ms.
 
 ## Consequences
 

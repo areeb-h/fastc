@@ -26,7 +26,8 @@ by source-line quota. Existing compiler remains authoritative during research.
 2. Route pattern parsing and overlap (new candidate in research/selfhost-routes).
 3. Pure graph traversal, symbol lookup and diagnostic projection. Graph
    traversal and module path rules: exact parity, gated (ADR 0091 SH3c,
-   2026-12-15); symbol lookup too (369 against Rust's 487 ms, informal).
+   2026-12-15); symbol lookup too (369 against Rust's 487 ms, informal),
+   and the module loader (288 against 494 ms, informal).
 4. Full lexer/parser and type analysis only after prerequisite language features.
 5. Native lowering and bootstrap only after independent equivalence validation.
 

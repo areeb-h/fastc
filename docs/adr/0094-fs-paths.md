@@ -133,6 +133,7 @@ one on a call that gives nothing; the value is dropped
 
 ## Consequences
 
-- The self-hosted loader (ADR 0091 section 7) can be ported without an
-  `extern` in the compiler's own sources.
+- The self-hosted loader (ADR 0091 section 7) is ported on these
+  functions, without an `extern` in the compiler's own sources, and
+  matches Rust's messages through `fs.code` and `fs.describe`.
 - `std.fs` is still experimental; these four functions may change with it.
