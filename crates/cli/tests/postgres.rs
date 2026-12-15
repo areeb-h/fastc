@@ -270,6 +270,17 @@ fn work(db: Db) fails SqlError {
         print("big: {e}")
         0
     }
+    # A data exception quotes the value it refused: never shown.
+    secret = "private-value-77"
+    _syntax = db.run(sql { UPDATE book SET year = $secret::smallint }) catch e {
+        print("syntax: {e}")
+        0
+    }
+    wide = "99999"
+    _range = db.run(sql { UPDATE book SET year = $wide::smallint }) catch e {
+        print("range: {e}")
+        0
+    }
 }"#;
     let out = program_with("rows", &s.tls("scram", "ca.crt", ""), "", "SqlError, Value", work);
     let lines: Vec<&str> = out.lines().collect();
@@ -283,7 +294,10 @@ fn work(db: Db) fails SqlError {
         "many: TooManyRows",
         "dup: Constraint(message: \"duplicate key value violates unique constraint \\\"book_pkey\\\"\")",
         "big: Engine(code: \"22003\", message: \"smallint out of range\")",
+        "syntax: Engine(code: \"22P02\", message: \"invalid input syntax for type smallint: \\\"…\\\"\")",
+        "range: Engine(code: \"22003\", message: \"value \\\"…\\\" is out of range for type smallint\")",
     ], "{out}");
+    assert!(!out.contains("private-value-77") && !out.contains("99999"), "{out}");
 }
 
 #[test]

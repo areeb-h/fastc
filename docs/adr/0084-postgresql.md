@@ -383,7 +383,11 @@ with `pg_config --includedir` and `--libdir`, so Debian's
   which can show a row's values, is never read. `23xxx` is `Constraint`,
   `40001` `SerializationFailure`, `40P01` `Deadlock`, `25006` `ReadOnly`,
   `55P03` `Busy`, anything else `Engine(code: SQLSTATE, message)`. Server
-  notices aren't printed.
+  notices aren't printed. A data exception's primary message (class 22)
+  quotes the value it couldn't take (`invalid input syntax for type
+  integer: "…"`, `value "…" is out of range`), which may be a bound value,
+  so its quoted parts are blanked and bytes after `: 0x` dropped; the
+  test binds a marker value and checks it never appears.
 - **Decoding, in text format.** `int` and the fixed integers read
   `smallint`, `integer`, `bigint` and `oid` (range-checked for narrower
   types); `float` reads `real` and `double precision`, and integers it
