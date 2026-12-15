@@ -168,12 +168,17 @@ the runtime's flags. User code can't, in v1.
 
 ## Implementation status
 
-As of 2026-12-14. extern blocks in the repository: 37 (the self-hosting drivers'
+As of 2026-12-14. extern blocks in the repository: 41 (the self-hosting drivers'
 `read`, ADR 0071, was replaced by std.fs; `tests/golden/err_mut_params.fc`'s
 `abs` checks that a C call is untouched by ADR 0073's `mut` arguments;
 `std/fs.fc` and `std/process.fc`, ADR 0074, are the 35th and 36th;
 `tests/golden/mut_params_order.fc`'s `abs`, the 37th, checks that a C
-call's arguments are read left to right).
+call's arguments are read left to right; `std/io.fc`'s `getchar`,
+the bounded standard input module, is the 38th; `bench/json/orders.fc`
+and `bench/json/select.fc` read their sizes with `getenv`, which no std
+module offers yet, the 39th and 40th; `tests/golden/string_kinds.fc`'s
+`strlen`, the 41st, checks that a string of each ADR 0080 kind reaches
+C as a NUL-terminated `cstr`).
 `gate.sh` counts them and fails when this number is stale.
 
 - **Implemented:** everything in sections 1 to 4: parsing and the name

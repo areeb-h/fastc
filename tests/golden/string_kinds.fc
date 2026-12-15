@@ -89,7 +89,10 @@ fn main() {
     print(kind_of("abc"), kind_of("cde"), kind_of("xyz"), kind_of(text))
 
     # Strings in records, through JSON and back.
-    notes = [Note(title: plain, body: view, tags: [lit, made, inner]), Note(title: "", body: as_room, tags: [])]
+    notes = [
+        Note(title: plain, body: view, tags: [lit, made, inner]),
+        Note(title: "", body: as_room, tags: [])
+    ]
     json = encode(notes)
     back: [Note] = decode(json) catch []
     print(json.byte_count(), back.count(), back == notes, back[0].tags[2] == inner)

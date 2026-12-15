@@ -125,15 +125,18 @@ fn indent(src: &str) -> String {
 
 
  // Wrap only single-line square-bracket groups with multiple elements.
- // Nested groups are kept intact; comments and raw strings are never rewritten.
+ // When nested lists are both too long, the outermost wraps and the inner
+ // ones stay on their lines; comments and raw strings are never rewritten.
  // Brackets attached to a name, as type arguments (`Route[Db, E]`) and
  // type parameters (`fn f[T, U]`) are, never wrap.
 fn wrap_lists(src: &str) -> String {
     let (tokens, errors) = lex(src, 0);
     if !errors.is_empty() { return src.to_owned(); }
     let mut stack: Vec<(Sym, usize, Vec<usize>)> = Vec::new();
-    let mut edits = Vec::new();
-    let mut covered = 0;
+    // Each list to wrap, as (start, the gaps that become newlines). A list
+    // closes after the lists inside it, so one that qualifies replaces
+    // those already chosen within it.
+    let mut chosen: Vec<(usize, Vec<(usize, usize)>)> = Vec::new();
     for (i, token) in tokens.iter().enumerate() {
         match token.tok {
             Tok::Sym(sym @ (Sym::LParen | Sym::LBracket | Sym::LBrace)) => {
@@ -151,10 +154,11 @@ fn wrap_lists(src: &str) -> String {
                 if kind != Sym::LBracket || token.tok != Tok::Sym(Sym::RBracket) || commas.is_empty() { continue; }
                 let start = tokens[first].span.start as usize;
                 let end = token.span.end as usize;
-                if start < covered || src[start..end].contains(['\n', '#']) { continue; }
+                if src[start..end].contains(['\n', '#']) { continue; }
                 let line_start = src[..start].rfind('\n').map_or(0, |p| p + 1);
                 let line_end = src[end..].find('\n').map_or(src.len(), |p| end + p);
                 if src[line_start..line_end].chars().count() <= 100 { continue; }
+                let mut edits = Vec::new();
                 let mut gaps = vec![first];
                 gaps.extend(commas);
                 for j in gaps {
@@ -169,11 +173,13 @@ fn wrap_lists(src: &str) -> String {
                 if src[a..b].bytes().all(|c| matches!(c, b' ' | b'\t')) {
                     edits.push((a,b));
                 }
-                covered = end;
+                chosen.retain(|(s, _)| *s < start);
+                chosen.push((start, edits));
             }
             _ => {}
         }
     }
+    let mut edits: Vec<(usize, usize)> = chosen.into_iter().flat_map(|(_, e)| e).collect();
     edits.sort_unstable();
     edits.dedup();
     let mut out = String::with_capacity(src.len());
@@ -263,6 +269,14 @@ mod spacing_tests {
         assert!(formatted.contains("xs = [\n        \""));
         assert!(formatted.contains("\n    ]"));
         assert_eq!(format(&formatted), formatted);
+    }
+
+    #[test]
+    fn wraps_the_outermost_of_nested_long_lists() {
+        let source = format!("fn main() {{\n    notes = [Note(tags: [a, b, c]), Note(title: \"{}\", tags: [])]\n}}\n", "t".repeat(60));
+        let expected = format!("fn main() {{\n    notes = [\n        Note(tags: [a, b, c]),\n        Note(title: \"{}\", tags: [])\n    ]\n}}\n", "t".repeat(60));
+        assert_eq!(format(&source), expected);
+        assert_eq!(format(&expected), expected);
     }
 
     #[test]

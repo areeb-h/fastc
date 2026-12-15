@@ -60,7 +60,7 @@ class ProtocolTests(unittest.TestCase):
                          [0, "é😀", 9007199254740993, None, 2, 3])
         self.assertTrue(all(r["jsonrpc"] == "2.0" for r in replies))
         self.assertEqual(replies[0]["error"]["code"], -32002)
-        self.assertEqual(replies[1]["result"], {"capabilities": {"textDocumentSync": {"openClose": True, "change": 2}}})
+        self.assertEqual(replies[1]["result"], {"capabilities": {"completionProvider": {}, "textDocumentSync": {"openClose": True, "change": 2}}})
         self.assertEqual(replies[2]["error"]["code"], -32601)
         self.assertEqual(replies[3]["error"]["code"], -32700)
         self.assertIsNone(replies[4]["result"])

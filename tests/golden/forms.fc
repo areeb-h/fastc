@@ -73,7 +73,13 @@ fn main() {
     print(profile("name=ada", Viewer(id: 1, role: Member)))
     print(profile("name=ada&role=admin", Viewer(id: 1, role: Member)))
     print(profile("name=ada&role=admin", Viewer(id: 2, role: Admin)))
-    print(decoded([("title", "a"), ("qty", "2"), ("priority", "High"), ("note", "hi"), ("extra", "kept out")]))
+    print(decoded([
+        ("title", "a"),
+        ("qty", "2"),
+        ("priority", "High"),
+        ("note", "hi"),
+        ("extra", "kept out")
+    ]))
     mut many: [(str, str)] = []
     for i in 0..1001 {
         many.push(("f{i}", "x"))

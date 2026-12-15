@@ -177,7 +177,9 @@ skip() {
 
 hygiene() {
     # No source file grows past 1000 lines: split it by concern first.
-    big=$(find crates runtime -name '*.rs' -o -name '*.c' -o -name '*.h' | grep -v /target/ \
+    # SQLite's amalgamation (crates/data/sqlite, ADR 0083) is vendored
+    # whole, as upstream ships it, and is not ours to split.
+    big=$(find crates runtime -name '*.rs' -o -name '*.c' -o -name '*.h' | grep -v -e /target/ -e '^crates/data/sqlite/' \
           | xargs wc -l | awk '$2 != "total" && $1 > 1000 { print "  " $2 " (" $1 " lines)" }')
     [ -z "$big" ] || { printf 'files over 1000 lines:\n%s\n' "$big"; exit 1; }
     # The compiler depends on nothing but std. Adding a crate is a design change.
@@ -194,7 +196,8 @@ hygiene() {
     done
     # Calling C is where fastc's guarantees end (ADR 0042), so the number of
     # extern blocks is counted here and the ADR quotes this count.
-    externs=$(find . -name '*.fc' -not -path './target/*' -print0 | xargs -0 cat | grep -c '^extern "' || true)
+    # Tracked files only, so stray checkouts under the tree don't count.
+    externs=$(git ls-files -z '*.fc' | xargs -0 cat | grep -c '^extern "' || true)
     quoted=$(grep -oiE 'extern blocks in the repository: [0-9]+' docs/adr/0042-c-interop.md | grep -oE '[0-9]+$')
     echo "extern blocks: $externs"
     [ "$externs" = "$quoted" ] || { echo "ADR 0042 quotes $quoted extern blocks in the repository, but there are $externs"; exit 1; }

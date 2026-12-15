@@ -53,7 +53,11 @@ fn routes() -> [Route[App, Missing]] = [post("/transfers", send)]
 fn respond(e: Missing) -> Response = problem(404, "no {e.id}")
 
 fn submit(app: App, session: str, body: str, site: str = "same-origin") {
-    headers = [("content-type", "application/x-www-form-urlencoded"), ("cookie", "session={session}"), ("sec-fetch-site", site)]
+    headers = [
+        ("content-type", "application/x-www-form-urlencoded"),
+        ("cookie", "session={session}"),
+        ("sec-fetch-site", site)
+    ]
     res = handle(routes(), app, respond, Request(method: "POST", path: "/transfers", query: "", headers: headers, body: body.bytes()))
     location = (res.headers.find(it.0 == "location") catch ("", "")).1
     print(res.status, location, res.body.to_str() catch "?")
