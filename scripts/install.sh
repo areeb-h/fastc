@@ -5,7 +5,7 @@ case "$(uname -s):$(uname -m)" in
  *) echo "No qualified binary for this platform yet." >&2; exit 1 ;;
 esac
 version=${FASTC_VERSION:-}
-case "$version" in v[0-9]*) ;; *) echo "Set FASTC_VERSION to a published release tag (v0.2.6, for example)." >&2; exit 1 ;; esac
+case "$version" in v[0-9]*) ;; *) echo "Set FASTC_VERSION to a published release tag (v0.2.7, for example)." >&2; exit 1 ;; esac
 case "$version" in *[!a-zA-Z0-9.-]*) exit 1 ;; esac
 base="https://github.com/areeb-h/fastc/releases/download/$version"
 asset="fastc-$platform.tar.gz"
