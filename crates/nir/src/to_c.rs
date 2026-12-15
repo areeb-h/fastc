@@ -11,6 +11,8 @@
 //! read, `data[i]`, and a wrong fact would read outside the array. Its
 //! safety rests on [`crate::verify`] alone, which is why every such fact is
 //! re-proved there and `tests/differential.rs` corrupts each part of it.
+//! The same holds for a proven store and for [`Op::Release`], whose
+//! placement [`crate::verify`] checks.
 
 use crate::lower::c_name;
 use crate::*;
@@ -102,5 +104,15 @@ fn op(op: &Op, line: u32, prog: &HProgram) -> String {
         Op::ArrLen(a) => format!("(int64_t){a}->len"),
         Op::ArrGet(a, i, _, Check::Proven(_)) => format!("((int64_t *){a}->data)[{i}]"),
         Op::ArrGet(a, i, from_end, Check::Checked) => format!("((int64_t *){a}->data)[fc_idx({a}, {i}, {from_end}, {at})]"),
+        Op::ArrNew => "fc_arr_new(&fc_t_int, 0)".to_owned(),
+        Op::ArrPush(a, v) => format!("FC_ARR_PUSH(&{a}, int64_t, {v})"),
+        // The order of the C backend's store: the check, then the copy.
+        Op::ArrSet(a, i, v, _, Check::Proven(_)) => format!("{{ fc_arr_unique(&{a}); ((int64_t *){a}->data)[{i}] = {v}; }}"),
+        Op::ArrSet(a, i, v, from_end, Check::Checked) => {
+            format!("{{ usize p = fc_idx({a}, {i}, {from_end}, {at}); fc_arr_unique(&{a}); ((int64_t *){a}->data)[p] = {v}; }}")
+        }
+        Op::ArrShare(a) => format!("fc_arr_retain({a})"),
+        Op::Move(a) => a.to_string(),
+        Op::Release(a) => format!("fc_arr_release({a})"),
     }
 }

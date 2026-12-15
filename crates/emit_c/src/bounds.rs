@@ -1,8 +1,8 @@
 //! Checks hoisted out of loops: bounds checks, counters and copy-on-write.
 //!
-//! In `for i in a..b`, the index `xs[i]` is in bounds on every iteration if
-//! `a >= 0` and `b <= xs.count()`, provided nothing in the loop changes the
-//! length of `xs`. The same holds for an index that doesn't change during
+//! In `for i in a..b`, the index `xs[i]`, read or stored to, is in bounds
+//! on every iteration if `a >= 0` and `b <= xs.count()`, provided nothing
+//! in the loop changes the length of `xs`. The same holds for an index that doesn't change during
 //! the loop (an immutable int declared before it) once it is checked. Such
 //! a loop is emitted twice, once without those checks, and one test before
 //! it picks which copy runs: the program behaves exactly as with the checks.
@@ -99,17 +99,29 @@ impl Gen<'_> {
     fn trusted_here(&self, var: LocalId, body: &HBlock) -> Vec<Trusted> {
         let mut found: Vec<Trusted> = Vec::new();
         let mut changed: Vec<LocalId> = Vec::new();
+        // Locals are numbered in order of declaration, so ones below the
+        // loop variable exist before the loop starts.
+        let trust = |a: LocalId, x: LocalId, found: &mut Vec<Trusted>| {
+            let steady = x == var || (x < var && !self.local_mut[x] && self.local_tys[x] == Ty::Int);
+            if a < var && steady && !found.contains(&(a, x)) {
+                found.push((a, x));
+            }
+        };
         walk_block(body, &mut |n| match n {
             Node::Expr(HExpr { kind: HExprKind::Index { arr, index, from_end: false }, .. }) => {
                 if let (HExprKind::Local(a), HExprKind::Local(x)) = (&arr.kind, &index.kind) {
-                    // Locals are numbered in order of declaration, so ones
-                    // below the loop variable exist before the loop starts.
-                    let steady = *x == var || (*x < var && !self.local_mut[*x] && self.local_tys[*x] == Ty::Int);
-                    if *a < var && steady && !found.contains(&(*a, *x)) {
-                        found.push((*a, *x));
-                    }
+                    trust(*a, *x, &mut found);
                 }
             }
+            // A store `xs[i] = v` or `xs[i] += v` into an array: its first
+            // step is checked like a read (place.rs skips the check).
+            Node::Stmt(HStmt { kind: HStmtKind::PlaceSet { place, .. } | HStmtKind::PlaceCompound { place, .. }, .. }) => match place.path.first() {
+                Some(Step::Index { index: HExpr { kind: HExprKind::Local(x), .. }, from_end: false }) if matches!(self.local_tys[place.local], Ty::Array(_)) => {
+                    trust(place.local, *x, &mut found)
+                }
+                None => changed.push(place.local),
+                _ => {}
+            },
             Node::Expr(HExpr { kind: HExprKind::Push(p, _) | HExprKind::Append(p, _) | HExprKind::Pop(p) | HExprKind::Truncate(p, _) | HExprKind::WriteBytes { place: p, at: None, .. }, .. }) if p.path.is_empty() => changed.push(p.local),
             Node::Stmt(HStmt { kind: HStmtKind::Assign { local, .. }, .. }) => changed.push(*local),
             _ => {}

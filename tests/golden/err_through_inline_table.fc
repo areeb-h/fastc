@@ -1,0 +1,28 @@
+# An inline table behind `through` takes the route type the guard's table
+# is expected to have, so `list` can't fail and is accepted, while `gone`
+# fails with an error that table's routes don't and is refused.
+import std.http.{get, through, Route, Bearer, AuthError}
+
+type Db(name: str)
+
+type User(name: str)
+
+type Missing(id: int)
+
+type Gone(id: int)
+
+type Note(id: int, text: str)
+
+fn list(_u: User) -> [Note] = []
+
+fn gone(_u: User) -> [Note] fails Gone = []
+
+fn signed_in(_db: Db, token: Bearer) -> User fails AuthError = User(name: token.token.reveal())
+
+fn notes() -> [Route[Db, Missing]] = [get("/notes", list), get("/gone", gone)].through(signed_in)
+
+fn old() -> [Route[Db, Missing]] = through([get("/old", gone)], signed_in)
+
+fn main() {
+    print(notes().count() + old().count())
+}

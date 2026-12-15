@@ -41,6 +41,8 @@ mod export_cli;
 mod cache_paths;
 mod build_lock;
 mod extern_build;
+mod lto;
+use lto::lto_wanted;
 mod info_cli;
 mod log_build;
 mod explain_resources;
@@ -630,27 +632,51 @@ fn build_c(c: &str, mode: Mode, out: &Path) -> Result<(), i32> {
         .map_err(|e| { eprintln!("error: native staging: {e}"); 1 })?;
     let tmp_out = stage.path.join("artifact");
     let (include, lib) = extern_build::library_dirs(c);
-    let mut cmd = Command::new(cc());
-    cmd.args(cflags(mode))
-        .arg("-I")
-        .arg(runtime_dir().join("include"))
-        .args(&include)
-        .arg(&c_path);
-    if matches!(mode, Mode::Release) && cfg!(target_os = "linux") {
-        cmd.arg("-Wl,--gc-sections");
-    }
-    if cfg!(target_os = "linux") {
-        cmd.args(["-pie", "-Wl,-z,relro,-z,now,-z,noexecstack"]);
-    }
-    cmd.args(&objs).args(&lib).args(extern_build::c_links(c).iter().map(|lib| format!("-l{lib}"))).arg("-lm").arg("-o").arg(&tmp_out);
-    let started = std::time::Instant::now();
-    let output = cmd.output().map_err(|e| {
+    let command = |lto: bool| {
+        let mut cmd = Command::new(cc());
+        cmd.args(cflags(mode));
+        if lto {
+            cmd.arg("-flto=auto");
+        }
+        cmd.arg("-I")
+            .arg(runtime_dir().join("include"))
+            .args(&include)
+            .arg(&c_path);
+        if matches!(mode, Mode::Release) && cfg!(target_os = "linux") {
+            cmd.arg("-Wl,--gc-sections");
+        }
+        if cfg!(target_os = "linux") {
+            cmd.args(["-pie", "-Wl,-z,relro,-z,now,-z,noexecstack"]);
+        }
+        cmd.args(&objs).args(&lib).args(extern_build::c_links(c).iter().map(|lib| format!("-l{lib}"))).arg("-lm").arg("-o").arg(&tmp_out);
+        cmd
+    };
+    let run = |mut cmd: Command| cmd.output().map_err(|e| {
         eprintln!(
             "error: can't run the C compiler `{}`: {e}\nhelp: install gcc or clang, or set CC",
             cc()
         );
         1
-    })?;
+    });
+    let started = std::time::Instant::now();
+    // ADR 0104 (NB-B): a large release build optimizes at link time, which
+    // GCC spreads over the cores. If that build fails for any reason (no
+    // LTO plugin, an older GCC), the plain build runs and its result is
+    // the one reported, so a failure reads exactly as it did before.
+    let output = match lto_wanted(c, mode) {
+        true => {
+            let output = run(command(true))?;
+            if output.status.success() {
+                timing("native_lto", started);
+                output
+            } else {
+                timing("native_lto_fallback", started);
+                let _ = fs::remove_file(&tmp_out);
+                run(command(false))?
+            }
+        }
+        false => run(command(false))?,
+    };
     timing("native_compile_link", started);
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);

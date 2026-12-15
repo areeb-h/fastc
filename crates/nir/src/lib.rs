@@ -27,8 +27,24 @@
 //! signature that can't fail; `print` of one `int`. Slice 2 adds `[int]`
 //! parameters (read only, never `mut`): `xs.count()`, `xs[i]` and
 //! `for x in xs`, passing them on in calls, and the [`Rule::InBounds`]
-//! proof that drops an index's bounds check. Anything else is refused
-//! with a reason, and that function stays on the C backend.
+//! proof that drops an index's bounds check. Slice 3 adds `[int]` values
+//! the function owns: locals, literals, `xs.push(v)`, `xs[i] = v` and
+//! `xs[i] += v`, copies, array results and calls returning them, with
+//! explicit [`Op::Release`]s that [`verify`] checks (no leak, no second
+//! release, no use after release) and the same proof for stores. Anything
+//! else is refused with a reason, and that function stays on the C
+//! backend.
+//!
+//! # Ownership
+//!
+//! An `[int]` parameter is borrowed: the caller keeps it alive, and the
+//! function never changes, releases or assigns it. Every other `[int]`
+//! register owns one reference while it is *live*: from the instruction
+//! that defines it ([`Op::ArrNew`], [`Op::ArrShare`], [`Op::Move`] or a
+//! call returning an array) to the one that ends it ([`Op::Release`],
+//! [`Op::Move`] from it, or returning it). Changing an owned array
+//! ([`Op::ArrPush`], [`Op::ArrSet`]) copies it first if it is shared, as
+//! the C backend does.
 
 pub mod lower;
 pub mod to_c;
@@ -53,8 +69,8 @@ pub struct Block(pub u32);
 pub enum NTy {
     I64,
     Bool,
-    /// An `[int]` parameter: a borrowed array the function only reads,
-    /// held in a parameter register that is never assigned.
+    /// An `[int]`: borrowed when the register is a parameter (never
+    /// assigned or changed), owned otherwise (see "Ownership" above).
     ArrI64,
 }
 
@@ -118,10 +134,13 @@ pub enum Rule {
     /// `body`, `body`'s only predecessor is `guard`, and no path reaches
     /// the read from the function's entry or from a definition of `i` or
     /// `bound` without entering `body` again. `bound` is `arr`'s count
-    /// (through single-definition copies); `arr` is a parameter never
-    /// assigned, so its count is fixed; and every definition of `i` makes
-    /// it a constant `>= 0` or is a proven [`Rule::RangeStep`] `i = i + 1`.
-    /// Then `0 <= i < count`. What the C backend's hoisted range loop and
+    /// (through single-definition copies) at one [`Op::ArrLen`], and no
+    /// path reaches the read from a definition of `arr` without passing
+    /// that `ArrLen` (a parameter has no definitions); every definition of
+    /// `i` makes it a constant `>= 0` or is a proven [`Rule::RangeStep`]
+    /// `i = i + 1`. No operation shrinks an array (`ArrPush` only grows
+    /// it), so `0 <= i < count`. The same rule proves a store
+    /// ([`Op::ArrSet`]). What the C backend's hoisted range loop and
     /// `for x in xs` rely on.
     InBounds { bound: Reg, guard: Block, body: Block },
 }
@@ -146,6 +165,20 @@ pub enum Op {
     /// `arr[i]`, or `arr[-i]` counted from the end when the flag is set;
     /// checked against the count.
     ArrGet(Reg, Reg, bool, Check),
+    /// A new, empty, owned `[int]`.
+    ArrNew,
+    /// Appends an int to an owned array (copying it first if shared).
+    ArrPush(Reg, Reg),
+    /// `arr[i] = v` on an owned array, `arr[-i]` with the flag; checked
+    /// like [`Op::ArrGet`], then the array is copied first if shared.
+    ArrSet(Reg, Reg, Reg, bool, Check),
+    /// A new owned reference to an array (borrowed or owned): the C
+    /// backend's retain.
+    ArrShare(Reg),
+    /// Moves an owned reference: the source stops being live.
+    Move(Reg),
+    /// Ends an owned reference.
+    Release(Reg),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -213,7 +246,7 @@ impl NFn {
         for i in self.blocks.iter().flat_map(|b| &b.insts) {
             let c = match &i.op {
                 Op::Bin(op, _, _, c) if op.can_panic() => c,
-                Op::Neg(_, c) | Op::ArrGet(_, _, _, c) => c,
+                Op::Neg(_, c) | Op::ArrGet(_, _, _, c) | Op::ArrSet(_, _, _, _, c) => c,
                 _ => continue,
             };
             match c {

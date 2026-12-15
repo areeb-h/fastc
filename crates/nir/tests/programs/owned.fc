@@ -1,0 +1,115 @@
+# NB0 slice 3: arrays a function owns.
+
+fn squares(n: int) -> [int] {
+    mut xs: [int] = []
+    for i in 0..n {
+        xs.push(i * i)
+    }
+    return xs
+}
+
+fn total(xs: [int]) -> int {
+    mut t = 0
+    for x in xs {
+        t += x
+    }
+    return t
+}
+
+# Stores in a range loop, proven like reads; a compound store reads first.
+fn doubled(xs: [int]) -> [int] {
+    mut ys = xs
+    for i in 0..ys.count() {
+        ys[i] = ys[i] * 2
+    }
+    for i in 0..ys.count() {
+        ys[i] += 1
+    }
+    return ys
+}
+
+# A parameter returned is shared, not moved.
+fn same(xs: [int]) -> [int] {
+    return xs
+}
+
+# A literal returned straight away, and one built from expressions.
+fn three(a: int) -> [int] {
+    return [a, a + 1, a * 3]
+}
+
+# Pushing while iterating: the loop sees the elements it started with.
+fn grow(xs: [int]) -> int {
+    mut ys = xs
+    for y in ys {
+        ys.push(y + 100)
+    }
+    return ys.count() * 1000 + total(ys)
+}
+
+# Arrays made inside a loop body, left early by break, continue and return.
+fn early(n: int) -> int {
+    mut t = 0
+    for i in 0..n {
+        row = squares(i)
+        if i == 2 {
+            continue
+        }
+        mut tmp = [i, i]
+        tmp[1] = row.count()
+        if i == 6 {
+            break
+        }
+        if t > 1000000 {
+            return t
+        }
+        t += total(tmp) + total(row)
+    }
+    return t
+}
+
+# Reassignment releases the old array after taking the new one.
+fn reassign(n: int) -> int {
+    mut xs = squares(n)
+    xs = xs
+    xs = doubled(xs)
+    mut k = 0
+    while k < 3 {
+        xs = three(k)
+        k += 1
+    }
+    return total(xs) + total(squares(4)) + three(5)[2] + squares(6).count()
+}
+
+# Copy on write: a change to one copy leaves the other alone.
+fn cow() -> int {
+    a = [1, 2, 3]
+    mut b = a
+    b[0] = 50
+    b.push(7)
+    mut c = b
+    c[-1] = 9
+    return total(a) * 10000 + total(b) * 100 + total(c)
+}
+
+fn pick(flag: bool) -> [int] {
+    if flag {
+        return squares(3)
+    }
+    mut xs = [9]
+    xs.push(8)
+    return xs
+}
+
+fn main() {
+    print(total(squares(10)))
+    print(total(doubled([1, 2, 3])))
+    print(total(same([4, 5])))
+    print(total(three(7)))
+    print(grow([1, 2, 3]))
+    print(early(10))
+    print(reassign(5))
+    print(cow())
+    print(total(pick(true)) + total(pick(false)))
+    squares(3)
+}

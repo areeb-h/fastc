@@ -1,10 +1,11 @@
 //! The NIR verifier: everything a later stage relies on, checked on the
 //! IR alone. Types, block structure, call signatures, definite
-//! assignment, and each [`Check::Proven`] fact re-proved from its rule.
+//! assignment, ownership of arrays, and each [`Check::Proven`] fact
+//! re-proved from its rule.
 
 use crate::*;
 use fastc_check::hir::{HProgram, Ty};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerifyError(pub String);
@@ -19,6 +20,7 @@ fn hir_ty(t: &Ty) -> Option<NTy> {
     match t {
         Ty::Int => Some(NTy::I64),
         Ty::Bool => Some(NTy::Bool),
+        Ty::Array(e) if **e == Ty::Int => Some(NTy::ArrI64),
         _ => None,
     }
 }
@@ -56,7 +58,12 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
             match &i.op {
                 Op::Const(_) => want_dst(Some(NTy::I64))?,
                 Op::Bool(_) => want_dst(Some(NTy::Bool))?,
-                Op::Copy(s) => want_dst(Some(ty(*s)))?,
+                Op::Copy(s) => {
+                    if ty(*s) == NTy::ArrI64 {
+                        return bad(format!("{at}: an array register is assigned by a plain copy, outside ownership"));
+                    }
+                    want_dst(Some(ty(*s)))?
+                }
                 Op::Bin(op, a, b, c) => {
                     all(&[*a, *b], NTy::I64)?;
                     want_dst(Some(NTy::I64))?;
@@ -123,9 +130,38 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
                         return bad(format!("{at}: no rule proves an index from the end"));
                     }
                 }
+                Op::ArrNew => want_dst(Some(NTy::ArrI64))?,
+                Op::ArrPush(a, v) => {
+                    all(&[*a], NTy::ArrI64)?;
+                    all(&[*v], NTy::I64)?;
+                    want_dst(None)?;
+                }
+                Op::ArrSet(a, x, v, from_end, c) => {
+                    all(&[*a], NTy::ArrI64)?;
+                    all(&[*x, *v], NTy::I64)?;
+                    want_dst(None)?;
+                    if *from_end && *c != Check::Checked {
+                        return bad(format!("{at}: no rule proves an index from the end"));
+                    }
+                }
+                Op::ArrShare(a) => {
+                    all(&[*a], NTy::ArrI64)?;
+                    want_dst(Some(NTy::ArrI64))?;
+                }
+                Op::Move(a) => {
+                    all(&[*a], NTy::ArrI64)?;
+                    want_dst(Some(NTy::ArrI64))?;
+                    if i.dst == Some(*a) {
+                        return bad(format!("{at}: a move onto itself"));
+                    }
+                }
+                Op::Release(a) => {
+                    all(&[*a], NTy::ArrI64)?;
+                    want_dst(None)?;
+                }
             }
-            if i.dst.is_some_and(|d| ty(d) == NTy::ArrI64) {
-                return bad(format!("{at}: an array register is assigned"));
+            if i.dst.is_some_and(|d| f.params.contains(&d) && ty(d) == NTy::ArrI64) {
+                return bad(format!("{at}: an array register is assigned: a borrowed parameter"));
             }
         }
         match &b.term {
@@ -153,12 +189,17 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
     }
     let cfg = Cfg::new(f);
     definite_assignment(f, &cfg)?;
+    ownership(f, &cfg)?;
     for (bi, b) in f.blocks.iter().enumerate() {
         for (ii, i) in b.insts.iter().enumerate() {
             let proved = match &i.op {
                 Op::Bin(_, _, _, Check::Proven(rule @ Rule::RangeStep { .. })) => prove(f, &cfg, Block(bi as u32), ii, rule),
-                Op::ArrGet(_, _, _, Check::Proven(rule @ Rule::InBounds { .. })) => in_bounds(f, &cfg, Block(bi as u32), ii, rule),
-                Op::Bin(_, _, _, Check::Proven(_)) | Op::ArrGet(_, _, _, Check::Proven(_)) => bad("the rule doesn't apply to this operation"),
+                Op::ArrGet(_, _, _, Check::Proven(rule @ Rule::InBounds { .. })) | Op::ArrSet(_, _, _, _, Check::Proven(rule @ Rule::InBounds { .. })) => {
+                    in_bounds(f, &cfg, Block(bi as u32), ii, rule)
+                }
+                Op::Bin(_, _, _, Check::Proven(_)) | Op::ArrGet(_, _, _, Check::Proven(_)) | Op::ArrSet(_, _, _, _, Check::Proven(_)) => {
+                    bad("the rule doesn't apply to this operation")
+                }
                 _ => Ok(()),
             };
             proved.map_err(|e| VerifyError(format!("b{bi}[{ii}]: fact not proven: {}", e.0)))?;
@@ -170,8 +211,11 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
 /// Registers an operation reads.
 pub fn used(op: &Op) -> Vec<Reg> {
     match op {
-        Op::Const(_) | Op::Bool(_) => vec![],
+        Op::Const(_) | Op::Bool(_) | Op::ArrNew => vec![],
         Op::Copy(a) | Op::Neg(a, _) | Op::BitNot(a) | Op::Not(a) | Op::PrintInt(_, a) => vec![*a],
+        Op::ArrShare(a) | Op::Move(a) | Op::Release(a) => vec![*a],
+        Op::ArrPush(a, v) => vec![*a, *v],
+        Op::ArrSet(a, i, v, _, _) => vec![*a, *i, *v],
         Op::Bin(_, a, b, _) | Op::Cmp(_, a, b) => vec![*a, *b],
         Op::Call(_, args) => args.clone(),
         Op::ArrLen(a) => vec![*a],
@@ -281,6 +325,96 @@ fn definite_assignment(f: &NFn, cfg: &Cfg) -> R {
     Ok(())
 }
 
+/// Arrays: every owned reference is ended exactly once on every path,
+/// and every use of an array is of a borrowed parameter or a live owned
+/// register. The live set must be the same on every edge into a block,
+/// so it is a fact of the block, not of the path.
+fn ownership(f: &NFn, cfg: &Cfg) -> R {
+    let n = f.blocks.len();
+    let borrowed = |r: Reg| f.params.contains(&r);
+    let mut ins: Vec<Option<BTreeSet<Reg>>> = vec![None; n];
+    ins[0] = Some(BTreeSet::new());
+    let mut work = vec![0usize];
+    let mut done = vec![false; n];
+    while let Some(b) = work.pop() {
+        if std::mem::replace(&mut done[b], true) {
+            continue;
+        }
+        let mut live = ins[b].clone().expect("a block is queued with its live set");
+        for (ii, i) in f.blocks[b].insts.iter().enumerate() {
+            let at = format!("b{b}[{ii}]");
+            let need = |r: Reg, live: &BTreeSet<Reg>| -> R {
+                if f.ty(r) != NTy::ArrI64 || borrowed(r) || live.contains(&r) {
+                    Ok(())
+                } else {
+                    bad(format!("{at}: {r} is used when it holds no array (released, moved or never set)"))
+                }
+            };
+            let owned = |r: Reg, live: &BTreeSet<Reg>, what: &str| -> R {
+                if borrowed(r) {
+                    bad(format!("{at}: {what} the borrowed parameter {r}"))
+                } else if !live.contains(&r) {
+                    bad(format!("{at}: {what} {r}, which holds no array"))
+                } else {
+                    Ok(())
+                }
+            };
+            match &i.op {
+                Op::ArrPush(a, _) | Op::ArrSet(a, ..) => owned(*a, &live, "changes")?,
+                Op::Release(a) => {
+                    owned(*a, &live, "releases")?;
+                    live.remove(a);
+                }
+                Op::Move(a) => {
+                    owned(*a, &live, "moves")?;
+                    live.remove(a);
+                }
+                op => {
+                    for r in used(op) {
+                        need(r, &live)?;
+                    }
+                }
+            }
+            if let Some(d) = i.dst.filter(|&d| f.ty(d) == NTy::ArrI64) {
+                if !live.insert(d) {
+                    return bad(format!("{at}: {d} is set while it still holds an array, which would leak"));
+                }
+            }
+        }
+        match f.blocks[b].term {
+            Term::Ret(r) => {
+                let mut left = live.clone();
+                if let Some(r) = r.filter(|&r| f.ty(r) == NTy::ArrI64) {
+                    if borrowed(r) || !left.remove(&r) {
+                        return bad(format!("b{b}: returns {r}, which the function doesn't own"));
+                    }
+                }
+                if !left.is_empty() {
+                    return bad(format!("b{b}: returns with {left:?} still holding arrays, which would leak"));
+                }
+            }
+            Term::Unreachable => {}
+            Term::Jump(_) | Term::Branch(..) => {
+                for s in f.succs(Block(b as u32)) {
+                    let s = s.0 as usize;
+                    match &ins[s] {
+                        None => {
+                            ins[s] = Some(live.clone());
+                            work.push(s);
+                        }
+                        Some(have) if *have != live => {
+                            return bad(format!("b{s}: entered holding {have:?} on one edge and {live:?} on another"));
+                        }
+                        Some(_) => {}
+                    }
+                }
+            }
+        }
+    }
+    debug_assert!((0..n).all(|b| !cfg.reachable[b] || done[b]));
+    Ok(())
+}
+
 /// Reachable definitions of `r`: (block, index).
 fn defs(f: &NFn, cfg: &Cfg, r: Reg) -> Vec<(Block, usize)> {
     let mut out = vec![];
@@ -356,12 +490,17 @@ fn prove(f: &NFn, cfg: &Cfg, at: Block, index: usize, rule: &Rule) -> R {
 }
 
 /// Follow single-definition copies back to the defining operation.
-fn source<'f>(f: &'f NFn, cfg: &Cfg, mut r: Reg) -> Option<&'f Op> {
+fn source<'f>(f: &'f NFn, cfg: &Cfg, r: Reg) -> Option<&'f Op> {
+    source_at(f, cfg, r).map(|(b, i)| &f.block(b).insts[i].op)
+}
+
+/// Where [`source`]'s operation is.
+fn source_at(f: &NFn, cfg: &Cfg, mut r: Reg) -> Option<(Block, usize)> {
     for _ in 0..f.regs.len() + 1 {
         let [(b, i)] = defs(f, cfg, r)[..] else { return None };
         match &f.block(b).insts[i].op {
             Op::Copy(s) => r = *s,
-            op => return Some(op),
+            _ => return Some((b, i)),
         }
     }
     None
@@ -370,17 +509,37 @@ fn source<'f>(f: &'f NFn, cfg: &Cfg, mut r: Reg) -> Option<&'f Op> {
 /// [`Rule::InBounds`]: see its documentation for what is checked.
 fn in_bounds(f: &NFn, cfg: &Cfg, at: Block, index: usize, rule: &Rule) -> R {
     let Rule::InBounds { bound: e, guard, body } = *rule else { return bad("not an index rule") };
-    let Op::ArrGet(arr, v, false, _) = f.block(at).insts[index].op else { return bad("not an index from the start") };
+    let (arr, v) = match f.block(at).insts[index].op {
+        Op::ArrGet(arr, v, false, _) | Op::ArrSet(arr, v, _, false, _) => (arr, v),
+        _ => return bad("not an index from the start"),
+    };
     if (guard.0 as usize) >= f.blocks.len() || (body.0 as usize) >= f.blocks.len() {
         return bad("guard or body out of range");
     }
-    // 1. The array is a parameter that is never assigned, so its count is
-    //    the same everywhere; the bound is that count.
-    if !f.params.contains(&arr) || !defs(f, cfg, arr).is_empty() {
-        return bad("the array isn't an unassigned parameter");
-    }
-    if source(f, cfg, e) != Some(&Op::ArrLen(arr)) {
+    // 1. The bound is the array's count, taken at one `ArrLen`, and the
+    //    array held then is the one indexed: no path reaches the index from
+    //    a definition of the array without passing that `ArrLen`. (A
+    //    parameter has none; the ownership check keeps a released or
+    //    moved array from being indexed at all.) Nothing shrinks an array,
+    //    so the count is at least the bound.
+    let Some((lb, li)) = source_at(f, cfg, e).filter(|&(b, i)| f.block(b).insts[i].op == Op::ArrLen(arr)) else {
         return bad("the bound isn't the array's count");
+    };
+    let mut stack: Vec<(Block, usize)> = defs(f, cfg, arr).into_iter().map(|(b, i)| (b, i + 1)).collect();
+    let mut seen = HashSet::new();
+    while let Some((b, from)) = stack.pop() {
+        let len_here = b == lb && li >= from;
+        if b == at && index >= from && !(len_here && li < index) {
+            return bad("a path reaches the index from a new array without taking its count");
+        }
+        if len_here {
+            continue;
+        }
+        for s in f.succs(b) {
+            if seen.insert(s) {
+                stack.push((s, 0));
+            }
+        }
     }
     // 2. Every definition of the index leaves it `>= 0`: a constant `>= 0`,
     //    or a proven step `v = v + 1` (no overflow, by its own rule, which
