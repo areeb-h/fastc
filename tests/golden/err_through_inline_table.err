@@ -1,0 +1,4 @@
+error: `gone` can fail with Gone, which this table's routes don't
+help: add it to the table's type: `Route[Db, Missing | Gone]`
+error: `gone` can fail with Gone, which this table's routes don't
+help: add it to the table's type: `Route[Db, Missing | Gone]`

@@ -367,8 +367,10 @@ impl Checker<'_> {
         let set = generic::members(&r.args[1]);
         let extra: Vec<Ty> = own.iter().filter(|e| !set.contains(e)).cloned().collect();
         if !extra.is_empty() {
+            // Behind `through`, the table written is the one it makes.
+            let written = self.through_tables.last().filter(|(given, _)| expected == Some(given)).map_or(state, |(_, s)| s.clone());
             self.err(span, format!("`{hname}` can fail with {}, which this table's routes don't", Ty::Errs(extra).name()),
-                format!("add it to the table's type: `Route[{}, {}]`", state.name(), generic::error_set(own.into_iter().chain(set.clone()).collect()).name()));
+                format!("add it to the table's type: `Route[{}, {}]`", written.name(), generic::error_set(own.into_iter().chain(set.clone()).collect()).name()));
             return None;
         }
         Some(set)
