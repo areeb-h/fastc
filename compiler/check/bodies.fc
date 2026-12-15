@@ -1018,6 +1018,17 @@ fn array(b: mut B, t: mut Types, id: int, expected: int) -> int {
         report(b, n.start, n.end, "can't tell the element type of `[]`", "annotate it, like `mut xs: [int] = []`")
         return mk(b, XArray, t_error(), 0, 0, 0, 0, [])
     }
+    if want < 0 {
+        mut holes: [Gap] = []
+        rows = typed_rows(b, t, id, holes, [])
+        whole = array_of(t, rows.elem)
+        for h in holes {
+            if at(t, whole, h.path) == t_error() {
+                report(b, h.start, h.end, "can't tell the element type of `[]`", "give it a type in another element, like `[([1], 1), ([], 0)]`")
+            }
+        }
+        return mk(b, XArray, whole, 0, 0, 0, 0, rows.items)
+    }
     first_node = node(b, child(b, id, 0))
     first = expr(b, t, child(b, id, 0), want)
     elem = if want >= 0 then want else ty_of(b, first)
@@ -1035,6 +1046,157 @@ fn array(b: mut B, t: mut Types, id: int, expected: int) -> int {
     items.append(rest)
     ty = array_of(t, elem)
     mk(b, XArray, ty, 0, 0, 0, 0, items)
+}
+
+# rows.rs: the elements of an array literal with no expected type, typed
+# together, an empty `[]` taking its type from the first element that
+# says it. A hole's path steps through the elements' type: -1 into an
+# array's element, i >= 0 into a tuple's field i.
+type Gap(start: int, end: int, path: [int])
+
+type Rows(items: [int], elem: int)
+
+fn typed_rows(b: mut B, t: mut Types, id: int, holes: mut [Gap], path: [int]) -> Rows {
+    n = node(b, id)
+    mut inner = path.copy()
+    inner.push(-1)
+    mut elem = t_error()
+    mut items: [int] = []
+    mut alone: [int] = []
+    for i in 0..n.count {
+        xn = node(b, child(b, id, i))
+        if not open(t, elem) {
+            v = expr(b, t, child(b, id, i), elem)
+            items.push(fit(b, t, v, elem, xn.start, xn.end, "all elements of an array have one type"))
+            continue
+        }
+        v = loose(b, t, child(b, id, i), holes, inner)
+        if i == 0 and ty_of(b, v) == t_unit() {
+            report(b, xn.start, xn.end, "this returns nothing, so it can't be an array element", "")
+        }
+        elem = if i == 0 then ty_of(b, v) else merge(t, elem, ty_of(b, v))
+        alone.push(items.count())
+        items.push(v)
+    }
+    for i in alone {
+        xn = node(b, child(b, id, i))
+        v = settle(b, t, items[i], elem)
+        items[i] = fit(b, t, v, elem, xn.start, xn.end, "all elements of an array have one type")
+    }
+    Rows(items: items, elem: elem)
+}
+
+# An element checked on its own, looking inside tuples and arrays for
+# empty `[]`s.
+fn loose(b: mut B, t: mut Types, id: int, holes: mut [Gap], path: [int]) -> int {
+    n = node(b, id)
+    if n.kind == Array and n.count == 0 {
+        mut at_element = path.copy()
+        at_element.push(-1)
+        holes.push(Gap(start: n.start, end: n.end, path: at_element))
+        return mk(b, XArray, array_of(t, t_error()), 0, 0, 0, 0, [])
+    }
+    if n.kind == Array {
+        rows = typed_rows(b, t, id, holes, path)
+        return mk(b, XArray, array_of(t, rows.elem), 0, 0, 0, 0, rows.items)
+    }
+    if n.kind == Tuple and empty_inside(b, id) {
+        mut items: [int] = []
+        mut tys: [int] = []
+        for i in 0..n.count {
+            xn = node(b, child(b, id, i))
+            mut field = path.copy()
+            field.push(i)
+            v = loose(b, t, child(b, id, i), holes, field)
+            if ty_of(b, v) == t_unit() {
+                report(b, xn.start, xn.end, "this returns nothing, so it can't be part of a tuple", "")
+            }
+            items.push(v)
+            tys.push(ty_of(b, v))
+        }
+        return mk(b, XTuple, tuple_of(t, tys), 0, 0, 0, 0, items)
+    }
+    expr(b, t, id, -1)
+}
+
+# Whether an empty `[]` is written in node `id`, through tuples and arrays.
+fn empty_inside(b: B, id: int) -> bool {
+    n = node(b, id)
+    if n.kind == Array and n.count == 0 {
+        return true
+    }
+    if n.kind == Array or n.kind == Tuple {
+        for i in 0..n.count {
+            if empty_inside(b, child(b, id, i)) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+# Whether part of type `ty` is still to be said.
+fn open(t: Types, ty: int) -> bool = match kind(t, ty) {
+    KError => true
+    KArray => open(t, kid(t, ty, 0))
+    KTuple => kids(t, ty).any(x => open(t, x))
+    _ => false
+}
+
+# `known`, with what it leaves open taken from `more`.
+fn merge(t: mut Types, known: int, more: int) -> int {
+    if known == t_error() {
+        return more
+    }
+    if kind(t, known) == KArray and kind(t, more) == KArray {
+        return array_of(t, merge(t, kid(t, known, 0), kid(t, more, 0)))
+    }
+    if kind(t, known) == KTuple and kind(t, more) == KTuple and t.nodes[known].count == t.nodes[more].count {
+        mut tys: [int] = []
+        for i in 0..t.nodes[known].count {
+            tys.push(merge(t, kid(t, known, i), kid(t, more, i)))
+        }
+        return tuple_of(t, tys)
+    }
+    known
+}
+
+# The type at `path` in `ty`, or -1.
+fn at(t: Types, ty: int, path: [int]) -> int {
+    mut here = ty
+    for step in path {
+        if step < 0 and kind(t, here) == KArray {
+            here = kid(t, here, 0)
+        } else if step >= 0 and kind(t, here) == KTuple and step < t.nodes[here].count {
+            here = kid(t, here, step)
+        } else {
+            return -1
+        }
+    }
+    here
+}
+
+# Value `v` with the types its empty `[]`s left open taken from `ty`.
+fn settle(b: mut B, t: mut Types, v: int, ty: int) -> int {
+    hn = b.nodes[v]
+    if not open(t, hn.ty) {
+        return v
+    }
+    if hn.kind == XArray and kind(t, ty) == KArray {
+        mut items: [int] = []
+        for i in 0..hn.count {
+            items.push(settle(b, t, b.hkids[hn.first + i], kid(t, ty, 0)))
+        }
+        return mk(b, XArray, ty, 0, 0, 0, 0, items)
+    }
+    if hn.kind == XTuple and kind(t, ty) == KTuple and hn.count == t.nodes[ty].count {
+        mut items: [int] = []
+        for i in 0..hn.count {
+            items.push(settle(b, t, b.hkids[hn.first + i], kid(t, ty, i)))
+        }
+        return mk(b, XTuple, ty, 0, 0, 0, 0, items)
+    }
+    v
 }
 
 fn tuple(b: mut B, t: mut Types, id: int, expected: int) -> int {

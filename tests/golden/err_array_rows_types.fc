@@ -1,0 +1,6 @@
+fn main() {
+    unknown = [([], 0), ([], 1)]
+    print("{unknown.count()}")
+    clash = [([], 0), (["a"], 1), ([2], 2)]
+    print("{clash.count()}")
+}

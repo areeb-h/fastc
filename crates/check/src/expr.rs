@@ -114,6 +114,7 @@ impl Checker<'_> {
                 (HExprKind::Int(0), Ty::Error)
             }
             ExprKind::Shown { value, must_fail } => self.shown(cx, value, *must_fail),
+            ExprKind::CaseRow { rows, index } => return self.array_rows(cx, rows).0.swap_remove(*index),
             ExprKind::Catch { value, bind, handler } => {
                 // A `transaction` block caught as a statement is one too:
                 // its last line is no value.
@@ -201,6 +202,9 @@ impl Checker<'_> {
                             (HExprKind::Array(vec![]), Ty::Error)
                         }
                     }
+                } else if want_elem.is_none() {
+                    let (out, elem) = self.array_rows(cx, items);
+                    (HExprKind::Array(out), Ty::Array(Box::new(elem)))
                 } else {
                     let first = self.expr(cx, &items[0], want_elem.as_ref());
                     let elem = want_elem.unwrap_or_else(|| first.ty.clone());

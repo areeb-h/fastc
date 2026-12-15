@@ -1,0 +1,12 @@
+# An empty `[]` in one element takes its type from the others, whichever
+# element says it first.
+fn main() {
+    rows = [([], 0), ([1, 2], 2)]
+    for (xs, n) in rows {
+        print("{xs.count()} {n}")
+    }
+    nested = [[[]], [[3]]]
+    print("{nested.count()} {nested[1][0][0]}")
+    pairs = [([], []), ([1], []), ([], ["a"])]
+    print("{pairs.count()} {pairs[1].0[0]} {pairs[2].1[0]}")
+}

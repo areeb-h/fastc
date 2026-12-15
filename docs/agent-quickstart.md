@@ -531,6 +531,8 @@ Cases (experimental, ADR 0093): `test "adds" for (a, b, want) in [(1, 2, 3), (2,
 == want }` runs each element as a test of its own process, named `adds [2]`, located at its row, its
 failure ending with `case: (2, 2, 4)`; `--filter "adds [2]"` runs one. The cases are an array literal
 written there, at least one, bound as a `for` binds (names, `_` and tuples); `panics "text"` may follow.
+An empty `[]` in one row takes its type from the first row that says it: `[([1], 1), ([], 0)]`, as in
+any array literal; a later row that disagrees is refused where it does.
 Finding no tests is a failure. `assert` is a keyword; `test`, `panics` and `fails` are not.
 Tests may live in their own file (`books_test.fc` importing `books.{routes, errors, Book}`, no `main`);
 `fastc test .` runs every file under the folder.

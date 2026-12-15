@@ -265,10 +265,11 @@ test "adds" for (a, b, want) in [
   each, a test or one case, and both the runner and the test functions
   follow it, so their numbering can't disagree. A case's function binds
   the pattern to its element (a name or `_` as `name = value`, a tuple as
-  a destructuring), then runs the body. One more function, never called,
-  holds the cases as the array they were written as, so the elements are
-  checked to share a type, as in a `for` over that array; an element's
-  error is reported once (T2's rule).
+  a destructuring), then runs the body. The element is a `CaseRow`, which
+  the checker types with every row, as the array they were written as,
+  and evaluates alone: an empty `[]` in one row takes its type from
+  another (revised after v0.2.6, which typed each row by itself), and an
+  element's error is reported once (T2's rule).
 - The `case:` line shows the element **as written**, its whitespace
   collapsed, after the failure's output, rather than its value: the
   runner knows the text without running the case, and the row is what
@@ -279,7 +280,8 @@ test "adds" for (a, b, want) in [
 - `fastc symbols --json` gives each test a `cases` count, or `null`
   (`docs/formats.md`).
 - Tests: `each_case_is_a_test_of_its_own` and
-  `cases_are_an_array_literal_of_one_type` in
+  `cases_are_an_array_literal_of_one_type`,
+  `an_empty_array_in_a_case_takes_its_type_from_the_other_rows` in
   `crates/cli/tests/testing.rs`; `tests/self-host/parser/test_cases.frag`.
 
 ## Later slices (not decided here)
