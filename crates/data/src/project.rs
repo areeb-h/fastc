@@ -79,6 +79,12 @@ impl Database {
         }
     }
 
+    /// A table of the schema, for a `table` record (ADR 0083 section 10);
+    /// None without a schema or without that table.
+    pub fn table(&self, name: &str) -> Option<crate::engine::TableDescription> {
+        self.schema.as_ref()?.lock().unwrap_or_else(|e| e.into_inner()).table(name)
+    }
+
     /// A column's declared type, whether it can't be NULL, and whether
     /// its table is STRICT.
     pub fn column(&self, table: &str, column: &str) -> Option<(String, bool, bool)> {

@@ -2593,11 +2593,11 @@ fn interface_decl(src: str, p: mut Parser) -> int fails Stop {
 
 fn no_access(p: mut Parser) -> int {
     mut i = 0
-    while i < 5 {
+    while i < 6 {
         push(p, missing(p))
         i += 1
     }
-    node(p, Access, 0, 0, 5, 0, 0, 0)
+    node(p, Access, 0, 0, 6, 0, 0, 0)
 }
 
 # `fn name[T](params) -> R fails E { … }`, or `= expr`, or `= builtin`.
@@ -2819,11 +2819,15 @@ fn type_decl(src: str, p: mut Parser) -> int fails Stop {
 }
 
 fn access_word(src: str, p: Parser, n: int) -> bool {
-    word_at(src, p, n, "sealed") or word_at(src, p, n, "opaque") or word_at(src, p, n, "literal") or word_at(src, p, n, "without") or word_at(src, p, n, "layout")
+    word_at(src, p, n, "sealed") or word_at(src, p, n, "opaque") or word_at(src, p, n, "literal") or word_at(src, p, n, "without") or word_at(src, p, n, "layout") or table_at(src, p, n)
 }
 
-# `sealed`, `opaque`, `literal`, `without(…)` and `layout(…)`: an
-# `Access` node of five children, each an `At`, a `Without` or missing.
+# `table NAME` (ADR 0083 section 10): `table` followed by a name.
+fn table_at(src: str, p: Parser, n: int) -> bool = word_at(src, p, n, "table") and kind_at(p, n + 1) == Ident
+
+# `sealed`, `opaque`, `literal`, `without(…)`, `layout(…)` and `table
+# NAME`: an `Access` node of six children, each an `At`, a `Without`, an
+# `Nm` (the table's name) or missing.
 fn access(src: str, p: mut Parser) -> int fails Stop {
     if kind(p) == Newline and access_word(src, p, 1) {
         bump(p)
@@ -2833,10 +2837,19 @@ fn access(src: str, p: mut Parser) -> int fails Stop {
     mut literal = -1
     mut without = -1
     mut layout = -1
+    mut table = -1
     while kind(p) == Ident {
         w = text(src, p, p.pos)
         s = cur_start(p)
         e = cur_end(p)
+        if table_at(src, p, 0) {
+            if table >= 0 {
+                return error(p, s, e, "`table` is written once", "a record is a row of one table")?
+            }
+            bump(p)
+            table = nm(p, ident(src, p, "the table's name")?)
+            continue
+        }
         if w == "without" {
             if without >= 0 {
                 return error(p, s, e, "`without` is written once", "list everything in one: `without(Encode, Eq)`")?
@@ -2897,14 +2910,14 @@ fn access(src: str, p: mut Parser) -> int fails Stop {
         }
         bump(p)
     }
-    for id in [sealed, opaque, literal, without, layout] {
+    for id in [sealed, opaque, literal, without, layout, table] {
         if id >= 0 {
             push(p, id)
         } else {
             push(p, missing(p))
         }
     }
-    node(p, Access, 0, 0, 5, 0, 0, 0)
+    node(p, Access, 0, 0, 6, 0, 0, 0)
 }
 
 # `json(case: camel, omit_none, skip: [a], rename: [b: "c"])`: a `Json`

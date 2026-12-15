@@ -556,6 +556,17 @@ export builtin fn run(db: Db, sql: Sql, params: [Value] = []) -> int fails SqlEr
     sqlite3_changes(db.conn).to(int)
 }
 
+# A `table` record's `update` or `delete` (ADR 0083 section 10): whether
+# a row had the key.
+builtin fn key_changed(db: Db, sql: Sql) -> bool fails SqlError {
+    s = prepare_block(db, sql)?
+    code = sqlite3_step(s)
+    if code != SQLITE_DONE {
+        fail error(db.conn, code)
+    }
+    sqlite3_changes(db.conn) > 0
+}
+
 # Runs one statement and gives every row, each a list of its columns: for
 # results whose shape is known only at run time.
 export fn query(db: Db, sql: Sql, params: [Value] = []) -> [[Value]] fails SqlError {

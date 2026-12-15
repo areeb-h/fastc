@@ -256,6 +256,11 @@ impl Checker<'_> {
             return err;
         }
         let rty = r.ty.clone();
+        if written.len() == 1 && crate::table::KEY_OPERATIONS.contains(&name) {
+            if let Some(result) = self.key_operation(cx, &r, (name, written), (args, &named), span, expected) {
+                return result;
+            }
+        }
         if let Some(target) = match &rty { Ty::Param(p) => self.iface_method(p, name), _ => None }.filter(|_| !given_targs) {
             return self.call_iface(cx, r, target, name, (args, &named), span);
         }
@@ -626,7 +631,7 @@ pub fn mutation_signature(ty: &Ty, name: &str) -> Option<(Option<Ty>, Ty)> {
 impl Checker<'_> {
     /// Explicit type arguments as types, and the span they cover; none
     /// when the call has none.
-    fn explicit_targs(&mut self, targs: &[TypeExpr]) -> Option<(Vec<Ty>, Span)> {
+    pub(crate) fn explicit_targs(&mut self, targs: &[TypeExpr]) -> Option<(Vec<Ty>, Span)> {
         let (first, last) = (targs.first()?, targs.last()?);
         let at = Span { start: first.span().start.saturating_sub(1), end: last.span().end + 1 };
         Some((targs.iter().map(|t| self.resolve_type(t)).collect(), at))

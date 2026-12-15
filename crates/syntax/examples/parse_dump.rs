@@ -619,6 +619,14 @@ impl Dump<'_> {
             None => self.out.push_str(" -"),
             Some((k, s)) => self.out.push_str(&format!(" (Layout {} {} {})", if *k == Layout::C { "c" } else { "packed" }, s.start, s.end)),
         }
+        match &a.table {
+            None => self.out.push_str(" -"),
+            Some((n, s)) => {
+                self.out.push_str(" (Table");
+                self.name(n, *s);
+                self.out.push(')');
+            }
+        }
         self.out.push_str(") (Json");
         for o in &t.json {
             self.out.push_str(" (JOpt");
