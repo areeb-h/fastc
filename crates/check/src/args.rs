@@ -404,7 +404,7 @@ impl Checker<'_> {
         if bits & bound::EQ != 0 && (*t == Ty::Unit || self.holds_fn(t) || self.holds_handle(t) || self.gives_up(t, bound::EQ).is_some() || lacks(t, bound::EQ)) {
             missing |= bound::EQ;
         }
-        if bits & bound::ORDERED != 0 && !t.ordered() {
+        if bits & bound::ORDERED != 0 && !t.ordered_in(&self.types) {
             missing |= bound::ORDERED;
         }
         if bits & bound::HASH != 0 && self.key_problem(t).is_some() {

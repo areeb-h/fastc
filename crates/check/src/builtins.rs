@@ -8,6 +8,7 @@ use super::*;
 /// checks calls to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Known {
+    UuidJson, UuidJsonValue, UuidJsonRefusal,
     Encode, EncodeFor, EncodeOnly, EncodeOnlyFor, JsonText, JsonKeys, JsonKeysFor, RefusedKeys,
     FromNode, Decode, DecodeFor, FloatJson, Quote, BytesJson, ItemsJson, Wanted, ShownKeys, NodeInt,
     NodeFloat, NodeBool, NodeStr, NodeBytes, NodeArray, NodeOptional, NodeMap, NodeItems,
@@ -33,7 +34,7 @@ pub(crate) enum Known {
 /// A std type the compiler knows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum KnownType {
-    Response, Request, Route, Cookie, Header, Bearer, AuthError, Body, Secret, Block,
+    Response, Request, Route, Cookie, Header, Bearer, AuthError, Body, Secret, Block, Uuid,
 }
 
 /// Who writes a known function's body.
@@ -51,7 +52,7 @@ struct Entry(Known, &'static str, &'static str, usize, Implementation);
 
 use Implementation::{Compiler, Std};
 
-const FUNCTIONS: [Entry; 192] = [
+const FUNCTIONS: [Entry; 195] = [
     Entry(Known::Encode, "json", "encode", 1, Compiler),
     Entry(Known::EncodeFor, "json", "encode_for", 2, Compiler),
     Entry(Known::EncodeOnly, "json", "encode_only", 2, Compiler),
@@ -244,9 +245,12 @@ const FUNCTIONS: [Entry; 192] = [
     Entry(Known::Delete, "http", "delete", 2, Std),
     Entry(Known::Query, "http", "query", 2, Std),
     Entry(Known::Files, "http", "files", 3, Std),
+    Entry(Known::UuidJson, "uuid", "json_quoted", 1, Std),
+    Entry(Known::UuidJsonValue, "uuid", "json_value", 1, Std),
+    Entry(Known::UuidJsonRefusal, "uuid", "json_refusal", 1, Std),
 ];
 
-const TYPES: [(KnownType, &str, &str); 10] = [
+const TYPES: [(KnownType, &str, &str); 11] = [
     (KnownType::Response, "http", "Response"),
     (KnownType::Request, "http", "Request"),
     (KnownType::Route, "http", "Route"),
@@ -257,6 +261,7 @@ const TYPES: [(KnownType, &str, &str); 10] = [
     (KnownType::Block, "memory", "Block"),
     (KnownType::AuthError, "http", "AuthError"),
     (KnownType::Body, "http", "Body"),
+    (KnownType::Uuid, "uuid", "Uuid"),
 ];
 
 /// The method a route function stands for.
@@ -331,6 +336,12 @@ impl Checker<'_> {
                     (Some(std), None) => self.err(span, format!("the compiler knows no type `{}` in std.{std}", t.name), "add it to crates/check/src/builtins.rs, or remove `builtin`"),
                     (_, Some(&(k, _, _))) => {
                         self.known_types.insert(k, id);
+                        // Shown as its canonical text by std.uuid's C
+                        // (ADR 0100), in print, interpolation and logs.
+                        if k == KnownType::Uuid {
+                            self.types[id].show = Some("fastc_uuid_show".into());
+                            self.types[id].ordered = true;
+                        }
                     }
                 }
             }

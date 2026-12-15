@@ -213,7 +213,10 @@ impl Gen<'_> {
         for n in names.collect::<Vec<_>>() {
             let _ = writeln!(out, "static inline void {n}_rel({n}_t v);\nstatic inline {n}_t {n}_ret({n}_t v);");
         }
-        for t in anon.iter().filter(|t| matches!(t, Ty::Tuple(_)) && t.ordered()) {
+        for t in users.iter().filter(|t| t.ordered) {
+            let _ = writeln!(out, "static inline int {0}_cmp({0}_t a, {0}_t b, const char *f, int l);", t.c);
+        }
+        for t in anon.iter().filter(|t| matches!(t, Ty::Tuple(_)) && t.ordered_in(&self.prog.types)) {
             let _ = writeln!(out, "static inline int {0}_cmp({0}_t a, {0}_t b, const char *f, int l);", self.anon(t));
         }
         out
@@ -336,8 +339,9 @@ impl Gen<'_> {
                     t.needs_drop()
                 );
                 self.helpers(t);
-                if t.ordered() {
-                    self.tuple_cmp(&n, ts);
+                if t.ordered_in(&self.prog.types) {
+                    let parts: Vec<(String, Ty)> = ts.iter().enumerate().map(|(i, t)| (format!("f{i}"), t.clone())).collect();
+                    self.tuple_cmp(&n, &parts);
                 }
                 return;
             }
@@ -467,14 +471,17 @@ impl Gen<'_> {
 
 impl Gen<'_> {
     /// `tupN_cmp`: -1, 0 or 1, element by element, for `<` on tuples.
-    fn tuple_cmp(&mut self, n: &str, ts: &[Ty]) {
+    /// `{n}_cmp`, comparing `parts` (C member, type) in order: a tuple's,
+    /// or an ordered record's fields.
+    pub(crate) fn tuple_cmp(&mut self, n: &str, parts: &[(String, Ty)]) {
         let mut body = String::new();
-        for (i, t) in ts.iter().enumerate() {
-            let (a, b) = (format!("a.f{i}"), format!("b.f{i}"));
+        for (m, t) in parts {
+            let (a, b) = (format!("a.{m}"), format!("b.{m}"));
             let c = match t {
                 Ty::Float => format!("fc_fcmp({a}, {b}, f, l)"),
                 Ty::Str => format!("fc_str_cmp({a}, {b})"),
                 Ty::Tuple(_) => format!("{}_cmp({a}, {b}, f, l)", self.anon(t)),
+                Ty::Record(r) => format!("{}_cmp({a}, {b}, f, l)", r.c),
                 _ => format!("({a} > {b}) - ({a} < {b})"),
             };
             let _ = write!(body, " c = {c}; if (c) return c;");

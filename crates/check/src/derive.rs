@@ -147,6 +147,7 @@ impl Writer<'_> {
     /// `value` as JSON text.
     fn encode(&mut self, t: &Ty, value: HExpr) -> HExpr {
         match t {
+            t if self.shown(t) => self.helper(Known::UuidJson, vec![value], vec![]),
             Ty::Int | Ty::Fixed(_) | Ty::Bool => HExpr { kind: HExprKind::Interp(vec![HPiece::Hole(value, None)]), ty: Ty::Str },
             Ty::Float => self.helper(Known::FloatJson, vec![value], vec![]),
             Ty::Str => self.helper(Known::Quote, vec![value], vec![]),
@@ -189,6 +190,7 @@ impl Writer<'_> {
     /// `wanted`: a record's, or each item's of an array or optional.
     fn encode_only(&mut self, t: &Ty, value: HExpr, only: HExpr) -> HExpr {
         match t {
+            t if self.shown(t) => self.part(t, value),
             Ty::Record(r) => {
                 let values = self.fields(r, 0).iter().enumerate().map(|(i, (_, ft))| (field(&value, i, ft), ft.clone())).collect();
                 let some_str = Ty::Opt(Box::new(Ty::Str));
@@ -212,6 +214,7 @@ impl Writer<'_> {
     /// The keys `encode_only` can choose from for `t`.
     fn keys(&self, t: &Ty) -> Vec<String> {
         match t {
+            t if self.shown(t) => Vec::new(),
             Ty::Record(r) => match self.d.shapes.get(&r.id) {
                 Some(s) => s.keys[0].iter().flatten().cloned().collect(),
                 None => self.fields(r, 0).into_iter().map(|(n, _)| n).collect(),
@@ -227,6 +230,7 @@ impl Writer<'_> {
     fn keys_for(&mut self, t: &Ty) -> HExpr {
         let strs = Ty::Array(Box::new(Ty::Str));
         match t {
+            t if self.shown(t) => HExpr { kind: HExprKind::Array(Vec::new()), ty: strs },
             Ty::Record(r) => {
                 let shape = self.d.shapes.get(&r.id).cloned();
                 let pair = Ty::Tuple(vec![Ty::Str, Ty::Bool]);
@@ -400,6 +404,16 @@ impl Writer<'_> {
             Ty::Float => self.helper(Known::NodeFloat, vec![node], vec![]),
             Ty::Bool => self.helper(Known::NodeBool, vec![node], vec![]),
             Ty::Str => self.helper(Known::NodeStr, vec![node], vec![]),
+            t if self.shown(t) => {
+                // A string, refused unless it is canonical text, with the
+                // reason at its node.
+                let s = self.helper(Known::NodeStr, vec![node.clone()], vec![]);
+                let id = self.local("text", &Ty::Str);
+                let value = self.helper(Known::UuidJsonValue, vec![local(id, &Ty::Str)], vec![]);
+                let reason = self.helper(Known::UuidJsonRefusal, vec![local(id, &Ty::Str)], vec![]);
+                let checked = self.helper(Known::NodeChecked, vec![value, reason, node], vec![ty]);
+                inline(id, s, checked)
+            }
             Ty::Array(x) if **x == Ty::Fixed(Fixed::Byte) => self.helper(Known::NodeBytes, vec![node], vec![]),
             Ty::Array(x) => self.helper(Known::NodeArray, vec![node], vec![(**x).clone()]),
             Ty::Opt(x) => self.helper(Known::NodeOptional, vec![node], vec![(**x).clone()]),
@@ -460,6 +474,7 @@ impl Writer<'_> {
             Ty::Str => self.helper(Known::ReadStr, args, vec![]),
             Ty::Array(x) if **x != Ty::Fixed(Fixed::Byte) => self.helper(Known::ReadArray, args, vec![(**x).clone()]),
             Ty::Opt(x) => self.helper(Known::ReadOptional, args, vec![(**x).clone()]),
+            t if self.shown(t) => self.helper(Known::ReadTree, args, vec![t.clone()]),
             Ty::Record(r) if self.fields(r, 0).len() <= 62 => return self.direct_record(t, r, s, at, depth, line),
             _ => self.helper(Known::ReadTree, args, vec![t.clone()]),
         };
@@ -600,6 +615,7 @@ impl Writer<'_> {
             Ty::Str => self.helper(Known::SkipStr, args, vec![]),
             Ty::Opt(x) => self.helper(Known::SkipOptional, vec![s, at, depth, want(x)], vec![(**x).clone()]),
             Ty::Array(x) if **x != Ty::Fixed(Fixed::Byte) => self.helper(Known::SkipArray, vec![s, at, depth, want(x)], vec![(**x).clone()]),
+            t if self.shown(t) => end(self.helper(Known::ReadValue, args, vec![t.clone()])),
             Ty::Record(r) if self.fields(r, 0).len() <= 62 && !checked(self, r) => return self.skip_record(r, s, at, depth, line),
             _ => end(self.helper(Known::ReadValue, args, vec![t.clone()])),
         };
@@ -825,6 +841,12 @@ impl Writer<'_> {
 
     /// A call to std.json's `name`, a copy for `targs` when generic, its
     /// errors passed up.
+    /// Whether `t` has its own text (`Uuid`, ADR 0100): its JSON is a
+    /// string of it.
+    fn shown(&self, t: &Ty) -> bool {
+        matches!(t, Ty::Record(r) if self.d.types[r.id].show.is_some())
+    }
+
     fn helper(&mut self, k: Known, args: Vec<HExpr>, targs: Vec<Ty>) -> HExpr {
         let idx = self.module.and_then(|m| self.d.by_module.get(&(k, m))).copied().unwrap_or(self.d.fns[&k]);
         let (ret, errs) = &self.d.sigs[&idx];

@@ -66,14 +66,17 @@ impl Checker<'_> {
     /// opaque, and decoding when sealed without a `json(check:)`.
     pub(crate) fn given_up(&self, id: usize) -> u8 {
         let mut bits = self.type_without.get(id).copied().unwrap_or(0);
-        if self.opaque_here(id) {
+        // A type with its own text (`Uuid`) shows, logs and converts to
+        // JSON as that text, never its fields, and reading checks it.
+        let shown = self.types.get(id).is_some_and(|t| t.show.is_some());
+        if self.opaque_here(id) && !shown {
             bits |= bound::DATA | bound::LOG;
         }
         // A log line can't show what a view would hide (ADR 0063).
         if self.json_shapes.get(&id).is_some_and(|s| s.visible.iter().flatten().any(Option::is_some)) {
             bits |= bound::LOG;
         }
-        if self.sealed_here(id) && self.json_shapes.get(&id).is_none_or(|s| s.check.is_none()) {
+        if self.sealed_here(id) && !shown && self.json_shapes.get(&id).is_none_or(|s| s.check.is_none()) {
             bits |= bound::DECODE;
         }
         bits

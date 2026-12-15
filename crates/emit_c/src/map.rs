@@ -12,10 +12,27 @@ impl Gen<'_> {
         format!("&{n}")
     }
 
-    /// `{k: v, …}`: keys and values in source order.
+    /// `{k: v, …}`: keys and values in source order. `{}` is its type's
+    /// shared empty map, an immortal static, like a string literal: it
+    /// allocates nothing, and the first change copies it (ADR 0098).
     pub(crate) fn map_value(&mut self, ty: &Ty, entries: &[(HExpr, HExpr)]) -> V {
         let Ty::Map(kt, vt) = ty else { unreachable!() };
         let (kd, vd) = (self.desc(kt), self.desc(vt));
+        if entries.is_empty() {
+            let e = match self.empty_maps.get(ty) {
+                Some(e) => e.clone(),
+                None => {
+                    let name = format!("empty_map{}", self.empty_maps.len());
+                    let _ = writeln!(self.statics, "static FcMap {name} = FC_MAP_EMPTY({kd}, {vd}); /* {} */", ty.name());
+                    let e = format!("(&{name})");
+                    self.empty_maps.insert(ty.clone(), e.clone());
+                    e
+                }
+            };
+            // Owned, as `fc_map_new`'s map was, so it moves where it goes
+            // with no retain; releasing the static does nothing.
+            return self.materialize(ty, e, true);
+        }
         let m = self.materialize(ty, format!("fc_map_new({kd}, {vd})"), true);
         for (k, v) in entries {
             let kv = self.expr(k);

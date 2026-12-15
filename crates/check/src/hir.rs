@@ -249,6 +249,14 @@ impl Ty {
             _ => false,
         }
     }
+    /// `ordered`, with records ordered when their type says so.
+    pub fn ordered_in(&self, types: &[HType]) -> bool {
+        match self {
+            Ty::Record(r) => types.get(r.id).is_some_and(|t| t.ordered),
+            Ty::Tuple(ts) => ts.iter().all(|t| t.ordered_in(types)),
+            _ => self.ordered(),
+        }
+    }
     /// `int` or one of the exact-width integers.
     pub fn is_integer(&self) -> bool {
         matches!(self, Ty::Int | Ty::Fixed(_))
@@ -429,6 +437,13 @@ pub struct HType {
     pub template: bool,
     /// A record whose type asks for a layout (ADR 0069).
     pub layout: Option<RecordLayout>,
+    /// The C function, in its module's shim, that writes the value's text
+    /// where the formatter would write its fields: `Uuid`'s canonical
+    /// text (ADR 0100). Its type's JSON is that text too.
+    pub show: Option<String>,
+    /// Ordered by its fields in order, for `<` and sorting: `Uuid`, whose
+    /// halves give its bytes' order (ADR 0100).
+    pub ordered: bool,
 }
 
 /// A layout record's bytes (ADR 0069), as the checker computes them; the
