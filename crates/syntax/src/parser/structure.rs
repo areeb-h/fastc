@@ -72,7 +72,7 @@ pub(super) fn verify(program: &Program) -> Result<(), Span> {
                 ExprKind::Int(_) | ExprKind::Byte(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Name(_) | ExprKind::None | ExprKind::Error => {},
                 ExprKind::Str(ps) => for p in ps { if let StrPart::Hole(e,_) = p { push(Node::Expr(e)); } },
                 ExprKind::Sql { parts, .. } => for p in parts { sql_part(p, &mut push); },
-                ExprKind::Array(es) | ExprKind::Tuple(es) => for e in es { push(Node::Expr(e)); },
+                ExprKind::Array(es) | ExprKind::Tuple(es) | ExprKind::CaseRow { rows: es, .. } => for e in es { push(Node::Expr(e)); },
                 ExprKind::Map(es) => for (k,v) in es { push(Node::Expr(k)); push(Node::Expr(v)); },
                 ExprKind::Lambda { body,.. } | ExprKind::Unary(_,body) | ExprKind::Try(body) | ExprKind::Shown { value:body,.. } | ExprKind::Field { base:body,.. } => push(Node::Expr(body)),
                 ExprKind::Binary(_,a,b) | ExprKind::Index(a,b) | ExprKind::Range { start:a,end:b,.. } => { push(Node::Expr(a)); push(Node::Expr(b)); },

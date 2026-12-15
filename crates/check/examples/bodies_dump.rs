@@ -233,6 +233,8 @@ impl Walk<'_> {
             // Only `assert … fails` makes one (ADR 0093 T2), inside a
             // `panic` report with holes, which is not walked.
             ExprKind::Shown { .. } => "assert-fails",
+            // Only a test's cases make one (`fastc_syntax::testing`).
+            ExprKind::CaseRow { .. } => "test-cases",
             ExprKind::Unary(_, x) => return self.expr(x, why),
             ExprKind::Binary(_, a, b) => {
                 self.expr(a, why);

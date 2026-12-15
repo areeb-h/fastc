@@ -39,8 +39,7 @@ pub fn test_index(name: &str) -> Option<usize> {
 
 /// Adds each run as a function that may fail with any error, and an empty
 /// `main` to a file of only tests. A case's function binds the pattern to
-/// its element, then runs the body; one function, never called, holds each
-/// test's cases as the array they were written as, so they share a type.
+/// its row, typed with all the test's rows, then runs the body.
 pub fn include(prog: &mut Program) {
     if prog.tests.is_empty() {
         return;
@@ -49,8 +48,8 @@ pub fn include(prog: &mut Program) {
         let t = &prog.tests[test];
         let body = match (&t.cases, case) {
             (Some(c), Some(k)) => {
-                let value = c.items[k].clone();
-                let span = value.span;
+                let span = c.items[k].span;
+                let value = Expr { kind: ExprKind::CaseRow { rows: c.items.clone(), index: k }, span };
                 let bind = match &c.pat.kind {
                     PatKind::Bind(name) => StmtKind::Set { name: name.clone(), name_span: c.pat.span, value },
                     // As the parser reads `_ = value`.
@@ -63,15 +62,8 @@ pub fn include(prog: &mut Program) {
             }
             _ => t.body.clone(),
         };
-        prog.fns.push(test_fn(test_function(i), t, body, true));
+        prog.fns.push(test_fn(test_function(i), t, body));
     }
-    let lists: Vec<FnDecl> = prog.tests.iter().enumerate().filter_map(|(i, t)| {
-        let c = t.cases.as_ref()?;
-        let list = Expr { kind: ExprKind::Array(c.items.clone()), span: c.span };
-        let keep = Stmt { kind: StmtKind::Set { name: "_cases".into(), name_span: c.span, value: list }, span: c.span };
-        Some(test_fn(format!("__cases_{i}"), t, Block { stmts: vec![keep], span: c.span }, false))
-    }).collect();
-    prog.fns.extend(lists);
     if !prog.fns.iter().any(|f| f.name == "main") {
         let span = prog.tests[0].name_span;
         prog.fns.push(FnDecl {
@@ -91,7 +83,7 @@ pub fn include(prog: &mut Program) {
 }
 
 /// A function at the test's place; a test function may fail with any error.
-fn test_fn(name: String, t: &TestDecl, body: Block, test: bool) -> FnDecl {
+fn test_fn(name: String, t: &TestDecl, body: Block) -> FnDecl {
     FnDecl {
         generics: Vec::new(),
         synchronous: false,
@@ -100,7 +92,7 @@ fn test_fn(name: String, t: &TestDecl, body: Block, test: bool) -> FnDecl {
         name_span: t.name_span,
         params: Vec::new(),
         ret: None,
-        fails: test.then(|| Fails { errs: Vec::new(), span: t.name_span }),
+        fails: Some(Fails { errs: Vec::new(), span: t.name_span }),
         body: FnBody::Block(body),
         builtin: None,
         span: t.span,

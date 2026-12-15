@@ -49,6 +49,15 @@
   are one table in the checker. A call of an unknown name with labelled
   arguments says the name is unknown instead of calling it a built-in.
 
+- An empty `[]` in an array literal takes its type from the first other
+  element that says it, field by field: `[([], 0), ([1, 2], 2)]` is a
+  `[([int], int)]`, and a test's cases `for (xs, n) in [([1], 1), ([], 0)]`
+  check. Before, an empty `[]` failed with "can't tell the element type"
+  unless an earlier element (or, in test cases, its own row) said it. An
+  element that disagrees with the type is refused where it does, and a
+  `[]` no element types is still refused, with help naming the fix. The
+  self-hosted checker (`compiler/check/bodies.fc`) types them the same.
+
 ## 0.2.6 — 2026-12-15
 
 ### Added (ADR 0102)

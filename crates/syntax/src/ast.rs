@@ -441,6 +441,9 @@ pub enum ExprKind {
     /// type's name when it can't be shown or isn't `Log`. With `must_fail`, `value` is
     /// the `catch` of the asserted call, which must be a call that can fail.
     Shown { value: Box<Expr>, must_fail: bool },
+    /// Row `index` of a test's cases, the only one evaluated, typed with
+    /// every row as the array they're written as (`crate::testing`).
+    CaseRow { rows: Vec<Expr>, index: usize },
     Error,
 }
 
