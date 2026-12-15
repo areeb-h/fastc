@@ -61,14 +61,18 @@
   </div>
 
   <nav class="vindex" aria-label="Versions">
+    <a href="#v0-2-5">
+      <span class="vnum">0.2.5</span>
+      <span class="pill latest">Latest</span>
+      <span class="vsum">Transaction blocks, table records, SQL checked against your schema</span>
+    </a>
     <a href="#v0-2-4">
       <span class="vnum">0.2.4</span>
-      <span class="pill latest">Latest</span>
+      <span class="pill">Previous</span>
       <span class="vsum">Transactions that return nothing, static servers again, agent recipes</span>
     </a>
     <a href="#v0-2-3">
       <span class="vnum">0.2.3</span>
-      <span class="pill">Previous</span>
       <span class="vsum">Your server’s port stays yours; <code>catch</code> blocks, byte literals</span>
     </a>
     <a href="#v0-2-2">
@@ -86,11 +90,147 @@
     </a>
   </nav>
 
+  <!-- 0.2.5 -->
+  <section class="release" id="v0-2-5" aria-labelledby="v0-2-5-title">
+    <div class="release-meta">
+      <h2 id="v0-2-5-title">0.2.5</h2>
+      <span class="pill latest">Latest</span>
+      <p>Released December 15, 2026.</p>
+      <div class="meta-actions">
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.5/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
+        <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.5">Release notes</a>
+      </div>
+      <p class="upgrade"><b>Upgrading:</b> no changes to your code. Every program that builds with 0.2.4 builds with 0.2.5; std.sqlite’s <code>query</code>, <code>run</code> and <code>transaction</code> work as before. <code>fastc version</code> given arguments now exits 2 instead of ignoring them. The download is larger (3.55 MB, was 2.84 MB), mostly because the compiler now carries its own SQLite to check your queries against your migrations.</p>
+    </div>
+    <div class="changes">
+
+      <article class="change">
+        <div class="change-head"><span class="kind new">New</span><h3>Transaction blocks: every write or none</h3></div>
+        <p><code>transaction db as tx { … }</code> runs its body in one transaction through the handle <code>tx</code> and commits at its end. <code>fail</code>, a <code>?</code> passing an error or a failed commit rolls everything back and passes the error on. <code>transaction read db as tx</code> refuses writes, and a block begun on <code>tx</code> is a savepoint. Experimental (capability <code>sql_transactions</code>).</p>
+        <div class="window"><div class="window-head"><span class="window-title file">move.fc</span></div>
+<pre tabindex="0"><code><span class="kw">import</span> std.sqlite.{<span class="ty">Db</span>, <span class="ty">SqlError</span>, open, exec, one, run}
+
+<span class="kw">type</span> <span class="ty">MoveError</span> = Short(have: <span class="ty">int</span>)
+
+<span class="kw">fn</span> move(db: <span class="ty">Db</span>, from: <span class="ty">int</span>, to: <span class="ty">int</span>, amount: <span class="ty">int</span>) <span class="kw">fails</span> <span class="ty">MoveError</span> | <span class="ty">SqlError</span> {
+    <span class="kw">transaction</span> db <span class="kw">as</span> tx {
+        run(tx, <span class="kw">sql</span> { UPDATE acct SET bal = bal + $amount WHERE id = $to })?
+        have: <span class="ty">int</span> = one(tx, <span class="kw">sql</span> { SELECT bal FROM acct WHERE id = $from })?
+        <span class="kw">if</span> have &lt; amount {
+            <span class="kw">fail</span> Short(have:)
+        }
+        run(tx, <span class="kw">sql</span> { UPDATE acct SET bal = bal - $amount WHERE id = $from })?
+    }
+}
+
+<span class="kw">fn</span> main() <span class="kw">fails</span> <span class="ty">MoveError</span> | <span class="ty">SqlError</span> {
+    db = open(<span class="str">":memory:"</span>)?
+    exec(db, <span class="str">"CREATE TABLE acct (id INTEGER PRIMARY KEY, bal INTEGER NOT NULL)"</span>)?
+    exec(db, <span class="str">"INSERT INTO acct VALUES (1, 100), (2, 5)"</span>)?
+    move(db, <span class="num">1</span>, <span class="num">2</span>, <span class="num">30</span>)?
+    move(db, <span class="num">1</span>, <span class="num">2</span>, <span class="num">500</span>) <span class="kw">catch</span> e =&gt; print(<span class="str">"refused: {e}"</span>)
+    bals: [<span class="ty">int</span>] = db.all[<span class="ty">int</span>](<span class="kw">sql</span> { SELECT bal FROM acct ORDER BY id })?
+    print(bals)
+}</code></pre></div>
+        <div class="ba">
+          <div class="ba-pane after"><span class="ba-label">Output</span><pre tabindex="0"><code>refused: Short(have: 70)
+[70, 35]</code></pre></div>
+          <div class="ba-pane"><span class="ba-label"><code>run(db, …)</code> inside the block</span><pre class="wrapped" tabindex="0"><code><span class="err">error: `db` is used inside a `transaction` block begun on it: the block's handle is the connection's only user</span>
+help: use the block's handle instead</code></pre></div>
+        </div>
+        <p>The refused move had already added 500 to account 2; the rollback took it back. Also refused when compiling: <code>return</code> or <code>break</code> leaving the block, the handle escaping it, and a write in a <code>read</code> block.</p>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind new">New</span><h3>Table records: read, add, change and remove a row by its key</h3></div>
+        <p><code>type Book(…) table books</code> binds a record to a table your migrations make, checked when compiling: every field a column, one key column that can’t be <code>NULL</code>. <code>db.get[Book](id)</code> gives a <code>Book?</code>, <code>db.insert[Book](…)</code> the new key, and <code>update</code> and <code>delete</code> whether a row had the key. An update sets only the fields it names, so two updates of different fields both survive. <code>fastc explain sql</code> shows each statement the compiler writes. Experimental (capability <code>sql_table_records</code>).</p>
+        <div class="window"><div class="window-head"><span class="window-title file">migrations/main/0001_books.sql</span></div>
+<pre tabindex="0"><code>CREATE TABLE books (
+    id INTEGER PRIMARY KEY,
+    title TEXT NOT NULL,
+    author TEXT NOT NULL,
+    stock INTEGER NOT NULL DEFAULT 0
+) STRICT;</code></pre></div>
+        <div class="window"><div class="window-head"><span class="window-title file">main.fc</span></div>
+<pre tabindex="0"><code><span class="kw">import</span> std.sqlite.{<span class="ty">SqlError</span>, open}
+
+<span class="kw">type</span> <span class="ty">Book</span>(id: <span class="ty">int</span>, title: <span class="ty">str</span>, author: <span class="ty">str</span>, stock: <span class="ty">int</span>) <span class="kw">table</span> books
+
+<span class="kw">fn</span> main() <span class="kw">fails</span> <span class="ty">SqlError</span> {
+    db = open(<span class="str">":memory:"</span>)?
+    db.migrate()?
+    id = db.insert[<span class="ty">Book</span>](title: <span class="str">"Emma"</span>, author: <span class="str">"Austen"</span>)?
+    db.update[<span class="ty">Book</span>](id, stock: <span class="num">3</span>)?
+    print(db.get[<span class="ty">Book</span>](id)?)
+    print(db.delete[<span class="ty">Book</span>](id)?, db.get[<span class="ty">Book</span>](id)?)
+}</code></pre></div>
+        <div class="ba">
+          <div class="ba-pane after"><span class="ba-label">Output</span><pre tabindex="0"><code>Book(id: 1, title: "Emma", author: "Austen", stock: 3)
+true none</code></pre></div>
+          <div class="ba-pane"><span class="ba-label"><code>insert[Book](title: "Emma")</code></span><pre class="wrapped" tabindex="0"><code><span class="err">error: `insert[Book]` doesn't give `author`</span>
+help: add `author:`; only generated columns, the rowid key and columns with a DEFAULT may be left out</code></pre></div>
+        </div>
+        <p>The project’s <code>fastc.toml</code> names the database: <code>[database.main]</code> with <code>migrations = "migrations/main"</code>.</p>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind new">New</span><h3>SQL written as <code>sql { … }</code> and checked against your schema</h3></div>
+        <p>A <code>sql { … }</code> block binds <code>$name</code> and <code>$(expression)</code> as values, never as spliced text, and is read with <code>one</code>, <code>maybe</code>, <code>all</code> or <code>run</code> into records whose fields must match the result’s columns exactly. With migrations in <code>fastc.toml</code>, the compiler runs them in its own closed-off SQLite and checks every block against the schema they make. All experimental (ADR 0083).</p>
+        <div class="ba">
+          <div class="ba-pane"><span class="ba-label"><code>sql { SELECT titel AS title FROM books }</code></span><pre class="wrapped" tabindex="0"><code><span class="err">error: no such column: titel: the migrations of database `main` make no `titel`</span>
+help: check the name, or add a migration that makes it</code></pre></div>
+        </div>
+        <ul class="ticks">
+          <li><code>for b in db.rows[Book](sql { … })? { … }</code> reads one row at a time.</li>
+          <li><code>predicate</code> declares a condition once; <code>@{matching(s, pattern)}</code> splices it into any block.</li>
+          <li><code>db.migrate()</code> applies the migrations built into the program; <code>db.require_schema()</code> names every difference; <code>fastc db</code> validates, shows and applies them.</li>
+          <li>Type arguments may be written: <code>all[Book](db, q)</code>, <code>decode[Todo](text)</code>.</li>
+        </ul>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind fixed">Fixed</span><span class="kind better">Better</span><h3>More <code>serve_workers</code> workers no longer answer fewer requests</h3></div>
+        <p>After each pass a worker polled for 100 µs before sleeping, so a worker with little to do, or one of more workers than free cores, took CPU that busy workers needed. A worker now spins only when its last wait ended within 100 µs. With kept-alive connections, 8 workers on a 4-CPU machine went from 78,608 to 115,814 requests a second (<code>ab -k</code>). Affects every release with <code>serve_workers</code>.</p>
+        <ul class="ticks">
+          <li>A new connection takes four system calls fewer on Linux.</li>
+          <li><code>std.sqlite.open</code> leaves out SQLite’s own mutex, about 3% of a worker’s CPU.</li>
+          <li><code>listen_workers(address, port, workers)</code> binds before serving, so a program can print the port chosen for port 0, or report a taken port before opening its database.</li>
+        </ul>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind fixed">Fixed</span><h3>Views no longer drop clicks while the server is slow</h3></div>
+        <p>The enhancement script queued at most 32 server events and silently discarded clicks past that. Now, while 32 wait, the form’s event buttons are disabled, and they are enabled again as the queue drains; buttons the server disabled stay disabled.</p>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind new">New</span><h3>The first Preview features, and smaller conveniences</h3></div>
+        <p>15 items are Preview, so changing them now needs an ADR and migration guidance: positional records, <code>borrow</code> parameters, regions, array slices, string views, tests and <code>assert</code>, defaults and named arguments, <code>with</code>, shared function names, <code>without(…)</code>, <code>fastc test</code>, <code>version</code>, <code>capabilities</code>, <code>check-buffer</code> and <code>std.net</code> on Linux.</p>
+        <div class="window"><div class="window-head"><span class="window-title file">clamp.fc</span></div>
+<pre tabindex="0"><code><span class="kw">fn</span> main() {
+    at = <span class="num">14</span>
+    print(at.max(<span class="num">0</span>).min(<span class="num">10</span>), <span class="num">2.5</span>.min(<span class="num">1.0</span>))
+    held = [<span class="str">"read"</span>, <span class="str">"write"</span>]
+    print(<span class="str">"write"</span> <span class="kw">in</span> held, <span class="str">"admin"</span> <span class="kw">not in</span> held)
+}</code></pre></div>
+        <div class="ba">
+          <div class="ba-pane after"><span class="ba-label">Output</span><pre tabindex="0"><code>10 1.0
+true true</code></pre></div>
+        </div>
+        <ul class="ticks">
+          <li><code>fastc test --verbose</code> lists every test with its time, then the three slowest; <code>fastc test geo.shapes</code> runs a module’s file.</li>
+          <li>Decoded JSON arrays are allocated once, at their final size, and arrays have a smaller header: <code>bench/json</code> decode allocates 12.62 MB, was 14.53 MB.</li>
+          <li>Generated C compiles again under Clang with <code>FASTC_STRICT=1</code>.</li>
+        </ul>
+      </article>
+    </div>
+  </section>
+
   <!-- 0.2.4 -->
   <section class="release" id="v0-2-4" aria-labelledby="v0-2-4-title">
     <div class="release-meta">
       <h2 id="v0-2-4-title">0.2.4</h2>
-      <span class="pill latest">Latest</span>
+      <span class="pill">Previous</span>
       <p>Released December 14, 2026.</p>
       <div class="meta-actions">
         <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.4/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
@@ -157,7 +297,6 @@ interpolating a `Secret` writes `Secret(…)`</code></pre></div>
   <section class="release" id="v0-2-3" aria-labelledby="v0-2-3-title">
     <div class="release-meta">
       <h2 id="v0-2-3-title">0.2.3</h2>
-      <span class="pill">Previous</span>
       <p>Released December 14, 2026.</p>
       <div class="meta-actions">
         <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.3/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
