@@ -6,7 +6,8 @@
 //! database's engine and oldest accepted SQLite with the feature that
 //! sets it; in JSON, each statement's engine, effect and transaction.
 //! A statement in a `transaction` block shows the statement that begins
-//! it on its engine (`isolation` in JSON, ADR 0084 Revision 2).
+//! it on its engine (`isolation` in JSON, ADR 0084 Revision 2), and
+//! the row locks it takes (`locks`: strength, `OF` tables, wait).
 //! Sources, never values.
 use crate::symbols_cli::quote;
 use fastc_data::engine::TransactionKind;
@@ -99,6 +100,19 @@ fn isolation(engine: fastc_data::engine::EngineKind, t: TransactionKind) -> Stri
     fastc_data::engine(engine.name()).map_or(String::new(), |e| e.transaction(t).begin.join("; "))
 }
 
+/// A row lock as written: `FOR UPDATE OF a, b SKIP LOCKED`.
+fn lock_text(l: &fastc_data::shape::Lock) -> String {
+    let mut t = format!("FOR {}", l.strength);
+    if !l.of.is_empty() {
+        t.push_str(&format!(" OF {}", l.of.join(", ")));
+    }
+    if !l.wait.is_empty() {
+        t.push(' ');
+        t.push_str(&l.wait);
+    }
+    t
+}
+
 /// `SQLite 3.35.0 or newer (RETURNING, main #2)`.
 fn minimum_text(d: &DatabaseFacts) -> String {
     let why = d.minimum_reason.as_ref().map_or("what std.sqlite calls".to_string(), |(f, at)| format!("{f}, {at}"));
@@ -131,6 +145,10 @@ fn to_text(sf: &SourceFile, statements: &[Statement], databases: &[DatabaseFacts
         if let Some(t) = s.transaction {
             let words = if t.words().is_empty() { String::new() } else { format!(" {}", t.words()) };
             let _ = writeln!(out, "  in a `transaction{words}` block, begun with {}", isolation(s.engine, t));
+        }
+        for l in &s.locks {
+            let rows = if l.of.is_empty() { "of every table it reads" } else { "of the tables named" };
+            let _ = writeln!(out, "  locks rows: {} ({rows}, until the block ends)", lock_text(l));
         }
         for p in &s.parameters {
             let (line, _) = self::place(sf, p.source.file, p.source.start);
@@ -174,10 +192,13 @@ fn to_json(path: &str, sf: &SourceFile, statements: &[Statement], databases: &[D
             quote(&c.name), c.field.as_deref().map_or("null".into(), quote), c.target.as_ref().map_or("null".into(), |t| quote(&t.name())),
             level_json(&c.level), level_json(&c.not_null))).collect();
         let features: Vec<String> = s.features.iter().map(|(f, v)| format!("{{\"feature\":{},\"needs\":{}}}", quote(f), quote(v))).collect();
-        format!("{{\"database\":{},\"engine\":{},\"number\":{},\"line\":{},\"run_as\":{},\"effect\":{},\"transaction\":{},\"isolation\":{},\"text\":{},\"checked\":{},\"parameters\":[{}],\"result\":[{}],\"features\":[{}]}}",
+        format!("{{\"database\":{},\"engine\":{},\"number\":{},\"line\":{},\"run_as\":{},\"effect\":{},\"transaction\":{},\"isolation\":{},\"locks\":[{}],\"text\":{},\"checked\":{},\"parameters\":[{}],\"result\":[{}],\"features\":[{}]}}",
             quote(&s.database), quote(s.engine.name()), s.number, line.map_or("null".into(), |l| l.to_string()), quote(cardinality(s.cardinality)),
             quote(effect(&s.effect)), s.transaction.map_or("null".into(), |t| quote(transaction(t))),
-            s.transaction.map_or("null".into(), |t| quote(&isolation(s.engine, t))), quote(&s.text),
+            s.transaction.map_or("null".into(), |t| quote(&isolation(s.engine, t))),
+            s.locks.iter().map(|l| format!("{{\"strength\":{},\"of\":[{}],\"wait\":{}}}", quote(&l.strength),
+                l.of.iter().map(|t| quote(t)).collect::<Vec<_>>().join(","), quote(&l.wait))).collect::<Vec<_>>().join(","),
+            quote(&s.text),
             quote(&s.checked), params.join(","), result.join(","), features.join(","))
     }).collect();
     format!("{{\"schema\":\"fastc.explain.sql.v1\",\"file\":{},\"databases\":[{}],\"statements\":[{}]}}\n", quote(path), dbs.join(","), items.join(","))

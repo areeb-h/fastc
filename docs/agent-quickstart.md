@@ -822,7 +822,9 @@ PG3a) each form is an isolation level: `transaction` READ COMMITTED, `transactio
 write skew), `transaction serializable` SERIALIZABLE (fails a conflicting one with retryable `SerializationFailure`),
 `transaction read` REPEATABLE READ READ ONLY, `transaction read serializable` SERIALIZABLE READ ONLY DEFERRABLE
 (waits for a safe snapshot, then can't fail); SQLite runs `snapshot` as `transaction` and `read serializable` as
-`read`. A connection lost during COMMIT fails with `CommitUnknown` (not retryable: it may have been kept). A block begun on
+`read`. A connection lost during COMMIT fails with `CommitUnknown` (not retryable: it may have been kept). Row locks
+(PG3b) are written in the SQL, `SELECT … FOR UPDATE [SKIP LOCKED | NOWAIT]`, and only inside a write `transaction` block
+on PostgreSQL, written in the block itself (a helper taking `Db` can't lock); `NOWAIT` on a taken row is `Busy`. A block begun on
 `tx` is a savepoint: `transaction tx as inner { … } catch e => …` undoes only the inner block. Refused when
 compiling: `return`/`break`/`continue` leaving it, `?` on an optional in it, using `db`, `tx` escaping
 (stored outside, captured by a function value, returned as the value), `catch` on a statement's error inside it.
