@@ -256,7 +256,9 @@ stage, slower than Rust), and SH3b formats every source and four unformatted
 variants of it as Rust does (gate stage, faster, informal), and SH3c's pure part
 parses module paths, orders import graphs and resolves module-level names as
 Rust does, and its loader reads a project's module graph as Rust does (gate
-stages); it led to `a.min(b)` and `a.max(b)`
+stages); SH4, the type checker, is designed in
+[ADR 0096](adr/0096-self-hosted-checker.md) and SH4a collects declarations
+as Rust does (gate stage); it led to `a.min(b)` and `a.max(b)`
 ([ADR 0092](adr/0092-min-max.md), experimental).
 
 ## Where we were (2026-12-09)

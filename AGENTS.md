@@ -81,11 +81,12 @@ The experimental `layout(c)` and `layout(packed)` clauses (ADR 0069) fix
 a record's bytes; `read_le`, `write_be`, `push_le` and the others read
 and write values in `[byte]`, and `fastc explain layout FILE` shows the
 offsets.
-`compiler/` holds self-hosting research (ADR 0071): Fastc ports of compiler
-components, checked against the Rust ones by `scripts/self-host-lexer.sh`,
+`compiler/` holds self-hosting research (ADR 0071, ADR 0096 for the
+checker): Fastc ports of compiler components, checked against the Rust ones by `scripts/self-host-lexer.sh`,
 `scripts/self-host-parser.sh`, `scripts/self-host-diag.sh`,
 `scripts/self-host-fmt.sh`, `scripts/self-host-modules.sh`,
-`scripts/self-host-symbols.sh` and `scripts/self-host-loader.sh`.
+`scripts/self-host-symbols.sh`, `scripts/self-host-loader.sh` and
+`scripts/self-host-decls.sh`.
 The Rust compiler in `crates/` is authoritative; a change to a ported Rust
 component's output must change its Fastc port in the same batch.
 Keep dependencies offline unless fetching is authorized. Inspect examples

@@ -1,6 +1,7 @@
 # ADR 0096: SH4, the type checker in Fastc
 
-- **Status:** Proposed 2026-12-15. SH4a (declarations) in progress.
+- **Status:** Proposed 2026-12-15. SH4a (declarations) is implemented
+  and at parity (section 7).
 - **Date:** 2026-12-15
 - **Builds on:** ADR 0071 (self-hosting slices and what accepts one),
   ADR 0072 (SH2, the parser and its flat tree), ADR 0091 (SH3: the
@@ -120,6 +121,75 @@ fails parity.
 - The refusal analyses, ownership facts and effects are SH5.
 - Generating C is SH7.
 - The shipped compiler keeps the Rust checker until SH8.
+
+### 7. SH4a: declarations
+
+`compiler/check/types.fc` is the type table: interned nodes, the
+builtin constraints, and the questions collection asks of a type
+(`name`, `needs_drop`, `has_error`, `ordered`, `mentions`,
+`in_errors`, `lacks`, `held_by_value`, the overload `head`,
+substitution, and error sets in Rust's canonical order, which sorts a
+generic error type's arguments by their `{:?}` text).
+`compiler/check/decls.fc` ports collection for one file, in Rust's
+order:
+
+- the prelude's `InvalidUtf8`, then the program's types and the hidden
+  default functions;
+- types: names (uppercase, taken once across types and variants),
+  which hold reference-counted parts (a fixpoint over the types as
+  written), type parameters and their constraints, records without
+  fields, fields twice, unused type parameters, map keys (put off until
+  every type is declared), and types holding themselves by value;
+- type expressions: named types with every help and near match,
+  qualified names (no module is in scope), generic types and their
+  argument counts and constraints, optionals, maps, tuples, function
+  types that fail, and unions;
+- signatures: builtins redefined, error sets (the ok value, twice, not
+  a record or sum), constraints on a type parameter standing for
+  errors, `mut` in a function that may suspend, parameters twice, and
+  overload groups.
+
+A file is skipped for a view, an import or export, a syntax error, an
+`extern` block, a database or predicate, an interface, a `builtin`
+mark, or a type clause (`sealed`, `opaque`, `literal`, `without`,
+`layout`, `table`, `json`). Those are later sub-slices' work.
+
+- `crates/check/examples/decls_dump.rs` prints `fastc_check::selfhost`'s
+  declarations: the type table, each signature, the overload groups and
+  the diagnostics sorted as `check_source` sorts them.
+  `compiler/decls_dump.fc` prints the port's.
+- `scripts/self-host-decls.sh` compares them on every `.fc` file plus
+  `tests/self-host/decls/` (14 files: names, drops, fields, types
+  holding themselves, map keys, generic types, unknown types, widths,
+  error sets, generic error ordering, signatures, overloads, defaults,
+  function types and unions), and is the gate's "Self-hosted
+  declarations" stage.
+
+**Evidence (2026-12-15, the same container; informal):**
+
+- Parity: 546 of 546 files identical (278 dumped, 268 skipped, 136
+  diagnostics). The repository alone had one difference on the first
+  run: an exported view, which the Fastc dump's skip rule missed inside
+  `export`. The corpus was identical on its first run.
+- The harness fails when it should. Each change below, made alone,
+  failed the comparison: lowercase variant names accepted; a function
+  type not dropped; `Ordered` and `Hash` not implying `Eq`; an optional
+  accepted as a map key; map keys in fields checked before every type
+  is declared; generic errors ordered by type alone; `Eq` ignoring a
+  function inside; arrays of different elements taken as different
+  overloads; an optional not holding its contents by value; parameters
+  twice not reported; the `mut` span one byte longer; near matches not
+  offering declared types; every default the first of its name; a
+  union with a bad member kept. One survived and must: `nothing` failing
+  `Show`, since no type argument written in source can be `nothing`.
+  All were reverted.
+- Time, the 546 files in one process (parse, collect, print): Rust
+  80 ms, Fastc 49 ms.
+
+**Found along the way:** a range is a value only in `for` (`(0..n).any(…)`
+is refused), and arrays have `sort_by` but no `sorted`. The port uses
+loops and `sort_by(x => x)`; neither is a defect, but both are noted
+for SH4b's larger bodies.
 
 ## Consequences
 
