@@ -14,7 +14,7 @@
 import syntax.lexer.{Diag}
 import syntax.parser.{Parser, Node, N}
 import syntax.diag.{near_match}
-import check.types.{Types, TK, kind, kid, kids, name, user_of, array_of, tuple_of, map_of, opt_of, param_of, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
+import check.types.{Types, TK, kind, kid, kids, name, user_of, array_of, tuple_of, map_of, opt_of, fn_of, param_of, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
 import check.decls.{C, Collected, FnDef, Member, err, reported, resolve_type, map_key, type_named}
 
 # What an `HN` is. Expressions first (hir.rs's `HExprKind`), then the
@@ -88,6 +88,9 @@ export type HK = XInt
     | XPop
     | XTruncate
     | XRemove
+    | XEach
+    | XMakeFn
+    | XLambda
 
 # One node. `a`, `b` and `c` by kind: an int's value; a float's or a
 # string's entry in `strs`; a bool's 0 or 1; a local's number; the
@@ -110,7 +113,11 @@ export type HK = XInt
 # a bool's 0 or 1; a string's entry in `strs`; a variant's tag, its kids
 # `XFieldVal`s; `|`'s alternatives; a present value's pattern. A place (`XPlace`) is its
 # local and its steps, each a field's number or an index or key below it;
-# `SPlaceSet` and `SPlaceCompound` hold a place and the value. `line` is a
+# `SPlaceSet` and `SPlaceCompound` hold a place and the value. A lambda
+# (`XLambda`) is its parameters' `XLocal`s and its body; `XEach` (an
+# array method taking a function, `a` its `each_op`, `b` 1 with a
+# starting value) the array, that value and the lambda; `XMakeFn` a
+# function value, its lambda. `line` is a
 # statement's line. Expressions have a type in `ty`.
 export type HN(kind: HK, ty: int, a: int, b: int, c: int, line: int, first: int, count: int)
 
@@ -136,6 +143,9 @@ type B(
     locals: [Local],
     scopes: [[int]],
     loops: int,
+    # lib.rs's `FnCx.lambdas`: the first local of each lambda being
+    # checked, innermost last; the locals below it are captured.
+    lambdas: [int],
     index: int,
     ret: int,
     # The span of the expression a statement is made of (lib.rs's
@@ -1502,6 +1512,7 @@ fn expr(b: mut B, t: mut Types, id: int, expected: int) -> int {
         BoolLit => leaf(b, XBool, t_bool(), n.value.to(int))
         StrLit => string_expr(b, t, id)
         Name => name_expr(b, t, id)
+        Lambda => lambda_value(b, t, id, expected)
         Unary => unary(b, t, id, expected)
         Binary => binary(b, t, id, expected)
         Call => call(b, t, id, expected)
@@ -2181,6 +2192,9 @@ fn name_expr(b: mut B, t: mut Types, id: int) -> int {
     if b.c.ctor_type.contains(nm) {
         return bare_ctor(b, t, nm, n.start, n.end)
     }
+    if b.c.fn_index.contains(nm) {
+        return named_fn_value(b, t, nm, n.start, n.end)
+    }
     help = unknown_name_help(b, nm)
     report(b, n.start, n.end, "`{nm}` is not defined", help)
     broken(b)
@@ -2617,6 +2631,11 @@ fn mut_args_ok(b: mut B, t: Types, idx: int, nm: str, hargs: [int], start: int, 
         var = b.locals[a.a].name
         if not b.locals[a.a].mutable {
             report(b, start, end, "`{nm}` changes `{var}`, but `{var}` isn't `mut`", "declare it `mut {var} = …`")
+            ok = false
+            continue
+        }
+        if captured(b, a.a) {
+            captured_err(b, start, end, var)
             ok = false
             continue
         }
@@ -3862,7 +3881,7 @@ fn function_body(b: mut B, t: mut Types, index: int) -> HFn {
 # then the bodies'.
 export fn check_bodies(src: str, p: Parser, c: C, col: Collected, t: mut Types, skipped: [str]) -> (Bodies, [Diag]) {
     mut b = B(
-        c: c, col: col, src: src, p: p, lines: line_starts(src), nodes: [], hkids: [], strs: [], locals: [], scopes: [], loops: 0,
+        c: c, col: col, src: src, p: p, lines: line_starts(src), nodes: [], hkids: [], strs: [], locals: [], scopes: [], loops: 0, lambdas: [],
         index: 0, ret: 0, stmt_start: -1, stmt_end: -1, wild: 0
     )
     b.wild = leaf(b, PtWild, 0, 0)
@@ -4099,6 +4118,9 @@ fn method(b: mut B, t: mut Types, id: int, expected: int) -> int {
         }
         return mk(b, XBuiltin, ret, builtin("Text({op})"), 0, 0, 0, hargs)
     }
+    if rk == KArray and each_op(nm) >= 0 {
+        return each(b, t, r, kid(t, rty, 0), nm, args, n.start, n.end)
+    }
     (simple, sty) = simple_method(t, rty, nm)
     if simple != "" {
         if args.count() > 0 {
@@ -4317,6 +4339,11 @@ fn map_remove(b: mut B, t: mut Types, recv: int, args: [int], start: int, end: i
 # may change the variable at the root of a place; reports why not.
 fn changeable(b: mut B, t: Types, local: int, start: int, end: int, nm: str) -> bool {
     l = b.locals[local]
+    if captured(b, local) {
+        b.locals[local].used = true
+        captured_err(b, start, end, l.name)
+        return false
+    }
     if not l.mutable {
         help = if l.kind == 0 then param_help(t, l.name, l.ty) else "declare it with `mut {l.name} = …`"
         report(b, start, end, "`{l.name}` is immutable, so `.{nm}()` can't change it", help)
@@ -4523,4 +4550,253 @@ fn no_method_help(b: B, t: Types, rty: int, nm: str) -> str {
         none => if methods.count() == 0 then "" else "{name(t, rty)} has: {methods.map(m => ".{m}()").join(", ")}"
         m => "did you mean `.{m}()`?"
     }
+}
+
+# --------------------------------------------------------------- lambdas
+# lambda.rs: functions as arguments of the array methods taking one, and
+# the program's functions used as values. A checked function has no
+# value of function type (a function type skips it, and so does a lambda
+# or a function's name anywhere but as such an argument), so no
+# function value is ever called through here: lambda.rs's `hoist`,
+# `call_through`, specialized parameters and `make_fn`'s lambdas come
+# with SH4c's later steps.
+
+# lambda.rs's `each_operation`: hir.rs's `Each`, or -1.
+fn each_op(nm: str) -> int = match nm {
+    "map" => 0
+    "filter" => 1
+    "reduce" => 2
+    "any" => 3
+    "all" => 4
+    "find" => 5
+    "sort_by" => 6
+    _ => -1
+}
+
+# Is local `id` from outside the lambda being checked?
+fn captured(b: B, id: int) -> bool = b.lambdas.count() > 0 and id < b.lambdas[b.lambdas.count() - 1]
+
+fn captured_err(b: mut B, start: int, end: int, nm: str) {
+    report(b, start, end, "a lambda can't change `{nm}`", "a lambda only reads the variables around it; use a loop to change one")
+}
+
+# expr.rs's lambda where no function type is expected (`make_fn` takes
+# every lambda a function type is expected for).
+fn lambda_value(b: mut B, t: Types, id: int, expected: int) -> int {
+    n = node(b, id)
+    if expected < 0 {
+        report(b, n.start, n.end, "can't tell this lambda's type", "say its type: `f: fn(int) -> int = x => x * 2`")
+    } else if not has_error(t, expected) {
+        report(b, n.start, n.end, "expected {name(t, expected)}, found a lambda", "")
+    }
+    broken(b)
+}
+
+# A lambda's node: its parameters, then its body.
+fn lambda_node(b: mut B, ids: [int], body: int) -> int {
+    mut parts: [int] = []
+    for id in ids {
+        parts.push(leaf(b, XLocal, b.locals[id].ty, id))
+    }
+    parts.push(body)
+    mk(b, XLambda, ty_of(b, body), 0, 0, 0, 0, parts)
+}
+
+# lambda.rs's `each`: `xs.map(…)` and the rest.
+fn each(b: mut B, t: mut Types, r: int, elem: int, nm: str, args: [int], start: int, end: int) -> int {
+    op = each_op(nm)
+    takes = if op == 2 then 2 else 1
+    if args.count() != takes {
+        what = if takes == 1 then "a function" else "a starting value and a function"
+        report(b, start, end, "`.{nm}()` takes {what}", if op == 2 then "`xs.reduce(start, (acc, x) => …)`" else "")
+        return broken(b)
+    }
+    mut init = -1
+    mut params = [elem]
+    mut ret = -1
+    if op == 2 {
+        init = expr(b, t, args[0], -1)
+        if has_error(t, ty_of(b, init)) {
+            return broken(b)
+        }
+        params = [ty_of(b, init), elem]
+        ret = ty_of(b, init)
+    } else if op != 0 and op != 6 {
+        ret = t_bool()
+    }
+    lam = fn_arg(b, t, args[takes - 1], params, ret, "`.{nm}()`")
+    if lam < 0 {
+        return broken(b)
+    }
+    got = ty_of(b, lam)
+    if has_error(t, got) {
+        return broken(b)
+    }
+    first = node(b, args[0])
+    if op == 0 and got == t_unit() {
+        report(b, first.start, first.end, "`.map()` needs a value from its function", "for a side effect on each element, use a `for` loop")
+        return broken(b)
+    }
+    if op == 6 and not ordered(t, got) {
+        report(b, first.start, first.end, "`.sort_by()` needs a key that can be compared with `<`, not {name(t, got)}", "ints, floats, strs and tuples of them can be compared")
+        return broken(b)
+    }
+    ty = match op {
+        0 => array_of(t, got)
+        2 => got
+        3 => t_bool()
+        4 => t_bool()
+        5 => opt_of(t, elem)
+        _ => ty_of(b, r)
+    }
+    parts = if init >= 0 then [r, init, lam] else [r, lam]
+    mk(b, XEach, ty, op, if init >= 0 then 1 else 0, 0, 0, parts)
+}
+
+# lambda.rs's `fn_arg`: an argument for a parameter of type
+# `fn(params) -> ret` (`ret` -1 when the callee takes whatever the
+# function gives); its lambda, or -1 when it was refused.
+fn fn_arg(b: mut B, t: mut Types, arg: int, params: [int], ret: int, what: str) -> int {
+    c = params.count()
+    s = if c == 1 then "" else "s"
+    an = node(b, arg)
+    if an.kind == Lambda {
+        if an.count - 1 != c {
+            report(b, an.start, an.end, "{what} takes a function of {c} parameter{s}, but this one has {an.count - 1}", "")
+            return -1
+        }
+        return lambda(b, t, arg, params, ret)
+    }
+    if an.kind == Name {
+        nm = text(b, an.a, an.b)
+        if lookup(b, nm) < 0 and b.c.fn_index.contains(nm) {
+            return named_fn(b, t, nm, an.start, an.end, params, ret, what)
+        }
+    }
+    if c == 1 {
+        return implicit_it(b, t, arg, params[0], ret, what)
+    }
+    want = if ret >= 0 then fn_of(t, params, ret) else -1
+    v = expr(b, t, arg, want)
+    if not has_error(t, ty_of(b, v)) {
+        report(b, an.start, an.end, "{what} takes a function of {c} parameters", "name them: `(a, b) => …`")
+    }
+    -1
+}
+
+# lambda.rs's `lambda`: its parameters, in a new scope, and its body.
+fn lambda(b: mut B, t: mut Types, arg: int, params: [int], ret: int) -> int {
+    start = b.locals.count()
+    push_scope(b)
+    mut ids: [int] = []
+    for i in 0..params.count() {
+        q = node(b, child(b, arg, i))
+        nm = text(b, q.start, q.end)
+        if lookup(b, nm) >= 0 {
+            report(b, q.start, q.end, "`{nm}` is already declared", "use a new name; fastc doesn't shadow bindings")
+        }
+        ids.push(declare(b, nm, q.start, q.end, params[i], 0, false))
+    }
+    body = child(b, arg, params.count())
+    bn = node(b, body)
+    b.lambdas.push(start)
+    loops = b.loops
+    b.loops = 0
+    mut v = expr(b, t, body, ret)
+    if ret >= 0 {
+        v = fit(b, t, v, ret, bn.start, bn.end, "the function's result")
+    }
+    b.loops = loops
+    b.lambdas.pop()
+    pop_scope(b)
+    lambda_node(b, ids, v)
+}
+
+# lambda.rs's `implicit_it`: `xs.filter(it > 0)`, an argument naming
+# `it` is a function of it.
+fn implicit_it(b: mut B, t: mut Types, arg: int, param: int, ret: int, what: str) -> int {
+    an = node(b, arg)
+    if lookup(b, "it") >= 0 {
+        report(b, an.start, an.end, "`it` already names an outer lambda's value", "name this one's parameter: `x => …`")
+        return -1
+    }
+    start = b.locals.count()
+    push_scope(b)
+    it = declare(b, "it", an.start, an.end, param, 0, false)
+    b.lambdas.push(start)
+    loops = b.loops
+    b.loops = 0
+    mut body = expr(b, t, arg, ret)
+    b.loops = loops
+    b.lambdas.pop()
+    used = b.locals[it].used
+    pop_scope(b)
+    if not used {
+        bt = ty_of(b, body)
+        if not has_error(t, bt) {
+            report(b, an.start, an.end, "{what} takes a function, not {name(t, bt)}", "like `x => x * 2`, or `it` for the value: `it * 2`")
+        }
+        return -1
+    }
+    if ret >= 0 {
+        body = fit(b, t, body, ret, an.start, an.end, "the function's result")
+    }
+    lambda_node(b, [it], body)
+}
+
+# lambda.rs's `refuse_fn_value` for a function whose calls are checked
+# (declared once, without type parameters): one changing a `mut`
+# parameter isn't a value.
+fn refuse_fn_value(b: mut B, nm: str, start: int, end: int) -> bool {
+    if b.col.sigs[b.c.fn_index[nm]].muts.any(m => m) {
+        report(b, start, end, "`{nm}` changes a `mut` parameter, so it can't be a function value", "call `{nm}` directly, with a `mut` variable")
+        return true
+    }
+    false
+}
+
+# lambda.rs's `named_fn`: a function of the program passed as an
+# argument, `p => f(p)`. Such a function fails with nothing and takes no
+# function.
+fn named_fn(b: mut B, t: mut Types, nm: str, start: int, end: int, params: [int], ret: int, what: str) -> int {
+    if refuse_fn_value(b, nm, start, end) {
+        return -1
+    }
+    idx = b.c.fn_index[nm]
+    sig = b.col.sigs[idx]
+    mut ps: [int] = []
+    for p in sig.params {
+        ps.push(p.ty)
+    }
+    if ps != params or (ret >= 0 and ret != sig.ret) {
+        want = fn_of(t, params, if ret >= 0 then ret else sig.ret)
+        found = fn_of(t, ps, sig.ret)
+        report(b, start, end, "expected {name(t, want)}, found `{nm}`: {name(t, found)}", "")
+        return -1
+    }
+    mut ids: [int] = []
+    mut args: [int] = []
+    for p in params {
+        id = hidden(b, "arg", p)
+        ids.push(id)
+        args.push(leaf(b, XLocal, p, id))
+    }
+    call = mk(b, XCall, sig.ret, idx, 0, 0, 0, args)
+    lambda_node(b, ids, call)
+}
+
+# lambda.rs's `named_fn_value`: a function of the program used as a
+# value where no function type is expected.
+fn named_fn_value(b: mut B, t: mut Types, nm: str, start: int, end: int) -> int {
+    if refuse_fn_value(b, nm, start, end) {
+        return broken(b)
+    }
+    sig = b.col.sigs[b.c.fn_index[nm]]
+    mut ps: [int] = []
+    for p in sig.params {
+        ps.push(p.ty)
+    }
+    lam = named_fn(b, t, nm, start, end, ps, sig.ret, "")
+    ty = fn_of(t, ps, sig.ret)
+    mk(b, XMakeFn, ty, 0, 0, 0, 0, [lam])
 }

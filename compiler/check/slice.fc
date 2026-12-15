@@ -67,17 +67,9 @@ export fn file_skip(parsed: Parsed) -> str {
 # calls (SH4c's later steps): of function type, or of a type parameter.
 export type Names(fns: [str], ctors: [str], sums: [str], generic: [str], plain: [str], fn_fields: [str])
 
-# Methods SH4c's second step leaves to later steps: those taking a
-# lambda (lambda.rs's `EACH_METHODS`), `copy` (regions), `to_str` (which
+# Methods SH4c leaves to later steps: `copy` (regions), `to_str` (which
 # fails), `through` (guards) and std.bytes' reads and writes.
 fn later_method(nm: str) -> bool = [
-    "all",
-    "any",
-    "filter",
-    "find",
-    "map",
-    "reduce",
-    "sort_by",
     "copy",
     "to_str",
     "through",
@@ -87,6 +79,19 @@ fn later_method(nm: str) -> bool = [
     "push_le",
     "write_be",
     "write_le"
+].contains(nm)
+
+# The array methods taking a function (lambda.rs's `EACH_METHODS`),
+# whose arguments may be lambdas, `it` or a function's name (SH4c's
+# third step).
+fn each_method(nm: str) -> bool = [
+    "all",
+    "any",
+    "filter",
+    "find",
+    "map",
+    "reduce",
+    "sort_by"
 ].contains(nm)
 
 # Whether a call of method `nm` is checked so far: any receiver's method
@@ -393,6 +398,32 @@ fn has_holes(p: Parser, n: Node) -> bool {
     false
 }
 
+# An argument of a method taking a function: a lambda, whose parameters
+# its body binds; the name of a function whose calls are checked; or
+# anything else, which may read `it`.
+fn fn_arg(w: mut W, id: int) {
+    p = w.p
+    n = p.nodes[id]
+    if n.kind == Name and w.names.plain.contains(w.src[n.a..n.b]) {
+        return
+    }
+    outer = w.bound
+    mut more = w.bound
+    mut body = id
+    if n.kind == Lambda {
+        for i in 0..n.count - 1 {
+            q = kid(p, n, i)
+            more.push(w.src[q.start..q.end])
+        }
+        body = kid_id(p, n, n.count - 1)
+    } else {
+        more.push("it")
+    }
+    w.bound = more
+    expr(w, body)
+    w.bound = outer
+}
+
 fn expr(w: mut W, id: int) {
     p = w.p
     n = p.nodes[id]
@@ -477,9 +508,16 @@ fn expr(w: mut W, id: int) {
             if targs or not method_ok(w, nm) {
                 add(w, "method")
             } else {
-                for i in 0..n.count {
+                expr(w, kid_id(p, n, 0))
+                each = each_method(nm)
+                for i in 1..n.count {
                     k = kid(p, n, i)
-                    expr(w, if k.kind == Named then kid_id(p, k, 0) else kid_id(p, n, i))
+                    a = if k.kind == Named then kid_id(p, k, 0) else kid_id(p, n, i)
+                    if each {
+                        fn_arg(w, a)
+                    } else {
+                        expr(w, a)
+                    }
                 }
             }
         }

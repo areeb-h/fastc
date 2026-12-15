@@ -616,6 +616,54 @@ by its `Debug` name from one list, `builtin_names`.
 - Time, the 620 files in one process: Rust 111 ms, Fastc 88 ms,
   measuring different work as the third step explains.
 
+### 11. SH4c, third step: lambdas
+
+The array methods taking a function (lambda.rs's `EACH_METHODS`:
+`map`, `filter`, `reduce`, `any`, `all`, `find` and `sort_by`) are
+checked as lambda.rs's `each` does, with every refusal: the count of
+arguments, `reduce`'s starting value first, the parameters a lambda
+must have, its result fitted to `bool` or to the starting value's type,
+`.map()` without a value, `.sort_by()` with a key `<` can't compare.
+Their function is a lambda, whose parameters are declared in a scope
+of their own ("is already declared" for a name in use); an argument
+naming `it` (`implicit_it`, with "`it` already names an outer lambda's
+value" and "takes a function, not …"); or a function of the program by
+name (`named_fn`: `p => f(p)` over hidden `arg` locals, refused for a
+`mut` parameter or another type). A lambda's body sees no loop around
+it, and a local from outside it is captured: `push` and the others,
+`.remove()` and a `mut` argument refuse to change one. A function's
+name elsewhere is a value (`named_fn_value`, HIR `MakeFn`), and a
+lambda where no function type is expected is refused ("can't tell this
+lambda's type", "expected …, found a lambda").
+
+The skip rule takes, as an argument of a method of those names, a
+lambda (its parameters bound in its body), the name of a function whose
+calls are checked, or any other expression (which binds `it`); a lambda
+or a function's name anywhere else still skips the function. So no
+function value reaches a checked function's code but as such an
+argument, and lambda.rs's paths for values of function type
+(`hoist`, `call_through`, specialized parameters, `make_fn`'s
+lambdas, `widen_fn`) come with function types in SH4c's later steps.
+selfhost.rs prints `each OP ARR [START] fn(PARAMS) BODY` and
+`make-fn fn(PARAMS) BODY`.
+
+- The corpus gained `lambdas.fc` and `lambda_skips.fc`.
+
+**Evidence (2026-12-15, the same container; informal):**
+
+- Parity: 625 files (287 skipped), 728 functions checked and 323
+  skipped, 821 diagnostics, identical (722 checked on the first build
+  that compiled, before the corpus grew); functions skipped for a
+  method fell from 80 to 11, and for a lambda to 12.
+- Forty-eight changes to the checker, each made alone, all failed the
+  comparison in the end. Eleven survived until the corpus gained a case
+  (one had first been aimed at an identical line elsewhere in the file).
+  Nine changes to the skip rule all failed it; one had first been
+  written so that it didn't compile, and one needed `lambda_skips.fc`'s
+  receivers. All were reverted.
+- Time, the 625 files in one process: Rust 122 ms, Fastc 76 ms,
+  measuring different work as the third step explains.
+
 ## Consequences
 
 - One more gate stage per sub-slice. Their corpora grow from the Rust

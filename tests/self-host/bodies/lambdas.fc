@@ -1,0 +1,142 @@
+# Lambdas (lambda.rs): the array methods taking a function, with a
+# lambda, `it`, or a function of the program by name; captured
+# variables, which a lambda can't change; a function's name as a value;
+# and every refusal with its help.
+type Point(x: int, y: int)
+
+fn double(n: int) -> int = n * 2
+
+fn positive(n: int) -> bool = n > 0
+
+fn add(a: int, b: int) -> int = a + b
+
+fn bump(n: mut int, by: int) {
+    n += by
+}
+
+fn map(p: Point, by: int) -> int = p.x + by
+
+fn find(p: Point, q: Nope) -> int = p.x
+
+fn each_ok() {
+    xs = [3, -1, 2]
+    doubled = xs.map(x => x * 2)
+    names = xs.map("<{it}>")
+    kept = xs.filter(it > 0)
+    total = xs.reduce(0, (acc, x) => acc + x)
+    longest = ["a", "bcd"].reduce("", (best, w) => if w.count() > best.count() then w else best)
+    some = xs.any(x => x > 2)
+    every = xs.all(it != 0)
+    found = xs.find(it == 2)
+    sorted = xs.sort_by(x => -x)
+    pairs = xs.sort_by(x => (x % 2, x))
+    named = xs.map(double)
+    good = xs.filter(positive)
+    sum = xs.reduce(0, add)
+    nested = [[1, 2], [3]].map(row => row.map(x => x + row.count()))
+    points = [Point(x: 1, y: 2)].map(p => p.x + p.y)
+    print("{doubled} {names} {kept} {total} {longest} {some} {every} {found} {sorted} {pairs}")
+    print("{named} {good} {sum} {nested} {points}")
+}
+
+fn captured() {
+    mut ys = [0]
+    mut n = 0
+    mut m = {"a": 1}
+    xs = [1, 2]
+    a = xs.map(x => ys.push(x))
+    b = xs.map(x => bump(n, x))
+    c = xs.map(x => m.remove("a"))
+    inner = xs.map(x => match x {
+        1 => {
+            mut zs = [x]
+            zs.push(x)
+            zs.count()
+        }
+        _ => 0
+    })
+    nested = xs.map(x => match x {
+        _ => {
+            mut zs = [x]
+            more = xs.map(y => zs.push(y))
+            zs.count()
+        }
+    })
+    print("{a} {b} {c} {inner} {nested}")
+}
+
+fn refused() {
+    xs = [1, 2]
+    a = xs.map()
+    b = xs.reduce(x => x)
+    c = xs.map((a, b) => a)
+    d = xs.reduce(0, x => x)
+    e = xs.filter(x => x)
+    f = xs.map(x => print(x))
+    g = xs.sort_by(x => [x])
+    h = xs.map(5)
+    i = xs.reduce(0, 5)
+    j = xs.map(x => xs.filter(it > x).map(it + it))
+    k = xs.map(it => it)
+    l = xs.filter(x => xs.any(x => x > 1))
+    m = xs.map(add)
+    n = xs.filter(double)
+    o = xs.map(bump)
+    p = xs.reduce(missing, add)
+    q = xs.find(it == "a")
+    r = xs.map(x => y)
+    print("{a} {b} {c} {d} {e} {f} {g} {h} {i} {j} {k} {l} {m} {n} {o} {p} {q} {r}")
+}
+
+fn refused_more() {
+    xs = [1, 2]
+    a = xs.reduce([], (acc, x) => acc)
+    b = xs.reduce(0, (acc, x) => acc > x)
+    h = xs.reduce(none, (acc, x) => acc)
+    c = xs.reduce(0, none)
+    d = xs.filter(x => none)
+    e = xs.map(xs.filter(it > 0).count() + it)
+    f = xs.map(missing + 1)
+    g = xs.filter(it + 1)
+    print("{a} {b} {c} {d} {e} {f} {g} {h}")
+}
+
+fn local_named_like_a_function() {
+    double = 3
+    xs = [1, 2]
+    a = xs.map(double)
+    print(a)
+}
+
+fn values() {
+    pt = Point(x: 1, y: 2)
+    a = pt.map(double)
+    b = pt.filter(x => x)
+    c = pt.filter(double)
+    d = 5.map(it)
+    e = "s".all(x => true)
+    f = pt.map(it => it)
+    g = missing.map(x => x)
+    h = pt.map(bump)
+    i = pt.find(x => x)
+    print("{a} {b} {c} {d} {e} {f} {g} {h} {i}")
+}
+
+fn loops() {
+    for x in [1, 2] {
+        ys = [x].map(y => match y {
+            1 => {
+                break
+            }
+            _ => y
+        })
+        print(ys)
+        zs = [x].map(match it {
+            1 => {
+                continue
+            }
+            _ => it
+        })
+        print(zs)
+    }
+}

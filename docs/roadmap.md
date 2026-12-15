@@ -256,7 +256,7 @@ Next:
 - T4, property tests ([ADR 0101](adr/0101-property-tests.md)), pending
   acceptance;
 - SH4c's next steps: calls of overloaded, generic and function-typed
-  functions, lambdas and the methods taking them;
+  functions, then SH4d's failure;
 - time zones for std.time;
 - the remaining map slices.
 
@@ -320,9 +320,9 @@ building records and variants and `with`; then `match` and patterns,
 with exhaustiveness and unreachable arms; then unpacking and tuple
 assignment; then map literals and slices) as Rust does, and SH4c's
 first step checks calls of the program's own functions, with named
-arguments, defaults and `mut` arguments, and its second method calls
-(every method but those taking a lambda and a few others), as Rust
-does (gate stages); it led to `a.min(b)` and `a.max(b)`
+arguments, defaults and `mut` arguments, its second method calls,
+and its third lambdas and the array methods taking them, as Rust does
+(gate stages); it led to `a.min(b)` and `a.max(b)`
 ([ADR 0092](adr/0092-min-max.md), experimental) and to assigning
 tuples to existing variables and places, `(a, b) = (b, a + b)`
 ([ADR 0102](adr/0102-tuple-assignment.md), experimental).

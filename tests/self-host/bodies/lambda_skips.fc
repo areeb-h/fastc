@@ -1,0 +1,42 @@
+# Lambdas SH4c's third step leaves to later steps, on both sides: a
+# lambda anywhere but as an argument of an array method taking a
+# function, a function's name there that isn't checked (generic) or
+# anywhere else, and a call of a lambda's parameter or of `it`, which
+# may call a local. A lambda's parameter named like a constructor is the
+# parameter.
+type Point(x: int, y: int)
+
+fn ident[T](x: T) -> T = x
+
+fn double(n: int) -> int = n * 2
+
+fn not_an_argument() -> int {
+    f = 1
+    [f].contains(x => x)
+}
+
+fn inside(xs: [int]) -> [int] = xs.map(if xs.count() > 0 then x => x else x => -x)
+
+fn generic_name(xs: [int]) -> [int] = xs.map(ident)
+
+fn name_elsewhere(xs: [int]) -> [int] = xs.map(if true then double else double)
+
+fn calls_param(xs: [int]) -> [int] = xs.map(f => f(1))
+
+fn calls_it(xs: [int]) -> [int] = xs.map(it(1))
+
+fn ctor_param(xs: [int]) -> [int] = xs.map(Point => Point)
+
+fn ctor_it(xs: [int]) -> [int] = xs.map(Point(x: it, y: 0).x)
+
+# A receiver isn't a function's argument: a lambda or a function's name
+# there still skips.
+fn name_receiver() -> [int] = double.map(it)
+
+fn lambda_receiver() -> [int] = (x => x).map(it)
+
+# `it` is bound in the argument only.
+fn it_after(xs: [int]) -> int {
+    ys = xs.filter(it > 0)
+    it(ys)
+}

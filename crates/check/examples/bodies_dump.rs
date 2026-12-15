@@ -35,11 +35,14 @@ struct Names {
     fn_fields: HashSet<String>,
 }
 
-/// Methods SH4c's second step leaves to later steps: those taking a
-/// lambda (lambda.rs's `EACH_METHODS`), `copy` (regions), `to_str`
+/// Methods SH4c leaves to later steps: `copy` (regions), `to_str`
 /// (which fails), `through` (guards) and std.bytes' reads and writes.
-const LATER_METHODS: [&str; 16] = ["all", "any", "filter", "find", "map", "reduce", "sort_by", "copy", "to_str", "through",
-    "read_be", "read_le", "push_be", "push_le", "write_be", "write_le"];
+const LATER_METHODS: [&str; 9] = ["copy", "to_str", "through", "read_be", "read_le", "push_be", "push_le", "write_be", "write_le"];
+
+/// The array methods taking a function (lambda.rs's `EACH_METHODS`),
+/// whose arguments may be lambdas, `it` or a function's name (SH4c's
+/// third step).
+const EACH_METHODS: [&str; 7] = ["all", "any", "filter", "find", "map", "reduce", "sort_by"];
 
 impl Names {
     /// Whether a call of method `name` is checked so far: any receiver's
@@ -244,6 +247,25 @@ impl Walk<'_> {
         }
     }
 
+    /// An argument of a method taking a function: a lambda, whose
+    /// parameters its body binds; the name of a function whose calls are
+    /// checked; or anything else, which may read `it`.
+    fn fn_arg(&self, e: &Expr, why: &mut BTreeSet<&'static str>) {
+        let mut bound: HashSet<&str> = self.bound.iter().copied().collect();
+        let body = match &e.kind {
+            ExprKind::Lambda { params, body } => {
+                bound.extend(params.iter().map(|(n, _)| n.as_str()));
+                body
+            }
+            ExprKind::Name(n) if self.names.plain.contains(n) => return,
+            _ => {
+                bound.insert("it");
+                e
+            }
+        };
+        Walk { names: self.names, bound: &bound }.expr(body, why);
+    }
+
     fn expr(&self, e: &Expr, why: &mut BTreeSet<&'static str>) {
         let later = match &e.kind {
             ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Byte(_) | ExprKind::Bool(_) | ExprKind::Error => return,
@@ -335,8 +357,13 @@ impl Walk<'_> {
             ExprKind::Range { .. } => return,
             ExprKind::Method { recv, name, targs, args, named, .. } if targs.is_empty() && self.names.method_ok(name) => {
                 self.expr(recv, why);
+                let each = EACH_METHODS.contains(&name.as_str());
                 for a in args.iter().chain(named.iter().map(|(_, _, v)| v)) {
-                    self.expr(a, why);
+                    if each {
+                        self.fn_arg(a, why);
+                    } else {
+                        self.expr(a, why);
+                    }
                 }
                 return;
             }

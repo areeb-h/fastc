@@ -112,6 +112,12 @@ fn expr(h: Bodies, t: Types, id: int) -> str {
             }
             "match {expr(h, t, kid(h, n, 0))} {arms.join(" ")}"
         }
+        XEach => {
+            names = ["Map", "Filter", "Reduce", "Any", "All", "Find", "SortBy"]
+            init = if n.b == 1 then " {expr(h, t, kid(h, n, 1))}" else ""
+            "each {names[n.a]} {expr(h, t, kid(h, n, 0))}{init} {lambda(h, t, kid(h, n, n.count - 1))}"
+        }
+        XMakeFn => "make-fn {lambda(h, t, kid(h, n, 0))}"
         XInline => {
             mut parts: [str] = []
             for i in 0..n.count - 1 {
@@ -123,6 +129,16 @@ fn expr(h: Bodies, t: Types, id: int) -> str {
         _ => "?"
     }
     "({inner} : {dump(t, n.ty)})"
+}
+
+# A lambda as `fn(PARAMS) BODY`, as selfhost.rs's `lambda`.
+fn lambda(h: Bodies, t: Types, id: int) -> str {
+    n = h.nodes[id]
+    mut ps: [str] = []
+    for i in 0..n.count - 1 {
+        ps.push("{h.nodes[kid(h, n, i)].a}")
+    }
+    "fn({ps.join(" ")}) {expr(h, t, kid(h, n, n.count - 1))}"
 }
 
 # An arm as `[PAT{ if GUARD} -> BODY]`, as selfhost.rs's `arm`.

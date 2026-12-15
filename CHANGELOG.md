@@ -46,6 +46,11 @@
   method" with every help, and `for (i, x) in xs.enumerate()`. Two
   gaps of the port found on the way are fixed: a parenthesized float
   literal and comparing with `none`.
+- Self-hosting SH4c, third step: lambdas, for the array methods taking
+  a function (`map`, `filter`, `reduce`, `any`, `all`, `find`,
+  `sort_by`), with a lambda, `it` or a function's name; captured
+  variables a lambda can't change; a function's name as a value; and
+  every refusal.
 
 ### Documentation
 
