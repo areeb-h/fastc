@@ -4,10 +4,7 @@
 # and BENCH_MODE=dump prints the encoding, which must equal the Rust and Go
 # programs' byte for byte.
 import std.json.{encode, decode}
-
-extern "stdlib.h" {
-    fn getenv(name: cstr) -> cstr?
-}
+import std.process
 
 type Item(sku: str, qty: int, price_cents: int)
 
@@ -39,10 +36,8 @@ fn orders(n: int) -> [Order] {
 }
 
 fn env(name: str, default: str) -> str {
-    if let raw = getenv(name) {
-        return raw.to_str() catch default
-    }
-    default
+    value = process.env(name) catch none
+    value catch default
 }
 
 fn main() {

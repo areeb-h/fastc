@@ -168,7 +168,7 @@ the runtime's flags. User code can't, in v1.
 
 ## Implementation status
 
-As of 2026-12-15. extern blocks in the repository: 45 (the self-hosting drivers'
+As of 2026-12-15. extern blocks in the repository: 41 (the self-hosting drivers'
 `read`, ADR 0071, was replaced by std.fs; `tests/golden/err_mut_params.fc`'s
 `abs` checks that a C call is untouched by ADR 0073's `mut` arguments;
 `std/fs.fc` and `std/process.fc`, ADR 0074, are the 35th and 36th;
@@ -176,13 +176,16 @@ As of 2026-12-15. extern blocks in the repository: 45 (the self-hosting drivers'
 call's arguments are read left to right; `std/io.fc`'s `getchar`,
 the bounded standard input module, is the 38th; `bench/json/orders.fc`
 and `bench/json/select.fc` read their sizes with `getenv`, which no std
-module offers yet, the 39th and 40th; `tests/golden/string_kinds.fc`'s
+module offered then, the 39th and 40th; `tests/golden/string_kinds.fc`'s
 `strlen`, the 41st, checks that a string of each ADR 0080 kind reaches
 C as a NUL-terminated `cstr`; `bench/maps/maps.fc` reads its sizes with
 `getenv` like the JSON benchmarks, the 42nd; `std/postgres.fc`'s libpq
 shim, ADR 0084 PG1, linked with `-lpq` only when imported, the 43rd;
 `std/uuid.fc`'s random source and v7 clock, ADR 0100 U1, the 44th;
-`std/time.fc`'s two clocks and `sleep`, ADR 0106, the 45th).
+`std/time.fc`'s two clocks and `sleep`, ADR 0106, the 45th; then
+`std.process.env` (ADR 0074, amended) replaced the `getenv` blocks of the
+two JSON benchmarks, `bench/maps/maps.fc` and
+`examples/applications/todo_server.fc`, leaving 41).
 `gate.sh` counts them and fails when this number is stale.
 
 - **Implemented:** everything in sections 1 to 4: parsing and the name
