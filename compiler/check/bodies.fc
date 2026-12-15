@@ -14,8 +14,8 @@
 import syntax.lexer.{Diag}
 import syntax.parser.{Parser, Node, N}
 import syntax.diag.{near_match}
-import check.types.{Types, TK, kind, kid, kids, name, user_of, array_of, tuple_of, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
-import check.decls.{C, Collected, FnDef, Member, err, reported, resolve_type}
+import check.types.{Types, TK, kind, kid, kids, name, user_of, array_of, tuple_of, map_of, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
+import check.decls.{C, Collected, FnDef, Member, err, reported, resolve_type, map_key}
 
 # What an `HN` is. Expressions first (hir.rs's `HExprKind`), then the
 # pieces of an interpolation, statements (`HStmtKind`) and blocks.
@@ -69,6 +69,7 @@ export type HK = XInt
     | XCall
     | XInline
     | XMatch
+    | XMap
     | XArm
     | PtWild
     | PtBind
@@ -1437,6 +1438,12 @@ fn expr(b: mut B, t: mut Types, id: int, expected: int) -> int {
         Index => index(b, t, id)
         With => with_fields(b, t, id, expected)
         Match => match_expr(b, t, id, expected)
+        Map => map_literal(b, t, id, expected)
+        Slice => slice(b, t, id)
+        Range => {
+            report(b, n.start, n.end, "a range can only be used in a `for` loop for now", "write `for i in a..b {{ … }}`")
+            broken(b)
+        }
         Field => {
             base = expr(b, t, child(b, id, 0), -1)
             (bt, fname) = (ty_of(b, base), text(b, n.a, n.b))
@@ -1460,6 +1467,122 @@ fn expr(b: mut B, t: mut Types, id: int, expected: int) -> int {
         }
         _ => broken(b)
     }
+}
+
+# map.rs's `map_literal`: `{k: v, …}` and `{}`. An `XMap`'s kids are
+# each key, then its value.
+fn map_literal(b: mut B, t: mut Types, id: int, expected: int) -> int {
+    n = node(b, id)
+    has_want = expected >= 0 and kind(t, expected) == KMap
+    if n.count == 0 {
+        if has_want {
+            return mk(b, XMap, expected, 0, 0, 0, 0, [])
+        }
+        report(b, n.start, n.end, "can't tell the key and value types of `{{}}`", "annotate it, like `mut m: {{str: int}} = {{}}`")
+        return mk(b, XMap, t_error(), 0, 0, 0, 0, [])
+    }
+    (wk, wv) = if has_want then (kid(t, expected, 0), kid(t, expected, 1)) else (-1, -1)
+    e0 = child(b, id, 0)
+    (k0, v0) = (child(b, e0, 0), child(b, e0, 1))
+    (k0n, v0n) = (node(b, k0), node(b, v0))
+    first_key = expr(b, t, k0, wk)
+    first_value = expr(b, t, v0, wv)
+    (kt, vt) = if has_want then (wk, wv) else (ty_of(b, first_key), ty_of(b, first_value))
+    if not has_want {
+        mut c = b.c
+        map_key(c, t, kt, k0n.start, k0n.end)
+        b.c = c
+        if vt == t_unit() {
+            report(b, v0n.start, v0n.end, "this returns nothing, so it can't be a map value", "")
+        }
+    }
+    hk0 = fit(b, t, first_key, kt, k0n.start, k0n.end, "map key")
+    hv0 = fit(b, t, first_value, vt, v0n.start, v0n.end, "map value")
+    mut keys = [hk0]
+    mut out = [hk0, hv0]
+    for i in 1..n.count {
+        e = child(b, id, i)
+        (k, v) = (child(b, e, 0), child(b, e, 1))
+        (kn, vn) = (node(b, k), node(b, v))
+        hk1 = expr(b, t, k, kt)
+        hk = fit(b, t, hk1, kt, kn.start, kn.end, "all keys of a map have one type")
+        hv1 = expr(b, t, v, vt)
+        hv = fit(b, t, hv1, vt, vn.start, vn.end, "all values of a map have one type")
+        if keys.any(seen => same_constant(b, seen, hk)) {
+            report(b, kn.start, kn.end, "this key is already in the map", "a map holds each key once; remove one of them")
+        }
+        keys.push(hk)
+        out.push(hk)
+        out.push(hv)
+    }
+    ty = map_of(t, kt, vt)
+    mk(b, XMap, ty, 0, 0, 0, 0, out)
+}
+
+# Whether two checked keys are the same constant.
+fn same_constant(b: B, x: int, y: int) -> bool {
+    (xn, yn) = (b.nodes[x], b.nodes[y])
+    if xn.kind != yn.kind {
+        return false
+    }
+    match xn.kind {
+        XInt | XBool => xn.a == yn.a
+        XStr => b.strs[xn.a] == b.strs[yn.a]
+        XTuple => {
+            if xn.count != yn.count {
+                return false
+            }
+            for i in 0..xn.count {
+                if not same_constant(b, kid_of(b, xn, i), kid_of(b, yn, i)) {
+                    return false
+                }
+            }
+            true
+        }
+        _ => false
+    }
+}
+
+# expr.rs's `slice`: `s[a..b]`, `s[a..]`, `xs[..b]`, as builtins 4–7
+# (`Text(Slice)`, `Text(SliceFrom)`, `ArraySlice`, `ArraySliceFrom`).
+fn slice(b: mut B, t: mut Types, id: int) -> int {
+    n = node(b, id)
+    s = expr(b, t, child(b, id, 0), -1)
+    sty = ty_of(b, s)
+    array = kind(t, sty) == KArray
+    a = if node(b, child(b, id, 1)).kind == Missing then leaf(b, XInt, t_int(), 0) else slice_bound(b, t, child(b, id, 1), array)
+    has_end = node(b, child(b, id, 2)).kind != Missing
+    e = if has_end then slice_bound(b, t, child(b, id, 2), array) else -1
+    if sty == t_str() {
+        if has_end {
+            return mk(b, XBuiltin, t_str(), 4, 0, 0, 0, [s, a, e])
+        }
+        return mk(b, XBuiltin, t_str(), 5, 0, 0, 0, [s, a])
+    }
+    if array {
+        if has_end {
+            return mk(b, XBuiltin, sty, 6, 0, 0, 0, [s, a, e])
+        }
+        return mk(b, XBuiltin, sty, 7, 0, 0, 0, [s, a])
+    }
+    if not has_error(t, sty) {
+        report(b, n.start, n.end, "{name(t, sty)} can't be sliced", "only strings and arrays can be sliced")
+    }
+    broken(b)
+}
+
+fn slice_bound(b: mut B, t: mut Types, id: int, array: bool) -> int {
+    x = node(b, id)
+    if x.kind == Unary and x.value == 19 and node(b, child(b, id, 0)).kind == IntLit {
+        if array {
+            report(b, x.start, x.end, "a slice bound counts elements from the start, never negative", "like `xs[xs.count() - 3..]`")
+        } else {
+            report(b, x.start, x.end, "a slice bound is a byte offset, never negative", "offsets count from the start: `s[s.byte_count() - 3..]`")
+        }
+    }
+    v = expr(b, t, id, t_int())
+    expect_ty(b, t, ty_of(b, v), t_int(), x.start, x.end, "slice bounds are ints")
+    v
 }
 
 fn array(b: mut B, t: mut Types, id: int, expected: int) -> int {

@@ -32,7 +32,19 @@ fn arith_name(op: int) -> str = [
 
 fn cmp_name(op: int) -> str = ["Eq", "Ne", "Lt", "Le", "Gt", "Ge"][op]
 
-fn builtin_name(b: int) -> str = ["Print(Stdout)", "Print(Stderr)", "Panic", "Map(Pairs)"][b]
+fn builtin_name(b: int) -> str {
+    names = [
+        "Print(Stdout)",
+        "Print(Stderr)",
+        "Panic",
+        "Map(Pairs)",
+        "Text(Slice)",
+        "Text(SliceFrom)",
+        "ArraySlice",
+        "ArraySliceFrom"
+    ]
+    names[b]
+}
 
 fn list(h: Bodies, t: Types, n: HN) -> str {
     mut out: [str] = []
@@ -93,6 +105,13 @@ fn expr(h: Bodies, t: Types, id: int) -> str {
             "variant {n.a} {parts.join(" ")}"
         }
         XCall => "call {n.a} {list(h, t, n)}"
+        XMap => {
+            mut parts: [str] = []
+            for i in 0..n.count // 2 {
+                parts.push("{expr(h, t, kid(h, n, 2 * i))}={expr(h, t, kid(h, n, 2 * i + 1))}")
+            }
+            "map {parts.join(" ")}"
+        }
         XMatch => {
             mut arms: [str] = []
             for i in 1..n.count {

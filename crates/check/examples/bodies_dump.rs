@@ -304,11 +304,24 @@ impl Walk<'_> {
                 _ => return self.expr(base, why),
             },
             ExprKind::None => return,
-            ExprKind::Map(_) => "map",
+            ExprKind::Map(entries) => {
+                for (k, v) in entries {
+                    self.expr(k, why);
+                    self.expr(v, why);
+                }
+                return;
+            }
             ExprKind::Lambda { .. } => "lambda",
-            ExprKind::Range { .. } => "range",
+            // Refused without checking its bounds.
+            ExprKind::Range { .. } => return,
             ExprKind::Method { .. } => "method",
-            ExprKind::Slice { .. } => "slice",
+            ExprKind::Slice { base, start, end } => {
+                self.expr(base, why);
+                for x in [start, end].into_iter().flatten() {
+                    self.expr(x, why);
+                }
+                return;
+            }
             ExprKind::With { base, fields } => {
                 self.expr(base, why);
                 for (_, _, v) in fields {

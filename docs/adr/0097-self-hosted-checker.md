@@ -465,6 +465,43 @@ method call and a failing call).
 - Time, the 606 files in one process: Rust 101 ms, Fastc 53 ms,
   measuring different work as the third step explains.
 
+**Sixth step.** Map literals (map.rs's `map_literal`: `{k: v, …}`, `{}`
+taking the expected type, keys and values typed by the first entry or
+the expected type, every key type checked by decls.fc's `map_key`, a
+repeated constant key refused, including tuple keys), slices of strings
+and arrays (`s[a..b]`, `s[a..]`, `xs[..b]`, as `Text(Slice)`,
+`Text(SliceFrom)`, `ArraySlice` and `ArraySliceFrom`; negative
+literal bounds, bounds that aren't ints and values that can't be sliced
+refused) and a range used as a value, refused without checking its
+bounds. The skip rule walks map literals and slices; a range used as a
+value walks nothing, as Rust checks nothing in it. That finishes SH4b's
+constructs: what functions still skip (method calls, calls of the
+program's functions, failure, generics, lambdas, regions, and `panic`
+messages with holes, `assert` reports included, whose holes take the
+`Log` checks of log calls) belongs to SH4c, SH4d and SH4f.
+
+- The corpus gained `maps.fc`.
+
+**Evidence (2026-12-15, the same container; informal):**
+
+- Parity: 608 files (282 skipped), 363 functions checked and 581
+  skipped, 511 diagnostics, identical on the first run (from 351
+  functions checked).
+- Eighteen changes, each made alone, all failed the comparison in the
+  end: `{}` ignoring its expected type; key types unchecked; a value
+  giving nothing allowed; repeated keys allowed; string keys compared by
+  their table entry; tuple keys never equal; key and value types
+  swapped; `s[a..]` given the two-bound builtin; an array slice typed
+  `str`; negative bounds allowed; the two negative-bound helps swapped;
+  bounds not checked as ints (first written so that it didn't compile,
+  then rewritten); slicing an error reported; the range refusal's span;
+  and, in the skip rule, map entries and slice bounds not walked. Two
+  survived until the corpus gained a case each: a first key that
+  doesn't fit an expected key type, and a later value that needs the
+  value type (`[]`). All were reverted.
+- Time, the 608 files in one process: Rust 101 ms, Fastc 61 ms,
+  measuring different work as the third step explains.
+
 ## Consequences
 
 - One more gate stage per sub-slice. Their corpora grow from the Rust

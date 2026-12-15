@@ -15,6 +15,11 @@
   b) = …`, `for (k, v) in …` over arrays and maps) and ADR 0102's
   tuple assignment to existing variables and places, with every
   refusal, as the Rust checker gives them.
+- Self-hosting SH4b, sixth step: map literals, slices of strings and
+  arrays, and the refusal of a range used as a value. That ports
+  SH4b's constructs; a `panic` message with holes (and so an `assert`
+  report) still skips, as its holes take the `Log` checks of SH4f's
+  logs.
 
 ### Documentation
 
