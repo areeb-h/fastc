@@ -29,6 +29,18 @@
 
 ### Added
 
+- `table` records (ADR 0083 DB6, capability `sql_table_records`,
+  experimental): `type Book(…) table books` binds a record to a table
+  its migrations make, checked when compiling (every field a column, a
+  single key column that can't be `NULL`). `db.get[Book](id)` gives a
+  `Book?`, `db.require[Book](id)` a `Book` or `NoRow`,
+  `db.insert[Book](title:, author:, …)` the new key,
+  `db.update[Book](id, title: …)` and `db.delete[Book](id)` whether a
+  row had the key. Each is a statement the compiler writes, shown by
+  `fastc explain sql`; an update sets only the fields it names, so two
+  updates of different fields both survive. Refused when compiling: an
+  update naming no field, the key or a generated column, an insert
+  leaving out a column it must give, and a value of the wrong type.
 - Transaction blocks (ADR 0083 DB5, capability `sql_transactions`,
   experimental): `transaction db as tx { … }` runs its body in a
   transaction through the handle `tx` and commits at its end; `fail`, a

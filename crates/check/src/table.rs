@@ -117,7 +117,16 @@ impl Checker<'_> {
                 ok = false;
                 continue;
             };
-            if let Some(why) = levels::bound_incompatible(&column.declared.0, description.enforced, &d) {
+            // Reading: a column whose type the engine enforces must decode
+            // into the field; writing: the field's values must go in.
+            let read = description.enforced.then(|| levels::strict_class(&column.declared.0)).flatten().and_then(|class| {
+                let facts = levels::ColumnFacts { name: name.clone(), class: Ok(class), not_null: Ok(()) };
+                match levels::fits(&facts, &d).0 {
+                    fastc_data::ir::Level::Incompatible { reason } => Some(reason),
+                    _ => None,
+                }
+            });
+            if let Some(why) = read.or_else(|| levels::bound_incompatible(&column.declared.0, description.enforced, &d)) {
                 self.err(p.span, format!("field `{name}` of {} meets column `{table}.{name}`, but {why}", t.name),
                     "give the field the column's type (sql.incompatible)");
                 ok = false;
@@ -190,7 +199,21 @@ impl Checker<'_> {
             _ => KeyOperation::Delete,
         };
         let Some(parts) = self.key_statement(op, &table, &row, args, named, span) else {
-            skip(self, cx);
+            // Each value is still checked, as the field or key it would be.
+            for a in args {
+                let want = table.key_ty.clone();
+                self.arg_for(cx, a, &want, || format!("the key `{}` of table `{}`", table.key, table.table));
+            }
+            for a in named {
+                match table.fields.iter().find(|(f, _)| f == a.label).map(|(_, t)| t.clone()) {
+                    Some(want) => {
+                        self.arg_for(cx, a.value, &want, || format!("field `{}` of {}", a.label, row.name()));
+                    }
+                    None => {
+                        self.expr(cx, a.value, None);
+                    }
+                }
+            }
             return Some(err);
         };
         let site = (self.current_module, span.start);
@@ -357,4 +380,11 @@ impl Checker<'_> {
         }
         ok.then_some(out)
     }
+}
+
+/// The `table` records, by type, for `fastc symbols`.
+pub(crate) fn table_facts(tables: &HashMap<usize, TableRecord>) -> Vec<HTable> {
+    let mut out: Vec<HTable> = tables.iter().map(|(&ty, t)| HTable { ty, database: t.database.clone(), table: t.table.clone(), key: t.key.clone() }).collect();
+    out.sort_by_key(|t| t.ty);
+    out
 }

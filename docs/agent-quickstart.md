@@ -25,6 +25,7 @@ Fastc is newer than your training data: discover before writing, and read before
 | Worker processes | keep `workers: 0` (one per core) unless measured on the target machine with the load generator on other cores: a generator on the same cores competes with the workers, and `ab` is one thread, so its own one-core limit looks like the server's | change the count after one run of `ab` on a laptop |
 | Query SQLite | `book: Book = one(db, sql { SELECT id, title FROM books WHERE id = $id })?`; `maybe`, `all` and `run` the same way; recipe `library_api` | build SQL text with `{…}` holes, or read `[[Value]]` rows by index |
 | A database schema | `[database.main] migrations = "migrations/main"` in fastc.toml, `0001_name.sql` files, `db.migrate()?` at start-up and `fastc explain sql app.fc` to see what the checker proved | `CREATE TABLE IF NOT EXISTS` in code, or columns guessed by index |
+| Read, add, change or remove one row by its key | `type Book(…) table books`, then `db.get[Book](id)?`, `db.insert[Book](title:, author:)?`, `db.update[Book](id, title:)?`, `db.delete[Book](id)?`; needs the database's migrations | a `SELECT *` block per row, or an update writing every field back |
 | Several writes that must all happen or none | `transaction db as tx { … }`, every statement through `tx`, errors passed on with `?` or `fail`; recipe `transfer` | `exec(db, "BEGIN")`, `return` from inside the block, or `catch` on a statement inside it |
 | One SQL condition in several queries | `predicate matching(s: Search, pattern: str) { … }` and `sql { … WHERE @{matching(s, pattern)} }` | copy the condition into each block, or build SQL text |
 | A secret | `Secret[str]`, `.reveal()` only where it's used, `std.crypto.same` to compare; load it with `std.fs.read_text` | log, print or `==` it |
@@ -634,6 +635,11 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
   connection fails with `InTransaction` when run.
 - `tx.run(…) catch …` inside a block: the failed statement aborted the transaction; let it pass on, or put it
   in a nested `transaction tx as inner { … } catch e => …`, a savepoint.
+- `db.update[Book](id)` with no field: "`update[Book]` sets no field"; name what changes,
+  `db.update[Book](id, title: t)`. Naming the key or a generated column is refused too.
+- `db.insert[Book](title: t)` leaving out a nullable column: "`insert[Book]` doesn't give `note`"; write
+  `note: none`. Only columns with a `DEFAULT`, generated ones and the rowid key may be left out.
+- `type Book(…) table books` in a project without migrations: refused; a `table` record needs the schema.
 - Changing `workers:` after a benchmark run on the same machine as the server: 0, one process per core,
   is the default; measure on the target with the load generator elsewhere before changing it.
 
@@ -710,7 +716,13 @@ compiling: `return`/`break`/`continue` leaving it, `?` on an optional in it, usi
 (stored outside, captured by a function value, returned as the value), `catch` on a statement's error inside it.
 When running: another handle on the connection fails with `InTransaction`, `exec(tx, "COMMIT")` too, and after a
 failure a helper caught, the commit fails with `TransactionAborted(first:)`. `retryable(e)` is true for `Busy`;
-Fastc never retries by itself. std.net: `listen(addr, port) -> Listener`, `port(l)`,
+Fastc never retries by itself. Table records (ADR 0083 DB6, experimental): `type Book(id: int, title: str)
+table books` binds a record to a table of its module's database, checked against the migrations' schema
+(every field a column, the key one column that can't be NULL, a field per key). `db.get[Book](id)?` gives
+`Book?`, `db.require[Book](id)?` a `Book` (`NoRow` when absent), `db.insert[Book](title:, …)?` the key (leave
+out only DEFAULT, generated and rowid-key columns; a nullable one is named, `note: none`),
+`db.update[Book](id, title: t)?` and `db.delete[Book](id)?` whether a row had the key; an update sets only the
+fields named. They work through `tx` in a transaction block and `explain sql` shows each statement. std.net: `listen(addr, port) -> Listener`, `port(l)`,
 `accept(l) -> Conn?` (none: nothing waiting), `connect(addr, port) -> Conn`, `read(c, max) -> [byte]?`
 (none: nothing yet; empty: peer closed), `write(c, bytes) -> int` (may be partial), `poller()`,
 `watch_listener(p, l, token)`, `watch(p, c, token, write)`, `wait(p, timeout_ms) -> [Event]`; numeric

@@ -4,9 +4,9 @@
   three reviews (*Revisions 1 to 3* at the end). DB0 is done
   (`docs/native-data/db0.md`). DB1 and DB2 are implemented, experimental, as the
   capability `sql_blocks`, DB3 as `sql_schemas`, DB4 as
-  `sql_predicates` and DB5 as `sql_transactions` (*Implementation
-  status* below, which records where DB3 to DB5 depart from this text);
-  DB6 and DB7 are not.
+  `sql_predicates`, DB5 as `sql_transactions` and DB6 as
+  `sql_table_records` (*Implementation status* below, which records
+  where DB3 to DB6 depart from this text); DB7 is not.
 - **Date:** 2026-12-14
 - **Companions (all proposed 2026-12-14):**
   - [0084](0084-postgresql.md): PostgreSQL protocol and driver;
@@ -1129,6 +1129,68 @@ through an alias and through `COMMIT`, `ReadOnly` through a `read`
 block, a failed statement in a nested block undone alone) and `err_sql_transactions` (10 refusals); the recipe `transfer`
 (an idempotency key with `claim`, two tests); the VS Code grammar test
 `transaction.test.js`; and the self-host parser cases.
+
+**DB6 (2026-12-15, unreleased).** `type Book(…) table books` follows a
+record's fields like `sealed`; `table` is a word only there, followed by
+a name, in the Rust parser and its Fastc port. The checker reads the
+table from the schema database (an engine-neutral `TableDescription`:
+each column's declared type, `NOT NULL`, place in the key, `DEFAULT`,
+generated, and whether the engine assigns it) and refuses: a sum type
+or generic record; no schema; no such table (a view included); no
+primary key; a key of several columns; a key that may be `NULL`; a
+field that isn't a column; a field whose column's enforced type it
+can't be read as or written from; and a record without the key as a
+field. Each key operation is a `sql` block the compiler writes and
+runs through the existing paths, so binding, description, decoding and
+`explain sql` are a block's:
+
+| Call | Statement | Run as | Gives |
+| --- | --- | --- | --- |
+| `db.get[Book](id)` | `SELECT` the fields `WHERE` key `= $id` | `maybe` | `Book?` |
+| `db.require[Book](id)` | the same | `one` | `Book`, `NoRow` when absent |
+| `db.insert[Book](title:, …)` | `INSERT … RETURNING` the key | `one` | the key |
+| `db.update[Book](id, title:)` | `UPDATE … SET` the fields named `WHERE` key | changed rows | whether a row had the key |
+| `db.delete[Book](id)` | `DELETE … WHERE` key | changed rows | whether a row had the key |
+
+Refused when compiling, with codes in the help: an update naming no
+field (`sql.empty_update`), the key (`sql.key_column`) or a generated
+column (`sql.generated_column`, in `insert` too); a field named twice or
+not in the record; an `insert` leaving out a column it must give
+(`sql.missing_column`); arguments in the wrong form; a value of the
+wrong type for its field or key; a type argument that isn't a `table`
+record (`sql.table`); and, through the block's own check, an `insert`,
+`update` or `delete` written inside a `read` transaction block. `explain
+sql` names each (`run as insert`), and `fastc symbols --json` gives a
+`table` record's `table: {database, name, key}`.
+
+Where DB6 departs from or adds to section 10, and why:
+
+- **A `table` record needs its database's schema.** Without migrations
+  the compiler can't know the key, the generated columns or the
+  defaults, so it refuses the record rather than guess.
+- **A nullable column without a `DEFAULT` is named in `insert`**, as
+  `note: none`: leaving it out would write `NULL` without the program
+  saying so. Columns with a `DEFAULT`, generated columns and SQLite's
+  `INTEGER PRIMARY KEY` may be left out.
+- **`insert` uses `RETURNING`,** so a program using it needs SQLite
+  3.35, which `explain sql` and the database's minimum show; a key the
+  engine assigns comes back the same way as one the program gives, and
+  PostgreSQL has the same clause.
+- **`update` evaluates its key first,** as written, although the key is
+  bound after the fields in the statement.
+- **Names are always quoted** in the statements the compiler writes, so
+  a column called `order` or `group` works.
+- Not in DB6: composite keys (refused, as section 10 planned), the
+  predicates over a record's columns mentioned in DB4's notes, and an
+  embedded recipe: recipes are single files, without the migrations a
+  `table` record needs, so DB6's examples are its tests.
+
+Tests: `crates/cli/tests/table_records.rs` (the five operations; two
+connections updating different fields of one row both keeping their
+change, DB6's acceptance; the key evaluated first; operations in
+transaction blocks; `explain sql`; 8 refused declarations, 15 refused
+calls and the record without a schema); the VS Code grammar test
+`tables.test.js`; and the self-host parser cases `tables.frag`.
 
 ## Open questions
 
