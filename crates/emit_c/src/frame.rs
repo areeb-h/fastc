@@ -46,10 +46,15 @@ impl Gen<'_> {
         self.resumes
     }
 
-    /// Unwinds after cancellation: what a `return` here would release.
+    /// Unwinds after cancellation: what a `return` here would release,
+    /// and the std.json scratch arrays the function left open (its own
+    /// source closes them only on the paths it returns by).
     fn unwind(&mut self) {
         self.release_all_frames();
         self.release_scopes_from(0);
+        if self.scratch_unwind {
+            self.line("fc_scratch_unwind(fc_scratch0);");
+        }
         self.line("FC_UNWIND();");
     }
 
@@ -136,8 +141,14 @@ impl Gen<'_> {
         let saved = std::mem::take(&mut self.out);
         self.frame_mode = true;
         self.resumes = 0;
+        let mut scratch = false;
+        fastc_check::visit::by_ref::walk_block(&f.body, &mut |n| {
+            scratch |= matches!(n, fastc_check::visit::by_ref::Node::Expr(HExpr { kind: HExprKind::Builtin(Builtin::ScratchMark, _), .. }));
+        });
+        self.scratch_unwind = scratch;
         self.function(f);
         self.frame_mode = false;
+        self.scratch_unwind = false;
         let text = std::mem::replace(&mut self.out, saved);
         let head = format!("{} {{\n", self.signature(f));
         let at = text.find(&head).expect("the function starts with its signature");

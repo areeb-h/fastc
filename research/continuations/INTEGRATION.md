@@ -1,5 +1,10 @@
 # Runnable source integration checkpoint
 
+> Historical research record (M10.41–M10.45). The production lowering is
+> ADR 0107's slice C1 (2026-12-15): `crates/emit_c/src/frame.rs`,
+> `crates/emit_c/src/frame_c.rs` and `runtime/include/fastc/task.h`, used by
+> every build. This research emitter and scheduler are kept as they were.
+
 M10.42; experimental opt-in runner. No stable CLI change.
 
 From the repository root:

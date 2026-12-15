@@ -63,6 +63,9 @@ pub struct Op {
     pub operand: String,
     /// The emitter marked this as the loop snapshot.
     pub snapshot: bool,
+    /// Runs only when the task is cancelled while suspended here: a
+    /// resumable function unwinding (ADR 0107, C1).
+    pub cancel: bool,
 }
 
 /// Runtime functions that return a new managed value. Kept complete by
@@ -175,7 +178,7 @@ fn calls(text: &str, function: usize, line: usize, out: &mut Vec<Op>) {
         };
         out.push(Op {
             function, line, kind, call: name.to_string(), target,
-            operand: operand.to_string(), snapshot: snapshot && kind == OpKind::Retain,
+            operand: operand.to_string(), snapshot: snapshot && kind == OpKind::Retain, cancel: false,
         });
     }
 }
@@ -187,7 +190,7 @@ fn borrow(text: &str, function: usize, line: usize, out: &mut Vec<Op>) {
     out.push(Op {
         function, line, kind: OpKind::Borrow, call: String::new(),
         target: Some(ident_before(left, left.len()).to_string()),
-        operand: right.trim_end_matches(';').trim().to_string(), snapshot: false,
+        operand: right.trim_end_matches(';').trim().to_string(), snapshot: false, cancel: false,
     });
 }
 
@@ -198,7 +201,7 @@ fn fused(text: &str, function: usize, line: usize, out: &mut Vec<Op>) {
     out.push(Op {
         function, line, kind: OpKind::Fused, call: String::new(),
         target: Some(ident_before(left, left.len()).to_string()),
-        operand: right.trim_end_matches(';').trim().to_string(), snapshot: false,
+        operand: right.trim_end_matches(';').trim().to_string(), snapshot: false, cancel: false,
     });
 }
 
@@ -210,7 +213,7 @@ fn stage(text: &str, function: usize, line: usize, out: &mut Vec<Op>) {
     let Some((target, fact)) = rest.strip_suffix(" */").and_then(|r| r.split_once(" of ")) else { return };
     out.push(Op {
         function, line, kind: OpKind::Stage, call: String::new(),
-        target: Some(target.to_string()), operand: fact.to_string(), snapshot: false,
+        target: Some(target.to_string()), operand: fact.to_string(), snapshot: false, cancel: false,
     });
 }
 
@@ -222,7 +225,7 @@ fn reuse(text: &str, function: usize, line: usize, out: &mut Vec<Op>) {
     out.push(Op {
         function, line, kind: OpKind::Reuse, call: fallback,
         target: Some(ident_before(left, left.len()).to_string()),
-        operand: right.trim_end_matches(';').trim().to_string(), snapshot: false,
+        operand: right.trim_end_matches(';').trim().to_string(), snapshot: false, cancel: false,
     });
 }
 
@@ -233,6 +236,7 @@ pub fn scan(prog: &HProgram, c: &str) -> Vec<Op> {
     let mut out = Vec::new();
     let mut current: Option<usize> = None;
     let mut line = 0;
+    let mut cancel = false;
     for text in c.lines() {
         if let Some(rest) = text.strip_prefix("#line ") {
             line = rest.split(' ').next().and_then(|n| n.parse().ok()).unwrap_or(line);
@@ -245,15 +249,28 @@ pub fn scan(prog: &HProgram, c: &str) -> Vec<Op> {
                 if let Some(open) = text.find('(') {
                     current = names.get(ident_before(text, open)).copied();
                 }
+            } else if let Some(name) = text.strip_prefix("static int ").and_then(|t| t.split_once("__step(void *fc_p) {")).map(|(n, _)| n) {
+                // A resumable function's body is its step (ADR 0107, C1).
+                current = names.get(name).copied();
             }
             continue;
         }
         if let Some(f) = current {
+            // A resume point's unwinding, from its test to `FC_UNWIND`.
+            let trimmed = text.trim();
+            if trimmed == "if (fc_rc != FC_DONE) {" || trimmed == "if (fc_task_cancelled()) {" {
+                cancel = true;
+            }
+            let before = out.len();
             borrow(text, f, line, &mut out);
             fused(text, f, line, &mut out);
             stage(text, f, line, &mut out);
             reuse(text, f, line, &mut out);
             calls(text, f, line, &mut out);
+            for op in &mut out[before..] { op.cancel = cancel; }
+            if trimmed == "FC_UNWIND();" {
+                cancel = false;
+            }
         }
     }
     out
@@ -264,6 +281,8 @@ pub fn scan(prog: &HProgram, c: &str) -> Vec<Op> {
 pub fn binding_of(f: &HFn, c: &str) -> Option<LocalId> {
     let c = c.trim_start_matches(['&', '(', '*', ' ']);
     let c = c.strip_prefix("FC_LIVE(").unwrap_or(c);
+    // A resumable function's locals live in its frame (ADR 0107, C1).
+    let c = c.strip_prefix("fc_fr->").unwrap_or(c);
     let end = c.bytes().position(|b| !ident_char(b)).unwrap_or(c.len());
     let (name, id) = c[..end].rsplit_once('_')?;
     let id: LocalId = id.parse().ok()?;

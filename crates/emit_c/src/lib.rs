@@ -29,6 +29,11 @@ mod facts;
 mod frame;
 mod frame_c;
 pub use frame::ForceResumable;
+
+/// The C name of function `f` (ADR 0107: its frame is `NAME__frame`).
+pub fn c_function_name(f: &HFn) -> String {
+    fn_name(f)
+}
 mod fuse;
 mod interval;
 mod map;
@@ -462,6 +467,9 @@ struct Gen<'a> {
     frame_mode: bool,
     /// Resume points so far in the function being emitted.
     resumes: u32,
+    /// The resumable function being emitted uses std.json's scratch
+    /// stack: unwinding closes what it opened.
+    scratch_unwind: bool,
     force: ForceResumable,
 }
 
@@ -522,6 +530,7 @@ impl<'a> Gen<'a> {
             resumable: vec![false; prog.fns.len()],
             frame_mode: false,
             resumes: 0,
+            scratch_unwind: false,
             force: options.force_resumable,
         }
     }

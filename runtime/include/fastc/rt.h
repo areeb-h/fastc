@@ -594,6 +594,8 @@ FcArr  *fc_block_to_array(const FcType *et, FcBlock b);
 usize  fc_scratch_mark(void);                                  /* opens an array */
 void   fc_scratch_push(const FcType *et, const void *elem);     /* moves the element in */
 FcArr *fc_scratch_take(const FcType *et, usize mark);          /* closes it: exact size */
+usize  fc_scratch_depth(void);                                 /* the arrays open */
+void   fc_scratch_unwind(usize depth);                         /* closes and releases those above depth */
 _Noreturn void fc_block_bounds_panic(FcBlock b, i64 index, const char *f, int l);
 static inline usize fc_block_idx(FcBlock b, i64 index, bool from_end, const char *f, int l) {
     i64 i = from_end ? (i64)b.len + index : index;

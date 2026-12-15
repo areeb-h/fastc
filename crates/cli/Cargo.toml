@@ -9,6 +9,11 @@ repository.workspace = true
 name = "fastc"
 path = "src/main.rs"
 
+# ADR 0107 C1's forced lowering is a research control.
+[[test]]
+name = "resumable"
+required-features = ["research-controls"]
+
 [features]
 default = ["research-controls"]
 research-controls = ["fastc_check/research-controls"]

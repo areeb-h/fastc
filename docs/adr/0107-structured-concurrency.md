@@ -3,8 +3,8 @@
 - **Status:** Accepted 2026-12-15 by the owner, after two design reviews
   the same day (*Revision 1* and *Revision 2* at the end). The owner kept
   the syntax of section 3 (`parallel`, `limit`, `timeout`, `deadline`).
-  Nothing is implemented beyond the research continuation emitter it builds
-  on; slice C1 is next. No concurrency capability is promoted until its
+  Slice C1 is implemented (2026-12-15; *C1 implementation record* at the
+  end); C2 is next. No concurrency capability is promoted until its
   slice's acceptance gate (sections 11 and *Slices*) passes.
 - **Date:** 2026-12-15
 - **Builds on:**

@@ -71,6 +71,33 @@ pub fn lowering(program: &HProgram, force: bool) -> Vec<Option<Reason>> {
     reasons
 }
 
+/// Execution-effect seeds for checking `sync fn` contracts: every function
+/// that calls the sleep shim may suspend, so a `sync fn` reaching one is
+/// refused (the contract and the lowering agree on what suspends).
+pub fn seeds(program: &HProgram) -> Vec<crate::effects::ExecutionEffects> {
+    let reasons = lowering(program, false);
+    reasons.iter().map(|r| crate::effects::ExecutionEffects {
+        may_suspend: *r == Some(Reason::Sleeps),
+        may_block: false,
+    }).collect()
+}
+
+/// The help for a `sync fn` that may suspend: the calls that reach a
+/// suspension point, when they are direct calls.
+pub fn contract_help(program: &HProgram, f: usize) -> String {
+    let reasons = lowering(program, false);
+    let names: Vec<String> = chain(&reasons, f).iter().map(|&i| {
+        let name = program.fns[i].name.as_str();
+        // Without the module prefix (`fcmod_<hex>_`) module checking adds.
+        format!("`{}`", name.strip_prefix("fcmod_").and_then(|r| r.split_once('_')).map_or(name, |(_, n)| n))
+    }).collect();
+    if names.len() > 1 {
+        format!("{}, which suspends; remove `sync`, or don't sleep here", names.join(" calls "))
+    } else {
+        "it may reach a suspension point; remove `sync`".to_string()
+    }
+}
+
 /// The chain of calls that makes function `f` Resumable, from `f` to the
 /// function that sleeps; empty for a Direct or forced function.
 pub fn chain(reasons: &[Option<Reason>], f: usize) -> Vec<usize> {
@@ -118,6 +145,15 @@ mod tests {
         let p = checked("fn twice(x: int) -> int = x * 2\nfn main() { print(twice(2)) }\n");
         assert!(lowering(&p, false).iter().all(Option::is_none));
         assert!(lowering(&p, true).iter().all(|r| *r == Some(Reason::Forced)));
+    }
+
+    #[test]
+    fn sync_contracts_see_the_sleep() {
+        let p = checked(&format!("{SLEEPS}fn my_middle() {{ nap() }}\nfn main() {{ my_middle() }}\n"));
+        let at = |name: &str| p.fns.iter().position(|f| f.name == name).unwrap();
+        let seeds = seeds(&p);
+        assert!(seeds[at("nap")].may_suspend && !seeds[at("my_middle")].may_suspend);
+        assert_eq!(contract_help(&p, at("my_middle")), "`my_middle` calls `nap`, which suspends; remove `sync`, or don't sleep here");
     }
 
     #[test]

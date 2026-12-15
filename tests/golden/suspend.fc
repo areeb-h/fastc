@@ -1,0 +1,78 @@
+# Functions that sleep are lowered with stackless frames (ADR 0107, slice
+# C1): values stay alive across every sleep, in loops, early returns, `?`,
+# `match`, recursion and calls nested in expressions, and the program prints
+# exactly what it would if sleep blocked.
+import std.time.{sleep, milliseconds}
+
+type TooBig(n: int)
+type Shape = Dot | Line(len: int) | Named(name: str)
+
+fn nap() { sleep(milliseconds(1)) }
+
+fn doubled(n: int) -> int {
+    nap()
+    n * 2
+}
+
+fn label(n: int) -> str {
+    text = "item {n}"
+    nap()
+    "{text}!"
+}
+
+fn checked(n: int) -> int fails TooBig {
+    nap()
+    if n > 5 {
+        fail TooBig(n: n)
+    }
+    n + 1
+}
+
+fn sum_checked(xs: [int]) -> int fails TooBig {
+    mut total = 0
+    for x in xs {
+        total += checked(x)?
+    }
+    total
+}
+
+fn first_over(xs: [int], limit: int) -> int {
+    for x in xs {
+        if doubled(x) > limit {
+            return x
+        }
+    }
+    -1
+}
+
+fn describe(s: Shape) -> str = match s {
+    Dot => "dot"
+    Line(len) => "line of {doubled(len)}"
+    Named(name) => "{name} {label(1)}"
+}
+
+fn countdown(n: int) -> int {
+    if n == 0 {
+        return 0
+    }
+    nap()
+    n + countdown(n - 1)
+}
+
+fn main() {
+    names = ["a", "b", "c"]
+    print(doubled(2) + doubled(3) * doubled(1))
+    print(label(1), label(doubled(2)))
+    print(sum_checked([1, 2, 3]) catch _ => -1)
+    print(sum_checked([1, 9, 3]) catch e => -e.n)
+    print(first_over([1, 2, 3, 4], 5))
+    mut i = 0
+    while i < 3 {
+        nap()
+        print("{names[i]}:{i}")
+        i += 1
+    }
+    print(describe(Dot), describe(Line(len: 4)), describe(Named(name: "x")))
+    print(countdown(4))
+    print(names.count())
+}

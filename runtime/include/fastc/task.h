@@ -47,11 +47,20 @@ static struct {
     size_t live;
     void *free_frames[FC_FRAME_CLASSES];
 #ifdef FC_DEBUG
-    /* FASTC_CANCEL_AT=N (debug builds only) cancels the root task at its
-     * Nth suspension, so tests can check cleanup at every suspension
-     * point. */
-    uint64_t waits, cancel_at;
+    /* Debug builds only, so tests can check cleanup at every suspension
+     * point: FASTC_CANCEL_AT=N cancels the root task at its Nth
+     * suspension, FASTC_CANCEL_SITE=N at the Nth suspension whose chain of
+     * resume points (one per frame, from the one that waits to the root)
+     * includes one no earlier suspension did. Cancelling at N = 1, 2, ...
+     * until the program ends uncancelled unwinds every resume point it
+     * reaches at least once. */
+    uint64_t waits, cancel_at, cancel_site;
     bool cancel_read;
+    /* The resume points of the frames that suspended since the last
+     * wait, innermost first, and every one seen so far. */
+    struct FcSite { const char *fn; uint32_t pc; } chain[64], seen[4096];
+    size_t nchain, nseen;
+    uint64_t sites;
 #endif
 } fc_task_state;
 
@@ -117,13 +126,38 @@ static void fc_task_wait(void) {
         }
     }
 #ifdef FC_DEBUG
+    size_t nchain = fc_task_state.nchain;
+    fc_task_state.nchain = 0;
     if (fc_task_state.depth == 1) {
         if (!fc_task_state.cancel_read) {
             fc_task_state.cancel_read = true;
             const char *at = getenv("FASTC_CANCEL_AT");
             fc_task_state.cancel_at = at ? strtoull(at, NULL, 10) : 0;
+            const char *site = getenv("FASTC_CANCEL_SITE");
+            fc_task_state.cancel_site = site ? strtoull(site, NULL, 10) : 0;
         }
-        if (fc_task_state.cancel_at && ++fc_task_state.waits == fc_task_state.cancel_at) fc_task_state.cancelled = true;
+        ++fc_task_state.waits;
+        bool cancel = fc_task_state.cancel_at && fc_task_state.waits == fc_task_state.cancel_at;
+        if (fc_task_state.cancel_site) {
+            bool fresh = false;
+            for (size_t c = 0; c < nchain; c++) {
+                size_t i = 0;
+                while (i < fc_task_state.nseen && !(fc_task_state.seen[i].fn == fc_task_state.chain[c].fn
+                       && fc_task_state.seen[i].pc == fc_task_state.chain[c].pc)) i++;
+                if (i == fc_task_state.nseen && i < sizeof fc_task_state.seen / sizeof fc_task_state.seen[0]) {
+                    fc_task_state.seen[fc_task_state.nseen++] = fc_task_state.chain[c];
+                    fresh = true;
+                }
+            }
+            if (fresh && ++fc_task_state.sites == fc_task_state.cancel_site) cancel = true;
+        }
+        if (cancel) {
+            fc_out_flush();
+            fprintf(stderr, "fastc: cancelled the root task at suspension %llu (%s, resume point %u)\n",
+                (unsigned long long)fc_task_state.waits, nchain ? fc_task_state.chain[0].fn : "?",
+                nchain ? (unsigned)fc_task_state.chain[0].pc : 0u);
+            fc_task_state.cancelled = true;
+        }
     }
 #endif
 }
@@ -147,7 +181,14 @@ static __attribute__((unused)) int fc_task_run(int (*step)(void *), void *frame)
 }
 
 /* A step suspends at resume point `k`; it continues there when stepped. */
+#ifdef FC_DEBUG
+#define FC_SUSPEND(k) do { \
+    fc_fr->pc = (k); \
+    if (fc_task_state.nchain < 64) fc_task_state.chain[fc_task_state.nchain++] = (struct FcSite){ __func__, (k) }; \
+    return FC_WAIT; } while (0)
+#else
 #define FC_SUSPEND(k) do { fc_fr->pc = (k); return FC_WAIT; } while (0)
+#endif
 /* A step has released everything after cancellation. */
 #define FC_UNWIND() return FC_UNWOUND
 
