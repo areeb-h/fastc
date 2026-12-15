@@ -29,6 +29,26 @@ const PKG_ROOT: &str = "<pkg>";
 /// A package's root module, imported by the package's name alone.
 pub const ROOT_MODULE: &str = "lib.fc";
 
+/// The file that makes a folder a project (ADR 0051).
+pub const MANIFEST: &str = "fastc.toml";
+
+/// The project a file in `dir` belongs to: the nearest folder at or above
+/// `dir` that holds `fastc.toml`, canonical. With `ceiling`, the search
+/// stops there. A file checked alone resolves its imports from this
+/// folder, as the project's build does.
+pub fn project_root(dir: &Path, ceiling: Option<&Path>) -> Option<PathBuf> {
+    let dir = std::fs::canonicalize(dir).ok()?;
+    for folder in dir.ancestors() {
+        if folder.join(MANIFEST).is_file() {
+            return Some(folder.to_path_buf());
+        }
+        if ceiling.is_some_and(|c| folder == c) {
+            break;
+        }
+    }
+    None
+}
+
 impl Packages {
     pub(crate) fn get(&self, name: &str) -> Option<&Package> {
         self.list.iter().find(|p| p.name == name)

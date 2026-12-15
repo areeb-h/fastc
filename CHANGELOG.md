@@ -9,6 +9,15 @@
 
 ### Fixed
 
+- A file in a project's subfolder checked alone (`fastc check
+  shop/cart.fc`, `fastc check-buffer` as VS Code runs it from the file's
+  folder, and the language server) resolves its imports from the
+  project's root, the nearest folder at or above it with `fastc.toml`,
+  as the project's build does, instead of from its own folder with false
+  "no module" errors. The project's packages, databases and `[log]`
+  settings come from that folder too. The "no module" help says where
+  module paths start.
+
 - `SqlError`'s old `Other(code: …)`, in a `match` or a call, says
   "`Other` was renamed: std.sql's SqlError has `Engine(code: str,
   message: str)`" with the new form as help, instead of "`Other` is not

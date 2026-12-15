@@ -117,14 +117,24 @@ fn automatic_graph(path: &str, source: &str, parsed: ParsedEntry) -> Option<Resu
             path: entry.to_path_buf(), source: source.to_owned(), diagnostics,
         }));
     }
-    let root = entry.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let name = entry.file_name()?;
-    let packages = match super::package_cli::project_packages(root) {
+    let folder = entry.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let name = Path::new(entry.file_name()?);
+    // A file in a project's folder, checked alone, resolves its imports
+    // from the project's root as the project's build does.
+    let (root, name) = match fastc_syntax::packages::project_root(folder, None) {
+        Some(project) => {
+            let inside = std::fs::canonicalize(folder).ok()?.join(name);
+            let relative = inside.strip_prefix(&project).ok()?.to_path_buf();
+            (project, relative)
+        }
+        None => (folder.to_path_buf(), name.to_path_buf()),
+    };
+    let packages = match super::package_cli::project_packages(&root) {
         Ok(found) => found.unwrap_or_default(),
         Err((message, help)) => return Some(Err(LoadError::Package { message, help })),
     };
     let started = std::time::Instant::now();
-    let graph = load_project(root, Path::new(name), LIMITS, Some((source.to_owned(), program, declarations)), &packages);
+    let graph = load_project(&root, &name, LIMITS, Some((source.to_owned(), program, declarations)), &packages);
     super::timing("module_load", started);
     Some(graph)
 }

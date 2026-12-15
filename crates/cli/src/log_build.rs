@@ -7,7 +7,6 @@
 //! is `fastc build --log`, else `[log] remove_below`; a call under it is
 //! checked and then left out, so nothing at run time brings it back.
 use super::project::{read_manifest, LogTable};
-use std::path::Path;
 use std::sync::OnceLock;
 
 /// std.log's levels, numbered as std/log.c numbers them.
@@ -40,16 +39,18 @@ pub(super) fn defaults() -> &'static str {
     &project().defines
 }
 
-/// The `[log]` table of `fastc.toml` in the current folder, the project
+/// The `[log]` table of the project's `fastc.toml` (see
+/// `package_cli::settle_project`), the project
 /// `fastc build` and `fastc run` build. One that's wrong stops the build.
 fn project() -> &'static Project {
     PROJECT.get_or_init(|| {
-        let path = Path::new("fastc.toml");
+        let path = super::package_cli::project_dir().join(super::package_cli::MANIFEST);
         if !path.is_file() {
             return Project::default();
         }
-        let read = std::fs::read_to_string(path).map_err(|e| format!("can't read fastc.toml: {e}"))
-            .and_then(|text| read_manifest(&text, "fastc.toml"));
+        let name = super::package_cli::project_file(super::package_cli::MANIFEST);
+        let read = std::fs::read_to_string(&path).map_err(|e| format!("can't read {name}: {e}"))
+            .and_then(|text| read_manifest(&text, &name));
         match read {
             Ok(m) => Project { floor: m.log.remove_below, defines: defines(&m.log) },
             Err(message) => {

@@ -7,7 +7,7 @@ use fastc_syntax::packages::{Package, Packages};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub(super) const MANIFEST: &str = "fastc.toml";
+pub(super) use fastc_syntax::packages::MANIFEST;
 const LOCK: &str = "fastc.lock";
 
 /// An error and the help under it.
@@ -29,6 +29,30 @@ fn report((message, help): Failure) -> i32 {
 /// friends given no file.
 pub(super) fn project_entry() -> Option<&'static str> {
     Path::new(MANIFEST).is_file().then_some("main.fc")
+}
+
+static PROJECT_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Settles which project a command works on: the one holding its entry
+/// file (the first `.fc` argument), found as the nearest `fastc.toml` at
+/// or above the file's folder; else the current folder. A file checked
+/// alone from its own subfolder, as an editor does, so reads its
+/// project's databases and log settings, as the project's build does.
+pub(super) fn settle_project(args: &[String]) {
+    let entry = args.iter().take_while(|a| a.as_str() != "--").find(|a| a.ends_with(".fc"));
+    let folder = entry.map(|e| Path::new(e).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")));
+    let dir = folder.and_then(|f| fastc_syntax::packages::project_root(f, None)).unwrap_or_else(|| PathBuf::from("."));
+    let _ = PROJECT_DIR.set(dir);
+}
+
+/// The folder of the project this command works on (see `settle_project`).
+pub(super) fn project_dir() -> &'static Path {
+    PROJECT_DIR.get().map_or(Path::new("."), |d| d.as_path())
+}
+
+/// How messages name a file of the project this command works on.
+pub(super) fn project_file(file: &str) -> String {
+    shown(project_dir(), file)
 }
 
 fn read_text(path: &Path) -> Result<String, Failure> {

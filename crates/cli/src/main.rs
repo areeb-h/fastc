@@ -181,6 +181,7 @@ fn main() {
     // A project's databases are described when compiling (ADR 0083 DB3).
     if matches!(cmd.as_str(), "run" | "build" | "check" | "test" | "check-buffer" | "lsp" | "run-modules" | "check-modules"
         | "build-modules" | "explain-c" | "explain-modules" | "explain" | "symbols" | "docs" | "db") {
+        package_cli::settle_project(rest);
         if let Err(e) = database_cli::load() {
             eprintln!("error: {e}");
             exit(1);
