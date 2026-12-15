@@ -1,4 +1,4 @@
-# std.time (ADR 0104): the wall clock, a monotonic clock for measuring,
+# std.time (ADR 0106): the wall clock, a monotonic clock for measuring,
 # durations, RFC 3339 text, UTC calendar fields and sleeping.
 # Experimental.
 #
@@ -10,7 +10,7 @@
 # Each holds a 64-bit count of nanoseconds, so a `Time` lies between
 # 1677-09-21 and 2262-04-11 and a `Duration` within about 292 years;
 # arithmetic past those ends panics, as all integer overflow does.
-# Time zones other than UTC aren't here (ADR 0104).
+# Time zones other than UTC aren't here (ADR 0106).
 
 extern "time.h" {
     fn fastc_time_wall() -> i64

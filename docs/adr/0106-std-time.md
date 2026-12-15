@@ -1,4 +1,4 @@
-# ADR 0104: std.time, the wall clock, a monotonic clock and durations
+# ADR 0106: std.time, the wall clock, a monotonic clock and durations
 
 - **Status:** Accepted 2026-12-15; implemented, experimental
 - **Date:** 2026-12-15

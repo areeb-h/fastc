@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Snippet `elapsed`: how long something took, with std.time's monotonic
-  clock (ADR 0104).
+  clock (ADR 0106).
 
 ## 0.10.0 (with Fastc 0.2.6)
 

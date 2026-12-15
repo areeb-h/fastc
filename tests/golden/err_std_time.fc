@@ -1,4 +1,4 @@
-# An Instant is a reading of the monotonic clock (ADR 0104): it means
+# An Instant is a reading of the monotonic clock (ADR 0106): it means
 # nothing outside the process that took it, so it isn't made by hand,
 # read, sent as JSON or logged.
 import std.time.{Instant, monotonic}

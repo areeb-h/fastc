@@ -83,7 +83,7 @@ std.bytes, std.encoding (hex, Base64, UTF-8), std.unicode, std.regex;
 std.fs (read/write/copy/delete/list), std.path (join/normalize/extension/name),
 std.io (stdin/stdout/buffered streams), std.env (variables/arguments),
 std.process (subprocess lifecycle); std.time (implemented, experimental,
-[ADR 0104](adr/0104-std-time.md): the wall clock, a monotonic clock,
+[ADR 0106](adr/0106-std-time.md): the wall clock, a monotonic clock,
 durations, RFC 3339 and UTC calendar fields), std.timezone (zones and
 daylight saving time, open) and calendar arithmetic beyond UTC fields;
 std.random (seeded and secure sources), std.uuid. Preserve existing native

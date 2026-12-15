@@ -1,4 +1,4 @@
-//! ADR 0104: std.time against an independent oracle, GNU `date`, over
+//! ADR 0106: std.time against an independent oracle, GNU `date`, over
 //! thousands of seeded random times across the whole range a `Time`
 //! holds: RFC 3339 text, UTC fields and weekdays both ways, offsets read
 //! by `parse`, and the clocks against the system's. What can't be checked

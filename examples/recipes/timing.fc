@@ -1,4 +1,4 @@
-# Timestamps, timing and retrying with std.time (ADR 0104): a job record
+# Timestamps, timing and retrying with std.time (ADR 0106): a job record
 # stamped with the wall clock as RFC 3339 text, its run measured with the
 # monotonic clock, and a retry loop that waits between attempts until a
 # deadline. `fastc test timing.fc` runs the tests.

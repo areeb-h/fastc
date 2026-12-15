@@ -182,7 +182,7 @@ C as a NUL-terminated `cstr`; `bench/maps/maps.fc` reads its sizes with
 `getenv` like the JSON benchmarks, the 42nd; `std/postgres.fc`'s libpq
 shim, ADR 0084 PG1, linked with `-lpq` only when imported, the 43rd;
 `std/uuid.fc`'s random source and v7 clock, ADR 0100 U1, the 44th;
-`std/time.fc`'s two clocks and `sleep`, ADR 0104, the 45th).
+`std/time.fc`'s two clocks and `sleep`, ADR 0106, the 45th).
 `gate.sh` counts them and fails when this number is stale.
 
 - **Implemented:** everything in sections 1 to 4: parsing and the name

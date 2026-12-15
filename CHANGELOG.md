@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-### Added (ADR 0104)
+### Added (ADR 0106)
 
 - `std.time` (experimental): `now()` reads the wall clock as a `Time`
   (nanoseconds since 1970, plain data), `monotonic()` the monotonic clock

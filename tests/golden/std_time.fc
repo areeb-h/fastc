@@ -1,4 +1,4 @@
-# std.time (ADR 0104): durations, RFC 3339 text both ways, UTC calendar
+# std.time (ADR 0106): durations, RFC 3339 text both ways, UTC calendar
 # fields, the edges of what a Time holds, every refusal, and the clocks.
 import std.time.{Duration, Time, DateTime, TimeError, now, monotonic, elapsed, sleep, parse, from_utc, from_unix_seconds, from_unix_millis, nanoseconds, microseconds, milliseconds, seconds, minutes, hours}
 

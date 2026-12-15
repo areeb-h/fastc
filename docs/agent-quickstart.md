@@ -785,7 +785,7 @@ and a literal that isn't canonical is refused with `parse`'s message. In databas
 its 16 bytes on SQLite (a BLOB) and as text on PostgreSQL; a `Uuid` field reads a 16-byte BLOB or canonical TEXT
 on SQLite and only a `uuid` column on PostgreSQL. A `table` record's key may be a `Uuid` over a BLOB (or `UUID`)
 column, given by the program: `db.insert[Order](id: v7(), item:)?`. Recipe `uuid_keys`.
-Time (ADR 0104, experimental): `import std.time.{now, monotonic, elapsed, sleep, parse, seconds, milliseconds, Time, Duration}`.
+Time (ADR 0106, experimental): `import std.time.{now, monotonic, elapsed, sleep, parse, seconds, milliseconds, Time, Duration}`.
 Three types, kept apart: a `Time` is a point on the wall clock (`now()`, nanoseconds since 1970 in `t.unix_nanos`, plain
 data: compared, stored, sent), which moves when the system clock is set; an `Instant` is a reading of the monotonic
 clock (`monotonic()`), which never goes back but means nothing outside the process, so it is sealed and opaque (not

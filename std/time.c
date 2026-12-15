@@ -1,4 +1,4 @@
-/* std.time's C (ADR 0104): the two clocks, read as nanoseconds, and a
+/* std.time's C (ADR 0106): the two clocks, read as nanoseconds, and a
  * sleep. Everything else, calendar arithmetic and RFC 3339 included, is
  * std/time.fc. */
 #include <errno.h>
