@@ -516,8 +516,15 @@ works in a test: an error fails it. Each test runs in its own process, in debug 
 and leak tracker) unless `--release`; `--filter text`, `--timeout seconds` (default 10) and `--json`.
 `--verbose` (`-v`) lists every test with its time, then the three slowest. A module name selects
 its file as `import` finds it: `fastc test geo.shapes` runs geo/shapes.fc. To test that a call
-fails, catch it into a value: `bad = parse_price("1.2") catch -1`, then `assert bad == -1`.
-Finding no tests is a failure. `assert` is a keyword; `test` and `panics` are not.
+fails (experimental, ADR 0093): `assert parse_price("1.2.3") fails BadPrice`, `assert reserve(9) fails
+Busy(9)`, or a bare `fails` for any error, with an optional `, message`. The pattern is a `match`
+pattern for the error (bind nothing: write `_`); the call must be one that can fail, with no `?`. The
+report says what happened instead: `returned: 120`, `returned: nothing`, or `failed with: Gone(…)`.
+Cases (experimental, ADR 0093): `test "adds" for (a, b, want) in [(1, 2, 3), (2, 2, 4)] { assert add(a, b)
+== want }` runs each element as a test of its own process, named `adds [2]`, located at its row, its
+failure ending with `case: (2, 2, 4)`; `--filter "adds [2]"` runs one. The cases are an array literal
+written there, at least one, bound as a `for` binds (names, `_` and tuples); `panics "text"` may follow.
+Finding no tests is a failure. `assert` is a keyword; `test`, `panics` and `fails` are not.
 Tests may live in their own file (`books_test.fc` importing `books.{routes, errors, Book}`, no `main`);
 `fastc test .` runs every file under the folder.
 

@@ -311,3 +311,167 @@ fn the_adr_example_passes_as_written() {
     let (code, out, err) = f.fastc(".", &["test"]);
     assert_eq!((code, out.as_str()), (0, "4 passed, 0 failed, in 1 file (…)"), "{err}");
 }
+
+/// `assert … fails` (ADR 0093 T2): a failure passes, and the report says
+/// what happened instead: the value returned, `nothing`, the type of a
+/// value that can't be shown, or the error that didn't match.
+#[test]
+fn assert_fails_reports_what_happened_instead() {
+    let f = Fixture::new("fails");
+    f.write("queue.fc", r#"type Busy(waiting: int)
+type Gone(why: str)
+type Token(text: str) without (Log)
+
+fn reserve(n: int) -> int fails Busy | Gone {
+    if n > 5 {
+        fail Busy(waiting: n)
+    }
+    if n < 0 {
+        fail Gone(why: "negative")
+    }
+    return n
+}
+
+fn close(n: int) fails Busy {
+    if n > 0 {
+        fail Busy(waiting: n)
+    }
+}
+
+fn issue(n: int) -> Token fails Busy {
+    if n > 5 {
+        fail Busy(waiting: n)
+    }
+    return Token(text: "s3cret")
+}
+
+test "fails as expected" {
+    assert reserve(9) fails Busy(9)
+    assert close(1) fails
+    assert issue(6) fails Busy(_)
+}
+
+test "returned a value" {
+    assert reserve(2) fails, "two is free"
+}
+
+test "returned nothing" {
+    assert close(0) fails Busy(_)
+}
+
+test "returned a secret" {
+    assert issue(1) fails
+}
+
+test "another error" {
+    assert reserve(8) fails Busy(9) | Gone(_)
+}
+"#);
+    let (code, out, err) = f.fastc(".", &["test"]);
+    assert_eq!(code, 1, "{err}");
+    assert_eq!(out, "\
+FAIL queue.fc:34 returned a value
+  panic at queue.fc:35: two is free
+    assert reserve(2) fails
+    returned: 2
+FAIL queue.fc:38 returned nothing
+  panic at queue.fc:39: assert close(0) fails Busy(_)
+    returned: nothing
+FAIL queue.fc:42 returned a secret
+  panic at queue.fc:43: assert issue(1) fails
+    returned: a value of type Token, which can't be shown
+FAIL queue.fc:46 another error
+  panic at queue.fc:47: assert reserve(8) fails Busy(9) | Gone(_)
+    failed with: Busy(waiting: 8)
+1 passed, 4 failed, in 1 file (…)");
+    assert!(!out.contains("s3cret"));
+    // An error in the message is reported once, though the report holds
+    // the message twice.
+    f.write("bad.fc", "type Busy(waiting: int)\n\nfn reserve(n: int) -> int fails Busy {\n    if n > 5 {\n        fail Busy(waiting: n)\n    }\n    return n\n}\n\ntest \"bad\" {\n    assert reserve(9) fails Busy(_), \"{nope}\"\n}\n");
+    let (code, _, err) = f.fastc(".", &["check", "bad.fc"]);
+    assert_eq!(code, 1);
+    assert_eq!(err.matches("`nope` is not defined").count(), 1, "{err}");
+}
+
+/// Test cases (ADR 0093 T3): each element runs as a test of its own, named
+/// by its position and located at its row.
+#[test]
+fn each_case_is_a_test_of_its_own() {
+    let f = Fixture::new("cases");
+    f.write("math.fc", r#"fn add(a: int, b: int) -> int = a + b
+
+fn pick(xs: [int], i: int) -> int = xs[i]
+
+test "adds" for (a, b, want) in [
+    (1, 2, 3),
+    (2, 2, 5),
+    (-1, 1, 0),
+] {
+    assert add(a, b) == want
+}
+
+test "picks" for i in [0, 3, 1] {
+    assert pick([10, 20], i) > 0
+}
+
+test "out of range" for i in [2, 9] panics "out of bounds" {
+    print(pick([1], i))
+}
+"#);
+    let (code, out, err) = f.fastc(".", &["test"]);
+    assert_eq!(code, 1, "{err}");
+    assert_eq!(out, "\
+FAIL math.fc:7 adds [2]
+  panic at math.fc:10: assert add(a, b) == want
+    left:  4
+    right: 5
+  case: (2, 2, 5)
+FAIL math.fc:13 picks [2]
+  panic at math.fc:3: index 3 out of bounds (count 2)
+  case: 3
+6 passed, 2 failed, in 1 file (…)");
+    let (code, out, _) = f.fastc(".", &["test", "--filter", "adds [3]"]);
+    assert_eq!((code, out.as_str()), (0, "1 passed, 0 failed, in 1 file (…)"));
+    let (code, out, _) = f.fastc(".", &["test", "--filter", "out of range"]);
+    assert_eq!((code, out.as_str()), (0, "2 passed, 0 failed, in 1 file (…)"));
+    let (code, out, _) = f.fastc(".", &["test", "-v", "--filter", "out of range"]);
+    // `slowest` orders by measured time, so two cases this quick may come
+    // in either order.
+    let (one, two) = ("math.fc:17 out of range [1] (t)", "math.fc:17 out of range [2] (t)");
+    let shown = times(&out);
+    assert_eq!(code, 0, "{out}");
+    assert!([format!("slowest: {one}, {two}"), format!("slowest: {two}, {one}")].iter()
+        .any(|slowest| shown == format!("ok    {one}\nok    {two}\n{slowest}\n2 passed, 0 failed, in 1 file (…)")), "{shown}");
+    let (_, out, _) = f.fastc(".", &["test", "--json", "--filter", "adds"]);
+    assert!(out.contains("{\"file\":\"math.fc\",\"line\":8,\"name\":\"adds [3]\",\"case\":3,\"result\":\"pass\""), "{out}");
+    let (_, out, _) = f.fastc(".", &["symbols", "math.fc", "--json"]);
+    assert!(out.contains("{\"name\":\"adds\",\"line\":5,\"panics\":null,\"cases\":3}"), "{out}");
+    assert!(out.contains("{\"name\":\"out of range\",\"line\":17,\"panics\":\"out of bounds\",\"cases\":2}"), "{out}");
+    // A test without cases has no "case" key.
+    f.write("plain.fc", "test \"plain\" {\n    assert true\n}\n");
+    let (_, out, _) = f.fastc(".", &["test", "--json", "plain.fc"]);
+    assert!(out.contains("\"name\":\"plain\",\"result\":\"pass\""), "{out}");
+    // `_` and nested tuples bind as in a `for`.
+    f.write("forms.fc", "test \"wild\" for _ in [1, 2] {\n    assert true\n}\n\ntest \"nested\" for (a, (b, c)) in [(1, (2, \"x\"))] {\n    assert a + b == 3 and c == \"x\"\n}\n");
+    let (code, out, err) = f.fastc(".", &["test", "forms.fc"]);
+    assert_eq!((code, out.as_str()), (0, "3 passed, 0 failed, in 1 file (…)"), "{err}");
+}
+
+#[test]
+fn cases_are_an_array_literal_of_one_type() {
+    let f = Fixture::new("badcases");
+    let check = |src: &str| {
+        f.write("t.fc", src);
+        let (code, _, err) = f.fastc(".", &["check", "t.fc"]);
+        assert_eq!(code, 1, "{src}");
+        err
+    };
+    let err = check("test \"none\" for x in [] {\n    assert x == 1\n}\n");
+    assert!(err.starts_with("error: a test needs at least one case"), "{err}");
+    let err = check("fn rows() -> [int] = [1]\n\ntest \"called\" for x in rows() {\n    assert x == 1\n}\n");
+    assert!(err.starts_with("error: a test's cases are an array literal written here"), "{err}");
+    let err = check("test \"mixed\" for x in [1, \"two\"] {\n    assert x != 0\n}\n");
+    assert!(err.contains("expected int, found str"), "{err}");
+    let err = check("test \"shape\" for (a, b) in [(1, 2), (3, 4)] {\n    assert a == 1\n}\n");
+    assert!(err.contains("`b` is never used"), "{err}");
+}

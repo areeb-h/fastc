@@ -1,0 +1,2 @@
+panic_assert_fails_error.fc:16: assert reserve(-1) fails Busy(_)
+  failed with: Gone(why: "negative")

@@ -478,6 +478,9 @@ struct FnCx {
     transactions: Vec<transaction::TxScope>,
     /// Names read for another field than a transaction's handle.
     unrelated: Vec<Span>,
+    /// The call an `assert … fails` catches, while it is checked: it must
+    /// be a call that can fail (ADR 0093 T2).
+    must_fail: Option<Span>,
 }
 
 /// The errors a lambda may fail with: its function type's, or, when its
@@ -517,9 +520,17 @@ impl<'a> Checker<'a> {
 }
 
 impl<'a> Checker<'a> {
+    /// Reports an error once: code the parser repeats, like a pure side
+    /// of an `assert` shown in its report, is checked once per copy.
     fn err(&mut self, span: Span, msg: impl Into<String>, help: impl Into<String>) {
-        self.diags.push(Diagnostic::new(span, msg).help(help));
-        self.diagnostic_files.push(self.current_module);
+        let d = Diagnostic::new(span, msg).help(help);
+        let module = self.current_module;
+        let seen = self.diags.iter().zip(&self.diagnostic_files)
+            .any(|(o, &m)| m == module && o.span == d.span && o.message == d.message);
+        if !seen {
+            self.diags.push(d);
+            self.diagnostic_files.push(module);
+        }
     }
 
     fn line(&self, span: Span) -> usize {
@@ -748,7 +759,7 @@ impl<'a> Checker<'a> {
     fn function_body(&mut self, f: &ast::FnDecl, index: usize) -> HFn {
         let ret = self.sigs[index].ret.clone();
         let fails = self.sigs[index].errs.is_some();
-        let mut cx = FnCx { locals: Vec::new(), scopes: vec![Vec::new()], index, ret: ret.clone(), loops: 0, lambdas: Vec::new(), lambda_errs: Vec::new(), hoisted: Vec::new(), statement_at: None, transactions: Vec::new(), unrelated: Vec::new() };
+        let mut cx = FnCx { locals: Vec::new(), scopes: vec![Vec::new()], index, ret: ret.clone(), loops: 0, lambdas: Vec::new(), lambda_errs: Vec::new(), hoisted: Vec::new(), statement_at: None, transactions: Vec::new(), unrelated: Vec::new(), must_fail: None };
         let mut params = Vec::new();
         let mut borrowed = Vec::new();
         let mut by_ref = Vec::new();

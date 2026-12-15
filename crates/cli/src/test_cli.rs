@@ -47,12 +47,15 @@ fn options(args: &[String]) -> Result<Options, String> {
     Ok(o)
 }
 
-/// One test of one file.
+/// One test of one file, or one case of a test with cases.
 struct Case {
     name: String,
     line: usize,
     panics: Option<String>,
     index: usize,
+    /// Its position among its test's cases, from 1, and its element as
+    /// written.
+    case: Option<(usize, String)>,
 }
 
 struct TestFile {
@@ -105,14 +108,20 @@ pub(super) fn run(args: &[String]) -> i32 {
             broken = true;
             continue;
         }
-        let cases: Vec<Case> = program.tests.iter().enumerate()
-            .filter(|(_, t)| o.filter.as_ref().is_none_or(|f| t.name.contains(f.as_str())))
-            .map(|(index, t)| Case {
-                name: t.name.clone(),
-                line: 1 + source[..t.name_span.start as usize].matches('\n').count(),
-                panics: t.panics.clone(),
-                index,
+        let line = |at: u32| 1 + source[..at as usize].matches('\n').count();
+        let cases: Vec<Case> = fastc_syntax::testing::runs(&program.tests).into_iter().enumerate()
+            .map(|(index, (test, case))| {
+                let t = &program.tests[test];
+                match (case, &t.cases) {
+                    (Some(k), Some(c)) => {
+                        let e = &c.items[k];
+                        let text = source[e.span.start as usize..e.span.end as usize].split_whitespace().collect::<Vec<_>>().join(" ");
+                        Case { name: format!("{} [{}]", t.name, k + 1), line: line(e.span.start), panics: t.panics.clone(), index, case: Some((k + 1, text)) }
+                    }
+                    _ => Case { name: t.name.clone(), line: line(t.name_span.start), panics: t.panics.clone(), index, case: None },
+                }
             })
+            .filter(|c| o.filter.as_ref().is_none_or(|f| c.name.contains(f.as_str())))
             .collect();
         if !cases.is_empty() {
             tests.push(TestFile { shown, source, cases });
@@ -171,6 +180,9 @@ pub(super) fn run(args: &[String]) -> i32 {
                     }
                     for line in r.output.lines() {
                         println!("  {line}");
+                    }
+                    if let Some((_, row)) = &case.case {
+                        println!("  case: {row}");
                     }
                 }
             }
@@ -401,8 +413,9 @@ fn print_json(tests: &[TestFile], jobs: &[(usize, usize)], outcomes: &[Outcome],
             Verdict::Fail(why) if why.is_empty() => ("fail", ",\"reason\":\"panicked\"".to_string()),
             Verdict::Fail(why) => ("fail", format!(",\"reason\":{}", json_str(why))),
         };
+        let position = case.case.as_ref().map_or_else(String::new, |(k, _)| format!(",\"case\":{k}"));
         items.push(format!(
-            "{{\"file\":{},\"line\":{},\"name\":{},\"result\":\"{result}\"{why},\"time_ms\":{},\"output\":{}}}",
+            "{{\"file\":{},\"line\":{},\"name\":{}{position},\"result\":\"{result}\"{why},\"time_ms\":{},\"output\":{}}}",
             json_str(&t.shown), case.line, json_str(&case.name), r.time.as_millis(), json_str(&r.output)
         ));
     }
