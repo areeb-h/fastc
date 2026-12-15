@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added
+
+- `fastc run --fast` and `fastc build --fast` (experimental, ADR 0099):
+  the quickest build while iterating. The C is compiled at `-O0` without
+  sanitizers and linked against the cached release runtime; the program
+  behaves exactly as its release build does, but runs slower. A cold
+  build of `compiler/parse_dump.fc` with the runtime cached takes about
+  1.8 s instead of 8.6 s. Refused together with `--debug`.
+
 ### Fixed
 
 - Operands and arguments are evaluated left to right when the first can

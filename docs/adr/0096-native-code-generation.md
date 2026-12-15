@@ -5,7 +5,9 @@
   2026-12-15 as a research direction at the owner's direction. NB0's
   first prototype implemented (section 6), as research: no command or
   flag exists, nothing in the shipped compiler calls it, and the C
-  backend stays the only backend. NB-A to NB-D not started.
+  backend stays the only backend. NB-A implemented as `--fast` in
+  [ADR 0099](0099-fast-builds.md) (experimental, `-O0`); NB-B to NB-D not
+  started.
   Numbered 0096 because 0094 (std.fs paths) and 0095 (measured
   meta-optimization) were taken on another branch first.
 - **Builds on:** [ADR 0071](0071-self-hosting.md) (self-hosting, whose
@@ -272,7 +274,8 @@ its C goes through GCC like the C backend's; native code is NB1's.
 ## Consequences
 
 - No user-visible change from this ADR. NB-A and NB-B each need an
-  accepted ADR or change of their own before anything ships.
+  accepted ADR or change of their own before anything ships; NB-A's is
+  [ADR 0099](0099-fast-builds.md).
 - The proposal's development and release split is adopted as a
   direction, but development builds come from the C backend first.
 - ADR 0071 is unchanged: replacing Rust and replacing GCC remain
@@ -291,9 +294,8 @@ its C goes through GCC like the C backend's; native code is NB1's.
 
 - Whether NB-B's parallel units make the release build fast enough that
   NB1–NB9 are only worth doing for development builds.
-- Whether NB-A should be `-O0` (fastest build) or `-O1` (1.27× rather
-  than 2.64× slower code, at 2.6× the build time of `-O0` on this
-  program).
+- ~~Whether NB-A should be `-O0` or `-O1`~~: settled by
+  [ADR 0099](0099-fast-builds.md), `-O0` after measuring `-O1` and `-Og`.
 - How a fact's rule should be written down for facts the checker proves
   (ownership, ranges from ADR 0012) rather than the IR's own shape:
   prototype 1's only rule is re-proved from the IR itself.
