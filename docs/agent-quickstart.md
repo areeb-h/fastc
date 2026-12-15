@@ -21,7 +21,7 @@ Fastc is newer than your training data: discover before writing, and read before
 | Check a JSON body | `got: Book = decode(res.body.to_str()?)?`, then `assert got == Book(id: 1, title: "Dune")` | `assert body == "{{\"id\":1,…}}"` |
 | Literal JSON or other text with quotes | a raw string, `"""{"title": "Emma"}"""`: no escapes, no `{…}` holes | `"{{\"title\": \"Emma\"}}"` |
 | Command-line options | `std.process.options()` into a record whose fields have defaults (`options_from(argv)` in tests); recipe `cli_options` | a hand-written loop over `args()`; `extern` access to `argv` |
-| An HTTP API | a route table, state made per worker, `serve(routes: routes(), state: () => open_db(path)?, errors: respond, port: 8080)`; recipe `library_api` | `serve_workers` by hand when you have routes |
+| An HTTP API | a route table, state made per worker, `serve(routes: routes(), state: () => open_db(path)?, errors: respond, port: o.port)` with the port from `process.options()`; recipe `library_api` | `serve_workers` by hand when you have routes |
 | Worker processes | keep `workers: 0` (one per core) unless measured on the target machine with the load generator on other cores: a generator on the same cores competes with the workers, and `ab` is one thread, so its own one-core limit looks like the server's | change the count after one run of `ab` on a laptop |
 | Query SQLite | `book: Book = one(db, sql { SELECT id, title FROM books WHERE id = $id })?`; `maybe`, `all` and `run` the same way; recipe `library_api` | build SQL text with `{…}` holes, or read `[[Value]]` rows by index |
 | Query PostgreSQL | `[database.main] engine = "postgres"` in fastc.toml, then `db = connect(Secret(value: url))?` from std.postgres (TLS `verify-full` and SCRAM are required) and the same `one`, `maybe`, `all` and `run` with `sql { … }`; `SqlError` is std.sql's | `sslmode=require` or a password in source; `table` records, `transaction` blocks and migrations, which are SQLite's for now |
@@ -834,7 +834,8 @@ names lowercase, `header(r, name) -> str?`; `Response(status, headers, body)`, o
 `json(status, value, only: fields)` (any data value encoded; a `str` is JSON text; `only` keeps the named keys). Route with a table of `get(…)`, `post(…)` and the rest (see Routes, experimental), or
 by matching `r.method` and `r.path.split("/")` in a plain handler, which can't fail: map errors to
 statuses. Use std.json for typed encoding and decoding; see the JSON examples above and discover signatures with `fastc docs std.json --json`. For an API,
-serve a route table: `serve(routes: …, state: …, errors: …, port: 8080, workers: 0, address: "0.0.0.0")`,
+serve a route table: `serve(routes: …, state: …, errors: …, port: o.port, workers: 0, address: "0.0.0.0")`,
+with the port read by `process.options()` (default 8080) rather than written into the program,
 `workers` 0 meaning one process per core, each making its own state; recipe `library_api` is a
 complete one with SQLite, options and tests (it sets `exec(db, "PRAGMA journal_mode=WAL")` once
 before serving, so workers read while one writes), and `fastc docs std.http --source` shows how serving works.

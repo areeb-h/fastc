@@ -7,6 +7,13 @@
 - `fastc agent topic start`'s task table gains rows for querying
   PostgreSQL (std.postgres, with what it refuses) and for `run --fast`.
 
+### Changed (examples)
+
+- The `library_api` recipe reads its options with `process.options()`
+  instead of a hand-written loop. `todo_server` takes `--port`, else
+  `PORT`, else 8080, and refuses a `PORT` that isn't a number (it used
+  to serve on 8080 instead).
+
 ## 0.2.6 — 2026-12-15
 
 ### Added (ADR 0102)

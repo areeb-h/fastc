@@ -131,7 +131,7 @@ a v0.2.0 or v0.2.1 server that reads a form with a number field.
 | # | Item | Done when |
 | --- | --- | --- |
 | 5.1 | A "small app path" at the top of the guide (HTTP, JSON, SQLite, modules, tests); ownership, regions and layouts marked as skippable for apps. | A trial agent reads the path, not the whole guide |
-| 5.2 | Examples read the port from arguments or the environment with a default, instead of hard-coding 8080. | Examples and guide updated |
+| 5.2 | Done 2026-12-15. `library_api` and `cli_options` read `--port` with `process.options()` (default 8080); `todo_server` reads `--port`, else `PORT`, else 8080, and refuses a port that isn't a number instead of falling back to 8080; the guide's `serve` examples take `o.port`. | Examples and guide updated |
 | 5.3 | Website "agent trials" facts: add trials 2 and 3 (model and time from the owner). | Facts on the site with their dates |
 
 ## B6. Language and API (one ADR each, from 0081)
