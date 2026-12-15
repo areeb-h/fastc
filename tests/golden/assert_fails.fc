@@ -1,0 +1,40 @@
+type Busy(waiting: int)
+type Gone(why: str)
+
+fn reserve(n: int) -> int fails Busy | Gone {
+    print("reserve({n})")
+    if n > 5 {
+        fail Busy(waiting: n)
+    }
+    if n < 0 {
+        fail Gone(why: "negative")
+    }
+    return n
+}
+
+fn close(n: int) fails Busy {
+    if n > 0 {
+        fail Busy(waiting: n)
+    }
+}
+
+fn main() {
+    assert reserve(9) fails
+    assert reserve(9) fails Busy(9)
+    assert reserve(7) fails Busy(_), "seven waits"
+    assert reserve(-1) fails Gone(_) | Busy(_)
+    assert close(2) fails Busy(2)
+    for n in [6, 8] {
+        assert reserve(n) fails Busy(_)
+        if n == 6 {
+            continue
+        }
+        print("after {n}")
+    }
+    fails = "still a name"
+    print(fails)
+}
+
+test "a failure is a pass" {
+    assert reserve(10) fails Busy(10)
+}

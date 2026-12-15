@@ -1,0 +1,26 @@
+type Busy(waiting: int)
+type Other(code: int)
+
+fn reserve(n: int) -> int fails Busy {
+    if n > 5 {
+        fail Busy(waiting: n)
+    }
+    return n
+}
+
+fn plain(n: int) -> int = n
+
+fn find(n: int) -> int? = none
+
+fn checks() fails Busy {
+    assert plain(1) fails
+    assert reserve(1)? fails
+    assert find(1) fails
+    assert reserve(9) fails Other(_)
+    assert reserve(9) fails Busy(n)
+    print(n)
+}
+
+fn main() {
+    checks() catch print("caught")
+}

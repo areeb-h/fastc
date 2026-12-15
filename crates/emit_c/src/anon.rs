@@ -353,7 +353,8 @@ impl Gen<'_> {
             Ty::Errs(ms) => ms.len(),
             _ => 2,
         };
-        let _ = writeln!(self.statics, "static const FcField {n}_fields[] = {{ {fields} }};");
+        // An error set with no members (a test's) has no variant to name its fields.
+        let _ = writeln!(self.statics, "static const __attribute__((unused)) FcField {n}_fields[] = {{ {fields} }};");
         let _ = writeln!(self.statics, "static const FcVariant {n}_variants[] = {{ {variants} }};");
         let _ = writeln!(
             self.statics,

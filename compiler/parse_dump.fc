@@ -397,6 +397,10 @@ fn branch(src: str, p: Parser, id: int, out: mut [str]) {
             out.push(asserted(src, p, n))
             return
         }
+        AssertFails => {
+            out.push(assert_failed(src, p, n))
+            return
+        }
         TUnion => {
             out.push("(TUnion {head}")
             rest(src, p, n, 0, out)
@@ -502,6 +506,42 @@ fn asserted(src: str, p: Parser, n: Node) -> str {
         return check
     }
     "(If {head} (Bool {head} true) (Block {head} {sets.join(" ")} {check}) -)"
+}
+
+# `assert value fails [pattern] [, message]` as the Rust parser rewrites
+# it (ADR 0093 T2): a loop run once, whose `panic` reports what the value
+# returned; a caught error leaves the loop, or, with a pattern, is matched
+# against it and reported when it doesn't match. The tree here keeps the
+# `assert` as written.
+fn assert_failed(src: str, p: Parser, n: Node) -> str {
+    h = "{n.start} {n.end}"
+    value = kid(p, n, 0)
+    pat = kid(p, n, 1)
+    message = kid(p, n, 2)
+    text = src[p.nodes[value].start..n.a]
+    mut prefix = ""
+    if p.nodes[message].kind != Missing {
+        prefix = " (Hole {shown(src, p, message)} -) (Lit {q("\n  ")})"
+    }
+    mut caught = ""
+    if p.nodes[pat].kind == Missing {
+        caught = "(Catch {h} {shown(src, p, value)} - (Break {h}))"
+    } else {
+        error = "(Name {h} {q("_assert_error")})"
+        failed = failure(n, prefix, "{text}\n  failed with", "(Shown {h} false {error})")
+        arms = "(Arm {h} {shown(src, p, pat)} (Bool {h} true) (Block {h})) (Arm {h} (PWild {h}) - (Block {h} {failed}))"
+        caught = "(Catch {h} {shown(src, p, value)}{named("_assert_error", n.start, n.end)} (Block {h} (Do {h} (Match {h} {error} {arms})) (Break {h})))"
+    }
+    returned = failure(n, prefix, "{text}\n  returned", "(Shown {h} true {caught})")
+    "(For {h} (PWild {h}) (Range {h} false (Int {h} 0) (Int {h} 1)) (Block {h} {returned}))"
+}
+
+# The `panic` of an `assert … fails`: the message's text, if any, then
+# `assert {what}: ` and the value shown.
+fn failure(n: Node, prefix: str, what: str, value: str) -> str {
+    h = "{n.start} {n.end}"
+    report = "(Str {h}{prefix} (Lit {q("assert {what}: ")}) (Hole {value} -))"
+    "(Do {h} (Call {h}{named("panic", n.start, n.start + 6)} (Arg - false {report})))"
 }
 
 # Diagnostics ordered by start; equal starts keep their order.
@@ -892,7 +932,20 @@ fn test_decl(src: str, p: Parser, id: int, out: mut [str]) {
     } else {
         out.push(" {q(plain_text(p, panics.a))}")
     }
-    opt(src, p, kid(p, t, 2), out)
+    cases = p.nodes[kid(p, t, 2)]
+    if cases.kind == Missing {
+        out.push(" -")
+    } else {
+        out.push(" (Cases {cases.start} {cases.end}")
+        mut i = 0
+        while i < cases.count {
+            out.push(" ")
+            dump(src, p, kid(p, cases, i), out)
+            i += 1
+        }
+        out.push(")")
+    }
+    opt(src, p, kid(p, t, 3), out)
     out.push(")")
 }
 
