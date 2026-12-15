@@ -148,6 +148,10 @@ fn simple_signatures(ty: &Ty) -> String {
         if *name == "copy" {
             return Some(format!(r#"{{"name":"copy","parameters":"","returns":"{}","mutable":false,"example":"x.copy()"}}"#, ty.name()));
         }
+        if matches!(*name, "min" | "max") && (ty.is_integer() || *ty == Ty::Float) {
+            let n = ty.name();
+            return Some(format!(r#"{{"name":"{name}","parameters":"other: {n}","returns":"{n}","mutable":false,"example":"x.{name}(y)"}}"#));
+        }
         if let Ty::Array(elem) = ty {
             if *name == "take" {
                 return Some(format!(r#"{{"name":"take","parameters":"count: int","returns":"{}","mutable":false,"example":"x.take(1)"}}"#, ty.name()));

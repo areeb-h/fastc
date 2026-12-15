@@ -162,6 +162,7 @@ impl Checker<'_> {
             "eprintln" | "eprintf" | "stderr" | "print_err" | "printErr" | "warn" => "use `eprint(…)`, which writes the line to stderr".to_string(),
             "len" | "length" | "size" | "count" => "it's a method: `xs.count()`".to_string(),
             "sum" | "abs" | "sqrt" | "push" | "pop" => format!("`{name}` is a method: `x.{name}()`"),
+            "min" | "max" => format!("`{name}` is a method: `a.{name}(b)`"),
             "int" | "Int" | "parseInt" => "convert with `x.to_int()`".to_string(),
             "float" | "Float" | "parseFloat" => "convert with `x.to_float()`".to_string(),
             "str" | "string" | "String" | "toString" | "to_string" => "use interpolation: \"{x}\"".to_string(),
@@ -371,6 +372,15 @@ impl Checker<'_> {
             }
             return (HExprKind::Builtin(Builtin::ArrContains, vec![r, x]), Ty::Bool);
         }
+        if (rty.is_integer() || rty == Ty::Float) && matches!(name, "min" | "max") {
+            if args.len() != 1 {
+                self.err(span, format!("`.{name}()` takes the other value"), format!("like `a.{name}(b)`"));
+                return err;
+            }
+            let other = self.arg_for(cx, &args[0], &rty, || format!("argument 1 of `.{name}()`"));
+            let b = if name == "min" { Builtin::Min } else { Builtin::Max };
+            return (HExprKind::Builtin(b, vec![r, other]), rty);
+        }
         if self.text_method(&rty, name).is_some() {
             return self.text_call(cx, r, name, args, span).expect("a text method");
         }
@@ -568,9 +578,9 @@ fn receiver_methods(t: &Ty) -> Vec<&'static str> {
         Ty::Block(e) if **e == Ty::Fixed(Fixed::Byte) => vec!["count", "enumerate", "read_be", "read_le", "write_be", "write_le"],
         Ty::Block(_) => vec!["count", "enumerate"],
         Ty::Str => text::text_methods(t).to_vec(),
-        Ty::Int => vec!["abs", "to", "to_float", "wrap"],
-        Ty::Fixed(_) => vec!["to", "to_float", "wrap"],
-        Ty::Float => vec!["abs", "ceil", "floor", "round", "sqrt", "to_int", "trunc"],
+        Ty::Int => vec!["abs", "max", "min", "to", "to_float", "wrap"],
+        Ty::Fixed(_) => vec!["max", "min", "to", "to_float", "wrap"],
+        Ty::Float => vec!["abs", "ceil", "floor", "max", "min", "round", "sqrt", "to_int", "trunc"],
         _ => vec![],
     }
 }

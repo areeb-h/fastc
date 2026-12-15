@@ -1,0 +1,13 @@
+# top
+fn main() {
+# a comment at the margin
+    print(f(
+# inside the call
+        1,
+            2
+    ))
+    m = match x {
+  1 => "a"
+  _ => "b"
+  }
+}

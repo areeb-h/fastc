@@ -247,7 +247,13 @@ fragments); it led to values from `match` block arms and `truncate`
 declarations, views and the structural budget: every Fastc source parses as a
 whole file with the Rust parser's tree and diagnostics (20,835 fragments, 502
 files), before views are expanded; it led to array membership,
-`x in xs` ([ADR 0090](adr/0090-array-membership.md), experimental).
+`x in xs` ([ADR 0090](adr/0090-array-membership.md), experimental). SH3, the
+formatter, diagnostics and module loading, is designed in
+[ADR 0091](adr/0091-self-hosted-syntax-services.md) (proposed); SH3a renders
+diagnostics, their JSON and suggestions as Rust does on every source (gate
+stage, slower than Rust), and SH3b formats every source and four unformatted
+variants of it as Rust does (gate stage, faster, informal); it led to `a.min(b)` and `a.max(b)`
+([ADR 0092](adr/0092-min-max.md), experimental).
 
 ## Where we were (2026-12-09)
 

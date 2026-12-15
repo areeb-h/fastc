@@ -488,6 +488,18 @@ impl Gen<'_> {
             let f = if b == Builtin::Take { "fc_arr_take" } else { "fc_arr_repeat" };
             return self.materialize(ty, format!("{f}({}, {}, FC_LOC)", a.c, n.c), true);
         }
+        if let Builtin::Min | Builtin::Max = b {
+            // Each side once; `a` when they are equal. Floats compare as
+            // `<` does, so NaN panics.
+            let x = self.expr(&args[0]);
+            let y = self.expr(&args[1]);
+            let (ta, tb) = (self.tmp(), self.tmp());
+            let ct = self.ctype(ty);
+            self.line(format!("{ct} {ta} = {};", x.c));
+            self.line(format!("{ct} {tb} = {};", y.c));
+            let op = if b == Builtin::Min { Cmp::Lt } else { Cmp::Gt };
+            return V::plain(format!("({} ? {tb} : {ta})", self.compare(op, ty, &tb, &ta)));
+        }
         if b == Builtin::ArrContains {
             let Ty::Array(elem) = &args[0].ty else { unreachable!("an array") };
             let a = self.expr(&args[0]);
@@ -553,7 +565,7 @@ impl Gen<'_> {
             Builtin::Floor => format!("floor({x})"),
             Builtin::Round => format!("round({x})"),
             Builtin::Print(_) | Builtin::Enumerate | Builtin::Text(_) | Builtin::Map(_) | Builtin::Take | Builtin::ArrayRepeat
-            | Builtin::ArraySlice | Builtin::ArraySliceFrom | Builtin::Copy | Builtin::ReadBytes(_) | Builtin::ArrContains => unreachable!(),
+            | Builtin::ArraySlice | Builtin::ArraySliceFrom | Builtin::Copy | Builtin::ReadBytes(_) | Builtin::ArrContains | Builtin::Min | Builtin::Max => unreachable!(),
         };
         V::plain(c)
     }

@@ -1,0 +1,7 @@
+# ADR 0092: floats compare as `<` does, so a NaN side panics.
+fn main() {
+    zero = 0.0
+    nan = zero / zero
+    print(1.0.min(2.0))
+    print(nan.min(1.0))
+}

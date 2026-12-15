@@ -1,0 +1,15 @@
+type U(id: int, email: str)
+json(visible: [email: owner])
+type Key(bytes: [byte])
+sealed opaque json(case: camel)
+type P(a: i32, b: byte)
+        layout(c)
+fn main() {
+json(1)
+sealed = 1
+    total =
+  1 + 2
+  xs = [1, 2]
+      .map(x => x * 2)
+   |> print
+}

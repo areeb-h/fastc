@@ -173,10 +173,12 @@ pub fn json_str(s: &str) -> String {
     out
 }
 
-/// Levenshtein distance, for "did you mean" suggestions.
+/// Levenshtein distance between names, ignoring ASCII case, for "did you
+/// mean" suggestions. Names are ASCII identifiers and module paths, so
+/// bytes are characters (ADR 0091: the Fastc port compares the same).
 pub fn edit_distance(a: &str, b: &str) -> usize {
-    let a: Vec<char> = a.chars().flat_map(|c| c.to_lowercase()).collect();
-    let b: Vec<char> = b.chars().flat_map(|c| c.to_lowercase()).collect();
+    let a: Vec<u8> = a.bytes().map(|c| c.to_ascii_lowercase()).collect();
+    let b: Vec<u8> = b.bytes().map(|c| c.to_ascii_lowercase()).collect();
     let mut prev: Vec<usize> = (0..=b.len()).collect();
     for i in 1..=a.len() {
         let mut cur = vec![i; b.len() + 1];

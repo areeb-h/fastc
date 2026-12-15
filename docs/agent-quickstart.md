@@ -60,6 +60,8 @@ Single quotes make a byte, not a string (experimental, ADR 0082): `'a'` is a `by
 (`'0'..='9' => (c - '0').to(int)`). Escapes: `\n \t \r \0 \\ \'` and `\xNN`. One ASCII character only:
 `'é'` is two bytes in UTF-8 and refused, `''` and `'ab'` are refused, and there is no `char` type. Integer
 literals take their type from context, so `v: u64 = 0` and `v * 10` need no `.to(u64)`.
+Numbers have `a.min(b)` and `a.max(b)` (experimental, ADR 0092): methods, not functions, so
+`at.max(0).min(n)` clamps; the other value takes the receiver's type, ties give the receiver, NaN panics.
 Use named or positional record constructors. Do not mix them.
 Use catch for fallback from failed lookup.
 Use it or explicit lambda parameters in collection pipelines.

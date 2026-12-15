@@ -1,0 +1,58 @@
+# For each file named, formats the file and four variants of it with the
+# port written in Fastc (compiler/syntax/fmt.fc), in the form
+# crates/syntax/examples/fmt_dump.rs prints for the Rust formatter
+# (ADR 0091, SH3b). scripts/self-host-fmt.sh compares the two; the
+# variants here must stay those of the Rust dump.
+
+import std.fs
+import std.process
+import syntax.fmt.{format}
+
+# The number of spaces and tabs a line starts with.
+fn indentation(line: str) -> int {
+    n = line.byte_count()
+    mut i = 0
+    while i < n and (line.byte_at(i) == ' ' or line.byte_at(i) == '\t') {
+        i += 1
+    }
+    i
+}
+
+# Every line's leading spaces and tabs removed.
+fn flat(src: str) -> str {
+    mut lines: [str] = []
+    for l in src.split("\n") {
+        lines.push(l[indentation(l)..])
+    }
+    lines.join("\n")
+}
+
+# `, `, ` = ` and `: ` without their spaces.
+fn tight(src: str) -> str = src.replace(", ", ",").replace(" = ", "=").replace(": ", ":")
+
+# Every line's indentation doubled, two spaces after it, CRLF endings.
+fn loose(src: str) -> str {
+    mut lines: [str] = []
+    for l in src.split("\n") {
+        k = indentation(l)
+        lines.push("{l[..k]}{l[..k]}{l[k..]}  ")
+    }
+    lines.join("\r\n")
+}
+
+fn main() {
+    paths = process.args() catch panic("arguments must be UTF-8")
+    mut out: [str] = []
+    for path in paths {
+        src = fs.read_text(path) catch e => panic("can't read {path}: {e}")
+        out.push("== {path}\n")
+        once = format(src)
+        out.push("-- as-is\n{once}\n")
+        out.push("-- again\n{format(once)}\n")
+        out.push("-- flat\n{format(flat(src))}\n")
+        out.push("-- tight\n{format(tight(src))}\n")
+        out.push("-- loose\n{format(loose(src))}\n")
+        out.push("--\n")
+    }
+    print(out.join("").strip_suffix("\n") catch out.join(""))
+}

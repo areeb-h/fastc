@@ -52,6 +52,7 @@ Initial inventory from README, principles, recent measurements and observed test
 | Array slices and `append` (experimental, ADR 0049) | O | array_slices.fc, err_array_slices.fc, panic_slice.fc |
 | `xs.truncate(n)` (experimental, ADR 0075) | O | array_truncate.fc, err_array_truncate.fc |
 | `xs.contains(x)`, `x in xs` on arrays (experimental, ADR 0090) | O | array_contains.fc, err_array_contains.fc |
+| `a.min(b)`, `a.max(b)` on numbers (experimental, ADR 0092) | O | min_max.fc, err_min_max.fc, panic_min_nan.fc |
 | Values from `match` block arms (experimental, ADR 0075) | O | match_block_values.fc, err_match_block_values.fc, err_match_block_leak.fc; `match-values` in embedded_examples.rs |
 | Byte literals and byte patterns (experimental, ADR 0082) | O | byte_literals.fc, err_byte_literals.fc, err_byte_types.fc; self-host lexer byte_*.fc, parser bytes.frag; `byte_scanner` recipe |
 | `catch e { … }` block handlers (experimental, ADR 0082) | O | catch_blocks.fc, err_catch_blocks.fc, err_catch_map_block.fc, err_catch_arrow_block.fc, err_catch_block.fc; parser adr0082.frag |

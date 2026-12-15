@@ -669,6 +669,10 @@ pub enum Builtin {
     Enumerate,
     /// `xs.take(n)`: the first n elements, or all of them if fewer.
     Take,
+    /// `a.min(b)` and `a.max(b)` on integers and floats (ADR 0092): `a`
+    /// when the two are equal; floats compare as `<` does.
+    Min,
+    Max,
     /// `xs.contains(x)` and `x in xs` on an array (ADR 0090): the array,
     /// then the value; true when an element `==` it.
     ArrContains,
