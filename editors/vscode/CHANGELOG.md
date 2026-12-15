@@ -1,0 +1,20 @@
+# Fastc for VS Code: changelog
+
+## 0.10.0 (with Fastc 0.2.6)
+
+- `view` and `client view` declarations are highlighted (ADR 0060, 0076).
+- Snippets: `sqlone` (a `sql { … }` query with `one`), `transaction` (a
+  transaction block), `uuidv7` (a std.uuid key) and `options`
+  (std.process command-line options).
+- Covers the syntax shipped in Fastc 0.2.4 to 0.2.6, highlighted only where the
+  compiler reads it as such: `sql { … }` with `$` values and `@{…}` splices,
+  `transaction … as tx` with `read` and `serializable`, `table` records,
+  `predicate`, `region`, `borrow`, `test … for (…) in […]` cases and
+  `assert … fails`. The `testcases` and `assertfails` snippets came with the
+  grammar for these, before this version number moved.
+
+## 0.9.0 (with Fastc 0.2.3)
+
+- Byte literals and the `catchblock` snippet (ADR 0082).
+
+Earlier versions are recorded in the repository's git history.

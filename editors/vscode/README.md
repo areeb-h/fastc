@@ -34,6 +34,16 @@ as character constants with their escapes. The `catchblock` snippet writes a
 `catch e { … }` block handler. Jumps written directly in `match` arms
 (`2 => continue`) need no grammar change.
 
+Native data and newer syntax (experimental, 0.10.0): `sql { … }` blocks are
+highlighted as SQL with `$name` values and `@{…}` splices; `transaction db as
+tx`, with `read` and `serializable`, `table` after a record, `predicate`
+declarations, `region` statements, `borrow` and `mut` parameters, `test` with
+`panics` or `for … in` cases, `assert … fails`, and `view` / `client view`
+declarations are keywords only where the compiler reads them as such. Snippets
+`sqlone`, `transaction`, `uuidv7` and `options` write a query, a transaction
+block, a time-ordered UUID key and command-line options read into a record.
+See [CHANGELOG.md](CHANGELOG.md).
+
 ## Current compiler features (experimental)
 
 The `loginfo`, `importlog`, `typesealed` and `importsecret` snippets cover checked logging and protected types. Run `fastc docs --logs --check-index app.fc` for a static event catalogue and `fastc docs --openapi app.fc` for API schemas. `fastc build app.fc --log warn` removes lower-level log calls after checking them. See `fastc capabilities --json` for stability levels; `supported` means Preview. Numerical (ADR 0064) syntax is planned, not available; the memory features that exist are experimental and listed in `fastc agent`.

@@ -16,7 +16,7 @@
 <link rel="alternate" type="text/plain" href="/llms.txt" title="Fastc for AI agents (llms.txt)">
 <link rel="alternate" type="text/plain" href="/llms-full.txt" title="Fastc full AI context">
 <link rel="alternate" type="application/json" href="/capabilities.json" title="Fastc capabilities">
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Fastc","applicationCategory":"DeveloperApplication","description":"An experimental, statically typed programming language that compiles through C to native executables, with a compiler that documents itself for AI agents.","softwareVersion":"0.2.5","operatingSystem":"Linux x86-64","downloadUrl":"https://github.com/areeb-h/fastc/releases/download/v0.2.5/fastc-linux-x86_64.tar.gz","codeRepository":"https://github.com/areeb-h/fastc","softwareHelp":"https://raw.githubusercontent.com/areeb-h/fastc/v0.2.5/docs/agent-quickstart.md","license":"https://www.apache.org/licenses/LICENSE-2.0","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Fastc","applicationCategory":"DeveloperApplication","description":"An experimental, statically typed programming language that compiles through C to native executables, with a compiler that documents itself for AI agents.","softwareVersion":"0.2.6","operatingSystem":"Linux x86-64","downloadUrl":"https://github.com/areeb-h/fastc/releases/download/v0.2.6/fastc-linux-x86_64.tar.gz","codeRepository":"https://github.com/areeb-h/fastc","softwareHelp":"https://raw.githubusercontent.com/areeb-h/fastc/v0.2.5/docs/agent-quickstart.md","license":"https://www.apache.org/licenses/LICENSE-2.0","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a0b0a'/%3E%3Ctext x='7' y='23' font-family='system-ui,sans-serif' font-weight='800' font-size='20' fill='%23eef1ea'%3Ef%3C/text%3E%3Ccircle cx='22' cy='21' r='3' fill='%23c9f77a'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="site.css">
 </head>
@@ -73,7 +73,8 @@
 
   <div class="hero">
     <div class="hero-bg" aria-hidden="true"></div>
-    <a class="badge" href="versions.html#v0-2-5"><i>NEW</i>Fastc 0.2.5 is out: transaction blocks and table records <span>→</span></a>
+    <!-- TODO(v0.2.6 footprint): sizes and build times on this page (hero 3.55 MB, the stats grid, the comparison table, the measurements note, the download button) are v0.2.5's until replaced from v0.2.6's footprint.json. -->
+    <a class="badge" href="versions.html#v0-2-6"><i>NEW</i>Fastc 0.2.6 is out: UUIDs, PostgreSQL and test cases <span>→</span></a>
     <h1>Less overhead.<br>More <span class="grad">possibilities.</span></h1>
     <p class="lead">Fastc is a programming language that’s as easy to write as a script and runs as a small, fast program. Your AI assistant can pick it up straight from the compiler.</p>
     <div class="actions">
@@ -142,10 +143,10 @@ travel 40</code></pre>
     <div class="features" data-reveal>
       <article class="feature"><div class="icon"><svg><use href="#i-copy"/></svg></div><h3>No memory headaches</h3><p>Fastc cleans up after you. No manual freeing.</p></article>
       <article class="feature"><div class="icon"><svg><use href="#i-branch"/></svg></div><h3>Errors you can’t ignore</h3><p>A function says how it can fail. You decide what happens.</p></article>
-      <article class="feature"><div class="icon"><svg><use href="#i-globe"/></svg></div><h3>Web apps built in</h3><p>Routes, JSON, databases and logins. Experimental.</p></article>
+      <article class="feature"><div class="icon"><svg><use href="#i-globe"/></svg></div><h3>Web apps built in</h3><p>Routes, JSON, logins, and SQL checked against your schema on SQLite or PostgreSQL, with transactions, table records and UUID keys. Experimental.</p></article>
       <article class="feature"><div class="icon"><svg><use href="#i-cpu"/></svg></div><h3>Real native programs</h3><p>Compiles to fast machine code with GCC or Clang.</p></article>
       <article class="feature"><div class="icon"><svg><use href="#i-shield"/></svg></div><h3>Safe by default</h3><p>Catches out-of-range reads and number overflow.</p></article>
-      <article class="feature"><div class="icon"><svg><use href="#i-term"/></svg></div><h3>Everything in one tool</h3><p>Formatter, tests and docs come with it.</p></article>
+      <article class="feature"><div class="icon"><svg><use href="#i-term"/></svg></div><h3>Everything in one tool</h3><p>Formatter, tests with cases, docs and quick <code>--fast</code> builds come with it.</p></article>
     </div>
 
     <div class="compare" data-reveal>
@@ -482,19 +483,19 @@ ADA</code></pre></div></div>
           <li><svg><use href="#i-check"/></svg>Docs, formatter and tests included</li>
         </ul>
         <div class="actions">
-          <a class="btn primary" href="https://github.com/areeb-h/fastc/releases/download/v0.2.5/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download <span class="meta">3.55 MB</span></a>
-          <a class="btn" href="https://github.com/areeb-h/fastc/releases/download/v0.2.5/fastc-linux-x86_64.tar.gz.sha256">SHA-256</a>
-          <a class="btn" href="https://github.com/areeb-h/fastc/releases/download/v0.2.5/footprint.json">Size report</a>
+          <a class="btn primary" href="https://github.com/areeb-h/fastc/releases/download/v0.2.6/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download <span class="meta">3.55 MB</span></a>
+          <a class="btn" href="https://github.com/areeb-h/fastc/releases/download/v0.2.6/fastc-linux-x86_64.tar.gz.sha256">SHA-256</a>
+          <a class="btn" href="https://github.com/areeb-h/fastc/releases/download/v0.2.6/footprint.json">Size report</a>
         </div>
-        <p class="note">0.2.5 adds <code>transaction</code> blocks that keep every write or none, <code>table</code> records read and written by their key, and SQL checked against your migrations when compiling: <a href="versions.html">what changed</a>. Most of the language is still experimental: signed releases and testing on fresh machines are still to come. Want to build the compiler itself? <a href="https://github.com/areeb-h/fastc/blob/main/docs/implementation-history.md">source-build documentation ↗</a></p>
+        <p class="note">0.2.6 adds <code>std.uuid</code> with every UUID version and native database columns, <code>std.postgres</code> over verified TLS, test cases and <code>run --fast</code>: <a href="versions.html">what changed</a>. Most of the language is still experimental: signed releases and testing on fresh machines are still to come. Want to build the compiler itself? <a href="https://github.com/areeb-h/fastc/blob/main/docs/implementation-history.md">source-build documentation ↗</a></p>
       </div>
       <ol class="steps" data-reveal>
         <li>
           <h3>Install</h3>
           <p>Tested on Ubuntu 24.04. macOS and Windows aren’t supported yet.</p>
           <div class="window"><div class="window-head"><span class="window-title">Terminal</span></div>
-<pre tabindex="0" aria-label="Install commands"><code>curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.5/scripts/install.sh
-FASTC_VERSION=v0.2.5 sh install.sh
+<pre tabindex="0" aria-label="Install commands"><code>curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.6/scripts/install.sh
+FASTC_VERSION=v0.2.6 sh install.sh
 export PATH=<span class="str">"$HOME/.local/bin:$PATH"</span>
 fastc --help</code></pre></div>
           <p>The <code>export</code> line lasts for this shell only. If <code>~/.local/bin</code> isn’t on your PATH, the installer prints the line to add to your shell profile.</p>

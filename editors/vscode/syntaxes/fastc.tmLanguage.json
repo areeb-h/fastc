@@ -345,6 +345,16 @@
           }
         },
         {
+          "comment": "`view` (ADR 0060 views) declares a view only at a line's start, before a name and `(`; `client` and `export` may come first. Both are names elsewhere.",
+          "match": "^\\s*(?:(export)\\s+)?(?:(client)\\s+)?(view)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()",
+          "captures": {
+            "1": { "name": "storage.modifier.fastc" },
+            "2": { "name": "storage.modifier.fastc" },
+            "3": { "name": "keyword.declaration.view.fastc" },
+            "4": { "name": "entity.name.function.fastc" }
+          }
+        },
+        {
           "comment": "`transaction` (ADR 0083 DB5) is a keyword only before a handle, `as` and a name with `{` after it; `read` and `serializable` only between it and the handle. All are names elsewhere.",
           "match": "\\b(transaction)\\s+(?:(read|serializable)\\s+)?[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*\\s+(as)\\s+(?=[A-Za-z_][A-Za-z0-9_]*\\s*\\{)",
           "captures": {

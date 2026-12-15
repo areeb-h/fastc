@@ -70,7 +70,10 @@ puts SQLite in packages, which conflicts with the phase 4 exit check.
      with a diagnostic naming the replacement. Releases `v0.2.0` to
      `v0.2.4` shipped every module as experimental; `v0.2.5` made
      `std.net` Preview (on Linux), so its names are frozen from that
-     release and the other modules' are not yet.
+     release and the other modules' are not yet. `v0.2.6` added std.sql,
+     std.postgres and std.uuid, all experimental, and moved `SqlError` and
+     the other engine-neutral names from std.sqlite to std.sql, which the
+     rule allows because std.sqlite was experimental.
    - std has no version of its own; it is the compiler's.
 7. **Each std module gets its own ADR before code**, listing its exported
    types, functions and failures. This ADR settles only the rules. The

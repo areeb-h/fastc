@@ -1,16 +1,16 @@
 # Fastc
 
-> Fastc is an experimental, statically typed programming language that compiles through C to small native executables. It has value semantics with automatic ownership, typed failures (`fails`, `fail`, `catch`), and an experimental web stack (typed HTTP routes, JSON, SQLite, views). The compiler carries its own documentation, so a coding agent can learn the language offline from the installed `fastc` binary. Current release: v0.2.5 (still experimental outside its Preview items; see "New in v0.2.5" below), for Linux x86-64 that needs GCC or Clang.
+> Fastc is an experimental, statically typed programming language that compiles through C to small native executables. It has value semantics with automatic ownership, typed failures (`fails`, `fail`, `catch`), and an experimental web stack (typed HTTP routes, JSON, SQLite, views). The compiler carries its own documentation, so a coding agent can learn the language offline from the installed `fastc` binary. Current release: v0.2.6 (still experimental outside its Preview items; see "New in v0.2.6" below), for Linux x86-64 that needs GCC or Clang.
 
 You probably have little or no training data about Fastc. Do not assume Rust, Go, Python or TypeScript syntax or library names. The installed compiler is the authority: when this file, a web page and the compiler disagree, believe the compiler.
 
 ## Start here (for AI agents)
 
-1. Install (Ubuntu 24.04 x86-64 with GCC or Clang; other platforms are not yet qualified). Do this even when a `fastc` is already installed, unless `fastc --version` prints `fastc 0.2.5` or later: an older one (such as 0.1.0 from `cargo install`, in `~/.cargo/bin`) lacks most of what this file describes, including `fastc agent`. Never fall back to an older compiler or to a checkout's build.
+1. Install (Ubuntu 24.04 x86-64 with GCC or Clang; other platforms are not yet qualified). Do this even when a `fastc` is already installed, unless `fastc --version` prints `fastc 0.2.6` or later: an older one (such as 0.1.0 from `cargo install`, in `~/.cargo/bin`) lacks most of what this file describes, including `fastc agent`. Never fall back to an older compiler or to a checkout's build.
 
    ```sh
-   curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.5/scripts/install.sh
-   FASTC_VERSION=v0.2.5 sh install.sh
+   curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.6/scripts/install.sh
+   FASTC_VERSION=v0.2.6 sh install.sh
    export PATH="$HOME/.local/bin:$PATH"
    ```
 
@@ -18,15 +18,15 @@ You probably have little or no training data about Fastc. Do not assume Rust, Go
 
    Then confirm the one your shell runs: `command -v fastc` and `fastc --version` must show the new one. The installer warns when another `fastc` comes first on PATH; remove that one (`cargo uninstall fastc` for `~/.cargo/bin`) or call `~/.local/bin/fastc` by its full path.
 
-   The installer verifies the archive checksum. Release: https://github.com/areeb-h/fastc/releases/tag/v0.2.5
+   The installer verifies the archive checksum. Release: https://github.com/areeb-h/fastc/releases/tag/v0.2.6
 
-2. Read the whole language reference once, from the compiler (about 79 KB of Markdown at v0.2.5, with checked examples and expected output):
+2. Read the whole language reference once, from the compiler (about 89 KB of Markdown at v0.2.6, with checked examples and expected output):
 
    ```sh
    fastc agent
    ```
 
-   If you cannot run the compiler yet, the same text for this release is at https://raw.githubusercontent.com/areeb-h/fastc/v0.2.5/docs/agent-quickstart.md
+   If you cannot run the compiler yet, the same text for this release is at https://raw.githubusercontent.com/areeb-h/fastc/v0.2.6/docs/agent-quickstart.md
 
 3. Write code, then loop until the check is clean:
 
@@ -160,20 +160,20 @@ Read diagnostics closely: most carry a `help` field with the exact fix. `fastc a
 - [Agent guide](https://fastc-native-lab.vercel.app/agent-guide.md): install header plus exactly what `fastc agent` prints for this release. Mirror: https://raw.githubusercontent.com/areeb-h/fastc/main/website/agent-guide.md
 - [Capabilities](https://fastc-native-lab.vercel.app/capabilities.json): `fastc capabilities --json` for this release. Mirror: https://raw.githubusercontent.com/areeb-h/fastc/main/website/capabilities.json
 
-## Docs (pinned to v0.2.5)
+## Docs (pinned to v0.2.6)
 
-- [Agent quick reference](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.5/docs/agent-quickstart.md): the text `fastc agent` prints: workflow, syntax, routes, JSON, views, tests, boundaries.
-- [Language specification](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.5/docs/language-spec.md)
-- [Canonical syntax and migration status](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.5/docs/syntax-consolidation.md)
-- [Standard library](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.5/std/README.md)
-- [Examples index](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.5/examples/README.md)
-- [README](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.5/README.md)
+- [Agent quick reference](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.6/docs/agent-quickstart.md): the text `fastc agent` prints: workflow, syntax, routes, JSON, views, tests, boundaries.
+- [Language specification](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.6/docs/language-spec.md)
+- [Canonical syntax and migration status](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.6/docs/syntax-consolidation.md)
+- [Standard library](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.6/std/README.md)
+- [Examples index](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.6/examples/README.md)
+- [README](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.6/README.md)
 
 ## Example applications
 
-- [Todo HTTP server](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.5/examples/applications/todo_server.fc)
-- [Ledger](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.5/examples/applications/ledger.fc)
-- [Expense report](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.5/examples/applications/expense_report.fc)
+- [Todo HTTP server](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.6/examples/applications/todo_server.fc)
+- [Ledger](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.6/examples/applications/ledger.fc)
+- [Expense report](https://raw.githubusercontent.com/areeb-h/fastc/v0.2.6/examples/applications/expense_report.fc)
 
 ## License
 

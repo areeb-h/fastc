@@ -61,14 +61,18 @@
   </div>
 
   <nav class="vindex" aria-label="Versions">
+    <a href="#v0-2-6">
+      <span class="vnum">0.2.6</span>
+      <span class="pill latest">Latest</span>
+      <span class="vsum">UUIDs, PostgreSQL, test cases, command-line options, <code>--fast</code></span>
+    </a>
     <a href="#v0-2-5">
       <span class="vnum">0.2.5</span>
-      <span class="pill latest">Latest</span>
+      <span class="pill">Previous</span>
       <span class="vsum">Transaction blocks, table records, SQL checked against your schema</span>
     </a>
     <a href="#v0-2-4">
       <span class="vnum">0.2.4</span>
-      <span class="pill">Previous</span>
       <span class="vsum">Transactions that return nothing, static servers again, agent recipes</span>
     </a>
     <a href="#v0-2-3">
@@ -90,11 +94,135 @@
     </a>
   </nav>
 
+  <!-- 0.2.6 -->
+  <section class="release" id="v0-2-6" aria-labelledby="v0-2-6-title">
+    <div class="release-meta">
+      <h2 id="v0-2-6-title">0.2.6</h2>
+      <span class="pill latest">Latest</span>
+      <p>Released December 15, 2026.</p>
+      <div class="meta-actions">
+        <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.6/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
+        <a class="btn small" href="https://github.com/areeb-h/fastc/releases/tag/v0.2.6">Release notes</a>
+      </div>
+      <p class="upgrade"><b>Upgrading:</b> <code>Sql</code>, <code>Value</code>, <code>SqlError</code>, <code>trusted</code>, <code>contains</code> and <code>retryable</code> moved to the new module std.sql, shared by every database engine: write <code>import std.sql.{SqlError}</code> beside <code>import std.sqlite.{Db, open}</code> (the old import is refused with that help). <code>SqlError</code>’s <code>Other(code: int, …)</code> is now <code>Engine(code: str, …)</code>. Nothing else in your code needs to change.</p>
+      <!-- TODO(v0.2.6 footprint): add the download size from v0.2.6's footprint.json here, as 0.2.5's note did. -->
+    </div>
+    <div class="changes">
+
+      <article class="change">
+        <div class="change-head"><span class="kind new">New</span><h3>UUIDs, every version, as a native type</h3></div>
+        <p>std.uuid’s <code>Uuid</code> is 16 bytes held by value. <code>v7()</code> sorts by creation time and is the recommended database key; every <code>v7()</code> a process makes is greater than the last, even when the clock goes back. <code>v4</code>, <code>v1</code>, <code>v6</code> (with a random node, never a MAC address), <code>v3</code>, <code>v5</code> and <code>v8</code> are there too. <code>parse</code> reads only the canonical text and names <code>parse_urn</code> or <code>parse_hex</code> for the other forms. A <code>Uuid</code> prints, logs and encodes to JSON as its text, and is a 16-byte BLOB in SQLite and a <code>uuid</code> in PostgreSQL. Experimental (ADR 0100).</p>
+        <div class="window"><div class="window-head"><span class="window-title file">ids.fc</span></div>
+<pre tabindex="0"><code><span class="kw">import</span> std.uuid.{<span class="ty">Uuid</span>, <span class="ty">UuidError</span>, v4, v7, v5, dns, parse}
+
+<span class="kw">fn</span> main() <span class="kw">fails</span> <span class="ty">UuidError</span> {
+    a = v7()
+    b = v7()
+    print(a &lt; b, a.version(), v4().version())
+    known: <span class="ty">Uuid</span> = <span class="str">"6ba7b810-9dad-11d1-80b4-00c04fd430c8"</span>
+    print(known == parse(<span class="str">"6BA7B810-9DAD-11D1-80B4-00C04FD430C8"</span>)?)
+    print(v5(dns(), <span class="str">"fastc.dev"</span>))
+    urn = <span class="str">"urn:uuid:6ba7b810-9dad-11d1-80b4-00c04fd430c8"</span>
+    got = parse(urn) <span class="kw">catch</span> e {
+        print(<span class="str">"refused: {e}"</span>)
+        <span class="kw">return</span>
+    }
+    print(got)
+}</code></pre></div>
+        <div class="ba">
+          <div class="ba-pane after"><span class="ba-label">Output</span><pre class="wrapped" tabindex="0"><code>true 7 4
+true
+69ef13ca-4d98-50df-bbda-e5c754dc3309
+refused: Form(message: "this is a UUID's URN, which `parse` doesn't read: read it with `parse_urn`")</code></pre></div>
+        </div>
+        <div class="window"><div class="window-head"><span class="window-title file">admin.fc</span></div>
+<pre tabindex="0"><code><span class="kw">import</span> std.uuid.{<span class="ty">Uuid</span>}
+
+<span class="kw">fn</span> admin() -&gt; <span class="ty">Uuid</span> = <span class="str">"6ba7b810-9dad-11d1-80b4-00c04fd430cg"</span>
+
+<span class="kw">fn</span> main() {
+    print(admin())
+}</code></pre></div>
+        <div class="ba">
+          <div class="ba-pane "><span class="ba-label">A literal is checked when compiling</span><pre class="wrapped" tabindex="0"><code>error: this string isn't a UUID: the character at byte 35 isn't where a UUID has it: hexadecimal digits with hyphens after the 8th, 12th, 16th and 20th
+help: byte 35 is `g`; write the canonical text, as `"6ba7b810-9dad-11d1-80b4-00c04fd430c8"`</code></pre></div>
+        </div>
+        <p>v4 takes 66 ns and v7 72 ns here, against 297 and 404 ns for Rust’s <code>uuid</code> crate (<code>bench/uuid</code>, 30 paired runs on a shared machine; read as ratios). <code>parse</code> is still slower than Rust’s.</p>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind new">New</span><h3>PostgreSQL, over verified TLS only</h3></div>
+        <p>A database declared <code>engine = "postgres"</code> in <code>fastc.toml</code> is opened with std.postgres’s <code>connect</code>, which takes the URL as a <code>Secret</code>. It connects only with TLS that verifies the server’s name and SCRAM-SHA-256: <code>md5</code>, plain passwords and unverified TLS are refused, and so is a URL trying to loosen that. <code>sql { … }</code> blocks, <code>one</code>, <code>maybe</code>, <code>all</code> and <code>run</code> work as on SQLite, and errors map to the same <code>SqlError</code> cases. Table records, transaction blocks and migrations on PostgreSQL come later. Experimental (ADR 0084).</p>
+        <div class="window"><div class="window-head"><span class="window-title file">main.fc</span></div>
+<pre tabindex="0"><code><span class="kw">import</span> std.secret.{<span class="ty">Secret</span>}
+<span class="kw">import</span> std.<span class="kw">sql</span>.{<span class="ty">SqlError</span>}
+<span class="kw">import</span> std.postgres.{connect, one}
+
+<span class="kw">type</span> <span class="ty">Count</span>(n: <span class="ty">int</span>)
+
+<span class="kw">fn</span> main() <span class="kw">fails</span> <span class="ty">SqlError</span> {
+    db = connect(<span class="ty">Secret</span>(value: <span class="str">"postgresql://app@db.internal/shelf"</span>))?
+    min = <span class="num">3</span>
+    c: <span class="ty">Count</span> = one(db, <span class="kw">sql</span> { SELECT count(*)::<span class="ty">int</span> AS n FROM books WHERE stock &gt;= $min })?
+    print(<span class="str">"{c.n} books in stock"</span>)
+}</code></pre></div>
+        <p>Checked with <code>fastc check</code>; running it needs a PostgreSQL server and libpq.</p>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind new">New</span><h3>Test cases and <code>assert … fails</code></h3></div>
+        <p><code>test "adds" for (a, b, want) in [ … ] { … }</code> runs each element as a test of its own, named <code>adds [2]</code> and reported with its case. <code>assert call fails Pattern</code> passes only when the call fails that way. Experimental (ADR 0093).</p>
+        <div class="window"><div class="window-head"><span class="window-title file">adds.fc</span></div>
+<pre tabindex="0"><code><span class="kw">fn</span> add(a: <span class="ty">int</span>, b: <span class="ty">int</span>) -&gt; <span class="ty">int</span> = a + b
+
+<span class="kw">test</span> <span class="str">"adds"</span> <span class="kw">for</span> (a, b, want) <span class="kw">in</span> [(<span class="num">1</span>, <span class="num">2</span>, <span class="num">3</span>), (<span class="num">2</span>, <span class="num">2</span>, <span class="num">4</span>), (<span class="num">5</span>, -<span class="num">5</span>, <span class="num">0</span>)] {
+    <span class="kw">assert</span> add(a, b) == want
+}</code></pre></div>
+        <div class="ba">
+          <div class="ba-pane after"><span class="ba-label">fastc test adds.fc</span><pre class="wrapped" tabindex="0"><code>3 passed, 0 failed, in 1 file</code></pre></div>
+        </div>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind new">New</span><h3>Command-line options read into a record</h3></div>
+        <p><code>std.process.options()</code> fills a record from <code>--name value</code> or <code>--name=value</code>: <code>bool</code> fields are flags, array fields repeat, other arguments go to <code>args</code>, and defaults apply. An unknown or repeated option fails with <code>OptionError</code>. Experimental (ADR 0099).</p>
+        <div class="window"><div class="window-head"><span class="window-title file">serve.fc</span></div>
+<pre tabindex="0"><code><span class="kw">import</span> std.process.{options, <span class="ty">OptionError</span>}
+
+<span class="kw">type</span> <span class="ty">Options</span>(port: <span class="ty">int</span> = <span class="num">8080</span>, verbose: <span class="ty">bool</span> = false, args: [<span class="ty">str</span>] = [])
+
+<span class="kw">fn</span> main() <span class="kw">fails</span> <span class="ty">OptionError</span> {
+    opts: <span class="ty">Options</span> = options()?
+    print(<span class="str">"port {opts.port}, verbose {opts.verbose}, files {opts.args}"</span>)
+}</code></pre></div>
+        <div class="ba">
+          <div class="ba-pane after"><span class="ba-label">./serve --port=9000 --verbose a.txt b.txt</span><pre class="wrapped" tabindex="0"><code>port 9000, verbose true, files ["a.txt", "b.txt"]</code></pre></div>
+          <div class="ba-pane "><span class="ba-label">./serve --prot 1</span><pre class="wrapped" tabindex="0"><code>error: OptionError(option: "--prot", message: "unknown option `--prot`")</code></pre></div>
+        </div>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind new">New</span><span class="kind better">Better</span><h3>Faster builds while you iterate, and tuple assignment</h3></div>
+        <ul class="ticks">
+          <li><code>fastc run --fast</code> and <code>fastc build --fast</code> compile at <code>-O0</code> against the cached runtime: a cold build of the self-hosted parser takes about 1.8 s instead of 8.6 s. The program behaves as its release build does, more slowly (ADR 0103, experimental).</li>
+          <li><code>(a, b) = (b, a + b)</code> assigns existing <code>mut</code> names, and <code>(xs[i], xs[j]) = (xs[j], xs[i])</code> swaps places; every right side is read before anything is assigned (ADR 0102, experimental).</li>
+          <li>Maps start smaller: an empty <code>{}</code> shares one header, and small maps scan up to 8 entries before hashing (ADR 0098).</li>
+        </ul>
+      </article>
+
+      <article class="change">
+        <div class="change-head"><span class="kind fixed">Fixed</span><h3>Operands are read left to right even when one can panic</h3></div>
+        <p>In <code>a * a + b * b</code> with both products overflowing, GCC reported <code>b * b</code> and Clang <code>a * a</code>, and in <code>a * a + noisy(7)</code> the call ran, and printed, before the panic that should have stopped it. Operands and arguments are now evaluated left to right, stopping at the first panic, as the language specification says. Affects every earlier release.</p>
+      </article>
+    </div>
+  </section>
+
+
   <!-- 0.2.5 -->
   <section class="release" id="v0-2-5" aria-labelledby="v0-2-5-title">
     <div class="release-meta">
       <h2 id="v0-2-5-title">0.2.5</h2>
-      <span class="pill latest">Latest</span>
+      <span class="pill">Previous</span>
       <p>Released December 15, 2026.</p>
       <div class="meta-actions">
         <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.5/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
@@ -108,7 +236,8 @@
         <div class="change-head"><span class="kind new">New</span><h3>Transaction blocks: every write or none</h3></div>
         <p><code>transaction db as tx { … }</code> runs its body in one transaction through the handle <code>tx</code> and commits at its end. <code>fail</code>, a <code>?</code> passing an error or a failed commit rolls everything back and passes the error on. <code>transaction read db as tx</code> refuses writes, and a block begun on <code>tx</code> is a savepoint. Experimental (capability <code>sql_transactions</code>).</p>
         <div class="window"><div class="window-head"><span class="window-title file">move.fc</span></div>
-<pre tabindex="0"><code><span class="kw">import</span> std.sqlite.{<span class="ty">Db</span>, <span class="ty">SqlError</span>, open, exec, one, run}
+<pre tabindex="0"><code><span class="kw">import</span> std.sql.{<span class="ty">SqlError</span>}
+<span class="kw">import</span> std.sqlite.{<span class="ty">Db</span>, open, exec, one, run}
 
 <span class="kw">type</span> <span class="ty">MoveError</span> = Short(have: <span class="ty">int</span>)
 
@@ -152,7 +281,8 @@ help: use the block's handle instead</code></pre></div>
     stock INTEGER NOT NULL DEFAULT 0
 ) STRICT;</code></pre></div>
         <div class="window"><div class="window-head"><span class="window-title file">main.fc</span></div>
-<pre tabindex="0"><code><span class="kw">import</span> std.sqlite.{<span class="ty">SqlError</span>, open}
+<pre tabindex="0"><code><span class="kw">import</span> std.sql.{<span class="ty">SqlError</span>}
+<span class="kw">import</span> std.sqlite.{open}
 
 <span class="kw">type</span> <span class="ty">Book</span>(id: <span class="ty">int</span>, title: <span class="ty">str</span>, author: <span class="ty">str</span>, stock: <span class="ty">int</span>) <span class="kw">table</span> books
 
@@ -230,7 +360,6 @@ true true</code></pre></div>
   <section class="release" id="v0-2-4" aria-labelledby="v0-2-4-title">
     <div class="release-meta">
       <h2 id="v0-2-4-title">0.2.4</h2>
-      <span class="pill">Previous</span>
       <p>Released December 14, 2026.</p>
       <div class="meta-actions">
         <a class="btn primary small" href="https://github.com/areeb-h/fastc/releases/download/v0.2.4/fastc-linux-x86_64.tar.gz"><svg><use href="#i-down"/></svg>Download</a>
@@ -244,13 +373,14 @@ true true</code></pre></div>
         <div class="change-head"><span class="kind fixed">Fixed</span><h3>Transactions whose body returns nothing compile</h3></div>
         <p>Calling a generic function with a body that returns nothing, such as std.sqlite’s <code>transaction</code>, produced C that the C compiler rejected, so the body had to return a value it didn’t need. Now nothing is bound, passed or returned, and every call still runs in order. Keeping nothing in an array, optional, map, tuple or record field is refused at the call, naming where. Affects every release with generics.</p>
         <div class="window"><div class="window-head"><span class="window-title file">claims.fc</span></div>
-<pre tabindex="0"><code><span class="kw">import</span> std.sqlite
+<pre tabindex="0"><code><span class="kw">import</span> std.sql
+<span class="kw">import</span> std.sqlite
 
-<span class="kw">fn</span> record(db: sqlite.<span class="ty">Db</span>, key: <span class="ty">str</span>) <span class="kw">fails</span> sqlite.<span class="ty">SqlError</span> {
-    db.run(<span class="str">"INSERT INTO seen (key) VALUES (?)"</span>, [sqlite.Text(key)])?
+<span class="kw">fn</span> record(db: sqlite.<span class="ty">Db</span>, key: <span class="ty">str</span>) <span class="kw">fails</span> sql.<span class="ty">SqlError</span> {
+    db.run(<span class="str">"INSERT INTO seen (key) VALUES (?)"</span>, [sql.Text(key)])?
 }
 
-<span class="kw">fn</span> main() <span class="kw">fails</span> sqlite.<span class="ty">SqlError</span> {
+<span class="kw">fn</span> main() <span class="kw">fails</span> sql.<span class="ty">SqlError</span> {
     db = sqlite.open(<span class="str">":memory:"</span>)?
     db.exec(<span class="str">"CREATE TABLE seen (key TEXT PRIMARY KEY)"</span>)?
     db.transaction(d =&gt; record(d, <span class="str">"a"</span>)?)?

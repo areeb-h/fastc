@@ -31,6 +31,7 @@
       "args": [
         "file (optional: the project's main.fc)",
         "--debug (optional)",
+        "--fast (optional, experimental: builds quickest, without the sanitizers, running slower; ADR 0103)",
         "program arguments (optional)"
       ],
       "status": "supported"
@@ -40,6 +41,8 @@
         "file",
         "-o",
         "output",
+        "--debug (optional)",
+        "--fast (optional, experimental: builds quickest, without the sanitizers, running slower; ADR 0103)",
         "--log level (experimental: leaves std.log calls below the level out, after checking them)"
       ],
       "status": "supported"
@@ -223,6 +226,7 @@
     "array_truncate": "experimental",
     "array_contains": "experimental",
     "number_min_max": "experimental",
+    "tuple_assignment": "experimental",
     "stderr_print": "experimental",
     "raw_strings": "experimental",
     "byte_literals": "experimental",
@@ -233,6 +237,8 @@
     "sql_predicates": "experimental",
     "sql_transactions": "experimental",
     "sql_table_records": "experimental",
+    "sql_postgres": "experimental",
+    "uuids": "experimental",
     "regions": "supported",
     "owned_blocks": "experimental",
     "record_layouts": "experimental",
@@ -246,6 +252,8 @@
     "c_interop": "in_progress",
     "packages": "experimental",
     "tests_and_assert": "supported",
+    "assert_fails": "experimental",
+    "test_cases": "experimental",
     "defaults_and_named_arguments": "supported",
     "record_with": "supported",
     "positional_patterns": "experimental",
@@ -270,7 +278,10 @@
         "net": "supported",
     "process": "experimental",
     "secret": "experimental",
-    "sqlite": "experimental"
+    "postgres": "experimental",
+    "sql": "experimental",
+    "sqlite": "experimental",
+    "uuid": "experimental"
   },
   "diagnostics": {
     "format": "json-v1",

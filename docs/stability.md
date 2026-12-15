@@ -45,7 +45,7 @@ requirements, none of which the entry has been audited against yet.
 | `verify` | Experimental | packages (ADR 0051, 0053) |
 | `explain-c` | Experimental | none planned: the generated C has no compatibility promise |
 | `explain` | Experimental | One entry for every form: `explain resources` rests on ADR 0067 (O1–O6 implemented), `explain layout` on ADR 0069's record layouts, which wait on its read benchmark and a second target (ADR 0070 section 4); `explain sql` on databases (ADR 0083 DB3) |
-| `db` | Experimental | Preview checklist (ADR 0083 DB3); `schema_policy = "compatible"` (ADR 0088) and PostgreSQL (ADR 0084) not yet |
+| `db` | Experimental | Preview checklist (ADR 0083 DB3); `schema_policy = "compatible"` (ADR 0088) and migrations on PostgreSQL (ADR 0084 shipped PG1 in v0.2.6; its migrations are refused when compiling) not yet |
 | `export-classifier` | Experimental | Preview checklist (research export) |
 | `check-buffer` | Preview | Stable: released at Preview (ADR 0070); contract in ADR 0070 section 4 |
 | `lsp` | Experimental | Preview checklist: a protocol foundation, not a full server |

@@ -36,17 +36,18 @@ checks arithmetic and bounds, and exposes resource decisions through inspection 
 - **Native:** optimized executables without a language VM or tracing garbage collector.
 - **Resource-aware:** value semantics, copy-on-write and compiler-checked ownership.
 - **Inspectable:** embedded documentation, diagnostics and semantic tooling.
-- **Practical:** experimental HTTP, JSON, SQLite and native interoperability.
+- **Practical:** experimental HTTP, JSON, SQL checked against your schema (SQLite, and PostgreSQL),
+  UUIDs, command-line options and native interoperability.
 
 ## Get started
 
-**[Download v0.2.5](https://github.com/areeb-h/fastc/releases/tag/v0.2.5)** · Linux x86-64
+**[Download v0.2.6](https://github.com/areeb-h/fastc/releases/tag/v0.2.6)** · Linux x86-64
 
 On Ubuntu 24.04 with GCC or Clang:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.5/scripts/install.sh
-FASTC_VERSION=v0.2.5 sh install.sh
+curl -fsSLO https://raw.githubusercontent.com/areeb-h/fastc/v0.2.6/scripts/install.sh
+FASTC_VERSION=v0.2.6 sh install.sh
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
@@ -68,6 +69,8 @@ fastc build main.fc -o hello
 ```
 
 ## Small by design
+
+<!-- TODO(v0.2.6 footprint): replace these figures, the release line below and the build evidence link with v0.2.6's footprint.json; until then they are v0.2.5's measurements. -->
 
 | Metric | Measured |
 | --- | ---: |
@@ -117,8 +120,9 @@ guess is wrong.
 
 Fastc is under active development. The compiler is currently written in Rust;
 self-hosting is a development direction ([ADR 0071](docs/adr/0071-self-hosting.md)):
-`compiler/` holds a lexer and a parser for expressions and statements written in
-Fastc, checked against the Rust ones and not yet used by the shipped compiler.
+`compiler/` holds Fastc ports of the lexer, parser, diagnostics, formatter,
+module loader, symbol resolution and part of the type checker, each checked
+against the Rust one in the gate and not yet used by the shipped compiler.
 APIs and syntax may change.
 Contributions, reproducible benchmarks and bug reports are welcome.
 
