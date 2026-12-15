@@ -93,7 +93,7 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
                     if !crate::lower::callable(callee) {
                         return bad(format!("{at}: `{}` can't be called from NIR", callee.name));
                     }
-                    let params: Vec<NTy> = callee.params.iter().map(|&p| hir_ty(&callee.locals[p].ty).unwrap()).collect();
+                    let params: Vec<NTy> = callee.params.iter().map(|&p| crate::lower::param_ty(&callee.locals[p].ty).unwrap()).collect();
                     let got: Vec<NTy> = args.iter().map(|&a| ty(a)).collect();
                     if params != got {
                         return bad(format!("{at}: `{}` takes {params:?}, given {got:?}", callee.name));
@@ -111,6 +111,21 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
                         return bad(format!("{at}: print to fd {fd}"));
                     }
                 }
+                Op::ArrLen(a) => {
+                    all(&[*a], NTy::ArrI64)?;
+                    want_dst(Some(NTy::I64))?;
+                }
+                Op::ArrGet(a, x, from_end, c) => {
+                    all(&[*a], NTy::ArrI64)?;
+                    all(&[*x], NTy::I64)?;
+                    want_dst(Some(NTy::I64))?;
+                    if *from_end && *c != Check::Checked {
+                        return bad(format!("{at}: no rule proves an index from the end"));
+                    }
+                }
+            }
+            if i.dst.is_some_and(|d| ty(d) == NTy::ArrI64) {
+                return bad(format!("{at}: an array register is assigned"));
             }
         }
         match &b.term {
@@ -140,10 +155,13 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
     definite_assignment(f, &cfg)?;
     for (bi, b) in f.blocks.iter().enumerate() {
         for (ii, i) in b.insts.iter().enumerate() {
-            if let Op::Bin(_, _, _, Check::Proven(rule)) = &i.op {
-                prove(f, &cfg, Block(bi as u32), ii, rule)
-                    .map_err(|e| VerifyError(format!("b{bi}[{ii}]: fact not proven: {}", e.0)))?;
-            }
+            let proved = match &i.op {
+                Op::Bin(_, _, _, Check::Proven(rule @ Rule::RangeStep { .. })) => prove(f, &cfg, Block(bi as u32), ii, rule),
+                Op::ArrGet(_, _, _, Check::Proven(rule @ Rule::InBounds { .. })) => in_bounds(f, &cfg, Block(bi as u32), ii, rule),
+                Op::Bin(_, _, _, Check::Proven(_)) | Op::ArrGet(_, _, _, Check::Proven(_)) => bad("the rule doesn't apply to this operation"),
+                _ => Ok(()),
+            };
+            proved.map_err(|e| VerifyError(format!("b{bi}[{ii}]: fact not proven: {}", e.0)))?;
         }
     }
     Ok(())
@@ -156,6 +174,8 @@ pub fn used(op: &Op) -> Vec<Reg> {
         Op::Copy(a) | Op::Neg(a, _) | Op::BitNot(a) | Op::Not(a) | Op::PrintInt(_, a) => vec![*a],
         Op::Bin(_, a, b, _) | Op::Cmp(_, a, b) => vec![*a, *b],
         Op::Call(_, args) => args.clone(),
+        Op::ArrLen(a) => vec![*a],
+        Op::ArrGet(a, i, _, _) => vec![*a, *i],
     }
 }
 
@@ -275,7 +295,7 @@ fn defs(f: &NFn, cfg: &Cfg, r: Reg) -> Vec<(Block, usize)> {
 }
 
 fn prove(f: &NFn, cfg: &Cfg, at: Block, index: usize, rule: &Rule) -> R {
-    let Rule::RangeStep { bound: e, guard, body } = *rule;
+    let Rule::RangeStep { bound: e, guard, body } = *rule else { return bad("not a range step") };
     let inst = &f.block(at).insts[index];
     // 1. The step is `v = v + one`, `one` defined once, as the constant 1.
     let Op::Bin(BinOp::Add, v, one, _) = inst.op else { return bad("not an add") };
@@ -331,6 +351,87 @@ fn prove(f: &NFn, cfg: &Cfg, at: Block, index: usize, rule: &Rule) -> R {
     // definition keeps a stale comparison from being reused.
     if defs(f, cfg, c).len() != 1 {
         return bad("the condition has more than one definition");
+    }
+    Ok(())
+}
+
+/// Follow single-definition copies back to the defining operation.
+fn source<'f>(f: &'f NFn, cfg: &Cfg, mut r: Reg) -> Option<&'f Op> {
+    for _ in 0..f.regs.len() + 1 {
+        let [(b, i)] = defs(f, cfg, r)[..] else { return None };
+        match &f.block(b).insts[i].op {
+            Op::Copy(s) => r = *s,
+            op => return Some(op),
+        }
+    }
+    None
+}
+
+/// [`Rule::InBounds`]: see its documentation for what is checked.
+fn in_bounds(f: &NFn, cfg: &Cfg, at: Block, index: usize, rule: &Rule) -> R {
+    let Rule::InBounds { bound: e, guard, body } = *rule else { return bad("not an index rule") };
+    let Op::ArrGet(arr, v, false, _) = f.block(at).insts[index].op else { return bad("not an index from the start") };
+    if (guard.0 as usize) >= f.blocks.len() || (body.0 as usize) >= f.blocks.len() {
+        return bad("guard or body out of range");
+    }
+    // 1. The array is a parameter that is never assigned, so its count is
+    //    the same everywhere; the bound is that count.
+    if !f.params.contains(&arr) || !defs(f, cfg, arr).is_empty() {
+        return bad("the array isn't an unassigned parameter");
+    }
+    if source(f, cfg, e) != Some(&Op::ArrLen(arr)) {
+        return bad("the bound isn't the array's count");
+    }
+    // 2. Every definition of the index leaves it `>= 0`: a constant `>= 0`,
+    //    or a proven step `v = v + 1` (no overflow, by its own rule, which
+    //    the caller verifies).
+    for (b, i) in defs(f, cfg, v) {
+        let ok = match &f.block(b).insts[i].op {
+            Op::Bin(BinOp::Add, a, _, Check::Proven(Rule::RangeStep { .. })) => *a == v,
+            Op::Copy(s) => matches!(source(f, cfg, *s), Some(Op::Const(k)) if *k >= 0),
+            _ => false,
+        };
+        if !ok {
+            return bad("the index has a definition that may make it negative");
+        }
+    }
+    // 3. `body`'s only predecessor is `guard`, entered on the true edge of
+    //    `c = v < e`, computed in the guard after its last change to v or e.
+    if cfg.preds[body.0 as usize] != [guard] {
+        return bad("the body has a predecessor other than its guard");
+    }
+    let Term::Branch(c, t, _) = f.block(guard).term else { return bad("the guard doesn't branch") };
+    if t != body {
+        return bad("the guard's true edge doesn't lead to the body");
+    }
+    let gi = &f.block(guard).insts;
+    let Some(ci) = gi.iter().rposition(|i| i.dst == Some(c)) else { return bad("the condition isn't computed in the guard") };
+    if gi[ci].op != Op::Cmp(CmpOp::Lt, v, e) {
+        return bad("the guard's condition isn't `index < bound`");
+    }
+    if gi[ci + 1..].iter().any(|i| i.dst.is_some_and(|d| d == v || d == e || d == c)) {
+        return bad("the guard changes the index, bound or condition after comparing");
+    }
+    // 4. No path reaches the read without entering `body` since the start
+    //    of the function or since the last change to v or e.
+    let mut starts = vec![(Block(0), 0, true)];
+    for r in [v, e] {
+        starts.extend(defs(f, cfg, r).into_iter().map(|(b, i)| (b, i + 1, false)));
+    }
+    let mut seen = HashSet::new();
+    while let Some((b, from, first)) = starts.pop() {
+        if from == 0 && !first {
+            if b == body {
+                continue;
+            }
+            if !seen.insert(b) {
+                continue;
+            }
+        }
+        if b == at && from <= index {
+            return bad("a path reaches the read without passing the guard");
+        }
+        starts.extend(f.succs(b).into_iter().map(|s| (s, 0, false)));
     }
     Ok(())
 }

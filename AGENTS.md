@@ -87,8 +87,9 @@ checker): Fastc ports of compiler components, checked against the Rust ones by `
 `scripts/self-host-fmt.sh`, `scripts/self-host-modules.sh`,
 `scripts/self-host-symbols.sh`, `scripts/self-host-loader.sh` and
 `scripts/self-host-decls.sh`.
-`crates/nir` holds native-backend research (ADR 0096 NB0): an int-and-bool
-IR with checked proof facts, lowered back to C and compared against the C
+`crates/nir` holds native-backend research (ADR 0096 NB0): an IR for
+`int`, `bool` and read-only `[int]` parameters with checked proof facts
+(range steps, bounds), lowered back to C and compared against the C
 backend by `cargo test -p fastc_nir`; nothing in the shipped compiler uses it.
 The Rust compiler in `crates/` is authoritative; a change to a ported Rust
 component's output must change its Fastc port in the same batch.

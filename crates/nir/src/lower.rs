@@ -22,12 +22,20 @@ fn scalar(t: &Ty) -> Option<NTy> {
     }
 }
 
-/// Whether calls to `f` can be made from NIR: scalar parameters by value,
-/// a scalar or unit result, and no failure.
+/// A parameter's type: a scalar, or a read-only `[int]`.
+pub fn param_ty(t: &Ty) -> Option<NTy> {
+    match t {
+        Ty::Array(e) if **e == Ty::Int => Some(NTy::ArrI64),
+        t => scalar(t),
+    }
+}
+
+/// Whether calls to `f` can be made from NIR: scalar or `[int]`
+/// parameters, none `mut`, a scalar or unit result, and no failure.
 pub fn callable(f: &HFn) -> bool {
     f.errs.is_none()
         && (f.ret == Ty::Unit || scalar(&f.ret).is_some())
-        && f.params.iter().all(|&p| !f.locals[p].by_ref && scalar(&f.locals[p].ty).is_some())
+        && f.params.iter().all(|&p| !f.locals[p].by_ref && param_ty(&f.locals[p].ty).is_some())
 }
 
 /// The C name the C backend gives `f`.
@@ -45,6 +53,16 @@ struct Loop {
     exit: Block,
 }
 
+/// An enclosing `for v in k..arr.count()` with `k >= 0`: inside its body
+/// `arr[v]` is in bounds ([`Rule::InBounds`]).
+struct InRange {
+    var: LocalId,
+    arr: Reg,
+    bound: Reg,
+    guard: Block,
+    body: Block,
+}
+
 struct Lower<'a> {
     prog: &'a HProgram,
     f: &'a HFn,
@@ -54,6 +72,7 @@ struct Lower<'a> {
     /// until a new block is started (code after `return` is dropped).
     cur: Option<Block>,
     loops: Vec<Loop>,
+    ranges: Vec<InRange>,
     line: u32,
 }
 
@@ -74,6 +93,7 @@ pub fn lower(prog: &HProgram, index: usize) -> R<NFn> {
         locals: HashMap::new(),
         cur: None,
         loops: vec![],
+        ranges: vec![],
         line: f.line as u32,
     };
     for &p in &f.params {
@@ -81,7 +101,7 @@ pub fn lower(prog: &HProgram, index: usize) -> R<NFn> {
         if local.by_ref {
             return no("a `mut` parameter");
         }
-        let Some(t) = scalar(&local.ty) else { return no(format!("parameter type {:?}", local.ty)) };
+        let Some(t) = param_ty(&local.ty) else { return no(format!("parameter type {:?}", local.ty)) };
         let r = l.reg(t);
         l.locals.insert(p, r);
         l.out.params.push(r);
@@ -144,6 +164,9 @@ impl Lower<'_> {
             return Ok(r);
         }
         let local = &self.f.locals[id];
+        if param_ty(&local.ty) == Some(NTy::ArrI64) {
+            return no(format!("an array local `{}` (only parameters)", local.name));
+        }
         let Some(t) = scalar(&local.ty) else { return no(format!("local `{}` of type {:?}", local.name, local.ty)) };
         let r = self.reg(t);
         self.locals.insert(id, r);
@@ -215,6 +238,7 @@ impl Lower<'_> {
                 self.start(exit);
             }
             HStmtKind::ForRange { var, start, end, inclusive, body } => self.for_range(*var, start, end, *inclusive, body)?,
+            HStmtKind::ForArray { var, arr, body } => self.for_array(*var, arr, body)?,
             HStmtKind::Return(v) => {
                 let v = match v {
                     Some(e) => Some(self.expr(e)?),
@@ -272,9 +296,23 @@ impl Lower<'_> {
         let c = self.def(NTy::Bool, Op::Cmp(if inclusive { CmpOp::Le } else { CmpOp::Lt }, v, e));
         self.term(Term::Branch(c, b, exit));
         self.start(b);
+        // `for v in k..arr.count()`, k >= 0: `arr[v]` is in bounds.
+        let counts = match (&start.kind, &end.kind, var) {
+            (HExprKind::Int(k), HExprKind::Builtin(Builtin::ArrCount, args), Some(id)) if *k >= 0 && !inclusive => match args.as_slice() {
+                [HExpr { kind: HExprKind::Local(a), .. }] => self.locals.get(a).filter(|&&r| self.out.ty(r) == NTy::ArrI64).map(|&arr| (id, arr)),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some((id, arr)) = counts {
+            self.ranges.push(InRange { var: id, arr, bound: e, guard: head, body: b });
+        }
         self.loops.push(Loop { next: latch, exit });
         self.block(body)?;
         self.loops.pop();
+        if counts.is_some() {
+            self.ranges.pop();
+        }
         self.term(Term::Jump(latch));
         self.start(latch);
         let (guard, step_body) = if inclusive {
@@ -288,6 +326,49 @@ impl Lower<'_> {
         };
         let one = self.def(NTy::I64, Op::Const(1));
         self.emit(Some(v), Op::Bin(BinOp::Add, v, one, Check::Proven(Rule::RangeStep { bound: e, guard, body: step_body })));
+        self.term(Term::Jump(head));
+        self.start(exit);
+        Ok(())
+    }
+
+    /// `for x in arr`, over an `[int]` parameter: a counted loop whose read
+    /// carries [`Rule::InBounds`] and whose step carries [`Rule::RangeStep`].
+    ///
+    /// ```text
+    ///   z = 0; v = z; e = count(arr); jump head
+    /// head:   c = v < e                branch c body exit
+    /// body:   x = arr[v] [proven]  ... jump latch
+    /// latch:  v = v + 1 [proven]       jump head
+    /// ```
+    fn for_array(&mut self, var: Option<LocalId>, arr: &HExpr, body: &HBlock) -> R<()> {
+        let a = self.expr(arr)?;
+        if self.out.ty(a) != NTy::ArrI64 {
+            return no("a loop over an array that isn't an `[int]` parameter");
+        }
+        let x = match var {
+            Some(id) => Some(self.local(id)?),
+            None => None,
+        };
+        let zero = self.def(NTy::I64, Op::Const(0));
+        let v = self.reg(NTy::I64);
+        self.emit(Some(v), Op::Copy(zero));
+        let e = self.def(NTy::I64, Op::ArrLen(a));
+        let (head, b, latch, exit) = (self.new_block(), self.new_block(), self.new_block(), self.new_block());
+        self.term(Term::Jump(head));
+        self.start(head);
+        let c = self.def(NTy::Bool, Op::Cmp(CmpOp::Lt, v, e));
+        self.term(Term::Branch(c, b, exit));
+        self.start(b);
+        if let Some(x) = x {
+            self.emit(Some(x), Op::ArrGet(a, v, false, Check::Proven(Rule::InBounds { bound: e, guard: head, body: b })));
+        }
+        self.loops.push(Loop { next: latch, exit });
+        self.block(body)?;
+        self.loops.pop();
+        self.term(Term::Jump(latch));
+        self.start(latch);
+        let one = self.def(NTy::I64, Op::Const(1));
+        self.emit(Some(v), Op::Bin(BinOp::Add, v, one, Check::Proven(Rule::RangeStep { bound: e, guard: head, body: b })));
         self.term(Term::Jump(head));
         self.start(exit);
         Ok(())
@@ -309,6 +390,13 @@ impl Lower<'_> {
     }
 
     fn expr(&mut self, e: &HExpr) -> R<Reg> {
+        if param_ty(&e.ty) == Some(NTy::ArrI64) {
+            // Only a parameter, read in place: it is never assigned.
+            return match &e.kind {
+                HExprKind::Local(id) => self.local(*id),
+                _ => no("an array value other than a parameter"),
+            };
+        }
         let Some(t) = scalar(&e.ty) else { return no(format!("a value of type {:?}", e.ty)) };
         Ok(match &e.kind {
             HExprKind::Int(v) => self.def(t, Op::Const(*v)),
@@ -359,6 +447,38 @@ impl Lower<'_> {
                 r
             }
             HExprKind::Call(..) => self.call(e, Some(t))?.expect("a call with a result"),
+            HExprKind::Builtin(Builtin::ArrCount, args) => {
+                let [a] = args.as_slice() else { return no("count with several arguments") };
+                let a = self.expr(a)?;
+                if self.out.ty(a) != NTy::ArrI64 {
+                    return no("count of a non-array");
+                }
+                self.def(t, Op::ArrLen(a))
+            }
+            HExprKind::Index { arr, index, from_end } => {
+                let a = self.expr(arr)?;
+                if self.out.ty(a) != NTy::ArrI64 {
+                    return no("an index into a value that isn't an `[int]` parameter");
+                }
+                // Inside `for v in k..arr.count()`, `arr[v]` reads the
+                // counter itself (it can't change in the body) with the fact.
+                let fact = match &index.kind {
+                    HExprKind::Local(id) if !from_end => self.ranges.iter().rev()
+                        .find(|r| r.var == *id && r.arr == a)
+                        .map(|r| (r.bound, r.guard, r.body)),
+                    _ => None,
+                };
+                match fact {
+                    Some((bound, guard, body)) => {
+                        let i = self.locals[match &index.kind { HExprKind::Local(id) => id, _ => unreachable!() }];
+                        self.def(t, Op::ArrGet(a, i, false, Check::Proven(Rule::InBounds { bound, guard, body })))
+                    }
+                    None => {
+                        let i = self.expr(index)?;
+                        self.def(t, Op::ArrGet(a, i, *from_end, Check::Checked))
+                    }
+                }
+            }
             other => return no(format!("expression {}", variant(&format!("{other:?}")))),
         })
     }

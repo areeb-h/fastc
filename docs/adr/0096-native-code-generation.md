@@ -5,7 +5,9 @@
   2026-12-15 as a research direction at the owner's direction. NB0's
   first prototype implemented (section 6), as research: no command or
   flag exists, nothing in the shipped compiler calls it, and the C
-  backend stays the only backend. NB-A implemented as `--fast` in
+  backend stays the only backend. NB0 slice 2 (read-only `[int]`
+  parameters and a bounds proof, section 7) implemented the same way.
+  NB-A implemented as `--fast` in
   [ADR 0099](0099-fast-builds.md) (experimental, `-O0`); NB-B to NB-D not
   started.
   Numbered 0096 because 0094 (std.fs paths) and 0095 (measured
@@ -270,6 +272,49 @@ stdout, stderr and exit status with the C backend alone. Results
 
 What it doesn't show: anything about build time or code quality, since
 its C goes through GCC like the C backend's; native code is NB1's.
+
+### 7. NB0 slice 2: read-only `[int]` parameters and a bounds proof
+
+The second slice adds the first value that lives in memory:
+
+- **`[int]` parameters**, never `mut`, held in parameter registers that
+  nothing may assign (the verifier refuses an assignment to any array
+  register). `xs.count()`, `xs[i]`, `xs[-k]` (counted from the end),
+  `for x in xs`, and passing them to functions of the subset. Array
+  locals, literals, results and other element types are still refused.
+- **A second proof rule, `InBounds`**, on an index read: `i < bound`
+  held on the guard's true edge into the loop body, the body's only
+  entry; `bound` is the array's count, through copies with one
+  definition each; the array is a parameter never assigned, so its
+  count can't change; every definition of `i` makes it a constant
+  `>= 0` or is a proven `RangeStep`; and no path reaches the read from
+  the function's entry or from a change to `i` or `bound` without
+  entering the body again. Lowering attaches it to `for i in k..xs.count()`
+  with `k >= 0` and to `for x in xs`, the same loops the C backend
+  already reads without `fc_idx`.
+- **A proven index is a plain read**, `data[i]`. Unlike a proven add,
+  a wrong fact here is an out-of-bounds read, not a wrong value, so it
+  rests on the verifier alone. The test corrupts each part of the fact
+  on both loop shapes (a `<=` guard, a bound that isn't the count, a
+  start of -1, the index or the bound changed before the read, the read
+  moved before the loop, another array's read under this one's fact)
+  and the verifier refuses all 14, each for the intended reason.
+
+Results (GCC 13.3.0 and Clang 18.1.3): 20 programs, 47 functions, 44
+lowered, all behaving as the C backend alone, including an index past
+the end and a `-k` index before the start, which panic with the C
+backend's message. In `arrays.fc`, 14 of 29 checks are proven (every
+loop read and step); the rest are arithmetic, and indexes such as
+`xs[i - 1]` that the rule doesn't cover.
+
+**Reach grows less than section 6 expected:** 12 of the repository's
+134 single-file functions, up from 9 on the same tree. Most array
+refusals come from functions that *build* arrays (locals, literals,
+`push`, array results: 28) or hold other element types (24), not from
+reading `[int]`. So the next slice that would reach real code is owned
+array values (an allocation, reference counts and the runtime's
+`fc_arr_push`), and that is NB3's runtime-integration work as much as
+NB0's.
 
 ## Consequences
 

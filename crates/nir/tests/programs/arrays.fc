@@ -1,0 +1,66 @@
+fn sum_range(xs: [int]) -> int {
+    mut t = 0
+    for i in 0..xs.count() {
+        t += xs[i]
+    }
+    return t
+}
+
+fn sum_each(xs: [int]) -> int {
+    mut t = 0
+    for x in xs {
+        t += x
+    }
+    return t
+}
+
+fn from_one(xs: [int]) -> int {
+    mut t = 0
+    for i in 1..xs.count() {
+        t += xs[i] - xs[i - 1]
+    }
+    return t
+}
+
+fn pairs(xs: [int], ys: [int]) -> int {
+    mut t = 0
+    for i in 0..xs.count() {
+        for j in 0..ys.count() {
+            if xs[i] < ys[j] {
+                t += xs[i] * ys[j]
+            }
+        }
+    }
+    return t
+}
+
+fn last(xs: [int]) -> int {
+    return xs[-1] + xs[xs.count() - 1]
+}
+
+fn count_big(xs: [int], limit: int) -> int {
+    mut n = 0
+    for x in xs {
+        if x > limit {
+            n += 1
+            continue
+        }
+        if x < 0 - limit {
+            break
+        }
+    }
+    return n + sum_each(xs)
+}
+
+fn main() {
+    xs = [3, 1, 4, 1, 5, 9, 2, 6]
+    ys = [2, 7, 1, 8]
+    empty: [int] = []
+    print(sum_range(xs))
+    print(sum_each(xs))
+    print(from_one(xs))
+    print(pairs(xs, ys))
+    print(last(xs))
+    print(count_big(xs, 3))
+    print(sum_range(empty) + sum_each(empty) + from_one(empty) + pairs(empty, ys))
+}

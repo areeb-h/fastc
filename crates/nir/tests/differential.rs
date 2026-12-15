@@ -187,7 +187,7 @@ fn collatz_main() -> (HProgram, NFn) {
 fn proven_step(f: &NFn) -> (usize, usize, Rule) {
     for (b, blk) in f.blocks.iter().enumerate() {
         for (i, inst) in blk.insts.iter().enumerate() {
-            if let Op::Bin(_, _, _, Check::Proven(r)) = inst.op {
+            if let Op::Bin(_, _, _, Check::Proven(r @ Rule::RangeStep { .. })) = inst.op {
                 return (b, i, r);
             }
         }
@@ -200,7 +200,7 @@ fn proven_step(f: &NFn) -> (usize, usize, Rule) {
 fn the_verifier_refuses_unproven_facts() {
     let (prog, f) = collatz_main();
     let (b, i, rule) = proven_step(&f);
-    let Rule::RangeStep { bound, guard, body } = rule;
+    let Rule::RangeStep { bound, guard, body } = rule else { unreachable!() };
     let refuse = |g: NFn, what: &str| {
         let e = verify(&g, &prog).expect_err(what);
         assert!(e.0.contains("fact not proven"), "{what}: {}", e.0);
@@ -325,4 +325,118 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
             out.push(p);
         }
     }
+}
+
+fn arrays_fn(name: &str) -> (HProgram, NFn) {
+    let (_, source) = programs().into_iter().find(|(n, _)| n == "arrays").unwrap();
+    let prog = front(&source, "arrays.fc");
+    let index = prog.fns.iter().position(|f| f.name == name).unwrap();
+    let f = lower(&prog, index).unwrap();
+    verify(&f, &prog).unwrap();
+    (prog, f)
+}
+
+/// The first proven index read: (block, instruction, rule).
+fn proven_read(f: &NFn) -> (usize, usize, Rule) {
+    for (b, blk) in f.blocks.iter().enumerate() {
+        for (i, inst) in blk.insts.iter().enumerate() {
+            if let Op::ArrGet(_, _, _, Check::Proven(r)) = inst.op {
+                return (b, i, r);
+            }
+        }
+    }
+    panic!("no proven read in\n{f}")
+}
+
+fn fresh(g: &mut NFn, t: fastc_nir::NTy) -> fastc_nir::Reg {
+    g.regs.push(t);
+    fastc_nir::Reg(g.regs.len() as u32 - 1)
+}
+
+fn inst(dst: fastc_nir::Reg, op: Op) -> fastc_nir::Inst {
+    fastc_nir::Inst { dst: Some(dst), op, line: 0 }
+}
+
+/// [`Rule::InBounds`] is re-proved, not trusted: each corruption below
+/// would let a read go out of bounds, and the verifier refuses it.
+#[test]
+fn the_verifier_refuses_unproven_bounds() {
+    for name in ["sum_range", "sum_each"] {
+        let (prog, f) = arrays_fn(name);
+        let (b, i, rule) = proven_read(&f);
+        let Rule::InBounds { bound, guard, body } = rule else { unreachable!() };
+        let Op::ArrGet(arr, v, ..) = f.blocks[b].insts[i].op else { unreachable!() };
+        let refuse = |g: NFn, what: &str| {
+            let e = verify(&g, &prog).expect_err(what);
+            assert!(e.0.contains("fact not proven"), "{name}: {what}: {}", e.0);
+        };
+
+        // The guard compares with <=.
+        let mut g = f.clone();
+        for x in &mut g.blocks[guard.0 as usize].insts {
+            if let Op::Cmp(op, ..) = &mut x.op {
+                *op = fastc_nir::CmpOp::Le;
+            }
+        }
+        refuse(g, "a <= guard");
+
+        // The bound isn't the count: a constant replaces it.
+        let mut g = f.clone();
+        for x in g.blocks.iter_mut().flat_map(|b| &mut b.insts) {
+            if x.op == Op::ArrLen(arr) {
+                x.op = Op::Const(100);
+            }
+        }
+        refuse(g, "a bound other than the count");
+
+        // The index starts at -1.
+        let mut g = f.clone();
+        let start = g.blocks.iter().flat_map(|b| &b.insts)
+            .find_map(|x| match x.op { Op::Copy(s) if x.dst == Some(v) => Some(s), _ => None }).unwrap();
+        for x in g.blocks.iter_mut().flat_map(|b| &mut b.insts) {
+            if x.dst == Some(start) {
+                x.op = Op::Const(-1);
+            }
+        }
+        refuse(g, "a start of -1");
+
+        // The index is changed in the body before the read.
+        let mut g = f.clone();
+        let k = fresh(&mut g, fastc_nir::NTy::I64);
+        g.blocks[body.0 as usize].insts.insert(0, inst(k, Op::Const(1000)));
+        g.blocks[body.0 as usize].insts.insert(1, inst(v, Op::Copy(k)));
+        refuse(g, "an index changed before the read");
+
+        // The bound is changed in the body before the read.
+        let mut g = f.clone();
+        let k = fresh(&mut g, fastc_nir::NTy::I64);
+        g.blocks[body.0 as usize].insts.insert(0, inst(k, Op::ArrLen(arr)));
+        g.blocks[body.0 as usize].insts.insert(1, inst(bound, Op::Copy(k)));
+        refuse(g, "a bound defined twice");
+
+        // The same read, with the same fact, before the loop.
+        let mut g = f.clone();
+        let x = fresh(&mut g, fastc_nir::NTy::I64);
+        let early = fastc_nir::Inst { dst: Some(x), op: g.blocks[b].insts[i].op.clone(), line: 0 };
+        let at = g.blocks[0].insts.iter().position(|x| x.dst == Some(v)).unwrap() + 1;
+        g.blocks[0].insts.insert(at, early);
+        refuse(g, "a read before the guard");
+
+        // A different array's read under this array's fact.
+        let mut g = f.clone();
+        let other = fresh(&mut g, fastc_nir::NTy::ArrI64);
+        g.params.push(other);
+        g.param_names.push("other".into());
+        if let Op::ArrGet(a, ..) = &mut g.blocks[b].insts[i].op {
+            *a = other;
+        }
+        refuse(g, "another array");
+    }
+
+    // An array parameter can't be assigned at all.
+    let (prog, f) = arrays_fn("pairs");
+    let mut g = f.clone();
+    let (xs, ys) = (g.params[0], g.params[1]);
+    g.blocks[0].insts.insert(0, inst(xs, Op::Copy(ys)));
+    assert!(verify(&g, &prog).unwrap_err().0.contains("array register is assigned"));
 }
