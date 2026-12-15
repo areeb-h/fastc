@@ -7,6 +7,7 @@
 //! output may repeat a password. It needs PostgreSQL's server programs
 //! (`pg_config --bindir`), libpq's headers and openssl: without them the
 //! tests fail, saying what is missing, rather than pass unchecked.
+//! ADR 0100 U4's `uuid` columns are tested here too, on the same server.
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -137,9 +138,14 @@ fn program(name: &str, url: &str, args: &str, work: &str) -> String {
 }
 
 fn program_with(name: &str, url: &str, args: &str, sql: &str, work: &str) -> String {
+    program_importing(name, url, args, sql, "", work)
+}
+
+/// As `program_with`, with more import lines before `work`.
+fn program_importing(name: &str, url: &str, args: &str, sql: &str, imports: &str, work: &str) -> String {
     let app = format!(r#"import std.postgres.{{Db, connect}}
 import std.sql.{{{sql}}}
-import std.secret.{{Secret}}
+{imports}import std.secret.{{Secret}}
 import std.fs.{{read_text}}
 
 fn main() {{
@@ -373,4 +379,42 @@ fn what_postgresql_doesnt_have_yet_is_refused_by_name() {
     let migrations = "[package]\nname = \"shelf\"\n\n[database.main]\nengine = \"postgres\"\nmigrations = \"migrations/main\"\n";
     let out = check("migrations", migrations, "fn main() {}\n");
     assert!(out.contains("a PostgreSQL database's schema is read from its catalogue"), "{out}");
+}
+
+#[test]
+fn uuid_columns_bind_and_read_as_uuid_in_time_order() {
+    let s = server();
+    let work = r#"type Order(id: Uuid, item: str, parent: Uuid?)
+
+fn work(db: Db) fails SqlError {
+    db.exec("DROP TABLE IF EXISTS orders; CREATE TABLE orders (id uuid PRIMARY KEY, item text NOT NULL, parent uuid, code text)")?
+    mut ids: [Uuid] = []
+    # Made out of order in time: uuid's order is what sorts them.
+    for ms in [5000, 1000, 3000] {
+        u = time_v7(ms) catch v7()
+        ids.push(u)
+        item = "at {ms}"
+        db.run(sql { INSERT INTO orders (id, item, code) VALUES ($u, $item, $(u.to_str())) })?
+    }
+    parent: Uuid? = ids[0]
+    db.run(sql { UPDATE orders SET parent = $parent WHERE id = $(ids[1]) })?
+    rows: [Order] = db.all(sql { SELECT id, item, parent FROM orders ORDER BY id })?
+    print(rows.map(it.item), rows.map(it.id) == ids.sort_by(it))
+    print(rows.map(it.parent))
+    one: Uuid = db.one(sql { SELECT id FROM orders WHERE item = 'at 3000' })?
+    print(one == ids[2])
+    _text: Uuid = db.one(sql { SELECT code FROM orders WHERE item = 'at 3000' }) catch e {
+        print("text: {e}")
+        v7()
+    }
+}"#;
+    let out = program_importing("uuids", &s.tls("scram", "ca.crt", ""), "", "SqlError", "import std.uuid.{Uuid, time_v7, v7}\n", work);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 4, "{out}");
+    assert_eq!(lines[0], "[\"at 1000\", \"at 3000\", \"at 5000\"] true", "{out}");
+    // The first row, made at 1000 ms, has the one made at 5000 ms (0x1388)
+    // as its parent.
+    assert!(lines[1].starts_with("[00000000-1388-7") && lines[1].ends_with(", none, none]"), "{out}");
+    assert_eq!(lines[2], "true", "{out}");
+    assert_eq!(lines[3], "text: Column(name: \"code\", message: \"is text, not a Uuid (uuid)\")", "{out}");
 }

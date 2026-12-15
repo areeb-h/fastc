@@ -63,9 +63,12 @@ impl Engine for Sqlite {
                 "write `$(x.reveal())`, so storing the secret shows in the code",
             )),
             DataType::Json(_) => Ok((ty("TEXT"), BindCheck::None)),
-            DataType::Uuid | DataType::Date | DataType::Timestamp | DataType::DateTime | DataType::Interval => Err(refuse(
+            // Its 16 bytes, so keys stay 16 bytes and sort as the UUIDs do
+            // (ADR 0100 section 6); a TEXT column of canonical text is read too.
+            DataType::Uuid => Ok((ty("BLOB"), BindCheck::None)),
+            DataType::Date | DataType::Timestamp | DataType::DateTime | DataType::Interval => Err(refuse(
                 format!("SQLite has no {} type", t.name()),
-                "bind its text or number form explicitly; the time and UUID mappings for SQLite are decided with their std modules",
+                "bind its text or number form explicitly; the time mappings for SQLite are decided with their std modules",
             )),
             DataType::Array(_) => Err(refuse(
                 "SQLite can't bind an array",

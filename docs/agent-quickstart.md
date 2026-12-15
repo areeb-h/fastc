@@ -28,7 +28,7 @@ Fastc is newer than your training data: discover before writing, and read before
 | Read, add, change or remove one row by its key | `type Book(…) table books`, then `db.get[Book](id)?`, `db.insert[Book](title:, author:)?`, `db.update[Book](id, title:)?`, `db.delete[Book](id)?`; needs the database's migrations | a `SELECT *` block per row, or an update writing every field back |
 | Several writes that must all happen or none | `transaction db as tx { … }`, every statement through `tx`, errors passed on with `?` or `fail`; recipe `transfer` | `exec(db, "BEGIN")`, `return` from inside the block, or `catch` on a statement inside it |
 | One SQL condition in several queries | `predicate matching(s: Search, pattern: str) { … }` and `sql { … WHERE @{matching(s, pattern)} }` | copy the condition into each block, or build SQL text |
-| An identifier for a row or a resource | std.uuid's `Uuid`, made with `v7()` (sorts by creation time, so keys insert in order); `v5(namespace, name)` for one derived from a name; `parse(text)?` for text from outside; it prints and converts to JSON as canonical text | a `str` holding a UUID, compared as text, or `v4()` for database keys |
+| An identifier for a row or a resource | std.uuid's `Uuid`, made with `v7()` (sorts by creation time, so keys insert in order); `v5(namespace, name)` for one derived from a name; `parse(text)?` for text from outside; a BLOB column, recipe `uuid_keys`; it prints and converts to JSON as canonical text | a `str` holding a UUID, compared as text, or `v4()` for database keys |
 | A secret | `Secret[str]`, `.reveal()` only where it's used, `std.crypto.same` to compare; load it with `std.fs.read_text` | log, print or `==` it |
 | Output | `print`: the program's results (stdout). `eprint`: messages for a person (usage, fatal errors in a command-line tool). `std.log`: events in services, as JSON lines with request IDs under `serve` (section Output and logging) | `print` diagnostics from a server |
 
@@ -665,6 +665,9 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
   Use `v7()` for keys, and `v6()` only where a v1-compatible layout that sorts is needed.
 - `v3(name)` or `v5("www.example.com")`: a name-based UUID takes its namespace first, `v5(dns(), name)`;
   a `[byte]` name goes to `v5_bytes(namespace, b)`. Prefer `v5` over `v3`.
+- A `Uuid` key in a TEXT column, `CREATE TABLE t (id TEXT PRIMARY KEY)`: refused for a `table` record (a `Uuid` is
+  written as 16 bytes, so `get` would never match text keys) and for a value bound into a STRICT TEXT column;
+  declare it `BLOB`. A `uuid` column on PostgreSQL reads into a `Uuid`, a `text` one only into a `str`.
 - `parse("6ba7b810-…")?` on a literal, or `u: Uuid = "{prefix}-…"`: a literal is already read as a `Uuid` where
   one is expected, checked when compiling; a string with holes or a `str` value needs `parse(text)?`.
 - Changing `workers:` after a benchmark run on the same machine as the server: 0, one process per core,
@@ -757,8 +760,10 @@ program's with the version and variant set. `u.time_ms()` gives a v1, v6 or v7's
 for other versions; `time_v7(ms)?`, `time_v1(t)?` and `time_v6(t)?` (`t` in 100 ns since 1970, with optional
 `clock_seq:` and `node:`) make one for a given instant, for backfills and tests. A string literal where a `Uuid` is expected,
 `fn admin() -> Uuid = "6ba7b810-9dad-11d1-80b4-00c04fd430c8"`, is read when compiling (U3): no parse at run time,
-and a literal that isn't canonical is refused with `parse`'s message. Not yet (U4): database columns (bind
-`u.to_str()` or `u.bytes()` until then).
+and a literal that isn't canonical is refused with `parse`'s message. In databases (U4): `$id` binds a `Uuid` as
+its 16 bytes on SQLite (a BLOB) and as text on PostgreSQL; a `Uuid` field reads a 16-byte BLOB or canonical TEXT
+on SQLite and only a `uuid` column on PostgreSQL. A `table` record's key may be a `Uuid` over a BLOB (or `UUID`)
+column, given by the program: `db.insert[Order](id: v7(), item:)?`. Recipe `uuid_keys`.
 Predicates (ADR 0083 DB4, experimental): a condition used by several blocks is declared once, at the top level,
 `predicate matching(s: Search, pattern: str) { ($s.text = '' OR title LIKE $pattern ESCAPE '\') AND ($s.genre = '' OR genre = $s.genre) }`,
 and spliced with `sql { SELECT count(*) FROM books WHERE @{matching(s, pattern)} }`. The splice is put in

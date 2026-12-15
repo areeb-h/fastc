@@ -170,6 +170,9 @@ pub fn fits(facts: &ColumnFacts, target: &DataType) -> (Level, Level) {
             // Decoding still checks the text is UTF-8, at no extra cost.
             (Class::Text, DataType::Str) => Level::Proven,
             (Class::Blob, DataType::Bytes) => Level::Proven,
+            // ADR 0100 section 6: 16 bytes, or canonical text.
+            (Class::Blob, DataType::Uuid) => Level::Unknown { reason: "a BLOB may be other than 16 bytes".into() },
+            (Class::Text, DataType::Uuid) => Level::Unknown { reason: "TEXT may be other than a UUID's canonical text".into() },
             (class, t) => Level::Incompatible { reason: format!("it holds {}, which isn't read as {}", class.name(), t.name()) },
         },
     };
@@ -193,10 +196,21 @@ pub fn bound_incompatible(declared: &str, strict: bool, value: &DataType) -> Opt
         t => t,
     };
     let class = strict_class(declared)?;
-    let bytes = matches!(inner, DataType::Bytes);
+    // A `Uuid` is bound as its 16 bytes (ADR 0100 section 6).
+    let bytes = matches!(inner, DataType::Bytes | DataType::Uuid);
+    let what = if matches!(inner, DataType::Uuid) { "a Uuid, bound as a 16-byte BLOB," } else { "[byte]" };
     match (class, bytes) {
         (Class::Blob, false) => Some(format!("a {} can't go into a BLOB column of a STRICT table", inner.name())),
-        (Class::Integer | Class::Real | Class::Text, true) => Some(format!("[byte] can't go into a {} column of a STRICT table", class.name())),
+        (Class::Integer | Class::Real | Class::Text, true) => Some(format!("{what} can't go into a {} column of a STRICT table", class.name())),
         _ => None,
     }
+}
+
+/// Why a `table` record's `Uuid` field can't be column `declared`, which
+/// it is written to as a 16-byte BLOB (ADR 0100 section 6): only a column
+/// of BLOB affinity, or NUMERIC affinity (as `UUID` declares), keeps the
+/// 16 bytes as they are written and compares them as keys; None for one.
+pub fn uuid_field_refused(declared: &str) -> Option<String> {
+    let class = strict_class(declared).or_else(|| cast_class(declared))?;
+    (class != Class::Blob).then(|| format!("a Uuid is written as its 16 bytes, which a {} column doesn't keep for comparing", declared.to_ascii_uppercase()))
 }

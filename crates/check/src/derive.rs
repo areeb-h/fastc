@@ -761,7 +761,8 @@ impl Writer<'_> {
     /// checked once per statement: a record's field names, each followed
     /// by a newline, or a scalar's one column.
     fn shape(&mut self, t: &Ty, stmt: HExpr) -> HExpr {
-        let Ty::Record(r) = t else {
+        // A `Uuid` (ADR 0100) is one column, not a record of them.
+        let (Ty::Record(r), false) = (t, self.shown(t)) else {
             return self.helper(Known::ColumnOnly, vec![stmt], vec![]);
         };
         let names: String = self.fields(r, 0).into_iter().map(|(name, _)| name + "\n").collect();
@@ -771,7 +772,7 @@ impl Writer<'_> {
     /// The current row as a `t`, once `shape` has passed: each field from
     /// the column of its name, looked for first at the field's position.
     fn row_value(&mut self, t: &Ty, stmt: HExpr) -> HExpr {
-        let Ty::Record(r) = t else {
+        let (Ty::Record(r), false) = (t, self.shown(t)) else {
             return self.column(t, &stmt, int(0), "");
         };
         let fields = self.fields(r, 0);
@@ -817,6 +818,12 @@ impl Writer<'_> {
                 let some = HExpr { kind: HExprKind::Some(Box::new(some)), ty: t.clone() };
                 let none = HExpr { kind: HExprKind::None, ty: t.clone() };
                 HExpr { kind: HExprKind::IfElse(Box::new(null), Box::new(none), Box::new(some)), ty: t.clone() }
+            }
+            // std.uuid's `Uuid` (ADR 0100 section 6): the engine checks the
+            // column's 16 bytes or canonical text, and std.uuid makes it.
+            Ty::Record(_) if self.shown(t) => {
+                let b = self.helper(Known::RowUuid, args, vec![]);
+                self.helper(Known::UuidFromRow, vec![b], vec![])
             }
             // The checker refuses other types where `one`, `maybe` or
             // `all` is called (sql_block.rs), so this isn't reached.

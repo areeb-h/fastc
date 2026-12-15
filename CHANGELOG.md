@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Added (ADR 0100 U4: `Uuid` in databases, experimental)
+
+- SQLite: a `Uuid` in a `sql { … }` block is bound as its 16 bytes (a
+  BLOB), and a `Uuid` field or scalar reads a 16-byte BLOB or TEXT
+  holding canonical text, refusing anything else naming the column. The
+  schema check refuses INTEGER and REAL columns, and a `Uuid` bound into
+  a STRICT table's TEXT column; `explain sql` shows what is checked on
+  every row.
+- A `table` record's fields, the key included, may be `Uuid`s over a BLOB
+  (or `UUID`) column; `insert` takes the key from the program,
+  `db.insert[Order](id: v7(), …)?`. A TEXT column is refused there, since
+  the record writes BLOBs.
+- PostgreSQL: a `Uuid` is bound as its canonical text and reads only a
+  `uuid` column.
+- v7 keys sort in the order they were made in both engines.
+- Recipe `uuid_keys`.
+
 ### Added (ADR 0100 U3: `Uuid` literals read when compiling, experimental)
 
 - A string literal where a `Uuid` is expected,

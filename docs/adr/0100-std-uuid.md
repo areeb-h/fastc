@@ -2,8 +2,7 @@
 
 - **Status:** Accepted 2026-12-15, at the owner's request ("uuid all
   versions should be supported natively and really well"). Slices U1 to
-  U3 are implemented (see "U1 as built" to "U3 as built"); U4 and U5
-  are not.
+  U4 are implemented (see "U1 as built" to "U4 as built"); U5 is not.
 - **Date:** 2026-12-15
 - **Numbered 0100** because 0094 (std.fs paths), 0095 (measured
   meta-optimization), 0096 (native code generation) and 0097 (the
@@ -31,7 +30,8 @@ program holds a UUID as `str`:
 - `==` compares text, so `"A…"` and `"a…"` differ;
 - a PostgreSQL `uuid` column reads as text (PG1), and SQLite gets no
   mapping (`crates/data/src/sqlite.rs` refuses `DataType::Uuid`: "the UUID
-  mapping for SQLite is decided with its std module").
+  mapping for SQLite is decided with its std module"; U4 has since
+  mapped it to a 16-byte BLOB).
 
 `crates/data` already names `DataType::Uuid`, and ADR 0084 section 4
 maps it to PostgreSQL's `uuid`, "16 bytes", waiting for this module.
@@ -250,11 +250,10 @@ language change contract requires.
   millisecond (the counter fills) and the clock set back an hour, each
   greater than the last; a seeded counter's top bit clear; a forked
   child's random bits and v7 state its own.
-- Not in U1 (U2 has since added them, below): `time_ms`, the
+- Not in U1 (U2 to U4 have since added them, below): `time_ms`, the
   namespaces, v1, v3, v5, v6, v8;
-  literals checked when compiling (U3); database columns (U4: a `Uuid`
-  in a `sql` block is refused as a record is, so bind `u.to_str()` or
-  `u.bytes()`); benchmarks (U5).
+  literals checked when compiling (U3); database columns (U4; in U1 a `Uuid`
+  in a `sql` block was refused as a record is); benchmarks (U5).
 - `fastc docs --openapi` describes a `Uuid` as a string with the
   canonical text's pattern (crates/check/src/api.rs). A program built in
   partitions has a v4 pool per C unit that uses one; v7's state is in
@@ -321,6 +320,52 @@ language change contract requires.
 - Tests: crates/cli/tests/uuid.rs runs literals in each position and
   checks the generated C has the constants and no `parse`, and each
   refusal; `uuid_literal.rs` has a unit test of the reader.
+
+## U4 as built
+
+- **SQLite.** A `Uuid` value in a `sql { … }` block is bound as its 16
+  bytes (a BLOB; `crates/data/src/sqlite.rs` maps `DataType::Uuid` to
+  `BLOB`, replacing DB0's refusal). A `Uuid` field or scalar reads a BLOB
+  of exactly 16 bytes, or TEXT holding canonical text in either case;
+  anything else fails with `Column`, naming the column and what it held
+  (`is a BLOB of 15 bytes, not a Uuid …`). std.sqlite's `row_uuid` checks
+  the storage and gives the 16 bytes, reading text through std.sql's C
+  (`fastc_sql_uuid_text`, shared by both engines), and std.uuid's
+  `row_value` makes the `Uuid`, so std.sqlite doesn't import std.uuid and
+  a program that doesn't use UUIDs carries none of it.
+- **Schema checks (SQLite).** A result column of class BLOB or TEXT into a
+  `Uuid` is Unknown, checked on every row, with the reason in `fastc
+  explain sql` ("a BLOB may be other than 16 bytes", "TEXT may be other
+  than a UUID's canonical text"); INTEGER and REAL are refused. A `Uuid`
+  bound into a TEXT, INTEGER or REAL column of a STRICT table is refused,
+  since it is a BLOB.
+- **`table` records.** A field, the key included, may be a `Uuid`. Its
+  column must keep the 16 bytes as written to compare them as keys: BLOB
+  affinity (`BLOB`, or no type) or NUMERIC affinity (`UUID`, which keeps a
+  BLOB). **Deviation:** a TEXT column is refused for a `table` record's
+  `Uuid` field, rather than accepted with a note: the record writes BLOBs,
+  so `get` by a key stored as text would never match it. Text a database
+  already holds is read with a `sql { … }` block. `insert` must name a
+  BLOB key (only an INTEGER PRIMARY KEY is assigned by SQLite), so the
+  program gives it, usually `v7()`, and `RETURNING` reads it back as a
+  `Uuid`.
+- **PostgreSQL.** A `Uuid` is bound as its canonical text (PG1's text
+  format) and reads only a `uuid` column (OID 2950); `text` and any other
+  type are refused naming the column, so text goes into a `str` and
+  through `parse`. PG2's binary codec replaces the text.
+- **Ordering.** v7 keys sort in time order in both engines, BLOBs
+  comparing bytewise in SQLite and `uuid` comparing the same way in
+  PostgreSQL (tested with keys made out of order in time).
+- **Recipe.** `uuid_keys`: v7 keys as BLOBs, bound with `$id`, read as a
+  field, ordered by key, a literal and `parse`. A single-file recipe has
+  no migrations, so it uses `sql { … }` blocks; its comment names the
+  `table` form for a project with migrations, which
+  crates/cli/tests/uuid_data.rs runs.
+- Tests: crates/cli/tests/uuid_data.rs (round trips through `insert`,
+  `get`, `require`, `update`, `delete` and blocks; order; TEXT read;
+  each run-time refusal; each refusal when compiling; `explain sql`),
+  crates/cli/tests/postgres.rs (`uuid` columns bound and read, order,
+  `text` refused).
 
 ## Rejected alternatives
 

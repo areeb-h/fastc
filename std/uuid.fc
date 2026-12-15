@@ -364,3 +364,13 @@ builtin fn json_refusal(text: str) -> str? {
     }
     none
 }
+
+# What a `sql { … }` block binds a `Uuid` as (ADR 0100 section 6): its 16
+# bytes on SQLite, its canonical text on PostgreSQL (until PG2's binary
+# format), written by the compiler.
+builtin fn param_bytes(u: Uuid) -> [byte] = bytes(u)
+
+builtin fn param_text(u: Uuid) -> str = to_str(u)
+
+# A column's `Uuid`, from the 16 bytes an engine's `row_uuid` checked.
+builtin fn row_value(b: [byte]) -> Uuid = from_bytes(b) catch nil()

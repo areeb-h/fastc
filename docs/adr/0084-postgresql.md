@@ -117,7 +117,7 @@ when packages ship with the compiler.
 | `boolean` | `bool` | |
 | `text`, `varchar(n)`, `char(n)` | `str` | `varchar(n)`'s limit is part of the contract (ADR 0088) |
 | `bytea` | `[byte]` | |
-| `uuid` | `uuid` (std.uuid, SL6) | 16 bytes |
+| `uuid` | `Uuid` (std.uuid, ADR 0100) | 16 bytes; read only from `uuid` (U4: bound and read as text in PG1's text format, binary in PG2) |
 | `date` | `date` (std.date) | Days from 2000-01-01; `infinity` refused unless the target allows it |
 | `timestamptz` | `timestamp` (std.time) | Microseconds since 2000-01-01 UTC |
 | `timestamp` (no zone) | `datetime` (std.time) | Kept distinct from `timestamp` |
@@ -470,7 +470,9 @@ with `pg_config --includedir` and `--libdir`, so Debian's
   holds exactly; `numeric` is refused as `float` (PG2 decodes it);
   `bool` reads `boolean`; `[byte]` reads `bytea` (hex); `str` reads any
   other type's text (`text`, `varchar`, dates, `uuid`, `json`…). Columns
-  match fields by exact name.
+  match fields by exact name. Since ADR 0100 U4, std.uuid's `Uuid` reads
+  a `uuid` column (any other type is refused, naming the column) and is
+  sent as its canonical text.
 - **Values** are sent in text format, except `[byte]`, sent as binary
   `bytea`. A `bool` is sent as `1` or `0`, which `boolean` accepts.
 - **Acceptance (crates/cli/tests/postgres.rs).** A private PostgreSQL
