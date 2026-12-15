@@ -1,0 +1,55 @@
+0 0s
+40 40ns
+1000 1µs
+1500 1.5µs
+250000000 250ms
+1500000 1.5ms
+1000000000 1s
+1500000000 1.5s
+120000000000 2m0s
+3723500000000 1h2m3.5s
+-3600000000000 -1h0m0s
+-9223372036854775808 -2562047h47m16.854775808s
+-1999 -1999000 1.999 59m0s
+1970-01-01T00:00:00Z 1969-12-31T23:59:59.999Z 1970-01-01T00:00:00.001Z
+1970-01-01T00:00:00.000001Z 1970-01-01T00:00:00.000000001Z 2000-02-29T00:00:00Z
+1677-09-21T00:12:43.145224192Z 2262-04-11T23:47:16.854775807Z
+1985-04-12T23:20:50.52Z -> 482196050520000000 1985-04-12T23:20:50.520Z
+1996-12-19T16:39:57-08:00 -> 851042397000000000 1996-12-20T00:39:57Z
+1990-12-31T23:59:59z -> 662687999000000000 1990-12-31T23:59:59Z
+1937-01-01t12:00:27.87+00:20 -> -1041337172130000000 1937-01-01T11:40:27.870Z
+2026-12-15T18:43:58.123456789Z -> 1797360238123456789 2026-12-15T18:43:58.123456789Z
+2026-12-15T18:43:58.1-00:00 -> 1797360238100000000 2026-12-15T18:43:58.100Z
+1677-09-21T00:12:43.145224192Z -> -9223372036854775808 1677-09-21T00:12:43.145224192Z
+2262-04-11T23:47:16.854775807Z -> 9223372036854775807 2262-04-11T23:47:16.854775807Z
+2262-04-12T00:47:16+01:00 -> 9223372036000000000 2262-04-11T23:47:16Z
+1677-09-21T00:12:43.145224191Z -> refused: that is before 1677-09-21T00:12:43.145224192Z, the earliest time a Time holds
+2262-04-11T23:47:16.854775808Z -> refused: that is after 2262-04-11T23:47:16.854775807Z, the latest time a Time holds
+2262-04-11T23:47:16.854775807-00:01 -> refused: that is after 2262-04-11T23:47:16.854775807Z, the latest time a Time holds
+1990-12-31T23:59:60Z -> refused: second 60 isn't 0 to 59: leap seconds aren't counted
+2026-02-29T00:00:00Z -> refused: day 29 isn't 1 to 28 in 2026-02
+2026-13-01T00:00:00Z -> refused: month 13 isn't 1 to 12
+2026-12-15 18:43:58Z -> refused at 10: expected `T` between the date and the time
+2026-12-15T18:43Z -> refused at 16: expected `:`
+2026-12-15T18:43:58 -> refused at 19: expected `Z` or an offset like `+02:00`
+2026-12-15T18:43:58.Z -> refused at 20: expected a digit after `.`
+2026-12-15T18:43:58.1234567891Z -> refused at 29: more than 9 fraction digits: a Time holds nanoseconds
+2026-12-15T18:43:58+24:00 -> refused at 20: offset 24:00 isn't a time of day
+2026-12-15T18:43:58+0200 -> refused at 22: expected `:`
+2026-12-15T18:43:58Z  -> refused at 20: unexpected text after the time
+26-12-15T18:43:58Z -> refused at 2: expected a digit
+ -> refused at 0: expected a digit
+DateTime(year: 2000, month: 2, day: 29, hour: 12, minute: 14, second: 15, nanosecond: 500000000) Tuesday Thursday DateTime(year: 1969, month: 12, day: 31, hour: 23, minute: 59, second: 59, nanosecond: 0)
+DateTime(year: 2024, month: 2, day: 29, hour: 0, minute: 0, second: 0, nanosecond: 0) -> 2024-02-29T00:00:00Z
+DateTime(year: 1900, month: 2, day: 29, hour: 0, minute: 0, second: 0, nanosecond: 0) -> refused: day 29 isn't 1 to 28 in 1900-02
+DateTime(year: 2026, month: 4, day: 31, hour: 0, minute: 0, second: 0, nanosecond: 0) -> refused: day 31 isn't 1 to 30 in 2026-04
+DateTime(year: 2026, month: 1, day: 1, hour: 24, minute: 0, second: 0, nanosecond: 0) -> refused: hour 24 isn't 0 to 23
+DateTime(year: 2026, month: 1, day: 1, hour: 0, minute: 0, second: 60, nanosecond: 0) -> refused: second 60 isn't 0 to 59: leap seconds aren't counted
+DateTime(year: 2026, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 1000000000) -> refused: nanosecond 1000000000 isn't 0 to 999999999
+DateTime(year: 1600, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0) -> refused: year 1600 is outside 1677 to 2262, the years a Time holds
+DateTime(year: 1677, month: 1, day: 1, hour: 0, minute: 0, second: 0, nanosecond: 0) -> refused: that is before 1677-09-21T00:12:43.145224192Z, the earliest time a Time holds
+2000-03-01T12:14:15.500Z 951826454 -1 -1
+slept at least 20ms: true and under 2s: true
+an hour left: true a passed deadline: true
+monotonic never goes back: true
+after 2026-01-01: true
