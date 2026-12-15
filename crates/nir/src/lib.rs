@@ -1,8 +1,8 @@
 //! NB0 prototype (ADR 0096): a typed, flat, fact-carrying low-level IR.
 //!
 //! Research only: the shipped compiler never calls this crate. It covers
-//! one slice of the language, functions whose values are all `int` or
-//! `bool` (section "Subset" below), and does three things with it:
+//! one slice of the language, functions whose values all have NIR types
+//! (section "Subset" below), and does three things with it:
 //!
 //! 1. [`lower`] turns a checked HIR function into an [`NFn`]: numbered
 //!    registers with one type each, basic blocks ending in one terminator,
@@ -37,20 +37,25 @@
 //! beside `[int]`. Slice 5 adds `str`: literals, parameters, results,
 //! locals, comparisons, interpolation (with format specs), `print`, a set
 //! of string methods ([`text_sig`]) and `[str]` arrays, with strings owned
-//! and released like arrays. Anything else is refused with a reason, and
-//! that function stays on the C backend.
+//! and released like arrays. Slice 6 adds records whose fields all have
+//! NIR types ([`nir_ty`]): building one ([`Op::RecNew`]), reading
+//! ([`Op::Field`]) and setting ([`Op::SetField`]) fields, `xs[i].f = v`,
+//! record parameters, results and locals, and arrays of records. Anything
+//! else is refused with a reason, and that function stays on the C
+//! backend.
 //!
 //! # Ownership
 //!
-//! Arrays and strings are *references* ([`NTy::is_ref`]). A reference
+//! Arrays, strings and records are *references* ([`NTy::is_ref`]). A reference
 //! parameter is borrowed: the caller keeps it alive, and the function
 //! never changes, releases or assigns it. Every other reference register
 //! owns one reference while it is *live*: from the instruction that
 //! defines it ([`Op::ArrNew`], [`Op::ArrShare`], [`Op::Move`], a literal,
 //! an interpolation, a string method, an element read from a `[str]`, or
-//! a call returning a reference) to the one that ends it
-//! ([`Op::Release`], [`Op::Move`] from it, pushing or storing it into a
-//! `[str]`, or returning it). Changing an owned array
+//! a call returning a reference, a new record, a string, array or record
+//! read from a field or an array) to the one that ends it
+//! ([`Op::Release`], [`Op::Move`] from it, pushing or storing it into an
+//! array or a record, or returning it). Changing an owned array
 //! ([`Op::ArrPush`], [`Op::ArrSet`]) copies it first if it is shared, as
 //! the C backend does.
 
@@ -90,6 +95,14 @@ pub enum NTy {
     Str,
     /// A `[str]`; an element read from it is a new owned reference.
     ArrStr,
+    /// A record, by its index in `HProgram::types`: a C struct passed by
+    /// value, owned and released like a string (releasing one releases
+    /// its string and array fields; for a record without any, it does
+    /// nothing). Every field is a type NIR has ([`rec_fields`]).
+    Rec(u32),
+    /// An array of that record; an element read from it is a new owned
+    /// record.
+    ArrRec(u32),
 }
 
 impl NTy {
@@ -100,6 +113,7 @@ impl NTy {
             NTy::ArrF64 => Some(NTy::F64),
             NTy::ArrBool => Some(NTy::Bool),
             NTy::ArrStr => Some(NTy::Str),
+            NTy::ArrRec(id) => Some(NTy::Rec(id)),
             _ => None,
         }
     }
@@ -108,9 +122,9 @@ impl NTy {
         self.elem().is_some()
     }
 
-    /// A counted reference: an array or a string.
+    /// An owned value: an array, a string or a record.
     pub fn is_ref(self) -> bool {
-        self.is_arr() || self == NTy::Str
+        self.is_arr() || matches!(self, NTy::Str | NTy::Rec(_))
     }
 
     /// The array of a scalar type.
@@ -120,9 +134,52 @@ impl NTy {
             NTy::F64 => Some(NTy::ArrF64),
             NTy::Bool => Some(NTy::ArrBool),
             NTy::Str => Some(NTy::ArrStr),
+            NTy::Rec(id) => Some(NTy::ArrRec(id)),
             _ => None,
         }
     }
+}
+
+/// The NIR type of a HIR type: a scalar, `str`, a record whose fields
+/// all have NIR types, or an array of one of those; None otherwise. A
+/// record that contains itself, through arrays, is refused.
+pub fn nir_ty(prog: &fastc_check::hir::HProgram, t: &fastc_check::hir::Ty) -> Option<NTy> {
+    fn go(prog: &fastc_check::hir::HProgram, t: &fastc_check::hir::Ty, seen: &mut Vec<usize>) -> Option<NTy> {
+        use fastc_check::hir::Ty;
+        match t {
+            Ty::Int => Some(NTy::I64),
+            Ty::Float => Some(NTy::F64),
+            Ty::Bool => Some(NTy::Bool),
+            Ty::Str => Some(NTy::Str),
+            Ty::Array(e) => match go(prog, e, seen)? {
+                e if e.is_arr() => None,
+                e => e.array_of(),
+            },
+            Ty::Record(r) if r.args.is_empty() => {
+                let def = prog.types.get(r.id)?;
+                if def.sum || def.template || def.opaque || def.show.is_some() || seen.contains(&r.id) {
+                    return None;
+                }
+                seen.push(r.id);
+                let ok = def.fields().iter().all(|(_, f)| go(prog, f, seen).is_some());
+                seen.pop();
+                ok.then_some(NTy::Rec(r.id as u32))
+            }
+            _ => None,
+        }
+    }
+    go(prog, t, &mut vec![])
+}
+
+/// A record's field types, in declaration order; None if `id` isn't a
+/// record NIR has.
+pub fn rec_fields(prog: &fastc_check::hir::HProgram, id: u32) -> Option<Vec<NTy>> {
+    let def = prog.types.get(id as usize)?;
+    let me = fastc_check::hir::Ty::Record(fastc_check::hir::TyRef { id: id as usize, name: def.name.clone(), c: def.c.clone(), drop: def.drop, args: vec![] });
+    if nir_ty(prog, &me) != Some(NTy::Rec(id)) {
+        return None;
+    }
+    def.fields().iter().map(|(_, t)| nir_ty(prog, t)).collect()
 }
 
 /// A format spec in an interpolation hole: `{x:>8.2}`.
@@ -299,6 +356,16 @@ pub enum Op {
     Move(Reg),
     /// Ends an owned reference.
     Release(Reg),
+    /// A new owned record of the result register's type, from one value
+    /// per field in declaration order; string, array and record values
+    /// are moved in.
+    RecNew(Vec<Reg>),
+    /// A record's field, by index: a string, array or record field is a
+    /// new owned reference (the record keeps its own).
+    Field(Reg, usize),
+    /// Sets an owned record's field; a string, array or record value is
+    /// moved in, and the one it replaces released.
+    SetField(Reg, usize, Reg),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -407,6 +474,8 @@ impl fmt::Display for NFn {
             NTy::ArrBool => "[bool]",
             NTy::Str => "str",
             NTy::ArrStr => "[str]",
+            NTy::Rec(_) => "rec",
+            NTy::ArrRec(_) => "[rec]",
         };
         let params: Vec<String> = self.params.iter().map(|&p| format!("{p}: {}", ty(self.ty(p)))).collect();
         let ret = self.ret.map_or("unit", ty);

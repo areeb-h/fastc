@@ -1,0 +1,94 @@
+# NB0 slice 6: records, arrays of records, nested records.
+
+type Point(x: int, y: int)
+type Item(name: str, qty: int, price: float, tags: [str], at: Point)
+
+fn origin() -> Point {
+    return Point(x: 0, y: 0)
+}
+
+fn moved(p: Point, dx: int) -> Point {
+    mut q = p
+    q.x += dx
+    q.y = q.y - 1
+    return q
+}
+
+fn same(p: Point) -> Point {
+    return p
+}
+
+fn item(name: str, qty: int) -> Item {
+    tags = ["new", name]
+    return Item(price: 1.25, name: name, qty: qty, tags: tags, at: moved(origin(), qty))
+}
+
+fn total(items: [Item]) -> float {
+    mut t = 0.0
+    for it in items {
+        t = t + it.price * it.qty.to_float()
+    }
+    return t
+}
+
+fn longest(items: [Item]) -> str {
+    mut best = ""
+    for it in items {
+        if it.name.count() > best.count() {
+            best = it.name
+        }
+    }
+    return best
+}
+
+fn tag_count(items: [Item]) -> int {
+    mut n = 0
+    for i in 0..items.count() {
+        n += items[i].tags.count()
+        n += items[i].at.x
+    }
+    return n
+}
+
+fn renamed(it: Item, name: str) -> Item {
+    mut out = it
+    out.name = "{name}!"
+    out.tags = out.tags
+    out.at = same(it.at)
+    return out
+}
+
+fn main() {
+    mut items: [Item] = []
+    items.push(item("apple", 3))
+    items.push(item("kiwi", 5))
+    items.push(Item(name: "plum", qty: 1, price: 0.5, tags: [], at: Point(x: 7, y: 8)))
+    print(total(items))
+    print(longest(items))
+    print(tag_count(items))
+    items[0].qty = 10
+    items[1].qty += 2
+    items[2].name = "pear"
+    items[-1].price = 2.5
+    for i in 0..items.count() {
+        items[i].qty *= 2
+    }
+    print(total(items))
+    snapshot = items
+    items[0].name = "banana"
+    print(snapshot[0].name)
+    print(items[0].name)
+    r = renamed(items[1], "fig")
+    print(r.name)
+    print(r.tags.count())
+    print(r.at.x)
+    print(items[1].name)
+    p = moved(Point(x: 1, y: 2), 4)
+    print("{p.x},{p.y}")
+    for it in items {
+        if it.qty > 10 {
+            continue
+        }
+        print("{it.name} {it.qty} {it.price:.2}")
+    }
+}

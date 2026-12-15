@@ -316,6 +316,7 @@ fn reach_over_the_examples() {
     files.sort();
     let (mut programs, mut total, mut lowered, mut compiled) = (0, 0, 0, 0);
     let mut reasons: std::collections::BTreeMap<String, usize> = Default::default();
+    let full = std::env::var_os("NIR_FULL").is_some();
     for path in &files {
         let Ok(source) = std::fs::read_to_string(path) else { continue };
         let (ast, errors) = fastc_syntax::parse(&source);
@@ -330,7 +331,8 @@ fn reach_over_the_examples() {
         let l = mixed(&prog, &base, &mut |_| {});
         lowered += l.fns.len();
         for (_, why) in &l.refused {
-            let key: String = why.split(['`', '(']).next().unwrap_or(why).trim().to_owned();
+            // NIR_FULL=1 shows each reason whole, not its first words.
+            let key: String = if full { why.chars().take(90).collect() } else { why.split(['`', '(']).next().unwrap_or(why).trim().to_owned() };
             *reasons.entry(key).or_default() += 1;
         }
         if !l.fns.is_empty() {
@@ -345,7 +347,7 @@ fn reach_over_the_examples() {
     let mut top: Vec<_> = reasons.into_iter().collect();
     top.sort_by_key(|t| std::cmp::Reverse(t.1));
     eprintln!("{programs} programs, {total} functions, {lowered} lowered and verified, {compiled} mixed programs compiled");
-    for (why, n) in top.iter().take(12) {
+    for (why, n) in top.iter().take(if full { 40 } else { 12 }) {
         eprintln!("  {n:5}  {why}");
     }
     assert!(programs > 0 && lowered > 0);
@@ -707,4 +709,85 @@ fn the_verifier_refuses_string_errors() {
     }
     g.blocks[b].insts.insert(i, inst(n, Op::Const(1)));
     refuse(g, "an int for a string argument", "takes");
+}
+
+/// Records follow the same ownership: a value moved into a record can't be
+/// used after, a borrowed record can't be changed, a field read of a
+/// string or array must be released, and the types of fields are checked
+/// against the program's record.
+#[test]
+fn the_verifier_refuses_record_errors() {
+    let (_, source) = programs().into_iter().find(|(n, _)| n == "records").unwrap();
+    let prog = front(&source, "records.fc");
+    let lowered = |name: &str| {
+        let index = prog.fns.iter().position(|f| f.name == name).unwrap();
+        let f = lower(&prog, index).unwrap();
+        verify(&f, &prog).unwrap();
+        f
+    };
+    let refuse = |g: NFn, what: &str, says: &str| {
+        let e = verify(&g, &prog).expect_err(what);
+        assert!(e.0.contains(says), "{what}: {}", e.0);
+    };
+    let point = prog.types.iter().position(|t| t.name == "Point").unwrap() as u32;
+
+    // The string set into a field read after the set.
+    let f = lowered("renamed");
+    let (b, i) = find(&f, |op| matches!(op, Op::SetField(_, _, v) if f.ty(*v) == fastc_nir::NTy::Str))[0];
+    let Op::SetField(_, _, v) = f.blocks[b].insts[i].op else { unreachable!() };
+    let mut g = f.clone();
+    let n = fresh(&mut g, fastc_nir::NTy::I64);
+    g.blocks[b].insts.insert(i + 1, inst(n, Op::Text(fastc_nir::TextOp::Count, vec![v])));
+    refuse(g, "a string used after it was set into a field", "holds no array");
+
+    // A field of the borrowed parameter changed in place.
+    let f = lowered("moved");
+    let p = f.params[0];
+    let mut g = f.clone();
+    let (b, i) = find(&g, |op| matches!(op, Op::SetField(..)))[0];
+    if let Op::SetField(a, ..) = &mut g.blocks[b].insts[i].op {
+        *a = p;
+    }
+    refuse(g, "a borrowed record changed", "borrowed parameter");
+
+    // A new record given its fields out of order.
+    let f = lowered("item");
+    let mut g = f.clone();
+    let (b, i) = find(&g, |op| matches!(op, Op::RecNew(vals) if vals.len() == 5))[0];
+    if let Op::RecNew(vals) = &mut g.blocks[b].insts[i].op {
+        vals.swap(1, 2);
+    }
+    refuse(g, "fields out of order", "the record's fields are");
+
+    // An array read from a field and never released.
+    let f = lowered("tag_count");
+    let (fb, fi) = find(&f, |op| matches!(op, Op::Field(..)))[0];
+    let tags = f.blocks[fb].insts[fi].dst.unwrap();
+    assert!(f.ty(tags).is_arr());
+    let mut g = f.clone();
+    let (b, i) = find(&g, |op| *op == Op::Release(tags))[0];
+    g.blocks[b].insts.remove(i);
+    refuse(g, "a field's array never released", "holding");
+
+    // A field the record doesn't have.
+    let mut g = f.clone();
+    if let Op::Field(_, k) = &mut g.blocks[fb].insts[fi].op {
+        *k = 99;
+    }
+    refuse(g, "a field out of range", "no field");
+
+    // A register of a type that isn't a record NIR has.
+    let mut g = f.clone();
+    fresh(&mut g, fastc_nir::NTy::Rec(9999));
+    refuse(g, "a made-up record type", "isn't a record NIR has");
+
+    // Records compared with `==`, which the C backend does by field.
+    let f = lowered("origin");
+    let mut g = f.clone();
+    let (b, i) = find(&g, |op| matches!(op, Op::RecNew(_)))[0];
+    let r = g.blocks[b].insts[i].dst.unwrap();
+    assert_eq!(g.ty(r), fastc_nir::NTy::Rec(point));
+    let c = fresh(&mut g, fastc_nir::NTy::Bool);
+    g.blocks[b].insts.insert(i + 1, inst(c, Op::Cmp(fastc_nir::CmpOp::Eq, r, r)));
+    refuse(g, "records compared", "comparing");
 }

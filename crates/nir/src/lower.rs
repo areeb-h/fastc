@@ -1,4 +1,4 @@
-//! Checked HIR to NIR, for the int-and-bool subset (see the crate docs).
+//! Checked HIR to NIR, for the subset the crate docs describe.
 
 use crate::*;
 use fastc_check::hir::{Arith, Builtin, Cmp, HBlock, HExpr, HExprKind, HFn, HPiece, HProgram, HStmt, HStmtKind, LocalId, Out, Step, Ty};
@@ -23,45 +23,27 @@ fn scalar(t: &Ty) -> Option<NTy> {
     }
 }
 
-/// The array type of `[int]`, `[float]`, `[bool]` or `[str]`.
-fn arr_ty(t: &Ty) -> Option<NTy> {
-    match t {
-        Ty::Array(e) if **e == Ty::Str => Some(NTy::ArrStr),
-        Ty::Array(e) => scalar(e).and_then(NTy::array_of),
-        _ => None,
-    }
+/// An owned value's type: an array, a string or a record ([`nir_ty`]).
+fn ref_ty(prog: &HProgram, t: &Ty) -> Option<NTy> {
+    nir_ty(prog, t).filter(|t| t.is_ref())
 }
 
-fn is_arr(t: &Ty) -> bool {
-    arr_ty(t).is_some()
+/// A result's type: a scalar or an owned value; None for unit.
+fn ret_ty(prog: &HProgram, t: &Ty) -> Option<NTy> {
+    nir_ty(prog, t)
 }
 
-/// A counted reference type: an array or `str`.
-fn ref_ty(t: &Ty) -> Option<NTy> {
-    if *t == Ty::Str { Some(NTy::Str) } else { arr_ty(t) }
+/// A parameter's type: a scalar, or a borrowed array, string or record.
+pub fn param_ty(prog: &HProgram, t: &Ty) -> Option<NTy> {
+    ret_ty(prog, t)
 }
 
-fn is_ref(t: &Ty) -> bool {
-    ref_ty(t).is_some()
-}
-
-/// A result's type: a scalar or an owned reference; None for unit.
-fn ret_ty(t: &Ty) -> Option<NTy> {
-    ref_ty(t).or_else(|| scalar(t))
-}
-
-/// A parameter's type: a scalar, or a borrowed array or string.
-pub fn param_ty(t: &Ty) -> Option<NTy> {
-    ret_ty(t)
-}
-
-/// Whether calls to `f` can be made from NIR: scalar or `[int]`
-/// parameters, none `mut`, a scalar, `[int]` or unit result, and no
-/// failure.
-pub fn callable(f: &HFn) -> bool {
+/// Whether calls to `f` can be made from NIR: parameters of NIR types,
+/// none `mut`, a result of a NIR type or unit, and no failure.
+pub fn callable(prog: &HProgram, f: &HFn) -> bool {
     f.errs.is_none()
-        && (f.ret == Ty::Unit || ret_ty(&f.ret).is_some())
-        && f.params.iter().all(|&p| !f.locals[p].by_ref && param_ty(&f.locals[p].ty).is_some())
+        && (f.ret == Ty::Unit || ret_ty(prog, &f.ret).is_some())
+        && f.params.iter().all(|&p| !f.locals[p].by_ref && param_ty(prog, &f.locals[p].ty).is_some())
 }
 
 /// The C name the C backend gives `f`.
@@ -122,7 +104,7 @@ pub fn lower(prog: &HProgram, index: usize) -> R<NFn> {
     }
     let ret = match &f.ret {
         Ty::Unit => None,
-        t => Some(ret_ty(t).ok_or_else(|| Unsupported(format!("result type {t:?}")))?),
+        t => Some(ret_ty(prog, t).ok_or_else(|| Unsupported(format!("result type {t:?}")))?),
     };
     let mut l = Lower {
         prog,
@@ -140,7 +122,7 @@ pub fn lower(prog: &HProgram, index: usize) -> R<NFn> {
         if local.by_ref {
             return no("a `mut` parameter");
         }
-        let Some(t) = param_ty(&local.ty) else { return no(format!("parameter type {:?}", local.ty)) };
+        let Some(t) = param_ty(prog, &local.ty) else { return no(format!("parameter type {:?}", local.ty)) };
         let r = l.reg(t);
         l.locals.insert(p, r);
         l.out.params.push(r);
@@ -203,10 +185,14 @@ impl Lower<'_> {
             return Ok(r);
         }
         let local = &self.f.locals[id];
-        let Some(t) = ret_ty(&local.ty) else { return no(format!("local `{}` of type {:?}", local.name, local.ty)) };
+        let Some(t) = ret_ty(self.prog, &local.ty) else { return no(format!("local `{}` of type {:?}", local.name, local.ty)) };
         let r = self.reg(t);
         self.locals.insert(id, r);
         Ok(r)
+    }
+
+    fn is_ref(&self, t: &Ty) -> bool {
+        ref_ty(self.prog, t).is_some()
     }
 
     fn is_param(&self, r: Reg) -> bool {
@@ -241,8 +227,8 @@ impl Lower<'_> {
     /// place), or an owned temporary: a call, a literal, an
     /// interpolation, a string method, or a string read from a `[str]`.
     fn arr_expr(&mut self, e: &HExpr) -> R<ArrVal> {
-        let Some(t) = ref_ty(&e.ty) else {
-            return no(format!("a value of type {:?} where an array or `str` is expected", e.ty));
+        let Some(t) = ref_ty(self.prog, &e.ty) else {
+            return no(format!("a value of type {:?}", e.ty));
         };
         let temp = |reg| ArrVal { reg, temp: true };
         Ok(match &e.kind {
@@ -285,14 +271,27 @@ impl Lower<'_> {
                 temp(r)
             }
             HExprKind::Builtin(Builtin::Text(op), args) => temp(self.text(*op, args, t)?),
-            HExprKind::Index { .. } if t == NTy::Str => temp(self.index(e, t)?),
+            HExprKind::Index { .. } => temp(self.index(e, t)?),
+            HExprKind::Field(base, k) => temp(self.field(base, *k, t)?),
+            HExprKind::Record { spread: None, fields } => {
+                // Values in source order, placed by field.
+                let mut slots = vec![None; fields.len()];
+                for (k, v) in fields {
+                    let r = self.elem(v)?;
+                    *slots.get_mut(*k).ok_or_else(|| Unsupported("a record value without every field".into()))? = Some(r);
+                }
+                let regs: Option<Vec<Reg>> = slots.into_iter().collect();
+                let Some(regs) = regs else { return no("a record value without every field") };
+                temp(self.def(t, Op::RecNew(regs)))
+            }
             other => return no(format!("array expression {}", variant(&format!("{other:?}")))),
         })
     }
 
-    /// A value to put in an array: a scalar, or an owned string.
+    /// A value to put in an array or a record: a scalar, or an owned
+    /// reference.
     fn elem(&mut self, e: &HExpr) -> R<Reg> {
-        if is_ref(&e.ty) {
+        if self.is_ref(&e.ty) {
             let v = self.arr_expr(e)?;
             Ok(self.owned(v))
         } else {
@@ -310,7 +309,7 @@ impl Lower<'_> {
         let mut regs = vec![];
         let mut held = vec![];
         for a in args {
-            if is_ref(&a.ty) {
+            if self.is_ref(&a.ty) {
                 let v = self.arr_expr(a)?;
                 regs.push(v.reg);
                 held.push(v);
@@ -352,6 +351,17 @@ impl Lower<'_> {
         Ok(r)
     }
 
+    /// `base.k`: a field read from a record, borrowed for the read.
+    fn field(&mut self, base: &HExpr, k: usize, t: NTy) -> R<Reg> {
+        let b = self.arr_expr(base)?;
+        if !matches!(self.out.ty(b.reg), NTy::Rec(_)) {
+            return no("a field of something other than a record");
+        }
+        let r = self.def(t, Op::Field(b.reg, k));
+        self.done(b);
+        Ok(r)
+    }
+
     /// Done with a value: a temporary is released.
     fn done(&mut self, v: ArrVal) {
         if v.temp {
@@ -364,43 +374,86 @@ impl Lower<'_> {
         if v.temp { v.reg } else { self.def(self.out.ty(v.reg), Op::ArrShare(v.reg)) }
     }
 
-    /// `xs[i] = v` or `xs[i] op= v` on an owned array local. The index,
-    /// then the value, are evaluated before the store's check, as in the
-    /// C backend; in `for i in k..xs.count()` the store carries the same
-    /// fact as a read.
+    /// `xs[i] = v`, `r.f = v` or `xs[i].f = v` (or `op=`) on an owned
+    /// local. The index, then the value, are evaluated before the store's
+    /// check, as in the C backend; in `for i in k..xs.count()` the store
+    /// carries the same fact as a read. `xs[i].f = v` reads the element,
+    /// sets its field and stores it back.
     fn store(&mut self, place: &fastc_check::hir::Place, op: Option<Arith>, value: &HExpr) -> R<()> {
-        let [Step::Index { index, from_end }] = place.path.as_slice() else { return no("a place other than `xs[i]`") };
-        let Some(et) = arr_ty(&self.f.locals[place.local].ty).and_then(NTy::elem) else {
-            return no("a store into something other than an array of int, float, bool or str");
-        };
-        if et == NTy::Str && op.is_some() {
-            return no("a compound store into a `[str]`");
-        }
-        let arr = self.local(place.local)?;
-        if self.is_param(arr) {
+        let lt = &self.f.locals[place.local].ty;
+        let Some(lty) = nir_ty(self.prog, lt) else { return no(format!("a store into a {lt:?}")) };
+        let target = self.local(place.local)?;
+        if self.is_param(target) {
             return no("a store into a parameter");
         }
-        let fact = match &index.kind {
-            HExprKind::Local(id) if !from_end => self.ranges.iter().rev().find(|r| r.var == *id && r.arr == arr).map(|r| (*id, r.bound, r.guard, r.body)),
-            _ => None,
+        let (index, from_end, field) = match place.path.as_slice() {
+            [Step::Index { index, from_end }] => (Some(index), *from_end, None),
+            [Step::Field(k)] => (None, false, Some(*k)),
+            [Step::Index { index, from_end }, Step::Field(k)] => (Some(index), *from_end, Some(*k)),
+            _ => return no("a place other than `xs[i]`, `r.f` or `xs[i].f`"),
         };
-        let (i, check) = match fact {
-            Some((id, bound, guard, body)) => (self.locals[&id], Check::Proven(Rule::InBounds { bound, guard, body })),
-            None => (self.expr(index)?, Check::Checked),
+        // The type of what is changed: the element, or the field.
+        let whole = match index {
+            Some(_) => lty.elem().ok_or_else(|| Unsupported("an index into a non-array".into()))?,
+            None => lty,
+        };
+        let et = match field {
+            Some(k) => {
+                let NTy::Rec(id) = whole else { return no("a field of a non-record") };
+                rec_fields(self.prog, id).and_then(|fs| fs.get(k).copied()).ok_or_else(|| Unsupported("a field NIR doesn't have".into()))?
+            }
+            None => whole,
+        };
+        if et.is_ref() && op.is_some() {
+            return no("a compound store of a reference");
+        }
+        let at = match index {
+            None => None,
+            Some(index) => {
+                let fact = match &index.kind {
+                    HExprKind::Local(id) if !from_end => self.ranges.iter().rev().find(|r| r.var == *id && r.arr == target).map(|r| (*id, r.bound, r.guard, r.body)),
+                    _ => None,
+                };
+                Some(match fact {
+                    Some((id, bound, guard, body)) => (self.locals[&id], Check::Proven(Rule::InBounds { bound, guard, body })),
+                    None => (self.expr(index)?, Check::Checked),
+                })
+            }
         };
         let mut v = self.elem(value)?;
-        if let Some(op) = op {
-            let old = self.def(et, Op::ArrGet(arr, i, *from_end, check));
-            v = self.arith(op, old, v, &value.ty)?;
+        match (at, field) {
+            (Some((i, check)), None) => {
+                if let Some(op) = op {
+                    let old = self.def(et, Op::ArrGet(target, i, from_end, check));
+                    v = self.arith(op, old, v, &value.ty)?;
+                }
+                self.emit(None, Op::ArrSet(target, i, v, from_end, check));
+            }
+            (None, Some(k)) => {
+                if let Some(op) = op {
+                    let old = self.def(et, Op::Field(target, k));
+                    v = self.arith(op, old, v, &value.ty)?;
+                }
+                self.emit(None, Op::SetField(target, k, v));
+            }
+            (Some((i, check)), Some(k)) => {
+                let elt = self.def(whole, Op::ArrGet(target, i, from_end, check));
+                if let Some(op) = op {
+                    let old = self.def(et, Op::Field(elt, k));
+                    v = self.arith(op, old, v, &value.ty)?;
+                }
+                self.emit(None, Op::SetField(elt, k, v));
+                self.emit(None, Op::ArrSet(target, i, elt, from_end, check));
+            }
+            (None, None) => unreachable!("a path has a step"),
         }
-        self.emit(None, Op::ArrSet(arr, i, v, *from_end, check));
         Ok(())
     }
 
     fn stmt(&mut self, s: &HStmt) -> R<()> {
         self.line = s.line as u32;
         match &s.kind {
-            HStmtKind::Let { local, value } | HStmtKind::Assign { local, value } if is_ref(&self.f.locals[*local].ty) => {
+            HStmtKind::Let { local, value } | HStmtKind::Assign { local, value } if self.is_ref(&self.f.locals[*local].ty) => {
                 // The new value is owned before the old one is released:
                 // `xs = xs` shares, then releases, then moves.
                 let v = self.arr_expr(value)?;
@@ -442,15 +495,15 @@ impl Lower<'_> {
                         self.emit(None, if a.ty == Ty::Int { Op::PrintInt(fd, v) } else { Op::Print(fd, v) });
                     }
                 }
-                HExprKind::Call(..) if is_ref(&e.ty) => {
-                    let r = self.call(e, ref_ty(&e.ty))?.expect("a call with a result");
+                HExprKind::Call(..) if self.is_ref(&e.ty) => {
+                    let r = self.call(e, ref_ty(self.prog, &e.ty))?.expect("a call with a result");
                     self.emit(None, Op::Release(r));
                 }
                 HExprKind::Call(..) => {
                     self.call(e, None)?;
                 }
                 HExprKind::Push(place, v) => {
-                    if !place.path.is_empty() || !is_arr(&self.f.locals[place.local].ty) {
+                    if !place.path.is_empty() || !nir_ty(self.prog, &self.f.locals[place.local].ty).is_some_and(NTy::is_arr) {
                         return no("a push other than onto an array local");
                     }
                     let arr = self.local(place.local)?;
@@ -491,7 +544,7 @@ impl Lower<'_> {
             HStmtKind::ForArray { var, arr, body } => self.for_array(*var, arr, body)?,
             HStmtKind::Return(v) => {
                 let v = match v {
-                    Some(e) if is_ref(&e.ty) => {
+                    Some(e) if self.is_ref(&e.ty) => {
                         // An owned local is moved out; a parameter is shared.
                         let a = self.arr_expr(e)?;
                         Some(if a.temp || !self.is_param(a.reg) { a.reg } else { self.owned(a) })
@@ -663,13 +716,13 @@ impl Lower<'_> {
     fn call(&mut self, e: &HExpr, want: Option<NTy>) -> R<Option<Reg>> {
         let HExprKind::Call(index, args) = &e.kind else { unreachable!() };
         let callee = &self.prog.fns[*index];
-        if !callable(callee) {
+        if !callable(self.prog, callee) {
             return no(format!("a call to `{}`, outside the subset", callee.name));
         }
         let mut regs = Vec::with_capacity(args.len());
         let mut temps = vec![];
         for a in args {
-            if is_ref(&a.ty) {
+            if self.is_ref(&a.ty) {
                 let v = self.arr_expr(a)?;
                 regs.push(v.reg);
                 temps.push(v);
@@ -768,6 +821,7 @@ impl Lower<'_> {
                 r
             }
             HExprKind::Index { .. } => self.index(e, t)?,
+            HExprKind::Field(base, k) => self.field(base, *k, t)?,
             other => return no(format!("expression {}", variant(&format!("{other:?}")))),
         })
     }

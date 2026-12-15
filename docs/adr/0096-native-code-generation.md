@@ -9,7 +9,7 @@
   parameters and a bounds proof, section 7) and slice 3 (owned `[int]`
   values with verified releases, section 10) and slice 4 (floats and
   arrays of floats and bools, section 11) and slice 5 (strings, section
-  12) implemented the same way.
+  12) and slice 6 (records, section 13) implemented the same way.
   NB-A implemented as `--fast` in
   [ADR 0103](0103-fast-builds.md) (experimental, `-O0`). NB-B
   implemented in [ADR 0104](0104-parallel-release-builds.md) as GCC's
@@ -512,6 +512,54 @@ pushed without a share, and a method given an int for a string. Reach:
 records (25 with record parameters), `map`/`filter`/`reduce` (10),
 functions that can fail (9), maps (7) and `catch` (6), so records and
 failure are the next slices that would reach real code.
+
+### 13. NB0 slice 6: records
+
+Section 12 found records were the next refusal of most functions. The
+sixth slice adds records whose fields all have NIR types (`int`,
+`float`, `bool`, `str`, another such record, or an array of one of
+those), and arrays of them. A generic, opaque or self-containing record,
+a sum type and a record with a custom text form are refused.
+
+- **Types**: `NTy::Rec(id)` and `NTy::ArrRec(id)` name the checker's
+  record by its index in `HProgram::types`; the verifier checks every
+  such register names a record NIR has, and takes field types from the
+  program, not from the IR.
+- **Operations**: `RecNew` builds a record from one value per field
+  (written in source order, placed by field, as the C backend does);
+  `Field` reads a field; `SetField` sets one. `r.f = v`, `r.f op= v`,
+  `xs[i].f = v` and `xs[i].f op= v` are lowered; the last two read the
+  element, set its field and store it back, with the index's check (or
+  its `InBounds` fact) on both the read and the store. `==` on records
+  is refused (the C backend compares them field by field).
+- **Ownership**: every record is a reference, like a string, released
+  through the C backend's own `T_rel` and shared through `T_ret` (which
+  do nothing for a record of plain fields). A record parameter is
+  borrowed; changing one is refused. A string, array or record read
+  from a field or from an array is a new reference; one put into a
+  record, by `RecNew` or `SetField`, is moved in, and `SetField`
+  releases the value it replaces. This costs a retain and a release
+  where the C backend borrows: `bench/resources/field_sum` (a loop over
+  a record parameter's array field, a million calls) ran in about 8 ms
+  both ways, so no difference was measurable at that size (informal).
+
+Results (GCC 13.3.0 and Clang 18.1.3): 30 programs (two new: `records`
+and `panic_record_store`), all lowered functions behaving as the C
+backend alone, in release and debug builds; in `records.fc` all 9
+functions, with 12 checks proven and 20 kept. The test refuses a string
+used after it was set into a field, a field of a borrowed record
+changed, a record built with fields out of order, an array read from a
+field and never released, a field the record doesn't have, a register
+of a made-up record type and records compared with `==`. The 24 of the
+repository's programs that declare a record and need no input were also
+built both ways once (by hand, not a kept test): output the same in
+release and debug builds, 16 functions lowered. Reach: **40 of the
+134**, up from 31. The refusals left are led by maps (12),
+`map`/`filter`/`reduce` (10), functions that can fail (9), builtins not
+yet lowered (12), arrays of types NIR lacks (7: bytes, maps, sum types,
+a record with a map), `print` of several values (7) and `catch` (6); sum
+type parameters refuse 4. Failure and maps are the next slices that
+would reach real code.
 
 ## Consequences
 
