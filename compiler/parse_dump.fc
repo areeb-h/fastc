@@ -391,7 +391,7 @@ fn branch(src: str, p: Parser, id: int, out: mut [str]) {
             rest(src, p, n, 0, out)
         }
         Transaction => {
-            mode = if n.value == 0 then "write" else if n.value == 1 then "read" else "serializable"
+            mode = if n.value == 0 then "write" else if n.value == 1 then "read" else if n.value == 2 then "serializable" else if n.value == 3 then "snapshot" else "read serializable"
             out.push("(Transaction {head} {mode} ")
             dump(src, p, kid(p, n, 0), out)
             out.push("{named(src[n.a..n.b], n.a, n.b)} ")

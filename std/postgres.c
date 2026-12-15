@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 /* Why the last connect was refused before libpq was asked, or "". Never
  * holds the URL or any part of it: it may hold a password. */
@@ -159,8 +160,49 @@ static inline __attribute__((unused)) int fastc_pg_connect(const char *url, int 
     return 0;
 }
 
+/* ---- Per-connection state: transaction blocks (ADR 0084 section 7) ----
+ * Kept per connection in a list this process owns; fastc runs one
+ * thread, so it isn't locked. */
+#define FASTC_PG_DEPTH 64
+
+typedef struct FcPgState {
+    PGconn *conn;
+    /* How many blocks are open, each one's owner token, the next token to
+     * give, the depth a statement first failed at (0: none) and its
+     * message. */
+    int depth, aborted;
+    int64_t owners[FASTC_PG_DEPTH];
+    int64_t next_owner;
+    char *first;
+    struct FcPgState *next;
+} FcPgState;
+
+static FcPgState *fastc_pg_states;
+
+static inline FcPgState *fastc_pg_state(PGconn *c, int create) {
+    for (FcPgState *s = fastc_pg_states; s; s = s->next)
+        if (s->conn == c) return s;
+    if (!create) return NULL;
+    FcPgState *s = calloc(1, sizeof *s);
+    if (!s) return NULL;
+    s->conn = c;
+    s->next = fastc_pg_states;
+    fastc_pg_states = s;
+    return s;
+}
+
 static inline __attribute__((unused)) void fastc_pg_close(PGconn *c) {
-    if (c) PQfinish(c);
+    if (!c) return;
+    for (FcPgState **at = &fastc_pg_states; *at; at = &(*at)->next) {
+        if ((*at)->conn == c) {
+            FcPgState *s = *at;
+            *at = s->next;
+            free(s->first);
+            free(s);
+            break;
+        }
+    }
+    PQfinish(c);
 }
 
 /* libpq's last message on the connection, its trailing newline removed. */
@@ -273,13 +315,99 @@ static inline int fastc_pg_wrap(PGresult *res, FcPgResult **out) {
  * Gives libpq's result status, and the result before its first row; -1
  * when there was no result at all (the connection is gone or out of
  * memory: fastc_pg_conn_error says). */
+static inline int fastc_pg_after(PGconn *c, int status, FcPgResult *r);
+static inline int fastc_pg_in_block(PGconn *c);
+
+/* Whether `text` holds a statement that begins, ends or splits a
+ * transaction: BEGIN, START, COMMIT, END, ROLLBACK, ABORT, SAVEPOINT,
+ * RELEASE or PREPARE TRANSACTION, first in any of its statements. The
+ * text is split at semicolons outside quotes ('…', E'…', "…" and
+ * $tag$…$tag$) and comments (-- and nested slash-star), as PostgreSQL
+ * reads it. */
+static inline int fastc_pg_controls_transaction(const char *t) {
+    int start = 1;
+    const char *p = t;
+    while (*p) {
+        if (*p == '-' && p[1] == '-') {
+            while (*p && *p != '\n') p++;
+            continue;
+        }
+        if (*p == '/' && p[1] == '*') {
+            int depth = 0;
+            do {
+                if (*p == '/' && p[1] == '*') { depth++; p += 2; }
+                else if (*p == '*' && p[1] == '/') { depth--; p += 2; }
+                else p++;
+            } while (*p && depth > 0);
+            continue;
+        }
+        if (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n' || *p == '(') {
+            p++;
+            continue;
+        }
+        if (*p == ';') {
+            start = 1;
+            p++;
+            continue;
+        }
+        if (start) {
+            static const char *const words[] = {"BEGIN", "START", "COMMIT", "END", "ROLLBACK", "ABORT", "SAVEPOINT", "RELEASE", "PREPARE", NULL};
+            size_t n = 0;
+            while ((p[n] >= 'A' && p[n] <= 'Z') || (p[n] >= 'a' && p[n] <= 'z') || p[n] == '_') n++;
+            for (int i = 0; words[i]; i++) {
+                if (strlen(words[i]) != n || strncasecmp(p, words[i], n) != 0) continue;
+                if (i < 8) return 1;
+                /* PREPARE TRANSACTION, not PREPARE name AS … */
+                const char *q = p + n;
+                while (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n') q++;
+                if (strncasecmp(q, "TRANSACTION", 11) == 0) return 1;
+            }
+            start = 0;
+        }
+        if (*p == '\'' || *p == '"') {
+            char quote = *p;
+            int escapes = quote == '\'' && p > t && (p[-1] == 'E' || p[-1] == 'e');
+            for (p++; *p; p++) {
+                if (escapes && *p == '\\' && p[1]) { p++; continue; }
+                if (*p == quote) {
+                    if (p[1] == quote) { p++; continue; }
+                    break;
+                }
+            }
+            if (*p) p++;
+            continue;
+        }
+        if (*p == '$') {
+            const char *q = p + 1;
+            while ((*q >= 'A' && *q <= 'Z') || (*q >= 'a' && *q <= 'z') || (*q >= '0' && *q <= '9') || *q == '_') q++;
+            if (*q == '$' && !(p[1] >= '0' && p[1] <= '9')) {
+                size_t len = (size_t)(q - p + 1);
+                const char *end;
+                for (end = q + 1; *end && strncmp(end, p, len) != 0; end++) {}
+                p = *end ? end + len : end;
+                continue;
+            }
+        }
+        p++;
+    }
+    return 0;
+}
+
+/* -3 without running it: inside a `transaction` block, SQL that would
+ * begin, end or split its transaction. */
 static inline __attribute__((unused)) int fastc_pg_exec(PGconn *c, const char *text, FcPgResult **out) {
-    return fastc_pg_wrap(PQexec(c, text), out);
+    *out = NULL;
+    if (fastc_pg_in_block(c) && fastc_pg_controls_transaction(text)) return -3;
+    int status = fastc_pg_wrap(PQexec(c, text), out);
+    return fastc_pg_after(c, status, *out);
 }
 
 /* Runs one statement with its parameters, as fastc_pg_exec answers. */
 static inline __attribute__((unused)) int fastc_pg_run(PGconn *c, const char *text, FcPgParams *p, FcPgResult **out) {
-    return fastc_pg_wrap(PQexecParams(c, text, p->n, NULL, (const char *const *)p->values, p->lengths, p->formats, 0), out);
+    *out = NULL;
+    if (fastc_pg_in_block(c) && fastc_pg_controls_transaction(text)) return -3;
+    int status = fastc_pg_wrap(PQexecParams(c, text, p->n, NULL, (const char *const *)p->values, p->lengths, p->formats, 0), out);
+    return fastc_pg_after(c, status, *out);
 }
 
 static inline __attribute__((unused)) int fastc_pg_ok(int status) {
@@ -414,4 +542,209 @@ static inline __attribute__((unused)) int fastc_pg_column_index(FcPgResult *r, c
     for (int c = 0; c < columns; c++)
         if (strcmp(PQfname(r->res, c), name) == 0) return c;
     return 0;
+}
+
+/* ---- Transaction blocks (ADR 0083 section 8, ADR 0084 section 7) ----
+ * `transaction db as tx { … }` begins with fastc_pg_tx_begin, which gives
+ * the block an owner token and a guard. `tx` is the connection's Db with
+ * that token; while a block is open, a statement through any other handle
+ * fails with InTransaction (fastc_pg_tx_check). The block ends with
+ * fastc_pg_tx_commit, or, on any other way out, the guard's drop rolls
+ * back. A block opened inside another, on its handle, is a savepoint.
+ * The statements are the engine's (crates/data/src/postgres.rs,
+ * `transaction` and `savepoint`; crates/data/tests/engines.rs checks this
+ * file runs exactly those). */
+typedef struct {
+    PGconn *conn;
+    int depth, open;
+} FcPgGuard;
+
+/* A statement's outcome inside a block. A failure aborts the block from
+ * then on, as PostgreSQL does, remembering the first message. SQL the
+ * program wrote itself in `exec` that ended the block's transaction
+ * (COMMIT, ROLLBACK) leaves the connection outside one: the block is
+ * aborted, so it ends with TransactionAborted instead of reporting what
+ * the server no longer holds. */
+static inline void fastc_pg_tx_fail(FcPgState *s, const char *message) {
+    if (!s || s->depth == 0 || s->aborted) return;
+    s->aborted = s->depth;
+    free(s->first);
+    s->first = strdup(message ? message : "");
+}
+
+static inline int fastc_pg_in_block(PGconn *c) {
+    FcPgState *s = fastc_pg_state(c, 0);
+    return s && s->depth > 0;
+}
+
+static inline int fastc_pg_after(PGconn *c, int status, FcPgResult *r) {
+    FcPgState *s = fastc_pg_state(c, 0);
+    if (!s || s->depth == 0) return status;
+    if (status != PGRES_COMMAND_OK && status != PGRES_TUPLES_OK && status != PGRES_EMPTY_QUERY) {
+        const char *m = r ? PQresultErrorField(r->res, PG_DIAG_MESSAGE_PRIMARY) : NULL;
+        fastc_pg_tx_fail(s, m ? m : "the connection was lost");
+    } else if (PQtransactionStatus(c) != PQTRANS_INTRANS) {
+        fastc_pg_tx_fail(s, "the SQL ended the block's transaction: a `transaction` block begins, keeps and undoes it, not BEGIN, COMMIT or ROLLBACK");
+    }
+    return status;
+}
+
+/* Whether a statement may run through a handle with token `owner` (0: the
+ * connection's own handle): 0 yes; 1 no, a block is open and the handle
+ * isn't the innermost's; 2 no, a statement in the block already failed
+ * (fastc_pg_tx_first names it); 3 no, the handle's block has ended. */
+static inline __attribute__((unused)) int fastc_pg_tx_check(PGconn *c, int64_t owner) {
+    FcPgState *s = fastc_pg_state(c, 0);
+    int depth = s ? s->depth : 0;
+    if (owner == 0) return depth == 0 ? 0 : 1;
+    if (depth > 0 && s->owners[depth - 1] == owner) return s->aborted ? 2 : 0;
+    for (int i = 0; i < depth; i++)
+        if (s->owners[i] == owner) return 1;
+    return 3;
+}
+
+/* The first failure in the open block, or what a failed COMMIT or RELEASE
+ * left. */
+static inline __attribute__((unused)) const char *fastc_pg_tx_first(PGconn *c) {
+    FcPgState *s = fastc_pg_state(c, 0);
+    return s && s->first ? s->first : "";
+}
+
+/* Runs one of the block's own statements; 0 when it succeeded. */
+static inline int fastc_pg_internal(PGconn *c, const char *sql, PGresult **keep) {
+    PGresult *res = PQexec(c, sql);
+    int ok = res && PQresultStatus(res) == PGRES_COMMAND_OK;
+    if (keep) *keep = res;
+    else PQclear(res);
+    return ok ? 0 : 1;
+}
+
+/* Runs the statements that undo the innermost block, which must be depth
+ * `depth`, and closes it. */
+static inline void fastc_pg_tx_undo(FcPgState *s, int depth) {
+    char sql[96];
+    if (depth == 1) {
+        fastc_pg_internal(s->conn, "ROLLBACK", NULL);
+    } else {
+        snprintf(sql, sizeof sql, "ROLLBACK TO SAVEPOINT fastc_%d; RELEASE SAVEPOINT fastc_%d", depth - 1, depth - 1);
+        fastc_pg_internal(s->conn, sql, NULL);
+    }
+    if (s->aborted >= depth) {
+        s->aborted = 0;
+        free(s->first);
+        s->first = NULL;
+    }
+    s->depth = depth - 1;
+}
+
+/* The statement that begins a block of kind `kind` (tx_begin's numbers:
+ * 0 `transaction`, 1 `read`, 2 `serializable`, 3 `snapshot`, 4 `read
+ * serializable`). */
+static inline const char *fastc_pg_begin_statement(int kind) {
+    switch (kind) {
+    case 1: return "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY";
+    case 2: return "BEGIN ISOLATION LEVEL SERIALIZABLE";
+    case 3: return "BEGIN ISOLATION LEVEL REPEATABLE READ";
+    case 4: return "BEGIN ISOLATION LEVEL SERIALIZABLE READ ONLY DEFERRABLE";
+    default: return "BEGIN ISOLATION LEVEL READ COMMITTED";
+    }
+}
+
+/* Opens a block of kind `kind` through a handle with token `owner`: a
+ * transaction, or a savepoint inside the owner's block (which keeps the
+ * transaction's isolation: PostgreSQL sets it once, at BEGIN). Gives 0
+ * and the guard (fastc_pg_tx_owner then gives the new block's token); -2
+ * when the handle may not (fastc_pg_tx_check says why); -3 past
+ * FASTC_PG_DEPTH; -1 out of memory or without a connection; 1 when the
+ * statement failed, with its result in `failed`. */
+static inline __attribute__((unused)) int fastc_pg_tx_begin(PGconn *c, int kind, int64_t owner, FcPgGuard **guard, FcPgResult **failed) {
+    *guard = NULL;
+    *failed = NULL;
+    if (fastc_pg_tx_check(c, owner) != 0) return -2;
+    FcPgState *s = fastc_pg_state(c, 1);
+    if (!s) return -1;
+    if (s->depth == FASTC_PG_DEPTH) return -3;
+    FcPgGuard *g = malloc(sizeof *g);
+    if (!g) return -1;
+    char sql[96];
+    if (s->depth == 0) snprintf(sql, sizeof sql, "%s", fastc_pg_begin_statement(kind));
+    else snprintf(sql, sizeof sql, "SAVEPOINT fastc_%d", s->depth);
+    PGresult *res = NULL;
+    if (fastc_pg_internal(c, sql, &res) != 0) {
+        free(g);
+        int status = fastc_pg_wrap(res, failed);
+        return status < 0 ? -1 : 1;
+    }
+    PQclear(res);
+    s->depth++;
+    s->owners[s->depth - 1] = ++s->next_owner;
+    *g = (FcPgGuard){ .conn = c, .depth = s->depth, .open = 1 };
+    *guard = g;
+    return 0;
+}
+
+/* Ends the guard's block, keeping its changes. A block a statement failed
+ * in is undone instead: -2 (TransactionAborted, with fastc_pg_tx_first's
+ * message). A COMMIT or RELEASE the server refuses gives 1 with its
+ * result in `failed`; PostgreSQL has then ended a COMMIT's transaction,
+ * and a RELEASE's savepoint is undone. -4 when the connection was lost
+ * during COMMIT, so whether it was kept isn't known (CommitUnknown); -5
+ * when it was lost during RELEASE; -1 when the guard isn't the open
+ * block. */
+static inline __attribute__((unused)) int fastc_pg_tx_commit(FcPgGuard *g, FcPgResult **failed) {
+    *failed = NULL;
+    FcPgState *s = fastc_pg_state(g->conn, 0);
+    if (!g->open || !s || s->depth != g->depth) return -1;
+    g->open = 0;
+    if (s->aborted) {
+        char *first = s->first;
+        s->first = NULL;
+        fastc_pg_tx_undo(s, g->depth);
+        s->first = first; /* for the error; freed when it is replaced */
+        return -2;
+    }
+    char sql[96];
+    if (g->depth == 1) snprintf(sql, sizeof sql, "COMMIT");
+    else snprintf(sql, sizeof sql, "RELEASE SAVEPOINT fastc_%d", g->depth - 1);
+    PGresult *res = NULL;
+    int bad = fastc_pg_internal(g->conn, sql, &res);
+    if (g->depth == 1) {
+        s->depth = 0;
+        if (!res || PQstatus(g->conn) != CONNECTION_OK) {
+            PQclear(res);
+            return -4;
+        }
+        /* A COMMIT of a transaction the server had aborted answers
+         * ROLLBACK, not an error. */
+        if (!bad && strcmp(PQcmdStatus(res), "COMMIT") != 0) {
+            PQclear(res);
+            free(s->first);
+            s->first = strdup("the server rolled the transaction back");
+            return -2;
+        }
+    } else if (bad) {
+        fastc_pg_tx_undo(s, g->depth);
+    } else {
+        s->depth = g->depth - 1;
+    }
+    if (bad) {
+        int status = fastc_pg_wrap(res, failed);
+        return status < 0 ? -5 : 1;
+    }
+    PQclear(res);
+    return 0;
+}
+
+/* The innermost open block's owner token (0: none). */
+static inline __attribute__((unused)) int64_t fastc_pg_tx_owner(PGconn *c) {
+    FcPgState *s = fastc_pg_state(c, 0);
+    return s && s->depth ? s->owners[s->depth - 1] : 0;
+}
+
+/* The guard's drop: a block left any way but its end is undone. */
+static inline __attribute__((unused)) void fastc_pg_tx_settle(FcPgGuard *g) {
+    if (!g) return;
+    FcPgState *s = fastc_pg_state(g->conn, 0);
+    if (g->open && s && s->depth == g->depth) fastc_pg_tx_undo(s, g->depth);
+    free(g);
 }

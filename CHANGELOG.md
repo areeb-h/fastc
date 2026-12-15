@@ -1,5 +1,23 @@
 # Fastc changelog
 
+## Unreleased
+
+### Added (ADR 0084 PG3a)
+
+- `transaction` blocks on std.postgres's `Db` (experimental), each form
+  an isolation level, with ADR 0084 Revision 2's new words:
+  `transaction` (READ COMMITTED), `transaction snapshot` (REPEATABLE
+  READ), `transaction serializable`, `transaction read` (REPEATABLE READ
+  READ ONLY) and `transaction read serializable` (SERIALIZABLE READ ONLY
+  DEFERRABLE). Blocks on a block's handle are savepoints; a nested block
+  asking for another isolation on the same connection is refused when
+  compiling. SQLite accepts the new words (`snapshot` runs as
+  `transaction`, `read serializable` as `read`). `explain sql` shows the
+  statement that begins each statement's block (`isolation` in JSON).
+- std.sql's `SqlError` gains `CommitUnknown(message:)`: the connection
+  was lost during COMMIT, so whether the transaction was kept isn't
+  known. It isn't `retryable`.
+
 ## 0.2.7 — 2026-12-15
 
 ### Added (ADR 0106)

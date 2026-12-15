@@ -316,7 +316,7 @@ impl Dump<'_> {
             }
             ExprKind::Transaction { mode, handle, name, name_span, body } => {
                 self.open("Transaction", s);
-                self.word(match mode { TxMode::Write => "write", TxMode::Read => "read", TxMode::Serializable => "serializable" });
+                self.word(match mode { TxMode::Write => "write", TxMode::Read => "read", TxMode::Serializable => "serializable", TxMode::Snapshot => "snapshot", TxMode::ReadSerializable => "read serializable" });
                 self.out.push(' ');
                 self.expr(handle);
                 self.name(name, *name_span);

@@ -5,6 +5,8 @@
 //! about each and why, and the versioned features it uses; and each
 //! database's engine and oldest accepted SQLite with the feature that
 //! sets it; in JSON, each statement's engine, effect and transaction.
+//! A statement in a `transaction` block shows the statement that begins
+//! it on its engine (`isolation` in JSON, ADR 0084 Revision 2).
 //! Sources, never values.
 use crate::symbols_cli::quote;
 use fastc_data::engine::TransactionKind;
@@ -78,14 +80,23 @@ fn effect(e: &Effect) -> &'static str {
     }
 }
 
-/// The block a statement runs in: `transaction`, `transaction read` or
-/// `transaction serializable`.
+/// The block a statement runs in: `transaction` ("write"), `transaction
+/// read`, `serializable`, `snapshot` or `read serializable`.
 fn transaction(t: TransactionKind) -> &'static str {
     match t {
         TransactionKind::Write => "write",
         TransactionKind::Read => "read",
         TransactionKind::Serializable => "serializable",
+        TransactionKind::Snapshot => "snapshot",
+        TransactionKind::ReadSerializable => "read serializable",
     }
+}
+
+/// What the engine runs to begin the block a statement is in, which may
+/// be weaker-sounding than the word written: SQLite runs every write form
+/// as `BEGIN IMMEDIATE` (ADR 0084 Revision 2).
+fn isolation(engine: fastc_data::engine::EngineKind, t: TransactionKind) -> String {
+    fastc_data::engine(engine.name()).map_or(String::new(), |e| e.transaction(t).begin.join("; "))
 }
 
 /// `SQLite 3.35.0 or newer (RETURNING, main #2)`.
@@ -117,6 +128,10 @@ fn to_text(sf: &SourceFile, statements: &[Statement], databases: &[DatabaseFacts
             let _ = writeln!(out, "  {}", lines.join(" "));
         }
         let _ = writeln!(out, "  checked: {}", s.checked);
+        if let Some(t) = s.transaction {
+            let words = if t.words().is_empty() { String::new() } else { format!(" {}", t.words()) };
+            let _ = writeln!(out, "  in a `transaction{words}` block, begun with {}", isolation(s.engine, t));
+        }
         for p in &s.parameters {
             let (line, _) = self::place(sf, p.source.file, p.source.start);
             let source = &sf.text.get(p.source.start as usize..p.source.end as usize).filter(|_| p.source.file == 0).unwrap_or("…");
@@ -159,9 +174,10 @@ fn to_json(path: &str, sf: &SourceFile, statements: &[Statement], databases: &[D
             quote(&c.name), c.field.as_deref().map_or("null".into(), quote), c.target.as_ref().map_or("null".into(), |t| quote(&t.name())),
             level_json(&c.level), level_json(&c.not_null))).collect();
         let features: Vec<String> = s.features.iter().map(|(f, v)| format!("{{\"feature\":{},\"needs\":{}}}", quote(f), quote(v))).collect();
-        format!("{{\"database\":{},\"engine\":{},\"number\":{},\"line\":{},\"run_as\":{},\"effect\":{},\"transaction\":{},\"text\":{},\"checked\":{},\"parameters\":[{}],\"result\":[{}],\"features\":[{}]}}",
+        format!("{{\"database\":{},\"engine\":{},\"number\":{},\"line\":{},\"run_as\":{},\"effect\":{},\"transaction\":{},\"isolation\":{},\"text\":{},\"checked\":{},\"parameters\":[{}],\"result\":[{}],\"features\":[{}]}}",
             quote(&s.database), quote(s.engine.name()), s.number, line.map_or("null".into(), |l| l.to_string()), quote(cardinality(s.cardinality)),
-            quote(effect(&s.effect)), s.transaction.map_or("null".into(), |t| quote(transaction(t))), quote(&s.text),
+            quote(effect(&s.effect)), s.transaction.map_or("null".into(), |t| quote(transaction(t))),
+            s.transaction.map_or("null".into(), |t| quote(&isolation(s.engine, t))), quote(&s.text),
             quote(&s.checked), params.join(","), result.join(","), features.join(","))
     }).collect();
     format!("{{\"schema\":\"fastc.explain.sql.v1\",\"file\":{},\"databases\":[{}],\"statements\":[{}]}}\n", quote(path), dbs.join(","), items.join(","))

@@ -123,4 +123,22 @@ fn main() {
         run(tx, sql { INSERT INTO t (id) VALUES (12) })?
     } catch e => panic("{e}")
     print("rows", count(db))
+
+    # ADR 0084 Revision 2's words: SQLite has one writer, so `snapshot`
+    # and `serializable` run as `transaction`, and `read serializable` as
+    # `read`.
+    transaction snapshot db as tx {
+        run(tx, sql { INSERT INTO t (id) VALUES (13) })?
+    } catch e => panic("{e}")
+    transaction serializable db as tx {
+        run(tx, sql { INSERT INTO t (id) VALUES (14) })?
+    } catch e => panic("{e}")
+    m = transaction read serializable db as tx {
+        c: int = one(tx, sql { SELECT count(*) FROM t })?
+        c
+    } catch e => panic("{e}")
+    print("rows", m)
+    transaction read serializable db as tx {
+        write(tx, q)?
+    } catch e => print("read serializable: {e}")
 }

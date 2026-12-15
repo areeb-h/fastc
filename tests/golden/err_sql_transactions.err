@@ -7,5 +7,6 @@ error: the transaction's handle `tx` escapes the block at line 53: assigned to a
 error: the transaction's handle `tx` escapes the block at line 56: it is the block's value
 error: a statement's error can't be caught inside a `transaction` block: the failure aborted the transaction
 error: this statement changes the database, inside a `read` transaction block
+error: this statement changes the database, inside a `read` transaction block
 error: a `transaction` block passes its errors on by itself
 (no other errors)

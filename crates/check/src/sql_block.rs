@@ -274,7 +274,7 @@ impl Checker<'_> {
         let known = self.sql.by_site.contains_key(&site);
         let toks = shape::tokens(text, &db.engine.quoting());
         let shape = shape::analyse(&toks);
-        if transaction == Some(fastc_data::engine::TransactionKind::Read) && matches!(shape.kind, Some(shape::Kind::Insert | shape::Kind::Update | shape::Kind::Delete)) {
+        if transaction.is_some_and(|t| t.read_only()) && matches!(shape.kind, Some(shape::Kind::Insert | shape::Kind::Update | shape::Kind::Delete)) {
             self.err(span, "this statement changes the database, inside a `read` transaction block",
                 "write it in a `transaction` block, or outside this one (transaction.read_only)");
         }
