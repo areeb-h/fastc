@@ -1,0 +1,10 @@
+fn back(xs: [int]) -> int {
+    mut ys = xs
+    ys[-1] = 7
+    return ys[0] * 10 + ys[-1]
+}
+
+fn main() {
+    print(back([1, 2, 3]))
+    print(back([]))
+}

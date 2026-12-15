@@ -1,0 +1,12 @@
+fn fill(n: int) -> [int] {
+    mut xs = [0, 0, 0]
+    for i in 0..n {
+        xs[i] = i + 1
+    }
+    return xs
+}
+
+fn main() {
+    print(fill(3)[2])
+    print(fill(5)[0])
+}

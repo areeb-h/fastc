@@ -6,7 +6,8 @@
   first prototype implemented (section 6), as research: no command or
   flag exists, nothing in the shipped compiler calls it, and the C
   backend stays the only backend. NB0 slice 2 (read-only `[int]`
-  parameters and a bounds proof, section 7) implemented the same way.
+  parameters and a bounds proof, section 7) and slice 3 (owned `[int]`
+  values with verified releases, section 10) implemented the same way.
   NB-A implemented as `--fast` in
   [ADR 0103](0103-fast-builds.md) (experimental, `-O0`). NB-B
   implemented in [ADR 0104](0104-parallel-release-builds.md) as GCC's
@@ -395,6 +396,52 @@ check (ADR 0012), which leaves GCC nothing to assume. What NB-D leaves
 for NB0 is the same as section 7's: facts written with the rule that
 proved them, which matters for a backend that has no GCC to rediscover
 them, not for this one.
+
+### 10. NB0 slice 3: arrays the function owns
+
+Section 7 found most array refusals came from functions that build
+arrays. The third slice adds them, for `[int]`:
+
+- **Owned values.** Array locals, literals, `xs.push(v)`, `xs[i] = v`,
+  `xs[i] op= v`, `ys = xs`, array results and calls returning them, and
+  `for x in xs` over a local or a temporary. Five operations carry them:
+  `ArrNew`, `ArrPush`, `ArrSet`, `ArrShare` (the C backend's retain) and
+  `Move`, and `Release` ends a reference. A parameter stays borrowed:
+  never assigned, changed or released. Changing an array copies it first
+  if it is shared, as the C backend does, so value semantics hold.
+- **Releases are a checked fact.** Lowering writes a release at each way
+  out of a scope (its end, `break`, `continue`, `return`) and after each
+  temporary's last use. The verifier doesn't trust them: it tracks which
+  owned registers hold an array at each point and refuses a use of one
+  that holds none (released, moved or never set), a second release, an
+  overwrite of a live one (a leak), a return leaving any live but the
+  one returned, a borrowed parameter changed, released or returned
+  without a share, and a block entered with different live sets on two
+  edges. The test corrupts functions in these ways (each release left
+  out, a release doubled, a read after a release, an overwrite, a
+  parameter released, pushed to or returned unshared) and the verifier
+  refuses every one.
+- **Stores carry `InBounds`.** The rule is generalised from a parameter
+  to any array: the bound must come from one `ArrLen` of the array, and
+  no path may reach the index from a new definition of the array without
+  passing that `ArrLen` (a parameter has none). Nothing in the subset
+  shrinks an array, so a push in the loop is allowed. The C backend's
+  own range-loop copy proves stores the same way since section 9. The
+  test puts a new array in the register between the count and a proven
+  store, and the verifier refuses it.
+
+Results (GCC 13.3.0 and Clang 18.1.3): 23 programs (three new: `owned`,
+`panic_store`, `panic_store_end`), all lowered functions behaving as the C
+backend alone; in `owned.fc`, all 11 functions, 12 of 36 checks proven.
+In a debug build (`-DFC_DEBUG` with the runtime's leak tracker, which
+exits 70 on a leak, and under GCC also ASan and UBSan; this Clang has no
+sanitizer runtime, so there the tracker alone) every program runs the
+same with its NIR functions, without a leak or a sanitizer report. The
+check is shown to fail: one release left out, the function not verified,
+exits 70. Reach: **22 of the repository's 134 single-file functions**,
+up from 12. The largest refusals left are other element types (24),
+`map`/`filter`/`reduce` (9), functions that can fail (9) and string,
+float and record values.
 
 ## Consequences
 
