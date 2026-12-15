@@ -324,7 +324,10 @@ single-file functions, up from 9, because most array code builds arrays.
 The third slice (ADR 0096 section 10) adds the arrays a function owns:
 literals, `push`, stores, copies and array results, with explicit releases
 the verifier checks; 22 of the 134, and every program frees each array once
-in a debug build with its NIR functions.
+in a debug build with its NIR functions. The fourth (section 11) adds `float`
+and arrays of floats and bools, matching the C backend's rounding and its NaN
+checks; only 24 of the 134, because those functions' next refusals are strings
+and records.
 NB-B ([ADR 0104](adr/0104-parallel-release-builds.md)) measured splitting a
 program's C into parallel units (3.2 s at four units, but its programs ran
 5–8% slower) against GCC's own parallel link-time optimization (2.65 s, no

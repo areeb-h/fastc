@@ -17,24 +17,33 @@ fn no<T>(why: impl Into<String>) -> R<T> {
 fn scalar(t: &Ty) -> Option<NTy> {
     match t {
         Ty::Int => Some(NTy::I64),
+        Ty::Float => Some(NTy::F64),
         Ty::Bool => Some(NTy::Bool),
         _ => None,
     }
 }
 
-fn is_arr(t: &Ty) -> bool {
-    matches!(t, Ty::Array(e) if **e == Ty::Int)
+/// The array type of `[int]`, `[float]` or `[bool]`.
+fn arr_ty(t: &Ty) -> Option<NTy> {
+    match t {
+        Ty::Array(e) => scalar(e).and_then(NTy::array_of),
+        _ => None,
+    }
 }
 
-/// A result's type: a scalar or an owned `[int]`; None for unit.
+fn is_arr(t: &Ty) -> bool {
+    arr_ty(t).is_some()
+}
+
+/// A result's type: a scalar or an owned array; None for unit.
 fn ret_ty(t: &Ty) -> Option<NTy> {
-    if is_arr(t) { Some(NTy::ArrI64) } else { scalar(t) }
+    arr_ty(t).or_else(|| scalar(t))
 }
 
 /// A parameter's type: a scalar, or a read-only `[int]`.
 pub fn param_ty(t: &Ty) -> Option<NTy> {
     match t {
-        Ty::Array(e) if **e == Ty::Int => Some(NTy::ArrI64),
+        Ty::Array(_) => arr_ty(t),
         t => scalar(t),
     }
 }
@@ -229,9 +238,9 @@ impl Lower<'_> {
         }
         Ok(match &e.kind {
             HExprKind::Local(id) => ArrVal { reg: self.local(*id)?, temp: false },
-            HExprKind::Call(..) => ArrVal { reg: self.call(e, Some(NTy::ArrI64))?.expect("a call with a result"), temp: true },
+            HExprKind::Call(..) => ArrVal { reg: self.call(e, arr_ty(&e.ty))?.expect("a call with a result"), temp: true },
             HExprKind::Array(items) => {
-                let r = self.def(NTy::ArrI64, Op::ArrNew);
+                let r = self.def(arr_ty(&e.ty).expect("checked above"), Op::ArrNew);
                 for item in items {
                     let v = self.expr(item)?;
                     self.emit(None, Op::ArrPush(r, v));
@@ -251,18 +260,18 @@ impl Lower<'_> {
 
     /// An owned reference to the value: the temporary itself, or a new one.
     fn owned(&mut self, v: ArrVal) -> Reg {
-        if v.temp { v.reg } else { self.def(NTy::ArrI64, Op::ArrShare(v.reg)) }
+        if v.temp { v.reg } else { self.def(self.out.ty(v.reg), Op::ArrShare(v.reg)) }
     }
 
-    /// `xs[i] = v` or `xs[i] op= v` on an owned `[int]` local. The index,
+    /// `xs[i] = v` or `xs[i] op= v` on an owned array local. The index,
     /// then the value, are evaluated before the store's check, as in the
     /// C backend; in `for i in k..xs.count()` the store carries the same
     /// fact as a read.
     fn store(&mut self, place: &fastc_check::hir::Place, op: Option<Arith>, value: &HExpr) -> R<()> {
         let [Step::Index { index, from_end }] = place.path.as_slice() else { return no("a place other than `xs[i]`") };
-        if !is_arr(&self.f.locals[place.local].ty) || value.ty != Ty::Int {
-            return no("a store into something other than an `[int]`");
-        }
+        let Some(et) = arr_ty(&self.f.locals[place.local].ty).and_then(NTy::elem) else {
+            return no("a store into something other than an array of int, float or bool");
+        };
         let arr = self.local(place.local)?;
         if self.is_param(arr) {
             return no("a store into a parameter");
@@ -277,8 +286,8 @@ impl Lower<'_> {
         };
         let mut v = self.expr(value)?;
         if let Some(op) = op {
-            let old = self.def(NTy::I64, Op::ArrGet(arr, i, *from_end, check));
-            v = self.def(NTy::I64, Op::Bin(bin(op)?, old, v, Check::Checked));
+            let old = self.def(et, Op::ArrGet(arr, i, *from_end, check));
+            v = self.arith(op, old, v, &value.ty)?;
         }
         self.emit(None, Op::ArrSet(arr, i, v, *from_end, check));
         Ok(())
@@ -308,34 +317,31 @@ impl Lower<'_> {
                 self.emit(Some(r), Op::Copy(v));
             }
             HStmtKind::Compound { local, op, value } => {
-                if value.ty != Ty::Int {
-                    return no("compound assignment with a fixed-width integer");
-                }
                 let r = self.local(*local)?;
                 let v = self.expr(value)?;
-                let op = bin(*op)?;
-                self.emit(Some(r), Op::Bin(op, r, v, Check::Checked));
+                let x = self.arith(*op, r, v, &value.ty)?;
+                self.emit(Some(r), Op::Copy(x));
             }
             HStmtKind::Expr(e) => match &e.kind {
                 HExprKind::Builtin(Builtin::Print(out), args) => {
                     let [a] = args.as_slice() else { return no("print of several values") };
-                    if a.ty != Ty::Int {
+                    if !matches!(a.ty, Ty::Int | Ty::Float | Ty::Bool) {
                         return no(format!("print of {:?}", a.ty));
                     }
                     let v = self.expr(a)?;
                     let fd = match out { Out::Stdout => 1, Out::Stderr => 2 };
-                    self.emit(None, Op::PrintInt(fd, v));
+                    self.emit(None, if a.ty == Ty::Int { Op::PrintInt(fd, v) } else { Op::Print(fd, v) });
                 }
                 HExprKind::Call(..) if is_arr(&e.ty) => {
-                    let r = self.call(e, Some(NTy::ArrI64))?.expect("a call with a result");
+                    let r = self.call(e, arr_ty(&e.ty))?.expect("a call with a result");
                     self.emit(None, Op::Release(r));
                 }
                 HExprKind::Call(..) => {
                     self.call(e, None)?;
                 }
                 HExprKind::Push(place, v) => {
-                    if !place.path.is_empty() || !is_arr(&self.f.locals[place.local].ty) || v.ty != Ty::Int {
-                        return no("a push other than onto an `[int]` local");
+                    if !place.path.is_empty() || !is_arr(&self.f.locals[place.local].ty) {
+                        return no("a push other than onto an array local");
                     }
                     let arr = self.local(place.local)?;
                     let v = self.expr(v)?;
@@ -443,7 +449,7 @@ impl Lower<'_> {
         let counts = match (&start.kind, &end.kind, var) {
             (HExprKind::Int(k), HExprKind::Builtin(Builtin::ArrCount, args), Some(id)) if *k >= 0 && !inclusive => match args.as_slice() {
                 [HExpr { kind: HExprKind::Local(a), .. }] if !assigns(body, *a) => {
-                    self.locals.get(a).filter(|&&r| self.out.ty(r) == NTy::ArrI64).map(|&arr| (id, arr))
+                    self.locals.get(a).filter(|&&r| self.out.ty(r).is_arr()).map(|&arr| (id, arr))
                 }
                 _ => None,
             },
@@ -577,12 +583,27 @@ impl Lower<'_> {
                 self.def(t, Op::Not(a))
             }
             HExprKind::Arith(op, a, b) => {
-                if a.ty != Ty::Int || b.ty != Ty::Int {
-                    return no("arithmetic on a fixed-width integer");
+                if a.ty != b.ty {
+                    return no("arithmetic on operands of different types");
                 }
-                let op = bin(*op)?;
+                let ty = a.ty.clone();
                 let (a, b) = (self.expr(a)?, self.expr(b)?);
-                self.def(t, Op::Bin(op, a, b, Check::Checked))
+                self.arith(*op, a, b, &ty)?
+            }
+            HExprKind::Float(v) => self.def(t, Op::Float(*v)),
+            HExprKind::FloatNeg(a) => {
+                let a = self.expr(a)?;
+                self.def(t, Op::FNeg(a))
+            }
+            HExprKind::Builtin(b @ (Builtin::IntToFloat | Builtin::FloatToInt | Builtin::FloatAbs | Builtin::Sqrt), args) => {
+                let [x] = args.as_slice() else { return no("a conversion with several arguments") };
+                let x = self.expr(x)?;
+                self.def(t, match b {
+                    Builtin::IntToFloat => Op::IntToFloat(x),
+                    Builtin::FloatToInt => Op::FloatToInt(x),
+                    Builtin::FloatAbs => Op::FAbs(x),
+                    _ => Op::FSqrt(x),
+                })
             }
             HExprKind::Cmp(op, a, b) => {
                 let (a, b) = (self.expr(a)?, self.expr(b)?);
@@ -650,6 +671,36 @@ fn assigns(body: &HBlock, id: LocalId) -> bool {
         }
     });
     found
+}
+
+impl Lower<'_> {
+    /// `a op b` on two values of type `ty`: checked int arithmetic, or
+    /// float arithmetic (`/` of two ints is two conversions and a float
+    /// division, as the C backend's `(double)a / (double)b`).
+    fn arith(&mut self, op: Arith, a: Reg, b: Reg, ty: &Ty) -> R<Reg> {
+        let fop = match op {
+            Arith::FloatAdd => Some(FOp::Add),
+            Arith::FloatSub => Some(FOp::Sub),
+            Arith::FloatMul => Some(FOp::Mul),
+            Arith::FloatDiv => Some(FOp::Div),
+            _ => None,
+        };
+        Ok(match (op, ty) {
+            (Arith::IntDivFloat, Ty::Int) => {
+                let (x, y) = (self.def(NTy::F64, Op::IntToFloat(a)), self.def(NTy::F64, Op::IntToFloat(b)));
+                self.def(NTy::F64, Op::FBin(FOp::Div, x, y))
+            }
+            (_, Ty::Float) => match fop {
+                Some(o) => self.def(NTy::F64, Op::FBin(o, a, b)),
+                None => return no(format!("operator {op:?} on floats")),
+            },
+            (_, Ty::Int) if fop.is_none() => {
+                let o = bin(op)?;
+                self.def(NTy::I64, Op::Bin(o, a, b, Check::Checked))
+            }
+            _ => return no("arithmetic on a fixed-width integer"),
+        })
+    }
 }
 
 fn bin(op: Arith) -> R<BinOp> {

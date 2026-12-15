@@ -7,7 +7,8 @@
   flag exists, nothing in the shipped compiler calls it, and the C
   backend stays the only backend. NB0 slice 2 (read-only `[int]`
   parameters and a bounds proof, section 7) and slice 3 (owned `[int]`
-  values with verified releases, section 10) implemented the same way.
+  values with verified releases, section 10) and slice 4 (floats and
+  arrays of floats and bools, section 11) implemented the same way.
   NB-A implemented as `--fast` in
   [ADR 0103](0103-fast-builds.md) (experimental, `-O0`). NB-B
   implemented in [ADR 0104](0104-parallel-release-builds.md) as GCC's
@@ -442,6 +443,37 @@ exits 70. Reach: **22 of the repository's 134 single-file functions**,
 up from 12. The largest refusals left are other element types (24),
 `map`/`filter`/`reduce` (9), functions that can fail (9) and string,
 float and record values.
+
+### 11. NB0 slice 4: floats, and arrays of floats and bools
+
+The fourth slice adds the last scalar the numeric kernels need:
+
+- **`float` values**: literals (written as the C backend writes them, the
+  shortest decimal that reads back as the same double), `+ - * /`, unary
+  `-`, `/` of two ints (both converted, then divided), `to_float`,
+  `to_int`, `abs`, `sqrt`, comparisons and `print`. Float arithmetic
+  never panics and is plain C under the same `-ffp-contract=off`. An
+  ordering comparison panics on NaN through the runtime's `fc_flt` and
+  its siblings, and `to_int` panics on NaN and out-of-range values
+  through `fc_to_int`, as in the C backend; both are counted as kept
+  checks, and no rule proves them yet.
+- **Arrays of `float` and `bool`** beside `[int]`, with every array
+  operation of slices 2 and 3. The verifier checks each element type:
+  a float pushed into a `[bool]`, an int stored into a `[float]` and an
+  int printed as a float are refused (`tests/differential.rs`).
+  Ownership and `InBounds` are unchanged: they never depended on the
+  element.
+
+Results (GCC 13.3.0 and Clang 18.1.3): 26 programs (three new: `floats`,
+including an axpy and a sieve over `[bool]`, `panic_nan` and
+`panic_to_int`), all lowered functions behaving as the C backend alone,
+in release and debug builds; in `floats.fc`, all 7 functions, 14 of 27
+checks proven. Reach: **24 of the 134**, up from 22. Floats were rarely
+the only refusal: the functions that use them mostly also print strings
+or several values, build records or format text, so the refusals left
+are led by arrays of records (15), functions that can fail (9),
+`map`/`filter`/`reduce` (9) and strings in results, parameters and
+`print` (about 20 together).
 
 ## Consequences
 

@@ -1,0 +1,9 @@
+fn below(a: float, b: float) -> bool {
+    return a < b
+}
+
+fn main() {
+    zero = 0.0
+    print(below(1.0, 2.0))
+    print(below(zero / zero, 1.0))
+}
