@@ -118,6 +118,17 @@ fn expr(h: Bodies, t: Types, id: int) -> str {
             "each {names[n.a]} {expr(h, t, kid(h, n, 0))}{init} {lambda(h, t, kid(h, n, n.count - 1))}"
         }
         XMakeFn => "make-fn {lambda(h, t, kid(h, n, 0))}"
+        XTry => "try {expr(h, t, kid(h, n, 0))}"
+        XCatch => {
+            bind = if n.a < 0 then "-" else "{n.a}"
+            handler = match n.b {
+                0 => "value {expr(h, t, kid(h, n, 1))}"
+                1 => "jump {{{inline_stmt(h, t, kid(h, n, 1))}}}"
+                2 => "{{{inline_block(h, t, kid(h, n, 1))}}}"
+                _ => "{{{inline_block(h, t, kid(h, n, 1))} => {expr(h, t, kid(h, n, 2))}}}"
+            }
+            "catch {expr(h, t, kid(h, n, 0))} {bind} {handler}"
+        }
         XInline => {
             mut parts: [str] = []
             for i in 0..n.count - 1 {
@@ -161,6 +172,13 @@ fn inline_block(h: Bodies, t: Types, id: int) -> str {
     lines.join("\n").trim_end().replace("\n", "; ")
 }
 
+# A statement inside an expression, on one line.
+fn inline_stmt(h: Bodies, t: Types, id: int) -> str {
+    mut lines: [str] = []
+    stmt(h, t, id, 0, lines)
+    lines.join("\n").trim_end().replace("\n", "; ")
+}
+
 fn pat(h: Bodies, id: int) -> str {
     n = h.nodes[id]
     match n.kind {
@@ -187,6 +205,7 @@ fn pat(h: Bodies, id: int) -> str {
         }
         PtNone => "none"
         PtSome => "some {pat(h, kid(h, n, 0))}"
+        PtMember => "member {n.a} {pat(h, kid(h, n, 0))}"
         _ => "?"
     }
 }
@@ -271,6 +290,7 @@ fn stmt(h: Bodies, t: Types, id: int, depth: int, out: mut [str]) {
                 block(h, t, kid(h, n, 2), depth + 1, out)
             }
         }
+        SRaise => out.push("{head}raise {expr(h, t, kid(h, n, 0))}")
         SReturn => {
             v = if n.count == 0 then "-" else expr(h, t, kid(h, n, 0))
             out.push("{head}return {v}")

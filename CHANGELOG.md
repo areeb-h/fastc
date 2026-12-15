@@ -51,6 +51,11 @@
   `sort_by`), with a lambda, `it` or a function's name; captured
   variables a lambda can't change; a function's name as a value; and
   every refusal.
+- Self-hosting SH4d, first step: functions declaring their errors
+  (`fails E | F`) and their calls, with `fail`, errors returned, `?` on
+  calls and optionals, every form of `catch`, matching a caught error
+  union, and every refusal; an inferred `fails` is still skipped. The
+  port now refuses a lambda's `return`, as Rust does.
 
 ### Documentation
 

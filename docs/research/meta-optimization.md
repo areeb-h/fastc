@@ -19,7 +19,7 @@ of five runs.
 | PGO / LTO | None for generated programs or the compiler; generated C at `-O3 -ffunction-sections -fdata-sections`, `--gc-sections`; Cargo release profile sets only `debug = 1` | `main.rs` `cflags`, `Cargo.toml` |
 | Tuning knobs | 16 `FASTC_*` research switches, off the supported surface; `FASTC_OPT_PROFILE=canonical` turns optional optimizations off as a reference | `docs/optimization-inventory.md`, `research/optimization-profile.md` |
 | Verified rewrites | No rule language, peephole pass, SMT or e-graphs; hand-written matchers that plan guarded regions without rewriting HIR, checked by exhaustive small-domain, randomized and independent oracles | `crates/check/src/semantic.rs`, `symbolic.rs`, `crates/emit_c/src/interval.rs`, `crates/cli/tests/oracle/`, ADR 0032 |
-| Bootstrap | SH0–SH10 planned; SH1–SH3c, SH4a, SH4b and SH4c's first three steps at parity; stage 1–3 rebuilds (SH8–SH9) not started; diverse double compilation not mentioned | ADR 0071, `research/selfhosting-closure.md` |
+| Bootstrap | SH0–SH10 planned; SH1–SH3c, SH4a, SH4b, SH4c's first three steps and SH4d's first at parity; stage 1–3 rebuilds (SH8–SH9) not started; diverse double compilation not mentioned | ADR 0071, `research/selfhosting-closure.md` |
 | Benchmarks | Kernels against C, Go and Rust (`bench/run.sh`), resource counts (`bench/resources.py`, in the gate), module and partition build timings | `bench/` |
 
 ## 2. Measurements

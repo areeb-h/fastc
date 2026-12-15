@@ -15,7 +15,7 @@ mod file_skip;
 
 use std::collections::{BTreeSet, HashSet};
 
-use fastc_syntax::ast::{self, ArmBody, Else, Expr, ExprKind, FnBody, PatKind, Program, Stmt, StmtKind, StrPart, TypeBody, TypeExpr};
+use fastc_syntax::ast::{self, ArmBody, Else, Expr, ExprKind, FnBody, Handler, PatKind, Program, Stmt, StmtKind, StrPart, TypeBody, TypeExpr};
 use fastc_syntax::parser::parse_module;
 use fastc_syntax::SourceFile;
 
@@ -28,7 +28,7 @@ struct Names {
     /// Constructors of types with type parameters (SH4c).
     generic: HashSet<String>,
     /// Functions whose calls SH4c's first step checks: declared once,
-    /// without type parameters, `fails` or function types.
+    /// without type parameters, an inferred `fails` or function types.
     plain: HashSet<String>,
     /// Fields that may hold a function, which `r.name(…)` calls (SH4c's
     /// later steps): a field of function type, or of a type parameter.
@@ -60,7 +60,7 @@ fn reasons(f: &ast::FnDecl, names: &Names) -> String {
     if !f.generics.is_empty() {
         why.insert("generic");
     }
-    if f.fails.is_some() {
+    if inferred(f) {
         why.insert("fails");
     }
     if f.params.iter().map(|p| &p.ty).chain(f.ret.as_ref()).any(mentions_fn) {
@@ -83,6 +83,12 @@ fn reasons(f: &ast::FnDecl, names: &Names) -> String {
         }
     }
     why.into_iter().collect::<Vec<_>>().join(",")
+}
+
+/// `-> T fails`: its errors are inferred in rounds over every body,
+/// skipped ones included (SH4d's later steps). A declared list is fixed.
+fn inferred(f: &ast::FnDecl) -> bool {
+    f.fails.as_ref().is_some_and(|x| x.errs.is_empty())
 }
 
 fn mentions_fn(t: &TypeExpr) -> bool {
@@ -218,9 +224,7 @@ impl Walk<'_> {
                 self.expr(target, why);
                 self.expr(value, why);
             }
-            StmtKind::Fail(_) => {
-                why.insert("fail");
-            }
+            StmtKind::Fail(e) => self.expr(e, why),
             StmtKind::IfLet { value, then, els, .. } => {
                 self.expr(value, why);
                 self.block(then, why);
@@ -402,8 +406,26 @@ impl Walk<'_> {
                 }
                 return;
             }
-            ExprKind::Try(_) => "try",
-            ExprKind::Catch { .. } => "catch",
+            ExprKind::Try(inner) => return self.expr(inner, why),
+            ExprKind::Catch { value, bind, handler } => {
+                self.expr(value, why);
+                // The error's name, and the names a handler block binds,
+                // are bound in the handler.
+                let mut bound: HashSet<&str> = self.bound.iter().copied().collect();
+                if let Some((n, _)) = bind {
+                    bound.insert(n);
+                }
+                if let Handler::Block(b) = &**handler {
+                    b.stmts.iter().for_each(|s| binders(s, &mut bound));
+                }
+                let w = Walk { names: self.names, bound: &bound };
+                match &**handler {
+                    Handler::Value(e) => w.expr(e, why),
+                    Handler::Jump(s) => w.stmt(s, why),
+                    Handler::Block(b) => w.block(b, why),
+                }
+                return;
+            }
             ExprKind::Sql { .. } => "sql",
             ExprKind::Transaction { .. } => "transaction",
         };
@@ -469,7 +491,7 @@ fn names(prog: &Program) -> Names {
     }
     let declared = |n: &str| prog.fns.iter().filter(|f| f.name == n).count();
     let plain = prog.fns.iter()
-        .filter(|f| f.generics.is_empty() && f.fails.is_none() && declared(&f.name) == 1 && matches!(f.body, FnBody::Block(_) | FnBody::Expr(_)))
+        .filter(|f| f.generics.is_empty() && !inferred(f) && declared(&f.name) == 1 && matches!(f.body, FnBody::Block(_) | FnBody::Expr(_)))
         .filter(|f| !f.params.iter().map(|p| &p.ty).chain(f.ret.as_ref()).any(mentions_fn))
         .map(|f| f.name.clone()).collect();
     Names { fns: prog.fns.iter().map(|f| f.name.clone()).collect(), ctors, sums, generic, plain, fn_fields }

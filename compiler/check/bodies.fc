@@ -14,7 +14,7 @@
 import syntax.lexer.{Diag}
 import syntax.parser.{Parser, Node, N}
 import syntax.diag.{near_match}
-import check.types.{Types, TK, kind, kid, kids, name, user_of, array_of, tuple_of, map_of, opt_of, fn_of, param_of, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
+import check.types.{Types, TK, kind, kid, kids, name, user_of, array_of, tuple_of, map_of, opt_of, fn_of, fail_of, error_set, canonical_errors, param_of, has_error, ordered, lacks, needs_drop, subst, b_eq, b_ordered, b_show, fixed_names, t_int, t_float, t_bool, t_str, t_unit, t_error, t_fixed}
 import check.decls.{C, Collected, FnDef, Member, err, reported, resolve_type, map_key, type_named}
 
 # What an `HN` is. Expressions first (hir.rs's `HExprKind`), then the
@@ -81,6 +81,7 @@ export type HK = XInt
     | PtOr
     | PtNone
     | PtSome
+    | PtMember
     | XBlock
     | XBind
     | XPush
@@ -91,6 +92,9 @@ export type HK = XInt
     | XEach
     | XMakeFn
     | XLambda
+    | XTry
+    | XCatch
+    | SRaise
 
 # One node. `a`, `b` and `c` by kind: an int's value; a float's or a
 # string's entry in `strs`; a bool's 0 or 1; a local's number; the
@@ -431,6 +435,10 @@ fn stmt(b: mut B, t: mut Types, id: int) -> int {
         TupleAssign => tuple_assign(b, t, child(b, id, 0), child(b, id, 1), ln)
         IfLet => if_let(b, t, id, ln)
         Return => {
+            if b.lambdas.count() > 0 {
+                report(b, n.start, n.end, "`return` can't leave a lambda", "a lambda gives its body's value; for more, write a named function")
+                return -1
+            }
             v = child(b, id, 0)
             if node(b, v).kind != Missing {
                 return returned(b, t, v, false, ln)
@@ -450,6 +458,13 @@ fn stmt(b: mut B, t: mut Types, id: int) -> int {
             stmt_node(b, if n.kind == Break then SBreak else SContinue, 0, 0, ln, [])
         }
         Assert => assert_stmt(b, t, id, ln)
+        Fail => {
+            if b.lambdas.count() > 0 {
+                report(b, n.start, n.end, "`fail` can't leave a lambda", "give it a failing function type, like `fn(int) -> int fails E`, or write a named function")
+                return -1
+            }
+            failed(b, t, child(b, id, 0), ln)
+        }
         _ => -1
     }
 }
@@ -1310,6 +1325,15 @@ fn assert_stmt(b: mut B, t: mut Types, id: int, ln: int) -> int {
 fn returned(b: mut B, t: mut Types, id: int, tail: bool, ln: int) -> int {
     n = node(b, id)
     v = expr(b, t, id, b.ret)
+    # An error, when the function can fail and `v` is a record or sum
+    # type other than its result.
+    vt = ty_of(b, v)
+    vk = kind(t, vt)
+    opt_of_v = kind(t, b.ret) == KOpt and kid(t, b.ret, 0) == vt
+    if b.col.sigs[b.index].fails and (vk == KRecord or vk == KSum) and vt != b.ret and not opt_of_v {
+        allow_error(b, t, vt, n.start, n.end)
+        return stmt_node(b, SRaise, 0, 0, ln, [v])
+    }
     if b.ret == t_unit() and tail {
         return stmt_node(b, SExpr, 0, 0, ln, [v])
     }
@@ -1497,9 +1521,22 @@ fn is_literal(b: B, id: int) -> bool {
     n.kind == IntLit or (n.kind == Unary and n.value == 19 and node(b, child(b, id, 0)).kind == IntLit)
 }
 
-# A value, given the type the context expects (-1 for none). A call
-# that can fail never gets here: slice.fc leaves them to SH4d.
+# expr.rs's `expr`: a value, given the type the context expects (-1 for
+# none). A call that can fail must be handled right where it is made,
+# with `?` or `catch`; this is the one place that's enforced.
 fn expr(b: mut B, t: mut Types, id: int, expected: int) -> int {
+    v = expr_any(b, t, id, expected)
+    if kind(t, ty_of(b, v)) == KFail {
+        n = node(b, id)
+        report(b, n.start, n.end, "this can fail, so its result must be handled", "add `?` to pass the error up, or `catch` to handle it here")
+        return broken(b)
+    }
+    v
+}
+
+# expr.rs's `expr_any`: a value, or the result of a call that can fail
+# (for `?` and `catch`).
+fn expr_any(b: mut B, t: mut Types, id: int, expected: int) -> int {
     n = node(b, id)
     match n.kind {
         IntLit => int_literal(b, t, false, n.value, expected, n.start, n.end)
@@ -1513,6 +1550,16 @@ fn expr(b: mut B, t: mut Types, id: int, expected: int) -> int {
         StrLit => string_expr(b, t, id)
         Name => name_expr(b, t, id)
         Lambda => lambda_value(b, t, id, expected)
+        Try => {
+            # A lambda's type here never fails (function types skip
+            # their function), so `?` can't leave one.
+            if b.lambdas.count() > 0 {
+                report(b, n.start, n.end, "`?` can't leave a lambda", "handle it inside with `catch`, or give the lambda a failing function type: `fn(int) -> int fails E`")
+                return broken(b)
+            }
+            try_expr(b, t, id, expected)
+        }
+        Catch => catch_expr(b, t, id, expected, b.stmt_start == n.start and b.stmt_end == n.end)
         Unary => unary(b, t, id, expected)
         Binary => binary(b, t, id, expected)
         Call => call(b, t, id, expected)
@@ -2604,12 +2651,13 @@ fn call_resolved(b: mut B, t: mut Types, idx: int, nm: str, recv: int, args: [in
     if not mut_args_ok(b, t, idx, nm, hargs, start, end) {
         return broken(b)
     }
-    call = mk(b, XCall, sig.ret, idx, 0, 0, 0, hargs)
+    ty = call_ty(b, t, idx)
+    call = mk(b, XCall, ty, idx, 0, 0, 0, hargs)
     if binds.count() == 0 {
         return call
     }
     binds.push(call)
-    mk(b, XInline, sig.ret, 0, 0, 0, 0, binds)
+    mk(b, XInline, ty, 0, 0, 0, 0, binds)
 }
 
 # args.rs's `check_mut_args`: each argument for a `mut` parameter is a
@@ -2697,8 +2745,8 @@ fn unknown_fn_help(b: B, nm: str) -> str {
 # ---------------------------------------------------------------- match
 # matching.rs: patterns, arm types, and the exhaustiveness and
 # reachability checks, both asking whether a pattern is useful after
-# some rows (Maranget, "Warnings for pattern matching"). Error-union
-# members are SH4d's: only a `catch` handler matches them.
+# some rows (Maranget, "Warnings for pattern matching"), and the
+# members of a caught error union.
 
 # stmt.rs's `block_leaves`: every path ends in `return`, `fail`,
 # `break` or `continue`.
@@ -2713,19 +2761,7 @@ fn block_leaves(b: B, id: int) -> bool {
         Return | Fail | Break | Continue => true
         Region => block_leaves(b, child(b, s, 0))
         IfLet => node(b, child(b, s, 2)).kind != Missing and block_leaves(b, child(b, s, 1)) and block_leaves(b, child(b, s, 2))
-        Do => {
-            e = child(b, s, 0)
-            if node(b, e).kind != Match {
-                return false
-            }
-            for i in 1..node(b, e).count {
-                body = child(b, child(b, e, i), 2)
-                if node(b, body).kind != Block or not block_leaves(b, body) {
-                    return false
-                }
-            }
-            true
-        }
+        Do => match_leaves(b, child(b, s, 0))
         If => {
             e = child(b, s, 2)
             k = node(b, e).kind
@@ -2736,6 +2772,20 @@ fn block_leaves(b: B, id: int) -> bool {
         }
         _ => false
     }
+}
+
+# A `match` every arm of which is a block that leaves.
+fn match_leaves(b: B, e: int) -> bool {
+    if node(b, e).kind != Match {
+        return false
+    }
+    for i in 1..node(b, e).count {
+        body = child(b, child(b, e, i), 2)
+        if node(b, body).kind != Block or not block_leaves(b, body) {
+            return false
+        }
+    }
+    true
 }
 
 # `block_leaves` of an `else if`, a statement on its own.
@@ -2899,6 +2949,10 @@ fn pattern(b: mut B, t: mut Types, id: int, ty: int) -> int {
         # Any other pattern on a `T?` matches a present value.
         inner = pattern(b, t, id, kid(t, ty, 0))
         return pat_node(b, PtSome, 0, 0, 0, [inner])
+    }
+    # A caught error union: a constructor names one of its members.
+    if p.kind == PVariant and tk == KErrs {
+        return member_pattern(b, t, id, ty)
     }
     match p.kind {
         PNone => {
@@ -3235,6 +3289,7 @@ fn ctor_of_pat(b: B, p: int) -> Ctor? {
         PtRange => Ctor(k: 4, a: n.a, bb: n.b, c: n.c, s: "")
         PtNone => Ctor(k: 5, a: 0, bb: 0, c: 0, s: "")
         PtSome => Ctor(k: 6, a: 0, bb: 0, c: 0, s: "")
+        PtMember => Ctor(k: 7, a: n.a, bb: 0, c: 0, s: "")
         _ => none
     }
 }
@@ -3332,6 +3387,8 @@ fn spec_row(b: mut B, t: mut Types, r: [int], c: Ctor, ty: int) -> ([int], bool)
         }
     } else if head.kind == PtSome and c.k == 6 {
         out.push(kid_of(b, head, 0))
+    } else if head.kind == PtMember and c.k == 7 and c.a == head.a {
+        out.push(kid_of(b, head, 0))
     } else {
         same = match ctor_of_pat(b, r[0]) {
             none => false
@@ -3355,6 +3412,8 @@ fn spec_tys(b: B, t: mut Types, tys: [int], c: Ctor) -> [int] {
         out = kids(t, ty)
     } else if c.k == 6 and k == KOpt {
         out = [kid(t, ty, 0)]
+    } else if c.k == 7 and k == KErrs {
+        out = [kid(t, ty, c.a)]
     }
     out.append(tys[1..])
     out
@@ -3368,7 +3427,7 @@ fn arity(b: B, t: Types, c: Ctor, ty: int) -> int {
     if c.k == 0 and c.a == 0 and k == KTuple {
         return t.nodes[ty].count
     }
-    if c.k == 6 then 1 else 0
+    if c.k == 6 or c.k == 7 then 1 else 0
 }
 
 # Every constructor of a type with finitely many; empty for ints and
@@ -3390,6 +3449,13 @@ fn all_ctors(b: B, t: Types, ty: int) -> [Ctor] {
     }
     if k == KTuple {
         return [Ctor(k: 0, a: 0, bb: 0, c: 0, s: "")]
+    }
+    if k == KErrs {
+        mut out: [Ctor] = []
+        for i in 0..t.nodes[ty].count {
+            out.push(Ctor(k: 7, a: i, bb: 0, c: 0, s: ""))
+        }
+        return out
     }
     []
 }
@@ -3443,6 +3509,10 @@ fn missing(b: mut B, t: mut Types, rows: [int], ty: int) -> (str, str) {
                 w = b.wild
                 pat_node(b, PtSome, 0, 0, 0, [w])
             }
+            7 => {
+                w = b.wild
+                pat_node(b, PtMember, c.a, 0, 0, [w])
+            }
             _ => b.wild
         }
         if useful(b, t, rows, probe, ty) {
@@ -3475,6 +3545,18 @@ fn ctor_text(b: B, t: Types, c: Ctor, ty: int) -> str {
         }
         return "({blanks.join(", ")})"
     }
+    if c.k == 7 and k == KErrs {
+        m = kid(t, ty, c.a)
+        mk_ = kind(t, m)
+        if mk_ != KRecord and mk_ != KSum {
+            return "_"
+        }
+        mut texts: [str] = []
+        for i in 0..b.col.types[t.nodes[m].a].variants.count() {
+            texts.push(ctor_text(b, t, Ctor(k: 0, a: i, bb: 0, c: 0, s: ""), m))
+        }
+        return texts.join(" | ")
+    }
     match c.k {
         1 => if c.a == 1 then "true" else "false"
         5 => "none"
@@ -3486,6 +3568,31 @@ fn ctor_text(b: B, t: Types, c: Ctor, ty: int) -> str {
 # ---------------------------------------------------------- construction
 # record.rs, for types without type parameters: those of generic types
 # are SH4c's, and a single file has no sealed or opaque types.
+
+# matching.rs's pattern on an error union (`Ty::Errs`): the member the
+# constructor builds, and the variant's pattern on it.
+fn member_pattern(b: mut B, t: mut Types, id: int, ty: int) -> int {
+    p = node(b, id)
+    nm = text(b, p.a, p.b)
+    members = kids(t, ty)
+    mut k = -1
+    if b.c.ctor_type.contains(nm) {
+        (tid, _) = ctor_of(b, nm)
+        for i in 0..members.count() {
+            mk_ = kind(t, members[i])
+            if k < 0 and (mk_ == KRecord or mk_ == KSum) and t.nodes[members[i]].a == tid {
+                k = i
+            }
+        }
+    }
+    if k < 0 {
+        report(b, p.start, p.end, "`{nm}` isn't one of these errors", "the errors here are {name(t, ty)}")
+        declare_as_error(b, id)
+        return b.wild
+    }
+    inner = variant_pattern(b, t, id, members[k])
+    pat_node(b, PtMember, k, 0, 0, [inner])
+}
 
 # The type a constructor names and its variant's number.
 fn ctor_of(b: B, nm: str) -> (int, int) {
@@ -3854,9 +3961,9 @@ fn function_body(b: mut B, t: mut Types, index: int) -> HFn {
         for i in 0..n {
             s = child(b, f.body, i)
             sn = node(b, s)
-            if i + 1 == n and b.ret != t_unit() and not stmt_returns(b, s) and sn.kind == Do {
+            if i + 1 == n and (b.ret != t_unit() or sig.fails) and not stmt_returns(b, s) and sn.kind == Do {
                 st = returned(b, t, child(b, s, 0), true, line(b, sn.start))
-                ended = b.nodes[st].kind == SReturn
+                ended = b.nodes[st].kind == SReturn or b.nodes[st].kind == SRaise
                 stmts.push(st)
                 continue
             }
@@ -4756,21 +4863,37 @@ fn refuse_fn_value(b: mut B, nm: str, start: int, end: int) -> bool {
 }
 
 # lambda.rs's `named_fn`: a function of the program passed as an
-# argument, `p => f(p)`. Such a function fails with nothing and takes no
-# function.
+# argument, `p => f(p)`. Such a function takes no function. `ret` may
+# be a failing result (`lambda_result`): its errors are those the
+# function may fail with.
 fn named_fn(b: mut B, t: mut Types, nm: str, start: int, end: int, params: [int], ret: int, what: str) -> int {
     if refuse_fn_value(b, nm, start, end) {
         return -1
     }
     idx = b.c.fn_index[nm]
     sig = b.col.sigs[idx]
+    full = call_ty(b, t, idx)
+    lists = ret >= 0 and kind(t, ret) == KFail
+    want_ok = if lists then kid(t, ret, 0) else ret
+    if sig.fails and not lists {
+        report(b, start, end, "`{nm}` can fail, so it can't be passed to {what}", "pass a lambda that handles the error: `x => {nm}(x) catch …`, or take a failing function type: `fn(…) -> … fails {errs_name(t, sig.errs)}`")
+        return -1
+    }
+    if sig.fails {
+        listed = kids(t, ret)[1..]
+        extra = sig.errs.filter(e => not (e in listed))
+        if extra.count() > 0 {
+            report(b, start, end, "`{nm}` can fail with {errs_name(t, extra)}, which {what} doesn't list", "")
+            return -1
+        }
+    }
     mut ps: [int] = []
     for p in sig.params {
         ps.push(p.ty)
     }
-    if ps != params or (ret >= 0 and ret != sig.ret) {
-        want = fn_of(t, params, if ret >= 0 then ret else sig.ret)
-        found = fn_of(t, ps, sig.ret)
+    if ps != params or (want_ok >= 0 and want_ok != sig.ret) {
+        want = fn_of(t, params, if ret >= 0 then ret else full)
+        found = fn_of(t, ps, full)
         report(b, start, end, "expected {name(t, want)}, found `{nm}`: {name(t, found)}", "")
         return -1
     }
@@ -4781,8 +4904,10 @@ fn named_fn(b: mut B, t: mut Types, nm: str, start: int, end: int, params: [int]
         ids.push(id)
         args.push(leaf(b, XLocal, p, id))
     }
-    call = mk(b, XCall, sig.ret, idx, 0, 0, 0, args)
-    lambda_node(b, ids, call)
+    call = mk(b, XCall, full, idx, 0, 0, 0, args)
+    # A failing call's errors are passed on, as `?` does.
+    body = if sig.fails then mk(b, XTry, sig.ret, 0, 0, 0, 0, [call]) else call
+    lambda_node(b, ids, body)
 }
 
 # lambda.rs's `named_fn_value`: a function of the program used as a
@@ -4796,7 +4921,251 @@ fn named_fn_value(b: mut B, t: mut Types, nm: str, start: int, end: int) -> int 
     for p in sig.params {
         ps.push(p.ty)
     }
-    lam = named_fn(b, t, nm, start, end, ps, sig.ret, "")
-    ty = fn_of(t, ps, sig.ret)
+    full = call_ty(b, t, b.c.fn_index[nm])
+    lam = named_fn(b, t, nm, start, end, ps, full, "")
+    ty = fn_of(t, ps, full)
     mk(b, XMakeFn, ty, 0, 0, 0, 0, [lam])
+}
+
+# --------------------------------------------------------------- failure
+# fail.rs: `fails E | F`, `fail`, `?` and `catch`. An inferred `fails`
+# skips its function (slice.fc), and a call of it skips its caller, so a
+# checked function's errors are a declared set that doesn't grow and is
+# checked in one round.
+
+# fail.rs's `call_ty`: a call's result, or `Fail` if it can fail.
+fn call_ty(b: B, t: mut Types, idx: int) -> int {
+    sig = b.col.sigs[idx]
+    if sig.fails then fail_of(t, sig.ret, sig.errs) else sig.ret
+}
+
+# `Ty::Errs(errs).name()`.
+fn errs_name(t: Types, errs: [int]) -> str = errs.map(e => name(t, e)).join(" | ")
+
+# fail.rs's `allow_error` for a declared set: lets the function fail
+# with `err`, or reports why not. (A lambda's type here never fails.)
+fn allow_error(b: mut B, t: mut Types, err: int, start: int, end: int) -> bool {
+    sig = b.col.sigs[b.index]
+    fname = b.col.fns[b.index].name
+    ok = if sig.ret == t_unit() then "" else "-> {name(t, sig.ret)} "
+    if not sig.fails {
+        report(b, start, end, "`{fname}` doesn't fail, so it can't pass on {name(t, err)}", "declare that it can fail: `{ok}fails {name(t, err)}`, or `{ok}fails` to infer the errors; or handle it here with `catch`")
+        return false
+    }
+    if err in sig.errs {
+        return true
+    }
+    mut all = sig.errs
+    all.push(err)
+    listed = errs_name(t, canonical_errors(t, all))
+    report(b, start, end, "`{fname}` can't fail with {name(t, err)}", "add it: `{ok}fails {listed}`, or handle it here with `catch`")
+    false
+}
+
+# fail.rs's `failed`: `fail e`.
+fn failed(b: mut B, t: mut Types, e: int, ln: int) -> int {
+    en = node(b, e)
+    v = expr(b, t, e, -1)
+    vt = ty_of(b, v)
+    k = kind(t, vt)
+    if k == KRecord or k == KSum {
+        allow_error(b, t, vt, en.start, en.end)
+    } else if k == KErrs {
+        for m in kids(t, vt) {
+            allow_error(b, t, m, en.start, en.end)
+        }
+    } else if vt != t_error() {
+        report(b, en.start, en.end, "`fail` needs a record, sum type or caught error union; found {name(t, vt)}", "construct an error value, for example `fail ParseError(...)`")
+    }
+    stmt_node(b, SRaise, 0, 0, ln, [v])
+}
+
+# fail.rs's `try_expr`: `inner?`. A call is told the type expected of its
+# ok value.
+fn try_expr(b: mut B, t: mut Types, id: int, expected: int) -> int {
+    n = node(b, id)
+    inner = child(b, id, 0)
+    ik = node(b, inner).kind
+    hint = if ik == Call or ik == Method then expected else -1
+    v = expr_any(b, t, inner, hint)
+    vt = ty_of(b, v)
+    if vt == t_error() {
+        return broken(b)
+    }
+    fname = b.col.fns[b.index].name
+    k = kind(t, vt)
+    mut ty = -1
+    if k == KOpt {
+        if kind(t, b.ret) != KOpt {
+            help = if b.col.sigs[b.index].fails then "turn it into an error: `x catch fail SomeError(…)`" else "handle it here with `catch`, `if let` or `match`, or make `{fname}` return a `T?`"
+            rn = name(t, b.ret)
+            report(b, n.start, n.end, "`?` passes `none` up, but `{fname}` returns {rn}", help)
+            return broken(b)
+        }
+        ty = kid(t, vt, 0)
+    } else if k == KFail {
+        for e in kids(t, vt)[1..] {
+            if not allow_error(b, t, e, n.start, n.end) {
+                break
+            }
+        }
+        ty = kid(t, vt, 0)
+    } else {
+        report(b, n.start, n.end, "`?` needs a `T?` or a call that can fail; this is {name(t, vt)}", "remove the `?`")
+        return broken(b)
+    }
+    mk(b, XTry, ty, 0, 0, 0, 0, [v])
+}
+
+# fail.rs's `leaves`: a handler that leaves instead of giving a value,
+# `panic(…)` or a `match` whose every arm leaves.
+fn expr_leaves(b: B, e: int) -> bool {
+    n = node(b, e)
+    if n.kind == Call {
+        return text(b, n.a, n.b) == "panic"
+    }
+    match_leaves(b, e)
+}
+
+# Whether `{{` follows offset `at`, after spaces and tabs.
+fn brace_follows(src: str, at: int) -> bool {
+    mut i = at
+    while i < src.byte_count() and (src.byte_at(i) == ' ' or src.byte_at(i) == '\t') {
+        i += 1
+    }
+    i < src.byte_count() and src.byte_at(i) == '{'
+}
+
+# fail.rs's `has_block_arm`.
+fn has_block_arm(b: B, e: int) -> bool {
+    n = node(b, e)
+    if n.kind != Match {
+        return false
+    }
+    for i in 1..n.count {
+        if node(b, child(b, child(b, e, i), 2)).kind == Block {
+            return true
+        }
+    }
+    false
+}
+
+# fail.rs's `catch_expr`: `x catch fallback`, `x catch e => fallback`,
+# `x catch return` (and the other jumps) and `x catch e {{ … }}`. The
+# node's `a` is the error's local (-1 for none) and `b` the handler's
+# form: 0 a value, 1 a jump, 2 a block, 3 a block and its value.
+fn catch_expr(b: mut B, t: mut Types, id: int, expected: int, statement: bool) -> int {
+    value = child(b, id, 0)
+    vn = node(b, value)
+    want = if expected >= 0 then opt_of(t, expected) else -1
+    v = expr_any(b, t, value, want)
+    vt = ty_of(b, v)
+    k = kind(t, vt)
+    mut ok = t_error()
+    mut err = -1
+    if k == KOpt {
+        ok = kid(t, vt, 0)
+    } else if k == KFail {
+        ok = kid(t, vt, 0)
+        errs = kids(t, vt)[1..]
+        err = error_set(t, errs)
+    } else if vt != t_error() {
+        report(b, vn.start, vn.end, "`catch` handles a `T?` or a call that can fail; this is {name(t, vt)}", "remove the `catch`")
+    }
+    push_scope(b)
+    mut bound = -1
+    bn = node(b, child(b, id, 1))
+    if bn.kind == Param {
+        nm = text(b, bn.start, bn.end)
+        if err >= 0 {
+            bound = declare(b, nm, bn.start, bn.end, err, 4, false)
+        } else if not has_error(t, ok) {
+            report(b, bn.start, bn.end, "there is no error to name: `none` carries nothing, so `{nm}` would be empty", "write `catch fallback`")
+        } else {
+            # The expression already failed to check: name the error
+            # anyway, so its uses don't each report it undefined.
+            bound = declare(b, nm, bn.start, bn.end, t_error(), 4, false)
+        }
+    }
+    hid = child(b, id, 2)
+    hn = node(b, hid)
+    mut form = -1
+    mut parts = [v]
+    if hn.kind == Return or hn.kind == Fail or hn.kind == Break or hn.kind == Continue {
+        s = stmt(b, t, hid)
+        if s >= 0 {
+            form = 1
+            parts.push(s)
+        }
+    } else if hn.kind == Block {
+        if block_leaves(b, hid) or ok == t_unit() or statement {
+            form = 2
+            parts.push(block(b, t, hid))
+        } else {
+            last = block_value(b, hid)
+            if last >= 0 {
+                push_scope(b)
+                mut stmts: [int] = []
+                for i in 0..hn.count - 1 {
+                    st = stmt(b, t, child(b, hid, i))
+                    if st >= 0 {
+                        stmts.push(st)
+                    }
+                }
+                ln_ = node(b, last)
+                given = expr(b, t, last, ok)
+                fitted = fit(b, t, given, ok, ln_.start, ln_.end, "`catch` gives the value the expression would have")
+                pop_scope(b)
+                form = 3
+                parts.push(mk(b, XBlock, 0, line(b, hn.end - 1), 0, 0, 0, stmts))
+                parts.push(fitted)
+            } else {
+                report(b, hn.end - 1, hn.end, "this `catch` block ends without a value; it must give {name(t, ok)} or leave", "end it with the value the expression takes, or leave with `return`, `fail`, `break` or `continue`")
+                block(b, t, hid)
+            }
+        }
+    } else if expr_leaves(b, hid) {
+        p = expr(b, t, hid, -1)
+        form = 1
+        parts.push(stmt_node(b, SExpr, 0, 0, line(b, hn.start), [p]))
+    } else {
+        before = b.c.diags.count()
+        h = expr(b, t, hid, ok)
+        # In an `if`, `while`, `for` or `match` head, `catch e {{` is the
+        # value `e`, then the body (ADR 0082): say so when `e` was meant
+        # as the error's name.
+        if hn.kind == Name and brace_follows(b.src, hn.end) {
+            nm = text(b, hn.a, hn.b)
+            for i in before..b.c.diags.count() {
+                if b.c.diags[i].message == "`{nm}` is not defined" {
+                    b.c.diags[i].help = "after `catch` in the head of an `if`, `while`, `for` or `match`, `{nm}` is the fallback value, and the `{{` starts the body; for a `catch {nm} {{ … }}` block there, put the expression in parentheses"
+                    break
+                }
+            }
+        }
+        ht = ty_of(b, h)
+        if ht == t_unit() and has_block_arm(b, hid) {
+            report(b, hn.start, hn.end, "this `match` gives no value, so it can't be the `catch` handler's value", "a `{{ … }}` arm gives its last line: end each with the value it gives, or leave with `return`, `fail`, `break` or `continue`")
+            pop_scope(b)
+            return broken(b)
+        }
+        # `f() catch Item(…).name`: the fallback is all of it, so a field
+        # read meant for the result needs parentheses.
+        if hn.kind == Field and b.nodes[h].kind == XField {
+            base_ty = ty_of(b, kid_of(b, b.nodes[h], 0))
+            if base_ty == ok and ht != ok and not has_error(t, ht) {
+                fname = text(b, hn.a, hn.b)
+                report(b, hn.start, hn.end, "expected {name(t, ok)}, found {name(t, ht)} (`catch` gives the value the expression would have)", "the fallback is everything after `catch`, `.{fname}` included: to read `.{fname}` of the result, write `(… catch fallback).{fname}`")
+                pop_scope(b)
+                return broken(b)
+            }
+        }
+        form = 0
+        parts.push(fit(b, t, h, ok, hn.start, hn.end, "`catch` gives the value the expression would have"))
+    }
+    pop_scope(b)
+    if form < 0 or has_error(t, ok) {
+        return broken(b)
+    }
+    mk(b, XCatch, ok, bound, form, 0, 0, parts)
 }

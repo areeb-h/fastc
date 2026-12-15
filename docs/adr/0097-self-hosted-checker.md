@@ -664,6 +664,60 @@ selfhost.rs prints `each OP ARR [START] fn(PARAMS) BODY` and
 - Time, the 625 files in one process: Rust 122 ms, Fastc 76 ms,
   measuring different work as the third step explains.
 
+### 12. SH4d, first step: declared failure
+
+SH4d's first step comes before SH4c's last ones, as nothing in it needs
+generics or function types. A function declaring its errors, `-> T
+fails E | F`, is checked, and so are its calls, which `call_ty` gives
+the type `T fails E | F`: only `?` and `catch` take one, and `expr`
+refuses it anywhere else ("this can fail, so its result must be
+handled"). fail.rs is ported for such a set: `allow_error` ("can't fail
+with …", with the set it would need, or "doesn't fail, so it can't pass
+on …"); `fail` (a record, a sum type or a caught union, member by
+member); a function's `return` or last line raising a record or sum
+type other than its result, and a function giving nothing whose last
+line may raise; `?` on a call and on an optional (with both helps for a
+function that doesn't return one); and `catch` in all its forms, a
+fallback value, `e =>`, a jump (`return`, `fail`, `break`,
+`continue`), `panic(…)` or a `match` whose arms all leave, and a block
+that leaves, gives nothing, is a statement or ends with the value, with
+every refusal (the block without a value, a `match` handler of block
+arms giving nothing, `catch Item(…).name`, the name of an error `none`
+doesn't carry, and the help when `catch e {` in a condition makes `e`
+the fallback). A caught union is matched by its members (matching.rs's
+`HPat::Member`, with exhaustiveness and "isn't one of these errors"). A
+lambda can't leave by `?`, `fail` or `return` (the last, reachable since
+SH4c's third step through a `match` block arm, was a gap of the port);
+a failing function passed to an array method is refused, and one used
+as a value is a failing function type over `try`.
+
+An inferred `fails` still skips its function, and a call of it its
+caller (it isn't "plain"): its set grows in rounds over every body, the
+skipped ones included, which the port doesn't check. selfhost.rs
+prints `try`, `catch VALUE BIND HANDLER` and `member K PAT`.
+
+- The corpus gained `failure.fc`, `failure_skips.fc` and
+  `raw/tab_brace.fc`, which `fastc fmt` would rewrite: it holds the tab
+  between `catch x` and `{` in a condition, so it is left unformatted
+  in a directory of its own.
+
+**Evidence (2026-12-15, the same container; informal):**
+
+- Parity: 628 files (287 skipped), 907 functions checked and 180
+  skipped, 889 diagnostics, identical (880 checked and 841 diagnostics
+  before the corpus grew); functions skipped for `fails` fell from 120
+  to 7, and none is skipped any more for `catch`, `?` or `fail`.
+- Sixty changes to the checker, each made alone, all failed the
+  comparison in the end. Fifteen survived until the corpus gained a
+  case, one of them twice (a block handler giving nothing outside a
+  statement), and eight had first been written so that they didn't
+  compile. Eleven changes to the skip rule all failed it; one needed
+  the name of an error to end with its handler. All were reverted.
+- Time, the 628 files in one process: Rust 102 ms, Fastc 84 ms,
+  measuring different work as the third step explains.
+- A name of a function used as a value is a reason to skip even where
+  a local of that name shadows it (both sides); this only skips more.
+
 ## Consequences
 
 - One more gate stage per sub-slice. Their corpora grow from the Rust

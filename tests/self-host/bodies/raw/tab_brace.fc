@@ -1,0 +1,13 @@
+# Left unformatted on purpose: a tab between `catch x` and `{` in a
+# condition, which `fastc fmt` would rewrite (fail.rs checks spaces and
+# tabs before the brace).
+type NotFound(key: str)
+
+fn find(key: str) -> int fails NotFound = key.count()
+
+fn shown(key: str) -> int {
+    if find(key) catch x	{
+        print(1)
+    }
+    0
+}

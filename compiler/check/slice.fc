@@ -124,11 +124,15 @@ fn may_hold_fn(src: str, p: Parser, ty: Node, params: Node) -> bool {
     false
 }
 
+# `-> T fails`: its errors are inferred in rounds over every body,
+# skipped ones included (SH4d's later steps). A declared list is fixed.
+fn inferred(p: Parser, fails: int) -> bool = fails >= 0 and p.nodes[fails].count == 0
+
 # Whether a function's calls are checked so far: it has no type
-# parameters, `fails` or function types, and a body written out (the
-# caller also asks that its name is declared once).
+# parameters, inferred `fails` or function types, and a body written out
+# (the caller also asks that its name is declared once).
 export fn is_plain(p: Parser, generics: int, params: int, ret: int, fails: int, body: int) -> bool {
-    if (generics >= 0 and p.nodes[generics].count > 0) or fails >= 0 or p.nodes[body].kind == BuiltinBody {
+    if (generics >= 0 and p.nodes[generics].count > 0) or inferred(p, fails) or p.nodes[body].kind == BuiltinBody {
         return false
     }
     if ret >= 0 and mentions_fn(p, ret) {
@@ -354,7 +358,7 @@ fn stmt(w: mut W, id: int) {
             expr(w, kid_id(p, n, 0))
             expr(w, kid_id(p, n, 1))
         }
-        Fail => add(w, "fail")
+        Fail => expr(w, kid_id(p, n, 0))
         IfLet => {
             expr(w, kid_id(p, n, 0))
             block(w, kid_id(p, n, 1))
@@ -559,8 +563,33 @@ fn expr(w: mut W, id: int) {
                 w.bound = outer
             }
         }
-        Try => add(w, "try")
-        Catch => add(w, "catch")
+        Try => expr(w, kid_id(p, n, 0))
+        Catch => {
+            expr(w, kid_id(p, n, 0))
+            # The error's name, and the names a handler block binds, are
+            # bound in the handler.
+            src = w.src
+            outer = w.bound
+            mut more = w.bound
+            bind = kid(p, n, 1)
+            if bind.kind == Param {
+                more.push(src[bind.start..bind.end])
+            }
+            h = kid_id(p, n, 2)
+            hk = p.nodes[h].kind
+            if hk == Block {
+                block_binders(src, p, h, more)
+            }
+            w.bound = more
+            if hk == Block {
+                block(w, h)
+            } else if hk == Return or hk == Fail or hk == Break or hk == Continue {
+                stmt(w, h)
+            } else {
+                expr(w, h)
+            }
+            w.bound = outer
+        }
         SqlBlock => add(w, "sql")
         Transaction => add(w, "transaction")
         _ => add(w, "expression")
@@ -651,7 +680,7 @@ export fn fn_skip(src: str, p: Parser, names: Names, generics: int, params: int,
     if generics >= 0 and p.nodes[generics].count > 0 {
         add(w, "generic")
     }
-    if fails >= 0 {
+    if inferred(p, fails) {
         add(w, "fails")
     }
     if fn_type {

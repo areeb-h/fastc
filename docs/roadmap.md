@@ -255,8 +255,8 @@ Next:
 - DB7, prepared statement slots, which must beat the text cache;
 - T4, property tests ([ADR 0101](adr/0101-property-tests.md)), pending
   acceptance;
-- SH4c's next steps: calls of overloaded, generic and function-typed
-  functions, then SH4d's failure;
+- SH4c's last steps, calls of overloaded, generic and function-typed
+  functions, and SH4d's inferred error sets;
 - time zones for std.time;
 - the remaining map slices.
 
@@ -321,8 +321,9 @@ with exhaustiveness and unreachable arms; then unpacking and tuple
 assignment; then map literals and slices) as Rust does, and SH4c's
 first step checks calls of the program's own functions, with named
 arguments, defaults and `mut` arguments, its second method calls,
-and its third lambdas and the array methods taking them, as Rust does
-(gate stages); it led to `a.min(b)` and `a.max(b)`
+and its third lambdas and the array methods taking them, and SH4d's
+first step functions declaring their errors, with `fail`, `?` and
+`catch`, as Rust does (gate stages); it led to `a.min(b)` and `a.max(b)`
 ([ADR 0092](adr/0092-min-max.md), experimental) and to assigning
 tuples to existing variables and places, `(a, b) = (b, a + b)`
 ([ADR 0102](adr/0102-tuple-assignment.md), experimental).
