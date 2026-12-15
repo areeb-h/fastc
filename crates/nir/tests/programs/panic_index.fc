@@ -1,0 +1,15 @@
+fn at(xs: [int], i: int) -> int {
+    return xs[i]
+}
+
+fn walk(xs: [int]) -> int {
+    mut t = 0
+    for i in 0..xs.count() {
+        t += at(xs, i + 1)
+    }
+    return t
+}
+
+fn main() {
+    print(walk([1, 2, 3]))
+}

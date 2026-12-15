@@ -1,0 +1,8 @@
+fn third_last(xs: [int]) -> int {
+    return xs[-3]
+}
+
+fn main() {
+    print(third_last([1, 2, 3]))
+    print(third_last([1, 2]))
+}

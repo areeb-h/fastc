@@ -90,8 +90,8 @@ const HELP: &str = "\
 fastc — a readable language that compiles to C
 
 usage:
-  fastc run [--debug] [file] [args…]   compile (cached) and run; no file: the project's main.fc
-  fastc build [file] [-o out] [--debug] [--log level]  compile to a native binary; --log warn leaves debug and info logging out
+  fastc run [--debug|--fast] [file] [args…]   compile (cached) and run; no file: the project's main.fc; --fast builds quickest
+  fastc build [file] [-o out] [--debug|--fast] [--log level]  compile to a native binary; --log warn leaves debug and info logging out
   fastc check [file] [--json|--json-v1]           type-check without compiling
   fastc test [file|dir|module]… [--filter text] [--release] [--timeout s] [--verbose] [--json]  run the tests
   fastc new <name>                     start a project: fastc.toml and main.fc (experimental)
@@ -134,6 +134,23 @@ Optimizations are selected automatically. No tuning is required.
 enum Mode {
     Release,
     Debug,
+    /// `--fast` (ADR 0103, experimental): a development build, compiled
+    /// with little optimization and without the sanitizers, for the
+    /// shortest build. The program behaves the same; it runs slower.
+    Fast,
+}
+
+/// The mode `--debug` and `--fast` choose, or why they can't be combined.
+fn build_mode(debug: bool, fast: bool) -> Result<Mode, i32> {
+    match (debug, fast) {
+        (true, true) => {
+            eprintln!("error: `--debug` and `--fast` are different builds; use one\nhelp: `--debug` checks memory and undefined behaviour, `--fast` builds quickest");
+            Err(2)
+        }
+        (true, false) => Ok(Mode::Debug),
+        (false, true) => Ok(Mode::Fast),
+        (false, false) => Ok(Mode::Release),
+    }
 }
 
 fn main() {
@@ -256,11 +273,14 @@ fn every_listed_command_has_help() {
 
 fn cmd_run(args: &[String]) -> i32 {
     let mut debug = false;
+    let mut fast = false;
     let mut file = None;
     let mut prog_args = Vec::new();
     for a in args {
         if file.is_none() && a == "--debug" {
             debug = true;
+        } else if file.is_none() && a == "--fast" {
+            fast = true;
         } else if file.is_none() {
             file = Some(a.clone());
         } else {
@@ -271,7 +291,10 @@ fn cmd_run(args: &[String]) -> i32 {
         eprintln!("error: `fastc run` needs a file\nhelp: fastc run app.fc");
         return 2;
     };
-    let mode = if debug { Mode::Debug } else { Mode::Release };
+    let mode = match build_mode(debug, fast) {
+        Ok(m) => m,
+        Err(code) => return code,
+    };
     let (path, src) = match read_source(&file) {
         Ok(x) => x,
         Err(code) => return code,
@@ -307,12 +330,14 @@ fn cmd_run(args: &[String]) -> i32 {
 
 fn cmd_build(args: &[String]) -> i32 {
     let mut debug = false;
+    let mut fast = false;
     let mut out = None;
     let mut file = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--debug" => debug = true,
+            "--fast" => fast = true,
             "-o" => out = it.next().cloned(),
             "--log" => {
                 if let Err(e) = log_build::set_flag(it.next().map_or("", String::as_str)) {
@@ -341,7 +366,10 @@ fn cmd_build(args: &[String]) -> i32 {
             .to_string_lossy()
             .into_owned()
     });
-    let mode = if debug { Mode::Debug } else { Mode::Release };
+    let mode = match build_mode(debug, fast) {
+        Ok(m) => m,
+        Err(code) => return code,
+    };
     match compile(&path, &src, mode, Path::new(&out)) {
         Ok(()) => 0,
         Err(code) => code,
@@ -728,6 +756,9 @@ fn emit_options() -> fastc_emit_c::EmitOptions {
     }
 }
 
+/// `--fast`'s optimization level (ADR 0103).
+const FAST_LEVEL: &str = "-O0";
+
 fn cflags(mode: Mode) -> Vec<&'static str> {
     // Each float operation rounds on its own (numerical-semantics.md): GCC
     // would otherwise fuse a multiply and an add on targets with FMA.
@@ -745,6 +776,9 @@ fn cflags(mode: Mode) -> Vec<&'static str> {
                 f.extend(["-ffunction-sections", "-fdata-sections"]);
             }
         }
+        // The level is ADR 0103's measured choice: the shortest build that
+        // keeps the program's behaviour, without the sanitizers' cost.
+        Mode::Fast => f.push(FAST_LEVEL),
         Mode::Debug => f.extend([
             "-O0",
             "-g",

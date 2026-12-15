@@ -25,6 +25,10 @@ fn runtime_cflags(mode: Mode) -> Vec<&'static str> {
 }
 
 pub(crate) fn runtime_objects(mode: Mode) -> Result<Vec<PathBuf>, String> {
+    // A `--fast` program links the release runtime (ADR 0103): the runtime
+    // is compiled once and cached, so optimizing it costs nothing per build,
+    // and a release build's objects are reused.
+    let mode = if mode == Mode::Fast { Mode::Release } else { mode };
     let dir = runtime_dir();
     for (rel, text) in RUNTIME {
         let p = dir.join(rel);

@@ -24,8 +24,11 @@
 //! `for i in a..b` and `a..=b`, `break`, `continue`, `return`; integer
 //! literals, `+ - * // %`, unary `-`, `& | ^ << >>`, `~`, comparisons,
 //! `and`, `or`, `not`; calls to functions with the same kind of
-//! signature that can't fail; `print` of one `int`. Anything else is
-//! refused with a reason, and that function stays on the C backend.
+//! signature that can't fail; `print` of one `int`. Slice 2 adds `[int]`
+//! parameters (read only, never `mut`): `xs.count()`, `xs[i]` and
+//! `for x in xs`, passing them on in calls, and the [`Rule::InBounds`]
+//! proof that drops an index's bounds check. Anything else is refused
+//! with a reason, and that function stays on the C backend.
 
 pub mod lower;
 pub mod to_c;
@@ -50,6 +53,9 @@ pub struct Block(pub u32);
 pub enum NTy {
     I64,
     Bool,
+    /// An `[int]` parameter: a borrowed array the function only reads,
+    /// held in a parameter register that is never assigned.
+    ArrI64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,6 +114,16 @@ pub enum Rule {
     /// add can't overflow. What the C backend's `i++` in a range loop
     /// relies on.
     RangeStep { bound: Reg, guard: Block, body: Block },
+    /// `arr[i]` where `i < bound` held when control last left `guard` for
+    /// `body`, `body`'s only predecessor is `guard`, and no path reaches
+    /// the read from the function's entry or from a definition of `i` or
+    /// `bound` without entering `body` again. `bound` is `arr`'s count
+    /// (through single-definition copies); `arr` is a parameter never
+    /// assigned, so its count is fixed; and every definition of `i` makes
+    /// it a constant `>= 0` or is a proven [`Rule::RangeStep`] `i = i + 1`.
+    /// Then `0 <= i < count`. What the C backend's hoisted range loop and
+    /// `for x in xs` rely on.
+    InBounds { bound: Reg, guard: Block, body: Block },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -125,6 +141,11 @@ pub enum Op {
     Call(usize, Vec<Reg>),
     /// `print(n)` to stdout (1) or stderr (2).
     PrintInt(u8, Reg),
+    /// An array's count.
+    ArrLen(Reg),
+    /// `arr[i]`, or `arr[-i]` counted from the end when the flag is set;
+    /// checked against the count.
+    ArrGet(Reg, Reg, bool, Check),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -192,7 +213,7 @@ impl NFn {
         for i in self.blocks.iter().flat_map(|b| &b.insts) {
             let c = match &i.op {
                 Op::Bin(op, _, _, c) if op.can_panic() => c,
-                Op::Neg(_, c) => c,
+                Op::Neg(_, c) | Op::ArrGet(_, _, _, c) => c,
                 _ => continue,
             };
             match c {
@@ -219,7 +240,7 @@ impl fmt::Display for Block {
 /// A readable dump, one instruction per line, for tests and reports.
 impl fmt::Display for NFn {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let ty = |t: NTy| match t { NTy::I64 => "i64", NTy::Bool => "bool" };
+        let ty = |t: NTy| match t { NTy::I64 => "i64", NTy::Bool => "bool", NTy::ArrI64 => "[i64]" };
         let params: Vec<String> = self.params.iter().map(|&p| format!("{p}: {}", ty(self.ty(p)))).collect();
         let ret = self.ret.map_or("unit", ty);
         writeln!(f, "fn {}({}) -> {ret}", self.name, params.join(", "))?;

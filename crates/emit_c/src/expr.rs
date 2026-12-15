@@ -418,6 +418,8 @@ impl Gen<'_> {
             HExprKind::Cmp(op, a, b) if a.ty == Ty::Float && !matches!(op, Cmp::Eq | Cmp::Ne)
                 && (self.float_bound(a).is_none() || self.float_bound(b).is_none()) => false,
             HExprKind::Cmp(_, a, b) | HExprKind::And(a, b) | HExprKind::Or(a, b) => self.quiet(a) && self.quiet(b),
+            // An array's count reads its header.
+            HExprKind::Builtin(Builtin::ArrCount, args) => args.iter().all(|a| self.quiet(a)),
             _ => false,
         }
     }
@@ -433,11 +435,18 @@ impl Gen<'_> {
     fn read_in_order(&mut self, args: &[HExpr]) -> usize {
         let mark = self.read_early.len();
         // The last argument that some earlier one must finish before (see
-        // `must_follow`): every argument before it is read now, in order.
+        // `must_follow`): arguments before it are read now, in order.
         let Some(last) = (1..args.len()).rev()
             .find(|&j| args[..j].iter().any(|a| self.must_follow(a, &args[j]))) else { return mark };
-        for a in &args[..last] {
+        for (i, a) in args[..last].iter().enumerate() {
             if matches!(a.kind, HExprKind::Int(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_)) {
+                continue;
+            }
+            // Only an argument that a later one must follow is read now; the
+            // rest can't panic, act or see a change, so where they are read
+            // doesn't matter, and a local left in place keeps its own facts
+            // (a last use stays a read rather than becoming a move).
+            if !args[i + 1..].iter().any(|l| self.must_follow(a, l)) {
                 continue;
             }
             let v = self.expr(a);

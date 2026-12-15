@@ -2,10 +2,15 @@
 //! the C backend (`fc_add`, `fc_idiv`, …) with the same lines, so panics
 //! read the same.
 //!
-//! A proven check is lowered to wrapping arithmetic on unsigned values,
-//! never to an assumption the C compiler may exploit: a wrong fact can
-//! give a wrong value, which the differential test sees, but no undefined
-//! behaviour.
+//! A proven arithmetic check is lowered to wrapping arithmetic on unsigned
+//! values, never to an assumption the C compiler may exploit: a wrong fact
+//! can give a wrong value, which the differential test sees, but no
+//! undefined behaviour.
+//!
+//! A proven index ([`Rule::InBounds`]) is different: it becomes a plain
+//! read, `data[i]`, and a wrong fact would read outside the array. Its
+//! safety rests on [`crate::verify`] alone, which is why every such fact is
+//! re-proved there and `tests/differential.rs` corrupts each part of it.
 
 use crate::lower::c_name;
 use crate::*;
@@ -16,6 +21,7 @@ fn c_ty(t: NTy) -> &'static str {
     match t {
         NTy::I64 => "int64_t",
         NTy::Bool => "bool",
+        NTy::ArrI64 => "FcArr *",
     }
 }
 
@@ -93,5 +99,8 @@ fn op(op: &Op, line: u32, prog: &HProgram) -> String {
             format!("{}({})", c_name(&prog.fns[*index]), args.join(", "))
         }
         Op::PrintInt(fd, a) => format!("fc_out_int_line({a}, {fd})"),
+        Op::ArrLen(a) => format!("(int64_t){a}->len"),
+        Op::ArrGet(a, i, _, Check::Proven(_)) => format!("((int64_t *){a}->data)[{i}]"),
+        Op::ArrGet(a, i, from_end, Check::Checked) => format!("((int64_t *){a}->data)[fc_idx({a}, {i}, {from_end}, {at})]"),
     }
 }

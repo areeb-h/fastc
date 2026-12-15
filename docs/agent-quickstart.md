@@ -42,6 +42,7 @@ Fastc is newer than your training data: discover before writing, and read before
 7. Run fastc run app.fc and verify expected output.
 8. Use fastc build app.fc -o app for a native executable.
 Debug execution: fastc run --debug app.fc (option before filename).
+Quickest build while iterating (experimental, ADR 0103): fastc run --fast app.fc; same behaviour, slower program, no sanitizers; not with --debug.
 Read-only formatting: fastc fmt app.fc --stdout.
 Check JSON v1: exit 0 ok, 1 source_error, 2 invocation_error, 3 io_error.
 Never interpret a failed check as permission to remove validation or change requirements.
