@@ -28,7 +28,7 @@ by source-line quota. Existing compiler remains authoritative during research.
    traversal and module path rules: exact parity, gated (ADR 0091 SH3c,
    2026-12-15); symbol lookup too (369 against Rust's 487 ms, informal),
    and the module loader (288 against 494 ms, informal).
-   Type checking (SH4, ADR 0096): declarations at exact parity, gated
+   Type checking (SH4, ADR 0097): declarations at exact parity, gated
    (49 against 80 ms, informal).
 4. Full lexer/parser and type analysis only after prerequisite language features.
 5. Native lowering and bootstrap only after independent equivalence validation.

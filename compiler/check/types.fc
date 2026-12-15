@@ -1,8 +1,8 @@
-# The checker's types, written in Fastc (ADR 0096, self-hosting slice
+# The checker's types, written in Fastc (ADR 0097, self-hosting slice
 # SH4): crates/check/src/hir.rs's `Ty`, and the questions the checker asks
 # of one.
 #
-# Types are interned (ADR 0096 section 3): a type is an `int`, an index
+# Types are interned (ADR 0097 section 3): a type is an `int`, an index
 # into one table of nodes, and each distinct type is stored once, found
 # through its key. Two types are equal exactly when their numbers are.
 # A record's name and whether it needs dropping are looked up from its

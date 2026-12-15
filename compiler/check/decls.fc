@@ -1,4 +1,4 @@
-# The checker's collection of declarations, written in Fastc (ADR 0096,
+# The checker's collection of declarations, written in Fastc (ADR 0097,
 # self-hosting slice SH4a): what crates/check/src/lib.rs's `collected`
 # does for one file before any body is checked. Every type is declared
 # (records and sums, their type parameters, map keys, types holding

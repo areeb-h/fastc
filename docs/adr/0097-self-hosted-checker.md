@@ -1,4 +1,4 @@
-# ADR 0096: SH4, the type checker in Fastc
+# ADR 0097: SH4, the type checker in Fastc
 
 - **Status:** Proposed 2026-12-15. SH4a (declarations) is implemented
   and at parity (section 7).

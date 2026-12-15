@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Self-hosting slice SH4a (ADR 0096): the checker's collection of
+# Self-hosting slice SH4a (ADR 0097): the checker's collection of
 # declarations written in Fastc (compiler/check/decls.fc) must give
 # exactly the type table, signatures, overload groups and diagnostics of
 # the Rust checker's (`collected` in crates/check/src/lib.rs, printed by

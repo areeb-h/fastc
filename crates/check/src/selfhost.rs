@@ -1,5 +1,5 @@
 //! Canonical text of the checker's state, for the self-hosted checker's
-//! parity dumps (ADR 0096). Not a public API: the self-hosting examples
+//! parity dumps (ADR 0097). Not a public API: the self-hosting examples
 //! are its only callers, and its output changes with each sub-slice.
 
 use super::*;

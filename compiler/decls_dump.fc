@@ -2,7 +2,7 @@
 # written in Fastc (compiler/check/decls.fc) and prints the type table,
 # the signatures, the overload groups and the diagnostics in the form
 # crates/check/examples/decls_dump.rs prints for the Rust checker (ADR
-# 0096, SH4a). scripts/self-host-decls.sh compares the two.
+# 0097, SH4a). scripts/self-host-decls.sh compares the two.
 #
 # A file outside SH4a prints `skip REASON`, decided from its tree by the
 # rule the Rust dump follows on its declarations, in the same order:
