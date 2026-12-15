@@ -1,7 +1,8 @@
-//! ADR 0100 U1 and U2: std.uuid's `Uuid`, every version, reading and
+//! ADR 0100 U1 to U3: std.uuid's `Uuid`, every version, reading and
 //! writing text and bytes, ordering, JSON and logs, in programs built by
 //! fastc, and the v7, v1 and v6 state driven with a clock the test sets,
-//! with MD5 and SHA-1's vectors (tests/uuid/v7_state.c).
+//! with MD5 and SHA-1's vectors (tests/uuid/v7_state.c), and string literals read
+//! when compiling.
 use std::{fs, path::PathBuf, process::Command};
 
 struct Dir(PathBuf);
@@ -401,4 +402,62 @@ fn main() {
     assert!(out.status.success(), "{out:?}");
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.contains(r#""id":{"type":"string","pattern":"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"}"#), "{text}");
+}
+
+#[test]
+fn string_literals_are_read_when_compiling() {
+    let source = r#"import std.uuid.{Uuid}
+
+fn admin() -> Uuid = "6BA7B810-9dad-11d1-80b4-00c04fd430c8"
+
+fn same(a: Uuid, b: Uuid) -> bool = a == b
+
+fn main() {
+    top: Uuid = "ffffffff-ffff-ffff-8000-000000000000"
+    ids: [Uuid] = ["00000000-0000-0000-0000-000000000001", top]
+    print(admin(), same(admin(), "6ba7b810-9dad-11d1-80b4-00c04fd430c8"), ids)
+}
+"#;
+    let (out, _) = run("literals", source);
+    assert_eq!(out, "6ba7b810-9dad-11d1-80b4-00c04fd430c8 true [00000000-0000-0000-0000-000000000001, ffffffff-ffff-ffff-8000-000000000000]\n");
+    // The value is in the C as its two halves: nothing parses it at run
+    // time.
+    let dir = temp("literals-c");
+    let src = dir.0.join("literals.fc");
+    fs::write(&src, source).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_fastc")).arg("explain-c").arg(&src).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let c = String::from_utf8(out.stdout).unwrap();
+    let admin = c.split("_admin_fn(void) {").nth(1).expect("admin's definition").split("\n}").next().unwrap();
+    assert!(admin.contains("UINT64_C(7757371264673321425)") && admin.contains("UINT64_C(9274038358635720904)"), "{admin}");
+    assert!(!admin.contains("parse"), "{admin}");
+    let main = c.split("int main(void)").nth(1).unwrap();
+    assert!(!main.contains("_parse_fn"), "{main}");
+}
+
+#[test]
+fn a_literal_that_isnt_canonical_is_refused_with_parse_message() {
+    let errors = refused("bad-literals", r#"import std.uuid.{Uuid}
+
+fn a() -> Uuid = "6ba7b810-9dad-11d1-80b4-00c04fd430cX"
+fn b() -> Uuid = "{{6ba7b810-9dad-11d1-80b4-00c04fd430c8}}"
+fn c() -> Uuid = "6ba7b8109dad11d180b400c04fd430c8"
+fn d() -> Uuid = "urn:uuid:6ba7b810-9dad-11d1-80b4-00c04fd430c8"
+fn e() -> Uuid = "short"
+fn f(n: int) -> Uuid = "{n}"
+fn g(s: str) -> Uuid = s
+fn main() {}
+"#);
+    for want in [
+        "this string isn't a UUID: the character at byte 35 isn't where a UUID has it",
+        "byte 35 is `X`",
+        "this UUID is in braces, which `parse` doesn't read",
+        "this UUID has no hyphens, which `parse` doesn't read: read it with `parse_hex`",
+        "this is a UUID's URN, which `parse` doesn't read: read it with `parse_urn`",
+        "a UUID is 36 characters, `8-4-4-4-12` hexadecimal digits, not 5",
+        "a `Uuid` written as a string is read when compiling, and this one has `{…}` holes",
+        "only a string literal is read as a `Uuid` when compiling",
+    ] {
+        assert!(errors.contains(want), "missing {want:?} in\n{errors}");
+    }
 }

@@ -665,6 +665,8 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
   Use `v7()` for keys, and `v6()` only where a v1-compatible layout that sorts is needed.
 - `v3(name)` or `v5("www.example.com")`: a name-based UUID takes its namespace first, `v5(dns(), name)`;
   a `[byte]` name goes to `v5_bytes(namespace, b)`. Prefer `v5` over `v3`.
+- `parse("6ba7b810-…")?` on a literal, or `u: Uuid = "{prefix}-…"`: a literal is already read as a `Uuid` where
+  one is expected, checked when compiling; a string with holes or a `str` value needs `parse(text)?`.
 - Changing `workers:` after a benchmark run on the same machine as the server: 0, one process per core,
   is the default; measure on the target with the load generator elsewhere before changing it.
 
@@ -753,8 +755,10 @@ one before; `v6` sorts by time), `v3(namespace, name)` (MD5) and `v5(namespace, 
 `dns()`, `url()`, `oid()` or `x500()` (`v3_bytes` and `v5_bytes` take a `[byte]` name), and `v8(b)?`, 16 bytes of the
 program's with the version and variant set. `u.time_ms()` gives a v1, v6 or v7's Unix time in milliseconds, `none`
 for other versions; `time_v7(ms)?`, `time_v1(t)?` and `time_v6(t)?` (`t` in 100 ns since 1970, with optional
-`clock_seq:` and `node:`) make one for a given instant, for backfills and tests. Not yet (slice U3 on): string literals
-checked as `Uuid`s, and database columns (bind `u.to_str()` or `u.bytes()` until then).
+`clock_seq:` and `node:`) make one for a given instant, for backfills and tests. A string literal where a `Uuid` is expected,
+`fn admin() -> Uuid = "6ba7b810-9dad-11d1-80b4-00c04fd430c8"`, is read when compiling (U3): no parse at run time,
+and a literal that isn't canonical is refused with `parse`'s message. Not yet (U4): database columns (bind
+`u.to_str()` or `u.bytes()` until then).
 Predicates (ADR 0083 DB4, experimental): a condition used by several blocks is declared once, at the top level,
 `predicate matching(s: Search, pattern: str) { ($s.text = '' OR title LIKE $pattern ESCAPE '\') AND ($s.genre = '' OR genre = $s.genre) }`,
 and spliced with `sql { SELECT count(*) FROM books WHERE @{matching(s, pattern)} }`. The splice is put in

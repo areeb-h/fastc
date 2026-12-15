@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Added (ADR 0100 U3: `Uuid` literals read when compiling, experimental)
+
+- A string literal where a `Uuid` is expected,
+  `fn admin() -> Uuid = "6ba7b810-9dad-11d1-80b4-00c04fd430c8"`, is read
+  by the checker with `parse`'s rules and becomes the value: the C holds
+  its two halves and nothing parses at run time. A literal that isn't
+  canonical text is an error with `parse`'s message, naming the byte and
+  character; a string with holes or a `str` value is refused there.
+
+### Changed
+
+- A `u64` constant past `int`'s range is written to C as `UINT64_C(…)`,
+  never as a negative `INT64_C(…)` converted.
+
 ### Added (ADR 0100 U2: every std.uuid version, experimental)
 
 - `v1()` and `v6()`: Gregorian time in 100 ns, a clock sequence and a node

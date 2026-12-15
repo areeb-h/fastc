@@ -1,8 +1,8 @@
 # ADR 0100: std.uuid, every RFC 9562 version, native in data
 
 - **Status:** Accepted 2026-12-15, at the owner's request ("uuid all
-  versions should be supported natively and really well"). Slices U1 and
-  U2 are implemented (see "U1 as built" and "U2 as built"); U3 to U5
+  versions should be supported natively and really well"). Slices U1 to
+  U3 are implemented (see "U1 as built" to "U3 as built"); U4 and U5
   are not.
 - **Date:** 2026-12-15
 - **Numbered 0100** because 0094 (std.fs paths), 0095 (measured
@@ -301,6 +301,26 @@ language change contract requires.
   blocks, a million `a`s) and the empty message, a million v1 counts with
   the clock standing still and set back an hour, Appendix A.1's
   Gregorian count, and a forked child choosing its own node.
+
+## U3 as built
+
+- A string literal where a `Uuid` is expected (a parameter, a result, a
+  declared variable, an array element, a field) is read by the checker
+  (`crates/check/src/uuid_literal.rs`), with `parse`'s rules, and becomes
+  the record of its two halves. The C holds the two `u64` constants
+  (`UINT64_C(…)`; a `u64` past `int`'s range is now always written
+  unsigned), and nothing parses at run time.
+- A literal that isn't canonical is refused with `parse`'s own message:
+  `Length`, `Character` (the help names the byte and the character), and
+  the braces, URN and hyphenless forms. A string with `{…}` holes is
+  refused, and a `str` value where a `Uuid` is expected says to use
+  `parse(text)?`.
+- The self-hosted checker (`compiler/check`) checks declarations only, so
+  it has no expression path to change yet; the self-host scripts' output
+  is unchanged.
+- Tests: crates/cli/tests/uuid.rs runs literals in each position and
+  checks the generated C has the constants and no `parse`, and each
+  refusal; `uuid_literal.rs` has a unit test of the reader.
 
 ## Rejected alternatives
 
