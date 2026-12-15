@@ -3,12 +3,15 @@
 #   curl localhost:8080/todos                    list as JSON
 #   curl -X PUT localhost:8080/todos/1/done      mark done
 #   curl -X DELETE localhost:8080/todos/1        delete, 204 or 404
-# Request bodies are plain text. PORT overrides 8080.
+# Request bodies are plain text. The port is `--port N`, else the PORT
+# environment variable, else 8080; a port that isn't a number is refused
+# on stderr (std has no exit-status API yet, so it exits 0).
 # One worker process per core serves it (ADR 0048), each with its own
 # database connection.
 import std.http.{Request, Response, text, json, serve_workers}
 import std.sqlite.{Db, open, all, maybe, run}
 import std.sql.{SqlError, Sql}
+import std.process.{options, OptionError}
 
 extern "stdlib.h" {
     fn getenv(name: cstr) -> cstr?
@@ -129,11 +132,24 @@ fn worker() -> fn(Request) -> Response {
     r => app(db, r)
 }
 
-fn main() {
-    create_schema()
-    mut port = 8080
-    if let raw = getenv("PORT") {
-        port = (raw.to_str() catch "").to_int() catch 8080
+type Options(port: int? = none)
+
+# `--port`, else PORT, else 8080: a wrong value is an error, not 8080.
+fn port() -> int fails OptionError {
+    o: Options = options()?
+    if let given = o.port {
+        return given
     }
+    raw = getenv("PORT") catch return 8080
+    text = raw.to_str() catch fail OptionError(option: "PORT", message: "PORT isn't UTF-8")
+    text.to_int() catch fail OptionError(option: "PORT", message: "PORT is `{text}`, not a number")
+}
+
+fn main() {
+    port = port() catch e {
+        eprint("usage: todo_server [--port N]: {e.message}")
+        return
+    }
+    create_schema()
     serve_workers("127.0.0.1", port, 0, worker) catch e => panic("serve on {port}: {e}")
 }

@@ -1,6 +1,6 @@
 # A small JSON API: books in SQLite behind a route table, served by worker
-# processes, with options from the command line and tests that call the
-# routes in process. `fastc test library_api.fc` runs the tests; a build
+# processes, with options from the command line (`process.options`, ADR
+# 0099) and tests that call the routes in process. `fastc test library_api.fc` runs the tests; a build
 # run as `./library_api --port 8080 --workers 4` serves until SIGTERM or
 # Ctrl-C. `workers` 0, the default, is one process per core. std has no
 # exit-status API yet, so a usage error prints to stderr and exits 0.
@@ -8,14 +8,13 @@ import std.http.{get, post, handle, json, problem, serve, Request, Response, Rou
 import std.json.{decode}
 import std.sqlite.{Db, open, exec, one, run, last_id}
 import std.sql.{SqlError}
-import std.process.{args, ArgError}
+import std.process.{options, options_from, OptionError}
 import std.log
 
 type Book(id: int, title: str)
 type NewBook(title: str)
 type AppError = Missing(id: int) | Storage(message: str)
 type Options(port: int = 8080, db: str = "library.db", workers: int = 0)
-type Usage(message: str)
 
 fn open_db(path: str) -> Db fails AppError {
     db = open(path) catch e => fail Storage("{e}")
@@ -57,27 +56,8 @@ fn errors(e: AppError) -> Response = match e {
     }
 }
 
-fn parse(argv: [str]) -> Options fails Usage {
-    mut o = Options()
-    mut i = 0
-    while i < argv.count() {
-        if i + 1 >= argv.count() {
-            fail Usage("{argv[i]} needs a value")
-        }
-        value = argv[i + 1]
-        match argv[i] {
-            "--port" => { o = o with (port: value.to_int() catch fail Usage("--port takes a number")) }
-            "--db" => { o = o with (db: value) }
-            "--workers" => { o = o with (workers: value.to_int() catch fail Usage("--workers takes a number")) }
-            _ => fail Usage("unknown option {argv[i]}")
-        }
-        i += 2
-    }
-    o
-}
-
-fn main() fails ArgError {
-    o = parse(args()?) catch e {
+fn main() {
+    o: Options = options() catch e {
         eprint("usage: library_api [--port N] [--db PATH] [--workers N]: {e.message}")
         return
     }
@@ -110,8 +90,10 @@ test "an unknown book is 404 and a bad body 400" {
 }
 
 test "options have defaults and refuse unknown flags" {
-    assert parse([])? == Options()
-    assert parse(["--port", "9000", "--workers", "4"])? == Options(port: 9000, workers: 4)
-    bad = parse(["--verbose", "1"]) catch Options(port: -1)
-    assert bad.port == -1
+    none_given: Options = options_from([])?
+    assert none_given == Options()
+    given: Options = options_from(["--port", "9000", "--workers=4"])?
+    assert given == Options(port: 9000, workers: 4)
+    bad: Options = options_from(["--verbose", "1"]) catch e => Options(db: e.message)
+    assert bad.db == "unknown option `--verbose`"
 }
