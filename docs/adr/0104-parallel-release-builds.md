@@ -129,8 +129,10 @@ differences are the build's time and the binary's bytes.
   and with `CC=clang`.
 - A unit test of the function-byte count and of the modes.
 - The full golden suite with `FASTC_LTO=on`, so every release build in
-  it, the integer oracle's included, is an LTO build (results in the
-  change's record).
+  it, the integer oracle's included, is an LTO build: 31 of 32 passed in
+  the full run, and the integer oracle, which hit its 60 s per-program
+  limit there with the other tests running beside it (as it also does
+  without LTO on this container), passed 5 of 5 run alone.
 - `parse_dump` and `parse_bench` built by the shipped compiler: 3.5 s
   and 2.9 s cold with the runtime cached (from 8.2 s and 6.9 s), output
   identical, run time unchanged within noise.
