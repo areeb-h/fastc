@@ -22,7 +22,7 @@ use std::fmt::Write as _;
 
 use super::ir::{type_kind, Kind, Module, LOCAL_PARAM};
 
-pub const RUNTIME_VERSION: &str = "fastc-ui-enhance-2";
+pub const RUNTIME_VERSION: &str = "fastc-ui-enhance-3";
 
 /// A JavaScript string literal, safe inside any script context.
 pub fn js_str(s: &str) -> String {
@@ -50,6 +50,8 @@ pub fn js_str(s: &str) -> String {
 /// Requests run one at a time, each collecting the state form when it
 /// starts, so a burst of clicks applies every event to the state the
 /// previous one produced. Pending typing is coalesced into one request.
+/// At most 32 events wait: while that many do, the state form's event
+/// buttons are disabled, so a click is never accepted and then lost.
 ///
 /// Client views run locally: each event instantiates the WebAssembly build
 /// afresh, gives it the view's parameters, fields and event, and updates
@@ -58,7 +60,7 @@ pub fn js_str(s: &str) -> String {
 /// page leaves client views and their local state alone; when it gives one
 /// new parameters, the view renders again locally from them.
 const ENHANCER: &str = r##"(()=>{"use strict";
-const ID="fc-state",Q=[],TEXT=/^(text|search|email|url|tel|password|number|date|time)$/,W=__WASM__;
+const ID="fc-state",MAX=32,HELD="data-fc-held",Q=[],TEXT=/^(text|search|email|url|tel|password|number|date|time)$/,W=__WASM__;
 let busy=false,timer=0;
 const form=()=>document.getElementById(ID);
 const owned=t=>t&&t.form&&t.form.id===ID&&t.name;
@@ -90,6 +92,12 @@ const swap=doc=>{
 const query=f=>{const p=new URLSearchParams();for(const [k,v] of new FormData(f))if(typeof v==="string")p.append(k,v);return p};
 const at=p=>{const q=p.toString();return location.pathname+(q?"?"+q:"")};
 const settled=()=>{const f=form();return f?at(query(f)):location.pathname+location.search};
+// Disables the state form's enabled event buttons while the queue is
+// full, and enables again only those it disabled.
+const hold=()=>{const f=form();if(!f)return;const full=Q.length>=MAX;
+  for(const b of document.querySelectorAll("button[name]")){if(b.form!==f)continue;
+    if(full&&!b.disabled){b.disabled=true;b.setAttribute(HELD,"")}
+    else if(!full&&b.hasAttribute(HELD)){b.disabled=false;b.removeAttribute(HELD)}}};
 const run=async job=>{
   const f=form();if(!f)return false;
   const p=query(f);
@@ -101,11 +109,14 @@ const run=async job=>{
     if(!r.ok||new URL(r.url).origin!==location.origin||!(r.headers.get("content-type")||"").startsWith("text/html"))throw 0;
     if(!swap(new DOMParser().parseFromString(await r.text(),"text/html")))throw 0;
     history.replaceState(history.state,"",settled());
+    hold();
   }catch(_){Q.length=0;location.assign(u+job.hash);return false}
   finally{for(const e of roots(document))e.removeAttribute("aria-busy")}
   return true};
-const pump=async()=>{if(busy)return;busy=true;try{while(Q.length)if(!await run(Q.shift()))break}finally{busy=false}};
-const push=job=>{const last=Q[Q.length-1];if(!job.ev&&last&&!last.ev)return;if(Q.length<32){Q.push(job);pump()}};
+const pump=async()=>{if(busy)return;busy=true;try{while(Q.length){const job=Q.shift();hold();if(!await run(job))break}}finally{busy=false}};
+const push=job=>{const last=Q[Q.length-1];if(!job.ev&&last&&!last.ev)return;
+  if(Q.length>=MAX){if(job.ev)console.warn("fastc: "+MAX+" events are waiting; this one was not sent");return}
+  Q.push(job);hold();pump()};
 const hash=t=>{const v=t&&t.closest&&t.closest("[data-fc-view]");return v?"#"+v.id:""};
 document.addEventListener("submit",e=>{
   if(!(e.target instanceof HTMLFormElement)||e.target.id!==ID)return;

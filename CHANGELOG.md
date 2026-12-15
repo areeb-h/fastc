@@ -62,6 +62,12 @@
 
 ### Fixed
 
+- Views: the enhancement script (`fastc-ui-enhance-3`) no longer drops
+  clicks silently. At most 32 server events wait for a slow server; it
+  used to accept more clicks and discard them. Now, while 32 wait, the
+  state form's event buttons are disabled, and they are enabled again as
+  the queue drains; buttons the server disabled stay disabled
+  (`crates/cli/tests/ui_enhancer.rs`, run under node).
 - Generated C compiles again under Clang with `FASTC_STRICT=1` (`-Wall -Wextra -Werror`), as the golden suite's debug runs and `scripts/gate.sh` use it. Tests of whether an optional is empty, since the one-pointer optionals of ADR 0080 L4, and array membership loops wrapped a comparison in two pairs of parentheses, which Clang's `-Wparentheses-equality` rejects; GCC accepts it. 312 of the gate's Clang golden runs failed.
 - A `with`, or a spread, that replaced every field of a record of
   scalars left its base unread in the generated C, which `gcc -Werror`

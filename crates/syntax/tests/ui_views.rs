@@ -454,7 +454,7 @@ fn the_browser_entry_decodes_each_parameter_by_type() {
     assert_eq!(ui::client::wasm_entry(&module(COUNTER)), None);
     // The script names the build it loads; without client views it loads none.
     let js = ui::client::javascript(&m, Some("/assets/a.wasm")).unwrap();
-    assert!(js.contains("W=\"/assets/a.wasm\"") && js.starts_with("/* fastc-ui-enhance-2"), "{}", &js[..200]);
+    assert!(js.contains("W=\"/assets/a.wasm\"") && js.starts_with("/* fastc-ui-enhance-3"), "{}", &js[..200]);
     assert!(ui::client::javascript(&module(COUNTER), None).unwrap().contains("W=null"));
 }
 

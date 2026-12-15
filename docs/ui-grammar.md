@@ -135,7 +135,7 @@ never moves across the boundary implicitly.
   without the event, so the app can answer with a 303 redirect. Reloading or
   going back then never repeats the event.
 - **Enhancement (optional).** `fastc ui client` (and `fastc ui assets
-  --client`) emits a fixed, versioned script (`fastc-ui-enhance-2`). It
+  --client`) emits a fixed, versioned script (`fastc-ui-enhance-3`). It
   performs the same GET in the background and updates the page in place
   from the server's HTML, keeping element identity, focus and the caret.
   Clicks are queued, so each event applies to the state the previous one
