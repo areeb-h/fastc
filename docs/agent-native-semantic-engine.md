@@ -90,7 +90,7 @@ hover, completion, signature help, definition, references, semantic tokens,
 inlay hints, rename and code actions. Advertise only implemented capabilities.
 Use stdio first; no unauthenticated network listener.
 
-Proposed commands: fastc lsp; fastc query --json; fastc agent (stdio MCP adapter).
+Proposed commands: fastc query --json; an MCP adapter over stdio. `fastc lsp` (a protocol foundation, not a full server) and `fastc agent` (the embedded guide) exist and are experimental; see docs/stability.md.
 Freeze concrete arguments and schemas in an ADR before exposing stable APIs.
 Queries: symbol, type, references, callers/callees, dependencies, impact,
 failures, effects, builtin docs, relevant context and verified fixes.

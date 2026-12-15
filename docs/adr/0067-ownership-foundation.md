@@ -1845,6 +1845,17 @@ RI0 count.
   at the `push`, before the `return` that is the real reason.
 - **A record of scalars counts as copied** (`borrow Point`), as any
   concrete type that needs no dropping does.
+- **No function-value call can invalidate** (added by ADR 0070,
+  2026-12-15), so the exit check "an invalidating … function-value
+  call" has nothing to refuse:
+  - a fastc function changes only its own `mut` parameters (ADR 0073);
+  - a function with a `mut` parameter can't be a function value;
+  - a `borrow` parameter can't be handed to a `mut` one.
+
+  `tests/golden/borrow.fc`'s `stepped` passes a borrowed array through a
+  function value, and is accepted. `err_borrow_mut.fc` refuses both
+  ways around the rule. The same golden also uses `borrow` as a local
+  name, which the exit check listed and `borrow.fc` didn't have.
 
 ### What the facts refuse
 

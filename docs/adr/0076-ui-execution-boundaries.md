@@ -204,6 +204,18 @@ Signed state is not confidential state. Secrets never appear in URLs,
 HTML attributes, generated JavaScript, logs or facts; `Secret` can't be
 state.
 
+As implemented: a server view can't `bind` the `value` of a
+`type: "password"` input, or of one whose `autocomplete:` literal is
+`"current-password"`, `"new-password"` or `"one-time-code"` ("a server
+view can't bind `value` of a password field: its state travels in the
+page's URL"). A client view may: its fields stay in the page's DOM and
+reach only its WebAssembly build, never a URL or the state form. The check
+reads the field's declared type, not where values flow. It does not see a
+secret revealed into a `str` parameter and copied into state (as an initial
+value or by a handler), which then travels in the URL, or a password field
+named by hand inside a `form(method: "get")`, which the browser submits in
+the query string.
+
 ### 8. Transport (direction)
 
 Measure before changing: full pages (today), fragments of the views whose

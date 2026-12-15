@@ -16,7 +16,7 @@ test('sealed, opaque, literal and without highlight after fields and are experim
     assert.equal(capabilities.features.literal_types, 'experimental');
     assert.equal(capabilities.features.std_builtin_declarations, 'experimental');
     assert.equal(capabilities.features.sealed_and_opaque, 'experimental');
-    assert.equal(capabilities.features.without_constraints, 'experimental');
+    assert.equal(capabilities.features.without_constraints, 'supported');
 });
 
 test('builtin highlights before fn and type and as a body, and is a name elsewhere', () => {

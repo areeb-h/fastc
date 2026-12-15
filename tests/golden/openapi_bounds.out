@@ -1,0 +1,2 @@
+{"openapi":"3.1.0","info":{"title":"Empty","version":"0"},"paths":{},"components":{"schemas":{}}}
+{"openapi":"3.1.0","info":{"title":"Root","version":"1"},"paths":{"/":{"get":{"operationId":"home","responses":{"204":{"description":"No Content"}}}}},"components":{"schemas":{}}}

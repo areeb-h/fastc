@@ -8,7 +8,7 @@ Initial inventory from README, principles, recent measurements and observed test
 | Checked integers, conversions, shifts | D | boundaries, overflow and failure order |
 | Float arithmetic and rounding | D/O | NaN, infinities, signed zero, ties, conversion bounds |
 | Records, named construction, spreading | D/O | equality, mutation isolation, field rejection |
-| Positional record construction (experimental, ADR 0065: rejection audit pending) | O | record_constructor_contract.fc; positional_records.rs; arity/type rejection pending |
+| Positional record construction (Preview, ADR 0055, 0070) | O | Positive: tests/golden/record_constructor_contract.fc, crates/cli/tests/positional_records.rs. Negative: tests/golden/err_positional.fc. Boundary: tests/golden/positional_bounds.fc (defaults, sum variants) |
 | Sum types and exhaustive matching | D | exhaustiveness, unreachable arms, guards |
 | Optionals and typed errors | D | propagation, catch, source trace |
 | Arrays and tuples | D | bounds, destructuring, alias isolation |
@@ -17,7 +17,7 @@ Initial inventory from README, principles, recent measurements and observed test
 | Lambdas and collection pipelines | D | specialization, captures, differential tests |
 | Generic functions and types (experimental, ADR 0058) | O | generics.fc, generic_types.fc, generic_module.fc; err_generics, err_generic_types, err_generic_recursion |
 | Explicit type arguments (experimental, ADR 0058, ADR 0083 DB2) | O | sql_decoding.fc, err_type_args.fc; self-host parser type_args.frag |
-| Interfaces and shared function names (experimental, ADR 0058) | O | interfaces.fc, interface_module.fc; err_interfaces, err_overloads, err_overload_export |
+| Interfaces (experimental) and shared function names (Preview, ADR 0058, 0070) | O | Positive: tests/golden/interfaces.fc, interface_module.fc. Negative: tests/golden/err_interfaces.fc, err_overloads.fc. Boundary: tests/golden/err_overload_export.fc (export rule) |
 | Error sets as type parameters (experimental, ADR 0058) | O | error_sets.fc; err_error_sets |
 | Views: spreading across record types and `json(…)` options (experimental, ADR 0060 steps 1–2) | O | views.fc; err_views |
 | JSON for data types: `std.json` encode and decode (experimental, ADR 0056 slice 1) | O | json.fc, std_json_fuzz.fc, failing_field.fc; err_json |
@@ -41,7 +41,7 @@ Initial inventory from README, principles, recent measurements and observed test
 | `writable:` refused with 403, `decode` with `viewer:`, `no-store` and `Vary` on guarded answers, `serve` refusing cookie-guarded unsafe routes outside `same_origin()` (experimental, ADR 0061 slice 4) | O | writable.fc; err_writable; std_http.rs |
 | RC/COW and ownership transfer | D/R | aliasing, nested mutation, leaks, failure cleanup |
 | `mut` parameters: `name: mut T`, the caller's `mut` variable changed in place, exclusive per call, refused for non-variables, captures, function values, older region variables and blocks (experimental, ADR 0073) | O | mut_params.fc; err_mut_params; err_mut_param_region; err_mut_param_syntax; err_mut_param_block |
-| Regions: `region name { … }` freeing every value made in it when it ends, escapes refused when compiling, `.copy()` (experimental, ADR 0067 O5) | O | region.fc; err_region; regions.rs; runtime test_regions |
+| Regions: `region name { … }` freeing every value made in it when it ends, escapes refused when compiling, `.copy()` (Preview, ADR 0067 O5, 0070) | O | Positive: tests/golden/region.fc, crates/cli/tests/regions.rs, runtime/tests/test_main.c `test_regions`. Negative: tests/golden/err_region.fc. Boundary: tests/golden/region_growth.fc (chunk growth) |
 | Owned blocks: `std.memory`'s `Block[T]`, `alloc`, `free`, `to_array`, each block used up exactly once on every path (experimental, ADR 0067 O6) | O | blocks.fc; blocks; block_bounds; err_block_linear; err_block_types; err_block_field; blocks.rs; runtime test_blocks |
 | Record layouts: `layout(c)` and `layout(packed)` on records, `read_le`, `read_be`, `write_le`, `write_be`, `push_le`, `push_be` on `[byte]` and `Block[byte]`, `memory.size`, `fastc explain layout` (experimental, ADR 0069) | O | wav_header.fc; layouts; layout_bounds; err_layout; record_layouts.rs; resources.rs |
 | Scalar print specialization | O | integer extremes, evaluation once, output/failure ordering |
@@ -49,7 +49,7 @@ Initial inventory from README, principles, recent measurements and observed test
 | Managed frames and concurrency | R | races, cancellation, join, cleanup, bounded resources |
 | Modules, interop, packaging | R | audit implementation and public contracts |
 | Local modules for `run`, `check` and `build` (experimental, ADR 0041; module contract audit pending) | O | modules_qualified.fc, modlib/; golden_modules.rs, module_run.rs |
-| Array slices and `append` (experimental, ADR 0049) | O | array_slices.fc, err_array_slices.fc, panic_slice.fc |
+| Array slices and `append` (Preview, ADR 0049, 0070) | O | Positive: tests/golden/array_slices.fc, crates/cli/tests/resources.rs `slices_share_their_array`. Negative: tests/golden/err_array_slices.fc. Boundary: tests/golden/panic_slice.fc, crates/cli/tests/slice_panics.rs (every element kind, both profiles) |
 | `xs.truncate(n)` (experimental, ADR 0075) | O | array_truncate.fc, err_array_truncate.fc |
 | `xs.contains(x)`, `x in xs` on arrays (experimental, ADR 0090) | O | array_contains.fc, err_array_contains.fc |
 | `a.min(b)`, `a.max(b)` on numbers (experimental, ADR 0092) | O | min_max.fc, err_min_max.fc, panic_min_nan.fc |
@@ -58,20 +58,24 @@ Initial inventory from README, principles, recent measurements and observed test
 | `catch e { … }` block handlers (experimental, ADR 0082) | O | catch_blocks.fc, err_catch_blocks.fc, err_catch_map_block.fc, err_catch_arrow_block.fc, err_catch_block.fc; parser adr0082.frag |
 | Jumps directly in `match` arms (experimental, ADR 0082) | O | arm_jumps.fc, match_arm_fail.fc, err_arm_jumps.fc; parser adr0082.frag |
 | `sql { … }` blocks and typed rows (experimental, ADR 0083 DB1 and DB2) | O | sql_blocks.fc, sql_values.fc, sql_decoding.fc, sql_rows.fc, err_sql_blocks.fc, err_type_args.fc; sql_blocks.rs (allocations per query, and none per row in a `rows` loop); lexer `sql_block_head_rule`; self-host lexer sql_*.fc, parser sql.frag; fastc_data scan tests; `library_api` recipe |
-| String views (experimental, ADR 0050) | O | string_views.fc; runtime test_string_views |
+| String views (Preview, ADR 0050, 0070) | O | Positive: tests/golden/string_views.fc, runtime/tests/test_main.c `test_string_views`. Negative: tests/golden/panic_slice_char.fc (not a character boundary). Boundary: tests/golden/panic_slice_range.fc |
 | Function values (experimental, ADR 0008; exit benchmark has no script) | O | fn_values.fc, err_fn_values.fc, err_fn_self.fc |
 | Failing function values (experimental, ADR 0054) | O | failing_fn_values.fc, err_failing_fn_values.fc, err_failing_fn_type.fc |
-| Defaults, named arguments, `with`, positional patterns, methods from a type's module (experimental, ADR 0055; exit check unmet) | O | ceremony.fc, err_ceremony.fc, methods_from_module.fc |
-| Tests and `assert`, `fastc test` (experimental, ADR 0052) | O | assert.fc, err_assert.fc, err_test_names.fc; testing.rs |
+| Defaults, named arguments, `with` (Preview, ADR 0055, 0070); positional patterns and methods from a type's module (experimental) | O | Positive: tests/golden/ceremony.fc, methods_from_module.fc, examples/applications/todo_server.fc. Negative: tests/golden/err_ceremony.fc, err_ceremony_bounds.fc, err_sealed.fc (`with` on an opaque type). Boundary: tests/golden/ceremony_bounds.fc (a default evaluated per call), evaluation_order.fc |
+| Tests and `assert`, `fastc test` (Preview, ADR 0052, 0070) | O | Positive: tests/golden/assert.fc, crates/cli/tests/testing.rs. Negative: tests/golden/err_assert.fc, err_test_names.fc. Boundary: crates/cli/tests/testing.rs `a_leak_fails_its_test_in_debug_mode`, timeouts and crashes |
 | Packages: `new`, `add`, `sync`, `verify` (experimental, ADR 0051) | O | packages.rs |
 | Databases, migrations and schema-checked statements (experimental, ADR 0083 DB3) | O | crates/cli/tests/databases.rs (the four DB3 acceptance cases, `fastc db`, `explain sql`); crates/data/tests/schema.rs (the closed-off schema database); shape and feature unit tests in fastc_data; err_sql_blocks.fc |
 | `predicate` declarations and `@{…}` splices (experimental, ADR 0083 DB4) | O | sql_predicates.fc, err_sql_predicates.fc, err_sql_predicate_syntax.fc; crates/cli/tests/databases.rs (columns resolved where spliced); self-host lexer sql_predicates.fc, parser files.frag |
 | std.sqlite (experimental, ADR 0045) | O | std_sqlite.fc, std_sqlite_cache.fc |
-| std.net (experimental, ADR 0044) | O | std_net.rs |
-| std.fs and std.process (experimental, ADR 0074; paths ADR 0093) | O | std_files.rs; `line-count` in embedded_examples.rs |
+| std.net (Preview, ADR 0044, 0070; Linux) | O | Positive: tests/golden/std_net.fc. Negative: tests/golden/std_net.fc (`Refused`, `BadAddress`, `AddressInUse`), panic_net_read.fc, panic_net_wait.fc. Boundary: crates/cli/tests/std_net.rs (descriptors closed, `TooManyFiles`) |
+| std.fs and std.process (experimental, ADR 0074; paths ADR 0094) | O | std_files.rs; `line-count` in embedded_examples.rs |
 | std.http's server and workers (experimental, ADRs 0046, 0048) | O | std_http.rs, std_http_workers.rs |
 | CLI, formatter, JSON diagnostics | D | token preservation, diagnostics, invocation |
 | Native runtime and sanitizer modes | D | GCC/Clang, ASan/UBSan, tracker |
 | Production/research isolation | D | production_policy integration tests |
 
 For each feature audit, add exact fixture paths, accepted ADR, API signatures, first supported revision and last verified revision. Unknown historical coverage stays unknown. Maintain an API inventory for builtin receiver types, arguments, return types, effects and failures; compare against compiler documentation output and add semantic tests. A complete historical audit remains open.
+| `borrow` parameters (Preview, ADR 0067 O2b, 0070) | O | Positive: tests/golden/borrow.fc (`stepped` through a function value, `borrow` as a name), borrow_loops.fc, crates/cli/tests/borrow_parameters.rs. Negative: tests/golden/err_borrow.fc, err_borrow_positions.fc, err_borrow_mut.fc. Boundary: tests/golden/err_borrow_copied.fc |
+| `without(…)` constraints (Preview, ADR 0062, 0063, 0070) | O | Positive: tests/golden/without.fc. Negative: tests/golden/err_without.fc, err_log.fc. Boundary: tests/golden/err_auth.fc (`Secret`'s constraints) |
+| Commands `version`, `capabilities`, `check-buffer` (Preview, ADR 0070 section 4) | O | Positive: crates/cli/tests/version.rs, crates/cli/tests/editor_buffer.rs, crates/cli/src/info_cli.rs tests. Negative: extra arguments (exit 2) in each. Boundary: crates/cli/src/editor_cli.rs `buffer_input_is_bounded_and_utf8` (8 MiB, UTF-8) |
+| Evaluation order (Preview, language spec) | O | tests/golden/evaluation_order.fc |

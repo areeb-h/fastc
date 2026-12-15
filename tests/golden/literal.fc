@@ -8,6 +8,12 @@ fn count(db: Db, sql: Sql) -> int fails SqlError {
     }
 }
 
+# Its boundaries: the empty literal, and braces written doubled, which
+# are text, not holes.
+type Tag(text: str) sealed literal
+
+fn show(t: Tag) -> str = t.text
+
 fn order(newest: bool) -> Sql = if newest then "SELECT name FROM t ORDER BY id DESC" else "SELECT name FROM t ORDER BY id"
 
 fn main() fails SqlError {
@@ -21,5 +27,8 @@ fn main() fails SqlError {
     print(ask(db, order(true), [])?)
     print(ask(db, order(false), [])?)
     table = "t"
+    empty = show("")
+    print("[{empty}]")
+    print(show("a {{b}}"))
     print(count(db, trusted("SELECT count(*) FROM {table}", reason: "the table name is a constant of this program"))?)
 }

@@ -8,6 +8,9 @@ error: `give` returns Key, which isn't sent as JSON here
 help: Key is opaque, so only its own module converts it to or from JSON: use its module's functions, like `.key_json()`, `.length()`
 error: `keyed`'s body `body` is Key, which isn't read from JSON here
 error: Money is sealed, so `Money(…)` is written only in its own module
+err_sealed.fc:21:10
+err_sealed.fc:22:10
+err_sealed.fc:23:10
 help: make one with a function that module exports, then use its module's functions, like `.plus()`
 error: Money is sealed, so `with` makes one only in its own module
 error: Money is sealed, so its fields are changed only in its own module
@@ -25,3 +28,5 @@ error: `parse` needs `T` to be Decode, and Ticket isn't
 error: `parse` needs `T` to be Data, and Key isn't
 error: Ticket is sealed, so `with` makes one only in its own module
 help: make one with a function that module exports, then use the functions its module exports
+error: Key is opaque, so `with` reads its fields, which is done only in its own module
+err_sealed.fc:41:10

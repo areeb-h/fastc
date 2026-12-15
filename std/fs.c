@@ -58,7 +58,7 @@ static inline __attribute__((unused)) ssize_t fastc_fs_write(int fd, const void 
     return (ssize_t)done;
 }
 
-/* What is at `path` (ADR 0093): 1 a regular file, 2 a directory, 3 a
+/* What is at `path` (ADR 0094): 1 a regular file, 2 a directory, 3 a
  * symbolic link (only when `follow` is 0), 0 anything else; -1 when
  * stat or lstat fails. */
 static inline __attribute__((unused)) int fastc_fs_entry(const char *path, int follow) {
@@ -71,7 +71,7 @@ static inline __attribute__((unused)) int fastc_fs_entry(const char *path, int f
 }
 
 /* `path` made absolute, with every symbolic link, `.` and `..` resolved,
- * copied into `buf` (ADR 0093): its length, or -1. A result longer than
+ * copied into `buf` (ADR 0094): its length, or -1. A result longer than
  * `n` bytes fails with ENAMETOOLONG. */
 static inline __attribute__((unused)) ssize_t fastc_fs_canonical(const char *path, void *buf, size_t n) {
     char *real = realpath(path, NULL);

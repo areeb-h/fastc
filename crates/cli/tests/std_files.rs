@@ -63,7 +63,7 @@ fn an_argument_that_is_not_utf8_is_a_typed_error() {
 
 #[test]
 fn entries_and_canonical_paths_match_the_file_system() {
-    // ADR 0093: what is at a path, with and without following links, and
+    // ADR 0094: what is at a path, with and without following links, and
     // its canonical form, against Rust's own answers.
     let dir = temp("paths");
     let exe = build(&dir, "paths", "import std.fs\nimport std.fs.{Entry, FsError}\nimport std.process\n\nfn show(e: Entry) -> str = match e {\n    RegularFile => \"file\"\n    Directory => \"dir\"\n    SymbolicLink => \"link\"\n    Special => \"special\"\n}\n\nfn describe(p: str) -> str fails FsError {\n    e = show(fs.entry(p)?)\n    l = show(fs.link_entry(p)?)\n    \"{e} {l} {fs.exists(p)} {fs.canonical(p)?}\"\n}\n\nfn main() {\n    for p in process.args() catch [] {\n        print(describe(p) catch e => \"{e}\")\n    }\n}\n");

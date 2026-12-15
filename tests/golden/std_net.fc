@@ -64,6 +64,8 @@ fn main() {
     print(refused())
     print(bad("localhost", 80))
     print(bad("127.0.0.1", 70000))
+    # A second listener on a port in use fails rather than sharing it.
+    print(bad("127.0.0.1", port(l)))
 }
 
 # Connects a client, serves it one message, and gives the server's end.

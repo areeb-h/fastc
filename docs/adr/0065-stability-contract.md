@@ -106,8 +106,8 @@ mentions it (the language change contract).
   `fastc.capabilities.v1`, JSON diagnostics and the rest): a version
   never changes incompatibly. Adding a key is compatible; removing or
   retyping one, or changing what a value means, is a new version. Each
-  JSON output names its format: results of `check --json-v1`,
-  `check-buffer`, `check-modules` and `test --json` with
+  JSON output names its format: results of `check --json-v1` (module
+  programs included), `check-buffer` and `test --json` with
   `"schema_version":1` (`capabilities-v1.json`'s `diagnostics.format`,
   `json-v1`), and documents with a `"schema"` or `"format"` string, like
   `fastc.capabilities.v1` and `fastc.log-catalog/1`.
@@ -198,9 +198,11 @@ Implemented 2026-12-13. Each contradiction of section 6:
    function values, failing function values, ADR 0055's features, tests,
    packages, std.sqlite, std.net and std.http's server. Sparse fieldsets,
    typed bodies and `writable:` stay within `views` and `field_rules`.
-9. Not a contradiction as found: `check --json-v1`, `check-buffer`,
-   `check-modules` and `test --json` all use `"schema_version":1`, the
-   `json-v1` format; section 4 now names both conventions.
+9. Not a contradiction as found: `check --json-v1`, `check-buffer` and
+   `test --json` all use `"schema_version":1`, the `json-v1` format;
+   section 4 now names both conventions. (Corrected by ADR 0070: this
+   item and section 4 also named `check-modules`, which prints
+   diagnostics as text and has no JSON output.)
 10. ADR 0055 and ADR 0054 state their unmet exit checks, and
     `stability.md` names them as what blocks Preview.
 11. ADR 0051 and `stability.md` point to ADR 0053's change to

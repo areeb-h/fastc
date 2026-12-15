@@ -129,6 +129,34 @@ FAIL t.fc:9 never ends
 1 passed, 2 failed, in 1 file (…)");
 }
 
+/// A leak fails its test in the default debug mode, through LeakSanitizer
+/// (ADR 0052): `strlen` as the handle's drop doesn't free what `strdup`
+/// allocated. Release mode has no sanitizer, so the same test passes.
+#[test]
+fn a_leak_fails_its_test_in_debug_mode() {
+    let f = Fixture::new("leak");
+    f.write("t.fc", r#"extern "string.h" {
+    type Copy = ptr char drop strlen
+    fn strdup(s: cstr) -> Copy?
+}
+
+test "leaks" {
+    _c = strdup("kept") catch panic("no memory")
+}
+
+test "still runs" {
+    assert 1 + 1 == 2
+}
+"#);
+    let (code, out, err) = f.fastc(".", &["test"]);
+    assert_eq!(code, 1, "{err}");
+    assert!(out.starts_with("FAIL t.fc:6 leaks\n  leaked memory\n"), "{out}");
+    assert!(out.contains("LeakSanitizer: detected memory leaks"), "{out}");
+    assert!(out.ends_with("1 passed, 1 failed, in 1 file (…)"), "{out}");
+    let (code, out, err) = f.fastc(".", &["test", "--release"]);
+    assert_eq!((code, out.as_str()), (0, "2 passed, 0 failed, in 1 file (…)"), "{err}");
+}
+
 #[test]
 fn nothing_ran_is_a_failure() {
     let f = Fixture::new("nothing");

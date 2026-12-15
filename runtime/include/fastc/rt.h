@@ -588,6 +588,10 @@ typedef struct { void *ptr; usize len; } FcBlock;
 FcBlock fc_block_alloc(usize elem_size, i64 n, const char *f, int l);
 void    fc_block_free(FcBlock b, usize elem_size, const char *f, int l);
 FcArr  *fc_block_to_array(const FcType *et, FcBlock b);
+/* The JSON decoder's scratch stack (ADR 0080, L3). */
+usize  fc_scratch_mark(void);                                  /* opens an array */
+void   fc_scratch_push(const FcType *et, const void *elem);     /* moves the element in */
+FcArr *fc_scratch_take(const FcType *et, usize mark);          /* closes it: exact size */
 _Noreturn void fc_block_bounds_panic(FcBlock b, i64 index, const char *f, int l);
 static inline usize fc_block_idx(FcBlock b, i64 index, bool from_end, const char *f, int l) {
     i64 i = from_end ? (i64)b.len + index : index;

@@ -474,7 +474,7 @@ extern "sqlite3.h" link "sqlite3" {
 | `fastc effects` | §8. |
 | `fastc new/add/sync/verify` | §10. |
 | `fastc run --watch` | Re-checks on save; a failed check keeps the old build running. |
-| `fastc explain-c fn` | Shows the C emitted for a function, replacing Helix's `jit-explain`. |
+| `fastc explain-c FILE` | Shows the C emitted for a program, replacing Helix's `jit-explain` (the draft named a function; the command takes a file). |
 | LSP | v1.x. It's a thin layer once `check --json` and `describe` exist. |
 | `record` / `replay` | Post-v1: tape every effect call for deterministic crash replay (Helix black box). |
 

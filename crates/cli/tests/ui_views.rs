@@ -270,7 +270,7 @@ fn facts_script_and_assets_come_from_checked_views() {
     assert!(names.contains(&"manifest.json".to_string()));
     let js_name = names.iter().find(|n| n.ends_with(".js")).unwrap();
     let js = std::fs::read_to_string(root.join("public/assets").join(js_name)).unwrap();
-    assert!(js.contains("fastc-ui-enhance-2") && js.contains("W=null") && !js.contains("Counter") && !js.contains("eval(") && !js.contains("innerHTML"), "{js}");
+    assert!(js.contains("fastc-ui-enhance-3") && js.contains("W=null") && !js.contains("Counter") && !js.contains("eval(") && !js.contains("innerHTML"), "{js}");
 
     // The generated module is ordinary Fastc that the app imports.
     std::fs::write(root.join("page.fc"), "import ui_assets\n\nfn main() {\n    print(ui_assets.script_urls().count())\n}\n").unwrap();

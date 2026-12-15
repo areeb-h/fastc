@@ -5,7 +5,7 @@
   so is SH3c's pure part, module paths, the import graph and the std and
   package path rules (section 5), and symbol resolution (section 6).
   The loader is not started; it waits on `std.fs` paths
-  ([ADR 0093](0093-fs-paths.md)). The prerequisite it found, `min`
+  ([ADR 0094](0094-fs-paths.md)). The prerequisite it found, `min`
   and `max`, is accepted and implemented as [ADR 0092](0092-min-max.md).
 - **Date:** 2026-12-15
 - **Builds on:** ADR 0071 (self-hosting slices and what accepts one),
@@ -41,7 +41,7 @@ are three sub-slices, in order of size and of what they need.
 |---|---|---|
 | SH3a | `diag.rs`: rendering, JSON, edit distance, near matches | implemented, parity on 487 files, gate stage (section 3) |
 | SH3b | `fmt.rs`: the formatter, on every repository source and on unformatted variants of them | implemented, parity on 487 files in five forms each, gate stage, faster than Rust (section 4) |
-| SH3c | Module paths, graph, std and package path rules (pure); then symbols, and the loader with `std.fs` and packages | paths and graph at parity on 490 files, 3000 generated graphs and edge cases (section 5); symbols at parity on 507 import graphs (section 6); gate stages; the loader waits on ADR 0093 |
+| SH3c | Module paths, graph, std and package path rules (pure); then symbols, and the loader with `std.fs` and packages | paths and graph at parity on 490 files, 3000 generated graphs and edge cases (section 5); symbols at parity on 507 import graphs (section 6); gate stages; the loader waits on ADR 0094 |
 
 Each is accepted on ADR 0071 section 2's evidence: exact parity of a
 canonical dump on every `.fc` file in the repository plus hand-written
@@ -290,7 +290,7 @@ not summarized and its graph is skipped on both sides.
   inside the project root, overlays, packages and the embedded std
   sources, budgets and the cycle message. Canonicalizing a path and
   asking whether one is a file or a folder were not in `std.fs`
-  (ADR 0074 has whole files only); [ADR 0093](0093-fs-paths.md) adds
+  (ADR 0074 has whole files only); [ADR 0094](0094-fs-paths.md) adds
   them, and the loader is ported on it.
 
 ## Consequences

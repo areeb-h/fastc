@@ -35,7 +35,7 @@ use std::path::{Path, PathBuf};
 use std::process::{exit, Command};
 use std::{env, fs};
 
-use fastc_syntax::{fmt, SourceFile};
+use fastc_syntax::SourceFile;
 mod module_cli;
 mod export_cli;
 mod cache_paths;
@@ -52,6 +52,7 @@ mod project;
 use fastc_data::sha256;
 mod test_cli;
 mod ui_cli;
+mod fmt_cli;
 use cache_paths::{prepare_cache, validate_path};
 
 // Opt-in timing records go to a separate file, never program output.
@@ -87,7 +88,7 @@ usage:
   fastc run [--debug] [file] [args…]   compile (cached) and run; no file: the project's main.fc
   fastc build [file] [-o out] [--debug] [--log level]  compile to a native binary; --log warn leaves debug and info logging out
   fastc check [file] [--json|--json-v1]           type-check without compiling
-  fastc test [file|dir]… [--filter text] [--release] [--timeout s] [--json]  run the tests (experimental)
+  fastc test [file|dir]… [--filter text] [--release] [--timeout s] [--json]  run the tests
   fastc new <name>                     start a project: fastc.toml and main.fc (experimental)
   fastc add <name> --git <url> [--rev <commit>] | --path <dir>   add a dependency (experimental)
   fastc sync                           fetch what fastc.lock pins; lock new dependencies (experimental)
@@ -101,18 +102,18 @@ usage:
   fastc explain resources|layout|sql <file> each retain, release and copy; each record's bytes; or each sql block's statement, checked (experimental)
   fastc db validate | schema NAME | status NAME FILE | migrate NAME FILE  the project's databases and their migrations (experimental)
   fastc export-classifier <file> <name> experimental native C export
-  fastc capabilities --json            machine-readable feature discovery (experimental)
+  fastc capabilities --json            machine-readable feature discovery
   fastc docs <receiver> --json [--signatures] discover builtin APIs (experimental)
   fastc docs std.<module> --source     the std module's shipped source and C shim (experimental)
   fastc docs --openapi [3.1] app.fc    OpenAPI for the routes app.fc serves, without running it (experimental)
   fastc docs --logs [--check-index] app.fc  every log event app.fc writes, without running it (experimental)
-  fastc check-buffer <file>           check UTF-8 stdin as entry source (JSON v1) (experimental)\n  fastc symbols <file> --json [--locals] [--name exact] inspect checked standalone declarations (experimental)
+  fastc check-buffer <file>           check UTF-8 stdin as entry source (JSON v1)\n  fastc symbols <file> --json [--locals] [--name exact] inspect checked standalone declarations (experimental)
   fastc examples [name]              list or print embedded source examples
   fastc lsp                          native stdio protocol foundation (experimental)
   fastc agent [--json | topics | topic NAME | query SECTION [KEY] | context BYTES TOPIC... | recipes | recipe NAME] offline agent reference and lookups
   fastc ui facts|client|classes|assets  experimental view facts, browser code and assets
   fastc doctor                       inspect toolchain configuration
-  fastc version (experimental)
+  fastc version                       the compiler's version
 
 --debug builds with AddressSanitizer, UBSan and the leak tracker.
 Environment: CC (C compiler, default `cc`), FASTC_CACHE (cache directory),
@@ -171,7 +172,7 @@ fn main() {
         "check-modules" => module_cli::check(rest),
         "explain-modules" => module_cli::explain(rest),
         "build-modules" => module_cli::build(rest),
-        "fmt" => cmd_fmt(rest),
+        "fmt" => fmt_cli::cmd_fmt(rest),
         "doctor" => doctor_cli::cmd_doctor(rest),
         "agent" => info_cli::cmd_agent(rest),
         "ui" => ui_cli::run(rest),
@@ -187,10 +188,7 @@ fn main() {
         "explain" => explain_resources::run(rest),
         "db" => database_cli::run(rest),
         "export-classifier" => export_cli::run(rest),
-        "version" | "--version" | "-V" => {
-            println!("fastc {VERSION}");
-            0
-        }
+        "version" | "--version" | "-V" => info_cli::cmd_version(rest),
         "help" | "--help" | "-h" => {
             print!("{}", terminal::heading("Fastc"));
             print!("{}", HELP.strip_prefix("fastc").unwrap_or(HELP));
@@ -440,72 +438,6 @@ fn cmd_check(args: &[String]) -> i32 {
         0
     } else {
         1
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum FormatOutput { Write, Check, Stdout }
-
-fn fmt_args(args: &[String]) -> Result<(Vec<&str>, FormatOutput), &'static str> {
-    let mut files = Vec::new();
-    let mut mode = FormatOutput::Write;
-    let mut positional = false;
-    for arg in args {
-        match arg.as_str() {
-            "--" if !positional => positional = true,
-            "--check" | "--stdout" if !positional => {
-                if mode != FormatOutput::Write { return Err("conflicting format options"); }
-                mode = if arg == "--check" { FormatOutput::Check } else { FormatOutput::Stdout };
-            }
-            option if !positional && option.starts_with('-') => return Err("unknown format option"),
-            file => files.push(file),
-        }
-    }
-    if files.is_empty() { return Err("fastc fmt needs at least one file"); }
-    if mode == FormatOutput::Stdout && files.len() != 1 {
-        return Err("--stdout requires exactly one file");
-    }
-    Ok((files, mode))
-}
-
-fn cmd_fmt(args: &[String]) -> i32 {
-    let (files, mode) = match fmt_args(args) {
-        Ok(parsed) => parsed,
-        Err(message) => { eprintln!("error: {message}"); return 2; }
-    };
-    let mut code = 0;
-    for f in files {
-        let (path, src) = match read_source(f) {
-            Ok(x) => x,
-            Err(c) => return c,
-        };
-        let out = fmt::format(&src);
-        if mode == FormatOutput::Stdout {
-            print!("{out}");
-        } else if out != src {
-            if mode == FormatOutput::Check {
-                println!("{path}: would be reformatted");
-                code = 1;
-            } else if let Err(e) = fs::write(&path, out) {
-                eprintln!("error: can't write {path}: {e}");
-                return 1;
-            }
-        }
-    }
-    code
-}
-
-#[test]
-fn format_argument_contract() {
-    fn parse(args: &[&str]) -> Result<(Vec<String>, FormatOutput), &'static str> {
-        let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
-        fmt_args(&args).map(|(files, mode)| (files.into_iter().map(str::to_owned).collect(), mode))
-    }
-    assert_eq!(parse(&["--stdout", "a.fc"]), Ok((vec!["a.fc".into()], FormatOutput::Stdout)));
-    assert_eq!(parse(&["a.fc", "--check"]), Ok((vec!["a.fc".into()], FormatOutput::Check)));
-    assert_eq!(parse(&["--", "-a.fc"]), Ok((vec!["-a.fc".into()], FormatOutput::Write)));
-    for args in [&[][..], &["--stdout", "a.fc", "b.fc"][..], &["a.fc", "--chek"][..], &["a.fc", "--check", "--stdout"][..]] {
-        assert!(parse(args).is_err(), "{args:?}");
     }
 }
 

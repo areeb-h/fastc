@@ -31,7 +31,7 @@ fn removing_borrow_changes_no_generated_c() {
     let dir = scratch("identity");
     let source = std::fs::read_to_string(root().join("tests/golden/borrow.fc")).unwrap();
     let without = source.replace(": borrow ", ": ");
-    assert_eq!(source.matches(": borrow ").count(), 10);
+    assert_eq!(source.matches(": borrow ").count(), 11);
     let mut c = Vec::new();
     for text in [&source, &without] {
         std::fs::write(dir.join("app.fc"), text).unwrap();

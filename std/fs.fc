@@ -1,5 +1,5 @@
 # std.fs (ADR 0074): whole files read and written; what is at a path and
-# its canonical form (ADR 0093). Experimental until the first release
+# its canonical form (ADR 0094). Experimental until the first release
 # (ADR 0043).
 
 extern "unistd.h" {
@@ -79,7 +79,7 @@ export fn write_text(path: str, text: str) fails FsError {
     write(path, text.bytes())?
 }
 
-# What is at a path (ADR 0093).
+# What is at a path (ADR 0094).
 export type Entry = RegularFile | Directory | SymbolicLink | Special
 
 fn entry_of(path: str, follow: bool) -> Entry fails FsError {

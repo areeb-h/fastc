@@ -220,3 +220,28 @@ their sources, a view returned past its source, slices of slices,
 `runtime/tests/test_main.c` (one allocation per view, every byte freed
 under the accounting allocator, with and without the sanitizers).
 `examples/collections/slices.fc` is checked by `examples/check.sh`.
+
+## Revised by ADR 0070 (2026-12-15)
+
+- **The panics on each kind of element:** met. `crates/cli/tests/slice_panics.rs`
+  runs a start past the end, a start before 0 and an end past the
+  count on `[int]`, `[byte]`, `[str]` and an array of records, in both
+  profiles. Each panics with exit 101 and `slice A..B out of bounds
+  (count N)` at its line, after the program's earlier output. Before,
+  only `panic_slice.fc` existed (an end past the count on `[int]`).
+- **"`bench/http/` no slower":** replaced. The throughput was measured
+  within WSL2's run-to-run spread, and ADR 0065 says a noisy
+  measurement supports no claim. Two deterministic counts replace it:
+  - `std.http` takes the same 24.5 allocations a request with slices
+    as before them, as counted above;
+  - `slices_share_their_array` in `crates/cli/tests/resources.rs`
+    takes a hundred slices of a 1,000- and a 100,000-element array.
+    Each takes the same 103 allocations (3 for the array, one header
+    a view), and the bytes allocated differ only by the larger
+    array's own elements.
+- **"Slicing 1 MiB costs the same as slicing 1 KiB":** the same RI0
+  test shows it by count, not time. A view's cost doesn't depend on
+  its length.
+- **Evaluation order of the bounds:** low before high, as written
+  (`tests/golden/evaluation_order.fc`, and the language spec's rule).
+

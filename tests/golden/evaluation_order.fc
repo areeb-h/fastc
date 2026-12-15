@@ -1,0 +1,38 @@
+# The language spec's evaluation-order rule (ADR 0070): operands,
+# arguments, fields, spread parts, `with` changes and slice bounds are
+# each evaluated once, left to right as written.
+type Pair(a: int, b: int)
+type Bad(x: int)
+
+fn n(label: str, v: int) -> int {
+    print(label)
+    v
+}
+
+fn two(x: int, y: int) -> int = x - y
+
+fn fails_now() -> int fails Bad {
+    fail Bad(x: 1)
+}
+
+# A failure stops the expressions after it: `never` isn't evaluated.
+fn stopped() -> int fails Bad = two(n("before failure", 1), fails_now()?) + n("never", 3)
+
+fn pair(label: str) -> Pair {
+    print(label)
+    Pair(a: 1, b: 2)
+}
+
+fn main() {
+    print(n("left", 1) + n("right", 2) * n("third", 3))
+    print(two(n("arg 1", 5), n("arg 2", 3)))
+    print(two(y: n("named y", 3), x: n("named x", 5)))
+    print(Pair(n("field 1", 1), n("field 2", 2)))
+    print(Pair(b: n("field b", 2), a: n("field a", 1)))
+    print(Pair(...pair("spread"), b: n("after spread", 9)))
+    print(pair("base") with (b: n("change b", 7), a: n("change a", 6)))
+    xs = [10, 20, 30, 40]
+    print(xs[n("low", 1)..n("high", 3)])
+    print([n("element 1", 1), n("element 2", 2)], {"k": n("value", 3)})
+    print(stopped() catch -1)
+}

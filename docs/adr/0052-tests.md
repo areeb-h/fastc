@@ -172,11 +172,32 @@ Implemented 2026-12-12, experimental:
   `panic_assert`, `err_assert` and `err_test_names`, and
   `examples/testing/prices.fc` checked by `examples/check.sh`.
 
-Exit checks not met: no test produces a leak or an AddressSanitizer report
-on purpose. Leaks the tracker reports are compiler bugs that no fastc
-program can cause, and an out-of-bounds C write would need a test that
-corrupts memory on purpose. `fastc check` checks the entry file's tests,
-not those of the modules it imports; `fastc test` checks those.
+Exit checks not met at first: no test produced a leak or an
+AddressSanitizer report on purpose. `fastc check` checks the entry
+file's tests, not those of the modules it imports; `fastc test` checks
+those.
+
+**Revised by ADR 0070 (2026-12-15):**
+
+- **A leak:** met. `a_leak_fails_its_test_in_debug_mode` in
+  `crates/cli/tests/testing.rs` has a test whose `extern` handle's drop
+  (`strlen`) doesn't free what `strdup` allocated.
+  - In debug mode the test fails with "leaked memory" and
+    LeakSanitizer's report, and the next test still runs.
+  - In `--release`, which has no sanitizer, it passes.
+  - The reason first given ("no fastc program can cause" a leak) was
+    wrong: an `extern` block can.
+- **An out-of-bounds write:** replaced. A buffer reaches C only as a
+  `[byte]` with its true length, and run and build compare each
+  declaration with its header. So no correct declaration lets C write
+  past a buffer, and a wrong one (`memset` declared with the length as
+  its fill) is refused as not matching `string.h`. A double free
+  through `free` on a handle is refused the same way. Every
+  AddressSanitizer report a test could produce would need a C library
+  with a bug in it. LeakSanitizer is part of AddressSanitizer, and the
+  leak test shows its reports reach the runner.
+- **A crash through C:** the test calls `abort` (signal 6), not a
+  segfault; the runner treats any signal alike.
 
 ## Not decided here
 

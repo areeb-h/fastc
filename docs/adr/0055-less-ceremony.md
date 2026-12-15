@@ -156,10 +156,40 @@ Exit checks:
 ## Implementation status
 
 Implemented 2026-12-12, experimental (`docs/capabilities-v1.json`).
-The exit check "`todo_server.fc` uses all five" is not met: it uses
-methods from a type's module and named construction with defaults, but
-no `with`, named function arguments or positional record patterns.
-Graduation to Preview (ADR 0065) waits on it.
+The exit check "`todo_server.fc` uses all five" was not met at first:
+the example had no `with`, named function arguments or positional record
+patterns.
+
+**Revised by ADR 0070 (2026-12-15):**
+
+- **The joint check is met.** `todo_server.fc` uses:
+  - defaults (`Response(status: 204)`);
+  - named arguments (`change(db, id:, statement: …)`);
+  - methods from a type's module (`db.last_id()`, `db.exec(…)`);
+  - a positional pattern (`Constraint(message)`);
+  - `with`, which adds the `Location` header to a 201.
+
+  `crates/cli/tests/std_http.rs` checks that header.
+- **New goldens:** `ceremony_bounds.fc` (a default evaluated on each
+  call that leaves it out; `with` inside the `match` arm that found the
+  value) and `err_ceremony_bounds.fc` (a default reading another
+  parameter; a method found both in the type's module and in scope).
+- **Positional construction is accepted here** (`positional_records`),
+  having been implemented without an ADR. Its exit checks, all met:
+  - every field without a default in declaration order, with defaults
+    filling the rest, in records and variants (`positional_bounds.fc`,
+    `record_constructor_contract.fc`);
+  - too few fields, too many, a wrong type, and positional fields mixed
+    with named ones or a spread, each refused at its line
+    (`err_positional.fc`);
+  - left-to-right evaluation (`evaluation_order.fc`).
+- **Positional patterns in `for` and in `(a, b) =` aren't
+  implemented,** despite this ADR's exit checks. A record pattern there
+  is refused as one "that might not match", and
+  `Todo(id, title, _) = t` isn't accepted as a destructuring.
+  `positional_patterns` stays experimental until they are, or until a
+  revision removes them.
+
 
 
 - Positional patterns with the one rule of section 1; field defaults in

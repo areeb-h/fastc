@@ -10,3 +10,4 @@ write failed: the peer is gone
 Refused
 BadAddress(text: "localhost")
 BadAddress(text: "127.0.0.1 port 70000")
+AddressInUse

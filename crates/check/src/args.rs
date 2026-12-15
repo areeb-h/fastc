@@ -37,6 +37,9 @@ impl Checker<'_> {
         if let Some(k) = self.memory_fn(idx) {
             return self.memory_call(cx, k, recv, given, span);
         }
+        if let Some(k) = self.scratch_fn(idx) {
+            return self.scratch_call(cx, k, recv, given, span);
+        }
         let mut recv = recv;
         if self.is_known(idx, Known::Reveal) {
             if let Some(read) = self.reveal_call(cx, idx, name, &mut recv, given, span) {

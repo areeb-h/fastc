@@ -53,7 +53,7 @@ escapes and no `{…}` holes, so JSON, regexes and paths are written as they are
 `print(a, b)` writes its arguments, separated by spaces, as one line to stdout: to a terminal at once; to a file or pipe
 before the program waits (input, a socket, a sleep) or exits, and within 10 ms while it computes. `eprint(…)` writes
 the line to stderr at once (experimental, ADR 0081). There is no `flush()`; `FASTC_STDOUT=line` writes every line at once.
-Strings and arrays slice by offset (experimental): `xs[a..b]`, `xs[a..]`, `xs[..b]`; bounds are never negative literals,
+Strings and arrays slice by offset (Preview): `xs[a..b]`, `xs[a..]`, `xs[..b]`; bounds are never negative literals,
 and out of range panics. A slice is a value; one of 64 bytes or more shares its source and keeps all of it alive. `out.append(xs)` adds an array to a `mut` array; `push` adds one element; `xs.truncate(n)` keeps the first `n` (experimental, ADR 0075; a negative `n` panics). `x in xs`, `x not in xs` and `xs.contains(x)` test membership with `==` (experimental, ADR 0090), as for strings and maps; elements must support `==`, so generic code writes `[T: Eq]`.
 Single quotes make a byte, not a string (experimental, ADR 0082): `'a'` is a `byte`, compared with
 `s.byte_at(i)` or `data[i]` directly (`s.byte_at(i) == '{'`) and matched as a pattern, ranges included
@@ -93,7 +93,10 @@ fn main() {
 ```
 Expected output: 24
 
-### Defaults, named arguments, `with` and patterns (experimental)
+### Defaults, named arguments, `with` and patterns
+
+Defaults, named arguments, `with` and positional construction are Preview (ADR 0070); positional
+patterns and methods from a type's module are experimental.
 ```fastc
 type Todo(id: int, title: str, done: bool = false)
 type Cell = Num(v: int) | Text(s: str)
@@ -206,7 +209,9 @@ Type arguments are inferred when a value is built; write them in a type (`Page[i
 else says, as for `Leaf` or `Page()`. Each type parameter must appear in a field. A type can't hold
 itself directly: put recursive parts in an array.
 
-### Interfaces and shared function names (experimental)
+### Interfaces and shared function names
+
+Interfaces are experimental; shared function names are Preview (ADR 0070).
 ```fastc
 interface Shape {
     fn area(self) -> float
@@ -481,7 +486,7 @@ and `fail`. Calls through it need `?` or `catch`, like direct calls. Refused for
 as a value (`x => m.f(x)` instead), and a function holding another of its own type, like
 `x => f(x) + 1` with `f: fn(int) -> int`.
 
-## Tests (experimental)
+## Tests (Preview)
 ```fastc
 fn add(a: int, b: int) -> int = a + b
 
@@ -693,7 +698,7 @@ std.process (ADR 0074): `args() -> [str]`, the arguments after the program's nam
 std.fs (ADR 0074): `read(path) -> [byte]`, `read_text(path) -> str`, `write(path, bytes)`,
 `write_text(path, text)`, whole files only (`write` creates or empties the file; `"/dev/stdin"` reads a pipe);
 all fail with `FsError` (`NotFound(path)`, `Denied(path)`, `IsDirectory(path)`, `NotUtf8(path)`,
-`Other(path, code)`). `import std.fs.{FsError}` brings the variants for a `match`. ADR 0093:
+`Other(path, code)`). `import std.fs.{FsError}` brings the variants for a `match`. ADR 0094:
 `entry(path) -> Entry` (`RegularFile`, `Directory`, `SymbolicLink`, `Special`) follows links, so a link to
 nothing is `NotFound`; `link_entry(path)` gives `SymbolicLink` for the link itself; `exists(path) -> bool`
 is false on any failure; `canonical(path) -> str` is `realpath` (absolute, links, `.` and `..` resolved; the
@@ -762,7 +767,7 @@ Reuse in place (ADR 0067 O4, `fastc examples reuse`):
 - Not reused: a parameter, strings, records or nested arrays, a different element type, a source that occurs again in the statement (`xs = xs.map(x => x + xs[0])`), a binding a loop or pattern defines, or a use that isn't the last. Chains ending in an array (`xs = xs.filter(p).map(f)`) aren't reused yet.
 - The report shows a `reuse` operation (`"kind":"reuse"` in `--json`), the array built only when the source is shared, and a rejected candidate's array as `a new array, not reused: …`. `--facts` lists each candidate as `reused` or `not reused` with the reason. Run with `FASTC_OWNERSHIP_REUSE=0` to build every new array; the report marks those O4 removes `[removable: O4]`. `--debug` builds check no loop is reading the array without a snapshot when it's reused; a failure there is a compiler bug.
 
-Borrowed parameters (ADR 0067 O2b, experimental, `fastc examples borrow`):
+Borrowed parameters (ADR 0067 O2b, Preview, `fastc examples borrow`):
 - `fn total(items: borrow [Expense], category: borrow str) -> int` asks the checker to prove the function only reads the parameter, which the compiler already infers. `borrow` changes no meaning and no generated C: removing it from a program that compiles changes nothing. There are no lifetimes; a value that must outlive the call is retained, as without `borrow`.
 - `borrow` is a keyword only starting a parameter's type with a type after it; `borrow` stays an ordinary name elsewhere. It goes on a function's or a type module's function's parameter, generic or not.
 - Refused when the function may return it or part of it (including a value built by a built-in from it, such as `xs.map(f)`, `xs.join(s)` or an element), raise it, capture it in a returned function, pass it to C or to a function that keeps it, change storage it may share (`mut ys = xs` then `ys.push(…)`), or call C at all (C may release what it depends on). The error is at `borrow` and names the line: `` `xs` may be part of the result returned at line 16, so the caller's value outlives the call through it ``. A generic function is checked in each copy the program uses, so `borrow T` may pass for `int` and be refused for `str`.
@@ -792,7 +797,7 @@ Expected output: 2 [7, 9] 1
 - Refused: an argument that isn't a variable (`add(b.items, 1)`, a literal), a variable that isn't `mut`, the same variable also given to another argument of the call (an argument reading it into an `int`, `float`, `bool` or field-free sum, like `p.pos` or `parse(p)?`, is fine: it is computed first), a lambda changing a captured variable, a function with a `mut` parameter used as a function value, a variable older than the region the call is in (the callee's new storage would be freed with the region), `mut` with a default, on a record field, in an interface's function, on an `async fn`, and on a `Block[T]` (use it up and return it instead).
 - `fastc symbols --json` gives each parameter `"mut": true|false`; `fastc explain resources` and `--facts` print `param p: read, mutated (mut)`, and `--json` adds `"mut"` to each parameter.
 
-Regions (ADR 0067 O5, experimental, `fastc examples region`):
+Regions (ADR 0067 O5, Preview, `fastc examples region`):
 - `region name { … }` is a statement: every value made while it runs, in the block or in the functions it calls, comes from the region's memory and is freed at once when the block ends by any path (end, `return`, `break`, `continue`, a caught failure). Counts are still kept, because copy-on-write needs them; what goes away is the allocator call and the free for each value. `region` is a keyword only followed by a name and `{`; it stays an ordinary name elsewhere.
 - Values that need no freeing (`int`, `float`, `bool`, records of scalars) leave freely. `value.copy()` is the way to take anything else out: a deep copy, made outside the region the binding it is stored in is older than. `.copy()` works anywhere, and is refused on handles, function values and opaque C types (`a Db can't be copied: it holds a handle`).
 - Refused, at the region's name with the line: changing a binding declared before the region whose type needs freeing (`x = …`, `x += …`, `x.f = …`, `x[i] = …`, `x.push(…)`, `x.pop()` …) unless the value is exactly `….copy()`; `return v` of such a value (write `return v.copy()`); `fail`, or `?` passing on, an error that needs freeing; passing such a value to C, to a function value, or to a function that keeps it; and any call that may suspend. Example: `` `longest` is older than region `step` and is changed at line 20: its new value would be freed with the region ``.
@@ -910,7 +915,7 @@ Check each edited entry point with `fastc check FILE --json-v1` before running
 its tests. Do not fetch dependencies or execute side-effecting programs without
 permission. For memory-sensitive code compare resource reports with canonical
 lowering; O2 removes proven-safe array snapshots, O3 proven-safe retains at a last use, RI1 the temporary arrays of proven-safe pipelines ending in a reduction, and O4 the new array of a `map` or `filter` that replaces a dead, unshared array, not arbitrary allocations.
-`borrow` parameters (ADR 0067 O2b), `region` blocks (O5), owned blocks from `std.memory` (O6), and record layouts with the byte-order methods (ADR 0069) are experimental.
+`borrow` parameters (ADR 0067 O2b) and `region` blocks (O5) are Preview; owned blocks from `std.memory` (O6) and record layouts with the byte-order methods (ADR 0069) are experimental.
 
 ## Experimental: declarative views
 
@@ -919,7 +924,10 @@ describes the accepted grammar and its limits. Properties go in parentheses
 and children in a trailing block, one per line. Interactive views declare
 `state`, handle `on.click: { … }` on buttons and `bind` fields; their state
 travels in the URL and every handler runs natively on the server, so pages
-work without JavaScript. Render pages with `html.ui_document`, pass
+work without JavaScript. Because of that, a server view refuses to `bind` the
+`value` of a `type: "password"` input (or one with `autocomplete:
+"current-password"`, `"new-password"` or `"one-time-code"`): bind it in a
+client view, or send it in a POST form or action. Render pages with `html.ui_document`, pass
 `request: html.ui_request(query)` to the top view, and redirect to
 `html.ui_settled_url(…)` after an event. A `client view` (ADR 0076) instead
 runs in the browser after the server's first rendering: the same program

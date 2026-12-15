@@ -1,0 +1,79 @@
+# Decoded arrays (ADR 0080, L3): the decoder keeps an array's elements on
+# a scratch stack, above any outer array's, and moves them into an array
+# of exactly their count at `]`. Nested arrays, empty ones, large ones,
+# arrays in records, optionals and maps, and documents that fail partway
+# at every depth must decode as before; the debug build's tracker checks
+# that a failure releases every element read so far.
+import std.json.{encode, decode}
+
+type Item(sku: str, qty: int, tags: [str])
+type Order(id: int, items: [Item], notes: [str]?, totals: {str: [int]})
+
+fn ints(n: int) -> [int] {
+    mut out: [int] = []
+    for i in 0..n {
+        out.push(i * 7 - n)
+    }
+    out
+}
+
+fn main() {
+    # Nesting, with empty arrays at every level.
+    grid: [[[int]]] = decode("[[[1,2],[],[3]],[],[[4,5,6]],[[]]]") catch []
+    print(grid, grid.count(), grid[0].count(), grid[2][0].count())
+    words: [[str]] = decode("""[["a","b"],[],["c"],["d","e","f"]]""") catch []
+    print(words)
+    deep: [[[[[str]]]]] = decode("""[[[[["x"]]],[[[]]]],[]]""") catch []
+    print(deep)
+
+    # Large arrays: the stack grows past its first block, then past 1 MiB,
+    # and is reused by the next document.
+    big = ints(200000)
+    text = encode(big)
+    back: [int] = decode(text) catch []
+    print(back.count(), back == big, back[199999])
+    again: [int] = decode(text) catch []
+    print(again == back)
+    many: [str] = decode(encode(big.map(x => "s{x}"))) catch []
+    print(many.count(), many[0], many[199999])
+
+    # Arrays in records, in optionals and in maps.
+    no_notes: [str] = []
+    orders = [
+        Order(id: 1, items: [
+            Item(sku: "a", qty: 2, tags: ["x", "y"]),
+            Item(sku: "b", qty: 1, tags: [])
+            ], notes: ["n1"], totals: {"q": [
+                1,
+                2
+        ]}),
+        Order(id: 2, items: [], notes: none, totals: {}),
+        Order(id: 3, items: [Item(sku: "c", qty: 9, tags: ["z"])], notes: no_notes, totals: {"p": [], "r": [3]})
+    ]
+    json = encode(orders)
+    decoded: [Order] = decode(json) catch []
+    print(json.byte_count(), decoded == orders, decoded[0].items[0].tags, decoded[2].totals["r"])
+
+    # Failing partway: in the outer array, in a nested one after the outer
+    # has elements, deep inside, after strings, and in a record's array.
+    bad1: [int] = decode("[1,2,3,\"x\"]") catch [-1]
+    bad2: [[int]] = decode("[[1],[2,3],[4,\"x\"],[5]]") catch [[-2]]
+    bad3: [[[str]]] = decode("""[[["a","b"]],[["c"],["d",4]]]""") catch []
+    bad4: [str] = decode("""["one","two","three",]""") catch ["-4"]
+    bad5: [Order] = decode("""[{"id":1,"items":[{"sku":"a","qty":1,"tags":["t",2]}],"notes":null,"totals":{}}]""") catch []
+    bad6: [int] = decode("[1,2") catch [-6]
+    bad7: [[int]] = decode("[[1,2],[3") catch [[-7]]
+    print(bad1, bad2, bad3.count(), bad4, bad5.count(), bad6, bad7)
+
+    # A good document after the failures uses the stack from the start.
+    fine: [[str]] = decode("""[["after"],["the","misses"]]""") catch []
+    print(fine)
+
+    # Decoded inside a region; a copy leaves.
+    mut kept: [[int]] = []
+    region scratch {
+        inner: [[int]] = decode("[[1,2,3],[4],[]]") catch []
+        kept = inner.copy()
+    }
+    print(kept)
+}

@@ -1,0 +1,9 @@
+# A block of a negative count panics where it is allocated (ADR 0067 O6).
+import std.memory
+
+fn main() {
+    n = 2 - 3
+    print("before")
+    b = memory.alloc(byte, n)
+    memory.free(b)
+}

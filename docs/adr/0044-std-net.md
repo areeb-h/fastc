@@ -119,8 +119,9 @@ and `type PollFd = c_int drop close`, private to the module.
   buffer reuse API is added.
 - Goldens need loopback sockets: a test listens on `127.0.0.1` port 0
   and connects to itself. That works without network access.
-- Like every std module, it is labeled experimental until the first
-  release (ADR 0043).
+- Like every std module, it was labeled experimental until the first
+  release (ADR 0043). ADR 0070 amended that: a module is promoted on its
+  evidence.
 
 ## Implementation status
 
@@ -171,3 +172,29 @@ with the sanitizers and release), `crates/cli/tests/std_net.rs` (1000
 rounds of three sockets under a 256-descriptor limit, and the same limit
 failing with `TooManyFiles` when sockets are held), and
 `examples/applications/echo.fc`.
+
+## Exit checks (ADR 0070, 2026-12-15)
+
+This ADR had no exit checks. Written from its behaviour section, all are
+met at `3313d0d`:
+
+- **The readiness loop over loopback, in debug with the sanitizers and
+  in release** (`tests/golden/std_net.fc`):
+  - `accept` gives none when nobody waits;
+  - `read` gives none before data and an empty array after the peer
+    closes;
+  - `write` to a gone peer fails, never killing the process;
+  - level-triggered `wait`, and writability on request;
+  - `Refused`, and `BadAddress` for a name and for a port out of range;
+  - `AddressInUse` for a second listener on a port in use.
+- **Resources** (`crates/cli/tests/std_net.rs`):
+  - a thousand connections closed when dropped;
+  - `TooManyFiles` past the descriptor limit;
+  - a static musl build.
+- **The caller's bugs panic** (`tests/golden/panic_net_read.fc`,
+  `panic_net_wait.fc`): `read` with `max` below 1, and `wait` with a
+  timeout below -1.
+- **Not covered:** the kqueue and `SO_NOSIGPIPE` branches, written for
+  macOS and never compiled. The module is qualified on Linux only; a
+  second target (ADR 0070 section 6) decides its Stable level.
+

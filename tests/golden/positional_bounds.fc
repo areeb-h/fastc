@@ -1,0 +1,10 @@
+# Positional construction's boundaries: defaults fill the fields not
+# written, in records and variants, and a variant with no fields.
+type Opt(a: int, b: int = 5)
+type Shape = Dot | Box(w: int, h: int = 2)
+
+fn main() {
+    o = Opt(1)
+    print(o.a, o.b, Opt(1, 9).b)
+    print(Box(3), Dot, Box(3) == Box(w: 3, h: 2))
+}

@@ -16,7 +16,7 @@
         "--timeout seconds (optional)",
         "--json (optional)"
       ],
-      "status": "experimental",
+      "status": "supported",
       "scope": "test blocks of the files named, or of every .fc file under the folder"
     },
     "fmt": {
@@ -50,7 +50,8 @@
     "ui": {
       "args": [
         "facts FILE [--view NAME] [--select sections]",
-        "client FILE [-o OUT.js]",
+        "client FILE [-o OUT.js] [--wasm-url /PATH.wasm]",
+        "wasm FILE -o OUT.wasm",
         "classes FILE [-o OUT.txt]",
         "assets --out-dir DIR --url-prefix /PREFIX/ --module OUT.fc [--client FILE] [--css FILE]..."
       ],
@@ -178,7 +179,7 @@
       "args": [
         "file"
       ],
-      "status": "experimental",
+      "status": "supported",
       "scope": "source on stdin, checked as `file`; json-v1 results"
     },
     "lsp": {
@@ -189,15 +190,15 @@
       "args": [
         "--json"
       ],
-      "status": "experimental"
+      "status": "supported"
     },
     "version": {
       "args": [],
-      "status": "experimental"
+      "status": "supported"
     }
   },
   "features": {
-    "positional_records": "experimental",
+    "positional_records": "supported",
     "named_records": "supported",
     "collection_pipelines": "supported",
     "function_values": "experimental",
@@ -206,16 +207,16 @@
     "generic_types": "experimental",
     "explicit_type_arguments": "experimental",
     "interfaces": "experimental",
-    "shared_function_names": "experimental",
+    "shared_function_names": "supported",
     "error_set_parameters": "experimental",
     "routes": "experimental",
     "views": "experimental",
     "guards": "experimental",
     "field_rules": "experimental",
     "sealed_and_opaque": "experimental",
-    "without_constraints": "experimental",
+    "without_constraints": "supported",
     "literal_types": "experimental",
-    "borrow_parameters": "experimental",
+    "borrow_parameters": "supported",
     "mut_parameters": "experimental",
     "match_block_values": "experimental",
     "array_truncate": "experimental",
@@ -229,21 +230,21 @@
     "sql_blocks": "experimental",
     "sql_schemas": "experimental",
     "sql_predicates": "experimental",
-    "regions": "experimental",
+    "regions": "supported",
     "owned_blocks": "experimental",
     "record_layouts": "experimental",
     "byte_order": "experimental",
     "std_builtin_declarations": "experimental",
     "static_api_model": "experimental",
     "checked_logging": "experimental",
-    "array_slices": "experimental",
-    "string_views": "experimental",
+    "array_slices": "supported",
+    "string_views": "supported",
     "local_modules": "experimental",
     "c_interop": "in_progress",
     "packages": "experimental",
-    "tests_and_assert": "experimental",
-    "defaults_and_named_arguments": "experimental",
-    "record_with": "experimental",
+    "tests_and_assert": "supported",
+    "defaults_and_named_arguments": "supported",
+    "record_with": "supported",
     "positional_patterns": "experimental",
     "methods_from_type_module": "experimental",
     "package_registry": "not_available",
@@ -263,7 +264,7 @@
     "json": "experimental",
     "log": "experimental",
     "memory": "experimental",
-        "net": "experimental",
+        "net": "supported",
     "process": "experimental",
     "secret": "experimental",
     "sqlite": "experimental"
@@ -285,6 +286,9 @@
     "cookies": { "version": "RFC 6265", "files": ["std/http.fc"] },
     "password_hashes": { "version": "PHC string, argon2id v=19", "files": ["std/auth.fc", "std/crypto.c"] },
     "log": { "version": "fastc.log/1", "files": ["std/log.fc", "std/log.c", "crates/check/src/log.rs"] },
+    "symbols": { "version": "fastc.symbols.v1", "doc": "docs/formats.md", "files": ["crates/cli/src/symbols_cli.rs"] },
+    "docs": { "version": "fastc.docs.v1", "versions": ["fastc.docs.v1", "fastc.docs.signatures.v1", "fastc.docs.module.v1"], "doc": "docs/formats.md", "files": ["crates/cli/src/docs_cli.rs"] },
+    "layout": { "version": "fastc.layout.v1", "doc": "docs/formats.md", "files": ["crates/cli/src/explain_resources/layout.rs"] },
     "log_catalog": { "version": "fastc.log-catalog/1", "files": ["crates/cli/src/docs_logs.rs"] }
   },
   "status_levels": {

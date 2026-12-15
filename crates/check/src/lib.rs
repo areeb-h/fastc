@@ -55,6 +55,7 @@ mod qualified;
 pub use map::map_signature;
 mod matching;
 mod block;
+mod scratch;
 mod byte_order;
 pub mod layout;
 mod builtins;

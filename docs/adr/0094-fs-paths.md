@@ -1,4 +1,4 @@
-# ADR 0093: std.fs paths — what is at a path, and its canonical form
+# ADR 0094: std.fs paths — what is at a path, and its canonical form
 
 - **Status:** Accepted 2026-12-15; implemented, experimental
 - **Date:** 2026-12-15

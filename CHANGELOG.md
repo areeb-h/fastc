@@ -2,9 +2,26 @@
 
 ## Unreleased
 
+### Changed
+
+- 15 items are Preview, the first (ADR 0070):
+  - positional records, `borrow` parameters, regions, array slices,
+    string views, tests and `assert`;
+  - defaults and named arguments, `with`, shared function names and
+    `without(…)`;
+  - `fastc test`, `version`, `capabilities` and `check-buffer`;
+  - `std.net`, on Linux.
+
+  Preview means a change needs an ADR and migration guidance (ADR
+  0065). Each item names its fixtures by path in
+  `docs/feature-matrix.md`. Eight audited items stay experimental, each
+  with its blocker in `docs/stability.md`.
+- `fastc version` refuses arguments (exit 2) instead of ignoring them.
+- `fastc --help` no longer labels the four commands experimental.
+
 ### Added
 
-- `std.fs` paths (ADR 0093, experimental): `fs.entry(path)` and
+- `std.fs` paths (ADR 0094, experimental): `fs.entry(path)` and
   `fs.link_entry(path)` give an `Entry` (`RegularFile`, `Directory`,
   `SymbolicLink`, `Special`), following links or not; `fs.exists(path)`;
   `fs.canonical(path)` resolves links, `.` and `..` as `realpath`.
@@ -38,6 +55,11 @@
   `SchemaDrift` naming each difference. `fastc db` validates, shows,
   reports on and applies them. SQL that SQLite refuses is now an error
   when compiling.
+- `docs/formats.md` documents `fastc.symbols.v1`, the `fastc.docs`
+  formats and `fastc.layout.v1`, listed under `formats` in the
+  capabilities file.
+- The language spec states the evaluation order
+  (`tests/golden/evaluation_order.fc`).
 - Views (experimental): `if c then a else b` works as a child, a URL
   property takes a string literal such as `"/todos/{id}"` (checked at
   compile time, holes percent-encoded), and an empty `class` is left
@@ -47,8 +69,18 @@
 
 - `x catch e { … }` on an expression that already failed to check (an
   unknown module or function) no longer also reports every use of `e` as
-  undefined; only the real mistake is reported (ADR 0093).
+  undefined; only the real mistake is reported (ADR 0094).
+- Views: the enhancement script (`fastc-ui-enhance-3`) no longer drops
+  clicks silently. At most 32 server events wait for a slow server; it
+  used to accept more clicks and discard them. Now, while 32 wait, the
+  state form's event buttons are disabled, and they are enabled again as
+  the queue drains; buttons the server disabled stay disabled
+  (`crates/cli/tests/ui_enhancer.rs`, run under node).
 - Generated C compiles again under Clang with `FASTC_STRICT=1` (`-Wall -Wextra -Werror`), as the golden suite's debug runs and `scripts/gate.sh` use it. Tests of whether an optional is empty, since the one-pointer optionals of ADR 0080 L4, and array membership loops wrapped a comparison in two pairs of parentheses, which Clang's `-Wparentheses-equality` rejects; GCC accepts it. 312 of the gate's Clang golden runs failed.
+- A `with`, or a spread, that replaced every field of a record of
+  scalars left its base unread in the generated C, which `gcc -Werror`
+  (`FASTC_STRICT=1`) rejected. The base is still evaluated, for its
+  effects, and is now marked used (`tests/golden/evaluation_order.fc`).
 - A binding the program never reads, `_x = f()`, made the generated C
   fail under `FASTC_STRICT=1` (`-Werror` refused the unused variable),
   which the golden tests use. Ordinary builds only compiled it with a
@@ -113,6 +145,7 @@
 
 ### Changed
 
+- Decoded arrays are allocated once, at their final size (ADR 0080 L3): the direct JSON decoder keeps an array's elements on a per-thread scratch stack and moves them into an exact-size array at `]`; an array past 64 KiB spills into an ordinary doubling array. `bench/json`: decode makes 239,534 allocations instead of 272,867 and allocates 13.54 to 12.62 MB, peak live bytes 25.51 to 24.71 MB, peak RSS of the decode stage 30.6 to 29.4 MiB (Rust 28.2), decode instructions 34.09M to 33.08M. Wall time and HTTP unchanged within noise. New `tests/golden/decoded_arrays.fc` and runtime `test_scratch_stack`.
 - Arrays have a 40-byte header (ADR 0080 L2): `FcArr` is `{ h, et_tagged, len, cap, data }`, and `room` and `owner` move to a 56-byte `FcArrX` that only slices and arrays whose inline elements outgrew their room use; two low bits of the type pointer record the kind. `bench/json`: decode allocates 14.53 to 13.54 MB, peak live bytes 26.79 to 25.51 MB, peak RSS 31.9 to 30.6 MiB (Rust 28.2), decode instructions 34.75M to 34.07M. Wall time and HTTP `/orders` and `/db` unchanged within noise. New `tests/golden/array_kinds.fc` and runtime `test_array_kinds`.
 - `fastc docs std.NAME` lists an opaque type without its fields, which
   are hidden outside its module (`type Sql sealed opaque literal`).

@@ -225,8 +225,9 @@ and regions.
   and a handler's result needs `Encode`, its body `Decode`.
 - `without(…)` follows a record's fields or a sum type's variants,
   beside `sealed` and `opaque`, and takes `Encode`, `Decode`, `Data`,
-  `Eq` and `Hash`. `Ordered` and `Show` aren't given up: records have no
-  order, and printing an opaque type already shows `T(…)`.
+  `Eq` and `Hash`. `Ordered` isn't given up, since records have no
+  order. (`Show` wasn't either, at first. ADR 0063 added `Log` and
+  `Show`.)
 - What a type gives up here is its `without(…)`, and outside its module
   `Data` when opaque and `Decode` when sealed without a check; a type
   holding it through fields, variants, arrays, optionals, maps, tuples
@@ -326,6 +327,58 @@ and regions.
   the lock, the capabilities file) keep their existing versions.
 - A root route is written as `/`; the run-time writer wrote it as an
   empty path.
+
+## Exit checks (ADR 0070, 2026-12-15)
+
+This ADR had none, so no slice could be promoted. They are written from
+each slice's decision, with their state at `3313d0d` and the fixtures
+added by ADR 0070. Every slice also has a formatter test in
+`crates/syntax/tests/fmt_constructs.rs`.
+
+- **Slice 1, `sealed_and_opaque`:**
+  - every row of section 1's table refused outside the module with its
+    own message, each refusal pinned to its line
+    (`tests/golden/err_sealed.fc` with `modlib/money.fc`): positional,
+    named and spread construction of a sealed type; `with` on a sealed
+    type and on an opaque one; changing a field; reading, matching and
+    spreading an opaque one; decoding and encoding;
+  - the allowed side runs, and `json(check:)` refuses a decoded value
+    with its reason (`sealed.fc`);
+  - an opaque value prints as `T(…)`.
+- **Slice 2, `without_constraints`:**
+  - `without(…)` takes `Encode`, `Decode`, `Data`, `Eq`, `Hash`, and
+    ADR 0063's `Log` and `Show`. Anything else, `Ordered` included, is
+    refused;
+  - what a type gives up spreads through records, arrays, maps and
+    generic copies (`Page[Secret[str]]`), and `==`, `!=` and map keys
+    are refused (`err_without.fc`, `without.fc`);
+  - `Log` and `Show`: ADR 0063's exit checks.
+- **Slice 3, `literal_types`:**
+  - a string literal without holes is accepted where a literal type is
+    expected: an argument, a result, both branches of an `if`
+    (`literal.fc`);
+  - its boundaries: the empty literal, and doubled braces, which are
+    text (`literal.fc`'s `Tag`);
+  - refused: a declaration that isn't sealed with a `str` field first, a
+    literal with holes, a `str` value, and a `str` through a function
+    value of a literal parameter type (`err_literal.fc`).
+- **Slice 4, `std_builtin_declarations`:**
+  - `builtin` outside std refused (`err_builtin.fc` with
+    `modlib/claims.fc`);
+  - the registry and std agree both ways (the unit test
+    `the_registry_and_std_agree` in `crates/check/src/builtins.rs`);
+  - `builtin` stays an ordinary name elsewhere (a parser unit test in
+    `crates/syntax/src/parser.rs`);
+  - `http.get` through the module name is checked as a route
+    (`std_qualified.fc`).
+- **Slice 5, `static_api_model`:**
+  - the OpenAPI document written when checking, with no run
+    (`openapi.fc`, and `docs_openapi_describes_the_served_table_without_running_it`
+    in `crates/cli/tests/std_http.rs`);
+  - a table it can't follow, and a title or version that isn't written
+    out, refused (`err_openapi.fc`);
+  - its boundaries: a table with no routes, and a route at the root,
+    written as `/` (`openapi_bounds.fc`).
 
 ## Order of implementation
 

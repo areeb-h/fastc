@@ -182,7 +182,8 @@ fn the_todo_server_example_creates_lists_updates_and_deletes() {
         return;
     };
     assert_eq!(created, r#"{"id": 1} 201"#);
-    assert_eq!(curl(&["-d", "write docs", "-w", " %{http_code}", &todos]).unwrap(), r#"{"id": 2} 201"#);
+    let second = curl(&["-D", "-", "-d", "write docs", "-w", " %{http_code}", &todos]).unwrap();
+    assert!(second.ends_with(r#"{"id": 2} 201"#) && second.to_ascii_lowercase().contains("location: /todos/2\r\n"), "{second}");
     let duplicate = curl(&["-d", "write docs", "-w", " %{http_code}", &todos]).unwrap();
     assert!(duplicate.ends_with(" 409") && duplicate.contains("UNIQUE"), "{duplicate}");
     assert_eq!(curl(&["-X", "PUT", "-w", "%{http_code}", &format!("{todos}/1/done")]).unwrap(), "204");
