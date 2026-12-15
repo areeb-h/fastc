@@ -318,7 +318,7 @@ fn main() {
 /// `cors(routes, origins)` reads its arguments as `routes.cors(origins)`.
 #[test]
 fn inline_tables_under_table_methods_take_the_declared_type() {
-    let app = r#"import std.http.{get, post, serve, same_origin, cors, problem, Route}
+    let app = r#"import std.http.{get, post, serve, same_origin, cors, through, problem, Route, Bearer, AuthError}
 
 type Db(name: str)
 
@@ -338,8 +338,18 @@ fn open() -> [Route[Db, Missing]] = cors([get("/open", list)], ["https://app.exa
 
 fn db() -> Db fails Missing = Db(name: "app")
 
+type User(name: str)
+
+fn mine(_u: User) -> [Note] = []
+
+fn signed_in(_db: Db, token: Bearer) -> User fails AuthError = User(name: token.token.reveal())
+
+fn guarded() -> [Route[Db, Missing]] = [get("/mine", mine)].through(signed_in).same_origin()
+
+fn called() -> [Route[Db, Missing]] = through([get("/called", mine)], signed_in)
+
 fn main() {
-    serve([notes(), shared(), open()].flatten(), db, e => problem(500, "no {e.id}")) catch _ => print("net")
+    serve([notes(), shared(), open(), guarded(), called()].flatten(), db, e => problem(500, "no {e.id}")) catch _ => print("net")
 }
 "#;
     let dir = std::env::temp_dir().join(format!("fastc-inline-table-methods-{}", std::process::id()));
@@ -351,7 +361,7 @@ fn main() {
     let out = Command::new(env!("CARGO_BIN_EXE_fastc")).env_remove("FASTC_STRICT").args(["docs", "--openapi"]).arg(&src).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let doc = String::from_utf8_lossy(&out.stdout);
-    for needle in [r#""/notes":{"get":{"operationId":"list""#, r#""/v1/shared":{"get""#, r#""/open":{"get""#] {
+    for needle in [r#""/notes":{"get":{"operationId":"list""#, r#""/v1/shared":{"get""#, r#""/open":{"get""#, r#""/mine":{"get""#, r#""/called":{"get""#] {
         assert!(doc.contains(needle), "{needle} in {doc}");
     }
     let _ = std::fs::remove_dir_all(&dir);

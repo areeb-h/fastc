@@ -19,7 +19,7 @@ of five runs.
 | PGO / LTO | None for generated programs or the compiler; generated C at `-O3 -ffunction-sections -fdata-sections`, `--gc-sections`; Cargo release profile sets only `debug = 1` | `main.rs` `cflags`, `Cargo.toml` |
 | Tuning knobs | 16 `FASTC_*` research switches, off the supported surface; `FASTC_OPT_PROFILE=canonical` turns optional optimizations off as a reference | `docs/optimization-inventory.md`, `research/optimization-profile.md` |
 | Verified rewrites | No rule language, peephole pass, SMT or e-graphs; hand-written matchers that plan guarded regions without rewriting HIR, checked by exhaustive small-domain, randomized and independent oracles | `crates/check/src/semantic.rs`, `symbolic.rs`, `crates/emit_c/src/interval.rs`, `crates/cli/tests/oracle/`, ADR 0032 |
-| Bootstrap | SH0–SH10 planned; SH1–SH3c, SH4a and SH4b's first three steps at parity; stage 1–3 rebuilds (SH8–SH9) not started; diverse double compilation not mentioned | ADR 0071, `research/selfhosting-closure.md` |
+| Bootstrap | SH0–SH10 planned; SH1–SH3c, SH4a and SH4b at parity; stage 1–3 rebuilds (SH8–SH9) not started; diverse double compilation not mentioned | ADR 0071, `research/selfhosting-closure.md` |
 | Benchmarks | Kernels against C, Go and Rust (`bench/run.sh`), resource counts (`bench/resources.py`, in the gate), module and partition build timings | `bench/` |
 
 ## 2. Measurements
@@ -115,12 +115,25 @@ measurement on the corpus above and its correctness evidence.
 |---|---|---|---|
 | P0 | Phase profile of check and emit | — | Done (ADR 0095) |
 | P1 | Native build: measure C size per construct; compare `-O2`/`-O3` on all benchmarks; carry M10.18's partition grouping to single-file builds where it wins | P0 | Proposed |
-| P2 | Path-independent generated names (root-relative module paths), then a stage 1 / 2 / 3 rebuild check on the parts already self-hosted | — | Proposed |
+| P2 | Path-independent generated names (root-relative module paths), then a stage 1 / 2 / 3 rebuild check on the parts already self-hosted | — | Proposed; [ADR 0105](../adr/0105-position-independent-code.md) S2 |
+| P2a | Position-independent C: source positions out of function bodies, then reuse below the whole program keyed by the exact C (ADR 0105 S1, S3) | — | Proposed ([ADR 0105](../adr/0105-position-independent-code.md)) |
 | P3 | PGO and LTO experiments: the Rust compiler binary first, then generated programs; record build cost against gain | P1 | Proposed |
 | P4 | Self-hosted checker (SH4) profiled with the same phase names; worklist or shared facts only where its profile shows them | SH4, P0 | Waiting |
 | P5 | Rule format with exhaustive small-domain checks and randomized differential tests, starting with integer and boolean identities; SMT as an optional development tool | measured need | Waiting |
 | P6 | Offline tuning (coordinate search, successive halving) of thresholds that exist by then, producing versioned policies | P1, P3 | Waiting |
 | P7 | Bounded local equality saturation | P5, measured need | Waiting |
+
+### Positions in the generated C (2026-12-15)
+
+Measured for [ADR 0105](../adr/0105-position-independent-code.md):
+one comment line at the top of `syntax/parser.fc` makes `fastc run
+compiler/parse_dump.fc` take 8.3 s instead of 150 ms, because 7,536 lines
+of its 31,118-line C carry line numbers; with them replaced, the C is
+identical. In the repository's history (261 `.fc` file edits), 3 edits
+moved code without changing it; but in the 173 edits that changed code,
+63% of the unchanged functions in the edited files moved to other lines,
+so reuse finer than the whole program would recompile 4,430 functions
+where 862 changed.
 
 ## 6. Rejected or deferred, with reasons
 

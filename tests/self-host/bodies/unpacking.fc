@@ -1,0 +1,121 @@
+# Unpacking (unpack.rs) and tuple assignment (tuple_assign.rs, ADR
+# 0102): new names, `mut`, nesting, `_`, existing variables and places,
+# loops over tuples and a map's pairs, and every refusal.
+type Point(x: int, y: int)
+
+type Shape = Circle(r: float) | Dot
+
+fn declares(pair: (int, str), deep: (int, (bool, float))) -> int {
+    (a, s) = pair
+    (n, (flag, f)) = deep
+    (_, label) = pair
+    mut (c, d) = (1, 2)
+    c += d
+    print("{s}{label}{flag}{f}")
+    a + n + c
+}
+
+fn swaps(xs: [int], start: {str: int}) -> int {
+    mut a = 0
+    mut b = 1
+    (a, b) = (b, a + b)
+    (a, b) = (b, a)
+    mut ys = xs
+    mut i = 0
+    (ys[i], ys[1]) = (ys[1], ys[i])
+    (i, ys[i]) = (1, 5)
+    mut p = Point(1, 2)
+    (p.x, p.y) = (p.y, p.x)
+    mut m = start
+    (m["a"], fresh) = (1, 2)
+    (_, a) = (print("side"), 3)
+    pair = (7, 8)
+    (a, b) = pair
+    (a, (b, extra)) = (1, (2, 3))
+    a + b + ys[0] + p.x + fresh + extra
+}
+
+fn loops(pairs: [(int, str)], nested: [(int, (bool, str))], m: {str: int}) -> int {
+    mut total = 0
+    for (n, s) in pairs {
+        total += n
+        print(s)
+    }
+    for (_, (flag, word)) in nested {
+        print("{flag}{word}")
+    }
+    for (k, v) in m {
+        print(k)
+        total += v
+    }
+    for (n, _) in pairs {
+        total += n
+    }
+    total
+}
+
+fn refusals(pair: (int, str), triple: (int, int, int), n: int, p: Point, s: Shape, pairs: [(int, str)], m2: {str: int}) {
+    (a, a) = pair
+    x = 1
+    (x, y) = pair
+    mut (x, z) = pair
+    (u, w) = print("nothing")
+    (q, r, t) = pair
+    (e, f) = n
+    (g, h) = nosuch
+    (b1, b2) = (1, 2, 3)
+    (p.x, p.y) = (1, "two")
+    (n, k) = (1, 2)
+    (p.x, nope) = (1, 2)
+    (c1, c2) = triple
+    mut ok = 0
+    (ok, ok) = (1, 2)
+    (ok, oops) = (1, 2, 3)
+    (ok, more) = 5
+    for (i, j) in 0..3 {
+        print("{i}{j}")
+    }
+    for Circle(r:) in [s] {
+        print("{r}")
+    }
+    for (o1, o2, o3) in pairs {
+        print("{o1}")
+    }
+    for (x, label) in pairs {
+        print(label)
+    }
+    for (k1, k2, k3) in m2 {
+        print(k1)
+    }
+    print("{y}{z}{u}{w}{q}{r}{t}{e}{f}{g}{h}{b1}{b2}{k}{c1}{c2}{oops}{more}")
+}
+
+fn unused(pair: (int, str), pairs: [(int, str)]) {
+    (a, b) = pair
+    for (n, s) in pairs {
+        print("{n}")
+    }
+    print("{a}")
+}
+
+fn mismatches(start: Point) {
+    mut p = start
+    (p.x, p.y) = (1, "two")
+    mut n = 0
+    (n, p.y) = ("three", 4)
+    start.x = nosuch2
+    print("{p.x}{n}")
+}
+
+type Handler(run: fn(int) -> int)
+
+fn unpacked_call(h: Handler) -> int {
+    (r, n) = (h.run, 1)
+    r(n)
+}
+
+fn assigned_call(h: Handler, start: Point) -> int {
+    mut p = start
+    (p.x, r2) = (1, h.run)
+    r2(p.x)
+}

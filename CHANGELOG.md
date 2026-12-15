@@ -16,6 +16,35 @@
   `sleep(d)` waits. Time zones other than UTC aren't included yet. Recipe
   `timing`; VS Code snippet `elapsed`.
 
+### Added (ADR 0097)
+
+- Self-hosting SH4b, fourth step: `compiler/check/bodies.fc` checks
+  `match` and every pattern form (names, integers, ranges, bytes, bools,
+  strings, `none`, variants and records by name, shorthand and position,
+  nested, `|`, tuples), guards, arm types, valued and statement
+  matches, and reports unreachable arms and the values a `match`
+  misses, each refusal and help as the Rust checker gives it. The SH4
+  skip rule walks a `match` instead of skipping it, on both sides.
+- Self-hosting SH4b, fifth step: unpacking (`(a, b) = value`, `mut (a,
+  b) = …`, `for (k, v) in …` over arrays and maps) and ADR 0102's
+  tuple assignment to existing variables and places, with every
+  refusal, as the Rust checker gives them.
+- Self-hosting SH4b, sixth step: map literals, slices of strings and
+  arrays, and the refusal of a range used as a value. That ports
+  SH4b's constructs; a `panic` message with holes (and so an `assert`
+  report) still skips, as its holes take the `Log` checks of SH4f's
+  logs.
+
+### Documentation
+
+- ADR 0105 (proposed): position-independent generated C. One comment
+  line moves every later line number in the C and forces a full GCC
+  rebuild (8.3 s against 150 ms for `compiler/parse_dump.fc`); the ADR
+  moves positions out of function bodies, then names modules by
+  project-relative paths, then reuses compiled code below the whole
+  program keyed by the exact C. It places the rest of the outside
+  meta-optimizer proposals in ADR 0095's plan.
+
 ### Changed
 
 - Stores into an array in a range loop, `ys[i] = v` and `ys[i] += v`, lose
@@ -68,6 +97,14 @@
   route's errors aren't known". A method call of a function returning
   its first parameter's type gives its receiver the type the call is
   expected to have.
+
+- A table written inline behind a guard named in `through`
+  (`[get("/a", list)].through(signed_in)`, `through([…], signed_in)`)
+  takes `[Route[T, E]]`, with `T` what the guard makes and `E` the
+  errors of the table `through` is expected to make, so a handler that
+  can't fail is taken instead of refused with "its route's errors
+  aren't known". A handler failing otherwise is refused, its help naming
+  the table that's written (`Route[Db, Missing | Gone]`).
 
 - `fastc docs --openapi` and `openapi(…)` follow route tables through
   `same_origin()` and `cors(…)`, which keep the routes as they are, and

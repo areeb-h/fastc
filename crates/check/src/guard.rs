@@ -27,7 +27,10 @@ impl Checker<'_> {
         let err = (HExprKind::Int(0), Ty::Error);
         let routes = match (recv, table) {
             (Some(r), _) => r.clone(),
-            (None, Some(t)) => self.expr(cx, t, None),
+            (None, Some(t)) => {
+                let hint = self.through_table(cx, guard, given.expected.as_ref());
+                self.through_expr(cx, t, hint, given.expected.as_ref())
+            }
             (None, None) => return None,
         };
         let (inner, outer_errs) = match &routes.ty {
@@ -79,6 +82,56 @@ impl Checker<'_> {
         let text = |t: String| HExpr { kind: HExprKind::Str(t), ty: Ty::Str };
         let args = vec![routes, adapter, text(specs), text(scheme), text(security)];
         Some((HExprKind::Call(target, args), Ty::Array(Box::new(route))))
+    }
+
+    /// The type a table passed to `through(guard)` takes when the call is
+    /// expected to make `[Route[S, E]]` and `guard` is a function named
+    /// there: `[Route[T, E]]`, with `T` what the guard makes. The guard's
+    /// own errors other than `AuthError` must be among `E` anyway, so its
+    /// routes may fail with any of `E`; a handler that can't fail then has
+    /// its errors known, and one failing otherwise is refused.
+    pub(crate) fn through_table(&self, cx: &FnCx, guard: &Expr, expected: Option<&Ty>) -> Option<Ty> {
+        let errs = match expected? {
+            Ty::Array(elem) if self.is_known_type(elem, KnownType::Route) => match &**elem {
+                Ty::Record(r) if r.args.len() == 2 => r.args[1].clone(),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let (h, _) = self.guard_fn(cx, guard)?;
+        let made = self.sigs[h].ret.clone();
+        if made.has_error() || errs.has_error() {
+            return None;
+        }
+        self.known_ty_with(KnownType::Route, vec![made, errs]).map(|r| Ty::Array(Box::new(r)))
+    }
+
+    /// `table` checked as `through`'s with the type `hint`, for a call
+    /// expected to make `outer`: a route there refused for its errors names
+    /// the table that's written, `outer`, in its help.
+    pub(crate) fn through_expr(&mut self, cx: &mut FnCx, table: &Expr, hint: Option<Ty>, outer: Option<&Ty>) -> HExpr {
+        let given = match (&hint, outer) {
+            (Some(Ty::Array(inner)), Some(Ty::Array(o))) => match &**o {
+                Ty::Record(r) if r.args.len() == 2 => Some(((**inner).clone(), r.args[0].clone())),
+                _ => None,
+            },
+            _ => None,
+        };
+        let pushed = given.map(|g| self.through_tables.push(g)).is_some();
+        let checked = self.expr(cx, table, hint.as_ref());
+        if pushed {
+            self.through_tables.pop();
+        }
+        checked
+    }
+
+    /// Whether every function `.name()` could call on a table of the
+    /// expected type is std.http's `through`.
+    pub(crate) fn names_through(&self, name: &str, expected: Option<&Ty>) -> bool {
+        let Some(t) = expected else { return false };
+        let mut found: Vec<usize> = self.fn_index.get(name).map(|&i| self.members(i)).unwrap_or_default();
+        found.extend(self.owning_modules(t).iter().filter_map(|m| m.get(name).copied()).flat_map(|i| self.members(i)));
+        !found.is_empty() && found.iter().all(|&i| self.is_known(i, Known::Through))
     }
 
     /// `through` called with a function value, which isn't checked as a
