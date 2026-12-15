@@ -8,7 +8,8 @@
   backend stays the only backend. NB0 slice 2 (read-only `[int]`
   parameters and a bounds proof, section 7) and slice 3 (owned `[int]`
   values with verified releases, section 10) and slice 4 (floats and
-  arrays of floats and bools, section 11) implemented the same way.
+  arrays of floats and bools, section 11) and slice 5 (strings, section
+  12) implemented the same way.
   NB-A implemented as `--fast` in
   [ADR 0103](0103-fast-builds.md) (experimental, `-O0`). NB-B
   implemented in [ADR 0104](0104-parallel-release-builds.md) as GCC's
@@ -474,6 +475,43 @@ or several values, build records or format text, so the refusals left
 are led by arrays of records (15), functions that can fail (9),
 `map`/`filter`/`reduce` (9) and strings in results, parameters and
 `print` (about 20 together).
+
+### 12. NB0 slice 5: strings
+
+Section 11 found strings were the next refusal of most functions, and
+of most records, whose fields are usually strings. The fifth slice adds
+`str`:
+
+- **Values**: literals (a static, never-freed string in the function,
+  written byte for byte as the C backend writes its literals),
+  parameters (borrowed), results, locals, `==`, `!=` and the ordering
+  comparisons (by bytes, through `fc_str_eq` and `fc_str_cmp`),
+  interpolation with format specs (built in an `FcBuf` with the C
+  backend's call for each hole's type and spec), and `print`.
+- **Methods** with fixed signatures and no optional or failing result,
+  each the runtime function the C backend calls: `count`, `byte_count`,
+  `contains`, `starts_with`, `ends_with`, `lower`, `upper`, the three
+  trims, `repeat`, `replace`, slices, `split`, `lines`, `words`, `chars`
+  and `[str].join`. The verifier checks each call's argument and result
+  types against that table. Those that can panic (a slice out of range)
+  are counted as kept checks.
+- **Ownership** is the arrays': a string is a reference, owned or
+  borrowed, and the verifier's pass covers both. A string read from a
+  `[str]` is a new reference (the C backend borrows it for the
+  statement instead); a string pushed or stored into a `[str]` is moved
+  in, so using it afterwards is refused, and a store releases the string
+  it replaces. A loop over a `[str]` releases its element at the end of
+  each turn, at `continue` and when it leaves.
+
+Results (GCC 13.3.0 and Clang 18.1.3): 28 programs (two new: `strings`
+and `panic_slice`), all lowered functions behaving as the C backend
+alone, in release and debug builds; in `strings.fc` all 7 functions. The
+test refuses a string used after it was pushed, a borrowed parameter
+pushed without a share, and a method given an int for a string. Reach:
+**31 of the 134**, up from 24. The refusals left are led by arrays of
+records (25 with record parameters), `map`/`filter`/`reduce` (10),
+functions that can fail (9), maps (7) and `catch` (6), so records and
+failure are the next slices that would reach real code.
 
 ## Consequences
 

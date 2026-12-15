@@ -661,3 +661,50 @@ fn the_verifier_refuses_mixed_element_types() {
     g.blocks[0].insts.insert(1, fastc_nir::Inst { dst: None, op: Op::Print(1, n), line: 0 });
     refuse(g, "an int through the float printer");
 }
+
+/// Strings follow the arrays' ownership: a string pushed into an array is
+/// moved, so using it afterwards, or pushing a borrowed parameter without
+/// a share, is refused; a method's argument types are checked.
+#[test]
+fn the_verifier_refuses_string_errors() {
+    let (_, source) = programs().into_iter().find(|(n, _)| n == "strings").unwrap();
+    let prog = front(&source, "strings.fc");
+    let lowered = |name: &str| {
+        let index = prog.fns.iter().position(|f| f.name == name).unwrap();
+        let f = lower(&prog, index).unwrap();
+        verify(&f, &prog).unwrap();
+        f
+    };
+    let refuse = |g: NFn, what: &str, says: &str| {
+        let e = verify(&g, &prog).expect_err(what);
+        assert!(e.0.contains(says), "{what}: {}", e.0);
+    };
+
+    // The pushed string read after the push.
+    let f = lowered("shout");
+    let (b, i) = find(&f, |op| matches!(op, Op::ArrPush(..)))[0];
+    let Op::ArrPush(_, v) = f.blocks[b].insts[i].op else { unreachable!() };
+    let mut g = f.clone();
+    let n = fresh(&mut g, fastc_nir::NTy::I64);
+    g.blocks[b].insts.insert(i + 1, inst(n, Op::Text(fastc_nir::TextOp::Count, vec![v])));
+    refuse(g, "a string used after it was pushed", "holds no array");
+
+    // A borrowed parameter pushed without a share.
+    let f = lowered("count");
+    let w = f.params[1];
+    let mut g = f.clone();
+    let t = fresh(&mut g, fastc_nir::NTy::ArrStr);
+    g.blocks[0].insts.splice(0..0, [inst(t, Op::ArrNew), fastc_nir::Inst { dst: None, op: Op::ArrPush(t, w), line: 0 }]);
+    refuse(g, "a parameter pushed", "borrowed parameter");
+
+    // A method given an int where it takes a string.
+    let f = lowered("methods");
+    let mut g = f.clone();
+    let (b, i) = find(&g, |op| matches!(op, Op::Text(fastc_nir::TextOp::Contains, _)))[0];
+    let n = fresh(&mut g, fastc_nir::NTy::I64);
+    if let Op::Text(_, args) = &mut g.blocks[b].insts[i].op {
+        args[1] = n;
+    }
+    g.blocks[b].insts.insert(i, inst(n, Op::Const(1)));
+    refuse(g, "an int for a string argument", "takes");
+}

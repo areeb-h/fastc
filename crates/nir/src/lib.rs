@@ -34,17 +34,23 @@
 //! release, no use after release) and the same proof for stores. Slice 4
 //! adds `float` (`+ - * /`, unary `-`, comparisons, `to_float`,
 //! `to_int`, `abs`, `sqrt`, `print`) and arrays of `float` and `bool`
-//! beside `[int]`. Anything else is refused with a reason, and that
-//! function stays on the C backend.
+//! beside `[int]`. Slice 5 adds `str`: literals, parameters, results,
+//! locals, comparisons, interpolation (with format specs), `print`, a set
+//! of string methods ([`text_sig`]) and `[str]` arrays, with strings owned
+//! and released like arrays. Anything else is refused with a reason, and
+//! that function stays on the C backend.
 //!
 //! # Ownership
 //!
-//! An `[int]` parameter is borrowed: the caller keeps it alive, and the
-//! function never changes, releases or assigns it. Every other `[int]`
-//! register owns one reference while it is *live*: from the instruction
-//! that defines it ([`Op::ArrNew`], [`Op::ArrShare`], [`Op::Move`] or a
-//! call returning an array) to the one that ends it ([`Op::Release`],
-//! [`Op::Move`] from it, or returning it). Changing an owned array
+//! Arrays and strings are *references* ([`NTy::is_ref`]). A reference
+//! parameter is borrowed: the caller keeps it alive, and the function
+//! never changes, releases or assigns it. Every other reference register
+//! owns one reference while it is *live*: from the instruction that
+//! defines it ([`Op::ArrNew`], [`Op::ArrShare`], [`Op::Move`], a literal,
+//! an interpolation, a string method, an element read from a `[str]`, or
+//! a call returning a reference) to the one that ends it
+//! ([`Op::Release`], [`Op::Move`] from it, pushing or storing it into a
+//! `[str]`, or returning it). Changing an owned array
 //! ([`Op::ArrPush`], [`Op::ArrSet`]) copies it first if it is shared, as
 //! the C backend does.
 
@@ -80,6 +86,10 @@ pub enum NTy {
     ArrF64,
     /// A `[bool]`, the same way.
     ArrBool,
+    /// A `str`: borrowed as a parameter, owned otherwise, like an array.
+    Str,
+    /// A `[str]`; an element read from it is a new owned reference.
+    ArrStr,
 }
 
 impl NTy {
@@ -89,6 +99,7 @@ impl NTy {
             NTy::ArrI64 => Some(NTy::I64),
             NTy::ArrF64 => Some(NTy::F64),
             NTy::ArrBool => Some(NTy::Bool),
+            NTy::ArrStr => Some(NTy::Str),
             _ => None,
         }
     }
@@ -97,15 +108,59 @@ impl NTy {
         self.elem().is_some()
     }
 
+    /// A counted reference: an array or a string.
+    pub fn is_ref(self) -> bool {
+        self.is_arr() || self == NTy::Str
+    }
+
     /// The array of a scalar type.
     pub fn array_of(self) -> Option<NTy> {
         match self {
             NTy::I64 => Some(NTy::ArrI64),
             NTy::F64 => Some(NTy::ArrF64),
             NTy::Bool => Some(NTy::ArrBool),
+            NTy::Str => Some(NTy::ArrStr),
             _ => None,
         }
     }
+}
+
+/// A format spec in an interpolation hole: `{x:>8.2}`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Spec {
+    pub align: Option<char>,
+    pub width: Option<u32>,
+    pub prec: Option<u32>,
+}
+
+/// One piece of an interpolation.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Piece {
+    Lit(String),
+    /// An int, float, bool or str register, with its spec.
+    Val(Reg, Option<Spec>),
+}
+
+pub use fastc_check::hir::TextOp;
+
+/// The string methods NIR calls, with their argument and result types:
+/// each is the runtime function the C backend calls (`TextOp::c`), with
+/// the source location when it can panic.
+pub fn text_sig(op: TextOp) -> Option<(&'static [NTy], NTy)> {
+    use NTy::*;
+    Some(match op {
+        TextOp::Count | TextOp::ByteCount => (&[Str], I64),
+        TextOp::Contains | TextOp::StartsWith | TextOp::EndsWith => (&[Str, Str], Bool),
+        TextOp::Lower | TextOp::Upper | TextOp::Trim | TextOp::TrimStart | TextOp::TrimEnd => (&[Str], Str),
+        TextOp::Repeat => (&[Str, I64], Str),
+        TextOp::Replace => (&[Str, Str, Str], Str),
+        TextOp::Slice => (&[Str, I64, I64], Str),
+        TextOp::SliceFrom => (&[Str, I64], Str),
+        TextOp::Split => (&[Str, Str], ArrStr),
+        TextOp::Lines | TextOp::Words | TextOp::Chars => (&[Str], ArrStr),
+        TextOp::Join => (&[ArrStr, Str], Str),
+        _ => return None,
+    })
 }
 
 /// Float arithmetic: never panics; infinities and NaN are values.
@@ -202,6 +257,13 @@ pub enum Op {
     FloatToInt(Reg),
     FAbs(Reg),
     FSqrt(Reg),
+    /// A string literal: an owned reference to a string that is never
+    /// freed (releasing it does nothing).
+    Str(String),
+    /// An interpolation: a new owned string.
+    Interp(Vec<Piece>),
+    /// A string method ([`text_sig`]); a string or array result is owned.
+    Text(TextOp, Vec<Reg>),
     Copy(Reg),
     Bin(BinOp, Reg, Reg, Check),
     /// `-x`; checked for `i64::MIN`.
@@ -213,7 +275,8 @@ pub enum Op {
     Call(usize, Vec<Reg>),
     /// `print(n)` to stdout (1) or stderr (2).
     PrintInt(u8, Reg),
-    /// `print(x)` of one float or bool, formatted as the C backend does.
+    /// `print(x)` of one float, bool or str, formatted as the C backend
+    /// does.
     Print(u8, Reg),
     /// An array's count.
     ArrLen(Reg),
@@ -222,13 +285,15 @@ pub enum Op {
     ArrGet(Reg, Reg, bool, Check),
     /// A new, empty, owned array of the result register's type.
     ArrNew,
-    /// Appends an element to an owned array (copying it first if shared).
+    /// Appends an element to an owned array (copying it first if shared);
+    /// a string element is moved in.
     ArrPush(Reg, Reg),
     /// `arr[i] = v` on an owned array, `arr[-i]` with the flag; checked
-    /// like [`Op::ArrGet`], then the array is copied first if shared.
+    /// like [`Op::ArrGet`], then the array is copied first if shared. A
+    /// string is moved in, and the one it replaces released.
     ArrSet(Reg, Reg, Reg, bool, Check),
-    /// A new owned reference to an array (borrowed or owned): the C
-    /// backend's retain.
+    /// A new owned reference to an array or string (borrowed or owned):
+    /// the C backend's retain.
     ArrShare(Reg),
     /// Moves an owned reference: the source stops being live.
     Move(Reg),
@@ -295,14 +360,15 @@ impl NFn {
     }
 
     /// Operations that can panic, and how many of them are proven. A
-    /// float's ordering comparison (NaN panics) and `to_int` are always
-    /// checked.
+    /// float's ordering comparison (NaN panics), `to_int` and a string
+    /// method that can panic (a slice, say) are always checked.
     pub fn check_counts(&self) -> (usize, usize) {
         let mut checked = 0;
         let mut proven = 0;
         for i in self.blocks.iter().flat_map(|b| &b.insts) {
             let c = match &i.op {
                 Op::FloatToInt(_) => &Check::Checked,
+                Op::Text(t, _) if t.c().1 => &Check::Checked,
                 Op::Cmp(op, a, _) if self.ty(*a) == NTy::F64 && !matches!(op, CmpOp::Eq | CmpOp::Ne) => &Check::Checked,
                 Op::Bin(op, _, _, c) if op.can_panic() => c,
                 Op::Neg(_, c) | Op::ArrGet(_, _, _, c) | Op::ArrSet(_, _, _, _, c) => c,
@@ -339,6 +405,8 @@ impl fmt::Display for NFn {
             NTy::ArrI64 => "[i64]",
             NTy::ArrF64 => "[f64]",
             NTy::ArrBool => "[bool]",
+            NTy::Str => "str",
+            NTy::ArrStr => "[str]",
         };
         let params: Vec<String> = self.params.iter().map(|&p| format!("{p}: {}", ty(self.ty(p)))).collect();
         let ret = self.ret.map_or("unit", ty);

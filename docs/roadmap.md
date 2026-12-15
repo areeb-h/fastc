@@ -327,7 +327,9 @@ the verifier checks; 22 of the 134, and every program frees each array once
 in a debug build with its NIR functions. The fourth (section 11) adds `float`
 and arrays of floats and bools, matching the C backend's rounding and its NaN
 checks; only 24 of the 134, because those functions' next refusals are strings
-and records.
+and records. The fifth (section 12) adds `str`: literals, interpolation with
+format specs, comparisons, the plain string methods and `[str]`, owned and
+released like arrays; 31 of the 134.
 NB-B ([ADR 0104](adr/0104-parallel-release-builds.md)) measured splitting a
 program's C into parallel units (3.2 s at four units, but its programs ran
 5–8% slower) against GCC's own parallel link-time optimization (2.65 s, no

@@ -24,7 +24,8 @@ fn c_ty(t: NTy) -> &'static str {
         NTy::I64 => "int64_t",
         NTy::Bool => "bool",
         NTy::F64 => "double",
-        NTy::ArrI64 | NTy::ArrF64 | NTy::ArrBool => "FcArr *",
+        NTy::ArrI64 | NTy::ArrF64 | NTy::ArrBool | NTy::ArrStr => "FcArr *",
+        NTy::Str => "FcStr *",
     }
 }
 
@@ -34,7 +35,44 @@ fn desc(t: NTy) -> &'static str {
         NTy::I64 => "&fc_t_int",
         NTy::F64 => "&fc_t_float",
         NTy::Bool => "&fc_t_bool",
-        _ => unreachable!("a scalar"),
+        NTy::Str => "&fc_t_str",
+        _ => unreachable!("an element type"),
+    }
+}
+
+/// A C string literal as the C backend writes one (`fastc_emit_c`'s
+/// `c_str`): printable ASCII as is, every other byte in octal.
+fn c_str(s: &str) -> String {
+    let mut out = String::from("\"");
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b" ,.:;!#$%&'()*+-/<=>@[]^_`{|}~".contains(&b) {
+            out.push(b as char);
+        } else {
+            let _ = write!(out, "\\{:03o}", b);
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// The C that appends register `r` (of type `t`) to buffer `buf`, with
+/// the C backend's choice of call for each type and spec.
+fn fmt_into(buf: &str, r: Reg, t: NTy, spec: Option<&Spec>) -> String {
+    match (t, spec) {
+        (NTy::Str, None) => format!("{{ FcStr *fs = {r}; fc_buf_add(&{buf}, fs->ptr, fs->len); }}"),
+        (NTy::I64, None) => format!("fc_buf_int(&{buf}, {r});"),
+        _ => {
+            let spec = match spec {
+                None => "NULL".to_owned(),
+                Some(s) => format!(
+                    "&(FcSpec){{ {}, {}, {} }}",
+                    s.align.map(|c| format!("'{c}'")).unwrap_or_else(|| "0".into()),
+                    s.width.map_or(-1, i64::from),
+                    s.prec.map_or(-1, i64::from)
+                ),
+            };
+            format!("{{ {} fv = {r}; fc_fmt(&{buf}, {}, &fv, {spec}); }}", c_ty(t), desc(t))
+        }
     }
 }
 
@@ -101,10 +139,45 @@ fn op(f: &NFn, inst: &Inst, prog: &HProgram) -> String {
         Op::FAbs(a) => format!("fabs({a})"),
         Op::FSqrt(a) => format!("sqrt({a})"),
         Op::Print(fd, a) => format!(
-            "{{ FcBuf pb = {{0}}; pb.ptr = pb.small; pb.cap = sizeof pb.small; {} pv = {a}; fc_fmt(&pb, {}, &pv, NULL); fc_out_line(&pb, {fd}); }}",
-            c_ty(f.ty(*a)),
-            desc(f.ty(*a))
+            "{{ FcBuf pb = {{0}}; pb.ptr = pb.small; pb.cap = sizeof pb.small; {} fc_out_line(&pb, {fd}); }}",
+            fmt_into("pb", *a, f.ty(*a), None)
         ),
+        Op::Str(text) => format!(
+            "({{ static FcStrX lit = {{ {{ {{ -1 }}, {}, {} }}, 0, NULL }}; &lit.s; }})",
+            text.len(),
+            c_str(text)
+        ),
+        Op::Interp(pieces) => {
+            let mut s = String::from("({ FcBuf ib = {0}; ");
+            for p in pieces {
+                match p {
+                    Piece::Lit(text) => {
+                        let _ = write!(s, "fc_buf_add(&ib, {}, {}); ", c_str(text), text.len());
+                    }
+                    Piece::Val(r, spec) => {
+                        let _ = write!(s, "{} ", fmt_into("ib", *r, f.ty(*r), spec.as_ref()));
+                    }
+                }
+            }
+            s.push_str("fc_buf_finish(&ib); })");
+            s
+        }
+        Op::Text(t, args) => {
+            let (name, loc) = t.c();
+            let mut args: Vec<String> = args.iter().map(Reg::to_string).collect();
+            if loc {
+                args.push(at.clone());
+            }
+            format!("{name}({})", args.join(", "))
+        }
+        Op::Cmp(o, a, b) if f.ty(*a) == NTy::Str => match o {
+            CmpOp::Eq => format!("fc_str_eq({a}, {b})"),
+            CmpOp::Ne => format!("(!fc_str_eq({a}, {b}))"),
+            _ => {
+                let o = match o { CmpOp::Lt => "<", CmpOp::Le => "<=", CmpOp::Gt => ">", _ => ">=" };
+                format!("(fc_str_cmp({a}, {b}) {o} 0)")
+            }
+        },
         Op::Cmp(o, a, b) if f.ty(*a) == NTy::F64 && !matches!(o, CmpOp::Eq | CmpOp::Ne) => {
             // An ordering comparison panics on NaN, as in the C backend.
             let name = match o { CmpOp::Lt => "flt", CmpOp::Le => "fle", CmpOp::Gt => "fgt", _ => "fge" };
@@ -143,6 +216,11 @@ fn op(f: &NFn, inst: &Inst, prog: &HProgram) -> String {
         }
         Op::PrintInt(fd, a) => format!("fc_out_int_line({a}, {fd})"),
         Op::ArrLen(a) => format!("(int64_t){a}->len"),
+        // A string read from an array is a new reference.
+        Op::ArrGet(a, i, _, Check::Proven(_)) if f.ty(*a) == NTy::ArrStr => format!("fc_str_retain(((FcStr **){a}->data)[{i}])"),
+        Op::ArrGet(a, i, from_end, Check::Checked) if f.ty(*a) == NTy::ArrStr => {
+            format!("fc_str_retain(((FcStr **){a}->data)[fc_idx({a}, {i}, {from_end}, {at})])")
+        }
         Op::ArrGet(a, i, _, Check::Proven(_)) => format!("(({} *){a}->data)[{i}]", et(a)),
         Op::ArrGet(a, i, from_end, Check::Checked) => format!("(({} *){a}->data)[fc_idx({a}, {i}, {from_end}, {at})]", et(a)),
         Op::ArrNew => {
@@ -151,12 +229,22 @@ fn op(f: &NFn, inst: &Inst, prog: &HProgram) -> String {
         }
         Op::ArrPush(a, v) => format!("FC_ARR_PUSH(&{a}, {}, {v})", et(a)),
         // The order of the C backend's store: the check, then the copy.
+        // A string stored replaces one the (now unshared) array owned.
+        Op::ArrSet(a, i, v, from_end, c) if f.ty(*a) == NTy::ArrStr => {
+            let p = match c {
+                Check::Proven(_) => format!("(usize){i}"),
+                Check::Checked => format!("fc_idx({a}, {i}, {from_end}, {at})"),
+            };
+            format!("{{ usize p = {p}; fc_arr_unique(&{a}); FcStr **sd = (FcStr **){a}->data; FcStr *old = sd[p]; sd[p] = {v}; fc_str_release(old); }}")
+        }
         Op::ArrSet(a, i, v, _, Check::Proven(_)) => format!("{{ fc_arr_unique(&{a}); (({} *){a}->data)[{i}] = {v}; }}", et(a)),
         Op::ArrSet(a, i, v, from_end, Check::Checked) => {
             format!("{{ usize p = fc_idx({a}, {i}, {from_end}, {at}); fc_arr_unique(&{a}); (({} *){a}->data)[p] = {v}; }}", et(a))
         }
+        Op::ArrShare(a) if f.ty(*a) == NTy::Str => format!("fc_str_retain({a})"),
         Op::ArrShare(a) => format!("fc_arr_retain({a})"),
         Op::Move(a) => a.to_string(),
+        Op::Release(a) if f.ty(*a) == NTy::Str => format!("fc_str_release({a})"),
         Op::Release(a) => format!("fc_arr_release({a})"),
     }
 }

@@ -21,6 +21,7 @@ fn hir_ty(t: &Ty) -> Option<NTy> {
         Ty::Int => Some(NTy::I64),
         Ty::Bool => Some(NTy::Bool),
         Ty::Float => Some(NTy::F64),
+        Ty::Str => Some(NTy::Str),
         Ty::Array(e) => hir_ty(e).and_then(NTy::array_of),
         _ => None,
     }
@@ -60,6 +61,9 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
             let arr = |r: Reg| -> Result<NTy, VerifyError> {
                 ty(r).elem().ok_or_else(|| VerifyError(format!("{at}: {r} is {:?}, expected an array", ty(r))))
             };
+            let counted = |r: Reg| -> R {
+                if ty(r).is_ref() { Ok(()) } else { bad(format!("{at}: {r} is {:?}, expected an array or a string", ty(r))) }
+            };
             match &i.op {
                 Op::Const(_) => want_dst(Some(NTy::I64))?,
                 Op::Bool(_) => want_dst(Some(NTy::Bool))?,
@@ -80,8 +84,27 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
                     all(&[*a], NTy::F64)?;
                     want_dst(Some(NTy::I64))?;
                 }
+                Op::Str(_) => want_dst(Some(NTy::Str))?,
+                Op::Interp(pieces) => {
+                    for p in pieces {
+                        if let Piece::Val(r, _) = p {
+                            if !matches!(ty(*r), NTy::I64 | NTy::F64 | NTy::Bool | NTy::Str) {
+                                return bad(format!("{at}: interpolating {:?}", ty(*r)));
+                            }
+                        }
+                    }
+                    want_dst(Some(NTy::Str))?;
+                }
+                Op::Text(t, args) => {
+                    let Some((params, result)) = text_sig(*t) else { return bad(format!("{at}: string method {t:?} isn't in NIR")) };
+                    let got: Vec<NTy> = args.iter().map(|&a| ty(a)).collect();
+                    if got != params {
+                        return bad(format!("{at}: {t:?} takes {params:?}, given {got:?}"));
+                    }
+                    want_dst(Some(result))?;
+                }
                 Op::Print(fd, a) => {
-                    if !matches!(ty(*a), NTy::F64 | NTy::Bool) {
+                    if !matches!(ty(*a), NTy::F64 | NTy::Bool | NTy::Str) {
                         return bad(format!("{at}: print of {:?}", ty(*a)));
                     }
                     want_dst(None)?;
@@ -90,7 +113,7 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
                     }
                 }
                 Op::Copy(s) => {
-                    if ty(*s).is_arr() {
+                    if ty(*s).is_ref() {
                         return bad(format!("{at}: an array register is assigned by a plain copy, outside ownership"));
                     }
                     want_dst(Some(ty(*s)))?
@@ -127,6 +150,7 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
                     if ty(*a).is_arr() {
                         return bad(format!("{at}: comparing arrays"));
                     }
+                    // Strings compare with every operator, by bytes.
                     want_dst(Some(NTy::Bool))?;
                 }
                 Op::Call(index, args) => {
@@ -184,22 +208,22 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
                     }
                 }
                 Op::ArrShare(a) => {
-                    arr(*a)?;
+                    counted(*a)?;
                     want_dst(Some(ty(*a)))?;
                 }
                 Op::Move(a) => {
-                    arr(*a)?;
+                    counted(*a)?;
                     want_dst(Some(ty(*a)))?;
                     if i.dst == Some(*a) {
                         return bad(format!("{at}: a move onto itself"));
                     }
                 }
                 Op::Release(a) => {
-                    arr(*a)?;
+                    counted(*a)?;
                     want_dst(None)?;
                 }
             }
-            if i.dst.is_some_and(|d| f.params.contains(&d) && ty(d).is_arr()) {
+            if i.dst.is_some_and(|d| f.params.contains(&d) && ty(d).is_ref()) {
                 return bad(format!("{at}: an array register is assigned: a borrowed parameter"));
             }
         }
@@ -250,7 +274,9 @@ pub fn verify(f: &NFn, prog: &HProgram) -> R {
 /// Registers an operation reads.
 pub fn used(op: &Op) -> Vec<Reg> {
     match op {
-        Op::Const(_) | Op::Bool(_) | Op::Float(_) | Op::ArrNew => vec![],
+        Op::Const(_) | Op::Bool(_) | Op::Float(_) | Op::ArrNew | Op::Str(_) => vec![],
+        Op::Interp(pieces) => pieces.iter().filter_map(|p| match p { Piece::Val(r, _) => Some(*r), Piece::Lit(_) => None }).collect(),
+        Op::Text(_, args) => args.clone(),
         Op::Copy(a) | Op::Neg(a, _) | Op::BitNot(a) | Op::Not(a) | Op::PrintInt(_, a) | Op::Print(_, a) => vec![*a],
         Op::FNeg(a) | Op::FAbs(a) | Op::FSqrt(a) | Op::IntToFloat(a) | Op::FloatToInt(a) => vec![*a],
         Op::FBin(_, a, b) => vec![*a, *b],
@@ -385,7 +411,7 @@ fn ownership(f: &NFn, cfg: &Cfg) -> R {
         for (ii, i) in f.blocks[b].insts.iter().enumerate() {
             let at = format!("b{b}[{ii}]");
             let need = |r: Reg, live: &BTreeSet<Reg>| -> R {
-                if !f.ty(r).is_arr() || borrowed(r) || live.contains(&r) {
+                if !f.ty(r).is_ref() || borrowed(r) || live.contains(&r) {
                     Ok(())
                 } else {
                     bad(format!("{at}: {r} is used when it holds no array (released, moved or never set)"))
@@ -401,7 +427,16 @@ fn ownership(f: &NFn, cfg: &Cfg) -> R {
                 }
             };
             match &i.op {
-                Op::ArrPush(a, _) | Op::ArrSet(a, ..) => owned(*a, &live, "changes")?,
+                // A string pushed or stored is moved into the array.
+                Op::ArrPush(a, v) | Op::ArrSet(a, _, v, ..) => {
+                    owned(*a, &live, "changes")?;
+                    if f.ty(*v).is_ref() {
+                        owned(*v, &live, "moves into an array")?;
+                        live.remove(v);
+                    } else {
+                        need(*v, &live)?;
+                    }
+                }
                 Op::Release(a) => {
                     owned(*a, &live, "releases")?;
                     live.remove(a);
@@ -416,7 +451,7 @@ fn ownership(f: &NFn, cfg: &Cfg) -> R {
                     }
                 }
             }
-            if let Some(d) = i.dst.filter(|&d| f.ty(d).is_arr()) {
+            if let Some(d) = i.dst.filter(|&d| f.ty(d).is_ref()) {
                 if !live.insert(d) {
                     return bad(format!("{at}: {d} is set while it still holds an array, which would leak"));
                 }
@@ -425,7 +460,7 @@ fn ownership(f: &NFn, cfg: &Cfg) -> R {
         match f.blocks[b].term {
             Term::Ret(r) => {
                 let mut left = live.clone();
-                if let Some(r) = r.filter(|&r| f.ty(r).is_arr()) {
+                if let Some(r) = r.filter(|&r| f.ty(r).is_ref()) {
                     if borrowed(r) || !left.remove(&r) {
                         return bad(format!("b{b}: returns {r}, which the function doesn't own"));
                     }
