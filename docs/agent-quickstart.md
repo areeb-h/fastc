@@ -640,6 +640,9 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
 - `db.insert[Book](title: t)` leaving out a nullable column: "`insert[Book]` doesn't give `note`"; write
   `note: none`. Only columns with a `DEFAULT`, generated ones and the rowid key may be left out.
 - `type Book(…) table books` in a project without migrations: refused; a `table` record needs the schema.
+- `import std.sqlite.{Db, SqlError}`: "std.sqlite has no `SqlError`"; `Sql`, `SqlError`, `Value`, `trusted`,
+  `contains` and `retryable` are std.sql's: `import std.sqlite.{Db, open}` and `import std.sql.{SqlError}`.
+  An error the language has no kind for is `Engine(code, message)`, not `Other`.
 - Changing `workers:` after a benchmark run on the same machine as the server: 0, one process per core,
   is the default; measure on the target with the load generator elsewhere before changing it.
 
@@ -674,10 +677,12 @@ two statements, `BEGIN`/`COMMIT` (use `transaction`), an empty block and SQL SQL
 `for` and `match` heads and after `catch`, `sql` is a name. `query(db, sql) -> [[Value]]` reads untyped
 rows; a string literal without `{…}` holes is still an `Sql` (`query(db, "SELECT * FROM t WHERE id = ?",
 [Int(v: id)])`), and text built at run time is refused unless passed through `trusted(text, reason:
-"why")` (ADR 0062). `Value = Null | Int(v) | Float(v) | Text(v) | Blob(v)`; all fail with `SqlError`
-(CantOpen, Busy, Constraint, ReadOnly, NotText, Column(name, message), NoRow, TooManyRows, Range(name,
-value), CursorOpen(message), EngineVersion(found, needed), WrongDatabase(statement, handle),
-SchemaDrift(differences), Other).
+"why")` (ADR 0062). `Sql`, `Value = Null | Int(v) | Float(v) | Text(v) | Blob(v)`, `SqlError`, `trusted`,
+`contains` and `retryable` are std.sql's, shared by every engine: `import std.sql.{Sql, SqlError}`, not from
+std.sqlite (ADR 0083 Revision 4). All fail with `SqlError` (CantOpen, Busy, Constraint, ReadOnly, NotText,
+Column(name, message), NoRow, TooManyRows, Range(name, value), CursorOpen(message), EngineVersion(found,
+needed), WrongDatabase(statement, handle), SchemaDrift(differences), InTransaction, TransactionAborted,
+SerializationFailure, Deadlock, Engine(code, message) with the engine's own code as text).
 Databases (ADR 0083 DB3, experimental): `fastc.toml`'s `[database.NAME]` with `migrations = "migrations/NAME"`
 (files `0001_name.sql`, applied in order) names each database; without one a program has `main`, with no
 schema. The checker runs the migrations in a closed-off SQLite inside the compiler (no files, no ATTACH, no

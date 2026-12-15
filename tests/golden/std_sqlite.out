@@ -5,9 +5,9 @@
 1 [Todo(id: 2, title: "ship it", done: false)]
 [[Int(v: -9), Float(v: 0.25), Text(v: "610062"), Blob(v: [0, 255]), Null]]
 true
-Other(code: 25, message: "values given: 0, `?` placeholders in the statement: 1")
-Other(code: 1, message: "no such column: nope")
-Other(code: 21, message: "run and query take one statement; use exec for several")
+Engine(code: "25", message: "values given: 0, `?` placeholders in the statement: 1")
+Engine(code: "1", message: "no such column: nope")
+Engine(code: "21", message: "run and query take one statement; use exec for several")
 NotText(column: 0)
 []
 CantOpen(message: "unable to open database file")

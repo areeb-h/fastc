@@ -4,7 +4,7 @@
 # and kept only half of a pointer (`Page.next`'s 4-byte tag sits where
 # `Invalid.field`'s pointer does), so `handle` released garbage.
 import std.http.{get, handle, problem, Request, Response, Route}
-import std.sqlite.{SqlError}
+import std.sql.{SqlError}
 
 type Page(items: [int], total: int, next: int?)
 type ApiError = NotFound(id: int) | Invalid(field: str, reason: str)

@@ -32,6 +32,19 @@
   undefined; only the real mistake is reported (ADR 0094).
 - `f() catch e { … }` as a statement, its value unread, no longer
   requires the block to end with a value (ADR 0094).
+- Under `FASTC_STRICT=1`, a program running a `sql` block failed to
+  compile its C: GCC warned that the database-name lookup could index
+  outside the table. The lookup is now bounded.
+
+### Changed (ADR 0083 Revision 4: std.sql)
+
+- `Sql`, `Value`, `SqlError`, `trusted`, `contains` and `retryable` are
+  in the new module std.sql, shared by every database engine:
+  `import std.sql.{Sql, SqlError}` beside `import std.sqlite.{Db, open}`.
+  Importing them from std.sqlite is refused with help naming std.sql.
+- `SqlError`'s `Other(code: int, message)` is now `Engine(code: str,
+  message)`, the engine's own code as text; it gains
+  `SerializationFailure` and `Deadlock`, which `retryable` accepts.
 
 ### Changed (ADR 0083 Revision 4, the engine seam)
 

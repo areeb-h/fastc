@@ -43,7 +43,8 @@ const BOOK: &str = "type Book(id: int, title: str, author: str, year: int, note:
 
 #[test]
 fn key_operations_read_and_write_by_key() {
-    let app = format!(r#"import std.sqlite.{{Db, SqlError, open, migrate, one}}
+    let app = format!(r#"import std.sqlite.{{Db, open, migrate, one}}
+import std.sql.{{SqlError}}
 
 {BOOK}
 fn go() fails SqlError {{
@@ -91,7 +92,8 @@ fn two_concurrent_field_updates_survive() {
     // Acceptance (ADR 0083 DB6): an update writes only the fields it
     // names, so two connections changing different fields of one row
     // both keep their change.
-    let app = format!(r#"import std.sqlite.{{Db, SqlError, open, migrate}}
+    let app = format!(r#"import std.sqlite.{{Db, open, migrate}}
+import std.sql.{{SqlError}}
 
 {BOOK}
 fn go(path: str) fails SqlError {{
@@ -122,7 +124,8 @@ fn main() {{
 
 #[test]
 fn update_evaluates_the_key_first_as_written() {
-    let app = format!(r#"import std.sqlite.{{Db, SqlError, open, migrate}}
+    let app = format!(r#"import std.sqlite.{{Db, open, migrate}}
+import std.sql.{{SqlError}}
 
 {BOOK}
 fn key(id: int) -> int {{
@@ -158,7 +161,8 @@ fn main() {{
 
 #[test]
 fn key_operations_work_in_transactions() {
-    let app = format!(r#"import std.sqlite.{{Db, SqlError, open, migrate, one}}
+    let app = format!(r#"import std.sqlite.{{Db, open, migrate, one}}
+import std.sql.{{SqlError}}
 
 {BOOK}
 type Stop = Refused
@@ -198,7 +202,8 @@ fn main() {{
 
 #[test]
 fn explain_sql_lists_each_key_operation() {
-    let app = format!(r#"import std.sqlite.{{Db, SqlError, open}}
+    let app = format!(r#"import std.sqlite.{{Db, open}}
+import std.sql.{{SqlError}}
 
 {BOOK}
 fn go(db: Db) fails SqlError {{
@@ -216,7 +221,7 @@ fn main() {{
     let t = text(&out);
     assert!(out.status.success(), "{t}");
     for needle in [
-        "main #1 (line 6), run as insert\n  INSERT INTO \"books\" (\"title\", \"author\", \"note\") VALUES (?1, ?2, ?3) RETURNING \"id\"",
+        "main #1 (line 7), run as insert\n  INSERT INTO \"books\" (\"title\", \"author\", \"note\") VALUES (?1, ?2, ?3) RETURNING \"id\"",
         "run as get\n  SELECT \"id\", \"title\", \"author\", \"year\", \"note\", \"slug\" FROM \"books\" WHERE \"id\" = ?1",
         "run as update\n  UPDATE \"books\" SET \"title\" = ?1 WHERE \"id\" = ?2",
         "run as delete\n  DELETE FROM \"books\" WHERE \"id\" = ?1",
@@ -262,7 +267,8 @@ fn main() {
 
 #[test]
 fn key_operations_refuse_what_they_cant_write() {
-    let app = format!(r#"import std.sqlite.{{Db, SqlError, open}}
+    let app = format!(r#"import std.sqlite.{{Db, open}}
+import std.sql.{{SqlError}}
 
 {BOOK}type Code(code: str, name: str) table codes
 type Plain(id: int)

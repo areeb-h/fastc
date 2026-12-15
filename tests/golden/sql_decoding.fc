@@ -1,6 +1,7 @@
 # ADR 0083 DB2: every value read is checked, and the result's shape is
 # checked against the record before any row is read, naming the column.
-import std.sqlite.{Db, SqlError, open, exec, one, maybe, all, run, contains}
+import std.sqlite.{Db, open, exec, one, maybe, all, run}
+import std.sql.{SqlError, contains}
 
 type Small(n: byte)
 type Named(id: int, title: str)

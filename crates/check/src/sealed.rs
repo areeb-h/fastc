@@ -8,8 +8,16 @@ use super::*;
 use std::cell::Cell;
 
 impl Checker<'_> {
+    /// Whether this is outside type `id`'s module. The std modules are
+    /// one library: an engine's module reads std.sql's `Sql` (ADR 0083
+    /// Revision 4), so a std type is never outside std.
     fn outside(&self, id: usize) -> bool {
-        self.type_modules.get(id).is_some_and(|&m| m != self.current_module)
+        self.type_modules.get(id).is_some_and(|&m| m != self.current_module
+            && !(self.std_module(m) && self.std_module(self.current_module)))
+    }
+
+    fn std_module(&self, m: usize) -> bool {
+        self.std_modules.get(m).copied().unwrap_or(false)
     }
 
     /// Whether type `id` is sealed and this is outside its module.

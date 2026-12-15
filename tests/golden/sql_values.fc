@@ -1,4 +1,5 @@
-import std.sqlite.{Db, Sql, SqlError, open, exec, one, all, run}
+import std.sqlite.{Db, open, exec, one, all, run}
+import std.sql.{Sql, SqlError}
 import std.secret.{Secret}
 
 type Row(n: int, s: str, b: bool, x: float?, raw: [byte], small: i16, opt: str?)

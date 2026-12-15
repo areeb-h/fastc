@@ -149,6 +149,7 @@ fn collected<'a>(prog: &ast::Program, files: &'a [&'a SourceFile]) -> Checker<'a
         overloads: HashMap::new(),
         type_iface: Vec::new(),
         type_modules: Vec::new(),
+        std_modules: Vec::new(),
         json_shapes: HashMap::new(),
         ifaces: HashMap::new(),
         impls: HashMap::new(),
@@ -402,6 +403,8 @@ struct Checker<'a> {
     type_iface: Vec<bool>,
     /// The module declaring each type.
     type_modules: Vec<usize>,
+    /// Which modules are std's.
+    std_modules: Vec<bool>,
     /// Types with a `json(…)` clause: their keys and options (ADR 0060).
     json_shapes: HashMap<usize, json_options::JsonShape>,
     /// Each interface's functions, by its type number.

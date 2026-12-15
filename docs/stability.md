@@ -131,4 +131,5 @@ requirements, none of which the entry has been audited against yet.
 | `net` | Preview | Stable: released at Preview, then a second target (ADR 0070); the macOS branches have never been compiled |
 | `process` | Experimental | Preview checklist (ADR 0074); a second target |
 | `secret` | Experimental | Preview checklist (ADR 0063) |
+| `sql` | Experimental | Preview checklist (ADR 0083 Revision 4): `Sql`, `Value`, `SqlError`, `trusted`, `contains` and `retryable`, shared by every engine |
 | `sqlite` | Experimental | Preview checklist (ADR 0045); a second target |

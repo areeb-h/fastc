@@ -156,7 +156,8 @@ fn migrations_that_reach_outside_fail_within_the_limits() {
 
 /// A program that migrates the file it is given, checks the schema, or
 /// drops a column by hand, by its second argument.
-const APP: &str = r#"import std.sqlite.{SqlError, open, exec, migrate, require_schema, trusted}
+const APP: &str = r#"import std.sqlite.{open, exec, migrate, require_schema}
+import std.sql.{SqlError, trusted}
 import std.process.{args}
 
 fn go(path: str, mode: str) fails SqlError {

@@ -41,8 +41,16 @@ PostgreSQL support is the official package `postgres`, per the
 standard-library roadmap, not a std module:
 
 ```fastc
-import postgres.{Db, PgError}
+import postgres.{Db, connect}
+import std.sql.{SqlError}
 ```
+
+*Amended by ADR 0083 Revision 4 (2026-12-15):* there is no `PgError`;
+PostgreSQL fails with std.sql's `SqlError`, like every engine, its
+SQLSTATE in `Engine(code:, message:)` when no kind fits. Official
+packages don't exist yet, so PG1 ships as `std.postgres`, linked (with
+libpq) only when imported, as std.sqlite is; it moves to the package
+when packages ship with the compiler.
 
 - It is versioned with the compiler and checked by the same gates.
 - It is linked only when imported, so programs that don't use it pay

@@ -1,4 +1,5 @@
-import std.sqlite.{Db, Sql, SqlError, open, exec, one, all, run, contains}
+import std.sqlite.{Db, open, exec, one, all, run}
+import std.sql.{Sql, SqlError, contains}
 
 type Search(text: str, genre: str)
 type Book(id: int, title: str)

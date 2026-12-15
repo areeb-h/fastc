@@ -1,5 +1,6 @@
 # std.sqlite: CRUD on an in-memory database, with each failure typed.
-import std.sqlite.{Db, Value, SqlError, Sql, open, exec, run, query, last_id}
+import std.sqlite.{Db, open, exec, run, query, last_id}
+import std.sql.{Value, SqlError, Sql}
 
 type Todo(id: int, title: str, done: bool)
 

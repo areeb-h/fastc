@@ -3,7 +3,8 @@
 # what the runtime refuses: an aborted transaction's commit, the outer
 # connection, a write through a `read` block and manual transaction
 # statements.
-import std.sqlite.{Db, Sql, SqlError, open, exec, one, run, retryable}
+import std.sqlite.{Db, open, exec, one, run}
+import std.sql.{Sql, SqlError, retryable}
 
 type Low(have: int)
 type Boom(n: int)

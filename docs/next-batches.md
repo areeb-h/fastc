@@ -146,7 +146,7 @@ after where speed is claimed.
 | 6.2 | Replaced by [ADR 0083](adr/0083-native-data.md) (accepted; DB1 implemented, experimental): `sql { … }` blocks with `$x` bound parameters, not `{x}` holes in string literals | `{x}` splices text everywhere else in Fastc; binding needs its own syntax |
 | 6.3 | Replaced by [ADR 0083](adr/0083-native-data.md): rows decoded into records by column name (DB1, experimental: `one`, `maybe`, `all`), checked against the migrations when compiling (DB3, experimental: `[database.NAME]`, `fastc explain sql`, `require_schema`) | Errors name the column; no hand decoding of `[[Value]]` |
 | 6.4 | `.first()` and `.last()` on arrays, giving `T?`; `flatten()` on `[[T]]` (only route tables have it) | The v0.2.0 trial looked for both |
-| 6.6 | Qualified patterns: `sqlite.Other(code, message)` in `match` | Today only the construction is qualified, so a case clash (B1.2) can't be matched by module |
+| 6.6 | Qualified patterns: `sql.Engine(code, message)` in `match` | Today only the construction is qualified, so a case clash (B1.2) can't be matched by module |
 | 6.7 | Unicode case mapping for `upper()` and `lower()` | `"straße émile".upper()` gives `STRAßE éMILE` today (ASCII only) |
 | 6.8 | A message for stack overflow in release builds | 10 million nested calls end in a bare SIGSEGV; debug builds name the overflow |
 | 6.9 | `fastc symbols` over a whole project | Today it takes one file |

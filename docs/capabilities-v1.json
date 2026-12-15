@@ -270,6 +270,7 @@
         "net": "supported",
     "process": "experimental",
     "secret": "experimental",
+    "sql": "experimental",
     "sqlite": "experimental"
   },
   "diagnostics": {

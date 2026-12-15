@@ -1,4 +1,5 @@
-import std.sqlite.{Db, Value, SqlError, Sql, open, query}
+import std.sqlite.{Db, open, query}
+import std.sql.{Value, SqlError, Sql}
 import std.json.{decode, JsonError}
 
 type Loose(text: str) literal
