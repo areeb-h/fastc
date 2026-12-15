@@ -116,6 +116,7 @@ impl Gen<'_> {
                 _ => format!("(!fc_map_eq({a}, {b}))"),
             },
             Ty::Tuple(_) if !matches!(op, Cmp::Eq | Cmp::Ne) => format!("({}_cmp({a}, {b}, FC_LOC) {sym} 0)", self.anon(t)),
+            Ty::Record(r) if !matches!(op, Cmp::Eq | Cmp::Ne) => format!("({}_cmp({a}, {b}, FC_LOC) {sym} 0)", r.c),
             Ty::Record(_) | Ty::Sum(_) | Ty::Opt(_) | Ty::Errs(_) | Ty::Tuple(_) => {
                 let n = match t {
                     Ty::Record(r) | Ty::Sum(r) => r.c.clone(),

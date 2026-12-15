@@ -38,11 +38,16 @@ impl Gen<'_> {
         } else {
             format!(".kind = FC_T_REC, .nfields = {}, .fields = {}", t.variants[0].fields.len(), fields_of(&t.variants[0]))
         };
-        let _ = writeln!(self.statics, "static const __attribute__((unused)) FcType {n}_ty = {{ {shape}, .name = \"{}\", .size = sizeof({n}_t), .drop = {}, .opaque = {} }};", t.name, t.drop, t.opaque);
+        let show = t.show.as_ref().map(|f| format!(", .show = {f}")).unwrap_or_default();
+        let _ = writeln!(self.statics, "static const __attribute__((unused)) FcType {n}_ty = {{ {shape}, .name = \"{}\", .size = sizeof({n}_t), .drop = {}, .opaque = {}{show} }};", t.name, t.drop, t.opaque);
         self.layout_codecs(t);
         let id = self.prog.types.iter().position(|x| x.c == t.c).expect("a program type");
         let r = TyRef { id, name: t.name.clone(), c: t.c.clone(), drop: t.drop, args: Vec::new() };
         self.helpers(&if t.sum { Ty::Sum(r) } else { Ty::Record(r) });
+        if t.ordered {
+            let parts: Vec<(String, Ty)> = t.variants[0].fields.iter().map(|(f, ty)| (field_c(f), ty.clone())).collect();
+            self.tuple_cmp(n, &parts);
+        }
         if t.sum {
             for (tag, v) in t.variants.iter().enumerate() {
                 let params: Vec<String> = v.fields.iter().map(|(f, ty)| format!("{} {}", self.ctype(ty), field_c(f))).collect();

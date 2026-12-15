@@ -234,6 +234,7 @@
     "sql_transactions": "experimental",
     "sql_table_records": "experimental",
     "sql_postgres": "experimental",
+    "uuids": "experimental",
     "regions": "supported",
     "owned_blocks": "experimental",
     "record_layouts": "experimental",
@@ -275,7 +276,8 @@
     "secret": "experimental",
     "postgres": "experimental",
     "sql": "experimental",
-    "sqlite": "experimental"
+    "sqlite": "experimental",
+    "uuid": "experimental"
   },
   "diagnostics": {
     "format": "json-v1",

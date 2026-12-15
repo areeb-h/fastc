@@ -181,6 +181,9 @@ impl Checker<'_> {
             Ty::Opt(x) => Schema::Nullable(Box::new(self.schema(x, schemas))),
             Ty::Map(_, x) => Schema::Map(Box::new(self.schema(x, schemas))),
             Ty::Tuple(ts) => Schema::Tuple(ts.iter().map(|x| self.schema(x, schemas)).collect()),
+            // A `Uuid` is a string of its canonical text (ADR 0100).
+            Ty::Record(r) if self.types[r.id].show.is_some() =>
+                Schema::Pattern("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$".into()),
             Ty::Record(r) | Ty::Sum(r) => {
                 let name: String = t.name().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
                 let name = name.trim_end_matches('_').to_string();

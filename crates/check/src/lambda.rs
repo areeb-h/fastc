@@ -409,8 +409,8 @@ impl Checker<'_> {
                 return err;
             }
             Each::Map => Ty::Array(Box::new(got)),
-            Each::SortBy if !got.ordered() => {
-                self.err(args[0].span, format!("`.sort_by()` needs a key that can be compared with `<`, not {}", got.name()), "ints, floats, strs and tuples of them can be compared");
+            Each::SortBy if !got.ordered_in(&self.types) => {
+                self.err(args[0].span, format!("`.sort_by()` needs a key that can be compared with `<`, not {}", got.name()), "ints, floats, strs, UUIDs and tuples of them can be compared");
                 return err;
             }
             Each::Filter | Each::SortBy => arr.ty.clone(),

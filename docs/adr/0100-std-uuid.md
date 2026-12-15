@@ -1,8 +1,8 @@
 # ADR 0100: std.uuid, every RFC 9562 version, native in data
 
-- **Status:** Proposed 2026-12-15, at the owner's request ("uuid all
-  versions should be supported natively and really well"). Nothing is
-  implemented.
+- **Status:** Accepted 2026-12-15, at the owner's request ("uuid all
+  versions should be supported natively and really well"). Slice U1 is
+  implemented (see "U1 as built"); U2 to U5 are not.
 - **Date:** 2026-12-15
 - **Numbered 0100** because 0094 (std.fs paths), 0095 (measured
   meta-optimization), 0096 (native code generation) and 0097 (the
@@ -207,6 +207,55 @@ Each slice updates the guide, a recipe (a v7-keyed `table`),
 capabilities (`uuid` std module, experimental), stability, the
 feature matrix, the language spec (U3) and the CHANGELOG, as the
 language change contract requires.
+
+## U1 as built
+
+- `std/uuid.fc` declares `export builtin type Uuid(hi: u64, lo: u64)
+  sealed opaque`; `KnownType::Uuid` in `crates/check/src/builtins.rs`
+  marks it, and gives its `HType` two properties no other type has yet:
+  - `show`: the C function in its shim (`fastc_uuid_show`, std/uuid.c)
+    that writes its text. The emitted descriptor carries it as
+    `FcType.show`, and the runtime's formatter (runtime/src/fmt.c) calls
+    it in place of the fields, so `print`, interpolation, widths
+    (`{u:>40}`), arrays and std.log write 36 bytes straight into their
+    buffer. Being opaque, it would give up `Data` and `Log` outside its
+    module, and being sealed, `Decode`; a type with `show` keeps them
+    (crates/check/src/sealed.rs).
+  - `ordered`: `<` and `sort_by` compare its fields in order, so the
+    unsigned `hi` and then `lo` give RFC 9562 section 6.11's byte order.
+    `Ty::ordered_in` asks the type table; the emitter writes a
+    `Uuid_cmp` as it does for tuples.
+- JSON (crates/check/src/derive.rs): a type with `show` encodes with
+  std.uuid's `json_quoted` and decodes a string with `json_value`, its
+  refusal from `json_refusal` reported at the value's offset by
+  std.json's `node_checked`, as every other JSON type error is (a form's
+  field is named, a JSON body's error has the offset). The single-pass
+  reader falls back to the tree for it.
+- Generation (std/uuid.c): 64-bit draws from a 256-byte per-thread pool
+  filled by `getentropy` (`arc4random_buf` on the BSDs and macOS), each
+  draw wiped as it is handed out. v7 keeps the last millisecond and a
+  12-bit counter per thread, as section 4 says. `fork` is seen by a
+  `pthread_atfork` handler counting forks, not by `getpid`, which is a
+  system call per UUID: with `getpid`, 10 million v7 took 0.99 s, 0.57 s
+  of it in the kernel; with the handler, 0.03 s.
+- Parsing and `bytes` are Fastc (std/uuid.fc); `to_str`, `urn` and
+  `hex` interpolate, so they use the formatter's path.
+- Tests: crates/cli/tests/uuid.rs (Appendix A's v4 and v7 examples, 10
+  million `v7()` strictly increasing in a built program, each refused
+  form, JSON both ways, shown, logged, sorted and hashed, refusals of
+  `u.hi` and `Uuid(…)`), and tests/uuid/v7_state.c driving the v7 state
+  with a clock the test sets: 10 million values with runs of 9000 in one
+  millisecond (the counter fills) and the clock set back an hour, each
+  greater than the last; a seeded counter's top bit clear; a forked
+  child's random bits and v7 state its own.
+- Not in U1: `time_ms`, the namespaces, v1, v3, v5, v6, v8 (U2);
+  literals checked when compiling (U3); database columns (U4: a `Uuid`
+  in a `sql` block is refused as a record is, so bind `u.to_str()` or
+  `u.bytes()`); benchmarks (U5).
+- `fastc docs --openapi` describes a `Uuid` as a string with the
+  canonical text's pattern (crates/check/src/api.rs). A program built in
+  partitions has a v4 pool per C unit that uses one; v7's state is in
+  the unit holding `v7`, so its order is kept.
 
 ## Rejected alternatives
 

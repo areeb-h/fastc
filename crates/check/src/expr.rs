@@ -592,8 +592,8 @@ impl Checker<'_> {
                         self.err(span, format!("{} values have no order: a type parameter here has no `Ordered`", t.name()), "add the constraint: `[T: Ordered]`");
                         return err;
                     }
-                    t if ordering && !t.ordered() => {
-                        self.err(span, format!("{} values have no order", t.name()), "ints, floats, strs and tuples of them can be compared with `<`");
+                    t if ordering && !t.ordered_in(&self.types) => {
+                        self.err(span, format!("{} values have no order", t.name()), "ints, floats, strs, UUIDs and tuples of them can be compared with `<`");
                         return err;
                     }
                     _ => {}

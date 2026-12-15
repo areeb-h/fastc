@@ -84,6 +84,8 @@ typedef struct FcType {
     bool opaque;               /* FC_T_SUM: prints as its name alone (a function value) */
     bool niche;                /* FC_T_SUM for a `T?` stored as T's pointer alone: no
                                 * tag, present when the pointer isn't NULL (ADR 0080) */
+    void (*show)(void *buf, const void *val); /* FC_T_REC: writes the value's text into the
+                                * FcBuf `buf` in place of its fields (std.uuid's `Uuid`) */
 } FcType;
 
 /* Offsets are from the start of the whole value, also for a variant's fields. */
