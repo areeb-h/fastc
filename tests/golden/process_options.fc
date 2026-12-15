@@ -1,0 +1,76 @@
+# Command-line options read into a record (ADR 0099): what each command
+# line gives, and how each wrong one is refused.
+import std.process.{options_from, OptionError}
+
+type Options(port: int = 8080, db: str = "library.db", verbose: bool = false, max_workers: int = 4, tag: [str] = [], args: [str] = [])
+type Login(user: str, token: str, retries: int = 3)
+type Bare(dry_run: bool = true, level: float = 1.5)
+type Keyed(internal: int = 7, type_name: str = "a") json(skip: [internal], rename: [type_name: "kind"])
+
+fn show(argv: [str]) {
+    o: Options = options_from(argv) catch e {
+        print("{argv} -> refused {e.option}: {e.message}")
+        return
+    }
+    print("{argv} -> {o}")
+}
+
+fn login(argv: [str]) {
+    l: Login = options_from(argv) catch e {
+        print("{argv.count()} arguments -> refused {e.option}: {e.message}")
+        return
+    }
+    print("{l.user} {l.retries}")
+}
+
+fn main() {
+    # Defaults, both spellings, flags, repeated arrays, positional ones.
+    show([])
+    show(["--port", "9000", "--db=t.db"])
+    show(["--verbose", "in.txt", "--max-workers=8"])
+    show(["--verbose=false", "--tag", "a", "--tag=b", "-", "x"])
+    show(["--port", "-5", "-3", "--", "--port", "--verbose"])
+    show(["--db="])
+
+    # Each wrong command line, refused naming the option.
+    show(["--prot", "9000"])
+    show(["--port=1", "--port", "2"])
+    show(["--port"])
+    show(["--port", "x"])
+    show(["--verbose=maybe"])
+    show(["-v"])
+    show(["--max_workers", "2"])
+    show(["--args", "x"])
+
+    # A required field; an unknown option is named without its value.
+    login(["--user", "ann", "--token", "hunter2"])
+    login(["--token", "hunter2"])
+    login(["--user", "ann", "--token=hunter2", "--retries", "many"])
+    login(["--user", "ann", "--token", "hunter2", "--tokne=hunter2"])
+    login(["--user", "ann", "--token", "hunter2", "extra"])
+
+    # A flag whose default is true, and a float.
+    b: Bare = options_from(["--level", "2.25"]) catch Bare(level: -1.0)
+    c: Bare = options_from(["--dry-run=false"]) catch Bare(level: -1.0)
+    print(b, c)
+
+    # A renamed field is given by its key; a skipped one can't be given.
+    k: Keyed = options_from(["--kind", "b"]) catch Keyed(type_name: "?")
+    print(k)
+    s: Keyed = options_from(["--internal", "3"]) catch e {
+        print("--internal -> refused: {e.message}")
+        Keyed()
+    }
+    t: Keyed = options_from(["--type-name", "c"]) catch e {
+        print("--type-name -> refused: {e.message}")
+        Keyed()
+    }
+    print(s.internal, t.type_name)
+
+    # Only records hold options.
+    n: int = options_from(["--x", "1"]) catch e {
+        print("int -> refused: {e.message}")
+        0
+    }
+    print(n)
+}

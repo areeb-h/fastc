@@ -78,6 +78,7 @@ mod types;
 mod viewer;
 mod unpack;
 mod unread;
+mod uuid_literal;
 mod unit_args;
 
 use std::collections::{HashMap, HashSet};

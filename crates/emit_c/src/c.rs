@@ -222,6 +222,9 @@ pub(crate) fn int_suffix(t: &Ty) -> String {
 /// An integer literal of type `t`.
 pub(crate) fn int_lit(v: i64, t: &Ty) -> String {
     match t {
+        // A `u64` past `int`'s range is held as a negative `i64`: written
+        // unsigned, so C never sees a constant too large for its type.
+        Ty::Fixed(Fixed::U64) => format!("UINT64_C({})", v as u64),
         Ty::Fixed(f) => format!("(({})INT64_C({v}))", fixed_c(*f)),
         _ => format!("INT64_C({v})"),
     }

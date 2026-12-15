@@ -199,6 +199,16 @@ impl Checker<'_> {
             Ty::Bool => (call(self, Known::ParamBool, vec![at], value_ty), None),
             Ty::Str => (call(self, Known::ParamText, vec![at], value_ty), None),
             Ty::Array(x) if *x == Ty::Fixed(Fixed::Byte) => (call(self, Known::ParamBlob, vec![at], value_ty), None),
+            // ADR 0100 section 6: its 16 bytes on SQLite, its canonical
+            // text on PostgreSQL (PG1's text format).
+            Ty::Record(_) if self.is_known_type(&at.ty, crate::builtins::KnownType::Uuid) => {
+                let (convert, param, ty) = match engine.kind() {
+                    fastc_data::engine::EngineKind::Sqlite => (Known::UuidParamBytes, Known::ParamBlob, Ty::Array(Box::new(Ty::Fixed(Fixed::Byte)))),
+                    _ => (Known::UuidParamText, Known::ParamText, Ty::Str),
+                };
+                let value = call(self, convert, vec![at], &ty);
+                (call(self, param, vec![value], value_ty), None)
+            }
             Ty::Opt(inner) if !matches!(*inner, Ty::Opt(_)) && self.data_type(&inner).is_some_and(|d| engine.bind(&d).is_ok()) => {
                 // `none` is NULL; a present value is bound as its type is.
                 let x = self.declare(cx, "_sql_present", span, (*inner).clone(), LocalKind::Var, false);
@@ -243,6 +253,7 @@ impl Checker<'_> {
             Ty::Array(x) if **x == Ty::Fixed(Fixed::Byte) => DataType::Bytes,
             Ty::Array(x) => DataType::Array(Box::new(self.data_type(x)?)),
             Ty::Opt(x) => DataType::optional(self.data_type(x)?),
+            Ty::Record(_) if self.is_known_type(t, crate::builtins::KnownType::Uuid) => DataType::Uuid,
             Ty::Record(_) if self.is_known_type(t, crate::builtins::KnownType::Secret) => {
                 let inner = match t { Ty::Record(r) => r.args.first().and_then(|a| self.data_type(a)).unwrap_or(DataType::Str), _ => DataType::Str };
                 DataType::Secret(Box::new(inner))
@@ -374,7 +385,7 @@ impl Checker<'_> {
         self.sql.statements[at].ownership = data_ir::Ownership::Direct;
         let Some(facts) = facts else { return };
         let fields: Vec<(Option<String>, Ty)> = match row {
-            Ty::Record(r) if !self.is_known_type(row, crate::builtins::KnownType::Secret) => {
+            Ty::Record(r) if self.is_row_record(row) => {
                 let binding: Vec<Option<Ty>> = r.args.iter().cloned().map(Some).collect();
                 self.types[r.id].variants[0].fields.iter().map(|(n, t)| (Some(n.clone()), generic::subst(t, &binding))).collect()
             }
@@ -525,17 +536,17 @@ impl Checker<'_> {
             self.check_result(idx, &t, b);
         }
         let column = |t: &Ty| match t {
-            Ty::Opt(x) => is_column(x),
-            t => is_column(t),
+            Ty::Opt(x) => self.is_column(x),
+            t => self.is_column(t),
         };
         let ok = match t {
-            Ty::Record(r) if !self.is_known_type(t, crate::builtins::KnownType::Secret) => {
+            Ty::Record(r) if self.is_row_record(t) => {
                 let fields = self.types[r.id].variants[0].fields.clone();
                 let binding: Vec<Option<Ty>> = r.args.iter().cloned().map(Some).collect();
                 match fields.iter().find(|(_, ft)| !column(&generic::subst(ft, &binding))) {
                     Some((name, ft)) => {
                         self.err(span, format!("field `{name}` of {} is {}, which no column holds", t.name(), ft.name()),
-                            "a row's fields are int, the fixed integers, float, bool, str, [byte], or an optional of one");
+                            "a row's fields are int, the fixed integers, float, bool, str, [byte], Uuid, or an optional of one");
                         return;
                     }
                     None => true,
@@ -550,12 +561,22 @@ impl Checker<'_> {
     }
 }
 
-/// A column's own types.
-fn is_column(t: &Ty) -> bool {
-    match t {
-        Ty::Int | Ty::Fixed(_) | Ty::Float | Ty::Bool | Ty::Str => true,
-        Ty::Array(x) => **x == Ty::Fixed(Fixed::Byte),
-        _ => false,
+impl Checker<'_> {
+    /// A column's own types: std.uuid's `Uuid` too (ADR 0100 section 6).
+    pub(crate) fn is_column(&self, t: &Ty) -> bool {
+        match t {
+            Ty::Int | Ty::Fixed(_) | Ty::Float | Ty::Bool | Ty::Str => true,
+            Ty::Array(x) => **x == Ty::Fixed(Fixed::Byte),
+            Ty::Record(_) => self.is_known_type(t, crate::builtins::KnownType::Uuid),
+            _ => false,
+        }
+    }
+
+    /// Whether a row type `t` is read as a record of columns: not a
+    /// `Secret`, and not a `Uuid`, which is one column.
+    pub(crate) fn is_row_record(&self, t: &Ty) -> bool {
+        matches!(t, Ty::Record(_)) && !self.is_known_type(t, crate::builtins::KnownType::Secret)
+            && !self.is_known_type(t, crate::builtins::KnownType::Uuid)
     }
 }
 

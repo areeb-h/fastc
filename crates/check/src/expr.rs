@@ -128,7 +128,9 @@ impl Checker<'_> {
             ExprKind::Sql { database, parts } => self.sql_block(cx, database, parts, e.span),
             ExprKind::Transaction { .. } => self.transaction_expr(cx, e, expected),
             ExprKind::Str(parts) => {
-                if let Some(literal) = self.literal_text(cx, parts, expected, e.span) {
+                if let Some(literal) = self.uuid_literal(cx, parts, expected, e.span) {
+                    literal
+                } else if let Some(literal) = self.literal_text(cx, parts, expected, e.span) {
                     literal
                 } else if let [StrPart::Lit(s)] = parts.as_slice() {
                     (HExprKind::Str(s.clone()), Ty::Str)

@@ -99,6 +99,8 @@ impl Derive {
             w.keys_for(t)
         } else if is(Known::RefusedKeys) {
             w.refused(t)
+        } else if is(Known::OptionFields) {
+            w.option_fields(t)
         } else if is(Known::JsonKeys) {
             let keys = w.keys(t).iter().map(|k| text(k)).collect();
             HExpr { kind: HExprKind::Array(keys), ty: Ty::Array(Box::new(Ty::Str)) }
@@ -761,7 +763,8 @@ impl Writer<'_> {
     /// checked once per statement: a record's field names, each followed
     /// by a newline, or a scalar's one column.
     fn shape(&mut self, t: &Ty, stmt: HExpr) -> HExpr {
-        let Ty::Record(r) = t else {
+        // A `Uuid` (ADR 0100) is one column, not a record of them.
+        let (Ty::Record(r), false) = (t, self.shown(t)) else {
             return self.helper(Known::ColumnOnly, vec![stmt], vec![]);
         };
         let names: String = self.fields(r, 0).into_iter().map(|(name, _)| name + "\n").collect();
@@ -771,7 +774,7 @@ impl Writer<'_> {
     /// The current row as a `t`, once `shape` has passed: each field from
     /// the column of its name, looked for first at the field's position.
     fn row_value(&mut self, t: &Ty, stmt: HExpr) -> HExpr {
-        let Ty::Record(r) = t else {
+        let (Ty::Record(r), false) = (t, self.shown(t)) else {
             return self.column(t, &stmt, int(0), "");
         };
         let fields = self.fields(r, 0);
@@ -817,6 +820,12 @@ impl Writer<'_> {
                 let some = HExpr { kind: HExprKind::Some(Box::new(some)), ty: t.clone() };
                 let none = HExpr { kind: HExprKind::None, ty: t.clone() };
                 HExpr { kind: HExprKind::IfElse(Box::new(null), Box::new(none), Box::new(some)), ty: t.clone() }
+            }
+            // std.uuid's `Uuid` (ADR 0100 section 6): the engine checks the
+            // column's 16 bytes or canonical text, and std.uuid makes it.
+            Ty::Record(_) if self.shown(t) => {
+                let b = self.helper(Known::RowUuid, args, vec![]);
+                self.helper(Known::UuidFromRow, vec![b], vec![])
             }
             // The checker refuses other types where `one`, `maybe` or
             // `all` is called (sql_block.rs), so this isn't reached.
@@ -886,6 +895,38 @@ fn json_quote(s: &str) -> String {
     }
     out.push('"');
     out
+}
+
+impl Writer<'_> {
+    /// std.process's `option_fields` (ADR 0099): each key of record `t`
+    /// with what kind of option it is: 1 a flag (`bool`), 2 an array, 0
+    /// any other. Any type but a record is one entry, kind -1, which
+    /// `options` refuses.
+    fn option_fields(&mut self, t: &Ty) -> HExpr {
+        let pair = Ty::Tuple(vec![Ty::Str, Ty::Int]);
+        let entry = |key: &str, kind: i64| HExpr { kind: HExprKind::Tuple(vec![text(key), HExpr { kind: HExprKind::Int(kind), ty: Ty::Int }]), ty: pair.clone() };
+        let Ty::Record(r) = t else {
+            return HExpr { kind: HExprKind::Array(vec![entry("", -1)]), ty: Ty::Array(Box::new(pair.clone())) };
+        };
+        let shape = self.d.shapes.get(&r.id).cloned();
+        let mut out = Vec::new();
+        for (i, (name, ft)) in self.fields(r, 0).into_iter().enumerate() {
+            let key = match &shape {
+                Some(s) => match s.keys[0].get(i).cloned().flatten() {
+                    Some(k) => k,
+                    None => continue, // skipped by `json(skip …)`
+                },
+                None => name,
+            };
+            let kind = match &ft {
+                Ty::Bool => 1,
+                Ty::Array(x) if **x != Ty::Fixed(Fixed::Byte) => 2,
+                _ => 0,
+            };
+            out.push(entry(&key, kind));
+        }
+        HExpr { kind: HExprKind::Array(out), ty: Ty::Array(Box::new(pair)) }
+    }
 }
 
 fn text(s: &str) -> HExpr {

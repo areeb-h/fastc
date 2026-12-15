@@ -1,0 +1,70 @@
+# Rows keyed by `v7()` UUIDs (ADR 0100): each key is 16 bytes, stored as a
+# BLOB, made by the program before the insert, and later keys sort after
+# earlier ones, so inserts stay at the end of the index and `ORDER BY id`
+# is the order they were made. A string literal where a `Uuid` is expected
+# is read when compiling; text from outside goes through `parse`. In a
+# project with migrations, `type Order(id: Uuid, …) table orders` gives
+# `insert`, `get` and the rest over the same BLOB key.
+import std.sqlite.{Db, open, exec, one, maybe, all, run}
+import std.sql.{SqlError}
+import std.uuid.{Uuid, UuidError, v7, parse}
+import std.json
+
+type Order(id: Uuid, item: str)
+
+fn setup() -> Db fails SqlError {
+    db = open(":memory:")?
+    exec(db, "CREATE TABLE orders (id BLOB PRIMARY KEY NOT NULL, item TEXT NOT NULL) STRICT")?
+    db
+}
+
+# Adds an order under a new key, and gives the key.
+fn add(db: Db, item: str) -> Uuid fails SqlError {
+    id = v7()
+    run(db, sql { INSERT INTO orders (id, item) VALUES ($id, $item) })?
+    id
+}
+
+fn find(db: Db, id: Uuid) -> Order? fails SqlError = maybe(db, sql { SELECT id, item FROM orders WHERE id = $id })?
+
+# An order named by text from a request: refused unless it is a UUID's
+# canonical text.
+fn lookup(db: Db, text: str) -> str fails SqlError {
+    id = parse(text) catch _ {
+        return "not a UUID"
+    }
+    if let o = find(db, id)? {
+        return o.item
+    }
+    "no order"
+}
+
+fn main() fails SqlError {
+    db = setup()?
+    first = add(db, "milk")?
+    add(db, "eggs")?
+    add(db, "bread")?
+    orders: [Order] = all(db, sql { SELECT id, item FROM orders ORDER BY id })?
+    print(orders.map(it.item).join(" "), orders[0].id == first)
+    print(lookup(db, first.to_str())?, lookup(db, "nope")?, lookup(db, "00000000-0000-7000-8000-000000000000")?)
+    print(json.encode(orders[0]) == "{{\"id\":\"{first}\",\"item\":\"milk\"}}")
+}
+
+test "keys made later sort after earlier ones" {
+    db = setup()?
+    mut made: [Uuid] = []
+    for i in 0..100 {
+        made.push(add(db, "item {i}")?)
+    }
+    stored: [Order] = all(db, sql { SELECT id, item FROM orders ORDER BY id })?
+    assert stored.map(it.id) == made
+}
+
+test "a literal is a Uuid, compared by its bits" {
+    db = setup()?
+    known: Uuid = "018F6E2C-1F3A-7B4C-9D2E-3F4A5B6C7D8E"
+    run(db, sql { INSERT INTO orders (id, item) VALUES ($known, 'kept') })?
+    assert lookup(db, "018f6e2c-1f3a-7b4c-9d2e-3f4a5b6c7d8e")? == "kept"
+    count: int = one(db, sql { SELECT count(*) FROM orders WHERE length(id) = 16 })?
+    assert count == 1
+}

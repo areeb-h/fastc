@@ -24,7 +24,7 @@ removing a parameter of one changes the registry too; the unit test
 | `std.sql` | [0083](../docs/adr/0083-native-data.md) Revision 4 | experimental; what every engine shares: `Sql` (a `literal` type, ADR 0062, or `trusted(text, reason:)`), `Value`, `SqlError`, `contains`, `retryable` |
 | `std.postgres` | [0084](../docs/adr/0084-postgresql.md) | experimental (PG1); runs std.sql's `Sql` on PostgreSQL through libpq, linked only when imported: verify-full TLS, SCRAM only, `insecure_local` for this machine |
 | `std.sqlite` | [0045](../docs/adr/0045-std-sqlite.md) | experimental; runs std.sql's `Sql` on SQLite |
-| `std.uuid` | [0100](../docs/adr/0100-std-uuid.md) | experimental (U1); `Uuid` held by value as 16 bytes, `v4` and monotonic `v7`, canonical text in `print`, logs and JSON, strict `parse`; v1, v3, v5, v6 and v8 are U2 |
+| `std.uuid` | [0100](../docs/adr/0100-std-uuid.md) | experimental (U1 to U4); `Uuid` held by value as 16 bytes, every RFC 9562 version (monotonic `v7`, `v1` and `v6` with a random multicast node, `v3` and `v5` by name, `v8`), canonical text in `print`, logs and JSON, strict `parse`, literals read when compiling, SQLite (16-byte BLOB) and PostgreSQL (`uuid`) columns |
 | `std.net` | [0044](../docs/adr/0044-std-net.md) | Preview (ADR 0070); qualified on Linux only |
 | `std.http` | [0046](../docs/adr/0046-std-http.md) | experimental; routes (0057), guards, `Bearer`, `AuthError`, `allow`, `writable:` bodies, `no-store` guarded answers and `serve`'s cookie check (0061) |
 | `std.json` | [0056](../docs/adr/0056-typed-conversions.md) | experimental |
@@ -33,5 +33,5 @@ removing a parameter of one changes the registry too; the unit test
 | `std.auth` | [0061](../docs/adr/0061-authorization.md) | experimental; tokens, values signed for a purpose with rotating keys, Argon2id passwords with bounded verification, keys as `Secret` |
 | `std.memory` | [0067](../docs/adr/0067-ownership-foundation.md) O6, [0069](../docs/adr/0069-record-layouts.md) | experimental; owned blocks, `Block[T]` with `alloc`, `free` and `to_array`, each block used up exactly once on every path, checked by the compiler; `size(T)`, a layout record's size in bytes |
 | `std.fs` | [0074](../docs/adr/0074-std-fs-process.md) | experimental; whole files read and written (`read`, `read_text`, `write`, `write_text`), errors carrying the path; POSIX only |
-| `std.process` | [0074](../docs/adr/0074-std-fs-process.md) | experimental; `args()`, the program's arguments, UTF-8 or a typed error; empty under `fastc test` |
+| `std.process` | [0074](../docs/adr/0074-std-fs-process.md) | experimental; `args()`, the program's arguments, UTF-8 or a typed error; empty under `fastc test`; `options()` and `options_from(argv)` read them into a record ([0099](../docs/adr/0099-process-options.md)) |
 | `std.secret` | [0063](../docs/adr/0063-logging.md) | experimental; `Secret[T]` (`opaque without(Data, Eq, Hash, Log)`, ADR 0062 and 0063) and `reveal`, with no C, so std.http holds `Bearer` and `Cookie` values in it without std.auth's cryptography |

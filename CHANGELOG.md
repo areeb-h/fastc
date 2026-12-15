@@ -2,6 +2,65 @@
 
 ## Unreleased
 
+### Added (ADR 0100 U4: `Uuid` in databases, experimental)
+
+- SQLite: a `Uuid` in a `sql { … }` block is bound as its 16 bytes (a
+  BLOB), and a `Uuid` field or scalar reads a 16-byte BLOB or TEXT
+  holding canonical text, refusing anything else naming the column. The
+  schema check refuses INTEGER and REAL columns, and a `Uuid` bound into
+  a STRICT table's TEXT column; `explain sql` shows what is checked on
+  every row.
+- A `table` record's fields, the key included, may be `Uuid`s over a BLOB
+  (or `UUID`) column; `insert` takes the key from the program,
+  `db.insert[Order](id: v7(), …)?`. A TEXT column is refused there, since
+  the record writes BLOBs.
+- PostgreSQL: a `Uuid` is bound as its canonical text and reads only a
+  `uuid` column.
+- v7 keys sort in the order they were made in both engines.
+- Recipe `uuid_keys`.
+
+### Added (ADR 0100 U3: `Uuid` literals read when compiling, experimental)
+
+- A string literal where a `Uuid` is expected,
+  `fn admin() -> Uuid = "6ba7b810-9dad-11d1-80b4-00c04fd430c8"`, is read
+  by the checker with `parse`'s rules and becomes the value: the C holds
+  its two halves and nothing parses at run time. A literal that isn't
+  canonical text is an error with `parse`'s message, naming the byte and
+  character; a string with holes or a `str` value is refused there.
+
+### Changed
+
+- A `u64` constant past `int`'s range is written to C as `UINT64_C(…)`,
+  never as a negative `INT64_C(…)` converted.
+
+### Added (ADR 0100 U2: every std.uuid version, experimental)
+
+- `v1()` and `v6()`: Gregorian time in 100 ns, a clock sequence and a node
+  of 48 random bits with the multicast bit set, chosen once per process
+  and again after `fork`, never a hardware address. Each one a process
+  makes has a later time than the one before, by `v7`'s rule; `v6` sorts
+  by time.
+- `v3(namespace, name)` (MD5) and `v5(namespace, name)` (SHA-1), with
+  `v3_bytes` and `v5_bytes` for a `[byte]` name, and the namespaces
+  `dns()`, `url()`, `oid()` and `x500()`. MD5 and SHA-1 are in std.uuid's
+  C only, tested against RFC 1321's and FIPS 180's vectors, and not
+  offered as cryptography.
+- `v8(b)?`: 16 bytes of the program's with the version and variant set.
+- `u.time_ms()`: a v1, v6 or v7's Unix time in milliseconds, `none` for
+  other versions; `time_v7(ms)?`, `time_v1(t)?` and `time_v6(t)?` make
+  one for a given instant, for backfills and tests.
+
+### Added (ADR 0099)
+
+- `std.process.options()` and `options_from(argv)` (experimental) read
+  command-line options into a record: `--port 9000` or `--port=9000`,
+  `bool` fields as flags, array fields repeatable, other arguments into
+  a field `args: [str]`, `--` ending the options, defaults and `check`s
+  as in `decode_form`. Unknown, repeated or valueless options, short
+  options and stray arguments fail with `OptionError(option, message)`.
+  A record holding a `Secret` is refused at compile time. The
+  `cli_options` recipe uses it.
+
 ### Added (ADR 0100 U1: std.uuid, experimental)
 
 - `std.uuid`: `Uuid`, 16 bytes held by value (no allocation), `==` and

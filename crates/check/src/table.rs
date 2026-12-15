@@ -120,10 +120,20 @@ impl Checker<'_> {
             let inner = match ty { Ty::Opt(x) => (**x).clone(), t => t.clone() };
             let Some(d) = self.column_data_type(&inner) else {
                 self.err(p.span, format!("field `{name}` of {} is {}, which no column holds", t.name, ty.name()),
-                    "a row's fields are int, the fixed integers, float, bool, str, [byte], or an optional of one");
+                    "a row's fields are int, the fixed integers, float, bool, str, [byte], Uuid, or an optional of one");
                 ok = false;
                 continue;
             };
+            // A `Uuid` is written as its 16 bytes (ADR 0100 section 6),
+            // so its column must keep them to compare as keys.
+            if d == fastc_data::DataType::Uuid {
+                if let Some(why) = levels::uuid_field_refused(&column.declared.0) {
+                    self.err(p.span, format!("field `{name}` of {} meets column `{table}.{name}`, but {why}", t.name),
+                        "declare the column BLOB; text a database already holds is read with a `sql { … }` block into a `Uuid` (sql.incompatible)");
+                    ok = false;
+                    continue;
+                }
+            }
             // Reading: a column whose type the engine enforces must decode
             // into the field; writing: the field's values must go in.
             let read = description.enforced.then(|| levels::strict_class(&column.declared.0)).flatten().and_then(|class| {
@@ -162,6 +172,7 @@ impl Checker<'_> {
             Ty::Bool => DataType::Bool,
             Ty::Str => DataType::Str,
             Ty::Array(x) if **x == Ty::Fixed(Fixed::Byte) => DataType::Bytes,
+            Ty::Record(_) if self.is_known_type(t, crate::builtins::KnownType::Uuid) => DataType::Uuid,
             _ => return None,
         })
     }

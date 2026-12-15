@@ -8,8 +8,8 @@ use super::*;
 /// checks calls to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Known {
-    UuidJson, UuidJsonValue, UuidJsonRefusal,
-    Encode, EncodeFor, EncodeOnly, EncodeOnlyFor, JsonText, JsonKeys, JsonKeysFor, RefusedKeys,
+    UuidJson, UuidJsonValue, UuidJsonRefusal, UuidParamBytes, UuidParamText, UuidFromRow, RowUuid,
+    Encode, EncodeFor, EncodeOnly, EncodeOnlyFor, JsonText, JsonKeys, JsonKeysFor, RefusedKeys, OptionFields,
     FromNode, Decode, DecodeFor, FloatJson, Quote, BytesJson, ItemsJson, Wanted, ShownKeys, NodeInt,
     NodeFloat, NodeBool, NodeStr, NodeBytes, NodeArray, NodeOptional, NodeMap, NodeItems,
     NodeChecked, NodeTag, NodeVariant, NodeKnownFields, NodeFields, NodeFieldOrNull, NodeField,
@@ -52,7 +52,7 @@ struct Entry(Known, &'static str, &'static str, usize, Implementation);
 
 use Implementation::{Compiler, Std};
 
-const FUNCTIONS: [Entry; 195] = [
+const FUNCTIONS: [Entry; 201] = [
     Entry(Known::Encode, "json", "encode", 1, Compiler),
     Entry(Known::EncodeFor, "json", "encode_for", 2, Compiler),
     Entry(Known::EncodeOnly, "json", "encode_only", 2, Compiler),
@@ -61,6 +61,7 @@ const FUNCTIONS: [Entry; 195] = [
     Entry(Known::JsonKeys, "json", "json_keys", 1, Compiler),
     Entry(Known::JsonKeysFor, "json", "json_keys_for", 2, Compiler),
     Entry(Known::RefusedKeys, "json", "refused_keys", 2, Compiler),
+    Entry(Known::OptionFields, "process", "option_fields", 1, Compiler),
     Entry(Known::FromNode, "json", "from_node", 1, Compiler),
     Entry(Known::ReadValue, "json", "read_value", 3, Compiler),
     Entry(Known::ReadInt, "json", "read_int", 3, Std),
@@ -197,6 +198,7 @@ const FUNCTIONS: [Entry; 195] = [
     Entry(Known::RowBool, "sqlite", "row_bool", 3, Std),
     Entry(Known::RowStr, "sqlite", "row_str", 3, Std),
     Entry(Known::RowBytes, "sqlite", "row_bytes", 3, Std),
+    Entry(Known::RowUuid, "sqlite", "row_uuid", 3, Std),
     Entry(Known::SqlOne, "sqlite", "one", 2, Std),
     Entry(Known::SqlMaybe, "sqlite", "maybe", 2, Std),
     Entry(Known::SqlAll, "sqlite", "all", 2, Std),
@@ -220,6 +222,7 @@ const FUNCTIONS: [Entry; 195] = [
     Entry(Known::RowBool, "postgres", "row_bool", 3, Std),
     Entry(Known::RowStr, "postgres", "row_str", 3, Std),
     Entry(Known::RowBytes, "postgres", "row_bytes", 3, Std),
+    Entry(Known::RowUuid, "postgres", "row_uuid", 3, Std),
     Entry(Known::SqlOne, "postgres", "one", 2, Std),
     Entry(Known::SqlMaybe, "postgres", "maybe", 2, Std),
     Entry(Known::SqlAll, "postgres", "all", 2, Std),
@@ -248,6 +251,9 @@ const FUNCTIONS: [Entry; 195] = [
     Entry(Known::UuidJson, "uuid", "json_quoted", 1, Std),
     Entry(Known::UuidJsonValue, "uuid", "json_value", 1, Std),
     Entry(Known::UuidJsonRefusal, "uuid", "json_refusal", 1, Std),
+    Entry(Known::UuidParamBytes, "uuid", "param_bytes", 1, Std),
+    Entry(Known::UuidParamText, "uuid", "param_text", 1, Std),
+    Entry(Known::UuidFromRow, "uuid", "row_value", 1, Std),
 ];
 
 const TYPES: [(KnownType, &str, &str); 11] = [

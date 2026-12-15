@@ -31,6 +31,7 @@ extern "libpq-fe.h" link "pq" {
     fn fastc_pg_null(r: Result, c: c_int) -> c_int
     fn fastc_pg_value_length(r: Result, c: c_int) -> c_int
     fn fastc_pg_value_copy(r: Result, c: c_int, buf: mut [byte])
+    fn fastc_sql_uuid_text(text: [byte], out: mut [byte]) -> bool
     fn fastc_pg_int_ok(r: Result, c: c_int) -> c_int
     fn fastc_pg_int(r: Result, c: c_int) -> i64
     fn fastc_pg_float(r: Result, c: c_int) -> c_double
@@ -292,6 +293,7 @@ fn type_name(oid: i32) -> str = match oid {
     701 => "double precision"
     1043 => "varchar"
     1700 => "numeric"
+    2950 => "uuid"
     _ => "type {oid}"
 }
 
@@ -374,6 +376,23 @@ builtin fn row_str(r: Result, c: int, name: str) -> str fails SqlError {
     mut buf: [byte] = [0].repeat(fastc_pg_value_length(r, at).to(int))
     fastc_pg_value_copy(r, at, buf)
     buf.to_str() catch fail Column(name: label(r, at, name), message: "is text that isn't valid UTF-8")
+}
+
+# A `uuid` column, as its 16 bytes (ADR 0100 section 6), which std.uuid's
+# `row_value` makes a `Uuid` of; any other type is refused, `text`
+# included: read text into a `str`, and `parse` it.
+builtin fn row_uuid(r: Result, c: int, name: str) -> [byte] fails SqlError {
+    at = c.to(i32)
+    if fastc_pg_null(r, at) != 0 or fastc_pg_column_type(r, at) != 2950 {
+        fail wrong(r, at, name, "a Uuid (uuid)")
+    }
+    mut buf: [byte] = [0].repeat(fastc_pg_value_length(r, at).to(int))
+    fastc_pg_value_copy(r, at, buf)
+    mut out: [byte] = [0].repeat(16)
+    if not fastc_sql_uuid_text(buf, out) {
+        fail Column(name: label(r, at, name), message: "is uuid text in a form other than canonical")
+    }
+    out
 }
 
 builtin fn row_bytes(r: Result, c: int, name: str) -> [byte] fails SqlError {
