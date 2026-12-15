@@ -11,11 +11,7 @@
 import std.http.{Request, Response, text, json, serve_workers}
 import std.sqlite.{Db, open, all, maybe, run}
 import std.sql.{SqlError, Sql}
-import std.process.{options, OptionError}
-
-extern "stdlib.h" {
-    fn getenv(name: cstr) -> cstr?
-}
+import std.process.{options, env, OptionError}
 
 # `s` as a JSON string.
 fn quote(s: str) -> str {
@@ -140,8 +136,8 @@ fn port() -> int fails OptionError {
     if let given = o.port {
         return given
     }
-    raw = getenv("PORT") catch return 8080
-    text = raw.to_str() catch fail OptionError(option: "PORT", message: "PORT isn't UTF-8")
+    given = env("PORT") catch fail OptionError(option: "PORT", message: "PORT isn't UTF-8")
+    text = given catch return 8080
     text.to_int() catch fail OptionError(option: "PORT", message: "PORT is `{text}`, not a number")
 }
 

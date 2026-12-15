@@ -298,6 +298,26 @@ fn a_module_name_selects_its_file() {
     assert!(err.starts_with("error: can't read geo/missing.fc:"), "{err}");
 }
 
+/// A file named is tested with the project modules it imports, directly or
+/// not (ADR 0052 §3), so `fastc test main.fc` can't pass by skipping a
+/// module's failing test. std modules and files it doesn't import stay out.
+#[test]
+fn a_file_is_tested_with_the_modules_it_imports() {
+    let f = Fixture::new("imports");
+    f.write("fastc.toml", "[package]\nname = \"p\"\nversion = \"0.1.0\"\n");
+    f.write("src/main.fc", "import std.time\nimport src.util.{twice}\n\nfn main() {\n    print(twice(21))\n}\n");
+    f.write("src/util.fc", "import src.deep.{one}\n\nexport fn twice(x: int) -> int = x * 2 * one()\n\ntest \"twice\" {\n    assert twice(2) == 4\n}\n");
+    f.write("src/deep.fc", "export fn one() -> int = 1\n\ntest \"one\" {\n    assert one() == 2\n}\n");
+    f.write("src/other.fc", "test \"other\" {\n    assert false\n}\n");
+    let (code, out, err) = f.fastc(".", &["test", "src/main.fc"]);
+    assert_eq!(code, 1, "{out}\n{err}");
+    assert!(out.starts_with("FAIL src/deep.fc:3 one\n"), "{out}");
+    assert!(out.ends_with("\n1 passed, 1 failed, in 2 files (…)"), "{out}");
+    assert!(!out.contains("other"), "{out}");
+    let (code, out, _) = f.fastc("src", &["test", "-v", "--filter", "twice", "main.fc"]);
+    assert_eq!((code, times(&out).as_str()), (0, "ok    util.fc:5 twice (t)\n1 passed, 0 failed, in 1 file (…)"));
+}
+
 /// ADR 0052 §1's example, read from the document, with the function body
 /// it leaves out filled in, passes as written.
 #[test]
