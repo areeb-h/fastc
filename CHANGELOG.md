@@ -7,6 +7,15 @@
 - `fastc agent topic start`'s task table gains rows for querying
   PostgreSQL (std.postgres, with what it refuses) and for `run --fast`.
 
+### Fixed
+
+- `SqlError`'s old `Other(code: …)`, in a `match` or a call, says
+  "`Other` was renamed: std.sql's SqlError has `Engine(code: str,
+  message: str)`" with the new form as help, instead of "`Other` is not
+  a variant" or "takes its arguments by position". Renamed std variants
+  are one table in the checker. A call of an unknown name with labelled
+  arguments says the name is unknown instead of calling it a built-in.
+
 ## 0.2.6 — 2026-12-15
 
 ### Added (ADR 0102)

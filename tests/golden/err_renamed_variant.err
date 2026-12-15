@@ -1,0 +1,8 @@
+error: `Other` was renamed: std.sql's SqlError has `Engine(code: str, message: str)`
+err_renamed_variant.fc:4:5
+help: write `Engine(code: c, message: m)`; `code` is now the engine's own code as text (SQLite's number, PostgreSQL's SQLSTATE)
+error: `Other` was renamed: std.sql's SqlError has `Engine(code: str, message: str)`
+err_renamed_variant.fc:8:25
+error: `nosuch` is not a known function
+err_renamed_variant.fc:13:11
+(no other errors)

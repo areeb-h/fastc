@@ -662,7 +662,8 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
   TLS is `connect(url, insecure_local: true)`.
 - `import std.sqlite.{Db, SqlError}`: "std.sqlite has no `SqlError`"; `Sql`, `SqlError`, `Value`, `trusted`,
   `contains` and `retryable` are std.sql's: `import std.sqlite.{Db, open}` and `import std.sql.{SqlError}`.
-  An error the language has no kind for is `Engine(code, message)`, not `Other`.
+  An error the language has no kind for is `Engine(code, message)`, not `Other`: `Other(code: …)` in a match or a
+  call says "`Other` was renamed: std.sql's SqlError has `Engine(code: str, message: str)`"; `code` is now text.
 - `parse("{…}")`, `parse("urn:uuid:…")` or `parse` of 32 digits without hyphens: refused with a `Form` error
   saying how to read it; `parse` reads canonical text only, `parse_urn` and `parse_hex` the others by name.
 - `u.hi` or `Uuid(hi:, lo:)` outside std.uuid: refused; `Uuid` is sealed and opaque. Use `u.bytes()` and
