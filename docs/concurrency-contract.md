@@ -1,5 +1,7 @@
 # Inherent suspension and structured concurrency — proposed contract
 
+The design that implements this contract is proposed in [ADR 0107](adr/0107-structured-concurrency.md) (2026-12-15): structured `parallel`, `parallel for … limit` and `timeout` scopes, slices C0–C7.
+
 Status: execution-effect analysis and source declaration syntax development-validated at d3023e8. Research-only generated frames/scheduler cover repeated suspension, contextual managed ownership and terminal typed errors (M10.41). M10.42 connects an opt-in source sleep binding, sync contracts and bounded call fusion to that scheduler. Production suspension ABI, stable source primitives and structured concurrency remain unimplemented. Not release-certified.
 
 ## Semantics

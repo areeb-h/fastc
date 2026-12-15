@@ -117,7 +117,7 @@ requirements, none of which the entry has been audited against yet.
 | `c_interop` | In progress | ADR 0042's remaining sections |
 | `sc1_syntax_migration` | In progress | the migration's remaining steps |
 | `package_registry` | Not available | ADR 0053 |
-| `stable_concurrency_api` | Not available | the concurrency contract |
+| `stable_concurrency_api` | Not available | the concurrency contract; design proposed in ADR 0107 |
 
 ## Std modules
 
