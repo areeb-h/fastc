@@ -949,6 +949,7 @@ int main(void) {
     RUN(test_json_plain_end);
     RUN(test_arrays);
     RUN(test_array_kinds);
+    RUN(test_scratch_stack);
     RUN(test_array_slices);
     RUN(test_string_views);
     RUN(test_records);

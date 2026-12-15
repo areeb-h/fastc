@@ -105,6 +105,7 @@
 
 ### Changed
 
+- Decoded arrays are allocated once, at their final size (ADR 0080 L3): the direct JSON decoder keeps an array's elements on a per-thread scratch stack and moves them into an exact-size array at `]`; an array past 64 KiB spills into an ordinary doubling array. `bench/json`: decode makes 239,534 allocations instead of 272,867 and allocates 13.54 to 12.62 MB, peak live bytes 25.51 to 24.71 MB, peak RSS of the decode stage 30.6 to 29.4 MiB (Rust 28.2), decode instructions 34.09M to 33.08M. Wall time and HTTP unchanged within noise. New `tests/golden/decoded_arrays.fc` and runtime `test_scratch_stack`.
 - Arrays have a 40-byte header (ADR 0080 L2): `FcArr` is `{ h, et_tagged, len, cap, data }`, and `room` and `owner` move to a 56-byte `FcArrX` that only slices and arrays whose inline elements outgrew their room use; two low bits of the type pointer record the kind. `bench/json`: decode allocates 14.53 to 13.54 MB, peak live bytes 26.79 to 25.51 MB, peak RSS 31.9 to 30.6 MiB (Rust 28.2), decode instructions 34.75M to 34.07M. Wall time and HTTP `/orders` and `/db` unchanged within noise. New `tests/golden/array_kinds.fc` and runtime `test_array_kinds`.
 - `fastc docs std.NAME` lists an opaque type without its fields, which
   are hidden outside its module (`type Sql sealed opaque literal`).

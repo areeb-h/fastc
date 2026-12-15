@@ -774,25 +774,38 @@ builtin fn read_array[T: Decode](s: str, at: int, depth: int) -> ([T], int) fail
     if deep(depth) or at >= s.byte_count() or s.byte_at(at) != '[' {
         fail Miss(at: at)
     }
-    mut out: [T] = []
     mut i = space(s, at + 1)
     if i < s.byte_count() and s.byte_at(i) == ']' {
-        return (out, i + 1)
+        empty: [T] = []
+        return (empty, i + 1)
     }
+    # The elements wait on the scratch stack, above any outer array's, and
+    # move into an array of exactly their count at `]` (ADR 0080, L3). On
+    # a miss, taking them releases them.
+    mark = scratch_mark()
     while true {
-        got: (T, int) = read_value(s, i, depth + 1)?
-        out.push(got.0)
+        got: (T, int) = read_value(s, i, depth + 1) catch e {
+            _gone: [T] = scratch_take(T, mark)
+            fail Miss(at: e.at)
+        }
+        scratch_push(got.0)
         i = space(s, got.1)
         if i < s.byte_count() and s.byte_at(i) == ',' {
             i = space(s, i + 1)
         } else if i < s.byte_count() and s.byte_at(i) == ']' {
-            return (out, i + 1)
+            return (scratch_take(T, mark), i + 1)
         } else {
+            _gone: [T] = scratch_take(T, mark)
             fail Miss(at: i)
         }
     }
     fail Miss(at: i)
 }
+
+# The decoder's scratch stack (ADR 0080, L3), for read_array alone.
+fn scratch_mark() -> int = builtin
+fn scratch_push[T](x: T) = builtin
+fn scratch_take[T](element: T, mark: int) -> [T] = builtin
 
 # A type the direct path doesn't read yet: its value parsed as a tree and
 # read from it, as the general path would, and refused if that fails.

@@ -418,4 +418,25 @@ Wall time and HTTP throughput showed no difference beyond noise, which
 was larger on this run's machine than for L1. Details are in ADR 0080's
 "L2 as built". The JSON output is byte-identical (md5 `4cbb07c7…`).
 
-L3 (decoded arrays allocated once at their final size) is next.
+## Decoded arrays allocated once (ADR 0080, L3)
+
+The direct decoder keeps an array's elements on a per-thread scratch
+stack and, at `]`, moves them into an array of exactly their count. An
+array past 64 KiB spills into an ordinary doubling array instead: kept
+on the stack, the benchmark's top-level array grew the stack to 2 MiB
+and was copied out with both alive, which cost more memory than it
+saved. Against 322c45f, same machine:
+
+- decode makes 239,534 allocations instead of 272,867, and allocates
+  12.62 MB instead of 13.54 MB;
+- peak live bytes of the decode run 25.51 to 24.71 MB;
+- peak RSS of the decode stage 30.6-30.7 to 29.4 MiB (Rust: 28.2);
+  gen and encode unchanged;
+- decode instructions 34.09M to 33.08M.
+
+Wall time and HTTP throughput showed no difference beyond noise.
+Details are in ADR 0080's "L3 as built". The JSON output is
+byte-identical (md5 `4cbb07c7…`).
+
+With L1-L4, the decode stage's peak RSS went from 35.6 MiB to 29.4 MiB,
+against the 28.7 MiB the ADR's model estimated and Rust's 28.2 MiB.

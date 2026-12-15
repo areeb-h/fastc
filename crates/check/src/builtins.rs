@@ -24,7 +24,7 @@ pub(crate) enum Known {
     LogEnabled, LogSkip, Reveal, DecodeForm, DecodeFormFor, ReadForm, ReadFormFor, ActionRead,
     ActionReadFor, ReadValue, ReadInt, ReadFloat, ReadBool, ReadStr, ReadOptional, ReadArray, ReadTree,
     ReadOpen, ReadEmpty, ReadKey, ReadNext, ReadSeen, ReadMiss, ReadNeed, ReadChecked, PlainEnd, ReadSkip, SkipStr, SkipOptional, SkipArray, ReadAll, ReadUnseen,
-    MemoryAlloc, MemoryFree, MemoryToArray, MemorySize,
+    MemoryAlloc, MemoryFree, MemoryToArray, MemorySize, ScratchMark, ScratchPush, ScratchTake,
     SqlBlock, ParamInt, ParamU64, ParamFloat, ParamBool, ParamText, ParamBlob, ParamNull,
     RefusedU64, RefusedFloat, Refused, FromRow, Shape, RowShape, ColumnIndex, ColumnOnly, RowNull, RowInt, RowRanged,
     RowFloat, RowBool, RowStr, RowBytes, SqlOne, SqlMaybe, SqlAll, SqlRows, RowsNext, SqlRun, SqlOpen,
@@ -51,7 +51,7 @@ struct Entry(Known, &'static str, &'static str, usize, Implementation);
 
 use Implementation::{Compiler, Std};
 
-const FUNCTIONS: [Entry; 168] = [
+const FUNCTIONS: [Entry; 171] = [
     Entry(Known::Encode, "json", "encode", 1, Compiler),
     Entry(Known::EncodeFor, "json", "encode_for", 2, Compiler),
     Entry(Known::EncodeOnly, "json", "encode_only", 2, Compiler),
@@ -207,6 +207,9 @@ const FUNCTIONS: [Entry; 168] = [
     Entry(Known::MemoryFree, "memory", "free", 1, Compiler),
     Entry(Known::MemoryToArray, "memory", "to_array", 1, Compiler),
     Entry(Known::MemorySize, "memory", "size", 1, Compiler),
+    Entry(Known::ScratchMark, "json", "scratch_mark", 0, Compiler),
+    Entry(Known::ScratchPush, "json", "scratch_push", 1, Compiler),
+    Entry(Known::ScratchTake, "json", "scratch_take", 2, Compiler),
     Entry(Known::LogDebug, "log", "debug", 2, Compiler),
     Entry(Known::LogInfo, "log", "info", 2, Compiler),
     Entry(Known::LogWarn, "log", "warn", 2, Compiler),

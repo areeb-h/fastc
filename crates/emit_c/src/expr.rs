@@ -500,6 +500,25 @@ impl Gen<'_> {
             let op = if b == Builtin::Min { Cmp::Lt } else { Cmp::Gt };
             return V::plain(format!("({} ? {tb} : {ta})", self.compare(op, ty, &tb, &ta)));
         }
+        match b {
+            Builtin::ScratchMark => return V::plain("((int64_t)fc_scratch_mark())"),
+            Builtin::ScratchPush => {
+                // The stack takes the value over: a borrowed one is retained.
+                let v = self.expr(&args[0]);
+                let o = self.take(v, &args[0].ty);
+                let (t, ct, d) = (self.tmp(), self.ctype(&args[0].ty), self.desc(&args[0].ty));
+                self.line(format!("{ct} {t} = {o};"));
+                self.line(format!("fc_scratch_push({d}, &{t});"));
+                return V::plain("/* nothing */");
+            }
+            Builtin::ScratchTake => {
+                let Ty::Array(et) = ty else { unreachable!("an array") };
+                let mark = self.expr(&args[0]).c;
+                let d = self.desc(et);
+                return self.materialize(ty, format!("fc_scratch_take({d}, (usize)({mark}))"), true);
+            }
+            _ => {}
+        }
         if b == Builtin::ArrContains {
             let Ty::Array(elem) = &args[0].ty else { unreachable!("an array") };
             let a = self.expr(&args[0]);
@@ -565,7 +584,8 @@ impl Gen<'_> {
             Builtin::Floor => format!("floor({x})"),
             Builtin::Round => format!("round({x})"),
             Builtin::Print(_) | Builtin::Enumerate | Builtin::Text(_) | Builtin::Map(_) | Builtin::Take | Builtin::ArrayRepeat
-            | Builtin::ArraySlice | Builtin::ArraySliceFrom | Builtin::Copy | Builtin::ReadBytes(_) | Builtin::ArrContains | Builtin::Min | Builtin::Max => unreachable!(),
+            | Builtin::ArraySlice | Builtin::ArraySliceFrom | Builtin::Copy | Builtin::ReadBytes(_) | Builtin::ArrContains | Builtin::Min | Builtin::Max
+            | Builtin::ScratchMark | Builtin::ScratchPush | Builtin::ScratchTake => unreachable!(),
         };
         V::plain(c)
     }
