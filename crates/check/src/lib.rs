@@ -11,6 +11,7 @@
 //! of other languages' spellings, never a guess.
 
 pub mod analysis;
+pub mod profile;
 pub mod route_pattern;
 pub mod route_table;
 pub mod effects;
@@ -98,6 +99,7 @@ pub fn validate_source(prog: &ast::Program, file: &SourceFile) -> Result<(), Vec
 }
 
 fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> Result<HProgram, Vec<Diagnostic>> {
+    let collecting = profile::phase("check.collect");
     let files = [file];
     let mut c = Checker {
         files: &files,
@@ -173,8 +175,10 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
     // all bodies are checked again until no set grows; only the last
     // round's diagnostics count. Sets only grow and are bounded by the
     // types, so this ends.
+    drop(collecting);
     let baseline = c.diags.len();
     let fns = loop {
+        let _round = profile::phase("check.bodies");
         c.grew = false;
         c.diags.truncate(baseline);
         c.diagnostic_files.truncate(baseline);
@@ -214,6 +218,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
     let served = c.write_api(&mut fns);
     c.name_overloads(&mut fns);
     let fns = if c.diags.is_empty() {
+        let _p = profile::phase("check.generic");
         let templates: Vec<bool> = c.sigs.iter().map(|s| !s.generics.is_empty()).collect();
         let base = templates.len();
         match generic::instantiate(fns, &templates, std::mem::take(&mut c.instances), &c.impls, None) {
@@ -232,6 +237,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
         fns
     };
     let fns = if c.diags.is_empty() {
+        let _p = profile::phase("check.specialize");
         match specialize::run(fns) {
             Ok(fns) => fns,
             Err(i) => {
@@ -246,9 +252,12 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
     if c.diags.is_empty() {
         c.record_layouts();
         let mut program = HProgram { fns, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links, shims: Vec::new(), served, log_events: c.log_sites, databases: sql_block::database_facts(&c.sql.statements), predicates: crate::predicate::predicate_facts(&c.sql.predicates), statements: c.sql.statements };
+        let defunctionalizing = profile::phase("check.defunc");
         if let Err(refused) = defunc::run(&mut program) {
             return Err(refused.into_iter().map(|r| Diagnostic::new(r.site.span, r.message).help(r.help)).collect());
         }
+        drop(defunctionalizing);
+        let _refusals = profile::phase("check.refusals");
         let handlers = effects::ui_handler_violations(&program);
         if !handlers.is_empty() {
             return Err(handlers.into_iter().map(|(name, why)| {

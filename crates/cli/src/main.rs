@@ -56,13 +56,18 @@ mod fmt_cli;
 use cache_paths::{prepare_cache, validate_path};
 
 // Opt-in timing records go to a separate file, never program output.
+// The phases recorded inside checking and emission since the last record
+// (ADR 0095) come first, each a line of its own, then this one.
 fn timing(phase: &str, start: std::time::Instant) {
     use std::io::Write;
     if let Some(path) = env::var_os("FASTC_TIMING_FILE") {
         let mut file = fs::OpenOptions::new().create(true).append(true).open(path)
             .expect("open FASTC_TIMING_FILE");
-        let record = format!("{}\t{}\t{}\n", std::process::id(), phase, start.elapsed().as_micros());
-        file.write_all(record.as_bytes()).expect("write FASTC_TIMING_FILE");
+        let pid = std::process::id();
+        let mut records: String = fastc_check::profile::take().into_iter()
+            .map(|(inner, micros)| format!("{pid}\t{inner}\t{micros}\n")).collect();
+        records.push_str(&format!("{pid}\t{phase}\t{}\n", start.elapsed().as_micros()));
+        file.write_all(records.as_bytes()).expect("write FASTC_TIMING_FILE");
     }
 }
 
@@ -117,7 +122,7 @@ usage:
 
 --debug builds with AddressSanitizer, UBSan and the leak tracker.
 Environment: CC (C compiler, default `cc`), FASTC_CACHE (cache directory),
-FASTC_TIMING_FILE (append PID, phase and microseconds as TSV),
+FASTC_TIMING_FILE (append PID, phase and microseconds as TSV, check and emit phases included),
 FASTC_STRICT=1 (compile generated C with -Wall -Wextra -Werror),
 FASTC_TARGET_CPU (portable default; x86-64-v2/v3/v4 on x86_64),
 
@@ -132,6 +137,9 @@ enum Mode {
 }
 
 fn main() {
+    if env::var_os("FASTC_TIMING_FILE").is_some() {
+        fastc_check::profile::enable();
+    }
     let args: Vec<String> = env::args().skip(1).collect();
     let Some(cmd) = args.first() else {
         eprint!("{HELP}");
@@ -458,10 +466,16 @@ fn cmd_explain(args: &[String]) -> i32 {
             Err(code) => code,
         };
     }
+    let started = std::time::Instant::now();
     let sf = SourceFile::new(path.clone(), src);
-    match check_parsed(&sf, parsed) {
+    let checked = check_parsed(&sf, parsed);
+    timing("frontend", started);
+    match checked {
         Ok(prog) => {
-            print!("{}", fastc_emit_c::emit_with_options(&prog, &path, emit_options()));
+            let started = std::time::Instant::now();
+            let c = fastc_emit_c::emit_with_options(&prog, &path, emit_options());
+            timing("emit", started);
+            print!("{c}");
             0
         }
         Err(d) => {

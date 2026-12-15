@@ -29,6 +29,14 @@
 
 ### Added
 
+- Phase profile (ADR 0095): with `FASTC_TIMING_FILE` set, the compiler
+  also records its checking and emission phases (`check.collect`, one
+  `check.bodies` per error-set round, `check.generic`, `check.specialize`,
+  `check.defunc`, `check.refusals`, `ownership.analyze`, `emit.proofs`,
+  `emit.functions` and others), and module programs record
+  `module_load`, `frontend` and `emit`. Off, nothing changes; on, the
+  generated C is the same. Measurements and the staged plan are in
+  `docs/research/meta-optimization.md`.
 - `std.fs` paths (ADR 0094, experimental): `fs.entry(path)` and
   `fs.link_entry(path)` give an `Entry` (`RegularFile`, `Directory`,
   `SymbolicLink`, `Special`), following links or not; `fs.exists(path)`;

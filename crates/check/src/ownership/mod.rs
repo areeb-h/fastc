@@ -171,6 +171,7 @@ pub fn analyze(prog: &HProgram) -> Facts {
 }
 
 pub fn analyze_with(prog: &HProgram, budget: &Budget) -> Facts {
+    let _p = crate::profile::phase("ownership.analyze");
     let n = prog.fns.len();
     let emitted: Vec<bool> = prog.fns.iter().map(|f| !f.is_generic()).collect();
     // Analysed functions start from the optimistic summary and only move

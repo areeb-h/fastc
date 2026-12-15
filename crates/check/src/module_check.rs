@@ -60,6 +60,7 @@ pub fn validate_modules(graph: &LoadedGraph) -> Result<(), Vec<ModuleDiagnostic>
 }
 
 fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<ModuleDiagnostic>> {
+    let collecting = crate::profile::phase("check.collect");
     if graph.modules.is_empty() {
         return Err(error(0, Span::default(), "empty module graph"));
     }
@@ -238,8 +239,10 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
         c.collect_externs(&m.program, module);
         extern_scopes.push(std::mem::take(&mut c.extern_index));
     }
+    drop(collecting);
     let baseline = c.diags.len();
     let mut fns = loop {
+        let _round = crate::profile::phase("check.bodies");
         c.grew = false;
         c.diags.truncate(baseline);
         c.diagnostic_files.truncate(baseline);
@@ -301,6 +304,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
                 v.c = format!("FCModuleVariant{}_{tag}_{}", t.c, v.name);
             }
         }
+        let generics = crate::profile::phase("check.generic");
         let templates: Vec<bool> = c.sigs.iter().map(|s| !s.generics.is_empty()).collect();
         let derive = c.derive();
         let base = templates.len();
@@ -320,17 +324,23 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
                 return Err(module_diagnostics(c));
             }
         };
+        drop(generics);
+        let specializing = crate::profile::phase("check.specialize");
         match specialize::run(fns) {
             Ok(result) => {
+                drop(specializing);
                 c.record_layouts();
                 let mut program = HProgram { fns: result, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links,
                     shims: graph.modules.iter().filter_map(|m| fastc_syntax::std_library::std_shim(&m.path)).collect(), served, log_events: c.log_sites, databases: crate::sql_block::database_facts(&c.sql.statements), predicates: crate::predicate::predicate_facts(&c.sql.predicates), statements: c.sql.statements };
+                let defunctionalizing = crate::profile::phase("check.defunc");
                 if let Err(refused) = defunc::run(&mut program) {
                     return Err(refused.into_iter().map(|r| ModuleDiagnostic {
                         module: r.site.module,
                         diagnostic: Diagnostic::new(r.site.span, r.message).help(r.help),
                     }).collect());
                 }
+                drop(defunctionalizing);
+                let _refusals = crate::profile::phase("check.refusals");
                 let handlers = effects::ui_handler_violations(&program);
                 if !handlers.is_empty() {
                     return Err(handlers.into_iter().map(|(name, why)| {
