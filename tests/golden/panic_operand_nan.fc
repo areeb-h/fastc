@@ -1,0 +1,19 @@
+# Ordering a NaN panics, and stops the argument after it.
+fn noisy(v: int) -> int {
+    print(v)
+    return v
+}
+
+fn pick(c: bool, v: int) -> int {
+    if c {
+        return v
+    }
+    return 0
+}
+
+fn main() {
+    zero = 0.0
+    nan = zero / zero
+    print("before")
+    print(pick(nan < 1.0, noisy(7)))
+}

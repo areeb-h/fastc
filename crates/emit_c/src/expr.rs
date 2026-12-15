@@ -367,33 +367,86 @@ impl Gen<'_> {
             _ => {
                 let v = self.expr(a);
                 let later = &args[i + 1..];
-                if later.iter().any(|l| self.changes_state(l)) { self.snapshot(v, a) } else { v }
+                if later.iter().any(|l| self.must_follow(a, l)) { self.snapshot(v, a) } else { v }
             }
         // An argument of type nothing is evaluated, in its place, and not
         // passed: the copy taking it has no such parameter.
         }).zip(args).filter(|(_, a)| a.ty != Ty::Unit).map(|(v, _)| v).collect()
     }
 
-    /// Operand `a`, evaluated now when `later`, evaluated after it, may
-    /// change a variable through a `mut` parameter (ADR 0073): operands
-    /// are evaluated left to right, and a plain read left in the C
-    /// expression would see the change.
+    /// Operand `a`, evaluated now when `later`, evaluated after it, must
+    /// see it finished (see `must_follow`).
     fn operand(&mut self, a: &HExpr, later: &HExpr) -> V {
         let v = self.expr(a);
-        if self.changes_state(later) { self.snapshot(v, a) } else { v }
+        if self.must_follow(a, later) { self.snapshot(v, a) } else { v }
     }
 
-    /// Reads, left to right, each argument before the last one that
-    /// changes a `mut` variable, so the builtin or `extern` call, whatever
-    /// order it evaluates its arguments in, sees their values from before
-    /// the change (`p.text.byte_at(advance(p))`). Returns where this call's
+    /// Whether `later` must run only after `a` has been evaluated in full,
+    /// so `a` is held in a temporary rather than left in the C expression
+    /// that `later` joins. Operands are evaluated left to right, and a
+    /// panic stops the ones after it (language spec, "Evaluation order"):
+    /// - `later` may change a variable through a `mut` parameter (ADR
+    ///   0073), which a plain read of `a` would see;
+    /// - `a` may panic and `later` may panic or act. C leaves the order of
+    ///   a call's arguments unspecified, so in `fc_add(fc_mul(a, a), fc_mul(b, b))`
+    ///   GCC reported `b * b`'s overflow and Clang `a * a`'s; and a call in
+    ///   `later` is hoisted into a statement before the expression, so in
+    ///   `a * a + noisy(7)` it ran, and printed, before `a * a` panicked.
+    pub(crate) fn must_follow(&self, a: &HExpr, later: &HExpr) -> bool {
+        self.changes_state(later) || (!self.quiet(a) && !self.quiet(later))
+    }
+
+    /// Whether `e`'s C can neither panic nor have an effect: literals,
+    /// locals, fields, and operators that can't fail on such operands.
+    /// Conservative: anything else is assumed to panic or act.
+    fn quiet(&self, e: &HExpr) -> bool {
+        match &e.kind {
+            HExprKind::Int(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_)
+            | HExprKind::Local(_) | HExprKind::None => true,
+            HExprKind::Not(x) | HExprKind::BitNot(x) | HExprKind::FloatNeg(x) | HExprKind::Field(x, _) => self.quiet(x),
+            HExprKind::Arith(op, a, b) => {
+                let cant_fail = match op {
+                    Arith::FloatAdd | Arith::FloatSub | Arith::FloatMul | Arith::FloatDiv | Arith::IntDivFloat
+                    | Arith::BitAnd | Arith::BitOr | Arith::BitXor => true,
+                    // Emitted without a check when its interval is proven.
+                    Arith::IntAdd | Arith::IntSub | Arith::IntMul => self.int_bound(e).is_some(),
+                    Arith::IntDiv | Arith::IntMod | Arith::Shl | Arith::Shr => false,
+                };
+                cant_fail && self.quiet(a) && self.quiet(b)
+            }
+            // Ordering floats panics on NaN, unless neither side can be NaN.
+            HExprKind::Cmp(op, a, b) if a.ty == Ty::Float && !matches!(op, Cmp::Eq | Cmp::Ne)
+                && (self.float_bound(a).is_none() || self.float_bound(b).is_none()) => false,
+            HExprKind::Cmp(_, a, b) | HExprKind::And(a, b) | HExprKind::Or(a, b) => self.quiet(a) && self.quiet(b),
+            // An array's count reads its header.
+            HExprKind::Builtin(Builtin::ArrCount, args) => args.iter().all(|a| self.quiet(a)),
+            _ => false,
+        }
+    }
+
+    /// Reads, left to right, each argument before the last one that must
+    /// follow an earlier one (one that changes a `mut` variable, or one
+    /// that may panic or act after one that may panic), so the builtin or
+    /// `extern` call, whatever order it evaluates its arguments in, sees
+    /// their values from before the change (`p.text.byte_at(advance(p))`)
+    /// and the first panic is the leftmost. Returns where this call's
     /// entries start: the caller drops any the call didn't read, which
     /// are owned temporaries freed with the statement.
     fn read_in_order(&mut self, args: &[HExpr]) -> usize {
         let mark = self.read_early.len();
-        let Some(last) = args.iter().rposition(|a| self.changes_state(a)) else { return mark };
-        for a in &args[..last] {
+        // The last argument that some earlier one must finish before (see
+        // `must_follow`): arguments before it are read now, in order.
+        let Some(last) = (1..args.len()).rev()
+            .find(|&j| args[..j].iter().any(|a| self.must_follow(a, &args[j]))) else { return mark };
+        for (i, a) in args[..last].iter().enumerate() {
             if matches!(a.kind, HExprKind::Int(_) | HExprKind::Float(_) | HExprKind::Bool(_) | HExprKind::Str(_)) {
+                continue;
+            }
+            // Only an argument that a later one must follow is read now; the
+            // rest can't panic, act or see a change, so where they are read
+            // doesn't matter, and a local left in place keeps its own facts
+            // (a last use stays a read rather than becoming a move).
+            if !args[i + 1..].iter().any(|l| self.must_follow(a, l)) {
                 continue;
             }
             let v = self.expr(a);
