@@ -249,7 +249,7 @@ pub(crate) struct Wanted {
     version: String,
 }
 
-const UNFOLLOWED: &str = "build it from route calls, `mount`, `through` and functions returning a table: one filtered or built in a loop is known only when the program runs";
+const UNFOLLOWED: &str = "build it from route calls, `mount`, `through`, `flatten`, `same_origin`, `cors` and functions returning a table, given one or not: one filtered or built in a loop is known only when the program runs";
 
 impl Checker<'_> {
     /// `openapi(routes, title:, version:)`: the routes checked here, the

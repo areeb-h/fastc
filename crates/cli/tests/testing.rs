@@ -475,3 +475,28 @@ fn cases_are_an_array_literal_of_one_type() {
     let err = check("test \"shape\" for (a, b) in [(1, 2), (3, 4)] {\n    assert a == 1\n}\n");
     assert!(err.contains("`b` is never used"), "{err}");
 }
+
+#[test]
+fn an_empty_array_in_a_case_takes_its_type_from_the_other_rows() {
+    let f = Fixture::new("caserows");
+    f.write("rows.fc", "test \"counts\" for (xs, n) in [([1], 1), ([], 0), ([4, 5], 2)] {\n    assert xs.count() == n\n}\n\ntest \"empty first\" for (xs, n) in [([], 0), ([7], 1)] {\n    assert xs.count() == n\n}\n");
+    let (code, out, err) = f.fastc(".", &["test", "rows.fc"]);
+    assert_eq!((code, out.as_str()), (0, "5 passed, 0 failed, in 1 file (…)"), "{err}");
+    let check = |src: &str| {
+        f.write("t.fc", src);
+        let (code, _, err) = f.fastc(".", &["check", "t.fc"]);
+        assert_eq!(code, 1, "{src}");
+        err
+    };
+    // No row says what the array holds: one error for each `[]`.
+    let err = check("test \"unknown\" for (xs, n) in [([], 0), ([], 1)] {\n    assert xs.count() == n\n}\n");
+    assert_eq!(err.matches("error: can't tell the element type of `[]`").count(), 2, "{err}");
+    assert!(err.contains("t.fc:1:33"), "{err}");
+    assert!(err.contains("t.fc:1:42"), "{err}");
+    // The first row that says it wins, and a later row that disagrees is
+    // refused where it does.
+    let err = check("test \"clash\" for (xs, n) in [([], 0), ([1], 1), ([\"a\"], 2)] {\n    assert xs.count() == n\n}\n");
+    assert_eq!(err.matches("error: ").count(), 1, "{err}");
+    assert!(err.contains("expected int, found str"), "{err}");
+    assert!(err.contains("t.fc:1:51"), "{err}");
+}

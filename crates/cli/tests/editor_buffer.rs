@@ -53,3 +53,80 @@ fn reusable_modules_do_not_require_main() {
     assert_eq!(code, 1, "{json}");
     assert!(json.contains("unknown"));
 }
+
+/// A project with modules in a folder that import each other by their
+/// project paths, and a database whose migrations make `books`.
+fn shop_project() -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("fastc-editor-project-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let _ = std::fs::remove_dir_all(&dir);
+    for (path, body) in [
+        ("fastc.toml", "[package]\nname = \"shop\"\n\n[database.main]\nmigrations = \"migrations/main\"\n"),
+        ("migrations/main/0001_books.sql", "CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT NOT NULL) STRICT;\n"),
+        ("main.fc", "import shop.cart.{total}\n\nfn main() {\n    print(total([1, 2, 3]))\n}\n"),
+        ("shop/price.fc", "export fn double(x: int) -> int = x * 2\n"),
+        ("shop/cart.fc", "import shop.price.{double}\n\nexport fn total(xs: [int]) -> int = xs.map(x => double(x)).sum()\n"),
+        ("shop/report.fc", "import shop.cart.{total}\n\nfn main() {\n    print(total([4]))\n}\n"),
+    ] {
+        let at = dir.join(path);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, body).unwrap();
+    }
+    dir
+}
+
+fn check_buffer_in(dir: &std::path::Path, file: &str, source: &str) -> (i32, String) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fastc"))
+        .current_dir(dir).args(["check-buffer", file])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
+        .spawn().unwrap();
+    child.stdin.take().unwrap().write_all(source.as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    (out.status.code().unwrap(), String::from_utf8(out.stdout).unwrap())
+}
+
+/// An editor checks a file from its own folder: a module in a project's
+/// subfolder resolves its imports from the project's root, as the
+/// project's build does, and reads the project's databases.
+#[test]
+fn subfolder_files_resolve_from_their_project_root() {
+    let dir = shop_project();
+    let shop = dir.join("shop");
+    let cart = std::fs::read_to_string(shop.join("cart.fc")).unwrap();
+    for (cwd, file) in [(&shop, "cart.fc"), (&dir, "shop/cart.fc")] {
+        let (code, json) = check_buffer_in(cwd, file, &cart);
+        assert_eq!(code, 0, "{file}: {json}");
+        assert_eq!(json.trim(), r#"{"schema_version":1,"status":"ok","diagnostics":[]}"#);
+    }
+    // An unsaved edit is still what's checked, and its errors are its own.
+    let (code, json) = check_buffer_in(&shop, "cart.fc", &cart.replace("double(x)", "triple(x)"));
+    assert_eq!(code, 1, "{json}");
+    assert!(json.contains("`triple` is not a known function"), "{json}");
+    assert!(!json.contains("no module"), "{json}");
+    // The project's database: a column its migrations don't make is refused.
+    let query = "import std.sqlite.{open, all}\n\ntype Book(id: int, title: str)\n\n\
+        export fn titles() -> [Book] {\n    db = open(\":memory:\") catch _ {\n        return []\n    }\n    \
+        db.all(sql { SELECT id, titel FROM books }) catch _ => []\n}\n";
+    let (code, json) = check_buffer_in(&shop, "books.fc", query);
+    assert_eq!(code, 1, "{json}");
+    assert!(json.contains("no such column: titel"), "{json}");
+    let (code, json) = check_buffer_in(&shop, "books.fc", &query.replace("titel", "title"));
+    assert_eq!(code, 0, "{json}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// `fastc check` of a file in a project's subfolder, from the project's
+/// root or from the subfolder, checks it as the project's build does.
+#[test]
+fn check_of_a_subfolder_file_uses_its_project_root() {
+    let dir = shop_project();
+    for (cwd, file) in [(dir.clone(), "shop/report.fc"), (dir.join("shop"), "report.fc")] {
+        let out = Command::new(env!("CARGO_BIN_EXE_fastc")).current_dir(&cwd).args(["check", file]).output().unwrap();
+        assert!(out.status.success(), "{file}: {}", String::from_utf8_lossy(&out.stderr));
+        let out = Command::new(env!("CARGO_BIN_EXE_fastc")).current_dir(&cwd).args(["check", "--json-v1", file]).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), r#"{"schema_version":1,"status":"ok","diagnostics":[]}"#);
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_fastc")).current_dir(dir.join("shop")).args(["run", "report.fc"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "8\n", "{}", String::from_utf8_lossy(&out.stderr));
+    std::fs::remove_dir_all(dir).unwrap();
+}

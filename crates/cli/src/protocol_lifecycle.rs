@@ -22,8 +22,8 @@ fn workspace(params: Option<&Json>) -> Option<fastc_check::semantic_workspace::S
     use super::{lsp_documents::{object, string}, lsp_uri::file_path};
     use fastc_syntax::{module_graph::GraphLimits, module_loader::LoadLimits};
     let root = file_path(string(object(params?)?.get("rootUri")?)?)?;
-    // A project's packages, from the cache: the editor never fetches.
-    let packages = super::package_cli::project_packages(&root).ok().flatten().unwrap_or_default();
+    // Each document's project's packages, from the cache: the editor never fetches.
+    let packages = |project: &std::path::Path| super::package_cli::project_packages(project).ok().flatten().unwrap_or_default();
     fastc_check::semantic_workspace::SemanticWorkspace::new(&root, LoadLimits {
         graph: GraphLimits { nodes: 256, edges: 4096, depth: 64 },
         source_bytes: 32 * 1024 * 1024,

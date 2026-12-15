@@ -21,6 +21,12 @@ pub(crate) struct Entry {
 /// Each function's body as a table, when it is one.
 pub(crate) type Tables = HashMap<usize, Option<Vec<Entry>>>;
 
+/// What a table's locals are bound to where it's followed.
+struct Scope<'a> {
+    lets: &'a HashMap<LocalId, HExpr>,
+    params: &'a HashMap<LocalId, Vec<Entry>>,
+}
+
 impl Checker<'_> {
     /// Checks every table the program makes, each clash reported once
     /// however many tables hold it.
@@ -67,16 +73,27 @@ impl Checker<'_> {
     /// The routes table expression `e` holds, its locals bound by `lets`. None when
     /// it isn't one.
     pub(crate) fn table_of(&self, fns: &[HFn], lets: &HashMap<LocalId, HExpr>, e: &HExpr, known: &mut Tables) -> Option<Vec<Entry>> {
+        self.table_in(fns, &Scope { lets, params: &HashMap::new() }, e, known, &mut Vec::new())
+    }
+
+    /// `table_of` where `scope` binds the locals: a `let`'s expression, or a
+    /// table parameter's entries, from what the call passed; `calls` are
+    /// the functions being followed with their table arguments, so a
+    /// recursive one is given up on.
+    fn table_in(&self, fns: &[HFn], scope: &Scope, e: &HExpr, known: &mut Tables, calls: &mut Vec<usize>) -> Option<Vec<Entry>> {
         match &e.kind {
             HExprKind::Array(items) => {
                 let mut all = Vec::new();
                 for item in items {
-                    all.extend(self.table_of(fns, lets, item, known)?);
+                    all.extend(self.table_in(fns, scope, item, known, calls)?);
                 }
                 Some(all)
             }
-            HExprKind::Local(id) => self.table_of(fns, lets, lets.get(id)?, known),
-            HExprKind::Inline { body, .. } => self.table_of(fns, lets, body, known),
+            HExprKind::Local(id) => match scope.params.get(id) {
+                Some(entries) => Some(entries.clone()),
+                None => self.table_in(fns, scope, scope.lets.get(id)?, known, calls),
+            },
+            HExprKind::Inline { body, .. } => self.table_in(fns, scope, body, known, calls),
             HExprKind::Call(idx, args) => {
                 let target = self.callee(*idx);
                 if self.is_known(target, Known::RouteValue) || self.is_known(target, Known::RouteUnit) {
@@ -86,7 +103,7 @@ impl Checker<'_> {
                 }
                 if self.is_known(target, Known::Mount) {
                     let HExprKind::Str(prefix) = &args.get(1)?.kind else { return None };
-                    let mut entries = self.table_of(fns, lets, args.first()?, known)?;
+                    let mut entries = self.table_in(fns, scope, args.first()?, known, calls)?;
                     for entry in &mut entries {
                         let mut segs = segments(prefix);
                         segs.append(&mut entry.segments);
@@ -98,7 +115,7 @@ impl Checker<'_> {
                 // its fifth argument, written by the compiler.
                 if self.is_known(target, Known::RouteThrough) {
                     let HExprKind::Str(security) = &args.get(4)?.kind else { return None };
-                    let mut entries = self.table_of(fns, lets, args.first()?, known)?;
+                    let mut entries = self.table_in(fns, scope, args.first()?, known, calls)?;
                     for entry in &mut entries {
                         let mut both: Vec<String> = security.split(',').filter(|s| !s.is_empty()).map(str::to_string).collect();
                         both.append(&mut entry.security);
@@ -106,28 +123,46 @@ impl Checker<'_> {
                     }
                     return Some(entries);
                 }
-                if self.is_known(target, Known::Through) || self.is_known(target, Known::Flatten) {
-                    return self.table_of(fns, lets, args.first()?, known);
+                // These keep the routes, methods and paths as they are:
+                // `same_origin` and `cors` change only how they're answered.
+                if [Known::Through, Known::Flatten, Known::SameOrigin, Known::Cors].iter().any(|&k| self.is_known(target, k)) {
+                    return self.table_in(fns, scope, args.first()?, known, calls);
                 }
-                self.function_table(fns, target, known)
+                self.function_table(fns, scope, target, args, known, calls)
             }
             _ => None,
         }
     }
 
     /// Function `g`'s body as a table: one returning a table expression.
-    fn function_table(&self, fns: &[HFn], g: usize, known: &mut Tables) -> Option<Vec<Entry>> {
-        if let Some(found) = known.get(&g) {
-            return found.clone();
-        }
-        known.insert(g, None);
+    /// The tables a call passes it are followed into its parameters, so a
+    /// function wrapping the routes it's given is followed too.
+    fn function_table(&self, fns: &[HFn], scope: &Scope, g: usize, args: &[HExpr], known: &mut Tables, calls: &mut Vec<usize>) -> Option<Vec<Entry>> {
         let body = fns.get(g)?;
+        let mut params = HashMap::new();
+        for (i, a) in args.iter().enumerate() {
+            if self.is_table(&a.ty) {
+                params.insert(*body.params.get(i)?, self.table_in(fns, scope, a, known, calls)?);
+            }
+        }
+        if params.is_empty() {
+            if let Some(found) = known.get(&g) {
+                return found.clone();
+            }
+            known.insert(g, None);
+        } else if calls.contains(&g) {
+            return None;
+        }
+        calls.push(g);
         let found = match body.body.stmts.as_slice() {
             [.., HStmt { kind: HStmtKind::Return(Some(e)) | HStmtKind::Expr(e), .. }] if self.is_table(&e.ty) =>
-                self.table_of(fns, &lets_of(&body.body), e, known),
+                self.table_in(fns, &Scope { lets: &lets_of(&body.body), params: &params }, e, known, calls),
             _ => None,
         };
-        known.insert(g, found.clone());
+        calls.pop();
+        if params.is_empty() {
+            known.insert(g, found.clone());
+        }
         found
     }
 

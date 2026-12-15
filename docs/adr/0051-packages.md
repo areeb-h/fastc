@@ -163,7 +163,11 @@ As of 2026-12-12, implemented and experimental:
   the commands, and `sha256.rs` is SHA-256, tested against NIST's vectors.
 - `fastc run`, `build` and `check` load the packages of a project when the
   entry's folder has `fastc.toml`. The language server reads them when it
-  starts, from the cache only, and never fetches. `fastc doctor` reports
+  starts, from the cache only, and never fetches. (After 0.2.6: the
+  project is the nearest folder at or above the entry's with
+  `fastc.toml`, and imports resolve from it, so a file in a subfolder
+  checked alone loads as the project's build loads it; the language
+  server reads each document's project's packages from the cache.) `fastc doctor` reports
   `git`.
 - **Details settled in implementation:**
   - A package's root module is `lib.fc`: `import json` and

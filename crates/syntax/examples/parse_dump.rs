@@ -191,6 +191,7 @@ impl Dump<'_> {
             }
             ExprKind::Name(n) => { self.open("Name", s); self.word(&q(n)); }
             ExprKind::Array(items) => { self.open("Array", s); for x in items { self.out.push(' '); self.expr(x); } }
+            ExprKind::CaseRow { rows, index } => { self.open("CaseRow", s); self.out.push_str(&format!(" {index}")); for x in rows { self.out.push(' '); self.expr(x); } }
             ExprKind::Map(entries) => {
                 self.open("Map", s);
                 for (k, v) in entries { self.out.push_str(" (Entry "); self.expr(k); self.out.push(' '); self.expr(v); self.out.push(')'); }
@@ -439,7 +440,7 @@ impl Harvest<'_> {
                     }
                 }
             }
-            ExprKind::Array(xs) | ExprKind::Tuple(xs) => for x in xs { self.inner_blocks(x) },
+            ExprKind::Array(xs) | ExprKind::Tuple(xs) | ExprKind::CaseRow { rows: xs, .. } => for x in xs { self.inner_blocks(x) },
             ExprKind::Call { args, .. } => for a in args { self.inner_blocks(&a.value) },
             ExprKind::Method { recv, args, .. } => { self.inner_blocks(recv); for a in args { self.inner_blocks(a) } }
             ExprKind::Lambda { body, .. } | ExprKind::Unary(_, body) | ExprKind::Try(body) | ExprKind::Shown { value: body, .. } => self.inner_blocks(body),

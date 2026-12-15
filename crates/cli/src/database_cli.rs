@@ -4,18 +4,20 @@
 //! the schema they make.
 use super::project::read_manifest;
 use fastc_data::project::{self, Databases};
-use std::path::Path;
 
-/// Reads the databases of `fastc.toml` in the current folder, builds
-/// their schemas, and gives them to the checker. Without a manifest, or
-/// with one naming no database, the program has the implicit `main`.
+/// Reads the databases of the project's `fastc.toml` (the entry file's
+/// project, else the current folder's), builds their schemas, and gives
+/// them to the checker. Without a manifest, or with one naming no
+/// database, the program has the implicit `main`.
 pub(super) fn load() -> Result<(), String> {
-    let path = Path::new("fastc.toml");
+    let project = super::package_cli::project_dir();
+    let path = project.join(super::package_cli::MANIFEST);
     if !path.is_file() {
         return Ok(());
     }
-    let text = std::fs::read_to_string(path).map_err(|e| format!("can't read fastc.toml: {e}"))?;
-    let manifest = read_manifest(&text, "fastc.toml")?;
+    let name = super::package_cli::project_file(super::package_cli::MANIFEST);
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("can't read {name}: {e}"))?;
+    let manifest = read_manifest(&text, &name)?;
     if manifest.databases.is_empty() {
         return Ok(());
     }
@@ -25,8 +27,8 @@ pub(super) fn load() -> Result<(), String> {
         let migrations = match &t.migrations {
             None => Vec::new(),
             Some(dir) => {
-                let entries = std::fs::read_dir(dir)
-                    .map_err(|e| format!("fastc.toml:{}: database `{}`'s migrations folder {dir}: {e}", t.line, t.name))?;
+                let entries = std::fs::read_dir(project.join(dir))
+                    .map_err(|e| format!("{name}:{}: database `{}`'s migrations folder {dir}: {e}", t.line, t.name))?;
                 let mut files = Vec::new();
                 for entry in entries {
                     let entry = entry.map_err(|e| format!("{dir}: {e}"))?;

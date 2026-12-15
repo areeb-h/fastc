@@ -1,0 +1,14 @@
+import std.sql.{SqlError}
+
+fn describe(e: SqlError) -> str = match e {
+    Other(code: c, message: m) => "engine {c}: {m}"
+    _ => "other"
+}
+
+fn make() -> SqlError = Other(code: 11, message: "x")
+
+fn main() {
+    print(describe(make()))
+    # An unknown name with labels is unknown, not a built-in.
+    print(nosuch(a: 1))
+}

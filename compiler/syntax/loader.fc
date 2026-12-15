@@ -602,11 +602,11 @@ export fn located(e: LoadError) -> Located? = match e {
             PackageRule(message, help) => at_import(path, source, start, end, message, help)
             Io(_, code, text) => {
                 if code == 2 {
-                    return at_import(path, source, start, end, "no module `{module}`: there is no {file_named}", "module paths start from the entry file's folder; check the spelling, or create the file")
+                    return at_import(path, source, start, end, "no module `{module}`: there is no {file_named}", "module paths start from the project's folder (the nearest with fastc.toml), else the entry file's; check the spelling, or create the file")
                 }
                 at_import(path, source, start, end, "can't read {file_named}: {text}", "")
             }
-            OutsideRoot(_) => at_import(path, source, start, end, "`{module}` leads outside the project folder", "modules must be inside the entry file's folder")
+            OutsideRoot(_) => at_import(path, source, start, end, "`{module}` leads outside the project folder", "modules must be inside the project's folder (the nearest with fastc.toml), else the entry file's")
             NotFile(_) => at_import(path, source, start, end, "{file_named} is not a file", "")
             OverBudget => at_import(path, source, start, end, "too many modules or too much source to load", "split the program into fewer, larger modules")
             BadGraph => at_import(path, source, start, end, "too many modules or too much source to load", "split the program into fewer, larger modules")

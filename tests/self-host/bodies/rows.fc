@@ -1,0 +1,15 @@
+# Array literals whose elements say each other's types: an empty `[]`
+# takes its type from the first element that says it.
+fn settled() {
+    a = [([], 0), ([1, 2], 2)]
+    b = [[[]], [[3]]]
+    c = [([], []), ([1], []), ([], ["a"])]
+    d = [[], [4]]
+    print(a[1].1, b[1][0][0], c[2].1[0], d[1][0])
+}
+
+fn unsettled() {
+    e = [([], 0), ([], 1)]
+    f = [([], 0), (["a"], 1), ([2], 2)]
+    print(e[0].1, f[0].1)
+}
