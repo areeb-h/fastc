@@ -1,7 +1,8 @@
 # ADR 0084: PostgreSQL: protocol, driver, types, catalogue and security
 
 - **Status:** Accepted in direction 2026-12-14 (the owner's review),
-  with *Revision 1* as acceptance tests. PG1 is implemented (2026-12-15,
+  with *Revision 1* as acceptance tests and *Revision 2* (isolation and
+  row locking, proposed 2026-12-15). PG1 is implemented (2026-12-15,
   experimental): see *PG1 as built*.
 - **Date:** 2026-12-14
 - **Builds on:**
@@ -212,6 +213,9 @@ ADR 0083 section 8's forms map to:
 | `transaction read` | `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY`: one snapshot, enforced by the server |
 | `transaction serializable` | `BEGIN ISOLATION LEVEL SERIALIZABLE` |
 
+*Revision 2* adds `snapshot`, `read serializable`, per-transaction
+`lock_timeout` and checked row locks.
+
 Errors, by SQLSTATE:
 
 | Error | SQLSTATE | Meaning |
@@ -291,7 +295,7 @@ whichever way they fall.
 | PG0 | Verify PostgreSQL 19's release and the features cited; the CI container; the conformance suite's first cases; libpq's build and static linking measured | Facts confirmed against the release notes; sizes recorded |
 | PG1 | `connect` over libpq, TLS `verify-full`, SCRAM and channel binding; `exec`, `one`, `maybe`, `all`, `run` with text format | Refuses `md5`, `password` and unverified TLS; secrets absent from all output |
 | PG2 | Binary codecs for section 4's types (needs ADR 0086 and SL6's types) | Round-trip and boundary tests per type; `numeric` never decoded through `float` |
-| PG3 | Pools, `max_total`, affinity, reset, transactions, savepoints, SQLSTATE errors, cancellation | No session state leaks between pool users (test); `40001` and `40P01` typed; `CommitUnknown` injected |
+| PG3 | Pools, `max_total`, affinity, reset, transactions with *Revision 2*'s isolation forms and row locks, savepoints, SQLSTATE errors, cancellation | No session state leaks between pool users (test); `40001` and `40P01` typed; `CommitUnknown` injected |
 | PG4 | Prepared statement slots, pipelining inside the runtime; benchmarks against libpq, pgx, SQLx | Numbers with method |
 | PG5 | The catalogue: `--refresh`, the lock, offline checks, unverified statements | A stale lock fails CI; an outer join's column is unknown |
 | PG6 | The native driver | Conformance identical to libpq; fuzzed; faster by measurement, or not adopted |
@@ -340,6 +344,78 @@ Later work, each in its own ADR when designed:
   happens before the connection can be used again.
 
 Each item is an acceptance test in PG1 to PG4.
+
+## Revision 2 (2026-12-15): isolation and row locking
+
+Proposed at the owner's request, after an outside review suggested
+`transaction db as tx isolation serializable` and locking for financial
+programs. Section 7 already maps three forms; this revision completes the
+set and adds row locks, as part of PG3. Nothing here is implemented.
+
+**Isolation stays a word after `transaction`, not a trailing clause.**
+`read` and `serializable` are already contextual words there (ADR 0083
+section 8, DB5). A separate `isolation …` clause would give two
+spellings for one choice. The forms, with what each runs:
+
+| Form | PostgreSQL | SQLite |
+| --- | --- | --- |
+| `transaction db as tx` | `BEGIN ISOLATION LEVEL READ COMMITTED` | `BEGIN IMMEDIATE` |
+| `transaction snapshot db as tx` (new) | `BEGIN ISOLATION LEVEL REPEATABLE READ` | as `transaction` |
+| `transaction serializable db as tx` | `BEGIN ISOLATION LEVEL SERIALIZABLE` | as `transaction` |
+| `transaction read db as tx` | `BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY` | `BEGIN DEFERRED` with `PRAGMA query_only = 1` |
+| `transaction read serializable db as tx` (new) | `BEGIN ISOLATION LEVEL SERIALIZABLE READ ONLY DEFERRABLE` | as `transaction read` |
+
+- **`snapshot`, not `repeatable read`.** PostgreSQL's REPEATABLE READ is
+  snapshot isolation: it prevents more anomalies than the standard's
+  name promises, and still allows write skew. The word says what the
+  program gets. The guide's table explains each anomaly a form allows.
+- **SQLite gives every write form serializable behaviour** (one writer),
+  so the stronger words are accepted there and change nothing. `explain
+  sql` reports the level each engine actually runs, not the word written.
+- **`read serializable`** waits for a snapshot that can't see a
+  serialization anomaly and then can't fail with `40001`: the form for
+  long reports over a busy database.
+- **No automatic retry**, as ADR 0083 section 8 decided.
+  `SerializationFailure` (`40001`) and `Deadlock` (`40P01`) stay typed
+  and retryable. `retryable(e)` is for the program's own loop, and ADR
+  0085's `retry N` only where effects allow it.
+- **Per-transaction limits.** `transaction db as tx lock_timeout 2s
+  { … }` runs `SET LOCAL lock_timeout`, failing with `Busy` (`55P03`,
+  PG1's mapping). `statement_timeout` is set the same way. Both end with
+  the transaction, so nothing leaks to the next pool user (section 6).
+  SQLite takes `lock_timeout` as its busy timeout for that transaction.
+
+**Row locks are written in the SQL, and checked:**
+
+- `SELECT … FOR UPDATE`, `FOR NO KEY UPDATE`, `FOR SHARE` and `FOR KEY
+  SHARE`, with `NOWAIT` or `SKIP LOCKED`, are accepted in a PostgreSQL
+  `sql { … }` block **only inside a write transaction**. Outside one, the
+  lock would end with the statement, so the checker refuses it, saying
+  to open a `transaction`. In `transaction read` it is refused, because
+  PostgreSQL refuses it there too.
+- On SQLite they are refused by name: the write transaction already
+  holds the database's one write lock, and SQLite has no row locks.
+- `NOWAIT` fails with `Busy` (`55P03`) when a row is taken. `SKIP LOCKED`
+  is the queue-consumer form, and the guide shows it with a job table.
+- `explain sql --json` gains `isolation` per transaction and `locks`
+  per statement (the strength and the tables), so a review can find
+  every place a program locks rows.
+- `table` records gain no lock method of their own here: `db.get[T]`
+  stays a plain read. A locking read is a `sql { … }` block. Whether
+  `tx.lock[T](id)` is worth adding is decided after PG3, from programs
+  that use the blocks.
+
+**Acceptance (in PG3):**
+
+- each form runs exactly the statement in the table above, shown by
+  `explain sql`;
+- a write-skew test commits under `snapshot`, and fails with
+  `SerializationFailure` under `serializable`;
+- `FOR UPDATE` blocks a second connection until commit; `NOWAIT` gives
+  `Busy`; `SKIP LOCKED` lets two consumers take different rows;
+- the refusals: a lock outside a transaction, in `read`, and on SQLite;
+- `lock_timeout` ends with the transaction, and the next pool user sees
+  the server's default.
 
 ## PG1 as built (2026-12-15)
 

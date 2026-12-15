@@ -378,6 +378,8 @@ struct Gen<'a> {
     statics: String,
     str_lits: HashMap<String, String>,
     ty_descs: HashMap<Ty, String>,
+    /// `{}` of each map type: an immortal static (ADR 0098).
+    empty_maps: HashMap<Ty, String>,
     /// `sort_by`'s comparison for each key type.
     key_cmps: HashMap<Ty, String>,
     /// Unnamed types (`T?`, error unions, results) by first use.
@@ -458,6 +460,7 @@ impl<'a> Gen<'a> {
             statics: String::new(),
             str_lits: HashMap::new(),
             ty_descs: HashMap::new(),
+            empty_maps: HashMap::new(),
             key_cmps: HashMap::new(),
             anon: RefCell::new(Anon::with_canonical(canonical)),
             out: String::new(),

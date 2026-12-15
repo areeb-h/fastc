@@ -14,9 +14,9 @@ static void test_map_layout(void) {
         i64 v = k * 10;
         fc_map_set(&m, &k, &v, FC_LOC);
         /* Room for 2, then 4, 8, 16, 32; an index of 4-byte slots
-         * (at least 16, twice the room) from the 5th entry. */
+         * (at least 16, twice the room) from the 9th entry. */
         usize room = k <= 2 ? 2 : k <= 4 ? 4 : k <= 8 ? 8 : k <= 16 ? 16 : 32;
-        usize slots = k <= 4 ? 0 : room * 2 < 16 ? 16 : room * 2;
+        usize slots = k <= 8 ? 0 : room * 2 < 16 ? 16 : room * 2;
         CHECK(m->cap == room && m->len == (uint32_t)k);
         CHECK(local.live_bytes == sizeof(FcMap) + room * e + slots * 4);
         CHECK(local.live_count == (slots ? 3u : 2u));
@@ -25,6 +25,31 @@ static void test_map_layout(void) {
             CHECK(q <= k ? f && *f == q * 10 : f == NULL);
         }
     }
+
+    /* The shared empty map, `{}`: immortal, read like any empty map,
+     * and copied into a map of its own by the first change. */
+    static FcMap empty = FC_MAP_EMPTY(&fc_t_str, &fc_t_int);
+    FcMap *em = fc_map_retain(&empty);
+    fc_map_release(em);
+    fc_map_release(&empty);
+    FcStrX ka = FC_STR_FIXED(1, "a", NULL);
+    FcStr *kp = &ka.s;
+    i64 nine = 9;
+    usize before = local.live_count, at = 0;
+    CHECK(empty.h.rc == -1 && !fc_map_find(em, &kp) && !fc_map_contains(em, &kp) && em->len == 0);
+    CHECK(!fc_map_next(em, &at) && !fc_map_remove(&em, &kp, &nine) && em == &empty);
+    FcArr *ks = fc_map_keys(em);
+    CHECK(ks->len == 0);
+    fc_arr_release(ks);
+    FcMap *fresh = fc_map_new(&fc_t_str, &fc_t_int);
+    CHECK(fc_map_eq(em, fresh) && fc_map_eq(fresh, em));
+    fc_map_release(fresh);
+    CHECK(local.live_count == before);
+    fc_map_set(&em, &kp, &nine, FC_LOC);
+    CHECK(em != &empty && em->h.rc == 1 && em->len == 1 && *(const i64 *)fc_map_find(em, &kp) == 9);
+    CHECK(empty.h.rc == -1 && empty.len == 0 && empty.entries == NULL);
+    fc_map_release(em);
+    CHECK(local.live_count == before);
 
     /* Removing back down to a scanned map keeps every remaining entry
      * findable and in order. */

@@ -700,14 +700,19 @@ static inline void fc_map_unique(FcMap **slot) {
 }
 static inline FcMap *fc_map_retain(FcMap *m) {
     FC_OWN_COUNT(retain_calls);
-    m->h.rc++;
+    if (m->h.rc > 0) m->h.rc++;
     return m;
 }
 static inline void fc_map_release(FcMap *m) {
     if (!m) { FC_OWN_COUNT(null_release_calls); return; }
     FC_OWN_COUNT(release_calls);
-    if (--m->h.rc == 0) fc_map_free(m);
+    if (m->h.rc > 0 && --m->h.rc == 0) fc_map_free(m);
 }
+/* `{}` (ADR 0098): one immortal empty map per map type, a static the
+ * compiler emits. Only its descriptors are set: an empty map's
+ * operations read nothing else, and the first change copies it into a
+ * map of its own (fc_map_unique). */
+#define FC_MAP_EMPTY(k, v) { .h = { -1 }, .kt = (k), .vt = (v) }
 
 /* Moves (ADR 0067, O3): a local's count goes to its destination and the
  * local is cleared, so its release at the end of its scope does nothing.

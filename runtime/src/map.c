@@ -12,7 +12,7 @@
 #include <unistd.h>
 
 #define DEAD UINT64_MAX
-#define TINY_LIMIT 4u
+#define TINY_LIMIT 8u
 #define MAP_MAX (UINT32_MAX - 1u)
 /* Room in a map's first entry block; it doubles from there (ADR 0098). */
 #define FIRST_CAP 2u
@@ -249,6 +249,12 @@ void fc_map_free(FcMap *m) {
 
 void fc_map_unique_slow(FcMap **slot) {
     FcMap *m = *slot;
+    if (m->h.rc < 0) {
+        /* The shared empty map, `{}`: the first change starts a map of
+         * its own. Not a clone: there was nothing to copy. */
+        *slot = fc_map_new(m->kt, m->vt);
+        return;
+    }
     FcMap *c = fc_map_new(m->kt, m->vt);
     c->cap = m->len < FIRST_CAP ? FIRST_CAP : m->len;
     c->entries = fc_grow(fc_rt_al, NULL, 0, fc_mul_size(c->cap, c->esize));
