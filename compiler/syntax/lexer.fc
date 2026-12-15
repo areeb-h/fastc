@@ -171,6 +171,9 @@ fn word_kind(src: str, start: int, end: int) -> K {
     }
 }
 
+# Whether `s` is a keyword (Rust's `lexer::keyword(s).is_some()`).
+export fn is_keyword(s: str) -> bool = word_kind(s, 0, s.byte_count()) != Ident
+
 fn digit_value(c: byte) -> int = match c {
     '0'..='9' => (c - '0').to(int)
     'a'..='z' => (c - 'a').to(int) + 10

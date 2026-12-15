@@ -1,8 +1,10 @@
 # ADR 0091: SH3, diagnostics, the formatter and module loading in Fastc
 
 - **Status:** Proposed 2026-12-15. SH3a (diagnostics rendering) and
-  SH3b (the formatter) are implemented and at parity (sections 3 and 4).
-  SH3c (module loading) is not started. The prerequisite it found, `min`
+  SH3b (the formatter) are implemented and at parity (sections 3 and 4);
+  so is SH3c's pure part, module paths, the import graph and the std and
+  package path rules (section 5). Symbol resolution and the loader are
+  not started. The prerequisite it found, `min`
   and `max`, is accepted and implemented as [ADR 0092](0092-min-max.md).
 - **Date:** 2026-12-15
 - **Builds on:** ADR 0071 (self-hosting slices and what accepts one),
@@ -38,7 +40,7 @@ are three sub-slices, in order of size and of what they need.
 |---|---|---|
 | SH3a | `diag.rs`: rendering, JSON, edit distance, near matches | implemented, parity on 487 files, gate stage (section 3) |
 | SH3b | `fmt.rs`: the formatter, on every repository source and on unformatted variants of them | implemented, parity on 487 files in five forms each, gate stage, faster than Rust (section 4) |
-| SH3c | Module paths, graph and symbols (pure), then the loader with `std.fs` and packages | not started |
+| SH3c | Module paths, graph, std and package path rules (pure); then symbols, and the loader with `std.fs` and packages | pure part implemented, parity on 490 files, 3000 generated graphs and edge cases, gate stage (section 5); symbols and loader not started |
 
 Each is accepted on ADR 0071 section 2's evidence: exact parity of a
 canonical dump on every `.fc` file in the repository plus hand-written
@@ -166,12 +168,74 @@ behaviour stated exactly, not a gap: a string's `trim` stays ASCII.
   The Fastc formatter is faster mostly because the Fastc lexer is
   (section 3 of ADR 0071): formatting lexes each text three times.
 
-### 5. SH3c, planned
+### 5. SH3c: module paths, the graph, std and package paths
 
-- **SH3c** first ports the pure parts (module paths, the graph and its
-  cycle diagnostics, exported symbols) with an in-memory file map, then
-  the loader, which reads files with `std.fs` and finds packages and the
-  shipped std sources.
+`compiler/syntax/modules.fc` ports what module loading decides without
+touching the file system:
+
+- `module_path.rs`: `parse_path` (ASCII identifier segments, no keyword,
+  `import` or `export`; at most 4096 bytes and 64 segments, failing with
+  `Empty`, `TooLong` or `InvalidSegment` in the Rust order),
+  `qualified` and `relative_file`. The keyword test is the lexer's own,
+  exported from `lexer.fc` as `is_keyword`.
+- `module_graph.rs`: `dependency_order` (an explicit-stack depth-first
+  walk; `Budget` for too many nodes, edges or too deep a chain, checked
+  where Rust checks them, `InvalidTarget` and `Cycle` with the loop's
+  nodes) and `affected_modules`.
+- `std_library.rs` and `packages.rs`, their path rules: which imports
+  name std and which std module (`std.net`, not `std` or `std.net.tcp`),
+  `<std>/name.fc` and `<pkg>/name/…` paths, `is_std`, `is_package`,
+  `package_of`, `source_name`, `module_key`, and the help for a missing
+  std module (through SH3a's `near_match`). Paths are strings joined
+  with `/`, as the Rust `Path`s print on Unix; a path is under a prefix
+  a whole component at a time, as `Path::starts_with` is.
+
+To be called from the reference dump, `std_library::std_import` and
+`missing_help` and `packages::package_path` became `pub`; nothing else
+in the Rust code changed.
+
+- `crates/syntax/examples/modules_dump.rs` and `compiler/modules_dump.fc`
+  take every line of each file given, and every space-separated word of
+  it, as a candidate module path (at most 400 distinct per file), and
+  print its parse and its file, std and package answers; then edge-case
+  paths (keywords, empty segments, separators, non-ASCII, NUL, the 64
+  segment and 4096 byte limits, misspelled std modules, `<std>` and
+  `<pkg>` themselves, the root) and 3000 import graphs from a fixed
+  pseudo-random sequence, ordered and invalidated under random limits.
+  On the repository that is about 10,600 valid paths and 38,000 invalid
+  ones; the graphs give 1,239 orders, 1,401 budget failures, 312 cycles
+  and 48 invalid targets.
+- `scripts/self-host-modules.sh` compares them on every `.fc` file and
+  is the gate's "Self-hosted module paths" stage.
+
+**Evidence (2026-12-15, the same container; informal):**
+
+- Parity: 490 of 490 files identical (3.4 MB a side) on the first run.
+- The harness fails when it should. Each change below, made alone to
+  `modules.fc`, failed the comparison: the byte limit at 4097; the
+  segment limit at 65; `export` allowed as a segment; `_` refused in a
+  segment, first or later; a chain one deeper allowed, by height or by
+  stack; an edge to the node count accepted; a depth of 0 not refused
+  for a nonempty graph; `std.net.tcp` taken as a std module; a missing
+  check of the changed list's length; a package name cut one byte
+  short. Two first survived: `<std>` itself not under `<std>`, and the
+  root's own key; the dump gained those paths, and both then failed.
+  Ending a cycle with its first node rather than the repeated one
+  survived, as it must: they are the same node. All were reverted.
+- Time, the 443 non-case files in one process: Rust 53 ms, Fastc 76 ms.
+
+### 6. SH3c, the rest, planned
+
+- **Symbols** (`module_symbols.rs`): definitions, overloads, exports and
+  imports over a loaded graph, with their diagnostics. It reads the
+  parsed program (function and type names and spans, import and export
+  declarations), so it builds on SH2's Fastc tree.
+- **The loader** (`module_loader.rs`): reading files, canonical paths
+  inside the project root, overlays, packages and the embedded std
+  sources, budgets and the cycle message. Canonicalizing a path and
+  asking whether one is a file or a folder are not in `std.fs` yet
+  (ADR 0074 has whole files only); they are the next gap to close in
+  the language, by an ADR, before the loader is ported.
 
 ## Consequences
 

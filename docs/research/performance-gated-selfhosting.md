@@ -24,7 +24,9 @@ by source-line quota. Existing compiler remains authoritative during research.
    slower than Rust (931 against 582 ms, informal); the formatter (SH3b)
    at exact parity, faster than Rust (363 against 508 ms, informal).
 2. Route pattern parsing and overlap (new candidate in research/selfhost-routes).
-3. Pure graph traversal, symbol lookup and diagnostic projection.
+3. Pure graph traversal, symbol lookup and diagnostic projection. Graph
+   traversal and module path rules: exact parity, gated (ADR 0091 SH3c,
+   2026-12-15); symbol lookup not yet ported.
 4. Full lexer/parser and type analysis only after prerequisite language features.
 5. Native lowering and bootstrap only after independent equivalence validation.
 
