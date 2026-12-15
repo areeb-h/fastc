@@ -2,18 +2,6 @@
 
 ## Unreleased
 
-### Fixed
-
-- Operands and arguments are evaluated left to right when the first can
-  panic, as the language spec says. Before, in `a * a + b * b` with both
-  products overflowing, a GCC build reported `b * b` and a Clang build
-  `a * a`; and in `a * a + noisy(7)`, a function argument's
-  `two(10 // zero, noisy(7))` or a method's `(a * a).min(noisy(7))`,
-  `noisy` ran, and printed, before the panic that should have stopped it.
-  An operand that can panic is now held in a temporary before the next
-  one that can panic or act. Found by ADR 0096's NB0 prototype; golden
-  tests `panic_operand_*`.
-
 ### Added (ADR 0093 T3)
 
 - Test cases (experimental): `test "adds" for (a, b, want) in [ … ] { … }`
@@ -28,13 +16,6 @@
   the call fails with an error matching the pattern, and otherwise
   reports what it returned (`returned: 3`, `returned: nothing`) or the
   error it failed with.
-
-### Fixed
-
-- A valued `match` whose arms are all `_`, and every `fastc test`, no
-  longer fail the C compiler under `FASTC_STRICT=1`.
-- An error in a `panic` message's hole, or in a pure side of an
-  `assert`, is reported once instead of twice or three times.
 
 ### Added
 
@@ -87,8 +68,28 @@
   password roles (crates/cli/tests/postgres.rs); CI's full gate installs
   `postgresql` and `libpq-dev`.
 
+### Added (map measurements)
+
+- `bench/maps`: memory and time of small and large maps against Rust's
+  `HashMap`, with results in `bench/maps/results.md` and the analysis in
+  `docs/performance/2026-12-15-maps.md`. Measurement only; no runtime
+  change.
+
 ### Fixed
 
+- Operands and arguments are evaluated left to right when the first can
+  panic, as the language spec says. Before, in `a * a + b * b` with both
+  products overflowing, a GCC build reported `b * b` and a Clang build
+  `a * a`; and in `a * a + noisy(7)`, a function argument's
+  `two(10 // zero, noisy(7))` or a method's `(a * a).min(noisy(7))`,
+  `noisy` ran, and printed, before the panic that should have stopped it.
+  An operand that can panic is now held in a temporary before the next
+  one that can panic or act. Found by ADR 0096's NB0 prototype; golden
+  tests `panic_operand_*`.
+- A valued `match` whose arms are all `_`, and every `fastc test`, no
+  longer fail the C compiler under `FASTC_STRICT=1`.
+- An error in a `panic` message's hole, or in a pure side of an
+  `assert`, is reported once instead of twice or three times.
 - `x catch e { … }` on an expression that already failed to check (an
   unknown module or function) no longer also reports every use of `e` as
   undefined; only the real mistake is reported (ADR 0094).
@@ -130,13 +131,6 @@
   135). Large maps use the same memory; operations on them run about
   10 more instructions each, with no resolved difference in time.
   Measurements in ADR 0098.
-
-### Added (map measurements)
-
-- `bench/maps`: memory and time of small and large maps against Rust's
-  `HashMap`, with results in `bench/maps/results.md` and the analysis in
-  `docs/performance/2026-12-15-maps.md`. Measurement only; no runtime
-  change.
 
 ## 0.2.5 — 2026-12-15
 
