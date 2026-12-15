@@ -131,19 +131,6 @@ fn programs() -> Vec<(String, String)> {
     v
 }
 
-/// Programs where the C backend breaks the language spec and NIR follows
-/// it: (program, text NIR's stderr must contain, why).
-///
-/// `panic_order`: the spec ("Evaluation order") evaluates operands left
-/// to right and stops at the first panic. The C backend emits
-/// `fc_add(fc_mul(a, a, ..), fc_mul(b, b, ..), ..)`, and C leaves the
-/// order of arguments unspecified: GCC 13 reports `b * b`, Clang 18
-/// reports `a * a` (measured 2026-12-15). Recorded in ADR 0096; the C
-/// backend fix is separate work.
-const SPEC_OVER_C_BACKEND: &[(&str, &str, &str)] = &[
-    ("panic_order", "4000000000 * 4000000000", "left operand's overflow first"),
-];
-
 #[test]
 fn every_program_runs_the_same_with_nir_functions() {
     let mut report = vec![];
@@ -155,14 +142,6 @@ fn every_program_runs_the_same_with_nir_functions() {
         assert!(!lowered.fns.is_empty(), "{name}: nothing lowered: {:?}", lowered.refused);
         let want = build_and_run(&base, &format!("{name}-c"));
         let got = build_and_run(&lowered.c, &format!("{name}-nir"));
-        if let Some((spec, why)) = SPEC_OVER_C_BACKEND.iter().find(|(n, ..)| *n == name).map(|(_, s, w)| (s, w)) {
-            // The C backend's answer depends on the C compiler here; NIR
-            // must give the one the language spec promises.
-            assert!(got.stderr.contains(spec), "{name}: NIR must report `{spec}` ({why}), got {got:?}");
-            assert_eq!((&got.stdout, got.code), (&want.stdout, want.code), "{name}");
-            report.push(format!("{name}: spec divergence in the C backend, {why}; C backend said {:?}", want.stderr.trim()));
-            continue;
-        }
         assert_eq!(got, want, "{name}: NIR functions changed the program's behaviour");
         if name.starts_with("panic_") {
             assert_ne!(want.code, Some(0), "{name} was meant to panic: {want:?}");

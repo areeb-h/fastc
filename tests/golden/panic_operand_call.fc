@@ -1,0 +1,11 @@
+# A panic in the left operand stops the right one: `noisy` never prints.
+fn noisy(v: int) -> int {
+    print(v)
+    return v
+}
+
+fn main() {
+    big = 4000000000
+    print("before")
+    print(big * big + noisy(7))
+}

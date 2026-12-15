@@ -268,9 +268,10 @@ program, so NB-D first emits those facts into the C and measures them. ADR 0096 
 direction the same day. NB0's first prototype (`crates/nir`, research) lowers
 int-and-bool functions to a fact-carrying IR, verifies its one proof rule and
 runs them spliced into the C backend's output on 17 programs under GCC and
-Clang. It found that the C backend reports the wrong one of two overflowing
+Clang. It found that the C backend reported the wrong one of two overflowing
 operands under GCC (C's unspecified argument order, against the spec's
-left-to-right rule); that fix is pending.
+left-to-right rule) and let a call run before a panic to its left; both are
+fixed (golden tests `panic_operand_*`).
 
 ## Where we were (2026-12-09)
 

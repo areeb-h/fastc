@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Fixed
+
+- Operands and arguments are evaluated left to right when the first can
+  panic, as the language spec says. Before, in `a * a + b * b` with both
+  products overflowing, a GCC build reported `b * b` and a Clang build
+  `a * a`; and in `a * a + noisy(7)`, a function argument's
+  `two(10 // zero, noisy(7))` or a method's `(a * a).min(noisy(7))`,
+  `noisy` ran, and printed, before the panic that should have stopped it.
+  An operand that can panic is now held in a temporary before the next
+  one that can panic or act. Found by ADR 0096's NB0 prototype; golden
+  tests `panic_operand_*`.
+
 ### Added (ADR 0093 T1)
 
 - `fastc test --verbose` (`-v`) lists every test with its time, then the

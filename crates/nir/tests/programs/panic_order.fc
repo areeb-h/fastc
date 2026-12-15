@@ -1,4 +1,5 @@
-# Two operands that both overflow: which check reports first.
+# Two operands that both overflow: the left one reports first (spec,
+# "Evaluation order"); the C backend once left this to the C compiler.
 fn f(a: int, b: int) -> int {
     return a * a + b * b
 }

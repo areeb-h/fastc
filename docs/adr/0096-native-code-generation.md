@@ -236,18 +236,23 @@ stdout, stderr and exit status with the C backend alone. Results
   `i64::MAX` and starting at `i64::MIN`, and one program per panic
   (overflow of `+`, `-`, `*` and unary `-`, division and remainder by
   zero, `MIN // -1`, shifts out of range, an overflow inside a range
-  loop). 16 behave identically.
+  loop). All 17 now behave identically; when written, 16 did.
 - **The 17th found a C backend bug.** `a * a + b * b` with both products
   overflowing: the language spec evaluates operands left to right and
   stops at the first panic, so the left product must be reported. The
   C backend emits `fc_add(fc_mul(a, a, …), fc_mul(b, b, …), …)`, and C
-  leaves the order of arguments unspecified: a GCC 13 build reports the
+  leaves the order of arguments unspecified: a GCC 13 build reported the
   right product, a Clang 18 build the left (checked with `fastc run` and
   `CC=gcc` and `CC=clang`). NIR follows the spec. `tests/golden/evaluation_order.fc`
   covers operands that are calls and failures, which the C backend
   hoists into temporaries, but not two panicking arithmetic operands.
-  The test records the case and requires NIR's spec answer; fixing the
-  C backend is separate work.
+  **Fixed the same day** in the C backend: an operand that can panic is
+  held in a temporary before the next one that can panic or act. Looking
+  for more of the same found that `a * a + noisy(7)`, a function's
+  arguments and a builtin method's receiver let a later call run, and
+  print, before the panic that should stop it, under both compilers;
+  these are fixed too (golden tests `panic_operand_*`), and the NIR test
+  now compares this program like the others.
 - **A deliberate miscompile is caught** (one checked add turned into a
   subtract), and the verifier refuses five corrupted facts (a checked
   add marked proven, a `<=` guard, the counter or the bound assigned in
