@@ -1,6 +1,6 @@
 # Fastc changelog
 
-## 0.2.5 — 2026-12-15
+## Unreleased
 
 ### Added (ADR 0093 T2)
 
@@ -15,6 +15,8 @@
   longer fail the C compiler under `FASTC_STRICT=1`.
 - An error in a `panic` message's hole, or in a pure side of an
   `assert`, is reported once instead of twice or three times.
+
+## 0.2.5 — 2026-12-15
 
 ### Added (ADR 0093 T1)
 
