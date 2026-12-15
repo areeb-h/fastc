@@ -23,6 +23,12 @@
   was lost during COMMIT, so whether the transaction was kept isn't
   known. It isn't `retryable`.
 
+### Added (ADR 0051, amended)
+
+- `[package] entry = "src/main.fc"` in `fastc.toml` names the file
+  `fastc run`, `build` and `check` use when given none (`main.fc`
+  without it). It must be a `.fc` file inside the project.
+
 ## 0.2.7 — 2026-12-15
 
 ### Fixed (ADR 0052, amended)
