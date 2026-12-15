@@ -4,6 +4,11 @@
 
 ### Added
 
+- `std.fs` paths (ADR 0093, experimental): `fs.entry(path)` and
+  `fs.link_entry(path)` give an `Entry` (`RegularFile`, `Directory`,
+  `SymbolicLink`, `Special`), following links or not; `fs.exists(path)`;
+  `fs.canonical(path)` resolves links, `.` and `..` as `realpath`.
+  Failures are `FsError` with the path.
 - Predicates (ADR 0083 DB4, capability `sql_predicates`, experimental):
   `predicate matching(s: Search, pattern: str) { … }` declares one SQL
   condition at the top level, and `@{matching(s, pattern)}` splices it
@@ -40,6 +45,9 @@
 
 ### Fixed
 
+- `x catch e { … }` on an expression that already failed to check (an
+  unknown module or function) no longer also reports every use of `e` as
+  undefined; only the real mistake is reported (ADR 0093).
 - Generated C compiles again under Clang with `FASTC_STRICT=1` (`-Wall -Wextra -Werror`), as the golden suite's debug runs and `scripts/gate.sh` use it. Tests of whether an optional is empty, since the one-pointer optionals of ADR 0080 L4, and array membership loops wrapped a comparison in two pairs of parentheses, which Clang's `-Wparentheses-equality` rejects; GCC accepts it. 312 of the gate's Clang golden runs failed.
 - A binding the program never reads, `_x = f()`, made the generated C
   fail under `FASTC_STRICT=1` (`-Werror` refused the unused variable),

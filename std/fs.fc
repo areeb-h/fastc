@@ -1,5 +1,6 @@
-# std.fs (ADR 0074): whole files read and written. Experimental until the
-# first release (ADR 0043).
+# std.fs (ADR 0074): whole files read and written; what is at a path and
+# its canonical form (ADR 0093). Experimental until the first release
+# (ADR 0043).
 
 extern "unistd.h" {
     type File = c_int drop close
@@ -10,6 +11,8 @@ extern "unistd.h" {
     fn fastc_fs_write(fd: File, data: [byte]) -> ssize_t
     fn fastc_fs_reason() -> c_int
     fn fastc_fs_error() -> c_int
+    fn fastc_fs_entry(path: cstr, follow: c_int) -> c_int
+    fn fastc_fs_canonical(path: cstr, buf: mut [byte]) -> ssize_t
 }
 
 export type FsError =
@@ -74,4 +77,47 @@ export fn write(path: str, data: [byte]) fails FsError {
 # Replaces the file's contents with `text`, creating the file if needed.
 export fn write_text(path: str, text: str) fails FsError {
     write(path, text.bytes())?
+}
+
+# What is at a path (ADR 0093).
+export type Entry = RegularFile | Directory | SymbolicLink | Special
+
+fn entry_of(path: str, follow: bool) -> Entry fails FsError {
+    code = fastc_fs_entry(path, if follow then 1 else 0)
+    match code {
+        1 => RegularFile
+        2 => Directory
+        3 => SymbolicLink
+        0 => Special
+        _ => fail error(path)
+    }
+}
+
+# What `path` names, following symbolic links: never `SymbolicLink`. A
+# link to nothing is `NotFound`.
+export fn entry(path: str) -> Entry fails FsError {
+    entry_of(path, true)?
+}
+
+# What `path` names itself: `SymbolicLink` for a link, wherever it leads.
+export fn link_entry(path: str) -> Entry fails FsError {
+    entry_of(path, false)?
+}
+
+# Whether `path` names anything, following symbolic links. Any failure,
+# a denied search included, is `false`.
+export fn exists(path: str) -> bool {
+    entry(path) catch _ => return false
+    true
+}
+
+# `path` made absolute, with every symbolic link, `.` and `..` resolved,
+# as `realpath`. It must exist; a result over 4096 bytes is `Other`.
+export fn canonical(path: str) -> str fails FsError {
+    mut buf: [byte] = [0].repeat(4096)
+    got = fastc_fs_canonical(path, buf)
+    if got < 0 {
+        fail error(path)
+    }
+    buf[..got.to(int)].to_str() catch fail NotUtf8(path: path)
 }

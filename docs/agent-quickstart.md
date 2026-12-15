@@ -693,8 +693,11 @@ std.process (ADR 0074): `args() -> [str]`, the arguments after the program's nam
 std.fs (ADR 0074): `read(path) -> [byte]`, `read_text(path) -> str`, `write(path, bytes)`,
 `write_text(path, text)`, whole files only (`write` creates or empties the file; `"/dev/stdin"` reads a pipe);
 all fail with `FsError` (`NotFound(path)`, `Denied(path)`, `IsDirectory(path)`, `NotUtf8(path)`,
-`Other(path, code)`). `import std.fs.{FsError}` brings the variants for a `match`. POSIX only; no
-directories, streaming, environment or exit status yet. `fastc examples line-count` reads each file named
+`Other(path, code)`). `import std.fs.{FsError}` brings the variants for a `match`. ADR 0093:
+`entry(path) -> Entry` (`RegularFile`, `Directory`, `SymbolicLink`, `Special`) follows links, so a link to
+nothing is `NotFound`; `link_entry(path)` gives `SymbolicLink` for the link itself; `exists(path) -> bool`
+is false on any failure; `canonical(path) -> str` is `realpath` (absolute, links, `.` and `..` resolved; the
+path must exist). POSIX only; no listing or making folders, metadata, streaming, environment or exit status yet. `fastc examples line-count` reads each file named
 on the command line and reports the errors.
 
 std.http: `serve(listener, handler)` runs an HTTP/1.1 server forever; `serve_count(l, n, handler)` returns

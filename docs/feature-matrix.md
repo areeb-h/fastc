@@ -68,7 +68,7 @@ Initial inventory from README, principles, recent measurements and observed test
 | `predicate` declarations and `@{…}` splices (experimental, ADR 0083 DB4) | O | sql_predicates.fc, err_sql_predicates.fc, err_sql_predicate_syntax.fc; crates/cli/tests/databases.rs (columns resolved where spliced); self-host lexer sql_predicates.fc, parser files.frag |
 | std.sqlite (experimental, ADR 0045) | O | std_sqlite.fc, std_sqlite_cache.fc |
 | std.net (experimental, ADR 0044) | O | std_net.rs |
-| std.fs and std.process (experimental, ADR 0074) | O | std_files.rs; `line-count` in embedded_examples.rs |
+| std.fs and std.process (experimental, ADR 0074; paths ADR 0093) | O | std_files.rs; `line-count` in embedded_examples.rs |
 | std.http's server and workers (experimental, ADRs 0046, 0048) | O | std_http.rs, std_http_workers.rs |
 | CLI, formatter, JSON diagnostics | D | token preservation, diagnostics, invocation |
 | Native runtime and sanitizer modes | D | GCC/Clang, ASan/UBSan, tracker |

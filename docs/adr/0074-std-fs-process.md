@@ -84,7 +84,9 @@ export fn write_text(path: str, text: str) fails FsError
 
 - Streaming (open, read some, seek), directories, metadata, removing and
   renaming files, environment variables, and the exit status. Each
-  comes when a program needs it, with its own decision.
+  comes when a program needs it, with its own decision. (What is at a
+  path and its canonical form came with
+  [ADR 0093](0093-fs-paths.md).)
 - Windows. The shims are POSIX; nothing has been tried elsewhere.
 - Paths as their own type. A path is a `str`, so a file name that isn't
   UTF-8 can't be named.

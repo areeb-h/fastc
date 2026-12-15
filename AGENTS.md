@@ -69,7 +69,8 @@ variable, changed in place; pass a plain `mut` variable name.
 The experimental `std.process` (`args()`) and `std.fs` (`read_text`,
 `write_text` and their byte forms) modules (ADR 0074) give programs their
 arguments and whole files; an `extern` declaration of `read` is no
-longer needed.
+longer needed. `fs.entry`, `link_entry`, `exists` and `canonical`
+(ADR 0093) say what is at a path and resolve it.
 The experimental `region name { … }` statement (O5) frees every value
 made inside it when it ends; the checker refuses values escaping it,
 and `.copy()` takes one out.

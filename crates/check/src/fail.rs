@@ -191,8 +191,13 @@ impl Checker<'_> {
             (Some((n, s)), None) => {
                 if !ok.has_error() {
                     self.err(*s, format!("there is no error to name: `none` carries nothing, so `{n}` would be empty"), "write `catch fallback`");
+                    None
+                } else {
+                    // The expression already failed to check: name the
+                    // error anyway, so its uses don't each report it
+                    // undefined on top of the real mistake.
+                    Some(self.declare(cx, n, *s, Ty::Error, LocalKind::Caught, false))
                 }
-                None
             }
             (None, _) => None,
         };
