@@ -512,6 +512,9 @@ Expected output of fastc run: 5. fastc test app.fc prints `2 passed, 0 failed, i
 panics when false; for `==`, `!=`, `<`, `<=`, `>`, `>=` the report shows both sides' values. `?`
 works in a test: an error fails it. Each test runs in its own process, in debug mode (sanitizers
 and leak tracker) unless `--release`; `--filter text`, `--timeout seconds` (default 10) and `--json`.
+`--verbose` (`-v`) lists every test with its time, then the three slowest. A module name selects
+its file as `import` finds it: `fastc test geo.shapes` runs geo/shapes.fc. To test that a call
+fails, catch it into a value: `bad = parse_price("1.2") catch -1`, then `assert bad == -1`.
 Finding no tests is a failure. `assert` is a keyword; `test` and `panics` are not.
 Tests may live in their own file (`books_test.fc` importing `books.{routes, errors, Book}`, no `main`);
 `fastc test .` runs every file under the folder.

@@ -88,7 +88,7 @@ usage:
   fastc run [--debug] [file] [args…]   compile (cached) and run; no file: the project's main.fc
   fastc build [file] [-o out] [--debug] [--log level]  compile to a native binary; --log warn leaves debug and info logging out
   fastc check [file] [--json|--json-v1]           type-check without compiling
-  fastc test [file|dir]… [--filter text] [--release] [--timeout s] [--json]  run the tests
+  fastc test [file|dir|module]… [--filter text] [--release] [--timeout s] [--verbose] [--json]  run the tests
   fastc new <name>                     start a project: fastc.toml and main.fc (experimental)
   fastc add <name> --git <url> [--rev <commit>] | --path <dir>   add a dependency (experimental)
   fastc sync                           fetch what fastc.lock pins; lock new dependencies (experimental)
