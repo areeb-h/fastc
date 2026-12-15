@@ -24,7 +24,7 @@ removing a parameter of one changes the registry too; the unit test
 | `std.sql` | [0083](../docs/adr/0083-native-data.md) Revision 4 | experimental; what every engine shares: `Sql` (a `literal` type, ADR 0062, or `trusted(text, reason:)`), `Value`, `SqlError`, `contains`, `retryable` |
 | `std.postgres` | [0084](../docs/adr/0084-postgresql.md) | experimental (PG1); runs std.sql's `Sql` on PostgreSQL through libpq, linked only when imported: verify-full TLS, SCRAM only, `insecure_local` for this machine |
 | `std.sqlite` | [0045](../docs/adr/0045-std-sqlite.md) | experimental; runs std.sql's `Sql` on SQLite |
-| `std.uuid` | [0100](../docs/adr/0100-std-uuid.md) | experimental (U1); `Uuid` held by value as 16 bytes, `v4` and monotonic `v7`, canonical text in `print`, logs and JSON, strict `parse`; v1, v3, v5, v6 and v8 are U2 |
+| `std.uuid` | [0100](../docs/adr/0100-std-uuid.md) | experimental (U1, U2); `Uuid` held by value as 16 bytes, every RFC 9562 version (monotonic `v7`, `v1` and `v6` with a random multicast node, `v3` and `v5` by name, `v8`), canonical text in `print`, logs and JSON, strict `parse`; checked literals and database columns are U3 and U4 |
 | `std.net` | [0044](../docs/adr/0044-std-net.md) | Preview (ADR 0070); qualified on Linux only |
 | `std.http` | [0046](../docs/adr/0046-std-http.md) | experimental; routes (0057), guards, `Bearer`, `AuthError`, `allow`, `writable:` bodies, `no-store` guarded answers and `serve`'s cookie check (0061) |
 | `std.json` | [0056](../docs/adr/0056-typed-conversions.md) | experimental |

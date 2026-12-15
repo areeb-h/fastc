@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Added (ADR 0100 U2: every std.uuid version, experimental)
+
+- `v1()` and `v6()`: Gregorian time in 100 ns, a clock sequence and a node
+  of 48 random bits with the multicast bit set, chosen once per process
+  and again after `fork`, never a hardware address. Each one a process
+  makes has a later time than the one before, by `v7`'s rule; `v6` sorts
+  by time.
+- `v3(namespace, name)` (MD5) and `v5(namespace, name)` (SHA-1), with
+  `v3_bytes` and `v5_bytes` for a `[byte]` name, and the namespaces
+  `dns()`, `url()`, `oid()` and `x500()`. MD5 and SHA-1 are in std.uuid's
+  C only, tested against RFC 1321's and FIPS 180's vectors, and not
+  offered as cryptography.
+- `v8(b)?`: 16 bytes of the program's with the version and variant set.
+- `u.time_ms()`: a v1, v6 or v7's Unix time in milliseconds, `none` for
+  other versions; `time_v7(ms)?`, `time_v1(t)?` and `time_v6(t)?` make
+  one for a given instant, for backfills and tests.
+
 ### Added (ADR 0100 U1: std.uuid, experimental)
 
 - `std.uuid`: `Uuid`, 16 bytes held by value (no allocation), `==` and

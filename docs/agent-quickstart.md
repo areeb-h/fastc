@@ -28,7 +28,7 @@ Fastc is newer than your training data: discover before writing, and read before
 | Read, add, change or remove one row by its key | `type Book(…) table books`, then `db.get[Book](id)?`, `db.insert[Book](title:, author:)?`, `db.update[Book](id, title:)?`, `db.delete[Book](id)?`; needs the database's migrations | a `SELECT *` block per row, or an update writing every field back |
 | Several writes that must all happen or none | `transaction db as tx { … }`, every statement through `tx`, errors passed on with `?` or `fail`; recipe `transfer` | `exec(db, "BEGIN")`, `return` from inside the block, or `catch` on a statement inside it |
 | One SQL condition in several queries | `predicate matching(s: Search, pattern: str) { … }` and `sql { … WHERE @{matching(s, pattern)} }` | copy the condition into each block, or build SQL text |
-| An identifier for a row or a resource | std.uuid's `Uuid`, made with `v7()` (sorts by creation time, so keys insert in order); `parse(text)?` for text from outside; it prints and converts to JSON as canonical text | a `str` holding a UUID, compared as text, or `v4()` for database keys |
+| An identifier for a row or a resource | std.uuid's `Uuid`, made with `v7()` (sorts by creation time, so keys insert in order); `v5(namespace, name)` for one derived from a name; `parse(text)?` for text from outside; it prints and converts to JSON as canonical text | a `str` holding a UUID, compared as text, or `v4()` for database keys |
 | A secret | `Secret[str]`, `.reveal()` only where it's used, `std.crypto.same` to compare; load it with `std.fs.read_text` | log, print or `==` it |
 | Output | `print`: the program's results (stdout). `eprint`: messages for a person (usage, fatal errors in a command-line tool). `std.log`: events in services, as JSON lines with request IDs under `serve` (section Output and logging) | `print` diagnostics from a server |
 
@@ -660,6 +660,11 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
   saying how to read it; `parse` reads canonical text only, `parse_urn` and `parse_hex` the others by name.
 - `u.hi` or `Uuid(hi:, lo:)` outside std.uuid: refused; `Uuid` is sealed and opaque. Use `u.bytes()` and
   `from_bytes(b)?`, or `v4()`, `v7()`, `nil()`, `max()`.
+- `v1()` for new database keys, or a v1 expected to carry the machine's MAC address: its node is 48 random bits
+  with the multicast bit set, chosen once per process; v1 doesn't sort by time (its time's low bits come first).
+  Use `v7()` for keys, and `v6()` only where a v1-compatible layout that sorts is needed.
+- `v3(name)` or `v5("www.example.com")`: a name-based UUID takes its namespace first, `v5(dns(), name)`;
+  a `[byte]` name goes to `v5_bytes(namespace, b)`. Prefer `v5` over `v3`.
 - Changing `workers:` after a benchmark run on the same machine as the server: 0, one process per core,
   is the default; measure on the target with the load generator elsewhere before changing it.
 
@@ -734,7 +739,7 @@ smallint, integer, bigint; `float` from real and double precision (numeric is re
 `[byte]` from bytea; `str` from any other type's text (dates, uuid, json). Not yet: `transaction` blocks and
 `table` records (refused by name), `rows`, `query`, `migrate` (std.postgres has none), pools and binary codecs. libpq's headers are
 found with `pg_config` (install libpq-dev or Homebrew's libpq).
-UUIDs (ADR 0100 U1, experimental): `import std.uuid.{Uuid, UuidError, v7, parse}`. A `Uuid` is 16 bytes held by
+UUIDs (ADR 0100 U1 and U2, experimental): `import std.uuid.{Uuid, UuidError, v7, parse}`. A `Uuid` is 16 bytes held by
 value; `==` and map keys compare its bits, `<` and `sort_by(it)` its bytes, so `v7()` values sort by the time they were
 made, and each `v7()` a process makes is greater than the one before, even within a millisecond or with the clock set
 back. `v4()` is 122 random bits; both draw from the operating system's random source, and a forked worker draws its
@@ -742,8 +747,14 @@ own. `print`, interpolation, std.log and JSON write canonical text (`017f22e2-79
 reads only a string of it, in either case. `parse(text)` fails with `UuidError` (`Length(found)`, `Character(at)`,
 `Form(message)`); `message(e)` says it in a sentence. Also `nil()`, `max()`, `from_bytes(b)`, `parse_urn`,
 `parse_hex`, and `.version()`, `.variant()`, `.is_nil()`, `.is_max()`, `.to_str()`, `.urn()`, `.hex()`,
-`.bytes()`. Not yet (slice U2 on): v1, v3, v5, v6, v8, `time_ms`, string literals checked as `Uuid`s, and database
-columns (bind `u.to_str()` or `u.bytes()` until then).
+`.bytes()`. Every other version of RFC 9562 too: `v1()` and `v6()` (Gregorian time in 100 ns, a clock sequence and a
+node of 48 random bits with the multicast bit, chosen once per process and again after `fork`; each later than the
+one before; `v6` sorts by time), `v3(namespace, name)` (MD5) and `v5(namespace, name)` (SHA-1) for names in
+`dns()`, `url()`, `oid()` or `x500()` (`v3_bytes` and `v5_bytes` take a `[byte]` name), and `v8(b)?`, 16 bytes of the
+program's with the version and variant set. `u.time_ms()` gives a v1, v6 or v7's Unix time in milliseconds, `none`
+for other versions; `time_v7(ms)?`, `time_v1(t)?` and `time_v6(t)?` (`t` in 100 ns since 1970, with optional
+`clock_seq:` and `node:`) make one for a given instant, for backfills and tests. Not yet (slice U3 on): string literals
+checked as `Uuid`s, and database columns (bind `u.to_str()` or `u.bytes()` until then).
 Predicates (ADR 0083 DB4, experimental): a condition used by several blocks is declared once, at the top level,
 `predicate matching(s: Search, pattern: str) { ($s.text = '' OR title LIKE $pattern ESCAPE '\') AND ($s.genre = '' OR genre = $s.genre) }`,
 and spliced with `sql { SELECT count(*) FROM books WHERE @{matching(s, pattern)} }`. The splice is put in

@@ -1,6 +1,7 @@
-//! ADR 0100 U1: std.uuid's `Uuid`, `v4`, `v7`, reading and writing text
-//! and bytes, ordering, JSON and logs, in programs built by fastc, and the
-//! v7 state driven with a clock the test sets (tests/uuid/v7_state.c).
+//! ADR 0100 U1 and U2: std.uuid's `Uuid`, every version, reading and
+//! writing text and bytes, ordering, JSON and logs, in programs built by
+//! fastc, and the v7, v1 and v6 state driven with a clock the test sets,
+//! with MD5 and SHA-1's vectors (tests/uuid/v7_state.c).
 use std::{fs, path::PathBuf, process::Command};
 
 struct Dir(PathBuf);
@@ -88,6 +89,138 @@ fn main() fails UuidError {
         ffffffff-ffff-ffff-ffff-ffffffffffff true Future\n\
         Microsoft Future\n\
         1000 1000 true\n");
+}
+
+#[test]
+fn rfc_9562_appendix_values_of_every_version_exactly() {
+    let (out, _) = run("appendix", r#"import std.uuid.{Uuid, UuidError, v3, v5, v8, v3_bytes, v5_bytes, time_v1, time_v6, dns, url, oid, x500, parse}
+import std.crypto.{sha256}
+
+fn main() fails UuidError {
+    # Appendix A.1 and A.5: Tuesday, February 22, 2022 2:22:22 PM GMT-05:00,
+    # in 100 ns intervals since 1970, with the example's clock sequence and node.
+    t = 16455577420000000
+    a1 = time_v1(t, clock_seq: 0x33c8, node: 0x9f6bdeced846)?
+    a5 = time_v6(t, clock_seq: 0x33c8, node: 0x9f6bdeced846)?
+    print(a1, a1.version(), a1.time_ms())
+    print(a5, a5.version(), a5.time_ms())
+    # A.2 and A.4: the DNS namespace and www.example.com.
+    print(v3(dns(), "www.example.com"), v3_bytes(dns(), "www.example.com".bytes()) == v3(dns(), "www.example.com"))
+    print(v5(dns(), "www.example.com"), v5_bytes(dns(), "www.example.com".bytes()) == v5(dns(), "www.example.com"))
+    # B.1: v8's bits are the program's; B.2: SHA-256 of the namespace and
+    # name, the first 16 bytes, as v8.
+    b1 = parse("2489e9ad-2ee2-8e00-8ec9-32d5f69181c0")?
+    print(v8(b1.bytes())?, v8([0xff.to(byte)].repeat(16))?)
+    mut named = dns().bytes()
+    named.append("www.example.com".bytes())
+    print(v8(sha256(named).take(16))?)
+    print(dns(), url(), oid(), x500())
+}
+"#);
+    assert_eq!(out, "c232ab00-9414-11ec-b3c8-9f6bdeced846 1 1645557742000\n\
+        1ec9414c-232a-6b00-b3c8-9f6bdeced846 6 1645557742000\n\
+        5df41881-3aed-3515-88a7-2f4a814cf09e true\n\
+        2ed6657d-e927-568b-95e1-2665a8aea6a2 true\n\
+        2489e9ad-2ee2-8e00-8ec9-32d5f69181c0 ffffffff-ffff-8fff-bfff-ffffffffffff\n\
+        5c146b14-3c52-8afd-938a-375d0df1fbf6\n\
+        6ba7b810-9dad-11d1-80b4-00c04fd430c8 6ba7b811-9dad-11d1-80b4-00c04fd430c8 6ba7b812-9dad-11d1-80b4-00c04fd430c8 6ba7b814-9dad-11d1-80b4-00c04fd430c8\n");
+}
+
+#[test]
+fn time_based_versions_sort_by_time_and_give_it_back() {
+    let (out, _) = run("timed", r#"import std.uuid.{Uuid, UuidError, v1, v4, v6, time_v1, time_v6, time_v7, message, dns, v5}
+
+fn main() fails UuidError {
+    mut last1 = v1()
+    mut last6 = v6()
+    mut wrong = 0
+    for _ in 0..100000 {
+        a = v1()
+        b = v6()
+        # v6 sorts by time; v1 doesn't (its time's low bits come first), but
+        # its time still increases.
+        if not (b > last6) or (a.time_ms() catch 0) < (last1.time_ms() catch 0) or a.hex()[16..] != last1.hex()[16..] { wrong += 1 }
+        last1 = a
+        last6 = b
+    }
+    # v1 and v6 share the process's clock sequence and node.
+    print(wrong, last1.version(), last6.version(), last1.hex()[16..] == last6.hex()[16..])
+    # Earlier instants sort first, also before 1970.
+    early = time_v6(-100000000000, clock_seq: 1, node: 1)?
+    later = time_v6(100000000000, clock_seq: 1, node: 1)?
+    print(early < later, early.time_ms(), later.time_ms())
+    print(time_v7(1645557742000)?.time_ms(), time_v7(0)?.time_ms(), time_v1(0)?.time_ms())
+    print(v4().time_ms(), v5(dns(), "x").time_ms())
+    bad = time_v7(-1) catch e {
+        print(message(e))
+        return
+    }
+    print(bad)
+}
+"#);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines[0], "0 1 6 true", "{out}");
+    assert_eq!(lines[1], "true -10000000 10000000");
+    assert_eq!(lines[2], "1645557742000 0 0");
+    assert_eq!(lines[3], "none none");
+    assert!(lines[4].starts_with("a v7 time is 48 bits"), "{out}");
+}
+
+#[test]
+fn v1_and_v6_nodes_have_the_multicast_bit_and_differ_between_processes() {
+    let source = r#"import std.uuid.{v1, v6}
+
+fn main() {
+    a = v1()
+    b = v6()
+    print(a.hex()[20..], b.hex()[20..], a.bytes()[10])
+}
+"#;
+    let (first, _) = run("node", source);
+    let (second, _) = run("node", source);
+    let parse = |out: &str| -> (String, u8) {
+        let parts: Vec<&str> = out.split_whitespace().collect();
+        assert_eq!(parts[0], parts[1], "v1 and v6 share the process's node");
+        (parts[0].to_string(), parts[2].parse().unwrap())
+    };
+    let (n1, octet1) = parse(&first);
+    let (n2, octet2) = parse(&second);
+    assert_eq!(octet1 & 1, 1, "multicast bit: {first}");
+    assert_eq!(octet2 & 1, 1, "multicast bit: {second}");
+    assert_ne!(n1, n2, "two processes chose the same node");
+}
+
+#[test]
+fn time_and_byte_arguments_out_of_range_are_refused() {
+    let (out, _) = run("ranges", r#"import std.uuid.{Uuid, UuidError, time_v1, time_v7, v8, message}
+
+fn show(make: fn() -> Uuid fails UuidError) {
+    u = make() catch e {
+        print(message(e))
+        return
+    }
+    print(u)
+}
+
+fn wide_clock() -> Uuid fails UuidError = time_v1(0, clock_seq: 0x4000)?
+fn negative_node() -> Uuid fails UuidError = time_v1(0, node: -1)?
+fn before_1582() -> Uuid fails UuidError = time_v1(-122192928000000001)?
+fn past_10889() -> Uuid fails UuidError = time_v7(0x1000000000000)?
+fn fifteen_bytes() -> Uuid fails UuidError = v8([0.to(byte)].repeat(15))?
+
+fn main() {
+    show(wide_clock)
+    show(negative_node)
+    show(before_1582)
+    show(past_10889)
+    show(fifteen_bytes)
+}
+"#);
+    assert_eq!(out, "a clock sequence is 14 bits, 0 to 16383\n\
+        a node is 48 bits, 0 to 0xffffffffffff\n\
+        a v1 or v6 time is 60 bits of 100 ns intervals from 1582-10-15, to the year 5236\n\
+        a v7 time is 48 bits of milliseconds since 1970, to the year 10889\n\
+        a UUID is 36 characters, `8-4-4-4-12` hexadecimal digits, not 15\n");
 }
 
 #[test]

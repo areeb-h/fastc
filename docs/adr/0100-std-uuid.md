@@ -1,8 +1,9 @@
 # ADR 0100: std.uuid, every RFC 9562 version, native in data
 
 - **Status:** Accepted 2026-12-15, at the owner's request ("uuid all
-  versions should be supported natively and really well"). Slice U1 is
-  implemented (see "U1 as built"); U2 to U5 are not.
+  versions should be supported natively and really well"). Slices U1 and
+  U2 are implemented (see "U1 as built" and "U2 as built"); U3 to U5
+  are not.
 - **Date:** 2026-12-15
 - **Numbered 0100** because 0094 (std.fs paths), 0095 (measured
   meta-optimization), 0096 (native code generation) and 0097 (the
@@ -89,7 +90,8 @@ Every version and both special values of RFC 9562 section 5:
 | `nil()` | | all zero | |
 | `max()` | | all one bits | |
 
-- `name` is `str` or `[byte]`; `namespace` is a `Uuid`. The namespaces
+- `name` is `str` or `[byte]` (as built, a `[byte]` name goes to
+  `v3_bytes` and `v5_bytes`: see "U2 as built"); `namespace` is a `Uuid`. The namespaces
   are std.uuid's `dns`, `url`, `oid` and `x500`.
 - MD5 and SHA-1 are added to std.uuid's C shim for v3 and v5 only:
   - they are not exported, and not cryptography: RFC 9562 uses them to
@@ -248,7 +250,8 @@ language change contract requires.
   millisecond (the counter fills) and the clock set back an hour, each
   greater than the last; a seeded counter's top bit clear; a forked
   child's random bits and v7 state its own.
-- Not in U1: `time_ms`, the namespaces, v1, v3, v5, v6, v8 (U2);
+- Not in U1 (U2 has since added them, below): `time_ms`, the
+  namespaces, v1, v3, v5, v6, v8;
   literals checked when compiling (U3); database columns (U4: a `Uuid`
   in a `sql` block is refused as a record is, so bind `u.to_str()` or
   `u.bytes()`); benchmarks (U5).
@@ -256,6 +259,48 @@ language change contract requires.
   canonical text's pattern (crates/check/src/api.rs). A program built in
   partitions has a v4 pool per C unit that uses one; v7's state is in
   the unit holding `v7`, so its order is kept.
+
+## U2 as built
+
+- `v1()` and `v6()` take their 60-bit Gregorian timestamp from
+  `fastc_uuid_ticks` (std/uuid.c), in 100 ns from `CLOCK_REALTIME`, by
+  v7's rule: a later instant is used as it is, and the same instant or a
+  clock that went back takes the last count plus one. So every v1 or v6 a
+  process (thread) makes has a later time than the one before, and the
+  clock sequence never needs to change: it is 14 random bits, and the
+  node 48 random bits with the multicast bit set (section 6.10), both
+  chosen at first use and again after `fork` (the same `pthread_atfork`
+  count as v7's state). v1 and v6 share the count, the sequence and the
+  node. Running ahead of the clock happens only past ten million a
+  second, as v7 moves ahead when its counter fills.
+- `v3` and `v5` hash the namespace's 16 bytes and the name with MD5 (RFC
+  1321) and SHA-1 (FIPS 180-4), written in std/uuid.c and declared only
+  in std/uuid.fc's private extern block, so no program can call them.
+  **Deviation:** Fastc functions share a name only when their first
+  parameters differ, so a `[byte]` name goes to `v3_bytes` and
+  `v5_bytes`; `v3` and `v5` take a `str`.
+- `v8(b)` requires exactly 16 bytes (`Length` otherwise) and sets the
+  version and variant over them.
+- `time_ms` reads the timestamp back for v1, v6 and v7, rounding down to
+  milliseconds, also before 1970; any other version gives `none`.
+- **Addition:** `time_v6(t)` alongside `time_v1(t)`, so Appendix A.5's
+  v6 can be made exactly. Both take `t` in 100 ns since the Unix epoch
+  (not since 1582, so it lines up with `time_ms`), and optional
+  `clock_seq:` and `node:`, which default to the process's; out-of-range
+  values fail with `Form`. `time_v7(ms)` takes random bits after the
+  timestamp and doesn't touch `v7()`'s state.
+- The namespaces are functions, `dns()`, `url()`, `oid()` and `x500()`
+  (section 6.6's values).
+- Tests: crates/cli/tests/uuid.rs gains Appendix A.1, A.2, A.4 and A.5
+  and Appendix B.1 and B.2 exactly (B.2 through std.crypto's `sha256` and
+  `v8`); v1's time never going back, v1 and v6 sharing a clock sequence
+  and node, v6 sorting by time also before 1970; `time_ms` round trips;
+  each out-of-range refusal; and two processes choosing different nodes,
+  each with the multicast bit. tests/uuid/v7_state.c checks MD5 against
+  RFC 1321's suite and SHA-1 against FIPS 180's examples (one block, two
+  blocks, a million `a`s) and the empty message, a million v1 counts with
+  the clock standing still and set back an hour, Appendix A.1's
+  Gregorian count, and a forked child choosing its own node.
 
 ## Rejected alternatives
 

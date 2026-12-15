@@ -2,13 +2,17 @@
 # compared and hashed by their bits, ordered as unsigned bytes, printed,
 # logged and sent as JSON in canonical text. Experimental.
 #
-# Slice U1: `nil`, `max`, `v4`, `v7`, reading and writing text and
-# bytes, and the accessors. v1, v3, v5, v6, v8, the namespaces and
-# `time_ms` are slice U2.
+# Every version of RFC 9562 section 5 and both special values: `v1` to
+# `v8`, `nil` and `max`, with the namespaces for `v3` and `v5`.
 
 extern "stdint.h" {
     fn fastc_uuid_random() -> u64
     fn fastc_uuid_v7_high() -> u64
+    fn fastc_uuid_ticks() -> u64
+    fn fastc_uuid_clock_seq() -> u64
+    fn fastc_uuid_node() -> u64
+    fn fastc_uuid_md5(data: [byte], out: mut [byte])
+    fn fastc_uuid_sha1(data: [byte], out: mut [byte])
 }
 
 # A UUID: 16 bytes in RFC 9562's order, held by value. It prints, logs and
@@ -46,6 +50,127 @@ export fn v4() -> Uuid {
 export fn v7() -> Uuid = Uuid(hi: fastc_uuid_v7_high(), lo: rfc_variant(fastc_uuid_random()))
 
 fn rfc_variant(bits: u64) -> u64 = bits & 0x3fffffffffffffff | 0x8000000000000000
+
+# A version 1 UUID: the time in 100 ns intervals since 1582-10-15, a clock
+# sequence and a node. The node is 48 random bits with the multicast bit
+# set, chosen once per process (RFC 9562 section 6.10), never a hardware
+# address. Each `v1()` or `v6()` a process makes has a later time than the
+# one before. Prefer `v7` for new keys; `v1` is for systems that expect it.
+export fn v1() -> Uuid = Uuid(hi: high_v1(fastc_uuid_ticks()), lo: clock_node(fastc_uuid_clock_seq(), fastc_uuid_node()))
+
+# A version 6 UUID: `v1`'s fields with the time's most significant bits
+# first, so v6 values sort by the time they were made.
+export fn v6() -> Uuid = Uuid(hi: high_v6(fastc_uuid_ticks()), lo: clock_node(fastc_uuid_clock_seq(), fastc_uuid_node()))
+
+# v1's first 64 bits from a 60-bit Gregorian timestamp: time_low, time_mid,
+# the version, time_high.
+fn high_v1(ticks: u64) -> u64 = (ticks & 0xffffffff) << 32 | (ticks >> 32 & 0xffff) << 16 | 0x1000 | ticks >> 48 & 0xfff
+
+# v6's: time_high, time_mid, the version, time_low.
+fn high_v6(ticks: u64) -> u64 = ticks >> 12 << 16 | 0x6000 | ticks & 0xfff
+
+fn clock_node(clock_seq: u64, node: u64) -> u64 = 0x8000000000000000 | (clock_seq & 0x3fff) << 48 | node & 0xffffffffffff
+
+# 100 ns intervals from 1582-10-15, v1 and v6's epoch, to 1970-01-01.
+fn gregorian() -> int = 0x01b21dd213814000
+
+# A version 1 UUID for a given instant, `t` in 100 ns intervals since the
+# Unix epoch, for backfills and tests. The clock sequence and node are the
+# process's unless given: a clock sequence is 14 bits, a node 48.
+export fn time_v1(t: int, clock_seq: int? = none, node: int? = none) -> Uuid fails UuidError {
+    ticks = gregorian_ticks(t)?
+    Uuid(hi: high_v1(ticks), lo: given_clock_node(clock_seq, node)?)
+}
+
+# A version 6 UUID for a given instant, as `time_v1`.
+export fn time_v6(t: int, clock_seq: int? = none, node: int? = none) -> Uuid fails UuidError {
+    ticks = gregorian_ticks(t)?
+    Uuid(hi: high_v6(ticks), lo: given_clock_node(clock_seq, node)?)
+}
+
+fn gregorian_ticks(t: int) -> u64 fails UuidError {
+    if t < -gregorian() or t >= 0x1000000000000000 - gregorian() {
+        fail Form(message: "a v1 or v6 time is 60 bits of 100 ns intervals from 1582-10-15, to the year 5236")
+    }
+    (t + gregorian()).to(u64)
+}
+
+fn given_clock_node(clock_seq: int?, node: int?) -> u64 fails UuidError {
+    seq = clock_seq catch fastc_uuid_clock_seq().to(int)
+    if seq < 0 or seq > 0x3fff {
+        fail Form(message: "a clock sequence is 14 bits, 0 to 16383")
+    }
+    n = node catch fastc_uuid_node().to(int)
+    if n < 0 or n > 0xffffffffffff {
+        fail Form(message: "a node is 48 bits, 0 to 0xffffffffffff")
+    }
+    clock_node(seq.to(u64), n.to(u64))
+}
+
+# A version 7 UUID for a given instant, `ms` milliseconds since the Unix
+# epoch, with random bits after it, for backfills and tests. It doesn't
+# take part in `v7()`'s order.
+export fn time_v7(ms: int) -> Uuid fails UuidError {
+    if ms < 0 or ms > 0xffffffffffff {
+        fail Form(message: "a v7 time is 48 bits of milliseconds since 1970, to the year 10889")
+    }
+    Uuid(hi: ms.to(u64) << 16 | 0x7000 | fastc_uuid_random() & 0xfff, lo: rfc_variant(fastc_uuid_random()))
+}
+
+# A version 3 UUID: the MD5 of `namespace`'s bytes and `name`, so the same
+# name in the same namespace always gives the same UUID. RFC 9562 prefers
+# `v5`; `v3` is for systems that expect it.
+export fn v3(namespace: Uuid, name: str) -> Uuid = v3_bytes(namespace, name.bytes())
+
+# `v3` of a name given as bytes.
+export fn v3_bytes(namespace: Uuid, name: [byte]) -> Uuid {
+    mut out: [byte] = [0].repeat(16)
+    fastc_uuid_md5(named(namespace, name), out)
+    stamped(out, 3)
+}
+
+# A version 5 UUID: the first 16 bytes of the SHA-1 of `namespace`'s bytes
+# and `name`, so the same name in the same namespace always gives the same
+# UUID.
+export fn v5(namespace: Uuid, name: str) -> Uuid = v5_bytes(namespace, name.bytes())
+
+# `v5` of a name given as bytes.
+export fn v5_bytes(namespace: Uuid, name: [byte]) -> Uuid {
+    mut out: [byte] = [0].repeat(16)
+    fastc_uuid_sha1(named(namespace, name), out)
+    stamped(out, 5)
+}
+
+fn named(namespace: Uuid, name: [byte]) -> [byte] {
+    mut data = namespace.bytes()
+    data.append(name)
+    data
+}
+
+# A version 8 UUID: the 16 bytes given, with the version and variant set
+# over them, so 122 of their bits are the program's own.
+export fn v8(b: [byte]) -> Uuid fails UuidError {
+    if b.count() != 16 {
+        fail Length(found: b.count())
+    }
+    stamped(b, 8)
+}
+
+# The 16 bytes `b` with version `v` and RFC 9562's variant set.
+fn stamped(b: [byte], v: int) -> Uuid {
+    u = from_bytes(b) catch nil()
+    Uuid(hi: u.hi & 0xffffffffffff0fff | v.to(u64) << 12, lo: rfc_variant(u.lo))
+}
+
+# The namespaces of RFC 9562 section 6.6, for `v3` and `v5`: names that
+# are domain names, URLs, ISO object identifiers and X.500 names.
+export fn dns() -> Uuid = Uuid(hi: 0x6ba7b8109dad11d1, lo: 0x80b400c04fd430c8)
+
+export fn url() -> Uuid = Uuid(hi: 0x6ba7b8119dad11d1, lo: 0x80b400c04fd430c8)
+
+export fn oid() -> Uuid = Uuid(hi: 0x6ba7b8129dad11d1, lo: 0x80b400c04fd430c8)
+
+export fn x500() -> Uuid = Uuid(hi: 0x6ba7b8149dad11d1, lo: 0x80b400c04fd430c8)
 
 # A UUID from its canonical text: 36 characters, hexadecimal digits in
 # either case with hyphens after the 8th, 12th, 16th and 20th. Braces,
@@ -187,6 +312,21 @@ export fn variant(u: Uuid) -> Variant {
         return Rfc9562
     }
     if top == 6 then Microsoft else Future
+}
+
+# When a v1, v6 or v7 UUID was made, in milliseconds since the Unix
+# epoch; `none` for any other version.
+export fn time_ms(u: Uuid) -> int? = match version(u) {
+    1 => floor_ms((u.hi >> 32 | (u.hi >> 16 & 0xffff) << 32 | (u.hi & 0xfff) << 48).to(int))
+    6 => floor_ms((u.hi >> 32 << 28 | (u.hi >> 16 & 0xffff) << 12 | u.hi & 0xfff).to(int))
+    7 => (u.hi >> 16).to(int)
+    _ => none
+}
+
+# Milliseconds since 1970, rounded down, from a Gregorian 100 ns count.
+fn floor_ms(ticks: int) -> int {
+    since = ticks - gregorian()
+    if since >= 0 then since // 10000 else -((-since + 9999) // 10000)
 }
 
 export fn is_nil(u: Uuid) -> bool = u.hi == 0 and u.lo == 0
