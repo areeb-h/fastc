@@ -70,6 +70,13 @@ impl Checker<'_> {
             }
         };
         let Some(db) = db else { return };
+        if db.engine.name() == "postgres" {
+            // PostgreSQL's schema comes from its catalogue, read at build
+            // time from a development database (ADR 0084, PG2 and PG5).
+            self.err(span, format!("`table {table}` is on database `{}`, a PostgreSQL database, and `table` records are SQLite's for now", db.name),
+                "write the statements as `sql { … }` blocks run with std.postgres's `one`, `maybe`, `all` and `run` (ADR 0084 PG5 brings `table` records to PostgreSQL)");
+            return;
+        }
         if db.schema.is_none() {
             self.err(span, format!("`table {table}` needs database `{}`'s schema, and it has no migrations", db.name),
                 format!("name its migrations in fastc.toml, `[database.{}]` with `migrations = \"migrations/{}\"`, so the compiler knows the table's key and columns (sql.table)", db.name, db.name));

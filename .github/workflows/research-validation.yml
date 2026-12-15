@@ -33,6 +33,9 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --component clippy
           rustup override set stable
+          # std.postgres's tests start a private PostgreSQL server (ADR 0084 PG1).
+          sudo apt-get update
+          sudo apt-get install -y postgresql libpq-dev
           rustc --version
           cargo --version
           gcc --version

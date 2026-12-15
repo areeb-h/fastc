@@ -457,9 +457,14 @@ impl Checker<'_> {
         self.sql.defaults.insert(module, d.name.clone());
     }
 
-    pub(crate) fn check_open_database(&mut self, database: Option<&Expr>, span: Span) {
+    /// `open`'s or `connect`'s database (`idx` is which): written as
+    /// text naming one of the program's databases, of the engine whose
+    /// module the call is (ADR 0083 Revision 4, ADR 0084 PG1).
+    pub(crate) fn check_open_database(&mut self, idx: usize, database: Option<&Expr>, span: Span) {
         let databases = fastc_data::project::get();
-        match database {
+        let module = self.known_std.get(&idx).copied().unwrap_or("sqlite");
+        let call = if module == "postgres" { "connect" } else { "open" };
+        let named = match database {
             Some(e) => {
                 let name = match &e.kind {
                     ExprKind::Str(parts) => match parts.as_slice() {
@@ -469,18 +474,37 @@ impl Checker<'_> {
                     _ => None,
                 };
                 let Some(name) = name else {
-                    self.err(e.span, "`open`'s database is written as text, so the compiler can check it",
+                    self.err(e.span, format!("`{call}`'s database is written as text, so the compiler can check it"),
                         format!("write one of {}: `database: \"{}\"`", quoted(&databases.names()), databases.names()[0]));
                     return;
                 };
-                if databases.named(name).is_none() {
+                let Some(d) = databases.named(name) else {
                     self.err(e.span, format!("there is no database `{name}`"),
                         format!("the program's databases are {}", quoted(&databases.names())));
-                }
+                    return;
+                };
+                (d, e.span)
             }
-            None if databases.list.len() > 1 => self.err(span, "this `open` doesn't say which database it opens, and the project has several",
-                format!("write `open(path, database: \"NAME\")`, one of {}", quoted(&databases.names()))),
-            None => {}
+            None if databases.list.len() > 1 => {
+                let path = if call == "connect" { "url" } else { "path" };
+                self.err(span, format!("this `{call}` doesn't say which database it opens, and the project has several"),
+                    format!("write `{call}({path}, database: \"NAME\")`, one of {}", quoted(&databases.names())));
+                return;
+            }
+            None => (&databases.list[0], span),
+        };
+        let (d, at) = named;
+        let engine = d.engine.name();
+        if engine == module {
+            return;
+        }
+        let how = if engine == "postgres" { "std.postgres's `connect(url)`" } else { "std.sqlite's `open(path)`" };
+        if databases.declared {
+            self.err(at, format!("database `{}` is a {} database, which `{call}` doesn't open", d.name, d.engine.title()),
+                format!("open it with {how}, or set its engine in fastc.toml: `[database.{}] engine = \"{module}\"`", d.name));
+        } else {
+            self.err(at, format!("`{call}` opens a {} database, and the program's one database, `main`, is SQLite's: no fastc.toml declares it", if module == "postgres" { "PostgreSQL" } else { "SQLite" }),
+                format!("declare it in fastc.toml: `[database.main] engine = \"{module}\"`"));
         }
     }
 

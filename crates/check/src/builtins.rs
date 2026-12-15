@@ -51,7 +51,7 @@ struct Entry(Known, &'static str, &'static str, usize, Implementation);
 
 use Implementation::{Compiler, Std};
 
-const FUNCTIONS: [Entry; 175] = [
+const FUNCTIONS: [Entry; 192] = [
     Entry(Known::Encode, "json", "encode", 1, Compiler),
     Entry(Known::EncodeFor, "json", "encode_for", 2, Compiler),
     Entry(Known::EncodeOnly, "json", "encode_only", 2, Compiler),
@@ -207,6 +207,23 @@ const FUNCTIONS: [Entry; 175] = [
     Entry(Known::TxCommit, "sqlite", "tx_commit", 1, Std),
     Entry(Known::SqlKeyChanged, "sqlite", "key_changed", 2, Std),
     Entry(Known::RowsNext, "sqlite", "rows_next", 1, Std),
+    Entry(Known::FromRow, "postgres", "from_row", 1, Compiler),
+    Entry(Known::Shape, "postgres", "shape", 1, Compiler),
+    Entry(Known::RowShape, "postgres", "row_shape", 2, Std),
+    Entry(Known::ColumnIndex, "postgres", "column_index", 3, Std),
+    Entry(Known::ColumnOnly, "postgres", "column_only", 1, Std),
+    Entry(Known::RowNull, "postgres", "row_null", 2, Std),
+    Entry(Known::RowInt, "postgres", "row_int", 3, Std),
+    Entry(Known::RowRanged, "postgres", "row_ranged", 6, Std),
+    Entry(Known::RowFloat, "postgres", "row_float", 3, Std),
+    Entry(Known::RowBool, "postgres", "row_bool", 3, Std),
+    Entry(Known::RowStr, "postgres", "row_str", 3, Std),
+    Entry(Known::RowBytes, "postgres", "row_bytes", 3, Std),
+    Entry(Known::SqlOne, "postgres", "one", 2, Std),
+    Entry(Known::SqlMaybe, "postgres", "maybe", 2, Std),
+    Entry(Known::SqlAll, "postgres", "all", 2, Std),
+    Entry(Known::SqlRun, "postgres", "run", 3, Std),
+    Entry(Known::SqlOpen, "postgres", "connect", 3, Std),
     Entry(Known::MemoryAlloc, "memory", "alloc", 2, Compiler),
     Entry(Known::MemoryFree, "memory", "free", 1, Compiler),
     Entry(Known::MemoryToArray, "memory", "to_array", 1, Compiler),
@@ -302,7 +319,9 @@ impl Checker<'_> {
                     continue;
                 }
                 self.known_fns.insert(idx, e.0);
-                self.known_idx.insert(e.0, idx);
+                self.known_idx.entry(e.0).or_insert(idx);
+                self.known_in.insert((e.0, m.module), idx);
+                self.known_std.insert(idx, e.1);
             }
             for &(id, t) in &m.types {
                 let Some(span) = t.builtin else { continue };
@@ -316,7 +335,7 @@ impl Checker<'_> {
                 }
             }
             let Some(std) = m.std else { continue };
-            let unmarked: Vec<&Entry> = FUNCTIONS.iter().filter(|e| e.1 == std && !self.known_idx.contains_key(&e.0)).collect();
+            let unmarked: Vec<&Entry> = FUNCTIONS.iter().filter(|e| e.1 == std && !self.known_in.contains_key(&(e.0, m.module))).collect();
             for e in unmarked {
                 self.err(Span::default(), format!("std.{std}'s `{}` isn't marked `builtin`, which the compiler needs", e.2), "mark it, or remove it from crates/check/src/builtins.rs");
             }
@@ -331,6 +350,12 @@ impl Checker<'_> {
     /// The declaration known as `k`, when its module is loaded.
     pub(crate) fn known(&self, k: Known) -> Option<usize> {
         self.known_idx.get(&k).copied()
+    }
+
+    /// Whether `t` is the handle (`Db`) of std module `engine`'s database
+    /// engine: the type its `open` or `connect` gives.
+    pub(crate) fn is_engine_handle(&self, t: &Ty, engine: &str) -> bool {
+        self.known_in.iter().any(|(&(k, _), &idx)| k == Known::SqlOpen && self.known_std.get(&idx) == Some(&engine) && &self.sigs[idx].ret == t)
     }
 
     /// Whether function `idx` is the one known as `k`.

@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+### Added (ADR 0084 PG1: std.postgres, experimental)
+
+- `[database.NAME] engine = "postgres"` in fastc.toml, and std.postgres:
+  `connect(url: Secret[str], database: "", insecure_local: false)`, then
+  `exec`, `one`, `maybe`, `all` and `run`. The same `sql { … }` blocks
+  run there, with `$1`, `$2`… parameters, and fail with std.sql's
+  `SqlError`. libpq is linked only into programs that import it; its
+  headers are found with `pg_config`.
+- `connect` verifies the server (`sslmode=verify-full`, the only mode
+  accepted) and logs in with SCRAM-SHA-256 only, so a server asking for
+  `md5` or `password` is refused. `require_auth` and
+  `channel_binding=disable` in the URL are refused. `insecure_local`
+  allows a Unix socket or localhost without TLS and is refused for any
+  other host. No message repeats the URL or its password.
+- SQLSTATEs map to `Constraint`, `SerializationFailure`, `Deadlock`,
+  `ReadOnly` and `Busy`, and anything else to `Engine(code, message)`.
+  Columns decode by their PostgreSQL type, and `numeric` is refused as a
+  `float`.
+- Refused when compiling: `connect` on a SQLite database (including the
+  implicit `main`), `open` on a PostgreSQL one, `table` records and
+  `transaction` blocks on PostgreSQL, and `migrations`,
+  `sqlite_minimum` or `exclusive` for a PostgreSQL database.
+- Tested against a private PostgreSQL server with TLS and SCRAM, md5 and
+  password roles (crates/cli/tests/postgres.rs); CI's full gate installs
+  `postgresql` and `libpq-dev`.
+
 ### Fixed
 
 - Under `FASTC_STRICT=1`, a program running a `sql` block failed to
