@@ -106,6 +106,11 @@ impl Checker<'_> {
                 return None;
             }
             StmtKind::Fail(value) => self.failed(cx, value),
+            StmtKind::Return(_) if cx.open_transaction().is_some() => {
+                self.err(s.span, "`return` can't leave a `transaction` block",
+                    "end the block, then return: give the block a value, `x = transaction db as tx { … }`, and return it after (transaction.early_exit)");
+                return None;
+            }
             StmtKind::Return(_) if !cx.lambdas.is_empty() => {
                 self.err(s.span, "`return` can't leave a lambda", "a lambda gives its body's value; for more, write a named function");
                 return None;
@@ -124,6 +129,12 @@ impl Checker<'_> {
             }
             StmtKind::IfLet { name, name_span, value, then, els } => self.if_let(cx, name, *name_span, value, then, els.as_ref())?,
             StmtKind::Break | StmtKind::Continue => {
+                if cx.loops == 0 && cx.open_transaction().is_some() {
+                    let w = if matches!(s.kind, StmtKind::Break) { "break" } else { "continue" };
+                    self.err(s.span, format!("`{w}` can't leave a `transaction` block"),
+                        "end the block, then leave the loop: give the block a value and test it after (transaction.early_exit)");
+                    return None;
+                }
                 if cx.loops == 0 {
                     let w = if matches!(s.kind, StmtKind::Break) { "break" } else { "continue" };
                     self.err(s.span, format!("`{w}` outside of a loop"), "");

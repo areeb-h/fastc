@@ -65,6 +65,7 @@ mod region;
 mod sealed;
 mod predicate;
 mod sql_block;
+mod transaction;
 mod specialize;
 mod stmt;
 mod text;
@@ -440,6 +441,11 @@ struct FnCx {
     /// The span of the expression a statement is made of, while it is
     /// checked: a `match` there is a statement, its values unused.
     statement_at: Option<Span>,
+    /// The `transaction` blocks being checked, innermost last (ADR 0083
+    /// section 8).
+    transactions: Vec<transaction::TxScope>,
+    /// Names read for another field than a transaction's handle.
+    unrelated: Vec<Span>,
 }
 
 /// The errors a lambda may fail with: its function type's, or, when its
@@ -710,7 +716,7 @@ impl<'a> Checker<'a> {
     fn function_body(&mut self, f: &ast::FnDecl, index: usize) -> HFn {
         let ret = self.sigs[index].ret.clone();
         let fails = self.sigs[index].errs.is_some();
-        let mut cx = FnCx { locals: Vec::new(), scopes: vec![Vec::new()], index, ret: ret.clone(), loops: 0, lambdas: Vec::new(), lambda_errs: Vec::new(), hoisted: Vec::new(), statement_at: None };
+        let mut cx = FnCx { locals: Vec::new(), scopes: vec![Vec::new()], index, ret: ret.clone(), loops: 0, lambdas: Vec::new(), lambda_errs: Vec::new(), hoisted: Vec::new(), statement_at: None, transactions: Vec::new(), unrelated: Vec::new() };
         let mut params = Vec::new();
         let mut borrowed = Vec::new();
         let mut by_ref = Vec::new();

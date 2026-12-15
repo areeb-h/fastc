@@ -28,6 +28,9 @@ impl Gen<'_> {
     /// `from`), converted to this function's error set. Releases
     /// everything first.
     pub(crate) fn leave_with_error(&mut self, err: &str, from: &[Ty], start: bool) {
+        if !self.fail_targets.is_empty() {
+            return self.fail_to_block(err, from, start);
+        }
         let to = self.errs.clone().expect("checker: only a function that can fail passes errors on");
         let e = self.convert_err(err, from, &to);
         self.release_all_frames();
@@ -39,7 +42,7 @@ impl Gen<'_> {
 
     /// An error of one of `from` as one of `to`, which includes all of
     /// them. Both sets are sorted, so member indices are found by lookup.
-    fn convert_err(&mut self, err: &str, from: &[Ty], to: &[Ty]) -> String {
+    pub(crate) fn convert_err(&mut self, err: &str, from: &[Ty], to: &[Ty]) -> String {
         if from == to {
             return err.to_string();
         }

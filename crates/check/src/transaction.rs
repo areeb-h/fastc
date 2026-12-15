@@ -1,0 +1,278 @@
+//! `transaction [read|serializable] db as tx { … }` blocks (ADR 0083
+//! section 8). A block is a fallible expression: std.sqlite's `tx_begin`,
+//! the handle bound to `tx_handle`, the body, then `tx_commit`. An error
+//! raised inside, by `fail`, `?` or the commit, goes to the block's end,
+//! where the guard's drop rolls the transaction back, and on to the
+//! block's result. Refused when compiling: leaving the block by `return`,
+//! `break`, `continue` or `?` on an optional; the outer handle used inside;
+//! the handle escaping; a statement's error caught inside; a write in a
+//! `read` block.
+use crate::builtins::Known;
+use crate::hir::*;
+use crate::*;
+use fastc_data::engine::TransactionKind;
+use fastc_syntax::ast::{Expr, ExprKind, StmtKind, TxMode};
+
+/// An open `transaction` block, while its body is checked.
+pub(crate) struct TxScope {
+    /// How many lambdas enclosed the block: a jump inside a lambda made in
+    /// the body leaves the lambda, not the block.
+    pub lambdas: usize,
+    /// The local the outer handle is read from, when it is a name or a
+    /// field path, which the body may not use.
+    pub outer: Option<LocalId>,
+    /// The handle as written, `app.db` as `["app", "db"]`, when it is a
+    /// name or a field path: a use of another field of `app` is no use of
+    /// the connection.
+    pub path: Vec<String>,
+    pub kind: TransactionKind,
+}
+
+impl FnCx {
+    /// The transaction block a jump here would leave: one made at this
+    /// lambda depth.
+    pub(crate) fn open_transaction(&self) -> Option<&TxScope> {
+        self.transactions.last().filter(|t| t.lambdas == self.lambdas.len())
+    }
+
+    /// The kind of the innermost transaction block, lambdas included.
+    pub(crate) fn transaction_kind(&self) -> Option<TransactionKind> {
+        self.transactions.last().map(|t| t.kind)
+    }
+}
+
+impl Checker<'_> {
+    /// `e`, a `transaction` block.
+    pub(crate) fn transaction_expr(&mut self, cx: &mut FnCx, e: &Expr, expected: Option<&Ty>) -> (HExprKind, Ty) {
+        let ExprKind::Transaction { mode, handle, name, name_span, body } = &e.kind else { unreachable!("a transaction block") };
+        let (mode, name_span, span) = (*mode, *name_span, e.span);
+        let h = self.expr(cx, handle, None);
+        let (Some(begin), Some(bind), Some(commit)) = (self.known(Known::TxBegin), self.known(Known::TxHandle), self.known(Known::TxCommit)) else {
+            self.err(span, "a `transaction` block needs std.sqlite", "import it: `import std.sqlite.{Db, open}`");
+            return (HExprKind::Int(0), Ty::Error);
+        };
+        let db_ty = self.sigs[bind].ret.clone();
+        let tx_ty = self.sigs[begin].ret.clone();
+        let begin_errs = self.sigs[begin].errs.clone().unwrap_or_default();
+        if !h.ty.has_error() && h.ty != db_ty {
+            self.err(handle.span, format!("a `transaction` block begins on a {}; this is {}", db_ty.name(), h.ty.name()),
+                "write `transaction db as tx { … }`, where `db` is std.sqlite's `Db`");
+        }
+        let kind = match mode {
+            TxMode::Write => TransactionKind::Write,
+            TxMode::Read => TransactionKind::Read,
+            TxMode::Serializable => TransactionKind::Serializable,
+        };
+        let code = match kind {
+            TransactionKind::Write => 0,
+            TransactionKind::Read => 1,
+            TransactionKind::Serializable => 2,
+        };
+        let guard = self.hidden(cx, "_tx", tx_ty.clone());
+        let first = cx.locals.len();
+        cx.scopes.push(Vec::new());
+        let handle_local = self.declare(cx, name, name_span, db_ty.clone(), LocalKind::Var, false);
+        cx.transactions.push(TxScope { lambdas: cx.lambdas.len(), outer: root_local(&h), path: ast_path(handle).unwrap_or_default(), kind });
+        cx.lambda_errs.push(Some(LambdaErrs { errs: begin_errs.clone(), open: true }));
+        let loops = std::mem::replace(&mut cx.loops, 0);
+
+        let local = |id: LocalId, ty: &Ty| HExpr { kind: HExprKind::Local(id), ty: ty.clone() };
+        let call = |f: usize, args: Vec<HExpr>, ty: Ty| HExpr { kind: HExprKind::Call(f, args), ty };
+        let line = self.line(span);
+        let mut stmts = vec![
+            HStmt { kind: HStmtKind::Let { local: guard, value: try_of(call(begin, vec![h, HExpr { kind: HExprKind::Int(code), ty: Ty::Int }], Ty::Fail(Box::new(tx_ty.clone()), begin_errs.clone()))) }, line },
+            HStmt { kind: HStmtKind::Let { local: handle_local, value: call(bind, vec![local(guard, &tx_ty)], db_ty.clone()) }, line },
+        ];
+        // The last line is the block's value unless the block is a
+        // statement, gives nothing, or ends otherwise.
+        let statement = cx.statement_at == Some(span) || expected == Some(&Ty::Unit);
+        let n = body.stmts.len();
+        let valued = match body.stmts.last().map(|s| &s.kind) {
+            Some(StmtKind::Expr(e)) if !statement && !crate::fail::leaves(e) => Some(e),
+            _ => None,
+        };
+        let upto = if valued.is_some() { n - 1 } else { n };
+        stmts.extend(body.stmts[..upto].iter().filter_map(|s| self.stmt(cx, s)));
+        let mut value = None;
+        if let Some(e) = valued {
+            let v = self.expr(cx, e, expected);
+            let v = match expected {
+                Some(t) if v.ty != Ty::Unit => self.fit(v, t, e.span, || "the `transaction` block's value".into()),
+                _ => v,
+            };
+            if v.ty == Ty::Unit {
+                stmts.push(HStmt { kind: HStmtKind::Expr(v), line: self.line(e.span) });
+            } else if self.bindable(&v, e.span).is_some() {
+                let keep = self.hidden(cx, "_tx_value", v.ty.clone());
+                let ty = v.ty.clone();
+                stmts.push(HStmt { kind: HStmtKind::Let { local: keep, value: v }, line: self.line(e.span) });
+                value = Some(Box::new(local(keep, &ty)));
+            }
+        }
+        let end_line = self.line(Span::new(body.span.end as usize - 1, body.span.end as usize));
+        stmts.push(HStmt { kind: HStmtKind::Expr(try_of(call(commit, vec![local(guard, &tx_ty)], Ty::Fail(Box::new(Ty::Unit), begin_errs)))), line: end_line });
+
+        cx.loops = loops;
+        let errs = cx.lambda_errs.pop().flatten().map(|l| l.errs).unwrap_or_default();
+        cx.transactions.pop();
+        self.pop_scope(cx);
+
+        let block = HBlock { stmts, end_line };
+        for (at, what) in self.escapes(&block, value.as_deref(), handle_local, first, &db_ty) {
+            self.err(name_span, format!("the transaction's handle `{name}` escapes the block at line {at}: {what}"),
+                "use the handle only inside the block: it is closed when the block ends (transaction.escape)");
+        }
+        let ok = value.as_ref().map_or(Ty::Unit, |v| v.ty.clone());
+        let mut errs = errs;
+        generic::canonical_errors(&mut errs);
+        (HExprKind::Fallible { body: block, value }, Ty::Fail(Box::new(ok), errs))
+    }
+
+    /// A `transaction` block where its value is used: its errors pass on,
+    /// as if it were written with `?`.
+    pub(crate) fn passed_on_transaction(&mut self, cx: &mut FnCx, v: HExpr, span: Span) -> HExpr {
+        let Ty::Fail(ok, errs) = &v.ty else { return v };
+        let (ok, errs) = ((**ok).clone(), errs.clone());
+        for e in &errs {
+            if !self.allow_error(cx, e, span) {
+                break;
+            }
+        }
+        HExpr { kind: HExprKind::Try(Box::new(v)), ty: ok }
+    }
+
+    /// A `catch` inside a transaction block on what fails with std.sqlite's
+    /// `SqlError`: refused, since the failed statement aborted the
+    /// transaction, unless it is a nested block, a savepoint the failure
+    /// rolled back to.
+    pub(crate) fn check_caught_statement(&mut self, cx: &FnCx, value: &Expr, ty: &Ty) {
+        if cx.transactions.is_empty() || matches!(value.kind, ExprKind::Transaction { .. }) {
+            return;
+        }
+        let Some(begin) = self.known(Known::TxBegin) else { return };
+        let sql_errs = self.sigs[begin].errs.clone().unwrap_or_default();
+        let Ty::Fail(_, errs) = ty else { return };
+        if errs.iter().any(|e| sql_errs.contains(e)) {
+            self.err(value.span, "a statement's error can't be caught inside a `transaction` block: the failure aborted the transaction",
+                "let it pass on, or put the statement in a nested block: `transaction tx as inner { … } catch e => …`, a savepoint its failure rolls back to (transaction.caught_statement)");
+        }
+    }
+}
+
+/// A name or a field path as written: `app.db` is `["app", "db"]`.
+fn ast_path(e: &Expr) -> Option<Vec<String>> {
+    match &e.kind {
+        ExprKind::Name(n) => Some(vec![n.clone()]),
+        ExprKind::Field { base, name, .. } => {
+            let mut p = ast_path(base)?;
+            p.push(name.clone());
+            Some(p)
+        }
+        _ => None,
+    }
+}
+
+/// The root of a field path `e` that reads another field than a
+/// transaction's handle, such as `app.name` in a block begun on `app.db`.
+pub(crate) fn unrelated_field(cx: &FnCx, e: &Expr) -> Option<Span> {
+    if cx.transactions.is_empty() || !matches!(e.kind, ExprKind::Field { .. }) {
+        return None;
+    }
+    let p = ast_path(e)?;
+    let diverges = |t: &TxScope| t.path.len() > 1 && t.path[0] == p[0] && t.path.iter().zip(&p).any(|(a, b)| a != b);
+    if !cx.transactions.iter().any(diverges) {
+        return None;
+    }
+    let mut root = e;
+    while let ExprKind::Field { base, .. } = &root.kind {
+        root = base;
+    }
+    Some(root.span)
+}
+
+fn try_of(e: HExpr) -> HExpr {
+    let ok = match &e.ty {
+        Ty::Fail(ok, _) => (**ok).clone(),
+        t => t.clone(),
+    };
+    HExpr { kind: HExprKind::Try(Box::new(e)), ty: ok }
+}
+
+/// The local a handle is read from: `db`, or `app.db`'s `app`.
+fn root_local(h: &HExpr) -> Option<LocalId> {
+    match &h.kind {
+        HExprKind::Local(id) => Some(*id),
+        HExprKind::Field(inner, _) => root_local(inner),
+        _ => None,
+    }
+}
+
+impl Checker<'_> {
+    /// Every way the handle leaves the block: assigned to or stored in a local
+    /// declared before it, captured by a function value, raised, or the
+    /// block's value. A value read from the handle (or a local holding it)
+    /// whose type can hold a `Db` carries it.
+    fn escapes(&self, body: &HBlock, value: Option<&HExpr>, handle: LocalId, first: LocalId, db: &Ty) -> Vec<(usize, String)> {
+        use crate::visit::by_ref::{walk_block, walk_expr, Node};
+        let holds = |t: &Ty| self.holds(t, &|t| t == db, &mut Vec::new());
+        // The locals that may hold the handle, to a fixed point.
+        let mut carriers = vec![handle];
+        let mentions = |e: &HExpr, carriers: &[LocalId]| {
+            let mut m = false;
+            walk_expr(e, &mut |n| {
+                if let Node::Expr(HExpr { kind: HExprKind::Local(id), .. }) = n {
+                    m |= carriers.contains(id);
+                }
+            });
+            m
+        };
+        loop {
+            let mut grew = false;
+            walk_block(body, &mut |n| {
+                if let Node::Stmt(HStmt { kind: HStmtKind::Let { local, value } | HStmtKind::Assign { local, value }, .. }) = n {
+                    if *local >= first && !carriers.contains(local) && holds(&value.ty) && mentions(value, &carriers) {
+                        carriers.push(*local);
+                        grew = true;
+                    }
+                }
+            });
+            if !grew {
+                break;
+            }
+        }
+        let carries = |e: &HExpr| holds(&e.ty) && mentions(e, &carriers);
+        let mut out: Vec<(usize, String)> = Vec::new();
+        let mut line = 0;
+        walk_block(body, &mut |n| match n {
+            Node::Stmt(s) => {
+                line = s.line;
+                match &s.kind {
+                    HStmtKind::Assign { local, value } | HStmtKind::Compound { local, value, .. } if *local < first && carries(value) => {
+                        out.push((s.line, "assigned to a variable declared before the block".into()));
+                    }
+                    HStmtKind::PlaceSet { place, value } | HStmtKind::PlaceCompound { place, value, .. } if place.local < first && carries(value) => {
+                        out.push((s.line, "stored in a variable declared before the block".into()));
+                    }
+                    HStmtKind::Raise(e) if carries(e) => out.push((s.line, "raised in an error".into())),
+                    _ => {}
+                }
+            }
+            Node::Expr(e) => match &e.kind {
+                HExprKind::Push(place, v) | HExprKind::Append(place, v) if place.local < first && carries(v) => {
+                    out.push((line, "stored in a variable declared before the block".into()));
+                }
+                HExprKind::MakeFn(l, _) if ownership::free_locals(l).iter().any(|id| carriers.contains(id)) => {
+                    out.push((line, "captured by a function value".into()));
+                }
+                _ => {}
+            },
+        });
+        if let Some(v) = value {
+            if carries(v) {
+                out.push((body.end_line, "it is the block's value".into()));
+            }
+        }
+        out.dedup();
+        out
+    }
+}

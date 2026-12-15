@@ -28,6 +28,7 @@ impl Gen<'_> {
         self.unique.clear();
         self.ret = f.ret.clone();
         self.errs = f.errs.clone();
+        self.fail_targets.clear();
         self.temp = 0;
         self.scopes = vec![Vec::new()];
         self.frames.clear();

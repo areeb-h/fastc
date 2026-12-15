@@ -105,7 +105,7 @@ impl Checker<'_> {
         }
         let Some(db) = db else { return (HExprKind::Int(0), Ty::Error) };
         if scanned && values.len() == params.len() {
-            self.describe_block(db, text.trim(), &values, span, &spliced);
+            self.describe_block(db, text.trim(), &values, span, &spliced, cx.transaction_kind());
         }
         let refused = match refusals.len() {
             0 => HExpr { kind: HExprKind::Str(String::new()), ty: Ty::Str },
@@ -244,12 +244,16 @@ impl Checker<'_> {
     /// (ADR 0083 section 7): refuses what the engine refuses, a name the
     /// schema doesn't have, and a value that can never go into its
     /// column; records the statement and its result columns' facts.
-    fn describe_block(&mut self, db: &Database, text: &str, values: &[(DataType, Span, String)], span: Span, spliced: &[(String, usize)]) {
+    fn describe_block(&mut self, db: &Database, text: &str, values: &[(DataType, Span, String)], span: Span, spliced: &[(String, usize)], transaction: Option<fastc_data::engine::TransactionKind>) {
         let mark = self.diags.len();
         let site = (self.current_module, span.start);
         let known = self.sql.by_site.contains_key(&site);
         let toks = shape::tokens(text, &db.engine.quoting());
         let shape = shape::analyse(&toks);
+        if transaction == Some(fastc_data::engine::TransactionKind::Read) && matches!(shape.kind, Some(shape::Kind::Insert | shape::Kind::Update | shape::Kind::Delete)) {
+            self.err(span, "this statement changes the database, inside a `read` transaction block",
+                "write it in a `transaction` block, or outside this one (transaction.read_only)");
+        }
         let mut facts = None;
         let checked = match db.describe(text) {
             Described::Ok(desc) => {
@@ -322,7 +326,7 @@ impl Checker<'_> {
             result,
             cardinality: None,
             effect: if read_only { data_ir::Effect::Read } else { data_ir::Effect::Unknown },
-            transaction: None,
+            transaction,
             ownership: data_ir::Ownership::Value,
             contract: Default::default(),
             site: data_ir::Site { file: self.current_module as u32, start: span.start, end: span.end },

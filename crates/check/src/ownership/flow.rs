@@ -347,6 +347,12 @@ impl<'a> Flow<'a> {
                     }
                 }
             }
+            HExprKind::Fallible { body, value } => {
+                self.block(body);
+                if let Some(x) = value {
+                    self.value(x, kept);
+                }
+            }
             HExprKind::Field(base, _) => self.value(base, kept),
             HExprKind::Index { arr, index, .. } => {
                 self.value(arr, kept);
@@ -411,7 +417,7 @@ impl<'a> Flow<'a> {
 }
 
 /// The locals a lambda reads that it doesn't bind itself: its captures.
-pub(super) fn free_locals(l: &HLambda) -> Vec<LocalId> {
+pub(crate) fn free_locals(l: &HLambda) -> Vec<LocalId> {
     let mut bound: BTreeSet<LocalId> = l.params.iter().copied().collect();
     let mut read = Vec::new();
     let mut visit = |n: Walked<'_>| match n {

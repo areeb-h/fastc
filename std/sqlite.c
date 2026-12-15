@@ -4,17 +4,9 @@
  * its headers. */
 #include <sqlite3.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-/* sqlite3_open, without the connection's own mutex: a fastc process runs
- * one thread, so the lock SQLite would take and release around every call
- * on the connection only costs time (ADR 0045, "Measured cost per
- * query"). The flags are otherwise sqlite3_open's: read-write, created
- * when missing, and a file name, not a URI. */
-static inline __attribute__((unused)) int fastc_sqlite_open(const char *path, sqlite3 **db) {
-    return sqlite3_open_v2(path, db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX, NULL);
-}
 
 /* sqlite3_exec without a row callback. */
 static inline __attribute__((unused)) int fastc_sqlite_exec(sqlite3 *db, const char *sql) {
@@ -56,6 +48,8 @@ static inline __attribute__((unused)) int fastc_sqlite_prepare(sqlite3 *db, cons
  * borrowed for one call and returned by fastc_sqlite_release. The cache
  * belongs to this process and isn't locked: fastc runs one thread. */
 #define FASTC_SQLITE_CACHE 64
+/* Transaction blocks nested in one another on a connection, at most. */
+#define FASTC_SQLITE_DEPTH 64
 
 typedef struct {
     char *sql;
@@ -68,6 +62,15 @@ typedef struct FcSqlCache {
     sqlite3 *db;
     uint64_t clock;
     int cursors; /* `rows` loops reading this connection now */
+    /* Transaction blocks (ADR 0083 section 8): how many are open, the
+     * owner token of each, the next token to give, the depth a statement
+     * first failed at (0: none) and its message, the depth that turned
+     * `query_only` on (0: none), whether the authorizer refused a
+     * statement, and whether the block's own statements are running. */
+    int depth, aborted, read_at, denied, internal;
+    int64_t owners[FASTC_SQLITE_DEPTH];
+    int64_t next_owner;
+    char *first;
     FcSqlEntry entries[FASTC_SQLITE_CACHE];
     struct FcSqlCache *next;
 } FcSqlCache;
@@ -148,6 +151,7 @@ static inline __attribute__((unused)) void fastc_sqlite_close(sqlite3 *db) {
             }
         }
         *at = c->next;
+        free(c->first);
         free(c);
         break;
     }
@@ -295,3 +299,201 @@ static inline __attribute__((unused)) const char *fastc_database_migration_sha25
 static inline __attribute__((unused)) const char *fastc_database_migration_text(int i, int k) { return fastc_databases[i].migration[k].text; }
 static inline __attribute__((unused)) const char *fastc_database_fingerprint(int i) { return fastc_databases[i].fingerprint; }
 static inline __attribute__((unused)) const char *fastc_database_fingerprint_sql(int i) { return fastc_databases[i].fingerprint_sql; }
+
+/* sqlite3_open, without the connection's own mutex: a fastc process runs
+ * one thread, so the lock SQLite would take and release around every call
+ * on the connection only costs time (ADR 0045, "Measured cost per
+ * query"). The flags are otherwise sqlite3_open's: read-write, created
+ * when missing, and a file name, not a URI. */
+static __attribute__((unused)) int fastc_sqlite_authorize(void *, int, const char *, const char *, const char *, const char *);
+
+static inline __attribute__((unused)) int fastc_sqlite_open(const char *path, sqlite3 **db) {
+    int code = sqlite3_open_v2(path, db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX, NULL);
+    if (code == SQLITE_OK) sqlite3_set_authorizer(*db, fastc_sqlite_authorize, *db);
+    return code;
+}
+
+
+/* ---- Transaction blocks (ADR 0083 section 8) ----
+ * `transaction db as tx { … }` begins with fastc_sqlite_tx_begin, which
+ * gives the block an owner token and a guard. `tx` is the connection's
+ * Db with that token; while a block is open, a statement through any
+ * other handle fails with InTransaction (fastc_sqlite_tx_check). The
+ * block ends with fastc_sqlite_tx_commit, or, on any other way out, the
+ * guard's drop rolls back. A block opened inside another, on its
+ * handle, is a savepoint. The statements are the engine's
+ * (crates/data/src/sqlite.rs, `transaction` and `savepoint`). */
+typedef struct {
+    sqlite3 *db;
+    int depth, open;
+} FcSqlGuard;
+
+/* Hand-written transaction statements (BEGIN, COMMIT, ROLLBACK,
+ * SAVEPOINT, RELEASE) are refused while a block is open: they would end
+ * or split the block's transaction behind its back. */
+static __attribute__((unused)) int fastc_sqlite_authorize(void *db, int action, const char *a, const char *b, const char *c, const char *d) {
+    (void)a; (void)b; (void)c; (void)d;
+    if (action != SQLITE_TRANSACTION && action != SQLITE_SAVEPOINT) return SQLITE_OK;
+    FcSqlCache *s = fastc_sqlite_cache((sqlite3 *)db, 0);
+    if (!s || s->depth == 0 || s->internal) return SQLITE_OK;
+    s->denied = 1;
+    return SQLITE_DENY;
+}
+
+/* Whether the authorizer refused the last statement, which then failed
+ * with SQLITE_AUTH; asking clears it. */
+static inline __attribute__((unused)) int fastc_sqlite_tx_denied(sqlite3 *db) {
+    FcSqlCache *s = fastc_sqlite_cache(db, 0);
+    if (!s || !s->denied) return 0;
+    s->denied = 0;
+    return 1;
+}
+
+static inline __attribute__((unused)) int fastc_sqlite_internal(FcSqlCache *s, const char *sql) {
+    s->internal = 1;
+    int code = sqlite3_exec(s->db, sql, NULL, NULL, NULL);
+    s->internal = 0;
+    return code;
+}
+
+/* Whether a statement may run through a handle with token `owner` (0:
+ * the connection's own handle): 0 yes; 1 no, a block is open and the
+ * handle isn't the innermost's; 2 no, a statement in the block already
+ * failed (fastc_sqlite_tx_first names it); 3 no, the handle's block has
+ * ended. */
+static inline __attribute__((unused)) int fastc_sqlite_tx_check(sqlite3 *db, int64_t owner) {
+    FcSqlCache *s = fastc_sqlite_cache(db, 0);
+    int depth = s ? s->depth : 0;
+    if (owner == 0) return depth == 0 ? 0 : 1;
+    if (depth > 0 && s->owners[depth - 1] == owner) return s->aborted ? 2 : 0;
+    for (int i = 0; i < depth; i++)
+        if (s->owners[i] == owner) return 1;
+    return 3;
+}
+
+static inline __attribute__((unused)) const char *fastc_sqlite_tx_first(sqlite3 *db) {
+    FcSqlCache *s = fastc_sqlite_cache(db, 0);
+    return s && s->first ? s->first : "";
+}
+
+/* A statement failed: inside a block, the block is aborted from now on,
+ * remembering the first failure, as PostgreSQL does. */
+static inline __attribute__((unused)) void fastc_sqlite_tx_fail(sqlite3 *db, const char *message) {
+    FcSqlCache *s = fastc_sqlite_cache(db, 0);
+    if (!s || s->depth == 0 || s->aborted) return;
+    s->aborted = s->depth;
+    free(s->first);
+    s->first = strdup(message ? message : "");
+}
+
+/* Runs the statements that undo the innermost block, which must be
+ * depth `depth`, and closes it. */
+static inline __attribute__((unused)) void fastc_sqlite_tx_undo(FcSqlCache *s, int depth) {
+    char sql[96];
+    if (s->read_at == depth) {
+        fastc_sqlite_internal(s, "PRAGMA query_only = 0");
+        s->read_at = 0;
+    }
+    if (depth == 1) {
+        fastc_sqlite_internal(s, "ROLLBACK");
+    } else {
+        snprintf(sql, sizeof sql, "ROLLBACK TO fastc_%d; RELEASE fastc_%d", depth - 1, depth - 1);
+        fastc_sqlite_internal(s, sql);
+    }
+    if (s->aborted >= depth) {
+        s->aborted = 0;
+        free(s->first);
+        s->first = NULL;
+    }
+    s->depth = depth - 1;
+}
+
+/* Opens a block of kind `kind` (0 write, 1 read, 2 serializable) through
+ * a handle with token `owner`: a transaction, or a savepoint inside the
+ * owner's block. Gives the guard; fastc_sqlite_tx_owner gives the new
+ * block's token. -2 when the
+ * handle may not (fastc_sqlite_tx_check's reason is then asked
+ * separately), -3 past FASTC_SQLITE_DEPTH. */
+static inline __attribute__((unused)) int fastc_sqlite_tx_begin(sqlite3 *db, int kind, int64_t owner, FcSqlGuard **guard) {
+    *guard = NULL;
+    if (fastc_sqlite_tx_check(db, owner) != 0) return -2;
+    FcSqlCache *s = fastc_sqlite_cache(db, 1);
+    if (!s) return SQLITE_NOMEM;
+    if (s->depth == FASTC_SQLITE_DEPTH) return -3;
+    FcSqlGuard *g = malloc(sizeof *g);
+    if (!g) return SQLITE_NOMEM;
+    char sql[64];
+    if (s->depth == 0) snprintf(sql, sizeof sql, "%s", kind == 1 ? "BEGIN DEFERRED" : "BEGIN IMMEDIATE");
+    else snprintf(sql, sizeof sql, "SAVEPOINT fastc_%d", s->depth);
+    int code = fastc_sqlite_internal(s, sql);
+    if (code != SQLITE_OK) {
+        free(g);
+        return code;
+    }
+    s->depth++;
+    if (kind == 1 && !s->read_at) {
+        code = fastc_sqlite_internal(s, "PRAGMA query_only = 1");
+        if (code != SQLITE_OK) {
+            fastc_sqlite_tx_undo(s, s->depth);
+            free(g);
+            return code;
+        }
+        s->read_at = s->depth;
+    }
+    s->owners[s->depth - 1] = ++s->next_owner;
+    *g = (FcSqlGuard){ .db = db, .depth = s->depth, .open = 1 };
+    *guard = g;
+    return SQLITE_OK;
+}
+
+/* Ends the guard's block, keeping its changes. A block a statement
+ * failed in is undone instead, returning -2 (TransactionAborted); a
+ * COMMIT or RELEASE that fails undoes it and returns the code, with the
+ * message kept for fastc_sqlite_tx_message. */
+static inline __attribute__((unused)) int fastc_sqlite_tx_commit(FcSqlGuard *g) {
+    FcSqlCache *s = fastc_sqlite_cache(g->db, 0);
+    if (!g->open || !s || s->depth != g->depth) return SQLITE_MISUSE;
+    g->open = 0;
+    if (s->aborted) {
+        char *first = s->first;
+        s->first = NULL;
+        fastc_sqlite_tx_undo(s, g->depth);
+        s->first = first; /* for the error; freed when it is replaced */
+        return -2;
+    }
+    if (s->read_at == g->depth) {
+        fastc_sqlite_internal(s, "PRAGMA query_only = 0");
+        s->read_at = 0;
+    }
+    char sql[64];
+    if (g->depth == 1) snprintf(sql, sizeof sql, "COMMIT");
+    else snprintf(sql, sizeof sql, "RELEASE fastc_%d", g->depth - 1);
+    int code = fastc_sqlite_internal(s, sql);
+    if (code != SQLITE_OK) {
+        free(s->first);
+        s->first = strdup(sqlite3_errmsg(g->db));
+        fastc_sqlite_tx_undo(s, g->depth);
+        return code;
+    }
+    s->depth = g->depth - 1;
+    return SQLITE_OK;
+}
+
+/* The innermost open block's owner token (0: none). */
+static inline __attribute__((unused)) int64_t fastc_sqlite_tx_owner(sqlite3 *db) {
+    FcSqlCache *s = fastc_sqlite_cache(db, 0);
+    return s && s->depth ? s->owners[s->depth - 1] : 0;
+}
+
+/* The message a failed COMMIT, RELEASE or aborted block left. */
+static inline __attribute__((unused)) const char *fastc_sqlite_tx_message(sqlite3 *db) {
+    return fastc_sqlite_tx_first(db);
+}
+
+/* The guard's drop: a block left any way but its end is undone. */
+static inline __attribute__((unused)) void fastc_sqlite_tx_settle(FcSqlGuard *g) {
+    if (!g) return;
+    FcSqlCache *s = fastc_sqlite_cache(g->db, 0);
+    if (g->open && s && s->depth == g->depth) fastc_sqlite_tx_undo(s, g->depth);
+    free(g);
+}

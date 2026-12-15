@@ -79,7 +79,7 @@ fn checked(prog: &HProgram, seeds: &[crate::effects::ExecutionEffects]) -> Vec<o
         }
         walk_block(&f.body, &mut |n| {
             let Node::Stmt(HStmt { kind: HStmtKind::Region { name, site, body }, .. }) = n else { return };
-            let mut check = Escapes { prog, f, facts: &facts, suspends: &suspends, region: name, inner: declared(body), found: Vec::new() };
+            let mut check = Escapes { prog, f, facts: &facts, suspends: &suspends, region: name, inner: declared(body), contained: contained_failures(body), found: Vec::new() };
             if suspends[index] {
                 let message = format!("region `{name}` is in `{}`, which may suspend; a region can't be in such a function yet", f.name);
                 check.found.push((format!("{index} suspends"), message, "move the region's work into a function that doesn't suspend".into()));
@@ -126,8 +126,31 @@ struct Escapes<'a> {
     suspends: &'a [bool],
     region: &'a str,
     inner: Vec<LocalId>,
+    /// The `?`s and `fail`s inside a fallible block (a `transaction`) in
+    /// the region: their errors go to the block's end, still in the
+    /// region, not out of it.
+    contained: Vec<*const ()>,
     /// (what escaped and where, message, help)
     found: Vec<(String, String, String)>,
+}
+
+/// The `?` expressions and `fail` statements inside fallible blocks in
+/// `body`.
+fn contained_failures(body: &HBlock) -> Vec<*const ()> {
+    let mut out = Vec::new();
+    walk_block(body, &mut |n| {
+        let Node::Expr(HExpr { kind: HExprKind::Fallible { body, value }, .. }) = n else { return };
+        let mut mark = |n: Node<'_>| match n {
+            Node::Expr(e @ HExpr { kind: HExprKind::Try(_), .. }) => out.push(e as *const HExpr as *const ()),
+            Node::Stmt(s @ HStmt { kind: HStmtKind::Raise(_), .. }) => out.push(s as *const HStmt as *const ()),
+            _ => {}
+        };
+        walk_block(body, &mut mark);
+        if let Some(v) = value {
+            crate::visit::by_ref::walk_expr(v, &mut mark);
+        }
+    });
+    out
 }
 
 fn is_copy(e: &HExpr) -> bool {
@@ -165,7 +188,7 @@ impl Escapes<'_> {
                     && (value.ty.needs_drop() || place.path.iter().any(|p| matches!(p, Step::Index { .. } | Step::Key(_)))) =>
                 Some(Found::Changed(place.local, "storage")),
             HStmtKind::Return(Some(e)) if e.ty.needs_drop() && !is_copy(e) => Some(Found::Returned),
-            HStmtKind::Raise(e) if e.ty.needs_drop() => Some(Found::Raised),
+            HStmtKind::Raise(e) if e.ty.needs_drop() && !self.contained.contains(&(s as *const HStmt as *const ())) => Some(Found::Raised),
             _ => None,
         }
     }
@@ -176,7 +199,8 @@ impl Escapes<'_> {
             HExprKind::Push(place, _) | HExprKind::Append(place, _) | HExprKind::Pop(place) | HExprKind::Truncate(place, _) | HExprKind::Remove(place, _)
             | HExprKind::WriteBytes { place, .. }
                 if self.older(place.local) => vec![Found::Changed(place.local, "storage")],
-            HExprKind::Try(inner) if matches!(&inner.ty, Ty::Fail(_, errs) if errs.iter().any(Ty::needs_drop)) => vec![Found::PassedOn],
+            HExprKind::Try(inner) if matches!(&inner.ty, Ty::Fail(_, errs) if errs.iter().any(Ty::needs_drop))
+                && !self.contained.contains(&(e as *const HExpr as *const ())) => vec![Found::PassedOn],
             HExprKind::ExternCall(_, args) if args.iter().any(|a| a.ty.needs_drop()) => vec![Found::ToC],
             HExprKind::CallFn(_, args) | HExprKind::CallParam(_, args) if args.iter().any(|a| a.ty.needs_drop()) => vec![Found::ToFunctionValue],
             HExprKind::Call(g, args) => {

@@ -24,6 +24,7 @@ mod each;
 mod expr;
 mod extern_call;
 mod fail;
+mod fallible;
 mod facts;
 mod fuse;
 mod interval;
@@ -423,6 +424,9 @@ struct Gen<'a> {
     ret: Ty,
     /// The current function's errors, if it can fail.
     errs: Option<Vec<Ty>>,
+    /// Fallible blocks being emitted, innermost last: where a `?` or
+    /// `fail` inside one goes instead of leaving the function.
+    fail_targets: Vec<fallible::FailTarget>,
 }
 
 impl<'a> Gen<'a> {
@@ -477,6 +481,7 @@ impl<'a> Gen<'a> {
             copy_into: None,
             ret: Ty::Unit,
             errs: None,
+            fail_targets: Vec::new(),
         }
     }
 }

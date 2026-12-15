@@ -58,6 +58,7 @@ export type N = IntLit
     | NoneLit
     | Try
     | Catch
+    | Transaction
     | Return
     | Fail
     | Break
@@ -1217,6 +1218,41 @@ fn call_args(src: str, p: mut Parser) -> int fails Stop {
     n
 }
 
+# `transaction [read | serializable] db as tx { … }`, at `transaction`
+# (ADR 0083 section 8): the handle and the body, the name's span in `a`
+# and `b`, the mode in `value` (0 write, 1 read, 2 serializable). `read`
+# and `serializable` are words only here: `transaction read as tx` uses a
+# handle named `read`.
+fn transaction(src: str, p: mut Parser, start: int) -> int fails Stop {
+    bump(p)
+    mut mode: u64 = 0
+    if kind(p) == Ident and kind_at(p, 1) == Ident and text(src, p, p.pos + 1) != "as" {
+        w = text(src, p, p.pos)
+        if w == "read" or w == "serializable" {
+            mode = if w == "read" then 1 else 2
+            bump(p)
+        }
+    }
+    name = ident(src, p, "the database handle")?
+    mut handle = leaf(p, Name, p.toks[name].start, p.toks[name].end, p.toks[name].start, p.toks[name].end, 0)
+    while eat(p, Dot) {
+        f = ident(src, p, "a field name")?
+        push(p, handle)
+        handle = node(p, Field, ns(p, handle), p.toks[f].end, 1, p.toks[f].start, p.toks[f].end, 0)
+    }
+    if not is_word(src, p, "as") {
+        return error(p, cur_start(p), cur_end(p), "expected `as` and a name for the transaction's handle", "write `transaction db as tx {{ … }}`; the handle is a name or a field, such as `app.db`")?
+    }
+    bump(p)
+    bound = ident(src, p, "the transaction's handle")?
+    if kind(p) != LBrace {
+        return error(p, cur_start(p), cur_end(p), "expected `{{` and the transaction's body", "write `transaction db as tx {{ … }}`")?
+    }
+    push(p, handle)
+    push(p, block(src, p)?)
+    node(p, Transaction, start, prev_end(p), 2, p.toks[bound].start, p.toks[bound].end, mode)
+}
+
 fn primary(src: str, p: mut Parser) -> int fails Stop {
     start = cur_start(p)
     k = kind(p)
@@ -1245,6 +1281,9 @@ fn primary(src: str, p: mut Parser) -> int fails Stop {
         name = sql_name(src, tok)
         a = if name == "" then -1 else tok.value.to(int)
         return node(p, SqlBlock, start, prev_end(p), n, a, a + name.byte_count(), 0)
+    }
+    if k == Ident and text(src, p, p.pos) == "transaction" and kind_at(p, 1) == Ident and p.head_level != p.levels[p.pos] {
+        return transaction(src, p, start)?
     }
     if k == Ident {
         t = bump(p)
@@ -3981,6 +4020,10 @@ fn expr_children(p: Parser, n: Node, depth: int, work: mut [Work]) {
         Catch => {
             item(p, VExpr, p.kids[n.first], depth, work)
             either(p, p.kids[n.first + 2], depth, work)
+        }
+        Transaction => {
+            item(p, VExpr, p.kids[n.first], depth, work)
+            item(p, VBlock, p.kids[n.first + 1], depth, work)
         }
         _ => all(p, n, VExpr, depth, work)
     }

@@ -401,6 +401,9 @@ impl Parser {
                 self.bump();
                 ExprKind::Sql { database, parts: self.sql_parts(pieces)? }
             }
+            Tok::Ident(name) if name == "transaction" && matches!(self.peek_at(1), Tok::Ident(_)) && self.head_level != Some(self.level()) => {
+                return self.transaction(start);
+            }
             Tok::Ident(name) => {
                 self.bump();
                 if self.lambda_arrow() {
@@ -703,4 +706,5 @@ fn parse_spec(s: &str) -> Option<FmtSpec> {
         return None;
     }
     Some(FmtSpec { align, width, prec })
+
 }

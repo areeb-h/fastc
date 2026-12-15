@@ -1,0 +1,19 @@
+70 35
+refused: Low(have: 70)
+70 35
+total 105
+inner undone: Boom(n: 2)
+rows 2
+inserted 1
+rolled back: Constraint(message: "UNIQUE constraint failed: t.id") false
+rows 3
+swallowed: Constraint(message: "UNIQUE constraint failed: t.id")
+aborted: TransactionAborted(first: "UNIQUE constraint failed: t.id")
+rows 3
+alias: InTransaction(message: "a `transaction` block is open on this connection: run the statement through the block's handle")
+read: ReadOnly(message: "attempt to write a readonly database")
+manual: InTransaction(message: "a `transaction` block is open: its transaction is begun, kept and undone by the block, not by BEGIN, COMMIT, ROLLBACK, SAVEPOINT or RELEASE")
+rows 3
+rows 4
+inner failed: Constraint(message: "UNIQUE constraint failed: t.id")
+rows 6

@@ -17,6 +17,7 @@ mod test_decl;
 mod view;
 mod fragment;
 mod interface;
+mod transaction;
 
 pub use fragment::{parse_fragment, Fragment};
 

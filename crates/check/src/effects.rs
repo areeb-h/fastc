@@ -121,7 +121,7 @@ impl Effects {
                 self.control = true;
                 self.may_fail = true;
             }
-            Try(_) => {
+            Try(_) | Fallible { .. } => {
                 self.control = true;
                 self.may_fail = true;
             }

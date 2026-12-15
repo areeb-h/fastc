@@ -386,6 +386,13 @@ fn branch(src: str, p: Parser, id: int, out: mut [str]) {
             out.push("(Region {head}{named(src[n.a..n.b], n.a, n.b)}")
             rest(src, p, n, 0, out)
         }
+        Transaction => {
+            mode = if n.value == 0 then "write" else if n.value == 1 then "read" else "serializable"
+            out.push("(Transaction {head} {mode} ")
+            dump(src, p, kid(p, n, 0), out)
+            out.push("{named(src[n.a..n.b], n.a, n.b)} ")
+            dump(src, p, kid(p, n, 1), out)
+        }
         Assert => {
             out.push(asserted(src, p, n))
             return

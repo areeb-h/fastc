@@ -6,6 +6,9 @@ pub use fastc_data::ir::DatabaseFacts;
 use fastc_syntax::ast::{FmtSpec, Layout};
 use fastc_syntax::diag::Span;
 
+mod boundary;
+pub use boundary::{CKind, CType, HExtern};
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
     Int,
@@ -370,52 +373,6 @@ pub struct LogField {
     /// What std/log.c writes it as in JSON: `integer`, `float` (a string
     /// when not finite), `boolean` or `string`.
     pub json: &'static str,
-}
-
-/// A C function or constant declared in an `extern` block. A function has
-/// no fastc body: calls go to the header's own prototype.
-#[derive(Clone, Debug)]
-pub struct HExtern {
-    /// The C name, also the name fastc code calls it by.
-    pub name: String,
-    pub header: String,
-    pub params: Vec<CType>,
-    /// None for a C function returning `void`.
-    pub ret: Option<CType>,
-    /// A `const`: used without parentheses, with no parameters.
-    pub konst: bool,
-    /// The declaration's source file and line, for diagnostics when the
-    /// header disagrees with it.
-    pub path: String,
-    pub line: usize,
-}
-
-/// A type at the C boundary: how C spells it, and what fastc sees.
-#[derive(Clone, Debug, PartialEq)]
-pub struct CType {
-    /// `int`, `size_t`, `const char *`, `sqlite3 *`. For a buffer, the
-    /// pointer; its `size_t` length follows it in C.
-    pub c: String,
-    /// The fastc type: `i32` for `c_int`, `str` for a `cstr` argument,
-    /// `[byte]` (or `[byte]?`) for a `cstr` result, `Db` or `Db?` for a
-    /// handle.
-    pub ty: Ty,
-    pub kind: CKind,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CKind {
-    Scalar,
-    /// A NUL-terminated string: borrowed as an argument, copied as a result.
-    Cstr,
-    /// `[byte]`: a pointer and a length, read during the call.
-    Bytes,
-    /// `mut [byte]`: the same, and C may write to it.
-    BytesMut,
-    /// A handle, passed as what it holds or taken from a result.
-    Handle,
-    /// `out Db`: C stores a handle through the pointer; an extra result.
-    Out,
 }
 
 /// `type Db = ptr sqlite3 drop sqlite3_close`: a value owning one C
@@ -825,6 +782,12 @@ pub enum HExprKind {
     Try(Box<HExpr>),
     /// `x catch fallback`, on a `T?` or a call that can fail.
     Catch { value: Box<HExpr>, bind: Option<LocalId>, handler: Box<HHandler> },
+    /// Statements whose failures end them, then the value (none: unit),
+    /// of type `T fails E`, which `?` and `catch` take like a call's: a
+    /// `?` or `fail` inside leaves the block, not the function, after
+    /// releasing what the block made. What `transaction` blocks are made
+    /// of (ADR 0083 section 8).
+    Fallible { body: HBlock, value: Option<Box<HExpr>> },
     Field(Box<HExpr>, usize),
     Index { arr: Box<HExpr>, index: Box<HExpr>, from_end: bool },
     /// `m[k]` as a value: panics if `k` is absent.

@@ -21,6 +21,7 @@ const RECIPES: &[(&str, &str)] = &[
     ("route_tests", include_str!("../../../examples/recipes/route_tests.fc")),
     ("cli_options", include_str!("../../../examples/recipes/cli_options.fc")),
     ("library_api", include_str!("../../../examples/recipes/library_api.fc")),
+    ("transfer", include_str!("../../../examples/recipes/transfer.fc")),
     ("expense_report", include_str!("../../../examples/applications/expense_report.fc")),
     ("pipelines", include_str!("../../../examples/collections/pipelines.fc")),
 ];

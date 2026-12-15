@@ -307,6 +307,15 @@ impl Dump<'_> {
                     Handler::Block(b) => self.block(b),
                 }
             }
+            ExprKind::Transaction { mode, handle, name, name_span, body } => {
+                self.open("Transaction", s);
+                self.word(match mode { TxMode::Write => "write", TxMode::Read => "read", TxMode::Serializable => "serializable" });
+                self.out.push(' ');
+                self.expr(handle);
+                self.name(name, *name_span);
+                self.out.push(' ');
+                self.block(body);
+            }
             ExprKind::Error => self.open("Error", s),
         }
         self.close();
@@ -422,6 +431,7 @@ impl Harvest<'_> {
             ExprKind::Lambda { body, .. } | ExprKind::Unary(_, body) | ExprKind::Try(body) => self.inner_blocks(body),
             ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => { self.inner_blocks(a); self.inner_blocks(b) }
             ExprKind::Catch { value, .. } => self.inner_blocks(value),
+            ExprKind::Transaction { body, .. } => self.block(body),
             _ => {}
         }
     }

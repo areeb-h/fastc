@@ -1,0 +1,74 @@
+# Moving money between accounts in one `transaction` block (ADR 0083
+# section 8): both updates are kept or neither is. `claim` records the
+# request's key in the same transaction, so a request sent again after a
+# timeout moves nothing twice. Every statement goes through `tx`; `fail`
+# or a `?` passing an error rolls the whole block back.
+import std.sqlite.{Db, SqlError, open, exec, one, maybe, run, claim}
+
+type Transfer(key: str, from: int, to: int, amount: int)
+
+type TransferError = InsufficientFunds(have: int) | UnknownAccount(id: int)
+
+fn balance(db: Db, id: int) -> int fails TransferError | SqlError {
+    have: int? = maybe(db, sql { SELECT balance FROM accounts WHERE id = $id })?
+    have catch fail UnknownAccount(id:)
+}
+
+# Moves the amount, or nothing. False when the key was used before: the
+# transfer already happened.
+fn transfer(db: Db, t: Transfer) -> bool fails TransferError | SqlError {
+    transaction db as tx {
+        fresh = claim(tx, t.key)?
+        if fresh {
+            balance(tx, t.to)?
+            taken = run(tx, sql { UPDATE accounts SET balance = balance - $t.amount WHERE id = $t.from AND balance >= $t.amount })?
+            if taken != 1 {
+                fail InsufficientFunds(have: balance(tx, t.from)?)
+            }
+            run(tx, sql { UPDATE accounts SET balance = balance + $t.amount WHERE id = $t.to })?
+        }
+        fresh
+    }
+}
+
+fn setup() -> Db fails SqlError {
+    db = open(":memory:")?
+    exec(db, "CREATE TABLE accounts (id INTEGER PRIMARY KEY, balance INTEGER NOT NULL) STRICT")?
+    exec(db, "INSERT INTO accounts VALUES (1, 100), (2, 5)")?
+    db
+}
+
+fn balances(db: Db) -> str fails TransferError | SqlError = "{balance(db, 1)?} {balance(db, 2)?}"
+
+fn main() fails TransferError | SqlError {
+    db = setup()?
+    print(transfer(db, Transfer(key: "t-1", from: 1, to: 2, amount: 30))?, balances(db)?)
+    # The same request again: nothing moves.
+    print(transfer(db, Transfer(key: "t-1", from: 1, to: 2, amount: 30))?, balances(db)?)
+    refused = transfer(db, Transfer(key: "t-2", from: 1, to: 2, amount: 500)) catch e {
+        print("refused: {e}")
+        false
+    }
+    print(refused, balances(db)?)
+}
+
+test "a refused transfer keeps nothing, its key included" {
+    db = setup()?
+    transfer(db, Transfer(key: "k", from: 1, to: 2, amount: 500)) catch e {
+        assert "{e}" == "InsufficientFunds(have: 100)"
+        false
+    }
+    assert balances(db)? == "100 5"
+    # The key wasn't kept, so the same request can succeed later.
+    assert transfer(db, Transfer(key: "k", from: 1, to: 2, amount: 50))?
+    assert balances(db)? == "50 55"
+}
+
+test "an unknown account moves nothing" {
+    db = setup()?
+    transfer(db, Transfer(key: "u", from: 1, to: 9, amount: 10)) catch e {
+        assert "{e}" == "UnknownAccount(id: 9)"
+        false
+    }
+    assert balances(db)? == "100 5"
+}

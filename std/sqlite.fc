@@ -6,6 +6,7 @@ extern "sqlite3.h" link "sqlite3" {
     type Stmt = ptr sqlite3_stmt drop fastc_sqlite_release
     type Begun = ptr sqlite3 drop fastc_sqlite_settle
     type Cursor = ptr sqlite3 drop fastc_sqlite_cursor_end
+    type TxOpen = ptr FcSqlGuard drop fastc_sqlite_tx_settle
     const SQLITE_OK: c_int
     const SQLITE_ROW: c_int
     const SQLITE_DONE: c_int
@@ -17,6 +18,7 @@ extern "sqlite3.h" link "sqlite3" {
     const SQLITE_LOCKED: c_int
     const SQLITE_CONSTRAINT: c_int
     const SQLITE_READONLY: c_int
+    const SQLITE_AUTH: c_int
     const SQLITE_INTEGER: c_int
     const SQLITE_FLOAT: c_int
     const SQLITE_BLOB: c_int
@@ -29,6 +31,14 @@ extern "sqlite3.h" link "sqlite3" {
     fn fastc_sqlite_begun(db: Conn, open: out Begun?) -> c_int
     fn fastc_sqlite_cursor_begin(db: Conn, open: out Cursor?) -> c_int
     fn fastc_sqlite_cursors(db: Conn) -> c_int
+    fn fastc_sqlite_tx_check(db: Conn, owner: i64) -> c_int
+    fn fastc_sqlite_tx_first(db: Conn) -> cstr
+    fn fastc_sqlite_tx_fail(db: Conn, message: cstr)
+    fn fastc_sqlite_tx_denied(db: Conn) -> c_int
+    fn fastc_sqlite_tx_begin(db: Conn, kind: c_int, owner: i64, guard: out TxOpen?) -> c_int
+    fn fastc_sqlite_tx_owner(db: Conn) -> i64
+    fn fastc_sqlite_tx_commit(guard: TxOpen) -> c_int
+    fn fastc_sqlite_tx_message(db: Conn) -> cstr
     fn sqlite3_stmt_readonly(stmt: Stmt) -> c_int
     fn sqlite3_step(stmt: Stmt) -> c_int
     fn sqlite3_bind_parameter_count(stmt: Stmt) -> c_int
@@ -64,8 +74,11 @@ extern "sqlite3.h" link "sqlite3" {
 }
 
 # A connection, closed when dropped, to one of the program's databases
-# (ADR 0083 section 2): `database` is its place in fastc.toml.
-export type Db(conn: Conn, database: i32)
+# (ADR 0083 section 2): `database` is its place in fastc.toml. `owner` is
+# 0 for the connection's own handle, or the token of the `transaction`
+# block whose handle this is (ADR 0083 section 8): while a block is open,
+# only its handle runs statements.
+export type Db(conn: Conn, database: i32, owner: int = 0)
 
 # A statement written in the source with the values bound to it: a
 # `sql { … }` block (ADR 0083), whose `$x` values are evaluated once, when
@@ -108,6 +121,7 @@ export type SqlError =
     | EngineVersion(found: str, needed: str)
     | WrongDatabase(statement: str, handle: str)
     | SchemaDrift(differences: [str])
+    | InTransaction(message: str) | TransactionAborted(first: str)
     | Other(code: int, message: str)
 
 # What a `sql { … }` block is made of (ADR 0083 sections 4 to 6): the
@@ -132,8 +146,19 @@ builtin fn refused_float(v: float, name: str) -> str = if v != v then "{name}\nN
 builtin fn refused(reasons: [str]) -> str = reasons.find(it != "") catch ""
 
 # The error for a failed call, from SQLite's primary result code.
+# A failure SQLite reported on `conn`. Inside a `transaction` block it
+# also aborts the block: every later statement in it fails with
+# `TransactionAborted` naming this one (ADR 0083 section 8).
 fn error(conn: Conn, code: i32) -> SqlError {
     message = sqlite3_errmsg(conn).to_str() catch "(not UTF-8)"
+    if code & 255 == SQLITE_AUTH and fastc_sqlite_tx_denied(conn) != 0 {
+        return InTransaction(message: "a `transaction` block is open: its transaction is begun, kept and undone by the block, not by BEGIN, COMMIT, ROLLBACK, SAVEPOINT or RELEASE")
+    }
+    fastc_sqlite_tx_fail(conn, message)
+    failure(code, message)
+}
+
+fn failure(code: i32, message: str) -> SqlError {
     primary = code & 255
     if primary == SQLITE_CANTOPEN {
         return CantOpen(message: message)
@@ -180,8 +205,25 @@ export builtin fn open(path: str, database: str = "") -> Db fails SqlError {
 # `3.45.1` for SQLite's number 3045001.
 fn version_text(n: i32) -> str = "{n // 1000000}.{n // 1000 % 1000}.{n % 1000}"
 
+# Whether a statement may run through `db` now: while a `transaction`
+# block is open on the connection, only the innermost block's handle may,
+# and not after one of its statements failed (ADR 0083 section 8).
+fn admit(db: Db) fails SqlError {
+    code = fastc_sqlite_tx_check(db.conn, db.owner)
+    if code == 1 {
+        fail InTransaction(message: "a `transaction` block is open on this connection: run the statement through the block's handle")
+    }
+    if code == 2 {
+        fail TransactionAborted(first: fastc_sqlite_tx_first(db.conn).to_str() catch "")
+    }
+    if code == 3 {
+        fail InTransaction(message: "this handle's `transaction` block has ended: use the connection's own handle")
+    }
+}
+
 # Runs SQL without parameters, which may hold several statements.
 export fn exec(db: Db, sql: Sql) fails SqlError {
+    admit(db)?
     if fastc_sqlite_cursors(db.conn) > 0 {
         fail cursor_open()
     }
@@ -222,6 +264,7 @@ fn prepare_block(db: Db, sql: Sql) -> Stmt fails SqlError {
 }
 
 fn statement(db: Db, text: str) -> Stmt fails SqlError {
+    admit(db)?
     (code, stmt) = fastc_sqlite_prepare_cached(db.conn, text)
     if code == -1 {
         fail Other(code: SQLITE_MISUSE.to(int), message: "run and query take one statement; use exec for several")
@@ -566,13 +609,55 @@ export fn last_id(db: Db) -> int = fastc_sqlite_last_id(db.conn)
 # `balance = transaction(db, d => withdraw(d, amount)?)?`. A body that
 # returns nothing gives nothing: `transaction(db, d => record(d)?)?`.
 export fn transaction[T, E](db: Db, body: fn(Db) -> T fails E) -> T fails E | SqlError {
-    exec(db, "BEGIN IMMEDIATE")?
-    # Dropped when this returns or fails: it rolls back what is still open.
-    (_, begun) = fastc_sqlite_begun(db.conn)
-    value = body(db)?
-    exec(db, "COMMIT")?
-    _ = begun
+    t = tx_begin(db, 0)?
+    value = body(tx_handle(t))?
+    tx_commit(t)?
     value
+}
+
+# Whether running the transaction again may succeed: it failed before
+# changing anything because another connection held the lock (`Busy`).
+# Fastc never retries by itself, since a body may have done something
+# outside the database; a program's own loop can (ADR 0083 section 8).
+export fn retryable(e: SqlError) -> bool = match e {
+    Busy(_) => true
+    _ => false
+}
+
+# An open `transaction` block (ADR 0083 section 8): its guard, whose drop
+# undoes the block unless it was kept, and its handle.
+type Tx(open: TxOpen, db: Db)
+
+# What a `transaction` block is made of: the compiler writes `tx_begin`
+# before the body, binds the body's handle to `tx_handle`, and writes
+# `tx_commit` after it. `kind` is 0 for `transaction`, 1 for `read`, 2
+# for `serializable`; a block begun through a block's handle is a
+# savepoint.
+builtin fn tx_begin(db: Db, kind: int) -> Tx fails SqlError {
+    (code, guard) = fastc_sqlite_tx_begin(db.conn, kind.to(i32), db.owner)
+    if code == -2 {
+        admit(db)?
+    }
+    if code == -3 {
+        fail Other(code: SQLITE_MISUSE.to(int), message: "`transaction` blocks nest at most 64 deep")
+    }
+    if code != SQLITE_OK {
+        fail error(db.conn, code)
+    }
+    open = guard catch fail Other(code: SQLITE_MISUSE.to(int), message: "no transaction guard")
+    Tx(open:, db: Db(conn: db.conn, database: db.database, owner: fastc_sqlite_tx_owner(db.conn)))
+}
+
+builtin fn tx_handle(t: Tx) -> Db = t.db
+
+builtin fn tx_commit(t: Tx) fails SqlError {
+    code = fastc_sqlite_tx_commit(t.open)
+    if code == -2 {
+        fail TransactionAborted(first: fastc_sqlite_tx_message(t.db.conn).to_str() catch "")
+    }
+    if code != SQLITE_OK {
+        fail failure(code, fastc_sqlite_tx_message(t.db.conn).to_str() catch "")
+    }
 }
 
 # Whether `key` is used here for the first time, recording it: for an
