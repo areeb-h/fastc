@@ -168,13 +168,7 @@ fn branch(src: str, p: Parser, id: int, out: mut [str]) {
             out.push("(Sql {head} {name}")
             mut i = 0
             while i < n.count {
-                part = p.nodes[kid(p, n, i)]
-                if part.kind == SqlText {
-                    out.push(" (Text {part.start} {part.end} {q(src[part.start..part.end])})")
-                } else {
-                    out.push(" ")
-                    dump(src, p, kid(p, n, i), out)
-                }
+                sql_part(src, p, kid(p, n, i), out)
                 i += 1
             }
         }
@@ -642,6 +636,26 @@ fn fparam(src: str, p: Parser, id: int, out: mut [str]) {
     out.push(")")
 }
 
+# A `sql` part: its text, a `$` value, or a predicate spliced in.
+fn sql_part(src: str, p: Parser, id: int, out: mut [str]) {
+    part = p.nodes[id]
+    if part.kind == SqlText {
+        out.push(" (Text {part.start} {part.end} {q(src[part.start..part.end])})")
+    } else if part.kind == SqlSplice {
+        out.push(" (Splice {part.start} {part.end} ({q(src[part.a..part.b])} {part.a} {part.b})")
+        mut i = 0
+        while i < part.count {
+            out.push(" ")
+            dump(src, p, kid(p, part, i), out)
+            i += 1
+        }
+        out.push(")")
+    } else {
+        out.push(" ")
+        dump(src, p, id, out)
+    }
+}
+
 fn params_list(src: str, p: Parser, id: int, out: mut [str]) {
     ps = p.nodes[id]
     out.push(" (Params")
@@ -1062,6 +1076,22 @@ fn file_dump(src: str, p: Parser, root: int) -> str {
         d = p.nodes[kid(p, f, i)]
         if d.kind == Database {
             out.push("\n(Database {d.start} {d.end}{nmd(src, p, kid(p, d, 0))})")
+        }
+        i += 1
+    }
+    # Its predicates, in source order.
+    i = 0
+    while i < f.count {
+        d = p.nodes[kid(p, f, i)]
+        if d.kind == Predicate {
+            out.push("\n(Predicate {d.start} {d.end}{nmd(src, p, kid(p, d, 0))}")
+            params_list(src, p, kid(p, d, 1), out)
+            mut j = 2
+            while j < d.count {
+                sql_part(src, p, kid(p, d, j), out)
+                j += 1
+            }
+            out.push(")")
         }
         i += 1
     }

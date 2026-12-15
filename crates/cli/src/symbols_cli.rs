@@ -63,6 +63,9 @@ fn related_types(p: &HProgram, name: &str, locals: bool) -> BTreeSet<usize> {
             for local in &f.locals { collect_type_ids(&local.ty, p, &mut ids); }
         }
     }
+    for d in p.predicates.iter().filter(|d| d.name == name) {
+        for (_, ty) in &d.params { collect_type_ids(ty, p, &mut ids); }
+    }
     for (i, t) in p.types.iter().enumerate().filter(|(_, t)| t.name == name) {
         ids.insert(i);
         for v in &t.variants {
@@ -100,7 +103,12 @@ fn projection_context(p: &HProgram, include_locals: bool, tests: &str, selected:
         let variants = t.variants.iter().map(|v| format!("{{\"name\":{},\"fields\":[{}]}}", quote(&v.name), fields(v.fields.iter().map(|(n,t)| (n.as_str(),t))))).collect::<Vec<_>>().join(",");
         format!("{{\"name\":{},\"sum\":{},\"variants\":[{}]}}", quote(&t.name), t.sum, variants)
     }).collect::<Vec<_>>().join(",");
-    format!("{{\"schema\":\"fastc.symbols.v1\",\"functions\":[{functions}],\"types\":[{types}],\"tests\":[{tests}]}}")
+    let predicates = p.predicates.iter().filter(|d| selected.is_none_or(|name| d.name == name)).map(|d| {
+        let params = fields(d.params.iter().map(|(n, t)| (n.as_str(), t)));
+        let database = d.database.as_deref().map_or_else(|| "null".to_string(), quote);
+        format!("{{\"name\":{},\"line\":{},\"parameters\":[{params}],\"database\":{database}}}", quote(&d.name), d.line)
+    }).collect::<Vec<_>>().join(",");
+    format!("{{\"schema\":\"fastc.symbols.v1\",\"functions\":[{functions}],\"types\":[{types}],\"predicates\":[{predicates}],\"tests\":[{tests}]}}")
 }
 
 #[cfg(test)]
@@ -501,4 +509,16 @@ fn call_graph_terminates_on_recursive_functions() {
     assert_eq!(ids.len(), 1);
     let id = ids.iter().next().unwrap();
     assert!(out.contains(&format!("\"direct\":[{id}]")));
+}
+
+#[test]
+fn symbols_list_predicates_with_their_parameters() {
+    let src = "type Search(text: str, genre: str)\npredicate matching(s: Search, pattern: str) { ($s.text = '' OR title LIKE $pattern) }\nfn main() {\n}\n";
+    let sf = fastc_syntax::SourceFile::new("test.fc", src);
+    let p = super::check_parsed(&sf, fastc_syntax::parser::parse_module(src)).unwrap_or_else(|_| panic!("fixture must check"));
+    let out = projection(&p, false, "");
+    assert!(out.contains("\"predicates\":[{\"name\":\"matching\",\"line\":2,\"parameters\":[{\"name\":\"s\",\"type\":\"Search\"},{\"name\":\"pattern\",\"type\":\"str\"}],\"database\":\"main\"}]"), "{out}");
+    let out = projection_selected(&p, false, "", Some("matching"), true);
+    assert!(out.contains("\"name\":\"Search\""), "{out}");
+    assert!(out.contains("\"functions\":[]"), "{out}");
 }

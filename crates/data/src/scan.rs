@@ -24,7 +24,21 @@ pub struct Problem {
 
 /// The block's problems, in source order.
 pub fn check(engine: &dyn Engine, pieces: &[Piece]) -> Vec<Problem> {
+    scan(engine, pieces, false)
+}
+
+/// A predicate body's problems (ADR 0083 section 9): what a block refuses,
+/// and anything that would let its text escape the parentheses it is
+/// spliced in, so precedence is kept: a `;`, or a parenthesis that closes
+/// one the body didn't open or is left open. `@{…}` and `$` values count
+/// as values.
+pub fn predicate(engine: &dyn Engine, pieces: &[Piece]) -> Vec<Problem> {
+    scan(engine, pieces, true)
+}
+
+fn scan(engine: &dyn Engine, pieces: &[Piece], predicate: bool) -> Vec<Problem> {
     let mut problems = Vec::new();
+    let mut open: Vec<usize> = Vec::new();
     let mut words: Vec<(String, usize)> = Vec::new();
     let mut ended: Option<usize> = None;
     let mut empty = true;
@@ -63,6 +77,30 @@ pub fn check(engine: &dyn Engine, pieces: &[Piece]) -> Vec<Problem> {
                     }
                     empty = false;
                     match c {
+                        b';' if predicate => {
+                            problems.push(Problem {
+                                start: base + i,
+                                end: base + i + 1,
+                                message: "a predicate is one SQL condition, so it holds no `;`".into(),
+                                help: "write one condition, joined with AND or OR".into(),
+                            });
+                            i += 1;
+                        }
+                        b'(' if predicate => {
+                            open.push(base + i);
+                            i += 1;
+                        }
+                        b')' if predicate => {
+                            if open.pop().is_none() {
+                                problems.push(Problem {
+                                    start: base + i,
+                                    end: base + i + 1,
+                                    message: "this `)` closes a parenthesis the predicate didn't open".into(),
+                                    help: "a predicate is spliced in parentheses of its own, so its own must balance".into(),
+                                });
+                            }
+                            i += 1;
+                        }
                         b';' => {
                             ended = Some(base + i);
                             i += 1;
@@ -124,6 +162,14 @@ pub fn check(engine: &dyn Engine, pieces: &[Piece]) -> Vec<Problem> {
                 }
             }
         }
+    }
+    if predicate {
+        for at in open {
+            problems.push(Problem { start: at, end: at + 1, message: "this `(` is never closed".into(),
+                help: "a predicate is spliced in parentheses of its own, so its own must balance".into() });
+        }
+        problems.sort_by_key(|p| p.start);
+        return problems;
     }
     if empty {
         problems.push(Problem { start: first_offset, end: first_offset, message: "this `sql` block holds no statement".into(), help: "write one statement, such as `sql { SELECT 1 }`".into() });
@@ -259,5 +305,28 @@ mod tests {
     fn offsets_point_at_the_problem() {
         let found = check(find("sqlite").unwrap(), &[Piece::Text("SELECT ", 100), Piece::Value, Piece::Text(" WHERE a = ?", 120)]);
         assert_eq!((found[0].start, found[0].end), (131, 132));
+    }
+
+    fn predicate_problems(engine: &str, pieces: &[Piece]) -> Vec<String> {
+        predicate(find(engine).unwrap(), pieces).into_iter().map(|p| p.message).collect()
+    }
+
+    #[test]
+    fn a_predicate_keeps_its_parentheses_and_holds_no_semicolon() {
+        let ok = [Piece::Text("(genre = ", 0), Piece::Value, Piece::Text(" OR year > 1) AND f(x) = ')' -- (\n", 9)];
+        assert!(predicate_problems("sqlite", &ok).is_empty());
+        assert!(predicate_problems("postgres", &ok).is_empty());
+        // A parenthesis that closes one the body didn't open would end the
+        // splice's own parentheses early.
+        let found = predicate_problems("sqlite", &[Piece::Text("a = 1) OR (b = 2", 0)]);
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found[0].contains("didn't open"), "{found:?}");
+        assert!(found[1].contains("never closed"), "{found:?}");
+        let found = predicate_problems("sqlite", &[Piece::Text("a = 1; DELETE FROM t", 0)]);
+        assert!(found.iter().any(|m| m.contains("no `;`")), "{found:?}");
+        // A block alone allows a trailing `;`.
+        assert!(problems("sqlite", &[Piece::Text("SELECT 1;", 0)]).is_empty());
+        // Native parameters are still refused.
+        assert_eq!(predicate_problems("sqlite", &[Piece::Text("a = ?", 0)]).len(), 1);
     }
 }

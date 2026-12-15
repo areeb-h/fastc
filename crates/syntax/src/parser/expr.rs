@@ -538,7 +538,7 @@ impl Parser {
 
     /// A `sql` block's pieces: text kept, `$a.b` as a name and fields, and
     /// `$(expr)` parsed as an interpolation hole is.
-    fn sql_parts(&mut self, pieces: Vec<SqlPiece>) -> PResult<Vec<SqlPart>> {
+    pub(super) fn sql_parts(&mut self, pieces: Vec<SqlPiece>) -> PResult<Vec<SqlPart>> {
         let mut parts = Vec::new();
         for piece in pieces {
             match piece {
@@ -556,6 +556,27 @@ impl Parser {
                         e = Expr { kind: ExprKind::Field { base: Box::new(e), name: name.clone(), name_span }, span: Span::new(offset, at) };
                     }
                     parts.push(SqlPart::Value(e));
+                }
+                SqlPiece::Splice { src, offset } => {
+                    let span = Span::new(offset - 2, offset + src.len() + 1);
+                    let shape = "write a predicate's call: `@{matching(s, pattern)}`";
+                    if src.trim().is_empty() {
+                        return self.error(span, "empty `@{}` in a `sql` block", shape);
+                    }
+                    let parsed = self.str_parts(vec![StrPiece::Hole { src: src.clone(), offset }]);
+                    let call = match parsed?.pop() {
+                        Some(StrPart::Hole(e, None)) => *e,
+                        _ => return self.error(span, "`@{…}` takes a predicate's call", shape),
+                    };
+                    match call.kind {
+                        ExprKind::Call { name, name_span, targs, args } if targs.is_empty() => {
+                            if let Some(a) = args.iter().find(|a| a.label.is_some() || a.spread) {
+                                return self.error(a.value.span, "a predicate's arguments are positional", "pass each argument in order, without a name");
+                            }
+                            parts.push(SqlPart::Splice { name, name_span, args: args.into_iter().map(|a| a.value).collect(), span });
+                        }
+                        _ => return self.error(call.span, "`@{…}` takes a predicate's call", shape),
+                    }
                 }
                 SqlPiece::Hole { src, offset } => {
                     if src.trim().is_empty() {

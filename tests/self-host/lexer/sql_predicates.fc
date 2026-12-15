@@ -1,0 +1,11 @@
+predicate matching(s: Search, p: str) {
+    ($s.text = '' OR title LIKE $p) AND @{other(s, "x}")} -- '@{' in a comment
+}
+export predicate shared(n: int) { id > $n AND '@{not a splice}' = '' }
+x = predicate
+predicate(n) { 1 }
+fn f() {
+    predicate g(n: int) { 2 }
+    q = sql { SELECT 1 WHERE @{a(b(1), [2, 3], {4: 5})} AND @{ } }
+}
+type T(a: int) predicate p(n: int) { 3 }

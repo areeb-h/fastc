@@ -257,6 +257,7 @@ impl Parser {
         let mut tests: Vec<TestDecl> = Vec::new();
         let mut views: Vec<crate::ui::ast::ViewDecl> = Vec::new();
         let mut database: Option<DatabaseDecl> = None;
+        let mut predicates: Vec<PredicateDecl> = Vec::new();
         loop {
             self.skip_newlines();
             match self.peek() {
@@ -287,6 +288,16 @@ impl Parser {
                         Err(()) => self.synchronize_top(),
                     }
                 }
+                _ if self.at_predicate_decl() => {
+                    match self.predicate_decl() {
+                        Ok(d) if predicates.iter().any(|q| q.name == d.name) => {
+                            let _: PResult<()> = self.error(d.name_span, format!("there is already a predicate named `{}` in this module", d.name),
+                                "give each predicate its own name");
+                        }
+                        Ok(d) => predicates.push(d),
+                        Err(()) => self.synchronize_top(),
+                    }
+                }
                 Tok::Ident(n) if n == "import" => {
                     match self.import_decl() {
                         Ok(d) => modules.imports.push(d),
@@ -296,6 +307,15 @@ impl Parser {
                 Tok::Ident(n) if n == "export" => {
                     let start = self.bump().span;
                     match self.peek() {
+                        Tok::Ident(n) if n == "predicate" && matches!(self.peek_at(1), Tok::Ident(_)) => {
+                            if let Ok(d) = self.predicate_decl() {
+                                let _: PResult<()> = self.error(start.to(d.name_span), "a predicate is used only in its own module",
+                                    "remove `export`; a module that needs the condition declares its own predicate");
+                                predicates.push(d);
+                            } else {
+                                self.synchronize_top();
+                            }
+                        }
                         _ if self.at_builtin_decl() => match self.builtin_decl() {
                             Ok(Ok(f)) => {
                                 modules.exports.push(ExportDecl { kind: DefinitionKind::Function, name: f.name.clone(), span: start.to(f.span) });
@@ -387,19 +407,24 @@ impl Parser {
                 }
             }
         }
-        (Program { fns, types, externs, tests, views, database }, modules)
+        (Program { fns, types, externs, tests, views, database, predicates }, modules)
     }
 
     fn synchronize_top(&mut self) {
         loop {
             match self.peek() {
                 Tok::Eof => return,
-                _ if (self.at_function_decl() || self.is_kw(Kw::Type) || self.at_test_decl() || self.at_interface_decl() || self.at_view_decl()) && (self.toks[self.pos.saturating_sub(1)].tok == Tok::Newline || self.pos == 0) => return,
+                _ if (self.at_function_decl() || self.is_kw(Kw::Type) || self.at_test_decl() || self.at_interface_decl() || self.at_view_decl()
+                    || self.at_predicate_decl()) && (self.toks[self.pos.saturating_sub(1)].tok == Tok::Newline || self.pos == 0) => return,
                 _ => {
                     self.bump();
                 }
             }
         }
+    }
+
+    fn at_predicate_decl(&self) -> bool {
+        matches!(self.peek(), Tok::Ident(n) if n == "predicate") && matches!(self.peek_at(1), Tok::Ident(_))
     }
 
     fn at_function_decl(&self) -> bool {

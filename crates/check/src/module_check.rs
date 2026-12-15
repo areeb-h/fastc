@@ -183,6 +183,16 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
             }
         }
     }
+    for (module, m) in graph.modules.iter().enumerate() {
+        if m.program.predicates.is_empty() {
+            continue;
+        }
+        c.current_module = module;
+        c.type_ids.clone_from(&type_scopes[module]);
+        c.ctors.clone_from(&ctor_scopes[module]);
+        c.modules.clone_from(&qualified[module]);
+        c.collect_predicates(module, &m.program.predicates);
+    }
     for table in &tables {
         for members in table.overloads.values() {
             let members: Vec<usize> = members.iter().filter_map(|d| indices.index(*d)).collect();
@@ -314,7 +324,7 @@ fn check_graph(graph: &LoadedGraph, require_main: bool) -> Result<HProgram, Vec<
             Ok(result) => {
                 c.record_layouts();
                 let mut program = HProgram { fns: result, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links,
-                    shims: graph.modules.iter().filter_map(|m| fastc_syntax::std_library::std_shim(&m.path)).collect(), served, log_events: c.log_sites, databases: crate::sql_block::database_facts(&c.sql.statements), statements: c.sql.statements };
+                    shims: graph.modules.iter().filter_map(|m| fastc_syntax::std_library::std_shim(&m.path)).collect(), served, log_events: c.log_sites, databases: crate::sql_block::database_facts(&c.sql.statements), predicates: crate::predicate::predicate_facts(&c.sql.predicates), statements: c.sql.statements };
                 if let Err(refused) = defunc::run(&mut program) {
                     return Err(refused.into_iter().map(|r| ModuleDiagnostic {
                         module: r.site.module,

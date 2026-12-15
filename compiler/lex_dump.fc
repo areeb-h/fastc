@@ -47,7 +47,7 @@ fn pieces(src: str, lexed: Lexed, t: Token) -> str {
 }
 
 # A `sql` block: `Sql NAME` (`-` for none), then its pieces, `T offset
-# text`, `P offset a.b` or `H offset text`.
+# text`, `P offset a.b`, `H offset text` or `S offset text`.
 fn sql_pieces(src: str, lexed: Lexed, t: Token) -> str {
     name = sql_name(src, t)
     mut out = if name == "" then "Sql -" else "Sql {name}"
@@ -58,6 +58,8 @@ fn sql_pieces(src: str, lexed: Lexed, t: Token) -> str {
             out.push("\n  T {p.start} {esc(p.text)}")
         } else if p.text == "$" {
             out.push("\n  P {p.start} {src[p.start + 1..p.end]}")
+        } else if p.text == "@" {
+            out.push("\n  S {p.start} {esc(src[p.start..p.end])}")
         } else {
             out.push("\n  H {p.start} {esc(src[p.start..p.end])}")
         }

@@ -1,0 +1,24 @@
+import std.sqlite.{Db, open, one}
+
+export predicate shared(n: int) {
+    id > $n
+}
+
+predicate defaulted(n: int = 3) {
+    id > $n
+}
+
+predicate empty(n: int) {
+}
+
+predicate fine(year: int) {
+    year >= $year
+}
+
+fn main() {
+    db = open(":memory:") catch e => panic("{e}")
+    a: int = one(db, sql { SELECT count(*) FROM books WHERE @{fine(year: 1965)} }) catch 0
+    b: int = one(db, sql { SELECT count(*) FROM books WHERE @{1 + 2} }) catch 0
+    c: int = one(db, sql { SELECT count(*) FROM books WHERE @{} }) catch 0
+    print(a, b, c)
+}

@@ -14,6 +14,7 @@ use fastc_data::levels::{self, ColumnFacts};
 use fastc_data::project::Database;
 use fastc_data::scan::{self, Piece};
 use fastc_data::{shape, DataType};
+use crate::predicate::Built;
 use fastc_syntax::ast::{Expr, ExprKind, SqlPart, StrPart};
 
 /// What `sql` blocks told the checker (ADR 0083 DB3).
@@ -30,7 +31,11 @@ pub(crate) struct SqlState {
     /// Statements numbered so far, per database.
     numbered: HashMap<String, u32>,
     /// Each module's `database NAME` declaration.
-    defaults: HashMap<usize, String>,
+    pub(crate) defaults: HashMap<usize, String>,
+    /// Each module's predicates, by module and name (ADR 0083 section 9).
+    pub(crate) predicates: HashMap<(usize, String), crate::predicate::Predicate>,
+    /// The predicates whose bodies are being checked, innermost last.
+    pub(crate) splicing: Vec<String>,
     /// Modules of dependency packages, which never take the
     /// application's only database (DB0, section 2.4).
     pub(crate) packages: std::collections::HashSet<usize>,
@@ -84,7 +89,7 @@ impl Checker<'_> {
         let engine = fastc_data::engine("sqlite").expect("the SQLite engine");
         let pieces: Vec<Piece> = parts.iter().map(|p| match p {
             SqlPart::Text(t, s) => Piece::Text(t, s.start as usize),
-            SqlPart::Value(_) => Piece::Value,
+            SqlPart::Value(_) | SqlPart::Splice { .. } => Piece::Value,
         }).collect();
         let problems = scan::check(engine, &pieces);
         let scanned = problems.is_empty();
@@ -92,48 +97,15 @@ impl Checker<'_> {
             self.err(Span::new(problem.start, problem.end.max(problem.start + 1)), problem.message, problem.help);
         }
         let value_ty = self.sigs[self.known(Known::ParamInt).expect("std.sqlite's params")].ret.clone();
-        let mut text = String::new();
-        let mut binds = Vec::new();
-        let mut params = Vec::new();
-        let mut refusals = Vec::new();
-        let mut failed = false;
-        let mut values: Vec<(DataType, Span, String)> = Vec::new();
-        for p in parts {
-            match p {
-                SqlPart::Text(t, _) => text.push_str(t),
-                SqlPart::Value(e) => {
-                    let v = self.expr(cx, e, None);
-                    if v.ty.has_error() {
-                        failed = true;
-                        continue;
-                    }
-                    let ty = v.ty.clone();
-                    let local = self.declare(cx, "_sql_value", e.span, ty.clone(), LocalKind::Var, false);
-                    cx.locals[local].used = true;
-                    cx.scopes.last_mut().expect("a scope").retain(|&id| id != local);
-                    binds.push((local, v));
-                    let at = HExpr { kind: HExprKind::Local(local), ty: ty.clone() };
-                    let name = shown(e);
-                    if let Some(d) = self.data_type(&ty) {
-                        values.push((d, e.span, name.clone()));
-                    }
-                    match self.bound(cx, at, &name, &value_ty, e.span) {
-                        Some((param, refusal)) => {
-                            params.push(param);
-                            refusals.extend(refusal);
-                        }
-                        None => failed = true,
-                    }
-                    text.push_str(&engine.parameter(params.len() as u32));
-                }
-            }
-        }
+        let mut b = Built { database: db.map(|d| d.name.clone()), ..Built::default() };
+        self.sql_parts(cx, parts, &mut b, &value_ty, None);
+        let Built { text, binds, params, mut refusals, values, failed, spliced, .. } = b;
         if failed {
             return (HExprKind::Int(0), Ty::Error);
         }
         let Some(db) = db else { return (HExprKind::Int(0), Ty::Error) };
         if scanned && values.len() == params.len() {
-            self.describe_block(db, text.trim(), &values, span);
+            self.describe_block(db, text.trim(), &values, span, &spliced);
         }
         let refused = match refusals.len() {
             0 => HExpr { kind: HExprKind::Str(String::new()), ty: Ty::Str },
@@ -152,6 +124,37 @@ impl Checker<'_> {
             return (call.kind, sql_ty);
         }
         (HExprKind::Inline { binds, body: Box::new(call) }, sql_ty)
+    }
+
+    /// One `$` value: evaluated once, into a local, and bound as the next
+    /// numbered parameter, whose number it gives.
+    pub(crate) fn sql_value(&mut self, cx: &mut FnCx, e: &Expr, b: &mut Built, value_ty: &Ty) -> Option<usize> {
+        let v = self.expr(cx, e, None);
+        if v.ty.has_error() {
+            b.failed = true;
+            return None;
+        }
+        let ty = v.ty.clone();
+        let local = self.declare(cx, "_sql_value", e.span, ty.clone(), LocalKind::Var, false);
+        cx.locals[local].used = true;
+        cx.scopes.last_mut().expect("a scope").retain(|&id| id != local);
+        b.binds.push((local, v));
+        let at = HExpr { kind: HExprKind::Local(local), ty: ty.clone() };
+        let name = shown(e);
+        if let Some(d) = self.data_type(&ty) {
+            b.values.push((d, e.span, name.clone()));
+        }
+        match self.bound(cx, at, &name, value_ty, e.span) {
+            Some((param, refusal)) => {
+                b.params.push(param);
+                b.refusals.extend(refusal);
+                Some(b.params.len())
+            }
+            None => {
+                b.failed = true;
+                None
+            }
+        }
     }
 
     /// The `Value` a `$` value of type `at.ty` is bound as, and the check
@@ -241,7 +244,8 @@ impl Checker<'_> {
     /// (ADR 0083 section 7): refuses what the engine refuses, a name the
     /// schema doesn't have, and a value that can never go into its
     /// column; records the statement and its result columns' facts.
-    fn describe_block(&mut self, db: &Database, text: &str, values: &[(DataType, Span, String)], span: Span) {
+    fn describe_block(&mut self, db: &Database, text: &str, values: &[(DataType, Span, String)], span: Span, spliced: &[(String, usize)]) {
+        let mark = self.diags.len();
         let site = (self.current_module, span.start);
         let known = self.sql.by_site.contains_key(&site);
         let toks = shape::tokens(text, &db.engine.quoting());
@@ -274,6 +278,15 @@ impl Checker<'_> {
             Described::Unresolved { name, .. } => format!("no schema: checked up to the first name it couldn't resolve (`{name}`)"),
             Described::NotAvailable => "not described".to_string(),
         };
+        if !spliced.is_empty() {
+            // Columns resolve where a predicate is spliced, so its text may
+            // be what the engine refused (ADR 0083 section 9).
+            let names: Vec<String> = spliced.iter().map(|(n, line)| format!("`{n}` (line {line})")).collect();
+            let note = format!("the statement includes predicate{} {}", if names.len() == 1 { "" } else { "s" }, names.join(", "));
+            for d in &mut self.diags[mark..] {
+                d.help = Some(match d.help.take() { Some(h) => format!("{h}; {note}"), None => note.clone() });
+            }
+        }
         if known {
             return;
         }
@@ -495,7 +508,7 @@ fn is_column(t: &Ty) -> bool {
 
 /// How a `$` value is named in messages and in `Range`: `genre`,
 /// `book.title`, or `$(…)`.
-fn shown(e: &Expr) -> String {
+pub(crate) fn shown(e: &Expr) -> String {
     match &e.kind {
         ExprKind::Name(n) => n.clone(),
         ExprKind::Field { base, name, .. } => format!("{}.{name}", shown(base)),
@@ -512,7 +525,7 @@ fn unknown_or(class: &Result<levels::Class, String>) -> Level {
 }
 
 /// `` `a`, `b` and `c` ``.
-fn quoted(names: &[&str]) -> String {
+pub(crate) fn quoted(names: &[&str]) -> String {
     let q: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
     match q.split_last() {
         Some((last, [])) => last.clone(),

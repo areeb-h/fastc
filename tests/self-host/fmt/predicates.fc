@@ -1,0 +1,8 @@
+predicate cheap(max:int,  genre : str) {
+    price <= $max   AND  genre = $genre -- a comment , kept
+}
+export   predicate  recent( year:int ) { year >= $(year-1) AND @{cheap(10,"sf")} }
+
+fn main() {
+    q  =  sql { SELECT id FROM books WHERE @{ cheap( 5 , "sf" ) } }
+}

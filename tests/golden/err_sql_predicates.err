@@ -1,0 +1,13 @@
+error: `$since` names no parameter of predicate `stray`
+error: this `)` closes a parenthesis the predicate didn't open
+error: this `(` is never closed
+error: a predicate is one SQL condition, so it holds no `;`
+error: predicate `pong` uses itself: pong → ping → pong
+error: predicate `ping` uses itself: ping → pong → ping
+error: there is no predicate `nowhere` in this module
+error: `outside` is not defined
+error: there is no predicate `nope` in this module
+error: there is no predicate `helper` in this module
+error: predicate `fine` takes 1 argument, but 2 are given
+error: expected int, found str (argument `year` of predicate `fine`)
+error: `fine` is not a known function

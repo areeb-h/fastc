@@ -1,0 +1,2 @@
+predicate p(n: int) {
+    id = $n

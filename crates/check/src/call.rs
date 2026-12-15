@@ -166,6 +166,8 @@ impl Checker<'_> {
             "int" | "Int" | "parseInt" => "convert with `x.to_int()`".to_string(),
             "float" | "Float" | "parseFloat" => "convert with `x.to_float()`".to_string(),
             "str" | "string" | "String" | "toString" | "to_string" => "use interpolation: \"{x}\"".to_string(),
+            _ if self.sql.predicates.contains_key(&(self.current_module, name.to_string())) =>
+                format!("`{name}` is a predicate, which isn't a value: splice it into a `sql` block with `@{{{name}(…)}}`"),
             _ => {
                 let mut cands: Vec<&str> = self.fn_index.keys().map(|s| s.as_str()).collect();
                 cands.extend(BUILTIN_FNS);

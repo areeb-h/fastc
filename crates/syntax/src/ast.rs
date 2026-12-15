@@ -16,6 +16,8 @@ pub struct Program {
     /// `database ledger`: the database this module's `sql` blocks use
     /// when they don't name one (ADR 0083 section 2).
     pub database: Option<DatabaseDecl>,
+    /// `predicate name(…) { … }` declarations (ADR 0083 section 9).
+    pub predicates: Vec<PredicateDecl>,
 }
 
 /// `database NAME` at the top level of a module.
@@ -23,6 +25,18 @@ pub struct Program {
 pub struct DatabaseDecl {
     pub name: String,
     pub name_span: Span,
+    pub span: Span,
+}
+
+/// `predicate name(params) { SQL }` (ADR 0083 section 9): one SQL
+/// expression over typed parameters, spliced into a `sql` block's text
+/// by `@{name(args)}`. It isn't a value.
+#[derive(Clone, Debug)]
+pub struct PredicateDecl {
+    pub name: String,
+    pub name_span: Span,
+    pub params: Vec<Param>,
+    pub body: Vec<SqlPart>,
     pub span: Span,
 }
 
@@ -482,6 +496,9 @@ pub enum SqlPart {
     Text(String, Span),
     /// A value bound as a parameter: `$name`, `$a.b` or `$(expr)`.
     Value(Expr),
+    /// `@{name(args)}`: a predicate's text spliced in parentheses, its
+    /// arguments evaluated once, left to right (ADR 0083 section 9).
+    Splice { name: String, name_span: Span, args: Vec<Expr>, span: Span },
 }
 
 #[derive(Clone, Debug)]

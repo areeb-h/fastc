@@ -62,6 +62,7 @@ pub mod linear;
 mod record;
 mod region;
 mod sealed;
+mod predicate;
 mod sql_block;
 mod specialize;
 mod stmt;
@@ -150,10 +151,11 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
     let (prelude, _) = fastc_syntax::parse(PRELUDE);
     let types = prelude.types.into_iter().chain(prog.types.iter().cloned()).collect();
     c.collect_handles(prog, 0);
-    c.collect_types(&ast::Program { fns: Vec::new(), types, externs: Vec::new(), tests: Vec::new(), views: Vec::new(), database: None });
+    c.collect_types(&ast::Program { fns: Vec::new(), types, externs: Vec::new(), tests: Vec::new(), views: Vec::new(), database: None, predicates: Vec::new() });
     c.database_default(0, &prog.database);
     c.collect(prog);
     c.collect_externs(prog, 0);
+    c.collect_predicates(0, &prog.predicates);
     let index = c.fn_index.clone();
     let type_ids = c.type_ids.clone();
     c.module_fns = vec![c.fn_index.clone()];
@@ -241,7 +243,7 @@ fn check_source(prog: &ast::Program, file: &SourceFile, require_main: bool) -> R
     };
     if c.diags.is_empty() {
         c.record_layouts();
-        let mut program = HProgram { fns, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links, shims: Vec::new(), served, log_events: c.log_sites, databases: sql_block::database_facts(&c.sql.statements), statements: c.sql.statements };
+        let mut program = HProgram { fns, types: c.types, main, externs: c.externs, handles: c.handles, links: c.links, shims: Vec::new(), served, log_events: c.log_sites, databases: sql_block::database_facts(&c.sql.statements), predicates: crate::predicate::predicate_facts(&c.sql.predicates), statements: c.sql.statements };
         if let Err(refused) = defunc::run(&mut program) {
             return Err(refused.into_iter().map(|r| Diagnostic::new(r.site.span, r.message).help(r.help)).collect());
         }

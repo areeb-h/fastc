@@ -25,6 +25,7 @@ Fastc is newer than your training data: discover before writing, and read before
 | Worker processes | keep `workers: 0` (one per core) unless measured on the target machine with the load generator on other cores: a generator on the same cores competes with the workers, and `ab` is one thread, so its own one-core limit looks like the server's | change the count after one run of `ab` on a laptop |
 | Query SQLite | `book: Book = one(db, sql { SELECT id, title FROM books WHERE id = $id })?`; `maybe`, `all` and `run` the same way; recipe `library_api` | build SQL text with `{…}` holes, or read `[[Value]]` rows by index |
 | A database schema | `[database.main] migrations = "migrations/main"` in fastc.toml, `0001_name.sql` files, `db.migrate()?` at start-up and `fastc explain sql app.fc` to see what the checker proved | `CREATE TABLE IF NOT EXISTS` in code, or columns guessed by index |
+| One SQL condition in several queries | `predicate matching(s: Search, pattern: str) { … }` and `sql { … WHERE @{matching(s, pattern)} }` | copy the condition into each block, or build SQL text |
 | A secret | `Secret[str]`, `.reveal()` only where it's used, `std.crypto.same` to compare; load it with `std.fs.read_text` | log, print or `==` it |
 | Output | `print`: the program's results (stdout). `eprint`: messages for a person (usage, fatal errors in a command-line tool). `std.log`: events in services, as JSON lines with request IDs under `serve` (section Output and logging) | `print` diagnostics from a server |
 
@@ -615,6 +616,8 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
   `headers: [(str, str)] = …`.
 - `argv.get(i)` on an array: arrays have no `get`; check `i < argv.count()`, then `argv[i]`.
 - Starting a server, or `curl`, to test a route: call `handle(routes(), state, errors, request)` in a `test`.
+- A predicate using a variable of the function that splices it: "predicate `p` sees only its parameters";
+  add a parameter and pass the value at the `@{…}`. `export predicate` is refused; declare it in each module.
 - Changing `workers:` after a benchmark run on the same machine as the server: 0, one process per core,
   is the default; measure on the target with the load generator elsewhere before changing it.
 
@@ -670,7 +673,16 @@ checker refuse anything newer). `db.migrate()?` applies the migrations built int
 changes nothing and fails with `SchemaDrift(differences)` naming a migration changed or missing, a column
 dropped by hand, an index missing (tables the migrations don't make are ignored unless `exclusive = true`).
 `DROP TABLE` and `DROP COLUMN` need `-- fastc: destructive (why)` in the file. `fastc db validate`,
-`fastc db schema NAME`, `fastc db status NAME FILE` and `fastc db migrate NAME FILE` manage them. std.net: `listen(addr, port) -> Listener`, `port(l)`,
+`fastc db schema NAME`, `fastc db status NAME FILE` and `fastc db migrate NAME FILE` manage them.
+Predicates (ADR 0083 DB4, experimental): a condition used by several blocks is declared once, at the top level,
+`predicate matching(s: Search, pattern: str) { ($s.text = '' OR title LIKE $pattern ESCAPE '\') AND ($s.genre = '' OR genre = $s.genre) }`,
+and spliced with `sql { SELECT count(*) FROM books WHERE @{matching(s, pattern)} }`. The splice is put in
+parentheses, so `a AND @{p(x)}` keeps an `OR` inside `p` together; arguments are positional and evaluated once,
+left to right; a body sees only its parameters (pass anything else as an argument), its `$` and `$(…)`
+values are checked and its columns resolved against the block's database where it is spliced, and a path used
+twice binds one parameter. A predicate is one condition (no `;`, balanced parentheses), isn't a value, may use
+other predicates but not itself, and belongs to its own module: `export predicate` is refused, so a module that
+needs it declares its own. `fastc explain sql` shows the spliced text; `fastc symbols` lists predicates. std.net: `listen(addr, port) -> Listener`, `port(l)`,
 `accept(l) -> Conn?` (none: nothing waiting), `connect(addr, port) -> Conn`, `read(c, max) -> [byte]?`
 (none: nothing yet; empty: peer closed), `write(c, bytes) -> int` (may be partial), `poller()`,
 `watch_listener(p, l, token)`, `watch(p, c, token, write)`, `wait(p, timeout_ms) -> [Event]`; numeric

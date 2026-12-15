@@ -382,3 +382,52 @@ fn main() {
 x = 1
 fn main() {
 }
+%% file
+predicate matching(s: Search, pattern: str) {
+    ($s.text = '' OR title LIKE $pattern) AND @{other(s.genre, [1, 2], "x}")}
+}
+predicate other(g: str, xs: [int], t: str) { genre = $g AND $(xs.count()) > 0 }
+fn main() {
+    q = sql { SELECT 1 WHERE @{matching(s, p)} AND @{other("a", [], "b")} }
+}
+%% file
+predicate p(n: int) { id = $n }
+predicate p(m: int) { id = $m }
+export predicate q(n: int) { id = $n }
+predicate q(n: int) { id = $n }
+fn main() {
+}
+%% file
+predicate d(n: int = 3) { id = $n }
+predicate b(n: borrow str) { id = $n }
+predicate m(n: mut int) { id = $n }
+predicate nobody(n: int)
+fn main() {
+}
+predicate empty(n: int) {
+}
+predicate after(n: int) { id = $n } x
+%% file
+fn main() {
+    a = sql { SELECT 1 WHERE @{p(n: 1)} }
+}
+fn f() {
+    b = sql { SELECT 1 WHERE @{1 + 2} }
+}
+fn g() {
+    c = sql { SELECT 1 WHERE @{ } }
+}
+fn h() {
+    d = sql { SELECT 1 WHERE @{p[int](1)} }
+}
+fn i() {
+    e = sql { SELECT 1 WHERE @{p(...xs)} }
+}
+fn j() {
+    k = sql { SELECT 1 WHERE @{p(1):>3} }
+}
+%% file
+type T = A |
+predicate recovered(n: int) { id = $n }
+fn main() {
+}
