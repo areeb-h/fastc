@@ -31,7 +31,7 @@
       "args": [
         "file (optional: the project's main.fc)",
         "--debug (optional)",
-        "--fast (optional, experimental: builds quickest, without the sanitizers, running slower; ADR 0099)",
+        "--fast (optional, experimental: builds quickest, without the sanitizers, running slower; ADR 0102)",
         "program arguments (optional)"
       ],
       "status": "supported"
@@ -42,7 +42,7 @@
         "-o",
         "output",
         "--debug (optional)",
-        "--fast (optional, experimental: builds quickest, without the sanitizers, running slower; ADR 0099)",
+        "--fast (optional, experimental: builds quickest, without the sanitizers, running slower; ADR 0102)",
         "--log level (experimental: leaves std.log calls below the level out, after checking them)"
       ],
       "status": "supported"

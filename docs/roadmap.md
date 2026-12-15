@@ -278,7 +278,7 @@ operands under GCC (C's unspecified argument order, against the spec's
 left-to-right rule) and let a call run before a panic to its left; both are
 fixed (golden tests `panic_operand_*`). NB-A shipped as
 `fastc run --fast` and `fastc build --fast`
-([ADR 0099](adr/0099-fast-builds.md), experimental): `-O0`, no sanitizers,
+([ADR 0102](adr/0102-fast-builds.md), experimental): `-O0`, no sanitizers,
 the release runtime, the same behaviour; the parser's build drops from about
 8.6 s to 1.8 s with the runtime cached. NB0's second slice adds read-only
 `[int]` parameters and a bounds proof (`InBounds`, re-proved by the verifier,

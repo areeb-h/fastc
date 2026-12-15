@@ -8,7 +8,7 @@
   backend stays the only backend. NB0 slice 2 (read-only `[int]`
   parameters and a bounds proof, section 7) implemented the same way.
   NB-A implemented as `--fast` in
-  [ADR 0099](0099-fast-builds.md) (experimental, `-O0`); NB-B to NB-D not
+  [ADR 0102](0102-fast-builds.md) (experimental, `-O0`); NB-B to NB-D not
   started.
   Numbered 0096 because 0094 (std.fs paths) and 0095 (measured
   meta-optimization) were taken on another branch first.
@@ -320,7 +320,7 @@ NB0's.
 
 - No user-visible change from this ADR. NB-A and NB-B each need an
   accepted ADR or change of their own before anything ships; NB-A's is
-  [ADR 0099](0099-fast-builds.md).
+  [ADR 0102](0102-fast-builds.md).
 - The proposal's development and release split is adopted as a
   direction, but development builds come from the C backend first.
 - ADR 0071 is unchanged: replacing Rust and replacing GCC remain
@@ -340,7 +340,7 @@ NB0's.
 - Whether NB-B's parallel units make the release build fast enough that
   NB1–NB9 are only worth doing for development builds.
 - ~~Whether NB-A should be `-O0` or `-O1`~~: settled by
-  [ADR 0099](0099-fast-builds.md), `-O0` after measuring `-O1` and `-Og`.
+  [ADR 0102](0102-fast-builds.md), `-O0` after measuring `-O1` and `-Og`.
 - How a fact's rule should be written down for facts the checker proves
   (ownership, ranges from ADR 0012) rather than the IR's own shape:
   prototype 1's only rule is re-proved from the IR itself.

@@ -19,7 +19,7 @@
 
 ### Added
 
-- `fastc run --fast` and `fastc build --fast` (experimental, ADR 0099):
+- `fastc run --fast` and `fastc build --fast` (experimental, ADR 0102):
   the quickest build while iterating. The C is compiled at `-O0` without
   sanitizers and linked against the cached release runtime; the program
   behaves exactly as its release build does, but runs slower. A cold

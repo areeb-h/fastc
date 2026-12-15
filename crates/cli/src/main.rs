@@ -134,7 +134,7 @@ Optimizations are selected automatically. No tuning is required.
 enum Mode {
     Release,
     Debug,
-    /// `--fast` (ADR 0099, experimental): a development build, compiled
+    /// `--fast` (ADR 0102, experimental): a development build, compiled
     /// with little optimization and without the sanitizers, for the
     /// shortest build. The program behaves the same; it runs slower.
     Fast,
@@ -756,7 +756,7 @@ fn emit_options() -> fastc_emit_c::EmitOptions {
     }
 }
 
-/// `--fast`'s optimization level (ADR 0099).
+/// `--fast`'s optimization level (ADR 0102).
 const FAST_LEVEL: &str = "-O0";
 
 fn cflags(mode: Mode) -> Vec<&'static str> {
@@ -776,7 +776,7 @@ fn cflags(mode: Mode) -> Vec<&'static str> {
                 f.extend(["-ffunction-sections", "-fdata-sections"]);
             }
         }
-        // The level is ADR 0099's measured choice: the shortest build that
+        // The level is ADR 0102's measured choice: the shortest build that
         // keeps the program's behaviour, without the sanitizers' cost.
         Mode::Fast => f.push(FAST_LEVEL),
         Mode::Debug => f.extend([
