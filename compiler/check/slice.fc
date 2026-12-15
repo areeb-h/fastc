@@ -143,13 +143,24 @@ fn binders(src: str, p: Parser, id: int, out: mut [str]) {
             }
         }
         For => {
-            pat = kid(p, n, 0)
-            if pat.kind == PBind {
-                out.push(src[pat.a..pat.b])
-            }
+            pattern_binders(src, p, kid_id(p, n, 0), out)
             block_binders(src, p, kid_id(p, n, 2), out)
         }
+        Destructure => pattern_binders(src, p, kid_id(p, n, 0), out)
+        TupleAssign => target_binders(src, p, kid_id(p, n, 0), out)
         _ => {}
+    }
+}
+
+# The names on the left of a tuple assignment (ADR 0102).
+fn target_binders(src: str, p: Parser, id: int, out: mut [str]) {
+    n = p.nodes[id]
+    if n.kind == Name {
+        out.push(src[n.a..n.b])
+    } else if n.kind == Tuple {
+        for i in 0..n.count {
+            target_binders(src, p, kid_id(p, n, i), out)
+        }
     }
 }
 
@@ -225,19 +236,14 @@ fn stmt(w: mut W, id: int) {
             block(w, kid_id(p, n, 1))
         }
         For => {
-            pat = kid(p, n, 0)
             iter = kid(p, n, 1)
-            if pat.kind == PBind or pat.kind == PWild {
-                if iter.kind == Range {
-                    expr(w, kid_id(p, iter, 0))
-                    expr(w, kid_id(p, iter, 1))
-                } else {
-                    expr(w, kid_id(p, n, 1))
-                }
-                block(w, kid_id(p, n, 2))
+            if iter.kind == Range {
+                expr(w, kid_id(p, iter, 0))
+                expr(w, kid_id(p, iter, 1))
             } else {
-                add(w, "for")
+                expr(w, kid_id(p, n, 1))
             }
+            block(w, kid_id(p, n, 2))
         }
         Return => {
             if kid(p, n, 0).kind != Missing {
@@ -245,7 +251,11 @@ fn stmt(w: mut W, id: int) {
             }
         }
         Break | Continue => {}
-        Destructure | TupleAssign => add(w, "destructure")
+        Destructure => expr(w, kid_id(p, n, 1))
+        TupleAssign => {
+            expr(w, kid_id(p, n, 0))
+            expr(w, kid_id(p, n, 1))
+        }
         Fail => add(w, "fail")
         IfLet => {
             expr(w, kid_id(p, n, 0))

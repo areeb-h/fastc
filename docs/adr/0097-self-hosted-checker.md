@@ -420,6 +420,51 @@ no checked function can reach it. It comes with SH4e's modules.
 - Time, the 601 files in one process: Rust 104 ms, Fastc 61 ms,
   measuring different work as the third step explains.
 
+**Fifth step.** Unpacking (unpack.rs) and tuple assignment
+(tuple_assign.rs, ADR 0102): `(a, b) = value` and `mut (a, b) = value`
+with nesting and `_`, held in a hidden local and read part by part;
+`for` with a tuple pattern over an array and over a map's pairs (`for
+(k, v) in m`, as `pairs()`); and `(a, xs[i], p.f, m[k]) = …` assigning
+existing variables and places, the places' operands held first, then
+each written-out part, then the assignments, left to right. Each
+refusal: a name twice, a name already declared (with the `mut` help),
+a value that gives nothing, a tuple of the wrong length or a value that
+isn't a tuple, an immutable variable or place, a part that doesn't fit
+its target, a loop over a range with a tuple, a pattern that might not
+match, and a map loop with a pattern that isn't a pair. `set_target`
+and `place_target` are now functions of their own, as in stmt.rs; the
+skip rule counts names unpacked, assigned and bound by loop patterns
+among a function's bound names, and walks these statements instead of
+skipping them (`.enumerate()` and `rows` loops stay skipped, as a
+method call and a failing call).
+
+- The corpus gained `unpacking.fc`.
+
+**Evidence (2026-12-15, the same container; informal):**
+
+- Parity: 606 files (281 skipped), 351 functions checked and 585
+  skipped, 487 diagnostics, identical on the first run (from 344
+  functions checked).
+- Twenty changes, each made alone, all failed the comparison in the
+  end: a name twice allowed; the two already-declared helps swapped;
+  `mut (…)` names declared immutable; a longer tuple accepted; a part's
+  path not followed; existing names declared instead of assigned; the
+  hidden local put in scope; a map's pairs not made; unpacked loop names
+  given the variable kind; a range loop's tuple allowed; index operands
+  not held; integer operands held; parts numbered from 0; a written-out
+  tuple not split; a `_` part held; names after an error left
+  undeclared; and, in the skip rule, unpacked and assigned names not
+  counted as bound. Four survived until the corpus gained a case each:
+  the fit message of a place in a tuple assignment and the value of an
+  assignment to an immutable variable's field, and the two skip-rule
+  changes, which first shared a function with a plain binding that
+  skipped it anyway. The value case was a real difference the port had
+  carried since the second step, never covered: the port didn't check
+  the value when the variable was immutable, and Rust does. Moving the
+  check into `place_target` fixed it. All were reverted.
+- Time, the 606 files in one process: Rust 101 ms, Fastc 53 ms,
+  measuring different work as the third step explains.
+
 ## Consequences
 
 - One more gate stage per sub-slice. Their corpora grow from the Rust

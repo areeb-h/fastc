@@ -32,7 +32,7 @@ fn arith_name(op: int) -> str = [
 
 fn cmp_name(op: int) -> str = ["Eq", "Ne", "Lt", "Le", "Gt", "Ge"][op]
 
-fn builtin_name(b: int) -> str = ["Print(Stdout)", "Print(Stderr)", "Panic"][b]
+fn builtin_name(b: int) -> str = ["Print(Stdout)", "Print(Stderr)", "Panic", "Map(Pairs)"][b]
 
 fn list(h: Bodies, t: Types, n: HN) -> str {
     mut out: [str] = []
@@ -240,6 +240,12 @@ fn stmt(h: Bodies, t: Types, id: int, depth: int, out: mut [str]) {
         SReturn => {
             v = if n.count == 0 then "-" else expr(h, t, kid(h, n, 0))
             out.push("{head}return {v}")
+        }
+        SSeq => {
+            out.push("{head}seq")
+            for i in 0..n.count {
+                stmt(h, t, kid(h, n, i), depth + 1, out)
+            }
         }
         SBreak => out.push("{head}break")
         SContinue => out.push("{head}continue")

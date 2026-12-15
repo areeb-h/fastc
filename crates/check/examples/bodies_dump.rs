@@ -96,11 +96,22 @@ fn binders<'a>(s: &'a Stmt, out: &mut HashSet<&'a str>) {
             }
         }
         StmtKind::For { pat, body, .. } => {
-            if let PatKind::Bind(n) = &pat.kind {
-                out.insert(n);
-            }
+            pattern_binders(pat, out);
             block(body, out);
         }
+        StmtKind::Destructure { pat, .. } => pattern_binders(pat, out),
+        StmtKind::TupleAssign { target, .. } => target_binders(target, out),
+        _ => {}
+    }
+}
+
+/// The names on the left of a tuple assignment (ADR 0102).
+fn target_binders<'a>(e: &'a Expr, out: &mut HashSet<&'a str>) {
+    match &e.kind {
+        ExprKind::Name(n) => {
+            out.insert(n);
+        }
+        ExprKind::Tuple(items) => items.iter().for_each(|i| target_binders(i, out)),
         _ => {}
     }
 }
@@ -162,7 +173,7 @@ impl Walk<'_> {
                 self.expr(cond, why);
                 self.block(body, why);
             }
-            StmtKind::For { pat, iter, body } if matches!(pat.kind, PatKind::Bind(_) | PatKind::Wild) => {
+            StmtKind::For { iter, body, .. } => {
                 match &iter.kind {
                     ExprKind::Range { start, end, .. } => {
                         self.expr(start, why);
@@ -172,17 +183,16 @@ impl Walk<'_> {
                 }
                 self.block(body, why);
             }
-            StmtKind::For { .. } => {
-                why.insert("for");
-            }
             StmtKind::Return(v) => {
                 if let Some(v) = v {
                     self.expr(v, why);
                 }
             }
             StmtKind::Break | StmtKind::Continue => {}
-            StmtKind::Destructure { .. } | StmtKind::TupleAssign { .. } => {
-                why.insert("destructure");
+            StmtKind::Destructure { value, .. } => self.expr(value, why),
+            StmtKind::TupleAssign { target, value } => {
+                self.expr(target, why);
+                self.expr(value, why);
             }
             StmtKind::Fail(_) => {
                 why.insert("fail");

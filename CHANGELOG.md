@@ -11,6 +11,10 @@
   matches, and reports unreachable arms and the values a `match`
   misses, each refusal and help as the Rust checker gives it. The SH4
   skip rule walks a `match` instead of skipping it, on both sides.
+- Self-hosting SH4b, fifth step: unpacking (`(a, b) = value`, `mut (a,
+  b) = …`, `for (k, v) in …` over arrays and maps) and ADR 0102's
+  tuple assignment to existing variables and places, with every
+  refusal, as the Rust checker gives them.
 
 ### Documentation
 
