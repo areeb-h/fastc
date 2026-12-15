@@ -179,62 +179,87 @@ static __attribute__((unused)) void fastc_uuid_md5_block(uint32_t h[4], const un
     for (int i = 0; i < 16; i++)
         m[i] = (uint32_t)p[4 * i] | (uint32_t)p[4 * i + 1] << 8 | (uint32_t)p[4 * i + 2] << 16 | (uint32_t)p[4 * i + 3] << 24;
     uint32_t a = h[0], b = h[1], c = h[2], d = h[3];
-    for (int i = 0; i < 64; i++) {
-        uint32_t f;
-        int g;
-        if (i < 16) { f = (b & c) | (~b & d); g = i; }
-        else if (i < 32) { f = (d & b) | (~d & c); g = (5 * i + 1) % 16; }
-        else if (i < 48) { f = b ^ c ^ d; g = (3 * i + 5) % 16; }
-        else { f = c ^ (b | ~d); g = (7 * i) % 16; }
-        uint32_t t = d;
-        d = c;
-        c = b;
-        b = b + fastc_uuid_rol(a + f + k[i] + m[g], r[i]);
-        a = t;
+    /* The four stages of 16 rounds each, written apart and unrolled. */
+#define FASTC_UUID_MD5_ROUNDS(from, f, g) \
+    _Pragma("GCC unroll 16") \
+    for (int i = from; i < from + 16; i++) { \
+        uint32_t n = b + fastc_uuid_rol(a + (f) + k[i] + m[g], r[i]); \
+        a = d; \
+        d = c; \
+        c = b; \
+        b = n; \
     }
+    FASTC_UUID_MD5_ROUNDS(0, (b & c) | (~b & d), i)
+    FASTC_UUID_MD5_ROUNDS(16, (d & b) | (~d & c), (5 * i + 1) % 16)
+    FASTC_UUID_MD5_ROUNDS(32, b ^ c ^ d, (3 * i + 5) % 16)
+    FASTC_UUID_MD5_ROUNDS(48, c ^ (b | ~d), (7 * i) % 16)
+#undef FASTC_UUID_MD5_ROUNDS
     h[0] += a; h[1] += b; h[2] += c; h[3] += d;
 }
 
 static __attribute__((unused)) void fastc_uuid_sha1_block(uint32_t h[5], const unsigned char *p) {
-    uint32_t w[80];
+    /* The message schedule as 16 words, each replaced when used: the
+     * rounds are unrolled, so every index is a constant. (Computing all 80
+     * words first ran at half the speed with GCC.) */
+    uint32_t w[16];
     for (int i = 0; i < 16; i++)
         w[i] = (uint32_t)p[4 * i] << 24 | (uint32_t)p[4 * i + 1] << 16 | (uint32_t)p[4 * i + 2] << 8 | (uint32_t)p[4 * i + 3];
-    for (int i = 16; i < 80; i++) w[i] = fastc_uuid_rol(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
     uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
-    for (int i = 0; i < 80; i++) {
-        uint32_t f, k;
-        if (i < 20) { f = (b & c) | (~b & d); k = 0x5a827999; }
-        else if (i < 40) { f = b ^ c ^ d; k = 0x6ed9eba1; }
-        else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8f1bbcdc; }
-        else { f = b ^ c ^ d; k = 0xca62c1d6; }
-        uint32_t t = fastc_uuid_rol(a, 5) + f + e + k + w[i];
-        e = d; d = c; c = fastc_uuid_rol(b, 30); b = a; a = t;
+    /* The four stages of 20 rounds each, written apart and unrolled, so no
+     * round tests which stage it is in or moves its five words around. */
+#define FASTC_UUID_SHA1_ROUNDS(from, f, k) \
+    _Pragma("GCC unroll 20") \
+    for (int i = from; i < from + 20; i++) { \
+        if (i >= 16) w[i & 15] = fastc_uuid_rol(w[(i + 13) & 15] ^ w[(i + 8) & 15] ^ w[(i + 2) & 15] ^ w[i & 15], 1); \
+        uint32_t t = fastc_uuid_rol(a, 5) + (f) + e + (k) + w[i & 15]; \
+        e = d; d = c; c = fastc_uuid_rol(b, 30); b = a; a = t; \
     }
+    FASTC_UUID_SHA1_ROUNDS(0, (b & c) | (~b & d), 0x5a827999)
+    FASTC_UUID_SHA1_ROUNDS(20, b ^ c ^ d, 0x6ed9eba1)
+    FASTC_UUID_SHA1_ROUNDS(40, (b & c) | (b & d) | (c & d), 0x8f1bbcdc)
+    FASTC_UUID_SHA1_ROUNDS(60, b ^ c ^ d, 0xca62c1d6)
+#undef FASTC_UUID_SHA1_ROUNDS
     h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e;
 }
 
 /* Both pad the same way: a one bit, zeros, then the length in bits, in
- * 64-byte blocks; MD5 is little-endian and SHA-1 big-endian. */
-static __attribute__((unused)) void fastc_uuid_digest(bool sha1, const unsigned char *data, size_t n, uint32_t *h) {
-    size_t whole = n / 64 * 64;
-    for (size_t i = 0; i < whole; i += 64) {
-        if (sha1) fastc_uuid_sha1_block(h, data + i);
-        else fastc_uuid_md5_block(h, data + i);
+ * 64-byte blocks; MD5 is little-endian and SHA-1 big-endian. The message
+ * is `prefix` (`p_n` bytes, at most 64) followed by `data`: v3 and v5
+ * hash a namespace's 16 bytes and a name without joining them first. */
+static __attribute__((unused)) void fastc_uuid_digest_parts(bool sha1, const unsigned char *prefix, size_t p_n,
+                                                            const unsigned char *data, size_t n, uint32_t *h) {
+    unsigned char block[128];
+    size_t total = p_n + n, used = p_n;
+    if (p_n) memcpy(block, prefix, p_n);
+    /* Fill the first block, then hash whole blocks of `data` in place. */
+    size_t take = n < 64 - used ? n : 64 - used;
+    if (take) memcpy(block + used, data, take);
+    used += take;
+    size_t at = take;
+    if (used == 64) {
+        if (sha1) fastc_uuid_sha1_block(h, block);
+        else fastc_uuid_md5_block(h, block);
+        for (; n - at >= 64; at += 64) {
+            if (sha1) fastc_uuid_sha1_block(h, data + at);
+            else fastc_uuid_md5_block(h, data + at);
+        }
+        used = n - at;
+        if (used) memcpy(block, data + at, used);
     }
-    unsigned char tail[128] = { 0 };
-    size_t rest = n - whole;
-    memcpy(tail, data + whole, rest);
-    tail[rest] = 0x80;
-    size_t blocks = rest < 56 ? 1 : 2;
-    uint64_t bits = (uint64_t)n * 8;
-    for (int i = 0; i < 8; i++) {
-        size_t at = blocks * 64 - 8 + (size_t)i;
-        tail[at] = (unsigned char)(sha1 ? bits >> (56 - 8 * i) : bits >> (8 * i));
-    }
+    memset(block + used, 0, sizeof block - used);
+    block[used] = 0x80;
+    size_t blocks = used < 56 ? 1 : 2;
+    uint64_t bits = (uint64_t)total * 8;
+    for (int i = 0; i < 8; i++)
+        block[blocks * 64 - 8 + (size_t)i] = (unsigned char)(sha1 ? bits >> (56 - 8 * i) : bits >> (8 * i));
     for (size_t i = 0; i < blocks; i++) {
-        if (sha1) fastc_uuid_sha1_block(h, tail + 64 * i);
-        else fastc_uuid_md5_block(h, tail + 64 * i);
+        if (sha1) fastc_uuid_sha1_block(h, block + 64 * i);
+        else fastc_uuid_md5_block(h, block + 64 * i);
     }
+}
+
+static __attribute__((unused)) void fastc_uuid_digest(bool sha1, const unsigned char *data, size_t n, uint32_t *h) {
+    fastc_uuid_digest_parts(sha1, NULL, 0, data, n, h);
 }
 
 /* The first `out_n` bytes (at most 16 for MD5, 20 for SHA-1) of the
@@ -253,15 +278,55 @@ static __attribute__((unused)) void fastc_uuid_sha1(const void *data, size_t n, 
     for (size_t i = 0; i < out_n && i < 20; i++) o[i] = (unsigned char)(h[i / 4] >> (24 - 8 * (i % 4)));
 }
 
-/* `8-4-4-4-12` lowercase hexadecimal of the two halves, into `out`. */
-static inline __attribute__((unused)) void fastc_uuid_text(char out[36], uint64_t hi, uint64_t lo) {
-    static const char digits[] = "0123456789abcdef";
-    int k = 0;
-    for (int i = 0; i < 32; i++) {
-        if (i == 8 || i == 12 || i == 16 || i == 20) out[k++] = '-';
-        uint64_t half = i < 16 ? hi : lo;
-        out[k++] = digits[(half >> (60 - 4 * (i % 16))) & 0xf];
+/* v3 (`sha1` false) or v5 of a namespace, given as its two halves, and a
+ * name: the UUID's first half, with the version set. Its second half, with
+ * the variant set, is kept for `fastc_uuid_named_lo`, which std.uuid calls
+ * next, so neither the message nor the result is built as an array. */
+static __thread uint64_t fastc_uuid_named_second;
+
+static __attribute__((unused)) uint64_t fastc_uuid_named_hi(bool sha1, uint64_t hi, uint64_t lo, const void *name, size_t n) {
+    unsigned char ns[16];
+    for (int i = 0; i < 8; i++) {
+        ns[i] = (unsigned char)(hi >> (56 - 8 * i));
+        ns[8 + i] = (unsigned char)(lo >> (56 - 8 * i));
     }
+    uint32_t h[5] = { 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0 };
+    fastc_uuid_digest_parts(sha1, ns, 16, name, n, h);
+    uint64_t first, second;
+    if (sha1) {
+        first = (uint64_t)h[0] << 32 | h[1];
+        second = (uint64_t)h[2] << 32 | h[3];
+    } else {
+        /* MD5's words are little-endian: the digest's bytes in order. */
+        first = (uint64_t)__builtin_bswap32(h[0]) << 32 | __builtin_bswap32(h[1]);
+        second = (uint64_t)__builtin_bswap32(h[2]) << 32 | __builtin_bswap32(h[3]);
+    }
+    fastc_uuid_named_second = (second & 0x3fffffffffffffffULL) | 0x8000000000000000ULL;
+    return (first & 0xffffffffffff0fffULL) | (uint64_t)(sha1 ? 5 : 3) << 12;
+}
+
+static inline __attribute__((unused)) uint64_t fastc_uuid_named_lo(void) { return fastc_uuid_named_second; }
+
+/* `8-4-4-4-12` lowercase hexadecimal of the two halves, into `out`: each
+ * byte's two digits from a table, the hyphens in their places. */
+static inline __attribute__((unused)) void fastc_uuid_text(char out[36], uint64_t hi, uint64_t lo) {
+    static const char pairs[513] =
+        "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+        "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
+        "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f"
+        "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f"
+        "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f"
+        "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf"
+        "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf"
+        "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff";
+    /* Where each of the 16 bytes' digits go. */
+    static const unsigned char at[16] = { 0, 2, 4, 6, 9, 11, 14, 16, 19, 21, 24, 26, 28, 30, 32, 34 };
+    for (int i = 0; i < 16; i++) {
+        unsigned b = (unsigned)((i < 8 ? hi >> (56 - 8 * i) : lo >> (56 - 8 * (i - 8))) & 0xff);
+        out[at[i]] = pairs[2 * b];
+        out[at[i] + 1] = pairs[2 * b + 1];
+    }
+    out[8] = out[13] = out[18] = out[23] = '-';
 }
 
 /* How the formatter shows a `Uuid` (print, interpolation, std.log):

@@ -1,0 +1,88 @@
+# UUID benchmark (bench/uuid/README.md): `uuid MODE N` does MODE's work N
+# times and prints a checksum, so nothing is optimized away. The runner
+# times N and 2N and takes the difference, which leaves out start-up and
+# the 1024 inputs made before the loop.
+#   v4 v7 v1 v6  make N, counting how many sort after the one before
+#   v5           N name-based UUIDs from 1024 names
+#   format       N canonical texts from 1024 UUIDs, adding one byte of each
+#   parse        N canonical texts read back, counting as v4 does
+import std.process.{args}
+import std.uuid.{Uuid, UuidError, v1, v4, v5, v6, v7, nil, dns, parse}
+
+fn made(mode: str, n: int) -> int {
+    mut prev = nil()
+    mut later = 0
+    for _ in 0..n {
+        u = match mode {
+            "v4" => v4()
+            "v7" => v7()
+            "v1" => v1()
+            _ => v6()
+        }
+        if u > prev {
+            later += 1
+        }
+        prev = u
+    }
+    later
+}
+
+fn named(n: int) -> int {
+    mut names: [str] = []
+    for i in 0..1024 {
+        names.push("name-{i}.example.com")
+    }
+    mut prev = nil()
+    mut later = 0
+    for i in 0..n {
+        u = v5(dns(), names[i & 1023])
+        if u > prev {
+            later += 1
+        }
+        prev = u
+    }
+    later
+}
+
+fn formatted(n: int) -> int {
+    mut ids: [Uuid] = []
+    for _ in 0..1024 {
+        ids.push(v4())
+    }
+    mut sum = 0
+    for i in 0..n {
+        s = ids[i & 1023].to_str()
+        sum += s.byte_at(i % 36).to(int)
+    }
+    sum
+}
+
+fn parsed(n: int) -> int fails UuidError {
+    mut texts: [str] = []
+    for _ in 0..1024 {
+        texts.push(v4().to_str())
+    }
+    mut prev = nil()
+    mut later = 0
+    for i in 0..n {
+        u = parse(texts[i & 1023])?
+        if u > prev {
+            later += 1
+        }
+        prev = u
+    }
+    later
+}
+
+fn main() fails UuidError {
+    a = args() catch []
+    mode = a[0]
+    n = a[1].to_int() catch 0
+    result = match mode {
+        "v5" => named(n)
+        "format" => formatted(n)
+        "parse" => parsed(n)?
+        _ => made(mode, n)
+    }
+    print(result)
+}

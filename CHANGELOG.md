@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Changed (ADR 0100 U5: std.uuid measured and made faster)
+
+- `bench/uuid/` compares std.uuid with Rust's `uuid`, Go's google/uuid and
+  libuuid, 30 paired runs per operation; results in
+  docs/performance/2026-12-15-uuid.md.
+- v3 and v5 no longer build arrays (v5 751 to 211 ns per UUID).
+- MD5 and SHA-1 run unrolled; SHA-1's schedule is computed in the rounds.
+- Formatting a `Uuid` uses a digit-pair table (92 to 46–74 ns).
+- `parse` reads without digit-dependent branches (238 to 187 ns). It is
+  still 6× Rust's, because std's C can't borrow a `str` (ADR 0042).
+
 ### Added (ADR 0100 U4: `Uuid` in databases, experimental)
 
 - SQLite: a `Uuid` in a `sql { … }` block is bound as its 16 bytes (a

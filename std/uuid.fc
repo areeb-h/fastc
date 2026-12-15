@@ -11,8 +11,8 @@ extern "stdint.h" {
     fn fastc_uuid_ticks() -> u64
     fn fastc_uuid_clock_seq() -> u64
     fn fastc_uuid_node() -> u64
-    fn fastc_uuid_md5(data: [byte], out: mut [byte])
-    fn fastc_uuid_sha1(data: [byte], out: mut [byte])
+    fn fastc_uuid_named_hi(sha1: bool, hi: u64, lo: u64, name: [byte]) -> u64
+    fn fastc_uuid_named_lo() -> u64
 }
 
 # A UUID: 16 bytes in RFC 9562's order, held by value. It prints, logs and
@@ -123,11 +123,7 @@ export fn time_v7(ms: int) -> Uuid fails UuidError {
 export fn v3(namespace: Uuid, name: str) -> Uuid = v3_bytes(namespace, name.bytes())
 
 # `v3` of a name given as bytes.
-export fn v3_bytes(namespace: Uuid, name: [byte]) -> Uuid {
-    mut out: [byte] = [0].repeat(16)
-    fastc_uuid_md5(named(namespace, name), out)
-    stamped(out, 3)
-}
+export fn v3_bytes(namespace: Uuid, name: [byte]) -> Uuid = named(false, namespace, name)
 
 # A version 5 UUID: the first 16 bytes of the SHA-1 of `namespace`'s bytes
 # and `name`, so the same name in the same namespace always gives the same
@@ -135,16 +131,14 @@ export fn v3_bytes(namespace: Uuid, name: [byte]) -> Uuid {
 export fn v5(namespace: Uuid, name: str) -> Uuid = v5_bytes(namespace, name.bytes())
 
 # `v5` of a name given as bytes.
-export fn v5_bytes(namespace: Uuid, name: [byte]) -> Uuid {
-    mut out: [byte] = [0].repeat(16)
-    fastc_uuid_sha1(named(namespace, name), out)
-    stamped(out, 5)
-}
+export fn v5_bytes(namespace: Uuid, name: [byte]) -> Uuid = named(true, namespace, name)
 
-fn named(namespace: Uuid, name: [byte]) -> [byte] {
-    mut data = namespace.bytes()
-    data.append(name)
-    data
+# v5 (`sha1`) or v3 of `name` in `namespace`: the C hashes the namespace's
+# bytes and the name together, returns the first half and keeps the
+# second for the call right after.
+fn named(sha1: bool, namespace: Uuid, name: [byte]) -> Uuid {
+    hi = fastc_uuid_named_hi(sha1, namespace.hi, namespace.lo, name)
+    Uuid(hi: hi, lo: fastc_uuid_named_lo())
 }
 
 # A version 8 UUID: the 16 bytes given, with the version and variant set
@@ -225,32 +219,64 @@ export fn parse_hex(text: str) -> Uuid fails UuidError {
     Uuid(hi: hi, lo: lo)
 }
 
-# The canonical text at `start`, which the caller has checked is 36 bytes.
+# The canonical text at `start`, which the caller has checked is 36 bytes:
+# its five groups of digits read in turn, and the hyphens between them
+# checked. Anything wrong is looked for again by `refusal`, which names
+# the first character at fault.
 fn canonical(text: str, start: int) -> Uuid fails UuidError {
-    mut hi: u64 = 0
-    mut lo: u64 = 0
-    mut n = 0
-    for i in start..start + 36 {
-        c = text.byte_at(i)
-        k = i - start
-        if k == 8 or k == 13 or k == 18 or k == 23 {
-            if c != '-' {
-                fail Character(at: i)
-            }
-            continue
-        }
-        d = digit(c)
-        if d < 0 {
-            fail Character(at: i)
-        }
-        if n < 16 {
-            hi = hi << 4 | d.to(u64)
-        } else {
-            lo = lo << 4 | d.to(u64)
-        }
-        n += 1
+    a = group(text, start, 8)
+    b = group(text, start + 9, 4)
+    c = group(text, start + 14, 4)
+    d = group(text, start + 19, 4)
+    e = group(text, start + 24, 12)
+    first = text.byte_at(start + 8) == '-' and text.byte_at(start + 13) == '-'
+    hyphens = first and text.byte_at(start + 18) == '-' and text.byte_at(start + 23) == '-'
+    if not hyphens or (a | b | c | d | e) & bad() != 0 {
+        fail refusal(text, start)
     }
-    Uuid(hi: hi, lo: lo)
+    Uuid(hi: a << 32 | b << 16 | c, lo: d << 48 | e)
+}
+
+# The bit `group` sets when a character isn't a hexadecimal digit.
+fn bad() -> u64 = 0x8000000000000000
+
+# `count` (at most 15) hexadecimal digits at `at` as a number, or with
+# `bad` set if any isn't one. No branch depends on the digits.
+fn group(text: str, at: int, count: int) -> u64 {
+    mut v: u64 = 0
+    mut wrong: u64 = 0
+    for i in at..at + count {
+        n = nibble(text.byte_at(i))
+        v = v << 4 | n & 15
+        wrong = wrong | n
+    }
+    if wrong & 16 != 0 then bad() else v
+}
+
+# A hexadecimal digit's value, or 16 for any other byte: worked out with
+# arithmetic, so random digits don't make the processor guess.
+fn nibble(c: byte) -> u64 {
+    x = c.to(u64)
+    letter = x | 0x20
+    digit = bit(x >= 0x30) & bit(x <= 0x39)
+    hex = bit(letter >= 0x61) & bit(letter <= 0x66)
+    ((x & 15) + (x >> 6) * 9) | ((digit | hex) ^ 1) << 4
+}
+
+fn bit(b: bool) -> u64 = if b then 1 else 0
+
+# The error for canonical text that `canonical` refused: the first
+# character that isn't a hyphen where one goes, or a digit elsewhere.
+fn refusal(text: str, start: int) -> UuidError {
+    for i in start..start + 36 {
+        k = i - start
+        hyphen = k == 8 or k == 13 or k == 18 or k == 23
+        c = text.byte_at(i)
+        if hyphen and c != '-' or not hyphen and digit(c) < 0 {
+            return Character(at: i)
+        }
+    }
+    Character(at: start)
 }
 
 fn digit(c: byte) -> int {

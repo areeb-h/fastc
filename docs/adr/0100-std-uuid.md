@@ -2,7 +2,8 @@
 
 - **Status:** Accepted 2026-12-15, at the owner's request ("uuid all
   versions should be supported natively and really well"). Slices U1 to
-  U4 are implemented (see "U1 as built" to "U4 as built"); U5 is not.
+  U4 are implemented (see "U1 as built" to "U4 as built"), and U5's
+  measurements are recorded ("U5 as built").
 - **Date:** 2026-12-15
 - **Numbered 0100** because 0094 (std.fs paths), 0095 (measured
   meta-optimization), 0096 (native code generation) and 0097 (the
@@ -366,6 +367,31 @@ language change contract requires.
   each run-time refusal; each refusal when compiling; `explain sql`),
   crates/cli/tests/postgres.rs (`uuid` columns bound and read, order,
   `text` refused).
+
+## U5 as built
+
+- `bench/uuid/` runs the same work in Fastc, Rust's `uuid` 1.26.1, Go's
+  google/uuid v1.6.0 and libuuid: v4, v7, v1, v6, v5, formatting and
+  parsing. Each takes 30 pairs of runs at N and 2N operations, and the
+  per-operation cost is their difference. A further run measures v7 in 4
+  processes at once. Method and numbers: `bench/uuid/README.md`,
+  `bench/uuid/results.md` and `docs/performance/2026-12-15-uuid.md`.
+- Generation is the fastest of the four: v7 72 ns against Rust's 404, Go's
+  245. v5 is level with Rust after this slice's fixes (211 against 179 ns;
+  it was 751). Formatting to a new string is level with Go.
+- Parsing is 6× slower than Rust's, though 2× faster than libuuid's: an
+  extern can take a `str` only as `cstr`, so the table-driven decoder
+  can't be in C without a copy. That is a C interop decision (ADR 0042),
+  left open.
+- Fixed in std/uuid.c and std/uuid.fc:
+  - v3 and v5 hash the namespace and name in one C call, without arrays;
+  - MD5 and SHA-1 run unrolled stages, with SHA-1's schedule inside the
+    rounds (GCC ran the precomputed form at half speed);
+  - formatting copies digit pairs from a table;
+  - parsing reads its groups without branches that depend on the digits.
+- The measurements were taken on a shared machine, with other work
+  running. A second full run was stopped for time after Fastc's rows, so
+  v5's and formatting's final numbers come from that run alone.
 
 ## Rejected alternatives
 
