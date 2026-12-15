@@ -1,0 +1,391 @@
+# The formatter, written in Fastc (ADR 0091, self-hosting slice SH3b).
+#
+# A port of crates/syntax/src/fmt.rs that must give the same text:
+# token-gap spacing, indentation by the lines of open brackets, wrapping
+# of an over-long list, all accepted only if relexing the result gives
+# the same token spellings. scripts/self-host-fmt.sh compares the two.
+
+import syntax.lexer.{lex, K, Token}
+
+# Where each line starts: 0, then after every newline.
+fn line_starts(src: str) -> [int] {
+    mut starts = [0]
+    n = src.byte_count()
+    mut i = 0
+    while i < n {
+        if src.byte_at(i) == '\n' {
+            starts.push(i + 1)
+        }
+        i += 1
+    }
+    starts
+}
+
+# The line holding byte `pos`, counted from 0.
+fn line_of(starts: [int], pos: int) -> int {
+    mut lo = 0
+    mut hi = starts.count() - 1
+    while lo < hi {
+        mid = (lo + hi + 1) // 2
+        if starts[mid] <= pos {
+            lo = mid
+        } else {
+            hi = mid - 1
+        }
+    }
+    lo
+}
+
+# The number of distinct lines among the first `len` open brackets
+# (pushed in line order).
+fn open_lines(stack: [int], len: int) -> int {
+    mut count = 0
+    mut i = 0
+    while i < len {
+        if i == 0 or stack[i - 1] != stack[i] {
+            count += 1
+        }
+        i += 1
+    }
+    count
+}
+
+fn opener(k: K) -> bool = k == LParen or k == LBracket or k == LBrace
+
+fn closer(k: K) -> bool = k == RParen or k == RBracket or k == RBrace
+
+# A word that starts one of a type's clauses on its own line.
+fn clause_word(w: str) -> bool = w in ["json", "sealed", "opaque", "literal", "without", "layout"]
+
+# The length of the Unicode white space character at byte `i`, or 0: the
+# characters Rust's `str::trim` removes.
+fn space_len(s: str, i: int) -> int {
+    n = s.byte_count()
+    b = s.byte_at(i)
+    if b == ' ' or (b >= '\t' and b <= '\r') {
+        return 1
+    }
+    if b == 0xC2 and i + 1 < n {
+        c = s.byte_at(i + 1)
+        return if c == 0x85 or c == 0xA0 then 2 else 0
+    }
+    if i + 2 >= n {
+        return 0
+    }
+    c = s.byte_at(i + 1)
+    d = s.byte_at(i + 2)
+    space = match b {
+        0xE1 => c == 0x9A and d == 0x80
+        0xE2 => (c == 0x80 and ((d >= 0x80 and d <= 0x8A) or d == 0xA8 or d == 0xA9 or d == 0xAF)) or (c == 0x81 and d == 0x9F)
+        0xE3 => c == 0x80 and d == 0x80
+        _ => false
+    }
+    if space then 3 else 0
+}
+
+# `s` without Unicode white space at either end.
+fn trim(s: str) -> str {
+    mut start = 0
+    mut end = s.byte_count()
+    while start < end {
+        k = space_len(s, start)
+        if k == 0 {
+            break
+        }
+        start += k
+    }
+    mut more = true
+    while more and end > start {
+        more = false
+        for k in 1..4 {
+            if not more and end - k >= start and space_len(s, end - k) == k {
+                end -= k
+                more = true
+            }
+        }
+    }
+    s[start..end]
+}
+
+# Indents every line by the lines of brackets open at its start, one
+# deeper for a continuation line; keeps the lines of strings and `sql`
+# blocks as written; folds runs of blank lines into one.
+fn indent(src: str) -> str {
+    toks = lex(src).tokens
+    starts = line_starts(src)
+    n = starts.count()
+    len = src.byte_count()
+    mut level = [0].repeat(n)
+    mut in_string = [false].repeat(n)
+    mut stack: [int] = []
+    mut prev_eq = false
+    mut ti = 0
+    for line in 0..n {
+        start = starts[line]
+        end = if line + 1 < n then starts[line + 1] else len
+        mut first = -1
+        mut last = -1
+        mut leading_closers = 0
+        mut only_closers = true
+        at_start = stack.copy()
+        while ti < toks.count() and toks[ti].start < end {
+            t = toks[ti]
+            if t.start >= start and t.kind != Newline and t.kind != Eof {
+                if first < 0 {
+                    first = ti
+                }
+                last = ti
+                if only_closers and closer(t.kind) {
+                    leading_closers += 1
+                } else {
+                    only_closers = false
+                }
+            }
+            # A `sql { … }` block's lines are SQL text, kept as written.
+            if t.kind == Str or t.kind == Sql {
+                upto = line_of(starts, (t.end - 1).max(0)).min(n - 1)
+                mut l = line_of(starts, t.start) + 1
+                while l <= upto {
+                    in_string[l] = true
+                    l += 1
+                }
+            }
+            if opener(t.kind) {
+                stack.push(line_of(starts, t.start))
+            } else if closer(t.kind) and stack.count() > 0 {
+                stack.pop()
+            }
+            ti += 1
+        }
+        if first < 0 {
+            # A comment-only line.
+            level[line] = open_lines(at_start, at_start.count())
+            continue
+        }
+        still_open = (at_start.count() - leading_closers).max(0)
+        f = toks[first]
+        # At the top level, a line starting with one of a type's clause
+        # words continues its declaration.
+        clause = still_open == 0 and f.kind == Ident and clause_word(src[f.start..f.end])
+        continues = f.kind == Dot or f.kind == Bar or prev_eq or clause
+        level[line] = open_lines(at_start, still_open) + (if continues then 1 else 0)
+        prev_eq = toks[last].kind == Eq
+    }
+
+    mut out: [str] = []
+    mut blank_run = 0
+    for line in 0..n {
+        start = starts[line]
+        end = if line + 1 < n then starts[line + 1] - 1 else len
+        mut raw_end = end
+        while raw_end > start and src.byte_at(raw_end - 1) == '\r' {
+            raw_end -= 1
+        }
+        raw = src[start..raw_end]
+        if in_string[line] {
+            out.push(raw)
+            out.push("\n")
+            blank_run = 0
+            continue
+        }
+        text = trim(raw)
+        if text == "" {
+            blank_run += 1
+            if blank_run == 1 and out.count() > 0 {
+                out.push("\n")
+            }
+            continue
+        }
+        blank_run = 0
+        out.push("    ".repeat(level[line].max(0)))
+        out.push(text)
+        out.push("\n")
+    }
+    joined = out.join("")
+    mut keep = joined.byte_count()
+    while keep >= 2 and joined.byte_at(keep - 1) == '\n' and joined.byte_at(keep - 2) == '\n' {
+        keep -= 1
+    }
+    if keep == 0 {
+        return ""
+    }
+    if joined.byte_at(keep - 1) != '\n' {
+        return "{joined[0..keep]}\n"
+    }
+    joined[0..keep]
+}
+
+# Whether `src[a..b]` is only spaces and tabs.
+fn blank(src: str, a: int, b: int) -> bool {
+    mut i = a
+    while i < b {
+        c = src.byte_at(i)
+        if c != ' ' and c != '\t' {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+# The number of characters in `s`.
+fn char_count(s: str) -> int {
+    mut count = 0
+    n = s.byte_count()
+    mut i = 0
+    while i < n {
+        b = s.byte_at(i)
+        if b < 0x80 or b >= 0xC0 {
+            count += 1
+        }
+        i += 1
+    }
+    count
+}
+
+# Wrap only single-line square-bracket groups with multiple elements,
+# one element a line, when their line is over 100 characters. When
+# nested lists are both too long, the outermost wraps and the inner ones
+# stay on their lines; comments and raw strings are never rewritten.
+# Brackets attached to a name, as type arguments (`Route[Db, E]`) and
+# type parameters (`fn f[T, U]`) are, never wrap.
+fn wrap_lists(src: str) -> str {
+    lexed = lex(src)
+    if lexed.diags.count() > 0 {
+        return src
+    }
+    toks = lexed.tokens
+    len = src.byte_count()
+    # The open brackets: their kind (an attached `[` counts as `(`), their
+    # token, and where their commas start in `commas`.
+    mut kinds: [K] = []
+    mut firsts: [int] = []
+    mut marks: [int] = []
+    mut commas: [int] = []
+    # Each gap that becomes a newline, with the start of its list. A list
+    # closes after the lists inside it, so one that qualifies replaces
+    # those already chosen within it.
+    mut chosen: [(int, int, int)] = []
+    for i in 0..toks.count() {
+        t = toks[i]
+        if opener(t.kind) {
+            attached = t.kind == LBracket and i > 0 and toks[i - 1].kind == Ident and toks[i - 1].end == t.start
+            kinds.push(if attached then LParen else t.kind)
+            firsts.push(i)
+            marks.push(commas.count())
+        } else if t.kind == Comma {
+            if kinds.count() > 0 and kinds[kinds.count() - 1] == LBracket {
+                commas.push(i)
+            }
+        } else if closer(t.kind) and kinds.count() > 0 {
+            kind = kinds.pop()
+            first = firsts.pop()
+            mark = marks.pop()
+            own = commas[mark..]
+            commas.truncate(mark)
+            if kind != LBracket or t.kind != RBracket or own.count() == 0 {
+                continue
+            }
+            start = toks[first].start
+            end = t.end
+            group = src[start..end]
+            if group.contains("\n") or group.contains("#") {
+                continue
+            }
+            line_start = (src[..start].find_last("\n") catch -1) + 1
+            next = src[end..].find("\n") catch -1
+            line_end = if next < 0 then len else end + next
+            if char_count(src[line_start..line_end]) <= 100 {
+                continue
+            }
+            chosen = chosen.filter(c => c.0 < start)
+            mut gaps = [first]
+            gaps.append(own)
+            for j in gaps {
+                a = toks[j].end
+                b = toks[j + 1].start
+                if blank(src, a, b) {
+                    chosen.push((start, a, b))
+                }
+            }
+            a = toks[i - 1].end
+            b = t.start
+            if blank(src, a, b) {
+                chosen.push((start, a, b))
+            }
+        }
+    }
+    edits = chosen.sort_by(c => c.1 * (len + 1) + c.2)
+    mut out: [str] = []
+    mut cursor = 0
+    mut last = (-1, -1)
+    for (_, a, b) in edits {
+        if a < cursor or (a, b) == last {
+            continue
+        }
+        last = (a, b)
+        out.push(src[cursor..a])
+        out.push("\n")
+        cursor = b
+    }
+    out.push(src[cursor..])
+    out.join("")
+}
+
+# What the formatter compares: each token's text, or its kind for a
+# newline and the end, as Rust's `{:?}` prints them.
+fn spellings(src: str, toks: [Token]) -> [str] {
+    mut out: [str] = []
+    for t in toks {
+        out.push(match t.kind {
+            Newline => "Newline"
+            Eof => "Eof"
+            _ => src[t.start..t.end]
+        })
+    }
+    out
+}
+
+fn spaced(k: K) -> bool = k == Eq or k == EqEq or k == NotEq or k == Arrow or k == FatArrow or k == PlusEq or k == MinusEq
+
+# `src` formatted, or `src` itself when it doesn't lex or formatting
+# would change a token.
+export fn format(src: str) -> str {
+    lexed = lex(src)
+    if lexed.diags.count() > 0 {
+        return src
+    }
+    toks = lexed.tokens
+    len = src.byte_count()
+    mut out: [str] = []
+    mut cursor = 0
+    for i in 1..toks.count() {
+        a = toks[i - 1]
+        b = toks[i]
+        start = a.end
+        end = b.start
+        if start > end or start < cursor or end > len {
+            continue
+        }
+        if not blank(src, start, end) {
+            continue
+        }
+        if a.kind == Newline or a.kind == Eof or b.kind == Newline or b.kind == Eof {
+            continue
+        }
+        tight = b.kind == Comma or b.kind == Colon or b.kind == RParen or b.kind == RBracket or b.kind == Dot or a.kind == LParen or a.kind == LBracket or a.kind == Dot
+        loose = a.kind == Comma or a.kind == Colon or spaced(a.kind) or spaced(b.kind)
+        if tight or loose {
+            out.push(src[cursor..start])
+            out.push(if tight then "" else " ")
+            cursor = end
+        }
+    }
+    out.push(src[cursor..])
+    candidate = indent(wrap_lists(indent(out.join(""))))
+    after = lex(candidate)
+    if after.diags.count() == 0 and spellings(src, toks) == spellings(candidate, after.tokens) {
+        return candidate
+    }
+    src
+}

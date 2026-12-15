@@ -1,0 +1,10 @@
+fn main() {   
+	x = 1 # trailing nbsp 
+    y = 2 # ideographic　　
+    z = 3 # line separator 
+    w = 4 # thin  and nel
+    v = 5 # not space​
+}
+
+
+

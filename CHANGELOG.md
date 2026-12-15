@@ -46,6 +46,9 @@
 
 ### Added
 
+- Integers and floats have `a.min(b)` and `a.max(b)` (experimental,
+  ADR 0092): `at.max(0).min(n)` clamps. Ties give the receiver and a
+  NaN panics like `<`; `min(a, b)` is refused with a hint to the method.
 - Arrays have `xs.contains(x)`, so `x in xs` and `x not in xs` work on
   arrays as on strings and maps (experimental, ADR 0090). Elements are
   compared with `==`, and types `==` refuses are refused here too.
@@ -359,6 +362,8 @@ Initial consolidated record; not an exhaustive historical changelog.
 - Self-hosting SH2a (ADR 0072, 2026-12-14): `compiler/syntax/parser.fc` parses types, patterns and expressions exactly as the Rust parser does, trees, spans and diagnostics, on 11,635 fragments harvested from the repository plus hand-written edge cases; gate stage "Self-hosted parser" (`scripts/self-host-parser.sh`). Lexing and parsing them 20 times takes about 215 ms against Rust's 300 or more, with fewer allocations and a higher peak heap (informal). The shipped compiler doesn't use it.
 - Self-hosting SH2b (ADR 0072, 2026-12-14): the Fastc parser also parses statements and blocks, with the Rust parser's trees, diagnostics and recovery, on 13,108 harvested and hand-written fragments (979 blocks); a `match` arm or `catch` handler written as a block is no longer skipped.
 - Self-hosting SH2c (ADR 0072, 2026-12-14): the Fastc parser parses whole files: functions, records and sum types with every clause, interfaces, `extern` blocks, tests, `builtin`, `import`, `export` and views, with the Rust parser's trees, diagnostics, recovery and structural budget, before views are expanded. The gate compares 20,835 fragments, 508 of them whole files; on whole files it lexes and parses in 355 ms against Rust's 743 for 20 passes (informal).
+- Self-hosting SH3a (ADR 0091, 2026-12-15): `compiler/syntax/diag.fc` renders diagnostics, their v1 JSON and "did you mean" suggestions exactly as `crates/syntax/src/diag.rs` does, on every repository source plus hand-written cases (tabs, CRLF, lone `\r`, multi-byte text, spans past the end); gate stage "Self-hosted diagnostics" (`scripts/self-host-diag.sh`). It is slower than Rust (931 ms against 582 for the whole dump, informal). The Rust edit distance now lowercases ASCII only, which changes no suggestion: names are ASCII.
+- Self-hosting SH3b (ADR 0091, 2026-12-15): `compiler/syntax/fmt.fc` formats exactly as `crates/syntax/src/fmt.rs` does, on every repository source formatted as written, twice, and in three unformatted variants, plus hand-written cases (long and nested lists, clause words, `sql` blocks, trailing Unicode white space, CRLF, invalid source); gate stage "Self-hosted formatter" (`scripts/self-host-fmt.sh`). Faster than Rust, 363 against 508 ms (informal). The shipped compiler doesn't use it.
 - Values from `match` block arms (ADR 0075, experimental, 2026-12-14): in a `match` used as a value, a `{ … }` arm gives its last line, or leaves with `return`, `fail`, `break` or `continue`; binding a `match` whose block arm gives nothing is refused with the fix. `fastc examples match-values`.
 - `xs.truncate(n)` (ADR 0075, experimental, 2026-12-14) keeps the first `n` elements of a `mut` array in place; a negative `n` panics.
 - Fixed: with `mut` parameters, a value assigned into an indexed place was read after the index in C but before it in the ownership facts; the facts now follow C's order.

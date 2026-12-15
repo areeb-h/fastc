@@ -1,0 +1,27 @@
+# ADR 0092: `a.min(b)` and `a.max(b)` on integers and floats.
+fn noisy(n: int) -> int {
+    print("evaluated {n}")
+    return n
+}
+
+fn main() {
+    print(3.min(7), 3.max(7), (-2).min(-5), (-2).max(-5))
+    x = 9
+    print(x.min(4), x.max(4), x.min(x))
+    # Clamping into 0..=10.
+    print(15.max(0).min(10), (-3).max(0).min(10), 6.max(0).min(10))
+    print(1.5.min(2.5), 1.5.max(2.5), (-0.5).max(-1.0))
+    b = 200.to(byte)
+    print(b.min(17.to(byte)), b.max(17.to(byte)))
+    i: i32 = -4
+    print(i.max(0.to(i32)), i.min(0.to(i32)))
+    big = 9223372036854775807
+    print(big.min(0), big.max(-1))
+    # Each side is evaluated once, left first.
+    print(noisy(2).max(noisy(5)))
+    mut total = 0
+    for v in [4, 11, 7, 2] {
+        total = total.max(v)
+    }
+    print(total)
+}

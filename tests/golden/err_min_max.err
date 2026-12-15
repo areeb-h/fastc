@@ -1,0 +1,7 @@
+`min` is not a known function
+`min` is a method: `a.min(b)`
+`.max()` takes the other value
+like `a.max(b)`
+expected int, found float (argument 1 of `.min()`)
+str has no method `min`
+bool has no method `max`

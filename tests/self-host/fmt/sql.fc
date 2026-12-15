@@ -1,0 +1,13 @@
+fn q(id:int)->Sql=sql {
+      SELECT  a,b   -- keep   this
+   FROM t WHERE id=$id
+}
+fn main() {
+  _x = q(1)
+  r = """
+    raw   text
+  kept
+"""
+  s = "a {f(
+1)} b"
+}

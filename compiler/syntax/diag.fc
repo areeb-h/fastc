@@ -1,0 +1,201 @@
+# Diagnostics rendering, written in Fastc (ADR 0091, self-hosting slice SH3a).
+#
+# A port of crates/syntax/src/diag.rs that must give the same text: the
+# `error:` line, the `-->` location, the source line with a caret under
+# the span and at most one `help:` line; the v1 JSON form; and the edit
+# distance behind "did you mean" suggestions. scripts/self-host-diag.sh
+# compares the two. Positions are byte offsets into the file; lines and
+# columns count from 1, columns in Unicode scalars, as the Rust side does.
+
+import syntax.lexer.{Diag}
+
+# A file's path and text, and where each of its lines starts.
+export type SourceFile(path: str, text: str, line_starts: [int])
+
+export fn source_file(path: str, text: str) -> SourceFile {
+    mut starts = [0]
+    n = text.byte_count()
+    mut i = 0
+    while i < n {
+        if text.byte_at(i) == '\n' {
+            starts.push(i + 1)
+        }
+        i += 1
+    }
+    SourceFile(path: path, text: text, line_starts: starts)
+}
+
+# A byte after the first of a UTF-8 sequence.
+fn continuation(b: byte) -> bool = b >= 0x80 and b < 0xC0
+
+# The line holding byte `pos`, counted from 0.
+fn line_index(sf: SourceFile, pos: int) -> int {
+    mut lo = 0
+    mut hi = sf.line_starts.count() - 1
+    while lo < hi {
+        mid = (lo + hi + 1) // 2
+        if sf.line_starts[mid] <= pos {
+            lo = mid
+        } else {
+            hi = mid - 1
+        }
+    }
+    lo
+}
+
+# The line and column of byte `pos`, both from 1. A byte inside a UTF-8
+# sequence counts as its first; a position past the end, as the end.
+export fn line_col(sf: SourceFile, at: int) -> (int, int) {
+    n = sf.text.byte_count()
+    mut pos = at.max(0).min(n)
+    while pos > 0 and pos < n and continuation(sf.text.byte_at(pos)) {
+        pos -= 1
+    }
+    line = line_index(sf, pos)
+    mut col = 1
+    mut i = sf.line_starts[line]
+    while i < pos {
+        if not continuation(sf.text.byte_at(i)) {
+            col += 1
+        }
+        i += 1
+    }
+    (line + 1, col)
+}
+
+# Line `line` (from 1) without its line ending.
+export fn line_text(sf: SourceFile, line: int) -> str {
+    start = sf.line_starts[line - 1]
+    mut end = sf.text.byte_count()
+    if line < sf.line_starts.count() {
+        end = sf.line_starts[line]
+    }
+    while end > start and (sf.text.byte_at(end - 1) == '\n' or sf.text.byte_at(end - 1) == '\r') {
+        end -= 1
+    }
+    sf.text[start..end]
+}
+
+# What goes under the first `chars` characters of `text` before the
+# caret: a tab stays a tab, anything else becomes a space.
+fn caret_pad(text: str, chars: int) -> str {
+    mut out: [byte] = []
+    mut seen = 0
+    n = text.byte_count()
+    mut i = 0
+    while i < n and seen < chars {
+        b = text.byte_at(i)
+        if not continuation(b) {
+            out.push(if b == '\t' then '\t' else ' ')
+            seen += 1
+        }
+        i += 1
+    }
+    out.to_str() catch ""
+}
+
+# A diagnostic as the compiler prints it.
+export fn render(sf: SourceFile, d: Diag) -> str {
+    (line, col) = line_col(sf, d.start)
+    text = line_text(sf, line)
+    gutter = "{line}"
+    pad = " ".repeat(gutter.byte_count())
+    # The span ends one byte on at least, saturating as Rust's `u32` does.
+    (end_line, end_col) = line_col(sf, d.end.max((d.start + 1).min(4294967295)))
+    width = if end_line == line and end_col > col then end_col - col else 1
+    mut out = "error: {d.message}\n{pad}--> {sf.path}:{line}:{col}\n{gutter} | {text}\n{pad} | {caret_pad(text, col - 1)}{"^".repeat(width)}\n"
+    if d.help != "" {
+        out.push("help: {d.help}\n")
+    }
+    out
+}
+
+# One diagnostic in the v1 JSON form; an empty help is `null`.
+export fn diagnostic_json(sf: SourceFile, d: Diag) -> str {
+    (line, col) = line_col(sf, d.start)
+    (end_line, end_col) = line_col(sf, d.end)
+    help = if d.help == "" then "null" else json_str(d.help)
+    "{{\"file\":{json_str(sf.path)},\"line\":{line},\"col\":{col},\"end_line\":{end_line},\"end_col\":{end_col},\"message\":{json_str(d.message)},\"help\":{help}}}"
+}
+
+export fn to_json(sf: SourceFile, diags: [Diag]) -> str {
+    mut parts: [str] = []
+    for d in diags {
+        parts.push(diagnostic_json(sf, d))
+    }
+    "[{parts.join(",")}]"
+}
+
+# `s` as a JSON string: quotes, backslashes and control characters escaped.
+export fn json_str(s: str) -> str {
+    mut out: [byte] = ['"']
+    n = s.byte_count()
+    mut i = 0
+    while i < n {
+        b = s.byte_at(i)
+        match b {
+            '"' => out.append(['\\', '"'])
+            '\\' => out.append(['\\', '\\'])
+            '\n' => out.append(['\\', 'n'])
+            '\r' => out.append(['\\', 'r'])
+            '\t' => out.append(['\\', 't'])
+            _ => {
+                if b < 0x20 {
+                    hex = "0123456789abcdef"
+                    out.append([
+                        '\\',
+                        'u',
+                        '0',
+                        '0',
+                        hex.byte_at((b >> 4).to(int)),
+                        hex.byte_at((b & 15).to(int))
+                    ])
+                } else {
+                    out.push(b)
+                }
+            }
+        }
+        i += 1
+    }
+    out.push('"')
+    out.to_str() catch ""
+}
+
+fn lower(b: byte) -> byte = if b >= 'A' and b <= 'Z' then b + 32 else b
+
+# The Levenshtein distance between two names, ignoring ASCII case.
+export fn edit_distance(a: str, b: str) -> int {
+    na = a.byte_count()
+    nb = b.byte_count()
+    mut prev: [int] = []
+    for j in 0..nb + 1 {
+        prev.push(j)
+    }
+    for i in 1..na + 1 {
+        mut cur = [i].repeat(nb + 1)
+        ca = lower(a.byte_at(i - 1))
+        for j in 1..nb + 1 {
+            cost = if ca == lower(b.byte_at(j - 1)) then 0 else 1
+            cur[j] = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + cost)
+        }
+        prev = cur
+    }
+    prev[nb]
+}
+
+# The one candidate within one edit of `name`, if there is exactly one:
+# a wrong suggestion is worse than none.
+export fn near_match(name: str, candidates: [str]) -> str? {
+    mut found = ""
+    mut any = false
+    for c in candidates {
+        if c != name and edit_distance(name, c) <= 1 and name.byte_count() > 1 {
+            if any and found != c {
+                return none
+            }
+            found = c
+            any = true
+        }
+    }
+    if any then found else none
+}

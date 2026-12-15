@@ -220,6 +220,7 @@
     "match_block_values": "experimental",
     "array_truncate": "experimental",
     "array_contains": "experimental",
+    "number_min_max": "experimental",
     "stderr_print": "experimental",
     "raw_strings": "experimental",
     "byte_literals": "experimental",

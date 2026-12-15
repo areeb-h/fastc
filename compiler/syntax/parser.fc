@@ -244,10 +244,6 @@ fn text(src: str, p: Parser, i: int) -> str = src[p.toks[i].start..p.toks[i].end
 
 fn is_word(src: str, p: Parser, w: str) -> bool = kind(p) == Ident and text(src, p, p.pos) == w
 
-fn min(a: int, b: int) -> int = if a < b then a else b
-
-fn max(a: int, b: int) -> int = if a > b then a else b
-
 # ---------------------------------------------------------- diagnostics
 
 # Records a diagnostic, as the Rust parser's `error` does before it
@@ -468,7 +464,7 @@ export fn type_or_union(src: str, p: mut Parser) -> int fails Stop {
         push(p, type_expr(src, p)?)
         n += 1
     }
-    node(p, TUnion, ns(p, first), max(ne(p, first), prev_end(p)), n, 0, 0, 0)
+    node(p, TUnion, ns(p, first), ne(p, first).max(prev_end(p)), n, 0, 0, 0)
 }
 
 fn type_expr(src: str, p: mut Parser) -> int fails Stop {
@@ -515,7 +511,7 @@ fn type_inner(src: str, p: mut Parser) -> int fails Stop {
             }
         }
         s = p.toks[start].start
-        return node(p, TFn, s, max(p.toks[start].end, prev_end(p)), n + 1 + errs, 0, 0, n.to(u64))
+        return node(p, TFn, s, p.toks[start].end.max(prev_end(p)), n + 1 + errs, 0, 0, n.to(u64))
     }
     if kind(p) == LParen {
         start = bump(p)
@@ -600,7 +596,7 @@ fn optional(src: str, p: mut Parser, t: int) -> int fails Stop {
         return error(p, cur_start(p), cur_end(p), "`T??` would mean the same as `T?`", "write one `?`")?
     }
     push(p, t)
-    node(p, TOpt, min(ns(p, t), p.toks[q].start), max(ne(p, t), p.toks[q].end), 1, 0, 0, 0)
+    node(p, TOpt, ns(p, t).min(p.toks[q].start), ne(p, t).max(p.toks[q].end), 1, 0, 0, 0)
 }
 
 # A type's name as written: `Shape`, or `shapes.Shape` (see `type_inner`).
@@ -633,7 +629,7 @@ export fn pattern(src: str, p: mut Parser) -> int fails Stop {
         n += 1
     }
     p.depth -= 1
-    node(p, POr, min(ns(p, first), ns(p, last)), max(ne(p, first), ne(p, last)), n, 0, 0, 0)
+    node(p, POr, ns(p, first).min(ns(p, last)), ne(p, first).max(ne(p, last)), n, 0, 0, 0)
 }
 
 fn i64_max() -> u64 = 9223372036854775807
@@ -861,7 +857,7 @@ export fn expr(src: str, p: mut Parser) -> int fails Stop {
         push(p, leaf(p, Param, p.toks[t].start, p.toks[t].end, 0, 0, 0))
         push(p, block(src, p)?)
         p.depth -= 1
-        return node(p, Catch, ns(p, e), max(ne(p, e), prev_end(p)), 3, 0, 0, 0)
+        return node(p, Catch, ns(p, e), ne(p, e).max(prev_end(p)), 3, 0, 0, 0)
     } else {
         push(p, missing(p))
     }
@@ -874,7 +870,7 @@ export fn expr(src: str, p: mut Parser) -> int fails Stop {
         push(p, expr_bp(src, p, 0)?)
     }
     p.depth -= 1
-    node(p, Catch, ns(p, e), max(ne(p, e), prev_end(p)), 3, 0, 0, 0)
+    node(p, Catch, ns(p, e), ne(p, e).max(prev_end(p)), 3, 0, 0, 0)
 }
 
 # A handler value starting with `{`: a map literal (`catch {}`,
@@ -908,8 +904,8 @@ fn expr_bp(src: str, p: mut Parser, min_bp: int) -> int fails Stop {
             inclusive = kind(p) == DotDotEq
             bump(p)
             end = expr_bp(src, p, 10)?
-            s = min(ns(p, lhs), ns(p, end))
-            e = max(ne(p, lhs), ne(p, end))
+            s = ns(p, lhs).min(ns(p, end))
+            e = ne(p, lhs).max(ne(p, end))
             push(p, lhs)
             push(p, end)
             lhs = node(p, Range, s, e, 2, 0, 0, flag(inclusive))
@@ -943,8 +939,8 @@ fn expr_bp(src: str, p: mut Parser, min_bp: int) -> int fails Stop {
                 error(p, cur_start(p), cur_end(p), "comparisons can't be chained", "write `a < b and b < c`")?
             }
         }
-        s = min(ns(p, lhs), ns(p, rhs))
-        e = max(ne(p, lhs), ne(p, rhs))
+        s = ns(p, lhs).min(ns(p, rhs))
+        e = ne(p, lhs).max(ne(p, rhs))
         if membership {
             # Like receiver.contains(needle), the receiver first.
             push(p, rhs)
@@ -976,14 +972,14 @@ fn prefix(src: str, p: mut Parser) -> int fails Stop {
         }
         e = expr_bp(src, p, 3)?
         push(p, e)
-        return node(p, Unary, start, max(p.toks[t].end, ne(p, e)), 1, 0, 0, 20)
+        return node(p, Unary, start, p.toks[t].end.max(ne(p, e)), 1, 0, 0, 20)
     }
     if k == Minus or k == Tilde {
         t = bump(p)
         e = expr_bp(src, p, 12)?
         push(p, e)
         op = if k == Minus then 19 else 21
-        return node(p, Unary, start, max(p.toks[t].end, ne(p, e)), 1, 0, 0, op.to(u64))
+        return node(p, Unary, start, p.toks[t].end.max(ne(p, e)), 1, 0, 0, op.to(u64))
     }
     e = primary(src, p)?
     postfix(src, p, e)?
@@ -1016,11 +1012,11 @@ fn postfix(src: str, p: mut Parser, from: int) -> int fails Stop {
             if n == 0 {
                 error(p, p.toks[prev(p)].start, prev_end(p), "`with` needs a field to change", "like `p with (x: 1)`")?
             }
-            e = node(p, With, ns(p, e), max(ne(p, e), prev_end(p)), n + 1, 0, 0, 0)
+            e = node(p, With, ns(p, e), ne(p, e).max(prev_end(p)), n + 1, 0, 0, 0)
         } else if k == Question {
             q = bump(p)
             push(p, e)
-            e = node(p, Try, ns(p, e), max(ne(p, e), p.toks[q].end), 1, 0, 0, 0)
+            e = node(p, Try, ns(p, e), ne(p, e).max(p.toks[q].end), 1, 0, 0, 0)
         } else if k == Dot {
             bump(p)
             mut index: u64 = 0
@@ -1042,7 +1038,7 @@ fn postfix(src: str, p: mut Parser, from: int) -> int fails Stop {
                 # `shapes.Circle(r: 1.0)`: a constructor reached through a
                 # module, with the labels a constructor takes.
                 n = call_args(src, p)?
-                e = node(p, CallQualified, ns(p, e), max(ne(p, e), prev_end(p)), n + 1 + targs, a, b, 0)
+                e = node(p, CallQualified, ns(p, e), ne(p, e).max(prev_end(p)), n + 1 + targs, a, b, 0)
             } else if kind(p) == LParen {
                 base = p.stack.count()
                 n = call_args(src, p)?
@@ -1065,9 +1061,9 @@ fn postfix(src: str, p: mut Parser, from: int) -> int fails Stop {
                     }
                     i += 1
                 }
-                e = node(p, Method, ns(p, e), max(ne(p, e), prev_end(p)), n + 1 + targs, a, b, index * 2)
+                e = node(p, Method, ns(p, e), ne(p, e).max(prev_end(p)), n + 1 + targs, a, b, index * 2)
             } else {
-                e = node(p, Field, ns(p, e), max(ne(p, e), b), 1, a, b, index)
+                e = node(p, Field, ns(p, e), ne(p, e).max(b), 1, a, b, index)
             }
         } else if k == LBracket {
             bump(p)
@@ -1179,11 +1175,11 @@ fn index_or_slice(src: str, p: mut Parser, base: int) -> int fails Stop {
         } else {
             close = expect(src, p, RBracket, "to close the index")?
             push(p, idx)
-            return node(p, Index, ns(p, base), max(ne(p, base), p.toks[close].end), 2, 0, 0, 0)
+            return node(p, Index, ns(p, base), ne(p, base).max(p.toks[close].end), 2, 0, 0, 0)
         }
     }
     close = expect(src, p, RBracket, "to close the slice")?
-    node(p, Slice, ns(p, base), max(ne(p, base), p.toks[close].end), 3, 0, 0, 0)
+    node(p, Slice, ns(p, base), ne(p, base).max(p.toks[close].end), 3, 0, 0, 0)
 }
 
 # Call arguments, which may be labeled (`x: 1`) or spread (`...p`): each
@@ -1391,7 +1387,7 @@ fn lambda(src: str, p: mut Parser, n: int, start: int) -> int fails Stop {
     }
     body = expr(src, p)?
     push(p, body)
-    node(p, Lambda, min(start, ns(p, body)), ne(p, body), n + 1, 0, 0, 0)
+    node(p, Lambda, start.min(ns(p, body)), ne(p, body), n + 1, 0, 0, 0)
 }
 
 fn if_rest(src: str, p: mut Parser, start: int, cond: int) -> int fails Stop {
@@ -1405,7 +1401,7 @@ fn if_rest(src: str, p: mut Parser, start: int, cond: int) -> int fails Stop {
     skip_newlines(p)
     b = expr(src, p)?
     push(p, b)
-    node(p, IfElse, start, max(start, ne(p, b)), 3, 0, 0, 0)
+    node(p, IfElse, start, start.max(ne(p, b)), 3, 0, 0, 0)
 }
 
 # `match value { pattern => body … }`, one arm per line.
@@ -1448,7 +1444,7 @@ fn match_expr(src: str, p: mut Parser) -> int fails Stop {
         } else if k != RBrace {
             assign = k == Eq or k == PlusEq or k == MinusEq or k == StarEq or k == SlashEq or k == AmpEq or k == BarEq or k == CaretEq or k == ShlEq or k == ShrEq
             if assign {
-                report(p, min(ns(p, arm), cur_start(p)), max(ne(p, arm), cur_end(p)), "an arm's value is an expression, so it can't assign", "make the arm a block: `pattern => {{ name = value }}`")
+                report(p, ns(p, arm).min(cur_start(p)), ne(p, arm).max(cur_end(p)), "an arm's value is an expression, so it can't assign", "make the arm a block: `pattern => {{ name = value }}`")
             } else {
                 found = describe(src, p, p.pos)
                 report(p, cur_start(p), cur_end(p), "expected a new line after the arm, found {found}", "put each arm on its own line")
@@ -1594,7 +1590,7 @@ fn inline_body(src: str, p: mut Parser) -> int fails Stop {
 # A node spanning from `start..end` to the token before the current one.
 fn upto(p: mut Parser, kind: N, start: int, end: int, n: int, a: int, b: int, value: u64) -> int {
     t = p.toks[prev(p)]
-    node(p, kind, min(start, t.start), max(end, t.end), n, a, b, value)
+    node(p, kind, start.min(t.start), end.max(t.end), n, a, b, value)
 }
 
 # The operator of `+=` and the others, `-1` for `=`, `-2` for none.
@@ -1703,7 +1699,7 @@ export fn stmt(src: str, p: mut Parser) -> int fails Stop {
     op = assign_op(kind(p))
     target = p.nodes[e]
     if op == -2 and target.kind == Tuple and kind(p) == Colon {
-        return error(p, min(target.start, cur_start(p)), max(target.end, cur_end(p)), "names unpacked from a tuple can't be given types", "write `(a, b) = …`: each name takes its type from the value")?
+        return error(p, target.start.min(cur_start(p)), target.end.max(cur_end(p)), "names unpacked from a tuple can't be given types", "write `(a, b) = …`: each name takes its type from the value")?
     }
     push(p, e)
     if op == -2 {
@@ -1823,15 +1819,15 @@ fn if_inner(src: str, p: mut Parser) -> int fails Stop {
                 push(p, wrap(p, a))
                 els = block(src, p)?
                 push(p, els)
-                return node(p, If, min(start, ns(p, els)), max(end, ne(p, els)), 3, 0, 0, 0)
+                return node(p, If, start.min(ns(p, els)), end.max(ne(p, els)), 3, 0, 0, 0)
             }
             enter(p)?
             b = stmt(src, p)?
             p.depth -= 1
             na = p.nodes[a]
             nb = p.nodes[b]
-            s = min(start, nb.start)
-            e = max(end, nb.end)
+            s = start.min(nb.start)
+            e = end.max(nb.end)
             if na.kind == Do and nb.kind == Do {
                 # `if c then x else y` on its own line is the expression.
                 push(p, p.kids[na.first])
@@ -1846,7 +1842,7 @@ fn if_inner(src: str, p: mut Parser) -> int fails Stop {
         p.pos = saved
         push(p, wrap(p, a))
         push(p, missing(p))
-        return node(p, If, min(start, ns(p, a)), max(end, ne(p, a)), 3, 0, 0, 0)
+        return node(p, If, start.min(ns(p, a)), end.max(ne(p, a)), 3, 0, 0, 0)
     }
     push(p, block(src, p)?)
     saved = p.pos
@@ -2295,12 +2291,12 @@ fn declaration(src: str, p: mut Parser, tests: mut [str], has_database: mut bool
             d = interface_decl(src, p)?
             kind_of = 1
         } else if is_word(src, p, "extern") {
-            return error(p, min(start, cur_start(p)), max(start, cur_end(p)), "nothing in an extern block can be exported", "export a fastc function that calls the C one")?
+            return error(p, start.min(cur_start(p)), start.max(cur_end(p)), "nothing in an extern block can be exported", "export a fastc function that calls the C one")?
         } else {
             return error(p, cur_start(p), cur_end(p), "expected fn or type after export", "")?
         }
         push(p, d)
-        return node(p, Export, min(start, ns(p, d)), max(start, ne(p, d)), 1, kind_of, 0, 0)
+        return node(p, Export, start.min(ns(p, d)), start.max(ne(p, d)), 1, kind_of, 0, 0)
     }
     if at_builtin_decl(src, p) {
         return builtin_decl(src, p)?
@@ -2412,7 +2408,7 @@ fn interface_decl(src: str, p: mut Parser) -> int fails Stop {
     push(p, body)
     push(p, no_access(p))
     push(p, node(p, Json, 0, 0, 0, 0, 0, 0))
-    node(p, TypeDecl, min(start, p.toks[end].start), max(start, p.toks[end].end), 5, p.toks[name].start, p.toks[name].end, 0)
+    node(p, TypeDecl, start.min(p.toks[end].start), start.max(p.toks[end].end), 5, p.toks[name].start, p.toks[name].end, 0)
 }
 
 fn no_access(p: mut Parser) -> int {
@@ -2827,7 +2823,7 @@ fn sum_decl(src: str, p: mut Parser, start: int, name: int) -> int fails Stop {
             count = p.nodes[f].count
             if count == 0 {
                 vname = text(src, p, v)
-                return error(p, min(vs, p.toks[prev(p)].start), max(ve, p.toks[prev(p)].end), "`{vname}()` has no fields", "write `{vname}` without parentheses")?
+                return error(p, vs.min(p.toks[prev(p)].start), ve.max(p.toks[prev(p)].end), "`{vname}()` has no fields", "write `{vname}` without parentheses")?
             }
             # The fields become the variant's children.
             mut i = 0
@@ -3038,7 +3034,7 @@ fn test_decl(src: str, p: mut Parser) -> int fails Stop {
     }
     body = block(src, p)?
     push(p, body)
-    node(p, Test, min(start, ns(p, body)), max(start, ne(p, body)), 3, 0, 0, 0)
+    node(p, Test, start.min(ns(p, body)), start.max(ne(p, body)), 3, 0, 0, 0)
 }
 
 # Can `s` be a module path's segment? As ModulePath::parse: ASCII, a
@@ -3098,11 +3094,11 @@ fn import_decl(src: str, p: mut Parser) -> int fails Stop {
         length += 1 + text(src, p, part).byte_count()
         ok = ok and segment_ok(text(src, p, part))
         if length > 4096 {
-            return error(p, min(start, p.toks[prev(p)].start), max(start, p.toks[prev(p)].end), "module path is too long", "")?
+            return error(p, start.min(p.toks[prev(p)].start), start.max(p.toks[prev(p)].end), "module path is too long", "")?
         }
     }
-    s = min(start, p.toks[prev(p)].start)
-    e = max(start, p.toks[prev(p)].end)
+    s = start.min(p.toks[prev(p)].start)
+    e = start.max(p.toks[prev(p)].end)
     if not ok or segments > 64 {
         return error(p, s, e, "invalid module path", "")?
     }
@@ -3457,7 +3453,7 @@ fn ui_match(src: str, p: mut Parser) -> int fails Stop {
             item = ui_item(src, p)?
             push(p, item)
             t = p.toks[prev(p)]
-            push(p, node(p, UiBlock, min(astart, t.start), max(astart, t.end), 1, 0, 0, 0))
+            push(p, node(p, UiBlock, astart.min(t.start), astart.max(t.end), 1, 0, 0, 0))
         }
         push(p, upto(p, UiArm, astart, astart, 3, 0, 0, 0))
         n += 1
@@ -3468,9 +3464,9 @@ fn ui_match(src: str, p: mut Parser) -> int fails Stop {
     }
     close = expect(src, p, RBrace, "to close the `match`")?
     if n == 0 {
-        return error(p, min(start, p.toks[close].start), max(start, p.toks[close].end), "this `match` has no arms", "add one per case: `pattern => {{ … }}`")?
+        return error(p, start.min(p.toks[close].start), start.max(p.toks[close].end), "this `match` has no arms", "add one per case: `pattern => {{ … }}`")?
     }
-    node(p, UiMatch, min(start, p.toks[close].start), max(start, p.toks[close].end), n + 1, 0, 0, 0)
+    node(p, UiMatch, start.min(p.toks[close].start), start.max(p.toks[close].end), n + 1, 0, 0, 0)
 }
 
 # ---- structural budget ----------------------------------------------------

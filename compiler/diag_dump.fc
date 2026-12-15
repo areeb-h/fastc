@@ -1,0 +1,85 @@
+# For each file named, renders diagnostics placed on every token and on
+# edge spans with the port written in Fastc (compiler/syntax/diag.fc), in
+# the form crates/syntax/examples/diag_dump.rs prints for the Rust one
+# (ADR 0091, SH3a). scripts/self-host-diag.sh compares the two; the spans,
+# messages and helps here must stay those of the Rust dump.
+
+import std.fs
+import std.process
+import syntax.lexer.{lex, Diag, K}
+import syntax.diag.{source_file, render, diagnostic_json, to_json, edit_distance, near_match}
+
+# String literals have no `\x` escape, so byte 0x1F is spelled as a byte.
+fn messages() -> [str] {
+    unit = [0x1F.to(byte)].to_str() catch "?"
+    [
+        "expected `)` to close the call",
+        "a \"quoted\" \\ name\twith a tab\nand a new line",
+        "control \0 and {unit} and é 🙂",
+        ""
+    ]
+}
+
+fn helps() -> [str] = ["write `f(x)`", "", "keys in quotes: \"a\\b\""]
+
+# Every token's span, each fifth also shifted by one and reversed, then
+# the edge spans.
+fn spans(src: str) -> [(int, int)] {
+    mut out: [(int, int)] = []
+    mut i = 0
+    for t in lex(src).tokens {
+        out.push((t.start, t.end))
+        if i % 5 == 0 {
+            out.push((t.start + 1, t.end + 1))
+            out.push((t.end, t.start))
+        }
+        i += 1
+    }
+    n = src.byte_count()
+    out.append([(0, 0), (0, n), (n, n), (n + 3, n + 9), (4294967295, 4294967295)])
+    out
+}
+
+fn dump(path: str, src: str, out: mut [str]) {
+    out.push("== {path}\n")
+    sf = source_file(path, src)
+    ms = messages()
+    hs = helps()
+    mut diags: [Diag] = []
+    mut i = 0
+    for (s, e) in spans(src) {
+        d = Diag(start: s, end: e, message: ms[i % 4], help: hs[i % 3])
+        out.push(render(sf, d))
+        out.push(diagnostic_json(sf, d))
+        out.push("\n")
+        diags.push(d)
+        i += 1
+    }
+    out.push("json {to_json(sf, diags.take(3))}\n")
+    mut names: [str] = []
+    for t in lex(src).tokens {
+        if t.kind == Ident {
+            name = src[t.start..t.end]
+            if name not in names and names.count() < 200 {
+                names.push(name)
+            }
+        }
+    }
+    i = 0
+    for name in names {
+        m = near_match(name, names) catch "-"
+        next = names[(i + 1) % names.count()]
+        out.push("near {name} {m}\ndist {name} {next} {edit_distance(name, next)}\n")
+        i += 1
+    }
+}
+
+fn main() {
+    paths = process.args() catch panic("arguments must be UTF-8")
+    mut out: [str] = []
+    for path in paths {
+        src = fs.read_text(path) catch e => panic("can't read {path}: {e}")
+        dump(path, src, out)
+    }
+    print(out.join("").strip_suffix("\n") catch out.join(""))
+}

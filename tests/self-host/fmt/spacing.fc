@@ -1,0 +1,13 @@
+type Expense(category:str,amount:int)
+fn main() {
+x=Expense("a,b",25) # keep
+print(x.amount)
+x+=1
+y-=2
+z = a  ==  b
+w = a!=b
+f = (a)=>a
+g = fn(x:int)->int{ x }
+h = [ 1 , 2 ]
+h . count ( )
+}

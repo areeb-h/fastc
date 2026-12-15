@@ -19,6 +19,10 @@ by source-line quota. Existing compiler remains authoritative during research.
    the same parity, 13,108 fragments (ADR 0072 section 8), then
    declarations and views (SH2c): whole files, 20,835 fragments with 502
    files, parsing about twice as fast as Rust (ADR 0072 section 9).
+   Diagnostic projection (2026-12-15): ADR 0091's SH3a renders
+   diagnostics, their JSON and suggestions with exact parity on every repository file,
+   slower than Rust (931 against 582 ms, informal); the formatter (SH3b)
+   at exact parity, faster than Rust (363 against 508 ms, informal).
 2. Route pattern parsing and overlap (new candidate in research/selfhost-routes).
 3. Pure graph traversal, symbol lookup and diagnostic projection.
 4. Full lexer/parser and type analysis only after prerequisite language features.

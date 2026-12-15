@@ -1,0 +1,7 @@
+fn main() {
+    print(min(1, 2))
+    print(3.max())
+    print(3.min(1.5))
+    print("a".min("b"))
+    print(true.max(false))
+}
