@@ -256,6 +256,14 @@ stage, slower than Rust), and SH3b formats every source and four unformatted
 variants of it as Rust does (gate stage, faster, informal); it led to `a.min(b)` and `a.max(b)`
 ([ADR 0092](adr/0092-min-max.md), experimental).
 
+A proposal to replace GCC with a native backend (NB0–NB9) was measured
+first: on the self-hosted parser, 8.3 s of a 9.3 s cold build is GCC's
+optimizer at `-O3`, and reading the generated C is 0.18 s of it.
+[ADR 0094](adr/0094-native-code-generation.md) (proposed, nothing
+implemented) orders a fast unsanitized development build and parallel C
+units ahead of a typed low-level IR (NB0) and native code; the C backend
+and GCC stay.
+
 ## Where we were (2026-12-09)
 
 | Phase | State |
