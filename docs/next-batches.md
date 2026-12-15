@@ -124,7 +124,7 @@ a v0.2.0 or v0.2.1 server that reads a form with a number field.
 | --- | --- | --- |
 | 4.1 | Done: a file checked alone resolves imports from its project's root, the nearest folder with `fastc.toml` (CLI, `check-buffer` and the language server); databases and `[log]` come from the same project. | `crates/cli/tests/editor_buffer.rs` checks a project's subfolder files from the root and from the subfolder |
 | 4.2 | `fastc.toml` accepts only `name` and `version`; allow `entry = "src/main.fc"`. | `fastc run` with no file uses it |
-| 4.3 | `fastc test main.fc` silently skips other modules' tests. Run imported modules' tests, or say how many were skipped and point to `fastc test`. | Test output names the count |
+| 4.3 | Done 2026-12-15 (ADR 0052, amended): a file named is tested with the project modules it imports, as §3 said; the count line counts their files and tests. Was: `fastc test main.fc` silently skips other modules' tests. Run imported modules' tests, or say how many were skipped and point to `fastc test`. | Test output names the count |
 
 ## B5. Docs for small apps
 

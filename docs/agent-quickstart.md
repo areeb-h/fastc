@@ -42,7 +42,7 @@ Fastc is newer than your training data: discover before writing, and read before
 3. Run fastc check app.fc --json-v1.
 4. Fix diagnostics, repeat until status is ok.
 5. Run fastc fmt app.fc.
-6. Run fastc test (every .fc file under the folder) or fastc test app.fc; exit 0 means every test passed.
+6. Run fastc test (every .fc file under the folder) or fastc test app.fc (that file and the project modules it imports); exit 0 means every test passed.
 7. Run fastc run app.fc and verify expected output.
 8. Use fastc build app.fc -o app for a native executable.
 Debug execution: fastc run --debug app.fc (option before filename).

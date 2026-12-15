@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed (ADR 0052, amended)
+
+- `fastc test main.fc` tests the project modules `main.fc` imports,
+  directly or not, as ADR 0052 said, instead of skipping their tests.
+  std and packages' modules aren't tested.
+
 ### Added (ADR 0074, amended)
 
 - `std.process.env(name)` (experimental) reads an environment variable as
