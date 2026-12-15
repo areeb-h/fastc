@@ -198,7 +198,7 @@ construct at all. Each function is checked or skipped on its own:
 
 - **Per-function skips.** A function that uses a construct a later step
   or sub-slice ports prints `fn NAME skip REASONS`: the reasons of its
-  outermost such constructs (`method`, `array`, `match`, `call`,
+  outermost such constructs (`method`, `map`, `match`, `call`,
   `fails`, `generic`, …), sorted. The rule reads only the tree and the
   file's names (its functions, types and variants), so each side
   decides it alone: `compiler/check/slice.fc` for the port, and
@@ -236,8 +236,8 @@ comparison (as Rust's parser desugars it), and calls of `print`,
 `eprint`, `panic` and unknown names, with every help.
 
 - `scripts/self-host-bodies.sh` compares the dumps on every `.fc` file
-  plus `tests/self-host/bodies/` (5 files: literals, operators,
-  statements, strings, parameters), and is the gate's "Self-hosted
+  plus `tests/self-host/bodies/` (5 files at the first step: literals,
+  operators, statements, strings, parameters), and is the gate's "Self-hosted
   bodies" stage.
 
 **Evidence (2026-12-15, the same container; informal):**
@@ -260,6 +260,44 @@ comparison (as Rust's parser desugars it), and calls of `print`,
   only a `match` can be and which this step skips. All were reverted.
 - Time, the 555 files in one process (parse, collect, check, print):
   Rust 98 ms, Fastc 52 ms.
+
+**Second step.** Arrays (literals, `[]` with and without an expected
+type, element refusals), tuples and their parts (`t.0`), `none`, indexing
+(negative literals count from the end and are stored negated, as Rust
+stores them, down to the smallest int; map keys; strings and other
+types refused), record field reads (with a function's, a near name's or
+the field list's help; a sum type's variant list; a builtin method's
+help from `methods_of`), assignment to places (`xs[i] = v`, `p.f = v`,
+`m[k] = v`, compound forms and deeper paths, an immutable root reported
+at the root), `for` over an array (refusals for maps, ints and other
+types, the loop name still declared after an error) and `if let` with
+its refusals and unused names. The skip rule no longer skips these
+constructs; a `for` with a tuple pattern still is.
+
+- The corpus gained 3 files (collections, places, iteration).
+
+**Evidence (2026-12-15, the same container; informal):**
+
+- Parity: 559 files (273 skipped), 245 functions checked and 569
+  skipped, 350 diagnostics, identical. The repository was identical on
+  its first run; the corpus found one real difference, a negative index
+  stored as its magnitude where Rust stores the negated literal, fixed
+  in the port.
+- Twenty-one changes, each made alone: nineteen failed the comparison
+  at once (the smallest negative index, the immutable root's span, `/=`
+  on an int place, the map loop's span, the int loop's help, the loop
+  name after an error, `if let` on an error, the pattern's kind, `[]`
+  taking the expected type, tuples taking it, `none` against an error
+  type, string indexing, a function's help on a field, strings changed
+  in place, map keys checked, array elements checked, `copy` in the
+  string methods, and an index from the end lost in an expression and
+  in a place). One survived until the corpus gained a `mut` array
+  changed only through an index. The other survived because the code
+  it changed was redundant: a guard that a tuple part's name is all
+  digits before reading it as a number, which refuses nothing that
+  reading it does not; it was removed, matching Rust's
+  `parse::<usize>()`. All were reverted.
+- Time, the 559 files in one process: Rust 102 ms, Fastc 57 ms.
 
 **Found along the way:** `(x, y) = f()` can't assign to names already
 declared `mut`. The port binds new names and copies them; this is a

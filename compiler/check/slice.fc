@@ -124,6 +124,13 @@ fn binders(src: str, p: Parser, id: int, out: mut [str]) {
             }
         }
         While => block_binders(src, p, kid_id(p, n, 1), out)
+        IfLet => {
+            out.push(src[n.a..n.b])
+            block_binders(src, p, kid_id(p, n, 1), out)
+            if kid(p, n, 2).kind == Block {
+                block_binders(src, p, kid_id(p, n, 2), out)
+            }
+        }
         For => {
             pat = kid(p, n, 0)
             if pat.kind == PBind {
@@ -164,11 +171,8 @@ fn stmt(w: mut W, id: int) {
         }
         Set => expr(w, kid_id(p, n, 1))
         Assign => {
-            if kid(p, n, 0).kind == Name {
-                expr(w, kid_id(p, n, 1))
-            } else {
-                add(w, "place")
-            }
+            expr(w, kid_id(p, n, 0))
+            expr(w, kid_id(p, n, 1))
         }
         Do => expr(w, kid_id(p, n, 0))
         If => {
@@ -188,9 +192,13 @@ fn stmt(w: mut W, id: int) {
         For => {
             pat = kid(p, n, 0)
             iter = kid(p, n, 1)
-            if iter.kind == Range and (pat.kind == PBind or pat.kind == PWild) {
-                expr(w, kid_id(p, iter, 0))
-                expr(w, kid_id(p, iter, 1))
+            if pat.kind == PBind or pat.kind == PWild {
+                if iter.kind == Range {
+                    expr(w, kid_id(p, iter, 0))
+                    expr(w, kid_id(p, iter, 1))
+                } else {
+                    expr(w, kid_id(p, n, 1))
+                }
                 block(w, kid_id(p, n, 2))
             } else {
                 add(w, "for")
@@ -204,7 +212,13 @@ fn stmt(w: mut W, id: int) {
         Break | Continue => {}
         Destructure => add(w, "destructure")
         Fail => add(w, "fail")
-        IfLet => add(w, "if-let")
+        IfLet => {
+            expr(w, kid_id(p, n, 0))
+            block(w, kid_id(p, n, 1))
+            if kid(p, n, 2).kind != Missing {
+                block(w, kid_id(p, n, 2))
+            }
+        }
         Region => add(w, "region")
         # Rust desugars `assert` in the parser (test_decl.rs): a check of
         # the condition, whose report has holes when it has a message or
@@ -284,18 +298,24 @@ fn expr(w: mut W, id: int) {
             }
             add(w, if targs then "targs" else if named then "named" else "ctor")
         }
-        Array => add(w, "array")
+        Array | Tuple => {
+            for i in 0..n.count {
+                expr(w, kid_id(p, n, i))
+            }
+        }
+        Index => {
+            expr(w, kid_id(p, n, 0))
+            expr(w, kid_id(p, n, 1))
+        }
+        Field => expr(w, kid_id(p, n, 0))
+        NoneLit => {}
         Map => add(w, "map")
-        Tuple => add(w, "tuple")
         Lambda => add(w, "lambda")
         Range => add(w, "range")
         Method => add(w, "method")
-        Index => add(w, "index")
         Slice => add(w, "slice")
-        Field => add(w, "field")
         With => add(w, "with")
         Match => add(w, "match")
-        NoneLit => add(w, "none")
         Try => add(w, "try")
         Catch => add(w, "catch")
         SqlBlock => add(w, "sql")

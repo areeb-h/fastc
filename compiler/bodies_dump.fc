@@ -69,6 +69,12 @@ fn expr(h: Bodies, t: Types, id: int) -> str {
         XBuiltin => "{builtin_name(n.a)} {list(h, t, n)}"
         XIfElse => "if {list(h, t, n)}"
         XSome => "some {list(h, t, n)}"
+        XArray => "array {list(h, t, n)}"
+        XTuple => "tuple {list(h, t, n)}"
+        XNone => "none"
+        XField => "field {expr(h, t, kid(h, n, 0))} {n.a}"
+        XIndex => "index {expr(h, t, kid(h, n, 0))} {if n.a == 1 then "-" else ""}{expr(h, t, kid(h, n, 1))}"
+        XKey => "key {list(h, t, n)}"
         _ => "?"
     }
     "({inner} : {dump(t, n.ty)})"
@@ -94,6 +100,22 @@ fn piece(h: Bodies, t: Types, id: int) -> str {
     "{{{e}:{align}{width}{prec}}}"
 }
 
+# A place as `local`, then `.FIELD`, `[{-}INDEX]` or `{KEY}` for each
+# step, as selfhost.rs's `place_text`.
+fn place_text(h: Bodies, t: Types, id: int) -> str {
+    n = h.nodes[id]
+    mut s = "{n.a}"
+    for i in 0..n.count {
+        st = h.nodes[kid(h, n, i)]
+        s = match st.kind {
+            StepField => "{s}.{st.a}"
+            StepIndex => "{s}[{if st.a == 1 then "-" else ""}{expr(h, t, kid(h, st, 0))}]"
+            _ => "{s}{{{expr(h, t, kid(h, st, 0))}}}"
+        }
+    }
+    s
+}
+
 fn block(h: Bodies, t: Types, id: int, depth: int, out: mut [str]) {
     n = h.nodes[id]
     out.push("{"  ".repeat(depth)}block end {n.a}")
@@ -112,6 +134,8 @@ fn stmt(h: Bodies, t: Types, id: int, depth: int, out: mut [str]) {
         SLet => out.push("{head}let {n.a} {expr(h, t, kid(h, n, 0))}")
         SAssign => out.push("{head}assign {n.a} {expr(h, t, kid(h, n, 0))}")
         SCompound => out.push("{head}compound {n.a} {arith_name(n.b)} {expr(h, t, kid(h, n, 0))}")
+        SPlaceSet => out.push("{head}set {place_text(h, t, kid(h, n, 0))} {expr(h, t, kid(h, n, 1))}")
+        SPlaceCompound => out.push("{head}compound-at {place_text(h, t, kid(h, n, 0))} {arith_name(n.b)} {expr(h, t, kid(h, n, 1))}")
         SExpr => out.push("{head}expr {expr(h, t, kid(h, n, 0))}")
         SIf => {
             out.push("{head}if {expr(h, t, kid(h, n, 0))}")
@@ -128,6 +152,18 @@ fn stmt(h: Bodies, t: Types, id: int, depth: int, out: mut [str]) {
         SForRange => {
             out.push("{head}for-range {opt_local(n.a)} {expr(h, t, kid(h, n, 0))} {expr(h, t, kid(h, n, 1))} {n.b == 1}")
             block(h, t, kid(h, n, 2), depth + 1, out)
+        }
+        SForArray => {
+            out.push("{head}for-array {opt_local(n.a)} {expr(h, t, kid(h, n, 0))}")
+            block(h, t, kid(h, n, 1), depth + 1, out)
+        }
+        SIfLet => {
+            out.push("{head}if-let {n.a} {expr(h, t, kid(h, n, 0))}")
+            block(h, t, kid(h, n, 1), depth + 1, out)
+            if n.count == 3 {
+                out.push("{pad}else")
+                block(h, t, kid(h, n, 2), depth + 1, out)
+            }
         }
         SReturn => {
             v = if n.count == 0 then "-" else expr(h, t, kid(h, n, 0))

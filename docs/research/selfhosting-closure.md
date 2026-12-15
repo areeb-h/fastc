@@ -41,7 +41,7 @@ declarations and views as whole files (SH2c); view expansion not ported.
 Diagnostics rendering (SH3a), the formatter (SH3b) and module paths, the
 import graph, symbol resolution and the module loader (SH3c) at exact
 parity, gated; the checker's declarations (SH4a, ADR 0097) and the core of
-its function bodies (SH4b's first step) too (ADR 0091, 2026-12-15).
+its function bodies (SH4b's first two steps) too (ADR 0091, 2026-12-15).
 P1: semantic analysis/emitter: exact types, errors, source locations,
 ownership and generated behavior; independent oracle.
 P2: concurrency/incremental: explicit bounded tasks, cancellation,

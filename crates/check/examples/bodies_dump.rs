@@ -84,6 +84,13 @@ fn binders<'a>(s: &'a Stmt, out: &mut HashSet<&'a str>) {
             }
         }
         StmtKind::While { body, .. } => block(body, out),
+        StmtKind::IfLet { name, then, els, .. } => {
+            out.insert(name);
+            block(then, out);
+            if let Some(b) = els {
+                block(b, out);
+            }
+        }
         StmtKind::For { pat, body, .. } => {
             if let PatKind::Bind(n) = &pat.kind {
                 out.insert(n);
@@ -113,11 +120,8 @@ impl Walk<'_> {
             }
             StmtKind::Set { value, .. } | StmtKind::Let { value, .. } => self.expr(value, why),
             StmtKind::Assign { target, value, .. } => {
-                if !matches!(target.kind, ExprKind::Name(_)) {
-                    why.insert("place");
-                } else {
-                    self.expr(value, why);
-                }
+                self.expr(target, why);
+                self.expr(value, why);
             }
             StmtKind::Expr(e) => self.expr(e, why),
             StmtKind::If { cond, then, els } => {
@@ -133,16 +137,19 @@ impl Walk<'_> {
                 self.expr(cond, why);
                 self.block(body, why);
             }
-            StmtKind::For { pat, iter, body } => match &iter.kind {
-                ExprKind::Range { start, end, .. } if matches!(pat.kind, PatKind::Bind(_) | PatKind::Wild) => {
-                    self.expr(start, why);
-                    self.expr(end, why);
-                    self.block(body, why);
+            StmtKind::For { pat, iter, body } if matches!(pat.kind, PatKind::Bind(_) | PatKind::Wild) => {
+                match &iter.kind {
+                    ExprKind::Range { start, end, .. } => {
+                        self.expr(start, why);
+                        self.expr(end, why);
+                    }
+                    _ => self.expr(iter, why),
                 }
-                _ => {
-                    why.insert("for");
-                }
-            },
+                self.block(body, why);
+            }
+            StmtKind::For { .. } => {
+                why.insert("for");
+            }
             StmtKind::Return(v) => {
                 if let Some(v) = v {
                     self.expr(v, why);
@@ -155,8 +162,12 @@ impl Walk<'_> {
             StmtKind::Fail(_) => {
                 why.insert("fail");
             }
-            StmtKind::IfLet { .. } => {
-                why.insert("if-let");
+            StmtKind::IfLet { value, then, els, .. } => {
+                self.expr(value, why);
+                self.block(then, why);
+                if let Some(b) = els {
+                    self.block(b, why);
+                }
             }
             StmtKind::Region { .. } => {
                 why.insert("region");
@@ -213,18 +224,25 @@ impl Walk<'_> {
                     return;
                 }
             }
-            ExprKind::Array(_) => "array",
+            ExprKind::Array(xs) | ExprKind::Tuple(xs) => {
+                for x in xs {
+                    self.expr(x, why);
+                }
+                return;
+            }
+            ExprKind::Index(a, b) => {
+                self.expr(a, why);
+                return self.expr(b, why);
+            }
+            ExprKind::Field { base, .. } => return self.expr(base, why),
+            ExprKind::None => return,
             ExprKind::Map(_) => "map",
-            ExprKind::Tuple(_) => "tuple",
             ExprKind::Lambda { .. } => "lambda",
             ExprKind::Range { .. } => "range",
             ExprKind::Method { .. } => "method",
-            ExprKind::Index(..) => "index",
             ExprKind::Slice { .. } => "slice",
-            ExprKind::Field { .. } => "field",
             ExprKind::With { .. } => "with",
             ExprKind::Match { .. } => "match",
-            ExprKind::None => "none",
             ExprKind::Try(_) => "try",
             ExprKind::Catch { .. } => "catch",
             ExprKind::Sql { .. } => "sql",
