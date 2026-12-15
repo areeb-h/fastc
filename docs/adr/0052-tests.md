@@ -27,17 +27,17 @@ while running nothing is worse than none.
 fn parse_price(s: str) -> int fails BadPrice { … }
 
 test "reads whole euros" {
-    assert parse_price("12") == 1200
+    assert parse_price("12")? == 1200
 }
 
 test "reads cents" {
-    price = parse_price("12.50")
+    price = parse_price("12.50")?
     assert price == 1250, "cents are kept"
 }
 
 test "rejects two dots" {
-    e = parse_price("1.2.3") catch e => e
-    assert e == BadPrice
+    bad = parse_price("1.2.3") catch -1
+    assert bad == -1
 }
 
 test "reading past the end panics" panics "out of bounds" {
@@ -64,9 +64,9 @@ test "reading past the end panics" panics "out of bounds" {
 
 ```
 FAIL prices.fc:4 reads whole euros
-  assert parse_price("12") == 1200
-  left:  120
-  right: 1200
+  panic at prices.fc:5: assert parse_price("12")? == 1200
+    left:  120
+    right: 1200
 ```
 
 - `assert` works outside tests too, as a check that panics with the same
@@ -198,6 +198,17 @@ those.
   leak test shows its reports reach the runner.
 - **A crash through C:** the test calls `abort` (signal 6), not a
   segfault; the runner treats any signal alike.
+
+**Revised by ADR 0093 (2026-12-15):** §1's example didn't compile. Its
+first two tests called `parse_price` without `?`, and a call that can
+fail must be handled; they now use `?`. §2's report now shows the
+runner's real format. The
+"rejects two dots" test was written as `e = parse_price("1.2.3") catch e => e` and
+`assert e == BadPrice`, which never compiled. A `catch` arm gives the
+value the call would have had, and a record compares only with a whole
+record. It now uses that rule, and `crates/cli/tests/testing.rs` runs
+this section's example. ADR 0093's T2 (`assert … fails`) gives the direct
+form.
 
 ## Not decided here
 

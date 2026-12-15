@@ -15,7 +15,7 @@ use fastc_syntax::SourceFile;
 
 use super::{check_parsed, executable_cache, has_modules, module_cli, read_bounded_source, report, Mode};
 
-const USAGE: &str = "usage: fastc test [file|dir]… [--filter text] [--release] [--timeout seconds] [--json]";
+const USAGE: &str = "usage: fastc test [file|dir|module]… [--filter text] [--release] [--timeout seconds] [--verbose] [--json]";
 
 struct Options {
     paths: Vec<String>,
@@ -23,15 +23,17 @@ struct Options {
     mode: Mode,
     timeout: Duration,
     json: bool,
+    verbose: bool,
 }
 
 fn options(args: &[String]) -> Result<Options, String> {
-    let mut o = Options { paths: Vec::new(), filter: None, mode: Mode::Debug, timeout: Duration::from_secs(10), json: false };
+    let mut o = Options { paths: Vec::new(), filter: None, mode: Mode::Debug, timeout: Duration::from_secs(10), json: false, verbose: false };
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--release" => o.mode = Mode::Release,
             "--json" => o.json = true,
+            "--verbose" | "-v" => o.verbose = true,
             "--filter" => o.filter = Some(it.next().ok_or("--filter needs the text to match")?.clone()),
             "--timeout" => {
                 let s = it.next().ok_or("--timeout needs a number of seconds")?;
@@ -153,16 +155,34 @@ pub(super) fn run(args: &[String]) -> i32 {
         print_json(&tests, &jobs, &outcomes, failed);
     } else {
         for (&(f, c), r) in jobs.iter().zip(&outcomes) {
-            if let Verdict::Fail(why) = &r.verdict {
-                let (t, case) = (&tests[f], &tests[f].cases[c]);
-                println!("FAIL {}:{} {}", t.shown, case.line, case.name);
-                if !why.is_empty() {
-                    println!("  {why}");
-                }
-                for line in r.output.lines() {
-                    println!("  {line}");
+            let (t, case) = (&tests[f], &tests[f].cases[c]);
+            let place = format!("{}:{} {}", t.shown, case.line, case.name);
+            match &r.verdict {
+                Verdict::Pass if o.verbose => println!("ok    {place} ({})", duration(r.time)),
+                Verdict::Pass => {}
+                Verdict::Fail(why) => {
+                    if o.verbose {
+                        println!("FAIL  {place} ({})", duration(r.time));
+                    } else {
+                        println!("FAIL {place}");
+                    }
+                    if !why.is_empty() {
+                        println!("  {why}");
+                    }
+                    for line in r.output.lines() {
+                        println!("  {line}");
+                    }
                 }
             }
+        }
+        if o.verbose && jobs.len() > 1 {
+            let mut order: Vec<usize> = (0..jobs.len()).collect();
+            order.sort_by(|&a, &b| outcomes[b].time.cmp(&outcomes[a].time).then(a.cmp(&b)));
+            let named: Vec<String> = order.iter().take(3).map(|&j| {
+                let (f, c) = jobs[j];
+                format!("{}:{} {} ({})", tests[f].shown, tests[f].cases[c].line, tests[f].cases[c].name, duration(outcomes[j].time))
+            }).collect();
+            println!("slowest: {}", named.join(", "));
         }
         let files = if tests.len() == 1 { "1 file".to_string() } else { format!("{} files", tests.len()) };
         println!("{} passed, {failed} failed, in {files} ({:.2} s)", total - failed, started.elapsed().as_secs_f64());
@@ -170,17 +190,42 @@ pub(super) fn run(args: &[String]) -> i32 {
     i32::from(failed > 0)
 }
 
+/// A test's time: tenths of a millisecond below 10 ms, whole milliseconds
+/// below a second, then seconds.
+fn duration(d: Duration) -> String {
+    let ms = d.as_secs_f64() * 1000.0;
+    if ms < 10.0 {
+        format!("{ms:.1} ms")
+    } else if ms < 1000.0 {
+        format!("{ms:.0} ms")
+    } else {
+        format!("{:.2} s", ms / 1000.0)
+    }
+}
+
 fn workers() -> usize {
     std::thread::available_parallelism().map_or(1, |n| n.get())
 }
 
 /// The files named, or every `.fc` file under the folders named (the
-/// current one by default). A file is counted once however it's reached.
+/// current one by default). A name that is neither, like `geo.shapes`, is
+/// a module's file, found as `import` finds it (`geo/shapes.fc`). A file
+/// is counted once however it's reached.
 fn find_files(paths: &[String]) -> Result<Vec<(String, PathBuf)>, String> {
     let defaults = [".".to_string()];
     let paths = if paths.is_empty() { &defaults[..] } else { paths };
     let mut found = Vec::new();
     for p in paths {
+        let module = (!p.ends_with(".fc") && !Path::new(p).exists())
+            .then(|| fastc_syntax::module_path::ModulePath::parse(p).ok()).flatten();
+        if let Some(m) = module {
+            let file = m.relative_file();
+            if !file.is_file() {
+                return Err(format!("`{p}` is not a file, a folder or a module (no {})", file.display()));
+            }
+            found.push(file);
+            continue;
+        }
         let path = Path::new(p);
         let meta = fs::metadata(path).map_err(|e| format!("can't read {p}: {e}"))?;
         if meta.is_dir() {
