@@ -1,6 +1,7 @@
 # ADR 0074: std.fs and std.process — files and program arguments
 
-- **Status:** Accepted 2026-12-14; implemented, experimental
+- **Status:** Accepted 2026-12-14; implemented, experimental. Amended
+  2026-12-15: environment variables (`env`, `env_secret`).
 - **Date:** 2026-12-14
 - **Builds on:** ADR 0043 (std modules, each with its own ADR), ADR 0042
   (C interop and std shims), ADR 0044 (std.net's shape: a handle type
@@ -83,10 +84,50 @@ export fn write_text(path: str, text: str) fails FsError
   `extern` declaration of `read` is gone. Lexer parity holds (356
   files).
 
+## Amendment (2026-12-15): environment variables
+
+Programs read settings such as `PORT` and secrets such as a database URL
+from the environment, and four files in the repository declared C's
+`getenv` in an `extern` block of their own to do it (the `todo_server`
+example and three benchmarks). std.process gains:
+
+```
+export type EnvError = InvalidName(name: str) | ValueNotUtf8(name: str)
+export fn env(name: str) -> str? fails EnvError
+export fn env_secret(name: str) -> Secret[str]? fails EnvError
+```
+
+- `env(name)` is `none` when the variable isn't set and `""` when it is set
+  to nothing; the two are different answers, as they are to every POSIX
+  program.
+- A name the system can't look up is refused before C sees it: empty,
+  holding `=`, or holding a NUL byte (which C would stop at, reading a
+  different name). A value that isn't UTF-8 is `ValueNotUtf8`, not `none`
+  or replaced characters, so a program never reads text that wasn't
+  there. (`NotUtf8` is `ArgError`'s case; a module's case names are
+  unique.) Neither error quotes the value.
+- `env_secret(name)` is the same value as a std.secret `Secret[str]`: not
+  printed, logged or compared with `==`, read with `.reveal()` where it is
+  used. Secrets belong in the environment or a file, not on the command
+  line (ADR 0099), and this keeps them out of output on the way in.
+- Under `fastc test`, `env` reads the environment the test runs in; unlike
+  `args()`, the runner's environment is the program's.
+- Setting and removing variables isn't offered: `setenv` isn't safe beside
+  the C library's own readers, and a program's settings are read at start.
+
+The lookup is one function in std.process's existing shim, so no extern
+block is added; the four `getenv` blocks are gone (ADR 0042's count).
+Evidence: `crates/cli/tests/std_files.rs`
+(`environment_variables_are_read_with_typed_errors_and_secrets_stay_hidden`:
+set, empty and missing variables, each refused name, a value that isn't
+UTF-8, and a secret token that appears nowhere in stdout or stderr); the
+benchmarks print the same results as before.
+
 ## Not decided here
 
 - Streaming (open, read some, seek), directories, metadata, removing and
-  renaming files, environment variables, and the exit status. Each
+  renaming files, and the exit status. (Environment variables came with
+  the amendment below.) Each
   comes when a program needs it, with its own decision. (What is at a
   path and its canonical form came with
   [ADR 0094](0094-fs-paths.md).)

@@ -134,7 +134,7 @@ requirements, none of which the entry has been audited against yet.
 | `log` | Experimental | Preview checklist (ADR 0063); a second target |
 | `memory` | Experimental | Preview checklist (ADR 0067 O6) |
 | `net` | Preview | Stable: released at Preview, then a second target (ADR 0070); the macOS branches have never been compiled |
-| `process` | Experimental | Preview checklist (ADR 0074); a second target |
+| `process` | Experimental | Preview checklist (ADR 0074, amended for `env` and `env_secret`; ADR 0099 for `options`); a second target |
 | `secret` | Experimental | Preview checklist (ADR 0063) |
 | `sql` | Experimental | Preview checklist (ADR 0083 Revision 4): `Sql`, `Value`, `SqlError`, `trusted`, `contains` and `retryable`, shared by every engine |
 | `postgres` | Experimental | Preview checklist (ADR 0084 PG1): `connect` over libpq with verify-full TLS and SCRAM only; `exec`, `one`, `maybe`, `all`, `run` in text format; no transactions, pools or `table` records yet |

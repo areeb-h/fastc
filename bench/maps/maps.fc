@@ -5,16 +5,11 @@
 #   strs   one {str: int} of BENCH_N distinct keys
 # Each builds its maps, keeps them alive, looks every entry up once and
 # prints a checksum that the Rust program must match.
-
-extern "stdlib.h" {
-    fn getenv(name: cstr) -> cstr?
-}
+import std.process
 
 fn env(name: str, default: str) -> str {
-    if let raw = getenv(name) {
-        return raw.to_str() catch default
-    }
-    default
+    value = process.env(name) catch none
+    value catch default
 }
 
 fn shared_keys() -> [str] {

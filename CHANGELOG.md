@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added (ADR 0074, amended)
+
+- `std.process.env(name)` (experimental) reads an environment variable as
+  `str?`, `none` when it isn't set, and fails with `EnvError`
+  (`InvalidName` for an empty name or one holding `=` or a NUL byte,
+  `ValueNotUtf8`) without quoting the value; `env_secret(name)` gives it
+  as a `Secret[str]`. `todo_server` and the JSON and map benchmarks use
+  it instead of declaring C's `getenv` (ADR 0042's count: 41).
+
 ### Added (ADR 0106)
 
 - `std.time` (experimental): `now()` reads the wall clock as a `Time`
