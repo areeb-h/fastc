@@ -22,7 +22,7 @@ impl Gen<'_> {
         let here = self.tmp();
         self.line(format!("FcArr *{src} = {}; /* reuse: a new array {dst} only when shared or a view */", self.read_local(x)));
         self.line(format!("FcArr *{dst};"));
-        self.line(format!("bool {here} = {src}->h.rc == 1 && !{src}->owner;"));
+        self.line(format!("bool {here} = {src}->h.rc == 1 && !fc_arr_is_slice({src});"));
         self.line(format!("if ({here}) {{"));
         self.indent += 1;
         self.line(format!("FC_BORROW_CHECK({src}, \"reused in place\");"));

@@ -66,7 +66,7 @@ impl Gen<'_> {
         match &inner.ty {
             Ty::Opt(_) => {
                 let none = self.opt_none(&inner.ty, &v.c);
-                self.line(format!("if ({none}) {{"));
+                self.line(format!("if ({}) {{", bare(&none)));
                 self.indent += 1;
                 self.release_all_frames();
                 self.release_scopes_from(0);
@@ -106,7 +106,7 @@ impl Gen<'_> {
             Ty::Opt(_) => self.opt_none(&value.ty, &v.c),
             _ => format!("{}.tag != 0u", v.c),
         };
-        self.line(format!("if ({failed}) {{"));
+        self.line(format!("if ({}) {{", bare(&failed)));
         self.indent += 1;
         // The error is owned here: named, and released when the handler ends.
         let mut scope = Vec::new();
@@ -220,7 +220,7 @@ impl Gen<'_> {
     pub(crate) fn if_let(&mut self, local: LocalId, value: &HExpr, then: &HBlock, els: Option<&HBlock>) {
         let t = self.held(value);
         let has = self.opt_has(&value.ty, &t);
-        self.line(format!("if ({has}) {{"));
+        self.line(format!("if ({}) {{", bare(&has)));
         let n = self.names[local].clone();
         self.line(format!("    {} {n} = {t}.v;", self.ctype(&self.local_tys[local])));
         self.line(format!("    (void){n};"));

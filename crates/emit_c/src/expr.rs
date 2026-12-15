@@ -498,7 +498,7 @@ impl Gen<'_> {
             self.line(format!("{et} {n} = {};", x.c));
             self.line(format!("bool {r} = false;"));
             let eq = self.compare(Cmp::Eq, elem, &format!("(({et} *){ta}->data)[{i}]"), &n);
-            self.line(format!("for (size_t {i} = 0; {i} < {ta}->len; {i}++) if ({eq}) {{ {r} = true; break; }}"));
+            self.line(format!("for (size_t {i} = 0; {i} < {ta}->len; {i}++) if ({}) {{ {r} = true; break; }}", bare(&eq)));
             return V::plain(r);
         }
         if let Builtin::ReadBytes(order) = b {

@@ -1,0 +1,119 @@
+# The kinds of array (ADR 0080, L2): elements inline after a 40-byte
+# header, elements in a block of their own, a slice of 64 bytes or more,
+# and an array whose inline elements outgrew their room. Every kind is
+# pushed onto, sliced, compared, reused in place, decoded and freed; the
+# output must match the compiler from before L2, and the debug build's
+# tracker checks the size of every block freed.
+import std.json.{encode, decode}
+
+type Item(sku: str, qty: int)
+type Order(id: int, tags: [str], items: [Item], marks: [i8])
+
+fn grown(xs: [int], n: int) -> [int] {
+    mut out = xs
+    for i in 0..n {
+        out.push(i)
+    }
+    out
+}
+
+fn total(xs: [int]) -> int = xs.sum()
+
+fn main() {
+    # Small arrays start inline and outgrow their room: from empty, from
+    # one element, from a literal, of bytes, of strings, of records.
+    mut empty: [int] = []
+    mut one = [7]
+    mut lit = [1, 2, 3]
+    mut bytes: [i8] = [1]
+    mut words = ["a"]
+    mut items = [Item(sku: "x", qty: 1)]
+    for i in 0..50 {
+        empty.push(i)
+        one.push(i)
+        lit.push(i)
+        bytes.push((i % 100).wrap(i8))
+        words.push("w{i}")
+        items.push(Item(sku: "s{i}", qty: i))
+    }
+    print(empty.count(), one.count(), lit.count(), bytes.count(), words.count(), items.count())
+    print(total(empty), total(one), total(lit), bytes[50], words[50], items[50])
+
+    # Large arrays take a block of their own from the start, then grow it.
+    mut big = [3].repeat(300)
+    big.push(4)
+    print(big.count(), total(big), big[300])
+
+    # Slices of 64 bytes or more share elements; slices of slices share
+    # the root; a push copies first.
+    view = empty[5..45]
+    inner = view[10..30]
+    mut changed = inner
+    changed.push(99)
+    print(view.count(), inner.count(), changed.count(), inner[0], changed[20], empty[15])
+    sv = words[1..41]
+    mut sc = sv[0..20]
+    sc.push("end")
+    print(sv[0], sc[20], sc.count(), words.count())
+    tiny = lit[0..3]
+    print(tiny, tiny == [1, 2, 3])
+
+    # Growing in a loop from each kind.
+    a = grown([], 40)
+    b = grown([1, 2], 40)
+    c = grown(view, 40)
+    d = grown(big, 40)
+    print(a.count(), b.count(), c.count(), d.count(), total(c), d[340])
+
+    # Equality and append across kinds.
+    copy_of = empty[0..50]
+    print(copy_of == empty, view == empty[5..45], empty == grown([], 50))
+    mut joined = view[0..2]
+    joined.append(inner)
+    joined.append(joined)
+    print(joined.count(), joined[2], joined[24])
+
+    # Reuse in place keeps every other holder's value.
+    mut xs = grown([], 30)
+    held = xs
+    part = xs[0..20]
+    xs = xs.map(x => x * 2)
+    xs = xs.filter(x => x % 4 == 0)
+    print(held[29], part[19], xs.count(), xs[14])
+
+    # Pop, truncate and take on outgrown, slice and plain arrays.
+    mut p = one
+    last = p.pop()
+    p.truncate(3)
+    mut q = view
+    q.truncate(5)
+    print(last, p, q, big.take(2), view.take(3), one.count(), view.count())
+
+    # Nested arrays, and arrays in records, through JSON and back,
+    # including documents that fail partway.
+    grid = [[1, 2], empty[0..20], [], one]
+    orders = [
+        Order(id: 1, tags: words[0..3], items: items[0..2], marks: bytes[0..4]),
+        Order(id: 2, tags: [], items: items, marks: [])
+    ]
+    json = encode(orders)
+    back: [Order] = decode(json) catch []
+    print(json.byte_count(), back.count(), back == orders, back[1].items[50])
+    g2: [[int]] = decode(encode(grid)) catch []
+    print(g2 == grid, g2[1].count(), g2[3][50])
+    bad: [[int]] = decode("[[1,2],[3,\"x\"]]") catch [[0]]
+    bad2: [Order] = decode("""[{"id":1,"tags":["a","b"],"items":[{"sku":"q","qty":1},{"sku":2}],"marks":[]}]""") catch []
+    print(bad, bad2.count())
+
+    # Arrays made inside a region are freed with it; a copy leaves.
+    mut kept: [int] = []
+    region scratch {
+        mut temp = [1]
+        for i in 0..20 {
+            temp.push(i)
+        }
+        s = temp[2..20]
+        kept = s.copy()
+    }
+    print(kept.count(), kept[0], kept[17])
+}

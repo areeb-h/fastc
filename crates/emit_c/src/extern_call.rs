@@ -100,7 +100,7 @@ impl Gen<'_> {
         let (t, ct) = (self.tmp(), self.ctype(ty));
         self.line(format!("{ct} {t} = {};", self.zero(ty)));
         let some = self.opt_some(ty, &format!("fc_cstr_bytes({raw}, FC_LOC)"));
-        self.line(format!("if ({raw}) {t} = {some};"));
+        self.line(format!("if ({}) {t} = {some};", bare(raw)));
         t
     }
 
@@ -111,7 +111,7 @@ impl Gen<'_> {
         let absent = if h.int { format!("{raw} < 0") } else { format!("{raw} == NULL") };
         if !matches!(ty, Ty::Opt(_)) {
             let msg = c_str(&format!("`{callee}` returned no {} where it was declared to return one", h.name));
-            self.line(format!("if ({absent}) fc_panic(FC_LOC, {msg});"));
+            self.line(format!("if ({}) fc_panic(FC_LOC, {msg});", bare(&absent)));
         }
         let t = self.tmp();
         let (field, cast) = if h.int { ("i", "i64") } else { ("p", "void *") };

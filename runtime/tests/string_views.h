@@ -106,18 +106,18 @@ static void test_array_slices(void) {
     for (i64 i = 0; i < 100; i++) fc_arr_push(&a, &i);
     usize before = s.allocations;
     FcArr *v = fc_arr_slice(a, 10, 90, FC_LOC); /* 640 bytes: a view */
-    CHECK(v->owner == a && v->len == 80 && v->cap == 80 && ((i64 *)v->data)[0] == 10);
+    CHECK(fc_arr_owner(v) == a && v->len == 80 && v->cap == 80 && ((i64 *)v->data)[0] == 10);
     CHECK(s.allocations == before + 1);
     FcArr *w = fc_arr_slice(v, 5, 15, FC_LOC); /* points at the root */
-    CHECK(w->owner == a && ((i64 *)w->data)[0] == 15);
+    CHECK(fc_arr_owner(w) == a && ((i64 *)w->data)[0] == 15);
     FcArr *c = fc_arr_slice(a, 0, 3, FC_LOC); /* 24 bytes: a copy */
-    CHECK(!c->owner && c->len == 3 && ((i64 *)c->data)[2] == 2);
+    CHECK(!fc_arr_owner(c) && c->len == 3 && ((i64 *)c->data)[2] == 2);
     FcArr *all = fc_arr_slice(a, 0, 100, FC_LOC);
     CHECK(all == a && a->h.rc == 4);
     fc_arr_release(all);
     i64 x = 7;
     fc_arr_push(&v, &x); /* copies before changing */
-    CHECK(!v->owner && v->len == 81 && ((i64 *)v->data)[80] == 7);
+    CHECK(!fc_arr_owner(v) && v->len == 81 && ((i64 *)v->data)[80] == 7);
     CHECK(((i64 *)a->data)[10] == 10 && a->h.rc == 2);
     fc_arr_append(&c, w);
     CHECK(c->len == 13 && ((i64 *)c->data)[3] == 15);

@@ -87,6 +87,14 @@ typedef struct FcArr {
 } FcArr;
 ```
 
+> **Amended by ADR 0080, L2 (2026-12-15):** this header is now split.
+> Every array is a 40-byte `FcArr { h, et_tagged, len, cap, data }`;
+> `room` and `owner` live in a 56-byte `FcArrX` that only slices and
+> arrays whose inline elements outgrew their room use. Two low bits of
+> the type pointer record the kind, `fc_arr_et(a)` reads the type, and
+> `fc_arr_owner(a)` and `fc_arr_is_slice(a)` replace reads of `owner`.
+> Slices work as this ADR describes.
+
 - **A view is a value like any array.** Changing it copies its elements
   into a buffer of its own first, as changing a shared array does today.
   `fc_arr_unique` treats `owner != NULL` as shared, so nothing else needs
