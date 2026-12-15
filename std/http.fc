@@ -1030,7 +1030,7 @@ fn content_type(path: str) -> str = fastc_http_content_type(path).to_str() catch
 # from other sites with 403, by `Sec-Fetch-Site`, or `Origin` against
 # `Host` when a client doesn't send it. Requests with neither don't come
 # from browsers, and are let through.
-export fn same_origin[S, E](routes: [Route[S, E]]) -> [Route[S, E]] = routes.map(r => r with (specs: spec_added(r.specs, "o")))
+export builtin fn same_origin[S, E](routes: [Route[S, E]]) -> [Route[S, E]] = routes.map(r => r with (specs: spec_added(r.specs, "o")))
 
 # Routes other sites' pages may call from `origins`: preflight `OPTIONS`
 # requests are answered, and responses say which origin may read them.

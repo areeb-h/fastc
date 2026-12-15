@@ -308,9 +308,9 @@ type decoded from JSON (415 for another content type, 400 when it doesn't decode
 nothing (204), e.g. `fn create(db: Db, input: NewTask) -> TaskView fails SqlError`.
 `openapi(routes, title: "Tasks")` is the OpenAPI 3.1 description of a table as served (paths with
 mounts, parameters, bodies, results and their schemas with `json(…)` options), written when compiled:
-the table must be built from route calls, `mount`, `through` and functions returning one, and the title
-written out. `fastc docs --openapi app.fc` prints it for the routes `app.fc` passes to `serve`, from
-checking alone: nothing runs.
+the table must be built from route calls, `mount`, `through`, `flatten`, `same_origin()`, `cors(…)` and
+functions returning one (a function taking a table and wrapping it is followed into), and the title written out.
+`fastc docs --openapi app.fc` prints it for the routes `app.fc` passes to `serve`, from checking alone: nothing runs.
 A table's type lists every error its routes can fail with. Serve with `serve(routes: …, state: () =>
 open_db()?, errors: respond, port: 8080)`; `.mount("/p")`, `.through(guard)` and `[a, b].flatten()`
 combine tables; a method and path routed twice, or two patterns matching the same paths, is an error
