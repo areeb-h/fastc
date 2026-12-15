@@ -110,6 +110,15 @@
   builds the schema the migrations make; a test keeps std.sqlite's
   transaction statements equal to the engine's.
 
+### Changed (ADR 0098)
+
+- Smaller small maps: the map header is 64 bytes (was 112) and a map's
+  first entry block holds 2 entries (was 8), growing to 4, 8 and on. A
+  `{str: int}` of 1 or 2 entries takes 151 bytes (was 343), `{}` 88 (was
+  135). Large maps use the same memory; operations on them run about
+  10 more instructions each, with no resolved difference in time.
+  Measurements in ADR 0098.
+
 ### Added (map measurements)
 
 - `bench/maps`: memory and time of small and large maps against Rust's
