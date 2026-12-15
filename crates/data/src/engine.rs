@@ -74,12 +74,43 @@ pub enum BindCheck {
     NotNan,
 }
 
-/// The kind of a `transaction` block (ADR 0083 section 8).
+/// The kind of a `transaction` block (ADR 0083 section 8; ADR 0084
+/// Revision 2 adds `snapshot` and `read serializable`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransactionKind {
     Write,
     Read,
     Serializable,
+    Snapshot,
+    ReadSerializable,
+}
+
+impl TransactionKind {
+    /// Every kind, in the order the runtime numbers them (`tx_begin`'s
+    /// `kind`).
+    pub const ALL: [TransactionKind; 5] = [Self::Write, Self::Read, Self::Serializable, Self::Snapshot, Self::ReadSerializable];
+
+    /// Whether the block may only read.
+    pub fn read_only(self) -> bool {
+        matches!(self, Self::Read | Self::ReadSerializable)
+    }
+
+    /// The words after `transaction`: "", "read", "serializable",
+    /// "snapshot" or "read serializable".
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Write => "",
+            Self::Read => "read",
+            Self::Serializable => "serializable",
+            Self::Snapshot => "snapshot",
+            Self::ReadSerializable => "read serializable",
+        }
+    }
+
+    /// The number `tx_begin` is given for this kind.
+    pub fn code(self) -> i64 {
+        Self::ALL.iter().position(|k| *k == self).expect("every kind is listed") as i64
+    }
 }
 
 /// The statements an engine runs around a transaction block.

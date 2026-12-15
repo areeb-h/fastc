@@ -1221,20 +1221,29 @@ fn call_args(src: str, p: mut Parser) -> int fails Stop {
     n
 }
 
-# `transaction [read | serializable] db as tx { … }`, at `transaction`
-# (ADR 0083 section 8): the handle and the body, the name's span in `a`
-# and `b`, the mode in `value` (0 write, 1 read, 2 serializable). `read`
-# and `serializable` are words only here: `transaction read as tx` uses a
-# handle named `read`.
+# `transaction [mode] db as tx { … }`, at `transaction` (ADR 0083
+# section 8, ADR 0084 Revision 2): the handle and the body, the name's
+# span in `a` and `b`, the mode in `value` (0 write, 1 read, 2
+# serializable, 3 snapshot, 4 read serializable). The mode's words are
+# words only here, before the handle: `transaction read as tx` uses a
+# handle named `read`, and `transaction read serializable as tx` a `read`
+# block on a handle named `serializable`.
 fn transaction(src: str, p: mut Parser, start: int) -> int fails Stop {
     bump(p)
     mut mode: u64 = 0
-    if kind(p) == Ident and kind_at(p, 1) == Ident and text(src, p, p.pos + 1) != "as" {
-        w = text(src, p, p.pos)
-        if w == "read" or w == "serializable" {
-            mode = if w == "read" then 1 else 2
-            bump(p)
-        }
+    if mode_word(src, p, 0, "read") and mode_word(src, p, 1, "serializable") {
+        mode = 4
+        bump(p)
+        bump(p)
+    } else if mode_word(src, p, 0, "read") {
+        mode = 1
+        bump(p)
+    } else if mode_word(src, p, 0, "serializable") {
+        mode = 2
+        bump(p)
+    } else if mode_word(src, p, 0, "snapshot") {
+        mode = 3
+        bump(p)
     }
     name = ident(src, p, "the database handle")?
     mut handle = leaf(p, Name, p.toks[name].start, p.toks[name].end, p.toks[name].start, p.toks[name].end, 0)
@@ -1254,6 +1263,12 @@ fn transaction(src: str, p: mut Parser, start: int) -> int fails Stop {
     push(p, handle)
     push(p, block(src, p)?)
     node(p, Transaction, start, prev_end(p), 2, p.toks[bound].start, p.toks[bound].end, mode)
+}
+
+# Whether the token `at` places ahead is the word `w` with a name other
+# than `as` after it: a `transaction` block's mode, not its handle.
+fn mode_word(src: str, p: Parser, at: int, w: str) -> bool {
+    kind_at(p, at) == Ident and text(src, p, p.pos + at) == w and kind_at(p, at + 1) == Ident and text(src, p, p.pos + at + 1) != "as"
 }
 
 fn primary(src: str, p: mut Parser) -> int fails Stop {

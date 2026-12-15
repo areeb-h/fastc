@@ -180,7 +180,7 @@ fn std_sqlite_runs_the_engines_transaction_statements() {
     let c = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../std/sqlite.c")).unwrap();
     let literal = |s: &str| format!("\"{s}\"");
     let s = engine("sqlite").unwrap();
-    for kind in [TransactionKind::Write, TransactionKind::Read, TransactionKind::Serializable] {
+    for kind in TransactionKind::ALL {
         let t = s.transaction(kind);
         for statement in t.begin.iter().chain(&t.commit).chain(&t.rollback) {
             assert!(c.contains(&literal(statement)), "std/sqlite.c doesn't run `{statement}` ({kind:?})");
@@ -202,4 +202,38 @@ fn types_are_named_as_fastc_writes_them() {
     assert_eq!(DataType::INT.name(), "int");
     assert_eq!(DataType::FLOAT.name(), "float");
     assert_eq!(DataType::optional(DataType::Bytes).name(), "[byte]?");
+}
+
+#[test]
+fn std_postgres_runs_the_engines_transaction_statements() {
+    // std/postgres.c writes the statements in C; each must be the engine's
+    // (ADR 0084 section 7 and Revision 2), in tx_begin's numbering.
+    let c = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../std/postgres.c")).unwrap();
+    let p = engine("postgres").unwrap();
+    for kind in TransactionKind::ALL {
+        let t = p.transaction(kind);
+        assert_eq!(t.begin.len(), 1, "{kind:?}");
+        let case = if kind == TransactionKind::Write { "default".to_string() } else { format!("case {}", kind.code()) };
+        let line = format!("{case}: return \"{}\";", t.begin[0]);
+        assert!(c.contains(&line), "std/postgres.c doesn't begin {kind:?} with `{line}`");
+        assert_eq!((t.commit.as_slice(), t.rollback.as_slice()), (&["COMMIT".to_string()][..], &["ROLLBACK".to_string()][..]));
+    }
+    assert!(c.contains("\"COMMIT\"") && c.contains("\"ROLLBACK\""));
+    let numbered = |v: &[String]| v.join("; ").replace('7', "%d");
+    let s = p.savepoint(7);
+    for statements in [&s.begin, &s.commit, &s.rollback] {
+        let text = numbered(statements);
+        assert!(c.contains(&format!("\"{text}\"")), "std/postgres.c doesn't run `{text}`");
+    }
+}
+
+#[test]
+fn the_revision_2_forms_run_what_each_engine_has() {
+    let (s, p) = (engine("sqlite").unwrap(), engine("postgres").unwrap());
+    let begin = |e: &dyn Engine, k| e.transaction(k).begin.join("; ");
+    assert_eq!(begin(p, TransactionKind::Snapshot), "BEGIN ISOLATION LEVEL REPEATABLE READ");
+    assert_eq!(begin(p, TransactionKind::ReadSerializable), "BEGIN ISOLATION LEVEL SERIALIZABLE READ ONLY DEFERRABLE");
+    assert_eq!(begin(s, TransactionKind::Snapshot), begin(s, TransactionKind::Write));
+    assert_eq!(begin(s, TransactionKind::ReadSerializable), begin(s, TransactionKind::Read));
+    assert!(TransactionKind::ReadSerializable.read_only() && !TransactionKind::Snapshot.read_only());
 }

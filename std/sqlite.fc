@@ -600,8 +600,10 @@ type Tx(open: TxOpen, db: Db)
 # What a `transaction` block is made of: the compiler writes `tx_begin`
 # before the body, binds the body's handle to `tx_handle`, and writes
 # `tx_commit` after it. `kind` is 0 for `transaction`, 1 for `read`, 2
-# for `serializable`; a block begun through a block's handle is a
-# savepoint.
+# for `serializable`, 3 for `snapshot` and 4 for `read serializable`
+# (ADR 0084 Revision 2): SQLite has one writer, so every write form runs
+# as `transaction` and `read serializable` as `read`. A block begun
+# through a block's handle is a savepoint.
 builtin fn tx_begin(db: Db, kind: int) -> Tx fails SqlError {
     (code, guard) = fastc_sqlite_tx_begin(db.conn, kind.to(i32), db.owner)
     if code == -2 {
