@@ -47,6 +47,11 @@ impl Checker<'_> {
         let ExprKind::Transaction { mode, handle, name, name_span, body } = &e.kind else { unreachable!("a transaction block") };
         let (mode, name_span, span) = (*mode, *name_span, e.span);
         let h = self.expr(cx, handle, None);
+        if self.is_engine_handle(&h.ty, "postgres") {
+            self.err(handle.span, "a `transaction` block on std.postgres's `Db` isn't there yet: PostgreSQL transactions come with ADR 0084's PG3",
+                "run each statement on its own for now; a `transaction` block begins on std.sqlite's `Db`");
+            return (HExprKind::Int(0), Ty::Error);
+        }
         let (Some(begin), Some(bind), Some(commit)) = (self.known(Known::TxBegin), self.known(Known::TxHandle), self.known(Known::TxCommit)) else {
             self.err(span, "a `transaction` block needs std.sqlite", "import it: `import std.sqlite.{Db, open}`");
             return (HExprKind::Int(0), Ty::Error);

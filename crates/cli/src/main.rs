@@ -589,10 +589,12 @@ fn build_c(c: &str, mode: Mode, out: &Path) -> Result<(), i32> {
     let stage = NativeStage::new(out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")))
         .map_err(|e| { eprintln!("error: native staging: {e}"); 1 })?;
     let tmp_out = stage.path.join("artifact");
+    let (include, lib) = extern_build::library_dirs(c);
     let mut cmd = Command::new(cc());
     cmd.args(cflags(mode))
         .arg("-I")
         .arg(runtime_dir().join("include"))
+        .args(&include)
         .arg(&c_path);
     if matches!(mode, Mode::Release) && cfg!(target_os = "linux") {
         cmd.arg("-Wl,--gc-sections");
@@ -600,7 +602,7 @@ fn build_c(c: &str, mode: Mode, out: &Path) -> Result<(), i32> {
     if cfg!(target_os = "linux") {
         cmd.args(["-pie", "-Wl,-z,relro,-z,now,-z,noexecstack"]);
     }
-    cmd.args(&objs).args(extern_build::c_links(c).iter().map(|lib| format!("-l{lib}"))).arg("-lm").arg("-o").arg(&tmp_out);
+    cmd.args(&objs).args(&lib).args(extern_build::c_links(c).iter().map(|lib| format!("-l{lib}"))).arg("-lm").arg("-o").arg(&tmp_out);
     let started = std::time::Instant::now();
     let output = cmd.output().map_err(|e| {
         eprintln!(

@@ -640,6 +640,11 @@ Expected output: `200 2`, `404 1`, `200 1`, `none`, `one`, `3.5 3 1`, `3`, one p
 - `db.insert[Book](title: t)` leaving out a nullable column: "`insert[Book]` doesn't give `note`"; write
   `note: none`. Only columns with a `DEFAULT`, generated ones and the rowid key may be left out.
 - `type Book(…) table books` in a project without migrations: refused; a `table` record needs the schema.
+- `connect(url)` from std.postgres without `[database.main] engine = "postgres"` in fastc.toml: "`connect` opens a
+  PostgreSQL database, and the program's one database, `main`, is SQLite's". `open` on that database is refused too.
+- `connect(Secret(value: "postgresql://…?sslmode=require"))`: refused, "sslmode=require doesn't verify the server";
+  drop `sslmode` (verify-full is the default) and add `sslrootcert=` for a private CA. Local development without
+  TLS is `connect(url, insecure_local: true)`.
 - `import std.sqlite.{Db, SqlError}`: "std.sqlite has no `SqlError`"; `Sql`, `SqlError`, `Value`, `trusted`,
   `contains` and `retryable` are std.sql's: `import std.sqlite.{Db, open}` and `import std.sql.{SqlError}`.
   An error the language has no kind for is `Engine(code, message)`, not `Other`.
@@ -701,6 +706,22 @@ changes nothing and fails with `SchemaDrift(differences)` naming a migration cha
 dropped by hand, an index missing (tables the migrations don't make are ignored unless `exclusive = true`).
 `DROP TABLE` and `DROP COLUMN` need `-- fastc: destructive (why)` in the file. `fastc db validate`,
 `fastc db schema NAME`, `fastc db status NAME FILE` and `fastc db migrate NAME FILE` manage them.
+PostgreSQL (ADR 0084 PG1, experimental): `[database.main] engine = "postgres"` in fastc.toml (no
+`migrations`, `sqlite_minimum` or `exclusive`: its schema comes from its catalogue, a later slice), then
+`import std.postgres.{Db, connect}` and `db = connect(url, database: "")?`, where `url: Secret[str]` is a
+`postgresql://` URL or libpq's key=value text, read from a file (`Secret(value: read_text("db-url")?.trim())`),
+never printed. The same `sql { … }` blocks run with `one`, `maybe`, `all` and `run`, and `exec(db, script)` runs
+text without values; a literal takes `$1`, `$2`… with a `[Value]` list. `connect` verifies the server
+(`sslmode=verify-full`, the only mode accepted; trust a private CA with `sslrootcert=/path`) and logs in with
+SCRAM-SHA-256 only: a server asking for `md5` or `password` is refused, as are `require_auth` and
+`channel_binding=disable` in the URL. `insecure_local: true` allows a Unix socket or localhost without TLS (and a
+socket's peer login), and is refused for any other host; a socket without it is refused. SQLSTATEs map to
+`Constraint` (23…), `SerializationFailure` (40001), `Deadlock` (40P01), `ReadOnly`, `Busy` (55P03), else
+`Engine(code: "SQLSTATE", message)`; only the primary message is kept. Columns decode by type: `int` from
+smallint, integer, bigint; `float` from real and double precision (numeric is refused); `bool` from boolean;
+`[byte]` from bytea; `str` from any other type's text (dates, uuid, json). Not yet: `transaction` blocks and
+`table` records (refused by name), `rows`, `query`, `migrate` (std.postgres has none), pools and binary codecs. libpq's headers are
+found with `pg_config` (install libpq-dev or Homebrew's libpq).
 Predicates (ADR 0083 DB4, experimental): a condition used by several blocks is declared once, at the top level,
 `predicate matching(s: Search, pattern: str) { ($s.text = '' OR title LIKE $pattern ESCAPE '\') AND ($s.genre = '' OR genre = $s.genre) }`,
 and spliced with `sql { SELECT count(*) FROM books WHERE @{matching(s, pattern)} }`. The splice is put in
